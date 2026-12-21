@@ -1,3 +1,4 @@
+import { noticesLinter } from "./notices.ts";
 import type { CommandLine } from "./ports.ts";
 import type { Context } from "./suites.ts";
 
@@ -149,4 +150,13 @@ export const jsonConfigLinter: Linter = {
   ],
 };
 
-export const LINTERS: readonly Linter[] = [biomeLinter, tomlLinter, shellLinter, actionsLinter, jsonConfigLinter, rustLinter, swiftLinter];
+export const LINTERS: readonly Linter[] = [
+  biomeLinter,
+  tomlLinter,
+  shellLinter,
+  actionsLinter,
+  jsonConfigLinter,
+  noticesLinter,
+  rustLinter,
+  swiftLinter,
+];

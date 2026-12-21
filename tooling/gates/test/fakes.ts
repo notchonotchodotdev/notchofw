@@ -4,7 +4,15 @@ export type Call = { command: string; args: string[]; cwd: string; capture: bool
 type Responder = (call: Call) => ExecResult | undefined;
 
 /** In-memory Ports for tests: files, directories and scripted command results. */
-export function fakePorts(init: { files?: Record<string, string>; dirs?: Record<string, string[]>; platform?: string; cwd?: string } = {}) {
+export function fakePorts(
+  init: {
+    files?: Record<string, string>;
+    dirs?: Record<string, string[]>;
+    links?: Record<string, string>;
+    platform?: string;
+    cwd?: string;
+  } = {},
+) {
   const files = new Map(Object.entries(init.files ?? {}));
   const dirs = new Map(Object.entries(init.dirs ?? {}));
   const calls: Call[] = [];
@@ -31,6 +39,12 @@ export function fakePorts(init: { files?: Record<string, string>; dirs?: Record<
     },
     readText: (path) => files.get(path),
     exists: (path) => files.has(path) || dirs.has(path),
+    realPath: (path) => {
+      for (const [link, target] of Object.entries(init.links ?? {})) {
+        if (path === link || path.startsWith(`${link}/`)) return target + path.slice(link.length);
+      }
+      return path;
+    },
     listFiles: (root) => [...files.keys()].filter((p) => p.startsWith(`${root}/`)).map((p) => p.slice(root.length + 1)),
     listDir: (path) => dirs.get(path) ?? [],
     writeText: (path, content) => {

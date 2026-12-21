@@ -5,5 +5,5 @@ members = ["crates/*"]
 [workspace.package]
 edition = "2024"
 version = "0.0.0"
-license = "UNLICENSED"
+license = "MIT OR Apache-2.0"
 publish = false

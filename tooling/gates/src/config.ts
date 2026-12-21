@@ -5,6 +5,8 @@ export interface GatesConfig {
   swiftPackages: string[];
   /** Globs never measured for coverage. */
   excludes: string[];
+  /** Copyleft-licensed dependencies allowed anyway: package name → reason. */
+  copyleftAllowed: Record<string, string>;
 }
 
 export class ConfigError extends Error {
@@ -30,7 +32,7 @@ const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every
 
 /** Parse gates.config.json (undefined when the file is absent). */
 export function loadConfig(text: string | undefined): GatesConfig {
-  const config: GatesConfig = { rustNightly: "nightly", swiftPackages: [], excludes: DEFAULT_EXCLUDES };
+  const config: GatesConfig = { rustNightly: "nightly", swiftPackages: [], excludes: DEFAULT_EXCLUDES, copyleftAllowed: {} };
   if (text === undefined) return config;
   let raw: unknown;
   try {
@@ -49,6 +51,16 @@ export function loadConfig(text: string | undefined): GatesConfig {
     } else if (key === "excludes") {
       if (!isStringArray(value)) throw new ConfigError("excludes must be an array of strings");
       config.excludes = [...DEFAULT_EXCLUDES, ...value];
+    } else if (key === "copyleftAllowed") {
+      if (
+        typeof value !== "object" ||
+        value === null ||
+        Array.isArray(value) ||
+        !Object.values(value).every((r) => typeof r === "string" && r.trim() !== "")
+      ) {
+        throw new ConfigError("copyleftAllowed must map package names to a non-empty reason");
+      }
+      config.copyleftAllowed = value as Record<string, string>;
     } else {
       throw new ConfigError(`gates.config.json: unknown field: ${key}`);
     }

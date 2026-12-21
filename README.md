@@ -116,4 +116,13 @@ The other `docs/` files don't exist yet. They're written as part of 1.0.0.
 
 ## License
 
-To be decided before 1.0.0 (ticket T-006).
+Licensed under either of
+
+- Apache License, Version 2.0 ([LICENSE-APACHE](LICENSE-APACHE))
+- MIT license ([LICENSE-MIT](LICENSE-MIT))
+
+at your option.
+
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Notch by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
+
+Third-party software that ships with Notch is listed, with its licences, in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). `bun run format` regenerates it, and `bun run check` fails when it is stale or a shipped dependency has no licence or a copyleft one.

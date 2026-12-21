@@ -70,6 +70,12 @@ Optional body: why the change was made.
 
 Messages git writes itself (merges, reverts, `fixup!` and `squash!`) are accepted as they are.
 
+## Licences and dependencies
+
+Notch is dual-licensed under MIT or Apache-2.0, and contributions are accepted under the same terms (see the [README](README.md#license)).
+
+A new runtime dependency (a normal Cargo dependency or an npm `dependencies` entry) ships with Notch, so it needs a licence that isn't copyleft. After adding one, run `bun run format` to regenerate `THIRD_PARTY_NOTICES` and commit it with the change. `bun run check` fails if you forget, if the dependency declares no licence, or if its only licence is GPL, LGPL or AGPL. A copyleft dependency is allowed only with a reason under `copyleftAllowed` in `gates.config.json`, and needs a reviewer's agreement. Dev dependencies aren't shipped and aren't checked.
+
 ## Design changes
 
 A design change updates `spec.md` in the same commit as the code. A significant decision also gets an ADR in [docs/adr/](docs/adr/): copy [the template](docs/adr/template.md) to the next free number and fill it in. Spikes (spec §24) always end in an ADR.

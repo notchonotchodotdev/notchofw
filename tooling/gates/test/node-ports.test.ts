@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
@@ -91,6 +91,12 @@ describe("createNodePorts", () => {
     expect(IGNORED_DIRS).toEqual(
       expect.arrayContaining(["node_modules", "target", ".build", ".git", "coverage", ".fixtures-tmp", ".stryker-tmp"]),
     );
+  });
+
+  it("resolves symlinked folders to their real path", () => {
+    mkdirSync(join(dir, "store", "pkg"), { recursive: true });
+    symlinkSync(join(dir, "store", "pkg"), join(dir, "link"), "junction"); // junction: no admin rights needed on Windows
+    expect(ports.realPath(join(dir, "link"))).toBe(join(dir, "store", "pkg"));
   });
 
   it("lists a directory, empty when missing", () => {

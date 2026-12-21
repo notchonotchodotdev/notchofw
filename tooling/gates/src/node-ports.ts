@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { Ports } from "./ports.ts";
@@ -49,6 +49,7 @@ export function createNodePorts(log: (message: string) => void = writeLine): Por
       }
     },
     exists: existsSync,
+    realPath: (path) => realpathSync(path),
     listFiles(root) {
       const files: string[] = [];
       const walk = (dir: string, prefix: string) => {

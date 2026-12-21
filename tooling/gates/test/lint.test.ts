@@ -8,7 +8,7 @@ const ctx = (fake: ReturnType<typeof fakePorts>, config = loadConfig(undefined))
 
 describe("LINTERS", () => {
   it("covers every kind of source file, in this order", () => {
-    expect(LINTERS.map((l) => l.name)).toEqual(["biome", "toml", "shell", "actions", "json-config", "rust", "swift"]);
+    expect(LINTERS.map((l) => l.name)).toEqual(["biome", "toml", "shell", "actions", "json-config", "notices", "rust", "swift"]);
   });
 });
 

@@ -3,17 +3,23 @@ import { ConfigError, DEFAULT_EXCLUDES, loadConfig } from "../src/config.ts";
 
 describe("loadConfig", () => {
   it("uses defaults when there is no config file", () => {
-    expect(loadConfig(undefined)).toEqual({ rustNightly: "nightly", swiftPackages: [], excludes: DEFAULT_EXCLUDES });
+    expect(loadConfig(undefined)).toEqual({ rustNightly: "nightly", swiftPackages: [], excludes: DEFAULT_EXCLUDES, copyleftAllowed: {} });
   });
 
   it("reads every field", () => {
     const config = loadConfig(
-      JSON.stringify({ rustNightly: "nightly-2026-12-20", swiftPackages: ["hosts/macos/NotchHostKit"], excludes: ["x/**"] }),
+      JSON.stringify({
+        rustNightly: "nightly-2026-12-20",
+        swiftPackages: ["hosts/macos/NotchHostKit"],
+        excludes: ["x/**"],
+        copyleftAllowed: { gpl: "Runs as a separate process." },
+      }),
     );
     expect(config).toEqual({
       rustNightly: "nightly-2026-12-20",
       swiftPackages: ["hosts/macos/NotchHostKit"],
       excludes: [...DEFAULT_EXCLUDES, "x/**"],
+      copyleftAllowed: { gpl: "Runs as a separate process." },
     });
   });
 
@@ -45,6 +51,12 @@ describe("loadConfig", () => {
     ['{"swiftPackages": "x"}', "swiftPackages must be an array of strings"],
     ['{"excludes": [1]}', "excludes must be an array of strings"],
     ['{"unknown": true}', "unknown field: unknown"],
+    ['{"copyleftAllowed": []}', "copyleftAllowed must map package names to a non-empty reason"],
+    ['{"copyleftAllowed": null}', "copyleftAllowed must map package names to a non-empty reason"],
+    ['{"copyleftAllowed": "x"}', "copyleftAllowed must map package names to a non-empty reason"],
+    ['{"copyleftAllowed": {"a": " "}}', "copyleftAllowed must map package names to a non-empty reason"],
+    ['{"copyleftAllowed": {"a": 1}}', "copyleftAllowed must map package names to a non-empty reason"],
+    ['{"copyleftAllowed": {"a": "ok", "b": ""}}', "copyleftAllowed must map package names to a non-empty reason"],
   ])("rejects %s", (text, message) => {
     expect(() => loadConfig(text)).toThrow(expect.objectContaining({ name: "ConfigError" }));
     expect(() => loadConfig(text)).toThrow(ConfigError);

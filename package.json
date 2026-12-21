@@ -1,6 +1,7 @@
 {
   "name": "notch",
   "private": true,
+  "license": "MIT OR Apache-2.0",
   "type": "module",
   "workspaces": [
     "tooling/*",

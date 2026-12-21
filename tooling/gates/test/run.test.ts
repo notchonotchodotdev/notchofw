@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.ts";
 import type { Linter } from "../src/lint.ts";
+import { NOTICES_FILE, renderNotices } from "../src/notices.ts";
 import { runCheck, runCoverage, runFormat, runPreCommit, runTests } from "../src/run.ts";
 import type { Suite } from "../src/suites.ts";
 import { fakePorts } from "./fakes.ts";
@@ -166,10 +167,13 @@ describe("runCheck", () => {
 
   it("uses the real linters by default", () => {
     const fake = fakePorts({ files: { "/repo/Cargo.toml": "" } });
+    fake.on((c) => c.args[0] === "metadata", { code: 0, stdout: '{"workspace_members":[],"packages":[],"resolve":{"nodes":[]}}' });
+    fake.files.set(`/repo/${NOTICES_FILE}`, renderNotices([], fake.ports));
     expect(runCheck({ root, config, ports: fake.ports })).toBe(0);
     expect(fake.commandLines()).toEqual([
       "taplo fmt --check Cargo.toml",
       "taplo lint Cargo.toml",
+      "cargo metadata --format-version 1 --locked",
       "cargo fmt --all --check",
       "cargo clippy --workspace --all-targets --quiet -- -D warnings",
     ]);

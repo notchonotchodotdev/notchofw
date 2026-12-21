@@ -4,6 +4,9 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
+import { loadConfig } from "../src/config.ts";
+import { createNodePorts } from "../src/node-ports.ts";
+import { collectNotices, NOTICES_FILE, renderNotices } from "../src/notices.ts";
 
 // Each fixture is a tiny real project. Its folder name has a space, and the gates run from an unrelated cwd.
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
@@ -91,6 +94,7 @@ describe("Rust gates", () => {
       "Cargo.toml":
         '[package]\nname = "fx"\nversion = "0.0.0"\nedition = "2024"\n\n# Standalone: the fixture lives inside the repository workspace folder.\n[workspace]\n',
       "src/lib.rs": lib,
+      [NOTICES_FILE]: renderNotices([], createNodePorts()),
     });
   const pick = "pub fn pick(a: bool) -> u8 {\n    if a { 1 } else { 2 }\n}\n";
   // rustfmt-clean, so the check gate fails only for the reason a test plants.
@@ -162,3 +166,22 @@ if (process.platform === "darwin")
       expect(gate("test", pkg(source, "@Test func bad() { #expect(pick(true) == 2) }"))).toBe(1);
     });
   });
+
+describe("third-party notices on real dependency trees", () => {
+  it("lists a crates.io dependency and npm packages found through Bun's symlinked store, with their licence texts", () => {
+    // The fixture sits inside the repository, so Node's lookup reaches the repository's node_modules, as a workspace would.
+    const root = fixture({
+      "Cargo.toml": '[workspace]\nresolver = "3"\nmembers = ["crates/*"]\n',
+      "crates/app/Cargo.toml": '[package]\nname = "app"\nversion = "0.1.0"\nedition = "2024"\n\n[dependencies]\nitoa = "1"\n',
+      "crates/app/src/lib.rs": "",
+      "package.json": '{ "private": true, "dependencies": { "vitest": "*" } }\n',
+    });
+    expect(spawnSync("cargo", ["generate-lockfile", "--quiet"], { cwd: root }).status).toBe(0);
+    const { text, problems } = collectNotices({ root, config: loadConfig(undefined), ports: createNodePorts(() => {}) });
+    expect(problems).toEqual([]);
+    expect(text).toMatch(/^itoa 1\.\d+\.\d+ \(crates\.io\)\nLicence: MIT OR Apache-2\.0\n\n--- LICENSE-APACHE ---\n/m);
+    expect(text).toMatch(/^vitest \d+\.\d+\.\d+ \(npm\)\nLicence: MIT\n\n--- LICENSE/m);
+    expect(text).toMatch(/^chai \d/m); // a dependency of vitest, inside Bun's .bun store
+    expect(text).not.toMatch(/^app /m);
+  }, 120_000);
+});

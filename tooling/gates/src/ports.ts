@@ -28,6 +28,8 @@ export interface Ports {
   /** File contents, or undefined if the file does not exist. */
   readText(path: string): string | undefined;
   exists(path: string): boolean;
+  /** The path with symlinks resolved (Bun links installed packages into node_modules). */
+  realPath(path: string): string;
   /** Files under root as forward-slash paths relative to root, skipping ignored folders; [] if root is missing. */
   listFiles(root: string): string[];
   /** Entry names in a directory, or [] if it does not exist. */

@@ -947,7 +947,7 @@ Benchmarks for tree validation and frame throughput run in CI on every pull requ
 - **Host app:** a `Notch-<version>.dmg`, Developer ID signed, notarized and stapled. A GitHub Actions macOS runner builds it when a `v*` tag is pushed.
 - **npm packages:** `@notch/sdk`, `@notch/test`, `@notch/cli` with the per-platform binaries, and `create-notch-app`. Published from CI with provenance. The scope name is confirmed as available before 1.0.
 - **Changelog:** generated from conventional commits.
-- **Third-party notices** for QuickJS, Lucide and the Rust and npm dependencies ship in the app and the packages.
+- **Third-party notices** for QuickJS, Lucide and the Rust and npm dependencies ship in the app and the packages. `THIRD_PARTY_NOTICES` is generated from the shipped (non-dev) Cargo and npm dependency trees by `bun run format`. `bun run check` fails when it is stale, or when a shipped dependency has no licence or only a copyleft one (GPL, LGPL, AGPL) and isn't listed with a reason under `copyleftAllowed` in `gates.config.json`. Notch itself is dual-licensed MIT OR Apache-2.0.
 
 ---
 
