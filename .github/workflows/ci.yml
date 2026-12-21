@@ -55,7 +55,12 @@ jobs:
           # Same versions the gates are verified with locally.
           tool: cargo-llvm-cov@0.9.4,taplo@0.10.0,shellcheck@0.12.0,shfmt@3.15.0
 
-      # actionlint has no install-action manifest; Go is preinstalled on every runner and verifies module checksums.
+      # actionlint has no install-action manifest; go install verifies module checksums.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+
       - name: Install actionlint
         run: |
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
