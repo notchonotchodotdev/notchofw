@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { matchesAny, relativeToRoot, toPosix } from "../src/paths.ts";
 
 describe("toPosix", () => {
-  it.skip("turns Windows separators into forward slashes", () => {
+  it("turns Windows separators into forward slashes", () => {
     expect(toPosix("a\\b\\c.ts")).toBe("a/b/c.ts");
   });
 });
