@@ -1,14 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.ts";
-import { biomeLinter, LINTERS, rustLinter, swiftLinter } from "../src/lint.ts";
+import { actionsLinter, biomeLinter, jsonConfigLinter, LINTERS, rustLinter, shellLinter, swiftLinter, tomlLinter } from "../src/lint.ts";
 import { fakePorts } from "./fakes.ts";
 
 const root = "/repo";
 const ctx = (fake: ReturnType<typeof fakePorts>, config = loadConfig(undefined)) => ({ root, config, ports: fake.ports });
 
 describe("LINTERS", () => {
-  it("lists Biome, Rust and Swift in that order", () => {
-    expect(LINTERS.map((l) => l.name)).toEqual(["biome", "rust", "swift"]);
+  it("covers every kind of source file, in this order", () => {
+    expect(LINTERS.map((l) => l.name)).toEqual(["biome", "toml", "shell", "actions", "json-config", "rust", "swift"]);
   });
 });
 
@@ -18,9 +18,21 @@ describe("biomeLinter", () => {
     expect(biomeLinter.skipReason(ctx(fakePorts({ files: { "/repo/biome.json": "{}" } })))).toBeNull();
   });
 
-  it("matches TypeScript, JavaScript and JSON files only", () => {
-    for (const path of ["a.ts", "b/c.tsx", "d.js", "e.mjs", "f.cjs", "g.json", "h.jsonc"]) expect(biomeLinter.matches(path)).toBe(true);
-    for (const path of ["a.rs", "b.swift", "c.md", "ts", "d.ts.snap"]) expect(biomeLinter.matches(path)).toBe(false);
+  it("matches TypeScript, JavaScript, JSON, Markdown and YAML files", () => {
+    for (const path of [
+      "a.ts",
+      "b/c.tsx",
+      "d.js",
+      "e.mjs",
+      "f.cjs",
+      "g.json",
+      "h.jsonc",
+      "README.md",
+      ".github/workflows/ci.yml",
+      "x.yaml",
+    ])
+      expect(biomeLinter.matches(path)).toBe(true);
+    for (const path of ["a.rs", "b.swift", "c.toml", "ts", "d.ts.snap", ".swift-format"]) expect(biomeLinter.matches(path)).toBe(false);
   });
 
   it("checks the whole repository with warnings as errors", () => {
@@ -102,5 +114,123 @@ describe("swiftLinter", () => {
     expect(swiftLinter.fix(ctx(fakePorts(), withPackages))).toEqual([
       ["xcrun", "swift-format", "format", "--in-place", "--recursive", "hosts/macos/Kit", "b c"],
     ]);
+  });
+});
+
+/** A repository holding `paths` (contents irrelevant unless given). */
+const repoWith = (...paths: string[]) => fakePorts({ files: Object.fromEntries(paths.map((p) => [`/repo/${p}`, ""])) });
+
+describe("tomlLinter", () => {
+  it("matches TOML files and is skipped when the repository has none", () => {
+    expect(tomlLinter.matches("Cargo.toml")).toBe(true);
+    expect(tomlLinter.matches("a/rust-toolchain.toml")).toBe(true);
+    expect(tomlLinter.matches("Cargo.lock")).toBe(false);
+    expect(tomlLinter.skipReason(ctx(repoWith("a.ts")))).toBe("no TOML files");
+    expect(tomlLinter.skipReason(ctx(repoWith("Cargo.toml")))).toBeNull();
+  });
+
+  it("format-checks and lints every TOML file, or only the given ones", () => {
+    const fake = repoWith("Cargo.toml", "crates/a b/Cargo.toml", "src/x.ts");
+    expect(tomlLinter.check(ctx(fake))).toEqual([
+      ["taplo", "fmt", "--check", "Cargo.toml", "crates/a b/Cargo.toml"],
+      ["taplo", "lint", "Cargo.toml", "crates/a b/Cargo.toml"],
+    ]);
+    expect(tomlLinter.check(ctx(fake), ["x.toml"])).toEqual([
+      ["taplo", "fmt", "--check", "x.toml"],
+      ["taplo", "lint", "x.toml"],
+    ]);
+  });
+
+  it("fixes by formatting every TOML file", () => {
+    expect(tomlLinter.fix(ctx(repoWith("Cargo.toml")))).toEqual([["taplo", "fmt", "Cargo.toml"]]);
+  });
+});
+
+describe("shellLinter", () => {
+  it("matches shell scripts and git hooks, and is skipped when there are none", () => {
+    for (const path of ["a.sh", "scripts/b.bash", ".githooks/pre-commit"]) expect(shellLinter.matches(path)).toBe(true);
+    for (const path of ["a.ts", "githooks/pre-commit", "a.shx"]) expect(shellLinter.matches(path)).toBe(false);
+    expect(shellLinter.skipReason(ctx(repoWith("a.ts")))).toBe("no shell scripts");
+    expect(shellLinter.skipReason(ctx(repoWith(".githooks/pre-commit")))).toBeNull();
+  });
+
+  it("runs shellcheck and a 2-space shfmt diff on every script, or only the given ones", () => {
+    expect(shellLinter.check(ctx(repoWith(".githooks/pre-commit", "a.ts")))).toEqual([
+      ["shellcheck", ".githooks/pre-commit"],
+      ["shfmt", "--diff", "--indent", "2", ".githooks/pre-commit"],
+    ]);
+    expect(shellLinter.check(ctx(repoWith()), ["b c.sh"])).toEqual([
+      ["shellcheck", "b c.sh"],
+      ["shfmt", "--diff", "--indent", "2", "b c.sh"],
+    ]);
+  });
+
+  it("fixes by rewriting every script with shfmt", () => {
+    expect(shellLinter.fix(ctx(repoWith("a.sh")))).toEqual([["shfmt", "--write", "--indent", "2", "a.sh"]]);
+  });
+});
+
+describe("actionsLinter", () => {
+  it("matches GitHub workflow files and is skipped when there are none", () => {
+    for (const path of [".github/workflows/ci.yml", ".github/workflows/release.yaml"]) expect(actionsLinter.matches(path)).toBe(true);
+    for (const path of ["ci.yml", ".github/dependabot.yml", "x/.github/workflows/ci.yml"]) expect(actionsLinter.matches(path)).toBe(false);
+    expect(actionsLinter.skipReason(ctx(repoWith("a.yml")))).toBe("no GitHub workflows");
+    expect(actionsLinter.skipReason(ctx(repoWith(".github/workflows/ci.yml")))).toBeNull();
+  });
+
+  it("runs actionlint on every workflow, or only the given ones", () => {
+    expect(actionsLinter.check(ctx(repoWith(".github/workflows/ci.yml")))).toEqual([["actionlint", ".github/workflows/ci.yml"]]);
+    expect(actionsLinter.check(ctx(repoWith()), [".github/workflows/x.yml"])).toEqual([["actionlint", ".github/workflows/x.yml"]]);
+  });
+
+  it("has nothing to fix automatically (Biome formats the YAML)", () => {
+    expect(actionsLinter.fix(ctx(repoWith()))).toEqual([]);
+  });
+});
+
+describe("jsonConfigLinter", () => {
+  const canonical = '{\n  "indentation": {\n    "spaces": 4\n  },\n  "lineLength": 140\n}\n';
+
+  it("matches JSON config files that have no .json extension", () => {
+    expect(jsonConfigLinter.matches(".swift-format")).toBe(true);
+    expect(jsonConfigLinter.matches("hosts/x/.swift-format")).toBe(true);
+    expect(jsonConfigLinter.matches(".swift-format.json")).toBe(false);
+    expect(jsonConfigLinter.skipReason(ctx(repoWith("a.ts")))).toBe("no extensionless JSON configs");
+    expect(jsonConfigLinter.skipReason(ctx(repoWith(".swift-format")))).toBeNull();
+  });
+
+  /** Run the linter's in-process steps against a fake repository. */
+  const run = (fake: ReturnType<typeof fakePorts>, steps: ReturnType<typeof jsonConfigLinter.check>) =>
+    steps.map((step) => (typeof step === "function" ? step(ctx(fake)) : step));
+
+  it("passes canonical 2-space JSON with a final newline", () => {
+    const fake = fakePorts({ files: { "/repo/.swift-format": canonical } });
+    expect(run(fake, jsonConfigLinter.check(ctx(fake)))).toEqual([true]);
+    expect(fake.logs).toEqual([]);
+  });
+
+  it("fails a file that is valid JSON but not canonically formatted, and names it", () => {
+    const fake = fakePorts({ files: { "/repo/.swift-format": '{"indentation":{"spaces":4},"lineLength":140}' } });
+    expect(run(fake, jsonConfigLinter.check(ctx(fake), [".swift-format"]))).toEqual([false]);
+    expect(fake.logs).toEqual(["✗ .swift-format is not formatted (2-space JSON, final newline)"]);
+  });
+
+  it("fails invalid JSON and a file that vanished, checking every file", () => {
+    const fake = fakePorts({ files: { "/repo/a/.swift-format": "{ nope" } });
+    expect(run(fake, jsonConfigLinter.check(ctx(fake), ["a/.swift-format", "gone/.swift-format"]))).toEqual([false]);
+    expect(fake.logs).toEqual(["✗ a/.swift-format is not valid JSON", "✗ gone/.swift-format could not be read"]);
+  });
+
+  it("fixes by rewriting files canonically, leaving invalid ones alone", () => {
+    const fake = fakePorts({ files: { "/repo/.swift-format": '{"lineLength":140}', "/repo/b/.swift-format": "{ nope" } });
+    expect(run(fake, jsonConfigLinter.fix(ctx(fake)))).toEqual([false]);
+    expect(fake.files.get("/repo/.swift-format")).toBe('{\n  "lineLength": 140\n}\n');
+    expect(fake.files.get("/repo/b/.swift-format")).toBe("{ nope");
+    expect(fake.logs).toEqual(["✗ b/.swift-format is not valid JSON"]);
+  });
+
+  it("succeeds fixing when every file is valid", () => {
+    const fake = fakePorts({ files: { "/repo/.swift-format": canonical } });
+    expect(run(fake, jsonConfigLinter.fix(ctx(fake)))).toEqual([true]);
   });
 });

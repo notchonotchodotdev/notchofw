@@ -1,7 +1,7 @@
 import { parseAllowlist, validateAllowlist } from "./allowlist.ts";
 import { evaluateCoverage, formatReport } from "./gate.ts";
 import { type CoverageReport, type LcovParseError, mergeCoverage, parseLcov } from "./lcov.ts";
-import { LINTERS, type Linter } from "./lint.ts";
+import { LINTERS, type Linter, type Step } from "./lint.ts";
 import { matchesAny } from "./paths.ts";
 import { findSkippedTests } from "./skipped.ts";
 import type { Context, Suite } from "./suites.ts";
@@ -79,7 +79,7 @@ export function runCheck(ctx: Context, linters: readonly Linter[] = LINTERS): nu
   if (errors.length === 0) ctx.ports.log("✓ coverage allowlist valid");
 
   if (ctx.ports.exists(`${ctx.root}/tsconfig.json`)) {
-    const [command = "", ...args] = ctx.ports.tsc;
+    const [command, ...args] = ctx.ports.tsc;
     if (ctx.ports.exec(command, [...args, "--noEmit", "-p", ctx.root], { cwd: ctx.root }).code === 0) ctx.ports.log("✓ typecheck passed");
     else fail("typecheck failed");
   }
@@ -141,9 +141,15 @@ function* applicableLinters(ctx: Context, linters: readonly Linter[], action: st
   }
 }
 
-/** Run every command from the root, even after a failure, so all problems show; true if all passed. */
-function runAll(ctx: Context, commands: readonly string[][]): boolean {
+/** Run every step from the root, even after a failure, so all problems show; true if all passed. */
+function runAll(ctx: Context, steps: readonly Step[]): boolean {
   let passed = true;
-  for (const [command = "", ...args] of commands) passed = ctx.ports.exec(command, args, { cwd: ctx.root }).code === 0 && passed;
+  for (const step of steps) {
+    if (typeof step === "function") passed = step(ctx) && passed;
+    else {
+      const [command, ...args] = step;
+      passed = ctx.ports.exec(command, args, { cwd: ctx.root }).code === 0 && passed;
+    }
+  }
   return passed;
 }

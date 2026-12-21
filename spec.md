@@ -43,28 +43,28 @@ The cost: plugins cannot draw arbitrary graphics. They compose the component set
 
 ### In scope
 
-| Area | 1.0.0 deliverable |
-|---|---|
-| macOS host | Production-quality app: notch panel, physical notch detection, island on displays without a notch, hover/click/hotkey expansion, animations, menu bar item, settings, plugin install, launch at login. Signed and notarized. |
-| Core runtime | Rust: state machine, presentation manager, permissions, plugin management, services, plugin sandbox. |
-| SDK | `@notch/sdk`: `definePlugin`, JSX runtime, components, hooks, stores, host APIs. |
-| Test harness | `@notch/test`: runs plugins in the **real** core and sandbox with virtual time. |
-| Simulator | Runs on macOS, Windows and Linux with the real core and sandbox; only the renderer differs. |
-| CLI | `notch dev`, `build`, `validate`, `test`, `pack`, `doctor`; `bunx create-notch-app` with templates. |
-| Plugin package | `.notchplugin` format, manifest schema v1, validation, install, update, uninstall. |
-| Sample app | **Focus**, a Pomodoro timer using most of the SDK; plus `hello-notch`. |
-| Docs | Getting started, SDK, components, manifest, permissions, presentation, publishing, architecture, ADRs. |
+| Area           | 1.0.0 deliverable                                                                                                                                                                                                            |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| macOS host     | Production-quality app: notch panel, physical notch detection, island on displays without a notch, hover/click/hotkey expansion, animations, menu bar item, settings, plugin install, launch at login. Signed and notarized. |
+| Core runtime   | Rust: state machine, presentation manager, permissions, plugin management, services, plugin sandbox.                                                                                                                         |
+| SDK            | `@notch/sdk`: `definePlugin`, JSX runtime, components, hooks, stores, host APIs.                                                                                                                                             |
+| Test harness   | `@notch/test`: runs plugins in the **real** core and sandbox with virtual time.                                                                                                                                              |
+| Simulator      | Runs on macOS, Windows and Linux with the real core and sandbox; only the renderer differs.                                                                                                                                  |
+| CLI            | `notch dev`, `build`, `validate`, `test`, `pack`, `doctor`; `bunx create-notch-app` with templates.                                                                                                                          |
+| Plugin package | `.notchplugin` format, manifest schema v1, validation, install, update, uninstall.                                                                                                                                           |
+| Sample app     | **Focus**, a Pomodoro timer using most of the SDK; plus `hello-notch`.                                                                                                                                                       |
+| Docs           | Getting started, SDK, components, manifest, permissions, presentation, publishing, architecture, ADRs.                                                                                                                       |
 
 ### Out of scope for 1.0.0 (planned)
 
-| Item | Target |
-|---|---|
-| Windows host (floating island) | 1.1 |
-| Linux host (floating island; GTK 4, Wayland layer-shell, X11) | 1.2 |
-| Auto-update of the host app | 1.1 |
-| Plugin signing and a plugin directory | 1.x |
-| Media (now playing) permission | 1.x |
-| `Canvas` component, `Intl` in the sandbox | 1.x |
+| Item                                                                                         | Target      |
+| -------------------------------------------------------------------------------------------- | ----------- |
+| Windows host (floating island)                                                               | 1.1         |
+| Linux host (floating island; GTK 4, Wayland layer-shell, X11)                                | 1.2         |
+| Auto-update of the host app                                                                  | 1.1         |
+| Plugin signing and a plugin directory                                                        | 1.x         |
+| Media (now playing) permission                                                               | 1.x         |
+| `Canvas` component, `Intl` in the sandbox                                                    | 1.x         |
 | Marketplace, accounts, sync, AI features, plugin-to-plugin communication, native plugin code | Not planned |
 
 Adding the Windows and Linux hosts must not change the plugin API, the protocol, or the package format (§21).
@@ -95,18 +95,18 @@ These apply to every line of code in the repository.
 
 Ports in the core:
 
-| Port | Real adapter | Fake for tests |
-|---|---|---|
-| `Clock` (monotonic + wall) | system clock | virtual clock |
-| `Scheduler` | tokio timers on the core | virtual scheduler driven by the virtual clock |
-| `ScriptEngine` | QuickJS (`rquickjs`) | scripted fake engine |
-| `HttpClient` + `Resolver` | `reqwest` + filtering resolver | in-memory responses |
-| `KvStore` | files, atomic writes | in-memory map |
-| `PackageArchive` | zip reader | in-memory archive |
-| `SettingsRepo` | JSON file | in-memory |
-| `IdGenerator` | counter / random | deterministic sequence |
-| `Logger` | `tracing` | capturing logger |
-| Host ports (§6) | macOS host, simulator | recording fakes |
+| Port                       | Real adapter                   | Fake for tests                                |
+| -------------------------- | ------------------------------ | --------------------------------------------- |
+| `Clock` (monotonic + wall) | system clock                   | virtual clock                                 |
+| `Scheduler`                | tokio timers on the core       | virtual scheduler driven by the virtual clock |
+| `ScriptEngine`             | QuickJS (`rquickjs`)           | scripted fake engine                          |
+| `HttpClient` + `Resolver`  | `reqwest` + filtering resolver | in-memory responses                           |
+| `KvStore`                  | files, atomic writes           | in-memory map                                 |
+| `PackageArchive`           | zip reader                     | in-memory archive                             |
+| `SettingsRepo`             | JSON file                      | in-memory                                     |
+| `IdGenerator`              | counter / random               | deterministic sequence                        |
+| `Logger`                   | `tracing`                      | capturing logger                              |
+| Host ports (§6)            | macOS host, simulator          | recording fakes                               |
 
 ### 3.3 Humble native layer
 
@@ -146,22 +146,22 @@ Significant decisions are written as short ADRs in `docs/adr/`. Spikes (§24) en
 
 ## 4. Technology stack
 
-| Layer | Technology |
-|---|---|
-| Core runtime | Rust stable (pinned in `rust-toolchain.toml`); nightly only for the branch-coverage job |
-| Plugin sandbox | QuickJS via `rquickjs`, one runtime per plugin, one thread per plugin |
-| macOS host | Swift 6, SwiftUI (rendering), AppKit (panel, app shell) |
-| Core ↔ macOS host | UniFFI-generated Swift bindings over a static library, in process |
-| Core ↔ simulator and test harness | JSON over WebSocket (simulator) or stdio (tests), protocol v1 |
-| Shared types | Rust is the source of truth; TypeScript via `ts-rs`; JSON Schema via `schemars` |
-| SDK, CLI front end, simulator UI | TypeScript; Bun for package management and bundling |
-| TS test runner | Vitest with V8 coverage (line + branch); Node LTS for running it |
-| Rust tests and coverage | `cargo test`, `cargo-llvm-cov` (branch coverage on nightly), `proptest`, `cargo-mutants`, `cargo-fuzz` |
-| TS mutation testing | Stryker |
-| Swift tests and coverage | Swift Testing, `xccov`, `swift-snapshot-testing` |
-| Simulator end-to-end | Playwright |
-| Lint and format | Biome (TS, incl. rules of hooks), `rustfmt` + `clippy -D warnings`, `swift-format` |
-| CI | GitHub Actions on Linux, Windows and macOS runners |
+| Layer                             | Technology                                                                                             |
+| --------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| Core runtime                      | Rust stable (pinned in `rust-toolchain.toml`); nightly only for the branch-coverage job                |
+| Plugin sandbox                    | QuickJS via `rquickjs`, one runtime per plugin, one thread per plugin                                  |
+| macOS host                        | Swift 6, SwiftUI (rendering), AppKit (panel, app shell)                                                |
+| Core ↔ macOS host                 | UniFFI-generated Swift bindings over a static library, in process                                      |
+| Core ↔ simulator and test harness | JSON over WebSocket (simulator) or stdio (tests), protocol v1                                          |
+| Shared types                      | Rust is the source of truth; TypeScript via `ts-rs`; JSON Schema via `schemars`                        |
+| SDK, CLI front end, simulator UI  | TypeScript; Bun for package management and bundling                                                    |
+| TS test runner                    | Vitest with V8 coverage (line + branch); Node LTS for running it                                       |
+| Rust tests and coverage           | `cargo test`, `cargo-llvm-cov` (branch coverage on nightly), `proptest`, `cargo-mutants`, `cargo-fuzz` |
+| TS mutation testing               | Stryker                                                                                                |
+| Swift tests and coverage          | Swift Testing, `xccov`, `swift-snapshot-testing`                                                       |
+| Simulator end-to-end              | Playwright                                                                                             |
+| Lint and format                   | Biome (TS, incl. rules of hooks), `rustfmt` + `clippy -D warnings`, `swift-format`                     |
+| CI                                | GitHub Actions on Linux, Windows and macOS runners                                                     |
 
 Plugin authors need only Bun. Contributors to this repository need Bun, Node LTS, Rust and, for the Mac app, Xcode.
 
@@ -276,20 +276,20 @@ pub struct DisplayInfo {
 
 ## 7. Core modules
 
-| Module | Responsibility |
-|---|---|
-| `state` | Pure state machine `(state, event, now) -> (state, effects)` |
-| `geometry` | Frames for compact, peek and expanded from `DisplayInfo` and sizes |
-| `presentation` | Active plugins, priority, slot ownership, pages, alerts |
-| `permissions` | Grants, checks, user-gesture window, prompts |
-| `package` | Read and verify `.notchplugin` archives |
-| `manifest` | Validate manifest schema v1 |
-| `installer` | Install, update, uninstall |
-| `registry` | Installed and enabled plugins, crash state |
-| `lifecycle` | Start/stop sandboxes, restart with backoff |
-| `services` | Storage, network, timers, clipboard, openUrl on behalf of plugins |
-| `settings` | User settings with schema version and migrations |
-| `actor` | Inbox, effect interpreter, wiring of the above (composition root) |
+| Module         | Responsibility                                                     |
+| -------------- | ------------------------------------------------------------------ |
+| `state`        | Pure state machine `(state, event, now) -> (state, effects)`       |
+| `geometry`     | Frames for compact, peek and expanded from `DisplayInfo` and sizes |
+| `presentation` | Active plugins, priority, slot ownership, pages, alerts            |
+| `permissions`  | Grants, checks, user-gesture window, prompts                       |
+| `package`      | Read and verify `.notchplugin` archives                            |
+| `manifest`     | Validate manifest schema v1                                        |
+| `installer`    | Install, update, uninstall                                         |
+| `registry`     | Installed and enabled plugins, crash state                         |
+| `lifecycle`    | Start/stop sandboxes, restart with backoff                         |
+| `services`     | Storage, network, timers, clipboard, openUrl on behalf of plugins  |
+| `settings`     | User settings with schema version and migrations                   |
+| `actor`        | Inbox, effect interpreter, wiring of the above (composition root)  |
 
 ---
 
@@ -297,14 +297,14 @@ pub struct DisplayInfo {
 
 ### 8.1 States
 
-| Internal state | Public (`useNotchState`) | Meaning |
-|---|---|---|
-| `Hidden` | `"hidden"` | Nothing shown. |
-| `Idle` | `"compact"` | Compact notch, with owner's compact content if any. |
-| `Peek` | `"peek"` | Pointer over the notch; slight growth. |
-| `Expanding` | `"expanded"` | Animating to the expanded frame. |
-| `Expanded` | `"expanded"` | Expanded panel visible. `focused` flag set if keyboard focus is in it. |
-| `Collapsing` | `"compact"` | Animating back to compact. |
+| Internal state | Public (`useNotchState`) | Meaning                                                                |
+| -------------- | ------------------------ | ---------------------------------------------------------------------- |
+| `Hidden`       | `"hidden"`               | Nothing shown.                                                         |
+| `Idle`         | `"compact"`              | Compact notch, with owner's compact content if any.                    |
+| `Peek`         | `"peek"`                 | Pointer over the notch; slight growth.                                 |
+| `Expanding`    | `"expanded"`             | Animating to the expanded frame.                                       |
+| `Expanded`     | `"expanded"`             | Expanded panel visible. `focused` flag set if keyboard focus is in it. |
+| `Collapsing`   | `"compact"`              | Animating back to compact.                                             |
 
 Every state also carries `openedBy: user | alert` when expanding or expanded.
 
@@ -317,28 +317,28 @@ Every state also carries `openedBy: user | alert` when expanding or expanded.
 
 ### 8.3 Transitions
 
-| From | Event | To | Notes |
-|---|---|---|---|
-| `Idle` | pointer enters notch shape | `Peek` | Starts `hoverDelay` timer |
-| `Peek` | pointer exits | `Idle` | Cancels timer |
-| `Peek` | `hoverDelay` elapsed, or click | `Expanding` (user) | Only if at least one page exists (§9.2); else stays `Peek` |
-| `Idle`, `Peek`, `Hidden` | hotkey | `Expanding` (user, focused) | Works over full screen |
-| `Idle`, `Peek` | alert granted (§9.4) | `Expanding` (alert) | |
-| `Expanding` | `AnimationSettled` | `Expanded` | |
-| `Expanding`, `Expanded` | collapse trigger (below) | `Collapsing` | |
-| `Expanding` | pointer exits | `Expanding` | Collapse timer starts once `Expanded` if pointer still outside |
-| `Expanded` | pointer outside for `collapseDelay`, not focused | `Collapsing` | |
-| `Expanded` | `Esc` (focused only), click outside, focus lost, `notch.collapse()` by visible plugin | `Collapsing` | |
-| `Expanded` (alert) | alert duration elapsed, pointer outside | `Collapsing` | Pointer inside converts it to a user-opened panel |
-| `Expanded` | visible plugin crashes, unloads or is disabled | `Expanded` on next page, or `Collapsing` if none | |
-| `Collapsing` | `AnimationSettled` | `Idle` | |
-| `Collapsing` | pointer enters | `Expanding` (user) | |
-| any | displays changed | same state | Geometry recomputed; if the notch display vanished, move to fallback display |
-| any visible | will-sleep or screen-locked | `Idle` / `Hidden` | No animation |
-| `Hidden` | did-wake / unlocked | `Idle` | Pending timers re-evaluated against the clocks |
-| any visible | full-screen app frontmost (setting on) | `Hidden` | |
-| `Hidden` | full screen ends | `Idle` | |
-| any | shutdown | `Hidden` | Plugins get `onUnload` (1 s timeout) |
+| From                     | Event                                                                                 | To                                               | Notes                                                                        |
+| ------------------------ | ------------------------------------------------------------------------------------- | ------------------------------------------------ | ---------------------------------------------------------------------------- |
+| `Idle`                   | pointer enters notch shape                                                            | `Peek`                                           | Starts `hoverDelay` timer                                                    |
+| `Peek`                   | pointer exits                                                                         | `Idle`                                           | Cancels timer                                                                |
+| `Peek`                   | `hoverDelay` elapsed, or click                                                        | `Expanding` (user)                               | Only if at least one page exists (§9.2); else stays `Peek`                   |
+| `Idle`, `Peek`, `Hidden` | hotkey                                                                                | `Expanding` (user, focused)                      | Works over full screen                                                       |
+| `Idle`, `Peek`           | alert granted (§9.4)                                                                  | `Expanding` (alert)                              |                                                                              |
+| `Expanding`              | `AnimationSettled`                                                                    | `Expanded`                                       |                                                                              |
+| `Expanding`, `Expanded`  | collapse trigger (below)                                                              | `Collapsing`                                     |                                                                              |
+| `Expanding`              | pointer exits                                                                         | `Expanding`                                      | Collapse timer starts once `Expanded` if pointer still outside               |
+| `Expanded`               | pointer outside for `collapseDelay`, not focused                                      | `Collapsing`                                     |                                                                              |
+| `Expanded`               | `Esc` (focused only), click outside, focus lost, `notch.collapse()` by visible plugin | `Collapsing`                                     |                                                                              |
+| `Expanded` (alert)       | alert duration elapsed, pointer outside                                               | `Collapsing`                                     | Pointer inside converts it to a user-opened panel                            |
+| `Expanded`               | visible plugin crashes, unloads or is disabled                                        | `Expanded` on next page, or `Collapsing` if none |                                                                              |
+| `Collapsing`             | `AnimationSettled`                                                                    | `Idle`                                           |                                                                              |
+| `Collapsing`             | pointer enters                                                                        | `Expanding` (user)                               |                                                                              |
+| any                      | displays changed                                                                      | same state                                       | Geometry recomputed; if the notch display vanished, move to fallback display |
+| any visible              | will-sleep or screen-locked                                                           | `Idle` / `Hidden`                                | No animation                                                                 |
+| `Hidden`                 | did-wake / unlocked                                                                   | `Idle`                                           | Pending timers re-evaluated against the clocks                               |
+| any visible              | full-screen app frontmost (setting on)                                                | `Hidden`                                         |                                                                              |
+| `Hidden`                 | full screen ends                                                                      | `Idle`                                           |                                                                              |
+| any                      | shutdown                                                                              | `Hidden`                                         | Plugins get `onUnload` (1 s timeout)                                         |
 
 Rules:
 
@@ -353,11 +353,11 @@ Rules:
 
 ### 9.1 Slots
 
-| Slot | Where | Size |
-|---|---|---|
-| `compactLeading` | Left of the notch | notch height × up to `compactWidth` (default 80 pt, max 120 pt) |
-| `compactTrailing` | Right of the notch | same |
-| `expanded` | The expanded panel | plugin's `expandedSize`, clamped to 640 × 360 pt, min 200 × 60 pt |
+| Slot              | Where              | Size                                                              |
+| ----------------- | ------------------ | ----------------------------------------------------------------- |
+| `compactLeading`  | Left of the notch  | notch height × up to `compactWidth` (default 80 pt, max 120 pt)   |
+| `compactTrailing` | Right of the notch | same                                                              |
+| `expanded`        | The expanded panel | plugin's `expandedSize`, clamped to 640 × 360 pt, min 200 × 60 pt |
 
 On displays without a notch, the island is drawn at the top centre with the same slots. When no plugin is active, nothing is drawn beside the notch and the menu bar underneath stays fully clickable.
 
@@ -415,8 +415,8 @@ The expanded panel holds **pages**: one per enabled plugin that has an `expanded
 type Node = {
   type: ComponentType;
   key?: string;
-  props: Props;                          // typed per component
-  handlers?: Record<string, HandlerId>;  // only on interactive components
+  props: Props; // typed per component
+  handlers?: Record<string, HandlerId>; // only on interactive components
   children?: Node[];
 };
 type RenderFrame = { seq: number; plugin: string; revision: number; slots: Partial<Record<Slot, Node | null>> };
@@ -426,15 +426,15 @@ type RenderFrame = { seq: number; plugin: string; revision: number; slots: Parti
 
 The core validates every tree before forwarding it:
 
-| Rule | On violation |
-|---|---|
-| Unknown component type or unknown prop (from a newer SDK) | Dropped with a dev warning (forward compatibility) |
-| Invalid value for a known prop (wrong type, out of range, NaN, Infinity) | Frame rejected; `plugin.error`; last good tree stays |
-| > 2,000 nodes, depth > 32, string prop > 4 KB, frame > 256 KB | Frame rejected |
-| Handler on a non-interactive component | Frame rejected |
-| Duplicate sibling keys | Dev: frame rejected with the node path. Production: index used as fallback |
-| Component not allowed in the slot (§10.5) | Frame rejected |
-| > 60 frames per second | Coalesced to the latest |
+| Rule                                                                     | On violation                                                               |
+| ------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
+| Unknown component type or unknown prop (from a newer SDK)                | Dropped with a dev warning (forward compatibility)                         |
+| Invalid value for a known prop (wrong type, out of range, NaN, Infinity) | Frame rejected; `plugin.error`; last good tree stays                       |
+| > 2,000 nodes, depth > 32, string prop > 4 KB, frame > 256 KB            | Frame rejected                                                             |
+| Handler on a non-interactive component                                   | Frame rejected                                                             |
+| Duplicate sibling keys                                                   | Dev: frame rejected with the node path. Production: index used as fallback |
+| Component not allowed in the slot (§10.5)                                | Frame rejected                                                             |
+| > 60 frames per second                                                   | Coalesced to the latest                                                    |
 
 Errors carry the node path (`expanded > Stack[0] > Button[2].label`) and prop name.
 
@@ -457,23 +457,23 @@ Adding a component means adding one enum variant and one renderer entry per host
 
 ### 10.5 Components (1.0)
 
-| Component | Key props | Slots |
-|---|---|---|
-| `Stack` | `direction`, `spacing`, `align`, `justify` | all |
-| `Overlay` | `align` | all |
-| `Spacer` | `minLength` | all |
-| `Divider` | | expanded |
-| `Text` | `value`, `style`, `color`, `lines`, `weight` | all |
-| `DateText` | `date?` (epoch ms), `style` (`clock`, `time`, `timer`, `relative`), `countsDown?` | all |
-| `Icon` | `name`, `size`, `color` | all |
-| `Image` | `src`, `width`, `height`, `fit`, `radius` | all |
-| `Button` | `label?`, `icon?`, `variant`, `onPress` | expanded |
-| `Toggle` | `value`, `label`, `onChange` | expanded |
-| `Slider` | `value`, `min`, `max`, `step`, `onChange`, `onCommit` | expanded |
-| `ProgressBar` | `value` (0–1, or `null` for indeterminate), `color` | all |
-| `ProgressRing` | `value`, `size`, `lineWidth`, `color` | all |
-| `TextField` | `value`, `placeholder`, `onChange`, `onSubmit` | expanded |
-| `List` | children | expanded |
+| Component      | Key props                                                                         | Slots    |
+| -------------- | --------------------------------------------------------------------------------- | -------- |
+| `Stack`        | `direction`, `spacing`, `align`, `justify`                                        | all      |
+| `Overlay`      | `align`                                                                           | all      |
+| `Spacer`       | `minLength`                                                                       | all      |
+| `Divider`      |                                                                                   | expanded |
+| `Text`         | `value`, `style`, `color`, `lines`, `weight`                                      | all      |
+| `DateText`     | `date?` (epoch ms), `style` (`clock`, `time`, `timer`, `relative`), `countsDown?` | all      |
+| `Icon`         | `name`, `size`, `color`                                                           | all      |
+| `Image`        | `src`, `width`, `height`, `fit`, `radius`                                         | all      |
+| `Button`       | `label?`, `icon?`, `variant`, `onPress`                                           | expanded |
+| `Toggle`       | `value`, `label`, `onChange`                                                      | expanded |
+| `Slider`       | `value`, `min`, `max`, `step`, `onChange`, `onCommit`                             | expanded |
+| `ProgressBar`  | `value` (0–1, or `null` for indeterminate), `color`                               | all      |
+| `ProgressRing` | `value`, `size`, `lineWidth`, `color`                                             | all      |
+| `TextField`    | `value`, `placeholder`, `onChange`, `onSubmit`                                    | expanded |
+| `List`         | children                                                                          | expanded |
 
 Rules for specific components:
 
@@ -502,10 +502,7 @@ Every interactive component takes `accessibilityLabel`. Every component takes `a
 
 ```tsx
 /** @jsxImportSource @notch/sdk */
-import {
-  definePlugin, store, useStore, notch,
-  Stack, Spacer, Text, DateText, Icon, Button, ProgressRing,
-} from "@notch/sdk";
+import { definePlugin, store, useStore, notch, Stack, Spacer, Text, DateText, Icon, Button, ProgressRing } from "@notch/sdk";
 
 const endsAt = store<number | null>(null, { key: "endsAt" });
 
@@ -557,8 +554,8 @@ interface PluginDefinition {
   expanded?: Component;
   expandedSize?: { width: number; height: number };
 
-  onLoad?(ctx: PluginContext): void | Promise<void>;   // 5 s timeout
-  onUnload?(): void | Promise<void>;                   // 1 s timeout
+  onLoad?(ctx: PluginContext): void | Promise<void>; // 5 s timeout
+  onUnload?(): void | Promise<void>; // 1 s timeout
   onExpand?(): void;
   onCollapse?(): void;
 }
@@ -568,7 +565,7 @@ interface PluginContext {
   sdkVersion: string;
   hostVersion: string;
   platform: "macos" | "windows" | "linux" | "simulator" | "test";
-  supports(feature: string): boolean;   // feature detection; do not compare versions
+  supports(feature: string): boolean; // feature detection; do not compare versions
 }
 ```
 
@@ -576,21 +573,21 @@ interface PluginContext {
 
 All durations are in milliseconds. All dates are epoch milliseconds.
 
-| API | Permission | Notes |
-|---|---|---|
-| `notch.setActive(active)` | — | §9.3 |
-| `notch.expand({ duration? })` → `Promise<boolean>` | `notch.alert` | §9.4 |
-| `notch.collapse()` | — | Only if this plugin's page is visible |
-| `notch.setExpandedSize({ width, height })` | — | Animated; clamped |
-| `useNotchState()` | — | `"hidden" \| "compact" \| "peek" \| "expanded"` |
-| `useDisplay()` | — | Size, scale, `hasNotch` |
-| `storage.get(key)` (sync), `set`, `delete`, `keys` | `storage` | §11.5 |
-| `fetch(input, init)` | `network` | §13.3 |
-| `clipboard.readText()` | `clipboard.read` | User gesture required |
-| `clipboard.writeText(text)` | `clipboard.write` | User gesture required |
-| `openUrl(url)` | `openUrl` | User gesture required; `https:` and `mailto:` only |
-| `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask` | — | 0 ms allowed (next task); max 100 live timers per plugin |
-| `console.*` | — | Dev console and host log |
+| API                                                                            | Permission        | Notes                                                    |
+| ------------------------------------------------------------------------------ | ----------------- | -------------------------------------------------------- |
+| `notch.setActive(active)`                                                      | —                 | §9.3                                                     |
+| `notch.expand({ duration? })` → `Promise<boolean>`                             | `notch.alert`     | §9.4                                                     |
+| `notch.collapse()`                                                             | —                 | Only if this plugin's page is visible                    |
+| `notch.setExpandedSize({ width, height })`                                     | —                 | Animated; clamped                                        |
+| `useNotchState()`                                                              | —                 | `"hidden" \| "compact" \| "peek" \| "expanded"`          |
+| `useDisplay()`                                                                 | —                 | Size, scale, `hasNotch`                                  |
+| `storage.get(key)` (sync), `set`, `delete`, `keys`                             | `storage`         | §11.5                                                    |
+| `fetch(input, init)`                                                           | `network`         | §13.3                                                    |
+| `clipboard.readText()`                                                         | `clipboard.read`  | User gesture required                                    |
+| `clipboard.writeText(text)`                                                    | `clipboard.write` | User gesture required                                    |
+| `openUrl(url)`                                                                 | `openUrl`         | User gesture required; `https:` and `mailto:` only       |
+| `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask` | —                 | 0 ms allowed (next task); max 100 live timers per plugin |
+| `console.*`                                                                    | —                 | Dev console and host log                                 |
 
 Errors:
 
@@ -664,17 +661,17 @@ Archive rules, checked by the core on install:
 }
 ```
 
-| Field | Rule |
-|---|---|
-| `id` | Lowercase reverse-DNS, ≥ 3 segments, ≤ 128 chars, `^[a-z0-9-]+(\.[a-z0-9-]+){2,}$`. Reserved prefixes rejected: `dev.notch.`, `com.apple.`. |
-| `name` | 1–40 characters |
-| `version` | Semver; pre-releases allowed |
-| `category` | `alert` (requires `notch.alert`), `media`, `progress`, `widget`, `ambient` |
-| `presentation` | `persistent` or `on-demand` |
-| `engines.notch` | Semver range, checked at install **and** load. Pre-release hosts match ranges that include pre-releases. |
-| `permissions` | Subset of §13.1, no duplicates |
+| Field           | Rule                                                                                                                                                                                       |
+| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `id`            | Lowercase reverse-DNS, ≥ 3 segments, ≤ 128 chars, `^[a-z0-9-]+(\.[a-z0-9-]+){2,}$`. Reserved prefixes rejected: `dev.notch.`, `com.apple.`.                                                |
+| `name`          | 1–40 characters                                                                                                                                                                            |
+| `version`       | Semver; pre-releases allowed                                                                                                                                                               |
+| `category`      | `alert` (requires `notch.alert`), `media`, `progress`, `widget`, `ambient`                                                                                                                 |
+| `presentation`  | `persistent` or `on-demand`                                                                                                                                                                |
+| `engines.notch` | Semver range, checked at install **and** load. Pre-release hosts match ranges that include pre-releases.                                                                                   |
+| `permissions`   | Subset of §13.1, no duplicates                                                                                                                                                             |
 | `network.hosts` | Required and non-empty if `network` is requested. Lowercase hostnames, optional single leading `*.` (matches subdomains, not the apex). No IPs, ports, schemes or paths. IDNs in punycode. |
-| `build` | Written by `notch build` (`sdk`, `abi`); authors do not write it |
+| `build`         | Written by `notch build` (`sdk`, `abi`); authors do not write it                                                                                                                           |
 
 Validation runs in `notch validate`, `notch pack`, and in the host at install. The host never trusts a pre-validated package.
 
@@ -751,7 +748,7 @@ UniFFI exposes the `Core` and `HostEvent` types and the host port callback inter
 ```ts
 interface Envelope<T = unknown> {
   v: 1;
-  id?: string;          // requests and their responses
+  id?: string; // requests and their responses
   type: string;
   payload: T;
 }
@@ -845,19 +842,19 @@ macOS 14 or later, Apple silicon and Intel (universal binary).
 
 ## 17. Testing
 
-| Layer | How | Gate |
-|---|---|---|
-| Rust core, protocol, sandbox | `cargo test`, table tests, `proptest`, contract tests per port | 100 % line + branch |
-| Concurrency | Deterministic actor tests with fakes. A deadlock test with a blocking fake host. `loom`/`shuttle` for the inbox and frame sequencing. | Pass |
-| Fuzzing | `cargo-fuzz` on the tree validator, manifest validator, zip reader and envelope parser | Nightly, 10 min each, no crashes |
-| Mutation | `cargo-mutants` on core logic, Stryker on SDK runtime | Nightly, score ≥ 90 % |
-| SDK | Vitest on the JSX runtime, hooks and stores. The same suite also runs inside QuickJS. | 100 % line + branch |
-| Plugins (`@notch/test`) | Runs against the real core + sandbox through `notch test-host` over stdio, with virtual time | — |
-| Simulator | Vitest for logic; Playwright for flows and visual snapshots | 100 % on logic modules |
-| Renderer parity | One fixture corpus of trees → web snapshots (Playwright) and SwiftUI snapshots (`swift-snapshot-testing`) | Diffs reviewed |
-| macOS `NotchHostKit` | Swift Testing, with fixture displays (CI runners have no notch) | 100 % line |
-| macOS adapters | Snapshot tests + manual QA checklist on hardware | Allowlisted |
-| Security suite | Plugin escape attempts (§13), zip attacks, fetch attacks, dev-socket attacks | Pass |
+| Layer                        | How                                                                                                                                   | Gate                             |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------- |
+| Rust core, protocol, sandbox | `cargo test`, table tests, `proptest`, contract tests per port                                                                        | 100 % line + branch              |
+| Concurrency                  | Deterministic actor tests with fakes. A deadlock test with a blocking fake host. `loom`/`shuttle` for the inbox and frame sequencing. | Pass                             |
+| Fuzzing                      | `cargo-fuzz` on the tree validator, manifest validator, zip reader and envelope parser                                                | Nightly, 10 min each, no crashes |
+| Mutation                     | `cargo-mutants` on core logic, Stryker on SDK runtime                                                                                 | Nightly, score ≥ 90 %            |
+| SDK                          | Vitest on the JSX runtime, hooks and stores. The same suite also runs inside QuickJS.                                                 | 100 % line + branch              |
+| Plugins (`@notch/test`)      | Runs against the real core + sandbox through `notch test-host` over stdio, with virtual time                                          | —                                |
+| Simulator                    | Vitest for logic; Playwright for flows and visual snapshots                                                                           | 100 % on logic modules           |
+| Renderer parity              | One fixture corpus of trees → web snapshots (Playwright) and SwiftUI snapshots (`swift-snapshot-testing`)                             | Diffs reviewed                   |
+| macOS `NotchHostKit`         | Swift Testing, with fixture displays (CI runners have no notch)                                                                       | 100 % line                       |
+| macOS adapters               | Snapshot tests + manual QA checklist on hardware                                                                                      | Allowlisted                      |
+| Security suite               | Plugin escape attempts (§13), zip attacks, fetch attacks, dev-socket attacks                                                          | Pass                             |
 
 **CI.** Rust, SDK, CLI and simulator tests run on Linux, Windows and macOS. Playwright runs on all three. The macOS host build, its tests, signing and notarization run on macOS only.
 
@@ -919,15 +916,15 @@ my-plugin/
 
 ## 20. Performance budgets
 
-| Metric | Budget |
-|---|---|
-| Host idle CPU (no active plugins) | < 0.5 % |
-| Host memory with Focus loaded | < 60 MB |
-| Per-plugin sandbox memory, typical | < 8 MB |
-| Core event to host frame (p99) | < 4 ms |
-| Hover dwell end → animation start | < 16 ms |
-| Animation | No dropped frames at 120 Hz on M1 Pro or newer |
-| App launch → notch visible | < 500 ms |
+| Metric                             | Budget                                         |
+| ---------------------------------- | ---------------------------------------------- |
+| Host idle CPU (no active plugins)  | < 0.5 %                                        |
+| Host memory with Focus loaded      | < 60 MB                                        |
+| Per-plugin sandbox memory, typical | < 8 MB                                         |
+| Core event to host frame (p99)     | < 4 ms                                         |
+| Hover dwell end → animation start  | < 16 ms                                        |
+| Animation                          | No dropped frames at 120 Hz on M1 Pro or newer |
+| App launch → notch visible         | < 500 ms                                       |
 
 Benchmarks for tree validation and frame throughput run in CI. A regression of more than 10 % fails.
 
@@ -975,42 +972,44 @@ Benchmarks for tree validation and frame throughput run in CI. A regression of m
 
 Spikes are time-boxed (≤ 2 days each) throwaway experiments. Each ends in an ADR. They are exempt from coverage; their findings become tickets with tests.
 
-| Spike | Question |
-|---|---|
-| S-1 | Click-through and hover for a `.statusBar` NSPanel in the App Sandbox: global mouse monitor vs. tracking areas vs. hit testing; behaviour with fast move-and-click. |
-| S-2 | Detecting a frontmost full-screen app reliably without extra permissions. |
-| S-3 | Timer accuracy for an `LSUIElement` app under App Nap and after sleep. |
-| S-4 | `rquickjs`: one runtime per thread, interrupt handler for CPU limits across the job loop, memory and stack limits, disabling `eval`/`Function`. |
-| S-5 | UniFFI bindings with Swift 6 strict concurrency, async callback ports, panic behaviour across FFI. |
-| S-6 | Carbon hotkey registration in the App Sandbox on the current macOS. |
+| Spike | Question                                                                                                                                                            |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| S-1   | Click-through and hover for a `.statusBar` NSPanel in the App Sandbox: global mouse monitor vs. tracking areas vs. hit testing; behaviour with fast move-and-click. |
+| S-2   | Detecting a frontmost full-screen app reliably without extra permissions.                                                                                           |
+| S-3   | Timer accuracy for an `LSUIElement` app under App Nap and after sleep.                                                                                              |
+| S-4   | `rquickjs`: one runtime per thread, interrupt handler for CPU limits across the job loop, memory and stack limits, disabling `eval`/`Function`.                     |
+| S-5   | UniFFI bindings with Swift 6 strict concurrency, async callback ports, panic behaviour across FFI.                                                                  |
+| S-6   | Carbon hotkey registration in the App Sandbox on the current macOS.                                                                                                 |
 
 ---
 
 ## 25. Decisions
 
-| Decision | Choice | Why |
-|---|---|---|
-| UI approach | Plugins describe a tree; the host draws natively | Polish, safety, portability |
-| Plugin language | TypeScript + JSX | Large developer base; typed API |
-| Plugin runtime | QuickJS, one thread per plugin | Small, embeddable, easy to limit; isolates slow plugins |
-| Core shape | A single actor with ports | No locks, no deadlocks; fully testable with fakes |
-| Not React | Own JSX runtime and hooks | Tree output is tiny; React's renderer isn't needed |
-| macOS rendering | SwiftUI behind a pure `NotchHostKit` | Native look; testable logic |
-| Core ↔ Swift | UniFFI | Typed, generated |
-| Test harness | Real core + sandbox via `notch test-host` | No second implementation that drifts |
-| TS test runner | Vitest | Branch coverage, which Bun's built-in coverage lacks |
-| Simulator renderer | Web | Runs everywhere with only the CLI |
+| Decision           | Choice                                           | Why                                                     |
+| ------------------ | ------------------------------------------------ | ------------------------------------------------------- |
+| UI approach        | Plugins describe a tree; the host draws natively | Polish, safety, portability                             |
+| Plugin language    | TypeScript + JSX                                 | Large developer base; typed API                         |
+| Plugin runtime     | QuickJS, one thread per plugin                   | Small, embeddable, easy to limit; isolates slow plugins |
+| Core shape         | A single actor with ports                        | No locks, no deadlocks; fully testable with fakes       |
+| Not React          | Own JSX runtime and hooks                        | Tree output is tiny; React's renderer isn't needed      |
+| macOS rendering    | SwiftUI behind a pure `NotchHostKit`             | Native look; testable logic                             |
+| Core ↔ Swift       | UniFFI                                           | Typed, generated                                        |
+| Test harness       | Real core + sandbox via `notch test-host`        | No second implementation that drifts                    |
+| TS test runner     | Vitest                                           | Branch coverage, which Bun's built-in coverage lacks    |
+| Simulator renderer | Web                                              | Runs everywhere with only the CLI                       |
 
 ---
 
 ## Appendix A — Changes from the v1.0 draft
 
 **Architecture**
+
 - The core is an actor, and every host call is async. This fixes a deadlock risk with synchronous permission prompts.
 - Each plugin sandbox runs on its own thread.
 - Host ports are split into small interfaces, and every dependency goes through a port.
 
 **Behaviour and correctness**
+
 - Coordinates are fixed as display-local, top-left origin, y down.
 - The core computes animation settle times.
 - New state transitions: sleep/wake, lock, display loss, a plugin crashing while visible, and the hotkey from Hidden.
@@ -1026,6 +1025,7 @@ Spikes are time-boxed (≤ 2 days each) throwaway experiments. Each ends in an A
 - The hotkey default is changed to avoid a clash with the macOS input-source shortcut.
 
 **Security**
+
 - Network: redirects, private addresses and DNS rebinding.
 - Zip archive attacks.
 - Gesture-gated clipboard and `openUrl`.
@@ -1034,17 +1034,20 @@ Spikes are time-boxed (≤ 2 days each) throwaway experiments. Each ends in an A
 - Crash restart with backoff.
 
 **Compatibility and robustness**
+
 - SDK ABI recorded in the manifest.
 - `Intl` is absent from the sandbox, and the SDK's type library matches the real globals.
 - Settings migrations and display identity by UUID.
 
 **Testing**
+
 - TDD, 100 % coverage, mutation testing and the SOLID rules (§3).
 - `@notch/test` runs the real core.
 - Snapshot parity between renderers.
 - Spikes before dependent work (§24).
 
 **Developer experience**
+
 - Source maps and an error overlay.
 - Multi-plugin dev, and an arbitration panel in the simulator.
 - `notch doctor`, templates, permission-usage checks, a manifest `$schema` and an exact global types library.

@@ -10,15 +10,18 @@ export interface ExecResult {
   stdout: string;
 }
 
+/** A program and its arguments; never empty. */
+export type CommandLine = readonly [string, ...string[]];
+
 export interface Ports {
   cwd: string;
   platform: string;
   /** Command prefix that runs Vitest, e.g. [node, .../vitest.mjs]. */
-  vitest: readonly string[];
+  vitest: CommandLine;
   /** Command prefix that runs the TypeScript compiler. */
-  tsc: readonly string[];
+  tsc: CommandLine;
   /** Command prefix that runs Biome. */
-  biome: readonly string[];
+  biome: CommandLine;
   exec(command: string, args: readonly string[], options: ExecOptions): ExecResult;
   /** File contents, or undefined if the file does not exist. */
   readText(path: string): string | undefined;
@@ -27,6 +30,7 @@ export interface Ports {
   listFiles(root: string): string[];
   /** Entry names in a directory, or [] if it does not exist. */
   listDir(path: string): string[];
+  writeText(path: string, content: string): void;
   remove(path: string): void;
   mkdir(path: string): void;
   log(message: string): void;

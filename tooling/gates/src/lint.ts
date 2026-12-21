@@ -1,4 +1,8 @@
+import type { CommandLine } from "./ports.ts";
 import type { Context } from "./suites.ts";
+
+/** A command to run from the root, or an in-process check that logs its own problems; both report success. */
+export type Step = CommandLine | ((ctx: Context) => boolean);
 
 /** One language's lint and format tools (spec §3.2: each is a small strategy behind one interface). */
 export interface Linter {
@@ -8,14 +12,19 @@ export interface Linter {
   /** Why the linter does not apply here, or null when it does. */
   skipReason(ctx: Context): string | null;
   /** Commands that check the whole repository, or only `files` (repository-relative) when given. Run from the root. */
-  check(ctx: Context, files?: readonly string[]): string[][];
-  /** Commands that rewrite the repository into the expected format. Run from the root. */
-  fix(ctx: Context): string[][];
+  check(ctx: Context, files?: readonly string[]): Step[];
+  /** Steps that rewrite the repository into the expected format. Run from the root. */
+  fix(ctx: Context): Step[];
 }
+
+/** Repository files (forward-slash, relative to the root) this linter matches. */
+const filesOf = (ctx: Context, matches: (path: string) => boolean) => ctx.ports.listFiles(ctx.root).filter(matches);
+const noneReason = (ctx: Context, matches: (path: string) => boolean, what: string) =>
+  filesOf(ctx, matches).length > 0 ? null : `no ${what}`;
 
 export const biomeLinter: Linter = {
   name: "biome",
-  matches: (path) => /\.(?:[cm]?js|tsx?|jsonc?)$/.test(path),
+  matches: (path) => /\.(?:[cm]?js|tsx?|jsonc?|md|ya?ml)$/.test(path),
   skipReason: (ctx) => (ctx.ports.exists(`${ctx.root}/biome.json`) ? null : "no biome.json"),
   check: (ctx, files) =>
     files === undefined
@@ -25,7 +34,7 @@ export const biomeLinter: Linter = {
 };
 
 const RUST_SOURCE = /\.rs$/;
-const CLIPPY = ["cargo", "clippy", "--workspace", "--all-targets", "--quiet", "--", "-D", "warnings"];
+const CLIPPY: CommandLine = ["cargo", "clippy", "--workspace", "--all-targets", "--quiet", "--", "-D", "warnings"];
 
 export const rustLinter: Linter = {
   name: "rust",
@@ -55,4 +64,89 @@ export const swiftLinter: Linter = {
   fix: (ctx) => [["xcrun", "swift-format", "format", "--in-place", "--recursive", ...ctx.config.swiftPackages]],
 };
 
-export const LINTERS: readonly Linter[] = [biomeLinter, rustLinter, swiftLinter];
+const isToml = (path: string) => path.endsWith(".toml");
+
+export const tomlLinter: Linter = {
+  name: "toml",
+  matches: isToml,
+  skipReason: (ctx) => noneReason(ctx, isToml, "TOML files"),
+  check: (ctx, files = filesOf(ctx, isToml)) => [
+    ["taplo", "fmt", "--check", ...files],
+    ["taplo", "lint", ...files],
+  ],
+  fix: (ctx) => [["taplo", "fmt", ...filesOf(ctx, isToml)]],
+};
+
+const isShell = (path: string) => /\.(?:sh|bash)$/.test(path) || /^\.githooks\/[^/]+$/.test(path);
+
+export const shellLinter: Linter = {
+  name: "shell",
+  matches: isShell,
+  skipReason: (ctx) => noneReason(ctx, isShell, "shell scripts"),
+  check: (ctx, files = filesOf(ctx, isShell)) => [
+    ["shellcheck", ...files],
+    ["shfmt", "--diff", "--indent", "2", ...files],
+  ],
+  fix: (ctx) => [["shfmt", "--write", "--indent", "2", ...filesOf(ctx, isShell)]],
+};
+
+const isWorkflow = (path: string) => /^\.github\/workflows\/[^/]+\.ya?ml$/.test(path);
+
+export const actionsLinter: Linter = {
+  name: "actions",
+  matches: isWorkflow,
+  skipReason: (ctx) => noneReason(ctx, isWorkflow, "GitHub workflows"),
+  check: (ctx, files = filesOf(ctx, isWorkflow)) => [["actionlint", ...files]],
+  // Biome formats the YAML; actionlint only reports.
+  fix: () => [],
+};
+
+/** JSON config files whose names tools fix, so Biome cannot tell they are JSON. */
+const isJsonConfig = (path: string) => /(?:^|\/)\.swift-format$/.test(path);
+const canonicalJson = (value: unknown) => `${JSON.stringify(value, null, 2)}\n`;
+
+/** Parse each file, log what is wrong, and hand valid ones to `onValid`; true if every file passed. */
+function eachJsonConfig(ctx: Context, files: readonly string[], onValid: (path: string, text: string, value: unknown) => boolean): boolean {
+  let passed = true;
+  for (const file of files) {
+    const text = ctx.ports.readText(`${ctx.root}/${file}`);
+    if (text === undefined) {
+      ctx.ports.log(`✗ ${file} could not be read`);
+      passed = false;
+      continue;
+    }
+    let value: unknown;
+    try {
+      value = JSON.parse(text);
+    } catch {
+      ctx.ports.log(`✗ ${file} is not valid JSON`);
+      passed = false;
+      continue;
+    }
+    passed = onValid(file, text, value) && passed;
+  }
+  return passed;
+}
+
+export const jsonConfigLinter: Linter = {
+  name: "json-config",
+  matches: isJsonConfig,
+  skipReason: (ctx) => noneReason(ctx, isJsonConfig, "extensionless JSON configs"),
+  check: (ctx, files = filesOf(ctx, isJsonConfig)) => [
+    (c) =>
+      eachJsonConfig(c, files, (file, text, value) => {
+        if (text === canonicalJson(value)) return true;
+        c.ports.log(`✗ ${file} is not formatted (2-space JSON, final newline)`);
+        return false;
+      }),
+  ],
+  fix: (ctx) => [
+    (c) =>
+      eachJsonConfig(c, filesOf(ctx, isJsonConfig), (file, _text, value) => {
+        c.ports.writeText(`${c.root}/${file}`, canonicalJson(value));
+        return true;
+      }),
+  ],
+};
+
+export const LINTERS: readonly Linter[] = [biomeLinter, tomlLinter, shellLinter, actionsLinter, jsonConfigLinter, rustLinter, swiftLinter];

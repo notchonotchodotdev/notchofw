@@ -8,6 +8,6 @@ Rules:
 - Entries must be relative to the repository root and must match at least one file.
 - The gate warns when an entry is no longer needed because the file is fully covered.
 
-| Path | Reason |
-|---|---|
+| Path                       | Reason                                                                                                                                                                       |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `tooling/gates/src/bin.ts` | Process entry point (composition root): it only wires real ports into `main`, and runs in child processes, which V8 coverage can't see. Exercised by `bun run verify-gates`. |

@@ -35,11 +35,11 @@ your plugin (TSX)  →  sandbox (QuickJS)  →  notch-core (Rust)  →  native h
 
 ## Platforms
 
-| | Run Notch.app | Develop plugins |
-|---|---|---|
-| macOS 14+ | ✅ 1.0 | ✅ |
-| Windows 10+ | 1.1 (floating island) | ✅ simulator |
-| Linux | 1.2 (floating island) | ✅ simulator |
+|             | Run Notch.app         | Develop plugins |
+| ----------- | --------------------- | --------------- |
+| macOS 14+   | ✅ 1.0                | ✅              |
+| Windows 10+ | 1.1 (floating island) | ✅ simulator    |
+| Linux       | 1.2 (floating island) | ✅ simulator    |
 
 One `.notchplugin` package runs on every host without changes.
 
@@ -77,7 +77,7 @@ docs/        guides and reference
 
 ## Building from source
 
-Requirements: Rust (pinned in `rust-toolchain.toml`, plus nightly for branch coverage), Bun 1.1+, Node LTS (runs Vitest), and for the Mac app Xcode 16+ on macOS 14+.
+Requirements: Rust (pinned in `rust-toolchain.toml`, plus nightly for branch coverage), Bun 1.1+, Node LTS (runs Vitest), and for the Mac app Xcode 16+ on macOS 14+. The lint gates also need `taplo`, `shellcheck`, `shfmt` and `actionlint` on your `PATH` (macOS: `brew install taplo shellcheck shfmt actionlint`).
 
 ```bash
 bun install                # also installs the pre-commit hook (lints staged files only)

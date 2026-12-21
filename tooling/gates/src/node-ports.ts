@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join } from "node:path";
 import type { Ports } from "./ports.ts";
@@ -61,6 +61,7 @@ export function createNodePorts(log: (message: string) => void = writeLine): Por
       return files;
     },
     listDir: (path) => (existsSync(path) ? readdirSync(path) : []),
+    writeText: (path, content) => writeFileSync(path, content),
     remove: (path) => rmSync(path, { recursive: true, force: true }),
     mkdir: (path) => void mkdirSync(path, { recursive: true }),
     log,

@@ -95,6 +95,12 @@ describe("createNodePorts", () => {
     expect(ports.listDir(join(dir, "missing"))).toEqual([]);
   });
 
+  it("writes text files", () => {
+    const target = join(dir, "out.json");
+    ports.writeText(target, "{}\n");
+    expect(readFileSync(target, "utf8")).toBe("{}\n");
+  });
+
   it("removes and creates directories", () => {
     const target = join(dir, "x", "y");
     ports.mkdir(target);

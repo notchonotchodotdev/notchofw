@@ -32,6 +32,9 @@ export function fakePorts(init: { files?: Record<string, string>; dirs?: Record<
     exists: (path) => files.has(path) || dirs.has(path),
     listFiles: (root) => [...files.keys()].filter((p) => p.startsWith(`${root}/`)).map((p) => p.slice(root.length + 1)),
     listDir: (path) => dirs.get(path) ?? [],
+    writeText: (path, content) => {
+      files.set(path, content);
+    },
     remove: (path) => {
       removed.push(path);
       for (const key of [...files.keys()]) if (key === path || key.startsWith(`${path}/`)) files.delete(key);

@@ -167,7 +167,12 @@ describe("runCheck", () => {
   it("uses the real linters by default", () => {
     const fake = fakePorts({ files: { "/repo/Cargo.toml": "" } });
     expect(runCheck({ root, config, ports: fake.ports })).toBe(0);
-    expect(fake.commandLines()).toEqual(["cargo fmt --all --check", "cargo clippy --workspace --all-targets --quiet -- -D warnings"]);
+    expect(fake.commandLines()).toEqual([
+      "taplo fmt --check Cargo.toml",
+      "taplo lint Cargo.toml",
+      "cargo fmt --all --check",
+      "cargo clippy --workspace --all-targets --quiet -- -D warnings",
+    ]);
   });
 
   it("fails on a skipped test and reports where", () => {
@@ -201,6 +206,25 @@ describe("runCheck", () => {
     fake.on((c) => c.command === "first", { code: 1, stdout: "" });
     expect(runCheck({ root, config, ports: fake.ports }, [two])).toBe(1);
     expect(fake.commandLines()).toEqual(["first", "second"]);
+  });
+
+  it("runs in-process steps with the context alongside commands", () => {
+    const seen: string[] = [];
+    const mixed = linter("ts", {
+      check: () => [
+        () => true,
+        (c) => {
+          seen.push(c.root);
+          return false;
+        },
+        ["after"],
+      ],
+    });
+    const fake = fakePorts();
+    expect(runCheck({ root, config, ports: fake.ports }, [mixed])).toBe(1);
+    expect(seen).toEqual([root]);
+    expect(fake.commandLines()).toEqual(["after"]);
+    expect(fake.logs).toContain("✗ ts lint failed");
   });
 
   it("fails on an invalid allowlist", () => {
