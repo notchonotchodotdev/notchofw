@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { main, USAGE } from "../src/cli.ts";
 import type { Suite } from "../src/suites.ts";
@@ -29,9 +30,10 @@ describe("main", () => {
   });
 
   it("uses --root, resolved against the working directory", () => {
-    const fake = fakePorts({ cwd: "/work dir", files: { "/work dir/fixture/a b/tsconfig.json": "{}" } });
+    const root = resolve("/work dir", "fixture/a b"); // native form: drive letter and backslashes on Windows
+    const fake = fakePorts({ cwd: "/work dir", files: { [`${root}/tsconfig.json`]: "{}" } });
     expect(main(["check", "--root", "fixture/a b"], fake.ports, "/repo", [])).toBe(0);
-    expect(fake.calls[0]?.args).toEqual(["/nm/tsc", "--noEmit", "-p", "/work dir/fixture/a b"]);
+    expect(fake.calls[0]?.args).toEqual(["/nm/tsc", "--noEmit", "-p", root]);
   });
 
   it("accepts --root before the command", () => {
