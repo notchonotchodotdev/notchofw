@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, describe, expect, it } from "vitest";
 
-// Real `git commit`s through the repository's own .githooks/pre-commit, in throwaway repos whose paths contain a space.
+// Real `git commit`s through the repository's own .githooks (pre-commit and commit-msg), in throwaway repos whose paths contain a space.
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
 const hooks = join(repo, ".githooks");
 const created: string[] = [];
@@ -41,7 +41,7 @@ function write(root: string, files: Record<string, string>): void {
 /** Stage `paths` (default: everything) and commit through the hook; returns git's exit code and output. */
 function commit(root: string, paths: string[] = ["-A"], ...flags: string[]) {
   git(root, "add", ...paths);
-  const result = git(root, "commit", "-q", "-m", "change", ...flags);
+  const result = git(root, "commit", "-q", "-m", "test: change", ...flags);
   return { code: result.status, output: `${result.stdout}${result.stderr}` };
 }
 
@@ -113,4 +113,27 @@ describe("pre-commit hook", () => {
       expect(result.code).not.toBe(0);
       expect(result.output).toContain("swift lint failed (1 file)");
     });
+});
+
+describe("commit-msg hook", () => {
+  const attempt = (message: string) => {
+    const root = project({ "src/good.ts": good });
+    git(root, "add", "-A");
+    const result = git(root, "commit", "-q", "-m", message);
+    return { code: result.status, output: `${result.stdout}${result.stderr}` };
+  };
+
+  it("rejects a message that is not a conventional commit", () => {
+    const result = attempt("updated stuff");
+    expect(result.code).not.toBe(0);
+    expect(result.output).toContain("✗ commit message: the first line must be");
+  });
+
+  it("rejects an unknown type", () => {
+    expect(attempt("feature: add x").output).toContain('unknown type "feature"');
+  });
+
+  it("accepts a conventional commit, breaking-change marker included", () => {
+    expect(attempt("feat(core)!: change the frame format").code).toBe(0);
+  });
 });

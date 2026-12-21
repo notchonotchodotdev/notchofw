@@ -53,8 +53,27 @@ describe("main", () => {
     expect(fake.logs[0]).toMatch(/^- no benchmark comparisons/);
   });
 
+  it("runs commit-msg on the given message file", () => {
+    const file = resolve("/work", "msg");
+    const fake = fakePorts({ cwd: "/work", files: { [file]: "bad\n" } });
+    expect(main(["commit-msg", "msg", "--root", "/repo"], fake.ports, "/repo", [passing])).toBe(1);
+    expect(fake.logs[0]).toMatch(/^✗ commit message: /);
+    fake.files.set(file, "feat: x\n");
+    expect(main(["commit-msg", "msg"], fake.ports, "/repo", [passing])).toBe(0);
+  });
+
+  it.each([[["commit-msg"]], [["commit-msg", "a", "b"]], [["msg", "commit-msg"]], [["commit-msg", "--verbose"]], [["test", "coverage"]]])(
+    "returns 2 for the wrong arguments: %j",
+    (argv) => {
+      const fake = fakePorts();
+      expect(main(argv, fake.ports, "/repo", [passing])).toBe(2);
+      expect(fake.logs).toEqual([USAGE]);
+    },
+  );
+
   it("lists every command in the usage text", () => {
-    for (const command of ["test", "coverage", "check", "format", "pre-commit", "mutation", "bench-compare"])
+    expect(USAGE).toMatch(/^Usage: gates <command> \[--root <dir>\]\n/);
+    for (const command of ["test", "coverage", "check", "format", "pre-commit", "mutation", "bench-compare", "commit-msg"])
       expect(USAGE).toMatch(new RegExp(`^  ${command} `, "m"));
   });
 

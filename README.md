@@ -80,13 +80,13 @@ docs/        guides and reference
 Requirements: Rust (pinned in `rust-toolchain.toml`, plus nightly for branch coverage), Bun 1.1+, Node LTS (runs Vitest), and for the Mac app Xcode 16+ on macOS 14+. The lint gates also need `taplo`, `shellcheck`, `shfmt` and `actionlint` on your `PATH` (macOS: `brew install taplo shellcheck shfmt actionlint`). `bun run mutation` also needs `cargo install --locked cargo-mutants`.
 
 ```bash
-bun install                # also installs the pre-commit hook (lints staged files only)
+bun install                # also installs the git hooks (staged-file lint, commit-message check)
 bun run build              # Rust workspace, SDK, CLI, simulator
 bun run test               # every test suite
 bun run coverage           # fails below 100 % line + branch coverage
 bun run check              # lint, format, types, generated-type drift
 bun run format             # fix formatting (Biome, rustfmt, swift-format)
-bun run verify-gates       # self-tests for the gates and the pre-commit hook
+bun run verify-gates       # self-tests for the gates and the git hooks
 bun run mutation           # Stryker + cargo-mutants; fails below a 90 % score (nightly in CI)
 bun run bench-compare      # fails if a criterion benchmark regressed over 10 % against its baseline
 
@@ -109,9 +109,10 @@ Task statuses are updated only in OpenBoard (project `notchofw`, key `NOT`), nev
 - Components: `docs/components.md`
 - Manifest and permissions: `docs/manifest.md`
 - Testing plugins: `docs/testing.md`
-- Architecture decisions: `docs/adr/`
+- [Architecture decisions](docs/adr/)
+- [Contributing](CONTRIBUTING.md)
 
-The `docs/` files and `CONTRIBUTING.md` don't exist yet. They're written as part of 1.0.0.
+The other `docs/` files don't exist yet. They're written as part of 1.0.0.
 
 ## License
 
