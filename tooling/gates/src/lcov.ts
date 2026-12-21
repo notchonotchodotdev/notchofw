@@ -24,7 +24,7 @@ export function parseLcov(text: string): CoverageReport {
     throw new LcovParseError(`line ${lineNo}: ${message}`);
   };
 
-  text.split(/\r?\n/).forEach((raw, index) => {
+  for (const [index, raw] of text.split(/\r?\n/).entries()) {
     const lineNo = index + 1;
     const line = raw.trim();
     const colon = line.indexOf(":");
@@ -48,7 +48,7 @@ export function parseLcov(text: string): CoverageReport {
         keepMax(current.branches, `${match[1]}:${match[2]}:${match[3]}`, match[4] === "-" ? 0 : Number(match[4]));
       }
     }
-  });
+  }
   return report;
 }
 

@@ -17,6 +17,8 @@ export interface Ports {
   vitest: readonly string[];
   /** Command prefix that runs the TypeScript compiler. */
   tsc: readonly string[];
+  /** Command prefix that runs Biome. */
+  biome: readonly string[];
   exec(command: string, args: readonly string[], options: ExecOptions): ExecResult;
   /** File contents, or undefined if the file does not exist. */
   readText(path: string): string | undefined;

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.ts";
-import { runCheck, runCoverage, runTests } from "../src/run.ts";
+import type { Linter } from "../src/lint.ts";
+import { runCheck, runCoverage, runFormat, runPreCommit, runTests } from "../src/run.ts";
 import type { Suite } from "../src/suites.ts";
 import { fakePorts } from "./fakes.ts";
 
@@ -17,6 +18,18 @@ function suite(name: string, overrides: Partial<Suite> = {}): Suite {
   };
 }
 
+/** A fake linter for files ending in `.<name>`; its commands echo what they were asked to check. */
+function linter(name: string, overrides: Partial<Linter> = {}): Linter {
+  return {
+    name,
+    matches: (path) => path.endsWith(`.${name}`),
+    skipReason: () => null,
+    check: (_ctx, files) => [[`${name}-check`, ...(files ?? ["(all)"])]],
+    fix: () => [[`${name}-fix`]],
+    ...overrides,
+  };
+}
+
 describe("runTests", () => {
   it("passes when every suite passes", () => {
     const fake = fakePorts();
@@ -29,7 +42,12 @@ describe("runTests", () => {
     let ranB = false;
     const code = runTests({ root, config, ports: fake.ports }, [
       suite("a", { test: () => false }),
-      suite("b", { test: () => ((ranB = true), true) }),
+      suite("b", {
+        test: () => {
+          ranB = true;
+          return true;
+        },
+      }),
     ]);
     expect(code).toBe(1);
     expect(ranB).toBe(true);
@@ -49,7 +67,9 @@ describe("runCoverage", () => {
 
   it("passes at 100 % and prints the report", () => {
     const fake = fakePorts();
-    expect(runCoverage({ root, config, ports: fake.ports }, [suite("ts", { coverage: () => ({ passed: true, lcov: [covered] }) })])).toBe(0);
+    expect(runCoverage({ root, config, ports: fake.ports }, [suite("ts", { coverage: () => ({ passed: true, lcov: [covered] }) })])).toBe(
+      0,
+    );
     expect(fake.logs.at(-1)).toBe("Coverage: PASSED\n  ✓ a.ts  lines 1/1  branches 0/0");
   });
 
@@ -76,13 +96,17 @@ describe("runCoverage", () => {
 
   it("skips suites that don't apply", () => {
     const fake = fakePorts();
-    expect(runCoverage({ root, config, ports: fake.ports }, [suite("swift", { skipReason: () => "no Swift packages configured" })])).toBe(0);
+    expect(runCoverage({ root, config, ports: fake.ports }, [suite("swift", { skipReason: () => "no Swift packages configured" })])).toBe(
+      0,
+    );
     expect(fake.logs[0]).toBe("- swift skipped (no Swift packages configured)");
   });
 
   it("fails on malformed lcov", () => {
     const fake = fakePorts();
-    expect(runCoverage({ root, config, ports: fake.ports }, [suite("ts", { coverage: () => ({ passed: true, lcov: ["DA:1,1"] }) })])).toBe(1);
+    expect(runCoverage({ root, config, ports: fake.ports }, [suite("ts", { coverage: () => ({ passed: true, lcov: ["DA:1,1"] }) })])).toBe(
+      1,
+    );
     expect(fake.logs).toContain("✗ ts coverage report is malformed: line 1: DA outside a source file record");
   });
 
@@ -93,7 +117,9 @@ describe("runCoverage", () => {
         "/repo/b.rs": "",
       },
     });
-    expect(runCoverage({ root, config, ports: fake.ports }, [suite("rust", { coverage: () => ({ passed: true, lcov: [uncovered] }) })])).toBe(0);
+    expect(
+      runCoverage({ root, config, ports: fake.ports }, [suite("rust", { coverage: () => ({ passed: true, lcov: [uncovered] }) })]),
+    ).toBe(0);
   });
 
   it("fails on an invalid allowlist even when coverage passes", () => {
@@ -111,27 +137,42 @@ describe("runCoverage", () => {
   it("applies excludes from the config", () => {
     const fake = fakePorts();
     const generated = "SF:/repo/src/generated/t.ts\nDA:1,0\nend_of_record";
-    expect(runCoverage({ root, config, ports: fake.ports }, [suite("ts", { coverage: () => ({ passed: true, lcov: [generated] }) })])).toBe(0);
+    expect(runCoverage({ root, config, ports: fake.ports }, [suite("ts", { coverage: () => ({ passed: true, lcov: [generated] }) })])).toBe(
+      0,
+    );
   });
 });
 
 describe("runCheck", () => {
   const files = {
     "/repo/tsconfig.json": "{}",
-    "/repo/Cargo.toml": "",
     "/repo/src/a.test.ts": 'it("fine", () => {})',
   };
+  const linters = [linter("ts"), linter("rs")];
 
-  it("passes when nothing is skipped and type and cargo checks pass", () => {
+  it("passes when nothing is skipped and the type check and every linter pass", () => {
     const fake = fakePorts({ files });
+    expect(runCheck({ root, config, ports: fake.ports }, linters)).toBe(0);
+    expect(fake.commandLines()).toEqual(["node /nm/tsc --noEmit -p /repo", "ts-check (all)", "rs-check (all)"]);
+    expect(fake.calls.every((c) => c.cwd === root)).toBe(true);
+    expect(fake.logs).toEqual([
+      "✓ no skipped or focused tests",
+      "✓ coverage allowlist valid",
+      "✓ typecheck passed",
+      "✓ ts lint passed",
+      "✓ rs lint passed",
+    ]);
+  });
+
+  it("uses the real linters by default", () => {
+    const fake = fakePorts({ files: { "/repo/Cargo.toml": "" } });
     expect(runCheck({ root, config, ports: fake.ports })).toBe(0);
-    expect(fake.commandLines()).toEqual(["node /nm/tsc --noEmit -p /repo", "cargo check --workspace --all-targets --quiet"]);
-    expect(fake.logs).toEqual(["✓ no skipped or focused tests", "✓ coverage allowlist valid", "✓ typecheck passed", "✓ cargo check passed"]);
+    expect(fake.commandLines()).toEqual(["cargo fmt --all --check", "cargo clippy --workspace --all-targets --quiet -- -D warnings"]);
   });
 
   it("fails on a skipped test and reports where", () => {
     const fake = fakePorts({ files: { ...files, "/repo/crates/x/src/lib.rs": "#[test]\n#[" + "ignore]\nfn t() {}" } });
-    expect(runCheck({ root, config, ports: fake.ports })).toBe(1);
+    expect(runCheck({ root, config, ports: fake.ports }, linters)).toBe(1);
     expect(fake.logs[0]).toBe("✗ skipped or focused test at crates/x/src/lib.rs:2: #[" + "ignore]");
   });
 
@@ -139,31 +180,126 @@ describe("runCheck", () => {
     const fake = fakePorts({ files });
     const read = fake.ports.readText;
     fake.ports.readText = (path) => (path === "/repo/src/a.test.ts" ? undefined : read(path));
-    expect(runCheck({ root, config, ports: fake.ports })).toBe(0);
+    expect(runCheck({ root, config, ports: fake.ports }, linters)).toBe(0);
   });
 
   it("ignores files in excluded folders", () => {
     const fake = fakePorts({ files: { ...files, "/repo/node_modules/x/a.test.ts": "it." + "only(" } });
-    expect(runCheck({ root, config, ports: fake.ports })).toBe(0);
+    expect(runCheck({ root, config, ports: fake.ports }, linters)).toBe(0);
   });
 
-  it("fails on type errors and cargo errors", () => {
+  it("fails on type errors and on a failing linter, and still runs every check", () => {
     const fake = fakePorts({ files });
-    fake.on(() => true, { code: 2, stdout: "" });
-    expect(runCheck({ root, config, ports: fake.ports })).toBe(1);
-    expect(fake.logs).toContain("✗ typecheck failed");
-    expect(fake.logs).toContain("✗ cargo check failed");
+    fake.on((c) => c.command !== "rs-check", { code: 2, stdout: "" });
+    expect(runCheck({ root, config, ports: fake.ports }, linters)).toBe(1);
+    expect(fake.logs).toEqual(expect.arrayContaining(["✗ typecheck failed", "✗ ts lint failed", "✓ rs lint passed"]));
+  });
+
+  it("fails a linter when any one of its commands fails, after running them all", () => {
+    const two = linter("ts", { check: () => [["first"], ["second"]] });
+    const fake = fakePorts();
+    fake.on((c) => c.command === "first", { code: 1, stdout: "" });
+    expect(runCheck({ root, config, ports: fake.ports }, [two])).toBe(1);
+    expect(fake.commandLines()).toEqual(["first", "second"]);
   });
 
   it("fails on an invalid allowlist", () => {
     const fake = fakePorts({ files: { "/repo/coverage-allowlist.md": "| `a` | |" } });
-    expect(runCheck({ root, config, ports: fake.ports })).toBe(1);
+    expect(runCheck({ root, config, ports: fake.ports }, [])).toBe(1);
     expect(fake.logs).toContain("✗ coverage-allowlist.md line 1: `a` has no reason");
   });
 
-  it("skips type and cargo checks when the project has neither", () => {
+  it("skips the type check and linters that do not apply", () => {
     const fake = fakePorts();
-    expect(runCheck({ root, config, ports: fake.ports })).toBe(0);
+    expect(runCheck({ root, config, ports: fake.ports }, [linter("ts", { skipReason: () => "no config" })])).toBe(0);
     expect(fake.calls).toEqual([]);
+    expect(fake.logs).toContain("- ts lint skipped (no config)");
+  });
+});
+
+describe("runFormat", () => {
+  it("runs every applicable linter's fixes from the root", () => {
+    const fake = fakePorts();
+    const skipped = linter("swift", { skipReason: () => "Swift runs on macOS only" });
+    expect(runFormat({ root, config, ports: fake.ports }, [linter("ts"), skipped, linter("rs")])).toBe(0);
+    expect(fake.commandLines()).toEqual(["ts-fix", "rs-fix"]);
+    expect(fake.calls.every((c) => c.cwd === root)).toBe(true);
+    expect(fake.logs).toEqual(["✓ ts formatted", "- swift format skipped (Swift runs on macOS only)", "✓ rs formatted"]);
+  });
+
+  it("fails when a fix command fails, after running the rest", () => {
+    const fake = fakePorts();
+    fake.on((c) => c.command === "ts-fix", { code: 1, stdout: "" });
+    expect(runFormat({ root, config, ports: fake.ports }, [linter("ts"), linter("rs")])).toBe(1);
+    expect(fake.logs).toEqual(["✗ ts format failed", "✓ rs formatted"]);
+  });
+
+  it("uses the real linters by default", () => {
+    const fake = fakePorts({ files: { "/repo/biome.json": "{}" } });
+    expect(runFormat({ root, config, ports: fake.ports })).toBe(0);
+    expect(fake.commandLines()).toEqual(["/nm/biome check --write ."]);
+  });
+});
+
+describe("runPreCommit", () => {
+  const staged = (fake: ReturnType<typeof fakePorts>, paths: string[]) =>
+    fake.on((c) => c.command === "git", { code: 0, stdout: paths.map((p) => `${p}\0`).join("") });
+
+  it("asks git for staged files only, without deletions, with renames under their new name", () => {
+    const fake = fakePorts();
+    staged(fake, []);
+    runPreCommit({ root, config, ports: fake.ports }, []);
+    expect(fake.calls[0]).toEqual({
+      command: "git",
+      args: ["diff", "--cached", "--name-only", "--diff-filter=ACMR", "-z"],
+      cwd: root,
+      capture: true,
+    });
+  });
+
+  it("passes with nothing staged", () => {
+    const fake = fakePorts();
+    staged(fake, []);
+    expect(runPreCommit({ root, config, ports: fake.ports }, [linter("ts")])).toBe(0);
+    expect(fake.commandLines()).toEqual(["git diff --cached --name-only --diff-filter=ACMR -z"]);
+    expect(fake.logs).toEqual(["- nothing staged to lint"]);
+  });
+
+  it("runs each linter only on its own staged files, and skips linters with none", () => {
+    const fake = fakePorts();
+    staged(fake, ["a.ts", "dir with space/b.ts", "README.md"]);
+    expect(runPreCommit({ root, config, ports: fake.ports }, [linter("ts"), linter("rs")])).toBe(0);
+    expect(fake.commandLines().slice(1)).toEqual(["ts-check a.ts dir with space/b.ts"]);
+    expect(fake.calls[1]?.args).toEqual(["a.ts", "dir with space/b.ts"]);
+    expect(fake.logs).toEqual(["✓ ts lint passed (2 files)", "- rs lint skipped (no staged files)"]);
+  });
+
+  it("fails when a linter fails on staged files and says how to fix formatting", () => {
+    const fake = fakePorts();
+    staged(fake, ["a.ts"]);
+    fake.on((c) => c.command === "ts-check", { code: 1, stdout: "" });
+    expect(runPreCommit({ root, config, ports: fake.ports }, [linter("ts")])).toBe(1);
+    expect(fake.logs).toEqual(["✗ ts lint failed (1 file)", "Run `bun run format` to fix formatting, then stage the changes."]);
+  });
+
+  it("skips a linter that does not apply even when its files are staged", () => {
+    const fake = fakePorts();
+    staged(fake, ["a.swift"]);
+    expect(runPreCommit({ root, config, ports: fake.ports }, [linter("swift", { skipReason: () => "Swift runs on macOS only" })])).toBe(0);
+    expect(fake.logs).toEqual(["- swift lint skipped (Swift runs on macOS only)"]);
+  });
+
+  it("fails when git cannot list the staged files", () => {
+    const fake = fakePorts();
+    fake.on((c) => c.command === "git", { code: 128, stdout: "" });
+    expect(runPreCommit({ root, config, ports: fake.ports }, [linter("ts")])).toBe(1);
+    expect(fake.logs).toEqual(["✗ could not list staged files (is this a git repository?)"]);
+  });
+
+  it("uses the real linters by default", () => {
+    const fake = fakePorts({ files: { "/repo/biome.json": "{}" } });
+    staged(fake, ["a.ts"]);
+    expect(runPreCommit({ root, config, ports: fake.ports })).toBe(0);
+    expect(fake.commandLines()[1]).toBe("/nm/biome check --error-on-warnings --no-errors-on-unmatched --files-ignore-unknown=true a.ts");
   });
 });

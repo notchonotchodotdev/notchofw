@@ -2,14 +2,22 @@
   "name": "notch",
   "private": true,
   "type": "module",
-  "workspaces": ["tooling/*", "packages/*", "apps/*", "examples/*"],
+  "workspaces": [
+    "tooling/*",
+    "packages/*",
+    "apps/*",
+    "examples/*"
+  ],
   "scripts": {
+    "prepare": "git config core.hooksPath .githooks",
     "test": "node tooling/gates/src/bin.ts test",
     "coverage": "node tooling/gates/src/bin.ts coverage",
     "check": "node tooling/gates/src/bin.ts check",
+    "format": "node tooling/gates/src/bin.ts format",
     "verify-gates": "vitest run --config vitest.integration.config.ts"
   },
   "devDependencies": {
+    "@biomejs/biome": "2.6.11",
     "@types/node": "^26.6.12",
     "@vitest/coverage-v8": "^5.1.2",
     "typescript": "^7.1.2",

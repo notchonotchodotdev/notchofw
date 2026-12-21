@@ -18,6 +18,7 @@ export function fakePorts(init: { files?: Record<string, string>; dirs?: Record<
     platform: init.platform ?? "darwin",
     vitest: ["node", "/nm/vitest.mjs"],
     tsc: ["node", "/nm/tsc"],
+    biome: ["/nm/biome"],
     exec(command, args, options) {
       const call = { command, args: [...args], cwd: options.cwd, capture: options.capture ?? false };
       calls.push(call);
@@ -29,8 +30,7 @@ export function fakePorts(init: { files?: Record<string, string>; dirs?: Record<
     },
     readText: (path) => files.get(path),
     exists: (path) => files.has(path) || dirs.has(path),
-    listFiles: (root) =>
-      [...files.keys()].filter((p) => p.startsWith(`${root}/`)).map((p) => p.slice(root.length + 1)),
+    listFiles: (root) => [...files.keys()].filter((p) => p.startsWith(`${root}/`)).map((p) => p.slice(root.length + 1)),
     listDir: (path) => dirs.get(path) ?? [],
     remove: (path) => {
       removed.push(path);

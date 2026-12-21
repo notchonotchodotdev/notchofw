@@ -13,23 +13,36 @@ const FILE = "coverage-allowlist.md";
 export function parseAllowlist(markdown: string): { entries: AllowlistEntry[]; errors: string[] } {
   const entries: AllowlistEntry[] = [];
   const errors: string[] = [];
-  markdown.split(/\r?\n/).forEach((raw, index) => {
+  for (const [index, raw] of markdown.split(/\r?\n/).entries()) {
     const line = index + 1;
     const text = raw.trim();
-    if (!text.startsWith("|")) return;
-    const cells = text.replace(/^\||\|$/g, "").split("|").map((c) => c.trim());
+    if (!text.startsWith("|")) continue;
+    const cells = text
+      .replace(/^\||\|$/g, "")
+      .split("|")
+      .map((c) => c.trim());
     const [pathCell = "", reason = ""] = cells;
-    if (pathCell === "Path" || /^:?-+:?$/.test(pathCell)) return;
+    if (pathCell === "Path" || /^:?-+:?$/.test(pathCell)) continue;
     const match = /^`([^`]+)`$/.exec(pathCell);
-    if (!match?.[1]) return void errors.push(`${FILE} line ${line}: path must be wrapped in backticks`);
+    if (!match?.[1]) {
+      errors.push(`${FILE} line ${line}: path must be wrapped in backticks`);
+      continue;
+    }
     const pattern = match[1];
     if (isAbsolute(pattern) || /^[a-zA-Z]:[\\/]/.test(pattern) || pattern.split(/[\\/]/).includes("..")) {
-      return void errors.push(`${FILE} line ${line}: \`${pattern}\` must be relative to the repository root`);
+      errors.push(`${FILE} line ${line}: \`${pattern}\` must be relative to the repository root`);
+      continue;
     }
-    if (reason === "") return void errors.push(`${FILE} line ${line}: \`${pattern}\` has no reason`);
-    if (entries.some((e) => e.pattern === pattern)) return void errors.push(`${FILE} line ${line}: duplicate entry \`${pattern}\``);
+    if (reason === "") {
+      errors.push(`${FILE} line ${line}: \`${pattern}\` has no reason`);
+      continue;
+    }
+    if (entries.some((e) => e.pattern === pattern)) {
+      errors.push(`${FILE} line ${line}: duplicate entry \`${pattern}\``);
+      continue;
+    }
     entries.push({ pattern, reason, line });
-  });
+  }
   return { entries, errors };
 }
 

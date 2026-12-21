@@ -36,10 +36,13 @@ describe("typescriptSuite", () => {
 
   it("collects lcov after clearing stale reports", () => {
     const fake = fakePorts();
-    fake.on(() => true, () => {
-      fake.files.set(`${root}/coverage/ts/lcov.info`, "SF:a\nend_of_record");
-      return { code: 0, stdout: "" };
-    });
+    fake.on(
+      () => true,
+      () => {
+        fake.files.set(`${root}/coverage/ts/lcov.info`, "SF:a\nend_of_record");
+        return { code: 0, stdout: "" };
+      },
+    );
     expect(typescriptSuite.coverage(ctx(fake))).toEqual({ passed: true, lcov: ["SF:a\nend_of_record"] });
     expect(fake.removed).toEqual([`${root}/coverage/ts`]);
     expect(fake.calls[0]?.args).toEqual([
@@ -91,10 +94,13 @@ describe("rustSuite", () => {
 
   it("runs the tests, then writes a branch-coverage report on the pinned nightly", () => {
     const fake = fakePorts();
-    fake.on((c) => c.args.includes("report"), () => {
-      fake.files.set(`${root}/coverage/rust/lcov.info`, "SF:x\nend_of_record");
-      return { code: 0, stdout: "" };
-    });
+    fake.on(
+      (c) => c.args.includes("report"),
+      () => {
+        fake.files.set(`${root}/coverage/rust/lcov.info`, "SF:x\nend_of_record");
+        return { code: 0, stdout: "" };
+      },
+    );
     expect(rustSuite.coverage(ctx(fake))).toEqual({ passed: true, lcov: ["SF:x\nend_of_record"] });
     expect(fake.removed).toEqual([`${root}/coverage/rust`]);
     expect(fake.made).toEqual([`${root}/coverage/rust`]);
@@ -143,7 +149,11 @@ describe("rustSuite", () => {
   });
 
   it("fails when the report step succeeds but writes nothing", () => {
-    expect(rustSuite.coverage(ctx(fakePorts()))).toEqual({ passed: false, lcov: [], error: "no coverage report at coverage/rust/lcov.info" });
+    expect(rustSuite.coverage(ctx(fakePorts()))).toEqual({
+      passed: false,
+      lcov: [],
+      error: "no coverage report at coverage/rust/lcov.info",
+    });
   });
 });
 
@@ -200,7 +210,11 @@ describe("swiftSuite", () => {
   it("fails when the bin path can't be found", () => {
     const fake = fakePorts();
     fake.on((c) => c.args.includes("--show-bin-path"), { code: 1, stdout: "" });
-    expect(swiftSuite.coverage(ctx(fake))).toEqual({ passed: false, lcov: [], error: "could not find the Swift build folder for hosts/macos/Kit" });
+    expect(swiftSuite.coverage(ctx(fake))).toEqual({
+      passed: false,
+      lcov: [],
+      error: "could not find the Swift build folder for hosts/macos/Kit",
+    });
   });
 
   it("fails when there is no test bundle", () => {

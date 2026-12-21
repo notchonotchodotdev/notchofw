@@ -25,6 +25,7 @@ export function createNodePorts(log: (message: string) => void = writeLine): Por
     platform: process.platform,
     vitest: [process.execPath, binOf("vitest", "vitest")],
     tsc: [process.execPath, binOf("typescript", "tsc")],
+    biome: [process.execPath, binOf("@biomejs/biome", "biome")],
     exec(command, args, options) {
       const result = spawnSync(command, args, {
         cwd: options.cwd,

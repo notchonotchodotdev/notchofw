@@ -29,6 +29,22 @@ describe("main", () => {
     expect(main(["check"], fake.ports, "/repo", [passing])).toBe(0);
   });
 
+  it("runs format", () => {
+    const fake = fakePorts({ files: { "/repo/biome.json": "{}" } });
+    expect(main(["format"], fake.ports, "/repo", [passing])).toBe(0);
+    expect(fake.commandLines()).toEqual(["/nm/biome check --write ."]);
+  });
+
+  it("runs pre-commit", () => {
+    const fake = fakePorts();
+    expect(main(["pre-commit"], fake.ports, "/repo", [passing])).toBe(0);
+    expect(fake.commandLines()).toEqual(["git diff --cached --name-only --diff-filter=ACMR -z"]);
+  });
+
+  it("lists every command in the usage text", () => {
+    for (const command of ["test", "coverage", "check", "format", "pre-commit"]) expect(USAGE).toMatch(new RegExp(`^  ${command} `, "m"));
+  });
+
   it("uses --root, resolved against the working directory", () => {
     const root = resolve("/work dir", "fixture/a b"); // native form: drive letter and backslashes on Windows
     const fake = fakePorts({ cwd: "/work dir", files: { [`${root}/tsconfig.json`]: "{}" } });
@@ -53,11 +69,14 @@ describe("main", () => {
     expect(fake.logs).toEqual(["gates.config.json is not valid JSON"]);
   });
 
-  it.each([[[]], [["nope"]], [["test", "extra"]], [["test", "--root"]], [["test", "--verbose"]]])("prints usage and returns 2 for %j", (argv) => {
-    const fake = fakePorts();
-    expect(main(argv, fake.ports, "/repo", [passing])).toBe(2);
-    expect(fake.logs).toEqual([USAGE]);
-  });
+  it.each([[[]], [["nope"]], [["test", "extra"]], [["test", "--root"]], [["test", "--verbose"]]])(
+    "prints usage and returns 2 for %j",
+    (argv) => {
+      const fake = fakePorts();
+      expect(main(argv, fake.ports, "/repo", [passing])).toBe(2);
+      expect(fake.logs).toEqual([USAGE]);
+    },
+  );
 
   it("prints usage and returns 0 for --help", () => {
     const fake = fakePorts();

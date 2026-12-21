@@ -1,0 +1,3 @@
+#!/bin/sh
+# Lints and format-checks staged files only (gates pre-commit). Installed by `bun install` through core.hooksPath.
+exec node "$(dirname "$0")/../tooling/gates/src/bin.ts" pre-commit --root "$(git rev-parse --show-toplevel)"

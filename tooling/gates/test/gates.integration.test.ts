@@ -37,8 +37,10 @@ export default defineConfig({ test: { include: ["src/**/*.test.ts"], allowOnly: 
 const ts = (source: string, test: string, extra: Record<string, string> = {}) =>
   fixture({ "vitest.config.mjs": vitestConfig, "src/pick.ts": source, "src/pick.test.ts": test, ...extra });
 const pickTs = "export function pick(a: boolean): number {\n  if (a) {\n    return 1;\n  }\n  return 2;\n}\n";
-const testBoth = 'import { expect, it } from "vitest";\nimport { pick } from "./pick.ts";\nit("both", () => { expect(pick(true)).toBe(1); expect(pick(false)).toBe(2); });\n';
-const testTrueOnly = 'import { expect, it } from "vitest";\nimport { pick } from "./pick.ts";\nit("true", () => { expect(pick(true)).toBe(1); });\n';
+const testBoth =
+  'import { expect, it } from "vitest";\nimport { pick } from "./pick.ts";\nit("both", () => { expect(pick(true)).toBe(1); expect(pick(false)).toBe(2); });\n';
+const testTrueOnly =
+  'import { expect, it } from "vitest";\nimport { pick } from "./pick.ts";\nit("true", () => { expect(pick(true)).toBe(1); });\n';
 const pickTsOneLine = "export const pick = (a: boolean): number => (a ? 1 : 2);\n";
 
 describe("TypeScript gates", () => {
@@ -78,21 +80,37 @@ describe("TypeScript gates", () => {
   });
 
   it("fail check on a focused or skipped test", () => {
-    const focused = testBoth.replace('it("both"', 'it.' + 'only("both"');
+    const focused = testBoth.replace('it("both"', "it." + 'only("both"');
     expect(gate("check", ts(pickTs, focused))).toBe(1);
   });
 });
 
 describe("Rust gates", () => {
   const cargo = (lib: string) =>
-    fixture({ "Cargo.toml": '[package]\nname = "fx"\nversion = "0.0.0"\nedition = "2024"\n\n# Standalone: the fixture lives inside the repository workspace folder.\n[workspace]\n', "src/lib.rs": lib });
+    fixture({
+      "Cargo.toml":
+        '[package]\nname = "fx"\nversion = "0.0.0"\nedition = "2024"\n\n# Standalone: the fixture lives inside the repository workspace folder.\n[workspace]\n',
+      "src/lib.rs": lib,
+    });
   const pick = "pub fn pick(a: bool) -> u8 {\n    if a { 1 } else { 2 }\n}\n";
-  const tests = (body: string) => `#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() { ${body} }\n}\n`;
+  // rustfmt-clean, so the check gate fails only for the reason a test plants.
+  const tests = (...body: string[]) =>
+    `\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() {\n${body.map((line) => `        ${line}\n`).join("")}    }\n}\n`;
+  const both = ["assert_eq!(super::pick(true), 1);", "assert_eq!(super::pick(false), 2);"];
 
-  it("pass for a fully covered crate", () => {
-    const root = cargo(pick + tests("assert_eq!(super::pick(true), 1); assert_eq!(super::pick(false), 2);"));
+  it("pass for a fully covered, lint-clean crate", () => {
+    const root = cargo(pick + tests(...both));
     expect(gate("test", root)).toBe(0);
     expect(gate("coverage", root)).toBe(0);
+    expect(gate("check", root)).toBe(0);
+  });
+
+  it("fail check on unformatted code", () => {
+    expect(gate("check", cargo(pick.replace("if a { 1 }", "if a {1}") + tests(...both)))).toBe(1);
+  });
+
+  it("fail check on a clippy warning", () => {
+    expect(gate("check", cargo(`${pick}\npub fn same(a: u8) -> bool {\n    a == a\n}\n${tests(...both)}`))).toBe(1);
   });
 
   it("fail coverage on an uncovered branch even when every line is covered", () => {
@@ -100,7 +118,7 @@ describe("Rust gates", () => {
   });
 
   it("not reuse coverage data from an earlier fully covered run in the same target folder", () => {
-    expect(gate("coverage", cargo(pick + tests("assert_eq!(super::pick(true), 1); assert_eq!(super::pick(false), 2);")))).toBe(0);
+    expect(gate("coverage", cargo(pick + tests(...both)))).toBe(0);
     expect(gate("coverage", cargo(pick + tests("assert_eq!(super::pick(true), 1);")))).toBe(1);
   });
 
@@ -113,33 +131,34 @@ describe("Rust gates", () => {
   });
 
   it("fail check on an ignored test", () => {
-    expect(gate("check", cargo(pick + tests("").replace("#[test]", "#[test]\n    #[" + "ignore]")))).toBe(1);
+    expect(gate("check", cargo(pick + tests(...both).replace("#[test]", "#[test]\n    #[" + "ignore]")))).toBe(1);
   });
 });
 
 // Swift only builds on macOS; the Swift suite reports itself as skipped elsewhere (covered by unit tests).
-if (process.platform === "darwin") describe("Swift gates", () => {
-  const pkg = (source: string, test: string) =>
-    fixture({
-      "gates.config.json": '{"swiftPackages": ["Kit"]}',
-      "Kit/Package.swift":
-        '// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: "Kit", targets: [.target(name: "Kit"), .testTarget(name: "KitTests", dependencies: ["Kit"])])\n',
-      "Kit/Sources/Kit/Kit.swift": source,
-      "Kit/Tests/KitTests/KitTests.swift": `import Testing\n@testable import Kit\n${test}\n`,
+if (process.platform === "darwin")
+  describe("Swift gates", () => {
+    const pkg = (source: string, test: string) =>
+      fixture({
+        "gates.config.json": '{"swiftPackages": ["Kit"]}',
+        "Kit/Package.swift":
+          '// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: "Kit", targets: [.target(name: "Kit"), .testTarget(name: "KitTests", dependencies: ["Kit"])])\n',
+        "Kit/Sources/Kit/Kit.swift": source,
+        "Kit/Tests/KitTests/KitTests.swift": `import Testing\n@testable import Kit\n${test}\n`,
+      });
+    const source = "public func pick(_ a: Bool) -> Int {\n    if a {\n        return 1\n    }\n    return 2\n}\n";
+
+    it("pass for a fully covered package", () => {
+      const root = pkg(source, "@Test func both() { #expect(pick(true) == 1); #expect(pick(false) == 2) }");
+      expect(gate("test", root)).toBe(0);
+      expect(gate("coverage", root)).toBe(0);
     });
-  const source = "public func pick(_ a: Bool) -> Int {\n    if a {\n        return 1\n    }\n    return 2\n}\n";
 
-  it("pass for a fully covered package", () => {
-    const root = pkg(source, "@Test func both() { #expect(pick(true) == 1); #expect(pick(false) == 2) }");
-    expect(gate("test", root)).toBe(0);
-    expect(gate("coverage", root)).toBe(0);
-  });
+    it("fail coverage on an uncovered line", () => {
+      expect(gate("coverage", pkg(source, "@Test func one() { #expect(pick(true) == 1) }"))).toBe(1);
+    });
 
-  it("fail coverage on an uncovered line", () => {
-    expect(gate("coverage", pkg(source, "@Test func one() { #expect(pick(true) == 1) }"))).toBe(1);
+    it("fail the test gate when a test fails", () => {
+      expect(gate("test", pkg(source, "@Test func bad() { #expect(pick(true) == 2) }"))).toBe(1);
+    });
   });
-
-  it("fail the test gate when a test fails", () => {
-    expect(gate("test", pkg(source, "@Test func bad() { #expect(pick(true) == 2) }"))).toBe(1);
-  });
-});

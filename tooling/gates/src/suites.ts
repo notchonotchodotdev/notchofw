@@ -35,7 +35,9 @@ function lcovRun(ctx: Context, folder: string, command: readonly string[]): Cove
   ctx.ports.remove(dir);
   if (run(ctx, command).code !== 0) return { passed: false, lcov: [] };
   const lcov = ctx.ports.readText(`${dir}/lcov.info`);
-  return lcov === undefined ? { passed: false, lcov: [], error: `no coverage report at ${folder}/lcov.info` } : { passed: true, lcov: [lcov] };
+  return lcov === undefined
+    ? { passed: false, lcov: [], error: `no coverage report at ${folder}/lcov.info` }
+    : { passed: true, lcov: [lcov] };
 }
 
 const VITEST_CONFIGS = ["vitest.config.ts", "vitest.config.mts", "vitest.config.js", "vitest.config.mjs"];
@@ -45,19 +47,15 @@ export const typescriptSuite: Suite = {
   skipReason: (ctx) => (VITEST_CONFIGS.some((f) => ctx.ports.exists(`${ctx.root}/${f}`)) ? null : "no vitest.config file"),
   test: (ctx) => run(ctx, [...ctx.ports.vitest, "run", "--root", ctx.root]).code === 0,
   coverage: (ctx) =>
-    lcovRun(
-      ctx,
-      "coverage/ts",
-      [
-        ...ctx.ports.vitest,
-        "run",
-        "--root",
-        ctx.root,
-        "--coverage.enabled",
-        "--coverage.reporter=lcov",
-        `--coverage.reportsDirectory=${ctx.root}/coverage/ts`,
-      ],
-    ),
+    lcovRun(ctx, "coverage/ts", [
+      ...ctx.ports.vitest,
+      "run",
+      "--root",
+      ctx.root,
+      "--coverage.enabled",
+      "--coverage.reporter=lcov",
+      `--coverage.reportsDirectory=${ctx.root}/coverage/ts`,
+    ]),
 };
 
 export const rustSuite: Suite = {
@@ -82,7 +80,9 @@ export const rustSuite: Suite = {
       return hasRustFunctions(ctx) ? { passed: false, lcov: [], error: "llvm-cov could not build a report" } : { passed: true, lcov: [] };
     }
     const lcov = ctx.ports.readText(`${dir}/lcov.info`);
-    return lcov === undefined ? { passed: false, lcov: [], error: "no coverage report at coverage/rust/lcov.info" } : { passed: true, lcov: [lcov] };
+    return lcov === undefined
+      ? { passed: false, lcov: [], error: "no coverage report at coverage/rust/lcov.info" }
+      : { passed: true, lcov: [lcov] };
   },
 };
 
@@ -101,9 +101,7 @@ export const swiftSuite: Suite = {
         ? "no Swift packages configured"
         : null,
   test: (ctx) =>
-    ctx.config.swiftPackages
-      .map((pkg) => run(ctx, ["swift", "test", "--package-path", `${ctx.root}/${pkg}`]).code === 0)
-      .every(Boolean),
+    ctx.config.swiftPackages.map((pkg) => run(ctx, ["swift", "test", "--package-path", `${ctx.root}/${pkg}`]).code === 0).every(Boolean),
   coverage: (ctx) => {
     const lcov: string[] = [];
     for (const pkg of ctx.config.swiftPackages) {
@@ -118,7 +116,15 @@ export const swiftSuite: Suite = {
         const name = bundle.slice(0, -".xctest".length);
         const exported = run(
           ctx,
-          ["xcrun", "llvm-cov", "export", "-format=lcov", "-instr-profile", `${bin}/codecov/default.profdata`, `${bin}/${bundle}/Contents/MacOS/${name}`],
+          [
+            "xcrun",
+            "llvm-cov",
+            "export",
+            "-format=lcov",
+            "-instr-profile",
+            `${bin}/codecov/default.profdata`,
+            `${bin}/${bundle}/Contents/MacOS/${name}`,
+          ],
           true,
         );
         if (exported.code !== 0) return { passed: false, lcov: [], error: `llvm-cov export failed for ${name}` };

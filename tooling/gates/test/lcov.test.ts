@@ -3,9 +3,7 @@ import { LcovParseError, mergeCoverage, parseLcov } from "../src/lcov.ts";
 
 describe("parseLcov", () => {
   it("reads line and branch hits per source file", () => {
-    const report = parseLcov(
-      ["SF:/repo/a.rs", "DA:1,1", "DA:2,0", "BRDA:2,0,0,1", "BRDA:2,0,1,0", "end_of_record"].join("\n"),
-    );
+    const report = parseLcov(["SF:/repo/a.rs", "DA:1,1", "DA:2,0", "BRDA:2,0,0,1", "BRDA:2,0,1,0", "end_of_record"].join("\n"));
     const a = report.get("/repo/a.rs");
     expect(a?.lines).toEqual(
       new Map([
@@ -32,9 +30,7 @@ describe("parseLcov", () => {
   });
 
   it("merges two records for the same file, keeping the highest hit count", () => {
-    const report = parseLcov(
-      "SF:a.ts\nDA:1,0\nBRDA:1,0,0,0\nend_of_record\nSF:a.ts\nDA:1,3\nBRDA:1,0,0,2\nend_of_record\n",
-    );
+    const report = parseLcov("SF:a.ts\nDA:1,0\nBRDA:1,0,0,0\nend_of_record\nSF:a.ts\nDA:1,3\nBRDA:1,0,0,2\nend_of_record\n");
     expect(report.get("a.ts")?.lines.get(1)).toBe(3);
     expect(report.get("a.ts")?.branches.get("1:0:0")).toBe(2);
   });
@@ -73,7 +69,10 @@ describe("parseLcov", () => {
 
 describe("mergeCoverage", () => {
   it("combines reports from several tools", () => {
-    const merged = mergeCoverage([parseLcov("SF:a.ts\nDA:1,0\nend_of_record"), parseLcov("SF:a.ts\nDA:1,1\nend_of_record\nSF:b.rs\nDA:1,1\nend_of_record")]);
+    const merged = mergeCoverage([
+      parseLcov("SF:a.ts\nDA:1,0\nend_of_record"),
+      parseLcov("SF:a.ts\nDA:1,1\nend_of_record\nSF:b.rs\nDA:1,1\nend_of_record"),
+    ]);
     expect(merged.get("a.ts")?.lines.get(1)).toBe(1);
     expect(merged.has("b.rs")).toBe(true);
   });

@@ -20,6 +20,7 @@ describe("createNodePorts", () => {
     expect(ports.platform).toBe(process.platform);
     expect(ports.vitest).toEqual([process.execPath, expect.stringMatching(/vitest[\\/]vitest\.mjs$/)]);
     expect(ports.tsc).toEqual([process.execPath, expect.stringMatching(/typescript[\\/]bin[\\/]tsc$/)]);
+    expect(ports.biome).toEqual([process.execPath, expect.stringMatching(/@biomejs[\\/]biome[\\/]bin[\\/]biome$/)]);
   });
 
   it("captures stdout and the exit code without a shell", () => {
@@ -107,7 +108,10 @@ describe("createNodePorts", () => {
   it("logs to stdout", () => {
     const writes: string[] = [];
     const original = process.stdout.write.bind(process.stdout);
-    process.stdout.write = ((chunk: string) => (writes.push(chunk), true)) as typeof process.stdout.write;
+    process.stdout.write = ((chunk: string) => {
+      writes.push(chunk);
+      return true;
+    }) as typeof process.stdout.write;
     try {
       ports.log("hello");
     } finally {

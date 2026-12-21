@@ -7,7 +7,9 @@ describe("loadConfig", () => {
   });
 
   it("reads every field", () => {
-    const config = loadConfig(JSON.stringify({ rustNightly: "nightly-2026-12-20", swiftPackages: ["hosts/macos/NotchHostKit"], excludes: ["x/**"] }));
+    const config = loadConfig(
+      JSON.stringify({ rustNightly: "nightly-2026-12-20", swiftPackages: ["hosts/macos/NotchHostKit"], excludes: ["x/**"] }),
+    );
     expect(config).toEqual({
       rustNightly: "nightly-2026-12-20",
       swiftPackages: ["hosts/macos/NotchHostKit"],

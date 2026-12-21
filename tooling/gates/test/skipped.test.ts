@@ -32,10 +32,15 @@ describe("findSkippedTests", () => {
 
   it("ignores normal tests and words that only look similar", () => {
     const content = ['it("skips nothing", () => {})', "const onlyOne = 1;", "split.skip_while(x)", "@Test func enabled() {}"].join("\n");
-    expect(findSkippedTests([{ path: "a.test.ts", content }, { path: "a.rs", content: "#[test]\nfn t() {}" }])).toEqual([]);
+    expect(
+      findSkippedTests([
+        { path: "a.test.ts", content },
+        { path: "a.rs", content: "#[test]\nfn t() {}" },
+      ]),
+    ).toEqual([]);
   });
 
   it("ignores file types it does not know", () => {
-    expect(findSkippedTests([{ path: "notes.md", content: dot("it", "only") + "(" }])).toEqual([]);
+    expect(findSkippedTests([{ path: "notes.md", content: `${dot("it", "only")}(` }])).toEqual([]);
   });
 });

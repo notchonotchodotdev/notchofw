@@ -80,11 +80,13 @@ docs/        guides and reference
 Requirements: Rust (pinned in `rust-toolchain.toml`, plus nightly for branch coverage), Bun 1.1+, Node LTS (runs Vitest), and for the Mac app Xcode 16+ on macOS 14+.
 
 ```bash
-bun install
+bun install                # also installs the pre-commit hook (lints staged files only)
 bun run build              # Rust workspace, SDK, CLI, simulator
 bun run test               # every test suite
 bun run coverage           # fails below 100 % line + branch coverage
 bun run check              # lint, format, types, generated-type drift
+bun run format             # fix formatting (Biome, rustfmt, swift-format)
+bun run verify-gates       # self-tests for the gates and the pre-commit hook
 
 # macOS app
 bun run macos:build        # builds the Rust static library, Swift bindings and Notch.app

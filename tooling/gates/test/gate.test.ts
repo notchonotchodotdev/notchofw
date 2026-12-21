@@ -10,7 +10,12 @@ describe("evaluateCoverage", () => {
     const result = evaluateCoverage(parseLcov("SF:/repo/a.rs\nDA:1,1\nBRDA:1,0,0,1\nBRDA:1,0,1,2\nend_of_record"), options);
     expect(result.passed).toBe(true);
     expect(result.files).toEqual([
-      { path: "a.rs", allowlisted: false, lines: { total: 1, covered: 1, uncovered: [] }, branches: { total: 2, covered: 2, uncoveredLines: [] } },
+      {
+        path: "a.rs",
+        allowlisted: false,
+        lines: { total: 1, covered: 1, uncovered: [] },
+        branches: { total: 2, covered: 2, uncoveredLines: [] },
+      },
     ]);
   });
 
@@ -33,10 +38,7 @@ describe("evaluateCoverage", () => {
   });
 
   it("lists each uncovered branch line once, sorted", () => {
-    const result = evaluateCoverage(
-      parseLcov("SF:/repo/a.rs\nBRDA:9,0,0,0\nBRDA:9,0,1,0\nBRDA:3,0,0,0\nend_of_record"),
-      options,
-    );
+    const result = evaluateCoverage(parseLcov("SF:/repo/a.rs\nBRDA:9,0,0,0\nBRDA:9,0,1,0\nBRDA:3,0,0,0\nend_of_record"), options);
     expect(result.files[0]?.branches.uncoveredLines).toEqual([3, 9]);
   });
 

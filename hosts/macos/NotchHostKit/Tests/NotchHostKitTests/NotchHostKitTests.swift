@@ -1,4 +1,5 @@
 import Testing
+
 @testable import NotchHostKit
 
 @Test func versionIsSemver() {
