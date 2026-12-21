@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSy
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { createNodePorts, IGNORED_DIRS } from "../src/node-ports.ts";
+import { createNodePorts, exitCode, IGNORED_DIRS } from "../src/node-ports.ts";
 
 let dir: string;
 beforeEach(() => {
@@ -49,6 +49,13 @@ describe("createNodePorts", () => {
   it("returns 1 when the process is killed by a signal", () => {
     const result = ports.exec(process.execPath, ["-e", "process.kill(process.pid, 'SIGTERM')"], { cwd: dir, capture: true });
     expect(result.code).toBe(1);
+  });
+
+  it("maps a missing exit status (killed by a signal) to 1 and keeps real ones", () => {
+    // Tested directly: on Windows a signal ends the child with status 1, so exec never sees null there.
+    expect(exitCode(null)).toBe(1);
+    expect(exitCode(0)).toBe(0);
+    expect(exitCode(3)).toBe(3);
   });
 
   it("reads text files and returns undefined for missing ones", () => {

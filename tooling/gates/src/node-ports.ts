@@ -16,6 +16,9 @@ const binOf = (pkg: string, bin: string) => {
 const writeLine = (message: string) => void process.stdout.write(`${message}\n`);
 
 /** Real Ports backed by Node's fs and child_process. */
+/** A process killed by a signal has no exit status; report it as a failure. */
+export const exitCode = (status: number | null): number => status ?? 1;
+
 export function createNodePorts(log: (message: string) => void = writeLine): Ports {
   return {
     cwd: process.cwd(),
@@ -33,7 +36,7 @@ export function createNodePorts(log: (message: string) => void = writeLine): Por
         log(`command not found: ${command}`);
         return { code: 127, stdout: "" };
       }
-      return { code: result.status ?? 1, stdout: result.stdout ?? "" };
+      return { code: exitCode(result.status), stdout: result.stdout ?? "" };
     },
     readText(path) {
       try {
