@@ -11,6 +11,16 @@ describe("parseAllowlist", () => {
     expect(entries).toEqual([{ pattern: "src/bin.ts", reason: "Process entry point.", line: 7 }]);
   });
 
+  it("reads several rows, indented or not, ignoring prose that merely ends in a pipe", () => {
+    const { entries, errors } = parseAllowlist(table("  | `a.ts` | A. |  ", "| `b.ts` | B. |", "Not a row |", "| :---: | --- |"));
+    expect(errors).toEqual([]);
+    expect(entries.map((e) => e.pattern)).toEqual(["a.ts", "b.ts"]);
+  });
+
+  it("accepts a path with a drive-like segment that is not at the start", () => {
+    expect(parseAllowlist(table("| `xa:/b.ts` | Because. |")).errors).toEqual([]);
+  });
+
   it("accepts an allowlist with no rows", () => {
     expect(parseAllowlist(table())).toEqual({ entries: [], errors: [] });
   });
@@ -29,8 +39,8 @@ describe("parseAllowlist", () => {
     expect(parseAllowlist(table("| `src/a.ts` |")).errors[0]).toContain("has no reason");
   });
 
-  it("rejects a path not wrapped in backticks", () => {
-    expect(parseAllowlist(table("| src/a.ts | Because. |")).errors).toEqual([
+  it.each(["src/a.ts", "a-", "-a", "x`a.ts`", "`a.ts`x"])("rejects path cell %j not wrapped in backticks", (cell) => {
+    expect(parseAllowlist(table(`| ${cell} | Because. |`)).errors).toEqual([
       "coverage-allowlist.md line 7: path must be wrapped in backticks",
     ]);
   });

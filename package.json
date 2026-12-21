@@ -14,10 +14,14 @@
     "coverage": "node tooling/gates/src/bin.ts coverage",
     "check": "node tooling/gates/src/bin.ts check",
     "format": "node tooling/gates/src/bin.ts format",
-    "verify-gates": "vitest run --config vitest.integration.config.ts"
+    "verify-gates": "vitest run --config vitest.integration.config.ts",
+    "mutation": "node tooling/gates/src/bin.ts mutation",
+    "bench-compare": "node tooling/gates/src/bin.ts bench-compare"
   },
   "devDependencies": {
     "@biomejs/biome": "2.6.11",
+    "@stryker-mutator/core": "10.2.0",
+    "@stryker-mutator/vitest-runner": "10.2.0",
     "@types/node": "^26.6.12",
     "@vitest/coverage-v8": "^5.1.2",
     "typescript": "^7.1.2",

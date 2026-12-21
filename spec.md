@@ -127,7 +127,7 @@ When a ticket's code is written, and before it is marked Done:
 1. **Tests complete.** Every edge case in the ticket's notes has a test, and so does every edge case found while working. The new edge cases are added to the notes.
 2. **Tests green.** `bun run test` passes.
 3. **Coverage.** `bun run coverage` reports 100 % line and branch coverage, with exclusions only through the allowlist.
-4. **Checks.** `bun run check` passes, and mutation testing passes for logic code.
+4. **Checks.** `bun run check` passes, and `bun run mutation` scores at least 90 % on logic code.
 5. **Gap re-analysis.** Re-read the ticket, the spec sections it touches, and the diff. Look for:
    - Behaviour without a test.
    - Missing edge cases.
@@ -926,7 +926,7 @@ my-plugin/
 | Animation                          | No dropped frames at 120 Hz on M1 Pro or newer |
 | App launch → notch visible         | < 500 ms                                       |
 
-Benchmarks for tree validation and frame throughput run in CI. A regression of more than 10 % fails.
+Benchmarks for tree validation and frame throughput run in CI on every pull request, against `main` on the same runner. A regression of more than 10 % fails. To keep noise from failing the build, the check uses the lower bound of criterion's 95 % confidence interval, not a single run (`bun run bench-compare`).
 
 ---
 

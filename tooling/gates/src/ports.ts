@@ -22,11 +22,13 @@ export interface Ports {
   tsc: CommandLine;
   /** Command prefix that runs Biome. */
   biome: CommandLine;
+  /** Command prefix that runs Stryker (TypeScript mutation testing). */
+  stryker: CommandLine;
   exec(command: string, args: readonly string[], options: ExecOptions): ExecResult;
   /** File contents, or undefined if the file does not exist. */
   readText(path: string): string | undefined;
   exists(path: string): boolean;
-  /** Files under root as forward-slash paths relative to root, skipping ignored folders. */
+  /** Files under root as forward-slash paths relative to root, skipping ignored folders; [] if root is missing. */
   listFiles(root: string): string[];
   /** Entry names in a directory, or [] if it does not exist. */
   listDir(path: string): string[];

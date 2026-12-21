@@ -17,21 +17,36 @@ describe("loadConfig", () => {
     });
   });
 
-  it("always excludes generated code, build output and tests", () => {
-    expect(DEFAULT_EXCLUDES).toEqual(
-      expect.arrayContaining(["**/generated/**", "**/node_modules/**", "**/target/**", "**/.build/**", "**/*.test.ts", "**/Tests/**"]),
-    );
+  it("always excludes generated code, build output, tests and benchmarks", () => {
+    expect(DEFAULT_EXCLUDES).toEqual([
+      "**/node_modules/**",
+      "**/target/**",
+      "**/.build/**",
+      "**/generated/**",
+      "**/coverage/**",
+      "**/.fixtures-tmp/**",
+      "**/*.test.ts",
+      "**/*.test.tsx",
+      "**/test/**",
+      "**/tests/**",
+      "**/Tests/**",
+      "**/benches/**",
+    ]);
   });
 
   it.each([
     ["{", "gates.config.json is not valid JSON"],
     ["[]", "gates.config.json must be an object"],
+    ["1", "gates.config.json must be an object"],
+    ["null", "gates.config.json must be an object"],
+    ['{"swiftPackages": ["a", 1]}', "swiftPackages must be an array of strings"],
     ['{"rustNightly": 1}', "rustNightly must be a non-empty string"],
     ['{"rustNightly": ""}', "rustNightly must be a non-empty string"],
     ['{"swiftPackages": "x"}', "swiftPackages must be an array of strings"],
     ['{"excludes": [1]}', "excludes must be an array of strings"],
     ['{"unknown": true}', "unknown field: unknown"],
   ])("rejects %s", (text, message) => {
+    expect(() => loadConfig(text)).toThrow(expect.objectContaining({ name: "ConfigError" }));
     expect(() => loadConfig(text)).toThrow(ConfigError);
     expect(() => loadConfig(text)).toThrow(message);
   });

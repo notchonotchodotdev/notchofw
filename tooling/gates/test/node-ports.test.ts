@@ -21,6 +21,7 @@ describe("createNodePorts", () => {
     expect(ports.vitest).toEqual([process.execPath, expect.stringMatching(/vitest[\\/]vitest\.mjs$/)]);
     expect(ports.tsc).toEqual([process.execPath, expect.stringMatching(/typescript[\\/]bin[\\/]tsc$/)]);
     expect(ports.biome).toEqual([process.execPath, expect.stringMatching(/@biomejs[\\/]biome[\\/]bin[\\/]biome$/)]);
+    expect(ports.stryker).toEqual([process.execPath, expect.stringMatching(/@stryker-mutator[\\/]core[\\/]bin[\\/]stryker\.js$/)]);
   });
 
   it("captures stdout and the exit code without a shell", () => {
@@ -83,10 +84,13 @@ describe("createNodePorts", () => {
       writeFileSync(join(dir, ignored, "x.ts"), "");
     }
     expect(ports.listFiles(dir).sort()).toEqual(["root.rs", "src/deep/a.ts"]);
+    expect(ports.listFiles(join(dir, "missing"))).toEqual([]);
   });
 
   it("ignores dependency, build and VCS folders", () => {
-    expect(IGNORED_DIRS).toEqual(expect.arrayContaining(["node_modules", "target", ".build", ".git", "coverage", ".fixtures-tmp"]));
+    expect(IGNORED_DIRS).toEqual(
+      expect.arrayContaining(["node_modules", "target", ".build", ".git", "coverage", ".fixtures-tmp", ".stryker-tmp"]),
+    );
   });
 
   it("lists a directory, empty when missing", () => {

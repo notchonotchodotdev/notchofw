@@ -19,6 +19,12 @@ describe("parseLcov", () => {
     );
   });
 
+  it("reads multi-digit numbers, checksums and indented lines", () => {
+    const report = parseLcov("SF:a.ts\n  DA:12,34,abc\nBRDA:12,34,56,78\nend_of_record\n");
+    expect(report.get("a.ts")?.lines.get(12)).toBe(34);
+    expect(report.get("a.ts")?.branches.get("12:34:56")).toBe(78);
+  });
+
   it("treats a '-' branch count as not taken", () => {
     const report = parseLcov("SF:a.ts\nBRDA:3,0,0,-\nend_of_record\n");
     expect(report.get("a.ts")?.branches.get("3:0:0")).toBe(0);
@@ -53,11 +59,15 @@ describe("parseLcov", () => {
     ["SF:a.ts\nDA:x,1", "invalid DA"],
     ["SF:a.ts\nDA:1", "invalid DA"],
     ["SF:a.ts\nDA:-1,1", "invalid DA"],
+    ["SF:a.ts\nDA:1,1x", "invalid DA"],
+    ["SF:a.ts\nBRDA:x1,0,0,1", "invalid BRDA"],
+    ["SF:a.ts\nBRDA:1,0,0,1x", "invalid BRDA"],
     ["SF:a.ts\nBRDA:1,0,0", "invalid BRDA"],
     ["SF:a.ts\nBRDA:1,0,0,x", "invalid BRDA"],
     ["SF:", "empty source file path"],
     ["SF:a.ts\nSF:b.ts", "previous record not ended"],
   ])("rejects malformed input %j", (input, message) => {
+    expect(() => parseLcov(input)).toThrow(expect.objectContaining({ name: "LcovParseError" }));
     expect(() => parseLcov(input)).toThrow(LcovParseError);
     expect(() => parseLcov(input)).toThrow(message);
   });

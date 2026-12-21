@@ -1,16 +1,20 @@
 import { resolve } from "node:path";
+import { runBenchCompare } from "./bench.ts";
 import { ConfigError, loadConfig } from "./config.ts";
+import { runMutation } from "./mutation.ts";
 import type { Ports } from "./ports.ts";
 import { runCheck, runCoverage, runFormat, runPreCommit, runTests } from "./run.ts";
 import { type Context, SUITES, type Suite } from "./suites.ts";
 
 export const USAGE = [
-  "Usage: gates <test|coverage|check|format|pre-commit> [--root <dir>]",
+  "Usage: gates <test|coverage|check|format|pre-commit|mutation|bench-compare> [--root <dir>]",
   "  test        run every test suite (TypeScript, Rust, Swift on macOS)",
   "  coverage    run tests with coverage; fail below 100 % line and branch coverage",
   "  check       no skipped tests, valid allowlist, typecheck, lint and format check",
   "  format      rewrite files into the expected format (Biome, rustfmt, swift-format)",
   "  pre-commit  lint and format-check staged files only (the git pre-commit hook)",
+  "  mutation    mutation-test with Stryker and cargo-mutants; fail below a 90 % score",
+  "  bench-compare  fail if a criterion benchmark regressed over 10 % against its baseline",
 ].join("\n");
 
 const COMMANDS = {
@@ -19,6 +23,8 @@ const COMMANDS = {
   check: (ctx: Context) => runCheck(ctx),
   format: (ctx: Context) => runFormat(ctx),
   "pre-commit": (ctx: Context) => runPreCommit(ctx),
+  mutation: (ctx: Context) => runMutation(ctx),
+  "bench-compare": runBenchCompare,
 } as const;
 type Command = keyof typeof COMMANDS;
 const isCommand = (value: string): value is Command => Object.hasOwn(COMMANDS, value);

@@ -77,7 +77,7 @@ docs/        guides and reference
 
 ## Building from source
 
-Requirements: Rust (pinned in `rust-toolchain.toml`, plus nightly for branch coverage), Bun 1.1+, Node LTS (runs Vitest), and for the Mac app Xcode 16+ on macOS 14+. The lint gates also need `taplo`, `shellcheck`, `shfmt` and `actionlint` on your `PATH` (macOS: `brew install taplo shellcheck shfmt actionlint`).
+Requirements: Rust (pinned in `rust-toolchain.toml`, plus nightly for branch coverage), Bun 1.1+, Node LTS (runs Vitest), and for the Mac app Xcode 16+ on macOS 14+. The lint gates also need `taplo`, `shellcheck`, `shfmt` and `actionlint` on your `PATH` (macOS: `brew install taplo shellcheck shfmt actionlint`). `bun run mutation` also needs `cargo install --locked cargo-mutants`.
 
 ```bash
 bun install                # also installs the pre-commit hook (lints staged files only)
@@ -87,6 +87,8 @@ bun run coverage           # fails below 100 % line + branch coverage
 bun run check              # lint, format, types, generated-type drift
 bun run format             # fix formatting (Biome, rustfmt, swift-format)
 bun run verify-gates       # self-tests for the gates and the pre-commit hook
+bun run mutation           # Stryker + cargo-mutants; fails below a 90 % score (nightly in CI)
+bun run bench-compare      # fails if a criterion benchmark regressed over 10 % against its baseline
 
 # macOS app
 bun run macos:build        # builds the Rust static library, Swift bindings and Notch.app

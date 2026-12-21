@@ -41,8 +41,21 @@ describe("main", () => {
     expect(fake.commandLines()).toEqual(["git diff --cached --name-only --diff-filter=ACMR -z"]);
   });
 
+  it("runs mutation", () => {
+    const fake = fakePorts();
+    expect(main(["mutation"], fake.ports, "/repo", [passing])).toBe(0);
+    expect(fake.logs).toEqual(["- stryker skipped (no stryker.config.json)", "- cargo-mutants skipped (no Cargo.toml)"]);
+  });
+
+  it("runs bench-compare", () => {
+    const fake = fakePorts();
+    expect(main(["bench-compare"], fake.ports, "/repo", [passing])).toBe(0);
+    expect(fake.logs[0]).toMatch(/^- no benchmark comparisons/);
+  });
+
   it("lists every command in the usage text", () => {
-    for (const command of ["test", "coverage", "check", "format", "pre-commit"]) expect(USAGE).toMatch(new RegExp(`^  ${command} `, "m"));
+    for (const command of ["test", "coverage", "check", "format", "pre-commit", "mutation", "bench-compare"])
+      expect(USAGE).toMatch(new RegExp(`^  ${command} `, "m"));
   });
 
   it("uses --root, resolved against the working directory", () => {

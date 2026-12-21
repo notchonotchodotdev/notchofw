@@ -23,6 +23,7 @@ export const DEFAULT_EXCLUDES = [
   "**/test/**",
   "**/tests/**",
   "**/Tests/**",
+  "**/benches/**",
 ];
 
 const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every((s) => typeof s === "string");

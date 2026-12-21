@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import type { Ports } from "./ports.ts";
 
 /** Folders never scanned: dependencies, build output, VCS data and throwaway fixtures. */
-export const IGNORED_DIRS = ["node_modules", "target", ".build", ".git", "coverage", ".fixtures-tmp", ".swiftpm"];
+export const IGNORED_DIRS = ["node_modules", "target", ".build", ".git", "coverage", ".fixtures-tmp", ".swiftpm", ".stryker-tmp"];
 
 const require = createRequire(import.meta.url);
 const binOf = (pkg: string, bin: string) => {
@@ -26,6 +26,7 @@ export function createNodePorts(log: (message: string) => void = writeLine): Por
     vitest: [process.execPath, binOf("vitest", "vitest")],
     tsc: [process.execPath, binOf("typescript", "tsc")],
     biome: [process.execPath, binOf("@biomejs/biome", "biome")],
+    stryker: [process.execPath, binOf("@stryker-mutator/core", "stryker")],
     exec(command, args, options) {
       const result = spawnSync(command, args, {
         cwd: options.cwd,
@@ -57,7 +58,7 @@ export function createNodePorts(log: (message: string) => void = writeLine): Por
           } else files.push(`${prefix}${entry.name}`);
         }
       };
-      walk(root, "");
+      if (existsSync(root)) walk(root, "");
       return files;
     },
     listDir: (path) => (existsSync(path) ? readdirSync(path) : []),

@@ -19,6 +19,7 @@ export function fakePorts(init: { files?: Record<string, string>; dirs?: Record<
     vitest: ["node", "/nm/vitest.mjs"],
     tsc: ["node", "/nm/tsc"],
     biome: ["/nm/biome"],
+    stryker: ["node", "/nm/stryker.js"],
     exec(command, args, options) {
       const call = { command, args: [...args], cwd: options.cwd, capture: options.capture ?? false };
       calls.push(call);

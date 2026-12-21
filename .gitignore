@@ -6,3 +6,4 @@ coverage/
 *.profraw
 .DS_Store
 .swiftpm/
+.stryker-tmp/

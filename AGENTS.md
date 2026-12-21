@@ -35,7 +35,7 @@ Do every step. Don't mark a ticket Done or start the next one until all pass.
 1. **All tests written.** Every edge case in the ticket's notes has a test, plus any found while working. Add the new ones to the notes.
 2. **All tests pass:** `bun run test`.
 3. **100 % coverage:** `bun run coverage` shows 100 % line and branch coverage. Exclusions are only allowed through `coverage-allowlist.md`, with a reason.
-4. **Checks pass:** `bun run check`, plus mutation testing for logic code (≥ 90 %).
+4. **Checks pass:** `bun run check`, plus `bun run mutation` for logic code (score ≥ 90 %; slow, also runs nightly in CI).
 5. **Re-analyse for gaps.** Re-read the ticket, the spec sections it touches and the full diff. Look for:
    - Untested behaviour.
    - Missing edge cases.
