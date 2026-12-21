@@ -1,0 +1,18 @@
+{
+  "name": "notch",
+  "private": true,
+  "type": "module",
+  "workspaces": ["tooling/*", "packages/*", "apps/*", "examples/*"],
+  "scripts": {
+    "test": "node tooling/gates/src/bin.ts test",
+    "coverage": "node tooling/gates/src/bin.ts coverage",
+    "check": "node tooling/gates/src/bin.ts check",
+    "verify-gates": "vitest run --config vitest.integration.config.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "@vitest/coverage-v8": "^5.1.2",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  }
+}

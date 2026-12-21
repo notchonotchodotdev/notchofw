@@ -1,0 +1,4 @@
+{
+  "rustNightly": "nightly-2026-12-20",
+  "swiftPackages": ["hosts/macos/NotchHostKit"]
+}

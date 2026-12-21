@@ -1,0 +1,64 @@
+import { spawnSync } from "node:child_process";
+import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
+import type { Ports } from "./ports.ts";
+
+/** Folders never scanned: dependencies, build output, VCS data and throwaway fixtures. */
+export const IGNORED_DIRS = ["node_modules", "target", ".build", ".git", "coverage", ".fixtures-tmp", ".swiftpm"];
+
+const require = createRequire(import.meta.url);
+const binOf = (pkg: string, bin: string) => {
+  const manifest = require.resolve(`${pkg}/package.json`);
+  return join(dirname(manifest), (require(manifest) as { bin: Record<string, string> }).bin[bin] as string);
+};
+
+const writeLine = (message: string) => void process.stdout.write(`${message}\n`);
+
+/** Real Ports backed by Node's fs and child_process. */
+export function createNodePorts(log: (message: string) => void = writeLine): Ports {
+  return {
+    cwd: process.cwd(),
+    platform: process.platform,
+    vitest: [process.execPath, binOf("vitest", "vitest")],
+    tsc: [process.execPath, binOf("typescript", "tsc")],
+    exec(command, args, options) {
+      const result = spawnSync(command, args, {
+        cwd: options.cwd,
+        encoding: "utf8",
+        stdio: options.capture ? ["ignore", "pipe", "inherit"] : "inherit",
+        maxBuffer: 256 * 1024 * 1024,
+      });
+      if (result.error) {
+        log(`command not found: ${command}`);
+        return { code: 127, stdout: "" };
+      }
+      return { code: result.status ?? 1, stdout: result.stdout ?? "" };
+    },
+    readText(path) {
+      try {
+        return readFileSync(path, "utf8");
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+        throw error;
+      }
+    },
+    exists: existsSync,
+    listFiles(root) {
+      const files: string[] = [];
+      const walk = (dir: string, prefix: string) => {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+          if (entry.isDirectory()) {
+            if (!IGNORED_DIRS.includes(entry.name)) walk(join(dir, entry.name), `${prefix}${entry.name}/`);
+          } else files.push(`${prefix}${entry.name}`);
+        }
+      };
+      walk(root, "");
+      return files;
+    },
+    listDir: (path) => (existsSync(path) ? readdirSync(path) : []),
+    remove: (path) => rmSync(path, { recursive: true, force: true }),
+    mkdir: (path) => void mkdirSync(path, { recursive: true }),
+    log,
+  };
+}

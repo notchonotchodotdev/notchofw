@@ -1,0 +1,6 @@
+{
+  "name": "@notch/gates",
+  "private": true,
+  "type": "module",
+  "description": "Test, coverage and quality gates for the Notch repository"
+}

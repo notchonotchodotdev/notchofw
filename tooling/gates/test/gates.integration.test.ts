@@ -1,0 +1,145 @@
+import { spawnSync } from "node:child_process";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, describe, expect, it } from "vitest";
+
+// Each fixture is a tiny real project. Its folder name has a space, and the gates run from an unrelated cwd.
+const repo = fileURLToPath(new URL("../../..", import.meta.url));
+const bin = join(repo, "tooling/gates/src/bin.ts");
+const base = join(repo, ".fixtures-tmp");
+afterAll(() => rmSync(base, { recursive: true, force: true }));
+
+let counter = 0;
+function fixture(files: Record<string, string>): string {
+  const root = join(base, `fixture ${++counter}`);
+  rmSync(root, { recursive: true, force: true });
+  for (const [path, content] of Object.entries(files)) {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), content);
+  }
+  return root;
+}
+
+function gate(command: "test" | "coverage" | "check", root: string): number {
+  const result = spawnSync(process.execPath, [bin, command, "--root", root], {
+    cwd: tmpdir(),
+    encoding: "utf8",
+    env: { ...process.env, CARGO_TARGET_DIR: join(base, "target") },
+  });
+  return result.status ?? -1;
+}
+
+const vitestConfig = `import { defineConfig } from "vitest/config";
+export default defineConfig({ test: { include: ["src/**/*.test.ts"], allowOnly: false, coverage: { provider: "v8", include: ["src/**/*.ts"] } } });
+`;
+const ts = (source: string, test: string, extra: Record<string, string> = {}) =>
+  fixture({ "vitest.config.mjs": vitestConfig, "src/pick.ts": source, "src/pick.test.ts": test, ...extra });
+const pickTs = "export function pick(a: boolean): number {\n  if (a) {\n    return 1;\n  }\n  return 2;\n}\n";
+const testBoth = 'import { expect, it } from "vitest";\nimport { pick } from "./pick.ts";\nit("both", () => { expect(pick(true)).toBe(1); expect(pick(false)).toBe(2); });\n';
+const testTrueOnly = 'import { expect, it } from "vitest";\nimport { pick } from "./pick.ts";\nit("true", () => { expect(pick(true)).toBe(1); });\n';
+const pickTsOneLine = "export const pick = (a: boolean): number => (a ? 1 : 2);\n";
+
+describe("TypeScript gates", () => {
+  it("pass for a fully covered project", () => {
+    const root = ts(pickTs, testBoth);
+    expect(gate("test", root)).toBe(0);
+    expect(gate("coverage", root)).toBe(0);
+    expect(gate("check", root)).toBe(0);
+  });
+
+  it("fail the test gate when a test fails", () => {
+    expect(gate("test", ts(pickTs, testBoth.replace("toBe(2)", "toBe(3)")))).toBe(1);
+  });
+
+  it("fail coverage on an uncovered line", () => {
+    expect(gate("coverage", ts(pickTs, testTrueOnly))).toBe(1);
+  });
+
+  it("fail coverage on an uncovered branch even when every line is covered", () => {
+    expect(gate("coverage", ts(pickTsOneLine, testTrueOnly))).toBe(1);
+  });
+
+  it("pass coverage when the uncovered file is allowlisted", () => {
+    const allowlist = "| Path | Reason |\n|---|---|\n| `src/pick.ts` | Fixture. |\n";
+    expect(gate("coverage", ts(pickTs, testTrueOnly, { "coverage-allowlist.md": allowlist }))).toBe(0);
+  });
+
+  it("fail coverage and check on an allowlist entry without a reason or file", () => {
+    const allowlist = "| Path | Reason |\n|---|---|\n| `src/pick.ts` | |\n| `src/gone.ts` | Gone. |\n";
+    const root = ts(pickTs, testBoth, { "coverage-allowlist.md": allowlist });
+    expect(gate("coverage", root)).toBe(1);
+    expect(gate("check", root)).toBe(1);
+  });
+
+  it("exclude generated code from coverage", () => {
+    expect(gate("coverage", ts(pickTs, testBoth, { "src/generated/types.ts": "export const x = (a: boolean) => (a ? 1 : 2);\n" }))).toBe(0);
+  });
+
+  it("fail check on a focused or skipped test", () => {
+    const focused = testBoth.replace('it("both"', 'it.' + 'only("both"');
+    expect(gate("check", ts(pickTs, focused))).toBe(1);
+  });
+});
+
+describe("Rust gates", () => {
+  const cargo = (lib: string) =>
+    fixture({ "Cargo.toml": '[package]\nname = "fx"\nversion = "0.0.0"\nedition = "2024"\n\n# Standalone: the fixture lives inside the repository workspace folder.\n[workspace]\n', "src/lib.rs": lib });
+  const pick = "pub fn pick(a: bool) -> u8 {\n    if a { 1 } else { 2 }\n}\n";
+  const tests = (body: string) => `#[cfg(test)]\nmod tests {\n    #[test]\n    fn t() { ${body} }\n}\n`;
+
+  it("pass for a fully covered crate", () => {
+    const root = cargo(pick + tests("assert_eq!(super::pick(true), 1); assert_eq!(super::pick(false), 2);"));
+    expect(gate("test", root)).toBe(0);
+    expect(gate("coverage", root)).toBe(0);
+  });
+
+  it("fail coverage on an uncovered branch even when every line is covered", () => {
+    expect(gate("coverage", cargo(pick + tests("assert_eq!(super::pick(true), 1);")))).toBe(1);
+  });
+
+  it("not reuse coverage data from an earlier fully covered run in the same target folder", () => {
+    expect(gate("coverage", cargo(pick + tests("assert_eq!(super::pick(true), 1); assert_eq!(super::pick(false), 2);")))).toBe(0);
+    expect(gate("coverage", cargo(pick + tests("assert_eq!(super::pick(true), 1);")))).toBe(1);
+  });
+
+  it("fail the test gate when a test fails", () => {
+    expect(gate("test", cargo(pick + tests("assert_eq!(super::pick(true), 2);")))).toBe(1);
+  });
+
+  it("pass for an empty crate", () => {
+    expect(gate("coverage", cargo("//! nothing yet\n"))).toBe(0);
+  });
+
+  it("fail check on an ignored test", () => {
+    expect(gate("check", cargo(pick + tests("").replace("#[test]", "#[test]\n    #[" + "ignore]")))).toBe(1);
+  });
+});
+
+// Swift only builds on macOS; the Swift suite reports itself as skipped elsewhere (covered by unit tests).
+if (process.platform === "darwin") describe("Swift gates", () => {
+  const pkg = (source: string, test: string) =>
+    fixture({
+      "gates.config.json": '{"swiftPackages": ["Kit"]}',
+      "Kit/Package.swift":
+        '// swift-tools-version: 6.0\nimport PackageDescription\nlet package = Package(name: "Kit", targets: [.target(name: "Kit"), .testTarget(name: "KitTests", dependencies: ["Kit"])])\n',
+      "Kit/Sources/Kit/Kit.swift": source,
+      "Kit/Tests/KitTests/KitTests.swift": `import Testing\n@testable import Kit\n${test}\n`,
+    });
+  const source = "public func pick(_ a: Bool) -> Int {\n    if a {\n        return 1\n    }\n    return 2\n}\n";
+
+  it("pass for a fully covered package", () => {
+    const root = pkg(source, "@Test func both() { #expect(pick(true) == 1); #expect(pick(false) == 2) }");
+    expect(gate("test", root)).toBe(0);
+    expect(gate("coverage", root)).toBe(0);
+  });
+
+  it("fail coverage on an uncovered line", () => {
+    expect(gate("coverage", pkg(source, "@Test func one() { #expect(pick(true) == 1) }"))).toBe(1);
+  });
+
+  it("fail the test gate when a test fails", () => {
+    expect(gate("test", pkg(source, "@Test func bad() { #expect(pick(true) == 2) }"))).toBe(1);
+  });
+});

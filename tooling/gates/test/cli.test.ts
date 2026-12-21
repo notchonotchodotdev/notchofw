@@ -1,0 +1,73 @@
+import { describe, expect, it } from "vitest";
+import { main, USAGE } from "../src/cli.ts";
+import type { Suite } from "../src/suites.ts";
+import { fakePorts } from "./fakes.ts";
+
+const passing: Suite = { name: "ts", skipReason: () => null, test: () => true, coverage: () => ({ passed: true, lcov: [] }) };
+const failing: Suite = { ...passing, test: () => false };
+
+describe("main", () => {
+  it("runs tests against the default root", () => {
+    const fake = fakePorts();
+    expect(main(["test"], fake.ports, "/repo", [passing])).toBe(0);
+    expect(fake.logs).toEqual(["✓ ts tests passed"]);
+  });
+
+  it("returns 1 when tests fail", () => {
+    expect(main(["test"], fakePorts().ports, "/repo", [failing])).toBe(1);
+  });
+
+  it("runs coverage", () => {
+    const fake = fakePorts();
+    expect(main(["coverage"], fake.ports, "/repo", [passing])).toBe(0);
+    expect(fake.logs.at(-1)).toBe("Coverage: PASSED (no measurable code yet)");
+  });
+
+  it("runs check", () => {
+    const fake = fakePorts();
+    expect(main(["check"], fake.ports, "/repo", [passing])).toBe(0);
+  });
+
+  it("uses --root, resolved against the working directory", () => {
+    const fake = fakePorts({ cwd: "/work dir", files: { "/work dir/fixture/a b/tsconfig.json": "{}" } });
+    expect(main(["check", "--root", "fixture/a b"], fake.ports, "/repo", [])).toBe(0);
+    expect(fake.calls[0]?.args).toEqual(["/nm/tsc", "--noEmit", "-p", "/work dir/fixture/a b"]);
+  });
+
+  it("accepts --root before the command", () => {
+    const fake = fakePorts();
+    expect(main(["--root", "/abs", "test"], fake.ports, "/repo", [passing])).toBe(0);
+  });
+
+  it("reads gates.config.json from the root", () => {
+    const fake = fakePorts({ files: { "/repo/gates.config.json": '{"rustNightly":"nightly-x"}', "/repo/Cargo.toml": "" } });
+    main(["coverage"], fake.ports, "/repo");
+    expect(fake.commandLines()).toContain("cargo +nightly-x llvm-cov --no-report --workspace --branch -- --include-ignored");
+  });
+
+  it("returns 2 and explains an invalid config", () => {
+    const fake = fakePorts({ files: { "/repo/gates.config.json": "{" } });
+    expect(main(["test"], fake.ports, "/repo", [passing])).toBe(2);
+    expect(fake.logs).toEqual(["gates.config.json is not valid JSON"]);
+  });
+
+  it.each([[[]], [["nope"]], [["test", "extra"]], [["test", "--root"]], [["test", "--verbose"]]])("prints usage and returns 2 for %j", (argv) => {
+    const fake = fakePorts();
+    expect(main(argv, fake.ports, "/repo", [passing])).toBe(2);
+    expect(fake.logs).toEqual([USAGE]);
+  });
+
+  it("prints usage and returns 0 for --help", () => {
+    const fake = fakePorts();
+    expect(main(["--help"], fake.ports, "/repo", [passing])).toBe(0);
+    expect(fake.logs).toEqual([USAGE]);
+  });
+
+  it("rethrows unexpected errors", () => {
+    const fake = fakePorts();
+    fake.ports.readText = () => {
+      throw new Error("disk on fire");
+    };
+    expect(() => main(["test"], fake.ports, "/repo", [passing])).toThrow("disk on fire");
+  });
+});

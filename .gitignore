@@ -1,0 +1,8 @@
+node_modules/
+target/
+.build/
+coverage/
+.fixtures-tmp/
+*.profraw
+.DS_Store
+.swiftpm/
