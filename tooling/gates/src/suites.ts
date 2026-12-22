@@ -29,15 +29,17 @@ const run = (ctx: Context, command: readonly string[], capture = false) => {
   return ctx.ports.exec(head, rest, { cwd: ctx.root, capture });
 };
 
-/** Run a coverage command into a fresh report folder and read the lcov it writes. */
-function lcovRun(ctx: Context, folder: string, command: readonly string[]): CoverageRun {
-  const dir = `${ctx.root}/${folder}`;
-  ctx.ports.remove(dir);
-  if (run(ctx, command).code !== 0) return { passed: false, lcov: [] };
-  const lcov = ctx.ports.readText(`${dir}/lcov.info`);
+const readLcov = (ctx: Context, folder: string): CoverageRun => {
+  const lcov = ctx.ports.readText(`${ctx.root}/${folder}/lcov.info`);
   return lcov === undefined
     ? { passed: false, lcov: [], error: `no coverage report at ${folder}/lcov.info` }
     : { passed: true, lcov: [lcov] };
+};
+
+/** Run a coverage command into a fresh report folder and read the lcov it writes. */
+function lcovRun(ctx: Context, folder: string, command: readonly string[]): CoverageRun {
+  ctx.ports.remove(`${ctx.root}/${folder}`);
+  return run(ctx, command).code !== 0 ? { passed: false, lcov: [] } : readLcov(ctx, folder);
 }
 
 const VITEST_CONFIGS = ["vitest.config.ts", "vitest.config.mts", "vitest.config.js", "vitest.config.mjs"];
@@ -79,10 +81,7 @@ export const rustSuite: Suite = {
       // llvm-cov refuses to report when no crate has executable code, e.g. a workspace of empty crates.
       return hasRustFunctions(ctx) ? { passed: false, lcov: [], error: "llvm-cov could not build a report" } : { passed: true, lcov: [] };
     }
-    const lcov = ctx.ports.readText(`${dir}/lcov.info`);
-    return lcov === undefined
-      ? { passed: false, lcov: [], error: "no coverage report at coverage/rust/lcov.info" }
-      : { passed: true, lcov: [lcov] };
+    return readLcov(ctx, "coverage/rust");
   },
 };
 
