@@ -4,12 +4,13 @@ export interface SkippedTest {
   text: string;
 }
 
-const TS = /\b(?:it|test|describe)\.(?:skip|only|todo|skipIf|runIf)\b|\b(?:xit|xdescribe|xtest|fit|fdescribe)\s*\(/;
+/** Allows a chain of modifiers before the marker (e.g. concurrent, then skip); `suite` is Vitest's alias for `describe`. */
+const TS = /\b(?:it|test|describe|suite)(?:\.\w+)*\.(?:skip|only|todo|skipIf|runIf)\b|\b(?:xit|xdescribe|xtest|fit|fdescribe)\s*\(/;
 const PATTERNS: Record<string, RegExp> = {
   ts: TS,
   tsx: TS,
   rs: /#\[ignore\b/,
-  swift: /\.disabled\s*\(|\bXCTSkip\b/,
+  swift: /\.disabled\s*\(|\.enabled\s*\(\s*if:|\bXCTSkip\b/,
 };
 
 /** Skipped or focused tests, which would let a suite pass without running everything. */

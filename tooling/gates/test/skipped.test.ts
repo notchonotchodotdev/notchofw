@@ -15,10 +15,16 @@ describe("findSkippedTests", () => {
     ["a.test.ts", `${dot("describe", "runIf")}(false)("x", () => {})`],
     ["a.test.ts", `${"x"}it("x", () => {})`],
     ["a.test.ts", `${"f"}describe("x", () => {})`],
+    ["a.test.ts", `${dot("describe", "concurrent")}.skip("x", () => {})`],
+    ["a.test.ts", `${dot("it", "concurrent")}.only("x", () => {})`],
+    ["a.test.ts", `${dot("test", "sequential")}.only("x", () => {})`],
+    ["a.test.ts", `${dot("suite", "skip")}("x", () => {})`],
+    ["a.test.ts", `${dot("it", "skip")}.each([1])("x", () => {})`],
     ["lib.rs", `#[${"ignore"}]\nfn t() {}`],
     ["lib.rs", `#[${"ignore"} = "slow"]`],
     ["T.swift", `@Test(${"."}disabled("later")) func t() {}`],
     ["T.swift", `throw ${"XCTSkip"}("no")`],
+    ["T.swift", `@Test(${"."}enabled(if: false)) func t() {}`],
   ])("finds a skipped or focused test in %s", (path, content) => {
     expect(findSkippedTests([{ path, content }])).toHaveLength(1);
   });
@@ -31,7 +37,14 @@ describe("findSkippedTests", () => {
   });
 
   it("ignores normal tests and words that only look similar", () => {
-    const content = ['it("skips nothing", () => {})', "const onlyOne = 1;", "split.skip_while(x)", "@Test func enabled() {}"].join("\n");
+    const content = [
+      'it("skips nothing", () => {})',
+      "const onlyOne = 1;",
+      "split.skip_while(x)",
+      "item.concurrent.skip(x)",
+      "commit.skip()",
+      "@Test func enabled() {}",
+    ].join("\n");
     expect(
       findSkippedTests([
         { path: "a.test.ts", content },
