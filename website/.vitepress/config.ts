@@ -10,21 +10,27 @@ const home = {
   layout: "home",
   hero: {
     name: "Notcho",
-    text: "Build native experiences for the MacBook notch, in TypeScript",
+    text: "A notch for every screen. Build live apps for it in TypeScript",
     tagline:
-      "Small, live, glanceable apps that sit in the notch. You write the plugin in JSX; Notcho draws it with real native UI and runs it in a sandbox.",
-    actions: [{ theme: "brand", text: "Read the specification", link: "/spec" }, github],
+      "On a MacBook with a notch, Notcho lives in the notch. On older MacBooks, external monitors, Windows and Linux, it draws a faux notch at the top of the screen. You write the plugin in JSX once; it runs on all of them.",
+    actions: [
+      { theme: "brand", text: "Try the demo", link: "#try-it" },
+      { theme: "alt", text: "Read the specification", link: "/spec" },
+      github,
+    ],
   },
   features: [
     {
-      icon: "⚛️",
-      title: "Plugins in TSX",
-      details: "Describe your UI as a tree of components. No window code, no native APIs, no Xcode project.",
+      icon: "🖥️",
+      title: "Not just MacBooks",
+      details:
+        "No notch? No problem. Older MacBooks and external displays get a faux notch from 1.0; Windows and Linux get the same island in 1.1 and 1.2.",
     },
     {
-      icon: "🖥️",
-      title: "Real native UI",
-      details: "The host draws every component with native controls (SwiftUI on macOS), so plugins look consistent and animate smoothly.",
+      icon: "⚛️",
+      title: "TSX in, native UI out",
+      details:
+        "Describe your UI as a tree of components. The host draws it with native controls, so there's no window code, no native API and no Xcode project.",
     },
     {
       icon: "🛡️",
@@ -41,7 +47,7 @@ const home = {
 
 export default defineConfig({
   title: "Notcho",
-  description: "Build native experiences for the MacBook notch, in TypeScript.",
+  description: "A notch for every screen: live, glanceable apps in a real or faux notch on macOS, Windows and Linux, built in TypeScript.",
   base: "/notchofw/",
   cleanUrls: true,
   lastUpdated: false,

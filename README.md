@@ -2,11 +2,15 @@
 
 # Notcho
 
-**Build native experiences for the MacBook notch, in TypeScript.**
+**A notch for every screen. Build live apps for it in TypeScript.**
 
-Small, live, glanceable apps that sit in the notch: timers, now playing, build status, downloads.
-You write the plugin in JSX. Notcho draws it with real native UI, runs it in a sandbox, and handles
-the window, the hardware notch, hover, animation and accessibility.
+Small, live, glanceable apps that sit at the top of your screen: timers, now playing, build status,
+downloads. On a MacBook with a notch they live in the notch. On older MacBooks, external monitors,
+Windows and Linux, Notcho draws a faux notch at the top centre. You write the plugin in JSX once;
+Notcho draws it with real native UI, runs it in a sandbox, and handles the window, the notch, hover,
+animation and accessibility.
+
+**[Try the interactive demo →](https://notchonotchodotdev.github.io/notchofw/#try-it)**
 
 [![CI](https://github.com/notchonotchodotdev/notchofw/actions/workflows/ci.yml/badge.svg)](https://github.com/notchonotchodotdev/notchofw/actions/workflows/ci.yml)
 [![Coverage: 100 %](https://img.shields.io/badge/coverage-100%25%20lines%20%2B%20branches-brightgreen)](#quality-bar)
@@ -20,6 +24,21 @@ the window, the hardware notch, hover, animation and accessibility.
 > **Notcho is pre-alpha and not usable yet.** The foundations are being built test-first, one
 > ticket at a time. There is no app, SDK or CLI to install today; watch the repo to follow along.
 > Screenshots and a quick start arrive with the first runnable host.
+
+## Not just for MacBooks with a notch
+
+You don't need a notch. Where there is a hardware notch, Notcho uses it; everywhere else it draws a
+faux notch, a black island at the top centre that behaves the same way.
+
+| Screen                                        | What you get                                      | When       |
+| --------------------------------------------- | ------------------------------------------------- | ---------- |
+| MacBook with a notch (2021 and later)         | Plugins live in the hardware notch                | Notcho 1.0 |
+| MacBook without a notch, any external display | A faux notch at the top centre                    | Notcho 1.0 |
+| Several displays                              | One notch per display, or just the one you choose | Notcho 1.0 |
+| Windows                                       | The same floating island                          | Notcho 1.1 |
+| Linux (GTK 4, Wayland or X11)                 | The same floating island                          | Notcho 1.2 |
+
+A plugin is one package that runs unchanged on every one of them.
 
 ## What a plugin will look like
 
@@ -55,6 +74,7 @@ flowchart LR
     S -->|validated tree| C["notcho-core<br/>(Rust)"]
     C -->|state and render frames| M["macOS host<br/>(SwiftUI)"]
     C -->|the same frames| W["Simulator<br/>(any OS)"]
+    C -.->|the same frames| L["Windows and Linux hosts<br/>(planned, 1.1 and 1.2)"]
     M -->|pointer, keys, system events| C
     W -->|events| C
 ```
@@ -80,11 +100,11 @@ flowchart LR
 
 ### Platforms (planned)
 
-|             | Run Notcho.app        | Develop plugins |
-| ----------- | --------------------- | --------------- |
-| macOS 14+   | 1.0                   | 1.0             |
-| Windows 10+ | 1.1 (floating island) | 1.0, simulator  |
-| Linux       | 1.2 (floating island) | 1.0, simulator  |
+|             | Run Notcho.app            | Develop plugins |
+| ----------- | ------------------------- | --------------- |
+| macOS 14+   | 1.0 (notch or faux notch) | 1.0             |
+| Windows 10+ | 1.1 (floating island)     | 1.0, simulator  |
+| Linux       | 1.2 (floating island)     | 1.0, simulator  |
 
 ## Quality bar
 

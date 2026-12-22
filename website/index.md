@@ -5,14 +5,29 @@ Notcho is **pre-alpha and not usable yet**. The foundations are being built test
 CLI to install today; [watch the repo](https://github.com/notchonotchodotdev/notchofw) to follow along.
 :::
 
-<div class="notch-preview">
-Screenshots arrive with the macOS host.
-</div>
+## Try it
+
+Pick a screen and a plugin, then hover or click the notch.
+
+<NotchDemo />
 
 ## What Notcho is
 
-Notcho is a framework for small, live apps that sit in the MacBook notch: timers, now playing, build status, downloads. You write the
-plugin; Notcho handles the window, the hardware notch, hover, animation and accessibility.
+Notcho is a framework for small, live apps that sit at the top of your screen: timers, now playing, build status, downloads. You write the
+plugin; Notcho handles the window, the notch, hover, animation and accessibility.
+
+**You don't need a MacBook with a notch.** Where there is a hardware notch, Notcho uses it. Everywhere else it draws a faux notch, a black
+island at the top centre that behaves the same way:
+
+| Screen                                        | What you get                                      | When       |
+| --------------------------------------------- | ------------------------------------------------- | ---------- |
+| MacBook with a notch (2021 and later)         | Plugins live in the hardware notch                | Notcho 1.0 |
+| MacBook without a notch, any external display | A faux notch at the top centre                    | Notcho 1.0 |
+| Several displays                              | One notch per display, or just the one you choose | Notcho 1.0 |
+| Windows                                       | The same floating island                          | Notcho 1.1 |
+| Linux (GTK 4, Wayland or X11)                 | The same floating island                          | Notcho 1.2 |
+
+A plugin is one package that runs unchanged on every one of them.
 
 ## How it works
 
@@ -20,7 +35,7 @@ Plugins **describe** their UI as a tree of components. The host **draws** it wit
 native API, so every plugin looks consistent and can't harm your machine.
 
 <div class="flow">
-  <span>Your plugin (TSX)</span><b>→</b><span>Sandbox (QuickJS)</span><b>→</b><span>notcho-core (Rust)</span><b>→</b><span>macOS host (SwiftUI) or simulator</span>
+  <span>Your plugin (TSX)</span><b>→</b><span>Sandbox (QuickJS)</span><b>→</b><span>notcho-core (Rust)</span><b>→</b><span>macOS, Windows or Linux host, or the simulator</span>
 </div>
 
 - **notcho-core** makes every decision: the notch state machine, geometry, which plugin is shown, permissions, storage and timers. It
@@ -64,8 +79,8 @@ export default definePlugin({
 | State machine, presentation, sandbox, SDK, CLI | ⏳ planned     | Milestones M4 to M12                                                                                                                                |
 | macOS host and simulator                       | ⏳ planned     | Milestones M11 and M13 to M16                                                                                                                       |
 
-Planned platforms: Notcho.app on macOS 14+ at 1.0; Windows and Linux get a floating island in 1.1 and 1.2. Plugin development works on all
-three from 1.0, with the simulator.
+Planned platforms: Notcho.app on macOS 14+ at 1.0, on any Mac display, with or without a notch. Windows and Linux get the same faux notch in
+1.1 and 1.2. Plugin development works on all three from 1.0, with the simulator.
 
 ## Quality bar
 
