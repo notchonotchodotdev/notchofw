@@ -253,7 +253,7 @@ pub enum HostEvent {
     AppearanceChanged(Appearance),  // reduce motion, increase contrast, locale, layout direction
     System(SystemEvent),            // will-sleep, did-wake, screen-locked, unlocked, clock-changed, full-screen-changed(display, on)
     ClipboardText { request_id: RequestId, text: Option<String> },
-    PermissionDecision { request_id: RequestId, decision: PermissionDecision },
+    PermissionDecision(PermissionDecision), // { request_id, granted }: what was asked and not granted is denied
 }
 ```
 

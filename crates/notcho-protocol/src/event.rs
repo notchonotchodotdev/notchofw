@@ -9,6 +9,7 @@ use serde_json::Value;
 
 use crate::component::{Component, HandlerId};
 use crate::geometry::{DisplayId, DisplayInfo, Point};
+use crate::permission::PermissionDecision;
 
 /// Everything a host reports to the core.
 #[derive(Debug, Clone, PartialEq)]
@@ -26,10 +27,7 @@ pub enum HostEvent {
         request_id: RequestId,
         text: Option<String>,
     },
-    PermissionDecision {
-        request_id: RequestId,
-        decision: PermissionDecision,
-    },
+    PermissionDecision(PermissionDecision),
 }
 
 /// Pointer input on one display's notch.
@@ -138,12 +136,6 @@ pub enum SystemEvent {
 /// Matches a host's reply to the core's request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RequestId(pub u64);
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PermissionDecision {
-    Allow,
-    Deny,
-}
 
 /// A handler fired, from the tree revision it was rendered in.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

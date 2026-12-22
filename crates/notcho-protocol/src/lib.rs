@@ -5,5 +5,6 @@ pub mod event;
 pub mod frame;
 pub mod geometry;
 pub mod manifest;
+pub mod permission;
 pub mod state;
 pub mod tree;

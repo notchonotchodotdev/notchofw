@@ -7,6 +7,8 @@ use nodejs_semver::{Range, Version};
 use serde::Deserialize;
 use serde_json::Value;
 
+pub use crate::permission::Permission;
+
 /// The only schema version this build reads.
 pub const SCHEMA_VERSION: u64 = 1;
 const MAX_ID_CHARS: usize = 128;
@@ -51,23 +53,6 @@ pub enum Category {
 pub enum Presentation {
     Persistent,
     OnDemand,
-}
-
-/// The permissions of §13.1.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-pub enum Permission {
-    #[serde(rename = "notch.alert")]
-    NotchAlert,
-    #[serde(rename = "storage")]
-    Storage,
-    #[serde(rename = "network")]
-    Network,
-    #[serde(rename = "clipboard.read")]
-    ClipboardRead,
-    #[serde(rename = "clipboard.write")]
-    ClipboardWrite,
-    #[serde(rename = "openUrl")]
-    OpenUrl,
 }
 
 /// What `notcho build` records about the bundle.
@@ -290,20 +275,6 @@ impl Manifest {
         Self {
             build: Some(build),
             ..self
-        }
-    }
-}
-
-impl Permission {
-    /// The name the manifest uses.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Permission::NotchAlert => "notch.alert",
-            Permission::Storage => "storage",
-            Permission::Network => "network",
-            Permission::ClipboardRead => "clipboard.read",
-            Permission::ClipboardWrite => "clipboard.write",
-            Permission::OpenUrl => "openUrl",
         }
     }
 }
