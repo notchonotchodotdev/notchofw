@@ -51,8 +51,9 @@ export function runCoverage(ctx: Context, suites: readonly Suite[]): number {
   const allowlist = readAllowlist(ctx);
   for (const message of allowlist.errors) ctx.ports.log(`✗ ${message}`);
   const result = evaluateCoverage(mergeCoverage(reports), { root: ctx.root, excludes: ctx.config.excludes, allowlist: allowlist.entries });
-  ctx.ports.log(formatReport(result));
-  return failed || allowlist.errors.length > 0 || !result.passed ? 1 : 0;
+  const erroredEarlier = failed || allowlist.errors.length > 0;
+  ctx.ports.log(formatReport(result, erroredEarlier));
+  return erroredEarlier || !result.passed ? 1 : 0;
 }
 
 const SOURCE = /\.(?:ts|tsx|rs|swift)$/;

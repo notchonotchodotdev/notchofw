@@ -52,9 +52,16 @@ export function evaluateCoverage(report: CoverageReport, options: GateOptions): 
   };
 }
 
-export function formatReport(result: GateResult): string {
-  if (result.files.length === 0) return "Coverage: PASSED (no measurable code yet)";
-  const lines = [result.passed ? "Coverage: PASSED" : "Coverage: FAILED (100 % line and branch coverage required)"];
+/** `erroredEarlier`: a suite run or the allowlist already failed, so the files listed are not the whole story. */
+export function formatReport(result: GateResult, erroredEarlier = false): string {
+  const header = erroredEarlier
+    ? "Coverage: FAILED (see the errors above)"
+    : result.files.length === 0
+      ? "Coverage: PASSED (no measurable code yet)"
+      : result.passed
+        ? "Coverage: PASSED"
+        : "Coverage: FAILED (100 % line and branch coverage required)";
+  const lines = [header];
   for (const f of result.files) {
     const mark = isComplete(f) ? "✓" : f.allowlisted ? "~" : "✗";
     const lineText = `lines ${f.lines.covered}/${f.lines.total}${f.lines.uncovered.length ? ` (uncovered: ${f.lines.uncovered.join(", ")})` : ""}`;

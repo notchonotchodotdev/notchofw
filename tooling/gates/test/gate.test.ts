@@ -82,6 +82,14 @@ describe("evaluateCoverage", () => {
 });
 
 describe("formatReport", () => {
+  it("says FAILED when an earlier error makes the results partial", () => {
+    const empty = evaluateCoverage(parseLcov(""), options);
+    expect(formatReport(empty, true)).toBe("Coverage: FAILED (see the errors above)");
+    const complete = evaluateCoverage(parseLcov("SF:/repo/ok.ts\nDA:1,1\nend_of_record"), options);
+    expect(formatReport(complete, true)).toBe("Coverage: FAILED (see the errors above)\n  ✓ ok.ts  lines 1/1  branches 0/0");
+    expect(formatReport(complete)).toBe("Coverage: PASSED\n  ✓ ok.ts  lines 1/1  branches 0/0");
+  });
+
   it("lists failing files with their uncovered lines and branches", () => {
     const result = evaluateCoverage(
       parseLcov("SF:/repo/a.rs\nDA:1,0\nDA:2,1\nBRDA:2,0,0,0\nend_of_record\nSF:/repo/ok.ts\nDA:1,1\nend_of_record"),

@@ -95,6 +95,29 @@ describe("runCoverage", () => {
     expect(fake.logs).toContain("✗ rust coverage run failed: tests failed");
   });
 
+  it("says FAILED in the summary when a suite run fails, even if the files it did measure are complete", () => {
+    const fake = fakePorts();
+    const code = runCoverage({ root, config, ports: fake.ports }, [
+      suite("ts", { coverage: () => ({ passed: true, lcov: [covered] }) }),
+      suite("rust", { coverage: () => ({ passed: false, lcov: [] }) }),
+    ]);
+    expect(code).toBe(1);
+    expect(fake.logs.at(-1)).toBe("Coverage: FAILED (see the errors above)\n  ✓ a.ts  lines 1/1  branches 0/0");
+  });
+
+  it("says FAILED, not 'no measurable code', when the only suite fails", () => {
+    const fake = fakePorts();
+    runCoverage({ root, config, ports: fake.ports }, [suite("rust", { coverage: () => ({ passed: false, lcov: [] }) })]);
+    expect(fake.logs.at(-1)).toBe("Coverage: FAILED (see the errors above)");
+  });
+
+  it("says FAILED in the summary when the allowlist is invalid", () => {
+    const fake = fakePorts({ files: { "/repo/coverage-allowlist.md": "| Path | Reason |\n|---|---|\n| `gone.ts` | Reason. |" } });
+    const code = runCoverage({ root, config, ports: fake.ports }, [suite("ts", { coverage: () => ({ passed: true, lcov: [covered] }) })]);
+    expect(code).toBe(1);
+    expect(fake.logs.at(-1)).toMatch(/^Coverage: FAILED \(see the errors above\)/);
+  });
+
   it("skips suites that don't apply", () => {
     const fake = fakePorts();
     expect(runCoverage({ root, config, ports: fake.ports }, [suite("swift", { skipReason: () => "no Swift packages configured" })])).toBe(
@@ -131,7 +154,7 @@ describe("runCoverage", () => {
     expect(fake.logs).toEqual([
       "✗ coverage-allowlist.md line 4: `x.ts` has no reason",
       "✗ coverage-allowlist.md line 3: `gone.ts` matches no file",
-      "Coverage: PASSED (no measurable code yet)",
+      "Coverage: FAILED (see the errors above)",
     ]);
   });
 
