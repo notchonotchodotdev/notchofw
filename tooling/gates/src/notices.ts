@@ -1,4 +1,5 @@
 import { dirname } from "node:path";
+import { isObject, parseJson } from "./json.ts";
 import type { Linter } from "./lint.ts";
 import type { Ports } from "./ports.ts";
 import type { Context } from "./suites.ts";
@@ -17,15 +18,6 @@ export interface Package {
 }
 
 class NoticesError extends Error {}
-
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null && !Array.isArray(v);
-const parseJson = (text: string): unknown => {
-  try {
-    return JSON.parse(text);
-  } catch {
-    // Not JSON: undefined, which every caller treats as malformed.
-  }
-};
 
 // ---- Licence expressions ---------------------------------------------------
 

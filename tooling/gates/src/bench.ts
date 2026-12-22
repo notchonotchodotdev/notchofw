@@ -1,3 +1,4 @@
+import { isObject, parseJson } from "./json.ts";
 import type { Context } from "./suites.ts";
 
 /** Largest slowdown allowed against the baseline, as a fraction (spec §3.5). */
@@ -12,16 +13,9 @@ interface Change {
   upper: number;
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
-
 /** The mean's relative change from criterion's change/estimates.json, or undefined if malformed. */
 function readChange(text: string): Change | undefined {
-  let raw: unknown;
-  try {
-    raw = JSON.parse(text);
-  } catch {
-    // Not JSON: raw stays undefined and fails the shape check below.
-  }
+  const raw = parseJson(text);
   if (!isObject(raw) || !isObject(raw.mean) || !isObject(raw.mean.confidence_interval)) return undefined;
   const { point_estimate: point } = raw.mean;
   const { lower_bound: lower, upper_bound: upper } = raw.mean.confidence_interval;

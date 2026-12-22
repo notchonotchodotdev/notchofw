@@ -1,3 +1,4 @@
+import { isObject, parseJson } from "./json.ts";
 import type { Context } from "./suites.ts";
 
 /** Lowest mutation score a target may have (spec §3.5). */
@@ -22,20 +23,16 @@ export interface MutationTarget {
   run(ctx: Context): Tally | { error: string };
 }
 
-const isObject = (v: unknown): v is Record<string, unknown> => typeof v === "object" && v !== null;
-
 const parse = (text: string): unknown => {
-  try {
-    return JSON.parse(text);
-  } catch {
-    throw new ReportError("not valid JSON");
-  }
+  const value = parseJson(text);
+  if (value === undefined) throw new ReportError("not valid JSON");
+  return value;
 };
 
 /** Score a Stryker JSON report (mutation-testing-report-schema); errors, ignored and pending mutants don't count. */
 export function tallyStryker(text: string): Tally {
   const report = parse(text);
-  if (!isObject(report) || !isObject(report.files) || Array.isArray(report.files)) throw new ReportError("no files object");
+  if (!isObject(report) || !isObject(report.files)) throw new ReportError("no files object");
   const tally = { detected: 0, undetected: 0 };
   for (const [path, file] of Object.entries(report.files)) {
     if (!isObject(file) || !Array.isArray(file.mutants)) throw new ReportError(`${path} has no mutants list`);
