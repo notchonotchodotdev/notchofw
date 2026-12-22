@@ -73,7 +73,7 @@ flowchart LR
 | Quality gates                                  | ✅ done        | Coverage, mutation, lint, format, licence-notice and benchmark gates, with their own self-tests and git hooks                                        |
 | Spikes                                         | ✅ done        | Click-through, full-screen detection, timers across sleep, QuickJS sandbox, Rust-to-Swift bindings, global hotkey ([ADRs](docs/adr/))                |
 | Protocol (`notcho-protocol`)                   | ✅ done        | Geometry, host events, state and render frames, components, tree validation, manifest v1, wire protocol, generated TypeScript types and JSON Schemas |
-| Core foundations (`notcho-core`)               | 🚧 in progress | Clock, timers, ids, logging, plugin storage, settings with migrations, host ports. Next: the core actor                                              |
+| Core foundations (`notcho-core`)               | 🚧 in progress | Clock, timers, ids, logging, plugin storage, settings with migrations, host ports, the core actor with crash recovery. Next: the state machine (M4)  |
 | State machine, presentation, sandbox, SDK, CLI | ⏳ planned     | Milestones M4 to M12                                                                                                                                 |
 | macOS host and simulator                       | ⏳ planned     | Milestones M11 and M13 to M16                                                                                                                        |
 | Focus sample app                               | ⏳ planned     | Milestone M17                                                                                                                                        |

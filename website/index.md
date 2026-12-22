@@ -55,14 +55,14 @@ export default definePlugin({
 
 ## Where it stands
 
-| Area                                           | State          | What's there                                                                                                      |
-| ---------------------------------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------- |
-| Quality gates                                  | ✅ done        | Coverage, mutation, lint, format, licence-notice and benchmark gates, with their own self-tests and git hooks     |
-| Spikes                                         | ✅ done        | Click-through, full-screen detection, timers across sleep, QuickJS sandbox, Rust-to-Swift bindings, global hotkey |
-| Protocol (`notcho-protocol`)                   | ✅ done        | Geometry, events, frames, components, tree validation, manifest v1, wire protocol, generated types and schemas    |
-| Core foundations (`notcho-core`)               | 🚧 in progress | Clock, timers, ids, logging, plugin storage, settings with migrations, host ports, the core actor                 |
-| State machine, presentation, sandbox, SDK, CLI | ⏳ planned     | Milestones M4 to M12                                                                                              |
-| macOS host and simulator                       | ⏳ planned     | Milestones M11 and M13 to M16                                                                                     |
+| Area                                           | State          | What's there                                                                                                                                        |
+| ---------------------------------------------- | -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Quality gates                                  | ✅ done        | Coverage, mutation, lint, format, licence-notice and benchmark gates, with their own self-tests and git hooks                                       |
+| Spikes                                         | ✅ done        | Click-through, full-screen detection, timers across sleep, QuickJS sandbox, Rust-to-Swift bindings, global hotkey                                   |
+| Protocol (`notcho-protocol`)                   | ✅ done        | Geometry, events, frames, components, tree validation, manifest v1, wire protocol, generated types and schemas                                      |
+| Core foundations (`notcho-core`)               | 🚧 in progress | Clock, timers, ids, logging, plugin storage, settings with migrations, host ports, the core actor with crash recovery. Next: the state machine (M4) |
+| State machine, presentation, sandbox, SDK, CLI | ⏳ planned     | Milestones M4 to M12                                                                                                                                |
+| macOS host and simulator                       | ⏳ planned     | Milestones M11 and M13 to M16                                                                                                                       |
 
 Planned platforms: Notcho.app on macOS 14+ at 1.0; Windows and Linux get a floating island in 1.1 and 1.2. Plugin development works on all
 three from 1.0, with the simulator.
