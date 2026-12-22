@@ -18,7 +18,7 @@ pub const MAX_STRING_BYTES: usize = 4096;
 pub const MAX_TREE_BYTES: usize = 262_144;
 
 /// Where a tree is shown (§9).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Slot {
     CompactLeading,
     CompactTrailing,
@@ -26,6 +26,8 @@ pub enum Slot {
 }
 
 impl Slot {
+    pub const ALL: [Slot; 3] = [Self::CompactLeading, Self::CompactTrailing, Self::Expanded];
+
     /// The name a plugin uses, which also starts every error path.
     pub fn name(self) -> &'static str {
         match self {
@@ -81,7 +83,7 @@ impl fmt::Display for TreeError {
 
 impl std::error::Error for TreeError {}
 
-fn error(path: impl Into<String>, message: impl Into<String>) -> TreeError {
+pub(crate) fn error(path: impl Into<String>, message: impl Into<String>) -> TreeError {
     TreeError {
         path: path.into(),
         prop: None,
@@ -103,6 +105,11 @@ pub fn validate(slot: Slot, json: &str, mode: Mode) -> Result<Validated, TreeErr
     // serde_json refuses NaN, Infinity and numbers too big for f64 (1e400).
     let value: Value = serde_json::from_str(json)
         .map_err(|e| error(slot.name(), format!("not valid JSON: {e}")))?;
+    validate_value(slot, value, mode)
+}
+
+/// Validate a tree already parsed from JSON; the caller enforces the size limit on the text.
+pub(crate) fn validate_value(slot: Slot, value: Value, mode: Mode) -> Result<Validated, TreeError> {
     let mut walk = Walk {
         slot,
         mode,
