@@ -10,6 +10,7 @@ use std::time::{Duration, SystemTime};
 use notcho_core::actor::{Core, Input, Logic, Ports, Rejected};
 use notcho_core::clock::{Clock, SystemClock, VirtualClock};
 use notcho_core::host::{HostCall, HostNotice, RecordingHost, Severity};
+use notcho_core::log::{CapturingLogger, Level};
 use notcho_core::scheduler::{ClockScheduler, Scheduler, TimerId};
 use notcho_protocol::event::{
     HostEvent, Key, KeyEvent, Modifiers, PointerEvent, PointerKind, SystemEvent,
@@ -91,13 +92,14 @@ fn rig_with(host: Arc<RecordingHost>, capacity: usize, gate: Option<Receiver<()>
     let (seen_tx, seen) = mpsc::channel();
     let timers = Arc::new(ClockScheduler::new(clock.clone()));
     let core = Core::start(
-        Echo {
+        once(Echo {
             seen: seen_tx,
             gate,
-        },
+        }),
         Ports::all(host.clone()),
         timers,
         clock.clone(),
+        Arc::new(CapturingLogger::new(Level::Debug)),
         capacity,
     );
     Rig {
@@ -313,13 +315,14 @@ fn on_the_real_clock_a_timer_wakes_the_actor_by_itself() {
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let (fired, on_fire) = mpsc::channel();
     let core = Core::start(
-        Alarm {
+        once(Alarm {
             fired,
             delay: Duration::from_millis(30),
-        },
+        }),
         Ports::all(Arc::new(RecordingHost::new())),
         Arc::new(ClockScheduler::new(clock.clone())),
         clock.clone(),
+        Arc::new(CapturingLogger::new(Level::Debug)),
         8,
     );
     let started = clock.monotonic();
@@ -379,13 +382,23 @@ fn each_effect_goes_to_its_port() {
     let host = Arc::new(RecordingHost::new());
     let clock: Arc<dyn Clock> = Arc::new(VirtualClock::new(SystemTime::UNIX_EPOCH));
     let core = Core::start(
-        EveryPort,
+        once(EveryPort),
         Ports::all(host.clone()),
         Arc::new(ClockScheduler::new(clock.clone())),
         clock,
+        Arc::new(CapturingLogger::new(Level::Debug)),
         8,
     );
     core.send(key(0)).unwrap();
     stop(&core);
     assert_eq!(host.calls(), every_call());
+}
+
+/// Hands out `logic` once; these tests never crash, so the core never builds it again.
+fn once<L>(logic: L) -> impl FnMut() -> L + Send + 'static
+where
+    L: Send + 'static,
+{
+    let mut logic = Some(logic);
+    move || logic.take().expect("built once")
 }

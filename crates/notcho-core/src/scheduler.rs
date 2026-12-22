@@ -21,6 +21,8 @@ pub trait Scheduler: Send + Sync {
     fn set_interval(&self, period: Duration) -> TimerId;
     /// Disarms a timer. Does nothing if it has already fired or been cancelled.
     fn cancel(&self, id: TimerId);
+    /// Disarms every timer, as when the core restarts.
+    fn clear(&self);
     /// The earliest armed deadline, in [`Clock::monotonic`] time; `None` when nothing is armed.
     fn next_deadline(&self) -> Option<Duration>;
     /// Calls `fire` for each timer due now, by deadline then creation order.
@@ -82,6 +84,10 @@ impl Scheduler for ClockScheduler {
 
     fn cancel(&self, id: TimerId) {
         self.lock().timers.remove(&id);
+    }
+
+    fn clear(&self) {
+        self.lock().timers.clear();
     }
 
     fn next_deadline(&self) -> Option<Duration> {

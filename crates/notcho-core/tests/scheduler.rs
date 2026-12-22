@@ -347,3 +347,21 @@ fn a_wall_clock_jump_does_not_move_deadlines() {
     clock.advance(secs(60));
     assert_eq!(fire(&scheduler), [id]);
 }
+
+#[test]
+fn clear_disarms_every_timer() {
+    let (clock, scheduler) = virtual_scheduler();
+    scheduler.set_timeout(secs(1));
+    scheduler.set_interval(secs(2));
+    scheduler.clear();
+    assert_eq!(scheduler.next_deadline(), None);
+    clock.advance(secs(10));
+    assert!(fire(&scheduler).is_empty());
+    let after = scheduler.set_timeout(secs(1));
+    clock.advance(secs(1));
+    assert_eq!(
+        fire(&scheduler),
+        vec![after],
+        "new timers work after a clear"
+    );
+}

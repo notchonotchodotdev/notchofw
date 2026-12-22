@@ -15,6 +15,7 @@ use notcho_core::actor::{Core, Input, Logic, Ports};
 use notcho_core::clock::{Clock, SystemClock};
 use notcho_core::host::{HostCall, HostNotice, RecordingHost, Severity};
 use notcho_core::kv::{FileKvStore, KvStore};
+use notcho_core::log::{CapturingLogger, Level};
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::settings::{FileSettingsRepo, SettingsRepo};
 use notcho_protocol::event::{HostEvent, PointerKind};
@@ -137,15 +138,16 @@ fn launch(data: &Path, clicks: usize) -> Vec<HostCall> {
     let host = Arc::new(RecordingHost::new());
     let (done, ready): (Sender<()>, Receiver<()>) = mpsc::channel();
     let core = Core::start(
-        Counter {
+        once(Counter {
             settings: FileSettingsRepo::new(data.join("settings.json")),
             store: FileKvStore::new(data.join("plugins").join(PLUGIN).join("store.json")),
             seq: 0,
             done,
-        },
+        }),
         Ports::all(host.clone()),
         Arc::new(ClockScheduler::new(clock.clone())),
         clock,
+        Arc::new(CapturingLogger::new(Level::Debug)),
         64,
     );
     core.send(from_wire(DISPLAYS)).unwrap();
@@ -227,4 +229,13 @@ fn write_or_check_fixture(state: &HostCall, render: &HostCall) {
         "{} is stale; run `NOTCHO_REGENERATE=1 cargo test -p notcho-core --test end_to_end`",
         path.display()
     );
+}
+
+/// Hands out `logic` once; these tests never crash, so the core never builds it again.
+fn once<L>(logic: L) -> impl FnMut() -> L + Send + 'static
+where
+    L: Send + 'static,
+{
+    let mut logic = Some(logic);
+    move || logic.take().expect("built once")
 }
