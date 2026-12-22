@@ -1,1 +1,3 @@
-//! notch-protocol — see spec.md §5. Empty until its milestone starts.
+//! notch-protocol — shared types between the core and every host (spec §5, §6).
+
+pub mod geometry;

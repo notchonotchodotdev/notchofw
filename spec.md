@@ -259,7 +259,7 @@ pub enum HostEvent {
 
 ### 6.1 Geometry and coordinates
 
-All geometry in the core and protocol is in **points**, in **display-local coordinates with the origin at the top-left and y pointing down**. Each host converts at its edge only (AppKit uses a bottom-left global origin). `DisplayInfo`:
+All geometry in the core and protocol is in **points**, in **display-local coordinates with the origin at the top-left and y pointing down**. Each host converts at its edge only (AppKit uses a bottom-left global origin). Geometry values are checked when they are built: coordinates are finite, sizes are not negative, and `Rect::contains` is half-open (the right and bottom edges are outside), so adjacent rects never share a point. The fields below are shown for shape; in code they are private behind validating constructors. `DisplayInfo`:
 
 ```rust
 pub struct DisplayInfo {
