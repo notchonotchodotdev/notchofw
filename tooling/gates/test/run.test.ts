@@ -199,6 +199,7 @@ describe("runCheck", () => {
       "cargo metadata --format-version 1 --locked",
       "cargo fmt --all --check",
       "cargo clippy --workspace --all-targets --quiet -- -D warnings",
+      "cargo clippy --workspace --all-targets --quiet --target-dir /repo/target/loom -- -D warnings",
     ]);
   });
 

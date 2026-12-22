@@ -16,17 +16,18 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, Once, PoisonError};
+use std::sync::{Arc, Mutex, Once, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use notcho_protocol::event::{HostEvent, PointerEvent, PointerKind};
+use notcho_protocol::event::HostEvent;
 
 use crate::clock::Clock;
 use crate::host::{
     ClipboardPort, HostCall, HostNotice, Notifier, PermissionPrompter, Presenter, Severity,
     UrlOpener,
 };
+use crate::inbox::Inbox;
 use crate::log::{Level, Logger, Record};
 use crate::scheduler::{Scheduler, TimerId};
 
@@ -93,22 +94,9 @@ pub enum Rejected {
     ShutDown,
 }
 
-struct Inbox {
-    queue: VecDeque<HostEvent>,
-    open: bool,
-}
-
 struct Shared {
-    inbox: Mutex<Inbox>,
-    ready: Condvar,
-    capacity: usize,
+    inbox: Inbox,
     actor: Mutex<Option<JoinHandle<()>>>,
-}
-
-impl Shared {
-    fn inbox(&self) -> MutexGuard<'_, Inbox> {
-        self.inbox.lock().unwrap_or_else(PoisonError::into_inner)
-    }
 }
 
 /// A handle to the running core; clones share it.
@@ -128,12 +116,7 @@ impl Core {
         capacity: usize,
     ) -> Self {
         let shared = Arc::new(Shared {
-            inbox: Mutex::new(Inbox {
-                queue: VecDeque::new(),
-                open: true,
-            }),
-            ready: Condvar::new(),
-            capacity,
+            inbox: Inbox::new(capacity),
             actor: Mutex::default(),
         });
         let actor = thread::Builder::new()
@@ -150,30 +133,12 @@ impl Core {
     /// Queues `event` and returns at once. A pointer move replaces a move for the same display
     /// at the back of the inbox, so moves never fill it.
     pub fn send(&self, event: HostEvent) -> Result<(), Rejected> {
-        let mut inbox = self.0.inbox();
-        if !inbox.open {
-            return Err(Rejected::ShutDown);
-        }
-        if let Some(display) = move_display(&event)
-            && let Some(last) = inbox.queue.back_mut()
-            && move_display(last) == Some(display)
-        {
-            *last = event;
-            return Ok(());
-        }
-        if inbox.queue.len() >= self.0.capacity {
-            return Err(Rejected::Full);
-        }
-        inbox.queue.push_back(event);
-        drop(inbox);
-        self.0.ready.notify_one();
-        Ok(())
+        self.0.inbox.send(event)
     }
 
     /// Stops taking messages; the actor handles what is queued, then stops. Returns at once.
     pub fn shutdown(&self) {
-        self.0.inbox().open = false;
-        self.0.ready.notify_one();
+        self.0.inbox.close();
     }
 
     /// Waits for the actor to stop. Don't call it from a host callback: that runs on the actor.
@@ -187,16 +152,6 @@ impl Core {
         if let Some(actor) = actor {
             actor.join().expect("the core thread doesn't panic");
         }
-    }
-}
-
-fn move_display(event: &HostEvent) -> Option<&str> {
-    match event {
-        HostEvent::Pointer(PointerEvent {
-            display,
-            kind: PointerKind::Move(_),
-        }) => Some(display.as_str()),
-        _ => None,
     }
 }
 
@@ -224,7 +179,11 @@ fn run<L: Logic>(
         crashes: VecDeque::new(),
     };
     loop {
-        let (message, stopping) = next_message(shared, timers, clock);
+        let (message, stopping) = shared.inbox.next(|| {
+            timers
+                .next_deadline()
+                .map(|at| at.saturating_sub(clock.monotonic()))
+        });
         // Each input is guarded on its own, so a crash loses only the input that caused it.
         let running = core.guarded(|logic| {
             timers.fire_due(&mut |id| ports.perform(logic.handle(Input::Timer(id), timers)));
@@ -307,42 +266,10 @@ impl<L: Logic, F: FnMut() -> L> Supervisor<'_, L, F> {
         // A host that panics while being told about a panic is ignored.
         let _ = panic::catch_unwind(AssertUnwindSafe(|| notifier.notify(notice)));
         if !restart {
-            let mut inbox = self.shared.inbox();
-            inbox.open = false;
-            inbox.queue.clear();
+            self.shared.inbox.abandon();
         }
         restart
     }
-}
-
-/// Waits for a message or a due timer. Returns the message, if any, and whether the core is
-/// shutting down with nothing left to handle.
-fn next_message(
-    shared: &Shared,
-    timers: &dyn Scheduler,
-    clock: &dyn Clock,
-) -> (Option<HostEvent>, bool) {
-    let mut inbox = shared.inbox();
-    while inbox.queue.is_empty() && inbox.open {
-        let Some(deadline) = timers.next_deadline() else {
-            inbox = shared
-                .ready
-                .wait(inbox)
-                .unwrap_or_else(PoisonError::into_inner);
-            continue;
-        };
-        let now = clock.monotonic();
-        if deadline <= now {
-            break;
-        }
-        inbox = shared
-            .ready
-            .wait_timeout(inbox, deadline - now)
-            .unwrap_or_else(PoisonError::into_inner)
-            .0;
-    }
-    let message = inbox.queue.pop_front();
-    (message, !inbox.open && inbox.queue.is_empty())
 }
 
 fn panic_text(panic: &(dyn Any + Send)) -> &str {

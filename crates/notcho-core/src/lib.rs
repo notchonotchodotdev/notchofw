@@ -5,6 +5,7 @@ mod atomic;
 pub mod clock;
 pub mod host;
 pub mod ids;
+mod inbox;
 pub mod kv;
 pub mod log;
 pub mod scheduler;

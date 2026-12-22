@@ -74,15 +74,22 @@ describe("rustSuite", () => {
     expect(rustSuite.skipReason(ctx(fakePorts()))).toBe("no Cargo.toml");
   });
 
-  it("runs every test on the pinned stable toolchain, including ignored ones", () => {
+  // The loom models build with `--cfg loom` into their own target folder, so they don't rebuild the main one.
+  const loomStep = `cargo test --workspace --lib --release --target-dir ${root}/target/loom`;
+
+  it("runs every test on the pinned stable toolchain, including ignored ones, then the loom models", () => {
     const fake = fakePorts();
     expect(rustSuite.test(ctx(fake))).toBe(true);
-    expect(fake.commandLines()).toEqual(["cargo test --workspace -- --include-ignored"]);
+    expect(fake.commandLines()).toEqual(["cargo test --workspace -- --include-ignored", loomStep]);
+    expect(fake.calls[1]?.env).toEqual({ RUSTFLAGS: "--cfg loom" });
   });
 
-  it("reports failing tests", () => {
+  it.each([
+    ["the tests", "--include-ignored"],
+    ["the loom models", "loom"],
+  ])("reports failing %s", (_, marker) => {
     const fake = fakePorts();
-    fake.on(() => true, { code: 101, stdout: "" });
+    fake.on((c) => c.args.join(" ").includes(marker), { code: 101, stdout: "" });
     expect(rustSuite.test(ctx(fake))).toBe(false);
   });
 

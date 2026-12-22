@@ -63,7 +63,13 @@ export const typescriptSuite: Suite = {
 export const rustSuite: Suite = {
   name: "rust",
   skipReason: (ctx) => (ctx.ports.exists(`${ctx.root}/Cargo.toml`) ? null : "no Cargo.toml"),
-  test: (ctx) => run(ctx, ["cargo", "test", "--workspace", "--", "--include-ignored"]).code === 0,
+  test: (ctx) =>
+    run(ctx, ["cargo", "test", "--workspace", "--", "--include-ignored"]).code === 0 &&
+    // The loom models (spec §5.1) build with `--cfg loom` into their own folder, so the main build stays cached.
+    ctx.ports.exec("cargo", ["test", "--workspace", "--lib", "--release", "--target-dir", `${ctx.root}/target/loom`], {
+      cwd: ctx.root,
+      env: { RUSTFLAGS: "--cfg loom" },
+    }).code === 0,
   coverage: (ctx) => {
     const nightly = `+${ctx.config.rustNightly}`;
     const dir = `${ctx.root}/coverage/rust`;

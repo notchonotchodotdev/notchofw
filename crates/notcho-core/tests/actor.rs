@@ -2,6 +2,7 @@
 //! FIFO order, effects go to the host ports with no lock held, timers wake the actor on their own,
 //! and shutdown drains the inbox.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, OnceLock};
 use std::thread;
@@ -308,6 +309,52 @@ impl Logic for Alarm {
         }
         vec![]
     }
+}
+
+/// A clock that counts how often the actor reads it.
+struct Counting(VirtualClock, AtomicUsize);
+
+impl Clock for Counting {
+    fn monotonic(&self) -> Duration {
+        self.1.fetch_add(1, Ordering::Relaxed);
+        self.0.monotonic()
+    }
+
+    fn wall(&self) -> SystemTime {
+        self.0.wall()
+    }
+}
+
+#[test]
+fn a_pending_timer_puts_the_actor_to_sleep_rather_than_spinning() {
+    let clock = Arc::new(Counting(
+        VirtualClock::new(SystemTime::UNIX_EPOCH),
+        AtomicUsize::new(0),
+    ));
+    let (seen_tx, seen) = mpsc::channel();
+    let core = Core::start(
+        once(Echo {
+            seen: seen_tx,
+            gate: None,
+        }),
+        Ports::all(Arc::new(RecordingHost::new())),
+        Arc::new(ClockScheduler::new(clock.clone())),
+        clock.clone(),
+        Arc::new(CapturingLogger::new(Level::Debug)),
+        8,
+    );
+    core.send(key(1)).unwrap();
+    next(&seen);
+    let before = clock.1.load(Ordering::Relaxed);
+    // The virtual clock stands still, so the 10 ms timer stays pending: the actor wakes about
+    // every 10 ms of real time to look again, never in a busy loop.
+    thread::sleep(Duration::from_millis(100));
+    let reads = clock.1.load(Ordering::Relaxed) - before;
+    assert!(
+        reads < 200,
+        "the actor read the clock {reads} times in 100 ms"
+    );
+    stop(&core);
 }
 
 #[test]

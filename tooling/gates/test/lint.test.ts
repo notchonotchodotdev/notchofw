@@ -108,20 +108,37 @@ describe("rustLinter", () => {
   });
 
   const clippy = ["cargo", "clippy", "--workspace", "--all-targets", "--quiet", "--", "-D", "warnings"];
+  const loomClippy = "cargo clippy --workspace --all-targets --quiet --target-dir /repo/target/loom -- -D warnings";
 
-  it("checks formatting and clippy (with warnings denied) across the workspace", () => {
-    expect(rustLinter.check(ctx(fakePorts()))).toEqual([["cargo", "fmt", "--all", "--check"], clippy]);
+  /** Runs function steps against a fake and records the command each one ran. */
+  const resolve = (steps: ReturnType<typeof rustLinter.check>, code = 0) => {
+    const fake = fakePorts();
+    fake.on(() => true, { code, stdout: "" });
+    const shown = steps.map((step) => (typeof step === "function" ? step(ctx(fake)) : step));
+    return { shown, fake };
+  };
+
+  it("checks formatting and clippy (with warnings denied) across the workspace, then the loom build", () => {
+    const { shown, fake } = resolve(rustLinter.check(ctx(fakePorts())));
+    expect(shown).toEqual([["cargo", "fmt", "--all", "--check"], clippy, true]);
+    expect(fake.commandLines()).toEqual([loomClippy]);
+    expect(fake.calls[0]?.env).toEqual({ RUSTFLAGS: "--cfg loom" });
   });
 
-  it("checks formatting of the given Rust files and runs clippy on the workspace", () => {
-    expect(rustLinter.check(ctx(fakePorts()), ["a.rs", "Cargo.toml", "b c/d.rs"])).toEqual([
+  it("checks formatting of the given Rust files and runs clippy on the workspace and the loom build", () => {
+    expect(resolve(rustLinter.check(ctx(fakePorts()), ["a.rs", "Cargo.toml", "b c/d.rs"])).shown).toEqual([
       ["rustfmt", "--check", "--edition", "2024", "a.rs", "b c/d.rs"],
       clippy,
+      true,
     ]);
   });
 
   it("runs only clippy when just a manifest changed", () => {
-    expect(rustLinter.check(ctx(fakePorts()), ["Cargo.lock"])).toEqual([clippy]);
+    expect(resolve(rustLinter.check(ctx(fakePorts()), ["Cargo.lock"])).shown).toEqual([clippy, true]);
+  });
+
+  it("fails when the loom build has lint warnings", () => {
+    expect(resolve(rustLinter.check(ctx(fakePorts()), ["Cargo.lock"]), 101).shown).toEqual([clippy, false]);
   });
 
   it("fixes by formatting the workspace", () => {

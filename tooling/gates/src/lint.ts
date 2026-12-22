@@ -36,16 +36,24 @@ export const biomeLinter: Linter = {
 
 const RUST_SOURCE = /\.rs$/;
 const CLIPPY: CommandLine = ["cargo", "clippy", "--workspace", "--all-targets", "--quiet", "--", "-D", "warnings"];
+/** The loom models (spec §5.1) only build with `--cfg loom`, into their own folder so the main build stays cached. */
+const CLIPPY_LOOM: Step = (ctx) =>
+  ctx.ports.exec(
+    "cargo",
+    ["clippy", "--workspace", "--all-targets", "--quiet", "--target-dir", `${ctx.root}/target/loom`, "--", "-D", "warnings"],
+    { cwd: ctx.root, env: { RUSTFLAGS: "--cfg loom" } },
+  ).code === 0;
 
 export const rustLinter: Linter = {
   name: "rust",
   matches: (path) => RUST_SOURCE.test(path) || /(?:^|\/)Cargo\.(?:toml|lock)$/.test(path),
   skipReason: (ctx) => (ctx.ports.exists(`${ctx.root}/Cargo.toml`) ? null : "no Cargo.toml"),
   check: (_ctx, files) => {
-    if (files === undefined) return [["cargo", "fmt", "--all", "--check"], CLIPPY];
+    if (files === undefined) return [["cargo", "fmt", "--all", "--check"], CLIPPY, CLIPPY_LOOM];
     const sources = files.filter((path) => RUST_SOURCE.test(path));
     // Clippy works on whole crates, so any Rust change re-lints the workspace. The edition matches Cargo.toml's workspace.package.
-    return sources.length > 0 ? [["rustfmt", "--check", "--edition", "2024", ...sources], CLIPPY] : [CLIPPY];
+    const clippy = [CLIPPY, CLIPPY_LOOM];
+    return sources.length > 0 ? [["rustfmt", "--check", "--edition", "2024", ...sources], ...clippy] : clippy;
   },
   fix: () => [["cargo", "fmt", "--all"]],
 };
