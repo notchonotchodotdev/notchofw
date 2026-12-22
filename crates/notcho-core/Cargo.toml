@@ -6,6 +6,7 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+notcho-protocol = { path = "../notcho-protocol" }
 tracing = { version = "=0.1.45", default-features = false, features = ["std"] }
 
 [target.'cfg(unix)'.dependencies]

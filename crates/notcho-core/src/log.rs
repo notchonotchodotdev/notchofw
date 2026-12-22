@@ -2,14 +2,8 @@
 
 use std::sync::{Mutex, PoisonError};
 
-/// Severity, lowest first.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Level {
-    Debug,
-    Info,
-    Warn,
-    Error,
-}
+/// The level `plugin.log` carries, so core and wire agree.
+pub use notcho_protocol::wire::LogLevel as Level;
 
 /// One log entry; `plugin` is `None` for the core's own logs.
 #[derive(Debug, Clone, Copy)]
