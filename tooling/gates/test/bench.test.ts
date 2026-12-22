@@ -26,7 +26,7 @@ describe("runBenchCompare", () => {
   it("passes when nothing was compared", () => {
     expect(run({})).toEqual({
       code: 0,
-      logs: ["- no benchmark comparisons in target/criterion (run `cargo bench --workspace --bench '*' -- --baseline main` first)"],
+      logs: ["- no benchmark comparisons in target/criterion (run `cargo bench --workspace --bench '*' -- --baseline-lenient main` first)"],
     });
   });
 

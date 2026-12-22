@@ -35,7 +35,9 @@ export function runBenchCompare(ctx: Context): number {
     .filter((path) => path.endsWith(CHANGE))
     .sort();
   if (changes.length === 0) {
-    ctx.ports.log(`- no benchmark comparisons in ${CRITERION} (run \`cargo bench --workspace --bench '*' -- --baseline main\` first)`);
+    ctx.ports.log(
+      `- no benchmark comparisons in ${CRITERION} (run \`cargo bench --workspace --bench '*' -- --baseline-lenient main\` first)`,
+    );
     return 0;
   }
   let failed = false;
