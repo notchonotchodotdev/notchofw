@@ -251,7 +251,7 @@ pub enum HostEvent {
     Focus(bool),
     UiEvent(UiEvent),               // handler fired (with tree revision)
     AppearanceChanged(Appearance),  // reduce motion, increase contrast, locale, layout direction
-    System(SystemEvent),            // will-sleep, did-wake, screen-locked, unlocked, clock-changed, full-screen-changed
+    System(SystemEvent),            // will-sleep, did-wake, screen-locked, unlocked, clock-changed, full-screen-changed(display, on)
     ClipboardText { request_id: RequestId, text: Option<String> },
     PermissionDecision { request_id: RequestId, decision: PermissionDecision },
 }
@@ -336,7 +336,7 @@ Every state also carries `openedBy: user | alert` when expanding or expanded.
 | any                      | displays changed                                                                      | same state                                       | Geometry recomputed; if the notch display vanished, move to fallback display |
 | any visible              | will-sleep or screen-locked                                                           | `Idle` / `Hidden`                                | No animation                                                                 |
 | `Hidden`                 | did-wake / unlocked                                                                   | `Idle`                                           | Pending timers re-evaluated against the clocks                               |
-| any visible              | full-screen app frontmost (setting on)                                                | `Hidden`                                         |                                                                              |
+| visible on a display     | a full-screen app shows on that display (setting on)                                  | `Hidden`                                         | Per display: notches on other displays stay                                  |
 | `Hidden`                 | full screen ends                                                                      | `Idle`                                           |                                                                              |
 | any                      | shutdown                                                                              | `Hidden`                                         | Plugins get `onUnload` (1 s timeout)                                         |
 
@@ -827,7 +827,7 @@ cancel                cancel an in-flight request by id
 ### 15.4 System integration
 
 - Sleep and wake, screen lock and unlock, clock and time-zone changes, and full-screen changes are all forwarded as `SystemEvent`s.
-- Full-screen detection uses the method chosen in spike S-2. If no reliable method exists, the "hide in full screen" setting ships as off by default, with a known-limitation note.
+- Full-screen detection: a display is in full screen when an on-screen, layer-0 window owned by neither Notch nor the Window Server covers its whole frame (`CGWindowListCopyWindowInfo`, no extra permissions). It is re-checked on space changes, app activation and screen-parameter changes, without polling. The "hide in full screen" setting is on by default ([ADR 0003](docs/adr/0003-full-screen-detection-from-window-bounds.md)).
 - App Nap is prevented only while a plugin has an alert scheduled within the next minute. Spike S-3 confirms whether that's needed.
 
 ### 15.5 Shape and animation
