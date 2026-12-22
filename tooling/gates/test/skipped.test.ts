@@ -25,6 +25,10 @@ describe("findSkippedTests", () => {
     ["T.swift", `@Test(${"."}disabled("later")) func t() {}`],
     ["T.swift", `throw ${"XCTSkip"}("no")`],
     ["T.swift", `@Test(${"."}enabled(if: false)) func t() {}`],
+    ["a.test.ts", `${"x"}it ("x", () => {})`],
+    ["T.swift", `@Test(${"."}disabled ("later")) func t() {}`],
+    ["T.swift", `@Test(${"."}enabled (if: false)) func t() {}`],
+    ["T.swift", `@Test(${"."}enabled( if: false)) func t() {}`],
   ])("finds a skipped or focused test in %s", (path, content) => {
     expect(findSkippedTests([{ path, content }])).toHaveLength(1);
   });
