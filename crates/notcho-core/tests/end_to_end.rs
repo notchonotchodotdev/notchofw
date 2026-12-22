@@ -162,6 +162,21 @@ fn launch(data: &Path, clicks: usize) -> Vec<HostCall> {
     host.calls()
 }
 
+fn texts(calls: &[HostCall]) -> Vec<String> {
+    calls
+        .iter()
+        .filter(|c| matches!(c, HostCall::Render(_)))
+        .map(rendered_text)
+        .collect()
+}
+
+fn readies(calls: &[HostCall]) -> usize {
+    calls
+        .iter()
+        .filter(|c| matches!(c, HostCall::Notify(n) if n.message == "ready"))
+        .count()
+}
+
 fn rendered_text(call: &HostCall) -> String {
     let HostCall::Render(frame) = call else {
         panic!("not a render: {call:?}");
@@ -180,18 +195,18 @@ fn two_launches_keep_settings_and_storage_and_send_frames_in_order() {
 
     let first = launch(&data, 2);
     assert!(matches!(first[0], HostCall::ApplyState(_)), "{first:?}");
-    let texts: Vec<_> = first[1..4].iter().map(rendered_text).collect();
-    assert_eq!(texts, ["0 clicks", "1 clicks", "2 clicks"]);
-    assert!(matches!(&first[4], HostCall::Notify(n) if n.message == "ready"));
+    // The 20 ms timer may fire between the clicks on a slow machine, so it is checked apart.
+    assert_eq!(texts(&first), ["0 clicks", "1 clicks", "2 clicks"]);
+    assert_eq!(readies(&first), 1);
     assert_eq!(first.len(), 5);
 
     let second = launch(&data, 1);
-    let texts: Vec<_> = second[1..3].iter().map(rendered_text).collect();
     assert_eq!(
-        texts,
+        texts(&second),
         ["2 clicks", "3 clicks"],
         "storage survived the restart"
     );
+    assert_eq!(readies(&second), 1);
     let settings = FileSettingsRepo::new(data.join("settings.json"))
         .load()
         .unwrap();
@@ -200,7 +215,11 @@ fn two_launches_keep_settings_and_storage_and_send_frames_in_order() {
         "settings survived the restart"
     );
 
-    write_or_check_fixture(&first[0], &first[3]);
+    let last_render = first
+        .iter()
+        .rfind(|c| matches!(c, HostCall::Render(_)))
+        .unwrap();
+    write_or_check_fixture(&first[0], last_render);
 }
 
 /// The frames as the host receives them, typed against `generated/ts/protocol.ts`.
