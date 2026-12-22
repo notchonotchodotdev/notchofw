@@ -95,18 +95,18 @@ These apply to every line of code in the repository.
 
 Ports in the core:
 
-| Port                       | Real adapter                   | Fake for tests                                |
-| -------------------------- | ------------------------------ | --------------------------------------------- |
-| `Clock` (monotonic + wall) | system clock                   | virtual clock                                 |
-| `Scheduler`                | tokio timers on the core       | virtual scheduler driven by the virtual clock |
-| `ScriptEngine`             | QuickJS (`rquickjs`)           | scripted fake engine                          |
-| `HttpClient` + `Resolver`  | `reqwest` + filtering resolver | in-memory responses                           |
-| `KvStore`                  | files, atomic writes           | in-memory map                                 |
-| `PackageArchive`           | zip reader                     | in-memory archive                             |
-| `SettingsRepo`             | JSON file                      | in-memory                                     |
-| `IdGenerator`              | counter / random               | deterministic sequence                        |
-| `Logger`                   | `tracing`                      | capturing logger                              |
-| Host ports (§6)            | macOS host, simulator          | recording fakes                               |
+| Port                       | Real adapter                                             | Fake for tests                                |
+| -------------------------- | -------------------------------------------------------- | --------------------------------------------- |
+| `Clock` (monotonic + wall) | system clock; monotonic counts sleep                     | virtual clock                                 |
+| `Scheduler`                | tokio timers on the core; overdue deadlines fire on wake | virtual scheduler driven by the virtual clock |
+| `ScriptEngine`             | QuickJS (`rquickjs`)                                     | scripted fake engine                          |
+| `HttpClient` + `Resolver`  | `reqwest` + filtering resolver                           | in-memory responses                           |
+| `KvStore`                  | files, atomic writes                                     | in-memory map                                 |
+| `PackageArchive`           | zip reader                                               | in-memory archive                             |
+| `SettingsRepo`             | JSON file                                                | in-memory                                     |
+| `IdGenerator`              | counter / random                                         | deterministic sequence                        |
+| `Logger`                   | `tracing`                                                | capturing logger                              |
+| Host ports (§6)            | macOS host, simulator                                    | recording fakes                               |
 
 ### 3.3 Humble native layer
 
@@ -314,6 +314,7 @@ Every state also carries `openedBy: user | alert` when expanding or expanded.
 - Animations use springs (`response`, `dampingFraction`). The core computes each spring's settle time and schedules `AnimationSettled` itself. It needs no callback from the host. Hosts retarget springs from their current presentation value, so interruptions look continuous.
 - Reduce Motion: springs are replaced by a 150 ms cross-fade.
 - The state machine uses the **monotonic** clock. `Date.now()` in plugins and `DateText` use the **wall** clock.
+- The monotonic clock counts time asleep (`mach_continuous_time` on macOS). tokio timers only wake the core: deadlines are kept in monotonic time, and on did-wake every deadline that has passed fires once, in deadline order ([ADR 0004](docs/adr/0004-timers-across-sleep-and-app-nap.md)).
 
 ### 8.3 Transitions
 
@@ -828,7 +829,7 @@ cancel                cancel an in-flight request by id
 
 - Sleep and wake, screen lock and unlock, clock and time-zone changes, and full-screen changes are all forwarded as `SystemEvent`s.
 - Full-screen detection: a display is in full screen when an on-screen, layer-0 window owned by neither Notch nor the Window Server covers its whole frame (`CGWindowListCopyWindowInfo`, no extra permissions). It is re-checked on space changes, app activation and screen-parameter changes, without polling. The "hide in full screen" setting is on by default ([ADR 0003](docs/adr/0003-full-screen-detection-from-window-bounds.md)).
-- App Nap is prevented only while a plugin has an alert scheduled within the next minute. Spike S-3 confirms whether that's needed.
+- App Nap is not prevented: spike S-3 saw no throttling, and overdue timers fire on wake anyway ([ADR 0004](docs/adr/0004-timers-across-sleep-and-app-nap.md)).
 
 ### 15.5 Shape and animation
 
