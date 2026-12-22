@@ -88,7 +88,8 @@ describe("rustSuite", () => {
 
   const N = "+nightly-2026-12-20";
   // Stale profile data from an earlier run would leak into the report, so every run starts clean.
-  const cleanStep = `cargo ${N} llvm-cov clean --workspace`;
+  // A full clean (no --workspace), so crates that left the workspace (e.g. after a rename) go too.
+  const cleanStep = `cargo ${N} llvm-cov clean`;
   const runStep = `cargo ${N} llvm-cov --no-report --workspace --branch -- --include-ignored`;
   const reportStep = `cargo ${N} llvm-cov report --branch --lcov --output-path ${root}/coverage/rust/lcov.info`;
 

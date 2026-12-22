@@ -69,8 +69,8 @@ export const rustSuite: Suite = {
     const dir = `${ctx.root}/coverage/rust`;
     ctx.ports.remove(dir);
     ctx.ports.mkdir(dir);
-    // Profile data left by an earlier run (shared CARGO_TARGET_DIR, older code) would leak into this report.
-    if (run(ctx, ["cargo", nightly, "llvm-cov", "clean", "--workspace"]).code !== 0) {
+    // Profile data left by an earlier run (shared CARGO_TARGET_DIR, older code, renamed crates) would leak into this report.
+    if (run(ctx, ["cargo", nightly, "llvm-cov", "clean"]).code !== 0) {
       return { passed: false, lcov: [], error: "llvm-cov could not clean old coverage data" };
     }
     if (run(ctx, ["cargo", nightly, "llvm-cov", "--no-report", "--workspace", "--branch", "--", "--include-ignored"]).code !== 0) {
