@@ -17,6 +17,7 @@ $OB edit NOT-12 --append-notes "Gap review: …"  # record findings
 $OB add NOT "T-xxx Title" --notes "…" --module "M…" --status todo   # new work found
 $OB done NOT-12                                 # finish (only after the completion check)
 $OB edit NOT-12 --commit-id <sha>               # attach the commit
+$OB edit NOT-12 --append-notes "Commit: <sha>"  # fallback if --commit-id fails
 ```
 
 New tasks go into the right module and get linked in order with `$OB link <before> blocks <new>` and `$OB link <new> blocks <after>`.
