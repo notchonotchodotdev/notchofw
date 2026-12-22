@@ -1,0 +1,702 @@
+//! Component registry (spec §10.4, §10.5): typed props parsed from a plugin's JSON.
+
+use notch_protocol::component::{
+    Align, ButtonVariant, Color, Component, DateStyle, Direction, IconName, ImageFit, ImageSrc,
+    Justify, OverlayAlign, TextStyle, TextWeight,
+};
+use serde_json::{Value, json};
+
+fn parse(kind: &str, props: Value) -> Component {
+    Component::parse(kind, props).unwrap_or_else(|e| panic!("{kind} should parse: {e}"))
+}
+
+fn rejects(kind: &str, props: Value) -> String {
+    match Component::parse(kind, props.clone()) {
+        Ok(c) => panic!("{kind} {props} should be rejected, got {c:?}"),
+        Err(e) => e.to_string(),
+    }
+}
+
+// ---- Every component, with defaults ------------------------------------------------------------
+
+#[test]
+fn every_component_parses_with_only_its_required_props() {
+    let cases = [
+        ("Stack", json!({})),
+        ("Overlay", json!({})),
+        ("Spacer", json!({})),
+        ("Divider", json!({})),
+        ("Text", json!({ "value": "hi" })),
+        ("DateText", json!({ "style": "clock" })),
+        ("Icon", json!({ "name": "timer" })),
+        ("Image", json!({ "src": "img/a.png" })),
+        ("Button", json!({ "label": "Go", "onPress": "h1" })),
+        (
+            "Toggle",
+            json!({ "value": true, "label": "Wi-Fi", "onChange": "h1" }),
+        ),
+        (
+            "Slider",
+            json!({ "value": 0.5, "min": 0, "max": 1, "onChange": "h1" }),
+        ),
+        ("ProgressBar", json!({ "value": 0.25 })),
+        ("ProgressRing", json!({ "value": 0.25 })),
+        ("TextField", json!({ "value": "", "onChange": "h1" })),
+        ("List", json!({})),
+    ];
+    assert_eq!(
+        cases.len(),
+        Component::NAMES.len(),
+        "one case per component"
+    );
+    for (kind, props) in cases {
+        let c = parse(kind, props);
+        assert_eq!(c.name(), kind);
+        assert!(Component::NAMES.contains(&kind));
+    }
+}
+
+#[test]
+fn defaults_are_applied() {
+    let Component::Stack(s) = parse("Stack", json!({})) else {
+        unreachable!()
+    };
+    assert_eq!(
+        (s.direction, s.spacing, s.align, s.justify),
+        (Direction::Column, 0.0, Align::Start, Justify::Start)
+    );
+    assert!(!s.accessibility_hidden);
+    let Component::Overlay(o) = parse("Overlay", json!({})) else {
+        unreachable!()
+    };
+    assert_eq!(o.align, OverlayAlign::Center);
+    let Component::Text(t) = parse("Text", json!({ "value": "hi" })) else {
+        unreachable!()
+    };
+    assert_eq!(
+        (t.style, t.weight, t.color, t.lines),
+        (TextStyle::Body, TextWeight::Regular, None, None)
+    );
+    let Component::Icon(i) = parse("Icon", json!({ "name": "timer" })) else {
+        unreachable!()
+    };
+    assert_eq!((i.size, i.color), (16.0, None));
+    let Component::Image(i) = parse("Image", json!({ "src": "a.png" })) else {
+        unreachable!()
+    };
+    assert_eq!(
+        (i.width, i.height, i.fit, i.radius),
+        (None, None, ImageFit::Contain, 0.0)
+    );
+    let Component::Button(b) = parse("Button", json!({ "icon": "play", "onPress": "h" })) else {
+        unreachable!()
+    };
+    assert_eq!((b.variant, b.label), (ButtonVariant::Secondary, None));
+    let Component::DateText(d) = parse("DateText", json!({ "style": "clock" })) else {
+        unreachable!()
+    };
+    assert_eq!((d.date, d.counts_down), (None, false));
+    let Component::ProgressRing(r) = parse("ProgressRing", json!({})) else {
+        unreachable!()
+    };
+    assert_eq!((r.value, r.size, r.line_width), (None, 20.0, 3.0));
+    let Component::Slider(s) = parse(
+        "Slider",
+        json!({ "value": 1, "min": 0, "max": 2, "onChange": "h" }),
+    ) else {
+        unreachable!()
+    };
+    assert_eq!((s.step, s.on_commit.as_ref()), (None, None));
+}
+
+#[test]
+fn all_props_are_read_in_camel_case() {
+    let Component::Stack(s) = parse(
+        "Stack",
+        json!({ "direction": "row", "spacing": 8, "align": "stretch", "justify": "between", "accessibilityHidden": true }),
+    ) else {
+        unreachable!()
+    };
+    assert_eq!(
+        (
+            s.direction,
+            s.spacing,
+            s.align,
+            s.justify,
+            s.accessibility_hidden
+        ),
+        (Direction::Row, 8.0, Align::Stretch, Justify::Between, true)
+    );
+    let Component::Spacer(s) = parse("Spacer", json!({ "minLength": 4 })) else {
+        unreachable!()
+    };
+    assert_eq!(s.min_length, Some(4.0));
+    let Component::Text(t) = parse(
+        "Text",
+        json!({ "value": "x", "style": "caption", "color": "orange", "lines": 2, "weight": "bold" }),
+    ) else {
+        unreachable!()
+    };
+    assert_eq!(
+        (t.value.as_str(), t.style, t.weight, t.lines.map(u32::from)),
+        ("x", TextStyle::Caption, TextWeight::Bold, Some(2))
+    );
+    assert_eq!(t.color, Some(Color::Named("orange".into())));
+    let Component::DateText(d) = parse(
+        "DateText",
+        json!({ "date": 1_766_400_000_000_i64, "style": "timer", "countsDown": true }),
+    ) else {
+        unreachable!()
+    };
+    assert_eq!(
+        (d.date, d.style, d.counts_down),
+        (Some(1_766_400_000_000), DateStyle::Timer, true)
+    );
+    let Component::Image(i) = parse(
+        "Image",
+        json!({ "src": "https://example.com/a.png", "width": 20, "height": 10, "fit": "cover", "radius": 4 }),
+    ) else {
+        unreachable!()
+    };
+    assert_eq!(
+        (i.src, i.width, i.height, i.fit, i.radius),
+        (
+            ImageSrc::Remote("https://example.com/a.png".into()),
+            Some(20.0),
+            Some(10.0),
+            ImageFit::Cover,
+            4.0
+        )
+    );
+    let Component::Button(b) = parse(
+        "Button",
+        json!({ "label": "Go", "icon": "play", "variant": "destructive", "onPress": "h1", "accessibilityLabel": "Start" }),
+    ) else {
+        unreachable!()
+    };
+    assert_eq!(
+        (
+            b.label.as_deref(),
+            b.icon.as_ref().map(IconName::as_str),
+            b.variant,
+            b.on_press.as_str(),
+            b.accessibility_label.as_deref()
+        ),
+        (
+            Some("Go"),
+            Some("play"),
+            ButtonVariant::Destructive,
+            "h1",
+            Some("Start")
+        )
+    );
+    let Component::Toggle(t) = parse(
+        "Toggle",
+        json!({ "value": false, "label": "x", "onChange": "h2" }),
+    ) else {
+        unreachable!()
+    };
+    assert_eq!(
+        (t.value, t.label.as_str(), t.on_change.as_str()),
+        (false, "x", "h2")
+    );
+    let Component::Slider(s) = parse(
+        "Slider",
+        json!({ "value": 3, "min": 1, "max": 5, "step": 0.5, "onChange": "c", "onCommit": "d" }),
+    ) else {
+        unreachable!()
+    };
+    assert_eq!(
+        (
+            s.value,
+            s.min,
+            s.max,
+            s.step,
+            s.on_change.as_str(),
+            s.on_commit.map(|h| h.as_str().to_owned())
+        ),
+        (3.0, 1.0, 5.0, Some(0.5), "c", Some("d".into()))
+    );
+    let Component::ProgressRing(r) = parse(
+        "ProgressRing",
+        json!({ "value": 1, "size": 30, "lineWidth": 4, "color": "#fff" }),
+    ) else {
+        unreachable!()
+    };
+    assert_eq!(
+        (r.value, r.size, r.line_width, r.color),
+        (Some(1.0), 30.0, 4.0, Some(Color::Hex("#fff".into())))
+    );
+    let Component::TextField(f) = parse(
+        "TextField",
+        json!({ "value": "a", "placeholder": "Name", "onChange": "c", "onSubmit": "s" }),
+    ) else {
+        unreachable!()
+    };
+    assert_eq!(
+        (
+            f.value.as_str(),
+            f.placeholder.as_deref(),
+            f.on_change.as_str(),
+            f.on_submit.map(|h| h.as_str().to_owned())
+        ),
+        ("a", Some("Name"), "c", Some("s".into()))
+    );
+    let Component::ProgressBar(p) = parse("ProgressBar", json!({ "value": 0, "color": "accent" }))
+    else {
+        unreachable!()
+    };
+    assert_eq!(
+        (p.value, p.color),
+        (Some(0.0), Some(Color::Named("accent".into())))
+    );
+}
+
+// ---- Unknown components, props and enum values ---------------------------------------------------
+
+#[test]
+fn an_unknown_component_is_rejected() {
+    let e = rejects("Marquee", json!({}));
+    assert!(e.contains("Marquee"), "{e}");
+}
+
+#[test]
+fn an_unknown_prop_is_rejected() {
+    let e = rejects("Text", json!({ "value": "x", "colour": "red" }));
+    assert!(e.contains("colour"), "{e}");
+}
+
+#[test]
+fn props_must_be_an_object() {
+    rejects("Divider", json!(null));
+    rejects("Divider", json!([]));
+}
+
+#[test]
+fn each_enum_prop_rejects_an_unknown_value() {
+    let cases = [
+        ("Stack", json!({ "direction": "diagonal" })),
+        ("Stack", json!({ "align": "middle" })),
+        ("Stack", json!({ "justify": "around" })),
+        ("Overlay", json!({ "align": "middle" })),
+        ("Text", json!({ "value": "x", "style": "huge" })),
+        ("Text", json!({ "value": "x", "weight": "black" })),
+        ("DateText", json!({ "style": "calendar" })),
+        ("Image", json!({ "src": "a.png", "fit": "stretch" })),
+        (
+            "Button",
+            json!({ "label": "x", "variant": "link", "onPress": "h" }),
+        ),
+        ("Text", json!({ "value": "x", "style": "Body" })),
+    ];
+    for (kind, props) in cases {
+        let e = rejects(kind, props.clone());
+        assert!(e.contains("unknown variant"), "{kind} {props}: {e}");
+    }
+}
+
+#[test]
+fn every_enum_value_is_accepted() {
+    for v in ["row", "column"] {
+        parse("Stack", json!({ "direction": v }));
+    }
+    for v in ["start", "center", "end", "stretch"] {
+        parse("Stack", json!({ "align": v }));
+    }
+    for v in ["start", "center", "end", "between"] {
+        parse("Stack", json!({ "justify": v }));
+    }
+    for v in [
+        "topStart",
+        "top",
+        "topEnd",
+        "start",
+        "center",
+        "end",
+        "bottomStart",
+        "bottom",
+        "bottomEnd",
+    ] {
+        parse("Overlay", json!({ "align": v }));
+    }
+    for v in [
+        "largeTitle",
+        "title",
+        "headline",
+        "body",
+        "callout",
+        "subheadline",
+        "footnote",
+        "caption",
+    ] {
+        parse("Text", json!({ "value": "x", "style": v }));
+    }
+    for v in ["regular", "medium", "semibold", "bold"] {
+        parse("Text", json!({ "value": "x", "weight": v }));
+    }
+    for v in ["clock", "time", "timer", "relative"] {
+        parse("DateText", json!({ "style": v, "date": 0 }));
+    }
+    for v in ["contain", "cover"] {
+        parse("Image", json!({ "src": "a.png", "fit": v }));
+    }
+    for v in ["primary", "secondary", "plain", "destructive"] {
+        parse(
+            "Button",
+            json!({ "label": "x", "variant": v, "onPress": "h" }),
+        );
+    }
+}
+
+#[test]
+fn a_wrong_type_is_rejected() {
+    rejects("Text", json!({ "value": 5 }));
+    rejects(
+        "Toggle",
+        json!({ "value": "yes", "label": "x", "onChange": "h" }),
+    );
+    rejects("Stack", json!({ "spacing": "8" }));
+}
+
+#[test]
+fn required_props_are_required() {
+    rejects("Text", json!({}));
+    rejects("Icon", json!({}));
+    rejects("Image", json!({}));
+    rejects("DateText", json!({}));
+    rejects("Button", json!({ "label": "x" }));
+    rejects("Toggle", json!({ "value": true, "onChange": "h" }));
+    rejects("Slider", json!({ "value": 0, "min": 0, "onChange": "h" }));
+    rejects("TextField", json!({ "value": "" }));
+}
+
+// ---- Numbers ----------------------------------------------------------------------------------------
+
+#[test]
+fn progress_value_must_be_between_zero_and_one_or_null() {
+    for v in [json!(-0.01), json!(1.01), json!(-1), json!(2)] {
+        rejects("ProgressBar", json!({ "value": v }));
+        rejects("ProgressRing", json!({ "value": v }));
+    }
+    for (v, want) in [
+        (json!(0), Some(0.0)),
+        (json!(1), Some(1.0)),
+        (json!(null), None),
+    ] {
+        let Component::ProgressBar(p) = parse("ProgressBar", json!({ "value": v })) else {
+            unreachable!()
+        };
+        assert_eq!(p.value, want);
+    }
+    let Component::ProgressBar(p) = parse("ProgressBar", json!({})) else {
+        unreachable!()
+    };
+    assert_eq!(p.value, None, "a missing value is indeterminate too");
+}
+
+#[test]
+fn slider_range_and_step_are_checked() {
+    let slider = |value: f64, min: f64, max: f64, step: Option<f64>| {
+        let mut p = json!({ "value": value, "min": min, "max": max, "onChange": "h" });
+        if let Some(s) = step {
+            p["step"] = json!(s);
+        }
+        Component::parse("Slider", p)
+    };
+    assert!(
+        slider(5.0, 10.0, 0.0, None)
+            .unwrap_err()
+            .to_string()
+            .contains("min"),
+        "min > max"
+    );
+    assert!(
+        slider(5.0, 5.0, 5.0, None).is_err(),
+        "min == max is an empty range"
+    );
+    assert!(
+        slider(0.5, 0.0, 1.0, Some(0.0))
+            .unwrap_err()
+            .to_string()
+            .contains("step")
+    );
+    assert!(slider(0.5, 0.0, 1.0, Some(-0.1)).is_err());
+    assert!(
+        slider(-0.1, 0.0, 1.0, None)
+            .unwrap_err()
+            .to_string()
+            .contains("value")
+    );
+    assert!(slider(1.1, 0.0, 1.0, None).is_err());
+    assert!(slider(0.0, 0.0, 1.0, Some(0.1)).is_ok(), "value at min");
+    assert!(slider(1.0, 0.0, 1.0, None).is_ok(), "value at max");
+    assert!(slider(-5.0, -10.0, -1.0, None).is_ok(), "a negative range");
+}
+
+#[test]
+fn lengths_must_be_finite_and_not_negative() {
+    rejects("Stack", json!({ "spacing": -1 }));
+    rejects("Spacer", json!({ "minLength": -1 }));
+    rejects("Image", json!({ "src": "a.png", "radius": -1 }));
+    rejects("Image", json!({ "src": "a.png", "width": 0 }));
+    rejects("Image", json!({ "src": "a.png", "height": -3 }));
+    rejects("Icon", json!({ "name": "timer", "size": 0 }));
+    rejects("ProgressRing", json!({ "size": 0 }));
+    rejects("ProgressRing", json!({ "lineWidth": 0 }));
+    // JSON has no NaN or Infinity: serde_json writes them as null, which is not a number.
+    rejects("Stack", json!({ "spacing": f64::INFINITY }));
+    parse("Stack", json!({ "spacing": 0 }));
+    parse("Spacer", json!({ "minLength": 0 }));
+}
+
+#[test]
+fn text_lines_is_a_positive_integer() {
+    rejects("Text", json!({ "value": "x", "lines": 0 }));
+    rejects("Text", json!({ "value": "x", "lines": 1.5 }));
+    rejects("Text", json!({ "value": "x", "lines": -1 }));
+    parse("Text", json!({ "value": "x", "lines": 1 }));
+}
+
+// ---- Colours ----------------------------------------------------------------------------------------
+
+#[test]
+fn hex_colours() {
+    for ok in ["#fff", "#FFF", "#a1b2c3", "#A1B2C3", "#a1b2c3d4"] {
+        let c = Color::parse(ok);
+        assert!(matches!(c, Ok(Color::Hex(ref h)) if h == ok), "{ok}: {c:?}");
+    }
+    for bad in [
+        "fff",
+        "a1b2c3",
+        "#000F",
+        "#ggg",
+        "#12345z",
+        "#12",
+        "#12345",
+        "#1234567",
+        "#123456789",
+        "#",
+        "",
+        " #fff",
+        "#fff ",
+    ] {
+        assert!(Color::parse(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn named_colours() {
+    for name in Color::NAMES {
+        assert_eq!(Color::parse(name), Ok(Color::Named((*name).into())));
+    }
+    for bad in ["Orange", "grey", "transparent", "rebeccapurple"] {
+        assert!(Color::parse(bad).is_err(), "{bad}");
+    }
+    let e = rejects("Text", json!({ "value": "x", "color": "fff" }));
+    assert!(e.contains("colour"), "{e}");
+}
+
+// ---- Icons ------------------------------------------------------------------------------------------
+
+#[test]
+fn icon_names_come_from_the_curated_set() {
+    assert!(IconName::NAMES.len() >= 100, "about 100 icons");
+    let mut sorted = IconName::NAMES.to_vec();
+    sorted.sort_unstable();
+    sorted.dedup();
+    assert_eq!(sorted.len(), IconName::NAMES.len(), "no duplicates");
+    for name in IconName::NAMES {
+        assert!(
+            name.chars()
+                .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-'),
+            "{name} is kebab-case"
+        );
+        assert_eq!(
+            IconName::parse(name).map(|n| n.as_str().to_owned()),
+            Ok((*name).to_owned())
+        );
+    }
+    for bad in ["Timer", "rocket-ship", "", "timer "] {
+        assert!(IconName::parse(bad).is_err(), "{bad:?}");
+    }
+    let e = rejects("Icon", json!({ "name": "unicorn" }));
+    assert!(e.contains("unicorn"), "{e}");
+    rejects("Button", json!({ "icon": "unicorn", "onPress": "h" }));
+}
+
+// ---- Images -----------------------------------------------------------------------------------------
+
+#[test]
+fn image_src_is_a_package_path_or_an_https_url() {
+    for ok in [
+        "a.png",
+        "img/a.png",
+        "img/sub/a.webp",
+        "./a.png",
+        "a..b.png",
+    ] {
+        assert_eq!(
+            ImageSrc::parse(ok),
+            Ok(ImageSrc::Package(ok.into())),
+            "{ok}"
+        );
+    }
+    assert_eq!(
+        ImageSrc::parse("https://cdn.example.com/x.png"),
+        Ok(ImageSrc::Remote("https://cdn.example.com/x.png".into()))
+    );
+    for bad in [
+        "",
+        "..",
+        "../a.png",
+        "img/../../a.png",
+        "img/..",
+        "/abs/a.png",
+        "\\abs\\a.png",
+        "img\\..\\a.png",
+        "C:\\a.png",
+        "c:/a.png",
+        "http://example.com/a.png",
+        "data:image/png;base64,AAAA",
+        "file:///etc/passwd",
+        "javascript:alert(1)",
+        "HTTPS://example.com/a.png",
+        "https://",
+        "//example.com/a.png",
+    ] {
+        assert!(ImageSrc::parse(bad).is_err(), "{bad:?}");
+    }
+    let e = rejects("Image", json!({ "src": "../secret.png" }));
+    assert!(e.contains("src"), "{e}");
+}
+
+// ---- Cross-prop rules -------------------------------------------------------------------------------
+
+#[test]
+fn date_text_needs_a_date_unless_it_is_a_clock() {
+    for style in ["time", "timer", "relative"] {
+        let e = rejects("DateText", json!({ "style": style }));
+        assert!(e.contains("date"), "{style}: {e}");
+    }
+    parse("DateText", json!({ "style": "clock" }));
+    rejects("DateText", json!({ "style": "time", "date": 1.5 }));
+}
+
+#[test]
+fn button_needs_a_label_or_an_icon() {
+    let e = rejects("Button", json!({ "onPress": "h" }));
+    assert!(e.contains("label"), "{e}");
+    parse("Button", json!({ "icon": "play", "onPress": "h" }));
+}
+
+#[test]
+fn handler_ids_must_not_be_blank() {
+    rejects("Button", json!({ "label": "x", "onPress": "" }));
+    rejects(
+        "Toggle",
+        json!({ "value": true, "label": "x", "onChange": " " }),
+    );
+}
+
+// ---- Slots and accessibility ------------------------------------------------------------------------
+
+#[test]
+fn expanded_only_components() {
+    let expanded_only = ["Divider", "Button", "Toggle", "Slider", "TextField", "List"];
+    for name in Component::NAMES {
+        assert_eq!(
+            Component::is_expanded_only(name),
+            expanded_only.contains(name),
+            "{name}"
+        );
+    }
+    assert!(!Component::is_expanded_only("Marquee"));
+}
+
+#[test]
+fn accessibility_label_only_on_interactive_components() {
+    for (kind, props) in [
+        ("Button", json!({ "label": "x", "onPress": "h" })),
+        (
+            "Toggle",
+            json!({ "value": true, "label": "x", "onChange": "h" }),
+        ),
+        (
+            "Slider",
+            json!({ "value": 0, "min": 0, "max": 1, "onChange": "h" }),
+        ),
+        ("TextField", json!({ "value": "", "onChange": "h" })),
+    ] {
+        let mut p = props;
+        p["accessibilityLabel"] = json!("label");
+        p["accessibilityHidden"] = json!(true);
+        parse(kind, p);
+    }
+    rejects("Text", json!({ "value": "x", "accessibilityLabel": "y" }));
+    for name in Component::NAMES {
+        let base = match *name {
+            "Text" => json!({ "value": "x" }),
+            "DateText" => json!({ "style": "clock" }),
+            "Icon" => json!({ "name": "timer" }),
+            "Image" => json!({ "src": "a.png" }),
+            "Button" => json!({ "label": "x", "onPress": "h" }),
+            "Toggle" => json!({ "value": true, "label": "x", "onChange": "h" }),
+            "Slider" => json!({ "value": 0, "min": 0, "max": 1, "onChange": "h" }),
+            "TextField" => json!({ "value": "", "onChange": "h" }),
+            _ => json!({}),
+        };
+        let mut p = base;
+        p["accessibilityHidden"] = json!(true);
+        assert!(parse(name, p).accessibility_hidden(), "{name}");
+    }
+}
+
+#[test]
+fn components_round_trip_through_json() {
+    let cases = [
+        ("Text", json!({ "value": "x", "color": "orange" })),
+        ("Text", json!({ "value": "x", "color": "#a1b2c3" })),
+        ("Icon", json!({ "name": "timer" })),
+        ("Image", json!({ "src": "img/a.png" })),
+        ("Image", json!({ "src": "https://example.com/a.png" })),
+        ("Button", json!({ "icon": "play", "onPress": "h1" })),
+        ("Stack", json!({ "direction": "row", "spacing": 4 })),
+        ("Overlay", json!({ "align": "bottomEnd" })),
+        ("Spacer", json!({ "minLength": 2 })),
+        ("Divider", json!({})),
+        ("DateText", json!({ "date": 5, "style": "relative" })),
+        (
+            "Toggle",
+            json!({ "value": true, "label": "x", "onChange": "h" }),
+        ),
+        (
+            "Slider",
+            json!({ "value": 1, "min": 0, "max": 2, "step": 1, "onChange": "h", "onCommit": "c" }),
+        ),
+        ("ProgressBar", json!({})),
+        ("ProgressRing", json!({ "value": 0.5 })),
+        (
+            "TextField",
+            json!({ "value": "", "placeholder": "p", "onChange": "h" }),
+        ),
+        ("List", json!({ "accessibilityHidden": true })),
+    ];
+    assert!(
+        cases
+            .iter()
+            .map(|(k, _)| *k)
+            .collect::<std::collections::BTreeSet<_>>()
+            .len()
+            == Component::NAMES.len()
+    );
+    for (kind, props) in cases {
+        let c = parse(kind, props);
+        let wire = serde_json::to_value(&c).unwrap();
+        assert_eq!(wire["type"], kind);
+        assert_eq!(
+            Component::parse(kind, wire["props"].clone()).unwrap(),
+            c,
+            "{kind}"
+        );
+    }
+}

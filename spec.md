@@ -501,12 +501,25 @@ Adding a component means adding one enum variant and one renderer entry per host
 | `TextField`    | `value`, `placeholder`, `onChange`, `onSubmit`                                    | expanded |
 | `List`         | children                                                                          | expanded |
 
+Prop values (defaults in bold; every prop is optional unless listed as required in the table above):
+
+- `Stack`: `direction` `row` | **`column`**; `spacing` ≥ 0, **0**; `align` **`start`** | `center` | `end` | `stretch`; `justify` **`start`** | `center` | `end` | `between`.
+- `Overlay.align`: `topStart` | `top` | `topEnd` | `start` | **`center`** | `end` | `bottomStart` | `bottom` | `bottomEnd`. Start and end follow the layout direction.
+- `Text`: `style` `largeTitle` | `title` | `headline` | **`body`** | `callout` | `subheadline` | `footnote` | `caption`; `weight` **`regular`** | `medium` | `semibold` | `bold`; `lines` a whole number ≥ 1 (no limit when absent).
+- `Icon.size`: > 0, **16**. `ProgressRing`: `size` > 0, **20**; `lineWidth` > 0, **3**; `value` like `ProgressBar.value`.
+- `Image`: `width` and `height` > 0 (intrinsic size when absent); `fit` **`contain`** | `cover`; `radius` ≥ 0, **0**.
+- `Button.variant`: `primary` | **`secondary`** | `plain` | `destructive`. A button needs a `label`, an `icon` or both.
+- `Slider`: `min` < `max`; `step` > 0 (continuous when absent); `value` within `min`…`max`.
+- Colour names: `primary`, `secondary`, `tertiary`, `accent`, `red`, `orange`, `yellow`, `green`, `mint`, `teal`, `cyan`, `blue`, `indigo`, `purple`, `pink`, `brown`, `gray`, `white`, `black`.
+- Handlers (`onPress`, `onChange`, …) are non-blank ids that the JSX runtime puts in place of functions.
+- Unknown components, unknown props and unknown values are errors, never ignored.
+
 Rules for specific components:
 
 - **`DateText`** is redrawn by the host, with no plugin renders. `clock` shows the current time (no `date` needed). `time` shows `date`'s time of day. `timer` counts to or from `date` and stops at zero when `countsDown` is true. `relative` shows "in 5 min" or "3 min ago". Formatting follows the system locale. Display updates are aligned to wall-clock second boundaries.
 - **Controlled inputs** (`Slider`, `TextField`, `Toggle`). While the user interacts, the host owns the value. Prop updates are applied only if their revision is newer than the last local event. `Toggle` flips immediately and reconciles. `Slider.onChange` is throttled to 30/s on the trailing edge. `onCommit` always fires at the end of a drag. `TextField` sends no `onChange` during IME composition.
 - **`Image.src`** is either a relative path inside the package (no `..`, no absolute paths) or an `https:` URL allowed by `network`. Remote images are fetched by the core's network service, never by the renderer. PNG, JPEG, GIF (first frame) and WebP only; no SVG. Decoded size is capped at 4096 × 4096 px.
-- **Icons** come from a curated set of about 100 names. Each maps to an SF Symbol on macOS and to Lucide (ISC licence) in the simulator.
+- **Icons** come from a curated set of about 100 kebab-case names (`IconName::NAMES` in `notch-protocol`). Each maps to an SF Symbol on macOS and to Lucide (ISC licence) in the simulator.
 - **Colours**: semantic names map to system colours, or a hex value in `#RGB`, `#RRGGBB` or `#RRGGBBAA`. The notch is always black and always uses the dark appearance, whatever the system setting.
 - **Compact slots** are at most the notch height tall; overflowing content is clipped.
 
