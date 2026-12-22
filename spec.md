@@ -149,7 +149,7 @@ Significant decisions are written as short ADRs in `docs/adr/`. Spikes (§24) en
 | Layer                             | Technology                                                                                             |
 | --------------------------------- | ------------------------------------------------------------------------------------------------------ |
 | Core runtime                      | Rust stable (pinned in `rust-toolchain.toml`); nightly only for the branch-coverage job                |
-| Plugin sandbox                    | QuickJS via `rquickjs`, one runtime per plugin, one thread per plugin                                  |
+| Plugin sandbox                    | QuickJS-NG via `rquickjs` 0.15, one runtime per plugin, one thread per plugin                          |
 | macOS host                        | Swift 6, SwiftUI (rendering), AppKit (panel, app shell)                                                |
 | Core ↔ macOS host                 | UniFFI-generated Swift bindings over a static library, in process                                      |
 | Core ↔ simulator and test harness | JSON over WebSocket (simulator) or stdio (tests), protocol v1                                          |
@@ -736,6 +736,7 @@ openUrl           open https: and mailto: links (user gesture)
 - Limits: 64 MB heap, 512 KB stack, 50 ms CPU per job **including the microtask queue it triggers**, 100 live timers, 4 concurrent fetches, 2,000 nodes per tree, 60 frames per second.
 - Exceeding the CPU limit interrupts the job. Three interrupts within one minute suspend the plugin.
 - `eval`, `new Function`, dynamic `import` and `import.meta` tricks are disabled. There is no filesystem, process or FFI.
+- Mechanism ([ADR 0005](docs/adr/0005-plugin-sandbox-on-rquickjs.md)): `rquickjs` 0.15 (QuickJS-NG). Each plugin thread has a 2 MB stack and creates its own runtime. Plugin code runs in a context without the `Eval` intrinsic, so no source can be compiled there. Bundles are compiled to bytecode in a separate compile-only context and must be a single file; bytecode is never loaded from a package or disk. Globals not on the §11.6 list are deleted when the context is created. The CPU limit is measured in thread CPU time, by an interrupt handler that covers the job and the microtasks it drains; the interrupt can't be caught. Running out of memory counts as a crash.
 - **Crash handling.** A crashed plugin restarts after 1 s, 5 s, then 30 s. After 3 crashes in 5 minutes it is disabled, and Settings shows the error with a "Re-enable" button.
 - At most 32 plugins can be enabled at once.
 
