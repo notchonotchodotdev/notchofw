@@ -6,7 +6,7 @@ import type { Context } from "./suites.ts";
 
 export const NOTICES_FILE = "THIRD_PARTY_NOTICES";
 
-/** A third-party package that ships with Notch. */
+/** A third-party package that ships with Notcho. */
 export interface Package {
   name: string;
   version: string;
@@ -25,7 +25,7 @@ class NoticesError extends Error {}
 const COPYLEFT = /^[AL]?GPL/i;
 
 /**
- * Whether an SPDX expression lets Notch use the package without copyleft terms: "ok" when some choice
+ * Whether an SPDX expression lets Notcho use the package without copyleft terms: "ok" when some choice
  * of alternatives avoids every copyleft licence. Legacy "MIT/Apache-2.0" and lowercase "or" read as OR.
  */
 export function classifyLicence(expression: string): "ok" | "copyleft" | "invalid" {
@@ -205,7 +205,7 @@ const RULE = "=".repeat(80);
 const HEADER = [
   "THIRD-PARTY SOFTWARE NOTICES",
   "",
-  "Notch distributes the third-party software below, each under the licence shown.",
+  "Notcho distributes the third-party software below, each under the licence shown.",
   "Generated from the Cargo and npm dependency trees by `bun run format`; don't edit it by hand.",
   "Development-only tools (test runners, linters, benchmarks) are not distributed and are not listed.",
   "",

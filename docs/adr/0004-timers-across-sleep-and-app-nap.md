@@ -6,7 +6,7 @@
 
 ## Context
 
-Notch is an `LSUIElement` app. Its core schedules timers with tokio (spec §3.2, `Scheduler` port); plugins use `setTimeout` and alerts (§9.4); the host redraws `DateText` every second. Two things could make timers wrong: App Nap, which can throttle the timers of an app that isn't visible, and system sleep. The spec planned to prevent App Nap while an alert is due within a minute (§15.4), pending this spike.
+Notcho is an `LSUIElement` app. Its core schedules timers with tokio (spec §3.2, `Scheduler` port); plugins use `setTimeout` and alerts (§9.4); the host redraws `DateText` every second. Two things could make timers wrong: App Nap, which can throttle the timers of an app that isn't visible, and system sleep. The spec planned to prevent App Nap while an alert is due within a minute (§15.4), pending this spike.
 
 Spike S-3 built a throwaway sandboxed `LSUIElement` probe (bundle `dev.notchonotcho.spike.s3`) with a `.statusBar` panel. It measured two kinds of timer:
 

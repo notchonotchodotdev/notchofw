@@ -6,7 +6,7 @@ import { createNodePorts, exitCode, IGNORED_DIRS } from "../src/node-ports.ts";
 
 let dir: string;
 beforeEach(() => {
-  dir = realpathSync(mkdtempSync(join(tmpdir(), "notch gates ")));
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "notcho gates ")));
 });
 afterEach(() => {
   rmSync(dir, { recursive: true, force: true });

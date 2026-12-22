@@ -37,10 +37,10 @@ Findings:
 
 ## Decision
 
-We will treat a display as being in full screen when an on-screen, layer-0 window covers its whole frame, owned neither by Notch nor by the Window Server. The decision is per display: the notch on that display hides, and notches on other displays stay.
+We will treat a display as being in full screen when an on-screen, layer-0 window covers its whole frame, owned neither by Notcho nor by the Window Server. The decision is per display: the notch on that display hides, and notches on other displays stay.
 
 - The adapter reads `CGWindowListCopyWindowInfo` on `activeSpaceDidChangeNotification`, `didActivateApplicationNotification` and `didChangeScreenParametersNotification`. It doesn't poll.
-- A pure function in `NotchHostKit` takes the window list (bounds, layer, owner) and the displays, and returns the set of displays in full screen. Coordinate conversion from AppKit to the window list's top-left origin lives there too.
+- A pure function in `NotchoHostKit` takes the window list (bounds, layer, owner) and the displays, and returns the set of displays in full screen. Coordinate conversion from AppKit to the window list's top-left origin lives there too.
 - The method is reliable, so "hide in full screen" ships on by default.
 
 ## Alternatives considered
@@ -52,6 +52,6 @@ We will treat a display as being in full screen when an on-screen, layer-0 windo
 
 ## Consequences
 
-- `NotchHostKit` gets `fullScreenDisplays(windows:displays:ownPID:)`, tested 100 %. Cases: exact cover, a window one point smaller, a zoomed window, a Window Server window, our own panel, layer ≠ 0, several displays, displays with negative origins.
+- `NotchoHostKit` gets `fullScreenDisplays(windows:displays:ownPID:)`, tested 100 %. Cases: exact cover, a window one point smaller, a zoomed window, a Window Server window, our own panel, layer ≠ 0, several displays, displays with negative origins.
 - Spec §8.3 changes from "full-screen app frontmost" to "a full-screen app shows on the notch's display", and §15.4 names the method and the default.
 - Not tested: the "Displays have separate Spaces" setting turned off, and a built-in notched display (none was attached). Both go on the manual QA checklist.

@@ -27,7 +27,7 @@ It does **not** compile with `-default-isolation MainActor`, the default for new
 
 **Threads and speed:**
 
-- Host port methods run on the core's thread (`notch-core`), not on the main thread.
+- Host port methods run on the core's thread (`notcho-core`), not on the main thread.
 - `Core.send` returned in 0.013 ms.
 - 100,000 events took 13 ms to enqueue. All the frames came back through the Swift port within 307 ms, about 3 µs each, including a `Task { @MainActor in … }` hop per frame.
 - 200 concurrent async calls from a Swift task group all completed.
@@ -72,7 +72,7 @@ We will use UniFFI pinned to `=0.33.0`, with proc macros. The bindgen is built f
   - The actor loop wraps the handling of each message in `catch_unwind` and reports the panic to the host (T-308).
   - The release profile keeps `panic = "unwind"`, because `catch_unwind` needs it. A check fails the build if a profile sets `abort`.
   - The core installs a panic hook that sends the message to the core's log instead of stderr.
-- **Swift module layout:** the generated Swift file and the XCFramework form their own module, `NotchCoreFFI`. It is compiled without default main-actor isolation and excluded from coverage as generated code (§3, item 5). App code may use main-actor default isolation. Host port classes stay `nonisolated` and hop to the main actor explicitly.
+- **Swift module layout:** the generated Swift file and the XCFramework form their own module, `NotchoCoreFFI`. It is compiled without default main-actor isolation and excluded from coverage as generated code (§3, item 5). App code may use main-actor default isolation. Host port classes stay `nonisolated` and hop to the main actor explicitly.
 - **Lifetimes:** the app holds `Core`. Port objects must not hold `Core` strongly, or they form a retain cycle across the FFI: Rust holds the port, the port holds `Core`, and `Core` holds Rust. The core stops when the last `Core` reference goes.
 - **Build:** a script builds both macOS targets with `MACOSX_DEPLOYMENT_TARGET=14.0`, merges them with `lipo`, generates the bindings with `--library` from the merged `.a`, and packages one XCFramework with the header and `module.modulemap`.
 
@@ -84,12 +84,12 @@ We will use UniFFI pinned to `=0.33.0`, with proc macros. The bindgen is built f
 
 ## Consequences
 
-- T-1301 (`notch-ffi`):
+- T-1301 (`notcho-ffi`):
   - builds the XCFramework as above;
   - tests every entry point from Swift, including calls from background threads and dropping `Core`;
   - its "callback after the Swift side is deallocated" case becomes "the port lives until the core drops it; dropping `Core` frees it".
 - T-308 uses `catch_unwind` at the actor boundary and the panic hook; the release-profile check goes with it.
-- T-1302 puts the bindings in the `NotchCoreFFI` module, separate from the main-actor-default app target.
+- T-1302 puts the bindings in the `NotchoCoreFFI` module, separate from the main-actor-default app target.
 - T-1309 (host-port adapters) hops to the main actor inside each port method and holds `Core` weakly.
 - The rust-std target `x86_64-apple-darwin` must be installed on macOS CI.
 - Spec §5.1, §14.1, §15.1 and the technology table record this.

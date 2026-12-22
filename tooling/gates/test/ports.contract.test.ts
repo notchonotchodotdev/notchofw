@@ -26,7 +26,7 @@ const implementations: [string, () => { ports: Ports; root: string }][] = [
   [
     "real (Node)",
     () => {
-      const root = realpathSync(mkdtempSync(join(tmpdir(), "notch ports ")));
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "notcho ports ")));
       temps.push(root);
       for (const [path, content] of Object.entries(TREE)) {
         mkdirSync(dirname(join(root, path)), { recursive: true });

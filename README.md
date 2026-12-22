@@ -1,14 +1,14 @@
-# Notch
+# Notcho
 
 Build native experiences for the MacBook notch, in TypeScript.
 
 > **Status:** pre-release. Building towards 1.0.0. Tasks are tracked in OpenBoard (project `NOT`); see [todo.md](todo.md) for how and [spec.md](spec.md) for the design.
 
-Notch is a framework for small, live, glanceable apps that sit in the notch: timers, now playing, build status, downloads, anything you'd glance at. You write a plugin with JSX; Notch draws it with real native UI, runs it in a sandbox, and handles the window, the hardware notch, hover, animation and accessibility.
+Notcho is a framework for small, live, glanceable apps that sit in the notch: timers, now playing, build status, downloads, anything you'd glance at. You write a plugin with JSX; Notcho draws it with real native UI, runs it in a sandbox, and handles the window, the hardware notch, hover, animation and accessibility.
 
 ```tsx
-/** @jsxImportSource @notch/sdk */
-import { definePlugin, Stack, Text, DateText, Icon } from "@notch/sdk";
+/** @jsxImportSource @notcho/sdk */
+import { definePlugin, Stack, Text, DateText, Icon } from "@notcho/sdk";
 
 export default definePlugin({
   compact: {
@@ -29,47 +29,47 @@ export default definePlugin({
 Plugins **describe** their UI as a tree of components. The host **draws** it with native controls (SwiftUI on macOS). A plugin never touches the window or a native API, so every plugin looks consistent, animates smoothly and can't harm your machine.
 
 ```text
-your plugin (TSX)  →  sandbox (QuickJS)  →  notch-core (Rust)  →  native host (SwiftUI)
+your plugin (TSX)  →  sandbox (QuickJS)  →  notcho-core (Rust)  →  native host (SwiftUI)
                                                                →  simulator (any OS)
 ```
 
 ## Platforms
 
-|             | Run Notch.app         | Develop plugins |
+|             | Run Notcho.app        | Develop plugins |
 | ----------- | --------------------- | --------------- |
 | macOS 14+   | ✅ 1.0                | ✅              |
 | Windows 10+ | 1.1 (floating island) | ✅ simulator    |
 | Linux       | 1.2 (floating island) | ✅ simulator    |
 
-One `.notchplugin` package runs on every host without changes.
+One `.notchoplugin` package runs on every host without changes.
 
 ## Quick start (plugin developers)
 
 You need [Bun](https://bun.sh) 1.1 or later.
 
 ```bash
-bunx create-notch-app my-plugin
+bunx create-notcho-app my-plugin
 cd my-plugin
 bun install
-bun run dev        # notch dev: opens the simulator with hot reload
-bun run test       # notch test: runs your plugin in the real Notch core
-bun run pack       # notch pack: produces com.you.my-plugin-1.0.0.notchplugin
+bun run dev        # notcho dev: opens the simulator with hot reload
+bun run test       # notcho test: runs your plugin in the real Notcho core
+bun run pack       # notcho pack: produces com.you.my-plugin-1.0.0.notchoplugin
 ```
 
-Double-click the `.notchplugin` file on a Mac with Notch.app installed to install it.
+Double-click the `.notchoplugin` file on a Mac with Notcho.app installed to install it.
 
-To try your plugin on the real notch while you work, turn on **Developer Mode** in Notch.app's menu and run `notch dev --app`.
+To try your plugin on the real notch while you work, turn on **Developer Mode** in Notcho.app's menu and run `notcho dev --app`.
 
 ## Sample app: Focus
 
-[`examples/focus`](examples/focus) is a Pomodoro timer that shows most of the SDK: compact countdown beside the notch, expanded controls, an alert when the session ends, and persisted settings. It ships with Notch.app.
+[`examples/focus`](examples/focus) is a Pomodoro timer that shows most of the SDK: compact countdown beside the notch, expanded controls, an alert when the session ends, and persisted settings. It ships with Notcho.app.
 
 ## Repository layout
 
 ```text
 crates/      Rust: protocol, core, sandbox, Swift bindings, simulator server
-hosts/macos  Notch.app (Swift, SwiftUI, AppKit)
-packages/    @notch/sdk, @notch/test, @notch/cli, create-notch-app
+hosts/macos  Notcho.app (Swift, SwiftUI, AppKit)
+packages/    @notcho/sdk, @notcho/test, @notcho/cli, create-notcho-app
 apps/        simulator UI
 examples/    hello-notch, focus
 docs/        guides and reference
@@ -90,7 +90,7 @@ bun run mutation           # Stryker + cargo-mutants; fails below a 90 % score (
 bun run bench-compare      # fails if a criterion benchmark regressed over 10 % against its baseline
 ```
 
-Building the SDK, CLI, simulator and Notch.app (`bun run build`, `bun run macos:build`) arrives with their milestones.
+Building the SDK, CLI, simulator and Notcho.app (`bun run build`, `bun run macos:build`) arrives with their milestones.
 
 ## Contributing
 
@@ -120,6 +120,6 @@ Licensed under either of
 
 at your option.
 
-Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Notch by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Notcho by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
 
-Third-party software that ships with Notch is listed, with its licences, in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). `bun run format` regenerates it, and `bun run check` fails when it is stale or a shipped dependency has no licence or a copyleft one.
+Third-party software that ships with Notcho is listed, with its licences, in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). `bun run format` regenerates it, and `bun run check` fails when it is stale or a shipped dependency has no licence or a copyleft one.

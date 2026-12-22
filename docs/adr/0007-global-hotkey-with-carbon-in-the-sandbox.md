@@ -46,7 +46,7 @@ We will use `RegisterEventHotKey` with no Accessibility permission and no extra 
 
   The lookup runs at launch and whenever the user changes the hotkey. Other apps' hotkeys cannot be detected; the settings help text says so.
 - **The default `⌃⌥N` stays.** It passed the system-shortcut check on the test machine. A user whose system uses it sees the conflict report.
-- **Shape:** a `HotkeyRegistrar` port in `NotchHostKit` with a pure `HotkeyValidator` (combination rules plus the symbolic-hotkey match, fully unit tested), and a thin Carbon adapter on the exclusion allowlist. The adapter unregisters the old hotkey before registering a new one, and unregisters at quit.
+- **Shape:** a `HotkeyRegistrar` port in `NotchoHostKit` with a pure `HotkeyValidator` (combination rules plus the symbolic-hotkey match, fully unit tested), and a thin Carbon adapter on the exclusion allowlist. The adapter unregisters the old hotkey before registering a new one, and unregisters at quit.
 
 ## Alternatives considered
 

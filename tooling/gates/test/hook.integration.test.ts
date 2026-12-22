@@ -17,7 +17,7 @@ const env = { ...process.env, CARGO_TARGET_DIR: join(repo, ".fixtures-tmp", "hoo
 const git = (root: string, ...args: string[]) => spawnSync("git", args, { cwd: root, encoding: "utf8", env });
 
 function project(files: Record<string, string>): string {
-  const root = realpathSync(mkdtempSync(join(tmpdir(), "notch hook ")));
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "notcho hook ")));
   created.push(root);
   git(root, "init", "-q", "-b", "main");
   for (const [key, value] of Object.entries({

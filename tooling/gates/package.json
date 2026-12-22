@@ -1,7 +1,7 @@
 {
-  "name": "@notch/gates",
+  "name": "@notcho/gates",
   "private": true,
   "license": "MIT OR Apache-2.0",
   "type": "module",
-  "description": "Test, coverage and quality gates for the Notch repository"
+  "description": "Test, coverage and quality gates for the Notcho repository"
 }

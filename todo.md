@@ -1,4 +1,4 @@
-# Notch 1.0.0 — Work Tracking
+# Notcho 1.0.0 — Work Tracking
 
 Tasks live in **OpenBoard**, project **notchofw** (key `NOT`), not in this file.
 
@@ -41,7 +41,7 @@ Ticket format: **title** · _Edge cases_ that must have tests · _Done when_ (ex
 
 - Windows host: floating island, Win32 + Direct2D/WinUI renderer (1.1)
 - Linux host: GTK 4 renderer, Wayland layer-shell + X11 (1.2)
-- Auto-update for Notch.app (Sparkle) (1.1)
+- Auto-update for Notcho.app (Sparkle) (1.1)
 - Plugin signing (removes the update-impersonation risk) and a plugin directory
 - Media / now-playing permission
 - `Canvas` component; `Intl` in the sandbox

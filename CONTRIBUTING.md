@@ -1,4 +1,4 @@
-# Contributing to Notch
+# Contributing to Notcho
 
 The design lives in [spec.md](spec.md); §3 holds the engineering rules this page summarises. Tasks live in OpenBoard (project `notchofw`, key `NOT`), never in markdown files or TODO comments. See [AGENTS.md](AGENTS.md) for the `openboard` commands.
 
@@ -72,9 +72,9 @@ Messages git writes itself (merges, reverts, `fixup!` and `squash!`) are accepte
 
 ## Licences and dependencies
 
-Notch is dual-licensed under MIT or Apache-2.0, and contributions are accepted under the same terms (see the [README](README.md#license)).
+Notcho is dual-licensed under MIT or Apache-2.0, and contributions are accepted under the same terms (see the [README](README.md#license)).
 
-A new runtime dependency (a normal Cargo dependency or an npm `dependencies` entry) ships with Notch, so it needs a licence that isn't copyleft. After adding one, run `bun run format` to regenerate `THIRD_PARTY_NOTICES` and commit it with the change. `bun run check` fails if you forget, if the dependency declares no licence, or if its only licence is GPL, LGPL or AGPL. A copyleft dependency is allowed only with a reason under `copyleftAllowed` in `gates.config.json`, and needs a reviewer's agreement. Dev dependencies aren't shipped and aren't checked.
+A new runtime dependency (a normal Cargo dependency or an npm `dependencies` entry) ships with Notcho, so it needs a licence that isn't copyleft. After adding one, run `bun run format` to regenerate `THIRD_PARTY_NOTICES` and commit it with the change. `bun run check` fails if you forget, if the dependency declares no licence, or if its only licence is GPL, LGPL or AGPL. A copyleft dependency is allowed only with a reason under `copyleftAllowed` in `gates.config.json`, and needs a reviewer's agreement. Dev dependencies aren't shipped and aren't checked.
 
 ## Design changes
 

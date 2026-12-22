@@ -37,7 +37,7 @@ Other findings:
 
 ## Decision
 
-We will make the panel ignore mouse events by default. A global and a local `NSEvent` monitor for `mouseMoved` and `leftMouseDragged` will drive both click-through and hover. On each event, the host passes the pointer location and the current shape of each panel to a pure function in `NotchHostKit`, which returns whether that panel accepts the pointer and whether the notch is hovered. The adapter sets `ignoresMouseEvents` only when the answer changes.
+We will make the panel ignore mouse events by default. A global and a local `NSEvent` monitor for `mouseMoved` and `leftMouseDragged` will drive both click-through and hover. On each event, the host passes the pointer location and the current shape of each panel to a pure function in `NotchoHostKit`, which returns whether that panel accepts the pointer and whether the notch is hovered. The adapter sets `ignoresMouseEvents` only when the answer changes.
 
 - The decision uses the shape the notch is moving to, not the frame being animated, and it runs again whenever the shape changes for any other reason (hotkey, API call, size or appearance change), using the last pointer location.
 - There is one panel per display in use. The layout runs again on every screen-parameter change.
@@ -51,6 +51,6 @@ We will make the panel ignore mouse events by default. A global and a local `NSE
 
 ## Consequences
 
-- `NotchHostKit` gets a pure click-through and hover decision (pointer, shapes per display → accepts and hovered per panel), tested 100 %. The monitor and panel adapters stay thin and go on the allowlist.
+- `NotchoHostKit` gets a pure click-through and hover decision (pointer, shapes per display → accepts and hovered per panel), tested 100 %. The monitor and panel adapters stay thin and go on the allowlist.
 - Known limit: when the pointer jumps onto the shape with no motion in between (synthetic events, a pen tablet in absolute mode) and clicks within about 15 ms, the click can go to the window underneath, because the window server applies `ignoresMouseEvents` asynchronously. Normal mouse and trackpad motion is not affected. The manual QA checklist keeps a fast flick-and-click check.
 - Spec §15.2 names this mechanism, and §15.3 already requires a new layout on display changes.

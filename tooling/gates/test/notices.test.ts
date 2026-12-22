@@ -158,8 +158,8 @@ describe("npmPackages", () => {
     const fake = fakePorts({
       files: {
         [`${root}/package.json`]: pkg({ workspaces: ["tooling/*"], devDependencies: { vitest: "1" } }),
-        [`${root}/tooling/x/package.json`]: pkg({ name: "@notch/x", dependencies: { a: "1", "@notch/y": "workspace:*" } }),
-        [`${root}/tooling/y/package.json`]: pkg({ name: "@notch/y" }),
+        [`${root}/tooling/x/package.json`]: pkg({ name: "@notcho/x", dependencies: { a: "1", "@notcho/y": "workspace:*" } }),
+        [`${root}/tooling/y/package.json`]: pkg({ name: "@notcho/y" }),
         [`${root}/tooling/readme.md`]: "",
         [`${store}/a/package.json`]: pkg({ name: "a", version: "1.0.0", license: "MIT", dependencies: { b: "2" } }),
         [`${store}/b/package.json`]: pkg({ name: "b", version: "2.0.0", license: { type: "ISC" } }),
@@ -169,11 +169,11 @@ describe("npmPackages", () => {
       links: {
         [`${root}/node_modules/a`]: `${store}/a`,
         [`${root}/tooling/x/node_modules/a`]: `${store}/a`,
-        [`${root}/tooling/x/node_modules/@notch/y`]: `${root}/tooling/y`,
+        [`${root}/tooling/x/node_modules/@notcho/y`]: `${root}/tooling/y`,
       },
     });
     fake.files.set(`${root}/tooling/x/node_modules/a/package.json`, "");
-    fake.files.set(`${root}/tooling/x/node_modules/@notch/y/package.json`, "");
+    fake.files.set(`${root}/tooling/x/node_modules/@notcho/y/package.json`, "");
     expect(npmPackages({ root, config, ports: fake.ports })).toEqual({
       packages: [
         { name: "a", version: "1.0.0", licence: "MIT", dir: `${store}/a`, source: "npm" },
@@ -282,7 +282,7 @@ describe("renderNotices", () => {
       [
         "THIRD-PARTY SOFTWARE NOTICES",
         "",
-        "Notch distributes the third-party software below, each under the licence shown.",
+        "Notcho distributes the third-party software below, each under the licence shown.",
         "Generated from the Cargo and npm dependency trees by `bun run format`; don't edit it by hand.",
         "Development-only tools (test runners, linters, benchmarks) are not distributed and are not listed.",
         "",

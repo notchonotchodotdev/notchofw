@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "notch",
+      "name": "notcho",
       "devDependencies": {
         "@biomejs/biome": "2.6.11",
         "@stryker-mutator/core": "10.2.0",
@@ -15,7 +15,7 @@
       },
     },
     "tooling/gates": {
-      "name": "@notch/gates",
+      "name": "@notcho/gates",
     },
   },
   "packages": {
@@ -157,7 +157,7 @@
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
-    "@notch/gates": ["@notch/gates@workspace:tooling/gates"],
+    "@notcho/gates": ["@notcho/gates@workspace:tooling/gates"],
 
     "@oxc-project/types": ["@oxc-project/types@0.163.0", "", {}, "sha512-qhrnX/CaAe5hmDfzReWpZifJ7hJ7hfR4ChsDF355GjyoQAJjB2wXy5aFvJqpNCu1sEevUO45REl7JgtF1X+y8w=="],
 

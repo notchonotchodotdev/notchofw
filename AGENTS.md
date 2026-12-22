@@ -1,4 +1,4 @@
-# Agent instructions — Notch
+# Agent instructions — Notcho
 
 Read [spec.md](spec.md) §3 (engineering principles) before changing code. The design lives in `spec.md`. The working rules are in [todo.md](todo.md).
 
@@ -49,7 +49,7 @@ Do every step. Don't mark a ticket Done or start the next one until all pass.
 
 ## Repository conventions
 
-- Bun for TS packages and scripts; Vitest (on Node) for TS tests and coverage; Cargo for Rust; SwiftPM for `NotchHostKit`.
+- Bun for TS packages and scripts; Vitest (on Node) for TS tests and coverage; Cargo for Rust; SwiftPM for `NotchoHostKit`.
 - Scripts must work from any working directory, on macOS, Windows and Linux, and with paths that contain spaces.
 - Everything is formatted and linted; nothing is excluded. Biome (TS, JSON, Markdown, YAML; rules of hooks on), taplo (TOML), shellcheck + shfmt (shell and git hooks), actionlint (workflows), canonical JSON for `.swift-format`, `rustfmt` + `clippy -D warnings`, `swift-format --strict`. `bun run check` enforces them; `bun run format` fixes formatting. The git hooks (`.githooks/`, installed by `bun install`) check staged files (pre-commit) and Conventional Commit messages (commit-msg); don't bypass them with `--no-verify`. [CONTRIBUTING.md](CONTRIBUTING.md) has the commit format and the allowlist process.
 - Update `spec.md` (and an ADR in `docs/adr/` for significant decisions) in the same commit as any design change.

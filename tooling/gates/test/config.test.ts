@@ -10,14 +10,14 @@ describe("loadConfig", () => {
     const config = loadConfig(
       JSON.stringify({
         rustNightly: "nightly-2026-12-20",
-        swiftPackages: ["hosts/macos/NotchHostKit"],
+        swiftPackages: ["hosts/macos/NotchoHostKit"],
         excludes: ["x/**"],
         copyleftAllowed: { gpl: "Runs as a separate process." },
       }),
     );
     expect(config).toEqual({
       rustNightly: "nightly-2026-12-20",
-      swiftPackages: ["hosts/macos/NotchHostKit"],
+      swiftPackages: ["hosts/macos/NotchoHostKit"],
       excludes: [...DEFAULT_EXCLUDES, "x/**"],
       copyleftAllowed: { gpl: "Runs as a separate process." },
     });
