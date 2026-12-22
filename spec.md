@@ -471,6 +471,7 @@ An unknown node field or an unknown handler name on an interactive component is 
 ### 10.3 Events and handlers
 
 - Handler IDs are monotonic per plugin and **never reused** within a session, including across hot reloads.
+- A `UiEvent` is `{ revision, handler, value }`. The value's type is fixed by the handler: `Button.onPress` none, `Toggle.onChange` true or false, `Slider` a number, `TextField` text. An event with the wrong type or no revision is rejected.
 - Each `UiEvent` carries the tree revision it came from. The SDK keeps released handlers alive for two further revisions, then drops them. Events for unknown handlers are ignored (debug log).
 - Handlers run with a **user-gesture window** of 1 s, which unlocks gesture-gated APIs (§13.1).
 
