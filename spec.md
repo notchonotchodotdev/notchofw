@@ -95,18 +95,18 @@ These apply to every line of code in the repository.
 
 Ports in the core:
 
-| Port                       | Real adapter                                             | Fake for tests                                |
-| -------------------------- | -------------------------------------------------------- | --------------------------------------------- |
-| `Clock` (monotonic + wall) | system clock; monotonic counts sleep                     | virtual clock                                 |
-| `Scheduler`                | tokio timers on the core; overdue deadlines fire on wake | virtual scheduler driven by the virtual clock |
-| `ScriptEngine`             | QuickJS (`rquickjs`)                                     | scripted fake engine                          |
-| `HttpClient` + `Resolver`  | `reqwest` + filtering resolver                           | in-memory responses                           |
-| `KvStore`                  | files, atomic writes                                     | in-memory map                                 |
-| `PackageArchive`           | zip reader                                               | in-memory archive                             |
-| `SettingsRepo`             | JSON file                                                | in-memory                                     |
-| `IdGenerator`              | counter / random                                         | deterministic sequence                        |
-| `Logger`                   | `tracing`                                                | capturing logger                              |
-| Host ports (§6)            | macOS host, simulator                                    | recording fakes                               |
+| Port                       | Real adapter                                                                          | Fake for tests                                |
+| -------------------------- | ------------------------------------------------------------------------------------- | --------------------------------------------- |
+| `Clock` (monotonic + wall) | system clock; monotonic counts sleep                                                  | virtual clock                                 |
+| `Scheduler`                | deadlines on the monotonic clock; the actor wakes for them; overdue ones fire on wake | virtual scheduler driven by the virtual clock |
+| `ScriptEngine`             | QuickJS (`rquickjs`)                                                                  | scripted fake engine                          |
+| `HttpClient` + `Resolver`  | `reqwest` + filtering resolver                                                        | in-memory responses                           |
+| `KvStore`                  | files, atomic writes                                                                  | in-memory map                                 |
+| `PackageArchive`           | zip reader                                                                            | in-memory archive                             |
+| `SettingsRepo`             | JSON file                                                                             | in-memory                                     |
+| `IdGenerator`              | counter / random                                                                      | deterministic sequence                        |
+| `Logger`                   | `tracing`                                                                             | capturing logger                              |
+| Host ports (§6)            | macOS host, simulator                                                                 | recording fakes                               |
 
 ### 3.3 Humble native layer
 
@@ -193,7 +193,7 @@ Plugin authors need only Bun. Contributors to this repository need Bun, Node LTS
 
 ### 5.1 Concurrency model
 
-1. **The core is an actor.** It owns all state and processes one message at a time from its inbox. Every public `Core` call only enqueues and returns immediately. No locks are held across calls into hosts or sandboxes.
+1. **The core is an actor.** It owns all state and processes one message at a time from its inbox. Every public `Core` call only enqueues and returns immediately. No locks are held across calls into hosts or sandboxes. The inbox is bounded: a full inbox refuses a message (`Rejected::Full`) rather than block, and a pointer move replaces a queued move for the same display at its back, so moves never fill it. The actor thread waits for the next message or the next timer deadline, whichever comes first; it doesn't use tokio timers ([ADR 0004](docs/adr/0004-timers-across-sleep-and-app-nap.md)). Shutdown stops new messages, handles the queued ones, then stops.
 2. **Each plugin sandbox runs on its own thread**, with its own QuickJS runtime. A slow plugin can never delay the state machine or another plugin.
 3. **Every host port call is fire-and-forget.** Answers (e.g. a permission decision) come back as messages into the core's inbox. The core never waits on the host, so the host's main thread can never deadlock with the core.
 4. **Frames are sequenced.** Every state frame and render frame carries a monotonic sequence number. Hosts drop frames older than the last one applied.
@@ -316,7 +316,7 @@ Every state also carries `openedBy: user | alert` when expanding or expanded.
 - Animations use springs (`response`, `dampingFraction`). The core computes each spring's settle time and schedules `AnimationSettled` itself. It needs no callback from the host. Hosts retarget springs from their current presentation value, so interruptions look continuous.
 - Reduce Motion: springs are replaced by a 150 ms cross-fade.
 - The state machine uses the **monotonic** clock. `Date.now()` in plugins and `DateText` use the **wall** clock.
-- The monotonic clock counts time asleep (`mach_continuous_time` on macOS). tokio timers only wake the core: deadlines are kept in monotonic time, and on did-wake every deadline that has passed fires once, in deadline order ([ADR 0004](docs/adr/0004-timers-across-sleep-and-app-nap.md)).
+- The monotonic clock counts time asleep (`mach_continuous_time` on macOS). The actor's timed wait only wakes the core: deadlines are kept in monotonic time, and on did-wake every deadline that has passed fires once, in deadline order ([ADR 0004](docs/adr/0004-timers-across-sleep-and-app-nap.md)).
 
 ### 8.3 Transitions
 

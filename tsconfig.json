@@ -13,6 +13,6 @@
     "skipLibCheck": true,
     "types": ["node"]
   },
-  "include": ["tooling/**/*.ts", "vitest*.config.ts", "crates/notcho-protocol/generated/**/*.ts"],
+  "include": ["tooling/**/*.ts", "vitest*.config.ts", "crates/**/generated/**/*.ts"],
   "exclude": ["**/node_modules", "**/.fixtures-tmp"]
 }

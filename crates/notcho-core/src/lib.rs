@@ -1,5 +1,6 @@
 //! notcho-core — see spec.md §5.
 
+pub mod actor;
 mod atomic;
 pub mod clock;
 pub mod host;
