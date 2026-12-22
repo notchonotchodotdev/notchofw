@@ -687,9 +687,10 @@ pub struct Parsed {
 
 // ---- Registry -----------------------------------------------------------------------------------
 
-/// Declares every component once: its props type and whether it is limited to the expanded slot.
+/// Declares every component once: its props type, whether it is limited to the expanded slot,
+/// whether it takes children, and its handlers.
 macro_rules! registry {
-    ($($name:ident($props:ty), expanded_only: $expanded:literal, handlers: [$($handler:literal),*];)*) => {
+    ($($name:ident($props:ty), expanded_only: $expanded:literal, children: $children:literal, handlers: [$($handler:literal),*];)*) => {
         #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
         #[serde(tag = "type", content = "props")]
         pub enum Component {
@@ -730,6 +731,14 @@ macro_rules! registry {
                 }
             }
 
+            /// Components that may have child nodes: the containers (spec §10.5).
+            pub fn takes_children(name: &str) -> bool {
+                match name {
+                    $(stringify!($name) => $children,)*
+                    _ => false,
+                }
+            }
+
             /// Components that may not appear in the compact slots (spec §10.5).
             pub fn is_expanded_only(name: &str) -> bool {
                 match name {
@@ -742,21 +751,21 @@ macro_rules! registry {
 }
 
 registry! {
-    Stack(StackProps), expanded_only: false, handlers: [];
-    Overlay(OverlayProps), expanded_only: false, handlers: [];
-    Spacer(SpacerProps), expanded_only: false, handlers: [];
-    Divider(PlainProps), expanded_only: true, handlers: [];
-    Text(TextProps), expanded_only: false, handlers: [];
-    DateText(DateTextProps), expanded_only: false, handlers: [];
-    Icon(IconProps), expanded_only: false, handlers: [];
-    Image(ImageProps), expanded_only: false, handlers: [];
-    Button(ButtonProps), expanded_only: true, handlers: ["onPress"];
-    Toggle(ToggleProps), expanded_only: true, handlers: ["onChange"];
-    Slider(SliderProps), expanded_only: true, handlers: ["onChange", "onCommit"];
-    ProgressBar(ProgressBarProps), expanded_only: false, handlers: [];
-    ProgressRing(ProgressRingProps), expanded_only: false, handlers: [];
-    TextField(TextFieldProps), expanded_only: true, handlers: ["onChange", "onSubmit"];
-    List(PlainProps), expanded_only: true, handlers: [];
+    Stack(StackProps), expanded_only: false, children: true, handlers: [];
+    Overlay(OverlayProps), expanded_only: false, children: true, handlers: [];
+    Spacer(SpacerProps), expanded_only: false, children: false, handlers: [];
+    Divider(PlainProps), expanded_only: true, children: false, handlers: [];
+    Text(TextProps), expanded_only: false, children: false, handlers: [];
+    DateText(DateTextProps), expanded_only: false, children: false, handlers: [];
+    Icon(IconProps), expanded_only: false, children: false, handlers: [];
+    Image(ImageProps), expanded_only: false, children: false, handlers: [];
+    Button(ButtonProps), expanded_only: true, children: false, handlers: ["onPress"];
+    Toggle(ToggleProps), expanded_only: true, children: false, handlers: ["onChange"];
+    Slider(SliderProps), expanded_only: true, children: false, handlers: ["onChange", "onCommit"];
+    ProgressBar(ProgressBarProps), expanded_only: false, children: false, handlers: [];
+    ProgressRing(ProgressRingProps), expanded_only: false, children: false, handlers: [];
+    TextField(TextFieldProps), expanded_only: true, children: false, handlers: ["onChange", "onSubmit"];
+    List(PlainProps), expanded_only: true, children: true, handlers: [];
 }
 
 impl Component {

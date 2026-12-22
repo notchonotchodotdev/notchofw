@@ -399,3 +399,22 @@ fn the_tree_text_is_limited_to_256_kb() {
     assert_eq!(e.path, "expanded");
     assert!(e.message.contains("262144 bytes"), "{e}");
 }
+
+// ---- Children -----------------------------------------------------------------------------------
+
+#[test]
+fn only_containers_take_children() {
+    for kind in ["Stack", "Overlay", "List"] {
+        let node = root(&json!({ "type": kind, "children": [text("a")] }));
+        assert_eq!(node.children.len(), 1, "{kind}");
+    }
+    let e =
+        rejects(&json!({ "type": "Text", "props": { "value": "hi" }, "children": [text("a")] }));
+    assert_eq!(e.path, "expanded > Text[0]");
+    assert!(e.message.contains("`Text` takes no children"), "{e}");
+}
+
+#[test]
+fn an_empty_children_list_is_fine_anywhere() {
+    root(&json!({ "type": "Spacer", "children": [] }));
+}

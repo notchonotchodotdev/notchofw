@@ -183,6 +183,11 @@ impl Walk {
         let handlers = self.handlers(&kind, fields.remove("handlers"), &path)?;
         let children = match fields.remove("children") {
             None => Vec::new(),
+            Some(Value::Array(children))
+                if !children.is_empty() && !Component::takes_children(&kind) =>
+            {
+                return Err(error(path, format!("`{kind}` takes no children")));
+            }
             Some(Value::Array(children)) => self.children(children, &path, depth)?,
             Some(_) => return Err(error(path, "`children` must be an array")),
         };

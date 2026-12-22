@@ -515,6 +515,7 @@ Prop values (defaults in bold; every prop is optional unless listed as required 
 - Colour names: `primary`, `secondary`, `tertiary`, `accent`, `red`, `orange`, `yellow`, `green`, `mint`, `teal`, `cyan`, `blue`, `indigo`, `purple`, `pink`, `brown`, `gray`, `white`, `black`.
 - Handlers are not props: they go in the node's `handlers` map (§10.1) as non-blank ids that the JSX runtime puts in place of functions. `Button` takes `onPress`; `Toggle` `onChange`; `Slider` `onChange` and `onCommit`; `TextField` `onChange` and `onSubmit`. Other components take none.
 - An unknown value for a known prop is an error. Unknown components and props are dropped with a dev warning (§10.2).
+- Only `Stack`, `Overlay` and `List` take children. Children on any other component reject the frame; an empty `children` list is allowed.
 
 Rules for specific components:
 

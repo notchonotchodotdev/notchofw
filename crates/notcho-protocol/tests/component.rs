@@ -731,3 +731,13 @@ fn an_error_with_a_prop_shows_it_after_the_component() {
     let e = Component::parse("Text", json!({})).unwrap_err();
     assert!(e.to_string().starts_with("Text: "), "{e}");
 }
+
+#[test]
+fn only_stack_overlay_and_list_take_children() {
+    let containers: Vec<_> = Component::NAMES
+        .iter()
+        .filter(|n| Component::takes_children(n))
+        .collect();
+    assert_eq!(containers, [&"Stack", &"Overlay", &"List"]);
+    assert!(!Component::takes_children("Chart"));
+}
