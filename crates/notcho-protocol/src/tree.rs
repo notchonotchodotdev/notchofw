@@ -4,6 +4,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
+use serde::Serialize;
 use serde_json::{Map, Value};
 
 use crate::component::{Component, HandlerId};
@@ -18,7 +19,8 @@ pub const MAX_STRING_BYTES: usize = 4096;
 pub const MAX_TREE_BYTES: usize = 262_144;
 
 /// Where a tree is shown (§9).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub enum Slot {
     CompactLeading,
     CompactTrailing,
@@ -45,13 +47,17 @@ pub enum Mode {
     Production,
 }
 
-/// A validated node.
-#[derive(Debug, Clone, PartialEq)]
+/// A validated node. It serializes to the §10.1 shape a plugin sends, leaving out what is empty.
+#[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct Node {
+    #[serde(flatten)]
     pub component: Component,
     /// `None` when absent, or in production when it repeated a sibling's key.
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub key: Option<String>,
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub handlers: BTreeMap<String, HandlerId>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub children: Vec<Node>,
 }
 

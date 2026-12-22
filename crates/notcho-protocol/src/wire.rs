@@ -1,10 +1,13 @@
 //! The wire protocol over WebSocket or stdio (spec §14.2), used by the simulator, the test harness
-//! and the developer connection. This layer checks envelopes; payloads are read by their handlers.
+//! and the developer connection. This layer checks envelopes and reads their typed payloads.
 
 use std::collections::HashSet;
 use std::fmt;
 
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+use crate::event::HostEvent;
 
 /// Protocol versions this build speaks.
 pub const PROTOCOL_VERSIONS: &[u32] = &[1];
@@ -26,6 +29,8 @@ pub enum WireError {
     /// A response or cancel for an id with no request in flight.
     UnknownRequest(String),
     DuplicateId(String),
+    /// A known message type whose payload doesn't have its shape.
+    InvalidPayload(String),
 }
 
 impl WireError {
@@ -45,6 +50,16 @@ impl WireError {
             Self::MissingId(_) => "missing-id",
             Self::UnknownRequest(_) => "unknown-request",
             Self::DuplicateId(_) => "duplicate-id",
+            Self::InvalidPayload(_) => "invalid-payload",
+        }
+    }
+
+    /// The `error` message sent for it.
+    pub fn payload(&self, request_id: Option<String>) -> ErrorPayload {
+        ErrorPayload {
+            code: self.code().into(),
+            message: self.to_string(),
+            request_id,
         }
     }
 }
@@ -65,6 +80,7 @@ impl fmt::Display for WireError {
             Self::MissingId(kind) => write!(f, "a `{kind}` request needs an `id`"),
             Self::UnknownRequest(id) => write!(f, "no request in flight with id `{id}`"),
             Self::DuplicateId(id) => write!(f, "a request with id `{id}` is already in flight"),
+            Self::InvalidPayload(why) => write!(f, "invalid payload: {why}"),
         }
     }
 }
@@ -198,6 +214,74 @@ impl Envelope {
             payload: fields.remove("payload").unwrap_or(Value::Null),
         }))
     }
+}
+
+/// Read a `host.event` payload; `None` for an event type from a newer host, which is ignored.
+pub fn host_event(payload: Value) -> Result<Option<HostEvent>, WireError> {
+    let Some(kind) = payload.get("type").and_then(Value::as_str) else {
+        return Err(WireError::InvalidPayload(
+            "a host event needs a `type`".into(),
+        ));
+    };
+    if !HostEvent::TYPES.contains(&kind) {
+        return Ok(None);
+    }
+    serde_json::from_value(payload)
+        .map(Some)
+        .map_err(|e| WireError::InvalidPayload(e.to_string()))
+}
+
+/// `hello`: the protocol versions a side speaks.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Hello {
+    pub versions: Vec<u32>,
+}
+
+/// `plugin.loaded`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginLoaded {
+    pub plugin: String,
+    pub version: String,
+}
+
+/// `plugin.unloaded`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginUnloaded {
+    pub plugin: String,
+}
+
+/// `plugin.error`: a plugin threw or crashed.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginError {
+    pub plugin: String,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum LogLevel {
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+/// `plugin.log`: a plugin's `console` output.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PluginLog {
+    pub plugin: String,
+    pub level: LogLevel,
+    pub message: String,
+}
+
+/// `error`: `{ code, message, requestId? }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ErrorPayload {
+    pub code: String,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub request_id: Option<String>,
 }
 
 fn malformed(why: &str) -> WireError {

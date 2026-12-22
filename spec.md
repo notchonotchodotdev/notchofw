@@ -823,7 +823,17 @@ cancel                cancel an in-flight request by id
 - Messages over 4 MB are rejected. Malformed JSON closes the connection with an error.
 - Unknown message types are logged and ignored.
 - `dev.load`, `test.*` and `cancel` need an `id` (for `cancel`, the id of the request to cancel); an id may not be reused while its request is in flight. Cancelling a finished request does nothing.
-- Other bad messages are answered with `error` and the connection stays open. Codes: `too-large`, `unsupported-version`, `missing-id`, `unknown-request`, `duplicate-id`; `malformed` and `no-common-version` also close it.
+- Other bad messages are answered with `error` and the connection stays open. Codes: `too-large`, `unsupported-version`, `missing-id`, `unknown-request`, `duplicate-id`, `invalid-payload` (a known type whose payload has the wrong shape); `malformed` and `no-common-version` also close it.
+
+Payloads are JSON with camelCase field names. Enums are `{ type, value? }` with camelCase type names, e.g. `{ "type": "focus", "value": true }` or `{ "type": "hotkey" }`; the same goes for nested enums (pointer kind, key, system event, notch state, animation). Geometry is flat (`Rect` is `{ x, y, width, height }`, a `DisplayId` is a string) and is read through the same checks as its constructors (§6.1), so invalid geometry is an `invalid-payload`; a spring read from JSON is clamped like `Spring::new`. A `host.event` with an unknown `type` is from a newer host and is ignored. `render.frame` carries the §10.1 tree, leaving out an empty `key`, `handlers` or `children`. The other payloads:
+
+```text
+hello             { versions: number[] }
+plugin.loaded     { plugin, version }
+plugin.unloaded   { plugin }
+plugin.error      { plugin, message }
+plugin.log        { plugin, level: "debug" | "info" | "warn" | "error", message }
+```
 
 ---
 

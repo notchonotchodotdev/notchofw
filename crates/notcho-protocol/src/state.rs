@@ -1,9 +1,9 @@
 //! Notch states (spec §8.1): what the state machine tracks, and the coarser state plugins see.
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 /// Who opened the panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OpenedBy {
     User,
@@ -11,7 +11,13 @@ pub enum OpenedBy {
 }
 
 /// A state of the notch state machine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    content = "value",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum NotchState {
     Hidden,
     Idle,

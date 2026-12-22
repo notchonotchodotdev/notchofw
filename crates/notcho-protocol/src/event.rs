@@ -11,8 +11,15 @@ use crate::component::{Component, HandlerId};
 use crate::geometry::{DisplayId, DisplayInfo, Point};
 use crate::permission::PermissionDecision;
 
-/// Everything a host reports to the core.
-#[derive(Debug, Clone, PartialEq)]
+/// Everything a host reports to the core. In JSON `{ type, value }`, e.g.
+/// `{ "type": "focus", "value": true }`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    content = "value",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum HostEvent {
     DisplaysChanged(Vec<DisplayInfo>),
     Pointer(PointerEvent),
@@ -30,15 +37,32 @@ pub enum HostEvent {
     PermissionDecision(PermissionDecision),
 }
 
+impl HostEvent {
+    /// Every `type`, in declaration order; any other is from a newer host and is ignored.
+    pub const TYPES: &'static [&'static str] = &[
+        "displaysChanged",
+        "pointer",
+        "key",
+        "hotkey",
+        "focus",
+        "uiEvent",
+        "appearanceChanged",
+        "system",
+        "clipboardText",
+        "permissionDecision",
+    ];
+}
+
 /// Pointer input on one display's notch.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct PointerEvent {
     pub display: DisplayId,
     pub kind: PointerKind,
 }
 
 /// What the pointer did; points are display-local (§6.1).
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "camelCase")]
 pub enum PointerKind {
     Enter,
     Exit,
@@ -49,7 +73,7 @@ pub enum PointerKind {
 }
 
 /// Modifier keys held during a key event.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Modifiers {
     pub control: bool,
     pub option: bool,
@@ -64,7 +88,8 @@ impl Modifiers {
 }
 
 /// The keys the panel acts on.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", content = "value", rename_all = "camelCase")]
 pub enum Key {
     Escape,
     Return,
@@ -76,7 +101,7 @@ pub enum Key {
     Function(u8),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct KeyEvent {
     pub key: Key,
     pub modifiers: Modifiers,
@@ -109,7 +134,8 @@ impl fmt::Display for KeyEvent {
 }
 
 /// System settings that change how the notch is drawn.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Appearance {
     pub reduce_motion: bool,
     pub increase_contrast: bool,
@@ -118,7 +144,13 @@ pub struct Appearance {
     pub right_to_left: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "type",
+    content = "value",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
 pub enum SystemEvent {
     WillSleep,
     DidWake,
@@ -134,7 +166,8 @@ pub enum SystemEvent {
 }
 
 /// Matches a host's reply to the core's request.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(transparent)]
 pub struct RequestId(pub u64);
 
 /// A handler fired, from the tree revision it was rendered in.

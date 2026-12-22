@@ -1,9 +1,11 @@
 //! Geometry in points, display-local, origin top-left, y down (spec §6.1).
 //!
 //! Every value is checked at construction, so a `Rect` or `DisplayInfo` that exists is valid:
-//! finite coordinates, sizes not negative.
+//! finite coordinates, sizes not negative. JSON input goes through the same checks.
 
 use std::fmt;
+
+use serde::{Deserialize, Serialize};
 
 /// Why a geometry value was refused.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -43,7 +45,8 @@ fn finite(values: &[f64]) -> Result<(), GeometryError> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "PointJson")]
 pub struct Point {
     x: f64,
     y: f64,
@@ -64,7 +67,21 @@ impl Point {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Deserialize)]
+struct PointJson {
+    x: f64,
+    y: f64,
+}
+
+impl TryFrom<PointJson> for Point {
+    type Error = GeometryError;
+    fn try_from(p: PointJson) -> Result<Self, GeometryError> {
+        Self::new(p.x, p.y)
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "SizeJson")]
 pub struct Size {
     width: f64,
     height: f64,
@@ -88,7 +105,22 @@ impl Size {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Deserialize)]
+struct SizeJson {
+    width: f64,
+    height: f64,
+}
+
+impl TryFrom<SizeJson> for Size {
+    type Error = GeometryError;
+    fn try_from(s: SizeJson) -> Result<Self, GeometryError> {
+        Self::new(s.width, s.height)
+    }
+}
+
+/// In JSON a flat `{ x, y, width, height }`.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(try_from = "RectJson", into = "RectJson")]
 pub struct Rect {
     origin: Point,
     size: Size,
@@ -179,8 +211,35 @@ impl Rect {
     }
 }
 
+#[derive(Serialize, Deserialize)]
+struct RectJson {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+
+impl TryFrom<RectJson> for Rect {
+    type Error = GeometryError;
+    fn try_from(r: RectJson) -> Result<Self, GeometryError> {
+        Self::new(r.x, r.y, r.width, r.height)
+    }
+}
+
+impl From<Rect> for RectJson {
+    fn from(r: Rect) -> Self {
+        Self {
+            x: r.x(),
+            y: r.y(),
+            width: r.width(),
+            height: r.height(),
+        }
+    }
+}
+
 /// Stable display identity: the `CGDisplay` UUID on macOS.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(try_from = "String", into = "String")]
 pub struct DisplayId(String);
 
 impl DisplayId {
@@ -197,7 +256,21 @@ impl DisplayId {
     }
 }
 
-#[derive(Debug, Clone, PartialEq)]
+impl TryFrom<String> for DisplayId {
+    type Error = GeometryError;
+    fn try_from(id: String) -> Result<Self, GeometryError> {
+        Self::new(id)
+    }
+}
+
+impl From<DisplayId> for String {
+    fn from(id: DisplayId) -> Self {
+        id.0
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", try_from = "DisplayInfoJson")]
 pub struct DisplayInfo {
     id: DisplayId,
     bounds: Rect,
@@ -205,6 +278,31 @@ pub struct DisplayInfo {
     notch: Option<Rect>,
     menu_bar_height: f64,
     is_builtin: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DisplayInfoJson {
+    id: DisplayId,
+    bounds: Rect,
+    scale: f64,
+    notch: Option<Rect>,
+    menu_bar_height: f64,
+    is_builtin: bool,
+}
+
+impl TryFrom<DisplayInfoJson> for DisplayInfo {
+    type Error = GeometryError;
+    fn try_from(d: DisplayInfoJson) -> Result<Self, GeometryError> {
+        Self::new(
+            d.id,
+            d.bounds,
+            d.scale,
+            d.notch,
+            d.menu_bar_height,
+            d.is_builtin,
+        )
+    }
 }
 
 impl DisplayInfo {

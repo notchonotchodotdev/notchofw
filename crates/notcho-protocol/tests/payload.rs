@@ -1,0 +1,544 @@
+//! Typed payloads of the wire messages (spec §14.2): geometry, host events, frames, `hello`,
+//! `plugin.*` and `error`. Every payload survives a JSON round trip, and JSON input goes through the
+//! same checks as the constructors.
+
+use std::collections::BTreeMap;
+use std::fmt::Debug;
+
+use notcho_protocol::component::HandlerId;
+use notcho_protocol::event::{
+    Appearance, HostEvent, Key, KeyEvent, Modifiers, PointerEvent, PointerKind, RequestId,
+    SystemEvent, UiEvent, UiValue,
+};
+use notcho_protocol::frame::{Animation, RenderFrame, Seq, Spring, StateFrame};
+use notcho_protocol::geometry::{DisplayId, DisplayInfo, Point, Rect, Size};
+use notcho_protocol::permission::{Permission, PermissionDecision};
+use notcho_protocol::state::{NotchState, OpenedBy};
+use notcho_protocol::tree::{Mode, Slot};
+use notcho_protocol::wire::{
+    ErrorPayload, Hello, LogLevel, PluginError, PluginLoaded, PluginLog, PluginUnloaded, WireError,
+    host_event,
+};
+use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, from_value, json, to_value};
+
+/// Serialize `v`, check it reads back the same, and return the JSON.
+fn round_trip<T: Serialize + DeserializeOwned + PartialEq + Debug>(v: &T) -> Value {
+    let json = to_value(v).unwrap();
+    assert_eq!(&from_value::<T>(json.clone()).unwrap(), v, "{json}");
+    json
+}
+
+fn id() -> DisplayId {
+    DisplayId::new("main").unwrap()
+}
+
+fn display() -> DisplayInfo {
+    DisplayInfo::new(
+        id(),
+        Rect::new(0.0, 0.0, 1512.0, 982.0).unwrap(),
+        2.0,
+        Some(Rect::new(656.0, 0.0, 200.0, 32.0).unwrap()),
+        37.0,
+        true,
+    )
+    .unwrap()
+}
+
+fn display_json() -> Value {
+    json!({
+        "id": "main",
+        "bounds": { "x": 0.0, "y": 0.0, "width": 1512.0, "height": 982.0 },
+        "scale": 2.0,
+        "notch": { "x": 656.0, "y": 0.0, "width": 200.0, "height": 32.0 },
+        "menuBarHeight": 37.0,
+        "isBuiltin": true,
+    })
+}
+
+// ---- Geometry -----------------------------------------------------------------------------------
+
+#[test]
+fn geometry_is_plain_json() {
+    assert_eq!(round_trip(&display()), display_json());
+    assert_eq!(
+        round_trip(&Point::new(1.5, -2.0).unwrap()),
+        json!({ "x": 1.5, "y": -2.0 })
+    );
+    assert_eq!(
+        round_trip(&Size::new(3.0, 0.0).unwrap()),
+        json!({ "width": 3.0, "height": 0.0 })
+    );
+    assert_eq!(round_trip(&id()), json!("main"));
+    let external = DisplayInfo::new(
+        DisplayId::new("ext").unwrap(),
+        Rect::new(1512.0, -200.0, 2560.0, 1440.0).unwrap(),
+        1.0,
+        None,
+        25.0,
+        false,
+    )
+    .unwrap();
+    assert_eq!(round_trip(&external)["notch"], Value::Null);
+}
+
+#[test]
+fn json_geometry_goes_through_the_constructors_checks() {
+    let with = |field: &str, value: Value| {
+        let mut d = display_json();
+        d[field] = value;
+        d
+    };
+    let cases = [
+        (
+            with(
+                "bounds",
+                json!({ "x": 0, "y": 0, "width": -1, "height": 982 }),
+            ),
+            "width and height must not be negative",
+        ),
+        (
+            with(
+                "bounds",
+                json!({ "x": 0, "y": 0, "width": 0, "height": 982 }),
+            ),
+            "a display must have a non-zero size",
+        ),
+        (with("id", json!("  ")), "a display id must not be blank"),
+        (
+            with("scale", json!(0)),
+            "the scale must be a finite number above zero",
+        ),
+        (
+            with("scale", json!(-2)),
+            "the scale must be a finite number above zero",
+        ),
+        (
+            with("menuBarHeight", json!(-1)),
+            "the menu bar height must be between zero and the display height",
+        ),
+        (
+            with("menuBarHeight", json!(983)),
+            "the menu bar height must be between zero and the display height",
+        ),
+        (
+            with(
+                "notch",
+                json!({ "x": 1400, "y": 0, "width": 200, "height": 32 }),
+            ),
+            "the notch must be a non-empty rect inside the display",
+        ),
+        (
+            with(
+                "notch",
+                json!({ "x": 656, "y": 0, "width": 0, "height": 32 }),
+            ),
+            "the notch must be a non-empty rect inside the display",
+        ),
+    ];
+    for (json, want) in cases {
+        let e = from_value::<DisplayInfo>(json.clone()).unwrap_err();
+        assert!(e.to_string().contains(want), "{json}: {e}");
+    }
+    let e = from_value::<Size>(json!({ "width": 1, "height": -0.5 })).unwrap_err();
+    assert!(e.to_string().contains("must not be negative"), "{e}");
+}
+
+#[test]
+fn json_cannot_carry_numbers_that_are_not_finite() {
+    // serde_json refuses 1e400 rather than reading infinity, so `NotFinite` can't come from JSON.
+    assert!(serde_json::from_str::<Point>(r#"{ "x": 1e400, "y": 0 }"#).is_err());
+    assert!(from_value::<Point>(json!({ "x": 1 })).is_err(), "y missing");
+}
+
+// ---- Host events --------------------------------------------------------------------------------
+
+fn every_host_event() -> Vec<HostEvent> {
+    let point = Point::new(700.0, 10.0).unwrap();
+    let pointer = |kind| {
+        HostEvent::Pointer(PointerEvent {
+            display: id(),
+            kind,
+        })
+    };
+    let key = |key, modifiers| HostEvent::Key(KeyEvent { key, modifiers });
+    let ui = |value| {
+        HostEvent::UiEvent(UiEvent {
+            revision: 3,
+            handler: HandlerId::try_from("h1".to_string()).unwrap(),
+            value,
+        })
+    };
+    let all = Modifiers {
+        control: true,
+        option: true,
+        shift: true,
+        command: true,
+    };
+    vec![
+        HostEvent::DisplaysChanged(vec![display()]),
+        HostEvent::DisplaysChanged(vec![]),
+        pointer(PointerKind::Enter),
+        pointer(PointerKind::Exit),
+        pointer(PointerKind::Move(point)),
+        pointer(PointerKind::Click(point)),
+        pointer(PointerKind::ClickOutside),
+        key(Key::Escape, Modifiers::default()),
+        key(Key::Return, all),
+        key(Key::Tab, Modifiers::default()),
+        key(Key::Left, Modifiers::default()),
+        key(Key::Right, Modifiers::default()),
+        key(Key::Character('é'), all),
+        key(Key::Function(12), Modifiers::default()),
+        HostEvent::Hotkey,
+        HostEvent::Focus(true),
+        HostEvent::Focus(false),
+        ui(UiValue::None),
+        ui(UiValue::Bool(false)),
+        ui(UiValue::Number(0.25)),
+        ui(UiValue::Text("hi".into())),
+        HostEvent::AppearanceChanged(Appearance {
+            reduce_motion: true,
+            increase_contrast: false,
+            locale: "ar-EG".into(),
+            right_to_left: true,
+        }),
+        HostEvent::System(SystemEvent::WillSleep),
+        HostEvent::System(SystemEvent::DidWake),
+        HostEvent::System(SystemEvent::ScreenLocked),
+        HostEvent::System(SystemEvent::ScreenUnlocked),
+        HostEvent::System(SystemEvent::ClockChanged),
+        HostEvent::System(SystemEvent::FullScreenChanged {
+            display: id(),
+            on: true,
+        }),
+        HostEvent::ClipboardText {
+            request_id: RequestId(7),
+            text: Some("copied".into()),
+        },
+        HostEvent::ClipboardText {
+            request_id: RequestId(8),
+            text: None,
+        },
+        HostEvent::PermissionDecision(PermissionDecision {
+            request_id: RequestId(2),
+            granted: vec![Permission::NotchAlert, Permission::OpenUrl],
+        }),
+    ]
+}
+
+#[test]
+fn every_host_event_round_trips() {
+    for e in every_host_event() {
+        round_trip(&e);
+        assert_eq!(host_event(to_value(&e).unwrap()), Ok(Some(e)));
+    }
+}
+
+#[test]
+fn every_host_event_type_is_known() {
+    let mut seen: Vec<String> = every_host_event()
+        .iter()
+        .map(|e| to_value(e).unwrap()["type"].as_str().unwrap().to_string())
+        .collect();
+    seen.dedup();
+    assert_eq!(seen, HostEvent::TYPES);
+}
+
+#[test]
+fn host_events_are_tagged_with_camel_case_names() {
+    assert_eq!(
+        to_value(HostEvent::Hotkey).unwrap(),
+        json!({ "type": "hotkey" })
+    );
+    assert_eq!(
+        to_value(HostEvent::ClipboardText {
+            request_id: RequestId(7),
+            text: None,
+        })
+        .unwrap(),
+        json!({ "type": "clipboardText", "value": { "requestId": 7, "text": null } })
+    );
+    assert_eq!(
+        to_value(HostEvent::Pointer(PointerEvent {
+            display: id(),
+            kind: PointerKind::Move(Point::new(1.0, 2.0).unwrap()),
+        }))
+        .unwrap(),
+        json!({ "type": "pointer", "value": {
+            "display": "main",
+            "kind": { "type": "move", "value": { "x": 1.0, "y": 2.0 } },
+        } })
+    );
+    assert_eq!(
+        to_value(HostEvent::Key(KeyEvent {
+            key: Key::Character('n'),
+            modifiers: Modifiers {
+                control: true,
+                ..Modifiers::default()
+            },
+        }))
+        .unwrap(),
+        json!({ "type": "key", "value": {
+            "key": { "type": "character", "value": "n" },
+            "modifiers": { "control": true, "option": false, "shift": false, "command": false },
+        } })
+    );
+    assert_eq!(
+        to_value(HostEvent::PermissionDecision(PermissionDecision {
+            request_id: RequestId(2),
+            granted: vec![Permission::ClipboardRead],
+        }))
+        .unwrap(),
+        json!({ "type": "permissionDecision", "value": { "requestId": 2, "granted": ["clipboard.read"] } })
+    );
+}
+
+#[test]
+fn an_unknown_host_event_type_is_ignored() {
+    // Forward compatibility: a newer host may send events this core doesn't know.
+    assert_eq!(
+        host_event(json!({ "type": "batteryLow", "value": 5 })),
+        Ok(None)
+    );
+}
+
+#[test]
+fn a_bad_host_event_is_answered_without_closing() {
+    for payload in [
+        json!({ "type": "focus", "value": "yes" }),
+        json!({ "type": "focus" }),
+        json!({ "type": "displaysChanged", "value": [{ "id": "" }] }),
+        json!({ "type": 3 }),
+        json!({ "value": true }),
+        json!("hotkey"),
+        Value::Null,
+    ] {
+        let e = host_event(payload.clone()).unwrap_err();
+        assert!(
+            matches!(e, WireError::InvalidPayload(_)),
+            "{payload}: {e:?}"
+        );
+        assert_eq!(e.code(), "invalid-payload");
+        assert!(!e.closes_connection());
+        assert!(
+            e.to_string().starts_with("invalid payload: "),
+            "{payload}: {e}"
+        );
+    }
+}
+
+// ---- Frames -------------------------------------------------------------------------------------
+
+#[test]
+fn every_state_frame_round_trips() {
+    let states = [
+        NotchState::Hidden,
+        NotchState::Idle,
+        NotchState::Peek,
+        NotchState::Expanding {
+            opened_by: OpenedBy::User,
+            focused: true,
+        },
+        NotchState::Expanded {
+            opened_by: OpenedBy::Alert,
+            focused: false,
+        },
+        NotchState::Collapsing,
+    ];
+    let animations = [
+        Animation::None,
+        Animation::Spring(Spring::new(0.5, 0.9)),
+        Animation::CrossFade,
+    ];
+    for state in states {
+        for animation in animations {
+            round_trip(&StateFrame {
+                seq: Seq::new(9),
+                state,
+                display: id(),
+                frame: Rect::new(656.0, 0.0, 200.0, 32.0).unwrap(),
+                animation,
+            });
+        }
+    }
+}
+
+#[test]
+fn a_state_frame_is_plain_json() {
+    let frame = StateFrame {
+        seq: Seq::new(9),
+        state: NotchState::Expanded {
+            opened_by: OpenedBy::User,
+            focused: true,
+        },
+        display: id(),
+        frame: Rect::new(656.0, 0.0, 200.0, 32.0).unwrap(),
+        animation: Animation::Spring(Spring::default()),
+    };
+    assert_eq!(
+        to_value(&frame).unwrap(),
+        json!({
+            "seq": 9,
+            "state": { "type": "expanded", "value": { "openedBy": "user", "focused": true } },
+            "display": "main",
+            "frame": { "x": 656.0, "y": 0.0, "width": 200.0, "height": 32.0 },
+            "animation": { "type": "spring", "value": { "response": 0.38, "dampingFraction": 0.82 } },
+        })
+    );
+}
+
+#[test]
+fn a_json_spring_is_clamped_like_a_built_one() {
+    let a: Animation =
+        from_value(json!({ "type": "spring", "value": { "response": 5, "dampingFraction": 0 } }))
+            .unwrap();
+    assert_eq!(a, Animation::Spring(Spring::new(1.0, 0.5)));
+}
+
+#[test]
+fn a_render_frame_serializes_to_the_tree_a_plugin_sends() {
+    let input = json!({
+        "revision": 4,
+        "slots": {
+            "compactLeading": { "type": "Icon", "props": { "name": "play" } },
+            "compactTrailing": null,
+            "expanded": {
+                "type": "Stack",
+                "key": "root",
+                "props": { "spacing": 4 },
+                "children": [
+                    { "type": "Button", "props": { "label": "Play" }, "handlers": { "onPress": "h1" } },
+                ],
+            },
+        },
+    });
+    let (frame, warnings) = RenderFrame::parse(
+        Seq::new(2),
+        "dev.example.music",
+        &input.to_string(),
+        Mode::Dev,
+    )
+    .unwrap();
+    assert_eq!(warnings, Vec::<String>::new());
+    let json = to_value(&frame).unwrap();
+    assert_eq!(json["seq"], json!(2));
+    assert_eq!(json["plugin"], json!("dev.example.music"));
+    assert_eq!(json["slots"]["compactTrailing"], Value::Null);
+    assert_eq!(json["slots"]["expanded"]["key"], json!("root"));
+    assert_eq!(
+        json["slots"]["expanded"]["children"][0]["handlers"],
+        json!({ "onPress": "h1" })
+    );
+    let icon = &json["slots"]["compactLeading"];
+    assert_eq!(icon["type"], json!("Icon"));
+    for absent in ["key", "handlers", "children"] {
+        assert!(
+            icon.get(absent).is_none(),
+            "{absent} is left out when empty"
+        );
+    }
+    // What the core sends is itself a valid frame: parsing it again gives the same trees.
+    let (again, warnings) = RenderFrame::parse(
+        Seq::new(2),
+        "dev.example.music",
+        &json.to_string(),
+        Mode::Dev,
+    )
+    .unwrap();
+    assert_eq!(again, frame);
+    assert_eq!(
+        warnings,
+        [
+            "frame: unknown field `plugin` dropped",
+            "frame: unknown field `seq` dropped"
+        ]
+    );
+}
+
+#[test]
+fn a_render_frame_lists_only_the_slots_it_changes() {
+    let frame = RenderFrame {
+        seq: Seq::new(1),
+        plugin: "p".into(),
+        revision: 0,
+        slots: BTreeMap::from([(Slot::Expanded, None)]),
+    };
+    assert_eq!(
+        to_value(&frame).unwrap()["slots"],
+        json!({ "expanded": null })
+    );
+}
+
+// ---- hello, plugin.* and error ------------------------------------------------------------------
+
+#[test]
+fn message_payloads_round_trip() {
+    assert_eq!(
+        round_trip(&Hello { versions: vec![1] }),
+        json!({ "versions": [1] })
+    );
+    assert_eq!(
+        round_trip(&PluginLoaded {
+            plugin: "dev.example.timer".into(),
+            version: "1.2.0".into(),
+        }),
+        json!({ "plugin": "dev.example.timer", "version": "1.2.0" })
+    );
+    assert_eq!(
+        round_trip(&PluginUnloaded {
+            plugin: "dev.example.timer".into(),
+        }),
+        json!({ "plugin": "dev.example.timer" })
+    );
+    assert_eq!(
+        round_trip(&PluginError {
+            plugin: "p".into(),
+            message: "boom".into(),
+        }),
+        json!({ "plugin": "p", "message": "boom" })
+    );
+    for (level, name) in [
+        (LogLevel::Debug, "debug"),
+        (LogLevel::Info, "info"),
+        (LogLevel::Warn, "warn"),
+        (LogLevel::Error, "error"),
+    ] {
+        assert_eq!(
+            round_trip(&PluginLog {
+                plugin: "p".into(),
+                level,
+                message: "m".into(),
+            }),
+            json!({ "plugin": "p", "level": name, "message": "m" })
+        );
+    }
+}
+
+#[test]
+fn a_wire_error_becomes_an_error_payload() {
+    let e = WireError::DuplicateId("r1".into());
+    assert_eq!(
+        round_trip(&e.payload(Some("r1".into()))),
+        json!({
+            "code": "duplicate-id",
+            "message": "a request with id `r1` is already in flight",
+            "requestId": "r1",
+        })
+    );
+    let p = WireError::TooLarge(5).payload(None);
+    assert_eq!(
+        p,
+        ErrorPayload {
+            code: "too-large".into(),
+            message: WireError::TooLarge(5).to_string(),
+            request_id: None,
+        }
+    );
+    assert_eq!(
+        round_trip(&p).get("requestId"),
+        None,
+        "left out when there is no request"
+    );
+}
