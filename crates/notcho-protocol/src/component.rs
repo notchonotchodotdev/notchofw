@@ -72,7 +72,7 @@ fn opt_unit<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
 // ---- Strings with rules -------------------------------------------------------------------------
 
 /// The id of a plugin callback; the JSX runtime swaps functions for these.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(try_from = "String", into = "String")]
 pub struct HandlerId(String);
 
@@ -100,8 +100,9 @@ impl From<HandlerId> for String {
 }
 
 /// A semantic colour name, mapped to a system colour by each host, or a hex value.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(try_from = "String", into = "String")]
+#[ts(type = "string")]
 pub enum Color {
     Named(String),
     Hex(String),
@@ -165,7 +166,7 @@ impl From<Color> for String {
 }
 
 /// A name from the curated icon set; each host maps it (SF Symbols on macOS, Lucide in the simulator).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(try_from = "String", into = "String")]
 pub struct IconName(String);
 
@@ -331,8 +332,9 @@ impl From<IconName> for String {
 }
 
 /// A relative path inside the plugin package, or an `https:` URL (fetched by the core, never the renderer).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(try_from = "String", into = "String")]
+#[ts(type = "string")]
 pub enum ImageSrc {
     Package(String),
     Remote(String),
@@ -378,7 +380,18 @@ impl From<ImageSrc> for String {
 
 // ---- Enum props ---------------------------------------------------------------------------------
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    ts_rs::TS,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum Direction {
     Row,
@@ -386,7 +399,18 @@ pub enum Direction {
     Column,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    ts_rs::TS,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum Align {
     #[default]
@@ -396,7 +420,18 @@ pub enum Align {
     Stretch,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    ts_rs::TS,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum Justify {
     #[default]
@@ -407,7 +442,18 @@ pub enum Justify {
 }
 
 /// Start and end follow the layout direction, so right-to-left layouts mirror them.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    ts_rs::TS,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum OverlayAlign {
     TopStart,
@@ -422,7 +468,18 @@ pub enum OverlayAlign {
     BottomEnd,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    ts_rs::TS,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum TextStyle {
     LargeTitle,
@@ -436,7 +493,18 @@ pub enum TextStyle {
     Caption,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    ts_rs::TS,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum TextWeight {
     #[default]
@@ -446,7 +514,18 @@ pub enum TextWeight {
     Bold,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    ts_rs::TS,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum DateStyle {
     #[default]
@@ -456,7 +535,18 @@ pub enum DateStyle {
     Relative,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    ts_rs::TS,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum ImageFit {
     #[default]
@@ -464,7 +554,18 @@ pub enum ImageFit {
     Cover,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    ts_rs::TS,
+    schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum ButtonVariant {
     Primary,
@@ -476,31 +577,38 @@ pub enum ButtonVariant {
 
 // ---- Props --------------------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct StackProps {
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub direction: Direction,
     #[serde(default, deserialize_with = "non_negative")]
+    #[ts(optional = nullable)]
     pub spacing: f64,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub align: Align,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub justify: Justify,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub accessibility_hidden: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct OverlayProps {
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub align: OverlayAlign,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub accessibility_hidden: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SpacerProps {
     #[serde(
@@ -508,45 +616,56 @@ pub struct SpacerProps {
         deserialize_with = "opt_non_negative",
         skip_serializing_if = "Option::is_none"
     )]
+    #[ts(optional)]
     pub min_length: Option<f64>,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub accessibility_hidden: bool,
 }
 
 /// For components with no props of their own: `Divider` and `List`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct PlainProps {
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub accessibility_hidden: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TextProps {
     pub value: String,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub style: TextStyle,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub color: Option<Color>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub lines: Option<NonZeroU32>,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub weight: TextWeight,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub accessibility_hidden: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct DateTextProps {
     /// Epoch milliseconds; required by every style except `clock`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub date: Option<i64>,
     pub style: DateStyle,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub counts_down: bool,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub accessibility_hidden: bool,
 }
 
@@ -554,19 +673,22 @@ const fn default_icon_size() -> f64 {
     16.0
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct IconProps {
     pub name: IconName,
     #[serde(default = "default_icon_size", deserialize_with = "positive")]
+    #[ts(optional = nullable)]
     pub size: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub color: Option<Color>,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub accessibility_hidden: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ImageProps {
     pub src: ImageSrc,
@@ -575,48 +697,60 @@ pub struct ImageProps {
         deserialize_with = "opt_positive",
         skip_serializing_if = "Option::is_none"
     )]
+    #[ts(optional)]
     pub width: Option<f64>,
     #[serde(
         default,
         deserialize_with = "opt_positive",
         skip_serializing_if = "Option::is_none"
     )]
+    #[ts(optional)]
     pub height: Option<f64>,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub fit: ImageFit,
     #[serde(default, deserialize_with = "non_negative")]
+    #[ts(optional = nullable)]
     pub radius: f64,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub accessibility_hidden: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ButtonProps {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub label: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub icon: Option<IconName>,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub variant: ButtonVariant,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub accessibility_label: Option<String>,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub accessibility_hidden: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ToggleProps {
     pub value: bool,
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub accessibility_label: Option<String>,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub accessibility_hidden: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct SliderProps {
     pub value: f64,
@@ -624,22 +758,28 @@ pub struct SliderProps {
     pub max: f64,
     /// `None` for a continuous slider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub step: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub accessibility_label: Option<String>,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub accessibility_hidden: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProgressBarProps {
     /// 0 to 1, or `None` (null or missing) for indeterminate.
     #[serde(default, deserialize_with = "opt_unit")]
+    #[ts(optional)]
     pub value: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub color: Option<Color>,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub accessibility_hidden: bool,
 }
 
@@ -651,30 +791,38 @@ const fn default_line_width() -> f64 {
     3.0
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct ProgressRingProps {
     #[serde(default, deserialize_with = "opt_unit")]
+    #[ts(optional)]
     pub value: Option<f64>,
     #[serde(default = "default_ring_size", deserialize_with = "positive")]
+    #[ts(optional = nullable)]
     pub size: f64,
     #[serde(default = "default_line_width", deserialize_with = "positive")]
+    #[ts(optional = nullable)]
     pub line_width: f64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub color: Option<Color>,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub accessibility_hidden: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct TextFieldProps {
     pub value: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub placeholder: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub accessibility_label: Option<String>,
     #[serde(default)]
+    #[ts(optional = nullable)]
     pub accessibility_hidden: bool,
 }
 
@@ -691,7 +839,7 @@ pub struct Parsed {
 /// whether it takes children, and its handlers.
 macro_rules! registry {
     ($($name:ident($props:ty), expanded_only: $expanded:literal, children: $children:literal, handlers: [$($handler:literal),*];)*) => {
-        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
         #[serde(tag = "type", content = "props")]
         pub enum Component {
             $($name($props),)*

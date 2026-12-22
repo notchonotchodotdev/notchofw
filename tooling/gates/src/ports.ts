@@ -3,6 +3,8 @@ export interface ExecOptions {
   cwd: string;
   /** Capture stdout instead of streaming it to the terminal. */
   capture?: boolean;
+  /** Variables added to the inherited environment. */
+  env?: Record<string, string>;
 }
 
 export interface ExecResult {

@@ -1,0 +1,167 @@
+// Generated from crates/notcho-protocol by `bun run format`; don't edit it by hand.
+
+export type Point = { x: number, y: number, };
+
+export type Size = { width: number, height: number, };
+
+export type Rect = { x: number, y: number, width: number, height: number };
+
+export type DisplayId = string;
+
+export type DisplayInfo = { id: DisplayId, bounds: Rect, scale: number, notch: Rect | null, menuBarHeight: number, isBuiltin: boolean, };
+
+export type HostEvent = { "type": "displaysChanged", "value": Array<DisplayInfo> } | { "type": "pointer", "value": PointerEvent } | { "type": "key", "value": KeyEvent } | { "type": "hotkey" } | { "type": "focus", "value": boolean } | { "type": "uiEvent", "value": UiEvent } | { "type": "appearanceChanged", "value": Appearance } | { "type": "system", "value": SystemEvent } | { "type": "clipboardText", "value": { requestId: RequestId, text: string | null, } } | { "type": "permissionDecision", "value": PermissionDecision };
+
+export type PointerEvent = { display: DisplayId, kind: PointerKind, };
+
+export type PointerKind = { "type": "enter" } | { "type": "exit" } | { "type": "move", "value": Point } | { "type": "click", "value": Point } | { "type": "clickOutside" };
+
+export type Modifiers = { control: boolean, option: boolean, shift: boolean, command: boolean, };
+
+export type Key = { "type": "escape" } | { "type": "return" } | { "type": "tab" } | { "type": "left" } | { "type": "right" } | { "type": "character", "value": string } | { "type": "function", "value": number };
+
+export type KeyEvent = { key: Key, modifiers: Modifiers, };
+
+export type Appearance = { reduceMotion: boolean, increaseContrast: boolean, 
+/**
+ * BCP 47, e.g. `en-CA`.
+ */
+locale: string, rightToLeft: boolean, };
+
+export type SystemEvent = { "type": "willSleep" } | { "type": "didWake" } | { "type": "screenLocked" } | { "type": "screenUnlocked" } | { "type": "clockChanged" } | { "type": "fullScreenChanged", "value": { display: DisplayId, on: boolean, } };
+
+export type RequestId = number;
+
+export type UiEvent = { revision: number, handler: HandlerId, value: UiValue, };
+
+export type UiValue = null | boolean | number | string;
+
+export type PermissionDecision = { requestId: RequestId, granted: Array<Permission>, };
+
+export type Permission = "notch.alert" | "storage" | "network" | "clipboard.read" | "clipboard.write" | "openUrl";
+
+export type OpenedBy = "user" | "alert";
+
+export type NotchState = { "type": "hidden" } | { "type": "idle" } | { "type": "peek" } | { "type": "expanding", "value": { openedBy: OpenedBy, focused: boolean, } } | { "type": "expanded", "value": { openedBy: OpenedBy, focused: boolean, } } | { "type": "collapsing" };
+
+export type PublicState = "hidden" | "compact" | "peek" | "expanded";
+
+export type Seq = number;
+
+export type Spring = { response: number, dampingFraction: number, };
+
+export type Animation = { "type": "none" } | { "type": "spring", "value": Spring } | { "type": "crossFade" };
+
+export type StateFrame = { seq: Seq, state: NotchState, display: DisplayId, 
+/**
+ * The shape's frame in global coordinates.
+ */
+frame: Rect, animation: Animation, };
+
+export type RenderFrame = { seq: Seq, plugin: string, 
+/**
+ * The plugin's tree revision, which its UI events refer back to (§10.3).
+ */
+revision: number, slots: { [key in Slot]?: Node | null }, };
+
+export type Slot = "compactLeading" | "compactTrailing" | "expanded";
+
+export type Node = { 
+/**
+ * `None` when absent, or in production when it repeated a sibling's key.
+ */
+key?: string, handlers?: { [key in string]: HandlerId }, children?: Array<Node>, } & ({ "type": "Stack", "props": StackProps } | { "type": "Overlay", "props": OverlayProps } | { "type": "Spacer", "props": SpacerProps } | { "type": "Divider", "props": PlainProps } | { "type": "Text", "props": TextProps } | { "type": "DateText", "props": DateTextProps } | { "type": "Icon", "props": IconProps } | { "type": "Image", "props": ImageProps } | { "type": "Button", "props": ButtonProps } | { "type": "Toggle", "props": ToggleProps } | { "type": "Slider", "props": SliderProps } | { "type": "ProgressBar", "props": ProgressBarProps } | { "type": "ProgressRing", "props": ProgressRingProps } | { "type": "TextField", "props": TextFieldProps } | { "type": "List", "props": PlainProps });
+
+export type Component = { "type": "Stack", "props": StackProps } | { "type": "Overlay", "props": OverlayProps } | { "type": "Spacer", "props": SpacerProps } | { "type": "Divider", "props": PlainProps } | { "type": "Text", "props": TextProps } | { "type": "DateText", "props": DateTextProps } | { "type": "Icon", "props": IconProps } | { "type": "Image", "props": ImageProps } | { "type": "Button", "props": ButtonProps } | { "type": "Toggle", "props": ToggleProps } | { "type": "Slider", "props": SliderProps } | { "type": "ProgressBar", "props": ProgressBarProps } | { "type": "ProgressRing", "props": ProgressRingProps } | { "type": "TextField", "props": TextFieldProps } | { "type": "List", "props": PlainProps };
+
+export type HandlerId = string;
+
+export type Color = string;
+
+export type IconName = string;
+
+export type ImageSrc = string;
+
+export type Direction = "row" | "column";
+
+export type Align = "start" | "center" | "end" | "stretch";
+
+export type Justify = "start" | "center" | "end" | "between";
+
+export type OverlayAlign = "topStart" | "top" | "topEnd" | "start" | "center" | "end" | "bottomStart" | "bottom" | "bottomEnd";
+
+export type TextStyle = "largeTitle" | "title" | "headline" | "body" | "callout" | "subheadline" | "footnote" | "caption";
+
+export type TextWeight = "regular" | "medium" | "semibold" | "bold";
+
+export type DateStyle = "clock" | "time" | "timer" | "relative";
+
+export type ImageFit = "contain" | "cover";
+
+export type ButtonVariant = "primary" | "secondary" | "plain" | "destructive";
+
+export type StackProps = { direction?: Direction, spacing?: number, align?: Align, justify?: Justify, accessibilityHidden?: boolean, };
+
+export type OverlayProps = { align?: OverlayAlign, accessibilityHidden?: boolean, };
+
+export type SpacerProps = { minLength?: number, accessibilityHidden?: boolean, };
+
+export type PlainProps = { accessibilityHidden?: boolean, };
+
+export type TextProps = { value: string, style?: TextStyle, color?: Color, lines?: number, weight?: TextWeight, accessibilityHidden?: boolean, };
+
+export type DateTextProps = { 
+/**
+ * Epoch milliseconds; required by every style except `clock`.
+ */
+date?: number, style: DateStyle, countsDown?: boolean, accessibilityHidden?: boolean, };
+
+export type IconProps = { name: IconName, size?: number, color?: Color, accessibilityHidden?: boolean, };
+
+export type ImageProps = { src: ImageSrc, width?: number, height?: number, fit?: ImageFit, radius?: number, accessibilityHidden?: boolean, };
+
+export type ButtonProps = { label?: string, icon?: IconName, variant?: ButtonVariant, accessibilityLabel?: string, accessibilityHidden?: boolean, };
+
+export type ToggleProps = { value: boolean, label: string, accessibilityLabel?: string, accessibilityHidden?: boolean, };
+
+export type SliderProps = { value: number, min: number, max: number, 
+/**
+ * `None` for a continuous slider.
+ */
+step?: number, accessibilityLabel?: string, accessibilityHidden?: boolean, };
+
+export type ProgressBarProps = { 
+/**
+ * 0 to 1, or `None` (null or missing) for indeterminate.
+ */
+value?: number, color?: Color, accessibilityHidden?: boolean, };
+
+export type ProgressRingProps = { value?: number, size?: number, lineWidth?: number, color?: Color, accessibilityHidden?: boolean, };
+
+export type TextFieldProps = { value: string, placeholder?: string, accessibilityLabel?: string, accessibilityHidden?: boolean, };
+
+export type Manifest = { $schema?: string, schemaVersion: number, id: string, name: string, version: string, description?: string, author?: string, category: Category, presentation: Presentation, engines: Engines, permissions?: Array<Permission>, network?: Network, build?: Build, };
+
+export type Engines = { notcho: string, };
+
+export type Network = { hosts?: Array<string>, };
+
+export type Category = "alert" | "media" | "progress" | "widget" | "ambient";
+
+export type Presentation = "persistent" | "on-demand";
+
+export type Build = { sdk: string, abi: number, };
+
+export type Hello = { versions: Array<number>, };
+
+export type PluginLoaded = { plugin: string, version: string, };
+
+export type PluginUnloaded = { plugin: string, };
+
+export type PluginError = { plugin: string, message: string, };
+
+export type LogLevel = "debug" | "info" | "warn" | "error";
+
+export type PluginLog = { plugin: string, level: LogLevel, message: string, };
+
+export type ErrorPayload = { code: string, message: string, requestId?: string, };

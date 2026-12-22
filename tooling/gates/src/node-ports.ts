@@ -30,6 +30,7 @@ export function createNodePorts(log: (message: string) => void = writeLine): Por
     exec(command, args, options) {
       const result = spawnSync(command, args, {
         cwd: options.cwd,
+        env: { ...process.env, ...options.env },
         encoding: "utf8",
         stdio: options.capture ? ["ignore", "pipe", "inherit"] : "inherit",
         maxBuffer: 256 * 1024 * 1024,

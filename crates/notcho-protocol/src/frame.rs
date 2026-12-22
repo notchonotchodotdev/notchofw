@@ -15,7 +15,18 @@ pub const MAX_FRAME_BYTES: usize = 262_144;
 
 /// A frame's sequence number.
 #[derive(
-    Debug, Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize,
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    PartialOrd,
+    Ord,
+    Hash,
+    Serialize,
+    Deserialize,
+    ts_rs::TS,
 )]
 #[serde(transparent)]
 pub struct Seq(u64);
@@ -41,7 +52,7 @@ impl Seq {
 }
 
 /// An animation spring (§8.2, §9.1). JSON input is clamped like `Spring::new`.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase", from = "SpringJson")]
 pub struct Spring {
     response: f64,
@@ -100,7 +111,7 @@ impl Spring {
 }
 
 /// How a host moves to a new state.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(tag = "type", content = "value", rename_all = "camelCase")]
 pub enum Animation {
     /// Jump straight there (sleep, screen lock).
@@ -111,7 +122,7 @@ pub enum Animation {
 }
 
 /// The notch's state and shape on one display (`HostPort::apply_state`).
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 pub struct StateFrame {
     pub seq: Seq,
     pub state: NotchState,
@@ -122,7 +133,7 @@ pub struct StateFrame {
 }
 
 /// A plugin's trees by slot (`HostPort::render`). A slot left out is unchanged; `None` empties it.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS)]
 pub struct RenderFrame {
     pub seq: Seq,
     pub plugin: String,

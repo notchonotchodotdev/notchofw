@@ -1,0 +1,771 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Node",
+  "description": "A validated node. It serializes to the §10.1 shape a plugin sends, leaving out what is empty.",
+  "type": "object",
+  "properties": {
+    "children": {
+      "type": "array",
+      "items": {
+        "$ref": "#"
+      }
+    },
+    "handlers": {
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/HandlerId"
+      }
+    },
+    "key": {
+      "description": "`None` when absent, or in production when it repeated a sibling's key.",
+      "type": [
+        "string",
+        "null"
+      ]
+    }
+  },
+  "oneOf": [
+    {
+      "type": "object",
+      "properties": {
+        "props": {
+          "$ref": "#/$defs/StackProps"
+        },
+        "type": {
+          "type": "string",
+          "const": "Stack"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "props": {
+          "$ref": "#/$defs/OverlayProps"
+        },
+        "type": {
+          "type": "string",
+          "const": "Overlay"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "props": {
+          "$ref": "#/$defs/SpacerProps"
+        },
+        "type": {
+          "type": "string",
+          "const": "Spacer"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "props": {
+          "$ref": "#/$defs/PlainProps"
+        },
+        "type": {
+          "type": "string",
+          "const": "Divider"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "props": {
+          "$ref": "#/$defs/TextProps"
+        },
+        "type": {
+          "type": "string",
+          "const": "Text"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "props": {
+          "$ref": "#/$defs/DateTextProps"
+        },
+        "type": {
+          "type": "string",
+          "const": "DateText"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "props": {
+          "$ref": "#/$defs/IconProps"
+        },
+        "type": {
+          "type": "string",
+          "const": "Icon"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "props": {
+          "$ref": "#/$defs/ImageProps"
+        },
+        "type": {
+          "type": "string",
+          "const": "Image"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "props": {
+          "$ref": "#/$defs/ButtonProps"
+        },
+        "type": {
+          "type": "string",
+          "const": "Button"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "props": {
+          "$ref": "#/$defs/ToggleProps"
+        },
+        "type": {
+          "type": "string",
+          "const": "Toggle"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "props": {
+          "$ref": "#/$defs/SliderProps"
+        },
+        "type": {
+          "type": "string",
+          "const": "Slider"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "props": {
+          "$ref": "#/$defs/ProgressBarProps"
+        },
+        "type": {
+          "type": "string",
+          "const": "ProgressBar"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "props": {
+          "$ref": "#/$defs/ProgressRingProps"
+        },
+        "type": {
+          "type": "string",
+          "const": "ProgressRing"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "props": {
+          "$ref": "#/$defs/TextFieldProps"
+        },
+        "type": {
+          "type": "string",
+          "const": "TextField"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "props": {
+          "$ref": "#/$defs/PlainProps"
+        },
+        "type": {
+          "type": "string",
+          "const": "List"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ]
+    }
+  ],
+  "required": [
+    "handlers",
+    "children"
+  ],
+  "$defs": {
+    "Align": {
+      "type": "string",
+      "enum": [
+        "start",
+        "center",
+        "end",
+        "stretch"
+      ]
+    },
+    "ButtonProps": {
+      "type": "object",
+      "properties": {
+        "accessibilityHidden": {
+          "type": "boolean",
+          "default": false
+        },
+        "accessibilityLabel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IconName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "variant": {
+          "$ref": "#/$defs/ButtonVariant",
+          "default": "secondary"
+        }
+      }
+    },
+    "ButtonVariant": {
+      "type": "string",
+      "enum": [
+        "primary",
+        "secondary",
+        "plain",
+        "destructive"
+      ]
+    },
+    "Color": {
+      "description": "A semantic colour name, mapped to a system colour by each host, or a hex value.",
+      "type": "string"
+    },
+    "DateStyle": {
+      "type": "string",
+      "enum": [
+        "clock",
+        "time",
+        "timer",
+        "relative"
+      ]
+    },
+    "DateTextProps": {
+      "type": "object",
+      "properties": {
+        "accessibilityHidden": {
+          "type": "boolean",
+          "default": false
+        },
+        "countsDown": {
+          "type": "boolean",
+          "default": false
+        },
+        "date": {
+          "description": "Epoch milliseconds; required by every style except `clock`.",
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "int64"
+        },
+        "style": {
+          "$ref": "#/$defs/DateStyle"
+        }
+      },
+      "required": [
+        "style"
+      ]
+    },
+    "Direction": {
+      "type": "string",
+      "enum": [
+        "row",
+        "column"
+      ]
+    },
+    "HandlerId": {
+      "description": "The id of a plugin callback; the JSX runtime swaps functions for these.",
+      "type": "string"
+    },
+    "IconName": {
+      "description": "A name from the curated icon set; each host maps it (SF Symbols on macOS, Lucide in the simulator).",
+      "type": "string"
+    },
+    "IconProps": {
+      "type": "object",
+      "properties": {
+        "accessibilityHidden": {
+          "type": "boolean",
+          "default": false
+        },
+        "color": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "name": {
+          "$ref": "#/$defs/IconName"
+        },
+        "size": {
+          "type": "number",
+          "format": "double",
+          "default": 16.0
+        }
+      },
+      "required": [
+        "name"
+      ]
+    },
+    "ImageFit": {
+      "type": "string",
+      "enum": [
+        "contain",
+        "cover"
+      ]
+    },
+    "ImageProps": {
+      "type": "object",
+      "properties": {
+        "accessibilityHidden": {
+          "type": "boolean",
+          "default": false
+        },
+        "fit": {
+          "$ref": "#/$defs/ImageFit",
+          "default": "contain"
+        },
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "radius": {
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        },
+        "src": {
+          "$ref": "#/$defs/ImageSrc"
+        },
+        "width": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "required": [
+        "src"
+      ]
+    },
+    "ImageSrc": {
+      "description": "A relative path inside the plugin package, or an `https:` URL (fetched by the core, never the renderer).",
+      "type": "string"
+    },
+    "Justify": {
+      "type": "string",
+      "enum": [
+        "start",
+        "center",
+        "end",
+        "between"
+      ]
+    },
+    "OverlayAlign": {
+      "description": "Start and end follow the layout direction, so right-to-left layouts mirror them.",
+      "type": "string",
+      "enum": [
+        "topStart",
+        "top",
+        "topEnd",
+        "start",
+        "center",
+        "end",
+        "bottomStart",
+        "bottom",
+        "bottomEnd"
+      ]
+    },
+    "OverlayProps": {
+      "type": "object",
+      "properties": {
+        "accessibilityHidden": {
+          "type": "boolean",
+          "default": false
+        },
+        "align": {
+          "$ref": "#/$defs/OverlayAlign",
+          "default": "center"
+        }
+      }
+    },
+    "PlainProps": {
+      "description": "For components with no props of their own: `Divider` and `List`.",
+      "type": "object",
+      "properties": {
+        "accessibilityHidden": {
+          "type": "boolean",
+          "default": false
+        }
+      }
+    },
+    "ProgressBarProps": {
+      "type": "object",
+      "properties": {
+        "accessibilityHidden": {
+          "type": "boolean",
+          "default": false
+        },
+        "color": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "value": {
+          "description": "0 to 1, or `None` (null or missing) for indeterminate.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        }
+      }
+    },
+    "ProgressRingProps": {
+      "type": "object",
+      "properties": {
+        "accessibilityHidden": {
+          "type": "boolean",
+          "default": false
+        },
+        "color": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lineWidth": {
+          "type": "number",
+          "format": "double",
+          "default": 3.0
+        },
+        "size": {
+          "type": "number",
+          "format": "double",
+          "default": 20.0
+        },
+        "value": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double",
+          "default": null
+        }
+      }
+    },
+    "SliderProps": {
+      "type": "object",
+      "properties": {
+        "accessibilityHidden": {
+          "type": "boolean",
+          "default": false
+        },
+        "accessibilityLabel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "max": {
+          "type": "number",
+          "format": "double"
+        },
+        "min": {
+          "type": "number",
+          "format": "double"
+        },
+        "step": {
+          "description": "`None` for a continuous slider.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "value": {
+          "type": "number",
+          "format": "double"
+        }
+      },
+      "required": [
+        "value",
+        "min",
+        "max"
+      ]
+    },
+    "SpacerProps": {
+      "type": "object",
+      "properties": {
+        "accessibilityHidden": {
+          "type": "boolean",
+          "default": false
+        },
+        "minLength": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "StackProps": {
+      "type": "object",
+      "properties": {
+        "accessibilityHidden": {
+          "type": "boolean",
+          "default": false
+        },
+        "align": {
+          "$ref": "#/$defs/Align",
+          "default": "start"
+        },
+        "direction": {
+          "$ref": "#/$defs/Direction",
+          "default": "column"
+        },
+        "justify": {
+          "$ref": "#/$defs/Justify",
+          "default": "start"
+        },
+        "spacing": {
+          "type": "number",
+          "format": "double",
+          "default": 0.0
+        }
+      }
+    },
+    "TextFieldProps": {
+      "type": "object",
+      "properties": {
+        "accessibilityHidden": {
+          "type": "boolean",
+          "default": false
+        },
+        "accessibilityLabel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "placeholder": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "value": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "value"
+      ]
+    },
+    "TextProps": {
+      "type": "object",
+      "properties": {
+        "accessibilityHidden": {
+          "type": "boolean",
+          "default": false
+        },
+        "color": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "lines": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 1
+        },
+        "style": {
+          "$ref": "#/$defs/TextStyle",
+          "default": "body"
+        },
+        "value": {
+          "type": "string"
+        },
+        "weight": {
+          "$ref": "#/$defs/TextWeight",
+          "default": "regular"
+        }
+      },
+      "required": [
+        "value"
+      ]
+    },
+    "TextStyle": {
+      "type": "string",
+      "enum": [
+        "largeTitle",
+        "title",
+        "headline",
+        "body",
+        "callout",
+        "subheadline",
+        "footnote",
+        "caption"
+      ]
+    },
+    "TextWeight": {
+      "type": "string",
+      "enum": [
+        "regular",
+        "medium",
+        "semibold",
+        "bold"
+      ]
+    },
+    "ToggleProps": {
+      "type": "object",
+      "properties": {
+        "accessibilityHidden": {
+          "type": "boolean",
+          "default": false
+        },
+        "accessibilityLabel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "value": {
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "value",
+        "label"
+      ]
+    }
+  }
+}

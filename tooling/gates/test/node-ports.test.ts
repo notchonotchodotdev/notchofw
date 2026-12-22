@@ -37,6 +37,12 @@ describe("createNodePorts", () => {
     expect(result.stdout).toBe(dir);
   });
 
+  it("adds the given environment variables to the process environment", () => {
+    const script = "process.stdout.write(process.env.NOTCHO_GATES_X + ' ' + typeof process.env.PATH)";
+    const result = ports.exec(process.execPath, ["-e", script], { cwd: dir, capture: true, env: { NOTCHO_GATES_X: "1" } });
+    expect(result).toEqual({ code: 0, stdout: "1 string" });
+  });
+
   it("inherits output when not capturing", () => {
     expect(ports.exec(process.execPath, ["-e", "process.exit(0)"], { cwd: dir })).toEqual({ code: 0, stdout: "" });
   });

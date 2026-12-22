@@ -1,7 +1,7 @@
 import { IGNORED_DIRS } from "../src/node-ports.ts";
 import type { ExecResult, Ports } from "../src/ports.ts";
 
-export type Call = { command: string; args: string[]; cwd: string; capture: boolean };
+export type Call = { command: string; args: string[]; cwd: string; capture: boolean; env?: Record<string, string> };
 type Responder = (call: Call) => ExecResult | undefined;
 
 /** In-memory Ports for tests: files, directories and scripted command results. */
@@ -30,7 +30,13 @@ export function fakePorts(
     biome: ["/nm/biome"],
     stryker: ["node", "/nm/stryker.js"],
     exec(command, args, options) {
-      const call = { command, args: [...args], cwd: options.cwd, capture: options.capture ?? false };
+      const call = {
+        command,
+        args: [...args],
+        cwd: options.cwd,
+        capture: options.capture ?? false,
+        ...(options.env && { env: options.env }),
+      };
       calls.push(call);
       for (const respond of responders) {
         const result = respond(call);

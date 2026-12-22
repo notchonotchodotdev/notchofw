@@ -38,7 +38,7 @@ fn error(field: &str, message: impl Into<String>) -> ManifestError {
 }
 
 /// Sets the plugin's default priority (§9.3).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 pub enum Category {
     Alert,
@@ -48,7 +48,7 @@ pub enum Category {
     Ambient,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "kebab-case")]
 pub enum Presentation {
     Persistent,
@@ -56,15 +56,17 @@ pub enum Presentation {
 }
 
 /// What `notcho build` records about the bundle.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 pub struct Build {
     pub sdk: String,
     pub abi: u32,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
-struct Raw {
+#[ts(rename = "Manifest", optional_fields)]
+#[schemars(rename = "Manifest")]
+pub(crate) struct Raw {
     #[serde(rename = "$schema")]
     _schema: Option<String>,
     #[serde(rename = "schemaVersion")]
@@ -78,18 +80,20 @@ struct Raw {
     presentation: Presentation,
     engines: Engines,
     #[serde(default)]
+    #[ts(optional = nullable)]
     permissions: Vec<Permission>,
     network: Option<Network>,
     build: Option<Build>,
 }
 
-#[derive(Deserialize)]
-struct Engines {
+#[derive(Deserialize, ts_rs::TS, schemars::JsonSchema)]
+pub(crate) struct Engines {
     notcho: String,
 }
 
-#[derive(Deserialize)]
-struct Network {
+#[derive(Deserialize, ts_rs::TS, schemars::JsonSchema)]
+#[ts(optional_fields)]
+pub(crate) struct Network {
     hosts: Option<Vec<String>>,
 }
 

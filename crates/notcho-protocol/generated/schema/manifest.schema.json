@@ -1,0 +1,159 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Manifest",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "author": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "build": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Build"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "category": {
+      "$ref": "#/$defs/Category"
+    },
+    "description": {
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "engines": {
+      "$ref": "#/$defs/Engines"
+    },
+    "id": {
+      "type": "string"
+    },
+    "name": {
+      "type": "string"
+    },
+    "network": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Network"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "permissions": {
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Permission"
+      }
+    },
+    "presentation": {
+      "$ref": "#/$defs/Presentation"
+    },
+    "schemaVersion": {
+      "type": "integer",
+      "format": "uint64",
+      "minimum": 0
+    },
+    "version": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "schemaVersion",
+    "id",
+    "name",
+    "version",
+    "category",
+    "presentation",
+    "engines"
+  ],
+  "$defs": {
+    "Build": {
+      "description": "What `notcho build` records about the bundle.",
+      "type": "object",
+      "properties": {
+        "abi": {
+          "type": "integer",
+          "format": "uint32",
+          "minimum": 0
+        },
+        "sdk": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "sdk",
+        "abi"
+      ]
+    },
+    "Category": {
+      "description": "Sets the plugin's default priority (§9.3).",
+      "type": "string",
+      "enum": [
+        "alert",
+        "media",
+        "progress",
+        "widget",
+        "ambient"
+      ]
+    },
+    "Engines": {
+      "type": "object",
+      "properties": {
+        "notcho": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "notcho"
+      ]
+    },
+    "Network": {
+      "type": "object",
+      "properties": {
+        "hosts": {
+          "type": [
+            "array",
+            "null"
+          ],
+          "items": {
+            "type": "string"
+          }
+        }
+      }
+    },
+    "Permission": {
+      "description": "The permissions of §13.1.",
+      "type": "string",
+      "enum": [
+        "notch.alert",
+        "storage",
+        "network",
+        "clipboard.read",
+        "clipboard.write",
+        "openUrl"
+      ]
+    },
+    "Presentation": {
+      "type": "string",
+      "enum": [
+        "persistent",
+        "on-demand"
+      ]
+    }
+  }
+}

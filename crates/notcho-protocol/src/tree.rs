@@ -19,7 +19,9 @@ pub const MAX_STRING_BYTES: usize = 4096;
 pub const MAX_TREE_BYTES: usize = 262_144;
 
 /// Where a tree is shown (§9).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, ts_rs::TS, schemars::JsonSchema,
+)]
 #[serde(rename_all = "camelCase")]
 pub enum Slot {
     CompactLeading,
@@ -48,16 +50,19 @@ pub enum Mode {
 }
 
 /// A validated node. It serializes to the §10.1 shape a plugin sends, leaving out what is empty.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, ts_rs::TS, schemars::JsonSchema)]
 pub struct Node {
     #[serde(flatten)]
     pub component: Component,
     /// `None` when absent, or in production when it repeated a sibling's key.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub key: Option<String>,
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional = nullable)]
     pub handlers: BTreeMap<String, HandlerId>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
+    #[ts(optional = nullable)]
     pub children: Vec<Node>,
 }
 

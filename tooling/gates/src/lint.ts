@@ -50,6 +50,20 @@ export const rustLinter: Linter = {
   fix: () => [["cargo", "fmt", "--all"]],
 };
 
+const CODEGEN_TEST: CommandLine = ["cargo", "test", "--quiet", "-p", "notcho-protocol", "--test", "generated"];
+
+/** Keeps the TypeScript types and JSON Schemas generated from notcho-protocol current (spec §10.4). */
+export const codegenLinter: Linter = {
+  name: "codegen",
+  matches: (path) => path.startsWith("crates/notcho-protocol/"),
+  skipReason: (ctx) => (ctx.ports.exists(`${ctx.root}/crates/notcho-protocol/Cargo.toml`) ? null : "no notcho-protocol crate"),
+  // The output depends on the whole crate, so staged files only decide whether this runs.
+  check: () => [CODEGEN_TEST],
+  fix: () => [
+    (ctx) => ctx.ports.exec(CODEGEN_TEST[0], CODEGEN_TEST.slice(1), { cwd: ctx.root, env: { NOTCHO_REGENERATE: "1" } }).code === 0,
+  ],
+};
+
 export const swiftLinter: Linter = {
   name: "swift",
   matches: (path) => path.endsWith(".swift"),
@@ -158,5 +172,6 @@ export const LINTERS: readonly Linter[] = [
   jsonConfigLinter,
   noticesLinter,
   rustLinter,
+  codegenLinter,
   swiftLinter,
 ];

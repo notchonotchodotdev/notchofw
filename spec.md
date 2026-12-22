@@ -486,6 +486,8 @@ Components are defined once in `notcho-protocol` as a Rust enum of typed props. 
 
 Adding a component means adding one enum variant and one renderer entry per host.
 
+The generated files are committed under `crates/notcho-protocol/generated/`: `ts/protocol.ts` (every wire, tree, component and manifest type, in one file) and `schema/{manifest,node}.schema.json`. A field that may be left out is optional in TypeScript (`key?: string`), not `T | null`; `null` appears only where it is a value (`notch: Rect | null`, an emptied slot). `bun run format` regenerates them, and `bun run check` fails when they no longer match the Rust types. They are excluded from coverage and lint, but the TypeScript is typechecked.
+
 ### 10.5 Components (1.0)
 
 | Component      | Key props                                                                         | Slots    |

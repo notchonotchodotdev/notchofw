@@ -1,6 +1,16 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.ts";
-import { actionsLinter, biomeLinter, jsonConfigLinter, LINTERS, rustLinter, shellLinter, swiftLinter, tomlLinter } from "../src/lint.ts";
+import {
+  actionsLinter,
+  biomeLinter,
+  codegenLinter,
+  jsonConfigLinter,
+  LINTERS,
+  rustLinter,
+  shellLinter,
+  swiftLinter,
+  tomlLinter,
+} from "../src/lint.ts";
 import { fakePorts } from "./fakes.ts";
 
 const root = "/repo";
@@ -8,7 +18,7 @@ const ctx = (fake: ReturnType<typeof fakePorts>, config = loadConfig(undefined))
 
 describe("LINTERS", () => {
   it("covers every kind of source file, in this order", () => {
-    expect(LINTERS.map((l) => l.name)).toEqual(["biome", "toml", "shell", "actions", "json-config", "notices", "rust", "swift"]);
+    expect(LINTERS.map((l) => l.name)).toEqual(["biome", "toml", "shell", "actions", "json-config", "notices", "rust", "codegen", "swift"]);
   });
 });
 
@@ -47,6 +57,41 @@ describe("biomeLinter", () => {
 
   it("fixes by writing safe fixes and formatting", () => {
     expect(biomeLinter.fix(ctx(fakePorts()))).toEqual([["/nm/biome", "check", "--write", "."]]);
+  });
+});
+
+describe("codegenLinter", () => {
+  const test = ["cargo", "test", "--quiet", "-p", "notcho-protocol", "--test", "generated"];
+
+  it("is skipped without the protocol crate", () => {
+    expect(codegenLinter.skipReason(ctx(fakePorts()))).toBe("no notcho-protocol crate");
+    expect(codegenLinter.skipReason(ctx(fakePorts({ files: { "/repo/crates/notcho-protocol/Cargo.toml": "" } })))).toBeNull();
+  });
+
+  it("matches anything in the protocol crate, generated files included", () => {
+    for (const path of [
+      "crates/notcho-protocol/src/tree.rs",
+      "crates/notcho-protocol/generated/ts/protocol.ts",
+      "crates/notcho-protocol/Cargo.toml",
+    ])
+      expect(codegenLinter.matches(path)).toBe(true);
+    for (const path of ["crates/notcho-core/src/lib.rs", "notcho-protocol/a.rs", "Cargo.lock"])
+      expect(codegenLinter.matches(path)).toBe(false);
+  });
+
+  it("checks that the generated files are current, whatever was staged", () => {
+    expect(codegenLinter.check(ctx(fakePorts()))).toEqual([test]);
+    expect(codegenLinter.check(ctx(fakePorts()), ["crates/notcho-protocol/src/tree.rs"])).toEqual([test]);
+  });
+
+  it("fixes by regenerating them, and reports the result", () => {
+    for (const code of [0, 1]) {
+      const fake = fakePorts();
+      fake.on(() => true, { code, stdout: "" });
+      const [step] = codegenLinter.fix(ctx(fake));
+      expect(typeof step === "function" && step(ctx(fake))).toBe(code === 0);
+      expect(fake.calls).toEqual([{ command: "cargo", args: test.slice(1), cwd: root, capture: false, env: { NOTCHO_REGENERATE: "1" } }]);
+    }
   });
 });
 

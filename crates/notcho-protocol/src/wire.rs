@@ -232,32 +232,32 @@ pub fn host_event(payload: Value) -> Result<Option<HostEvent>, WireError> {
 }
 
 /// `hello`: the protocol versions a side speaks.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 pub struct Hello {
     pub versions: Vec<u32>,
 }
 
 /// `plugin.loaded`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 pub struct PluginLoaded {
     pub plugin: String,
     pub version: String,
 }
 
 /// `plugin.unloaded`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 pub struct PluginUnloaded {
     pub plugin: String,
 }
 
 /// `plugin.error`: a plugin threw or crashed.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 pub struct PluginError {
     pub plugin: String,
     pub message: String,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub enum LogLevel {
     Debug,
@@ -267,7 +267,7 @@ pub enum LogLevel {
 }
 
 /// `plugin.log`: a plugin's `console` output.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 pub struct PluginLog {
     pub plugin: String,
     pub level: LogLevel,
@@ -275,12 +275,13 @@ pub struct PluginLog {
 }
 
 /// `error`: `{ code, message, requestId? }`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ErrorPayload {
     pub code: String,
     pub message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub request_id: Option<String>,
 }
 

@@ -9,7 +9,9 @@ use serde::{Deserialize, Serialize};
 use crate::event::RequestId;
 
 /// The permissions of §13.1.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema,
+)]
 pub enum Permission {
     #[serde(rename = "notch.alert")]
     NotchAlert,
@@ -49,7 +51,7 @@ pub struct PermissionRequest {
 
 /// The host's answer (`HostEvent::PermissionDecision`): what the user granted. Anything asked for
 /// and not granted is denied.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct PermissionDecision {
     pub request_id: RequestId,

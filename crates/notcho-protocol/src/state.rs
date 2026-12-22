@@ -3,7 +3,7 @@
 use serde::{Deserialize, Serialize};
 
 /// Who opened the panel.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub enum OpenedBy {
     User,
@@ -11,7 +11,7 @@ pub enum OpenedBy {
 }
 
 /// A state of the notch state machine.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(
     tag = "type",
     content = "value",
@@ -35,7 +35,7 @@ pub enum NotchState {
 }
 
 /// The state plugins see through `useNotchState`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub enum PublicState {
     Hidden,

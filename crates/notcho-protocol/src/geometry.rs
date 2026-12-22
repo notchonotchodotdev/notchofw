@@ -45,7 +45,7 @@ fn finite(values: &[f64]) -> Result<(), GeometryError> {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(try_from = "PointJson")]
 pub struct Point {
     x: f64,
@@ -80,7 +80,7 @@ impl TryFrom<PointJson> for Point {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(try_from = "SizeJson")]
 pub struct Size {
     width: f64,
@@ -119,8 +119,9 @@ impl TryFrom<SizeJson> for Size {
 }
 
 /// In JSON a flat `{ x, y, width, height }`.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(try_from = "RectJson", into = "RectJson")]
+#[ts(type = "{ x: number, y: number, width: number, height: number }")]
 pub struct Rect {
     origin: Point,
     size: Size,
@@ -238,7 +239,7 @@ impl From<Rect> for RectJson {
 }
 
 /// Stable display identity: the `CGDisplay` UUID on macOS.
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize, ts_rs::TS)]
 #[serde(try_from = "String", into = "String")]
 pub struct DisplayId(String);
 
@@ -269,7 +270,7 @@ impl From<DisplayId> for String {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase", try_from = "DisplayInfoJson")]
 pub struct DisplayInfo {
     id: DisplayId,
