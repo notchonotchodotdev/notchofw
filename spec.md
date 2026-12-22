@@ -151,7 +151,7 @@ Significant decisions are written as short ADRs in `docs/adr/`. Spikes (§24) en
 | Core runtime                      | Rust stable (pinned in `rust-toolchain.toml`); nightly only for the branch-coverage job                |
 | Plugin sandbox                    | QuickJS-NG via `rquickjs` 0.15, one runtime per plugin, one thread per plugin                          |
 | macOS host                        | Swift 6, SwiftUI (rendering), AppKit (panel, app shell)                                                |
-| Core ↔ macOS host                 | UniFFI-generated Swift bindings over a static library, in process                                      |
+| Core ↔ macOS host                 | UniFFI 0.33 Swift bindings over a static library in a universal XCFramework, in process                |
 | Core ↔ simulator and test harness | JSON over WebSocket (simulator) or stdio (tests), protocol v1                                          |
 | Shared types                      | Rust is the source of truth; TypeScript via `ts-rs`; JSON Schema via `schemars`                        |
 | SDK, CLI front end, simulator UI  | TypeScript; Bun for package management and bundling                                                    |
@@ -197,7 +197,7 @@ Plugin authors need only Bun. Contributors to this repository need Bun, Node LTS
 2. **Each plugin sandbox runs on its own thread**, with its own QuickJS runtime. A slow plugin can never delay the state machine or another plugin.
 3. **Every host port call is fire-and-forget.** Answers (e.g. a permission decision) come back as messages into the core's inbox. The core never waits on the host, so the host's main thread can never deadlock with the core.
 4. **Frames are sequenced.** Every state frame and render frame carries a monotonic sequence number. Hosts drop frames older than the last one applied.
-5. **Panics are contained.** A panic in a plugin thread is caught and treated as a plugin crash. A panic in the core actor is caught at the actor boundary; the host is told, and the core restarts from persisted settings. No panic crosses the FFI boundary.
+5. **Panics are contained.** A panic in a plugin thread is caught and treated as a plugin crash. A panic in the core actor is caught at the actor boundary; the host is told, and the core restarts from persisted settings. No panic crosses the FFI boundary: exported `Core` methods only validate and enqueue, the actor wraps each message in `catch_unwind`, and the release profile keeps `panic = "unwind"` ([ADR 0006](docs/adr/0006-core-to-swift-over-uniffi.md)).
 
 ### 5.2 Responsibilities
 
@@ -773,7 +773,7 @@ The simulator's devserver follows the same rules: loopback only, a token in the 
 
 ### 14.1 In process (macOS)
 
-UniFFI exposes the `Core` and `HostEvent` types and the host port callback interfaces, all generated from `notch-protocol`.
+UniFFI exposes the `Core` and `HostEvent` types and the host port callback interfaces, all generated from `notch-protocol`. Host ports are synchronous methods that return nothing, called on the core's thread; answers come back through `Core.send`. There are no async ports or async exported methods ([ADR 0006](docs/adr/0006-core-to-swift-over-uniffi.md)).
 
 ### 14.2 Over WebSocket or stdio (simulator, test harness, developer connection)
 
@@ -809,6 +809,7 @@ cancel                cancel an in-flight request by id
 ### 15.1 Structure
 
 - `NotchHostKit`: a pure Swift package with no AppKit or SwiftUI. It holds geometry, coordinate conversion, hit testing, click-through and focus decisions, input routing, tree → view model, and colour and icon mapping. Coverage is 100 %.
+- `NotchCoreFFI`: the UniFFI-generated Swift and the XCFramework, in a module of their own, compiled without default main-actor isolation and excluded from coverage as generated code. Host port classes are `nonisolated`, hop to the main actor themselves, and hold `Core` weakly.
 - `NotchHost` (app target): thin adapters for `NSPanel`, the event monitors, `NSScreen`, `NSPasteboard`, `NSWorkspace`, `SMAppService`, the SwiftUI views, the menu bar and settings. Each system API sits behind a protocol from `NotchHostKit`.
 
 ### 15.2 Window
