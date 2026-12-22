@@ -692,3 +692,42 @@ fn components_round_trip_through_json() {
         );
     }
 }
+
+// ---- Which prop an error is about ---------------------------------------------------------------
+
+#[test]
+fn an_error_names_the_prop_it_is_about() {
+    let prop = |kind: &str, props: Value| Component::parse(kind, props).unwrap_err().prop;
+    assert_eq!(
+        prop("Text", json!({ "value": 5 })).as_deref(),
+        Some("value")
+    );
+    assert_eq!(
+        prop("Image", json!({ "src": "a.png", "width": -1 })).as_deref(),
+        Some("width")
+    );
+    assert_eq!(
+        prop("DateText", json!({ "style": "time" })).as_deref(),
+        Some("date")
+    );
+    assert_eq!(prop("Button", json!({})).as_deref(), Some("label"));
+    let slider = |v: f64, step: f64| json!({ "value": v, "min": 0, "max": 1, "step": step });
+    assert_eq!(
+        prop("Slider", json!({ "value": 0, "min": 1, "max": 0 })).as_deref(),
+        Some("min")
+    );
+    assert_eq!(prop("Slider", slider(0.5, 0.0)).as_deref(), Some("step"));
+    assert_eq!(prop("Slider", slider(2.0, 0.1)).as_deref(), Some("value"));
+    // No single prop to blame.
+    assert_eq!(prop("Text", json!({})), None);
+    assert_eq!(prop("Text", json!([])), None);
+    assert_eq!(prop("Chart", json!({})), None);
+}
+
+#[test]
+fn an_error_with_a_prop_shows_it_after_the_component() {
+    let e = Component::parse("Text", json!({ "value": 5 })).unwrap_err();
+    assert!(e.to_string().starts_with("Text.value: "), "{e}");
+    let e = Component::parse("Text", json!({})).unwrap_err();
+    assert!(e.to_string().starts_with("Text: "), "{e}");
+}

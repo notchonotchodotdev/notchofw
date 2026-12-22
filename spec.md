@@ -464,6 +464,8 @@ The core validates every tree before forwarding it:
 
 Errors carry the node path (`expanded > Stack[0] > Button[2].label`) and prop name.
 
+An unknown node field or an unknown handler name on an interactive component is also dropped with a dev warning. A handler id must be a non-blank string. Limits: the root is depth 1; string length counts UTF-8 bytes at any depth inside a prop; nodes dropped as unknown don't count. `notcho-protocol::tree::validate` applies these rules to one slot's tree.
+
 ### 10.3 Events and handlers
 
 - Handler IDs are monotonic per plugin and **never reused** within a session, including across hot reloads.

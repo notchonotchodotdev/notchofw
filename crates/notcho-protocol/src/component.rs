@@ -12,12 +12,17 @@ use serde_json::Value;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PropsError {
     pub component: String,
+    /// The prop the error is about, when there is one to blame.
+    pub prop: Option<String>,
     pub message: String,
 }
 
 impl fmt::Display for PropsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}: {}", self.component, self.message)
+        match &self.prop {
+            Some(prop) => write!(f, "{}.{prop}: {}", self.component, self.message),
+            None => write!(f, "{}: {}", self.component, self.message),
+        }
     }
 }
 
@@ -709,9 +714,9 @@ macro_rules! registry {
 
             /// Deserialize `props` as the props of `kind`, calling `on_unknown` with the path of each
             /// prop that was skipped; `None` when `kind` is not a component.
-            fn deserialize_props(kind: &str, props: Value, on_unknown: impl FnMut(serde_ignored::Path)) -> Option<Result<Self, serde_json::Error>> {
+            fn deserialize_props(kind: &str, props: Value, mut on_unknown: impl FnMut(serde_ignored::Path)) -> Option<Result<Self, serde_path_to_error::Error<serde_json::Error>>> {
                 match kind {
-                    $(stringify!($name) => Some(serde_ignored::deserialize(props, on_unknown).map(Self::$name)),)*
+                    $(stringify!($name) => Some(serde_path_to_error::deserialize(serde_ignored::Deserializer::new(props, &mut on_unknown)).map(Self::$name)),)*
                     _ => None,
                 }
             }
@@ -758,42 +763,51 @@ impl Component {
     /// Parse a plugin's props for the component `kind`, checking every rule. Props this version
     /// doesn't know (from a newer SDK) are skipped and listed in `unknown_props` (§10.2).
     pub fn parse(kind: &str, props: Value) -> Result<Parsed, PropsError> {
-        let error = |message: String| PropsError {
+        let error = |prop: Option<String>, message: String| PropsError {
             component: kind.into(),
+            prop,
             message,
         };
         if !props.is_object() {
-            return Err(error("props must be an object".into()));
+            return Err(error(None, "props must be an object".into()));
         }
         let mut unknown = Vec::new();
         let component = Self::deserialize_props(kind, props, |path| unknown.push(path.to_string()))
-            .ok_or_else(|| error(format!("unknown component `{kind}`")))?
-            .map_err(|e| error(e.to_string()))?;
-        component.check().map_err(error)?;
+            .ok_or_else(|| error(None, format!("unknown component `{kind}`")))?
+            .map_err(|e| {
+                // "." is the props object itself, e.g. a missing required prop.
+                let path = e.path().to_string();
+                error((path != ".").then_some(path), e.into_inner().to_string())
+            })?;
+        component
+            .check()
+            .map_err(|(prop, message)| error(Some(prop.into()), message))?;
         Ok(Parsed {
             component,
             unknown_props: unknown,
         })
     }
 
-    /// Rules that span more than one prop.
-    fn check(&self) -> Result<(), String> {
+    /// Rules that span more than one prop; an error names the prop it blames.
+    fn check(&self) -> Result<(), (&'static str, String)> {
         match self {
             Self::DateText(d) if d.date.is_none() && d.style != DateStyle::Clock => {
-                Err("date is required unless style is clock".into())
+                Err(("date", "date is required unless style is clock".into()))
             }
             Self::Button(b) if b.label.is_none() && b.icon.is_none() => {
-                Err("a button needs a label or an icon".into())
+                Err(("label", "a button needs a label or an icon".into()))
             }
-            Self::Slider(s) if s.min >= s.max => {
-                Err(format!("min ({}) must be less than max ({})", s.min, s.max))
-            }
+            Self::Slider(s) if s.min >= s.max => Err((
+                "min",
+                format!("min ({}) must be less than max ({})", s.min, s.max),
+            )),
             Self::Slider(s) if s.step.is_some_and(|step| step <= 0.0) => {
-                Err("step must be above 0".into())
+                Err(("step", "step must be above 0".into()))
             }
-            Self::Slider(s) if !(s.min..=s.max).contains(&s.value) => {
-                Err(format!("value {} must be between min and max", s.value))
-            }
+            Self::Slider(s) if !(s.min..=s.max).contains(&s.value) => Err((
+                "value",
+                format!("value {} must be between min and max", s.value),
+            )),
             _ => Ok(()),
         }
     }

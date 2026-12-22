@@ -1,0 +1,401 @@
+//! Tree validation (spec §10.1, §10.2): every rule a plugin's render tree must meet before the core
+//! forwards it.
+
+use notcho_protocol::component::Component;
+use notcho_protocol::tree::{
+    MAX_DEPTH, MAX_NODES, MAX_STRING_BYTES, MAX_TREE_BYTES, Mode, Node, Slot, TreeError, Validated,
+    validate,
+};
+use serde_json::{Value, json};
+
+fn ok(slot: Slot, tree: &Value) -> Validated {
+    validate(slot, &tree.to_string(), Mode::Dev).unwrap_or_else(|e| panic!("should pass: {e}"))
+}
+
+fn root(tree: &Value) -> Node {
+    ok(Slot::Expanded, tree).root.expect("a root node")
+}
+
+fn err(slot: Slot, tree: &Value, mode: Mode) -> TreeError {
+    match validate(slot, &tree.to_string(), mode) {
+        Ok(v) => panic!("{tree} should be rejected, got {v:?}"),
+        Err(e) => e,
+    }
+}
+
+fn rejects(tree: &Value) -> TreeError {
+    err(Slot::Expanded, tree, Mode::Dev)
+}
+
+fn stack(children: Vec<Value>) -> Value {
+    json!({ "type": "Stack", "children": children })
+}
+
+fn text(value: &str) -> Value {
+    json!({ "type": "Text", "props": { "value": value } })
+}
+
+// ---- Shape --------------------------------------------------------------------------------------
+
+#[test]
+fn an_empty_tree_is_valid() {
+    let v = ok(Slot::CompactLeading, &Value::Null);
+    assert_eq!(v.root, None);
+    assert!(v.warnings.is_empty());
+}
+
+#[test]
+fn a_tree_parses_into_nodes() {
+    let node = root(&json!({
+        "type": "Stack",
+        "key": "top",
+        "props": { "spacing": 4 },
+        "children": [
+            { "type": "Button", "props": { "label": "Go" }, "handlers": { "onPress": "h1" } },
+            { "type": "Spacer" },
+        ],
+    }));
+    assert_eq!(node.component.name(), "Stack");
+    assert_eq!(node.key.as_deref(), Some("top"));
+    assert!(node.handlers.is_empty());
+    assert_eq!(node.children.len(), 2);
+    let button = &node.children[0];
+    assert!(matches!(button.component, Component::Button(_)));
+    assert_eq!(button.key, None);
+    assert_eq!(button.handlers["onPress"].as_str(), "h1");
+    assert!(node.children[1].children.is_empty());
+}
+
+#[test]
+fn text_that_is_not_json_is_rejected() {
+    for bad in [
+        "",
+        "{",
+        "NaN",
+        "Infinity",
+        r#"{"type":"Spacer","props":{"minLength":NaN}}"#,
+    ] {
+        let e = validate(Slot::Expanded, bad, Mode::Dev).unwrap_err();
+        assert_eq!(e.path, "expanded", "{bad}");
+        assert!(e.message.contains("JSON"), "{bad}: {e}");
+    }
+}
+
+#[test]
+fn a_number_out_of_range_is_rejected() {
+    // JSON has no infinity; 1e400 is how it would arrive, and it must not become f64::INFINITY.
+    let e = validate(
+        Slot::Expanded,
+        r#"{"type":"Spacer","props":{"minLength":1e400}}"#,
+        Mode::Dev,
+    )
+    .unwrap_err();
+    assert!(e.message.contains("JSON"), "{e}");
+}
+
+#[test]
+fn malformed_nodes_are_rejected_with_their_path() {
+    let cases = [
+        (json!(5), "expanded > [0]", "a node must be an object"),
+        (json!({ "props": {} }), "expanded > [0]", "`type`"),
+        (json!({ "type": 5 }), "expanded > [0]", "`type`"),
+        (
+            json!({ "type": "Stack", "key": 5 }),
+            "expanded > Stack[0]",
+            "`key`",
+        ),
+        (
+            json!({ "type": "Stack", "props": [] }),
+            "expanded > Stack[0]",
+            "object",
+        ),
+        (
+            json!({ "type": "Stack", "handlers": [] }),
+            "expanded > Stack[0]",
+            "`handlers`",
+        ),
+        (
+            json!({ "type": "Stack", "children": {} }),
+            "expanded > Stack[0]",
+            "`children`",
+        ),
+        (
+            stack(vec![json!(null)]),
+            "expanded > Stack[0] > [0]",
+            "a node must be an object",
+        ),
+    ];
+    for (tree, path, message) in cases {
+        let e = rejects(&tree);
+        assert_eq!(e.path, path, "{tree}");
+        assert!(e.message.contains(message), "{tree}: {e}");
+    }
+}
+
+#[test]
+fn an_unknown_node_field_is_dropped_with_a_warning() {
+    let v = ok(
+        Slot::Expanded,
+        &json!({ "type": "Spacer", "animation": "fade" }),
+    );
+    assert!(v.root.is_some());
+    assert_eq!(
+        v.warnings,
+        ["expanded > Spacer[0]: unknown field `animation` dropped"]
+    );
+}
+
+// ---- Forward compatibility ----------------------------------------------------------------------
+
+#[test]
+fn an_unknown_component_is_dropped_with_its_children() {
+    let v = ok(
+        Slot::Expanded,
+        &stack(vec![
+            text("a"),
+            json!({ "type": "Chart", "children": [text("inside")] }),
+            text("b"),
+        ]),
+    );
+    let node = v.root.unwrap();
+    assert_eq!(node.children.len(), 2);
+    assert_eq!(
+        v.warnings,
+        ["expanded > Stack[0] > Chart[1]: unknown component `Chart` dropped"]
+    );
+}
+
+#[test]
+fn an_unknown_root_component_leaves_an_empty_tree() {
+    let v = ok(Slot::Expanded, &json!({ "type": "Chart" }));
+    assert_eq!(v.root, None);
+    assert_eq!(v.warnings.len(), 1);
+}
+
+#[test]
+fn an_unknown_prop_is_dropped_and_the_node_kept() {
+    let v = ok(
+        Slot::Expanded,
+        &json!({ "type": "Text", "props": { "value": "hi", "glow": true } }),
+    );
+    assert!(matches!(v.root.unwrap().component, Component::Text(_)));
+    assert_eq!(
+        v.warnings,
+        ["expanded > Text[0].glow: unknown prop dropped"]
+    );
+}
+
+// ---- Props --------------------------------------------------------------------------------------
+
+#[test]
+fn an_invalid_prop_names_the_node_path_and_the_prop() {
+    let e = rejects(&stack(vec![
+        text("a"),
+        text("b"),
+        json!({ "type": "Button", "props": { "label": 5 } }),
+    ]));
+    assert_eq!(e.path, "expanded > Stack[0] > Button[2]");
+    assert_eq!(e.prop.as_deref(), Some("label"));
+    assert!(
+        e.to_string()
+            .starts_with("expanded > Stack[0] > Button[2].label: "),
+        "{e}"
+    );
+}
+
+#[test]
+fn a_rule_across_props_names_the_prop_it_blames() {
+    let e = rejects(&json!({ "type": "Slider", "props": { "value": 5, "min": 0, "max": 1 } }));
+    assert_eq!(e.prop.as_deref(), Some("value"));
+    assert_eq!(e.path, "expanded > Slider[0]");
+}
+
+#[test]
+fn an_error_without_a_prop_shows_only_the_path() {
+    let e = rejects(&json!({ "type": "Text" }));
+    assert_eq!(e.prop, None);
+    assert!(e.to_string().starts_with("expanded > Text[0]: "), "{e}");
+    assert!(e.message.contains("value"), "{e}");
+}
+
+#[test]
+fn a_string_prop_is_limited_to_4_kb_counted_in_bytes() {
+    assert_eq!(MAX_STRING_BYTES, 4096);
+    assert!(
+        validate(
+            Slot::Expanded,
+            &text(&"a".repeat(4096)).to_string(),
+            Mode::Dev
+        )
+        .is_ok()
+    );
+    let e = rejects(&text(&"a".repeat(4097)));
+    assert_eq!(e.prop.as_deref(), Some("value"));
+    assert!(e.message.contains("4096"), "{e}");
+    // "é" is two bytes: 2048 of them are exactly 4 KB, one more is over.
+    assert!(
+        validate(
+            Slot::Expanded,
+            &text(&"é".repeat(2048)).to_string(),
+            Mode::Dev
+        )
+        .is_ok()
+    );
+    rejects(&text(&format!("{}a", "é".repeat(2048))));
+}
+
+#[test]
+fn a_long_string_in_a_nested_prop_is_caught_too() {
+    let long = "a".repeat(4097);
+    let e = rejects(
+        &json!({ "type": "Text", "props": { "value": "x", "future": { "deep": [long] } } }),
+    );
+    assert_eq!(e.prop.as_deref(), Some("future"));
+}
+
+// ---- Handlers -----------------------------------------------------------------------------------
+
+#[test]
+fn a_handler_on_a_non_interactive_component_is_rejected() {
+    let e = rejects(
+        &json!({ "type": "Text", "props": { "value": "hi" }, "handlers": { "onPress": "h1" } }),
+    );
+    assert_eq!(e.path, "expanded > Text[0]");
+    assert!(e.message.contains("takes no handlers"), "{e}");
+}
+
+#[test]
+fn an_empty_handlers_map_is_fine_anywhere() {
+    root(&json!({ "type": "Spacer", "handlers": {} }));
+}
+
+#[test]
+fn an_unknown_handler_on_an_interactive_component_is_dropped_with_a_warning() {
+    let v = ok(
+        Slot::Expanded,
+        &json!({ "type": "Button", "props": { "label": "Go" }, "handlers": { "onPress": "h1", "onHover": "h2" } }),
+    );
+    let node = v.root.unwrap();
+    assert_eq!(node.handlers.keys().collect::<Vec<_>>(), ["onPress"]);
+    assert_eq!(
+        v.warnings,
+        ["expanded > Button[0]: unknown handler `onHover` dropped"]
+    );
+}
+
+#[test]
+fn a_handler_id_must_be_a_non_blank_string() {
+    for id in [json!(" "), json!(7)] {
+        let e = rejects(
+            &json!({ "type": "Button", "props": { "label": "Go" }, "handlers": { "onPress": id } }),
+        );
+        assert_eq!(e.path, "expanded > Button[0]");
+        assert!(e.message.contains("onPress"), "{e}");
+    }
+}
+
+// ---- Keys ---------------------------------------------------------------------------------------
+
+fn keyed(key: &str) -> Value {
+    json!({ "type": "Spacer", "key": key })
+}
+
+#[test]
+fn duplicate_sibling_keys_are_rejected_in_dev_mode() {
+    let e = err(
+        Slot::Expanded,
+        &stack(vec![keyed("a"), keyed("b"), keyed("a")]),
+        Mode::Dev,
+    );
+    assert_eq!(e.path, "expanded > Stack[0] > Spacer[2]");
+    assert!(e.message.contains("duplicate key `a`"), "{e}");
+}
+
+#[test]
+fn duplicate_sibling_keys_fall_back_to_the_index_in_production() {
+    let v = validate(
+        Slot::Expanded,
+        &stack(vec![keyed("a"), keyed("a")]).to_string(),
+        Mode::Production,
+    )
+    .unwrap();
+    let keys: Vec<_> = v
+        .root
+        .unwrap()
+        .children
+        .into_iter()
+        .map(|c| c.key)
+        .collect();
+    assert_eq!(keys, [Some("a".to_owned()), None]);
+    assert_eq!(
+        v.warnings,
+        ["expanded > Stack[0] > Spacer[1]: duplicate key `a`, index used"]
+    );
+}
+
+#[test]
+fn the_same_key_under_different_parents_is_allowed() {
+    root(&stack(vec![
+        json!({ "type": "Stack", "key": "a", "children": [keyed("x")] }),
+        json!({ "type": "Stack", "key": "b", "children": [keyed("x")] }),
+    ]));
+}
+
+// ---- Slots --------------------------------------------------------------------------------------
+
+#[test]
+fn an_expanded_only_component_is_rejected_in_a_compact_slot() {
+    let button = json!({ "type": "Button", "props": { "label": "Go" } });
+    for (slot, name) in [
+        (Slot::CompactLeading, "compactLeading"),
+        (Slot::CompactTrailing, "compactTrailing"),
+    ] {
+        let e = err(slot, &stack(vec![button.clone()]), Mode::Dev);
+        assert_eq!(e.path, format!("{name} > Stack[0] > Button[0]"));
+        assert!(e.message.contains("expanded"), "{e}");
+    }
+    ok(Slot::Expanded, &stack(vec![button]));
+    ok(Slot::CompactTrailing, &text("fine"));
+}
+
+// ---- Limits -------------------------------------------------------------------------------------
+
+#[test]
+fn a_tree_may_have_at_most_2000_nodes() {
+    assert_eq!(MAX_NODES, 2000);
+    let spacers = |n: usize| stack(vec![json!({ "type": "Spacer" }); n]);
+    ok(Slot::Expanded, &spacers(1999));
+    let e = rejects(&spacers(2000));
+    assert!(e.message.contains("2000 nodes"), "{e}");
+}
+
+#[test]
+fn dropped_nodes_do_not_count_toward_the_limit() {
+    let mut children = vec![json!({ "type": "Spacer" }); 1999];
+    children.push(json!({ "type": "Chart" }));
+    ok(Slot::Expanded, &stack(children));
+}
+
+fn nested(depth: usize) -> Value {
+    (1..depth).fold(json!({ "type": "Spacer" }), |child, _| stack(vec![child]))
+}
+
+#[test]
+fn a_tree_may_be_at_most_32_deep() {
+    assert_eq!(MAX_DEPTH, 32);
+    ok(Slot::Expanded, &nested(32));
+    let e = rejects(&nested(33));
+    assert!(e.message.contains("32 levels"), "{e}");
+}
+
+#[test]
+fn the_tree_text_is_limited_to_256_kb() {
+    assert_eq!(MAX_TREE_BYTES, 262_144);
+    // Pad with JSON whitespace so the size is exact without changing the tree.
+    let base = json!({ "type": "Spacer" }).to_string();
+    let exact = format!("{base}{}", " ".repeat(MAX_TREE_BYTES - base.len()));
+    assert!(validate(Slot::Expanded, &exact, Mode::Dev).is_ok());
+    let e = validate(Slot::Expanded, &format!("{exact} "), Mode::Dev).unwrap_err();
+    assert_eq!(e.path, "expanded");
+    assert!(e.message.contains("262144 bytes"), "{e}");
+}
