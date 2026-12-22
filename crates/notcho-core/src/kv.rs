@@ -11,13 +11,18 @@ use std::sync::{Mutex, PoisonError};
 
 use serde_json::Value;
 
+/// The file format's version (spec §21): `{ "schemaVersion": 1, "entries": { … } }`.
+pub const SCHEMA_VERSION: u64 = 1;
+
 /// A plugin's whole store: key to JSON value, in key order.
 pub type Entries = BTreeMap<String, Value>;
 
 #[derive(Debug)]
 pub enum KvError {
     Io(io::Error),
-    /// The file wasn't a JSON object. It was moved to `backup`, so the store is now empty.
+    /// The file is from a newer Notcho. It is left untouched; don't flush over it.
+    UnsupportedVersion(u64),
+    /// The file wasn't a valid store. It was moved to `backup`, so the store is now empty.
     Corrupt {
         backup: PathBuf,
         reason: String,
@@ -28,6 +33,10 @@ impl fmt::Display for KvError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Io(e) => write!(f, "store I/O failed: {e}"),
+            Self::UnsupportedVersion(v) => write!(
+                f,
+                "store schema version {v} is newer than this Notcho supports ({SCHEMA_VERSION})"
+            ),
             Self::Corrupt { backup, reason } => write!(
                 f,
                 "corrupt store, backed up to {}: {reason}",
@@ -110,18 +119,25 @@ impl KvStore for FileKvStore {
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Entries::new()),
             read => read?,
         };
-        serde_json::from_slice(&bytes).or_else(|e| {
-            let backup = self.sibling(".corrupt");
-            fs::rename(&self.path, &backup)?;
-            Err(KvError::Corrupt {
-                backup,
-                reason: e.to_string(),
-            })
-        })
+        let reason = match serde_json::from_slice::<Value>(&bytes) {
+            Err(e) => e.to_string(),
+            Ok(mut file) => match file["schemaVersion"].as_u64() {
+                Some(SCHEMA_VERSION) => match serde_json::from_value(file["entries"].take()) {
+                    Ok(entries) => return Ok(entries),
+                    Err(e) => format!("entries: {e}"),
+                },
+                Some(0) | None => "no valid schemaVersion".to_owned(),
+                Some(newer) => return Err(KvError::UnsupportedVersion(newer)),
+            },
+        };
+        let backup = self.sibling(".corrupt");
+        fs::rename(&self.path, &backup)?;
+        Err(KvError::Corrupt { backup, reason })
     }
 
     fn flush(&self, entries: &Entries) -> Result<(), KvError> {
-        let bytes = serde_json::to_vec(entries).expect("string keys and JSON values serialise");
+        let file = serde_json::json!({ "schemaVersion": SCHEMA_VERSION, "entries": entries });
+        let bytes = serde_json::to_vec(&file).expect("string keys and JSON values serialise");
         let _serial = self.flushing.lock().unwrap_or_else(PoisonError::into_inner);
         fs::create_dir_all(self.path.parent().unwrap_or(Path::new("")))?;
         let temp = self.sibling(".tmp");

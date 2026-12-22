@@ -192,6 +192,55 @@ fn a_corrupt_file_is_backed_up_and_the_store_starts_empty() {
     assert_recovers_from(b"{\"truncated\": ");
     assert_recovers_from(b"[1, 2, 3]");
     assert_recovers_from(&[0xff, 0xfe, 0x00]);
+    // No data predates versioning, so a bare, unversioned object is corrupt rather than v0.
+    assert_recovers_from(br#"{"k": 1}"#);
+    assert_recovers_from(br#"{"schemaVersion": 0, "entries": {}}"#);
+    assert_recovers_from(br#"{"schemaVersion": "1", "entries": {}}"#);
+    assert_recovers_from(br#"{"schemaVersion": -1, "entries": {}}"#);
+    assert_recovers_from(br#"{"schemaVersion": 1}"#);
+    assert_recovers_from(br#"{"schemaVersion": 1, "entries": [1]}"#);
+}
+
+#[test]
+fn the_file_holds_a_schema_version_and_the_entries() {
+    let dir = TempDir::new().unwrap();
+    let path = store_path(&dir);
+    let data = entries(&[("k", json!({ "nested": [1, 2] }))]);
+    FileKvStore::new(&path).flush(&data).unwrap();
+
+    let on_disk: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        on_disk,
+        json!({ "schemaVersion": 1, "entries": { "k": { "nested": [1, 2] } } })
+    );
+    assert_eq!(FileKvStore::new(&path).load().unwrap(), data);
+}
+
+#[test]
+fn a_file_from_a_newer_version_is_reported_and_left_alone() {
+    let dir = TempDir::new().unwrap();
+    let path = store_path(&dir);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    let newer = r#"{"schemaVersion": 2, "entries": {"k": 1}, "extra": true}"#;
+    fs::write(&path, newer).unwrap();
+    let store = FileKvStore::new(&path);
+
+    let err = store.load().unwrap_err();
+    assert!(matches!(err, KvError::UnsupportedVersion(2)), "{err:?}");
+    assert_eq!(
+        err.to_string(),
+        "store schema version 2 is newer than this Notcho supports (1)"
+    );
+    assert!(matches!(store.load(), Err(KvError::UnsupportedVersion(2))));
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        newer,
+        "the file is untouched"
+    );
+    assert!(
+        !sibling(&path, ".corrupt").exists(),
+        "and not backed up as corrupt"
+    );
 }
 
 #[test]
