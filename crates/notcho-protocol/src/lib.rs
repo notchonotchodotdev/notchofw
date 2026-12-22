@@ -4,5 +4,6 @@ pub mod component;
 pub mod event;
 pub mod frame;
 pub mod geometry;
+pub mod manifest;
 pub mod state;
 pub mod tree;

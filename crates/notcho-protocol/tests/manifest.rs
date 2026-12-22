@@ -1,0 +1,357 @@
+//! Plugin manifest, schema v1 (spec §12.2): one test per rule.
+
+use notcho_protocol::manifest::{
+    Build, Category, Manifest, ManifestError, Permission, Presentation,
+};
+use serde_json::{Value, json};
+
+fn base() -> Value {
+    json!({
+        "schemaVersion": 1,
+        "id": "com.example.focus",
+        "name": "Focus",
+        "version": "1.0.0",
+        "category": "widget",
+        "presentation": "on-demand",
+        "engines": { "notcho": "^1.0.0" },
+    })
+}
+
+fn with(field: &str, value: Value) -> Value {
+    let mut m = base();
+    m[field] = value;
+    m
+}
+
+fn parse(m: &Value) -> Result<(Manifest, Vec<String>), ManifestError> {
+    Manifest::parse(&m.to_string())
+}
+
+fn ok(m: &Value) -> Manifest {
+    parse(m)
+        .unwrap_or_else(|e| panic!("{m} should pass: {e}"))
+        .0
+}
+
+fn rejects(m: &Value, field: &str) -> String {
+    match parse(m) {
+        Ok(_) => panic!("{m} should be rejected"),
+        Err(e) => {
+            assert_eq!(e.field, field, "{e}");
+            e.to_string()
+        }
+    }
+}
+
+#[test]
+fn the_spec_example_is_valid() {
+    let (m, warnings) = parse(&json!({
+        "$schema": "https://notchonotcho.dev/schema/manifest-v1.json",
+        "schemaVersion": 1,
+        "id": "com.example.focus",
+        "name": "Focus",
+        "version": "1.0.0",
+        "description": "A Pomodoro timer in your notch",
+        "author": "Example",
+        "category": "alert",
+        "presentation": "on-demand",
+        "engines": { "notcho": "^1.0.0" },
+        "permissions": ["notch.alert", "storage"],
+        "network": { "hosts": [] }
+    }))
+    .unwrap();
+    assert!(warnings.is_empty(), "{warnings:?}");
+    assert_eq!(m.id(), "com.example.focus");
+    assert_eq!(m.name(), "Focus");
+    assert_eq!(m.version().to_string(), "1.0.0");
+    assert_eq!(m.description(), Some("A Pomodoro timer in your notch"));
+    assert_eq!(m.author(), Some("Example"));
+    assert_eq!(m.category(), Category::Alert);
+    assert_eq!(m.presentation(), Presentation::OnDemand);
+    assert_eq!(
+        m.permissions(),
+        [Permission::NotchAlert, Permission::Storage]
+    );
+    assert!(m.network_hosts().is_empty());
+    assert_eq!(m.build(), None);
+}
+
+#[test]
+fn optional_fields_have_defaults() {
+    let m = ok(&base());
+    assert_eq!((m.description(), m.author()), (None, None));
+    assert!(m.permissions().is_empty());
+}
+
+// ---- Schema version and shape -------------------------------------------------------------------
+
+#[test]
+fn schema_version_2_is_rejected_with_a_clear_message() {
+    let e = rejects(&with("schemaVersion", json!(2)), "schemaVersion");
+    assert!(e.contains("schemaVersion 2 is not supported"), "{e}");
+    assert!(e.contains("schema version 1"), "{e}");
+}
+
+#[test]
+fn schema_version_is_required_and_must_be_a_number() {
+    let mut m = base();
+    m.as_object_mut().unwrap().remove("schemaVersion");
+    assert!(rejects(&m, "schemaVersion").contains("required"));
+    rejects(&with("schemaVersion", json!("1")), "schemaVersion");
+}
+
+#[test]
+fn text_that_is_not_a_json_object_is_rejected() {
+    for bad in ["", "[]", "{", "1"] {
+        let e = Manifest::parse(bad).unwrap_err();
+        assert_eq!(e.field, "notcho.json", "{bad}");
+    }
+}
+
+#[test]
+fn a_missing_or_mistyped_field_names_it() {
+    let mut m = base();
+    m.as_object_mut().unwrap().remove("name");
+    assert!(rejects(&m, "notcho.json").contains("name"));
+    rejects(&with("engines", json!({ "notcho": 1 })), "engines.notcho");
+}
+
+#[test]
+fn an_unknown_top_level_field_is_a_warning() {
+    let (_, warnings) = parse(&with("homepage", json!("https://example.com"))).unwrap();
+    assert_eq!(warnings, ["unknown field `homepage` ignored"]);
+}
+
+// ---- id -----------------------------------------------------------------------------------------
+
+#[test]
+fn id_rules() {
+    ok(&with("id", json!("com.example.my-plugin2")));
+    ok(&with(
+        "id",
+        json!(format!("com.example.{}", "a".repeat(128 - 12))),
+    ));
+    let cases = [
+        ("com.Example.focus", "lowercase"),
+        ("example.focus", "3 segments"),
+        (&format!("com.example.{}", "a".repeat(128 - 11)), "128"),
+        ("dev.notchonotcho.focus", "reserved"),
+        ("com.apple.focus", "reserved"),
+        ("com.example.focus.", "empty segment"),
+        ("com..example.focus", "empty segment"),
+        ("com.exämple.focus", "lowercase"),
+        ("com.example.my_plugin", "lowercase"),
+    ];
+    for (id, message) in cases {
+        let e = rejects(&with("id", json!(id)), "id");
+        assert!(e.contains(message), "{id}: {e}");
+    }
+}
+
+// ---- name ---------------------------------------------------------------------------------------
+
+#[test]
+fn name_is_1_to_40_characters() {
+    ok(&with("name", json!("a")));
+    ok(&with("name", json!("é".repeat(40))));
+    for name in [String::new(), "   ".into(), "a".repeat(41)] {
+        let e = rejects(&with("name", json!(name)), "name");
+        assert!(e.contains("1 to 40"), "{e}");
+    }
+}
+
+// ---- version ------------------------------------------------------------------------------------
+
+#[test]
+fn version_is_semver_with_pre_releases_and_build_metadata() {
+    assert_eq!(
+        ok(&with("version", json!("1.2.3-beta.1")))
+            .version()
+            .to_string(),
+        "1.2.3-beta.1"
+    );
+    assert_eq!(
+        ok(&with("version", json!("1.2.3+build.7")))
+            .version()
+            .to_string(),
+        "1.2.3+build.7"
+    );
+    for bad in ["1.0", "v1.0.0", " 1.0.0", "01.0.0", "one"] {
+        let e = rejects(&with("version", json!(bad)), "version");
+        assert!(e.contains("semver"), "{bad}: {e}");
+    }
+}
+
+// ---- category and presentation ------------------------------------------------------------------
+
+#[test]
+fn every_category_and_presentation_parses() {
+    for (name, category) in [
+        ("media", Category::Media),
+        ("progress", Category::Progress),
+        ("widget", Category::Widget),
+        ("ambient", Category::Ambient),
+    ] {
+        assert_eq!(ok(&with("category", json!(name))).category(), category);
+    }
+    assert_eq!(
+        ok(&with("presentation", json!("persistent"))).presentation(),
+        Presentation::Persistent
+    );
+    rejects(&with("category", json!("game")), "category");
+    rejects(&with("presentation", json!("always")), "presentation");
+}
+
+#[test]
+fn category_alert_requires_the_notch_alert_permission() {
+    let e = rejects(&with("category", json!("alert")), "category");
+    assert!(e.contains("notch.alert"), "{e}");
+}
+
+// ---- engines ------------------------------------------------------------------------------------
+
+#[test]
+fn engines_is_a_semver_range_the_host_is_checked_against() {
+    let m = ok(&base());
+    assert!(m.supports_host("1.0.0"));
+    assert!(m.supports_host("1.9.2"));
+    assert!(!m.supports_host("2.0.0"));
+    assert!(!m.supports_host("0.9.0"));
+    assert!(
+        !m.supports_host("1.1.0-beta.1"),
+        "a pre-release host doesn't match ^1.0.0"
+    );
+    assert!(!m.supports_host("not a version"));
+    let pre = ok(&with("engines", json!({ "notcho": "^1.1.0-beta.1" })));
+    assert!(
+        pre.supports_host("1.1.0-beta.2"),
+        "a range that includes pre-releases"
+    );
+    let e = rejects(
+        &with("engines", json!({ "notcho": "not a range" })),
+        "engines.notcho",
+    );
+    assert!(e.contains("range"), "{e}");
+}
+
+// ---- permissions --------------------------------------------------------------------------------
+
+#[test]
+fn every_permission_parses() {
+    let all = [
+        "notch.alert",
+        "storage",
+        "network",
+        "clipboard.read",
+        "clipboard.write",
+        "openUrl",
+    ];
+    let mut m = with("permissions", json!(all));
+    m["category"] = json!("alert");
+    m["network"] = json!({ "hosts": ["api.example.com"] });
+    let names: Vec<_> = ok(&m).permissions().iter().map(|p| p.as_str()).collect();
+    assert_eq!(names, all);
+}
+
+#[test]
+fn a_duplicate_or_unknown_permission_is_rejected() {
+    let e = rejects(
+        &with("permissions", json!(["storage", "storage"])),
+        "permissions",
+    );
+    assert!(e.contains("`storage` is listed twice"), "{e}");
+    rejects(&with("permissions", json!(["camera"])), "permissions[0]");
+}
+
+// ---- network.hosts ------------------------------------------------------------------------------
+
+fn network(hosts: Value) -> Value {
+    let mut m = with("permissions", json!(["network"]));
+    m["network"] = json!({ "hosts": hosts });
+    m
+}
+
+#[test]
+fn network_hosts_are_required_when_network_is_requested() {
+    let e = rejects(&with("permissions", json!(["network"])), "network.hosts");
+    assert!(e.contains("required"), "{e}");
+    let e = rejects(&network(json!([])), "network.hosts");
+    assert!(e.contains("at least one"), "{e}");
+}
+
+#[test]
+fn good_hosts_pass() {
+    let longest = format!("{}.com", "a".repeat(63));
+    let hosts = [
+        "api.example.com",
+        "*.example.com",
+        "xn--bcher-kva.example",
+        "a-b.co",
+        &longest,
+    ];
+    assert_eq!(ok(&network(json!(hosts))).network_hosts(), hosts);
+}
+
+#[test]
+fn bad_hosts_are_rejected_with_the_reason() {
+    let cases = [
+        ("127.0.0.1", "IP"),
+        ("[::1]", "IP"),
+        ("example.com:443", "port"),
+        ("https://example.com", "scheme"),
+        ("example.com/api", "path"),
+        ("Example.com", "lowercase"),
+        ("*.", "after `*.`"),
+        ("*", "after `*.`"),
+        ("**.x.com", "`*.`"),
+        ("api.*.com", "`*.`"),
+        ("bücher.example", "punycode"),
+        ("example", "two labels"),
+        ("-x.example.com", "label"),
+        ("x-.example.com", "label"),
+        ("my_api.example.com", "label"),
+        ("x..example.com", "label"),
+        (&format!("{}.com", "a".repeat(64)), "label"),
+        ("", "empty"),
+    ];
+    for (host, reason) in cases {
+        let e = rejects(&network(json!([host])), "network.hosts");
+        assert!(e.contains(reason), "{host}: {e}");
+    }
+}
+
+#[test]
+fn hosts_without_the_network_permission_are_a_warning() {
+    let mut m = base();
+    m["network"] = json!({ "hosts": ["api.example.com"] });
+    let (_, warnings) = parse(&m).unwrap();
+    assert_eq!(
+        warnings,
+        ["network.hosts is ignored without the `network` permission"]
+    );
+}
+
+// ---- build --------------------------------------------------------------------------------------
+
+#[test]
+fn the_build_section_written_by_the_author_is_overwritten() {
+    let written = ok(&with("build", json!({ "sdk": "0.0.1", "abi": 99 })));
+    assert_eq!(
+        written.build(),
+        Some(&Build {
+            sdk: "0.0.1".into(),
+            abi: 99
+        })
+    );
+    let built = written.with_build(Build {
+        sdk: "1.0.0".into(),
+        abi: 1,
+    });
+    assert_eq!(
+        built.build(),
+        Some(&Build {
+            sdk: "1.0.0".into(),
+            abi: 1
+        })
+    );
+}
