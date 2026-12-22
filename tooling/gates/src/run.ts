@@ -2,7 +2,6 @@ import { parseAllowlist, validateAllowlist } from "./allowlist.ts";
 import { evaluateCoverage, formatReport } from "./gate.ts";
 import { type CoverageReport, type LcovParseError, mergeCoverage, parseLcov } from "./lcov.ts";
 import { LINTERS, type Linter, type Step } from "./lint.ts";
-import { matchesAny } from "./paths.ts";
 import { findSkippedTests } from "./skipped.ts";
 import type { Context, Suite } from "./suites.ts";
 
@@ -68,7 +67,7 @@ export function runCheck(ctx: Context, linters: readonly Linter[] = LINTERS): nu
 
   const sources = ctx.ports
     .listFiles(ctx.root)
-    .filter((path) => SOURCE.test(path) && !matchesAny(path, ["**/node_modules/**", "**/.fixtures-tmp/**"]))
+    .filter((path) => SOURCE.test(path))
     .map((path) => ({ path, content: ctx.ports.readText(`${ctx.root}/${path}`) ?? "" }));
   const skipped = findSkippedTests(sources);
   for (const s of skipped) fail(`skipped or focused test at ${s.path}:${s.line}: ${s.text}`);

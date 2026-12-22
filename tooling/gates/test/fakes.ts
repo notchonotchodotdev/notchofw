@@ -1,3 +1,4 @@
+import { IGNORED_DIRS } from "../src/node-ports.ts";
 import type { ExecResult, Ports } from "../src/ports.ts";
 
 export type Call = { command: string; args: string[]; cwd: string; capture: boolean };
@@ -45,7 +46,11 @@ export function fakePorts(
       }
       return path;
     },
-    listFiles: (root) => [...files.keys()].filter((p) => p.startsWith(`${root}/`)).map((p) => p.slice(root.length + 1)),
+    listFiles: (root) =>
+      [...files.keys()]
+        .filter((p) => p.startsWith(`${root}/`))
+        .map((p) => p.slice(root.length + 1))
+        .filter((p) => !p.split("/").some((part) => IGNORED_DIRS.includes(part))),
     listDir: (path) => dirs.get(path) ?? [],
     writeText: (path, content) => {
       files.set(path, content);
