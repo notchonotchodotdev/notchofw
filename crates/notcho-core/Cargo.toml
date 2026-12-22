@@ -7,6 +7,14 @@ publish.workspace = true
 
 [dependencies]
 
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.192"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = [
+  "Win32_System_WindowsProgramming",
+] }
+
 [dev-dependencies]
 criterion = { version = "=0.8.2", default-features = false, features = [
   "cargo_bench_support",

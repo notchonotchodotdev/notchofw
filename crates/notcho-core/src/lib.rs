@@ -1,1 +1,3 @@
-//! notcho-core — see spec.md §5. Empty until its milestone starts.
+//! notcho-core — see spec.md §5.
+
+pub mod clock;
