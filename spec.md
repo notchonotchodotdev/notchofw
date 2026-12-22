@@ -353,15 +353,40 @@ Rules:
 
 ### 9.1 Slots
 
-| Slot              | Where              | Size                                                              |
-| ----------------- | ------------------ | ----------------------------------------------------------------- |
-| `compactLeading`  | Left of the notch  | notch height × up to `compactWidth` (default 80 pt, max 120 pt)   |
-| `compactTrailing` | Right of the notch | same                                                              |
-| `expanded`        | The expanded panel | plugin's `expandedSize`, clamped to 640 × 360 pt, min 200 × 60 pt |
+| Slot              | Where              | Size                                                                                 |
+| ----------------- | ------------------ | ------------------------------------------------------------------------------------ |
+| `compactLeading`  | Left of the notch  | notch height × the plugin's `compactSize` width, capped by the user's `compactWidth` |
+| `compactTrailing` | Right of the notch | same                                                                                 |
+| `expanded`        | The expanded panel | the plugin's `expandedSize`                                                          |
+
+**Sizes.** Plugins pick a preset or a custom size, for the compact slots and the expanded panel alike. Custom sizes are clamped to the range shown.
+
+| Size       | `compactSize` (width of each slot) | `expandedSize` (width × height)               |
+| ---------- | ---------------------------------- | --------------------------------------------- |
+| `"small"`  | 48 pt                              | 360 × 100 pt                                  |
+| `"medium"` | 80 pt (default)                    | 480 × 200 pt (default)                        |
+| `"large"`  | 120 pt                             | 640 × 360 pt                                  |
+| custom     | `{ width }`, 24–120 pt             | `{ width, height }`, 200 × 60 to 640 × 360 pt |
+
+**Appearance.** Everything about the notch's look is customisable, and every field is optional: anything left out keeps the default below. The plugin that owns the notch sets it with `appearance` in its definition or `notch.setAppearance(partial)` at run time (animated). Users set their own defaults in Settings, which apply when the owner sets nothing. The order is plugin, then user, then built-in default.
+
+| Field                                     | Default                                     | Notes                                                                                                                                                                                     |
+| ----------------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `cornerRadius.compact` `{ top, bottom }`  | `{ top: 0, bottom: 14 }` pt                 | Each 0–40 pt. `top` rounds the outer corners where the notch meets the screen edge.                                                                                                       |
+| `cornerRadius.expanded` `{ top, bottom }` | `{ top: 0, bottom: 32 }` pt                 | Each 0–60 pt, and at most half the panel height.                                                                                                                                          |
+| `position`                                | `"center"`                                  | `"center"`, `"left"` or `"right"` along the top edge, plus `offset: { x }` in points. Only on displays without a notch: on a notched display the shape always sits on the physical notch. |
+| `background`                              | black, opaque                               | Any colour (§10.6). Opaque black by default so the shape merges with the physical notch.                                                                                                  |
+| `border`                                  | none                                        | `{ width, color }`, width 0–4 pt.                                                                                                                                                         |
+| `shadow`                                  | none                                        | `{ radius, opacity }` for the expanded panel only.                                                                                                                                        |
+| `spring` `{ response, dampingFraction }`  | `{ response: 0.38, dampingFraction: 0.82 }` | The expand, collapse and resize animation (§8). Clamped to 0.1–1.0 s and 0.5–1.0. Reduce Motion replaces it with a fade.                                                                  |
+
+Hit testing and click-through always follow the shape as drawn, radii and position included.
+
+The compact height is always the notch height (the island height on displays without a notch). `compactWidth` is a user setting (default 120 pt, min 24 pt) that caps every plugin's compact width.
 
 On displays without a notch, the island is drawn at the top centre with the same slots. When no plugin is active, nothing is drawn beside the notch and the menu bar underneath stays fully clickable.
 
-**Menu bar trade-off.** Compact slots cover part of the menu bar while a plugin is active. Clicks on drawn compact content expand the notch; clicks elsewhere pass through. `compactWidth` is a user setting so people with crowded menu bars can shrink it.
+**Menu bar trade-off.** Compact slots cover part of the menu bar while a plugin is active. Clicks on drawn compact content expand the notch; clicks elsewhere pass through. Because `compactWidth` caps every plugin, people with crowded menu bars can shrink the slots.
 
 ### 9.2 Pages
 
@@ -540,7 +565,8 @@ function Expanded() {
 export default definePlugin({
   compact: { leading: Leading, trailing: Trailing },
   expanded: Expanded,
-  expandedSize: { width: 360, height: 96 },
+  compactSize: "small",
+  expandedSize: { width: 360, height: 96 }, // or "small" | "medium" | "large"
 });
 ```
 
@@ -552,7 +578,9 @@ Identity, version and permissions live in the manifest (§12).
 interface PluginDefinition {
   compact?: { leading?: Component; trailing?: Component };
   expanded?: Component;
-  expandedSize?: { width: number; height: number };
+  compactSize?: "small" | "medium" | "large" | { width: number }; // default "medium" (§9.1)
+  appearance?: Partial<NotchAppearance>; // radii, position, background, border, shadow, spring (§9.1)
+  expandedSize?: "small" | "medium" | "large" | { width: number; height: number }; // default "medium"
 
   onLoad?(ctx: PluginContext): void | Promise<void>; // 5 s timeout
   onUnload?(): void | Promise<void>; // 1 s timeout
@@ -573,21 +601,23 @@ interface PluginContext {
 
 All durations are in milliseconds. All dates are epoch milliseconds.
 
-| API                                                                            | Permission        | Notes                                                    |
-| ------------------------------------------------------------------------------ | ----------------- | -------------------------------------------------------- |
-| `notch.setActive(active)`                                                      | —                 | §9.3                                                     |
-| `notch.expand({ duration? })` → `Promise<boolean>`                             | `notch.alert`     | §9.4                                                     |
-| `notch.collapse()`                                                             | —                 | Only if this plugin's page is visible                    |
-| `notch.setExpandedSize({ width, height })`                                     | —                 | Animated; clamped                                        |
-| `useNotchState()`                                                              | —                 | `"hidden" \| "compact" \| "peek" \| "expanded"`          |
-| `useDisplay()`                                                                 | —                 | Size, scale, `hasNotch`                                  |
-| `storage.get(key)` (sync), `set`, `delete`, `keys`                             | `storage`         | §11.5                                                    |
-| `fetch(input, init)`                                                           | `network`         | §13.3                                                    |
-| `clipboard.readText()`                                                         | `clipboard.read`  | User gesture required                                    |
-| `clipboard.writeText(text)`                                                    | `clipboard.write` | User gesture required                                    |
-| `openUrl(url)`                                                                 | `openUrl`         | User gesture required; `https:` and `mailto:` only       |
-| `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask` | —                 | 0 ms allowed (next task); max 100 live timers per plugin |
-| `console.*`                                                                    | —                 | Dev console and host log                                 |
+| API                                                                            | Permission        | Notes                                                        |
+| ------------------------------------------------------------------------------ | ----------------- | ------------------------------------------------------------ |
+| `notch.setActive(active)`                                                      | —                 | §9.3                                                         |
+| `notch.expand({ duration? })` → `Promise<boolean>`                             | `notch.alert`     | §9.4                                                         |
+| `notch.collapse()`                                                             | —                 | Only if this plugin's page is visible                        |
+| `notch.setExpandedSize(size)`                                                  | —                 | A preset or `{ width, height }`; animated; clamped (§9.1)    |
+| `notch.setCompactSize(size)`                                                   | —                 | A preset or `{ width }`; animated; clamped (§9.1)            |
+| `notch.setAppearance(partial)`                                                 | —                 | Merged over the current appearance; animated; clamped (§9.1) |
+| `useNotchState()`                                                              | —                 | `"hidden" \| "compact" \| "peek" \| "expanded"`              |
+| `useDisplay()`                                                                 | —                 | Size, scale, `hasNotch`                                      |
+| `storage.get(key)` (sync), `set`, `delete`, `keys`                             | `storage`         | §11.5                                                        |
+| `fetch(input, init)`                                                           | `network`         | §13.3                                                        |
+| `clipboard.readText()`                                                         | `clipboard.read`  | User gesture required                                        |
+| `clipboard.writeText(text)`                                                    | `clipboard.write` | User gesture required                                        |
+| `openUrl(url)`                                                                 | `openUrl`         | User gesture required; `https:` and `mailto:` only           |
+| `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask` | —                 | 0 ms allowed (next task); max 100 live timers per plugin     |
+| `console.*`                                                                    | —                 | Dev console and host log                                     |
 
 Errors:
 
@@ -783,7 +813,7 @@ cancel                cancel an in-flight request by id
 
 - A borderless, non-activating `NSPanel` at `.statusBar` level. It joins all spaces, is full-screen auxiliary and ignores the window cycle. No shadow, transparent background, forced dark appearance.
 - The panel covers the largest possible expanded frame. The visible notch is a SwiftUI shape inside it.
-- Click-through: the panel ignores mouse events everywhere outside the current shape. The mechanism is chosen by spike S-1 (global mouse monitor, tracking areas, or a hit-test override). Fast move-and-click sequences are tested.
+- Click-through: the panel ignores mouse events everywhere outside the current shape. It ignores them by default. Global and local `mouseMoved`/`leftMouseDragged` monitors drive both click-through and hover: `NotchHostKit` decides from the pointer and the shape the notch is moving to, and the adapter flips `ignoresMouseEvents` only when the answer changes. The decision runs again whenever the shape changes. Transparent pixels and a hit-test override both block clicks to the windows underneath ([ADR 0002](docs/adr/0002-click-through-with-a-global-mouse-monitor.md)). Fast move-and-click sequences are tested.
 - Keyboard: the panel becomes key only when opened by the hotkey, when the user clicks inside it, or when a `TextField` is focused.
 - Global hotkey via Carbon `RegisterEventHotKey`, which works in the App Sandbox without Accessibility permission. The default is `⌃⌥N`. It's configurable, and conflicts are reported.
 - An optional setting hides the notch from screen recordings and screen sharing.
@@ -792,7 +822,7 @@ cancel                cancel an in-flight request by id
 
 - **Physical notch:** taken from `safeAreaInsets.top`, `auxiliaryTopLeftArea` and `auxiliaryTopRightArea`. Recomputed on every screen-parameter change, including resolution modes such as "More Space".
 - **No notch:** an island of 200 × 32 pt at the top centre.
-- **Display choice:** the built-in display by default, or the main display, or a specific display stored by UUID. If the chosen display disappears (clamshell mode, unplugged), the notch falls back to the main display. Mirrored displays show one notch. Sidecar displays are ignored.
+- **Display choice:** the built-in display by default, or the main display, a specific display stored by UUID, or **all displays** (one notch per display showing the same compact content; only the one the user hovers, clicks or summons with the hotkey on the active display expands). If the chosen display disappears (clamshell mode, unplugged), the notch falls back to the main display. Every screen-parameter change re-runs the layout, so notches stay centred when displays are added, removed or rearranged. Mirrored displays show one notch. Sidecar displays are ignored. The same choice is available to plugin developers in the simulator (§16) and in `notch dev`.
 
 ### 15.4 System integration
 
