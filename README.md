@@ -1,10 +1,29 @@
+<div align="center">
+
 # Notcho
 
-Build native experiences for the MacBook notch, in TypeScript.
+**Build native experiences for the MacBook notch, in TypeScript.**
 
-> **Status:** pre-release. Building towards 1.0.0. Tasks are tracked in OpenBoard (project `NOT`); see [todo.md](todo.md) for how and [spec.md](spec.md) for the design.
+Small, live, glanceable apps that sit in the notch: timers, now playing, build status, downloads.
+You write the plugin in JSX. Notcho draws it with real native UI, runs it in a sandbox, and handles
+the window, the hardware notch, hover, animation and accessibility.
 
-Notcho is a framework for small, live, glanceable apps that sit in the notch: timers, now playing, build status, downloads, anything you'd glance at. You write a plugin with JSX; Notcho draws it with real native UI, runs it in a sandbox, and handles the window, the hardware notch, hover, animation and accessibility.
+[![CI](https://github.com/notchonotchodotdev/notchofw/actions/workflows/ci.yml/badge.svg)](https://github.com/notchonotchodotdev/notchofw/actions/workflows/ci.yml)
+[![Coverage: 100 %](https://img.shields.io/badge/coverage-100%25%20lines%20%2B%20branches-brightgreen)](#quality-bar)
+[![Mutation score ≥ 90 %](https://img.shields.io/badge/mutation%20score-%E2%89%A590%25-brightgreen)](#quality-bar)
+[![License: MIT or Apache-2.0](https://img.shields.io/badge/license-MIT%20%2F%20Apache--2.0-blue)](#license)
+![Status: pre-alpha](https://img.shields.io/badge/status-pre--alpha-orange)
+
+</div>
+
+> [!IMPORTANT]
+> **Notcho is pre-alpha and not usable yet.** The foundations are being built test-first, one
+> ticket at a time. There is no app, SDK or CLI to install today; watch the repo to follow along.
+> Screenshots and a quick start arrive with the first runnable host.
+
+## What a plugin will look like
+
+This is the target API from the [specification](spec.md). The SDK doesn't exist yet.
 
 ```tsx
 /** @jsxImportSource @notcho/sdk */
@@ -26,58 +45,67 @@ export default definePlugin({
 
 ## How it works
 
-Plugins **describe** their UI as a tree of components. The host **draws** it with native controls (SwiftUI on macOS). A plugin never touches the window or a native API, so every plugin looks consistent, animates smoothly and can't harm your machine.
+Plugins **describe** their UI as a tree of components. The host **draws** it with native controls
+(SwiftUI on macOS). A plugin never touches the window or a native API, so every plugin looks
+consistent, animates smoothly and can't harm your machine.
 
-```text
-your plugin (TSX)  →  sandbox (QuickJS)  →  notcho-core (Rust)  →  native host (SwiftUI)
-                                                               →  simulator (any OS)
+```mermaid
+flowchart LR
+    P["Your plugin<br/>(TSX)"] -->|component tree| S["Sandbox<br/>(QuickJS)"]
+    S -->|validated tree| C["notcho-core<br/>(Rust)"]
+    C -->|state and render frames| M["macOS host<br/>(SwiftUI)"]
+    C -->|the same frames| W["Simulator<br/>(any OS)"]
+    M -->|pointer, keys, system events| C
+    W -->|events| C
 ```
 
-## Platforms
+- **notcho-core** makes every decision: the notch state machine, geometry, which plugin is shown,
+  permissions, storage and timers. It reaches the outside world only through small ports, so all
+  of it runs under test without a Mac.
+- **Hosts are thin.** They draw frames and report input. Their logic lives in `NotchoHostKit`, a
+  pure Swift package with full test coverage; only the native glue stays outside it.
+- **One package everywhere:** a `.notchoplugin` runs unchanged on every host.
+
+## Where it stands
+
+| Area                                           | State          | What's there                                                                                                                                         |
+| ---------------------------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Quality gates                                  | ✅ done        | Coverage, mutation, lint, format, licence-notice and benchmark gates, with their own self-tests and git hooks                                        |
+| Spikes                                         | ✅ done        | Click-through, full-screen detection, timers across sleep, QuickJS sandbox, Rust-to-Swift bindings, global hotkey ([ADRs](docs/adr/))                |
+| Protocol (`notcho-protocol`)                   | ✅ done        | Geometry, host events, state and render frames, components, tree validation, manifest v1, wire protocol, generated TypeScript types and JSON Schemas |
+| Core foundations (`notcho-core`)               | 🚧 in progress | Clock, timers, ids, logging, plugin storage, settings with migrations, host ports. Next: the core actor                                              |
+| State machine, presentation, sandbox, SDK, CLI | ⏳ planned     | Milestones M4 to M12                                                                                                                                 |
+| macOS host and simulator                       | ⏳ planned     | Milestones M11 and M13 to M16                                                                                                                        |
+| Focus sample app                               | ⏳ planned     | Milestone M17                                                                                                                                        |
+
+### Platforms (planned)
 
 |             | Run Notcho.app        | Develop plugins |
 | ----------- | --------------------- | --------------- |
-| macOS 14+   | ✅ 1.0                | ✅              |
-| Windows 10+ | 1.1 (floating island) | ✅ simulator    |
-| Linux       | 1.2 (floating island) | ✅ simulator    |
+| macOS 14+   | 1.0                   | 1.0             |
+| Windows 10+ | 1.1 (floating island) | 1.0, simulator  |
+| Linux       | 1.2 (floating island) | 1.0, simulator  |
 
-One `.notchoplugin` package runs on every host without changes.
+## Quality bar
 
-## Quick start (plugin developers)
+Everything is written test-first, and CI enforces it on macOS, Windows and Linux:
 
-You need [Bun](https://bun.sh) 1.1 or later.
-
-```bash
-bunx create-notcho-app my-plugin
-cd my-plugin
-bun install
-bun run dev        # notcho dev: opens the simulator with hot reload
-bun run test       # notcho test: runs your plugin in the real Notcho core
-bun run pack       # notcho pack: produces com.you.my-plugin-1.0.0.notchoplugin
-```
-
-Double-click the `.notchoplugin` file on a Mac with Notcho.app installed to install it.
-
-To try your plugin on the real notch while you work, turn on **Developer Mode** in Notcho.app's menu and run `notcho dev --app`.
-
-## Sample app: Focus
-
-[`examples/focus`](examples/focus) is a Pomodoro timer that shows most of the SDK: compact countdown beside the notch, expanded controls, an alert when the session ends, and persisted settings. It ships with Notcho.app.
-
-## Repository layout
-
-```text
-crates/      Rust: protocol, core, sandbox, Swift bindings, simulator server
-hosts/macos  Notcho.app (Swift, SwiftUI, AppKit)
-packages/    @notcho/sdk, @notcho/test, @notcho/cli, create-notcho-app
-apps/        simulator UI
-examples/    hello-notch, focus
-docs/        guides and reference
-```
+- **100 % line and branch coverage** for Rust, TypeScript and Swift. An exception needs a written
+  reason in [coverage-allowlist.md](coverage-allowlist.md).
+- **Mutation testing** with cargo-mutants and Stryker, at a score of 90 % or more.
+- **Ports and fakes:** core logic never calls the OS, the network or the clock directly, so tests
+  are fast and deterministic.
+- **Everything is formatted and linted**, with nothing excluded: Biome, rustfmt, clippy
+  `-D warnings`, swift-format, taplo, shellcheck, shfmt and actionlint.
+- **Benchmarks** fail CI when one regresses by more than 10 %.
 
 ## Building from source
 
-Requirements: Rust (pinned in `rust-toolchain.toml`, plus nightly for branch coverage), Bun 1.1+, Node LTS (runs Vitest), and for the Mac app Xcode 16+ on macOS 14+. The lint gates also need `taplo`, `shellcheck`, `shfmt` and `actionlint` on your `PATH` (macOS: `brew install taplo shellcheck shfmt actionlint`). `bun run mutation` also needs `cargo install --locked cargo-mutants`.
+Requirements: Rust (pinned in `rust-toolchain.toml`, plus nightly for branch coverage), Bun 1.1+,
+Node LTS (runs Vitest), and Xcode 16+ on macOS 14+ for the Swift package. The lint gates also need
+`taplo`, `shellcheck`, `shfmt` and `actionlint` on your `PATH` (macOS:
+`brew install taplo shellcheck shfmt actionlint`). `bun run mutation` also needs
+`cargo install --locked cargo-mutants`.
 
 ```bash
 bun install                # also installs the git hooks (staged-file lint, commit-message check)
@@ -90,26 +118,34 @@ bun run mutation           # Stryker + cargo-mutants; fails below a 90 % score (
 bun run bench-compare      # fails if a criterion benchmark regressed over 10 % against its baseline
 ```
 
-Building the SDK, CLI, simulator and Notcho.app (`bun run build`, `bun run macos:build`) arrives with their milestones.
+### Repository layout
+
+```text
+crates/notcho-protocol   shared types, wire protocol, generated TypeScript and JSON Schemas
+crates/notcho-core       the core: ports and adapters today, the actor next
+crates/notcho-sandbox    plugin sandbox (QuickJS), in M6
+crates/notcho-ffi        Swift bindings, with the macOS host
+crates/notcho-devserver  simulator server, in M11
+hosts/macos              NotchoHostKit (pure Swift logic); Notcho.app arrives in M13
+tooling/gates            the gates behind bun run test, coverage, check and mutation
+docs/adr                 architecture decisions
+```
 
 ## Contributing
 
-Everything is built test-first, with a 100 % line and branch coverage gate and SOLID rules (core logic depends on ports, never directly on the OS, QuickJS, the network or the clock). Read [CONTRIBUTING.md](CONTRIBUTING.md) and spec §3 before your first change. Work follows the OpenBoard project `NOT`, one ticket at a time (rules in [todo.md](todo.md)).
-
-Task statuses are updated only in OpenBoard (project `notchofw`, key `NOT`), never in a file in this repository. After every ticket, before the next one starts, there is a mandatory completion check: all tests written and passing, 100 % line and branch coverage, then a re-analysis for gaps (spec §3.5, [AGENTS.md](AGENTS.md)).
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and spec §3 before your first change. Work follows the
+OpenBoard project `NOT`, one ticket at a time. Every ticket ends with a completion check: all tests
+written and passing, 100 % coverage, checks and mutation passing, then a review for gaps
+([AGENTS.md](AGENTS.md), [todo.md](todo.md)). Commits follow Conventional Commits.
 
 ## Documentation
 
-- [Specification](spec.md)
-- Getting started: `docs/getting-started.md`
-- SDK reference: `docs/sdk.md`
-- Components: `docs/components.md`
-- Manifest and permissions: `docs/manifest.md`
-- Testing plugins: `docs/testing.md`
+- [Specification](spec.md): the full design
 - [Architecture decisions](docs/adr/)
 - [Contributing](CONTRIBUTING.md)
 
-The other `docs/` files don't exist yet. They're written as part of 1.0.0.
+Guides for plugin authors (getting started, SDK, components, manifest, testing) are written as part
+of 1.0.0.
 
 ## License
 
@@ -120,6 +156,10 @@ Licensed under either of
 
 at your option.
 
-Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in Notcho by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.
+Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in
+Notcho by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any
+additional terms or conditions.
 
-Third-party software that ships with Notcho is listed, with its licences, in [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). `bun run format` regenerates it, and `bun run check` fails when it is stale or a shipped dependency has no licence or a copyleft one.
+Third-party software that ships with Notcho is listed, with its licences, in
+[THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). `bun run format` regenerates it, and `bun run check`
+fails when it is stale or a shipped dependency has no licence or a copyleft one.
