@@ -7,3 +7,5 @@ coverage/
 .DS_Store
 .swiftpm/
 .stryker-tmp/
+website/.vitepress/dist/
+website/.vitepress/cache/

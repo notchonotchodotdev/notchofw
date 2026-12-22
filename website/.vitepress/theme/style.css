@@ -1,0 +1,64 @@
+:root {
+  --vp-c-brand-1: #6d4aff;
+  --vp-c-brand-2: #8466ff;
+  --vp-c-brand-3: #5a36f0;
+  --vp-c-brand-soft: rgba(109, 74, 255, 0.14);
+  --vp-home-hero-name-color: transparent;
+  --vp-home-hero-name-background: linear-gradient(120deg, #6d4aff 20%, #e0447c);
+}
+
+.dark {
+  --vp-c-brand-1: #a693ff;
+  --vp-c-brand-2: #8f78ff;
+  --vp-c-brand-3: #7a60ff;
+  --vp-c-brand-soft: rgba(166, 147, 255, 0.16);
+}
+
+.notch-section {
+  max-width: 960px;
+  margin: 0 auto;
+}
+
+/* A MacBook-style notch drawn in CSS: the placeholder until real screenshots exist. */
+.notch-preview {
+  position: relative;
+  margin: 24px 0;
+  border: 1px dashed var(--vp-c-divider);
+  border-radius: 16px;
+  padding: 72px 24px 32px;
+  text-align: center;
+  color: var(--vp-c-text-2);
+  background: var(--vp-c-bg-soft);
+}
+
+.notch-preview::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 50%;
+  width: 180px;
+  height: 32px;
+  transform: translateX(-50%);
+  border-radius: 0 0 16px 16px;
+  background: #000;
+}
+
+.flow {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin: 24px 0;
+}
+
+.flow span {
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 10px;
+  padding: 8px 14px;
+  background: var(--vp-c-bg-soft);
+  font-weight: 500;
+}
+
+.flow b {
+  color: var(--vp-c-brand-1);
+}
