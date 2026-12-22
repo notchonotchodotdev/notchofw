@@ -81,19 +81,16 @@ Requirements: Rust (pinned in `rust-toolchain.toml`, plus nightly for branch cov
 
 ```bash
 bun install                # also installs the git hooks (staged-file lint, commit-message check)
-bun run build              # Rust workspace, SDK, CLI, simulator
 bun run test               # every test suite
 bun run coverage           # fails below 100 % line + branch coverage
-bun run check              # lint, format, types, generated-type drift
+bun run check              # skipped tests, allowlist, types, lint, format, licence notices
 bun run format             # fix formatting (Biome, rustfmt, swift-format)
 bun run verify-gates       # self-tests for the gates and the git hooks
 bun run mutation           # Stryker + cargo-mutants; fails below a 90 % score (nightly in CI)
 bun run bench-compare      # fails if a criterion benchmark regressed over 10 % against its baseline
-
-# macOS app
-bun run macos:build        # builds the Rust static library, Swift bindings and Notch.app
-open hosts/macos/build/Notch.app
 ```
+
+Building the SDK, CLI, simulator and Notch.app (`bun run build`, `bun run macos:build`) arrives with their milestones.
 
 ## Contributing
 
