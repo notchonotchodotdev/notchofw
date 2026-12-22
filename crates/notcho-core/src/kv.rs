@@ -2,14 +2,16 @@
 //! flushed whole. `FileKvStore` writes atomically; `MemoryKvStore` is the fake for tests.
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
 use std::fmt;
-use std::fs::{self, File};
+use std::fs;
 use std::io::{self, Write};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
 use serde_json::Value;
+
+pub use crate::atomic::Writer;
+use crate::atomic::{replace, sibling};
 
 /// The file format's version (spec §21): `{ "schemaVersion": 1, "entries": { … } }`.
 pub const SCHEMA_VERSION: u64 = 1;
@@ -80,9 +82,6 @@ impl KvStore for MemoryKvStore {
     }
 }
 
-/// Writes the bytes into the temp file; the seam tests use to crash mid-write.
-pub type Writer = fn(&mut File, &[u8]) -> io::Result<()>;
-
 /// One JSON file. A flush writes `<path>.tmp` in the same directory, fsyncs it and renames it over
 /// `<path>`, so a crash leaves the old or the new snapshot, never a mix. A corrupt file is moved
 /// to `<path>.corrupt`. Flushes through one instance are serialised; use one instance per file.
@@ -105,12 +104,6 @@ impl FileKvStore {
             flushing: Mutex::new(()),
         }
     }
-
-    fn sibling(&self, suffix: &str) -> PathBuf {
-        let mut name = OsString::from(self.path.as_os_str());
-        name.push(suffix);
-        name.into()
-    }
 }
 
 impl KvStore for FileKvStore {
@@ -130,7 +123,7 @@ impl KvStore for FileKvStore {
                 Some(newer) => return Err(KvError::UnsupportedVersion(newer)),
             },
         };
-        let backup = self.sibling(".corrupt");
+        let backup = sibling(&self.path, ".corrupt");
         fs::rename(&self.path, &backup)?;
         Err(KvError::Corrupt { backup, reason })
     }
@@ -139,13 +132,7 @@ impl KvStore for FileKvStore {
         let file = serde_json::json!({ "schemaVersion": SCHEMA_VERSION, "entries": entries });
         let bytes = serde_json::to_vec(&file).expect("string keys and JSON values serialise");
         let _serial = self.flushing.lock().unwrap_or_else(PoisonError::into_inner);
-        fs::create_dir_all(self.path.parent().unwrap_or(Path::new("")))?;
-        let temp = self.sibling(".tmp");
-        let mut file = File::create(&temp)?;
-        (self.write)(&mut file, &bytes)?;
-        file.sync_all()?;
-        drop(file);
-        fs::rename(&temp, &self.path)?;
+        replace(&self.path, &bytes, self.write)?;
         Ok(())
     }
 }

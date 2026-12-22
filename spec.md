@@ -1006,6 +1006,7 @@ Benchmarks for tree validation and frame throughput run in CI on every pull requ
 - Unknown components and props are dropped (§10.2).
 - `engines.notcho` is checked at install and at load. `build.abi` is checked at load.
 - Persisted settings and storage carry a schema version and are migrated forward.
+- Settings are one JSON file, `{ "schemaVersion": N, …settings }`; a file without a version is v0. Loading migrates it forward one step per version and never writes; the next save writes the current version. Fields this build doesn't know are kept. A file from a newer version is used read-only, with a warning, and never overwritten. A corrupt file is moved to `<file>.corrupt`, the user is warned, and the defaults apply.
 - Deprecations are announced at least one minor version before removal in 2.0.
 
 ---
