@@ -176,3 +176,80 @@ fn the_whole_frame_is_limited_to_256_kb() {
     assert_eq!(e.path, "frame");
     assert!(e.message.contains("262144 bytes"), "{e}");
 }
+
+// ---- sequencing (§5.1 rule 4) -------------------------------------------------------------------
+
+mod sequencing {
+    use std::collections::BTreeMap;
+
+    use notcho_protocol::frame::{Animation, FrameGate, RenderFrame, Seq, Sequencer, StateFrame};
+    use notcho_protocol::geometry::{DisplayId, Rect};
+    use notcho_protocol::state::NotchState;
+
+    fn state(seq: u64, display: &str) -> StateFrame {
+        StateFrame {
+            seq: Seq::new(seq),
+            state: NotchState::Idle,
+            display: DisplayId::new(display).unwrap(),
+            frame: Rect::new(0.0, 0.0, 10.0, 10.0).unwrap(),
+            animation: Animation::None,
+        }
+    }
+
+    fn render(seq: u64, plugin: &str) -> RenderFrame {
+        RenderFrame {
+            seq: Seq::new(seq),
+            plugin: plugin.to_owned(),
+            revision: 0,
+            slots: BTreeMap::new(),
+        }
+    }
+
+    #[test]
+    fn the_sequencer_numbers_frames_from_one_upwards() {
+        let mut seq = Sequencer::default();
+        assert_eq!(
+            [seq.stamp(), seq.stamp(), seq.stamp()],
+            [Seq::new(1), Seq::new(2), Seq::new(3)]
+        );
+    }
+
+    #[test]
+    fn the_first_frame_of_each_stream_is_accepted_whatever_its_seq() {
+        let mut gate = FrameGate::default();
+        assert!(gate.accept_state(&state(0, "a")));
+        assert!(gate.accept_state(&state(9, "b")));
+        assert!(gate.accept_render(&render(5, "p")));
+    }
+
+    #[test]
+    fn stale_and_duplicate_frames_are_dropped() {
+        let mut gate = FrameGate::default();
+        assert!(gate.accept_state(&state(5, "a")));
+        assert!(!gate.accept_state(&state(5, "a")), "a duplicate");
+        assert!(!gate.accept_state(&state(3, "a")), "out of order");
+        assert!(gate.accept_state(&state(6, "a")));
+        assert!(
+            !gate.accept_state(&state(5, "a")),
+            "older than the last applied"
+        );
+
+        assert!(gate.accept_render(&render(7, "p")));
+        assert!(!gate.accept_render(&render(7, "p")));
+        assert!(!gate.accept_render(&render(2, "p")));
+        assert!(gate.accept_render(&render(8, "p")));
+    }
+
+    #[test]
+    fn streams_are_independent() {
+        // One counter numbers every frame, so another stream's newer frame must not hide this one.
+        let mut gate = FrameGate::default();
+        assert!(gate.accept_render(&render(10, "p")));
+        assert!(gate.accept_render(&render(4, "q")), "another plugin");
+        assert!(
+            gate.accept_state(&state(3, "a")),
+            "a state frame is its own stream"
+        );
+        assert!(gate.accept_state(&state(2, "b")), "another display");
+    }
+}

@@ -1,7 +1,7 @@
 //! Frames the core sends to hosts (spec §5.3 rule 4, §8, §10.1). Every frame carries a sequence
 //! number; a host drops a frame that is not newer than the last one it applied.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -48,6 +48,57 @@ impl Seq {
 
     pub fn is_newer_than(self, other: Self) -> bool {
         self > other
+    }
+}
+
+/// Numbers the frames the core sends (§5.1 rule 4): one counter for state and render frames
+/// alike, starting at 1.
+#[derive(Debug, Default)]
+pub struct Sequencer(Seq);
+
+impl Sequencer {
+    /// The next frame's number.
+    pub fn stamp(&mut self) -> Seq {
+        self.0 = self.0.next();
+        self.0
+    }
+}
+
+/// For hosts: drops a frame unless it is newer than the last one applied in its stream. State
+/// frames are a stream per display and render frames a stream per plugin, so a newer frame in one
+/// stream never hides another's. The first frame of a stream is always applied.
+#[derive(Debug, Default)]
+pub struct FrameGate {
+    states: HashMap<DisplayId, Seq>,
+    renders: HashMap<String, Seq>,
+}
+
+impl FrameGate {
+    /// Whether to apply `frame`; if so, it becomes its display's last applied frame.
+    pub fn accept_state(&mut self, frame: &StateFrame) -> bool {
+        newer(&mut self.states, &frame.display, frame.seq)
+    }
+
+    /// Whether to apply `frame`; if so, it becomes its plugin's last applied frame.
+    pub fn accept_render(&mut self, frame: &RenderFrame) -> bool {
+        newer(&mut self.renders, &frame.plugin, frame.seq)
+    }
+}
+
+fn newer<K>(last: &mut HashMap<K, Seq>, key: &K, seq: Seq) -> bool
+where
+    K: Eq + std::hash::Hash + Clone,
+{
+    match last.get_mut(key) {
+        Some(applied) if !seq.is_newer_than(*applied) => false,
+        Some(applied) => {
+            *applied = seq;
+            true
+        }
+        None => {
+            last.insert(key.clone(), seq);
+            true
+        }
     }
 }
 
