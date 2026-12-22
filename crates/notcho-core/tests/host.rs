@@ -1,0 +1,181 @@
+//! The host ports (spec §6): calls are fire-and-forget, replies come back as `HostEvent`s. The
+//! recording fake logs every call across all ports in order, and replies only when told to.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use notcho_core::host::{
+    ClipboardPort, HostCall, HostNotice, Notifier, PermissionPrompter, Presenter, RecordingHost,
+    Severity, UrlOpener,
+};
+use notcho_protocol::event::{HostEvent, RequestId};
+use notcho_protocol::frame::{Animation, RenderFrame, Seq, StateFrame};
+use notcho_protocol::geometry::{DisplayId, Rect};
+use notcho_protocol::permission::{Permission, PermissionDecision, PermissionRequest};
+use notcho_protocol::state::NotchState;
+
+fn state_frame() -> StateFrame {
+    StateFrame {
+        seq: Seq::new(1),
+        state: NotchState::Idle,
+        display: DisplayId::new("built-in").unwrap(),
+        frame: Rect::new(10.0, 0.0, 200.0, 32.0).unwrap(),
+        animation: Animation::None,
+    }
+}
+
+fn render_frame() -> RenderFrame {
+    RenderFrame {
+        seq: Seq::new(2),
+        plugin: "com.example.focus".to_owned(),
+        revision: 7,
+        slots: BTreeMap::new(),
+    }
+}
+
+fn prompt() -> PermissionRequest {
+    PermissionRequest {
+        id: RequestId(9),
+        plugin: "com.example.focus".to_owned(),
+        permissions: vec![Permission::ClipboardRead],
+    }
+}
+
+fn notice() -> HostNotice {
+    HostNotice {
+        severity: Severity::Warning,
+        plugin: None,
+        message: "settings are read-only".to_owned(),
+    }
+}
+
+#[test]
+fn the_fake_records_calls_across_ports_in_order() {
+    let host = Arc::new(RecordingHost::new());
+    let presenter: Arc<dyn Presenter> = host.clone();
+    let clipboard: Arc<dyn ClipboardPort> = host.clone();
+    let opener: Arc<dyn UrlOpener> = host.clone();
+    let prompter: Arc<dyn PermissionPrompter> = host.clone();
+    let notifier: Arc<dyn Notifier> = host.clone();
+
+    clipboard.write_text("copied".to_owned());
+    presenter.apply_state(state_frame());
+    notifier.notify(notice());
+    clipboard.read_text(RequestId(3));
+    presenter.render(render_frame());
+    opener.open("https://notchonotcho.dev".to_owned());
+    prompter.prompt(prompt());
+
+    assert_eq!(
+        host.calls(),
+        vec![
+            HostCall::WriteText("copied".to_owned()),
+            HostCall::ApplyState(state_frame()),
+            HostCall::Notify(notice()),
+            HostCall::ReadText(RequestId(3)),
+            HostCall::Render(render_frame()),
+            HostCall::Open("https://notchonotcho.dev".to_owned()),
+            HostCall::Prompt(prompt()),
+        ]
+    );
+}
+
+#[test]
+fn the_default_fake_records_requests_and_never_answers_them() {
+    // There is no hook to answer with: requests stay pending, to drive timeout handling.
+    let host = RecordingHost::default();
+    host.read_text(RequestId(1));
+    host.prompt(prompt());
+    assert_eq!(
+        host.calls(),
+        vec![HostCall::ReadText(RequestId(1)), HostCall::Prompt(prompt())]
+    );
+}
+
+#[test]
+fn a_replying_fake_hands_each_call_to_its_hook_after_recording_it() {
+    let replies: Arc<Mutex<Vec<HostEvent>>> = Arc::default();
+    let sink = Arc::clone(&replies);
+    let host = Arc::new(RecordingHost::replying(move |call| match call {
+        HostCall::ReadText(id) => sink.lock().unwrap().push(HostEvent::ClipboardText {
+            request_id: *id,
+            text: Some("pasted".to_owned()),
+        }),
+        HostCall::Prompt(request) => {
+            sink.lock()
+                .unwrap()
+                .push(HostEvent::PermissionDecision(PermissionDecision {
+                    request_id: request.id,
+                    granted: request.permissions.clone(),
+                }))
+        }
+        _ => {}
+    }));
+
+    host.write_text("ignored".to_owned());
+    host.read_text(RequestId(4));
+    host.prompt(prompt());
+
+    assert_eq!(
+        *replies.lock().unwrap(),
+        vec![
+            HostEvent::ClipboardText {
+                request_id: RequestId(4),
+                text: Some("pasted".to_owned()),
+            },
+            HostEvent::PermissionDecision(PermissionDecision {
+                request_id: RequestId(9),
+                granted: vec![Permission::ClipboardRead],
+            }),
+        ]
+    );
+    assert_eq!(host.calls().len(), 3);
+}
+
+#[test]
+fn a_hook_may_call_back_into_the_fake() {
+    let host: Arc<RecordingHost> = Arc::new_cyclic(|weak: &std::sync::Weak<RecordingHost>| {
+        let weak = weak.clone();
+        RecordingHost::replying(move |call| {
+            if let (HostCall::ReadText(_), Some(host)) = (call, weak.upgrade()) {
+                assert_eq!(
+                    host.calls().len(),
+                    1,
+                    "the call is recorded before the hook"
+                );
+                host.write_text("from the hook".to_owned());
+            }
+        })
+    });
+    host.read_text(RequestId(1));
+    assert_eq!(
+        host.calls(),
+        vec![
+            HostCall::ReadText(RequestId(1)),
+            HostCall::WriteText("from the hook".to_owned()),
+        ]
+    );
+}
+
+#[test]
+fn ports_are_usable_from_other_threads() {
+    let host = Arc::new(RecordingHost::new());
+    let threads: Vec<_> = (0..4)
+        .map(|i| {
+            let notifier: Arc<dyn Notifier> = host.clone();
+            std::thread::spawn(move || {
+                for j in 0..25 {
+                    notifier.notify(HostNotice {
+                        severity: Severity::Info,
+                        plugin: Some(format!("p{i}")),
+                        message: j.to_string(),
+                    });
+                }
+            })
+        })
+        .collect();
+    for thread in threads {
+        thread.join().unwrap();
+    }
+    assert_eq!(host.calls().len(), 100);
+}

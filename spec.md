@@ -240,6 +240,8 @@ pub trait Notifier: Send + Sync {                  // install results, errors sh
 }
 ```
 
+A `HostNotice` is `{ severity: Info | Warning | Error, plugin: Option<String>, message }`. The recording fake logs every call to every port in one ordered list; by default it never answers, so requests stay pending and timeouts can be tested.
+
 The host pushes everything else into the core:
 
 ```rust

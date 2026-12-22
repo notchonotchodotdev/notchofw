@@ -2,6 +2,7 @@
 
 mod atomic;
 pub mod clock;
+pub mod host;
 pub mod ids;
 pub mod kv;
 pub mod log;
