@@ -1,13 +1,15 @@
 //! Component registry (spec §10.4, §10.5): typed props parsed from a plugin's JSON.
 
 use notch_protocol::component::{
-    Align, ButtonVariant, Color, Component, DateStyle, Direction, IconName, ImageFit, ImageSrc,
-    Justify, OverlayAlign, TextStyle, TextWeight,
+    Align, ButtonVariant, Color, Component, DateStyle, Direction, HandlerId, IconName, ImageFit,
+    ImageSrc, Justify, OverlayAlign, TextStyle, TextWeight,
 };
 use serde_json::{Value, json};
 
 fn parse(kind: &str, props: Value) -> Component {
-    Component::parse(kind, props).unwrap_or_else(|e| panic!("{kind} should parse: {e}"))
+    Component::parse(kind, props)
+        .unwrap_or_else(|e| panic!("{kind} should parse: {e}"))
+        .component
 }
 
 fn rejects(kind: &str, props: Value) -> String {
@@ -30,18 +32,12 @@ fn every_component_parses_with_only_its_required_props() {
         ("DateText", json!({ "style": "clock" })),
         ("Icon", json!({ "name": "timer" })),
         ("Image", json!({ "src": "img/a.png" })),
-        ("Button", json!({ "label": "Go", "onPress": "h1" })),
-        (
-            "Toggle",
-            json!({ "value": true, "label": "Wi-Fi", "onChange": "h1" }),
-        ),
-        (
-            "Slider",
-            json!({ "value": 0.5, "min": 0, "max": 1, "onChange": "h1" }),
-        ),
+        ("Button", json!({ "label": "Go" })),
+        ("Toggle", json!({ "value": true, "label": "Wi-Fi" })),
+        ("Slider", json!({ "value": 0.5, "min": 0, "max": 1 })),
         ("ProgressBar", json!({ "value": 0.25 })),
         ("ProgressRing", json!({ "value": 0.25 })),
-        ("TextField", json!({ "value": "", "onChange": "h1" })),
+        ("TextField", json!({ "value": "" })),
         ("List", json!({})),
     ];
     assert_eq!(
@@ -88,7 +84,7 @@ fn defaults_are_applied() {
         (i.width, i.height, i.fit, i.radius),
         (None, None, ImageFit::Contain, 0.0)
     );
-    let Component::Button(b) = parse("Button", json!({ "icon": "play", "onPress": "h" })) else {
+    let Component::Button(b) = parse("Button", json!({ "icon": "play" })) else {
         unreachable!()
     };
     assert_eq!((b.variant, b.label), (ButtonVariant::Secondary, None));
@@ -100,13 +96,10 @@ fn defaults_are_applied() {
         unreachable!()
     };
     assert_eq!((r.value, r.size, r.line_width), (None, 20.0, 3.0));
-    let Component::Slider(s) = parse(
-        "Slider",
-        json!({ "value": 1, "min": 0, "max": 2, "onChange": "h" }),
-    ) else {
+    let Component::Slider(s) = parse("Slider", json!({ "value": 1, "min": 0, "max": 2 })) else {
         unreachable!()
     };
-    assert_eq!((s.step, s.on_commit.as_ref()), (None, None));
+    assert_eq!(s.step, None);
 }
 
 #[test]
@@ -170,7 +163,7 @@ fn all_props_are_read_in_camel_case() {
     );
     let Component::Button(b) = parse(
         "Button",
-        json!({ "label": "Go", "icon": "play", "variant": "destructive", "onPress": "h1", "accessibilityLabel": "Start" }),
+        json!({ "label": "Go", "icon": "play", "variant": "destructive", "accessibilityLabel": "Start" }),
     ) else {
         unreachable!()
     };
@@ -179,44 +172,26 @@ fn all_props_are_read_in_camel_case() {
             b.label.as_deref(),
             b.icon.as_ref().map(IconName::as_str),
             b.variant,
-            b.on_press.as_str(),
             b.accessibility_label.as_deref()
         ),
         (
             Some("Go"),
             Some("play"),
             ButtonVariant::Destructive,
-            "h1",
             Some("Start")
         )
     );
-    let Component::Toggle(t) = parse(
-        "Toggle",
-        json!({ "value": false, "label": "x", "onChange": "h2" }),
-    ) else {
+    let Component::Toggle(t) = parse("Toggle", json!({ "value": false, "label": "x" })) else {
         unreachable!()
     };
-    assert_eq!(
-        (t.value, t.label.as_str(), t.on_change.as_str()),
-        (false, "x", "h2")
-    );
+    assert_eq!((t.value, t.label.as_str()), (false, "x"));
     let Component::Slider(s) = parse(
         "Slider",
-        json!({ "value": 3, "min": 1, "max": 5, "step": 0.5, "onChange": "c", "onCommit": "d" }),
+        json!({ "value": 3, "min": 1, "max": 5, "step": 0.5 }),
     ) else {
         unreachable!()
     };
-    assert_eq!(
-        (
-            s.value,
-            s.min,
-            s.max,
-            s.step,
-            s.on_change.as_str(),
-            s.on_commit.map(|h| h.as_str().to_owned())
-        ),
-        (3.0, 1.0, 5.0, Some(0.5), "c", Some("d".into()))
-    );
+    assert_eq!((s.value, s.min, s.max, s.step), (3.0, 1.0, 5.0, Some(0.5)));
     let Component::ProgressRing(r) = parse(
         "ProgressRing",
         json!({ "value": 1, "size": 30, "lineWidth": 4, "color": "#fff" }),
@@ -227,20 +202,14 @@ fn all_props_are_read_in_camel_case() {
         (r.value, r.size, r.line_width, r.color),
         (Some(1.0), 30.0, 4.0, Some(Color::Hex("#fff".into())))
     );
-    let Component::TextField(f) = parse(
-        "TextField",
-        json!({ "value": "a", "placeholder": "Name", "onChange": "c", "onSubmit": "s" }),
-    ) else {
+    let Component::TextField(f) =
+        parse("TextField", json!({ "value": "a", "placeholder": "Name" }))
+    else {
         unreachable!()
     };
     assert_eq!(
-        (
-            f.value.as_str(),
-            f.placeholder.as_deref(),
-            f.on_change.as_str(),
-            f.on_submit.map(|h| h.as_str().to_owned())
-        ),
-        ("a", Some("Name"), "c", Some("s".into()))
+        (f.value.as_str(), f.placeholder.as_deref()),
+        ("a", Some("Name"))
     );
     let Component::ProgressBar(p) = parse("ProgressBar", json!({ "value": 0, "color": "accent" }))
     else {
@@ -261,9 +230,24 @@ fn an_unknown_component_is_rejected() {
 }
 
 #[test]
-fn an_unknown_prop_is_rejected() {
-    let e = rejects("Text", json!({ "value": "x", "colour": "red" }));
-    assert!(e.contains("colour"), "{e}");
+fn an_unknown_prop_is_skipped_and_reported() {
+    // A newer SDK may send props this version doesn't know (§10.2): keep the node, list the prop.
+    let parsed = Component::parse(
+        "Text",
+        json!({ "value": "x", "colour": "red", "shadow": { "x": 1 } }),
+    )
+    .unwrap();
+    assert_eq!(parsed.unknown_props, ["colour", "shadow"]);
+    let Component::Text(t) = parsed.component else {
+        unreachable!()
+    };
+    assert_eq!(t.value, "x");
+    assert!(
+        Component::parse("Divider", json!({}))
+            .unwrap()
+            .unknown_props
+            .is_empty()
+    );
 }
 
 #[test]
@@ -283,10 +267,7 @@ fn each_enum_prop_rejects_an_unknown_value() {
         ("Text", json!({ "value": "x", "weight": "black" })),
         ("DateText", json!({ "style": "calendar" })),
         ("Image", json!({ "src": "a.png", "fit": "stretch" })),
-        (
-            "Button",
-            json!({ "label": "x", "variant": "link", "onPress": "h" }),
-        ),
+        ("Button", json!({ "label": "x", "variant": "link" })),
         ("Text", json!({ "value": "x", "style": "Body" })),
     ];
     for (kind, props) in cases {
@@ -341,20 +322,14 @@ fn every_enum_value_is_accepted() {
         parse("Image", json!({ "src": "a.png", "fit": v }));
     }
     for v in ["primary", "secondary", "plain", "destructive"] {
-        parse(
-            "Button",
-            json!({ "label": "x", "variant": v, "onPress": "h" }),
-        );
+        parse("Button", json!({ "label": "x", "variant": v }));
     }
 }
 
 #[test]
 fn a_wrong_type_is_rejected() {
     rejects("Text", json!({ "value": 5 }));
-    rejects(
-        "Toggle",
-        json!({ "value": "yes", "label": "x", "onChange": "h" }),
-    );
+    rejects("Toggle", json!({ "value": "yes", "label": "x" }));
     rejects("Stack", json!({ "spacing": "8" }));
 }
 
@@ -364,10 +339,9 @@ fn required_props_are_required() {
     rejects("Icon", json!({}));
     rejects("Image", json!({}));
     rejects("DateText", json!({}));
-    rejects("Button", json!({ "label": "x" }));
-    rejects("Toggle", json!({ "value": true, "onChange": "h" }));
-    rejects("Slider", json!({ "value": 0, "min": 0, "onChange": "h" }));
-    rejects("TextField", json!({ "value": "" }));
+    rejects("Toggle", json!({ "value": true }));
+    rejects("Slider", json!({ "value": 0, "min": 0 }));
+    rejects("TextField", json!({}));
 }
 
 // ---- Numbers ----------------------------------------------------------------------------------------
@@ -397,7 +371,7 @@ fn progress_value_must_be_between_zero_and_one_or_null() {
 #[test]
 fn slider_range_and_step_are_checked() {
     let slider = |value: f64, min: f64, max: f64, step: Option<f64>| {
-        let mut p = json!({ "value": value, "min": min, "max": max, "onChange": "h" });
+        let mut p = json!({ "value": value, "min": min, "max": max });
         if let Some(s) = step {
             p["step"] = json!(s);
         }
@@ -521,7 +495,7 @@ fn icon_names_come_from_the_curated_set() {
     }
     let e = rejects("Icon", json!({ "name": "unicorn" }));
     assert!(e.contains("unicorn"), "{e}");
-    rejects("Button", json!({ "icon": "unicorn", "onPress": "h" }));
+    rejects("Button", json!({ "icon": "unicorn" }));
 }
 
 // ---- Images -----------------------------------------------------------------------------------------
@@ -584,18 +558,40 @@ fn date_text_needs_a_date_unless_it_is_a_clock() {
 
 #[test]
 fn button_needs_a_label_or_an_icon() {
-    let e = rejects("Button", json!({ "onPress": "h" }));
+    let e = rejects("Button", json!({}));
     assert!(e.contains("label"), "{e}");
-    parse("Button", json!({ "icon": "play", "onPress": "h" }));
+    parse("Button", json!({ "icon": "play" }));
 }
 
 #[test]
 fn handler_ids_must_not_be_blank() {
-    rejects("Button", json!({ "label": "x", "onPress": "" }));
-    rejects(
-        "Toggle",
-        json!({ "value": true, "label": "x", "onChange": " " }),
-    );
+    assert!(HandlerId::try_from(String::new()).is_err());
+    assert!(HandlerId::try_from(" ".to_owned()).is_err());
+    let id = HandlerId::try_from("h7".to_owned()).unwrap();
+    assert_eq!(id.as_str(), "h7");
+    assert_eq!(serde_json::to_value(&id).unwrap(), json!("h7"));
+    assert!(serde_json::from_value::<HandlerId>(json!("")).is_err());
+}
+
+#[test]
+fn handlers_live_on_the_node_and_only_interactive_components_take_them() {
+    let expected = [
+        ("Button", &["onPress"][..]),
+        ("Toggle", &["onChange"][..]),
+        ("Slider", &["onChange", "onCommit"][..]),
+        ("TextField", &["onChange", "onSubmit"][..]),
+    ];
+    for name in Component::NAMES {
+        let want = expected
+            .iter()
+            .find(|(n, _)| n == name)
+            .map_or(&[][..], |(_, h)| *h);
+        assert_eq!(Component::handler_names(name), want, "{name}");
+    }
+    assert!(Component::handler_names("Marquee").is_empty());
+    // A handler written as a prop is not a prop: it is skipped and reported.
+    let parsed = Component::parse("Button", json!({ "label": "x", "onPress": "h1" })).unwrap();
+    assert_eq!(parsed.unknown_props, ["onPress"]);
 }
 
 // ---- Slots and accessibility ------------------------------------------------------------------------
@@ -616,33 +612,33 @@ fn expanded_only_components() {
 #[test]
 fn accessibility_label_only_on_interactive_components() {
     for (kind, props) in [
-        ("Button", json!({ "label": "x", "onPress": "h" })),
-        (
-            "Toggle",
-            json!({ "value": true, "label": "x", "onChange": "h" }),
-        ),
-        (
-            "Slider",
-            json!({ "value": 0, "min": 0, "max": 1, "onChange": "h" }),
-        ),
-        ("TextField", json!({ "value": "", "onChange": "h" })),
+        ("Button", json!({ "label": "x" })),
+        ("Toggle", json!({ "value": true, "label": "x" })),
+        ("Slider", json!({ "value": 0, "min": 0, "max": 1 })),
+        ("TextField", json!({ "value": "" })),
     ] {
         let mut p = props;
         p["accessibilityLabel"] = json!("label");
         p["accessibilityHidden"] = json!(true);
         parse(kind, p);
     }
-    rejects("Text", json!({ "value": "x", "accessibilityLabel": "y" }));
+    let parsed =
+        Component::parse("Text", json!({ "value": "x", "accessibilityLabel": "y" })).unwrap();
+    assert_eq!(
+        parsed.unknown_props,
+        ["accessibilityLabel"],
+        "not interactive, so not a Text prop"
+    );
     for name in Component::NAMES {
         let base = match *name {
             "Text" => json!({ "value": "x" }),
             "DateText" => json!({ "style": "clock" }),
             "Icon" => json!({ "name": "timer" }),
             "Image" => json!({ "src": "a.png" }),
-            "Button" => json!({ "label": "x", "onPress": "h" }),
-            "Toggle" => json!({ "value": true, "label": "x", "onChange": "h" }),
-            "Slider" => json!({ "value": 0, "min": 0, "max": 1, "onChange": "h" }),
-            "TextField" => json!({ "value": "", "onChange": "h" }),
+            "Button" => json!({ "label": "x" }),
+            "Toggle" => json!({ "value": true, "label": "x" }),
+            "Slider" => json!({ "value": 0, "min": 0, "max": 1 }),
+            "TextField" => json!({ "value": "" }),
             _ => json!({}),
         };
         let mut p = base;
@@ -659,26 +655,20 @@ fn components_round_trip_through_json() {
         ("Icon", json!({ "name": "timer" })),
         ("Image", json!({ "src": "img/a.png" })),
         ("Image", json!({ "src": "https://example.com/a.png" })),
-        ("Button", json!({ "icon": "play", "onPress": "h1" })),
+        ("Button", json!({ "icon": "play" })),
         ("Stack", json!({ "direction": "row", "spacing": 4 })),
         ("Overlay", json!({ "align": "bottomEnd" })),
         ("Spacer", json!({ "minLength": 2 })),
         ("Divider", json!({})),
         ("DateText", json!({ "date": 5, "style": "relative" })),
-        (
-            "Toggle",
-            json!({ "value": true, "label": "x", "onChange": "h" }),
-        ),
+        ("Toggle", json!({ "value": true, "label": "x" })),
         (
             "Slider",
-            json!({ "value": 1, "min": 0, "max": 2, "step": 1, "onChange": "h", "onCommit": "c" }),
+            json!({ "value": 1, "min": 0, "max": 2, "step": 1 }),
         ),
         ("ProgressBar", json!({})),
         ("ProgressRing", json!({ "value": 0.5 })),
-        (
-            "TextField",
-            json!({ "value": "", "placeholder": "p", "onChange": "h" }),
-        ),
+        ("TextField", json!({ "value": "", "placeholder": "p" })),
         ("List", json!({ "accessibilityHidden": true })),
     ];
     assert!(
@@ -694,7 +684,9 @@ fn components_round_trip_through_json() {
         let wire = serde_json::to_value(&c).unwrap();
         assert_eq!(wire["type"], kind);
         assert_eq!(
-            Component::parse(kind, wire["props"].clone()).unwrap(),
+            Component::parse(kind, wire["props"].clone())
+                .unwrap()
+                .component,
             c,
             "{kind}"
         );

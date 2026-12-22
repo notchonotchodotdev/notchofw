@@ -511,8 +511,8 @@ Prop values (defaults in bold; every prop is optional unless listed as required 
 - `Button.variant`: `primary` | **`secondary`** | `plain` | `destructive`. A button needs a `label`, an `icon` or both.
 - `Slider`: `min` < `max`; `step` > 0 (continuous when absent); `value` within `min`…`max`.
 - Colour names: `primary`, `secondary`, `tertiary`, `accent`, `red`, `orange`, `yellow`, `green`, `mint`, `teal`, `cyan`, `blue`, `indigo`, `purple`, `pink`, `brown`, `gray`, `white`, `black`.
-- Handlers (`onPress`, `onChange`, …) are non-blank ids that the JSX runtime puts in place of functions.
-- Unknown components, unknown props and unknown values are errors, never ignored.
+- Handlers are not props: they go in the node's `handlers` map (§10.1) as non-blank ids that the JSX runtime puts in place of functions. `Button` takes `onPress`; `Toggle` `onChange`; `Slider` `onChange` and `onCommit`; `TextField` `onChange` and `onSubmit`. Other components take none.
+- An unknown value for a known prop is an error. Unknown components and props are dropped with a dev warning (§10.2).
 
 Rules for specific components:
 

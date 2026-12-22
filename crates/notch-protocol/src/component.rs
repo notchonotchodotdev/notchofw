@@ -6,7 +6,7 @@ use std::num::NonZeroU32;
 
 use serde::de::{Deserializer, Error as _};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
+use serde_json::Value;
 
 /// Why a component's props were refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -472,7 +472,7 @@ pub enum ButtonVariant {
 // ---- Props --------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct StackProps {
     #[serde(default)]
     pub direction: Direction,
@@ -487,7 +487,7 @@ pub struct StackProps {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct OverlayProps {
     #[serde(default)]
     pub align: OverlayAlign,
@@ -496,7 +496,7 @@ pub struct OverlayProps {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct SpacerProps {
     #[serde(
         default,
@@ -510,14 +510,14 @@ pub struct SpacerProps {
 
 /// For components with no props of their own: `Divider` and `List`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct PlainProps {
     #[serde(default)]
     pub accessibility_hidden: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TextProps {
     pub value: String,
     #[serde(default)]
@@ -533,7 +533,7 @@ pub struct TextProps {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct DateTextProps {
     /// Epoch milliseconds; required by every style except `clock`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -550,7 +550,7 @@ const fn default_icon_size() -> f64 {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct IconProps {
     pub name: IconName,
     #[serde(default = "default_icon_size", deserialize_with = "positive")]
@@ -562,7 +562,7 @@ pub struct IconProps {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ImageProps {
     pub src: ImageSrc,
     #[serde(
@@ -586,7 +586,7 @@ pub struct ImageProps {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ButtonProps {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub label: Option<String>,
@@ -594,7 +594,6 @@ pub struct ButtonProps {
     pub icon: Option<IconName>,
     #[serde(default)]
     pub variant: ButtonVariant,
-    pub on_press: HandlerId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accessibility_label: Option<String>,
     #[serde(default)]
@@ -602,11 +601,10 @@ pub struct ButtonProps {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ToggleProps {
     pub value: bool,
     pub label: String,
-    pub on_change: HandlerId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accessibility_label: Option<String>,
     #[serde(default)]
@@ -614,7 +612,7 @@ pub struct ToggleProps {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct SliderProps {
     pub value: f64,
     pub min: f64,
@@ -622,9 +620,6 @@ pub struct SliderProps {
     /// `None` for a continuous slider.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub step: Option<f64>,
-    pub on_change: HandlerId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on_commit: Option<HandlerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accessibility_label: Option<String>,
     #[serde(default)]
@@ -632,7 +627,7 @@ pub struct SliderProps {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ProgressBarProps {
     /// 0 to 1, or `None` (null or missing) for indeterminate.
     #[serde(default, deserialize_with = "opt_unit")]
@@ -652,7 +647,7 @@ const fn default_line_width() -> f64 {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct ProgressRingProps {
     #[serde(default, deserialize_with = "opt_unit")]
     pub value: Option<f64>,
@@ -667,25 +662,29 @@ pub struct ProgressRingProps {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
 pub struct TextFieldProps {
     pub value: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub placeholder: Option<String>,
-    pub on_change: HandlerId,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub on_submit: Option<HandlerId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub accessibility_label: Option<String>,
     #[serde(default)]
     pub accessibility_hidden: bool,
 }
 
+/// A parsed component, and the props it ignored.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Parsed {
+    pub component: Component,
+    pub unknown_props: Vec<String>,
+}
+
 // ---- Registry -----------------------------------------------------------------------------------
 
 /// Declares every component once: its props type and whether it is limited to the expanded slot.
 macro_rules! registry {
-    ($($name:ident($props:ty), expanded_only: $expanded:literal;)*) => {
+    ($($name:ident($props:ty), expanded_only: $expanded:literal, handlers: [$($handler:literal),*];)*) => {
         #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
         #[serde(tag = "type", content = "props")]
         pub enum Component {
@@ -708,6 +707,24 @@ macro_rules! registry {
                 }
             }
 
+            /// Deserialize `props` as the props of `kind`, calling `on_unknown` with the path of each
+            /// prop that was skipped; `None` when `kind` is not a component.
+            fn deserialize_props(kind: &str, props: Value, on_unknown: impl FnMut(serde_ignored::Path)) -> Option<Result<Self, serde_json::Error>> {
+                match kind {
+                    $(stringify!($name) => Some(serde_ignored::deserialize(props, on_unknown).map(Self::$name)),)*
+                    _ => None,
+                }
+            }
+
+            /// The handlers a node of this component may carry in its `handlers` map (§10.1); empty for
+            /// non-interactive components.
+            pub fn handler_names(name: &str) -> &'static [&'static str] {
+                match name {
+                    $(stringify!($name) => &[$($handler),*],)*
+                    _ => &[],
+                }
+            }
+
             /// Components that may not appear in the compact slots (spec §10.5).
             pub fn is_expanded_only(name: &str) -> bool {
                 match name {
@@ -720,40 +737,43 @@ macro_rules! registry {
 }
 
 registry! {
-    Stack(StackProps), expanded_only: false;
-    Overlay(OverlayProps), expanded_only: false;
-    Spacer(SpacerProps), expanded_only: false;
-    Divider(PlainProps), expanded_only: true;
-    Text(TextProps), expanded_only: false;
-    DateText(DateTextProps), expanded_only: false;
-    Icon(IconProps), expanded_only: false;
-    Image(ImageProps), expanded_only: false;
-    Button(ButtonProps), expanded_only: true;
-    Toggle(ToggleProps), expanded_only: true;
-    Slider(SliderProps), expanded_only: true;
-    ProgressBar(ProgressBarProps), expanded_only: false;
-    ProgressRing(ProgressRingProps), expanded_only: false;
-    TextField(TextFieldProps), expanded_only: true;
-    List(PlainProps), expanded_only: true;
+    Stack(StackProps), expanded_only: false, handlers: [];
+    Overlay(OverlayProps), expanded_only: false, handlers: [];
+    Spacer(SpacerProps), expanded_only: false, handlers: [];
+    Divider(PlainProps), expanded_only: true, handlers: [];
+    Text(TextProps), expanded_only: false, handlers: [];
+    DateText(DateTextProps), expanded_only: false, handlers: [];
+    Icon(IconProps), expanded_only: false, handlers: [];
+    Image(ImageProps), expanded_only: false, handlers: [];
+    Button(ButtonProps), expanded_only: true, handlers: ["onPress"];
+    Toggle(ToggleProps), expanded_only: true, handlers: ["onChange"];
+    Slider(SliderProps), expanded_only: true, handlers: ["onChange", "onCommit"];
+    ProgressBar(ProgressBarProps), expanded_only: false, handlers: [];
+    ProgressRing(ProgressRingProps), expanded_only: false, handlers: [];
+    TextField(TextFieldProps), expanded_only: true, handlers: ["onChange", "onSubmit"];
+    List(PlainProps), expanded_only: true, handlers: [];
 }
 
 impl Component {
-    /// Parse a plugin's props for the component `kind`, checking every rule.
-    pub fn parse(kind: &str, props: Value) -> Result<Self, PropsError> {
+    /// Parse a plugin's props for the component `kind`, checking every rule. Props this version
+    /// doesn't know (from a newer SDK) are skipped and listed in `unknown_props` (§10.2).
+    pub fn parse(kind: &str, props: Value) -> Result<Parsed, PropsError> {
         let error = |message: String| PropsError {
             component: kind.into(),
             message,
         };
-        if !Self::NAMES.contains(&kind) {
-            return Err(error(format!("unknown component `{kind}`")));
-        }
         if !props.is_object() {
             return Err(error("props must be an object".into()));
         }
-        let component: Self = serde_json::from_value(json!({ "type": kind, "props": props }))
+        let mut unknown = Vec::new();
+        let component = Self::deserialize_props(kind, props, |path| unknown.push(path.to_string()))
+            .ok_or_else(|| error(format!("unknown component `{kind}`")))?
             .map_err(|e| error(e.to_string()))?;
         component.check().map_err(error)?;
-        Ok(component)
+        Ok(Parsed {
+            component,
+            unknown_props: unknown,
+        })
     }
 
     /// Rules that span more than one prop.
