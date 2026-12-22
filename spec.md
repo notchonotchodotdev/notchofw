@@ -818,7 +818,7 @@ cancel                cancel an in-flight request by id
 - The panel covers the largest possible expanded frame. The visible notch is a SwiftUI shape inside it.
 - Click-through: the panel ignores mouse events everywhere outside the current shape. It ignores them by default. Global and local `mouseMoved`/`leftMouseDragged` monitors drive both click-through and hover: `NotchHostKit` decides from the pointer and the shape the notch is moving to, and the adapter flips `ignoresMouseEvents` only when the answer changes. The decision runs again whenever the shape changes. Transparent pixels and a hit-test override both block clicks to the windows underneath ([ADR 0002](docs/adr/0002-click-through-with-a-global-mouse-monitor.md)). Fast move-and-click sequences are tested.
 - Keyboard: the panel becomes key only when opened by the hotkey, when the user clicks inside it, or when a `TextField` is focused.
-- Global hotkey via Carbon `RegisterEventHotKey`, which works in the App Sandbox without Accessibility permission. The default is `⌃⌥N`. It's configurable, and conflicts are reported.
+- Global hotkey via Carbon `RegisterEventHotKey`, which works in the App Sandbox without Accessibility permission. The default is `⌃⌥N`. It's configurable: a combination needs `⌃` or `⌘` (alone or with `⌥`/`⇧`), or a function key. Conflicts are reported from our own registrations and from the system's enabled shortcuts (`CopySymbolicHotKeys`); other apps' hotkeys can't be detected ([ADR 0007](docs/adr/0007-global-hotkey-with-carbon-in-the-sandbox.md)).
 - An optional setting hides the notch from screen recordings and screen sharing.
 
 ### 15.3 Geometry
