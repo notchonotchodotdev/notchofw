@@ -8,3 +8,4 @@ pub mod manifest;
 pub mod permission;
 pub mod state;
 pub mod tree;
+pub mod wire;

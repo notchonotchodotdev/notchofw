@@ -1,0 +1,214 @@
+//! The wire protocol over WebSocket or stdio (spec §14.2): envelopes, `hello` negotiation and
+//! request ids.
+
+use notcho_protocol::wire::{
+    Envelope, InFlight, Incoming, MAX_MESSAGE_BYTES, MessageType, WireError, negotiate,
+};
+use serde_json::json;
+
+fn parse(text: &str) -> Result<Incoming, WireError> {
+    Envelope::parse(text)
+}
+
+fn message(value: serde_json::Value) -> Envelope {
+    match parse(&value.to_string()) {
+        Ok(Incoming::Message(e)) => e,
+        other => panic!("{value} should parse, got {other:?}"),
+    }
+}
+
+// ---- hello --------------------------------------------------------------------------------------
+
+#[test]
+fn the_highest_common_version_wins() {
+    assert_eq!(negotiate(&[1, 2, 3], &[2, 3, 4]), Ok(3));
+    assert_eq!(negotiate(&[1], &[1]), Ok(1));
+    assert_eq!(
+        negotiate(&[3, 1, 2], &[2, 1]),
+        Ok(2),
+        "order doesn't matter"
+    );
+}
+
+#[test]
+fn no_common_version_closes_the_connection() {
+    let e = negotiate(&[1], &[2, 3]).unwrap_err();
+    assert_eq!(
+        e,
+        WireError::NoCommonVersion {
+            ours: vec![1],
+            theirs: vec![2, 3]
+        }
+    );
+    assert!(e.closes_connection());
+    assert_eq!(e.code(), "no-common-version");
+    assert!(
+        e.to_string().contains("[1]") && e.to_string().contains("[2, 3]"),
+        "{e}"
+    );
+    assert!(negotiate(&[1], &[]).is_err());
+}
+
+// ---- Envelopes ----------------------------------------------------------------------------------
+
+#[test]
+fn an_envelope_carries_its_type_id_and_payload() {
+    let e = message(
+        json!({ "v": 1, "id": "r1", "type": "test.advanceTime", "payload": { "ms": 500 } }),
+    );
+    assert_eq!(e.v, 1);
+    assert_eq!(e.id.as_deref(), Some("r1"));
+    assert_eq!(e.kind, MessageType::Test("advanceTime".into()));
+    assert_eq!(e.payload, json!({ "ms": 500 }));
+}
+
+#[test]
+fn every_known_type_parses() {
+    let cases = [
+        ("hello", MessageType::Hello),
+        ("host.event", MessageType::HostEvent),
+        ("state.frame", MessageType::StateFrame),
+        ("render.frame", MessageType::RenderFrame),
+        ("plugin.loaded", MessageType::PluginLoaded),
+        ("plugin.unloaded", MessageType::PluginUnloaded),
+        ("plugin.error", MessageType::PluginError),
+        ("plugin.log", MessageType::PluginLog),
+        ("error", MessageType::Error),
+    ];
+    for (name, kind) in cases {
+        let e = message(json!({ "v": 1, "type": name, "payload": null }));
+        assert_eq!(e.kind, kind);
+        assert_eq!(e.kind.name(), name);
+    }
+    for (name, kind) in [
+        ("dev.load", MessageType::DevLoad),
+        ("cancel", MessageType::Cancel),
+    ] {
+        let e = message(json!({ "v": 1, "id": "x", "type": name, "payload": null }));
+        assert_eq!((e.kind.name(), e.kind), (name.to_string(), kind));
+    }
+    assert_eq!(MessageType::Test("grant".into()).name(), "test.grant");
+}
+
+#[test]
+fn a_missing_payload_is_null() {
+    assert_eq!(
+        message(json!({ "v": 1, "type": "hello" })).payload,
+        json!(null)
+    );
+}
+
+#[test]
+fn an_unknown_type_is_ignored() {
+    assert_eq!(
+        parse(&json!({ "v": 1, "type": "plugin.teleport", "payload": {} }).to_string()),
+        Ok(Incoming::Ignored("plugin.teleport".into()))
+    );
+}
+
+#[test]
+fn malformed_json_closes_the_connection() {
+    for bad in ["", "{", "not json", r#"{"v":1,"type":"hello""#] {
+        let e = parse(bad).unwrap_err();
+        assert!(matches!(e, WireError::Malformed(_)), "{bad}: {e:?}");
+        assert!(e.closes_connection());
+        assert_eq!(e.code(), "malformed");
+        assert!(e.to_string().starts_with("malformed message: "), "{e}");
+    }
+}
+
+#[test]
+fn a_badly_shaped_envelope_is_malformed() {
+    for bad in [
+        json!([]),
+        json!({ "type": "hello" }),
+        json!({ "v": "1", "type": "hello" }),
+        json!({ "v": 1 }),
+        json!({ "v": 1, "type": 5 }),
+        json!({ "v": 1, "type": "hello", "id": 7 }),
+    ] {
+        assert!(
+            matches!(parse(&bad.to_string()), Err(WireError::Malformed(_))),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn a_message_over_4_mb_is_rejected_without_closing() {
+    assert_eq!(MAX_MESSAGE_BYTES, 4 * 1024 * 1024);
+    let base = json!({ "v": 1, "type": "hello" }).to_string();
+    let exact = format!("{base}{}", " ".repeat(MAX_MESSAGE_BYTES - base.len()));
+    assert!(parse(&exact).is_ok());
+    let e = parse(&format!("{exact} ")).unwrap_err();
+    assert_eq!(e, WireError::TooLarge(MAX_MESSAGE_BYTES + 1));
+    assert!(!e.closes_connection());
+    assert_eq!(e.code(), "too-large");
+    assert!(e.to_string().contains("4194305"), "{e}");
+}
+
+#[test]
+fn an_unsupported_envelope_version_is_rejected() {
+    let e = parse(&json!({ "v": 2, "type": "hello" }).to_string()).unwrap_err();
+    assert_eq!(e, WireError::UnsupportedVersion(2));
+    assert!(!e.closes_connection());
+    assert_eq!(e.code(), "unsupported-version");
+    assert!(e.to_string().contains("version 2"), "{e}");
+}
+
+#[test]
+fn a_request_without_an_id_is_rejected() {
+    for kind in ["dev.load", "test.advanceTime", "cancel"] {
+        let e = parse(&json!({ "v": 1, "type": kind, "payload": {} }).to_string()).unwrap_err();
+        assert_eq!(e, WireError::MissingId(kind.into()));
+        assert!(!e.closes_connection());
+        assert_eq!(e.code(), "missing-id");
+        assert!(e.to_string().contains(kind), "{e}");
+    }
+}
+
+// ---- Request ids --------------------------------------------------------------------------------
+
+#[test]
+fn a_response_finishes_its_request() {
+    let mut in_flight = InFlight::default();
+    in_flight.start("r1").unwrap();
+    assert!(in_flight.is_open("r1"));
+    assert_eq!(in_flight.finish("r1"), Ok(()));
+    assert!(!in_flight.is_open("r1"));
+}
+
+#[test]
+fn a_response_to_an_unknown_id_is_an_error() {
+    let mut in_flight = InFlight::default();
+    let e = in_flight.finish("nope").unwrap_err();
+    assert_eq!(e, WireError::UnknownRequest("nope".into()));
+    assert!(!e.closes_connection());
+    assert_eq!(e.code(), "unknown-request");
+    assert!(e.to_string().contains("`nope`"), "{e}");
+}
+
+#[test]
+fn an_id_in_flight_cannot_be_reused() {
+    let mut in_flight = InFlight::default();
+    in_flight.start("r1").unwrap();
+    let e = in_flight.start("r1").unwrap_err();
+    assert_eq!(e, WireError::DuplicateId("r1".into()));
+    assert_eq!(e.code(), "duplicate-id");
+    assert!(e.to_string().contains("already in flight"), "{e}");
+    in_flight.finish("r1").unwrap();
+    assert!(in_flight.start("r1").is_ok(), "free again once finished");
+}
+
+#[test]
+fn cancel_for_a_finished_request_does_nothing() {
+    let mut in_flight = InFlight::default();
+    in_flight.start("r1").unwrap();
+    assert!(in_flight.cancel("r1"), "cancelled while in flight");
+    assert!(!in_flight.is_open("r1"));
+    assert!(
+        !in_flight.cancel("r1"),
+        "already finished: nothing to cancel"
+    );
+    assert!(!in_flight.cancel("never"));
+}

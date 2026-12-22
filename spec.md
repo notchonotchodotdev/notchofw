@@ -822,6 +822,8 @@ cancel                cancel an in-flight request by id
 - Requests time out after 5 s by default.
 - Messages over 4 MB are rejected. Malformed JSON closes the connection with an error.
 - Unknown message types are logged and ignored.
+- `dev.load`, `test.*` and `cancel` need an `id` (for `cancel`, the id of the request to cancel); an id may not be reused while its request is in flight. Cancelling a finished request does nothing.
+- Other bad messages are answered with `error` and the connection stays open. Codes: `too-large`, `unsupported-version`, `missing-id`, `unknown-request`, `duplicate-id`; `malformed` and `no-common-version` also close it.
 
 ---
 
