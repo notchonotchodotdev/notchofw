@@ -129,3 +129,32 @@ jobs:
 
       - name: Fail on a regression over 10 % (95 % confidence interval)
         run: bun run bench-compare
+
+  # Every commit of a pull request must pass the commit-msg hook's check (Conventional Commits).
+  commits:
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      - name: Lint commit messages
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          msg=$(mktemp)
+          status=0
+          for sha in $(git rev-list --no-merges "$BASE_SHA..$HEAD_SHA"); do
+            git log --format=%B -n1 "$sha" > "$msg"
+            echo "::group::$sha"
+            node tooling/gates/src/bin.ts commit-msg "$msg" || status=1
+            echo "::endgroup::"
+          done
+          exit "$status"
