@@ -1,0 +1,94 @@
+[
+  {
+    "call": "onLoad",
+    "args": [
+      {
+        "plugin": {
+          "id": "dev.notcho.parity",
+          "version": "1.0.0"
+        },
+        "hostVersion": "1.0.0",
+        "platform": "macos",
+        "features": ["haptics"],
+        "generation": 2,
+        "storage": null,
+        "state": "expanded",
+        "display": {
+          "id": "built-in",
+          "bounds": {
+            "x": 0,
+            "y": 0,
+            "width": 1512,
+            "height": 982
+          },
+          "scale": 2,
+          "notch": {
+            "x": 656,
+            "y": 0,
+            "width": 200,
+            "height": 32
+          },
+          "menuBarHeight": 32,
+          "isBuiltin": true
+        }
+      }
+    ]
+  },
+  {
+    "wait": 1
+  },
+  {
+    "press": "inc"
+  },
+  {
+    "wait": 1
+  },
+  {
+    "press": "both"
+  },
+  {
+    "wait": 1
+  },
+  {
+    "press": "copy"
+  },
+  {
+    "reply": {
+      "ok": null
+    }
+  },
+  {
+    "wait": 1
+  },
+  {
+    "press": "copy"
+  },
+  {
+    "reply": {
+      "error": {
+        "name": "PermissionDeniedError",
+        "message": "the user said no"
+      }
+    }
+  },
+  {
+    "wait": 1
+  },
+  {
+    "call": "onStateChange",
+    "args": ["compact"]
+  },
+  {
+    "wait": 1
+  },
+  {
+    "press": "deeper"
+  },
+  {
+    "wait": 1
+  },
+  {
+    "call": "onUnload",
+    "args": []
+  }
+]

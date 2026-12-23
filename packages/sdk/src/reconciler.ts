@@ -133,7 +133,9 @@ function flatten(child: Child, at = ""): [string, Leaf][] {
 /** Renders `child` as the children of `parent`, matching them to its previous children by key, else position. */
 function reconcile(parent: Instance, child: Child, where: string, ids: HandlerIds): Node[] {
   const next = new Map<string, Instance>();
-  const nodes = flatten(child).flatMap(([at, leaf]) => {
+  const nodes: Node[] = [];
+  // A loop, not flatMap: each level of the tree costs stack, and the sandbox's holds about 500 frames (§13.2).
+  for (const [at, leaf] of flatten(child)) {
     if (typeof leaf !== "object") {
       throw new Error(`The text ${JSON.stringify(leaf)} in <${where}> must be inside <Text>, e.g. <Text>${leaf}</Text>.`);
     }
@@ -142,8 +144,8 @@ function reconcile(parent: Instance, child: Child, where: string, ids: HandlerId
     const old = parent.children.get(id);
     const instance = old?.type === leaf.type ? old : mount(leaf.type, parent.root);
     next.set(id, instance);
-    return renderElement(instance, leaf, ids);
-  });
+    nodes.push(...renderElement(instance, leaf, ids));
+  }
   for (const [id, old] of parent.children) if (next.get(id) !== old) unmount(old);
   parent.children = next;
   return nodes;

@@ -1,0 +1,84 @@
+// The runtime-parity plugin (T-714): bundled with the SDK, it runs in QuickJS and in Node, driven by steps.json, and
+// both must send the same frames and calls. It touches each part of the runtime: load info, the first frame, events,
+// stores, batching, timers, host calls (resolved and rejected), notch state, format helpers and a deep tree.
+import {
+  Button,
+  type Child,
+  clipboard,
+  definePlugin,
+  format,
+  PermissionDeniedError,
+  Stack,
+  store,
+  Text,
+  useEffect,
+  useNotchState,
+  useState,
+  useStore,
+} from "@notcho/sdk";
+
+/** Levels below the root `Stack`: with the root and the bottom `Text`, the deepest tree the core accepts (32, §10.2). */
+const DEEPEST_VALID = 30;
+/**
+ * A tree of 60: about twice as deep, and near the most the bridge can send (a frame is a JSON snapshot of at most 128
+ * levels, and each tree level is a node and its children array). The reconciler's stack per level must leave room.
+ */
+const HEADROOM = 58;
+
+const clicks = store(0);
+const depth = store(DEEPEST_VALID);
+let loadedWith = "";
+
+/** One `Stack` per level, each inside its own component, so every level costs a component and a node. */
+function Level({ below }: { below: number }): Child {
+  return below === 0 ? (
+    <Text>bottom</Text>
+  ) : (
+    <Stack>
+      <Level below={below - 1} />
+    </Stack>
+  );
+}
+
+function Expanded(): Child {
+  const count = useStore(clicks);
+  const levels = useStore(depth);
+  const state = useNotchState();
+  const [a, setA] = useState(0);
+  const [b, setB] = useState(0);
+  const [ticked, setTicked] = useState(false);
+  const [copied, setCopied] = useState("not yet");
+  useEffect(() => {
+    const timer = setTimeout(() => setTicked(true), 10);
+    return () => clearTimeout(timer);
+  }, []);
+  const copy = () =>
+    clipboard.writeText("hi").then(
+      () => setCopied("ok"),
+      (error: Error) => setCopied(`${error.name} ${error instanceof PermissionDeniedError}`),
+    );
+  return (
+    <Stack>
+      <Text>{`${loadedWith}; clicks ${count}; a ${a} b ${b}; ticked ${ticked}; copied ${copied}; ${state}`}</Text>
+      <Text format={format.number(0.25, { style: "percent" })} />
+      <Button label="inc" onPress={() => clicks.set((n) => n + 1)} />
+      <Button
+        label="both"
+        onPress={() => {
+          setA(a + 1);
+          setB(b + 1);
+        }}
+      />
+      <Button label="copy" onPress={copy} />
+      <Button label="deeper" onPress={() => depth.set(HEADROOM)} />
+      <Level below={levels} />
+    </Stack>
+  );
+}
+
+export default definePlugin({
+  expanded: Expanded,
+  onLoad(ctx) {
+    loadedWith = `${ctx.plugin.id} ${ctx.platform} ${ctx.hostVersion} haptics ${ctx.supports("haptics")}`;
+  },
+});
