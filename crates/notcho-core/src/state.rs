@@ -68,7 +68,8 @@ pub enum Event {
     Hotkey,
     /// The presentation manager granted the visible plugin an alert for this long (§9.4).
     Alert(Duration),
-    /// The named plugin crashed, unloaded or was disabled.
+    /// The named plugin crashed, unloaded or was disabled. The context describes the world after:
+    /// `has_pages` counts only the pages left.
     PluginGone(String),
     System(SystemEvent),
 }
@@ -254,17 +255,14 @@ pub fn transition(notch: Notch, event: &Event, context: &Context) -> (Notch, Vec
             },
             Event::Elapsed(Timer::Alert),
         ) => collapse(),
-        (
-            Expanding {
-                opened_by: OpenedBy::Alert,
-                ..
-            }
-            | Expanded {
-                opened_by: OpenedBy::Alert,
-                ..
-            },
-            Event::PluginGone(plugin),
-        ) if context.visible_plugin == Some(plugin.as_str()) => collapse(),
+        // A user panel moves on to the next page, which the presentation manager shows; an alert
+        // panel belongs to its plugin, so it collapses even with pages left (§8.3 rules).
+        (Expanding { opened_by, .. } | Expanded { opened_by, .. }, Event::PluginGone(plugin))
+            if context.visible_plugin == Some(plugin.as_str())
+                && (opened_by == OpenedBy::Alert || !context.has_pages) =>
+        {
+            collapse()
+        }
         // An alert panel waits for its duration instead (§8.3 rules).
         (
             Expanded {

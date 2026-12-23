@@ -775,6 +775,99 @@ fn the_alert_plugin_going_away_mid_alert_collapses() {
     }
 }
 
+// ---- Visible plugin crashes (T-409) -------------------------------------------------------------
+
+/// The context once the visible plugin has gone, with no page left.
+fn last_page_gone() -> Context<'static> {
+    Context {
+        has_pages: false,
+        ..context()
+    }
+}
+
+/// Every user-opened panel, focused or not, still animating or settled.
+fn user_panels() -> Vec<NotchState> {
+    [false, true]
+        .into_iter()
+        .flat_map(|focused| {
+            let opened_by = OpenedBy::User;
+            [
+                NotchState::Expanding { opened_by, focused },
+                NotchState::Expanded { opened_by, focused },
+            ]
+        })
+        .collect()
+}
+
+#[test]
+fn the_visible_plugin_going_away_keeps_a_user_panel_open_on_the_next_page() {
+    for state in user_panels() {
+        for pointer_inside in [false, true] {
+            let (next, effects) = transition(
+                at(state, pointer_inside),
+                &Event::PluginGone(VISIBLE.into()),
+                &context(),
+            );
+            assert_eq!(next, at(state, pointer_inside), "{state:?}");
+            assert_eq!(effects, [], "{state:?}");
+        }
+    }
+}
+
+#[test]
+fn the_last_page_going_away_collapses_a_user_panel() {
+    for state in user_panels() {
+        let (next, effects) = transition(
+            at(state, true),
+            &Event::PluginGone(VISIBLE.into()),
+            &last_page_gone(),
+        );
+        assert_eq!(next, at(NotchState::Collapsing, true), "{state:?}");
+        assert_eq!(effects, collapse(), "{state:?}");
+    }
+}
+
+#[test]
+fn the_alert_plugin_going_away_collapses_even_with_pages_left_or_none() {
+    for context in [context(), last_page_gone()] {
+        let (next, effects) = transition(
+            at(ALERT, true),
+            &Event::PluginGone(VISIBLE.into()),
+            &context,
+        );
+        assert_eq!(next, at(NotchState::Collapsing, true));
+        assert_eq!(effects, collapse());
+    }
+}
+
+/// A compact owner that isn't the visible page: the presentation manager clears its compact slots
+/// (§9.3); the machine's state doesn't depend on who owns them.
+#[test]
+fn a_compact_owner_that_is_not_visible_going_away_changes_nothing() {
+    for state in [NotchState::Idle, NotchState::Peek, HOVERED, FOCUSED] {
+        for context in [context(), last_page_gone()] {
+            let (next, effects) = transition(
+                at(state, true),
+                &Event::PluginGone("compact.owner".into()),
+                &context,
+            );
+            assert_eq!(next, at(state, true), "{state:?}");
+            assert_eq!(effects, [], "{state:?}");
+        }
+    }
+}
+
+#[test]
+fn the_compact_owner_that_is_also_visible_going_away_is_the_visible_plugin_going_away() {
+    let (next, effects) = transition(
+        at(HOVERED, false),
+        &Event::PluginGone(VISIBLE.into()),
+        &last_page_gone(),
+    );
+    assert_eq!(next, at(NotchState::Collapsing, false));
+    assert_eq!(effects, collapse());
+}
+
 #[test]
 fn an_alert_while_the_panel_is_open_or_hidden_changes_nothing() {
     for state in [NotchState::Hidden, HOVERED, ALERT, NotchState::Collapsing] {
