@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 use std::io::Read;
 
+use notcho_protocol::manifest::WINDOWS_DEVICE_NAMES;
 use unicode_normalization::UnicodeNormalization;
 
 pub use memory::MemoryArchive;
@@ -26,40 +27,6 @@ const SOURCE_MAP: &str = "index.js.map";
 const ASSETS: &str = "assets";
 /// The image formats `Image` shows (spec §10.5).
 const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
-
-/// The device names Windows reserves in every folder.
-const WINDOWS_DEVICES: [&str; 30] = [
-    "con",
-    "prn",
-    "aux",
-    "nul",
-    "conin$",
-    "conout$",
-    "com1",
-    "com2",
-    "com3",
-    "com4",
-    "com5",
-    "com6",
-    "com7",
-    "com8",
-    "com9",
-    "com\u{b9}",
-    "com\u{b2}",
-    "com\u{b3}",
-    "lpt1",
-    "lpt2",
-    "lpt3",
-    "lpt4",
-    "lpt5",
-    "lpt6",
-    "lpt7",
-    "lpt8",
-    "lpt9",
-    "lpt\u{b9}",
-    "lpt\u{b2}",
-    "lpt\u{b3}",
-];
 
 /// How each archive format we refuse to nest starts, at `offset`.
 const ARCHIVE_SIGNATURES: [(usize, &[u8]); 10] = [
@@ -322,7 +289,7 @@ fn is_safe(path: &str) -> bool {
 /// (`con.png`, `COM1`), or a name ending in `.` or a space.
 fn is_windows_reserved(part: &str) -> bool {
     let stem = part.split('.').next().unwrap_or(part).trim_end();
-    part.ends_with(['.', ' ']) || WINDOWS_DEVICES.contains(&stem.to_lowercase().as_str())
+    part.ends_with(['.', ' ']) || WINDOWS_DEVICE_NAMES.contains(&stem.to_lowercase().as_str())
 }
 
 /// Whether a package may hold an entry of `kind` at `path` (spec §12.1).

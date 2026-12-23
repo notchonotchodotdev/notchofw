@@ -5,6 +5,7 @@ use notcho_core::package::{
     ArchiveError, Entry, EntryKind, MemoryArchive, Package, PackageArchive, PackageError,
     read_package,
 };
+use notcho_protocol::manifest::WINDOWS_DEVICE_NAMES;
 
 const MANIFEST: &[u8] = br#"{"id":"com.example.focus"}"#;
 const CODE: &[u8] = b"export default {};";
@@ -121,6 +122,25 @@ fn windows_reserved_names_are_refused_in_any_case_and_with_any_extension() {
     let mut archive = archive_with(&[]);
     archive.push(Entry::directory("assets/aux/"), b"");
     assert_eq!(read(archive), unsafe_path("assets/aux/"));
+}
+
+#[test]
+fn every_device_name_the_manifest_refuses_is_refused_in_a_path() {
+    // One list for the plugin id and the package paths (spec §12.1, §12.2).
+    for device in WINDOWS_DEVICE_NAMES {
+        let upper = device.to_uppercase();
+        for name in [
+            format!("assets/{device}.png"),
+            format!("assets/{upper}.png"),
+            format!("assets/{device}/a.png"),
+        ] {
+            assert_eq!(
+                read(archive_with(&[(&name, b"x")])),
+                unsafe_path(&name),
+                "{name:?}"
+            );
+        }
+    }
 }
 
 #[test]
