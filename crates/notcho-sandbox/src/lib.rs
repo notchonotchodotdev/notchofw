@@ -9,6 +9,7 @@ mod fake;
 mod port;
 mod quickjs;
 mod timers;
+mod web;
 
 pub use cpu::{CpuClock, Strikes, ThreadCpuClock};
 pub use fake::{FakeEngine, FakeJob};

@@ -9,9 +9,11 @@ fn load_quickjs(bundle: &str) -> Result<(), JobError> {
     load(&QuickJsEngine::new(), bundle).1
 }
 
-/// The ES2023 built-ins QuickJS-NG provides, plus `queueMicrotask` and the timers. The other
-/// §11.6 globals (`console`, `fetch` and the rest) arrive with T-607 and T-608.
+/// The ES2023 built-ins QuickJS-NG provides, plus `queueMicrotask`, the timers and the web APIs of
+/// T-607. `console` arrives with T-608, and `fetch`, `Request` and `Response` with the network.
 const GLOBALS: &[&str] = &[
+    "AbortController",
+    "AbortSignal",
     "AggregateError",
     "Array",
     "ArrayBuffer",
@@ -28,6 +30,7 @@ const GLOBALS: &[&str] = &[
     "Float32Array",
     "Float64Array",
     "Function",
+    "Headers",
     "Infinity",
     "Int16Array",
     "Int32Array",
@@ -49,8 +52,12 @@ const GLOBALS: &[&str] = &[
     "String",
     "Symbol",
     "SyntaxError",
+    "TextDecoder",
+    "TextEncoder",
     "TypeError",
     "URIError",
+    "URL",
+    "URLSearchParams",
     "Uint16Array",
     "Uint32Array",
     "Uint8Array",
@@ -58,8 +65,11 @@ const GLOBALS: &[&str] = &[
     "WeakMap",
     "WeakRef",
     "WeakSet",
+    "atob",
+    "btoa",
     "clearInterval",
     "clearTimeout",
+    "crypto",
     "decodeURI",
     "decodeURIComponent",
     "encodeURI",
@@ -73,6 +83,7 @@ const GLOBALS: &[&str] = &[
     "queueMicrotask",
     "setInterval",
     "setTimeout",
+    "structuredClone",
     "undefined",
     "unescape",
 ];

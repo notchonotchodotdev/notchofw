@@ -21,6 +21,7 @@ use crate::bridge::{self, Bridge};
 use crate::cpu::{CpuClock, ThreadCpuClock};
 use crate::port::{Answered, Done, HostError, JobError, Outbound, Outbox, Sandbox, ScriptEngine};
 use crate::timers::{Callback, Timers};
+use crate::web;
 
 /// Every intrinsic except `Eval` (no compiler, so no `eval` or `new Function`), `Performance` and
 /// `DOMException`, which spec §11.6 leaves out.
@@ -313,21 +314,22 @@ impl Plugin {
         runtime.set_max_stack_size(STACK_LIMIT);
         let budget = Rc::new(Budget {
             cpu,
-            started: Cell::new(Duration::ZERO),
+            started: Cell::new(None),
             spent: Cell::new(false),
         });
         runtime.set_interrupt_handler(Some(Box::new({
             let budget = Rc::clone(&budget);
             move || budget.check()
         })));
-        let bytecode = compile(&runtime, bundle)?;
+        let web = compile(&runtime, web::NAME, web::SOURCE)?;
+        let bytecode = compile(&runtime, BUNDLE, bundle)?;
         let context =
             Context::custom::<SandboxIntrinsics>(&runtime).map_err(|_| JobError::OutOfMemory)?;
         let timers = Rc::new(Timers::new(clock));
-        let definition = budget.run(|| {
-            context.with(|ctx| {
-                restrict_globals(&ctx).map_err(|_| threw(&ctx))?;
-                timers.install(&ctx).map_err(|_| threw(&ctx))?;
+        let definition = context.with(|ctx| {
+            // The sandbox's own setup runs outside any job, so it can't be interrupted.
+            set_up(&ctx, &timers, &web).map_err(|_| threw(&ctx))?;
+            budget.run(|| {
                 // SAFETY: `compile` just wrote these bytes in this runtime; bytecode from a package or
                 // from disk is never loaded (ADR 0005).
                 let module =
@@ -513,10 +515,12 @@ impl Plugin {
 
 /// One job's CPU budget, checked by the runtime's interrupt handler. QuickJS polls the handler
 /// between bytecode instructions and in callbacks, so the job and the microtasks it drains are
-/// covered, and its "interrupted" error can't be caught (ADR 0005).
+/// covered, and its "interrupted" error can't be caught (ADR 0005). Outside a job (the sandbox's
+/// own setup) nothing is interrupted.
 struct Budget {
     cpu: Arc<dyn CpuClock>,
-    started: Cell<Duration>,
+    /// When the running job started, in thread CPU time; `None` between jobs.
+    started: Cell<Option<Duration>>,
     spent: Cell<bool>,
 }
 
@@ -524,8 +528,9 @@ impl Budget {
     /// Runs `job` under a fresh budget.
     fn run<T>(&self, job: impl FnOnce() -> Result<T, JobError>) -> Result<T, JobError> {
         self.spent.set(false);
-        self.started.set(self.cpu.thread_time());
+        self.started.set(Some(self.cpu.thread_time()));
         let outcome = job();
+        self.started.set(None);
         if self.spent.get() {
             return Err(JobError::Interrupted);
         }
@@ -534,8 +539,13 @@ impl Budget {
 
     /// The interrupt handler: whether the running job has used up its budget.
     fn check(&self) -> bool {
-        let spent = self.cpu.thread_time().saturating_sub(self.started.get()) > CPU_BUDGET;
-        self.spent.set(self.spent.get() || spent);
+        let Some(started) = self.started.get() else {
+            return false;
+        };
+        let spent = self.cpu.thread_time().saturating_sub(started) > CPU_BUDGET;
+        if spent {
+            self.spent.set(true);
+        }
         spent
     }
 }
@@ -556,13 +566,29 @@ fn restrict_globals(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
 
 /// Compiles `bundle` to module bytecode in a throwaway context that has a compiler. Plugin code
 /// never runs there (ADR 0005).
-fn compile(runtime: &Runtime, bundle: &str) -> Result<Vec<u8>, JobError> {
+fn compile(runtime: &Runtime, name: &str, source: &str) -> Result<Vec<u8>, JobError> {
     let compiler = Context::full(runtime).map_err(|_| JobError::OutOfMemory)?;
     compiler.with(|ctx| {
-        Module::declare(ctx.clone(), BUNDLE, bundle)
+        Module::declare(ctx.clone(), name, source)
             .and_then(|module| module.write(rquickjs::WriteOptions::default()))
             .map_err(|_| threw(&ctx))
     })
+}
+
+/// Gives a new context exactly the §11.6 globals: deletes the rest, then adds the timers and the web
+/// globals (`web.js`, compiled to `web`).
+fn set_up(ctx: &Ctx<'_>, timers: &Rc<Timers>, web: &[u8]) -> rquickjs::Result<()> {
+    restrict_globals(ctx)?;
+    timers.install(ctx)?;
+    install_web(ctx, web)
+}
+
+/// Runs `web.js`, compiled to `bytecode`, which defines the web globals.
+fn install_web(ctx: &Ctx<'_>, bytecode: &[u8]) -> rquickjs::Result<()> {
+    // SAFETY: `compile` just wrote these bytes in this runtime, from source built into the binary.
+    let (module, _) = unsafe { Module::load(ctx.clone(), bytecode) }?.eval()?;
+    let install: rquickjs::Function = module.namespace()?.get("default")?;
+    install.call((web::natives(ctx)?,))
 }
 
 /// Runs the microtasks queued so far.
