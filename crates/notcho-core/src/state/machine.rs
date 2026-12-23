@@ -16,9 +16,31 @@ pub struct Machine {
 }
 
 impl Machine {
+    /// A machine in `notch`, with no timers running.
+    #[must_use]
+    pub fn new(notch: Notch) -> Self {
+        Self {
+            notch,
+            armed: HashMap::new(),
+        }
+    }
+
     #[must_use]
     pub fn notch(&self) -> Notch {
         self.notch
+    }
+
+    /// Whether `id` is one of this machine's running timers.
+    #[must_use]
+    pub fn armed(&self, id: TimerId) -> bool {
+        self.armed.values().any(|armed| *armed == id)
+    }
+
+    /// Cancels every running timer, for a machine that goes away.
+    pub fn stop(&mut self, timers: &dyn Scheduler) {
+        for (_, id) in self.armed.drain() {
+            timers.cancel(id);
+        }
     }
 
     /// Handles `event`, arming and cancelling timers on `timers`. Returns the animation to send

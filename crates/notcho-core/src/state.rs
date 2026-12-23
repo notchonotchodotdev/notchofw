@@ -2,6 +2,7 @@
 //! state and the effects to carry out. Timers are effects, so the machine needs no clock, thread
 //! or display; whoever drives it arms the timers and feeds their expiry back as events.
 
+mod displays;
 mod machine;
 mod spring;
 
@@ -12,6 +13,7 @@ use notcho_protocol::frame::{Animation, Spring};
 use notcho_protocol::geometry::DisplayId;
 use notcho_protocol::state::{NotchState, OpenedBy};
 
+pub use displays::{DisplayChoice, Notches, notch_displays};
 pub use machine::Machine;
 pub use spring::{SETTLE_THRESHOLD, settle_time};
 
