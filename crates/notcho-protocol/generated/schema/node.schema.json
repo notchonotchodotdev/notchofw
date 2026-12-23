@@ -372,6 +372,15 @@
       "description": "A semantic colour name, mapped to a system colour by each host, or a hex value.",
       "type": "string"
     },
+    "DateLength": {
+      "type": "string",
+      "enum": [
+        "full",
+        "long",
+        "medium",
+        "short"
+      ]
+    },
     "DateStyle": {
       "type": "string",
       "enum": [
@@ -754,6 +763,29 @@
         "between"
       ]
     },
+    "Notation": {
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "standard"
+          ]
+        },
+        {
+          "description": "\"1.2K\", \"3M\".",
+          "type": "string",
+          "const": "compact"
+        }
+      ]
+    },
+    "NumberStyle": {
+      "type": "string",
+      "enum": [
+        "decimal",
+        "percent",
+        "currency"
+      ]
+    },
     "OverlayAlign": {
       "description": "Start and end follow the layout direction, so right-to-left layouts mirror them.",
       "type": "string",
@@ -1032,6 +1064,18 @@
           "format": "double"
         }
       }
+    },
+    "RelativeUnit": {
+      "type": "string",
+      "enum": [
+        "second",
+        "minute",
+        "hour",
+        "day",
+        "week",
+        "month",
+        "year"
+      ]
     },
     "SliderProps": {
       "type": "object",
@@ -1318,6 +1362,134 @@
         "value"
       ]
     },
+    "TextFormat": {
+      "description": "A value the host formats in the system locale when it draws a `Text` (§10.5): the sandbox has\nno `Intl`, a render is synchronous, and the plugin never sees the formatted string.",
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "number": {
+              "type": "object",
+              "properties": {
+                "currency": {
+                  "description": "An ISO 4217 code such as `EUR`; required by, and only allowed with, the `currency` style.",
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "maximumFractionDigits": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0
+                },
+                "minimumFractionDigits": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "format": "uint8",
+                  "maximum": 255,
+                  "minimum": 0
+                },
+                "notation": {
+                  "$ref": "#/$defs/Notation",
+                  "default": "standard"
+                },
+                "style": {
+                  "$ref": "#/$defs/NumberStyle",
+                  "default": "decimal"
+                },
+                "value": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "required": [
+                "value"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "number"
+          ]
+        },
+        {
+          "description": "A date, a time or both; the date alone at `medium` length when neither style is given.",
+          "type": "object",
+          "properties": {
+            "date": {
+              "type": "object",
+              "properties": {
+                "dateStyle": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/DateLength"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "timeStyle": {
+                  "anyOf": [
+                    {
+                      "$ref": "#/$defs/DateLength"
+                    },
+                    {
+                      "type": "null"
+                    }
+                  ]
+                },
+                "value": {
+                  "description": "Epoch milliseconds.",
+                  "type": "integer",
+                  "format": "int64"
+                }
+              },
+              "required": [
+                "value"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "date"
+          ]
+        },
+        {
+          "description": "`value` units from now, e.g. `-3` days is \"3 days ago\"; unlike `DateText`, it never updates.",
+          "type": "object",
+          "properties": {
+            "relative": {
+              "type": "object",
+              "properties": {
+                "unit": {
+                  "$ref": "#/$defs/RelativeUnit"
+                },
+                "value": {
+                  "type": "number",
+                  "format": "double"
+                }
+              },
+              "required": [
+                "value",
+                "unit"
+              ]
+            }
+          },
+          "additionalProperties": false,
+          "required": [
+            "relative"
+          ]
+        }
+      ]
+    },
     "TextProps": {
       "type": "object",
       "properties": {
@@ -1329,6 +1501,16 @@
           "anyOf": [
             {
               "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "format": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TextFormat"
             },
             {
               "type": "null"
@@ -1385,7 +1567,11 @@
           "default": "body"
         },
         "value": {
-          "type": "string"
+          "description": "The text; a `Text` has a `value` or a `format`, not both.",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "weight": {
           "$ref": "#/$defs/TextWeight",
@@ -1398,10 +1584,7 @@
           ],
           "format": "double"
         }
-      },
-      "required": [
-        "value"
-      ]
+      }
     },
     "TextStyle": {
       "type": "string",

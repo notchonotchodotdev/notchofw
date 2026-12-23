@@ -60,7 +60,7 @@ fn typescript() -> String {
         OpenedBy, NotchState, PublicState, Seq, Spring, Animation, StateFrame, RenderFrame,
         // Trees and components
         Slot, Node, Component, HandlerId, Color, ImageSrc, Direction, Align, Justify,
-        OverlayAlign, TextStyle, TextWeight, DateStyle, ImageFit, ButtonVariant, StackProps,
+        OverlayAlign, TextStyle, TextWeight, TextFormat, NumberStyle, Notation, DateLength, RelativeUnit, DateStyle, ImageFit, ButtonVariant, StackProps,
         OverlayProps, SpacerProps, PlainProps, TextProps, DateTextProps, IconProps, ImageProps,
         ButtonProps, ToggleProps, SliderProps, ProgressBarProps, ProgressRingProps, TextFieldProps,
         // Manifest

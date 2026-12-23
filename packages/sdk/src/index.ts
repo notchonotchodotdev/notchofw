@@ -9,6 +9,7 @@ export {
   PermissionNotDeclaredError,
   StorageQuotaError,
 } from "./errors.ts";
+export { type DateOptions, format, type NumberOptions } from "./format.ts";
 export * from "./hooks.ts";
 export { persistedStore } from "./persisted.ts";
 export { definePlugin, type Plugin, type PluginContext, type PluginDefinition } from "./plugin.ts";

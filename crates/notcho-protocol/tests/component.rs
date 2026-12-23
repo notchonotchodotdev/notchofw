@@ -1,8 +1,9 @@
 //! Component registry (spec §10.4, §10.5): typed props parsed from a plugin's JSON.
 
 use notcho_protocol::component::{
-    Align, ButtonVariant, Color, Component, DateStyle, Direction, HandlerId, IconName, ImageFit,
-    ImageSrc, Justify, OverlayAlign, TextStyle, TextWeight,
+    Align, ButtonVariant, Color, Component, DateLength, DateStyle, Direction, HandlerId, IconName,
+    ImageFit, ImageSrc, Justify, Notation, NumberStyle, OverlayAlign, RelativeUnit, TextFormat,
+    TextStyle, TextWeight,
 };
 use serde_json::{Value, json};
 
@@ -131,8 +132,13 @@ fn all_props_are_read_in_camel_case() {
         unreachable!()
     };
     assert_eq!(
-        (t.value.as_str(), t.style, t.weight, t.lines.map(u32::from)),
-        ("x", TextStyle::Caption, TextWeight::Bold, Some(2))
+        (
+            t.value.as_deref(),
+            t.style,
+            t.weight,
+            t.lines.map(u32::from)
+        ),
+        (Some("x"), TextStyle::Caption, TextWeight::Bold, Some(2))
     );
     assert_eq!(t.color, Some(Color::Named("orange".into())));
     let Component::DateText(d) = parse(
@@ -241,7 +247,7 @@ fn an_unknown_prop_is_skipped_and_reported() {
     let Component::Text(t) = parsed.component else {
         unreachable!()
     };
-    assert_eq!(t.value, "x");
+    assert_eq!(t.value.as_deref(), Some("x"));
     assert!(
         Component::parse("Divider", json!({}))
             .unwrap()
@@ -718,8 +724,8 @@ fn an_error_names_the_prop_it_is_about() {
     );
     assert_eq!(prop("Slider", slider(0.5, 0.0)).as_deref(), Some("step"));
     assert_eq!(prop("Slider", slider(2.0, 0.1)).as_deref(), Some("value"));
+    assert_eq!(prop("Text", json!({})).as_deref(), Some("value"));
     // No single prop to blame.
-    assert_eq!(prop("Text", json!({})), None);
     assert_eq!(prop("Text", json!([])), None);
     assert_eq!(prop("Chart", json!({})), None);
 }
@@ -728,7 +734,7 @@ fn an_error_names_the_prop_it_is_about() {
 fn an_error_with_a_prop_shows_it_after_the_component() {
     let e = Component::parse("Text", json!({ "value": 5 })).unwrap_err();
     assert!(e.to_string().starts_with("Text.value: "), "{e}");
-    let e = Component::parse("Text", json!({})).unwrap_err();
+    let e = Component::parse("Text", json!([])).unwrap_err();
     assert!(e.to_string().starts_with("Text: "), "{e}");
 }
 
@@ -842,4 +848,203 @@ fn an_image_size_must_still_be_above_zero() {
             Some(prop)
         );
     }
+}
+
+// ---- Formatted text (host-formatted, §10.5) -------------------------------------------------------
+
+fn formatted(format: Value) -> TextFormat {
+    let Component::Text(t) = parse("Text", json!({ "format": format })) else {
+        unreachable!()
+    };
+    assert_eq!(t.value, None, "a formatted Text has no value");
+    t.format.expect("format kept")
+}
+
+#[test]
+fn text_takes_a_number_date_or_relative_format_for_the_host_to_render() {
+    assert_eq!(
+        formatted(json!({ "number": { "value": 1234.5 } })),
+        TextFormat::Number {
+            value: 1234.5,
+            style: NumberStyle::Decimal,
+            currency: None,
+            minimum_fraction_digits: None,
+            maximum_fraction_digits: None,
+            notation: Notation::Standard,
+        }
+    );
+    assert_eq!(
+        formatted(json!({ "date": { "value": 0 } })),
+        TextFormat::Date {
+            value: 0,
+            date_style: None,
+            time_style: None
+        }
+    );
+    assert_eq!(
+        formatted(json!({ "relative": { "value": -3, "unit": "day" } })),
+        TextFormat::Relative {
+            value: -3.0,
+            unit: RelativeUnit::Day
+        }
+    );
+}
+
+#[test]
+fn every_format_option_is_read_in_camel_case() {
+    assert_eq!(
+        formatted(
+            json!({ "number": { "value": 0.25, "style": "currency", "currency": "EUR",
+            "minimumFractionDigits": 1, "maximumFractionDigits": 2, "notation": "compact" } })
+        ),
+        TextFormat::Number {
+            value: 0.25,
+            style: NumberStyle::Currency,
+            currency: Some("EUR".into()),
+            minimum_fraction_digits: Some(1),
+            maximum_fraction_digits: Some(2),
+            notation: Notation::Compact,
+        }
+    );
+    assert_eq!(
+        formatted(json!({ "date": { "value": 1, "dateStyle": "full", "timeStyle": "short" } })),
+        TextFormat::Date {
+            value: 1,
+            date_style: Some(DateLength::Full),
+            time_style: Some(DateLength::Short)
+        }
+    );
+    for style in ["decimal", "percent"] {
+        formatted(json!({ "number": { "value": 1, "style": style } }));
+    }
+    for length in ["full", "long", "medium", "short"] {
+        formatted(json!({ "date": { "value": 1, "dateStyle": length } }));
+    }
+    for unit in ["second", "minute", "hour", "day", "week", "month", "year"] {
+        formatted(json!({ "relative": { "value": 1, "unit": unit } }));
+    }
+}
+
+#[test]
+fn text_needs_a_value_or_a_format_but_not_both() {
+    let e = rejects("Text", json!({}));
+    assert!(e.contains("value or a format"), "{e}");
+    let both = json!({ "value": "x", "format": { "number": { "value": 1 } } });
+    let e = rejects("Text", both);
+    assert!(e.contains("not both"), "{e}");
+}
+
+#[test]
+fn very_large_and_tiny_numbers_are_formatted_not_refused() {
+    for value in [1e21, -1e300, f64::MAX, 5e-324, 0.0] {
+        let TextFormat::Number { value: got, .. } =
+            formatted(json!({ "number": { "value": value } }))
+        else {
+            unreachable!()
+        };
+        assert_eq!(got, value);
+    }
+}
+
+#[test]
+fn an_invalid_date_is_refused() {
+    // JavaScript dates span ±8.64e15 ms around the epoch; anything else is an invalid date.
+    for ok in [8_640_000_000_000_000_i64, -8_640_000_000_000_000] {
+        formatted(json!({ "date": { "value": ok } }));
+    }
+    for bad in [
+        json!(8_640_000_000_000_001_i64),
+        json!(-8_640_000_000_000_001_i64),
+        json!(1.5),
+        json!("2026-01-01"),
+        json!(null),
+    ] {
+        let e = rejects("Text", json!({ "format": { "date": { "value": bad } } }));
+        assert!(e.starts_with("Text.format"), "{e}");
+    }
+}
+
+#[test]
+fn format_options_are_checked() {
+    let number = |extra: Value| {
+        let mut number = json!({ "value": 1 });
+        number
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        Component::parse("Text", json!({ "format": { "number": number } }))
+    };
+    for bad in [
+        json!({ "style": "currency" }),
+        json!({ "currency": "EUR" }),
+        json!({ "style": "currency", "currency": "eur" }),
+        json!({ "style": "currency", "currency": "EURO" }),
+        json!({ "maximumFractionDigits": 21 }),
+        json!({ "minimumFractionDigits": -1 }),
+        json!({ "minimumFractionDigits": 3, "maximumFractionDigits": 2 }),
+        json!({ "notation": "scientific" }),
+        json!({ "style": "unit" }),
+    ] {
+        let Err(e) = number(bad.clone()) else {
+            panic!("{bad} should be refused")
+        };
+        assert_eq!(
+            e.prop.as_deref().map(|p| p.starts_with("format")),
+            Some(true),
+            "{e}"
+        );
+    }
+    for ok in [
+        json!({ "maximumFractionDigits": 20, "minimumFractionDigits": 20 }),
+        json!({ "minimumFractionDigits": 0, "maximumFractionDigits": 0 }),
+        json!({ "style": "currency", "currency": "JPY" }),
+    ] {
+        assert!(number(ok.clone()).is_ok(), "{ok}");
+    }
+    rejects("Text", json!({ "format": { "relative": { "value": 1 } } }));
+    rejects(
+        "Text",
+        json!({ "format": { "relative": { "value": 1, "unit": "days" } } }),
+    );
+    rejects(
+        "Text",
+        json!({ "format": { "date": { "value": 1, "dateStyle": "tiny" } } }),
+    );
+    rejects("Text", json!({ "format": { "currency": { "value": 1 } } }));
+    rejects("Text", json!({ "format": { "value": 1 } }));
+}
+
+#[test]
+fn formatted_text_keeps_its_text_props_and_round_trips() {
+    let props = json!({
+        "format": { "relative": { "value": 2, "unit": "hour" } },
+        "style": "caption",
+        "weight": "bold"
+    });
+    let text = parse("Text", props);
+    let Component::Text(t) = &text else {
+        unreachable!()
+    };
+    assert_eq!((t.style, t.weight), (TextStyle::Caption, TextWeight::Bold));
+    let wire = serde_json::to_value(&text).unwrap();
+    assert_eq!(
+        wire["props"]["format"],
+        json!({ "relative": { "value": 2.0, "unit": "hour" } })
+    );
+    assert!(wire["props"].get("value").is_none(), "no value on the wire");
+    assert_eq!(serde_json::from_value::<Component>(wire).unwrap(), text);
+}
+
+#[test]
+fn an_unknown_format_option_is_skipped_and_reported() {
+    let parsed = Component::parse(
+        "Text",
+        json!({ "format": { "number": { "value": 1, "unitDisplay": "long" } } }),
+    )
+    .unwrap();
+    let [unknown] = parsed.unknown_props.as_slice() else {
+        panic!("one unknown option: {:?}", parsed.unknown_props)
+    };
+    // serde_ignored writes an enum variant as `?`.
+    assert_eq!(unknown, "format.?.unitDisplay");
 }

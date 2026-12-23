@@ -13,6 +13,7 @@ import type {
   SpacerProps,
   StackProps,
   TextFieldProps,
+  TextFormat,
   TextProps,
   ToggleProps,
 } from "./protocol.ts";
@@ -32,7 +33,12 @@ export interface ComponentPropsMap {
   Overlay: OverlayProps & Container;
   Spacer: SpacerProps & Leaf;
   Divider: PlainProps & Leaf;
-  Text: Omit<TextProps, "value"> & ({ value: string; children?: never } | { value?: never; children: TextChild });
+  Text: Omit<TextProps, "value" | "format"> &
+    (
+      | { value: string; format?: never; children?: never }
+      | { value?: never; format?: never; children: TextChild }
+      | { value?: never; format: TextFormat; children?: never }
+    );
   DateText: DateTextProps & Leaf;
   Icon: IconProps & Leaf;
   Image: ImageProps & Leaf;

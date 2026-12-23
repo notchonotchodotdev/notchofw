@@ -607,6 +607,186 @@ pub enum ButtonVariant {
     Destructive,
 }
 
+// ---- Formatted text -----------------------------------------------------------------------------
+
+/// The widest JavaScript `Date`: ±8.64e15 ms around the epoch.
+const MAX_DATE_MS: i64 = 8_640_000_000_000_000;
+
+fn date_ms<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
+    let ms = i64::deserialize(d)?;
+    if ms.abs() <= MAX_DATE_MS {
+        Ok(ms)
+    } else {
+        Err(D::Error::custom(format!(
+            "{ms} is not a valid date (epoch milliseconds within ±8.64e15)"
+        )))
+    }
+}
+
+/// At most 20 fraction digits, as in `Intl.NumberFormat`.
+fn opt_fraction_digits<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u8>, D::Error> {
+    let digits = u8::deserialize(d)?;
+    if digits <= 20 {
+        Ok(Some(digits))
+    } else {
+        Err(D::Error::custom(format!(
+            "{digits} fraction digits is more than 20"
+        )))
+    }
+}
+
+/// A value the host formats in the system locale when it draws a `Text` (§10.5): the sandbox has
+/// no `Intl`, a render is synchronous, and the plugin never sees the formatted string.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
+// Externally tagged (`{ "number": { … } }`): an internal tag would hide unknown options from §10.2's report.
+#[serde(rename_all = "camelCase", rename_all_fields = "camelCase")]
+pub enum TextFormat {
+    Number {
+        value: f64,
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        style: NumberStyle,
+        /// An ISO 4217 code such as `EUR`; required by, and only allowed with, the `currency` style.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        currency: Option<String>,
+        #[serde(
+            default,
+            deserialize_with = "opt_fraction_digits",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[ts(optional)]
+        minimum_fraction_digits: Option<u8>,
+        #[serde(
+            default,
+            deserialize_with = "opt_fraction_digits",
+            skip_serializing_if = "Option::is_none"
+        )]
+        #[ts(optional)]
+        maximum_fraction_digits: Option<u8>,
+        #[serde(default)]
+        #[ts(optional = nullable)]
+        notation: Notation,
+    },
+    /// A date, a time or both; the date alone at `medium` length when neither style is given.
+    Date {
+        /// Epoch milliseconds.
+        #[serde(deserialize_with = "date_ms")]
+        value: i64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        date_style: Option<DateLength>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        time_style: Option<DateLength>,
+    },
+    /// `value` units from now, e.g. `-3` days is "3 days ago"; unlike `DateText`, it never updates.
+    Relative { value: f64, unit: RelativeUnit },
+}
+
+impl TextFormat {
+    /// Rules that span more than one option.
+    fn check(&self) -> Result<(), String> {
+        let Self::Number {
+            style,
+            currency,
+            minimum_fraction_digits,
+            maximum_fraction_digits,
+            ..
+        } = self
+        else {
+            return Ok(());
+        };
+        match (style, currency) {
+            (NumberStyle::Currency, None) => {
+                return Err("the currency style needs a currency".into());
+            }
+            (NumberStyle::Currency, Some(code))
+                if !(code.len() == 3 && code.bytes().all(|b| b.is_ascii_uppercase())) =>
+            {
+                return Err(format!(
+                    "currency `{code}` must be a three-letter ISO 4217 code such as EUR"
+                ));
+            }
+            (NumberStyle::Decimal | NumberStyle::Percent, Some(_)) => {
+                return Err("currency is only allowed with the currency style".into());
+            }
+            _ => {}
+        }
+        match (minimum_fraction_digits, maximum_fraction_digits) {
+            (Some(min), Some(max)) if min > max => Err(format!(
+                "minimumFractionDigits ({min}) must not be more than maximumFractionDigits ({max})"
+            )),
+            _ => Ok(()),
+        }
+    }
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    ts_rs::TS,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum NumberStyle {
+    #[default]
+    Decimal,
+    Percent,
+    Currency,
+}
+
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    PartialEq,
+    Eq,
+    Default,
+    Serialize,
+    Deserialize,
+    ts_rs::TS,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum Notation {
+    #[default]
+    Standard,
+    /// "1.2K", "3M".
+    Compact,
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum DateLength {
+    Full,
+    Long,
+    Medium,
+    Short,
+}
+
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum RelativeUnit {
+    Second,
+    Minute,
+    Hour,
+    Day,
+    Week,
+    Month,
+    Year,
+}
+
 // ---- Props ----------------------------------------------------------------------------------------
 
 /// Declares a props struct with the props every component takes: the layout props (§10.6) and
@@ -691,7 +871,13 @@ pub struct PlainProps {
 
 props! {
 pub struct TextProps {
-    pub value: String,
+    /// The text; a `Text` has a `value` or a `format`, not both.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub value: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub format: Option<TextFormat>,
     #[serde(default)]
     #[ts(optional = nullable)]
     pub style: TextStyle,
@@ -982,6 +1168,15 @@ impl Component {
             Self::Image(i) if i.height == Some(0.0) => {
                 Err(("height", "an image's height must be above 0".into()))
             }
+            Self::Text(t) => match (&t.value, &t.format) {
+                (None, None) => Err(("value", "a text needs a value or a format".into())),
+                (Some(_), Some(_)) => Err((
+                    "format",
+                    "a text takes a value or a format, not both".into(),
+                )),
+                (None, Some(format)) => format.check().map_err(|e| ("format", e)),
+                (Some(_), None) => Ok(()),
+            },
             Self::DateText(d) if d.date.is_none() && d.style != DateStyle::Clock => {
                 Err(("date", "date is required unless style is clock".into()))
             }

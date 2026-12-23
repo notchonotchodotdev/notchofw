@@ -190,13 +190,14 @@ function hostNode(instance: Instance, type: ComponentType, element: Element, ids
 function textChild(children: Child, props: Record<string, unknown>): Node[] {
   const leaves = flatten(children).map(([, leaf]) => leaf);
   for (const leaf of leaves) {
-    if (typeof leaf === "number") throw new Error(`<Text> got the number ${leaf} as a child. Write {String(${leaf})}, or format it first.`);
+    if (typeof leaf === "number")
+      throw new Error(`<Text> got the number ${leaf} as a child. Write {String(${leaf})}, or use format={format.number(${leaf})}.`);
     if (typeof leaf === "object") {
       throw new Error(`<Text> takes only text, but got <${nameOf(leaf.type)}>. Put them side by side in a <Stack>.`);
     }
   }
   if (leaves.length > 0) {
-    if ("value" in props) throw new Error("<Text> takes its text as value or as children, not both.");
+    if ("value" in props || "format" in props) throw new Error("<Text> takes its text as value, children or format: only one.");
     props.value = leaves.join("");
   }
   return [];

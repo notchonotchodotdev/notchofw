@@ -212,10 +212,10 @@ fn a_rule_across_props_names_the_prop_it_blames() {
 
 #[test]
 fn an_error_without_a_prop_shows_only_the_path() {
-    let e = rejects(&json!({ "type": "Text" }));
+    let e = rejects(&json!({ "type": "Icon" }));
     assert_eq!(e.prop, None);
-    assert!(e.to_string().starts_with("expanded > Text[0]: "), "{e}");
-    assert!(e.message.contains("value"), "{e}");
+    assert!(e.to_string().starts_with("expanded > Icon[0]: "), "{e}");
+    assert!(e.message.contains("name"), "{e}");
 }
 
 #[test]

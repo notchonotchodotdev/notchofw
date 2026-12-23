@@ -508,7 +508,7 @@ The generated files are committed under `crates/notcho-protocol/generated/`: `ts
 | `Overlay`      | `align`                                                                           | all      |
 | `Spacer`       | `minLength`                                                                       | all      |
 | `Divider`      |                                                                                   | expanded |
-| `Text`         | `value`, `style`, `color`, `lines`, `weight`                                      | all      |
+| `Text`         | `value` or `format`, `style`, `color`, `lines`, `weight`                          | all      |
 | `DateText`     | `date?` (epoch ms), `style` (`clock`, `time`, `timer`, `relative`), `countsDown?` | all      |
 | `Icon`         | `name`, `size`, `color`                                                           | all      |
 | `Image`        | `src`, `width`, `height`, `fit`, `radius`                                         | all      |
@@ -524,6 +524,7 @@ Prop values (defaults in bold; every prop is optional unless listed as required 
 
 - `Stack`: `direction` `row` | **`column`**; `spacing` ≥ 0, **0**; `align` **`start`** | `center` | `end` | `stretch`; `justify` **`start`** | `center` | `end` | `between`.
 - `Overlay.align`: `topStart` | `top` | `topEnd` | `start` | **`center`** | `end` | `bottomStart` | `bottom` | `bottomEnd`. Start and end follow the layout direction.
+- `Text` needs a `value` or a `format`, not both. `format` is one of `{ number: { value, style?, currency?, minimumFractionDigits?, maximumFractionDigits?, notation? } }`, `{ date: { value, dateStyle?, timeStyle? } }` or `{ relative: { value, unit } }`: number `style` **`decimal`** | `percent` | `currency` (which needs `currency`, a three-letter ISO 4217 code, allowed only with it); fraction digits whole numbers 0–20 with the minimum at most the maximum; `notation` **`standard`** | `compact`; a date's `value` epoch ms within ±8.64e15 and its styles `full` | `long` | `medium` | `short` (the date at `medium` when neither is given); `unit` `second` | `minute` | `hour` | `day` | `week` | `month` | `year`.
 - `Text`: `style` `largeTitle` | `title` | `headline` | **`body`** | `callout` | `subheadline` | `footnote` | `caption`; `weight` **`regular`** | `medium` | `semibold` | `bold`; `lines` a whole number ≥ 1 (no limit when absent).
 - `Icon.size`: > 0, **16**. `ProgressRing`: `size` > 0, **20**; `lineWidth` > 0, **3**; `value` like `ProgressBar.value`.
 - `Image`: `width` and `height` > 0 (intrinsic size when absent); `fit` **`contain`** | `cover`; `radius` ≥ 0, **0**.
@@ -537,6 +538,7 @@ Prop values (defaults in bold; every prop is optional unless listed as required 
 Rules for specific components:
 
 - **`DateText`** is redrawn by the host, with no plugin renders. `clock` shows the current time (no `date` needed). `time` shows `date`'s time of day. `timer` counts to or from `date` and stops at zero when `countsDown` is true. `relative` shows "in 5 min" or "3 min ago". Formatting follows the system locale. Display updates are aligned to wall-clock second boundaries.
+- **Formatted `Text`** is formatted by the host in the system locale (including right-to-left locales) when it draws the node, so renders stay synchronous, the sandbox needs no `Intl`, and the plugin never sees the text. `relative` is `value` units from now ("3 days ago" for `-3` days) and, unlike `DateText`, is not redrawn.
 - **Controlled inputs** (`Slider`, `TextField`, `Toggle`). While the user interacts, the host owns the value. Prop updates are applied only if their revision is newer than the last local event. `Toggle` flips immediately and reconciles. `Slider.onChange` is throttled to 30/s on the trailing edge. `onCommit` always fires at the end of a drag. `TextField` sends no `onChange` during IME composition.
 - **`Image.src`** is either a relative path inside the package (no `..`, no absolute paths) or an `https:` URL allowed by `network`. Remote images are fetched by the core's network service, never by the renderer. PNG, JPEG, GIF (first frame) and WebP only; no SVG. Decoded size is capped at 4096 × 4096 px.
 - **Icons** come from a curated set of about 100 kebab-case names (`IconName::SYMBOLS` in `notcho-protocol`). Each maps to an SF Symbol on macOS and to Lucide (ISC licence) in the simulator; both hosts read the mapping from the generated `icons.json`. In TypeScript `IconName` is a union of the names, so an unknown icon fails to compile.
@@ -691,7 +693,7 @@ The sandbox provides exactly: ES2023 built-ins, the SDK runtime, `console`, time
 
 Where the web throws a `DOMException` (`InvalidCharacterError`, `DataCloneError`, `QuotaExceededError`, `TypeMismatchError`, `AbortError`, `TimeoutError`), the sandbox throws an `Error` with that `name`, since `DOMException` isn't provided. `TextDecoder` decodes UTF-8 only (other labels throw a `RangeError`); `structuredClone` doesn't transfer (a non-empty `transfer` throws); `crypto` has only the two functions listed, and `getRandomValues` fills at most 65,536 bytes; `fetch`, `Request` and `Response` arrive with the network service (§13.3). `console` has `debug`, `log`, `info`, `warn` and `error` (§13.2).
 
-Not available in 1.0: `Intl` (use `DateText` or the SDK's `format` helpers, which are locale-aware via the host), DOM, Node or Bun APIs, `eval`, `new Function`, dynamic `import`.
+Not available in 1.0: `Intl` (use `DateText`, or `Text` with a `format` built by the SDK's `format` helpers, which the host formats in the system locale (§10.5)), DOM, Node or Bun APIs, `eval`, `new Function`, dynamic `import`.
 
 The SDK ships a `lib` declaration file, `@notcho/sdk/sandbox`, that matches these globals exactly; a test fails when it and the sandbox's allowed globals drift apart. Templates compile with `"lib": ["ES2023"], "types": []` plus that file, so unavailable APIs fail at compile time, not at runtime.
 
@@ -704,7 +706,7 @@ The SDK runtime is bundled into each plugin. `notcho build` writes the SDK versi
 Plugins use the automatic JSX runtime (`jsxImportSource: "@notcho/sdk"`). JSX builds elements; rendering a slot turns them into its §10.1 tree:
 
 - Built-in components (`Stack`, `Text`, …) are string tags typed through `JSX.IntrinsicElements`. Plugin components are functions and are expanded; fragments add no node.
-- Each built-in component's JSX props are its generated wire props (§10.4) plus its children and handlers: only `Stack`, `Overlay` and `List` take children, `Text` takes a `value` or string children (not both), and handlers are typed by their value (§10.3). A `Button` needs a `label` or an `icon`; an icon-only `Button` needs an `accessibilityLabel`. These are compile-time checks; the core still validates every tree (§10.2).
+- Each built-in component's JSX props are its generated wire props (§10.4) plus its children and handlers: only `Stack`, `Overlay` and `List` take children, `Text` takes a `value`, string children or a `format` (only one), and handlers are typed by their value (§10.3). A `Button` needs a `label` or an `icon`; an icon-only `Button` needs an `accessibilityLabel`. These are compile-time checks; the core still validates every tree (§10.2).
 - `null`, `undefined` and booleans render nothing; nested arrays are flattened. Props that are `undefined` are left out.
 - Function-valued props become the node's `handlers`, by id (§10.3).
 - String children of `Text` become its `value`, joined. A number child of `Text` is an error with a hint (`{String(n)}`), since numbers are formatted on purpose, not by accident. Text anywhere else is an error naming the component it was in.

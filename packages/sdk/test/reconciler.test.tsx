@@ -22,7 +22,7 @@ const texts = (child: Child, root?: Root): string[] => {
   const all: string[] = [];
   const walk = (n: typeof node) => {
     if (!n) return;
-    if (n.type === "Text") all.push(n.props.value);
+    if (n.type === "Text") all.push(n.props.value ?? "");
     n.children?.forEach(walk);
   };
   walk(node);

@@ -92,6 +92,24 @@ export type TextStyle = "largeTitle" | "title" | "headline" | "body" | "callout"
 
 export type TextWeight = "regular" | "medium" | "semibold" | "bold";
 
+export type TextFormat = { "number": { value: number, style?: NumberStyle, 
+/**
+ * An ISO 4217 code such as `EUR`; required by, and only allowed with, the `currency` style.
+ */
+currency?: string, minimumFractionDigits?: number, maximumFractionDigits?: number, notation?: Notation, } } | { "date": { 
+/**
+ * Epoch milliseconds.
+ */
+value: number, dateStyle?: DateLength, timeStyle?: DateLength, } } | { "relative": { value: number, unit: RelativeUnit, } };
+
+export type NumberStyle = "decimal" | "percent" | "currency";
+
+export type Notation = "standard" | "compact";
+
+export type DateLength = "full" | "long" | "medium" | "short";
+
+export type RelativeUnit = "second" | "minute" | "hour" | "day" | "week" | "month" | "year";
+
 export type DateStyle = "clock" | "time" | "timer" | "relative";
 
 export type ImageFit = "contain" | "cover";
@@ -138,7 +156,11 @@ padding?: number, width?: number, height?: number, minWidth?: number, maxWidth?:
  */
 grow?: number, accessibilityHidden?: boolean, };
 
-export type TextProps = { value: string, style?: TextStyle, color?: Color, lines?: number, weight?: TextWeight, 
+export type TextProps = { 
+/**
+ * The text; a `Text` has a `value` or a `format`, not both.
+ */
+value?: string, format?: TextFormat, style?: TextStyle, color?: Color, lines?: number, weight?: TextWeight, 
 /**
  * Space between the edges and the content, in points.
  */

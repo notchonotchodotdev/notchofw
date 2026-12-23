@@ -7,6 +7,7 @@ it("exports the components, Fragment, hooks, stores, host APIs, errors and defin
       "Button",
       "DateText",
       "definePlugin",
+      "format",
       "Divider",
       "Fragment",
       "Icon",

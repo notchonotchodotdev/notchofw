@@ -82,11 +82,13 @@ describe("rendering a slot", () => {
 
   // Calls through `jsx` bypass the prop types, as untyped JavaScript plugins do.
   it("rejects a number as a child of Text with a hint", () => {
-    expect(() => render(jsx(Text, { children: 5 }))).toThrow("<Text> got the number 5 as a child. Write {String(5)}, or format it first.");
+    expect(() => render(jsx(Text, { children: 5 }))).toThrow(
+      "<Text> got the number 5 as a child. Write {String(5)}, or use format={format.number(5)}.",
+    );
   });
 
   it("rejects Text with both a value and children", () => {
-    expect(() => render(jsx(Text, { value: "a", children: "b" }))).toThrow("<Text> takes its text as value or as children, not both.");
+    expect(() => render(jsx(Text, { value: "a", children: "b" }))).toThrow("<Text> takes its text as value, children or format: only one.");
   });
 
   it("rejects an element inside Text", () => {
