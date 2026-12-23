@@ -7,6 +7,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 
 use crate::event::RequestId;
+use crate::manifest::{Manifest, Version};
 
 /// The permissions of §13.1.
 #[derive(
@@ -41,12 +42,35 @@ impl Permission {
     }
 }
 
-/// The core asks the host to prompt the user (`PermissionPrompter::prompt`).
+/// The core asks the host to prompt the user (`PermissionPrompter::prompt`) with what §12.3 says
+/// the prompt shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PermissionRequest {
     pub id: RequestId,
     pub plugin: String,
+    pub name: String,
+    pub author: Option<String>,
+    pub version: String,
     pub permissions: Vec<Permission>,
+    /// Set on an update: the prompt warns that the package replaces the installed plugin.
+    pub replaces: Option<Replaces>,
+    /// Shown already granted: on an update, the previous grants that are still asked for.
+    pub preselected: Vec<Permission>,
+}
+
+/// The installed plugin an update replaces.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Replaces {
+    pub version: String,
+    /// The new version is lower, so the user must confirm it explicitly.
+    pub downgrade: bool,
+}
+
+/// What is installed under the id being installed again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Previous {
+    pub version: Version,
+    pub granted: Vec<Permission>,
 }
 
 /// The host's answer (`HostEvent::PermissionDecision`): what the user granted. Anything asked for
@@ -91,16 +115,36 @@ pub struct PendingRequests {
 }
 
 impl PendingRequests {
-    /// Open a request for `plugin`; pass it to the host's prompter.
-    pub fn ask(&mut self, plugin: &str, permissions: Vec<Permission>) -> PermissionRequest {
+    /// Open a request for every permission `manifest` declares, as an update of `previous` if
+    /// that is installed; pass it to the host's prompter.
+    pub fn ask(&mut self, manifest: &Manifest, previous: Option<&Previous>) -> PermissionRequest {
+        let permissions = manifest.permissions().to_vec();
+        let preselected = previous.map_or_else(Vec::new, |p| {
+            let mut kept = permissions.clone();
+            kept.retain(|permission| p.granted.contains(permission));
+            kept
+        });
         let request = PermissionRequest {
             id: RequestId(self.next_id),
-            plugin: plugin.into(),
+            plugin: manifest.id().into(),
+            name: manifest.name().into(),
+            author: manifest.author().map(Into::into),
+            version: manifest.version().to_string(),
             permissions,
+            replaces: previous.map(|p| Replaces {
+                version: p.version.to_string(),
+                downgrade: manifest.version() < &p.version,
+            }),
+            preselected,
         };
         self.next_id += 1;
         self.open.insert(request.id.0, request.clone());
         request
+    }
+
+    /// Close the request `id` unanswered, e.g. when its prompt timed out. Whether it was open.
+    pub fn cancel(&mut self, id: RequestId) -> bool {
+        self.open.remove(&id.0).is_some()
     }
 
     /// Close the request `decision` answers. A grant for something not asked for is ignored, so a

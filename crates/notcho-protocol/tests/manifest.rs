@@ -127,6 +127,10 @@ fn an_unknown_top_level_field_is_a_warning() {
 #[test]
 fn id_rules() {
     ok(&with("id", json!("com.example.my-plugin2")));
+    // Only the first segment names the folder's device: `com.con.focus` and `cons.example.app` are fine.
+    ok(&with("id", json!("com.con.focus")));
+    ok(&with("id", json!("cons.example.app")));
+    ok(&with("id", json!("com10.example.app")));
     ok(&with(
         "id",
         json!(format!("com.example.{}", "a".repeat(128 - 12))),
@@ -141,6 +145,10 @@ fn id_rules() {
         ("com..example.focus", "empty segment"),
         ("com.exämple.focus", "lowercase"),
         ("com.example.my_plugin", "lowercase"),
+        ("con.example.focus", "Windows device name"),
+        ("nul.example.focus", "Windows device name"),
+        ("lpt9.example.focus", "Windows device name"),
+        ("com1.example.focus", "Windows device name"),
     ];
     for (id, message) in cases {
         let e = rejects(&with("id", json!(id)), "id");
@@ -227,6 +235,7 @@ fn engines_is_a_semver_range_the_host_is_checked_against() {
         pre.supports_host("1.1.0-beta.2"),
         "a range that includes pre-releases"
     );
+    assert_eq!(m.engines(), "^1.0.0", "as written, to name it in an error");
     let e = rejects(
         &with("engines", json!({ "notcho": "not a range" })),
         "engines.notcho",

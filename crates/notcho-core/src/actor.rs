@@ -79,6 +79,7 @@ impl Ports {
                 HostCall::WriteText(text) => self.clipboard.write_text(text),
                 HostCall::Open(url) => self.urls.open(url),
                 HostCall::Prompt(request) => self.prompter.prompt(request),
+                HostCall::Dismiss(id) => self.prompter.dismiss(id),
                 HostCall::Notify(notice) => self.notifier.notify(notice),
             }
         }

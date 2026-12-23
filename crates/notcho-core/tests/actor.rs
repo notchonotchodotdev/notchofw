@@ -412,8 +412,14 @@ fn every_call() -> Vec<HostCall> {
         Prompt(PermissionRequest {
             id: RequestId(2),
             plugin: "p".to_owned(),
+            name: "P".to_owned(),
+            author: None,
+            version: "1.0.0".to_owned(),
             permissions: vec![Permission::OpenUrl],
+            replaces: None,
+            preselected: vec![],
         }),
+        Dismiss(RequestId(2)),
         notice("n".to_owned()),
     ]
 }

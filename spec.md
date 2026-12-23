@@ -234,6 +234,7 @@ pub trait ClipboardPort: Send + Sync {
 pub trait UrlOpener: Send + Sync { fn open(&self, url: Url); }
 pub trait PermissionPrompter: Send + Sync {
     fn prompt(&self, request: PermissionRequest);  // reply: HostEvent::PermissionDecision
+    fn dismiss(&self, request_id: RequestId);      // the core cancelled it; ignored once answered
 }
 pub trait Notifier: Send + Sync {                  // install results, errors shown in host UI
     fn notify(&self, notice: HostNotice);
@@ -759,17 +760,17 @@ Archive rules, checked by the core on install:
 }
 ```
 
-| Field            | Rule                                                                                                                                                                                       |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `id`             | Lowercase reverse-DNS, ≥ 3 segments, ≤ 128 chars, `^[a-z0-9-]+(\.[a-z0-9-]+){2,}$`. Reserved prefixes rejected: `dev.notchonotcho.`, `com.apple.`.                                         |
-| `name`           | 1–40 characters                                                                                                                                                                            |
-| `version`        | Semver; pre-releases allowed                                                                                                                                                               |
-| `category`       | `alert` (requires `notch.alert`), `media`, `progress`, `widget`, `ambient`                                                                                                                 |
-| `presentation`   | `persistent` or `on-demand`                                                                                                                                                                |
-| `engines.notcho` | Semver range, checked at install **and** load. Pre-release hosts match ranges that include pre-releases.                                                                                   |
-| `permissions`    | Subset of §13.1, no duplicates                                                                                                                                                             |
-| `network.hosts`  | Required and non-empty if `network` is requested. Lowercase hostnames, optional single leading `*.` (matches subdomains, not the apex). No IPs, ports, schemes or paths. IDNs in punycode. |
-| `build`          | Written by `notcho build` (`sdk`, `abi`); authors do not write it                                                                                                                          |
+| Field            | Rule                                                                                                                                                                                                            |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`             | Lowercase reverse-DNS, ≥ 3 segments, ≤ 128 chars, `^[a-z0-9-]+(\.[a-z0-9-]+){2,}$`. Reserved prefixes rejected: `dev.notchonotcho.`, `com.apple.`. No first segment Windows reserves (`con`, `com1`, …, §12.1). |
+| `name`           | 1–40 characters                                                                                                                                                                                                 |
+| `version`        | Semver; pre-releases allowed                                                                                                                                                                                    |
+| `category`       | `alert` (requires `notch.alert`), `media`, `progress`, `widget`, `ambient`                                                                                                                                      |
+| `presentation`   | `persistent` or `on-demand`                                                                                                                                                                                     |
+| `engines.notcho` | Semver range, checked at install **and** load. Pre-release hosts match ranges that include pre-releases.                                                                                                        |
+| `permissions`    | Subset of §13.1, no duplicates                                                                                                                                                                                  |
+| `network.hosts`  | Required and non-empty if `network` is requested. Lowercase hostnames, optional single leading `*.` (matches subdomains, not the apex). No IPs, ports, schemes or paths. IDNs in punycode.                      |
+| `build`          | Written by `notcho build` (`sdk`, `abi`); authors do not write it                                                                                                                                               |
 
 `description` and `author` are optional; `permissions` defaults to none. `engines.notcho` uses npm range syntax (`^1.0.0`, `>=1.0.0 <2.0.0`). Hostnames have at least two labels of 1–63 characters. An unknown top-level field, and `network.hosts` listed without the `network` permission, are warnings. Any `schemaVersion` other than 1 is rejected with a message naming the supported version.
 
@@ -778,6 +779,7 @@ Validation runs in `notcho validate`, `notcho pack`, and in the host at install.
 ### 12.3 Install, update, uninstall
 
 - **Install:** validate → show name, author and every requested permission → the user grants or denies each one → copy into the app container.
+  - The `PermissionRequest` carries the plugin's id, name, author, version and permissions, and for an update the version it replaces (with whether that is a downgrade) and the permissions to pre-select.
   - Validation covers the package (§12.1), the manifest (§12.2), `engines.notcho` against the host's version and `build.abi` against the host's bridge ABI (a package without `build` was not built by `notcho build` and is refused).
   - A prompt unanswered for 10 minutes cancels the install. A second install of the same `id` waits until the first is answered, cancelled or failed, and its own 10 minutes start when it is shown.
   - Nothing changes until the copy has succeeded: the code is copied whole, then the grants are stored. A failure at any step (a full disk included) leaves the previous version and its grants as they were ([ADR 0009](docs/adr/0009-plugin-code-committed-by-a-marker-file.md)).

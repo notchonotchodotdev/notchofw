@@ -26,6 +26,9 @@ pub trait UrlOpener: Send + Sync {
 pub trait PermissionPrompter: Send + Sync {
     /// Answered with `HostEvent::PermissionDecision` carrying `request.id`.
     fn prompt(&self, request: PermissionRequest);
+    /// Closes the prompt for `request_id`: the core cancelled it (its 10 minutes ran out). A
+    /// prompt the user already answered ignores it.
+    fn dismiss(&self, request_id: RequestId);
 }
 
 /// Install results, errors and warnings the host shows the user.
@@ -57,6 +60,7 @@ pub enum HostCall {
     WriteText(String),
     Open(String),
     Prompt(PermissionRequest),
+    Dismiss(RequestId),
     Notify(HostNotice),
 }
 
@@ -128,6 +132,10 @@ impl UrlOpener for RecordingHost {
 impl PermissionPrompter for RecordingHost {
     fn prompt(&self, request: PermissionRequest) {
         self.record(HostCall::Prompt(request));
+    }
+
+    fn dismiss(&self, request_id: RequestId) {
+        self.record(HostCall::Dismiss(request_id));
     }
 }
 

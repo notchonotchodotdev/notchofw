@@ -245,10 +245,8 @@ impl Installer {
     }
 
     fn ask(&mut self, install: Checked, now: Duration) {
-        let manifest = &install.manifest;
-        let request = self
-            .requests
-            .ask(manifest.id(), manifest.permissions().to_vec());
+        // shortcut: always a first install; an update passes what it replaces (T-804).
+        let request = self.requests.ask(&install.manifest, None);
         self.asked.insert(
             request.id.0,
             Asked {

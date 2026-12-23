@@ -37,7 +37,12 @@ fn prompt() -> PermissionRequest {
     PermissionRequest {
         id: RequestId(9),
         plugin: "com.example.focus".to_owned(),
+        name: "Focus".to_owned(),
+        author: None,
+        version: "1.0.0".to_owned(),
         permissions: vec![Permission::ClipboardRead],
+        replaces: None,
+        preselected: vec![],
     }
 }
 
@@ -65,6 +70,7 @@ fn the_fake_records_calls_across_ports_in_order() {
     presenter.render(render_frame());
     opener.open("https://notchonotcho.dev".to_owned());
     prompter.prompt(prompt());
+    prompter.dismiss(RequestId(9));
 
     assert_eq!(
         host.calls(),
@@ -76,6 +82,7 @@ fn the_fake_records_calls_across_ports_in_order() {
             HostCall::Render(render_frame()),
             HostCall::Open("https://notchonotcho.dev".to_owned()),
             HostCall::Prompt(prompt()),
+            HostCall::Dismiss(RequestId(9)),
         ]
     );
 }

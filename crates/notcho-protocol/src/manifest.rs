@@ -3,7 +3,8 @@
 
 use std::fmt;
 
-use nodejs_semver::{Range, Version};
+use nodejs_semver::Range;
+pub use nodejs_semver::Version;
 use serde::Deserialize;
 use serde_json::Value;
 
@@ -14,6 +15,41 @@ pub const SCHEMA_VERSION: u64 = 1;
 const MAX_ID_CHARS: usize = 128;
 const MAX_NAME_CHARS: usize = 40;
 const RESERVED_ID_PREFIXES: [&str; 2] = ["dev.notchonotcho.", "com.apple."];
+
+/// The device names Windows reserves in every folder, lowercase. A name is the device whatever
+/// its case or extension, so `con.example.app` can't be a folder there.
+pub const WINDOWS_DEVICE_NAMES: [&str; 30] = [
+    "con",
+    "prn",
+    "aux",
+    "nul",
+    "conin$",
+    "conout$",
+    "com1",
+    "com2",
+    "com3",
+    "com4",
+    "com5",
+    "com6",
+    "com7",
+    "com8",
+    "com9",
+    "com\u{b9}",
+    "com\u{b2}",
+    "com\u{b3}",
+    "lpt1",
+    "lpt2",
+    "lpt3",
+    "lpt4",
+    "lpt5",
+    "lpt6",
+    "lpt7",
+    "lpt8",
+    "lpt9",
+    "lpt\u{b9}",
+    "lpt\u{b2}",
+    "lpt\u{b3}",
+];
 
 /// Why a manifest was refused, and the field to fix.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,6 +144,7 @@ pub struct Manifest {
     category: Category,
     presentation: Presentation,
     engines: Range,
+    engines_text: String,
     permissions: Vec<Permission>,
     network_hosts: Vec<String>,
     build: Option<Build>,
@@ -220,6 +257,7 @@ impl Manifest {
                 category: raw.category,
                 presentation: raw.presentation,
                 engines,
+                engines_text: raw.engines.notcho,
                 permissions: raw.permissions,
                 network_hosts,
                 build: raw.build,
@@ -254,6 +292,11 @@ impl Manifest {
 
     pub fn presentation(&self) -> Presentation {
         self.presentation
+    }
+
+    /// `engines.notcho` as written, e.g. `^1.0.0`.
+    pub fn engines(&self) -> &str {
+        &self.engines_text
     }
 
     pub fn permissions(&self) -> &[Permission] {
@@ -303,6 +346,10 @@ fn check_id(id: &str) -> Result<(), ManifestError> {
     }
     if RESERVED_ID_PREFIXES.iter().any(|p| id.starts_with(p)) {
         return fail("ids starting with `dev.notchonotcho.` or `com.apple.` are reserved");
+    }
+    // The id names the plugin's folder.
+    if WINDOWS_DEVICE_NAMES.contains(&segments[0]) {
+        return fail("an id can't start with a Windows device name such as `con` or `com1`");
     }
     Ok(())
 }
