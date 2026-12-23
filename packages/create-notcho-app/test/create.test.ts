@@ -1,9 +1,10 @@
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { create, displayName, EXIT } from "../src/create.ts";
 import type { Ports } from "../src/ports.ts";
 
-const cwd = join("/", "Users", "me", "my plugins");
+// Absolute on every OS (with the drive on Windows), as a real working directory is.
+const cwd = resolve("/", "Users", "me", "my plugins");
 
 /** In-memory ports: `folders` exist with the entries given; written files and made folders are recorded. */
 function fake(folders: Record<string, string[]> = {}) {

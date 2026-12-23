@@ -1,9 +1,10 @@
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { type Command, EXIT, main } from "../src/cli.ts";
 import { fakePorts } from "./fakes.ts";
 
-const root = join("/", "work", "plugin");
+// Absolute on every OS (with the drive on Windows), as a real working directory is.
+const root = resolve("/", "work", "plugin");
 const inProject = () => fakePorts({ cwd: root, files: { [join(root, "notcho.json")]: "{}" } });
 
 function command(
@@ -77,12 +78,12 @@ describe("notcho (spec §18)", () => {
   });
 
   it("explains a run outside a plugin project", async () => {
-    const { ports, err } = fakePorts({ cwd: join("/", "home", "me") });
+    const { ports, err } = fakePorts({ cwd: resolve("/", "home", "me") });
     const build = command("build");
     expect(await main(["build"], [build], ports)).toBe(EXIT.failure);
     expect(build.run).not.toHaveBeenCalled();
     expect(err.join("\n")).toContain(
-      `not inside a Notcho plugin project: no notcho.json in ${join("/", "home", "me")} or any folder above it`,
+      `not inside a Notcho plugin project: no notcho.json in ${resolve("/", "home", "me")} or any folder above it`,
     );
     expect(err.join("\n")).toContain("bunx create-notcho-app");
   });
@@ -154,9 +155,9 @@ describe("notcho (spec §18)", () => {
   });
 
   it("runs in each project given as an operand, from wherever it is started", async () => {
-    const other = join("/", "work", "other plugin");
+    const other = resolve("/", "work", "other plugin");
     const { ports } = fakePorts({
-      cwd: join("/", "work"),
+      cwd: resolve("/", "work"),
       files: { [join(root, "notcho.json")]: "{}", [join(other, "notcho.json")]: "{}", [join(other, "src", "index.ts")]: "" },
     });
     const dev = command("dev", {}, { usage: "[paths...]", summary: "projects", projects: true });
@@ -182,10 +183,10 @@ describe("notcho (spec §18)", () => {
     expect(await main(["dev", "nowhere"], [dev], missing.ports)).toBe(EXIT.failure);
     expect(missing.err).toEqual([`notcho dev: ${join(root, "nowhere")} doesn't exist.`]);
 
-    const outside = fakePorts({ cwd: join("/", "home"), files: { [join("/", "home", "notes", "a.txt")]: "" } });
+    const outside = fakePorts({ cwd: resolve("/", "home"), files: { [resolve("/", "home", "notes", "a.txt")]: "" } });
     expect(await main(["dev", "notes"], [dev], outside.ports)).toBe(EXIT.failure);
     expect(outside.err.join("\n")).toContain(
-      `not inside a Notcho plugin project: no notcho.json in ${join("/", "home", "notes")} or any folder above it`,
+      `not inside a Notcho plugin project: no notcho.json in ${resolve("/", "home", "notes")} or any folder above it`,
     );
     expect(dev.run).not.toHaveBeenCalled();
   });
