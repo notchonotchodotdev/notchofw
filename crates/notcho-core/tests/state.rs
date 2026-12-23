@@ -1,7 +1,10 @@
 //! Notch state machine (spec §8): the pure transition function, tested without a clock or display.
 
 use notcho_core::state::{Context, Effect, Event, Notch, Timer, transition};
+use std::time::Duration;
+
 use notcho_protocol::event::{Key, PointerKind};
+use notcho_protocol::frame::{Animation, Spring};
 use notcho_protocol::geometry::Point;
 use notcho_protocol::state::{NotchState, OpenedBy};
 
@@ -58,8 +61,17 @@ fn all_events() -> Vec<Event> {
 }
 
 /// The (state, event) pairs §8.3 gives a transition. Each is tested on its own below.
-fn listed(_notch: Notch, _event: &Event) -> bool {
-    false
+fn listed(notch: Notch, event: &Event) -> bool {
+    use NotchState::{Idle, Peek};
+    matches!(
+        (notch.state, event),
+        (Idle, Event::Pointer(PointerKind::Enter))
+            | (
+                Peek,
+                Event::Pointer(PointerKind::Exit | PointerKind::Click(_))
+            )
+            | (Peek, Event::Elapsed(Timer::Hover))
+    )
 }
 
 #[test]
@@ -87,5 +99,113 @@ fn the_machine_starts_idle_with_the_pointer_outside() {
             state: NotchState::Idle,
             pointer_inside: false
         }
+    );
+}
+
+// ---- Hover: Idle <-> Peek (T-402) ---------------------------------------------------------------
+
+fn at(state: NotchState, pointer_inside: bool) -> Notch {
+    Notch {
+        state,
+        pointer_inside,
+    }
+}
+
+fn spring() -> Effect {
+    Effect::Present(Animation::Spring(Spring::default()))
+}
+
+fn click() -> Event {
+    Event::Pointer(PointerKind::Click(Point::new(1.0, 1.0).expect("finite")))
+}
+
+const USER_HOVER: NotchState = NotchState::Expanding {
+    opened_by: OpenedBy::User,
+    focused: false,
+};
+
+const USER_CLICK: NotchState = NotchState::Expanding {
+    opened_by: OpenedBy::User,
+    focused: true,
+};
+
+#[test]
+fn entering_the_notch_peeks_and_starts_the_hover_delay() {
+    let context = Context {
+        hover_delay: Duration::from_millis(90),
+        ..context()
+    };
+    let (next, effects) = transition(
+        at(NotchState::Idle, false),
+        &Event::Pointer(PointerKind::Enter),
+        &context,
+    );
+    assert_eq!(next, at(NotchState::Peek, true));
+    assert_eq!(
+        effects,
+        [
+            Effect::Start(Timer::Hover, Duration::from_millis(90)),
+            spring()
+        ]
+    );
+}
+
+#[test]
+fn leaving_a_peek_goes_back_to_idle_and_cancels_the_hover_delay() {
+    let (next, effects) = transition(
+        at(NotchState::Peek, true),
+        &Event::Pointer(PointerKind::Exit),
+        &context(),
+    );
+    assert_eq!(next, at(NotchState::Idle, false));
+    assert_eq!(effects, [Effect::Cancel(Timer::Hover), spring()]);
+}
+
+#[test]
+fn the_hover_delay_expands_without_taking_focus() {
+    let (next, effects) = transition(
+        at(NotchState::Peek, true),
+        &Event::Elapsed(Timer::Hover),
+        &context(),
+    );
+    assert_eq!(next, at(USER_HOVER, true));
+    assert!(effects.contains(&spring()), "{effects:?}");
+}
+
+#[test]
+fn a_click_during_peek_before_the_delay_expands_with_focus_and_cancels_the_delay() {
+    let (next, effects) = transition(at(NotchState::Peek, true), &click(), &context());
+    assert_eq!(next, at(USER_CLICK, true));
+    assert_eq!(effects.first(), Some(&Effect::Cancel(Timer::Hover)));
+    assert!(effects.contains(&spring()), "{effects:?}");
+}
+
+#[test]
+fn without_pages_the_notch_stays_in_peek() {
+    let context = Context {
+        has_pages: false,
+        ..context()
+    };
+    for event in [Event::Elapsed(Timer::Hover), click()] {
+        let (next, effects) = transition(at(NotchState::Peek, true), &event, &context);
+        assert_eq!(next, at(NotchState::Peek, true), "{event:?}");
+        assert_eq!(effects, [], "{event:?}");
+    }
+}
+
+#[test]
+fn reduce_motion_cross_fades_instead_of_springing() {
+    let context = Context {
+        reduce_motion: true,
+        ..context()
+    };
+    let (_, effects) = transition(
+        at(NotchState::Idle, false),
+        &Event::Pointer(PointerKind::Enter),
+        &context,
+    );
+    assert!(
+        effects.contains(&Effect::Present(Animation::CrossFade)),
+        "{effects:?}"
     );
 }

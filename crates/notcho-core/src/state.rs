@@ -2,11 +2,15 @@
 //! state and the effects to carry out. Timers are effects, so the machine needs no clock, thread
 //! or display; whoever drives it arms the timers and feeds their expiry back as events.
 
+mod machine;
+
 use std::time::Duration;
 
 use notcho_protocol::event::{Key, PointerKind};
 use notcho_protocol::frame::{Animation, Spring};
-use notcho_protocol::state::NotchState;
+use notcho_protocol::state::{NotchState, OpenedBy};
+
+pub use machine::Machine;
 
 /// The machine's state: the notch state hosts see, plus what the machine remembers about input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,7 +94,48 @@ impl Default for Context<'_> {
 /// The §8.3 transition for `event` in `notch`. Any pair the table doesn't list leaves the state
 /// as it is and has no effects.
 #[must_use]
-pub fn transition(notch: Notch, event: &Event, _context: &Context) -> (Notch, Vec<Effect>) {
-    let _ = event;
-    (notch, Vec::new())
+pub fn transition(notch: Notch, event: &Event, context: &Context) -> (Notch, Vec<Effect>) {
+    use NotchState::{Idle, Peek};
+    use PointerKind::{Click, Enter, Exit};
+
+    let mut next = notch;
+    match event {
+        Event::Pointer(Enter) => next.pointer_inside = true,
+        Event::Pointer(Exit) => next.pointer_inside = false,
+        _ => {}
+    }
+    let present = Effect::Present(animation(context));
+    let (state, effects) = match (notch.state, event) {
+        (Idle, Event::Pointer(Enter)) => (
+            Peek,
+            vec![Effect::Start(Timer::Hover, context.hover_delay), present],
+        ),
+        (Peek, Event::Pointer(Exit)) => (Idle, vec![Effect::Cancel(Timer::Hover), present]),
+        (Peek, Event::Elapsed(Timer::Hover)) if context.has_pages => {
+            (expanding(false), vec![present])
+        }
+        (Peek, Event::Pointer(Click(_))) if context.has_pages => {
+            (expanding(true), vec![Effect::Cancel(Timer::Hover), present])
+        }
+        _ => return (next, Vec::new()),
+    };
+    next.state = state;
+    (next, effects)
+}
+
+/// Opening by hand; a click takes keyboard focus, a hover doesn't (§8.3 rules).
+fn expanding(focused: bool) -> NotchState {
+    NotchState::Expanding {
+        opened_by: OpenedBy::User,
+        focused,
+    }
+}
+
+/// How hosts move between states (§8.2).
+fn animation(context: &Context) -> Animation {
+    if context.reduce_motion {
+        Animation::CrossFade
+    } else {
+        Animation::Spring(context.spring)
+    }
 }

@@ -1,0 +1,125 @@
+//! The state machine's driver (spec §8): it arms the machine's timers on the `Scheduler` port and
+//! turns their expiry back into events. Timing is checked on the virtual clock.
+
+use std::sync::Arc;
+use std::time::{Duration, UNIX_EPOCH};
+
+use notcho_core::clock::{Clock, VirtualClock};
+use notcho_core::scheduler::{ClockScheduler, Scheduler};
+use notcho_core::state::{Context, Event, Machine};
+use notcho_protocol::event::PointerKind;
+use notcho_protocol::frame::{Animation, Spring};
+use notcho_protocol::state::{NotchState, OpenedBy};
+
+const HOVER: Duration = Duration::from_millis(150);
+
+struct Rig {
+    clock: Arc<VirtualClock>,
+    timers: ClockScheduler,
+    machine: Machine,
+    context: Context<'static>,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let clock = Arc::new(VirtualClock::new(UNIX_EPOCH));
+        let timers = ClockScheduler::new(Arc::clone(&clock) as Arc<dyn Clock>);
+        Self {
+            clock,
+            timers,
+            machine: Machine::default(),
+            context: Context {
+                has_pages: true,
+                ..Context::default()
+            },
+        }
+    }
+
+    fn send(&mut self, kind: PointerKind) -> Option<Animation> {
+        self.machine
+            .handle(&Event::Pointer(kind), &self.context, &self.timers)
+    }
+
+    /// Lets `by` pass, then fires every due timer, as the actor does.
+    fn advance(&mut self, by: Duration) {
+        self.clock.advance(by);
+        let mut due = Vec::new();
+        self.timers.fire_due(&mut |id| due.push(id));
+        for id in due {
+            self.machine.fire(id, &self.context, &self.timers);
+        }
+    }
+
+    fn state(&self) -> NotchState {
+        self.machine.notch().state
+    }
+}
+
+const EXPANDING: NotchState = NotchState::Expanding {
+    opened_by: OpenedBy::User,
+    focused: false,
+};
+
+#[test]
+fn hovering_for_the_delay_expands() {
+    let mut rig = Rig::new();
+    assert_eq!(
+        rig.send(PointerKind::Enter),
+        Some(Animation::Spring(Spring::default()))
+    );
+    rig.advance(HOVER - Duration::from_millis(1));
+    assert_eq!(rig.state(), NotchState::Peek);
+    rig.advance(Duration::from_millis(1));
+    assert_eq!(rig.state(), EXPANDING);
+}
+
+#[test]
+fn an_exit_at_exactly_the_delay_loses_to_a_timer_that_fired_first() {
+    let mut rig = Rig::new();
+    rig.send(PointerKind::Enter);
+    rig.advance(HOVER);
+    rig.send(PointerKind::Exit);
+    assert_eq!(rig.state(), EXPANDING);
+}
+
+#[test]
+fn an_exit_at_exactly_the_delay_wins_when_handled_before_the_timer() {
+    let mut rig = Rig::new();
+    rig.send(PointerKind::Enter);
+    rig.clock.advance(HOVER);
+    rig.send(PointerKind::Exit);
+    assert_eq!(
+        rig.timers.next_deadline(),
+        None,
+        "the exit cancels the delay"
+    );
+    rig.advance(Duration::ZERO);
+    assert_eq!(rig.state(), NotchState::Idle);
+}
+
+#[test]
+fn rapid_enter_exit_enter_restarts_the_delay() {
+    let mut rig = Rig::new();
+    rig.send(PointerKind::Enter);
+    rig.advance(Duration::from_millis(100));
+    rig.send(PointerKind::Exit);
+    rig.send(PointerKind::Enter);
+    rig.advance(Duration::from_millis(100));
+    assert_eq!(rig.state(), NotchState::Peek);
+    rig.advance(Duration::from_millis(50));
+    assert_eq!(rig.state(), EXPANDING);
+}
+
+#[test]
+fn an_event_that_changes_nothing_presents_nothing() {
+    let mut rig = Rig::new();
+    assert_eq!(rig.send(PointerKind::Exit), None);
+}
+
+#[test]
+fn a_timer_the_machine_did_not_arm_is_ignored() {
+    let mut rig = Rig::new();
+    let stranger = rig.timers.set_timeout(Duration::ZERO);
+    assert_eq!(rig.machine.fire(stranger, &rig.context, &rig.timers), None);
+    assert_eq!(rig.state(), NotchState::Idle);
+}
