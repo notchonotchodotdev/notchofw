@@ -118,7 +118,7 @@ mod tests {
     use notcho_core::host::{ClipboardPort as _, Notifier as _, PermissionPrompter as _};
     use notcho_core::host::{Presenter as _, UrlOpener as _};
     use notcho_protocol::bridge::NotchAppearance;
-    use notcho_protocol::frame::{Animation, Seq};
+    use notcho_protocol::frame::{Animation, Seq, VisiblePlugins};
     use notcho_protocol::geometry::{DisplayId, Rect};
     use notcho_protocol::state::NotchState;
 
@@ -199,6 +199,7 @@ mod tests {
             frame: Rect::new(1.0, 0.0, 2.0, 3.0).unwrap(),
             animation: Animation::None,
             appearance: NotchAppearance::default(),
+            visible: VisiblePlugins::default(),
         });
         host.render(RenderFrame {
             seq: Seq::new(3),
@@ -209,7 +210,8 @@ mod tests {
         let state = concat!(
             r#"state {"seq":1,"state":{"type":"idle"},"display":"D","#,
             r#""frame":{"x":1.0,"y":0.0,"width":2.0,"height":3.0},"#,
-            r#""animation":{"type":"none"},"appearance":{}}"#
+            r#""animation":{"type":"none"},"appearance":{},"#,
+            r#""visible":{"compact":null,"page":null}}"#
         );
         let render = r#"render {"seq":3,"plugin":"p","revision":2,"slots":{}}"#;
         assert_eq!(r.take(), [state, render]);
