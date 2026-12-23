@@ -10,13 +10,10 @@ import * as url from "node:url";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { sandboxLib } from "../src/sandbox-lib.ts";
+import { allowedGlobals } from "./allowed-globals.ts";
 
 const root = fileURLToPath(new URL("../../..", import.meta.url));
 const lib = join(root, "packages/sdk/sandbox.d.ts");
-
-// The sandbox's source of truth (spec §11.6), read as text so the two can't drift apart.
-const quickjs = readFileSync(join(root, "crates/notcho-sandbox/src/quickjs.rs"), "utf8");
-const allowedGlobals = [...(quickjs.match(/const ALLOWED_GLOBALS[^;]*;/)?.[0] ?? "").matchAll(/"(\w+)"/g)].map(([, name]) => name);
 
 const require = createRequire(import.meta.url);
 const tscPackage = require.resolve("typescript/package.json");
@@ -48,7 +45,7 @@ function typecheck(source: string): string {
 }
 
 const declaredGlobals = () =>
-  [...readFileSync(lib, "utf8").matchAll(/^declare (?:var|const|let|function|class|namespace) (\w+)/gm)].map(([, name]) => name);
+  [...readFileSync(lib, "utf8").matchAll(/^declare (?:var|const|let|function|class|namespace) (\w+)/gm)].map(([, name]) => name as string);
 
 describe("the sandbox lib declaration (spec §11.6)", () => {
   it("reads the sandbox's allowed globals", () => {
