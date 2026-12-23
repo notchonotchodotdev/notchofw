@@ -226,8 +226,8 @@ fn the_sdk_runs_in_quickjs_as_it_does_under_node() {
     let expanded = |frame: &Json| frame["slots"]["expanded"].clone();
     let status = |frame: &Json| expanded(frame)["children"][0]["props"]["value"].clone();
     // The first frame, the timer's, one per event (both states set together make one), one per
-    // reply, the notch state's and the deeper tree's.
-    assert_eq!(frames.len(), 8);
+    // reply, the notch state's and the deeper tree's; then, remounted, a fresh one and its timer's.
+    assert_eq!(frames.len(), 10);
     assert_eq!(
         status(frames[6]),
         "dev.notcho.parity macos 1.0.0 haptics true; clicks 1; a 1 b 1; ticked true; copied PermissionDeniedError true; compact"
@@ -235,4 +235,9 @@ fn the_sdk_runs_in_quickjs_as_it_does_under_node() {
     // The deepest tree the core accepts, then about twice as deep; each level is a component and a node.
     assert_eq!(depth(&expanded(frames[0])), 32);
     assert_eq!(depth(&expanded(frames[7])), 60);
+    // A remount starts the slot's state afresh; stores and the notch state outlive it.
+    assert_eq!(
+        status(frames[8]),
+        "dev.notcho.parity macos 1.0.0 haptics true; clicks 1; a 0 b 0; ticked false; copied not yet; compact"
+    );
 }

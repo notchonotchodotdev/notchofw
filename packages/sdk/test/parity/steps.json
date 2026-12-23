@@ -88,6 +88,17 @@
     "wait": 1
   },
   {
+    "call": "unmount",
+    "args": ["expanded"]
+  },
+  {
+    "call": "mount",
+    "args": ["expanded"]
+  },
+  {
+    "wait": 2
+  },
+  {
     "call": "onUnload",
     "args": []
   }

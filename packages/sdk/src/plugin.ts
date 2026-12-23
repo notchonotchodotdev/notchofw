@@ -82,6 +82,10 @@ export interface Plugin {
   onUnload(): Promise<void>;
   onExpand(): void;
   onCollapse(): void;
+  /** `slot` became visible: mounts it if it isn't, and sends its tree, which the core dropped while it was hidden (§9.5). */
+  mount(slot: Slot): void;
+  /** `slot` stopped being visible: unmounts it, running its effect cleanups (§9.5). */
+  unmount(slot: Slot): void;
   /** The notch's state changed: `useNotchState` re-renders. */
   onStateChange(state: PublicState): void;
   /** The plugin's display changed: `useDisplay` re-renders. */
@@ -122,15 +126,21 @@ export function createPlugin(definition: PluginDefinition, timers: Timers): Plug
 
   let send: Host["render"] = () => {};
   const flush = (dirty: Slot[]) => {
-    if (!loaded) return;
+    const mounted = dirty.filter((slot) => roots.has(slot));
+    // A load with no slots still sends its (empty) first frame; renders of only unmounted slots send none.
+    if (!loaded || (dirty.length > 0 && mounted.length === 0)) return;
     const frame: Pick<RenderFrame, "slots"> = { slots: {} };
-    for (const slot of dirty) {
+    for (const slot of mounted) {
       table.slot(slot);
       frame.slots[slot] = (roots.get(slot) as Root).render();
     }
     send({ revision: table.commit(), ...frame });
   };
   const request = batch(timers.defer, flush);
+  const mount = (slot: Slot) => {
+    const component = slots.find(([name]) => name === slot)?.[1];
+    if (component !== undefined && !roots.has(slot)) roots.set(slot, new Root(component, table.slot(slot), () => request(slot)));
+  };
 
   return {
     compactSize: definition.compactSize,
@@ -151,7 +161,7 @@ export function createPlugin(definition: PluginDefinition, timers: Timers): Plug
         supports: (feature) => features.includes(feature),
       };
       await within(LOAD_TIMEOUT_MS, "onLoad", () => definition.onLoad?.(ctx));
-      for (const [slot, component] of slots) roots.set(slot, new Root(component, table.slot(slot), () => request(slot)));
+      for (const [slot] of slots) mount(slot);
       loaded = true;
       flush(slots.map(([slot]) => slot));
     },
@@ -162,6 +172,18 @@ export function createPlugin(definition: PluginDefinition, timers: Timers): Plug
     },
     onExpand: () => definition.onExpand?.(),
     onCollapse: () => definition.onCollapse?.(),
+    mount(slot) {
+      // Before load ends, onLoad mounts every slot and sends them all.
+      if (!loaded) return;
+      mount(slot);
+      if (roots.has(slot)) request(slot);
+    },
+    unmount(slot) {
+      roots.get(slot)?.unmount();
+      roots.delete(slot);
+      // The slot's tree now holds no handlers, so its old ones expire after the grace revisions.
+      table.slot(slot);
+    },
     onStateChange: hostChanged.state,
     onDisplayChange: hostChanged.display,
     dispatch: (event) => table.dispatch(event),

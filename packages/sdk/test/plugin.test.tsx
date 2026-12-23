@@ -191,6 +191,101 @@ describe("onUnload", () => {
   });
 });
 
+describe("mount and unmount", () => {
+  const counted = (calls: string[]) => () => {
+    useEffect(() => {
+      calls.push("start");
+      return () => calls.push("cleanup");
+    }, []);
+    return <Text value={String(useStore(shown))} />;
+  };
+  const shown = store(0);
+
+  it("unmount runs the slot's cleanups; mount renders it afresh in a frame of its own", async () => {
+    const calls: string[] = [];
+    const host = fakeHost();
+    const fake = fakeTimers();
+    const plugin = createPlugin({ expanded: counted(calls), compact: { leading: () => <Text value="c" /> } }, fake.timers);
+    await plugin.onLoad(host);
+    plugin.unmount("expanded");
+    expect(calls).toEqual(["start", "cleanup"]);
+    plugin.mount("expanded");
+    fake.nextTask();
+    expect(calls).toEqual(["start", "cleanup", "start"]);
+    expect(host.frames[1]).toEqual({ revision: 2, slots: { expanded: { type: "Text", props: { value: "0" } } } });
+  });
+
+  it("mount of a slot still mounted sends its tree again, for a core that dropped it while hidden", async () => {
+    const calls: string[] = [];
+    const host = fakeHost();
+    const fake = fakeTimers();
+    const plugin = createPlugin({ expanded: counted(calls) }, fake.timers);
+    await plugin.onLoad(host);
+    plugin.mount("expanded");
+    fake.nextTask();
+    expect(calls).toEqual(["start"]);
+    expect(host.frames.map((f) => f.slots)).toEqual([
+      { expanded: { type: "Text", props: { value: "0" } } },
+      { expanded: { type: "Text", props: { value: "0" } } },
+    ]);
+  });
+
+  it("sends nothing for an unmounted slot, even a render it asked for before", async () => {
+    const host = fakeHost();
+    const fake = fakeTimers();
+    const plugin = createPlugin({ expanded: counted([]) }, fake.timers);
+    await plugin.onLoad(host);
+    shown.set((n) => n + 1);
+    plugin.unmount("expanded");
+    fake.nextTask();
+    shown.set((n) => n + 1);
+    expect(fake.tasks).toHaveLength(0);
+    expect(host.frames).toHaveLength(1);
+  });
+
+  it("ignores a slot the definition lacks, a second unmount, and a mount before onLoad finished", async () => {
+    const host = fakeHost();
+    const fake = fakeTimers();
+    const plugin = createPlugin({ expanded: counted([]) }, fake.timers);
+    plugin.mount("expanded");
+    expect(fake.tasks).toHaveLength(0);
+    await plugin.onLoad(host);
+    plugin.mount("compactLeading");
+    plugin.unmount("compactTrailing");
+    plugin.unmount("expanded");
+    plugin.unmount("expanded");
+    expect(fake.tasks).toHaveLength(0);
+    expect(host.frames).toHaveLength(1);
+  });
+
+  it("lets an unmounted slot's handlers expire like any the tree stopped holding", async () => {
+    const fake = fakeTimers();
+    const plugin = createPlugin(
+      { expanded: () => <Button label="Go" onPress={() => {}} />, compact: { leading: counted([]) } },
+      fake.timers,
+    );
+    await plugin.onLoad(fakeHost());
+    plugin.unmount("expanded");
+    for (let i = 0; i < 2; i++) {
+      shown.set((n) => n + 1);
+      fake.nextTask();
+    }
+    expect(plugin.dispatch({ revision: 3, handler: "3.1", value: null })).toBe(true);
+    shown.set((n) => n + 1);
+    fake.nextTask();
+    expect(plugin.dispatch({ revision: 4, handler: "3.1", value: null })).toBe(false);
+  });
+
+  it("onUnload unmounts only the slots still mounted", async () => {
+    const calls: string[] = [];
+    const plugin = createPlugin({ expanded: counted(calls), onUnload: () => void calls.push("onUnload") }, fakeTimers().timers);
+    await plugin.onLoad(fakeHost());
+    plugin.unmount("expanded");
+    await plugin.onUnload();
+    expect(calls).toEqual(["start", "cleanup", "onUnload"]);
+  });
+});
+
 describe("the definition", () => {
   it("forwards onExpand and onCollapse, which are optional", async () => {
     const onExpand = vi.fn();
