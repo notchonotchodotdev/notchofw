@@ -1,0 +1,34 @@
+//! The `ScriptEngine` port (spec §3.2): one sandbox per plugin; every job answers through a callback.
+
+/// Receives a job's outcome, once, on the sandbox's thread. The core forwards it to its inbox.
+pub type Done = Box<dyn FnOnce(Result<(), JobError>) + Send>;
+
+/// Starts plugin sandboxes. Each one runs on its own thread with its own heap (spec §5.1).
+pub trait ScriptEngine: Send + Sync {
+    /// Starts a sandbox and loads `bundle`, a single-file ES module whose default export is the
+    /// plugin definition (spec §11.2). Returns at once; `loaded` gets the outcome.
+    fn start(&self, bundle: String, loaded: Done) -> Box<dyn Sandbox>;
+}
+
+/// A running plugin. Jobs run one at a time, in the order they were sent. Dropping it stops the
+/// sandbox once its queued jobs are answered.
+pub trait Sandbox: Send {
+    /// Calls `method` on the plugin definition, e.g. `onExpand`. A method the plugin doesn't
+    /// define is a no-op. Returns at once; `done` gets the outcome.
+    fn call(&self, method: String, done: Done);
+}
+
+/// Why a job failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum JobError {
+    /// The code threw, or the bundle doesn't parse. Holds the exception as text.
+    Threw(String),
+    /// The bundle has no default export.
+    NoDefaultExport,
+    /// The default export isn't a plugin definition (an object).
+    NotAPluginDefinition,
+    /// The bundle's top-level `await` was still waiting when its load job ended.
+    Unsettled,
+    /// The sandbox stopped earlier (its load failed) and runs nothing more. Start a new one.
+    Crashed,
+}

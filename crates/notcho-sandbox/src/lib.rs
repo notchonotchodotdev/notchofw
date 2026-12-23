@@ -1,1 +1,12 @@
-//! notcho-sandbox — see spec.md §5. Empty until its milestone starts.
+//! notcho-sandbox — runs plugin code with no ambient authority (spec §5.2, §13.2).
+//!
+//! [`ScriptEngine`] is the port the core depends on (spec §3.2); [`QuickJsEngine`] is the real
+//! adapter (ADR 0005) and [`FakeEngine`] the scripted fake for tests.
+
+mod fake;
+mod port;
+mod quickjs;
+
+pub use fake::{FakeEngine, FakeJob};
+pub use port::{Done, JobError, Sandbox, ScriptEngine};
+pub use quickjs::QuickJsEngine;
