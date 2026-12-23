@@ -12,7 +12,6 @@ interface Case {
   manifest?: unknown;
   text?: string;
   refuse?: { field: string; message?: string };
-  cliStricter?: { field: string };
   warnings?: string[];
 }
 
@@ -33,7 +32,7 @@ describe("notcho validate agrees with Manifest::parse on the shared corpus (spec
   it.each((corpus.cases as Case[]).map((c) => [c.name, c] as const))("%s", (_, c) => {
     const findings = checkManifest(text(c)).findings;
     const errors = findings.filter((f) => f.level === "error").map((f) => f.message);
-    const refusal = c.refuse ?? c.cliStricter;
+    const refusal = c.refuse;
     if (refusal === undefined) {
       expect(errors).toEqual([]);
       expect(findings.map((f) => f.message).sort()).toEqual([...(c.warnings ?? [])].sort());

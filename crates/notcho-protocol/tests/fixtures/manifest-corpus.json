@@ -3,7 +3,6 @@
     "The manifest conformance corpus (spec §12.2): one set of cases that both Manifest::parse (tests/manifest_corpus.rs) and the CLI's notcho validate (packages/cli/test/manifest-corpus.test.ts) must agree on.",
     "A case's manifest is `base` with `with` merged over its top-level fields and the fields in `without` removed; or `manifest`, a whole JSON value; or `text`, the raw file.",
     "`refuse`: both refuse it, for `field` (the host's path, e.g. permissions[0]; a missing field is named by its own path), and with exactly `message` when one is given (type errors are worded by each parser). The CLI must report that one problem only.",
-    "`cliStricter`: the host accepts it, the CLI refuses it for `field`. Only for cases where the host is laxer than npm range syntax (§12.2); each one is a host bug to fix (NOT-219), not a rule.",
     "Otherwise both accept it, with exactly `warnings` (default none, in any order)."
   ],
   "base": {
@@ -598,18 +597,18 @@
     {
       "name": "a range with trailing words",
       "with": { "engines": { "notcho": "^1.0.0 garbage" } },
-      "cliStricter": { "field": "engines.notcho" }
+      "refuse": { "field": "engines.notcho" }
     },
-    { "name": "a range with a leading zero", "with": { "engines": { "notcho": "01.0.0" } }, "cliStricter": { "field": "engines.notcho" } },
+    { "name": "a range with a leading zero", "with": { "engines": { "notcho": "01.0.0" } }, "refuse": { "field": "engines.notcho" } },
     {
       "name": "a hyphen range with no upper bound",
       "with": { "engines": { "notcho": "1.0.0 - " } },
-      "cliStricter": { "field": "engines.notcho" }
+      "refuse": { "field": "engines.notcho" }
     },
     {
       "name": "a range ending in an operator",
       "with": { "engines": { "notcho": ">1.0.0 <=" } },
-      "cliStricter": { "field": "engines.notcho" }
+      "refuse": { "field": "engines.notcho" }
     }
   ]
 }

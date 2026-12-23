@@ -67,10 +67,7 @@ fn manifest_parse_agrees_with_the_corpus() {
             (Some(_), Ok(_)) => panic!("{name}: should be refused"),
             (None, Err(e)) => panic!("{name}: should be accepted: {e}"),
             (None, Ok((_, warnings))) => {
-                // shortcut: serde_ignored writes an Option's field as `network.?.proxy`; drop the
-                // `?` here until the host's warning is fixed (NOT-218).
-                let mut warnings: Vec<String> =
-                    warnings.iter().map(|w| w.replace(".?.", ".")).collect();
+                let mut warnings = warnings;
                 warnings.sort();
                 assert_eq!(warnings, strings(&case["warnings"]), "{name}");
             }
