@@ -57,7 +57,8 @@ fn typescript() -> String {
         HostEvent, PointerEvent, PointerKind, Modifiers, Key, KeyEvent, Appearance, SystemEvent,
         RequestId, UiEvent, UiValue, PermissionDecision, Permission,
         // State and frames
-        OpenedBy, NotchState, PublicState, Seq, Spring, Animation, StateFrame, RenderFrame,
+        OpenedBy, NotchState, PublicState, Seq, Spring, Animation, StateFrame, VisiblePlugins,
+        RenderFrame,
         // Trees and components
         Slot, Node, Component, HandlerId, Color, ImageSrc, Direction, Align, Justify,
         OverlayAlign, TextStyle, TextWeight, TextFormat, NumberStyle, Notation, DateLength, RelativeUnit, DateStyle, ImageFit, ButtonVariant, StackProps,

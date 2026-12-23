@@ -401,6 +401,7 @@ fn every_call() -> Vec<HostCall> {
             frame: Rect::new(0.0, 0.0, 10.0, 10.0).unwrap(),
             animation: Animation::None,
             appearance: notcho_protocol::bridge::NotchAppearance::default(),
+            visible: Default::default(),
         }),
         Render(RenderFrame {
             seq: Seq::new(2),

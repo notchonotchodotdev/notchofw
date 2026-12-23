@@ -7,5 +7,8 @@
   "description": "The Notcho simulator UI: draws what the devserver's core sends, in the browser",
   "devDependencies": {
     "happy-dom": "21.0.4"
+  },
+  "scripts": {
+    "build": "bun build ./index.html --outdir ./dist --minify"
   }
 }

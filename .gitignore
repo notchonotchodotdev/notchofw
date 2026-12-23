@@ -10,3 +10,4 @@ coverage/
 website/.vitepress/dist/
 website/.vitepress/cache/
 packages/sdk/dist/
+apps/simulator/dist/

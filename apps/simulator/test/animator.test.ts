@@ -1,33 +1,7 @@
 import { describe, expect, it } from "vitest";
-import { Animator, type FramePort } from "../src/notch/animator.ts";
+import { Animator } from "../src/notch/animator.ts";
 import type { Shape } from "../src/notch/shape.ts";
-
-/** Animation frames the test steps through, at a fixed time step. */
-class FakeFrames implements FramePort {
-  private waiting: ((time: number) => void) | undefined;
-  time = 0;
-
-  request(run: (time: number) => void) {
-    this.waiting = run;
-    return () => {
-      this.waiting = undefined;
-    };
-  }
-
-  get pending() {
-    return this.waiting !== undefined;
-  }
-
-  /** Runs `count` frames `ms` apart, or until none is requested. */
-  run(count: number, ms = 1000 / 60) {
-    for (let i = 0; i < count && this.waiting; i++) {
-      const run = this.waiting;
-      this.waiting = undefined;
-      this.time += ms;
-      run(this.time);
-    }
-  }
-}
+import { FakeFrames } from "./fakes.ts";
 
 const shape = (width: number, extra: Partial<Shape> = {}): Shape => ({ x: 0, y: 0, width, height: 32, top: 0, bottom: 14, ...extra });
 const SPRING = { type: "spring", value: { response: 0.38, dampingFraction: 0.82 } } as const;

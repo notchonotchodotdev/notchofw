@@ -65,6 +65,7 @@ fn frames_go_to_the_tab_as_envelopes() {
         frame: Rect::new(10.0, 0.0, 200.0, 32.0).unwrap(),
         animation: Animation::None,
         appearance: NotchAppearance::default(),
+        visible: Default::default(),
     });
     let sent = tab.sent();
     assert_eq!(

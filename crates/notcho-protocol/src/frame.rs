@@ -185,6 +185,18 @@ pub struct StateFrame {
     /// The look to draw and hit-test the shape with (§9.1), resolved and clamped by the core:
     /// every field is set, except `border` and `shadow` when there is none.
     pub appearance: NotchAppearance,
+    /// Whose trees the notch shows (§9.5), as the core decided, so hosts never infer it. A
+    /// frame from a core that predates it shows none.
+    #[serde(default)]
+    pub visible: VisiblePlugins,
+}
+
+/// The plugins whose trees a notch shows: the compact owner's compact slots at rest or at peek,
+/// or the page's `expanded` slot while the panel opens, is open or collapses.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+pub struct VisiblePlugins {
+    pub compact: Option<String>,
+    pub page: Option<String>,
 }
 
 /// A plugin's trees by slot (`HostPort::render`). A slot left out is unchanged; `None` empties it.

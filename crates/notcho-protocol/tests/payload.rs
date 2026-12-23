@@ -11,7 +11,7 @@ use notcho_protocol::event::{
     Appearance, HostEvent, Key, KeyEvent, Modifiers, PointerEvent, PointerKind, RequestId,
     SystemEvent, UiEvent, UiValue,
 };
-use notcho_protocol::frame::{Animation, RenderFrame, Seq, Spring, StateFrame};
+use notcho_protocol::frame::{Animation, RenderFrame, Seq, Spring, StateFrame, VisiblePlugins};
 use notcho_protocol::geometry::{DisplayId, DisplayInfo, Point, Rect, Size};
 use notcho_protocol::permission::{Permission, PermissionDecision};
 use notcho_protocol::state::{NotchState, OpenedBy};
@@ -365,6 +365,10 @@ fn every_state_frame_round_trips() {
                 frame: Rect::new(656.0, 0.0, 200.0, 32.0).unwrap(),
                 animation,
                 appearance: NotchAppearance::default(),
+                visible: VisiblePlugins {
+                    compact: Some("com.example.a".into()),
+                    page: None,
+                },
             });
         }
     }
@@ -389,6 +393,10 @@ fn a_state_frame_is_plain_json() {
             }),
             ..NotchAppearance::default()
         },
+        visible: VisiblePlugins {
+            compact: None,
+            page: Some("com.example.a".into()),
+        },
     };
     assert_eq!(
         to_value(&frame).unwrap(),
@@ -399,8 +407,23 @@ fn a_state_frame_is_plain_json() {
             "frame": { "x": 656.0, "y": 0.0, "width": 200.0, "height": 32.0 },
             "animation": { "type": "spring", "value": { "response": 0.38, "dampingFraction": 0.82 } },
             "appearance": { "background": "#000000", "shadow": { "radius": 8.0, "opacity": 0.5 } },
+            "visible": { "compact": null, "page": "com.example.a" },
         })
     );
+}
+
+#[test]
+fn a_state_frame_without_visible_plugins_shows_none() {
+    let frame: StateFrame = from_value(json!({
+        "seq": 1,
+        "state": { "type": "idle" },
+        "display": "main",
+        "frame": { "x": 0, "y": 0, "width": 200, "height": 32 },
+        "animation": { "type": "none" },
+        "appearance": {},
+    }))
+    .unwrap();
+    assert_eq!(frame.visible, VisiblePlugins::default());
 }
 
 #[test]

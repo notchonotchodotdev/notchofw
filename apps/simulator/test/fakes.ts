@@ -1,4 +1,5 @@
 import type { SocketHandlers, SocketPort, TimerPort } from "../src/client.ts";
+import type { FramePort } from "../src/notch/animator.ts";
 
 /** A socket the test drives: what the client sent, and the server's side of each connection. */
 export class FakeSockets implements SocketPort {
@@ -69,5 +70,32 @@ export class FakeTimers implements TimerPort {
     const due = this.pending.splice(0).filter((t) => !t.cancelled);
     for (const timer of due) timer.run();
     return due.map((t) => t.ms);
+  }
+}
+
+/** Animation frames the test steps through, at a fixed time step. */
+export class FakeFrames implements FramePort {
+  private waiting: ((time: number) => void) | undefined;
+  time = 0;
+
+  request(run: (time: number) => void) {
+    this.waiting = run;
+    return () => {
+      this.waiting = undefined;
+    };
+  }
+
+  get pending() {
+    return this.waiting !== undefined;
+  }
+
+  /** Runs `count` frames `ms` apart, or until none is requested. */
+  run(count: number, ms = 1000 / 60) {
+    for (let i = 0; i < count && this.waiting; i++) {
+      const run = this.waiting;
+      this.waiting = undefined;
+      this.time += ms;
+      run(this.time);
+    }
   }
 }

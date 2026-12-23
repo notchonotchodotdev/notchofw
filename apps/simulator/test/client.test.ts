@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { Client, RECONNECT_MS } from "../src/client.ts";
+import { Client, GIVE_UP_AFTER, RECONNECT_MS } from "../src/client.ts";
 import { Store } from "../src/store.ts";
 import { FakeSockets, FakeTimers } from "./fakes.ts";
 import { envelope, render, state, text } from "./frames.ts";
@@ -136,6 +136,33 @@ describe("Client", () => {
       waits.push(...timers.fire());
     }
     expect(waits.slice(-3)).toEqual([RECONNECT_MS.at(-1), RECONNECT_MS.at(-1), RECONNECT_MS.at(-1)]);
+  });
+
+  it("gives up when the devserver stays unreachable, as with a wrong token or a restarted devserver", () => {
+    const { sockets, timers, store, client } = setup();
+    client.start();
+    for (let i = 1; i < GIVE_UP_AFTER; i++) {
+      sockets.last.drop();
+      expect(timers.fire()).toHaveLength(1);
+    }
+    expect(store.state.connection).toBe("connecting");
+    sockets.last.drop();
+    expect(store.state.connection).toBe("unreachable");
+    expect(timers.fire()).toEqual([]);
+    expect(sockets.connections).toHaveLength(GIVE_UP_AFTER);
+  });
+
+  it("a successful hello resets the attempts before giving up", () => {
+    const { sockets, timers, store } = connected();
+    for (let i = 1; i < GIVE_UP_AFTER; i++) {
+      sockets.last.drop();
+      timers.fire();
+    }
+    sockets.last.open();
+    sockets.last.receive(envelope("hello", { versions: [1] }));
+    sockets.last.drop();
+    expect(timers.fire()).toEqual([RECONNECT_MS[0]]);
+    expect(store.state.connection).toBe("connecting");
   });
 
   it("sends host events once open, and drops them before", () => {

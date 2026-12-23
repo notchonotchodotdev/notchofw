@@ -636,6 +636,7 @@ impl<W: Write, L: Write> Session<W, L> {
             frame: frames.of(state),
             animation,
             appearance: look,
+            visible: Default::default(),
         };
         self.out.send("state.frame", None, frame);
         let after = state.public();

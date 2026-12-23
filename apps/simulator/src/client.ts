@@ -28,12 +28,17 @@ export interface TimerPort {
 export const VERSIONS = [1];
 /** Waits before each reconnect attempt in a row; the last repeats. */
 export const RECONNECT_MS: readonly number[] = [250, 500, 1000, 2000, 5000];
+/**
+ * Attempts in a row without a hello before giving up, about 40 s. A browser can't tell a refused socket (a wrong
+ * token, or a devserver restarted with a new one) from one nobody listens on, so both end here.
+ */
+export const GIVE_UP_AFTER = 10;
 
 /**
  * The simulator's end of the devserver socket (spec §14.2): says hello, feeds what the core sends into the store,
  * and sends host events. When the devserver goes away (it restarted, say) it reconnects with back-off and re-syncs:
  * the store is emptied as the new connection opens, since a restarted core numbers its frames from 1 again. A
- * version mismatch is final.
+ * version mismatch is final, and so is a devserver that stays unreachable.
  */
 export class Client {
   private socket: Socket | undefined;
@@ -112,6 +117,10 @@ export class Client {
   private closed() {
     this.live = undefined;
     if (this.stopped) return;
+    if (this.attempts + 1 >= GIVE_UP_AFTER) {
+      this.store.setConnection("unreachable");
+      return;
+    }
     this.store.setConnection("connecting");
     const wait = RECONNECT_MS[Math.min(this.attempts, RECONNECT_MS.length - 1)] as number;
     this.attempts++;

@@ -16,6 +16,10 @@ export const state: StateFrame = {
   "seq": 1,
   "state": {
     "type": "idle"
+  },
+  "visible": {
+    "compact": null,
+    "page": null
   }
 };
 

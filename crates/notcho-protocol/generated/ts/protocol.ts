@@ -61,7 +61,14 @@ frame: Rect, animation: Animation,
  * The look to draw and hit-test the shape with (§9.1), resolved and clamped by the core:
  * every field is set, except `border` and `shadow` when there is none.
  */
-appearance: NotchAppearance, };
+appearance: NotchAppearance, 
+/**
+ * Whose trees the notch shows (§9.5), as the core decided, so hosts never infer it. A
+ * frame from a core that predates it shows none.
+ */
+visible: VisiblePlugins, };
+
+export type VisiblePlugins = { compact: string | null, page: string | null, };
 
 export type RenderFrame = { seq: Seq, plugin: string, 
 /**

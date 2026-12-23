@@ -28,7 +28,7 @@ use notcho_protocol::event::{
     Appearance, HostEvent, Key, KeyEvent, Modifiers, PointerEvent, PointerKind, RequestId,
     SystemEvent,
 };
-use notcho_protocol::frame::{Animation, Spring, StateFrame};
+use notcho_protocol::frame::{Animation, Spring, StateFrame, VisiblePlugins};
 use notcho_protocol::geometry::{DisplayId, DisplayInfo, Rect};
 use notcho_protocol::permission::{Permission, PermissionDecision};
 use notcho_protocol::state::{NotchState, OpenedBy, PublicState};
@@ -423,11 +423,13 @@ fn a_new_priority_order_picks_the_compact_owner_at_once() {
         [unmounts, mounts].concat(),
         "A's slots, then B's"
     );
+    let [frame] = states(&calls).try_into().unwrap();
     assert_eq!(
-        states(&calls),
-        [],
+        frame.frame.width(),
+        206.0 + 160.0,
         "both are medium: the notch keeps its shape"
     );
+    assert_eq!(frame.visible.compact.as_deref(), Some(B), "B's slots show");
 }
 
 #[test]
@@ -554,6 +556,52 @@ fn hovering_opens_the_owner_s_page_and_tells_plugins() {
     }
 }
 
+fn shows(compact: Option<&str>, page: Option<&str>) -> VisiblePlugins {
+    VisiblePlugins {
+        compact: compact.map(str::to_owned),
+        page: page.map(str::to_owned),
+    }
+}
+
+#[test]
+fn state_frames_say_whose_trees_the_notch_shows() {
+    let mut rig = two_pages();
+    let owner = states(&rig.calls).last().unwrap().visible.clone();
+    assert_eq!(owner, shows(None, None), "no owner at the first frame");
+    let calls = rig.call(B, 2, HostApi::NotchSetActive, json!(false));
+    assert!(states(&calls).is_empty(), "nothing changed");
+    let calls = rig.call(A, 1, HostApi::NotchSetActive, json!(false));
+    let [frame] = states(&calls).try_into().unwrap();
+    assert_eq!(frame.visible, shows(None, None), "the owner went");
+    let calls = rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    assert_eq!(states(&calls)[0].visible, shows(Some(A), None));
+
+    let peek = rig.pointer(PointerKind::Enter);
+    assert_eq!(states(&peek)[0].visible, shows(Some(A), None));
+    let opening = rig.advance(HOVER);
+    assert_eq!(states(&opening)[0].visible, shows(None, Some(A)));
+    rig.advance(SETTLE);
+    let turned = rig.key(Key::Right);
+    let [frame] = states(&turned).try_into().unwrap();
+    assert_eq!(frame.state, OPEN, "the same state and shape");
+    assert_eq!(frame.visible, shows(None, Some(B)), "only the page changed");
+    let mut calls = rig.pointer(PointerKind::Exit);
+    calls.extend(rig.advance(SETTLE));
+    calls.extend(rig.advance(SETTLE));
+    let seen: Vec<_> = states(&calls)
+        .into_iter()
+        .map(|f| (f.state, f.visible))
+        .collect();
+    assert_eq!(
+        seen,
+        [
+            (NotchState::Collapsing, shows(None, Some(B))),
+            (NotchState::Idle, shows(Some(A), None)),
+        ],
+        "the page animates out, then the owner's compact slots show"
+    );
+}
+
 #[test]
 fn without_pages_hovering_stays_at_peek() {
     let mut rig = rig(&[(widget(A), true, &[])], &[]);
@@ -660,10 +708,9 @@ fn when_the_visible_page_s_plugin_stops_the_panel_moves_to_the_next_page() {
     let from = rig.jobs();
     // A's sandbox runs out of memory: a crash, so it goes.
     let calls = rig.from(A, 1, Outbound::Failed(JobError::OutOfMemory));
-    assert!(
-        states(&calls).is_empty(),
-        "a user panel stays as it is: {calls:?}"
-    );
+    let [frame] = states(&calls).try_into().unwrap();
+    assert_eq!(frame.state, OPEN, "a user panel stays open");
+    assert_eq!(frame.visible.page.as_deref(), Some(B), "on the next page");
     assert!(
         rig.hooks_since(from).contains(&hook("onExpand", vec![])),
         "B's page shows: {:?}",

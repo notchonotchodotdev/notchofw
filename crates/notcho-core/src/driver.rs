@@ -10,7 +10,7 @@ use std::io::Read;
 use std::sync::Arc;
 
 use notcho_protocol::event::{HostEvent, Key, SystemEvent};
-use notcho_protocol::frame::{Animation, StateFrame};
+use notcho_protocol::frame::{Animation, StateFrame, VisiblePlugins};
 use notcho_protocol::geometry::{DisplayId, DisplayInfo};
 use notcho_protocol::permission::Permission;
 use notcho_protocol::state::{NotchState, PublicState};
@@ -444,10 +444,18 @@ impl Driver {
     /// machine presented, or a spring for a resize or a new look.
     fn draw(&mut self) {
         let settings = self.settings.current();
+        let owner = self.stage.registry().compact_owner().map(str::to_owned);
         for (id, notch) in self.notches.all() {
             let (frame, appearance) = self.stage.shape(self.display(id), notch.state, settings);
+            // Only the primary notch's panel can be open, so the page shows on it alone.
+            let shown = Visible::of(notch.state, owner.as_deref(), self.page.as_deref());
+            let visible = VisiblePlugins {
+                compact: shown.compact.map(str::to_owned),
+                page: shown.page.map(str::to_owned),
+            };
             let same = self.drawn.get(id).is_some_and(|drawn| {
-                (drawn.state, drawn.frame, &drawn.appearance) == (notch.state, frame, &appearance)
+                (drawn.state, drawn.frame, &drawn.appearance, &drawn.visible)
+                    == (notch.state, frame, &appearance, &visible)
             });
             if same {
                 continue;
@@ -466,6 +474,7 @@ impl Driver {
                 frame,
                 animation,
                 appearance,
+                visible,
             };
             self.drawn.insert(id.clone(), state.clone());
             self.calls.push(HostCall::ApplyState(state));

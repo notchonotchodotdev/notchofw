@@ -9,7 +9,8 @@
     "!**/*.test.{ts,tsx}",
     "!**/generated/**",
     "!tooling/gates/src/bin.ts",
-    "!packages/cli/src/bin.ts"
+    "!packages/cli/src/bin.ts",
+    "!apps/simulator/src/main.ts"
   ],
   "reporters": ["clear-text", "progress", "json"],
   "jsonReporter": {

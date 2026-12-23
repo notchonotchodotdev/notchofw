@@ -1,7 +1,10 @@
 import type { Node, PluginError, PluginLoaded, PluginLog, PluginUnloaded, RenderFrame, Slot, StateFrame } from "./protocol.ts";
 
-/** Where the link to the devserver stands. `incompatible` is final: the two sides share no protocol version. */
-export type Connection = "connecting" | "open" | "closed" | "incompatible";
+/**
+ * Where the link to the devserver stands. `incompatible` (the two sides share no protocol version) and `unreachable`
+ * (no token, or no devserver answering at this address) are final.
+ */
+export type Connection = "connecting" | "open" | "closed" | "incompatible" | "unreachable";
 
 /** A plugin as drawn: its trees by slot, folded from its render frames (a slot left out is kept, null empties it). */
 export interface PluginView {
