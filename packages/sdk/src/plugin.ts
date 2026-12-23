@@ -15,6 +15,7 @@ import type {
   Slot,
   UiEvent,
 } from "./protocol.ts";
+import { BRIDGE_ABI } from "./protocol.ts";
 import { Root } from "./reconciler.ts";
 import { batch, type Defer } from "./scheduler.ts";
 
@@ -22,7 +23,7 @@ import { batch, type Defer } from "./scheduler.ts";
 export const SDK_VERSION = "0.0.0";
 
 /** The bridge ABI this SDK speaks; `notcho build` records it as `build.abi` and the host refuses ABIs it lacks (§11.7). */
-export const ABI_VERSION = 1;
+export const ABI_VERSION = BRIDGE_ABI;
 
 /** A slot's component: it takes no props. */
 export type SlotComponent = () => Child;

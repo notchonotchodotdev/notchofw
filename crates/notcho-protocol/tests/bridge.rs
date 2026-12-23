@@ -2,8 +2,9 @@
 //! and the permission each host API needs.
 
 use notcho_protocol::bridge::{
-    CompactSize, ExpandOptions, ExpandedSize, HostApi, HostCall, HostError, HostErrorName,
-    HostOutcome, HostReply, LoadInfo, NotchAppearance, Platform, SizePreset, StorageEntry,
+    BRIDGE_ABI, CompactSize, ExpandOptions, ExpandedSize, HostApi, HostCall, HostError,
+    HostErrorName, HostOutcome, HostReply, LoadInfo, NotchAppearance, Platform, SizePreset,
+    StorageEntry,
 };
 use notcho_protocol::event::RequestId;
 use notcho_protocol::permission::Permission;
@@ -375,4 +376,10 @@ fn a_storage_entry_is_a_key_and_a_json_value() {
         ("endsAt", &json!({ "at": 5 }))
     );
     assert_eq!(serde_json::to_value(entry).unwrap(), wire);
+}
+
+#[test]
+fn the_bridge_abi_is_1_until_a_breaking_bridge_change() {
+    // Frozen at 1.0.0 (§21): `notcho build` records it, the host refuses any other.
+    assert_eq!(BRIDGE_ABI, 1);
 }

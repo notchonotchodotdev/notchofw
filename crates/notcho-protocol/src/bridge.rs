@@ -11,6 +11,10 @@ use crate::geometry::DisplayInfo;
 use crate::permission::Permission;
 use crate::state::PublicState;
 
+/// The bridge ABI (spec §11.7): `notcho build` records it as `build.abi`, and the host refuses a
+/// plugin built for another. Bump it only for a breaking change to the bridge.
+pub const BRIDGE_ABI: u32 = 1;
+
 /// A plugin's identity, from its manifest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 pub struct PluginIdentity {

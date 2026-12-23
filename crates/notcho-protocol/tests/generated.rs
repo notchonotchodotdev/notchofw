@@ -194,6 +194,18 @@ fn typescript_has_the_bridge_types_and_the_permission_table() {
 }
 
 #[test]
+fn typescript_has_the_bridge_abi_as_a_literal_constant() {
+    let ts = file("ts/protocol.ts");
+    assert!(
+        ts.contains(&format!(
+            "export const BRIDGE_ABI = {};",
+            notcho_protocol::bridge::BRIDGE_ABI
+        )),
+        "the SDK and the CLI read it from here"
+    );
+}
+
+#[test]
 fn icon_name_is_a_union_of_the_curated_names() {
     let ts = file("ts/protocol.ts");
     let decl = ts

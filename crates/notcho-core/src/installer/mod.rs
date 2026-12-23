@@ -22,8 +22,7 @@ use crate::host::PermissionPrompter;
 use crate::package::{Package, PackageError, read_package_file};
 use crate::permissions::Permissions;
 
-/// The bridge ABI this build of the core speaks (spec §11.7).
-pub const BRIDGE_ABI: u32 = 1;
+pub use notcho_protocol::bridge::BRIDGE_ABI;
 /// How long a permission prompt waits for the user before the install is cancelled.
 pub const PROMPT_TIMEOUT: Duration = Duration::from_secs(10 * 60);
 

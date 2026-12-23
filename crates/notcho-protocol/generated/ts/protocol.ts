@@ -376,6 +376,9 @@ export type HostError = { name: HostErrorName, message: string, };
 
 export type HostErrorName = "PermissionNotDeclaredError" | "PermissionDeniedError" | "GestureRequiredError" | "NetworkBlockedError" | "StorageQuotaError" | "TypeError";
 
+/** The bridge ABI (spec §11.7), recorded as `build.abi`. */
+export const BRIDGE_ABI = 1;
+
 /** The permission each host API needs (spec §11.3); `null` for none. */
 export type HostApiPermissions = { "notch.setActive": null, "notch.expand": "notch.alert", "notch.collapse": null, "notch.setExpandedSize": null, "notch.setCompactSize": null, "notch.setAppearance": null, "storage.set": "storage", "storage.delete": "storage", "fetch": "network", "clipboard.readText": "clipboard.read", "clipboard.writeText": "clipboard.write", "openUrl": "openUrl" };
 

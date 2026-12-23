@@ -77,6 +77,9 @@ fn typescript() -> String {
         out.push_str(&decl);
         out.push('\n');
     }
+    out.push_str(&format!(
+        "\n/** The bridge ABI (spec §11.7), recorded as `build.abi`. */\nexport const BRIDGE_ABI = {BRIDGE_ABI};\n"
+    ));
     out.push_str(&host_api_permissions());
     out.push_str(&icon_name_union());
     out
