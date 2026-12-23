@@ -418,23 +418,28 @@ fn the_next_deadline_is_the_earliest_timer_on_the_clock() {
     assert_eq!(next_deadline(&*plugin), Some(100 * MS));
 }
 
+// The sandbox's thread also catches up with the clock by itself, at the start of every turn, so
+// these hold whichever of it and `next_deadline` sees the clock move first.
+
 #[test]
-fn timers_due_now_run_first_and_a_zero_ms_timer_they_arm_is_due_now() {
-    // The sandbox's thread also waits for its next deadline by itself, in real time, so the timer
-    // is due 23 days on: only `next_deadline` can catch the virtual clock up with it.
+fn timers_due_now_run_before_the_next_deadline_is_answered() {
+    let (plugin, clock) = started("setTimeout(() => log.push('first'), 2e9);");
+    clock.advance(2_000_000_000 * MS);
+    assert_eq!(next_deadline(&*plugin), None);
+    assert_eq!(call(&*plugin, "expect:first"), Ok(()));
+}
+
+#[test]
+fn a_zero_ms_timer_a_due_timer_arms_is_due_now_not_run_in_the_same_pass() {
+    // Each run arms the next at 0 ms: run in the same pass, catching up would never end.
     let (plugin, clock) = started(
-        "setTimeout(() => {
-           log.push('first');
-           setTimeout(() => log.push('second'), 0);
-         }, 2e9);",
+        "setTimeout(function again() { log.push('run'); setTimeout(again, 0); }, 2e9);
+         globalThis.onCheck = () => { if (log.length === 0) throw new Error('never ran'); };",
     );
     let due = 2_000_000_000 * MS;
     clock.advance(due);
-    // A slow runner stalls here: the sandbox must not have run the timers itself meanwhile.
-    std::thread::sleep(20 * MS);
     assert_eq!(next_deadline(&*plugin), Some(due), "the 0 ms timer is due");
-    assert_eq!(next_deadline(&*plugin), None, "asking again ran it");
-    assert_eq!(call(&*plugin, "expect:first,second"), Ok(()));
+    assert_eq!(call(&*plugin, "check"), Ok(()));
 }
 
 #[test]
