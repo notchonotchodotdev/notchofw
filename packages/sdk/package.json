@@ -11,6 +11,7 @@
     "./jsx-dev-runtime": "./src/jsx-runtime.ts",
     "./sandbox": {
       "types": "./sandbox.d.ts"
-    }
+    },
+    "./sandbox-lib": "./src/sandbox-lib.ts"
   }
 }

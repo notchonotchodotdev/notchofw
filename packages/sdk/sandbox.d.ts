@@ -1,5 +1,6 @@
 // The globals the plugin sandbox adds to ES2023 (spec §11.6), and nothing else: compile plugins with
-// `"lib": ["ES2023"], "types": []` plus this file, so a DOM, Node or Bun API fails at compile time.
+// `"noLib": true, "types": []`, the ES2023 lib from `@notcho/sdk/sandbox-lib` and this file, so a DOM, Node or Bun
+// API, `Intl`, `eval` or `new Function` fails at compile time.
 // Must name only globals in ALLOWED_GLOBALS (crates/notcho-sandbox/src/quickjs.rs); a test checks it.
 // Where the web throws a DOMException, the sandbox throws an Error with the same `name`.
 

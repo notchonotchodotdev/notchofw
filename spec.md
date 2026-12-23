@@ -695,7 +695,7 @@ Where the web throws a `DOMException` (`InvalidCharacterError`, `DataCloneError`
 
 Not available in 1.0: `Intl` (use `DateText`, or `Text` with a `format` built by the SDK's `format` helpers, which the host formats in the system locale (§10.5)), DOM, Node or Bun APIs, `eval`, `new Function`, dynamic `import`.
 
-The SDK ships a `lib` declaration file, `@notcho/sdk/sandbox`, that matches these globals exactly; a test fails when it and the sandbox's allowed globals drift apart. Templates compile with `"lib": ["ES2023"], "types": []` plus that file, so unavailable APIs fail at compile time, not at runtime.
+The SDK ships a `lib` declaration file, `@notcho/sdk/sandbox`, that matches these globals exactly; a test fails when it and the sandbox's allowed globals drift apart. A declaration file can't remove globals, and TypeScript's ES libs declare `Intl`, `eval` and the `Function` constructor, so `sandboxLib` (`@notcho/sdk/sandbox-lib`) builds the ES2023 library from the project's own TypeScript lib files without them (keeping `Intl`'s option types, which `toLocaleString` takes). Templates compile with `"noLib": true, "types": []` against that library plus `@notcho/sdk/sandbox`, so unavailable APIs, `Intl`, `eval` and `new Function` included, fail at compile time, not at runtime.
 
 ### 11.7 SDK ABI
 
