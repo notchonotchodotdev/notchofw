@@ -792,7 +792,8 @@ openUrl           open https: and mailto: links (user gesture)
 ```
 
 - The manifest declares, the user grants, and the core checks every call. Nothing in a bundle can change a grant.
-- Grants can be changed in Settings at any time. The plugin gets a `permissions` event and its APIs behave accordingly from the next call.
+- The check, in order: the manifest declares the API's permission (`PermissionNotDeclaredError`), the user granted it (`PermissionDeniedError`), and for the gesture-gated ones the call arrives less than 1 s after a handler of the same plugin started, on the monotonic clock (`GestureRequiredError`). The window is half-open, so a call 1,000 ms after the handler is refused; one window serves any number of calls, and a nested handler extends it. A call that passed runs to the end even if its grant is revoked meanwhile.
+- Grants can be changed in Settings at any time. The plugin gets a `permissions` event, with what it is now granted, only when the set changed, and its APIs behave accordingly from the next call.
 
 ### 13.2 Sandbox
 

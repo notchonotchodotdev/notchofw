@@ -10,6 +10,7 @@ mod inbox;
 pub mod kv;
 pub mod log;
 pub mod package;
+pub mod permissions;
 pub mod presentation;
 pub mod scheduler;
 pub mod settings;
