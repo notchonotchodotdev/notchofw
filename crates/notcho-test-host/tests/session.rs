@@ -733,11 +733,7 @@ fn a_granted_call_passes_the_check() {
         ),
     ]);
     assert_eq!(ran.out[0]["type"], "test.grant");
-    assert!(
-        logged(&ran)[0].starts_with("TypeError: storage.set is not available"),
-        "{:?}",
-        logged(&ran)
-    );
+    assert_eq!(logged(&ran), ["ok"]);
 }
 
 #[test]
@@ -758,7 +754,7 @@ fn a_gesture_gated_call_needs_a_handler() {
     ]);
     let logs = logged(&ran);
     assert!(logs[0].starts_with("GestureRequiredError"), "{logs:?}");
-    assert!(logs[1].starts_with("TypeError"), "{logs:?}");
+    assert_eq!(logs[1], "ok");
 }
 
 #[test]
@@ -1136,4 +1132,226 @@ fn asleep_a_long_advance_is_one_jump() {
         system("3", "didWake"),
     ]);
     assert_eq!(logged(&ran), ["100", "tick", "200", "300"]);
+}
+
+fn grant(plugin: &str, permissions: &[&str]) -> Json {
+    command(
+        "g",
+        "test.grant",
+        json!({ "plugin": plugin, "permissions": permissions }),
+    )
+}
+
+/// Calls `api` with `args` from `onLoad` and logs what it resolved with, as JSON, or the error.
+fn logs_call(api: &str, args: &str) -> String {
+    format!(
+        r#"export default {{ onLoad(host) {{
+  return host.call("{api}", {args}).then((v) => console.log(JSON.stringify(v)), (e) => console.log(`${{e.name}}: ${{e.message}}`));
+}} }};"#
+    )
+}
+
+fn load_networked(bundle: &str) -> Json {
+    let mut manifest = manifest("dev.notcho.net", &["network"]);
+    manifest["network"] = json!({ "hosts": ["example.com"] });
+    json!({ "v": 1, "id": "a", "type": "dev.load", "payload": { "manifest": manifest, "bundle": bundle } })
+}
+
+fn fetching(url: &str, method: &str) -> String {
+    logs_call(
+        "fetch",
+        &format!(r#"{{ method: "{method}", url: "{url}", headers: [], body: "" }}"#),
+    )
+}
+
+fn mock_fetch(url: &str, method: Option<&str>, status: u16) -> Json {
+    let mut mock = json!({ "url": url, "response": { "status": status, "headers": [["content-type", "text/plain"]], "body": "aGk=" } });
+    if let Some(method) = method {
+        mock["method"] = json!(method);
+    }
+    command("m", "test.mockFetch", mock)
+}
+
+#[test]
+fn a_mocked_fetch_answers_with_the_mock() {
+    let ran = run(&[
+        grant("dev.notcho.net", &["network"]),
+        mock_fetch("https://example.com/a", None, 200),
+        load_networked(&fetching("https://example.com/a", "POST")),
+    ]);
+    assert_eq!(ran.of("test.mockFetch").len(), 1);
+    let reply: Json = serde_json::from_str(&logged(&ran)[0]).unwrap();
+    assert_eq!(
+        reply,
+        json!({ "url": "https://example.com/a", "redirected": false, "status": 200, "headers": [["content-type", "text/plain"]], "body": "aGk=" })
+    );
+}
+
+#[test]
+fn the_latest_mock_for_a_request_wins_and_a_method_must_match() {
+    let ran = run(&[
+        grant("dev.notcho.net", &["network"]),
+        mock_fetch("https://example.com/a", Some("GET"), 200),
+        mock_fetch("https://example.com/a", Some("GET"), 404),
+        mock_fetch("https://example.com/a", Some("PUT"), 500),
+        mock_fetch("https://example.com/other", None, 500),
+        load_networked(&fetching("https://example.com/a", "GET")),
+    ]);
+    let reply: Json = serde_json::from_str(&logged(&ran)[0]).unwrap();
+    assert_eq!(reply["status"], 404);
+}
+
+#[test]
+fn an_unmatched_fetch_fails_the_plugins_call_and_the_request() {
+    let ran = run(&[
+        grant("dev.notcho.net", &["network"]),
+        mock_fetch("https://example.com/a", Some("GET"), 200),
+        load_networked(&fetching("https://example.com/a", "DELETE")),
+        command("t", "test.advanceTime", json!({ "ms": 0 })),
+    ]);
+    let message = "no mockFetch matches DELETE https://example.com/a";
+    assert_eq!(logged(&ran), [format!("TypeError: {message}")]);
+    let answer = ran.out.iter().find(|m| m["type"] == "error").unwrap();
+    assert_eq!(
+        answer["payload"],
+        json!({ "code": "unmatched-fetch", "message": message, "requestId": "a" })
+    );
+    // Reported once: the next request is answered as usual.
+    assert_eq!(ran.out.last().unwrap()["type"], "test.advanceTime");
+}
+
+#[test]
+fn a_fetch_without_the_network_grant_is_denied_before_any_mock() {
+    let ran = run(&[
+        mock_fetch("https://example.com/a", None, 200),
+        load_networked(&fetching("https://example.com/a", "GET")),
+    ]);
+    assert!(
+        logged(&ran)[0].starts_with("PermissionDeniedError"),
+        "{:?}",
+        logged(&ran)
+    );
+    assert!(ran.of("error").is_empty());
+}
+
+#[test]
+fn a_mock_of_the_wrong_shape_or_a_fetch_without_a_url_is_refused() {
+    let ran = run(&[
+        command("m", "test.mockFetch", json!({ "method": "GET" })),
+        grant("dev.notcho.net", &["network"]),
+        load_networked(&logs_call("fetch", "{}")),
+    ]);
+    assert_eq!(ran.out[0]["payload"]["code"], "invalid-payload");
+    assert!(
+        logged(&ran)[0].starts_with("TypeError: "),
+        "{:?}",
+        logged(&ran)
+    );
+}
+
+#[test]
+fn the_clipboard_holds_what_the_test_set_and_what_plugins_write() {
+    let bundle = r#"let host;
+export default {
+  onLoad(h) { host = h; host.render({ revision: 1, slots: { expanded: { type: "Button", props: { label: "go" }, handlers: { onPress: `${host.generation}.1` } } } }); },
+  async dispatch() {
+    console.log(JSON.stringify(await host.call("clipboard.readText", null)));
+    await host.call("clipboard.writeText", "copied");
+    console.log(JSON.stringify(await host.call("clipboard.readText", null)));
+    return true;
+  },
+};"#;
+    let ran = run(&[
+        grant("dev.notcho.clip", &["clipboard.read", "clipboard.write"]),
+        load_declaring(
+            "a",
+            "dev.notcho.clip",
+            &["clipboard.read", "clipboard.write"],
+            bundle,
+        ),
+        press(Some("p"), 1, "1.1"),
+        command("c", "test.setClipboard", json!({ "text": "from the test" })),
+        press(Some("q"), 1, "1.1"),
+    ]);
+    assert_eq!(
+        logged(&ran),
+        [r#""""#, r#""copied""#, r#""from the test""#, r#""copied""#]
+    );
+    let written: Vec<_> = ran
+        .of("test.clipboard")
+        .iter()
+        .map(|m| m["payload"].clone())
+        .collect();
+    assert_eq!(
+        written,
+        [json!({ "text": "copied" }), json!({ "text": "copied" })]
+    );
+}
+
+#[test]
+fn a_clipboard_of_the_wrong_shape_is_refused() {
+    let ran = run(&[
+        command("c", "test.setClipboard", json!({ "text": 3 })),
+        grant("dev.notcho.clip", &["clipboard.write"]),
+        load_declaring(
+            "a",
+            "dev.notcho.clip",
+            &["clipboard.write"],
+            &logs_call("clipboard.writeText", "3"),
+        ),
+    ]);
+    assert_eq!(ran.out[0]["payload"]["code"], "invalid-payload");
+}
+
+#[test]
+fn a_seeded_store_is_the_plugins_snapshot_and_takes_writes() {
+    let bundle = r#"export default { async onLoad(host) {
+  console.log(JSON.stringify(host.storage.values));
+  await host.call("storage.set", { key: "b", value: [2] });
+  await host.call("storage.delete", "a");
+  console.log("written");
+  await host.call("storage.set", { key: "", value: 1 }).catch((e) => console.log(e.name));
+  await host.call("storage.set", { key: "big", value: "x".repeat(6 * 1024 * 1024) }).catch((e) => console.log(e.name));
+  await host.call("storage.delete", 3).catch((e) => console.log(e.name));
+} };"#;
+    let ran = run(&[
+        command(
+            "s",
+            "test.setStorage",
+            json!({ "plugin": "dev.notcho.kv", "values": { "a": 1 } }),
+        ),
+        grant("dev.notcho.kv", &["storage"]),
+        load_declaring("a", "dev.notcho.kv", &["storage"], bundle),
+    ]);
+    assert_eq!(ran.out[0]["type"], "test.setStorage");
+    assert_eq!(
+        logged(&ran),
+        [
+            r#"{"a":1}"#,
+            "written",
+            "TypeError",
+            "StorageQuotaError",
+            "TypeError"
+        ]
+    );
+}
+
+#[test]
+fn a_seed_for_a_plugin_without_storage_is_not_handed_over() {
+    let bundle = r#"export default { onLoad(host) { console.log(String(host.storage)); } };"#;
+    let ran = run(&[
+        command(
+            "s",
+            "test.setStorage",
+            json!({ "plugin": "dev.notcho.none", "values": { "a": 1 } }),
+        ),
+        command(
+            "t",
+            "test.setStorage",
+            json!({ "plugin": "dev.notcho.none" }),
+        ),
+        load("a", "dev.notcho.none", bundle),
+    ]);
+    assert_eq!(ran.out[1]["payload"]["code"], "invalid-payload");
+    assert_eq!(logged(&ran), ["null"]);
 }

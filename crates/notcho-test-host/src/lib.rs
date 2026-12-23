@@ -6,6 +6,7 @@
 //! `type` and `id` once every plugin it reached has settled, or with an `error` naming it, and
 //! reads no further message until then, so a test sees each action's whole effect before its next.
 
+mod mocks;
 mod out;
 mod session;
 

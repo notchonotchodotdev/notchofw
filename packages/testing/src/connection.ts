@@ -19,6 +19,8 @@ export class Connection {
   readonly states: StateFrame[] = [];
   readonly errors: PluginError[] = [];
   readonly logs: PluginLog[] = [];
+  /** The clipboard's text, as the test set it or a plugin last wrote it. */
+  clipboard: string | null = null;
   private readonly waiting = new Map<string, Waiting>();
   private lastId = 0;
   private exit: Error | undefined;
@@ -73,6 +75,9 @@ export class Connection {
         break;
       case "plugin.log":
         this.logs.push(message.payload as PluginLog);
+        break;
+      case "test.clipboard":
+        this.clipboard = (message.payload as { text: string }).text;
         break;
       case "error": {
         const { code, message: text, requestId } = message.payload as ErrorPayload;

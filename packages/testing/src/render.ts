@@ -26,6 +26,22 @@ export interface RenderOptions {
   permissions?: Partial<Record<string, Permission[]>>;
   /** The user's settings, as in Notcho's settings file (spec §15.6); the rest keep their defaults. */
   settings?: Settings;
+  /** The responses `fetch` gets; a request none matches fails the action it happened in. */
+  fetch?: FetchMock[];
+  /** The text on the clipboard. */
+  clipboard?: string;
+  /** What each plugin's store holds when it loads, by id. */
+  storage?: Partial<Record<string, Record<string, unknown>>>;
+}
+
+/** The response requests to `url` get: for `method`, or any method when left out. The latest mock that matches wins. */
+export interface FetchMock {
+  url: string;
+  method?: string;
+  /** 200 by default. */
+  status?: number;
+  headers?: Record<string, string>;
+  body?: string;
 }
 
 /** The settings a user can change (spec §15.6), as stored. */
@@ -82,6 +98,14 @@ export interface Rendered {
   setFullScreen(on: boolean): Promise<void>;
   /** Replaces the displays; the notch and later input are on the first, and loaded plugins hear of it. */
   setDisplays(displays: DisplayInfo[]): Promise<void>;
+  mockFetch(mock: FetchMock): Promise<void>;
+  /** The clipboard's text: what the test set, or a plugin last copied; `null` when empty. */
+  readonly clipboard: string | null;
+  setClipboard(text: string | null): Promise<void>;
+  /** Grants `permissions` to a plugin (the first by default), on top of its grants. */
+  grant(permissions: Permission[], plugin?: string): Promise<void>;
+  /** Takes `permissions` back from a plugin (the first by default). */
+  deny(permissions: Permission[], plugin?: string): Promise<void>;
   /** Stops the test host, which unloads the plugins. */
   unmount(): Promise<void>;
 }
@@ -96,13 +120,21 @@ export async function render(plugin: string | string[], options: RenderOptions =
   const built: Built[] = [];
   for (const project of [plugin].flat()) built.push(await build(project, ports));
   const connection = new Connection(ports.spawn(ports.env.NOTCHO_TEST_HOST ?? "notcho-test-host", []));
+  const grants = new Map<string, Permission[]>();
+  const grant = (plugin: string, permissions: Permission[]) => {
+    grants.set(plugin, permissions);
+    return connection.request("test.grant", { plugin, permissions });
+  };
   try {
     await connection.request("hello", { versions: [1] });
     if (options.display) await connection.request("test.setDisplays", { displays: [options.display] });
     if (options.settings) await connection.request("test.setSettings", options.settings);
+    for (const mock of options.fetch ?? []) await connection.request("test.mockFetch", fetchMock(mock));
+    if (options.clipboard !== undefined) await connection.request("test.setClipboard", { text: options.clipboard });
     for (const { manifest, bundle } of built) {
-      const permissions = options.permissions?.[manifest.id] ?? manifest.permissions ?? [];
-      await connection.request("test.grant", { plugin: manifest.id, permissions });
+      const values = options.storage?.[manifest.id];
+      if (values) await connection.request("test.setStorage", { plugin: manifest.id, values });
+      await grant(manifest.id, options.permissions?.[manifest.id] ?? manifest.permissions ?? []);
       await connection.request("dev.load", { manifest, bundle }).catch((error: Error) => {
         throw new Error(`${manifest.id} failed to load: ${error.message}`);
       });
@@ -155,6 +187,20 @@ export async function render(plugin: string | string[], options: RenderOptions =
     lockScreen: () => system({ type: "screenLocked" }),
     unlockScreen: () => system({ type: "screenUnlocked" }),
     setFullScreen: (on) => system({ type: "fullScreenChanged", value: { display, on } }),
+    mockFetch: (mock) => connection.request("test.mockFetch", fetchMock(mock)),
+    get clipboard() {
+      return connection.clipboard;
+    },
+    async setClipboard(text) {
+      connection.clipboard = text;
+      await connection.request("test.setClipboard", { text });
+    },
+    grant: (permissions, plugin = plugins[0] as string) => grant(plugin, [...new Set([...(grants.get(plugin) ?? []), ...permissions])]),
+    deny: (permissions, plugin = plugins[0] as string) =>
+      grant(
+        plugin,
+        (grants.get(plugin) ?? []).filter((p) => !permissions.includes(p)),
+      ),
     async setDisplays(displays) {
       await connection.request("test.setDisplays", { displays });
       // The host refuses an empty list, so there is a first.
@@ -163,6 +209,13 @@ export async function render(plugin: string | string[], options: RenderOptions =
     unmount: async () => void (await connection.close()),
   };
 }
+
+/** A mock as the test host takes it: the response as the bridge carries it, the body in base64. */
+const fetchMock = ({ url, method, status = 200, headers = {}, body = "" }: FetchMock) => ({
+  url,
+  method,
+  response: { status, headers: Object.entries(headers), body: Buffer.from(body).toString("base64") },
+});
 
 const shown = (wanted: string | RegExp) => (typeof wanted === "string" ? JSON.stringify(wanted) : String(wanted));
 

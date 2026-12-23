@@ -86,3 +86,13 @@ it("advances virtual time through plugin timers and the notch's own", async () =
   expect(rendered.state).toBe("expanded");
   await rendered.unmount();
 });
+
+it("seeds the store and the clipboard, and sees what the plugin copies", async () => {
+  const rendered = await render(fixture("notes"), { storage: { "dev.example.notes": { count: 40 } }, clipboard: "2" });
+  await rendered.expand();
+  await rendered.press(rendered.getByText("Copy"));
+  expect(() => rendered.getByText("Count 42")).not.toThrow();
+  expect(rendered.clipboard).toBe("40");
+  expect(rendered.errors).toEqual([]);
+  await rendered.unmount();
+});

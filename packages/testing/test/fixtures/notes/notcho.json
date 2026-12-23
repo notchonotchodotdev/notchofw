@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 1,
+  "id": "dev.example.notes",
+  "name": "Notes",
+  "version": "1.0.0",
+  "category": "widget",
+  "presentation": "on-demand",
+  "engines": { "notcho": "^1.0.0" },
+  "permissions": ["storage", "clipboard.read", "clipboard.write"]
+}

@@ -14,14 +14,16 @@ use std::time::Duration;
 use notcho_core::clock::{Clock, VirtualClock};
 use notcho_core::geometry::{Frames, appearance, panel_size};
 use notcho_core::host::{HostCall, RecordingHost};
+use notcho_core::kv::{KvStore, MemoryKvStore};
 use notcho_core::log::{Level, Logger, Record};
 use notcho_core::permissions::Permissions;
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::services::settings::{SettingsService, UserSettings};
+use notcho_core::services::storage::Storage;
 use notcho_core::settings::{MemorySettingsRepo, Settings, SettingsRepo};
 use notcho_core::state::{Context, Event, Machine};
 use notcho_protocol::bridge::{
-    HostError, HostErrorName, LoadInfo, Platform, PluginIdentity, StorageSnapshot,
+    HostApi, HostError, HostErrorName, LoadInfo, Platform, PluginIdentity,
 };
 use notcho_protocol::component::HandlerId;
 use notcho_protocol::event::{HostEvent, SystemEvent, UiEvent};
@@ -39,13 +41,11 @@ use notcho_sandbox::{JobError, Load, Outbound, Sandbox, ScriptEngine};
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
 
+use crate::mocks::{FetchMock, FetchMocks};
 use crate::out::Out;
 
 /// The host version plugins see. Load-time `engines` checks are the core's (T-808), not run here.
 const HOST_VERSION: &str = "1.0.0";
-
-/// A store's quota (spec §11.5).
-const STORAGE_QUOTA_BYTES: u64 = 5 * 1024 * 1024;
 
 /// A method no plugin defines: the sandbox answers it `null` after the jobs queued before it, and
 /// after the timers that fell due before it ran, such as the SDK's batched render. The session
@@ -93,6 +93,19 @@ struct SetDisplays {
 #[derive(Deserialize)]
 struct AdvanceTime {
     ms: u64,
+}
+
+/// `test.setClipboard`: the text on the clipboard.
+#[derive(Deserialize)]
+struct SetClipboard {
+    text: Option<String>,
+}
+
+/// `test.setStorage`: what a plugin's store holds when it loads.
+#[derive(Deserialize)]
+struct SetStorage {
+    plugin: String,
+    values: Map<String, Json>,
 }
 
 /// `test.grant`: what the user granted a plugin, replacing earlier grants.
@@ -145,6 +158,8 @@ struct Plugin {
     trees: BTreeMap<Slot, Option<Node>>,
     /// How many messages it has sent; a settle that saw more come in meanwhile goes again.
     sent: u64,
+    /// Its store, when it declares `storage`.
+    storage: Option<Storage>,
 }
 
 /// The request being worked on: its id and type, and the plugins it waits on to settle.
@@ -167,6 +182,15 @@ pub struct Session<W, L> {
     settings: UserSettings,
     /// Between `willSleep` and `didWake`: time passes, but no plugin runs (ADR 0004).
     asleep: bool,
+    fetches: FetchMocks,
+    /// The first `fetch` no mock matched since a request was last answered: the next answer is
+    /// an `unmatched-fetch` error instead, so the test fails.
+    unmatched: Option<String>,
+    clipboard: Option<String>,
+    /// What each plugin's store holds when it loads, by plugin id.
+    stores: BTreeMap<String, Map<String, Json>>,
+    /// Stores flush to memory no test reads, so their flush timers are armed here and never fire.
+    flushes: ClockScheduler,
     // shortcut: one notch, on the first display; the core's `Notches` (one per display) with NOT-230.
     machine: Machine,
     timers: ClockScheduler,
@@ -196,11 +220,16 @@ impl<W: Write, L: Write> Session<W, L> {
             inputs,
             machine: Machine::default(),
             timers: ClockScheduler::new(clock.clone()),
+            flushes: ClockScheduler::new(clock.clone()),
             clock,
             display: default_display(),
             permissions: Permissions::default(),
             settings: UserSettings::default(),
             asleep: false,
+            fetches: FetchMocks::default(),
+            unmatched: None,
+            clipboard: None,
+            stores: BTreeMap::new(),
             plugins: BTreeMap::new(),
             generation: 0,
             sequencer: Sequencer::default(),
@@ -327,6 +356,12 @@ impl<W: Write, L: Write> Session<W, L> {
                 return Ok(());
             }
             "setSettings" => self.settings = user_settings(parse(payload)?)?,
+            "mockFetch" => self.fetches.add(parse::<FetchMock>(payload)?),
+            "setClipboard" => self.clipboard = parse::<SetClipboard>(payload)?.text,
+            "setStorage" => {
+                let SetStorage { plugin, values } = parse(payload)?;
+                self.stores.insert(plugin, values);
+            }
             "grant" => {
                 let Grant {
                     plugin,
@@ -340,15 +375,23 @@ impl<W: Write, L: Write> Session<W, L> {
                 return Ok(());
             }
         }
-        self.out.send(&kind.name(), Some(id), Json::Null);
+        self.answer_request(&kind, id);
         Ok(())
+    }
+
+    /// Answers request `id`; with an `unmatched-fetch` error if a fetch went unmatched since the
+    /// last answer.
+    fn answer_request(&mut self, kind: &MessageType, id: &str) {
+        match self.unmatched.take() {
+            Some(message) => self.out.failed("unmatched-fetch", &message, id),
+            None => self.out.send(&kind.name(), Some(id), Json::Null),
+        }
     }
 
     /// Answers the request once every plugin in `reached` has settled; at once if there are none.
     fn wait(&mut self, id: String, kind: MessageType, reached: Vec<u32>) {
         if reached.is_empty() {
-            self.out.send(&kind.name(), Some(&id), Json::Null);
-            return;
+            return self.answer_request(&kind, &id);
         }
         self.busy = Some(Request {
             id,
@@ -436,10 +479,7 @@ impl<W: Write, L: Write> Session<W, L> {
         let storage = manifest
             .permissions()
             .contains(&Permission::Storage)
-            .then(|| StorageSnapshot {
-                values: Map::new(),
-                quota_bytes: STORAGE_QUOTA_BYTES,
-            });
+            .then(|| self.store(manifest.id()));
         let info = LoadInfo {
             plugin: PluginIdentity {
                 id: manifest.id().to_owned(),
@@ -449,7 +489,7 @@ impl<W: Write, L: Write> Session<W, L> {
             platform: Platform::Test,
             features: Vec::new(),
             generation,
-            storage,
+            storage: storage.as_ref().map(Storage::snapshot),
             state: PublicState::Compact,
             display: self.display.clone(),
         };
@@ -463,6 +503,7 @@ impl<W: Write, L: Write> Session<W, L> {
                 sandbox,
                 trees: BTreeMap::new(),
                 sent: 0,
+                storage,
             },
         );
         self.busy = Some(Request {
@@ -622,20 +663,67 @@ impl<W: Write, L: Write> Session<W, L> {
         plugin.sent += 1;
         match message {
             Outbound::Render(frame) => self.render(generation, &frame),
-            Outbound::Call { id, api, .. } => {
+            Outbound::Call { id, api, args } => {
                 let now = self.clock.monotonic();
-                let checked = self
+                let outcome = self
                     .permissions
-                    .check(&plugin.id, &plugin.declared, api, now);
-                // shortcut: no services yet (M9); a call that passes the check is refused until mocks (T-1005) and the core's services land.
-                let refused = checked.err().unwrap_or_else(|| HostError {
-                    name: HostErrorName::TypeError,
-                    message: format!("{} is not available in the test host yet", api.name()),
-                });
-                plugin.sandbox.reply(id, Err(refused));
+                    .check(&plugin.id, &plugin.declared, api, now)
+                    .and_then(|()| self.host_call(generation, api, args));
+                self.plugins[&generation].sandbox.reply(id, outcome);
             }
             Outbound::Failed(error) => self.plugin_error(generation, &error),
         }
+    }
+
+    /// Answers a host call that passed the permission check, from the mocks and the plugin's store.
+    fn host_call(&mut self, generation: u32, api: HostApi, args: Json) -> Result<Json, HostError> {
+        // The check passed, so a plugin calling storage APIs declared `storage` and has a store.
+        let storage = self
+            .plugins
+            .get_mut(&generation)
+            .and_then(|p| p.storage.as_mut());
+        match api {
+            HostApi::StorageSet => {
+                let store = storage.expect("storage is declared");
+                store.set(call_args(args)?, &self.flushes)
+            }
+            HostApi::StorageDelete => {
+                let store = storage.expect("storage is declared");
+                store.delete(&call_args::<String>(args)?, &self.flushes)
+            }
+            HostApi::ClipboardReadText => {
+                return Ok(Json::from(self.clipboard.clone().unwrap_or_default()));
+            }
+            HostApi::ClipboardWriteText => {
+                let text: String = call_args(args)?;
+                self.out
+                    .send("test.clipboard", None, serde_json::json!({ "text": text }));
+                self.clipboard = Some(text);
+                Ok(())
+            }
+            HostApi::Fetch => {
+                return self.fetches.reply(&args).map_err(|message| {
+                    self.unmatched.get_or_insert(message.clone());
+                    type_error(message)
+                });
+            }
+            // shortcut: the notch APIs and openUrl are refused until the core's services run here (NOT-230).
+            _ => Err(type_error(format!(
+                "{} is not available in the test host yet",
+                api.name()
+            ))),
+        }
+        .map(|()| Json::Null)
+    }
+
+    /// The store `plugin` loads with: what the test set, else empty.
+    fn store(&self, plugin: &str) -> Storage {
+        let kv = MemoryKvStore::default();
+        let seed = self.stores.get(plugin).cloned().unwrap_or_default();
+        kv.flush(&seed.into_iter().collect())
+            .expect("memory flushes");
+        Storage::load(plugin, Arc::new(kv), Arc::new(Forward(self.inputs.clone())))
+            .expect("memory loads")
     }
 
     /// Validates a frame as the core does and forwards it; an invalid one is a plugin error.
@@ -719,8 +807,7 @@ impl<W: Write, L: Write> Session<W, L> {
 
     fn answer_busy(&mut self) {
         let request = self.busy.take().expect("a request is busy");
-        self.out
-            .send(&request.kind.name(), Some(&request.id), Json::Null);
+        self.answer_request(&request.kind, &request.id);
     }
 
     /// The plugin's load failed: it is reported, dropped, and the load answered with an error.
@@ -786,6 +873,18 @@ fn user_settings(document: Settings) -> Result<UserSettings, WireError> {
         return Err(WireError::InvalidPayload(notice.message.clone()));
     }
     Ok(service.current().clone())
+}
+
+fn type_error(message: String) -> HostError {
+    HostError {
+        name: HostErrorName::TypeError,
+        message,
+    }
+}
+
+/// A host call's arguments as `T`; anything else is a `TypeError`, as in the core.
+fn call_args<T: for<'de> Deserialize<'de>>(args: Json) -> Result<T, HostError> {
+    serde_json::from_value(args).map_err(|e| type_error(e.to_string()))
 }
 
 fn parse<T: for<'de> Deserialize<'de>>(payload: Json) -> Result<T, WireError> {
