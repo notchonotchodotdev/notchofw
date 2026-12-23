@@ -945,7 +945,7 @@ image.ready       { plugin, src, width, height, url }   url serves the pixels as
 
 ### 15.3 Geometry
 
-- **Physical notch:** taken from `safeAreaInsets.top`, `auxiliaryTopLeftArea` and `auxiliaryTopRightArea`. Recomputed on every screen-parameter change, including resolution modes such as "More Space".
+- **Physical notch:** taken from `safeAreaInsets.top`, `auxiliaryTopLeftArea` and `auxiliaryTopRightArea`: as tall as the inset, starting where the left area ends and as wide as what the two areas leave, so asymmetric areas place it off-centre. Recomputed on every screen-parameter change, including resolution modes such as "More Space". A display with no top inset, without both areas, or with values the core would refuse (§6.1) has no notch.
 - **No notch:** an island of 200 × 32 pt at the top centre.
 - **Display choice:** the built-in display by default, or the main display, a specific display stored by UUID, or **all displays** (one notch per display showing the same compact content; only the one the user hovers, clicks or summons with the hotkey on the active display expands; the hotkey closes an open panel first, and a hotkey from a display without a notch opens the first one). If the chosen display disappears (clamshell mode, unplugged), the notch falls back to the main display. Every screen-parameter change re-runs the layout, so notches stay centred when displays are added, removed or rearranged. Mirrored displays show one notch. Sidecar displays are ignored. The same choice is available to plugin developers in the simulator (§16) and in `notcho dev`.
 
