@@ -11,7 +11,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
 use notcho_core::clock::Clock;
-use notcho_core::geometry::{ExpandedSize, Frames};
+use notcho_core::geometry::{Frames, appearance, panel_size};
 use notcho_core::log::{Level, Logger, Record};
 use notcho_core::permissions::Permissions;
 use notcho_core::scheduler::ClockScheduler;
@@ -419,13 +419,17 @@ impl<W: Write, L: Write> Session<W, L> {
             return Vec::new();
         };
         let state = self.machine.notch().state;
-        let frames = Frames::new(&self.display, None, ExpandedSize::default().size());
+        // shortcut: the default look and panel size; plugin and user appearance come with NOT-230.
+        let panel = panel_size(None);
+        let look = appearance(&Default::default(), &Default::default(), panel.height());
+        let frames = Frames::new(&self.display, None, panel, &look);
         let frame = StateFrame {
             seq: self.sequencer.stamp(),
             state,
             display: self.display.id().clone(),
             frame: frames.of(state),
             animation,
+            appearance: look,
         };
         self.out.send("state.frame", None, frame);
         let after = state.public();
