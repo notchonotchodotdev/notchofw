@@ -461,9 +461,36 @@ fn losing_focus_collapses_even_with_the_pointer_inside() {
 fn gaining_focus_marks_the_panel_focused_and_stops_the_collapse_delay() {
     let (next, effects) = transition(at(HOVERED, false), &Event::Focus(true), &context());
     assert_eq!(next, at(FOCUSED, false));
-    assert_eq!(effects, [Effect::Cancel(Timer::Collapse)]);
-    let (next, _) = transition(at(USER_HOVER, true), &Event::Focus(true), &context());
+    assert_eq!(
+        effects,
+        [
+            Effect::Cancel(Timer::Collapse),
+            Effect::Present(Animation::None)
+        ]
+    );
+}
+
+#[test]
+fn gaining_focus_while_expanding_keeps_the_animation_going() {
+    let (next, effects) = transition(at(USER_HOVER, true), &Event::Focus(true), &context());
     assert_eq!(next, at(USER_CLICK, true));
+    assert_eq!(effects, [Effect::Cancel(Timer::Collapse), spring()]);
+}
+
+#[test]
+fn focus_changes_nothing_outside_an_open_panel() {
+    for state in [
+        NotchState::Hidden,
+        NotchState::Idle,
+        NotchState::Peek,
+        NotchState::Collapsing,
+    ] {
+        for focus in [true, false] {
+            let (next, effects) = transition(at(state, true), &Event::Focus(focus), &context());
+            assert_eq!(next, at(state, true), "{state:?} {focus}");
+            assert_eq!(effects, [], "{state:?} {focus}");
+        }
+    }
 }
 
 #[test]

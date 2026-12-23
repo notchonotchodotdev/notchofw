@@ -160,7 +160,8 @@ pub fn transition(notch: Notch, event: &Event, context: &Context) -> (Notch, Vec
                 opened_by,
                 focused: true,
             },
-            vec![Effect::Cancel(Timer::Collapse)],
+            // Same target, so the host carries on with the running animation.
+            vec![Effect::Cancel(Timer::Collapse), present],
         ),
         (
             Expanded {
@@ -173,7 +174,10 @@ pub fn transition(notch: Notch, event: &Event, context: &Context) -> (Notch, Vec
                 opened_by,
                 focused: true,
             },
-            vec![Effect::Cancel(Timer::Collapse)],
+            vec![
+                Effect::Cancel(Timer::Collapse),
+                Effect::Present(Animation::None),
+            ],
         ),
         (Expanding { opened_by, focused }, Event::Elapsed(Timer::Settle)) => {
             let mut effects = vec![Effect::Present(Animation::None)];
