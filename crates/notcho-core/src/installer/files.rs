@@ -77,14 +77,20 @@ impl DirPluginFiles {
     }
 }
 
+/// `Ok(None)` when the path doesn't exist; every other error passes through.
+fn unless_missing<T>(result: io::Result<T>) -> io::Result<Option<T>> {
+    match result {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        other => other.map(Some),
+    }
+}
+
 impl PluginFiles for DirPluginFiles {
     fn replace(&self, id: &str, package: &Package) -> io::Result<()> {
         let code = self.root.join(id).join("code");
         fs::create_dir_all(&code)?;
-        let current = match fs::read_to_string(code.join(CURRENT)) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => None,
-            read => read?.parse::<u64>().ok(),
-        };
+        let current = unless_missing(fs::read_to_string(code.join(CURRENT)))?
+            .and_then(|n| n.parse::<u64>().ok());
         let keep = current.map(|n| n.to_string());
         for entry in fs::read_dir(&code)? {
             let entry = entry?;
@@ -118,18 +124,14 @@ impl PluginFiles for DirPluginFiles {
 
     fn remove(&self, id: &str) -> io::Result<()> {
         let folder = self.root.join(id);
-        match fs::symlink_metadata(&folder) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
-            found => found?,
-        };
+        if unless_missing(fs::symlink_metadata(&folder))?.is_none() {
+            return Ok(());
+        }
         let removed = self.root.join(REMOVED);
         fs::create_dir_all(&removed)?;
         // Windows can't rename a folder over one that exists: clear what a crash left first.
         let trash = removed.join(id);
-        match fs::remove_dir_all(&trash) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-            cleared => cleared?,
-        }
+        unless_missing(fs::remove_dir_all(&trash))?;
         fs::rename(&folder, &trash)?;
         // Best effort: what is left is cleared by the next remove of this plugin.
         _ = fs::remove_dir_all(&trash);
@@ -137,9 +139,8 @@ impl PluginFiles for DirPluginFiles {
     }
 
     fn installed(&self) -> io::Result<BTreeSet<String>> {
-        let entries = match fs::read_dir(&self.root) {
-            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
-            read => read?,
+        let Some(entries) = unless_missing(fs::read_dir(&self.root))? else {
+            return Ok(BTreeSet::new());
         };
         let mut ids = BTreeSet::new();
         for entry in entries {
@@ -206,5 +207,23 @@ impl PluginFiles for MemoryPluginFiles {
 
     fn installed(&self) -> io::Result<BTreeSet<String>> {
         Ok(self.plugins().keys().cloned().collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::unless_missing;
+    use std::io;
+
+    // Other errors come only from OS permission tricks the Windows runner can't stage, so the rule is tested here.
+    #[test]
+    fn only_a_missing_path_is_tolerated() {
+        assert_eq!(unless_missing(Ok(7)).unwrap(), Some(7));
+        assert_eq!(
+            unless_missing::<()>(Err(io::ErrorKind::NotFound.into())).unwrap(),
+            None
+        );
+        let denied = unless_missing::<()>(Err(io::ErrorKind::PermissionDenied.into()));
+        assert_eq!(denied.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
     }
 }
