@@ -420,18 +420,19 @@ fn the_next_deadline_is_the_earliest_timer_on_the_clock() {
 
 #[test]
 fn timers_due_now_run_first_and_a_zero_ms_timer_they_arm_is_due_now() {
+    // The sandbox's thread also waits for its next deadline by itself, in real time, so the timer
+    // is due 23 days on: only `next_deadline` can catch the virtual clock up with it.
     let (plugin, clock) = started(
         "setTimeout(() => {
            log.push('first');
            setTimeout(() => log.push('second'), 0);
-         }, 10);",
+         }, 2e9);",
     );
-    clock.advance(10 * MS);
-    assert_eq!(
-        next_deadline(&*plugin),
-        Some(10 * MS),
-        "the 0 ms timer is due"
-    );
+    let due = 2_000_000_000 * MS;
+    clock.advance(due);
+    // A slow runner stalls here: the sandbox must not have run the timers itself meanwhile.
+    std::thread::sleep(20 * MS);
+    assert_eq!(next_deadline(&*plugin), Some(due), "the 0 ms timer is due");
     assert_eq!(next_deadline(&*plugin), None, "asking again ran it");
     assert_eq!(call(&*plugin, "expect:first,second"), Ok(()));
 }
