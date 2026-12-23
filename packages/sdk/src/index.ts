@@ -12,6 +12,6 @@ export {
 export { type DateOptions, format, type NumberOptions } from "./format.ts";
 export * from "./hooks.ts";
 export { persistedStore } from "./persisted.ts";
-export { definePlugin, type Plugin, type PluginContext, type PluginDefinition } from "./plugin.ts";
+export { ABI_VERSION, definePlugin, type Plugin, type PluginContext, type PluginDefinition } from "./plugin.ts";
 export { storage } from "./storage.ts";
 export { type Store, store, useStore } from "./stores.ts";

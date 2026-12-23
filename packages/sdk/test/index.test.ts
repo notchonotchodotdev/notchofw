@@ -4,6 +4,7 @@ import { expect, it } from "vitest";
 it("exports the components, Fragment, hooks, stores, host APIs, errors and definePlugin from the package root", () => {
   expect(Object.keys(sdk).sort()).toEqual(
     [
+      "ABI_VERSION",
       "Button",
       "DateText",
       "definePlugin",
@@ -43,4 +44,8 @@ it("exports the components, Fragment, hooks, stores, host APIs, errors and defin
       "StorageQuotaError",
     ].sort(),
   );
+});
+
+it("exports the bridge ABI version that `notcho build` records as build.abi (§11.7)", () => {
+  expect(sdk.ABI_VERSION).toBe(1);
 });

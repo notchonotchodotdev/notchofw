@@ -9,3 +9,4 @@ coverage/
 .stryker-tmp/
 website/.vitepress/dist/
 website/.vitepress/cache/
+packages/sdk/dist/

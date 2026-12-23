@@ -21,6 +21,9 @@ import { batch, type Defer } from "./scheduler.ts";
 /** This SDK's version, as `PluginContext.sdkVersion` reports it. */
 export const SDK_VERSION = "0.0.0";
 
+/** The bridge ABI this SDK speaks; `notcho build` records it as `build.abi` and the host refuses ABIs it lacks (§11.7). */
+export const ABI_VERSION = 1;
+
 /** A slot's component: it takes no props. */
 export type SlotComponent = () => Child;
 

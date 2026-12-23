@@ -699,7 +699,7 @@ The SDK ships a `lib` declaration file, `@notcho/sdk/sandbox`, that matches thes
 
 ### 11.7 SDK ABI
 
-The SDK runtime is bundled into each plugin. `notcho build` writes the SDK version and the bridge ABI version into the packaged manifest (`build.sdk`, `build.abi`). The host refuses to load a plugin whose ABI it does not support and explains why.
+The SDK runtime is bundled into each plugin. `notcho build` writes the SDK version and the bridge ABI version into the packaged manifest (`build.sdk`, `build.abi`). The SDK exports its bridge ABI version as `ABI_VERSION`. The package is built (`bun run build` in `packages/sdk`, packed from its `dist/`) as minified ES modules with declarations, `sandbox.d.ts` and `sandbox-lib`, and needs nothing from the repo; the build fails when the runtime (the root and JSX entry points, without `sandbox-lib`, which runs only at build time) passes 30 KB (30,720 bytes) minified, since every plugin carries it. The host refuses to load a plugin whose ABI it does not support and explains why.
 
 ### 11.8 JSX and rendering
 
