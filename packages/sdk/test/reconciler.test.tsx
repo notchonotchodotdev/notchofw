@@ -10,7 +10,7 @@ let created = 0;
 /** A component that remembers when it was mounted (its hook state) and exposes its instance. */
 const seen: Instance[] = [];
 function Counter({ label }: { label: string }) {
-  const state = hookSlot((instance) => {
+  const state = hookSlot("test", (instance) => {
     seen.push(instance);
     return { born: ++created, instance };
   });
@@ -151,7 +151,7 @@ describe("Root", () => {
     created = 0;
     const show = { on: false };
     function Maybe() {
-      const state = hookSlot(() => ({ born: ++created }));
+      const state = hookSlot("test", () => ({ born: ++created }));
       return show.on ? <Text value={`m:${state.born}`} /> : null;
     }
     const s = slot(

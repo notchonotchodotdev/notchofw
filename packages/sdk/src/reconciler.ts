@@ -4,55 +4,120 @@ import type { HandlerId, Node } from "./protocol.ts";
 /** Gives each event handler function the id the tree carries in its place (§10.3). */
 export type HandlerIds = (handler: unknown) => HandlerId;
 
+/** What a root's components share: the effects to run after this render, and a way to ask for another render. */
+export interface Updates {
+  readonly effects: (() => void)[];
+  /** Marks the root dirty; outside a render it also asks for a render. */
+  update(): void;
+}
+
 /** One mounted element: its hook state, and its children by identity (key, else position). */
 export interface Instance {
   readonly type: Element["type"];
-  readonly hooks: unknown[];
+  readonly root: Updates;
+  readonly hooks: { kind: string; value: unknown }[];
+  /** Effects this render queued; they run after its children's. */
+  readonly pending: (() => void)[];
+  /** Run on unmount, e.g. effect cleanups. */
+  readonly disposers: (() => void)[];
   children: Map<string, Instance>;
   mounted: boolean;
+  rendered: boolean;
 }
 
 type Leaf = Element | string | number;
 
+/** The component being rendered, and how many hooks it has called so far. */
 let current: { instance: Instance; cursor: number } | undefined;
 
-/** The hook state at the next position of the component being rendered, created on first render (the base of every hook). */
-export function hookSlot<T>(create: (instance: Instance) => T): T {
-  const frame = current as { instance: Instance; cursor: number };
-  const { hooks } = frame.instance;
-  if (frame.cursor === hooks.length) hooks.push(create(frame.instance));
-  return hooks[frame.cursor++] as T;
+const nameOf = (type: Element["type"]) => (typeof type === "string" ? type : type.name);
+const subject = (instance: Instance) => nameOf(instance.type) || "A component";
+const NESTED_UPDATE_LIMIT = 50;
+
+/** The state of hook `kind` at the next position of the component being rendered, created on first render (the base of every hook). */
+export function hookSlot<T>(kind: string, create: (instance: Instance) => T): T {
+  if (current === undefined) throw new Error(`${kind} can only be called inside a component while it renders.`);
+  const { instance } = current;
+  const position = current.cursor++;
+  const hook = instance.hooks[position];
+  if (hook === undefined) {
+    if (instance.rendered) throw new Error(`${subject(instance)} called more hooks than in its last render. ${HOOK_RULE}`);
+    const value = create(instance);
+    instance.hooks.push({ kind, value });
+    return value;
+  }
+  if (hook.kind !== kind)
+    throw new Error(`${subject(instance)} called ${kind} where it called ${hook.kind} in its last render. ${HOOK_RULE}`);
+  return hook.value as T;
 }
+
+const HOOK_RULE = "Call hooks in the same order every render, never inside a condition or loop.";
 
 /** Renders one slot's component into its §10.1 tree, keeping hook state between renders (§11.8). */
 export class Root {
   readonly #component: FunctionComponent<never>;
   readonly #ids: HandlerIds;
-  #instance: Instance;
+  readonly #instance: Instance;
+  #dirty = false;
+  #rendering = false;
 
-  constructor(component: FunctionComponent<never>, ids: HandlerIds) {
+  /** `onUpdate` is called when state changes outside a render, e.g. in an event handler, so the owner can schedule one. */
+  constructor(component: FunctionComponent<never>, ids: HandlerIds, onUpdate: () => void = () => {}) {
     this.#component = component;
     this.#ids = ids;
-    this.#instance = mount(component);
+    const updates: Updates = {
+      effects: [],
+      update: () => {
+        this.#dirty = true;
+        if (!this.#rendering) onUpdate();
+      },
+    };
+    this.#instance = mount(component, updates);
   }
 
-  /** The slot's tree now: one root node, or null for an empty slot. */
+  /** The slot's tree now: one root node, or null for an empty slot. Runs effects, and re-renders while they set state. */
   render(): Node | null {
-    const nodes = renderElement(this.#instance, jsx(this.#component, {}), this.#ids);
-    if (nodes.length > 1) throw new Error(`A slot renders one root element, but got ${nodes.length}. Wrap them in a <Stack>.`);
-    return nodes[0] ?? null;
+    const { effects } = this.#instance.root;
+    this.#rendering = true;
+    try {
+      for (let updates = 0; ; updates++) {
+        this.#dirty = false;
+        effects.length = 0;
+        const nodes = renderElement(this.#instance, jsx(this.#component, {}), this.#ids);
+        if (nodes.length > 1) throw new Error(`A slot renders one root element, but got ${nodes.length}. Wrap them in a <Stack>.`);
+        for (const effect of effects) effect();
+        if (!this.#dirty) return nodes[0] ?? null;
+        if (updates === NESTED_UPDATE_LIMIT) {
+          throw new Error(
+            `${subject(this.#instance)} updated its state more than ${NESTED_UPDATE_LIMIT} times in a row. An effect that sets state needs deps that stop changing.`,
+          );
+        }
+      }
+    } finally {
+      this.#rendering = false;
+    }
   }
 
-  /** Unmounts every component in the slot. */
+  /** Unmounts every component in the slot, running effect cleanups. */
   unmount(): void {
     unmount(this.#instance);
   }
 }
 
-const mount = (type: Element["type"]): Instance => ({ type, hooks: [], children: new Map(), mounted: true });
+const mount = (type: Element["type"], root: Updates): Instance => ({
+  type,
+  root,
+  hooks: [],
+  pending: [],
+  disposers: [],
+  children: new Map(),
+  mounted: true,
+  rendered: false,
+});
 
 function unmount(instance: Instance): void {
   instance.mounted = false;
+  for (const dispose of instance.disposers) dispose();
   for (const child of instance.children.values()) unmount(child);
 }
 
@@ -72,7 +137,7 @@ function reconcile(parent: Instance, child: Child, where: string, ids: HandlerId
     let id = leaf.key === undefined ? `#${at}` : `.${leaf.key}`;
     if (next.has(id)) id = `#${at}`; // a duplicate key (which the core reports, §10.2) falls back to the position
     const old = parent.children.get(id);
-    const instance = old?.type === leaf.type ? old : mount(leaf.type);
+    const instance = old?.type === leaf.type ? old : mount(leaf.type, parent.root);
     next.set(id, instance);
     return renderElement(instance, leaf, ids);
   });
@@ -88,10 +153,16 @@ function renderElement(instance: Instance, element: Element, ids: HandlerIds): N
   let output: Child;
   try {
     output = render(element.props);
+    if (instance.rendered && current.cursor < instance.hooks.length) {
+      throw new Error(`${subject(instance)} called fewer hooks than in its last render. ${HOOK_RULE}`);
+    }
   } finally {
     current = undefined; // components never render inside one another: children render after their parent returns
   }
-  return reconcile(instance, output, render.name || "component", ids);
+  instance.rendered = true;
+  const nodes = reconcile(instance, output, render.name || "component", ids);
+  instance.root.effects.push(...instance.pending.splice(0));
+  return nodes;
 }
 
 function hostNode(instance: Instance, type: ComponentType, element: Element, ids: HandlerIds): Node {
@@ -118,8 +189,7 @@ function textChild(children: Child, props: Record<string, unknown>): Node[] {
   for (const leaf of leaves) {
     if (typeof leaf === "number") throw new Error(`<Text> got the number ${leaf} as a child. Write {String(${leaf})}, or format it first.`);
     if (typeof leaf === "object") {
-      const name = typeof leaf.type === "string" ? leaf.type : leaf.type.name;
-      throw new Error(`<Text> takes only text, but got <${name}>. Put them side by side in a <Stack>.`);
+      throw new Error(`<Text> takes only text, but got <${nameOf(leaf.type)}>. Put them side by side in a <Stack>.`);
     }
   }
   if (leaves.length > 0) {
