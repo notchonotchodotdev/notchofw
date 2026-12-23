@@ -15,7 +15,8 @@ use notcho_core::installer::{
 use notcho_core::kv::{Entries, KvError, KvStore, MemoryKvStore};
 use notcho_core::lifecycle::{BACKOFF, Effect, Lifecycle, PluginEvent, UNLOAD_TIMEOUT};
 use notcho_core::log::{CapturingLogger, Level};
-use notcho_core::manager::{HostContext, Manager, ManagerError};
+use notcho_core::manager::{HostContext, Manager, ManagerError, SideLoadError};
+use notcho_core::network::MemoryHttpClient;
 use notcho_core::package::Package;
 use notcho_core::permissions::Permissions;
 use notcho_core::registry::{MAX_ENABLED, Registry, RegistryError};
@@ -181,6 +182,8 @@ struct Rig {
     clock: Arc<VirtualClock>,
     timers: Arc<ClockScheduler>,
     permissions: Permissions,
+    /// Where a developer-mode plugin's requests to this machine go.
+    localhost: Arc<MemoryHttpClient>,
 }
 
 /// Installs `plugins` (id, permissions, enabled) on disk and in the registry, and loads it.
@@ -216,6 +219,9 @@ fn rig(
         clock.clone(),
         logger.clone(),
     );
+    let localhost = Arc::new(MemoryHttpClient::default());
+    let lifecycle =
+        lifecycle.with_network(Arc::new(MemoryHttpClient::default()), localhost.clone());
     let installer = Installer::new(HOST, host.clone(), files.clone());
     let manager = Manager::new(
         files.clone(),
@@ -236,6 +242,7 @@ fn rig(
         clock,
         timers,
         permissions,
+        localhost,
     }
 }
 
@@ -1064,4 +1071,395 @@ fn a_started_plugin_s_manifest_is_known_until_it_is_uninstalled() {
     rig.uninstall(ID).unwrap();
     rig.pump();
     assert!(rig.manager.manifest(ID).is_none(), "uninstalled");
+}
+
+// ---- Side-loading (T-807f, NOT-248) ------------------------------------------------------------
+
+const DEV: &str = "com.example.dev";
+
+/// A developer build of `id`: its manifest, bundle and source map, as a dev server streams them.
+fn dev_code(id: &str, build: &str, permissions: &[&str]) -> Code {
+    let mut manifest = manifest(id, "0.1.0", permissions);
+    if permissions.contains(&"network") {
+        manifest["network"] = json!({ "hosts": ["api.example.com"] });
+    }
+    Code {
+        manifest: manifest.to_string(),
+        bundle: format!("export default {{}}; // {build}"),
+        source_map: Some(format!("{{\"version\":3}} // {build}")),
+    }
+}
+
+impl Rig {
+    fn side_load(&mut self, code: Code) -> Result<Vec<Effect>, SideLoadError> {
+        let mut effects = self
+            .manager
+            .side_load(code, &mut self.permissions, &*self.timers)?;
+        effects.extend(self.pump());
+        Ok(effects)
+    }
+
+    fn reload(&mut self, code: Code) -> Result<Vec<Effect>, SideLoadError> {
+        let mut effects = self
+            .manager
+            .reload(code, &mut self.permissions, &*self.timers)?;
+        effects.extend(self.pump());
+        Ok(effects)
+    }
+
+    fn unload(&mut self, id: &str) -> Result<Vec<Effect>, SideLoadError> {
+        let mut effects = self
+            .manager
+            .unload(id, &mut self.permissions, &*self.timers)?;
+        effects.extend(self.pump());
+        Ok(effects)
+    }
+
+    /// The generation of every `onLoad`, in order.
+    fn generations(&self) -> Vec<u32> {
+        self.on_loads().iter().map(|info| info.generation).collect()
+    }
+}
+
+#[test]
+fn a_side_loaded_plugin_starts_from_its_code_without_being_installed() {
+    let mut rig = rig(&[], []);
+    let effects = rig.side_load(dev_code(DEV, "a", &[])).unwrap();
+    assert_eq!(effects, [Effect::Loaded(DEV.to_owned())]);
+    let [load] = rig.loads().try_into().unwrap();
+    assert_eq!(load.plugin, DEV);
+    assert_eq!(load.bundle, "export default {}; // a");
+    assert_eq!(
+        load.source_map.as_deref(),
+        Some("{\"version\":3} // a"),
+        "developer mode keeps the source map"
+    );
+    assert_eq!(rig.on_loads()[0].plugin.version, "0.1.0");
+    assert!(rig.running(DEV));
+    assert!(!rig.installed(DEV), "nothing is written");
+    assert_eq!(rig.entry(DEV), None, "nor registered");
+    assert!(
+        rig.manager.manifest(DEV).is_some(),
+        "the driver can stage it"
+    );
+}
+
+#[test]
+fn a_side_loaded_plugin_checks_its_frames_strictly() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    rig.launch();
+    rig.side_load(dev_code(DEV, "a", &[])).unwrap();
+    let twin = json!({ "type": "Text", "props": { "value": "x" }, "key": "k" });
+    let frame = json!({
+        "revision": 1,
+        "slots": { "expanded": { "type": "Stack", "props": {}, "children": [twin, twin] } },
+    });
+    rig.engine.send(Outbound::Render(frame.clone()));
+    let refused = rig.pump();
+    assert!(
+        matches!(&refused[..], [Effect::Port(HostCall::Notify(n))] if n.message.contains("duplicate key")),
+        "developer mode refuses a duplicate key: {refused:?}"
+    );
+    // The installed plugin, started first, sent from its own sandbox in production mode.
+    let installed = rig.manager.on_event(
+        PluginEvent {
+            plugin: ID.to_owned(),
+            generation: 1,
+            sent: notcho_core::lifecycle::Sent::Outbound(Outbound::Render(frame)),
+        },
+        &mut rig.permissions,
+        &*rig.timers,
+    );
+    assert!(
+        matches!(&installed[..], [Effect::Rendered(_)]),
+        "production recovers: {installed:?}"
+    );
+}
+
+#[test]
+fn a_side_loaded_plugin_may_fetch_localhost() {
+    let mut rig = rig(&[], []);
+    rig.side_load(dev_code(DEV, "a", &["network"])).unwrap();
+    rig.permissions.set_grants(DEV, vec![Network]);
+    let args =
+        json!({ "method": "GET", "url": "http://localhost:8080/x", "headers": [], "body": "" });
+    rig.engine.send(Outbound::Call {
+        id: RequestId(1),
+        api: notcho_protocol::bridge::HostApi::Fetch,
+        args,
+    });
+    rig.pump();
+    let sent = rig.localhost.requests();
+    assert_eq!(sent.len(), 1, "developer mode reaches this machine");
+    assert_eq!(sent[0].url.as_str(), "http://localhost:8080/x");
+}
+
+#[test]
+fn a_side_loaded_plugin_declaring_storage_gets_its_store() {
+    let mut rig = rig(&[], []);
+    rig.files
+        .flaky(DEV)
+        .inner
+        .flush(&Entries::from([("k".to_owned(), json!(1))]))
+        .unwrap();
+    rig.side_load(dev_code(DEV, "a", &["storage"])).unwrap();
+    let storage = rig.on_loads()[0]
+        .storage
+        .clone()
+        .expect("it declares storage");
+    assert_eq!(storage.values["k"], json!(1));
+}
+
+#[test]
+fn an_invalid_side_load_is_refused_as_an_install_would_be() {
+    let mut rig = rig(&[], []);
+    let mut code = dev_code(DEV, "a", &[]);
+    code.manifest = "{}".to_owned();
+    let refused = rig.side_load(code).unwrap_err();
+    assert!(
+        matches!(refused, SideLoadError::Invalid(InstallError::Manifest(_))),
+        "{refused:?}"
+    );
+    let mut needs_newer = manifest(DEV, "0.1.0", &[]);
+    needs_newer["engines"] = json!({ "notcho": "^2.0.0" });
+    let code = Code {
+        manifest: needs_newer.to_string(),
+        ..dev_code(DEV, "a", &[])
+    };
+    let refused = rig.side_load(code).unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            SideLoadError::Invalid(InstallError::Engines { .. })
+        ),
+        "{refused:?}"
+    );
+    assert!(refused.to_string().contains("^2.0.0"), "{refused}");
+    assert!(rig.loads().is_empty());
+}
+
+#[test]
+fn a_side_load_s_manifest_warnings_are_logged() {
+    let mut rig = rig(&[], []);
+    let mut extra = manifest(DEV, "0.1.0", &[]);
+    extra["unknownField"] = json!(true);
+    let code = Code {
+        manifest: extra.to_string(),
+        ..dev_code(DEV, "a", &[])
+    };
+    rig.side_load(code).unwrap();
+    let warned = rig.logged(Level::Warn);
+    assert!(
+        warned.iter().any(|w| w.contains("unknownField")),
+        "{warned:?}"
+    );
+}
+
+#[test]
+fn side_loading_an_id_already_side_loaded_is_refused() {
+    let mut rig = rig(&[], []);
+    rig.side_load(dev_code(DEV, "a", &[])).unwrap();
+    let refused = rig.side_load(dev_code(DEV, "b", &[])).unwrap_err();
+    assert!(matches!(&refused, SideLoadError::AlreadyLoaded(id) if id == DEV));
+    assert!(refused.to_string().contains(DEV), "{refused}");
+    assert_eq!(rig.loads().len(), 1);
+}
+
+#[test]
+fn a_side_loaded_plugin_that_fails_stops_without_restarting() {
+    let mut rig = rig(&[], [crash()]);
+    let effects = rig.side_load(dev_code(DEV, "a", &[])).unwrap();
+    assert!(
+        effects.contains(&Effect::Crashed {
+            plugin: DEV.to_owned(),
+            error: "boom".to_owned(),
+            disabled: false,
+        }),
+        "{effects:?}"
+    );
+    let notices: Vec<_> = effects
+        .iter()
+        .filter_map(|e| match e {
+            Effect::Port(HostCall::Notify(n)) => Some(n.message.clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        notices,
+        [format!("{DEV} crashed: boom; reload it to run it again")]
+    );
+    rig.advance(BACKOFF[2]);
+    assert_eq!(rig.loads().len(), 1, "no backoff restart in developer mode");
+    assert!(!rig.running(DEV));
+    assert_eq!(rig.entry(DEV), None);
+    rig.reload(dev_code(DEV, "b", &[])).unwrap();
+    assert!(rig.running(DEV), "a reload runs the fixed build");
+}
+
+#[test]
+fn a_reload_stops_the_old_build_and_starts_the_new_one_with_the_next_generation() {
+    let mut rig = rig(&[], []);
+    rig.side_load(dev_code(DEV, "a", &[])).unwrap();
+    let effects = rig.reload(dev_code(DEV, "b", &[])).unwrap();
+    assert_eq!(
+        effects,
+        [
+            Effect::Stopped(DEV.to_owned()),
+            Effect::Loaded(DEV.to_owned())
+        ]
+    );
+    assert_eq!(
+        rig.calls("onUnload").len(),
+        1,
+        "the old build unloads first"
+    );
+    assert_eq!(rig.loaded()[1], "export default {}; // b");
+    assert_eq!(rig.generations(), [1, 2], "handler ids never repeat");
+}
+
+#[test]
+fn reloading_or_unloading_what_was_not_side_loaded_is_refused() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    rig.launch();
+    let refused = rig.reload(dev_code(DEV, "a", &[])).unwrap_err();
+    assert!(matches!(&refused, SideLoadError::NotLoaded(id) if id == DEV));
+    assert!(refused.to_string().contains(DEV), "{refused}");
+    let refused = rig.unload(ID).unwrap_err();
+    assert!(
+        matches!(&refused, SideLoadError::NotLoaded(id) if id == ID),
+        "an installed plugin isn't unloaded this way"
+    );
+    assert!(rig.running(ID));
+    let mut code = dev_code(DEV, "a", &[]);
+    code.manifest = "{}".to_owned();
+    assert!(matches!(
+        rig.reload(code).unwrap_err(),
+        SideLoadError::Invalid(_)
+    ));
+}
+
+#[test]
+fn an_unloaded_plugin_stops_and_can_be_side_loaded_again() {
+    let mut rig = rig(&[], []);
+    rig.side_load(dev_code(DEV, "a", &[])).unwrap();
+    let effects = rig.unload(DEV).unwrap();
+    assert_eq!(effects, [Effect::Stopped(DEV.to_owned())]);
+    assert_eq!(rig.calls("onUnload").len(), 1);
+    assert!(!rig.running(DEV));
+    assert!(rig.manager.manifest(DEV).is_none());
+    assert!(matches!(
+        rig.unload(DEV).unwrap_err(),
+        SideLoadError::NotLoaded(_)
+    ));
+    rig.side_load(dev_code(DEV, "b", &[])).unwrap();
+    assert!(rig.running(DEV));
+}
+
+#[test]
+fn a_side_load_while_the_old_build_unloads_starts_once_it_has_stopped() {
+    let mut rig = rig(&[], []);
+    rig.side_load(dev_code(DEV, "a", &[])).unwrap();
+    rig.manager
+        .unload(DEV, &mut rig.permissions, &*rig.timers)
+        .unwrap();
+    let started = rig
+        .manager
+        .side_load(dev_code(DEV, "b", &[]), &mut rig.permissions, &*rig.timers)
+        .unwrap();
+    assert_eq!(started, [], "it waits for the old build's onUnload");
+    let effects = rig.pump();
+    assert_eq!(
+        effects,
+        [
+            Effect::Stopped(DEV.to_owned()),
+            Effect::Loaded(DEV.to_owned())
+        ]
+    );
+    assert_eq!(rig.loaded()[1], "export default {}; // b");
+}
+
+#[test]
+fn a_side_load_replaces_the_installed_plugin_of_its_id_until_it_is_unloaded() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    rig.launch();
+    let effects = rig.side_load(dev_code(ID, "dev", &[])).unwrap();
+    assert_eq!(
+        effects,
+        [
+            Effect::Stopped(ID.to_owned()),
+            Effect::Loaded(ID.to_owned())
+        ]
+    );
+    assert_eq!(rig.loaded()[1], "export default {}; // dev");
+    assert_eq!(
+        rig.entry(ID),
+        Some((true, None)),
+        "the install is untouched"
+    );
+    rig.unload(ID).unwrap();
+    assert_eq!(
+        rig.loaded()[2],
+        bundle("1.0.0"),
+        "the enabled install runs again"
+    );
+    assert!(rig.running(ID));
+}
+
+#[test]
+fn unloading_over_a_disabled_install_leaves_it_stopped() {
+    let mut rig = rig(&[(ID, &[], false)], []);
+    rig.side_load(dev_code(ID, "dev", &[])).unwrap();
+    rig.unload(ID).unwrap();
+    assert!(!rig.running(ID));
+    assert_eq!(rig.loads().len(), 1);
+}
+
+// ---- Grants after the start (T-807f, NOT-248) ---------------------------------------------------
+
+#[test]
+fn grants_for_an_installed_plugin_are_stored() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    rig.manager
+        .grant(ID, vec![Storage], &mut rig.permissions)
+        .unwrap();
+    assert_eq!(rig.permissions.granted(ID), [Storage]);
+    assert_eq!(rig.manager.registry().get(ID).unwrap().granted, [Storage]);
+    *lock(&rig.registry_store.unwritable) = true;
+    let refused = rig
+        .manager
+        .grant(ID, vec![], &mut rig.permissions)
+        .unwrap_err();
+    assert!(matches!(refused, RegistryError::Store(_)), "{refused:?}");
+    assert_eq!(rig.permissions.granted(ID), [Storage], "nothing changed");
+}
+
+#[test]
+fn grants_for_any_other_plugin_are_kept_in_memory() {
+    let mut rig = rig(&[], []);
+    rig.manager
+        .grant(DEV, vec![NotchAlert], &mut rig.permissions)
+        .unwrap();
+    assert_eq!(rig.permissions.granted(DEV), [NotchAlert]);
+    assert_eq!(rig.entry(DEV), None);
+}
+
+#[test]
+fn a_side_load_of_a_plugin_being_uninstalled_is_refused() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    rig.launch();
+    rig.manager
+        .uninstall(ID, &mut rig.permissions, &*rig.timers)
+        .unwrap();
+    let refused = rig.side_load(dev_code(ID, "dev", &[])).unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            SideLoadError::Invalid(InstallError::Uninstalling(_))
+        ),
+        "{refused:?}"
+    );
+    rig.pump();
+    assert!(!rig.running(ID));
+    rig.side_load(dev_code(ID, "dev", &[])).unwrap();
+    assert!(rig.running(ID), "once it is gone");
 }

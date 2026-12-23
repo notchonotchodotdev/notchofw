@@ -2,8 +2,9 @@
 //! [`Installer`], the [`Uninstaller`]) with the running side (the [`Lifecycle`]). It starts the
 //! enabled plugins from their installed code, records a crash that disabled one, starts and stops
 //! plugins as they are enabled, disabled, installed and updated, and removes an uninstalled one
-//! once the lifecycle says it has stopped. Every lifecycle effect passes through it on its way to
-//! the rest of the core.
+//! once the lifecycle says it has stopped. In developer mode it also runs side-loaded plugins from
+//! code it is handed (spec §13.4, §16), which are never installed. Every lifecycle effect passes
+//! through it on its way to the rest of the core.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
@@ -20,7 +21,7 @@ use notcho_protocol::tree::Mode;
 
 use crate::host::{HostCall, HostNotice, Severity};
 use crate::installer::{
-    InstallError, Installed, Installer, PluginFiles, Uninstall, UninstallError, Uninstaller,
+    Code, InstallError, Installed, Installer, PluginFiles, Uninstall, UninstallError, Uninstaller,
 };
 use crate::lifecycle::{Effect, Lifecycle, PluginEvent, Start};
 use crate::log::{Level, Logger, Record};
@@ -72,6 +73,27 @@ impl From<UninstallError> for ManagerError {
     }
 }
 
+/// Why a side-load, reload or unload was refused.
+#[derive(Debug)]
+pub enum SideLoadError {
+    /// Its manifest is invalid or needs another host version, as an install would say.
+    Invalid(InstallError),
+    AlreadyLoaded(String),
+    NotLoaded(String),
+}
+
+impl fmt::Display for SideLoadError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Invalid(e) => e.fmt(f),
+            Self::AlreadyLoaded(id) => write!(f, "{id} is already side-loaded"),
+            Self::NotLoaded(id) => write!(f, "{id} isn't side-loaded"),
+        }
+    }
+}
+
+impl std::error::Error for SideLoadError {}
+
 impl From<RegistryError> for ManagerError {
     fn from(e: RegistryError) -> Self {
         Self::Registry(e)
@@ -90,6 +112,8 @@ pub struct Manager {
     restarting: BTreeSet<String>,
     /// The manifest each plugin last started from.
     manifests: BTreeMap<String, Manifest>,
+    /// Side-loaded plugins: started from this in place of any installed code, until unloaded.
+    side_loaded: BTreeMap<String, (Start, Manifest)>,
     /// Armed for the earliest unanswered install prompt's deadline.
     prompt_timer: Option<TimerId>,
 }
@@ -114,6 +138,7 @@ impl Manager {
             logger,
             restarting: BTreeSet::new(),
             manifests: BTreeMap::new(),
+            side_loaded: BTreeMap::new(),
             prompt_timer: None,
         }
     }
@@ -225,17 +250,118 @@ impl Manager {
         let installed = installed?;
         let id = installed.plugin.as_str();
         let enabled = self.registry.add(id, installed.granted.clone())?.enabled;
-        let mut effects = Vec::new();
-        if enabled {
-            effects = self.lifecycle.stop(id, timers);
-            if self.lifecycle.is_running(id) {
-                self.restarting.insert(id.to_owned());
-            } else {
-                effects.extend(self.start(id, timers));
-            }
-        }
+        let effects = if enabled {
+            self.restart(id, timers)
+        } else {
+            Vec::new()
+        };
         let effects = self.settle(effects, permissions, timers);
         Ok((installed, effects))
+    }
+
+    /// Replaces what the user granted `plugin`: stored for an installed one, kept in memory for
+    /// any other, such as one side-loaded or about to be.
+    pub fn grant(
+        &mut self,
+        plugin: &str,
+        granted: Vec<Permission>,
+        permissions: &mut Permissions,
+    ) -> Result<(), RegistryError> {
+        if self.registry.get(plugin).is_some() {
+            self.registry.set_grants(plugin, granted, permissions)?;
+        } else {
+            permissions.set_grants(plugin, granted);
+        }
+        Ok(())
+    }
+
+    /// Runs `code` in developer mode without installing it, in place of any installed plugin of
+    /// its id until [`Self::unload`]. Its manifest is checked as an install checks it.
+    pub fn side_load(
+        &mut self,
+        code: Code,
+        permissions: &mut Permissions,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<Effect>, SideLoadError> {
+        self.put_side_loaded(code, false, permissions, timers)
+    }
+
+    /// Replaces a side-loaded plugin's code, for hot reload: the running build unloads, then the
+    /// new one starts with the next generation.
+    pub fn reload(
+        &mut self,
+        code: Code,
+        permissions: &mut Permissions,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<Effect>, SideLoadError> {
+        self.put_side_loaded(code, true, permissions, timers)
+    }
+
+    /// Stops a side-loaded plugin. An enabled install of its id starts again once it has stopped.
+    pub fn unload(
+        &mut self,
+        plugin: &str,
+        permissions: &mut Permissions,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<Effect>, SideLoadError> {
+        if self.side_loaded.remove(plugin).is_none() {
+            return Err(SideLoadError::NotLoaded(plugin.to_owned()));
+        }
+        self.manifests.remove(plugin);
+        let effects = if self.registry.get(plugin).is_some_and(|entry| entry.enabled) {
+            self.restart(plugin, timers)
+        } else {
+            self.restarting.remove(plugin);
+            self.lifecycle.stop(plugin, timers)
+        };
+        Ok(self.settle(effects, permissions, timers))
+    }
+
+    fn put_side_loaded(
+        &mut self,
+        code: Code,
+        reload: bool,
+        permissions: &mut Permissions,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<Effect>, SideLoadError> {
+        let (manifest, warnings) = Manifest::parse(&code.manifest)
+            .map_err(|e| SideLoadError::Invalid(InstallError::Manifest(e)))?;
+        let id = manifest.id().to_owned();
+        if !manifest.supports_host(&self.context.host_version) {
+            return Err(SideLoadError::Invalid(InstallError::Engines {
+                plugin: id,
+                engines: manifest.engines().to_owned(),
+                host: self.context.host_version.clone(),
+            }));
+        }
+        // The uninstall's removal, not a restart, follows its stop.
+        if self.uninstaller.is_uninstalling(&id) {
+            return Err(SideLoadError::Invalid(InstallError::Uninstalling(id)));
+        }
+        match (self.side_loaded.contains_key(&id), reload) {
+            (true, false) => return Err(SideLoadError::AlreadyLoaded(id)),
+            (false, true) => return Err(SideLoadError::NotLoaded(id)),
+            _ => {}
+        }
+        for warning in warnings {
+            self.log(Level::Warn, &id, &warning);
+        }
+        let start = self.start_from(&id, &manifest, code, true);
+        self.side_loaded.insert(id.clone(), (start, manifest));
+        let effects = self.restart(&id, timers);
+        Ok(self.settle(effects, permissions, timers))
+    }
+
+    /// Stops `plugin` and starts it again from its code once it has stopped, or at once if it
+    /// wasn't running.
+    fn restart(&mut self, plugin: &str, timers: &dyn Scheduler) -> Vec<Effect> {
+        let mut effects = self.lifecycle.stop(plugin, timers);
+        if self.lifecycle.is_running(plugin) {
+            self.restarting.insert(plugin.to_owned());
+        } else {
+            effects.extend(self.start(plugin, timers));
+        }
+        effects
     }
 
     /// Uninstalls `plugin`: cancels its installs still asked or waiting, stops it, then removes its
@@ -303,7 +429,8 @@ impl Manager {
                     disabled: true,
                 } => {
                     if let Err(e) = self.registry.crashed(plugin, error.clone()) {
-                        self.log_error(plugin, &format!("the crash couldn't be recorded: {e}"));
+                        let message = format!("the crash couldn't be recorded: {e}");
+                        self.log(Level::Error, plugin, &message);
                     }
                 }
                 Effect::Stopped(plugin) if self.uninstaller.is_uninstalling(plugin) => {
@@ -331,14 +458,22 @@ impl Manager {
     fn forget(&mut self, plugin: &str) {
         self.manifests.remove(plugin);
         if let Err(e) = self.registry.remove(plugin) {
-            self.log_error(plugin, &format!("the uninstall couldn't be recorded: {e}"));
+            self.log(
+                Level::Error,
+                plugin,
+                &format!("the uninstall couldn't be recorded: {e}"),
+            );
         }
     }
 
-    /// Starts `plugin` from its installed code. Code that can't be read disables it like crashes
-    /// do, so Settings shows why beside "Re-enable".
+    /// Starts `plugin` from its side-loaded or else its installed code. Installed code that can't
+    /// be read disables it like crashes do, so Settings shows why beside "Re-enable".
     fn start(&mut self, plugin: &str, timers: &dyn Scheduler) -> Vec<Effect> {
-        match self.read(plugin) {
+        let code = match self.side_loaded.get(plugin) {
+            Some(side_loaded) => Ok(side_loaded.clone()),
+            None => self.read(plugin),
+        };
+        match code {
             Ok((start, manifest)) => {
                 self.manifests.insert(plugin.to_owned(), manifest);
                 self.lifecycle.start(start, timers)
@@ -365,6 +500,13 @@ impl Manager {
             .map_err(|e| e.to_string())?
             .ok_or("it is missing")?;
         let (manifest, _) = Manifest::parse(&code.manifest).map_err(|e| e.to_string())?;
+        let start = self.start_from(plugin, &manifest, code, false);
+        Ok((start, manifest))
+    }
+
+    /// How `plugin` starts from `code`, whose manifest is `manifest`. A `developer` one is checked
+    /// strictly, may reach this machine, and keeps its source map for its stacks.
+    fn start_from(&self, plugin: &str, manifest: &Manifest, code: Code, developer: bool) -> Start {
         let declared = manifest.permissions().to_vec();
         let store = declared
             .contains(&Permission::Storage)
@@ -391,21 +533,24 @@ impl Manager {
         };
         let network = Scope {
             hosts: manifest.network_hosts().to_vec(),
-            developer: false,
+            developer,
         };
-        let start = Start {
+        Start {
             load,
             store,
             info,
-            mode: Mode::Production,
+            mode: if developer {
+                Mode::Dev
+            } else {
+                Mode::Production
+            },
             network,
-        };
-        Ok((start, manifest))
+        }
     }
 
-    fn log_error(&self, plugin: &str, message: &str) {
+    fn log(&self, level: Level, plugin: &str, message: &str) {
         self.logger.log(&Record {
-            level: Level::Error,
+            level,
             plugin: Some(plugin),
             message,
             fields: &[],

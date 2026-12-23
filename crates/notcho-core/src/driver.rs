@@ -19,12 +19,13 @@ use serde_json::{Value as Json, json};
 use crate::actor::{Input, Logic};
 use crate::clock::Clock;
 use crate::host::HostCall;
-use crate::installer::InstallError;
+use crate::installer::{Code, InstallError};
 use crate::lifecycle::Effect;
 use crate::log::{Level, Logger, Record};
-use crate::manager::Manager;
+use crate::manager::{Manager, SideLoadError};
 use crate::permissions::Permissions;
 use crate::presentation::{self, Lifecycle as Call, Stage, Staged, Visible};
+use crate::registry::RegistryError;
 use crate::scheduler::{Scheduler, TimerId};
 use crate::services::settings::{Setting, SettingsService, UserSettings};
 use crate::state::{Context, Event, Notch, Notches, notch_displays};
@@ -322,6 +323,57 @@ impl Driver {
             Some(_) => {}
         }
         Ok(self.finish(timers))
+    }
+
+    /// Runs `code` in developer mode without installing it (spec §13.4, §16); see
+    /// [`Manager::side_load`].
+    pub fn side_load(
+        &mut self,
+        code: Code,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<HostCall>, SideLoadError> {
+        let effects = self
+            .manager
+            .side_load(code, &mut self.permissions, timers)?;
+        Ok(self.carry_out(effects, timers))
+    }
+
+    /// Hot-reloads a side-loaded plugin; see [`Manager::reload`].
+    pub fn reload(
+        &mut self,
+        code: Code,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<HostCall>, SideLoadError> {
+        let effects = self.manager.reload(code, &mut self.permissions, timers)?;
+        Ok(self.carry_out(effects, timers))
+    }
+
+    /// Stops a side-loaded plugin; see [`Manager::unload`].
+    pub fn unload(
+        &mut self,
+        plugin: &str,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<HostCall>, SideLoadError> {
+        let effects = self.manager.unload(plugin, &mut self.permissions, timers)?;
+        Ok(self.carry_out(effects, timers))
+    }
+
+    /// Replaces what the user granted `plugin`, from Settings or a test; see [`Manager::grant`].
+    pub fn grant(
+        &mut self,
+        plugin: &str,
+        granted: Vec<Permission>,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<HostCall>, RegistryError> {
+        self.manager.grant(plugin, granted, &mut self.permissions)?;
+        // shortcut: a staged plugin keeps the `may_alert` it loaded with; once
+        // `presentation::Registry::set_may_alert` lands (NOT-249), re-check it here.
+        Ok(self.finish(timers))
+    }
+
+    fn carry_out(&mut self, effects: Vec<Effect>, timers: &dyn Scheduler) -> Vec<HostCall> {
+        self.apply(effects, timers);
+        self.finish(timers)
     }
 
     fn primary(&self) -> Option<Notch> {

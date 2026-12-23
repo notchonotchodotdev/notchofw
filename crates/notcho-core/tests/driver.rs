@@ -10,11 +10,11 @@ use notcho_core::actor::{Input, Logic};
 use notcho_core::clock::VirtualClock;
 use notcho_core::driver::Driver;
 use notcho_core::host::{HostCall, RecordingHost};
-use notcho_core::installer::{Installer, MemoryPluginFiles, PROMPT_TIMEOUT, PluginFiles};
+use notcho_core::installer::{Code, Installer, MemoryPluginFiles, PROMPT_TIMEOUT, PluginFiles};
 use notcho_core::kv::{Entries, KvStore, MemoryKvStore};
 use notcho_core::lifecycle::{Lifecycle, PluginEvent, Sent};
 use notcho_core::log::{CapturingLogger, Level};
-use notcho_core::manager::{HostContext, Manager};
+use notcho_core::manager::{HostContext, Manager, SideLoadError};
 use notcho_core::package::Package;
 use notcho_core::permissions::Permissions;
 use notcho_core::registry::Registry;
@@ -906,4 +906,110 @@ fn full_screen_leaves_the_notch_when_the_user_says_so() {
     };
     let calls = rig.send(HostEvent::System(full));
     assert!(states(&calls).is_empty(), "{calls:?}");
+}
+
+// ---- Side-loading, grants (T-807f, NOT-248) ----------------------------------------------------
+
+const DEV: &str = "com.example.dev";
+
+fn dev_code(build: &str) -> Code {
+    Code {
+        manifest: manifest(DEV, "widget", "on-demand", &["notch.alert"]).to_string(),
+        bundle: format!("export default {{}}; // {build}"),
+        source_map: None,
+    }
+}
+
+impl Rig {
+    fn side_load(&mut self, build: &str) -> Vec<HostCall> {
+        let mut calls = self
+            .driver
+            .side_load(dev_code(build), &*self.timers)
+            .unwrap();
+        calls.extend(self.pump());
+        calls
+    }
+
+    fn may_alert(&self, plugin: &str) -> Option<bool> {
+        let registry = self.driver.stage().registry();
+        registry.plugin(plugin).map(|p| p.may_alert)
+    }
+}
+
+#[test]
+fn a_side_loaded_plugin_goes_on_the_stage_and_renders() {
+    let mut rig = rig(&[], &[]);
+    rig.side_load("a");
+    assert_eq!(
+        rig.may_alert(DEV),
+        Some(false),
+        "on the stage, nothing granted"
+    );
+    rig.call(DEV, 1, HostApi::NotchSetActive, json!(true));
+    let calls = rig.render(DEV, 1, BOTH());
+    assert_eq!(renders(&calls), 1, "{calls:?}");
+}
+
+#[test]
+fn grants_made_before_a_side_load_reach_the_stage() {
+    let mut rig = rig(&[], &[]);
+    let calls = rig
+        .driver
+        .grant(DEV, vec![Permission::NotchAlert], &*rig.timers)
+        .unwrap();
+    assert_eq!(calls, []);
+    rig.side_load("a");
+    assert_eq!(rig.may_alert(DEV), Some(true));
+}
+
+#[test]
+fn grants_for_an_installed_plugin_are_stored() {
+    let mut rig = rig(&[(widget(A), true, &[])], &[]);
+    rig.driver
+        .grant(A, vec![Permission::Storage], &*rig.timers)
+        .unwrap();
+    let registry = rig.driver.manager().registry();
+    assert_eq!(registry.get(A).unwrap().granted, [Permission::Storage]);
+}
+
+#[test]
+fn a_reload_runs_the_new_build_and_an_unload_takes_it_off_the_stage() {
+    let mut rig = rig(&[], &[]);
+    rig.side_load("a");
+    let mut calls = rig.driver.reload(dev_code("b"), &*rig.timers).unwrap();
+    calls.extend(rig.pump());
+    assert_eq!(calls, [], "nothing shows yet");
+    rig.call(DEV, 2, HostApi::NotchSetActive, json!(true));
+    assert_eq!(
+        renders(&rig.render(DEV, 1, BOTH())),
+        0,
+        "the old build is gone"
+    );
+    assert_eq!(renders(&rig.render(DEV, 2, BOTH())), 1);
+    rig.driver.unload(DEV, &*rig.timers).unwrap();
+    rig.pump();
+    assert_eq!(rig.may_alert(DEV), None, "off the stage");
+}
+
+#[test]
+fn a_refused_side_load_changes_nothing() {
+    let mut rig = rig(&[], &[]);
+    rig.side_load("a");
+    let refused = rig.driver.side_load(dev_code("b"), &*rig.timers);
+    assert!(matches!(refused, Err(SideLoadError::AlreadyLoaded(_))));
+    assert!(matches!(
+        rig.driver.reload(
+            Code {
+                manifest: "{}".to_owned(),
+                ..dev_code("b")
+            },
+            &*rig.timers
+        ),
+        Err(SideLoadError::Invalid(_))
+    ));
+    assert!(matches!(
+        rig.driver.unload(A, &*rig.timers),
+        Err(SideLoadError::NotLoaded(_))
+    ));
+    assert_eq!(rig.may_alert(DEV), Some(false));
 }

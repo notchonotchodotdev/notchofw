@@ -105,7 +105,7 @@ pub enum Effect {
     /// The plugin stopped as asked, e.g. for `Uninstaller::unloaded`.
     Stopped(String),
     /// The plugin crashed and stopped. It restarts after its backoff unless `disabled` (3 crashes
-    /// in 5 minutes), which `Registry::crashed` records with `error`.
+    /// in 5 minutes), which `Registry::crashed` records with `error`, or in developer mode.
     Crashed {
         plugin: String,
         error: String,
@@ -478,7 +478,16 @@ impl Lifecycle {
             .plugins
             .get_mut(id)
             .expect("a crashed plugin is started");
+        let developing = plugin.start.mode == Mode::Dev;
         let (message, disabled) = match plugin.crashes.record(now) {
+            // The developer reloads a fixed build; restarting the broken one would only repeat it.
+            _ if developing => {
+                self.plugins.remove(id);
+                (
+                    format!("{id} crashed: {error}; reload it to run it again"),
+                    false,
+                )
+            }
             Some(delay) => {
                 plugin.restart = Some(timers.set_timeout(delay));
                 let secs = delay.as_secs();
