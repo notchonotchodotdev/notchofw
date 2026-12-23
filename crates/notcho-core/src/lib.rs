@@ -11,6 +11,7 @@ pub mod installer;
 pub mod kv;
 pub mod lifecycle;
 pub mod log;
+pub mod network;
 pub mod package;
 pub mod permissions;
 pub mod presentation;

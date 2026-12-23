@@ -1,0 +1,106 @@
+//! The network service's ports (spec §3.2, §13.3): `Resolver` turns a hostname into addresses
+//! and `HttpClient` sends one HTTP exchange. [`FilteringResolver`] refuses every address a plugin
+//! may not reach, so a name that resolves (or rebinds) to one is blocked. The real adapters live
+//! outside the core (`notcho-network`); the in-memory fakes here serve the tests.
+
+mod address;
+mod memory;
+
+use std::fmt;
+use std::net::IpAddr;
+use std::time::Duration;
+
+use url::Url;
+
+pub use address::{FilteringResolver, is_public};
+pub use memory::{MemoryHttpClient, MemoryResolver};
+
+/// Turns a hostname into the addresses to connect to.
+pub trait Resolver: Send + Sync {
+    /// Every address of `host`. Blocks until the lookup is done.
+    fn resolve(&self, host: &str) -> Result<Vec<IpAddr>, ResolveError>;
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ResolveError {
+    /// `host` resolves to `address`, which plugins may not reach.
+    Blocked { host: String, address: IpAddr },
+    /// The lookup failed; the text says why.
+    Failed(String),
+}
+
+impl fmt::Display for ResolveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Blocked { host, address } => blocked(f, host, *address),
+            Self::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+impl std::error::Error for ResolveError {}
+
+fn blocked(f: &mut fmt::Formatter<'_>, host: &str, address: IpAddr) -> fmt::Result {
+    write!(
+        f,
+        "`{host}` resolves to {address}, which plugins may not reach (loopback, private, \
+         link-local, CGNAT, multicast or cloud-metadata)"
+    )
+}
+
+/// One HTTP exchange: no redirect is followed, no cookie is kept, no proxy is used.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpRequest {
+    pub method: String,
+    pub url: Url,
+    /// Name and value pairs, sent in order.
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+    /// The whole exchange, body included, must finish within this.
+    pub timeout: Duration,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpResponse {
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HttpError {
+    /// The host resolved to an address plugins may not reach.
+    Blocked { host: String, address: IpAddr },
+    /// The request's timeout passed first.
+    TimedOut,
+    /// Anything else (refused connection, TLS, malformed response); the text says what.
+    Failed(String),
+}
+
+impl fmt::Display for HttpError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Blocked { host, address } => blocked(f, host, *address),
+            Self::TimedOut => f.write_str("the request timed out"),
+            Self::Failed(why) => f.write_str(why),
+        }
+    }
+}
+
+impl std::error::Error for HttpError {}
+
+/// Receives an exchange's outcome, once, on any thread.
+pub type Done = Box<dyn FnOnce(Result<HttpResponse, HttpError>) + Send>;
+
+/// Sends HTTP exchanges.
+pub trait HttpClient: Send + Sync {
+    /// Starts sending `request` and returns at once. `done` gets the outcome, at most once.
+    fn send(&self, request: HttpRequest, done: Done) -> Box<dyn InFlight>;
+}
+
+/// An exchange still running.
+pub trait InFlight: Send {
+    /// Stops the exchange; its `done` is dropped unanswered, unless the outcome was already
+    /// being delivered, so callers ignore answers to exchanges they aborted.
+    fn abort(self: Box<Self>);
+}
