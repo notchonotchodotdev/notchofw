@@ -6,13 +6,20 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use notcho_core::clock::{Clock, VirtualClock};
+use notcho_core::geometry::panel_size;
 use notcho_core::host::HostCall;
 use notcho_core::presentation::{FRAME_INTERVAL, Granted, Plugin, Stage, Staged};
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
+use notcho_core::services::settings::UserSettings;
 use notcho_core::state::{Event, Notch};
-use notcho_protocol::bridge::{HostApi, HostCall as PluginCall, HostErrorName, HostOutcome};
+use notcho_protocol::bridge::{
+    HostApi, HostCall as PluginCall, HostErrorName, HostOutcome, NotchAppearance, NotchPosition,
+};
+use notcho_protocol::component::Color;
 use notcho_protocol::event::RequestId;
+use notcho_protocol::frame::Spring;
 use notcho_protocol::frame::{RenderFrame, Seq};
+use notcho_protocol::geometry::{DisplayId, DisplayInfo, Rect};
 use notcho_protocol::manifest::{Category, Presentation};
 use notcho_protocol::state::{NotchState, OpenedBy};
 use notcho_protocol::tree::{Mode, Slot};
@@ -275,8 +282,94 @@ fn collapse_asks_the_state_machine_and_resolves() {
     assert_eq!(answers(&staged, A), [(1, ok(Json::Null))]);
 }
 
+fn laptop() -> DisplayInfo {
+    let bounds = Rect::new(0.0, 0.0, 1512.0, 982.0).unwrap();
+    let notch = Rect::new(653.0, 0.0, 206.0, 32.0).unwrap();
+    DisplayInfo::new(
+        DisplayId::new("laptop").unwrap(),
+        bounds,
+        2.0,
+        Some(notch),
+        37.0,
+        true,
+    )
+    .unwrap()
+}
+
+/// The frame and look the stage gives `state` on the laptop, with the default user settings.
+fn shape(stage: &Stage, state: NotchState) -> (Rect, NotchAppearance) {
+    stage.shape(&laptop(), state, &UserSettings::default())
+}
+
+fn background(look: &NotchAppearance) -> Option<Color> {
+    look.background.clone()
+}
+
 #[test]
-fn sizes_and_appearance_are_refused_until_the_state_frame_driver_exists() {
+fn sizes_and_appearance_are_kept_per_plugin_and_shape_the_owner_s_and_the_page_s_frames() {
+    let mut rig = Rig::new();
+    rig.stage.add(plugin(A, Category::Widget));
+    rig.stage.add(plugin(B, Category::Widget));
+    let (notch_only, look) = shape(&rig.stage, NotchState::Idle);
+    assert_eq!(
+        notch_only,
+        Rect::new(653.0, 0.0, 206.0, 32.0).unwrap(),
+        "no owner"
+    );
+    assert_eq!(background(&look), Some(Color::Hex("#000000".into())));
+
+    let calls = [
+        (HostApi::NotchSetCompactSize, json!("small")),
+        (
+            HostApi::NotchSetExpandedSize,
+            json!({ "width": 300, "height": 100 }),
+        ),
+        (
+            HostApi::NotchSetAppearance,
+            json!({ "background": "#ff0000" }),
+        ),
+    ];
+    for (id, (api, args)) in (1..).zip(calls) {
+        let staged = rig.call(B, id, api, args);
+        assert_eq!(answers(&staged, B), [(id, ok(Json::Null))]);
+    }
+    let (frame, look) = shape(&rig.stage, NotchState::Idle);
+    assert_eq!(frame, notch_only, "B doesn't own the notch yet");
+    assert_eq!(background(&look), Some(Color::Hex("#000000".into())));
+
+    rig.call(B, 4, HostApi::NotchSetActive, json!(true));
+    let (frame, look) = shape(&rig.stage, NotchState::Idle);
+    assert_eq!(
+        frame,
+        Rect::new(605.0, 0.0, 302.0, 32.0).unwrap(),
+        "48 pt slots"
+    );
+    assert_eq!(
+        background(&look),
+        Some(Color::Hex("#ff0000".into())),
+        "kept until it owned"
+    );
+
+    let open = expanded_notch().state;
+    rig.stage.show(expanded_notch(), Some(A.to_owned()));
+    let (panel, _) = shape(&rig.stage, open);
+    assert_eq!(panel.size(), panel_size(None), "A's page is medium");
+    rig.stage.show(expanded_notch(), Some(B.to_owned()));
+    let (panel, _) = shape(&rig.stage, open);
+    assert_eq!((panel.width(), panel.height()), (300.0, 100.0), "B's page");
+
+    rig.stage.gone(B);
+    rig.stage.add(plugin(B, Category::Widget));
+    let (panel, _) = shape(&rig.stage, open);
+    assert_eq!(
+        panel.size(),
+        panel_size(None),
+        "a restart starts from the defaults"
+    );
+}
+
+#[test]
+fn sizes_and_appearance_that_dont_parse_are_type_errors() {
     let mut rig = Rig::new();
     rig.stage.add(plugin(A, Category::Widget));
     let apis = [
@@ -285,12 +378,54 @@ fn sizes_and_appearance_are_refused_until_the_state_frame_driver_exists() {
         HostApi::NotchSetAppearance,
     ];
     for (id, api) in (1..).zip(apis) {
-        let staged = rig.call(A, id, api, json!({}));
-        assert_eq!(
-            error_name(&answers(&staged, A)[0].1),
-            HostErrorName::TypeError
-        );
+        let staged = rig.call(A, id, api, json!("huge"));
+        let outcome = &answers(&staged, A)[0].1;
+        assert_eq!(error_name(outcome), HostErrorName::TypeError, "{api:?}");
     }
+}
+
+#[test]
+fn the_user_s_compact_width_and_appearance_apply_under_the_plugin_s() {
+    let mut rig = Rig::new();
+    rig.stage.add(plugin(A, Category::Widget));
+    rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    let mut user = UserSettings {
+        compact_width: 30.0,
+        ..UserSettings::default()
+    };
+    user.appearance.background = Some(Color::Hex("#00ff00".into()));
+    let (frame, look) = rig.stage.shape(&laptop(), NotchState::Idle, &user);
+    assert_eq!(frame.width(), 206.0 + 60.0, "capped at 30 pt a slot");
+    assert_eq!(background(&look), Some(Color::Hex("#00ff00".into())));
+}
+
+#[test]
+fn stamps_continue_the_render_frames_sequence() {
+    let mut rig = Rig::new();
+    rig.stage.add(plugin(A, Category::Widget));
+    rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    rig.render(A, 1, compact("1"));
+    assert_eq!(sent(&rig.advance(Duration::ZERO)), [(A.to_owned(), 1, 1)]);
+    assert_eq!(rig.stage.stamp().get(), 2);
+}
+
+#[test]
+fn a_plugin_has_a_page_once_it_renders_its_expanded_slot() {
+    let mut rig = Rig::new();
+    rig.stage.add(Plugin {
+        has_page: false,
+        ..plugin(A, Category::Widget)
+    });
+    rig.render(A, 1, compact("c"));
+    assert!(rig.stage.registry().pages().is_empty(), "compact only");
+    rig.render(A, 2, json!({ "expanded": null }));
+    assert_eq!(
+        rig.stage.registry().pages(),
+        [A],
+        "an empty page is still a page"
+    );
+    rig.render(B, 1, json!({ "expanded": null }));
+    assert_eq!(rig.stage.registry().pages(), [A], "B isn't loaded");
 }
 
 // ---- Alerts ----------------------------------------------------------------------------------
@@ -377,4 +512,52 @@ fn a_timer_that_isnt_the_stages_is_left_to_others() {
     let other = rig.timers.set_timeout(Duration::ZERO);
     let now = rig.now();
     assert!(rig.stage.on_timer(other, now).is_none());
+}
+
+#[test]
+fn an_api_outside_notch_is_a_type_error() {
+    let mut rig = Rig::new();
+    let staged = rig.call(A, 1, HostApi::OpenUrl, Json::Null);
+    assert_eq!(
+        error_name(&answers(&staged, A)[0].1),
+        HostErrorName::TypeError
+    );
+}
+
+#[test]
+fn appearance_partials_merge_field_by_field_the_later_winning() {
+    let mut rig = Rig::new();
+    rig.stage.add(plugin(A, Category::Widget));
+    rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    let partials = [
+        json!({ "background": "#ff0000", "shadow": { "radius": 8, "opacity": 0.5 } }),
+        json!({ "background": "#0000ff", "position": "left" }),
+        json!({}),
+    ];
+    for (id, partial) in (2..).zip(partials) {
+        rig.call(A, id, HostApi::NotchSetAppearance, partial);
+    }
+    let (_, look) = shape(&rig.stage, NotchState::Idle);
+    assert_eq!(background(&look), Some(Color::Hex("#0000ff".into())));
+    assert_eq!(look.shadow.map(|s| s.radius), Some(8.0), "kept");
+    assert_eq!(look.position, Some(NotchPosition::Left));
+}
+
+#[test]
+fn the_spring_is_the_owner_s_then_the_user_s_then_the_default() {
+    let mut rig = Rig::new();
+    let user = Spring::new(0.5, 0.9);
+    let mut look = NotchAppearance::default();
+    assert_eq!(rig.stage.spring(&look), Spring::default());
+    look.spring = Some(user);
+    rig.stage.add(plugin(A, Category::Widget));
+    rig.call(
+        A,
+        1,
+        HostApi::NotchSetAppearance,
+        json!({ "spring": { "response": 0.2, "dampingFraction": 0.6 } }),
+    );
+    assert_eq!(rig.stage.spring(&look), user, "A doesn't own the notch");
+    rig.call(A, 2, HostApi::NotchSetActive, json!(true));
+    assert_eq!(rig.stage.spring(&look), Spring::new(0.2, 0.6));
 }

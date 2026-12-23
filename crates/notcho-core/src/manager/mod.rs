@@ -5,7 +5,7 @@
 //! once the lifecycle says it has stopped. Every lifecycle effect passes through it on its way to
 //! the rest of the core.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -87,6 +87,8 @@ pub struct Manager {
     logger: Arc<dyn Logger>,
     /// Plugins being stopped that start again once stopped: updated, or enabled while unloading.
     restarting: BTreeSet<String>,
+    /// The manifest each plugin last started from.
+    manifests: BTreeMap<String, Manifest>,
 }
 
 impl Manager {
@@ -108,6 +110,7 @@ impl Manager {
             context,
             logger,
             restarting: BTreeSet::new(),
+            manifests: BTreeMap::new(),
         }
     }
 
@@ -119,6 +122,11 @@ impl Manager {
             .flat_map(|id| self.start(id, timers))
             .collect();
         self.settle(effects, permissions, timers)
+    }
+
+    /// The manifest `plugin` last started from; `None` once it is uninstalled.
+    pub fn manifest(&self, plugin: &str) -> Option<&Manifest> {
+        self.manifests.get(plugin)
     }
 
     pub fn registry(&self) -> &Registry {
@@ -283,6 +291,7 @@ impl Manager {
     /// Drops an uninstalled plugin's registry entry. If that can't be saved, the next load drops
     /// it, as its code is gone.
     fn forget(&mut self, plugin: &str) {
+        self.manifests.remove(plugin);
         if let Err(e) = self.registry.remove(plugin) {
             self.log_error(plugin, &format!("the uninstall couldn't be recorded: {e}"));
         }
@@ -292,7 +301,10 @@ impl Manager {
     /// do, so Settings shows why beside "Re-enable".
     fn start(&mut self, plugin: &str, timers: &dyn Scheduler) -> Vec<Effect> {
         match self.read(plugin) {
-            Ok(start) => self.lifecycle.start(start, timers),
+            Ok((start, manifest)) => {
+                self.manifests.insert(plugin.to_owned(), manifest);
+                self.lifecycle.start(start, timers)
+            }
             Err(reason) => {
                 let error = format!("its installed code couldn't be read: {reason}");
                 let message = format!("{plugin} couldn't start and was disabled: {error}");
@@ -308,7 +320,7 @@ impl Manager {
         }
     }
 
-    fn read(&self, plugin: &str) -> Result<Start, String> {
+    fn read(&self, plugin: &str) -> Result<(Start, Manifest), String> {
         let code = self
             .files
             .code(plugin)
@@ -339,17 +351,18 @@ impl Manager {
             declared,
             source_map: code.source_map,
         };
-        Ok(Start {
+        let network = Scope {
+            hosts: manifest.network_hosts().to_vec(),
+            developer: false,
+        };
+        let start = Start {
             load,
             store,
             info,
             mode: Mode::Production,
-            // Installed plugins never get developer mode's localhost access.
-            network: Scope {
-                hosts: manifest.network_hosts().to_vec(),
-                developer: false,
-            },
-        })
+            network,
+        };
+        Ok((start, manifest))
     }
 
     fn log_error(&self, plugin: &str, message: &str) {

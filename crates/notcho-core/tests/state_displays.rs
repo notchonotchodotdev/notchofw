@@ -423,3 +423,38 @@ fn a_hotkey_on_a_display_without_a_notch_opens_the_first_notch() {
     let mut rig = Rig::new(&[]);
     assert_eq!(rig.hotkey("main"), []);
 }
+
+// ---- What the driver shows (T-807e) ------------------------------------------------------------
+
+fn primary(rig: &Rig) -> Option<(String, NotchState)> {
+    rig.notches
+        .primary()
+        .map(|(display, notch)| (display.as_str().to_owned(), notch.state))
+}
+
+#[test]
+fn the_primary_notch_is_the_one_whose_panel_shows_else_the_first() {
+    assert_eq!(primary(&Rig::new(&[])), None);
+    let mut rig = Rig::new(&["main", "side"]);
+    assert_eq!(primary(&rig), Some(("main".to_owned(), NotchState::Idle)));
+    rig.expand("side");
+    assert_eq!(primary(&rig), Some(("side".to_owned(), OPEN)));
+    rig.send(&Event::Hotkey);
+    assert_eq!(
+        primary(&rig),
+        Some(("side".to_owned(), NotchState::Collapsing)),
+        "its page stays visible while it collapses"
+    );
+}
+
+#[test]
+fn every_notch_is_listed_in_display_order() {
+    let mut rig = Rig::new(&["main", "side"]);
+    rig.expand("side");
+    let all: Vec<_> = rig
+        .notches
+        .all()
+        .map(|(display, notch)| (display.as_str(), notch.state))
+        .collect();
+    assert_eq!(all, [("main", NotchState::Idle), ("side", OPEN)]);
+}

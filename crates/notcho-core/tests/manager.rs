@@ -22,6 +22,7 @@ use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_protocol::bridge::{LoadInfo, Platform};
 use notcho_protocol::event::RequestId;
 use notcho_protocol::geometry::DisplayInfo;
+use notcho_protocol::manifest::{Category, Presentation};
 use notcho_protocol::permission::Permission::{self, *};
 use notcho_protocol::permission::PermissionDecision;
 use notcho_protocol::state::PublicState;
@@ -429,6 +430,10 @@ fn stopped(id: &str) -> Effect {
     Effect::Stopped(id.to_owned())
 }
 
+fn loaded(id: &str) -> Effect {
+    Effect::Loaded(id.to_owned())
+}
+
 fn crash() -> Result<Json, JobError> {
     Err(JobError::Threw("boom".to_owned()))
 }
@@ -449,7 +454,7 @@ fn launch_starts_every_enabled_plugin_from_its_installed_code() {
         .flaky(ID)
         .flush(&Entries::from([("count".to_owned(), json!(3))]))
         .unwrap();
-    assert_eq!(rig.launch(), []);
+    assert_eq!(rig.launch(), [loaded(ID), loaded(OTHER)]);
     let installed = package(ID, "1.0.0", &[]);
     assert_eq!(
         rig.loads()[0],
@@ -708,7 +713,7 @@ fn enabling_while_its_on_unload_runs_starts_it_again_once_it_stopped() {
         .disable(ID, &mut rig.permissions, &*rig.timers)
         .unwrap();
     assert!(rig.running(ID));
-    assert_eq!(rig.enable(ID).unwrap(), [stopped(ID)]);
+    assert_eq!(rig.enable(ID).unwrap(), [stopped(ID), loaded(ID)]);
     assert!(rig.running(ID), "started again");
     assert_eq!(rig.loads().len(), 2);
 }
@@ -788,7 +793,7 @@ fn an_update_of_a_running_plugin_stops_it_then_starts_the_new_code() {
         .unwrap();
     assert_eq!(installed.version, "2.0.0");
     assert_eq!(effects, [], "it waits for its onUnload");
-    assert_eq!(rig.pump(), [stopped(ID)]);
+    assert_eq!(rig.pump(), [stopped(ID), loaded(ID)]);
     assert_eq!(rig.calls("onUnload").len(), 1);
     assert_eq!(rig.loaded(), [bundle("1.0.0"), bundle("2.0.0")]);
     assert!(rig.running(ID));
@@ -800,7 +805,7 @@ fn an_update_during_the_backoff_starts_the_new_code_at_once() {
     rig.launch();
     assert!(!rig.running(ID));
     let effects = rig.install(&manifest(ID, "2.0.0", &[]), &[]);
-    assert_eq!(effects, [stopped(ID)]);
+    assert_eq!(effects, [stopped(ID), loaded(ID)]);
     assert_eq!(rig.loaded(), [bundle("1.0.0"), bundle("2.0.0")]);
     rig.advance(BACKOFF[0]);
     assert_eq!(rig.loads().len(), 2, "the old restart was cancelled");
@@ -988,4 +993,20 @@ fn unknown_timers_are_not_the_managers() {
             .on_timer(timer, &mut rig.permissions, &*rig.timers),
         None
     );
+}
+
+// ---- Manifests for the driver (T-807e) ---------------------------------------------------------
+
+#[test]
+fn a_started_plugin_s_manifest_is_known_until_it_is_uninstalled() {
+    let mut rig = rig(&[(ID, &[], true), ("com.example.off", &[], false)], []);
+    assert!(rig.manager.manifest(ID).is_none(), "not started yet");
+    rig.launch();
+    let manifest = rig.manager.manifest(ID).expect("started");
+    assert_eq!(manifest.category(), Category::Widget);
+    assert_eq!(manifest.presentation(), Presentation::OnDemand);
+    assert!(rig.manager.manifest("com.example.off").is_none());
+    rig.uninstall(ID).unwrap();
+    rig.pump();
+    assert!(rig.manager.manifest(ID).is_none(), "uninstalled");
 }

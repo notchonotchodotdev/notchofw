@@ -3,6 +3,7 @@
 pub mod actor;
 mod atomic;
 pub mod clock;
+pub mod driver;
 pub mod geometry;
 pub mod host;
 pub mod ids;

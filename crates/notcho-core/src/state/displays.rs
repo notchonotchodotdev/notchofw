@@ -66,6 +66,28 @@ impl Notches {
             .map(|(_, machine)| machine.notch())
     }
 
+    /// Every notch with its display, in [`notch_displays`] order.
+    pub fn all(&self) -> impl Iterator<Item = (&DisplayId, Notch)> {
+        self.notches
+            .iter()
+            .map(|(id, machine)| (id, machine.notch()))
+    }
+
+    /// The notch whose panel shows (opening, open or collapsing), else the first: the one whose
+    /// page or compact slots plugins are on.
+    #[must_use]
+    pub fn primary(&self) -> Option<(&DisplayId, Notch)> {
+        let shows_panel = |notch: &Notch| {
+            !matches!(
+                notch.state,
+                NotchState::Hidden | NotchState::Idle | NotchState::Peek
+            )
+        };
+        self.all()
+            .find(|(_, notch)| shows_panel(notch))
+            .or_else(|| self.all().next())
+    }
+
     /// Whether `id` is a running timer of one of the notches.
     #[must_use]
     pub fn armed(&self, id: TimerId) -> bool {

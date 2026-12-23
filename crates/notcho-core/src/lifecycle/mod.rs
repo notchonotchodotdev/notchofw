@@ -65,6 +65,8 @@ pub enum Job {
     OnLoad,
     OnUnload,
     Dispatch,
+    /// A call the core makes as the notch changes: `onExpand`, `onStateChange`, ….
+    Hook,
 }
 
 /// Where the lifecycle posts what sandboxes send; the actor's [`crate::actor::Mailbox`].
@@ -91,6 +93,8 @@ pub struct Start {
     reason = "effects are handled as soon as they are returned"
 )]
 pub enum Effect {
+    /// The plugin's bundle loaded, at its start and at each restart, before its `onLoad` runs.
+    Loaded(String),
     /// A host port call: a notice, or a service's effect (clipboard, open a URL).
     Port(HostCall),
     /// A frame the plugin rendered, checked, for `presentation::Stage::rendered`, which numbers it.
@@ -257,6 +261,21 @@ impl Lifecycle {
             .call("dispatch".to_owned(), vec![event], answered);
     }
 
+    /// Calls `method` on `plugin`'s definition if it is running; one loading or unloading misses it.
+    pub fn call_hook(&self, plugin: &str, method: &str, args: Vec<Json>) {
+        if let Some(live) = self.live.get(plugin).filter(|l| l.phase == Phase::Running) {
+            let answered = answered(&self.post, plugin, live.generation, Job::Hook);
+            live.sandbox.call(method.to_owned(), args, answered);
+        }
+    }
+
+    /// Calls `method` with `arg` on every running plugin's definition.
+    pub fn broadcast(&self, method: &str, arg: &Json) {
+        for plugin in self.live.keys() {
+            self.call_hook(plugin, method, vec![arg.clone()]);
+        }
+    }
+
     /// Answers `plugin`'s host call. A plugin that stopped meanwhile gets nothing.
     pub fn reply(&self, plugin: &str, reply: HostReply) {
         if let Some(live) = self.live.get(plugin) {
@@ -340,7 +359,7 @@ impl Lifecycle {
                 info.storage = live.storage.as_ref().map(Storage::snapshot);
                 let answered = answered(&self.post, id, live.generation, Job::OnLoad);
                 live.sandbox.on_load(&info, answered);
-                Vec::new()
+                vec![Effect::Loaded(id.to_owned())]
             }
             Sent::Loaded(Err(error)) | Sent::Answered(Job::OnLoad, Err(error)) => {
                 self.crash(id, &error.to_string(), timers)
@@ -354,10 +373,9 @@ impl Lifecycle {
             }
             Sent::Answered(Job::OnUnload, _) => self.finish_stop(id, timers),
             // `Fetched` was handled before the plugin was looked up.
-            Sent::Answered(Job::Dispatch, Ok(_)) | Sent::Fetched(..) => Vec::new(),
-            Sent::Answered(Job::Dispatch, Err(error)) | Sent::Outbound(Outbound::Failed(error)) => {
-                self.failed(id, error, timers)
-            }
+            Sent::Answered(Job::Dispatch | Job::Hook, Ok(_)) | Sent::Fetched(..) => Vec::new(),
+            Sent::Answered(Job::Dispatch | Job::Hook, Err(error))
+            | Sent::Outbound(Outbound::Failed(error)) => self.failed(id, error, timers),
             Sent::Outbound(Outbound::Render(frame)) => self.rendered(id, &frame),
             Sent::Outbound(Outbound::Call {
                 id: call,

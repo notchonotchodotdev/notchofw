@@ -2,9 +2,9 @@
 //! timers, events decoded from wire JSON, and a recording host. Two launches share one data
 //! directory, so a restart must keep settings and storage. The frames sent are written to
 //! `tests/generated/frames.ts`, which `bun run check` type-checks against the generated protocol
-//! types; `NOTCHO_REGENERATE=1 cargo test -p notcho-core --test end_to_end` rewrites it. A plugin's
-//! lifecycle runs through the actor too, on the fake engine, its messages coming from another
-//! thread as a sandbox's would.
+//! types; `NOTCHO_REGENERATE=1 cargo test -p notcho-core --test end_to_end` rewrites it. The real
+//! logic, the [`Driver`], runs an installed plugin through the actor too, on the fake engine, its
+//! messages coming from another thread as a sandbox's would.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -15,26 +15,28 @@ use std::time::Duration;
 
 use notcho_core::actor::{Core, Input, Logic, Mailbox, Ports};
 use notcho_core::clock::{Clock, SystemClock};
+use notcho_core::driver::Driver;
 use notcho_core::host::{HostCall, HostNotice, RecordingHost, Severity};
+use notcho_core::installer::{DirPluginFiles, Installer, PluginFiles};
 use notcho_core::kv::{FileKvStore, KvStore};
-use notcho_core::lifecycle::{Effect, Lifecycle, Start};
+use notcho_core::lifecycle::Lifecycle;
 use notcho_core::log::{CapturingLogger, Level};
-use notcho_core::network::Scope;
+use notcho_core::manager::{HostContext, Manager};
+use notcho_core::package::Package;
 use notcho_core::permissions::Permissions;
-use notcho_core::presentation::{self, Stage, Staged};
-use notcho_core::sandbox::{FakeEngine, FakeJob, Load, Outbound};
+use notcho_core::registry::Registry;
+use notcho_core::sandbox::{FakeEngine, FakeJob, Outbound};
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
+use notcho_core::services::settings::SettingsService;
 use notcho_core::settings::{FileSettingsRepo, SettingsRepo};
-use notcho_protocol::bridge::{HostApi, LoadInfo};
+use notcho_protocol::bridge::{HostApi, Platform};
 use notcho_protocol::event::{HostEvent, PointerKind, RequestId, SystemEvent};
 use notcho_protocol::frame::{Animation, RenderFrame, Seq, StateFrame};
-use notcho_protocol::geometry::Rect;
-use notcho_protocol::manifest::{Category, Presentation};
-use notcho_protocol::permission::Permission;
-use notcho_protocol::state::NotchState;
+use notcho_protocol::geometry::{DisplayInfo, Rect};
+use notcho_protocol::state::{NotchState, PublicState};
 use notcho_protocol::tree::{self, Mode, Slot};
 use notcho_protocol::wire::{self, Envelope, Incoming};
-use serde_json::json;
+use serde_json::{Value as Json, json};
 use tempfile::TempDir;
 
 const PLUGIN: &str = "com.example.counter";
@@ -270,112 +272,6 @@ where
     move |_: &Mailbox| logic.take().expect("built once")
 }
 
-/// The plugin side of the logic: starts the counter plugin on the first displays, stops it when
-/// focus goes, and hands the lifecycle's frames and notch calls to the stage.
-struct Plugins {
-    life: Lifecycle,
-    stage: Stage,
-    permissions: Permissions,
-    store: Arc<dyn KvStore>,
-    clock: Arc<dyn Clock>,
-}
-
-impl Plugins {
-    fn start(&self) -> Start {
-        let info: LoadInfo = serde_json::from_value(json!({
-            "plugin": { "id": PLUGIN, "version": "1.0.0" },
-            "hostVersion": "1.0.0", "platform": "test", "features": [], "generation": 0,
-            "storage": null, "state": "compact",
-            "display": serde_json::from_str::<serde_json::Value>(DISPLAYS).unwrap()
-                ["payload"]["value"][0],
-        }))
-        .unwrap();
-        Start {
-            load: Load {
-                plugin: PLUGIN.to_owned(),
-                bundle: "export default {}".to_owned(),
-                declared: vec![Permission::Storage],
-                source_map: None,
-            },
-            store: Some(self.store.clone()),
-            info,
-            mode: Mode::Production,
-            network: Scope::default(),
-        }
-    }
-
-    fn host_calls(&mut self, effects: Vec<Effect>, timers: &dyn Scheduler) -> Vec<HostCall> {
-        let now = self.clock.monotonic();
-        let mut calls = Vec::new();
-        for effect in effects {
-            match effect {
-                Effect::Port(call) => calls.push(call),
-                Effect::Rendered(frame) => self.stage.rendered(frame, now, timers),
-                Effect::Notch { plugin, call } => {
-                    let staged = self.stage.serve(&plugin, call, now, timers);
-                    calls.extend(self.staged(staged));
-                }
-                gone => {
-                    self.stage.gone(PLUGIN);
-                    calls.push(HostCall::Notify(HostNotice {
-                        severity: Severity::Info,
-                        plugin: Some(PLUGIN.to_owned()),
-                        message: format!("{gone:?}"),
-                    }));
-                }
-            }
-        }
-        let tick = self.stage.tick(now);
-        calls.extend(self.staged(tick));
-        calls
-    }
-
-    /// Sends the stage's replies to the plugin and returns its frames.
-    fn staged(&self, staged: Staged) -> Vec<HostCall> {
-        for (plugin, reply) in staged.replies {
-            self.life.reply(&plugin, reply);
-        }
-        staged.calls
-    }
-}
-
-impl Logic for Plugins {
-    fn handle(&mut self, input: Input, timers: &dyn Scheduler) -> Vec<HostCall> {
-        let effects = match input {
-            Input::Host(HostEvent::DisplaysChanged(_)) => {
-                self.stage.add(presentation::Plugin {
-                    id: PLUGIN.to_owned(),
-                    category: Category::Widget,
-                    presentation: Presentation::OnDemand,
-                    has_page: true,
-                    may_alert: false,
-                });
-                self.life.start(self.start(), timers)
-            }
-            Input::Host(HostEvent::Focus(false)) => self.life.stop(PLUGIN, timers),
-            Input::Host(HostEvent::System(SystemEvent::DidWake)) => {
-                self.life.wake();
-                Vec::new()
-            }
-            Input::Host(HostEvent::UiEvent(event)) => {
-                self.life.on_ui_event(&event, &mut self.permissions);
-                Vec::new()
-            }
-            Input::Plugin(event) => self.life.on_event(event, &self.permissions, timers),
-            Input::Timer(id) => match self.life.on_timer(id, timers) {
-                Some(effects) => effects,
-                None => {
-                    let now = self.clock.monotonic();
-                    let staged = self.stage.on_timer(id, now).unwrap_or_default();
-                    return self.staged(staged);
-                }
-            },
-            Input::Host(_) => Vec::new(),
-        };
-        self.host_calls(effects, timers)
-    }
-}
-
 /// Waits until the recorded calls satisfy `done`.
 fn wait_until<T>(what: &str, mut done: impl FnMut() -> Option<T>) -> T {
     // Generous: Windows CI under coverage runs several times slower.
@@ -392,44 +288,102 @@ fn wait_until<T>(what: &str, mut done: impl FnMut() -> Option<T>) -> T {
     }
 }
 
+/// The real logic over a data directory where `PLUGIN` is already installed and enabled.
+fn driver(
+    data: &Path,
+    engine: &FakeEngine,
+    clock: &Arc<dyn Clock>,
+    timers: &Arc<ClockScheduler>,
+) -> impl FnMut(&Mailbox) -> Driver + Send + 'static {
+    let files = Arc::new(DirPluginFiles::new(data.join("plugins")));
+    let manifest = json!({
+        "schemaVersion": 1, "id": PLUGIN, "name": "Counter", "version": "1.0.0",
+        "category": "widget", "presentation": "on-demand",
+        "engines": { "notcho": "^1.0.0" }, "permissions": [],
+        "build": { "sdk": "1.0.0", "abi": 1 }
+    });
+    let package = Package {
+        manifest: manifest.to_string(),
+        code: "export default {}".to_owned(),
+        source_map: None,
+        assets: BTreeMap::new(),
+    };
+    files.replace(PLUGIN, &package).unwrap();
+    let registry = Arc::new(FileKvStore::new(data.join("registry.json")));
+    registry
+        .flush(&BTreeMap::from([(
+            PLUGIN.to_owned(),
+            json!({ "enabled": true, "granted": [] }),
+        )]))
+        .unwrap();
+    let settings: Arc<dyn SettingsRepo> =
+        Arc::new(FileSettingsRepo::new(data.join("settings.json")));
+    let (engine, clock, timers) = (engine.clone(), clock.clone(), timers.clone());
+    move |mailbox: &Mailbox| {
+        let logger = Arc::new(CapturingLogger::new(Level::Debug));
+        let host = Arc::new(RecordingHost::new());
+        let mut permissions = Permissions::default();
+        let registry =
+            Registry::load(registry.clone(), &*files, &*logger, &mut permissions).unwrap();
+        let mailbox = mailbox.clone();
+        let lifecycle = Lifecycle::new(
+            Arc::new(engine.clone()),
+            Arc::new(move |event| mailbox.post(event)),
+            clock.clone(),
+            logger.clone(),
+        );
+        let context = HostContext {
+            host_version: "1.0.0".to_owned(),
+            platform: Platform::Test,
+            features: Vec::new(),
+            state: PublicState::Compact,
+            display: wire_display(),
+        };
+        let installer = Installer::new("1.0.0", host.clone(), files.clone());
+        let manager = Manager::new(
+            files.clone(),
+            registry,
+            installer,
+            lifecycle,
+            context,
+            logger.clone(),
+        );
+        let settings = SettingsService::load(settings.clone(), host);
+        // Launch deadlines go on the actor's own scheduler, which fires them.
+        Driver::new(
+            manager,
+            permissions,
+            settings,
+            clock.clone(),
+            logger,
+            &*timers,
+        )
+    }
+}
+
+fn wire_display() -> DisplayInfo {
+    let displays: Json = serde_json::from_str(DISPLAYS).unwrap();
+    serde_json::from_value(displays["payload"]["value"][0].clone()).unwrap()
+}
+
 #[test]
-fn a_plugin_loads_renders_stores_and_unloads_through_the_actor() {
+fn a_plugin_renders_expands_takes_a_press_and_collapses_through_the_actor() {
     let dir = TempDir::new().unwrap();
-    let path = dir.path().join("plugins").join(PLUGIN).join("store.json");
-    let store: Arc<dyn KvStore> = Arc::new(FileKvStore::new(&path));
+    let data = dir.path().join("Application Support").join("Notcho");
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let host = Arc::new(RecordingHost::new());
     let engine = FakeEngine::default();
+    let timers = Arc::new(ClockScheduler::new(clock.clone()));
     let core = Core::start(
-        {
-            let (engine, store, clock) = (engine.clone(), store.clone(), clock.clone());
-            move |mailbox: &Mailbox| {
-                let mailbox = mailbox.clone();
-                let mut permissions = Permissions::default();
-                permissions.set_grants(PLUGIN, vec![Permission::Storage]);
-                Plugins {
-                    life: Lifecycle::new(
-                        Arc::new(engine.clone()),
-                        Arc::new(move |event| mailbox.post(event)),
-                        clock.clone(),
-                        Arc::new(CapturingLogger::new(Level::Debug)),
-                    ),
-                    stage: Stage::default(),
-                    permissions,
-                    store: store.clone(),
-                    clock: clock.clone(),
-                }
-            }
-        },
+        driver(&data, &engine, &clock, &timers),
         Ports::all(host.clone()),
-        Arc::new(ClockScheduler::new(clock.clone())),
+        timers,
         clock,
         Arc::new(CapturingLogger::new(Level::Debug)),
         64,
     );
-    let job = |wanted: &str| {
-        let wanted = wanted.to_owned();
-        let engine = engine.clone();
+    let called = |wanted: &str| {
+        let (wanted, engine) = (wanted.to_owned(), engine.clone());
         move || {
             let jobs = engine.jobs();
             jobs.iter()
@@ -437,73 +391,97 @@ fn a_plugin_loads_renders_stores_and_unloads_through_the_actor() {
                 .then_some(())
         }
     };
+    let state = |wanted: fn(NotchState) -> bool| {
+        let host = host.clone();
+        move || {
+            host.calls()
+                .iter()
+                .any(|c| matches!(c, HostCall::ApplyState(f) if wanted(f.state)))
+                .then_some(())
+        }
+    };
 
+    // Nothing to install: the enabled plugin starts with the core, at the host's first message.
     core.send(from_wire(DISPLAYS)).unwrap();
-    wait_until("onLoad", job("onLoad"));
+    wait_until("onLoad", called("onLoad"));
+    wait_until("the idle notch", state(|s| s == NotchState::Idle));
 
     // What the plugin sends comes from this thread, as from its sandbox's. Active, it owns the
     // compact slots, so its compact frame goes; its page isn't visible while the notch is idle.
     engine.send(Outbound::Call {
-        id: RequestId(2),
+        id: RequestId(1),
         api: HostApi::NotchSetActive,
         args: json!(true),
     });
     engine.send(Outbound::Render(json!({ "revision": 1, "slots": {
         "compactLeading": { "type": "Text", "props": { "value": "0 clicks" } },
-        "expanded": { "type": "Stack", "children": [
-            { "type": "Text", "props": { "value": "0 clicks" } },
-            { "type": "Button", "props": { "label": "Count" }, "handlers": { "onPress": "1.1" } },
-        ]},
+        "expanded": { "type": "Text", "props": { "value": "hidden" } },
     }})));
-    engine.send(Outbound::Call {
-        id: RequestId(1),
-        api: HostApi::StorageSet,
-        args: json!({ "key": "clicks", "value": 1 }),
+    let rendered = wait_until("the compact frame", || {
+        host.calls().into_iter().find_map(|c| match c {
+            HostCall::Render(frame) => Some(frame),
+            _ => None,
+        })
     });
-    for id in [2, 1] {
-        let replied = FakeJob::Reply(RequestId(id), Ok(serde_json::Value::Null));
-        wait_until("the setActive and storage replies", || {
-            engine.jobs().contains(&replied).then_some(())
-        });
-    }
-    let rendered = wait_until("the frame", || {
-        host.calls()
-            .into_iter()
-            .find(|c| matches!(c, HostCall::Render(_)))
-    });
-    let HostCall::Render(frame) = &rendered else {
-        unreachable!()
-    };
     assert_eq!(
-        frame.slots.keys().copied().collect::<Vec<_>>(),
+        rendered.slots.keys().copied().collect::<Vec<_>>(),
         [Slot::CompactLeading]
+    );
+
+    // Hovering opens its page, which mounts; the plugin renders it afresh.
+    let pointer = |kind: &str| {
+        from_wire(
+            &json!({ "v": 1, "type": "host.event", "payload": { "type": "pointer", "value": {
+                "display": "37D8832A-2D66-02CA-B9F7-8F30A301B230", "kind": { "type": kind } } } })
+            .to_string(),
+        )
+    };
+    core.send(pointer("enter")).unwrap();
+    wait_until("onExpand", called("onExpand"));
+    engine.send(Outbound::Render(json!({ "revision": 2, "slots": {
+        "expanded": { "type": "Button", "props": { "label": "Count" },
+                      "handlers": { "onPress": "1.1" } },
+    }})));
+    wait_until("the page", || {
+        host.calls()
+            .iter()
+            .any(|c| matches!(c, HostCall::Render(f) if f.slots.contains_key(&Slot::Expanded)))
+            .then_some(())
+    });
+    wait_until(
+        "the expanded panel",
+        state(|s| matches!(s, NotchState::Expanded { .. })),
     );
 
     // The host names only the handler; the core finds the plugin whose tree has it.
     let press = json!({ "v": 1, "type": "host.event", "payload": { "type": "uiEvent",
-        "value": { "revision": 1, "handler": "1.1" } } });
+        "value": { "revision": 2, "handler": "1.1" } } });
     core.send(from_wire(&press.to_string())).unwrap();
-    wait_until("the dispatch", job("dispatch"));
+    wait_until("the dispatch", called("dispatch"));
+
+    // Leaving collapses it after the collapse delay; the page collapses with it.
+    core.send(pointer("exit")).unwrap();
+    wait_until("onCollapse", called("onCollapse"));
+    let idle_again = {
+        let host = host.clone();
+        move || {
+            let states: Vec<NotchState> = host
+                .calls()
+                .iter()
+                .filter_map(|c| match c {
+                    HostCall::ApplyState(f) => Some(f.state),
+                    _ => None,
+                })
+                .collect();
+            (states.last() == Some(&NotchState::Idle) && states.len() > 3).then_some(())
+        }
+    };
+    wait_until("the idle notch again", idle_again);
 
     core.send(HostEvent::System(SystemEvent::DidWake)).unwrap();
     wait_until("the wake", || {
         engine.jobs().contains(&FakeJob::Wake).then_some(())
     });
-
-    core.send(HostEvent::Focus(false)).unwrap();
-    wait_until("onUnload", job("onUnload"));
-    let stopped = format!("{:?}", Effect::Stopped(PLUGIN.to_owned()));
-    wait_until("the stop", || {
-        host.calls()
-            .iter()
-            .any(|c| matches!(c, HostCall::Notify(n) if n.message == stopped))
-            .then_some(())
-    });
     core.shutdown();
     core.join();
-    assert_eq!(
-        store.load().unwrap()["clicks"],
-        1,
-        "storage was flushed on unload"
-    );
 }

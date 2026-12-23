@@ -1,0 +1,446 @@
+//! The driver (spec §5.1, §8, §9): the core's [`Logic`]. Each input steps the notches' state
+//! machines, the [`Stage`] and the plugin [`Manager`] together. What plugins send reaches the
+//! stage; what the stage asks reaches the machines; after the input's other events the stage
+//! weighs its alerts (§9.4 rule 5). Then plugins hear what became visible (§9.5) and the public
+//! state, hosts get a state frame for every notch that changed, and the stage learns what the
+//! notch shows.
+
+use std::collections::HashMap;
+use std::io::Read;
+use std::sync::Arc;
+
+use notcho_protocol::event::{HostEvent, Key, SystemEvent};
+use notcho_protocol::frame::{Animation, StateFrame};
+use notcho_protocol::geometry::{DisplayId, DisplayInfo};
+use notcho_protocol::permission::Permission;
+use notcho_protocol::state::{NotchState, PublicState};
+use serde_json::{Value as Json, json};
+
+use crate::actor::{Input, Logic};
+use crate::clock::Clock;
+use crate::host::HostCall;
+use crate::installer::InstallError;
+use crate::lifecycle::Effect;
+use crate::log::{Level, Logger, Record};
+use crate::manager::Manager;
+use crate::permissions::Permissions;
+use crate::presentation::{self, Lifecycle as Call, Stage, Staged, Visible};
+use crate::scheduler::{Scheduler, TimerId};
+use crate::services::settings::{SettingsService, UserSettings};
+use crate::state::{Context, Event, Notch, Notches, notch_displays};
+
+pub struct Driver {
+    manager: Manager,
+    permissions: Permissions,
+    settings: SettingsService,
+    clock: Arc<dyn Clock>,
+    logger: Arc<dyn Logger>,
+    notches: Notches,
+    displays: Vec<DisplayInfo>,
+    stage: Stage,
+    /// The page the panel shows, while it shows one.
+    page: Option<String>,
+    /// The compact owner and the page plugins were last told are visible.
+    visible: (Option<String>, Option<String>),
+    /// The state frame each display last got.
+    drawn: HashMap<DisplayId, StateFrame>,
+    /// The public state and display plugins were last told about.
+    told: (PublicState, Option<DisplayInfo>),
+    /// The host's Reduce Motion setting: cross-fades instead of springs.
+    reduce_motion: bool,
+    /// What the current input asks of hosts so far.
+    calls: Vec<HostCall>,
+    /// The animations the machines presented during the current input, by display.
+    presented: Vec<(DisplayId, Animation)>,
+}
+
+impl Driver {
+    /// Enables the plugins an earlier build stored in settings, then starts every enabled plugin.
+    /// Their load info carries the manager's display until the host's first displays arrive.
+    /// `timers` must be the actor's scheduler, which fires the deadlines the launch arms.
+    pub fn new(
+        mut manager: Manager,
+        mut permissions: Permissions,
+        mut settings: SettingsService,
+        clock: Arc<dyn Clock>,
+        logger: Arc<dyn Logger>,
+        timers: &dyn Scheduler,
+    ) -> Self {
+        let mut effects = Vec::new();
+        for plugin in settings.take_legacy_enabled() {
+            match manager.enable(&plugin, &mut permissions, timers) {
+                Ok(enabled) => effects.extend(enabled),
+                Err(e) => log(
+                    &*logger,
+                    Some(&plugin),
+                    &format!("not enabled from settings: {e}"),
+                ),
+            }
+        }
+        effects.extend(manager.launch(&mut permissions, timers));
+        let mut stage = Stage::default();
+        // shortcut: read once at start; a live Settings change waits on the settings route (NOT-145).
+        stage.set_user_order(settings.current().priority_order.clone());
+        let mut driver = Self {
+            manager,
+            permissions,
+            settings,
+            clock,
+            logger,
+            notches: Notches::default(),
+            displays: Vec::new(),
+            stage,
+            page: None,
+            visible: (None, None),
+            drawn: HashMap::new(),
+            told: (PublicState::Compact, None),
+            reduce_motion: false,
+            calls: Vec::new(),
+            presented: Vec::new(),
+        };
+        driver.apply(effects, timers);
+        driver
+    }
+
+    #[must_use]
+    pub fn manager(&self) -> &Manager {
+        &self.manager
+    }
+
+    #[must_use]
+    pub fn stage(&self) -> &Stage {
+        &self.stage
+    }
+
+    fn host_event(&mut self, event: HostEvent, timers: &dyn Scheduler) -> Vec<Effect> {
+        match event {
+            HostEvent::DisplaysChanged(displays) => {
+                let shown = notch_displays(&displays, &self.settings.current().display);
+                self.displays = displays;
+                let presented = self.notches.layout(shown, timers);
+                self.presented.extend(presented);
+                self.show();
+            }
+            HostEvent::Pointer(pointer) => self.step(|notches, context| {
+                notches.pointer(&pointer.display, pointer.kind, context, timers)
+            }),
+            HostEvent::Key(key) => {
+                self.turn_page(key.key);
+                self.machine(&Event::Key(key.key), timers);
+            }
+            HostEvent::Hotkey { display } => {
+                self.step(|notches, context| notches.hotkey(&display, context, timers));
+            }
+            HostEvent::Focus(focused) => self.machine(&Event::Focus(focused), timers),
+            HostEvent::System(event) => {
+                if event == SystemEvent::DidWake {
+                    self.manager.lifecycle().wake();
+                }
+                self.machine(&Event::System(event), timers);
+            }
+            HostEvent::UiEvent(event) => {
+                let lifecycle = self.manager.lifecycle();
+                lifecycle.on_ui_event(&event, &mut self.permissions);
+            }
+            HostEvent::ClipboardText { request_id, text } => {
+                let lifecycle = self.manager.lifecycle();
+                lifecycle.on_clipboard_text(request_id, text, timers);
+            }
+            HostEvent::PermissionDecision(decision) => {
+                let now = self.clock.monotonic();
+                let permissions = &mut self.permissions;
+                match self.manager.decide(decision, permissions, now, timers) {
+                    Ok((_, effects)) => return effects,
+                    Err(e) => log(&*self.logger, None, &format!("install not completed: {e}")),
+                }
+            }
+            HostEvent::AppearanceChanged(appearance) => {
+                self.reduce_motion = appearance.reduce_motion;
+            }
+        }
+        Vec::new()
+    }
+
+    fn timer(&mut self, timer: TimerId, timers: &dyn Scheduler) -> Vec<Effect> {
+        if self.notches.armed(timer) {
+            self.step(|notches, context| notches.fire(timer, context, timers));
+        } else if let Some(effects) = self.manager.on_timer(timer, &mut self.permissions, timers) {
+            return effects;
+        } else if let Some(staged) = self.stage.on_timer(timer, self.clock.monotonic()) {
+            self.staged(staged, timers);
+        }
+        Vec::new()
+    }
+
+    /// Carries out what the lifecycle asks, through the manager.
+    fn apply(&mut self, effects: Vec<Effect>, timers: &dyn Scheduler) {
+        let now = self.clock.monotonic();
+        for effect in effects {
+            match effect {
+                Effect::Port(call) => self.calls.push(call),
+                Effect::Loaded(plugin) => self.add(plugin),
+                Effect::Rendered(frame) => self.stage.rendered(frame, now, timers),
+                Effect::Notch { plugin, call } => {
+                    let staged = self.stage.serve(&plugin, call, now, timers);
+                    self.staged(staged, timers);
+                }
+                Effect::Stopped(plugin)
+                | Effect::Suspended(plugin)
+                | Effect::Crashed { plugin, .. } => self.gone(&plugin, timers),
+            }
+        }
+    }
+
+    /// Puts a plugin whose bundle loaded on the stage, before its `onLoad` can call `notch.*`.
+    /// Its page comes with its first frame.
+    fn add(&mut self, id: String) {
+        let manifest = self
+            .manager
+            .manifest(&id)
+            .expect("a plugin loads from the manifest it started with");
+        let may_alert = self
+            .permissions
+            .granted(&id)
+            .contains(&Permission::NotchAlert);
+        self.stage.add(presentation::Plugin {
+            category: manifest.category(),
+            presentation: manifest.presentation(),
+            has_page: false,
+            may_alert,
+            id,
+        });
+    }
+
+    /// A plugin stopped: the machines hear it while its page still shows, then the panel moves
+    /// on to the next page, if it stays open.
+    fn gone(&mut self, plugin: &str, timers: &dyn Scheduler) {
+        let next = page_after(&self.stage.registry().pages(), plugin);
+        let staged = self.stage.gone(plugin);
+        self.staged(staged, timers);
+        if self.page.as_deref() == Some(plugin) {
+            self.page = next.filter(|_| self.primary().is_some_and(|n| is_open(n.state)));
+            self.show();
+        }
+    }
+
+    fn staged(&mut self, staged: Staged, timers: &dyn Scheduler) {
+        self.calls.extend(staged.calls);
+        for (plugin, reply) in staged.replies {
+            self.manager.lifecycle().reply(&plugin, reply);
+        }
+        for event in staged.events {
+            self.machine(&event, timers);
+        }
+        if let Some(alert) = staged.alert {
+            self.page = Some(alert.plugin);
+            self.machine(&Event::Alert(alert.duration), timers);
+        }
+    }
+
+    /// The arrow keys turn the open panel's page (§9.2).
+    fn turn_page(&mut self, key: Key) {
+        let pages = self.stage.registry().pages();
+        let at = pages.iter().position(|p| Some(*p) == self.page.as_deref());
+        let turned = match (key, at) {
+            (Key::Left, Some(at)) => at.checked_sub(1),
+            (Key::Right, Some(at)) => Some(at + 1),
+            _ => None,
+        };
+        if let Some(page) = turned.and_then(|i| pages.get(i)) {
+            self.page = Some((*page).to_owned());
+            self.show();
+        }
+    }
+
+    fn machine(&mut self, event: &Event, timers: &dyn Scheduler) {
+        self.step(|notches, context| notches.handle(event, context, timers));
+    }
+
+    /// Runs one machine step with the stage's pages and the visible page in its context, then
+    /// shows the stage the result.
+    fn step(&mut self, run: impl FnOnce(&mut Notches, &Context) -> Vec<(DisplayId, Animation)>) {
+        let context = Context {
+            reduce_motion: self.reduce_motion,
+            ..context(&self.stage, self.page.as_deref(), self.settings.current())
+        };
+        let presented = run(&mut self.notches, &context);
+        self.presented.extend(presented);
+        self.show();
+    }
+
+    /// Settles the page for the notch's new state and tells the stage. A panel that opens shows
+    /// the opening page (an alert sets its own first); one at rest shows none.
+    fn show(&mut self) {
+        let notch = self.primary().unwrap_or_default();
+        self.page = match notch.state {
+            NotchState::Expanding { .. } | NotchState::Expanded { .. } => self
+                .page
+                .take()
+                .or_else(|| self.stage.registry().opening_page().map(str::to_owned)),
+            NotchState::Collapsing => self.page.take(),
+            NotchState::Hidden | NotchState::Idle | NotchState::Peek => None,
+        };
+        self.stage.show(notch, self.page.clone());
+    }
+
+    fn display(&self, id: &DisplayId) -> &DisplayInfo {
+        self.displays
+            .iter()
+            .find(|d| d.id() == id)
+            .expect("every notch is on a display the host listed")
+    }
+
+    /// Starts installing the package in `file`: the user is asked for its permissions, and the
+    /// install completes with their [`HostEvent::PermissionDecision`].
+    pub fn install(&mut self, file: &mut dyn Read) -> Result<(), InstallError> {
+        let now = self.clock.monotonic();
+        self.manager
+            .installer()
+            .install(file, &self.permissions, now)
+    }
+
+    fn primary(&self) -> Option<Notch> {
+        self.notches.primary().map(|(_, notch)| notch)
+    }
+
+    /// After an input: alerts, then what plugins and hosts must hear of it.
+    fn finish(&mut self, timers: &dyn Scheduler) -> Vec<HostCall> {
+        let tick = self.stage.tick(self.clock.monotonic());
+        self.staged(tick, timers);
+        self.tell_visible();
+        self.tell_state();
+        self.draw();
+        self.presented.clear();
+        std::mem::take(&mut self.calls)
+    }
+
+    /// Mounts, unmounts, `onExpand` and `onCollapse` for what became visible (§9.5).
+    fn tell_visible(&mut self) {
+        let state = self.primary().unwrap_or_default().state;
+        let owner = self.stage.registry().compact_owner();
+        let after = Visible::of(state, owner, self.page.as_deref());
+        let (compact, page) = &self.visible;
+        let before = Visible {
+            compact: compact.as_deref(),
+            page: page.as_deref(),
+        };
+        let calls = presentation::lifecycle(before, after);
+        self.visible = (
+            after.compact.map(str::to_owned),
+            after.page.map(str::to_owned),
+        );
+        let lifecycle = self.manager.lifecycle();
+        for call in calls {
+            let (plugin, method, args) = match call {
+                Call::Mount(plugin, slot) => (plugin, "mount", vec![json!(slot)]),
+                Call::Unmount(plugin, slot) => (plugin, "unmount", vec![json!(slot)]),
+                Call::Expand(plugin) => (plugin, "onExpand", Vec::new()),
+                Call::Collapse(plugin) => (plugin, "onCollapse", Vec::new()),
+            };
+            lifecycle.call_hook(&plugin, method, args);
+        }
+    }
+
+    /// `onStateChange` and `onDisplayChange` for every running plugin, and the load info of
+    /// later starts, when the primary notch's public state or display changed.
+    fn tell_state(&mut self) {
+        let Some((id, notch)) = self.notches.primary() else {
+            return;
+        };
+        let state = notch.state.public();
+        let display = self.display(id).clone();
+        let lifecycle = self.manager.lifecycle();
+        if state != self.told.0 {
+            lifecycle.broadcast("onStateChange", &json!(state));
+        }
+        if self.told.1.as_ref() != Some(&display) {
+            let value = serde_json::to_value(&display).unwrap_or(Json::Null);
+            lifecycle.broadcast("onDisplayChange", &value);
+        }
+        if (state, Some(&display)) != (self.told.0, self.told.1.as_ref()) {
+            self.manager.set_surroundings(state, display.clone());
+            self.told = (state, Some(display));
+        }
+    }
+
+    /// A state frame for each notch whose state, frame or look changed: with the animation its
+    /// machine presented, or a spring for a resize or a new look.
+    fn draw(&mut self) {
+        let settings = self.settings.current();
+        for (id, notch) in self.notches.all() {
+            let (frame, appearance) = self.stage.shape(self.display(id), notch.state, settings);
+            let same = self.drawn.get(id).is_some_and(|drawn| {
+                (drawn.state, drawn.frame, &drawn.appearance) == (notch.state, frame, &appearance)
+            });
+            if same {
+                continue;
+            }
+            let presented = self.presented.iter().rev().find(|(d, _)| d == id);
+            let resize = if self.reduce_motion {
+                Animation::CrossFade
+            } else {
+                Animation::Spring(appearance.spring.unwrap_or_default())
+            };
+            let animation = presented.map_or(resize, |(_, animation)| *animation);
+            let state = StateFrame {
+                seq: self.stage.stamp(),
+                state: notch.state,
+                display: id.clone(),
+                frame,
+                animation,
+                appearance,
+            };
+            self.drawn.insert(id.clone(), state.clone());
+            self.calls.push(HostCall::ApplyState(state));
+        }
+    }
+}
+
+impl Logic for Driver {
+    fn handle(&mut self, input: Input, timers: &dyn Scheduler) -> Vec<HostCall> {
+        let effects = match input {
+            Input::Host(event) => self.host_event(event, timers),
+            Input::Timer(timer) => self.timer(timer, timers),
+            Input::Plugin(event) => {
+                let permissions = &mut self.permissions;
+                self.manager.on_event(event, permissions, timers)
+            }
+        };
+        self.apply(effects, timers);
+        self.finish(timers)
+    }
+}
+
+/// The machines' context: the §8.2 timing, the stage's pages and the visible page.
+fn context<'a>(stage: &Stage, page: Option<&'a str>, settings: &UserSettings) -> Context<'a> {
+    Context {
+        spring: stage.spring(&settings.appearance),
+        has_pages: !stage.registry().pages().is_empty(),
+        visible_plugin: page,
+        hide_in_full_screen: settings.hide_in_full_screen,
+        ..Context::default()
+    }
+}
+
+/// The page after `gone` in `pages`, or else the one before it.
+fn page_after(pages: &[&str], gone: &str) -> Option<String> {
+    let at = pages.iter().position(|p| *p == gone)?;
+    let next = pages.get(at + 1).or_else(|| pages.get(at.checked_sub(1)?));
+    next.map(|p| (*p).to_owned())
+}
+
+fn is_open(state: NotchState) -> bool {
+    matches!(
+        state,
+        NotchState::Expanding { .. } | NotchState::Expanded { .. }
+    )
+}
+
+fn log(logger: &dyn Logger, plugin: Option<&str>, message: &str) {
+    logger.log(&Record {
+        level: Level::Error,
+        plugin,
+        message,
+        fields: &[],
+    });
+}

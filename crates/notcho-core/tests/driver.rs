@@ -1,0 +1,766 @@
+//! The driver (spec §5.1, §8, §9): state machines, stage and plugin manager in one step per input.
+//! Plugins run on the fake engine; what they send is fed in as their sandboxes would post it.
+
+use std::collections::BTreeMap;
+use std::io::{Cursor, Write};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
+
+use notcho_core::actor::{Input, Logic};
+use notcho_core::clock::VirtualClock;
+use notcho_core::driver::Driver;
+use notcho_core::host::{HostCall, RecordingHost};
+use notcho_core::installer::{Installer, MemoryPluginFiles, PluginFiles};
+use notcho_core::kv::{Entries, KvStore, MemoryKvStore};
+use notcho_core::lifecycle::{Lifecycle, PluginEvent, Sent};
+use notcho_core::log::{CapturingLogger, Level};
+use notcho_core::manager::{HostContext, Manager};
+use notcho_core::package::Package;
+use notcho_core::permissions::Permissions;
+use notcho_core::registry::Registry;
+use notcho_core::sandbox::{FakeEngine, FakeJob, JobError, Outbound};
+use notcho_core::scheduler::{ClockScheduler, Scheduler};
+use notcho_core::services::settings::SettingsService;
+use notcho_core::settings::{MemorySettingsRepo, SettingsRepo};
+use notcho_protocol::bridge::{HostApi, Platform};
+use notcho_protocol::event::{
+    Appearance, HostEvent, Key, KeyEvent, Modifiers, PointerEvent, PointerKind, RequestId,
+    SystemEvent,
+};
+use notcho_protocol::frame::{Animation, Spring, StateFrame};
+use notcho_protocol::geometry::{DisplayId, DisplayInfo, Rect};
+use notcho_protocol::permission::{Permission, PermissionDecision};
+use notcho_protocol::state::{NotchState, OpenedBy, PublicState};
+use serde_json::{Value as Json, json};
+use zip::ZipWriter;
+use zip::write::SimpleFileOptions;
+
+const A: &str = "com.example.a";
+const B: &str = "com.example.b";
+const HOVER: Duration = Duration::from_millis(150);
+const SETTLE: Duration = Duration::from_secs(1);
+
+fn manifest(id: &str, category: &str, presentation: &str, permissions: &[&str]) -> Json {
+    json!({
+        "schemaVersion": 1, "id": id, "name": "Test", "version": "1.0.0",
+        "category": category, "presentation": presentation,
+        "engines": { "notcho": "^1.0.0" }, "permissions": permissions,
+        "build": { "sdk": "1.0.0", "abi": 1 }
+    })
+}
+
+fn package(manifest: &Json) -> Package {
+    Package {
+        manifest: manifest.to_string(),
+        code: "export default {}".to_owned(),
+        source_map: None,
+        assets: BTreeMap::new(),
+    }
+}
+
+fn laptop() -> DisplayInfo {
+    let bounds = Rect::new(0.0, 0.0, 1512.0, 982.0).unwrap();
+    let notch = Rect::new(653.0, 0.0, 206.0, 32.0).unwrap();
+    DisplayInfo::new(id(), bounds, 2.0, Some(notch), 37.0, true).unwrap()
+}
+
+fn id() -> DisplayId {
+    DisplayId::new("laptop").unwrap()
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+type Posted = Arc<Mutex<Vec<PluginEvent>>>;
+
+struct Rig {
+    driver: Driver,
+    engine: FakeEngine,
+    posted: Posted,
+    clock: Arc<VirtualClock>,
+    timers: Arc<ClockScheduler>,
+    logger: Arc<CapturingLogger>,
+    host: Arc<RecordingHost>,
+    /// What the driver asked of hosts at its first input, which carries its start's calls.
+    calls: Vec<HostCall>,
+}
+
+/// `(manifest, enabled, granted)` for each installed plugin.
+type Installed<'a> = &'a [(Json, bool, &'a [&'a str])];
+
+fn rig(installed: Installed, legacy: &[&str]) -> Rig {
+    rig_on(installed, legacy, MemoryPluginFiles::default(), [])
+}
+
+fn rig_on(
+    installed: Installed,
+    legacy: &[&str],
+    files: MemoryPluginFiles,
+    outcomes: impl IntoIterator<Item = Result<Json, JobError>>,
+) -> Rig {
+    rig_with(
+        installed,
+        json!({ "enabledPlugins": legacy }),
+        files,
+        outcomes,
+    )
+}
+
+fn rig_with(
+    installed: Installed,
+    settings: Json,
+    files: MemoryPluginFiles,
+    outcomes: impl IntoIterator<Item = Result<Json, JobError>>,
+) -> Rig {
+    let files = Arc::new(files);
+    let mut stored = Entries::new();
+    for (manifest, enabled, granted) in installed {
+        let id = manifest["id"].as_str().unwrap();
+        files.replace(id, &package(manifest)).unwrap();
+        stored.insert(
+            id.to_owned(),
+            json!({ "enabled": enabled, "granted": granted }),
+        );
+    }
+    let store = Arc::new(MemoryKvStore::default());
+    store.flush(&stored).unwrap();
+    let clock = Arc::new(VirtualClock::new(SystemTime::UNIX_EPOCH));
+    let timers = Arc::new(ClockScheduler::new(clock.clone()));
+    let logger = Arc::new(CapturingLogger::new(Level::Debug));
+    let host = Arc::new(RecordingHost::new());
+    let engine = FakeEngine::new(outcomes);
+    let posted = Posted::default();
+    let mut permissions = Permissions::default();
+    let registry = Registry::load(store, &*files, &*logger, &mut permissions).unwrap();
+    let post = {
+        let posted = posted.clone();
+        Arc::new(move |event| lock(&posted).push(event))
+    };
+    let lifecycle = Lifecycle::new(
+        Arc::new(engine.clone()),
+        post,
+        clock.clone(),
+        logger.clone(),
+    );
+    let context = HostContext {
+        host_version: "1.0.0".to_owned(),
+        platform: Platform::Test,
+        features: Vec::new(),
+        state: PublicState::Compact,
+        display: laptop(),
+    };
+    let installer = Installer::new("1.0.0", host.clone(), files.clone());
+    let manager = Manager::new(
+        files,
+        registry,
+        installer,
+        lifecycle,
+        context,
+        logger.clone(),
+    );
+    let repo = Arc::new(MemorySettingsRepo::default());
+    let Json::Object(settings) = settings else {
+        panic!("settings are an object")
+    };
+    repo.save(&settings).unwrap();
+    let settings = SettingsService::load(repo, host.clone());
+    let driver = Driver::new(
+        manager,
+        permissions,
+        settings,
+        clock.clone(),
+        logger.clone(),
+        &*timers,
+    );
+    let mut rig = Rig {
+        driver,
+        engine,
+        posted,
+        clock,
+        timers,
+        logger,
+        host,
+        calls: Vec::new(),
+    };
+    rig.calls = rig.pump();
+    let displayed = rig.send(HostEvent::DisplaysChanged(vec![laptop()]));
+    rig.calls.extend(displayed);
+    rig
+}
+
+impl Rig {
+    fn input(&mut self, input: Input) -> Vec<HostCall> {
+        let mut calls = self.driver.handle(input, &*self.timers);
+        calls.extend(self.pump());
+        calls
+    }
+
+    /// Hands what sandboxes posted to the driver, as the actor would.
+    fn pump(&mut self) -> Vec<HostCall> {
+        let mut calls = Vec::new();
+        loop {
+            let events: Vec<_> = lock(&self.posted).drain(..).collect();
+            if events.is_empty() {
+                return calls;
+            }
+            for event in events {
+                calls.extend(self.driver.handle(Input::Plugin(event), &*self.timers));
+            }
+        }
+    }
+
+    fn send(&mut self, event: HostEvent) -> Vec<HostCall> {
+        self.input(Input::Host(event))
+    }
+
+    /// Moves the clock on and fires what fell due, as the actor would.
+    fn advance(&mut self, by: Duration) -> Vec<HostCall> {
+        self.clock.advance(by);
+        let mut due = Vec::new();
+        self.timers.fire_due(&mut |id| due.push(id));
+        due.into_iter()
+            .flat_map(|id| self.input(Input::Timer(id)))
+            .collect()
+    }
+
+    /// What `plugin`'s sandbox of `generation` sends unasked.
+    fn from(&mut self, plugin: &str, generation: u32, message: Outbound) -> Vec<HostCall> {
+        let sent = Sent::Outbound(message);
+        let plugin = plugin.to_owned();
+        self.input(Input::Plugin(PluginEvent {
+            plugin,
+            generation,
+            sent,
+        }))
+    }
+
+    fn call(&mut self, plugin: &str, generation: u32, api: HostApi, args: Json) -> Vec<HostCall> {
+        let call = Outbound::Call {
+            id: RequestId(7),
+            api,
+            args,
+        };
+        self.from(plugin, generation, call)
+    }
+
+    fn render(&mut self, plugin: &str, generation: u32, slots: Json) -> Vec<HostCall> {
+        let frame = json!({ "revision": 1, "slots": slots });
+        let mut calls = self.from(plugin, generation, Outbound::Render(frame));
+        calls.extend(self.advance(Duration::ZERO));
+        calls
+    }
+
+    fn pointer(&mut self, kind: PointerKind) -> Vec<HostCall> {
+        let display = id();
+        self.send(HostEvent::Pointer(PointerEvent { display, kind }))
+    }
+
+    fn key(&mut self, key: Key) -> Vec<HostCall> {
+        let modifiers = Modifiers::default();
+        self.send(HostEvent::Key(KeyEvent { key, modifiers }))
+    }
+
+    /// Hovers the notch open and lets it settle.
+    fn expand(&mut self) -> Vec<HostCall> {
+        let mut calls = self.pointer(PointerKind::Enter);
+        calls.extend(self.advance(HOVER));
+        calls.extend(self.advance(SETTLE));
+        calls
+    }
+
+    /// The hooks called on plugins since `from` jobs, as (method, args).
+    fn hooks_since(&self, from: usize) -> Vec<(String, Vec<Json>)> {
+        self.engine.jobs()[from..]
+            .iter()
+            .filter_map(|job| match job {
+                FakeJob::Call(method, args) if method != "onLoad" => {
+                    Some((method.clone(), args.clone()))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn jobs(&self) -> usize {
+        self.engine.jobs().len()
+    }
+
+    fn page(&self) -> Option<String> {
+        let registry = self.driver.stage().registry();
+        registry.opening_page().map(str::to_owned)
+    }
+}
+
+fn states(calls: &[HostCall]) -> Vec<StateFrame> {
+    calls
+        .iter()
+        .filter_map(|call| match call {
+            HostCall::ApplyState(frame) => Some(frame.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn renders(calls: &[HostCall]) -> usize {
+    calls
+        .iter()
+        .filter(|call| matches!(call, HostCall::Render(_)))
+        .count()
+}
+
+fn hook(method: &str, args: Vec<Json>) -> (String, Vec<Json>) {
+    (method.to_owned(), args)
+}
+
+fn widget(id: &str) -> Json {
+    manifest(id, "widget", "on-demand", &[])
+}
+
+const BOTH: fn() -> Json = || {
+    json!({
+        "compactLeading": { "type": "Text", "props": { "value": "c" } },
+        "expanded": { "type": "Text", "props": { "value": "e" } },
+    })
+};
+
+/// A rig with A (generation 1) and B (generation 2) loaded, A active with a page, B with a page.
+fn two_pages() -> Rig {
+    let mut rig = rig(&[(widget(A), true, &[]), (widget(B), true, &[])], &[]);
+    rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    rig.render(A, 1, BOTH());
+    rig.render(B, 2, json!({ "expanded": null }));
+    rig
+}
+
+const OPEN: NotchState = NotchState::Expanded {
+    opened_by: OpenedBy::User,
+    focused: false,
+};
+
+// ---- Startup -----------------------------------------------------------------------------------
+
+#[test]
+fn startup_enables_the_plugins_settings_stored_then_launches_every_enabled_one() {
+    let rig = rig(
+        &[(widget(A), false, &[]), (widget(B), true, &[])],
+        &[A, "com.example.gone"],
+    );
+    let loads = rig.engine.jobs();
+    let loaded: Vec<&str> = loads
+        .iter()
+        .filter_map(|job| match job {
+            FakeJob::Load(load) => Some(load.plugin.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(loaded, [A, B]);
+    assert!(rig.driver.manager().registry().get(A).unwrap().enabled);
+    let logged = rig.logger.records();
+    assert!(
+        logged
+            .iter()
+            .any(|r| r.message.contains("not enabled from settings")),
+        "{logged:?}"
+    );
+}
+
+#[test]
+fn a_plugin_that_cant_start_is_reported_at_the_first_input() {
+    let rig = rig_on(
+        &[(widget(A), true, &[])],
+        &[],
+        MemoryPluginFiles::default(),
+        [Err(JobError::Threw("SyntaxError".to_owned()))],
+    );
+    let notified = rig
+        .calls
+        .iter()
+        .any(|c| matches!(c, HostCall::Notify(n) if n.message.contains("SyntaxError")));
+    assert!(notified, "{:?}", rig.calls);
+}
+
+#[test]
+fn the_user_s_priority_order_picks_the_compact_owner() {
+    let mut rig = rig_with(
+        &[(widget(A), true, &[]), (widget(B), true, &[])],
+        json!({ "priorityOrder": [B, A] }),
+        MemoryPluginFiles::default(),
+        [],
+    );
+    // A, activated last, would win the tie without the user's order.
+    rig.call(B, 2, HostApi::NotchSetActive, json!(true));
+    rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    let registry = rig.driver.stage().registry();
+    assert_eq!(
+        registry.compact_owner(),
+        Some(B),
+        "first in the user's order"
+    );
+}
+
+// ---- Displays and state frames -----------------------------------------------------------------
+
+#[test]
+fn the_first_displays_draw_an_idle_notch_and_tell_plugins_their_display() {
+    let mut rig = rig(&[(widget(A), true, &[])], &[]);
+    let [frame] = states(&rig.calls).try_into().unwrap();
+    assert_eq!(frame.state, NotchState::Idle);
+    assert_eq!(frame.animation, Animation::None);
+    assert_eq!(
+        frame.frame,
+        Rect::new(653.0, 0.0, 206.0, 32.0).unwrap(),
+        "no owner"
+    );
+    assert_eq!(frame.display, id());
+    let jobs = rig.engine.jobs();
+    let told = jobs.iter().any(|j| {
+        matches!(j, FakeJob::Call(m, args) if m == "onDisplayChange" && args[0]["id"] == "laptop")
+    });
+    assert!(told, "{jobs:?}");
+
+    let from = rig.jobs();
+    let again = rig.send(HostEvent::DisplaysChanged(vec![laptop()]));
+    assert!(states(&again).is_empty(), "nothing changed: {again:?}");
+    assert!(rig.hooks_since(from).is_empty());
+}
+
+#[test]
+fn before_any_display_nothing_is_drawn_or_told() {
+    let mut rig = rig(&[(widget(A), true, &[])], &[]);
+    let calls = rig.send(HostEvent::DisplaysChanged(Vec::new()));
+    assert!(states(&calls).is_empty());
+    let from = rig.jobs();
+    let calls = rig.pointer(PointerKind::Enter);
+    assert!(calls.is_empty());
+    assert!(rig.hooks_since(from).is_empty());
+}
+
+#[test]
+fn an_owner_widens_the_notch_with_a_spring_and_mounts_its_compact_slots() {
+    let mut rig = rig(&[(widget(A), true, &[])], &[]);
+    let from = rig.jobs();
+    let calls = rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    let [frame] = states(&calls).try_into().unwrap();
+    assert_eq!(frame.frame.width(), 206.0 + 160.0, "two medium slots");
+    assert!(matches!(frame.animation, Animation::Spring(_)));
+    assert_eq!(
+        rig.hooks_since(from),
+        [
+            hook("mount", vec![json!("compactLeading")]),
+            hook("mount", vec![json!("compactTrailing")]),
+        ]
+    );
+    let calls = rig.render(A, 1, BOTH());
+    assert_eq!(renders(&calls), 1, "its compact slot is visible");
+}
+
+// ---- Expanding and pages -----------------------------------------------------------------------
+
+#[test]
+fn hovering_opens_the_owner_s_page_and_tells_plugins() {
+    let mut rig = two_pages();
+    let from = rig.jobs();
+    let peek = rig.pointer(PointerKind::Enter);
+    assert_eq!(states(&peek)[0].state, NotchState::Peek);
+    let opening = rig.advance(HOVER);
+    let frame = &states(&opening)[0];
+    assert!(matches!(frame.state, NotchState::Expanding { .. }));
+    assert_eq!(frame.frame.size(), notcho_core::geometry::panel_size(None));
+    let settled = rig.advance(SETTLE);
+    assert_eq!(states(&settled)[0].state, OPEN);
+    assert_eq!(states(&settled)[0].animation, Animation::None);
+    assert_eq!(rig.page().as_deref(), Some(A));
+    let hooks = rig.hooks_since(from);
+    for expected in [
+        hook("onStateChange", vec![json!("peek")]),
+        hook("unmount", vec![json!("compactLeading")]),
+        hook("mount", vec![json!("expanded")]),
+        hook("onExpand", vec![]),
+        hook("onStateChange", vec![json!("expanded")]),
+    ] {
+        assert!(hooks.contains(&expected), "{expected:?} in {hooks:?}");
+    }
+}
+
+#[test]
+fn without_pages_hovering_stays_at_peek() {
+    let mut rig = rig(&[(widget(A), true, &[])], &[]);
+    rig.render(A, 1, json!({ "compactLeading": null }));
+    rig.pointer(PointerKind::Enter);
+    let calls = rig.advance(HOVER);
+    assert!(states(&calls).is_empty(), "{calls:?}");
+}
+
+#[test]
+fn arrow_keys_turn_the_page_within_the_pages() {
+    let mut rig = two_pages();
+    rig.expand();
+    let from = rig.jobs();
+    rig.key(Key::Left);
+    assert!(rig.hooks_since(from).is_empty(), "A is the first page");
+    rig.key(Key::Right);
+    assert_eq!(
+        rig.hooks_since(from),
+        [
+            hook("onCollapse", vec![]),
+            hook("unmount", vec![json!("expanded")]),
+            hook("mount", vec![json!("expanded")]),
+            hook("onExpand", vec![]),
+        ]
+    );
+    let from = rig.jobs();
+    rig.key(Key::Right);
+    rig.key(Key::Return);
+    assert!(rig.hooks_since(from).is_empty(), "B is the last page");
+    rig.key(Key::Left);
+    assert_eq!(rig.hooks_since(from).len(), 4, "back to A");
+}
+
+#[test]
+fn a_page_s_size_resizes_the_panel_with_a_spring() {
+    let mut rig = two_pages();
+    rig.expand();
+    let calls = rig.call(A, 1, HostApi::NotchSetExpandedSize, json!("large"));
+    let [frame] = states(&calls).try_into().unwrap();
+    assert_eq!((frame.frame.width(), frame.frame.height()), (640.0, 360.0));
+    assert!(matches!(frame.animation, Animation::Spring(_)));
+}
+
+#[test]
+fn the_owner_s_spring_moves_the_notch() {
+    let mut rig = two_pages();
+    let spring = json!({ "response": 0.2, "dampingFraction": 0.6 });
+    rig.call(
+        A,
+        1,
+        HostApi::NotchSetAppearance,
+        json!({ "spring": spring }),
+    );
+    let calls = rig.pointer(PointerKind::Enter);
+    assert_eq!(
+        states(&calls)[0].animation,
+        Animation::Spring(Spring::new(0.2, 0.6))
+    );
+}
+
+#[test]
+fn the_visible_plugin_may_collapse_the_panel_and_others_may_not() {
+    let mut rig = two_pages();
+    rig.expand();
+    let calls = rig.call(B, 2, HostApi::NotchCollapse, Json::Null);
+    assert!(states(&calls).is_empty(), "B's page isn't visible");
+    let calls = rig.call(A, 1, HostApi::NotchCollapse, Json::Null);
+    assert_eq!(states(&calls)[0].state, NotchState::Collapsing);
+    let from = rig.jobs();
+    let calls = rig.advance(SETTLE);
+    assert_eq!(states(&calls)[0].state, NotchState::Idle);
+    let hooks = rig.hooks_since(from);
+    assert_eq!(hooks[0], hook("onCollapse", vec![]), "{hooks:?}");
+}
+
+#[test]
+fn the_hotkey_focus_and_escape_reach_the_machine() {
+    let mut rig = two_pages();
+    let calls = rig.send(HostEvent::Hotkey { display: id() });
+    assert!(matches!(
+        states(&calls)[0].state,
+        NotchState::Expanding { focused: true, .. }
+    ));
+    rig.advance(SETTLE);
+    let calls = rig.key(Key::Escape);
+    assert_eq!(states(&calls)[0].state, NotchState::Collapsing);
+    rig.advance(SETTLE);
+    rig.pointer(PointerKind::Enter);
+    rig.advance(HOVER);
+    let calls = rig.send(HostEvent::Focus(true));
+    assert!(matches!(
+        states(&calls)[0].state,
+        NotchState::Expanding { focused: true, .. }
+    ));
+}
+
+// ---- Plugins going -----------------------------------------------------------------------------
+
+#[test]
+fn when_the_visible_page_s_plugin_stops_the_panel_moves_to_the_next_page() {
+    let mut rig = two_pages();
+    rig.expand();
+    let from = rig.jobs();
+    // A's sandbox runs out of memory: a crash, so it goes.
+    let calls = rig.from(A, 1, Outbound::Failed(JobError::OutOfMemory));
+    assert!(
+        states(&calls).is_empty(),
+        "a user panel stays as it is: {calls:?}"
+    );
+    assert!(
+        rig.hooks_since(from).contains(&hook("onExpand", vec![])),
+        "B's page shows: {:?}",
+        rig.hooks_since(from)
+    );
+    let from = rig.jobs();
+    rig.key(Key::Left);
+    assert!(rig.hooks_since(from).is_empty(), "B is the only page left");
+
+    // B goes too: no page is left, so the panel collapses.
+    let calls = rig.from(B, 2, Outbound::Failed(JobError::OutOfMemory));
+    assert_eq!(states(&calls).last().unwrap().state, NotchState::Collapsing);
+}
+
+#[test]
+fn a_crashed_plugin_comes_back_on_the_stage_after_its_backoff() {
+    let mut rig = rig(&[(widget(A), true, &[])], &[]);
+    rig.from(A, 1, Outbound::Failed(JobError::OutOfMemory));
+    assert!(rig.driver.stage().registry().plugin(A).is_none());
+    rig.advance(Duration::from_secs(1));
+    assert!(
+        rig.driver.stage().registry().plugin(A).is_some(),
+        "re-added"
+    );
+}
+
+#[test]
+fn a_page_that_goes_while_the_panel_rests_changes_nothing_shown() {
+    let mut rig = two_pages();
+    let calls = rig.from(B, 2, Outbound::Failed(JobError::OutOfMemory));
+    assert!(states(&calls).is_empty());
+}
+
+// ---- Alerts ------------------------------------------------------------------------------------
+
+#[test]
+fn a_granted_alert_opens_the_alerting_plugin_s_page_and_collapses_if_it_goes() {
+    let alerting = manifest(B, "alert", "on-demand", &["notch.alert"]);
+    let mut rig = rig(
+        &[(widget(A), true, &[]), (alerting, true, &["notch.alert"])],
+        &[],
+    );
+    rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    rig.render(A, 1, BOTH());
+    rig.render(B, 2, json!({ "expanded": null }));
+    let from = rig.jobs();
+    let calls = rig.call(B, 2, HostApi::NotchExpand, json!({ "duration": 4000 }));
+    assert_eq!(
+        states(&calls)[0].state,
+        NotchState::Expanding {
+            opened_by: OpenedBy::Alert,
+            focused: false
+        }
+    );
+    let jobs = rig.engine.jobs();
+    assert!(jobs.contains(&FakeJob::Reply(RequestId(7), Ok(json!(true)))));
+    assert!(rig.hooks_since(from).contains(&hook("onExpand", vec![])));
+
+    let calls = rig.from(B, 2, Outbound::Failed(JobError::OutOfMemory));
+    assert_eq!(states(&calls).last().unwrap().state, NotchState::Collapsing);
+}
+
+#[test]
+fn an_alert_without_the_grant_is_refused() {
+    let alerting = manifest(B, "alert", "on-demand", &["notch.alert"]);
+    let mut rig = rig(&[(alerting, true, &[])], &[]);
+    rig.render(B, 1, json!({ "expanded": null }));
+    rig.call(B, 1, HostApi::NotchExpand, json!({}));
+    let jobs = rig.engine.jobs();
+    let refused = jobs
+        .iter()
+        .any(|j| matches!(j, FakeJob::Reply(_, Err(e)) if e.message.contains("notch.alert")));
+    assert!(refused, "{jobs:?}");
+}
+
+// ---- Routing -----------------------------------------------------------------------------------
+
+#[test]
+fn ui_events_clipboard_answers_and_did_wake_reach_the_plugins() {
+    let mut rig = two_pages();
+    rig.render(
+        A,
+        1,
+        json!({ "expanded": { "type": "Button",
+        "props": { "label": "Go" }, "handlers": { "onPress": "1.1" } } }),
+    );
+    let event = serde_json::from_value(json!({ "revision": 1, "handler": "1.1" })).unwrap();
+    rig.send(HostEvent::UiEvent(event));
+    assert!(
+        rig.engine
+            .jobs()
+            .iter()
+            .any(|j| matches!(j, FakeJob::Call(m, _) if m == "dispatch"))
+    );
+    rig.send(HostEvent::ClipboardText {
+        request_id: RequestId(99),
+        text: None,
+    });
+    let calls = rig.send(HostEvent::System(SystemEvent::DidWake));
+    assert!(rig.engine.jobs().contains(&FakeJob::Wake));
+    assert!(states(&calls).is_empty(), "an idle notch stays as it is");
+    let calls = rig.send(HostEvent::System(SystemEvent::ScreenLocked));
+    assert_eq!(states(&calls)[0].state, NotchState::Hidden);
+}
+
+#[test]
+fn reduce_motion_cross_fades_instead_of_springing() {
+    let mut rig = two_pages();
+    let appearance = Appearance {
+        reduce_motion: true,
+        increase_contrast: false,
+        locale: "en-CA".to_owned(),
+        right_to_left: false,
+    };
+    assert!(
+        rig.send(HostEvent::AppearanceChanged(appearance))
+            .is_empty()
+    );
+    let calls = rig.send(HostEvent::Hotkey { display: id() });
+    assert_eq!(states(&calls)[0].animation, Animation::CrossFade);
+}
+
+#[test]
+fn a_timer_nobody_armed_does_nothing() {
+    let mut rig = rig(&[], &[]);
+    let stray = rig.timers.set_timeout(Duration::ZERO);
+    assert!(rig.input(Input::Timer(stray)).is_empty());
+}
+
+// ---- Installs ----------------------------------------------------------------------------------
+
+fn zip(manifest: &Json) -> Vec<u8> {
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, data) in [
+        ("notcho.json", manifest.to_string()),
+        ("index.js", "export default {}".to_owned()),
+    ] {
+        writer
+            .start_file(name, SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(data.as_bytes()).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+#[test]
+fn an_install_completes_with_the_user_s_decision_and_starts_the_plugin() {
+    let mut rig = rig(&[], &[]);
+    rig.driver
+        .install(&mut Cursor::new(zip(&widget(A))))
+        .unwrap();
+    let asked = rig.host.calls().into_iter().find_map(|c| match c {
+        HostCall::Prompt(request) => Some(request.id),
+        _ => None,
+    });
+    let decision = PermissionDecision {
+        request_id: asked.unwrap(),
+        granted: Vec::<Permission>::new(),
+    };
+    rig.send(HostEvent::PermissionDecision(decision.clone()));
+    assert!(rig.driver.stage().registry().plugin(A).is_some(), "loaded");
+
+    rig.send(HostEvent::PermissionDecision(decision));
+    let logged = rig.logger.records();
+    assert!(
+        logged
+            .iter()
+            .any(|r| r.message.contains("install not completed")),
+        "{logged:?}"
+    );
+}

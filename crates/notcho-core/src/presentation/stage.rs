@@ -6,15 +6,21 @@
 use std::collections::BTreeMap;
 use std::time::Duration;
 
-use notcho_protocol::bridge::{HostApi, HostOutcome, HostReply};
-use notcho_protocol::bridge::{HostCall as PluginCall, HostError, HostErrorName};
+use notcho_protocol::bridge::{CompactSize, ExpandedSize, HostApi, HostOutcome, HostReply};
+use notcho_protocol::bridge::{HostCall as PluginCall, HostError, HostErrorName, NotchAppearance};
 use notcho_protocol::event::RequestId;
-use notcho_protocol::frame::{RenderFrame, Sequencer};
+use notcho_protocol::frame::{RenderFrame, Seq, Sequencer, Spring};
+use notcho_protocol::geometry::{DisplayInfo, Rect};
+use notcho_protocol::state::NotchState;
+use notcho_protocol::tree::Slot;
+use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
 use super::{Alerts, Frames, Granted, Plugin, Registry, Request, SetActive, Visible};
+use crate::geometry::{self, panel_size, slot_width};
 use crate::host::HostCall;
 use crate::scheduler::{Scheduler, TimerId};
+use crate::services::settings::UserSettings;
 use crate::state::{Event, Notch};
 
 /// What the stage asks of the rest of the core.
@@ -41,6 +47,14 @@ enum Due {
     Expire,
 }
 
+/// What a plugin set with `notch.setCompactSize`, `setExpandedSize` and `setAppearance`.
+#[derive(Debug, Default)]
+struct Look {
+    compact: Option<CompactSize>,
+    expanded: Option<ExpandedSize>,
+    appearance: NotchAppearance,
+}
+
 #[derive(Debug, Default)]
 pub struct Stage {
     registry: Registry,
@@ -52,12 +66,18 @@ pub struct Stage {
     expanding: BTreeMap<String, RequestId>,
     notch: Notch,
     page: Option<String>,
+    looks: BTreeMap<String, Look>,
 }
 
 impl Stage {
     /// Loads a plugin into the presentation registry, replacing one with the same id.
     pub fn add(&mut self, plugin: Plugin) {
         self.registry.add(plugin);
+    }
+
+    /// The user's priority order from Settings, highest first (§9.3).
+    pub fn set_user_order(&mut self, order: Vec<String>) {
+        self.registry.set_user_order(order);
     }
 
     #[must_use]
@@ -71,9 +91,47 @@ impl Stage {
         self.page = page;
     }
 
-    /// Holds a frame a plugin rendered until its slot of the 60 a second comes.
+    /// The frame hosts draw `state` in on `display`, and its resolved look: the compact owner's
+    /// slot width and appearance over the `user`'s, the visible page's panel size (§9.1).
+    #[must_use]
+    pub fn shape(
+        &self,
+        display: &DisplayInfo,
+        state: NotchState,
+        user: &UserSettings,
+    ) -> (Rect, NotchAppearance) {
+        let look = |plugin: Option<&str>| plugin.and_then(|p| self.looks.get(p));
+        let owner = self.registry.compact_owner();
+        let owners = look(owner);
+        let width = owner.map(|_| slot_width(owners.and_then(|l| l.compact), user.compact_width));
+        let panel = panel_size(look(self.page.as_deref()).and_then(|l| l.expanded));
+        let unset = NotchAppearance::default();
+        let plugins = owners.map_or(&unset, |l| &l.appearance);
+        let appearance = geometry::appearance(plugins, &user.appearance, panel.height());
+        let frames = geometry::Frames::new(display, width, panel, &appearance);
+        (frames.of(state), appearance)
+    }
+
+    /// The spring the notch moves with: the compact owner's, else the `user`'s, else the default.
+    #[must_use]
+    pub fn spring(&self, user: &NotchAppearance) -> Spring {
+        let owner = self.registry.compact_owner();
+        let owners = owner.and_then(|p| self.looks.get(p)?.appearance.spring);
+        owners.or(user.spring).unwrap_or_default()
+    }
+
+    /// The next frame number: state frames share the render frames' sequence (§5.1).
+    pub fn stamp(&mut self) -> Seq {
+        self.seq.stamp()
+    }
+
+    /// Holds a frame a plugin rendered until its slot of the 60 a second comes. The SDK's first
+    /// frame has every slot the definition has, so one with `expanded` gives the plugin a page.
     pub fn rendered(&mut self, frame: RenderFrame, now: Duration, timers: &dyn Scheduler) {
         let plugin = frame.plugin.clone();
+        if frame.slots.contains_key(&Slot::Expanded) {
+            self.registry.add_page(&plugin);
+        }
         let due = self.frames.push(frame, now);
         let armed = self
             .timers
@@ -129,10 +187,18 @@ impl Stage {
                 staged.events.push(Event::Collapse(plugin.to_owned()));
                 HostOutcome::Ok(Json::Null)
             }
-            // shortcut: sizes and appearance wait on the state frame driver (NOT-224, NOT-235).
+            HostApi::NotchSetCompactSize => {
+                self.keep(plugin, call.args, |look, size| look.compact = Some(size))
+            }
+            HostApi::NotchSetExpandedSize => {
+                self.keep(plugin, call.args, |look, size| look.expanded = Some(size))
+            }
+            HostApi::NotchSetAppearance => self.keep(plugin, call.args, |look, partial| {
+                look.appearance = merge(partial, std::mem::take(&mut look.appearance));
+            }),
             api => error(
                 HostErrorName::TypeError,
-                format!("`{}` isn't available yet", api.name()),
+                format!("`{}` isn't a notch API", api.name()),
             ),
         };
         staged.replies.push(reply(plugin, call.id, outcome));
@@ -162,6 +228,7 @@ impl Stage {
         self.frames.discard(plugin);
         self.alerts.remove(plugin);
         self.expanding.remove(plugin);
+        self.looks.remove(plugin);
         Staged {
             events: vec![Event::PluginGone(plugin.to_owned())],
             ..Staged::default()
@@ -187,6 +254,37 @@ impl Stage {
             }
             Due::Expire => self.tick(now),
         })
+    }
+}
+
+impl Stage {
+    /// Parses `args` and keeps them in `plugin`'s look; ones that don't parse are a `TypeError`.
+    fn keep<T: DeserializeOwned>(
+        &mut self,
+        plugin: &str,
+        args: Json,
+        set: impl FnOnce(&mut Look, T),
+    ) -> HostOutcome {
+        match serde_json::from_value(args) {
+            Ok(value) => {
+                set(self.looks.entry(plugin.to_owned()).or_default(), value);
+                HostOutcome::Ok(Json::Null)
+            }
+            Err(e) => error(HostErrorName::TypeError, e.to_string()),
+        }
+    }
+}
+
+/// `later` over `earlier`, field by field (§9.1).
+fn merge(later: NotchAppearance, earlier: NotchAppearance) -> NotchAppearance {
+    NotchAppearance {
+        corner_radius: later.corner_radius.or(earlier.corner_radius),
+        position: later.position.or(earlier.position),
+        offset: later.offset.or(earlier.offset),
+        background: later.background.or(earlier.background),
+        border: later.border.or(earlier.border),
+        shadow: later.shadow.or(earlier.shadow),
+        spring: later.spring.or(earlier.spring),
     }
 }
 

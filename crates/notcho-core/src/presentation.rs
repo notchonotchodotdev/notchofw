@@ -132,6 +132,13 @@ impl Registry {
         self.plugins.insert(entry.plugin.id.clone(), entry);
     }
 
+    /// Gives a loaded plugin a page: it rendered its `expanded` slot.
+    pub(crate) fn add_page(&mut self, id: &str) {
+        if let Some(entry) = self.plugins.get_mut(id) {
+            entry.plugin.has_page = true;
+        }
+    }
+
     /// Unloads the plugin: it crashed, was disabled or uninstalled.
     pub fn remove(&mut self, id: &str) {
         self.plugins.remove(id);

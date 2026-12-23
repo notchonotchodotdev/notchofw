@@ -256,7 +256,10 @@ fn storage_loads_before_on_load_which_gets_the_load_info_with_its_snapshot() {
         .flush(&Entries::from([("k".to_owned(), json!(1))]))
         .unwrap();
     let mut rig = Rig::new([]);
-    assert_eq!(rig.start(with_store(store, vec![])), vec![]);
+    assert_eq!(
+        rig.start(with_store(store, vec![])),
+        vec![Effect::Loaded(PLUGIN.to_owned())]
+    );
 
     let mut expected = info();
     expected.generation = 1;
@@ -938,9 +941,10 @@ fn one_plugin_crashing_leaves_the_others_running() {
     assert_eq!(crashed(&effects), Some(false), "{PLUGIN}'s onLoad ran out");
     assert!(rig.life.is_running(OTHER));
     answer_on_load(&mut rig, OTHER, 2);
-    assert!(
-        rig.advance(Duration::from_secs(1)).is_empty(),
-        "{OTHER} loaded in time"
+    assert_eq!(
+        rig.advance(Duration::from_secs(1)),
+        vec![Effect::Loaded(PLUGIN.to_owned())],
+        "{OTHER} loaded in time; {PLUGIN} restarted"
     );
 }
 
@@ -1096,5 +1100,77 @@ fn a_handler_named_for_another_plugins_generation_is_not_routed_to_it() {
     assert!(
         !rig.has_gesture(PLUGIN),
         "no gesture for a plugin that didn't render it"
+    );
+}
+
+// ---- Driver hooks (T-807e) -------------------------------------------------------------------
+
+fn loaded(effects: &[Effect]) -> usize {
+    effects
+        .iter()
+        .filter(|e| **e == Effect::Loaded(PLUGIN.to_owned()))
+        .count()
+}
+
+#[test]
+fn a_loaded_bundle_says_so_before_on_load_and_again_on_each_restart() {
+    let mut rig = Rig::new([Ok(Json::Null), threw("boom")]);
+    let effects = rig.start(plain());
+    assert_eq!(loaded(&effects), 1, "{effects:?}");
+    assert_eq!(
+        crashed(&effects),
+        Some(false),
+        "onLoad threw after the load"
+    );
+    let effects = rig.advance(BACKOFF[0]);
+    assert_eq!(loaded(&effects), 1, "the restart loads again: {effects:?}");
+}
+
+#[test]
+fn a_failed_load_says_nothing_loaded() {
+    let mut rig = Rig::new([threw("SyntaxError")]);
+    assert_eq!(loaded(&rig.start(plain())), 0);
+}
+
+#[test]
+fn hooks_reach_a_running_plugin_only_and_a_failing_one_counts_like_a_failed_job() {
+    let mut rig = Rig::new([Ok(Json::Null), Ok(Json::Null)]);
+    rig.life.call_hook(PLUGIN, "onExpand", vec![]);
+    assert_eq!(rig.engine.jobs().len(), 0, "not started");
+    rig.start(plain());
+    rig.life.call_hook(PLUGIN, "onExpand", vec![json!(1)]);
+    assert_eq!(
+        rig.last_job(),
+        FakeJob::Call("onExpand".to_owned(), vec![json!(1)])
+    );
+    assert!(rig.pump().is_empty(), "an answered hook asks nothing");
+
+    let mut rig = Rig::new([Ok(Json::Null), Ok(Json::Null), threw("hook failed")]);
+    rig.start(plain());
+    rig.life.call_hook(PLUGIN, "onCollapse", vec![]);
+    let notice = &notices(&rig.pump())[0];
+    assert!(notice.message.contains("hook failed"), "{}", notice.message);
+}
+
+#[test]
+fn a_hook_waits_while_the_plugin_loads_and_unloads() {
+    // onLoad is never answered: the fake answers only `Ok(null)` once the script runs out, so a
+    // stop puts it in onUnload; neither loading nor unloading takes a hook.
+    let mut rig = Rig::new([]);
+    rig.life.start(plain(), &*rig.timers);
+    let jobs = rig.engine.jobs().len();
+    rig.life.call_hook(PLUGIN, "onExpand", vec![]);
+    rig.life.broadcast("onStateChange", &json!("peek"));
+    assert_eq!(rig.engine.jobs().len(), jobs, "still loading");
+}
+
+#[test]
+fn a_broadcast_reaches_every_running_plugin() {
+    let mut rig = Rig::new([]);
+    rig.start(plain());
+    rig.life.broadcast("onStateChange", &json!("expanded"));
+    assert_eq!(
+        rig.last_job(),
+        FakeJob::Call("onStateChange".to_owned(), vec![json!("expanded")])
     );
 }
