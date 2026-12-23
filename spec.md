@@ -628,9 +628,9 @@ interface PluginContext {
 }
 ```
 
-`definePlugin` returns the bundle's default export, which the host drives through the bridge (T-606) and which keeps the definition's `compactSize` and `expandedSize` for it to read:
+`definePlugin` returns the bundle's default export, which the host drives through the bridge (T-606) and which keeps the definition's `compactSize`, `expandedSize` and `appearance` for it to read:
 
-- `onLoad(host)` gives persisted stores the host's storage, runs the definition's `onLoad` (rejecting if it throws or takes over 5 s), then sends the first frame with every slot. `host` carries the context's `plugin`, `hostVersion` and `platform`, the `features` that `supports` reports, the load's `generation` (§11.8), `storage`, and `render(frame)`, which takes the plugin's `{ revision, slots }` (§10.1).
+- `onLoad(host)` takes the core's `LoadInfo` (`notcho-protocol::bridge`, with `NotchAppearance`, `HostCall` and `HostReply`) plus what the bridge adds. It gives persisted stores the host's storage, runs the definition's `onLoad` (rejecting if it throws or takes over 5 s), then sends the first frame with every slot. `host` carries the context's `plugin`, `hostVersion` and `platform`, the `features` that `supports` reports, the load's `generation` (§11.8), `storage`, and `render(frame)`, which takes the plugin's `{ revision, slots }` (§10.1).
 - `onUnload()` unmounts every slot (running effect cleanups), then runs the definition's `onUnload`, rejecting if it throws or takes over 1 s. A render asked for before it is not sent.
 - `onExpand()` and `onCollapse()` call the definition's hooks; `dispatch(event)` runs a `UiEvent`'s handler and returns false for an unknown or dropped id (§10.3).
 
@@ -657,6 +657,8 @@ All durations are in milliseconds. All dates are epoch milliseconds.
 | `openUrl(url)`                                                                 | `openUrl`         | User gesture required; `https:` and `mailto:` only           |
 | `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask` | —                 | 0 ms allowed (next task); max 100 live timers per plugin     |
 | `console.*`                                                                    | —                 | Dev console and host log                                     |
+
+Host calls are `{ id, api, args }`; the API names and the permission each needs are `HostApi` in `notcho-protocol::bridge`, generated for TypeScript as `HostApi` and the `HostApiPermissions` table: `notch.setActive`, `notch.expand`, `notch.collapse`, `notch.setExpandedSize`, `notch.setCompactSize`, `notch.setAppearance`, `storage.set`, `storage.delete`, `fetch`, `clipboard.readText`, `clipboard.writeText`, `openUrl`. Storage reads come from the snapshot, so they are not calls. The core replies `{ id, outcome }`, where `outcome` is `{ type: "ok", value }` or `{ type: "error", value: { name, message } }`, `name` being one of the errors below or `TypeError` for an invalid call.
 
 Errors:
 

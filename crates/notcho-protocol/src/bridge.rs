@@ -1,0 +1,228 @@
+//! The plugin bridge (spec §11.2, §11.3, §13.2): what the core gives a plugin at load, the host
+//! calls a plugin makes, the core's replies, and the permission each host API needs.
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::component::Color;
+use crate::event::RequestId;
+use crate::frame::Spring;
+use crate::permission::Permission;
+
+/// A plugin's identity, from its manifest.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+pub struct PluginIdentity {
+    pub id: String,
+    pub version: String,
+}
+
+/// Where a plugin runs (`PluginContext.platform`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "lowercase")]
+pub enum Platform {
+    Macos,
+    Windows,
+    Linux,
+    Simulator,
+    Test,
+}
+
+/// The core's load info: the first argument of the bundle's `onLoad`, to which the bridge adds
+/// `render` and `call` (spec §11.2, §13.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadInfo {
+    pub plugin: PluginIdentity,
+    pub host_version: String,
+    pub platform: Platform,
+    /// What `PluginContext.supports` reports; order doesn't matter.
+    pub features: Vec<String>,
+    /// This load's number (the host's hot-reload count), so handler ids are never reused (§11.8).
+    pub generation: u32,
+}
+
+/// The top and bottom corner radii of one shape, in points.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+pub struct Corners {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub top: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub bottom: Option<f64>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+pub struct CornerRadius {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub compact: Option<Corners>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub expanded: Option<Corners>,
+}
+
+/// Where the shape sits along the top edge, on displays without a notch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub enum NotchPosition {
+    Center,
+    Left,
+    Right,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+pub struct Offset {
+    pub x: f64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+pub struct Border {
+    pub width: f64,
+    pub color: Color,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+pub struct Shadow {
+    pub radius: f64,
+    pub opacity: f64,
+}
+
+/// The notch's look (spec §9.1). Every field may be left out, keeping the user's setting or the
+/// built-in default, so this is also the partial that `notch.setAppearance` merges. The core
+/// clamps the numbers to §9.1's ranges when it applies them.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct NotchAppearance {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub corner_radius: Option<CornerRadius>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub position: Option<NotchPosition>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub offset: Option<Offset>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub background: Option<Color>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub border: Option<Border>,
+    /// For the expanded panel only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub shadow: Option<Shadow>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub spring: Option<Spring>,
+}
+
+/// Declares every host API once: its variant, its name on the bridge, and its permission.
+macro_rules! host_apis {
+    ($($variant:ident = $name:literal, $permission:expr;)*) => {
+        /// A host API a plugin calls through the bridge (spec §11.3). Reads of storage come from
+        /// the plugin's snapshot, so they are not calls.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, ts_rs::TS)]
+        pub enum HostApi {
+            $(#[serde(rename = $name)] $variant,)*
+        }
+
+        impl HostApi {
+            pub const ALL: &'static [HostApi] = &[$(Self::$variant),*];
+
+            /// The name the plugin calls it by.
+            pub fn name(self) -> &'static str {
+                match self {
+                    $(Self::$variant => $name,)*
+                }
+            }
+
+            /// The permission the manifest must declare and the user grant; `None` for none.
+            pub fn permission(self) -> Option<Permission> {
+                match self {
+                    $(Self::$variant => $permission,)*
+                }
+            }
+        }
+    };
+}
+
+host_apis! {
+    NotchSetActive = "notch.setActive", None;
+    NotchExpand = "notch.expand", Some(Permission::NotchAlert);
+    NotchCollapse = "notch.collapse", None;
+    NotchSetExpandedSize = "notch.setExpandedSize", None;
+    NotchSetCompactSize = "notch.setCompactSize", None;
+    NotchSetAppearance = "notch.setAppearance", None;
+    StorageSet = "storage.set", Some(Permission::Storage);
+    StorageDelete = "storage.delete", Some(Permission::Storage);
+    Fetch = "fetch", Some(Permission::Network);
+    ClipboardReadText = "clipboard.readText", Some(Permission::ClipboardRead);
+    ClipboardWriteText = "clipboard.writeText", Some(Permission::ClipboardWrite);
+    OpenUrl = "openUrl", Some(Permission::OpenUrl);
+}
+
+impl HostApi {
+    pub fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.iter().copied().find(|api| api.name() == name)
+    }
+}
+
+/// A plugin's host call, `{ id, api, args }`. The bridge checked that the manifest declares the
+/// API's permission; the core checks the grant and answers with a [`HostReply`] of the same id.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+pub struct HostCall {
+    pub id: RequestId,
+    pub api: HostApi,
+    #[ts(type = "unknown")]
+    pub args: Value,
+}
+
+/// The core's answer to a [`HostCall`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+pub struct HostReply {
+    pub id: RequestId,
+    pub outcome: HostOutcome,
+}
+
+/// What the call's promise settles to: its value, or an error it rejects with.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(tag = "type", content = "value", rename_all = "camelCase")]
+pub enum HostOutcome {
+    Ok(#[ts(type = "unknown")] Value),
+    Error(HostError),
+}
+
+/// Why the core refused or failed a host call. The plugin's promise rejects with an error of this
+/// name (spec §11.3).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+pub struct HostError {
+    pub name: HostErrorName,
+    pub message: String,
+}
+
+/// The errors of spec §11.3 and §11.5, by the name the plugin sees.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+pub enum HostErrorName {
+    PermissionNotDeclaredError,
+    PermissionDeniedError,
+    GestureRequiredError,
+    NetworkBlockedError,
+    StorageQuotaError,
+    /// The call's API or arguments are not valid.
+    TypeError,
+}
+
+impl HostErrorName {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::PermissionNotDeclaredError => "PermissionNotDeclaredError",
+            Self::PermissionDeniedError => "PermissionDeniedError",
+            Self::GestureRequiredError => "GestureRequiredError",
+            Self::NetworkBlockedError => "NetworkBlockedError",
+            Self::StorageQuotaError => "StorageQuotaError",
+            Self::TypeError => "TypeError",
+        }
+    }
+}

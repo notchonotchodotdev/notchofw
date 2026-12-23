@@ -277,3 +277,50 @@ export type LogLevel = "debug" | "info" | "warn" | "error";
 export type PluginLog = { plugin: string, level: LogLevel, message: string, };
 
 export type ErrorPayload = { code: string, message: string, requestId?: string, };
+
+export type PluginIdentity = { id: string, version: string, };
+
+export type Platform = "macos" | "windows" | "linux" | "simulator" | "test";
+
+export type LoadInfo = { plugin: PluginIdentity, hostVersion: string, platform: Platform, 
+/**
+ * What `PluginContext.supports` reports; order doesn't matter.
+ */
+features: Array<string>, 
+/**
+ * This load's number (the host's hot-reload count), so handler ids are never reused (§11.8).
+ */
+generation: number, };
+
+export type Corners = { top?: number, bottom?: number, };
+
+export type CornerRadius = { compact?: Corners, expanded?: Corners, };
+
+export type NotchPosition = "center" | "left" | "right";
+
+export type Offset = { x: number, };
+
+export type Border = { width: number, color: Color, };
+
+export type Shadow = { radius: number, opacity: number, };
+
+export type NotchAppearance = { cornerRadius?: CornerRadius, position?: NotchPosition, offset?: Offset, background?: Color, border?: Border, 
+/**
+ * For the expanded panel only.
+ */
+shadow?: Shadow, spring?: Spring, };
+
+export type HostApi = "notch.setActive" | "notch.expand" | "notch.collapse" | "notch.setExpandedSize" | "notch.setCompactSize" | "notch.setAppearance" | "storage.set" | "storage.delete" | "fetch" | "clipboard.readText" | "clipboard.writeText" | "openUrl";
+
+export type HostCall = { id: RequestId, api: HostApi, args: unknown, };
+
+export type HostReply = { id: RequestId, outcome: HostOutcome, };
+
+export type HostOutcome = { "type": "ok", "value": unknown } | { "type": "error", "value": HostError };
+
+export type HostError = { name: HostErrorName, message: string, };
+
+export type HostErrorName = "PermissionNotDeclaredError" | "PermissionDeniedError" | "GestureRequiredError" | "NetworkBlockedError" | "StorageQuotaError" | "TypeError";
+
+/** The permission each host API needs (spec §11.3); `null` for none. */
+export type HostApiPermissions = { "notch.setActive": null, "notch.expand": "notch.alert", "notch.collapse": null, "notch.setExpandedSize": null, "notch.setCompactSize": null, "notch.setAppearance": null, "storage.set": "storage", "storage.delete": "storage", "fetch": "network", "clipboard.readText": "clipboard.read", "clipboard.writeText": "clipboard.write", "openUrl": "openUrl" };

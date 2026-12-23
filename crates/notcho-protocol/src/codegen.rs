@@ -4,6 +4,7 @@
 use schemars::{JsonSchema, schema_for};
 use ts_rs::{Config, TS};
 
+use crate::bridge::*;
 use crate::component::*;
 use crate::event::*;
 use crate::frame::*;
@@ -65,10 +66,32 @@ fn typescript() -> String {
         manifest::Raw, manifest::Engines, manifest::Network, Category, Presentation, Build,
         // Wire messages
         Hello, PluginLoaded, PluginUnloaded, PluginError, LogLevel, PluginLog, ErrorPayload,
+        // Plugin bridge
+        PluginIdentity, Platform, LoadInfo, Corners, CornerRadius, NotchPosition, Offset, Border,
+        Shadow, NotchAppearance, HostApi, HostCall, HostReply, HostOutcome, HostError,
+        HostErrorName,
     ) {
         out.push_str("\nexport ");
         out.push_str(&decl);
         out.push('\n');
     }
+    out.push_str(&host_api_permissions());
     out
+}
+
+/// The permission each host API needs, as a type, so the SDK and the core share one table.
+fn host_api_permissions() -> String {
+    let entries: Vec<String> = HostApi::ALL
+        .iter()
+        .map(|api| {
+            let permission = api
+                .permission()
+                .map_or("null".into(), |p| format!("\"{}\"", p.as_str()));
+            format!("\"{}\": {permission}", api.name())
+        })
+        .collect();
+    format!(
+        "\n/** The permission each host API needs (spec §11.3); `null` for none. */\nexport type HostApiPermissions = {{ {} }};\n",
+        entries.join(", ")
+    )
 }

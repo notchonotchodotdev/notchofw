@@ -1,0 +1,231 @@
+//! The plugin bridge (spec §11.2, §11.3, §13.2): the core's load info, host calls, their replies,
+//! and the permission each host API needs.
+
+use notcho_protocol::bridge::{
+    HostApi, HostCall, HostError, HostErrorName, HostOutcome, HostReply, LoadInfo, NotchAppearance,
+    Platform,
+};
+use notcho_protocol::event::RequestId;
+use notcho_protocol::permission::Permission;
+use serde_json::{Value, json};
+
+fn load_info() -> Value {
+    json!({
+        "plugin": { "id": "dev.notcho.timer", "version": "1.2.0" },
+        "hostVersion": "1.0.0",
+        "platform": "macos",
+        "features": ["haptics", "appearance"],
+        "generation": 3,
+    })
+}
+
+// ---- Load info ----------------------------------------------------------------------------------
+
+#[test]
+fn load_info_round_trips_in_camel_case() {
+    let info: LoadInfo = serde_json::from_value(load_info()).unwrap();
+    assert_eq!(info.plugin.id, "dev.notcho.timer");
+    assert_eq!(info.plugin.version, "1.2.0");
+    assert_eq!(info.host_version, "1.0.0");
+    assert_eq!(info.platform, Platform::Macos);
+    assert_eq!(info.features, ["haptics", "appearance"]);
+    assert_eq!(info.generation, 3);
+    assert_eq!(serde_json::to_value(&info).unwrap(), load_info());
+}
+
+#[test]
+fn every_platform_has_its_lower_case_name() {
+    for (name, platform) in [
+        ("macos", Platform::Macos),
+        ("windows", Platform::Windows),
+        ("linux", Platform::Linux),
+        ("simulator", Platform::Simulator),
+        ("test", Platform::Test),
+    ] {
+        assert_eq!(serde_json::to_value(platform).unwrap(), json!(name));
+    }
+}
+
+#[test]
+fn an_unknown_platform_is_refused() {
+    let mut info = load_info();
+    info["platform"] = json!("amiga");
+    assert!(serde_json::from_value::<LoadInfo>(info).is_err());
+}
+
+#[test]
+fn the_generation_is_a_whole_number_of_zero_or_more() {
+    for ok in [0, 1, 4_000_000_000_u32] {
+        let mut info = load_info();
+        info["generation"] = json!(ok);
+        assert_eq!(
+            serde_json::from_value::<LoadInfo>(info).unwrap().generation,
+            ok
+        );
+    }
+    for bad in [json!(-1), json!(1.5), json!("3")] {
+        let mut info = load_info();
+        info["generation"] = bad.clone();
+        assert!(serde_json::from_value::<LoadInfo>(info).is_err(), "{bad}");
+    }
+}
+
+#[test]
+fn features_keep_the_order_sent_since_only_membership_matters() {
+    let mut info = load_info();
+    info["features"] = json!(["b", "a"]);
+    assert_eq!(
+        serde_json::from_value::<LoadInfo>(info).unwrap().features,
+        ["b", "a"]
+    );
+}
+
+// ---- Appearance ---------------------------------------------------------------------------------
+
+#[test]
+fn an_appearance_may_leave_out_every_field() {
+    let a: NotchAppearance = serde_json::from_value(json!({})).unwrap();
+    assert_eq!(a, NotchAppearance::default());
+    assert_eq!(serde_json::to_value(a).unwrap(), json!({}));
+}
+
+#[test]
+fn a_full_appearance_round_trips() {
+    let full = json!({
+        "cornerRadius": { "compact": { "top": 2.0, "bottom": 14.0 }, "expanded": { "bottom": 32.0 } },
+        "position": "left",
+        "offset": { "x": 12.0 },
+        "background": "#000000cc",
+        "border": { "width": 1.0, "color": "gray" },
+        "shadow": { "radius": 8.0, "opacity": 0.4 },
+        "spring": { "response": 0.38, "dampingFraction": 0.82 },
+    });
+    let a: NotchAppearance = serde_json::from_value(full.clone()).unwrap();
+    assert_eq!(serde_json::to_value(a).unwrap(), full);
+}
+
+#[test]
+fn an_appearance_refuses_an_unknown_position_or_colour() {
+    for bad in [
+        json!({ "position": "top" }),
+        json!({ "background": "chartreuse" }),
+        json!({ "border": { "width": 1, "color": "#12" } }),
+    ] {
+        assert!(
+            serde_json::from_value::<NotchAppearance>(bad.clone()).is_err(),
+            "{bad}"
+        );
+    }
+}
+
+#[test]
+fn an_appearance_spring_is_clamped_like_every_spring() {
+    let a: NotchAppearance =
+        serde_json::from_value(json!({ "spring": { "response": 9, "dampingFraction": 0 } }))
+            .unwrap();
+    let spring = a.spring.unwrap();
+    assert_eq!((spring.response(), spring.damping_fraction()), (1.0, 0.5));
+}
+
+// ---- Host APIs and their permissions ------------------------------------------------------------
+
+#[test]
+fn each_host_api_needs_the_permission_of_spec_11_3() {
+    use Permission::*;
+    let table: Vec<(&str, Option<Permission>)> = HostApi::ALL
+        .iter()
+        .map(|api| (api.name(), api.permission()))
+        .collect();
+    assert_eq!(
+        table,
+        [
+            ("notch.setActive", None),
+            ("notch.expand", Some(NotchAlert)),
+            ("notch.collapse", None),
+            ("notch.setExpandedSize", None),
+            ("notch.setCompactSize", None),
+            ("notch.setAppearance", None),
+            ("storage.set", Some(Storage)),
+            ("storage.delete", Some(Storage)),
+            ("fetch", Some(Network)),
+            ("clipboard.readText", Some(ClipboardRead)),
+            ("clipboard.writeText", Some(ClipboardWrite)),
+            ("openUrl", Some(OpenUrl)),
+        ]
+    );
+}
+
+#[test]
+fn a_host_api_is_found_by_its_name_and_sent_as_it() {
+    for &api in HostApi::ALL {
+        assert_eq!(HostApi::from_name(api.name()), Some(api));
+        assert_eq!(serde_json::to_value(api).unwrap(), json!(api.name()));
+    }
+    assert_eq!(HostApi::from_name("notch.explode"), None);
+    assert_eq!(
+        HostApi::from_name("storage.get"),
+        None,
+        "reads come from the snapshot"
+    );
+}
+
+// ---- Calls and replies --------------------------------------------------------------------------
+
+#[test]
+fn a_host_call_carries_an_id_an_api_and_its_arguments() {
+    let wire = json!({ "id": 7, "api": "notch.expand", "args": { "duration": 3000 } });
+    let call: HostCall = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(call.id, RequestId(7));
+    assert_eq!(call.api, HostApi::NotchExpand);
+    assert_eq!(call.args, json!({ "duration": 3000 }));
+    assert_eq!(serde_json::to_value(&call).unwrap(), wire);
+}
+
+#[test]
+fn a_host_call_to_an_unknown_api_is_refused() {
+    let wire = json!({ "id": 1, "api": "notch.explode", "args": null });
+    assert!(serde_json::from_value::<HostCall>(wire).is_err());
+}
+
+#[test]
+fn a_reply_carries_the_value_or_a_named_error() {
+    let ok = HostReply {
+        id: RequestId(7),
+        outcome: HostOutcome::Ok(json!(true)),
+    };
+    assert_eq!(
+        serde_json::to_value(&ok).unwrap(),
+        json!({ "id": 7, "outcome": { "type": "ok", "value": true } })
+    );
+    let denied = HostReply {
+        id: RequestId(8),
+        outcome: HostOutcome::Error(HostError {
+            name: HostErrorName::PermissionDeniedError,
+            message: "the user denied clipboard.read".into(),
+        }),
+    };
+    let wire = serde_json::to_value(&denied).unwrap();
+    assert_eq!(
+        wire,
+        json!({ "id": 8, "outcome": { "type": "error", "value": {
+            "name": "PermissionDeniedError", "message": "the user denied clipboard.read"
+        } } })
+    );
+    assert_eq!(serde_json::from_value::<HostReply>(wire).unwrap(), denied);
+}
+
+#[test]
+fn a_host_error_is_named_as_the_plugin_sees_it() {
+    use HostErrorName::*;
+    for (name, error) in [
+        ("PermissionNotDeclaredError", PermissionNotDeclaredError),
+        ("PermissionDeniedError", PermissionDeniedError),
+        ("GestureRequiredError", GestureRequiredError),
+        ("NetworkBlockedError", NetworkBlockedError),
+        ("StorageQuotaError", StorageQuotaError),
+        ("TypeError", TypeError),
+    ] {
+        assert_eq!(error.as_str(), name);
+        assert_eq!(serde_json::to_value(error).unwrap(), json!(name));
+    }
+}

@@ -20,6 +20,7 @@ function fakeHost(): Host & { frames: Frame[] } {
     generation: 3,
     storage: { get: (key) => saved.get(key), set: (key, value) => saved.set(key, value) },
     render: (frame) => frames.push(frame),
+    call: () => Promise.resolve(null),
     frames,
   };
 }
@@ -232,13 +233,14 @@ describe("the definition", () => {
     expect(() => [bare.onExpand(), bare.onCollapse()]).not.toThrow();
   });
 
-  it("passes its sizes through for the host, and isn't warned about when it has a slot", () => {
+  it("passes its sizes and appearance through for the host, and isn't warned about when it has a slot", () => {
     const warn = quiet();
+    const appearance = { cornerRadius: { compact: { bottom: 10 } }, background: "#101010" };
     const plugin = createPlugin(
-      { expanded: () => null, compactSize: "small", expandedSize: { width: 360, height: 96 } },
+      { expanded: () => null, compactSize: "small", expandedSize: { width: 360, height: 96 }, appearance },
       fakeTimers().timers,
     );
-    expect([plugin.compactSize, plugin.expandedSize]).toEqual(["small", { width: 360, height: 96 }]);
+    expect([plugin.compactSize, plugin.expandedSize, plugin.appearance]).toEqual(["small", { width: 360, height: 96 }, appearance]);
     expect(warn).not.toHaveBeenCalled();
   });
 

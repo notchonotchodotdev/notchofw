@@ -161,3 +161,33 @@ fn every_component_has_the_layout_props_in_typescript() {
         }
     }
 }
+
+#[test]
+fn typescript_has_the_bridge_types_and_the_permission_table() {
+    let ts = file("ts/protocol.ts");
+    for name in [
+        "LoadInfo",
+        "Platform",
+        "NotchAppearance",
+        "HostApi",
+        "HostCall",
+        "HostReply",
+        "HostError",
+        "HostErrorName",
+    ] {
+        assert!(
+            ts.contains(&format!("export type {name} = ")),
+            "{name} missing"
+        );
+    }
+    assert!(ts.contains("export type HostApiPermissions = { "));
+    for entry in [
+        "\"notch.setActive\": null",
+        "\"notch.expand\": \"notch.alert\"",
+        "\"storage.set\": \"storage\"",
+        "\"clipboard.readText\": \"clipboard.read\"",
+        "\"openUrl\": \"openUrl\"",
+    ] {
+        assert!(ts.contains(entry), "`{entry}` missing");
+    }
+}

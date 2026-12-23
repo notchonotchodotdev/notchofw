@@ -1,7 +1,7 @@
 import type { Child } from "./element.ts";
 import { HandlerTable } from "./handlers.ts";
 import { bindStorage, type SyncStorage } from "./persisted.ts";
-import type { RenderFrame, Slot, UiEvent } from "./protocol.ts";
+import type { HostApi, LoadInfo, NotchAppearance, Platform, RenderFrame, Slot, UiEvent } from "./protocol.ts";
 import { Root } from "./reconciler.ts";
 import { batch, type Defer } from "./scheduler.ts";
 
@@ -11,11 +11,10 @@ export const SDK_VERSION = "0.0.0";
 /** A slot's component: it takes no props. */
 export type SlotComponent = () => Child;
 export type SizePreset = "small" | "medium" | "large";
-export type Platform = "macos" | "windows" | "linux" | "simulator" | "test";
 
 /** What a plugin's lifecycle hooks learn about where they run (§11.2). */
 export interface PluginContext {
-  plugin: { id: string; version: string };
+  plugin: LoadInfo["plugin"];
   sdkVersion: string;
   hostVersion: string;
   platform: Platform;
@@ -31,6 +30,8 @@ export interface PluginDefinition {
   compactSize?: SizePreset | { width: number };
   /** Default "medium" (§9.1). */
   expandedSize?: SizePreset | { width: number; height: number };
+  /** Overrides of the notch's look; anything left out keeps the user's setting or the default (§9.1). */
+  appearance?: NotchAppearance;
   /** Must finish within 5 s. */
   onLoad?(ctx: PluginContext): void | Promise<void>;
   /** Must finish within 1 s. */
@@ -39,15 +40,13 @@ export interface PluginDefinition {
   onCollapse?(): void;
 }
 
-/** What the host gives the plugin at load, through the bridge (T-606). */
-export interface Host extends Omit<PluginContext, "sdkVersion" | "supports"> {
-  /** The features `PluginContext.supports` reports. */
-  features: readonly string[];
-  /** This load's number (the host's hot-reload count), so handler ids are never reused (§10.3). */
-  generation: number;
+/** What the host gives the plugin at load: the core's load info, plus what the bridge adds (§13.2). */
+export interface Host extends LoadInfo {
   storage: SyncStorage;
   /** Sends a frame; the core stamps its `seq` and `plugin` (§10.1). */
   render(frame: Pick<RenderFrame, "revision" | "slots">): void;
+  /** Calls a host API. Throws at once when the manifest lacks its permission; else the core's reply settles it (§11.3). */
+  call(api: HostApi, args: unknown): Promise<unknown>;
 }
 
 /** The timers the runtime needs; in the sandbox, `setTimeout` and `clearTimeout`. */
@@ -61,6 +60,7 @@ export interface Timers {
 export interface Plugin {
   readonly compactSize: PluginDefinition["compactSize"];
   readonly expandedSize: PluginDefinition["expandedSize"];
+  readonly appearance: PluginDefinition["appearance"];
   /** Binds storage, runs `onLoad`, then sends the first frame with every slot. Rejects if `onLoad` throws or times out. */
   onLoad(host: Host): Promise<void>;
   /** Unmounts every slot, then runs `onUnload`. Rejects if it throws or times out. */
@@ -116,6 +116,7 @@ export function createPlugin(definition: PluginDefinition, timers: Timers): Plug
   return {
     compactSize: definition.compactSize,
     expandedSize: definition.expandedSize,
+    appearance: definition.appearance,
     async onLoad(host) {
       bindStorage(host.storage);
       send = (frame) => host.render(frame);
