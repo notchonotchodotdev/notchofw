@@ -3,6 +3,7 @@
 //! core's monotonic `now`, and a deferred change names the deadline at which to call
 //! [`Registry::flush`].
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, VecDeque};
 use std::time::Duration;
 
@@ -27,6 +28,18 @@ pub enum SetActive {
     Deferred { until: Duration },
 }
 
+/// The priority a category gives a plugin the user hasn't ordered (§9.3).
+#[must_use]
+pub fn default_priority(category: Category) -> u8 {
+    match category {
+        Category::Alert => 90,
+        Category::Media => 50,
+        Category::Progress => 40,
+        Category::Widget => 20,
+        Category::Ambient => 10,
+    }
+}
+
 /// `setActive` changes a plugin may make per [`RATE_WINDOW`] (§9.3).
 const RATE_LIMIT: usize = 10;
 const RATE_WINDOW: Duration = Duration::from_secs(1);
@@ -37,6 +50,8 @@ pub struct Registry {
     plugins: BTreeMap<String, Entry>,
     /// Counts activations, so a higher stamp means more recently activated.
     activations: u64,
+    /// The user's priority order from Settings, highest first.
+    user_order: Vec<String>,
 }
 
 #[derive(Debug)]
@@ -111,6 +126,7 @@ impl Registry {
         let Self {
             plugins,
             activations,
+            ..
         } = self;
         let Some(entry) = plugins.get_mut(id) else {
             return SetActive::Unchanged;
@@ -140,10 +156,39 @@ impl Registry {
     #[must_use]
     pub fn active(&self) -> Vec<&str> {
         let mut active: Vec<&Entry> = self.plugins.values().filter(|e| e.is_active()).collect();
-        active.sort_by_key(|entry| std::cmp::Reverse(entry.activated));
+        active.sort_by_key(|entry| Reverse(entry.activated));
         active
             .iter()
             .map(|entry| entry.plugin.id.as_str())
             .collect()
+    }
+
+    /// The user's priority order from Settings, highest first.
+    pub fn set_user_order(&mut self, order: Vec<String>) {
+        self.user_order = order;
+    }
+
+    /// Every loaded plugin, highest priority first.
+    #[must_use]
+    pub fn by_priority(&self) -> Vec<&str> {
+        let mut plugins: Vec<&Entry> = self.plugins.values().collect();
+        plugins.sort_by(|a, b| self.rank(a).cmp(&self.rank(b)));
+        plugins
+            .iter()
+            .map(|entry| entry.plugin.id.as_str())
+            .collect()
+    }
+
+    /// Sorts plugins highest priority first: the user's order, then those the user hasn't
+    /// ordered by category, then the most recently activated, then the id so the order is total.
+    fn rank<'a>(&self, entry: &'a Entry) -> (usize, Reverse<u8>, Reverse<u64>, &'a str) {
+        let id = entry.plugin.id.as_str();
+        let ordered = self.user_order.iter().position(|ordered| ordered == id);
+        (
+            ordered.unwrap_or(usize::MAX),
+            Reverse(default_priority(entry.plugin.category)),
+            Reverse(entry.activated),
+            id,
+        )
     }
 }

@@ -413,7 +413,7 @@ The expanded panel holds **pages**: one per enabled plugin that has an `expanded
 
 1. A plugin is **active** while it has called `notch.setActive(true)`, or always if its manifest has `presentation: "persistent"`.
 2. The active plugin with the highest priority owns the compact slots. Ties go to the most recently activated.
-3. Default priority comes from `category`. The user's order in Settings overrides it. Plugins cannot set a number.
+3. Default priority comes from `category`. The user's order in Settings overrides it: the plugins it names come first, in its order (names of plugins that aren't installed are ignored), and the rest follow by category. Equal priority goes to the most recently activated, then to the plugin id, so the order is always total. Plugins cannot set a number.
 
 ```text
 90  alert      (requires notch.alert permission)
