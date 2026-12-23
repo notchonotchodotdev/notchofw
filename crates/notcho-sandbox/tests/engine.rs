@@ -6,7 +6,7 @@ use std::iter;
 use std::sync::mpsc;
 use std::thread;
 
-use common::{answered, call, load, threw, wait};
+use common::{answered, call, load, load_job, threw, wait};
 use notcho_sandbox::{FakeEngine, FakeJob, JobError, QuickJsEngine, ScriptEngine};
 use serde_json::Value as Json;
 
@@ -88,8 +88,8 @@ fn fake_records_jobs_and_answers_ok_when_the_script_runs_out() {
     assert_eq!(
         engine.jobs(),
         [
-            FakeJob::Load("bundle".to_owned(), Vec::new()),
-            FakeJob::Load("again".to_owned(), Vec::new()),
+            load_job("bundle", &[]),
+            load_job("again", &[]),
             FakeJob::Call("onExpand".to_owned(), Vec::new()),
         ]
     );

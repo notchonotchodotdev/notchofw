@@ -4,6 +4,7 @@
 //! adapter (ADR 0005) and [`FakeEngine`] the scripted fake for tests.
 
 mod bridge;
+mod console;
 mod cpu;
 mod fake;
 mod port;
@@ -13,5 +14,7 @@ mod web;
 
 pub use cpu::{CpuClock, Strikes, ThreadCpuClock};
 pub use fake::{FakeEngine, FakeJob};
-pub use port::{Answered, Done, HostError, JobError, Outbound, Outbox, Sandbox, ScriptEngine};
+pub use port::{
+    Answered, Done, HostError, JobError, Load, Outbound, Outbox, Sandbox, ScriptEngine,
+};
 pub use quickjs::QuickJsEngine;

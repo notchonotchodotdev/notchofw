@@ -6,7 +6,7 @@ mod common;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
-use common::{answered, call, call_with, next_sent, start, start_declaring, threw, wait};
+use common::{answered, call, call_with, load_job, next_sent, start, start_declaring, threw, wait};
 use notcho_protocol::event::RequestId;
 use notcho_protocol::permission::Permission;
 use notcho_sandbox::{FakeEngine, FakeJob, HostError, JobError, Outbound, QuickJsEngine};
@@ -349,7 +349,7 @@ fn the_fake_records_replies_and_sends_what_it_is_told() {
     assert_eq!(
         engine.jobs(),
         [
-            FakeJob::Load("bundle".to_owned(), vec![Permission::Storage]),
+            load_job("bundle", &[Permission::Storage]),
             FakeJob::Call("dispatch".to_owned(), vec![json!(1)]),
             FakeJob::Reply(RequestId(4), reply),
         ]

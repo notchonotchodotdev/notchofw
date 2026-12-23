@@ -39,19 +39,22 @@ pub struct HostError {
     pub message: String,
 }
 
+/// What a sandbox loads.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Load {
+    /// The plugin's id, from its manifest. Its logs carry it.
+    pub plugin: String,
+    /// A single-file ES module whose default export is the plugin definition (spec §11.2).
+    pub bundle: String,
+    /// The permissions the manifest lists: a host call needing anything else throws at once.
+    pub declared: Vec<Permission>,
+}
+
 /// Starts plugin sandboxes. Each one runs on its own thread with its own heap (spec §5.1).
 pub trait ScriptEngine: Send + Sync {
-    /// Starts a sandbox and loads `bundle`, a single-file ES module whose default export is the
-    /// plugin definition (spec §11.2). `declared` is what the manifest lists: a host call needing
-    /// anything else throws at once. Returns at once; `loaded` gets the outcome, and `outbox` what
-    /// the plugin sends from then on.
-    fn start(
-        &self,
-        bundle: String,
-        declared: Vec<Permission>,
-        loaded: Done,
-        outbox: Outbox,
-    ) -> Box<dyn Sandbox>;
+    /// Starts a sandbox and loads `load` into it. Returns at once; `loaded` gets the outcome, and
+    /// `outbox` what the plugin sends from then on.
+    fn start(&self, load: Load, loaded: Done, outbox: Outbox) -> Box<dyn Sandbox>;
 }
 
 /// A running plugin. Jobs run one at a time, in the order they were sent. Dropping it stops the

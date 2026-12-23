@@ -601,6 +601,51 @@ export default (natives) => {
     }
   }
 
+  // ---- console ----------------------------------------------------------------------------------
+
+  /** Nesting deeper than this shows as `[Object]` or `[Array]`. */
+  const MAX_DEPTH = 4;
+
+  // shortcut: Map, Set, Date and the like show their own enumerable properties (usually `{}`), and
+  // errors show without their stack; show them in full when the dev console needs it (T-610 on).
+  /** `value` as the console shows it, inside `ancestors`: strings are quoted only inside objects. */
+  const show = (value, ancestors) => {
+    if (typeof value === "string") return ancestors.length === 0 ? value : JSON.stringify(value);
+    if (typeof value === "bigint") return `${value}n`;
+    if (typeof value === "symbol") return value.toString();
+    if (typeof value === "function") return `[Function ${value.name || "(anonymous)"}]`;
+    if (typeof value !== "object" || value === null) return String(value);
+    if (value instanceof Error) return String(value);
+    if (ancestors.includes(value)) return "[Circular]";
+    const isArray = Array.isArray(value);
+    if (ancestors.length === MAX_DEPTH) return isArray ? "[Array]" : "[Object]";
+    const inner = [...ancestors, value];
+    if (isArray) return `[${value.map((item) => show(item, inner)).join(", ")}]`;
+    return `{${Object.keys(value)
+      .map((key) => `${key}: ${show(value[key], inner)}`)
+      .join(", ")}}`;
+  };
+
+  /** One console line: the arguments shown and joined with spaces. */
+  const line = (args) =>
+    args
+      .map((arg) => {
+        try {
+          return show(arg, []);
+        } catch {
+          return "[unprintable]";
+        }
+      })
+      .join(" ");
+
+  const console = {
+    debug: (...args) => natives.debug(line(args)),
+    log: (...args) => natives.info(line(args)),
+    info: (...args) => natives.info(line(args)),
+    warn: (...args) => natives.warn(line(args)),
+    error: (...args) => natives.error(line(args)),
+  };
+
   // ---- Install ------------------------------------------------------------------------------------
 
   const globals = {
@@ -615,6 +660,7 @@ export default (natives) => {
     AbortController,
     AbortSignal,
     Headers,
+    console,
   };
   for (const [name, value] of Object.entries(globals)) {
     if (typeof value === "function" && value.prototype) {

@@ -7,12 +7,30 @@ use std::time::Duration;
 
 use notcho_protocol::permission::Permission;
 use notcho_sandbox::{
-    Answered, CpuClock, Done, JobError, Outbound, Outbox, QuickJsEngine, Sandbox, ScriptEngine,
+    Answered, CpuClock, Done, FakeJob, JobError, Load, Outbound, Outbox, QuickJsEngine, Sandbox,
+    ScriptEngine,
 };
 use serde_json::Value as Json;
 
 /// Long enough for a slow CI machine; a hung sandbox fails the test instead of hanging it.
 const ANSWER_WITHIN: Duration = Duration::from_secs(60);
+
+/// The id every test sandbox's plugin has.
+pub const PLUGIN_ID: &str = "dev.notcho.test";
+
+/// What a sandbox started by [`start_declaring`] loads.
+pub fn load_of(bundle: &str, declared: &[Permission]) -> Load {
+    Load {
+        plugin: PLUGIN_ID.to_owned(),
+        bundle: bundle.to_owned(),
+        declared: declared.to_vec(),
+    }
+}
+
+/// The job a fake engine records for a sandbox started by [`start_declaring`].
+pub fn load_job(bundle: &str, declared: &[Permission]) -> FakeJob {
+    FakeJob::Load(load_of(bundle, declared))
+}
 
 /// A `Done` and the receiver its single answer arrives on.
 pub fn answer() -> (Done, mpsc::Receiver<Result<(), JobError>>) {
@@ -70,8 +88,13 @@ pub fn start_declaring(
     let (tx, sent) = mpsc::channel();
     // The test may stop listening first; what the plugin sends then has nowhere to go.
     let outbox: Outbox = Box::new(move |message| _ = tx.send(message));
-    let sandbox = engine.start(bundle.to_owned(), declared.to_vec(), done, outbox);
+    let sandbox = engine.start(load_of(bundle, declared), done, outbox);
     (sandbox, wait(&rx), sent)
+}
+
+/// Waits until the sandbox that sends on `sent` has stopped, ignoring what it still sends.
+pub fn stopped(sent: &mpsc::Receiver<Outbound>) {
+    while sent.recv_timeout(ANSWER_WITHIN).is_ok() {}
 }
 
 /// The next message on `sent`, waiting at most as long as for an answer.
@@ -117,7 +140,12 @@ impl CpuClock for StoppedCpuClock {
     }
 }
 
+/// A CPU clock under which a job's CPU limit never fires.
+pub fn unlimited_cpu() -> Arc<dyn CpuClock> {
+    Arc::new(StoppedCpuClock)
+}
+
 /// The real engine without a CPU limit, for tests about something else that take a while.
 pub fn without_cpu_limit() -> QuickJsEngine {
-    QuickJsEngine::with_cpu_clock(Arc::new(StoppedCpuClock))
+    QuickJsEngine::with_cpu_clock(unlimited_cpu())
 }

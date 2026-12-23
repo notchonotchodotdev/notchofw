@@ -8,8 +8,8 @@ use std::thread;
 use std::time::Duration;
 
 use notcho_core::clock::{Clock, SystemClock};
+use notcho_core::log::{Level, Logger, TracingLogger};
 use notcho_protocol::event::RequestId;
-use notcho_protocol::permission::Permission;
 use rquickjs::context::intrinsic;
 use rquickjs::convert::Coerced;
 use rquickjs::function::{Rest, This};
@@ -18,8 +18,11 @@ use rquickjs::{Context, Ctx, Filter, FromJs, Module, Object, Persistent, Promise
 use serde_json::Value as Json;
 
 use crate::bridge::{self, Bridge};
+use crate::console::Console;
 use crate::cpu::{CpuClock, ThreadCpuClock};
-use crate::port::{Answered, Done, HostError, JobError, Outbound, Outbox, Sandbox, ScriptEngine};
+use crate::port::{
+    Answered, Done, HostError, JobError, Load, Outbound, Outbox, Sandbox, ScriptEngine,
+};
 use crate::timers::{Callback, Timers};
 use crate::web;
 
@@ -145,10 +148,12 @@ const BUNDLE: &str = "plugin.js";
 pub struct QuickJsEngine {
     cpu: Arc<dyn CpuClock>,
     clock: Arc<dyn Clock>,
+    logger: Arc<dyn Logger>,
 }
 
 impl QuickJsEngine {
-    /// The engine, measuring CPU time with the OS's per-thread clock and timers on the system's.
+    /// The engine, measuring CPU time with the OS's per-thread clock and timers on the system's, and
+    /// logging with `tracing`.
     #[must_use]
     pub fn new() -> Self {
         Self::with_cpu_clock(Arc::new(ThreadCpuClock))
@@ -163,7 +168,17 @@ impl QuickJsEngine {
     /// The engine, measuring CPU time with `cpu` and timer deadlines with `clock`.
     #[must_use]
     pub fn with_clocks(cpu: Arc<dyn CpuClock>, clock: Arc<dyn Clock>) -> Self {
-        Self { cpu, clock }
+        Self {
+            cpu,
+            clock,
+            logger: Arc::new(TracingLogger::new(Level::Debug)),
+        }
+    }
+
+    /// The engine, sending what plugins log with `console` to `logger` instead of `tracing`.
+    #[must_use]
+    pub fn with_logger(self, logger: Arc<dyn Logger>) -> Self {
+        Self { logger, ..self }
     }
 }
 
@@ -181,21 +196,16 @@ enum Message {
 }
 
 impl ScriptEngine for QuickJsEngine {
-    fn start(
-        &self,
-        bundle: String,
-        declared: Vec<Permission>,
-        loaded: Done,
-        outbox: Outbox,
-    ) -> Box<dyn Sandbox> {
+    fn start(&self, load: Load, loaded: Done, outbox: Outbox) -> Box<dyn Sandbox> {
         let (messages, inbox) = mpsc::channel();
         let cpu = Arc::clone(&self.cpu);
         let clock = Arc::clone(&self.clock);
+        let logger = Arc::clone(&self.logger);
         thread::Builder::new()
             .name("notcho-plugin".to_owned())
             .stack_size(THREAD_STACK)
             .spawn(move || {
-                let plugin = Plugin::load(&bundle, cpu, Arc::clone(&clock), declared, outbox);
+                let plugin = Plugin::load(load, cpu, Arc::clone(&clock), logger, outbox);
                 serve(plugin, &*clock, loaded, &inbox);
             })
             .expect("the OS starts a plugin thread");
@@ -285,12 +295,14 @@ struct Plugin {
     awaiting: RefCell<Vec<Awaiting>>,
     timers: Rc<Timers>,
     bridge: Rc<Bridge>,
+    console: Rc<Console>,
     context: Context,
     budget: Rc<Budget>,
 }
 
 impl Drop for Plugin {
     fn drop(&mut self) {
+        self.console.flush();
         // These hold JS values; the runtime must still exist when they're released.
         self.timers.clear();
         self.bridge.clear();
@@ -303,10 +315,10 @@ impl Drop for Plugin {
 
 impl Plugin {
     fn load(
-        bundle: &str,
+        load: Load,
         cpu: Arc<dyn CpuClock>,
         clock: Arc<dyn Clock>,
-        declared: Vec<Permission>,
+        logger: Arc<dyn Logger>,
         outbox: Outbox,
     ) -> Result<Self, JobError> {
         let runtime = Runtime::new().map_err(|_| JobError::OutOfMemory)?;
@@ -322,13 +334,14 @@ impl Plugin {
             move || budget.check()
         })));
         let web = compile(&runtime, web::NAME, web::SOURCE)?;
-        let bytecode = compile(&runtime, BUNDLE, bundle)?;
+        let bytecode = compile(&runtime, BUNDLE, &load.bundle)?;
         let context =
             Context::custom::<SandboxIntrinsics>(&runtime).map_err(|_| JobError::OutOfMemory)?;
+        let console = Rc::new(Console::new(load.plugin, logger, Arc::clone(&clock)));
         let timers = Rc::new(Timers::new(clock));
         let definition = context.with(|ctx| {
             // The sandbox's own setup runs outside any job, so it can't be interrupted.
-            set_up(&ctx, &timers, &web).map_err(|_| threw(&ctx))?;
+            set_up(&ctx, &timers, &console, &web).map_err(|_| threw(&ctx))?;
             budget.run(|| {
                 // SAFETY: `compile` just wrote these bytes in this runtime; bytecode from a package or
                 // from disk is never loaded (ADR 0005).
@@ -361,7 +374,8 @@ impl Plugin {
             definition,
             awaiting: RefCell::default(),
             timers,
-            bridge: Rc::new(Bridge::new(declared, outbox)),
+            bridge: Rc::new(Bridge::new(load.declared, outbox)),
+            console,
             context,
             budget,
         })
@@ -576,19 +590,26 @@ fn compile(runtime: &Runtime, name: &str, source: &str) -> Result<Vec<u8>, JobEr
 }
 
 /// Gives a new context exactly the §11.6 globals: deletes the rest, then adds the timers and the web
-/// globals (`web.js`, compiled to `web`).
-fn set_up(ctx: &Ctx<'_>, timers: &Rc<Timers>, web: &[u8]) -> rquickjs::Result<()> {
+/// globals (`web.js`, compiled to `web`) with the console.
+fn set_up(
+    ctx: &Ctx<'_>,
+    timers: &Rc<Timers>,
+    console: &Rc<Console>,
+    web: &[u8],
+) -> rquickjs::Result<()> {
     restrict_globals(ctx)?;
     timers.install(ctx)?;
-    install_web(ctx, web)
+    install_web(ctx, console, web)
 }
 
-/// Runs `web.js`, compiled to `bytecode`, which defines the web globals.
-fn install_web(ctx: &Ctx<'_>, bytecode: &[u8]) -> rquickjs::Result<()> {
+/// Runs `web.js`, compiled to `bytecode`, which defines the web globals and `console`.
+fn install_web(ctx: &Ctx<'_>, console: &Rc<Console>, bytecode: &[u8]) -> rquickjs::Result<()> {
     // SAFETY: `compile` just wrote these bytes in this runtime, from source built into the binary.
     let (module, _) = unsafe { Module::load(ctx.clone(), bytecode) }?.eval()?;
     let install: rquickjs::Function = module.namespace()?.get("default")?;
-    install.call((web::natives(ctx)?,))
+    let natives = web::natives(ctx)?;
+    console.install(ctx, &natives)?;
+    install.call((natives,))
 }
 
 /// Runs the microtasks queued so far.

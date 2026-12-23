@@ -6,16 +6,17 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use notcho_protocol::event::RequestId;
-use notcho_protocol::permission::Permission;
 use serde_json::Value as Json;
 
-use crate::port::{Answered, Done, HostError, JobError, Outbound, Outbox, Sandbox, ScriptEngine};
+use crate::port::{
+    Answered, Done, HostError, JobError, Load, Outbound, Outbox, Sandbox, ScriptEngine,
+};
 
 /// A job the fake was given, in order across all its sandboxes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FakeJob {
-    /// A sandbox started with this bundle and these declared permissions.
-    Load(String, Vec<Permission>),
+    /// A sandbox started with this load.
+    Load(Load),
     /// A sandbox was asked to call this method with these arguments.
     Call(String, Vec<Json>),
     /// A sandbox got the reply to this host call.
@@ -74,15 +75,9 @@ impl FakeEngine {
 }
 
 impl ScriptEngine for FakeEngine {
-    fn start(
-        &self,
-        bundle: String,
-        declared: Vec<Permission>,
-        loaded: Done,
-        outbox: Outbox,
-    ) -> Box<dyn Sandbox> {
+    fn start(&self, load: Load, loaded: Done, outbox: Outbox) -> Box<dyn Sandbox> {
         lock(&self.0).outbox = Some(outbox);
-        let outcome = self.answer(FakeJob::Load(bundle, declared)).map(drop);
+        let outcome = self.answer(FakeJob::Load(load)).map(drop);
         let stopped = outcome.is_err();
         loaded(outcome);
         Box::new(FakeSandbox {

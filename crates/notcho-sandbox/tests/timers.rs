@@ -8,7 +8,7 @@ use std::sync::Arc;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::{Duration, SystemTime};
 
-use common::{call, next_failure, start, threw};
+use common::{call, load_job, next_failure, start, threw};
 use notcho_core::clock::{SystemClock, VirtualClock};
 use notcho_sandbox::{
     FakeEngine, FakeJob, JobError, Outbound, QuickJsEngine, Sandbox, ThreadCpuClock,
@@ -403,11 +403,5 @@ fn the_fake_records_wakes_and_reports_scripted_failures() {
     plugin.wake();
     engine.send(Outbound::Failed(JobError::Interrupted));
     assert_eq!(next_failure(&failures), JobError::Interrupted);
-    assert_eq!(
-        engine.jobs(),
-        [
-            FakeJob::Load("bundle".to_owned(), Vec::new()),
-            FakeJob::Wake
-        ]
-    );
+    assert_eq!(engine.jobs(), [load_job("bundle", &[]), FakeJob::Wake]);
 }
