@@ -1,9 +1,17 @@
 //! The `ScriptEngine` port (spec §3.2): one sandbox per plugin; every job answers through a callback.
+//! The core owns it; `notcho-sandbox` implements it with QuickJS, and [`FakeEngine`] is the fake.
+
+mod fake;
+
+use std::collections::VecDeque;
+use std::time::Duration;
 
 use notcho_protocol::bridge::{HostApi, HostError, LoadInfo};
 use notcho_protocol::event::RequestId;
 use notcho_protocol::permission::Permission;
 use serde_json::Value as Json;
+
+pub use fake::{FakeEngine, FakeJob};
 
 /// Receives a load's outcome, once, on the sandbox's thread. The core forwards it to its inbox.
 pub type Done = Box<dyn FnOnce(Result<(), JobError>) + Send>;
@@ -105,5 +113,26 @@ impl JobError {
     #[must_use]
     pub fn stops_sandbox(&self) -> bool {
         matches!(self, Self::OutOfMemory | Self::Panicked)
+    }
+}
+
+/// How many interrupts within [`STRIKE_WINDOW`] suspend a plugin.
+const STRIKES_TO_SUSPEND: usize = 3;
+
+/// Interrupts older than this are forgotten.
+const STRIKE_WINDOW: Duration = Duration::from_secs(60);
+
+/// A plugin's CPU-limit interrupts. Three within one minute suspend it (spec §13.2).
+#[derive(Debug, Default)]
+pub struct Strikes(VecDeque<Duration>);
+
+impl Strikes {
+    /// Records an interrupt at `now` on the core's monotonic clock. Returns whether the plugin
+    /// must now be suspended.
+    pub fn record(&mut self, now: Duration) -> bool {
+        self.0
+            .retain(|&strike| now.saturating_sub(strike) < STRIKE_WINDOW);
+        self.0.push_back(now);
+        self.0.len() >= STRIKES_TO_SUSPEND
     }
 }

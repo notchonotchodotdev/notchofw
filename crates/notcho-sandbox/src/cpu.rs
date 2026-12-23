@@ -1,6 +1,5 @@
-//! The CPU budget's clock and the strike count (spec §13.2, ADR 0005).
+//! The CPU budget's clock (spec §13.2, ADR 0005). The strike count is the core's (`Strikes`).
 
-use std::collections::VecDeque;
 use std::time::Duration;
 
 /// CPU time the calling thread has used: the port the CPU limit is measured with. Wall time would
@@ -91,26 +90,5 @@ mod tests {
             kernel_plus_user([0, 1], [2, 5]),
             Duration::from_nanos(((2 << 32) + 6) * 100)
         );
-    }
-}
-
-/// How many interrupts within [`STRIKE_WINDOW`] suspend a plugin.
-const STRIKES_TO_SUSPEND: usize = 3;
-
-/// Interrupts older than this are forgotten.
-const STRIKE_WINDOW: Duration = Duration::from_secs(60);
-
-/// A plugin's CPU-limit interrupts. Three within one minute suspend it (spec §13.2).
-#[derive(Debug, Default)]
-pub struct Strikes(VecDeque<Duration>);
-
-impl Strikes {
-    /// Records an interrupt at `now` on the core's monotonic clock. Returns whether the plugin
-    /// must now be suspended.
-    pub fn record(&mut self, now: Duration) -> bool {
-        self.0
-            .retain(|&strike| now.saturating_sub(strike) < STRIKE_WINDOW);
-        self.0.push_back(now);
-        self.0.len() >= STRIKES_TO_SUSPEND
     }
 }

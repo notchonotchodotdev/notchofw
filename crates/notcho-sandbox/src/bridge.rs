@@ -12,7 +12,7 @@ use notcho_protocol::permission::Permission;
 use rquickjs::{Ctx, Exception, Function, Object, Persistent, Value};
 use serde_json::Value as Json;
 
-use crate::port::{Outbound, Outbox};
+use notcho_core::sandbox::{Outbound, Outbox};
 
 /// A host call's promise, waiting for its reply.
 struct Waiting {

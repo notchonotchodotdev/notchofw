@@ -22,11 +22,13 @@ use serde_json::Value as Json;
 use crate::bridge::{self, Bridge};
 use crate::console::Console;
 use crate::cpu::{CpuClock, ThreadCpuClock};
-use crate::port::{Answered, Done, JobError, Load, Outbound, Outbox, Sandbox, ScriptEngine};
 use crate::rejections::Rejections;
 use crate::sourcemap::SourceMap;
 use crate::timers::{Callback, Timers};
 use crate::web;
+use notcho_core::sandbox::{
+    Answered, Done, JobError, Load, Outbound, Outbox, Sandbox, ScriptEngine,
+};
 
 /// Every intrinsic except `Eval` (no compiler, so no `eval` or `new Function`), `Performance` and
 /// `DOMException`, which spec §11.6 leaves out.
