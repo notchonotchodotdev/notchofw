@@ -162,12 +162,21 @@ pub enum ExpandedSize {
 }
 
 /// `notch.expand`'s argument.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 pub struct ExpandOptions {
-    /// How long the alert stays open, in milliseconds.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// How long the alert stays open, in milliseconds: any number, which the core turns into a
+    /// duration (§9.4); anything else is left out.
+    #[serde(
+        default,
+        deserialize_with = "any_number",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[ts(optional)]
-    pub duration: Option<u64>,
+    pub duration: Option<f64>,
+}
+
+fn any_number<'de, D: serde::Deserializer<'de>>(value: D) -> Result<Option<f64>, D::Error> {
+    Ok(Value::deserialize(value)?.as_f64())
 }
 
 /// `storage.set`'s argument.

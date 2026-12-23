@@ -333,8 +333,37 @@ fn expand_options_may_leave_out_the_duration() {
     let none: ExpandOptions = serde_json::from_value(json!({})).unwrap();
     assert_eq!(none.duration, None);
     let some: ExpandOptions = serde_json::from_value(json!({ "duration": 3000 })).unwrap();
-    assert_eq!(some.duration, Some(3000));
+    assert_eq!(some.duration, Some(3000.0));
     assert_eq!(serde_json::to_value(none).unwrap(), json!({}));
+    assert_eq!(
+        serde_json::to_value(some).unwrap(),
+        json!({ "duration": 3000.0 })
+    );
+}
+
+#[test]
+fn expand_options_take_any_number_and_leave_the_rest_to_the_default() {
+    // The core turns any number into an alert duration (§9.4), so none of these may fail here.
+    let duration = |d: serde_json::Value| {
+        serde_json::from_value::<ExpandOptions>(json!({ "duration": d }))
+            .unwrap()
+            .duration
+    };
+    assert_eq!(duration(json!(-1)), Some(-1.0), "negative");
+    assert_eq!(duration(json!(0)), Some(0.0), "zero");
+    assert_eq!(duration(json!(1.5)), Some(1.5), "fractional");
+    assert_eq!(duration(json!(9000)), Some(9000.0), "over the 8 s cap");
+    assert_eq!(duration(json!(1e300)), Some(1e300), "huge");
+    // NaN can't be sent as JSON (`JSON.stringify` makes it null); not a number is left out.
+    for not_a_number in [
+        json!(null),
+        json!("4000"),
+        json!(true),
+        json!([1]),
+        json!({}),
+    ] {
+        assert_eq!(duration(not_a_number.clone()), None, "{not_a_number}");
+    }
 }
 
 #[test]

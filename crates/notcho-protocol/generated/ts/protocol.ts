@@ -357,7 +357,8 @@ export type ExpandedSize = SizePreset | { width: number, height: number, };
 
 export type ExpandOptions = { 
 /**
- * How long the alert stays open, in milliseconds.
+ * How long the alert stays open, in milliseconds: any number, which the core turns into a
+ * duration (§9.4); anything else is left out.
  */
 duration?: number, };
 
