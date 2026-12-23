@@ -121,3 +121,9 @@ it("sets the wall clock the plugin's Date reads, and time moves it on", async ()
   expect(() => rendered.getByText("2026-12-23T09:30:01.500Z")).not.toThrow();
   await rendered.unmount();
 });
+
+it("starts the wall clock at the time given, so the first render reads it", async () => {
+  const rendered = await render(fixture("clock"), { clock: new Date("2026-12-23T09:30:00Z") });
+  expect(() => rendered.getByText("Loaded 2026-12-23T09:30:00.000Z")).not.toThrow();
+  await rendered.unmount();
+});

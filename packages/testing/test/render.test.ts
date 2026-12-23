@@ -79,6 +79,21 @@ describe("render", () => {
     expect(host.sent[1]).toMatchObject({ type: "test.setDisplays", payload: { displays: [display] } });
   });
 
+  it("sets the wall clock before the plugins load, so onLoad reads it", async () => {
+    const host = new FakeProcess();
+    const { ports } = fakePorts(files, host);
+    await render(project, { clock: new Date("2026-12-23T09:30:00Z") }, ports);
+    expect(types(host)).toEqual(["hello", "test.setClock", "test.grant", "dev.load"]);
+    expect(host.sent[1]?.payload).toEqual({ wall: Date.UTC(2026, 11, 23, 9, 30) });
+  });
+
+  it("refuses a start time that isn't a valid Date, and stops the host", async () => {
+    const host = new FakeProcess();
+    const { ports } = fakePorts(files, host);
+    await expect(render(project, { clock: new Date(Number.NaN) }, ports)).rejects.toThrow("clock takes a valid Date, not Invalid Date");
+    expect(host.closed).toBe(true);
+  });
+
   it("grants what the options name instead of what the manifest declares", async () => {
     const host = new FakeProcess();
     const { ports } = fakePorts(files, host);

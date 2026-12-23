@@ -32,6 +32,8 @@ export interface RenderOptions {
   clipboard?: string;
   /** What each plugin's store holds when it loads, by id. */
   storage?: Partial<Record<string, Record<string, unknown>>>;
+  /** The wall time plugins' `Date` reads from the start, `onLoad` included; by default the Unix epoch. */
+  clock?: Date;
 }
 
 /** The response requests to `url` get: for `method`, or any method when left out. The latest mock that matches wins. */
@@ -131,6 +133,7 @@ export async function render(plugin: string | string[], options: RenderOptions =
   };
   try {
     await connection.request("hello", { versions: [1] });
+    if (options.clock) await connection.request("test.setClock", { wall: wallTime(options.clock, "clock") });
     if (options.display) await connection.request("test.setDisplays", { displays: [options.display] });
     if (options.settings) await connection.request("test.setSettings", options.settings);
     for (const mock of options.fetch ?? []) await connection.request("test.mockFetch", fetchMock(mock));
@@ -190,9 +193,7 @@ export async function render(plugin: string | string[], options: RenderOptions =
       await connection.request("test.advanceTime", { ms });
     },
     async setClock(date) {
-      const wall = date.getTime();
-      if (Number.isNaN(wall)) throw new Error(`setClock takes a valid Date, not ${date}.`);
-      await connection.request("test.setClock", { wall });
+      await connection.request("test.setClock", { wall: wallTime(date, "setClock") });
     },
     sleep: () => system({ type: "willSleep" }),
     wake: () => system({ type: "didWake" }),
@@ -228,6 +229,13 @@ const fetchMock = ({ url, method, status = 200, headers = {}, body = "" }: Fetch
   method,
   response: { status, headers: Object.entries(headers), body: Buffer.from(body).toString("base64") },
 });
+
+/** `date` as the test host's wall time, ms since 1970; `option` names what took it when it is invalid. */
+function wallTime(date: Date, option: string): number {
+  const wall = date.getTime();
+  if (Number.isNaN(wall)) throw new Error(`${option} takes a valid Date, not ${date}.`);
+  return wall;
+}
 
 const shown = (wanted: string | RegExp) => (typeof wanted === "string" ? JSON.stringify(wanted) : String(wanted));
 

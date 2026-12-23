@@ -1,7 +1,7 @@
 import { Button, definePlugin, Stack, Text, useState } from "@notcho/sdk";
 
 function Clock() {
-  const [now, setNow] = useState("Not read");
+  const [now, setNow] = useState(`Loaded ${new Date().toISOString()}`);
   return (
     <Stack>
       <Text>{now}</Text>
