@@ -9,7 +9,7 @@ use rquickjs::context::intrinsic::{
 use rquickjs::convert::Coerced;
 use rquickjs::function::This;
 use rquickjs::promise::PromiseState;
-use rquickjs::{Context, Ctx, FromJs, Module, Object, Persistent, Runtime, Value};
+use rquickjs::{Context, Ctx, Filter, FromJs, Module, Object, Persistent, Runtime, Value};
 
 use crate::port::{Done, JobError, Sandbox, ScriptEngine};
 
@@ -26,6 +26,91 @@ type SandboxIntrinsics = (
     Promise,
     WeakRef,
 );
+
+/// The globals spec §11.6 allows: the ES2023 built-ins, then the web APIs the sandbox provides.
+/// Every other global is deleted when the context is created (ADR 0005).
+const ALLOWED_GLOBALS: &[&str] = &[
+    // ES2023
+    "AggregateError",
+    "Array",
+    "ArrayBuffer",
+    "Atomics",
+    "BigInt",
+    "BigInt64Array",
+    "BigUint64Array",
+    "Boolean",
+    "DataView",
+    "Date",
+    "Error",
+    "EvalError",
+    "FinalizationRegistry",
+    "Float32Array",
+    "Float64Array",
+    "Function",
+    "Infinity",
+    "Int16Array",
+    "Int32Array",
+    "Int8Array",
+    "JSON",
+    "Map",
+    "Math",
+    "NaN",
+    "Number",
+    "Object",
+    "Promise",
+    "Proxy",
+    "RangeError",
+    "ReferenceError",
+    "Reflect",
+    "RegExp",
+    "Set",
+    "SharedArrayBuffer",
+    "String",
+    "Symbol",
+    "SyntaxError",
+    "TypeError",
+    "URIError",
+    "Uint16Array",
+    "Uint32Array",
+    "Uint8Array",
+    "Uint8ClampedArray",
+    "WeakMap",
+    "WeakRef",
+    "WeakSet",
+    "decodeURI",
+    "decodeURIComponent",
+    "encodeURI",
+    "encodeURIComponent",
+    "escape",
+    "globalThis",
+    "isFinite",
+    "isNaN",
+    "parseFloat",
+    "parseInt",
+    "undefined",
+    "unescape",
+    // Web APIs
+    "AbortController",
+    "AbortSignal",
+    "Headers",
+    "Request",
+    "Response",
+    "TextDecoder",
+    "TextEncoder",
+    "URL",
+    "URLSearchParams",
+    "atob",
+    "btoa",
+    "clearInterval",
+    "clearTimeout",
+    "console",
+    "crypto",
+    "fetch",
+    "queueMicrotask",
+    "setInterval",
+    "setTimeout",
+    "structuredClone",
+];
 
 /// Headroom over the 512 KB JS stack for native and Rust frames (ADR 0005).
 const THREAD_STACK: usize = 2 * 1024 * 1024;
@@ -99,6 +184,7 @@ impl Plugin {
         let context =
             Context::custom::<SandboxIntrinsics>(&runtime).map_err(|_| JobError::Crashed)?;
         let definition = context.with(|ctx| {
+            restrict_globals(&ctx).map_err(|_| threw(&ctx))?;
             // SAFETY: `compile` just wrote these bytes in this runtime; bytecode from a package or
             // from disk is never loaded (ADR 0005).
             let module =
@@ -153,6 +239,20 @@ impl Plugin {
             drain(&ctx)
         })
     }
+}
+
+/// Deletes every global [`ALLOWED_GLOBALS`] doesn't name.
+fn restrict_globals(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
+    let globals = ctx.globals();
+    let names: Vec<String> = globals
+        .own_keys(Filter::new().string())
+        .collect::<rquickjs::Result<_>>()?;
+    for name in names {
+        if !ALLOWED_GLOBALS.contains(&name.as_str()) {
+            globals.remove(name)?;
+        }
+    }
+    Ok(())
 }
 
 /// Compiles `bundle` to module bytecode in a throwaway context that has a compiler. Plugin code
