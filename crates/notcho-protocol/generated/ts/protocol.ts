@@ -78,8 +78,6 @@ export type HandlerId = string;
 
 export type Color = string;
 
-export type IconName = string;
-
 export type ImageSrc = string;
 
 export type Direction = "row" | "column";
@@ -357,3 +355,6 @@ export type HostErrorName = "PermissionNotDeclaredError" | "PermissionDeniedErro
 
 /** The permission each host API needs (spec §11.3); `null` for none. */
 export type HostApiPermissions = { "notch.setActive": null, "notch.expand": "notch.alert", "notch.collapse": null, "notch.setExpandedSize": null, "notch.setCompactSize": null, "notch.setAppearance": null, "storage.set": "storage", "storage.delete": "storage", "fetch": "network", "clipboard.readText": "clipboard.read", "clipboard.writeText": "clipboard.write", "openUrl": "openUrl" };
+
+/** A name from the curated icon set (spec §10.5). */
+export type IconName = "play" | "pause" | "stop" | "skip-forward" | "skip-back" | "fast-forward" | "rewind" | "shuffle" | "repeat" | "volume" | "volume-low" | "volume-off" | "mic" | "mic-off" | "music" | "headphones" | "radio" | "video" | "camera" | "image" | "timer" | "clock" | "alarm" | "calendar" | "stopwatch" | "hourglass" | "check" | "check-circle" | "x" | "x-circle" | "alert" | "alert-circle" | "info" | "help" | "bell" | "bell-off" | "star" | "heart" | "flag" | "bookmark" | "pin" | "message" | "mail" | "phone" | "phone-off" | "send" | "at-sign" | "user" | "users" | "share" | "battery" | "battery-low" | "battery-charging" | "wifi" | "wifi-off" | "bluetooth" | "cpu" | "hard-drive" | "monitor" | "laptop" | "keyboard" | "mouse" | "power" | "lock" | "unlock" | "key" | "shield" | "eye" | "eye-off" | "settings" | "sliders" | "sun" | "moon" | "cloud" | "cloud-rain" | "cloud-snow" | "cloud-lightning" | "wind" | "thermometer" | "droplet" | "umbrella" | "plus" | "minus" | "edit" | "trash" | "copy" | "clipboard" | "download" | "upload" | "refresh" | "search" | "filter" | "link" | "external-link" | "home" | "menu" | "more-horizontal" | "chevron-up" | "chevron-down" | "chevron-left" | "chevron-right" | "arrow-up" | "arrow-down" | "arrow-left" | "arrow-right" | "file" | "folder" | "globe" | "map-pin" | "navigation" | "zap" | "flame" | "coffee" | "gift" | "cart" | "dollar" | "code" | "terminal" | "git-branch" | "activity" | "trending-up" | "trending-down" | "bar-chart";

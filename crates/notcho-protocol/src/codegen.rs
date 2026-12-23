@@ -24,6 +24,7 @@ pub fn files() -> Vec<(String, String)> {
             schema::<manifest::Raw>(),
         ),
         ("schema/node.schema.json".into(), schema::<Node>()),
+        ("icons.json".into(), icons()),
     ]
 }
 
@@ -58,7 +59,7 @@ fn typescript() -> String {
         // State and frames
         OpenedBy, NotchState, PublicState, Seq, Spring, Animation, StateFrame, RenderFrame,
         // Trees and components
-        Slot, Node, Component, HandlerId, Color, IconName, ImageSrc, Direction, Align, Justify,
+        Slot, Node, Component, HandlerId, Color, ImageSrc, Direction, Align, Justify,
         OverlayAlign, TextStyle, TextWeight, DateStyle, ImageFit, ButtonVariant, StackProps,
         OverlayProps, SpacerProps, PlainProps, TextProps, DateTextProps, IconProps, ImageProps,
         ButtonProps, ToggleProps, SliderProps, ProgressBarProps, ProgressRingProps, TextFieldProps,
@@ -77,7 +78,33 @@ fn typescript() -> String {
         out.push('\n');
     }
     out.push_str(&host_api_permissions());
+    out.push_str(&icon_name_union());
     out
+}
+
+/// `IconName` as a union of the curated names, so a typo fails to compile (ts-rs sees only a `String`).
+fn icon_name_union() -> String {
+    let names: Vec<String> = IconName::NAMES.iter().map(|n| format!("\"{n}\"")).collect();
+    format!(
+        "\n/** A name from the curated icon set (spec §10.5). */\nexport type IconName = {};\n",
+        names.join(" | ")
+    )
+}
+
+/// Each icon's SF Symbol (macOS) and Lucide icon (simulator), keyed by name.
+fn icons() -> String {
+    let map: serde_json::Map<String, serde_json::Value> = IconName::SYMBOLS
+        .iter()
+        .map(|(name, sf_symbol, lucide)| {
+            let symbols = serde_json::json!({ "sfSymbol": sf_symbol, "lucide": lucide });
+            ((*name).to_owned(), symbols)
+        })
+        .collect();
+    // A map of strings always serializes.
+    format!(
+        "{}\n",
+        serde_json::to_string_pretty(&map).unwrap_or_default()
+    )
 }
 
 /// The permission each host API needs, as a type, so the SDK and the core share one table.

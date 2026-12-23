@@ -161,145 +161,181 @@ impl From<Color> for String {
     }
 }
 
+const ICON_COUNT: usize = IconName::SYMBOLS.len();
+
+const fn icon_names() -> [&'static str; ICON_COUNT] {
+    let mut names = [""; ICON_COUNT];
+    let mut i = 0;
+    while i < ICON_COUNT {
+        names[i] = IconName::SYMBOLS[i].0;
+        i += 1;
+    }
+    names
+}
+
 /// A name from the curated icon set; each host maps it (SF Symbols on macOS, Lucide in the simulator).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(try_from = "String", into = "String")]
+#[schemars(extend("enum" = IconName::NAMES))]
 pub struct IconName(String);
 
 impl IconName {
-    pub const NAMES: &'static [&'static str] = &[
+    /// Each icon as `(name, SF Symbol, Lucide icon)`: the hosts read it from `generated/icons.json`.
+    pub const SYMBOLS: &'static [(&'static str, &'static str, &'static str)] = &[
         // Media
-        "play",
-        "pause",
-        "stop",
-        "skip-forward",
-        "skip-back",
-        "fast-forward",
-        "rewind",
-        "shuffle",
-        "repeat",
-        "volume",
-        "volume-low",
-        "volume-off",
-        "mic",
-        "mic-off",
-        "music",
-        "headphones",
-        "radio",
-        "video",
-        "camera",
-        "image",
+        ("play", "play.fill", "play"),
+        ("pause", "pause.fill", "pause"),
+        ("stop", "stop.fill", "square"),
+        ("skip-forward", "forward.end.fill", "skip-forward"),
+        ("skip-back", "backward.end.fill", "skip-back"),
+        ("fast-forward", "forward.fill", "fast-forward"),
+        ("rewind", "backward.fill", "rewind"),
+        ("shuffle", "shuffle", "shuffle"),
+        ("repeat", "repeat", "repeat"),
+        ("volume", "speaker.wave.3.fill", "volume-2"),
+        ("volume-low", "speaker.wave.1.fill", "volume-1"),
+        ("volume-off", "speaker.slash.fill", "volume-x"),
+        ("mic", "mic.fill", "mic"),
+        ("mic-off", "mic.slash.fill", "mic-off"),
+        ("music", "music.note", "audio-lines"),
+        ("headphones", "headphones", "headphones"),
+        ("radio", "radio", "radio"),
+        ("video", "video.fill", "video"),
+        ("camera", "camera.fill", "camera"),
+        ("image", "photo", "image"),
         // Time
-        "timer",
-        "clock",
-        "alarm",
-        "calendar",
-        "stopwatch",
-        "hourglass",
+        ("timer", "timer", "timer"),
+        ("clock", "clock", "clock"),
+        ("alarm", "alarm", "alarm-clock"),
+        ("calendar", "calendar", "calendar"),
+        ("stopwatch", "stopwatch", "watch"),
+        ("hourglass", "hourglass", "hourglass"),
         // Status
-        "check",
-        "check-circle",
-        "x",
-        "x-circle",
-        "alert",
-        "alert-circle",
-        "info",
-        "help",
-        "bell",
-        "bell-off",
-        "star",
-        "heart",
-        "flag",
-        "bookmark",
-        "pin",
+        ("check", "checkmark", "check"),
+        ("check-circle", "checkmark.circle.fill", "circle-check"),
+        ("x", "xmark", "x"),
+        ("x-circle", "xmark.circle.fill", "circle-x"),
+        (
+            "alert",
+            "exclamationmark.triangle.fill",
+            "triangle-exclamation-point",
+        ),
+        (
+            "alert-circle",
+            "exclamationmark.circle.fill",
+            "circle-exclamation-point",
+        ),
+        ("info", "info.circle", "info"),
+        ("help", "questionmark.circle", "circle-question-mark"),
+        ("bell", "bell.fill", "bell"),
+        ("bell-off", "bell.slash.fill", "bell-off"),
+        ("star", "star.fill", "star"),
+        ("heart", "heart.fill", "heart"),
+        ("flag", "flag.fill", "flag"),
+        ("bookmark", "bookmark.fill", "bookmark"),
+        ("pin", "pin.fill", "pin"),
         // Communication
-        "message",
-        "mail",
-        "phone",
-        "phone-off",
-        "send",
-        "at-sign",
-        "user",
-        "users",
-        "share",
+        ("message", "message.fill", "message-circle"),
+        ("mail", "envelope.fill", "mail"),
+        ("phone", "phone.fill", "phone"),
+        ("phone-off", "phone.down.fill", "phone-off"),
+        ("send", "paperplane.fill", "send"),
+        ("at-sign", "at", "at-sign"),
+        ("user", "person.fill", "user"),
+        ("users", "person.2.fill", "users"),
+        ("share", "square.and.arrow.up", "share"),
         // System
-        "battery",
-        "battery-low",
-        "battery-charging",
-        "wifi",
-        "wifi-off",
-        "bluetooth",
-        "cpu",
-        "hard-drive",
-        "monitor",
-        "laptop",
-        "keyboard",
-        "mouse",
-        "power",
-        "lock",
-        "unlock",
-        "key",
-        "shield",
-        "eye",
-        "eye-off",
-        "settings",
-        "sliders",
+        ("battery", "battery.100percent", "battery-full"),
+        ("battery-low", "battery.25percent", "battery-low"),
+        (
+            "battery-charging",
+            "battery.100percent.bolt",
+            "battery-charging",
+        ),
+        ("wifi", "wifi", "wifi"),
+        ("wifi-off", "wifi.slash", "wifi-off"),
+        (
+            "bluetooth",
+            "antenna.radiowaves.left.and.right",
+            "bluetooth",
+        ),
+        ("cpu", "cpu", "cpu"),
+        ("hard-drive", "internaldrive", "hard-drive"),
+        ("monitor", "display", "monitor"),
+        ("laptop", "laptopcomputer", "laptop"),
+        ("keyboard", "keyboard", "keyboard"),
+        ("mouse", "computermouse", "mouse"),
+        ("power", "power", "power"),
+        ("lock", "lock.fill", "lock"),
+        ("unlock", "lock.open.fill", "lock-open"),
+        ("key", "key.fill", "key"),
+        ("shield", "shield.fill", "shield"),
+        ("eye", "eye", "eye"),
+        ("eye-off", "eye.slash", "eye-off"),
+        ("settings", "gearshape.fill", "settings"),
+        ("sliders", "slider.horizontal.3", "sliders-horizontal"),
         // Weather
-        "sun",
-        "moon",
-        "cloud",
-        "cloud-rain",
-        "cloud-snow",
-        "cloud-lightning",
-        "wind",
-        "thermometer",
-        "droplet",
-        "umbrella",
+        ("sun", "sun.max.fill", "sun"),
+        ("moon", "moon.fill", "moon"),
+        ("cloud", "cloud.fill", "cloud"),
+        ("cloud-rain", "cloud.rain.fill", "cloud-rain"),
+        ("cloud-snow", "cloud.snow.fill", "cloud-snow"),
+        ("cloud-lightning", "cloud.bolt.fill", "cloud-lightning"),
+        ("wind", "wind", "wind"),
+        ("thermometer", "thermometer.medium", "thermometer"),
+        ("droplet", "drop.fill", "droplet"),
+        ("umbrella", "umbrella.fill", "umbrella"),
         // Actions and navigation
-        "plus",
-        "minus",
-        "edit",
-        "trash",
-        "copy",
-        "clipboard",
-        "download",
-        "upload",
-        "refresh",
-        "search",
-        "filter",
-        "link",
-        "external-link",
-        "home",
-        "menu",
-        "more-horizontal",
-        "chevron-up",
-        "chevron-down",
-        "chevron-left",
-        "chevron-right",
-        "arrow-up",
-        "arrow-down",
-        "arrow-left",
-        "arrow-right",
+        ("plus", "plus", "plus"),
+        ("minus", "minus", "minus"),
+        ("edit", "pencil", "pencil"),
+        ("trash", "trash", "trash"),
+        ("copy", "doc.on.doc", "copy"),
+        ("clipboard", "doc.on.clipboard", "clipboard"),
+        ("download", "arrow.down.circle", "download"),
+        ("upload", "arrow.up.circle", "upload"),
+        ("refresh", "arrow.clockwise", "refresh-cw"),
+        ("search", "magnifyingglass", "search"),
+        ("filter", "line.3.horizontal.decrease.circle", "funnel"),
+        ("link", "link", "link"),
+        ("external-link", "arrow.up.right.square", "external-link"),
+        ("home", "house.fill", "house"),
+        ("menu", "line.3.horizontal", "menu"),
+        ("more-horizontal", "ellipsis", "ellipsis"),
+        ("chevron-up", "chevron.up", "chevron-up"),
+        ("chevron-down", "chevron.down", "chevron-down"),
+        ("chevron-left", "chevron.left", "chevron-left"),
+        ("chevron-right", "chevron.right", "chevron-right"),
+        ("arrow-up", "arrow.up", "arrow-up"),
+        ("arrow-down", "arrow.down", "arrow-down"),
+        ("arrow-left", "arrow.left", "arrow-left"),
+        ("arrow-right", "arrow.right", "arrow-right"),
         // Other
-        "file",
-        "folder",
-        "globe",
-        "map-pin",
-        "navigation",
-        "zap",
-        "flame",
-        "coffee",
-        "gift",
-        "cart",
-        "dollar",
-        "code",
-        "terminal",
-        "git-branch",
-        "activity",
-        "trending-up",
-        "trending-down",
-        "bar-chart",
+        ("file", "doc", "file"),
+        ("folder", "folder.fill", "folder"),
+        ("globe", "globe", "globe"),
+        ("map-pin", "mappin.and.ellipse", "map-pin"),
+        ("navigation", "location.fill", "navigation"),
+        ("zap", "bolt.fill", "zap"),
+        ("flame", "flame.fill", "flame"),
+        ("coffee", "cup.and.saucer.fill", "coffee"),
+        ("gift", "gift.fill", "gift"),
+        ("cart", "cart.fill", "shopping-cart"),
+        ("dollar", "dollarsign.circle.fill", "circle-dollar-sign"),
+        ("code", "chevron.left.forwardslash.chevron.right", "code"),
+        ("terminal", "terminal", "terminal"),
+        ("git-branch", "arrow.triangle.branch", "git-branch"),
+        ("activity", "waveform.path.ecg", "activity"),
+        ("trending-up", "chart.line.uptrend.xyaxis", "trending-up"),
+        (
+            "trending-down",
+            "chart.line.downtrend.xyaxis",
+            "trending-down",
+        ),
+        ("bar-chart", "chart.bar.fill", "chart-column"),
     ];
+
+    pub const NAMES: &'static [&'static str] = &icon_names();
 
     pub fn parse(s: &str) -> Result<Self, String> {
         if Self::NAMES.contains(&s) {
@@ -970,8 +1006,21 @@ impl Component {
 
 #[cfg(test)]
 mod tests {
-    use super::check_length;
+    use super::{IconName, check_length, icon_names};
     use serde_json::Error;
+
+    #[test]
+    fn icon_names_are_the_first_column_of_the_symbol_table() {
+        // `NAMES` is built at compile time; run the builder once at run time too.
+        let names = icon_names();
+        assert_eq!(names.len(), IconName::SYMBOLS.len());
+        assert!(
+            names
+                .iter()
+                .zip(IconName::SYMBOLS)
+                .all(|(n, (name, _, _))| n == name)
+        );
+    }
 
     #[test]
     fn lengths_must_be_finite() {

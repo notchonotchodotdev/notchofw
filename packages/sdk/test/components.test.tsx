@@ -102,6 +102,10 @@ describe("component props are typed from the generated protocol types", () => {
     void (<DateText style="timer" countsDown="yes" />);
     // @ts-expect-error Icon needs a name
     void (<Icon />);
+    // @ts-expect-error an icon name comes from the curated set
+    void (<Icon name="nope" />);
+    // @ts-expect-error a button's icon comes from the curated set too
+    void (<Button icon="nope" accessibilityLabel="Nope" />);
     // @ts-expect-error size is a number
     void (<Icon name="x" size="big" />);
     // @ts-expect-error Image needs a src

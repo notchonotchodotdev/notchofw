@@ -1,0 +1,494 @@
+{
+  "activity": {
+    "lucide": "activity",
+    "sfSymbol": "waveform.path.ecg"
+  },
+  "alarm": {
+    "lucide": "alarm-clock",
+    "sfSymbol": "alarm"
+  },
+  "alert": {
+    "lucide": "triangle-exclamation-point",
+    "sfSymbol": "exclamationmark.triangle.fill"
+  },
+  "alert-circle": {
+    "lucide": "circle-exclamation-point",
+    "sfSymbol": "exclamationmark.circle.fill"
+  },
+  "arrow-down": {
+    "lucide": "arrow-down",
+    "sfSymbol": "arrow.down"
+  },
+  "arrow-left": {
+    "lucide": "arrow-left",
+    "sfSymbol": "arrow.left"
+  },
+  "arrow-right": {
+    "lucide": "arrow-right",
+    "sfSymbol": "arrow.right"
+  },
+  "arrow-up": {
+    "lucide": "arrow-up",
+    "sfSymbol": "arrow.up"
+  },
+  "at-sign": {
+    "lucide": "at-sign",
+    "sfSymbol": "at"
+  },
+  "bar-chart": {
+    "lucide": "chart-column",
+    "sfSymbol": "chart.bar.fill"
+  },
+  "battery": {
+    "lucide": "battery-full",
+    "sfSymbol": "battery.100percent"
+  },
+  "battery-charging": {
+    "lucide": "battery-charging",
+    "sfSymbol": "battery.100percent.bolt"
+  },
+  "battery-low": {
+    "lucide": "battery-low",
+    "sfSymbol": "battery.25percent"
+  },
+  "bell": {
+    "lucide": "bell",
+    "sfSymbol": "bell.fill"
+  },
+  "bell-off": {
+    "lucide": "bell-off",
+    "sfSymbol": "bell.slash.fill"
+  },
+  "bluetooth": {
+    "lucide": "bluetooth",
+    "sfSymbol": "antenna.radiowaves.left.and.right"
+  },
+  "bookmark": {
+    "lucide": "bookmark",
+    "sfSymbol": "bookmark.fill"
+  },
+  "calendar": {
+    "lucide": "calendar",
+    "sfSymbol": "calendar"
+  },
+  "camera": {
+    "lucide": "camera",
+    "sfSymbol": "camera.fill"
+  },
+  "cart": {
+    "lucide": "shopping-cart",
+    "sfSymbol": "cart.fill"
+  },
+  "check": {
+    "lucide": "check",
+    "sfSymbol": "checkmark"
+  },
+  "check-circle": {
+    "lucide": "circle-check",
+    "sfSymbol": "checkmark.circle.fill"
+  },
+  "chevron-down": {
+    "lucide": "chevron-down",
+    "sfSymbol": "chevron.down"
+  },
+  "chevron-left": {
+    "lucide": "chevron-left",
+    "sfSymbol": "chevron.left"
+  },
+  "chevron-right": {
+    "lucide": "chevron-right",
+    "sfSymbol": "chevron.right"
+  },
+  "chevron-up": {
+    "lucide": "chevron-up",
+    "sfSymbol": "chevron.up"
+  },
+  "clipboard": {
+    "lucide": "clipboard",
+    "sfSymbol": "doc.on.clipboard"
+  },
+  "clock": {
+    "lucide": "clock",
+    "sfSymbol": "clock"
+  },
+  "cloud": {
+    "lucide": "cloud",
+    "sfSymbol": "cloud.fill"
+  },
+  "cloud-lightning": {
+    "lucide": "cloud-lightning",
+    "sfSymbol": "cloud.bolt.fill"
+  },
+  "cloud-rain": {
+    "lucide": "cloud-rain",
+    "sfSymbol": "cloud.rain.fill"
+  },
+  "cloud-snow": {
+    "lucide": "cloud-snow",
+    "sfSymbol": "cloud.snow.fill"
+  },
+  "code": {
+    "lucide": "code",
+    "sfSymbol": "chevron.left.forwardslash.chevron.right"
+  },
+  "coffee": {
+    "lucide": "coffee",
+    "sfSymbol": "cup.and.saucer.fill"
+  },
+  "copy": {
+    "lucide": "copy",
+    "sfSymbol": "doc.on.doc"
+  },
+  "cpu": {
+    "lucide": "cpu",
+    "sfSymbol": "cpu"
+  },
+  "dollar": {
+    "lucide": "circle-dollar-sign",
+    "sfSymbol": "dollarsign.circle.fill"
+  },
+  "download": {
+    "lucide": "download",
+    "sfSymbol": "arrow.down.circle"
+  },
+  "droplet": {
+    "lucide": "droplet",
+    "sfSymbol": "drop.fill"
+  },
+  "edit": {
+    "lucide": "pencil",
+    "sfSymbol": "pencil"
+  },
+  "external-link": {
+    "lucide": "external-link",
+    "sfSymbol": "arrow.up.right.square"
+  },
+  "eye": {
+    "lucide": "eye",
+    "sfSymbol": "eye"
+  },
+  "eye-off": {
+    "lucide": "eye-off",
+    "sfSymbol": "eye.slash"
+  },
+  "fast-forward": {
+    "lucide": "fast-forward",
+    "sfSymbol": "forward.fill"
+  },
+  "file": {
+    "lucide": "file",
+    "sfSymbol": "doc"
+  },
+  "filter": {
+    "lucide": "funnel",
+    "sfSymbol": "line.3.horizontal.decrease.circle"
+  },
+  "flag": {
+    "lucide": "flag",
+    "sfSymbol": "flag.fill"
+  },
+  "flame": {
+    "lucide": "flame",
+    "sfSymbol": "flame.fill"
+  },
+  "folder": {
+    "lucide": "folder",
+    "sfSymbol": "folder.fill"
+  },
+  "gift": {
+    "lucide": "gift",
+    "sfSymbol": "gift.fill"
+  },
+  "git-branch": {
+    "lucide": "git-branch",
+    "sfSymbol": "arrow.triangle.branch"
+  },
+  "globe": {
+    "lucide": "globe",
+    "sfSymbol": "globe"
+  },
+  "hard-drive": {
+    "lucide": "hard-drive",
+    "sfSymbol": "internaldrive"
+  },
+  "headphones": {
+    "lucide": "headphones",
+    "sfSymbol": "headphones"
+  },
+  "heart": {
+    "lucide": "heart",
+    "sfSymbol": "heart.fill"
+  },
+  "help": {
+    "lucide": "circle-question-mark",
+    "sfSymbol": "questionmark.circle"
+  },
+  "home": {
+    "lucide": "house",
+    "sfSymbol": "house.fill"
+  },
+  "hourglass": {
+    "lucide": "hourglass",
+    "sfSymbol": "hourglass"
+  },
+  "image": {
+    "lucide": "image",
+    "sfSymbol": "photo"
+  },
+  "info": {
+    "lucide": "info",
+    "sfSymbol": "info.circle"
+  },
+  "key": {
+    "lucide": "key",
+    "sfSymbol": "key.fill"
+  },
+  "keyboard": {
+    "lucide": "keyboard",
+    "sfSymbol": "keyboard"
+  },
+  "laptop": {
+    "lucide": "laptop",
+    "sfSymbol": "laptopcomputer"
+  },
+  "link": {
+    "lucide": "link",
+    "sfSymbol": "link"
+  },
+  "lock": {
+    "lucide": "lock",
+    "sfSymbol": "lock.fill"
+  },
+  "mail": {
+    "lucide": "mail",
+    "sfSymbol": "envelope.fill"
+  },
+  "map-pin": {
+    "lucide": "map-pin",
+    "sfSymbol": "mappin.and.ellipse"
+  },
+  "menu": {
+    "lucide": "menu",
+    "sfSymbol": "line.3.horizontal"
+  },
+  "message": {
+    "lucide": "message-circle",
+    "sfSymbol": "message.fill"
+  },
+  "mic": {
+    "lucide": "mic",
+    "sfSymbol": "mic.fill"
+  },
+  "mic-off": {
+    "lucide": "mic-off",
+    "sfSymbol": "mic.slash.fill"
+  },
+  "minus": {
+    "lucide": "minus",
+    "sfSymbol": "minus"
+  },
+  "monitor": {
+    "lucide": "monitor",
+    "sfSymbol": "display"
+  },
+  "moon": {
+    "lucide": "moon",
+    "sfSymbol": "moon.fill"
+  },
+  "more-horizontal": {
+    "lucide": "ellipsis",
+    "sfSymbol": "ellipsis"
+  },
+  "mouse": {
+    "lucide": "mouse",
+    "sfSymbol": "computermouse"
+  },
+  "music": {
+    "lucide": "audio-lines",
+    "sfSymbol": "music.note"
+  },
+  "navigation": {
+    "lucide": "navigation",
+    "sfSymbol": "location.fill"
+  },
+  "pause": {
+    "lucide": "pause",
+    "sfSymbol": "pause.fill"
+  },
+  "phone": {
+    "lucide": "phone",
+    "sfSymbol": "phone.fill"
+  },
+  "phone-off": {
+    "lucide": "phone-off",
+    "sfSymbol": "phone.down.fill"
+  },
+  "pin": {
+    "lucide": "pin",
+    "sfSymbol": "pin.fill"
+  },
+  "play": {
+    "lucide": "play",
+    "sfSymbol": "play.fill"
+  },
+  "plus": {
+    "lucide": "plus",
+    "sfSymbol": "plus"
+  },
+  "power": {
+    "lucide": "power",
+    "sfSymbol": "power"
+  },
+  "radio": {
+    "lucide": "radio",
+    "sfSymbol": "radio"
+  },
+  "refresh": {
+    "lucide": "refresh-cw",
+    "sfSymbol": "arrow.clockwise"
+  },
+  "repeat": {
+    "lucide": "repeat",
+    "sfSymbol": "repeat"
+  },
+  "rewind": {
+    "lucide": "rewind",
+    "sfSymbol": "backward.fill"
+  },
+  "search": {
+    "lucide": "search",
+    "sfSymbol": "magnifyingglass"
+  },
+  "send": {
+    "lucide": "send",
+    "sfSymbol": "paperplane.fill"
+  },
+  "settings": {
+    "lucide": "settings",
+    "sfSymbol": "gearshape.fill"
+  },
+  "share": {
+    "lucide": "share",
+    "sfSymbol": "square.and.arrow.up"
+  },
+  "shield": {
+    "lucide": "shield",
+    "sfSymbol": "shield.fill"
+  },
+  "shuffle": {
+    "lucide": "shuffle",
+    "sfSymbol": "shuffle"
+  },
+  "skip-back": {
+    "lucide": "skip-back",
+    "sfSymbol": "backward.end.fill"
+  },
+  "skip-forward": {
+    "lucide": "skip-forward",
+    "sfSymbol": "forward.end.fill"
+  },
+  "sliders": {
+    "lucide": "sliders-horizontal",
+    "sfSymbol": "slider.horizontal.3"
+  },
+  "star": {
+    "lucide": "star",
+    "sfSymbol": "star.fill"
+  },
+  "stop": {
+    "lucide": "square",
+    "sfSymbol": "stop.fill"
+  },
+  "stopwatch": {
+    "lucide": "watch",
+    "sfSymbol": "stopwatch"
+  },
+  "sun": {
+    "lucide": "sun",
+    "sfSymbol": "sun.max.fill"
+  },
+  "terminal": {
+    "lucide": "terminal",
+    "sfSymbol": "terminal"
+  },
+  "thermometer": {
+    "lucide": "thermometer",
+    "sfSymbol": "thermometer.medium"
+  },
+  "timer": {
+    "lucide": "timer",
+    "sfSymbol": "timer"
+  },
+  "trash": {
+    "lucide": "trash",
+    "sfSymbol": "trash"
+  },
+  "trending-down": {
+    "lucide": "trending-down",
+    "sfSymbol": "chart.line.downtrend.xyaxis"
+  },
+  "trending-up": {
+    "lucide": "trending-up",
+    "sfSymbol": "chart.line.uptrend.xyaxis"
+  },
+  "umbrella": {
+    "lucide": "umbrella",
+    "sfSymbol": "umbrella.fill"
+  },
+  "unlock": {
+    "lucide": "lock-open",
+    "sfSymbol": "lock.open.fill"
+  },
+  "upload": {
+    "lucide": "upload",
+    "sfSymbol": "arrow.up.circle"
+  },
+  "user": {
+    "lucide": "user",
+    "sfSymbol": "person.fill"
+  },
+  "users": {
+    "lucide": "users",
+    "sfSymbol": "person.2.fill"
+  },
+  "video": {
+    "lucide": "video",
+    "sfSymbol": "video.fill"
+  },
+  "volume": {
+    "lucide": "volume-2",
+    "sfSymbol": "speaker.wave.3.fill"
+  },
+  "volume-low": {
+    "lucide": "volume-1",
+    "sfSymbol": "speaker.wave.1.fill"
+  },
+  "volume-off": {
+    "lucide": "volume-x",
+    "sfSymbol": "speaker.slash.fill"
+  },
+  "wifi": {
+    "lucide": "wifi",
+    "sfSymbol": "wifi"
+  },
+  "wifi-off": {
+    "lucide": "wifi-off",
+    "sfSymbol": "wifi.slash"
+  },
+  "wind": {
+    "lucide": "wind",
+    "sfSymbol": "wind"
+  },
+  "x": {
+    "lucide": "x",
+    "sfSymbol": "xmark"
+  },
+  "x-circle": {
+    "lucide": "circle-x",
+    "sfSymbol": "xmark.circle.fill"
+  },
+  "zap": {
+    "lucide": "zap",
+    "sfSymbol": "bolt.fill"
+  }
+}

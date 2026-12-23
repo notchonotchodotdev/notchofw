@@ -6,6 +6,7 @@ use std::fs;
 use std::path::Path;
 
 use notcho_protocol::codegen;
+use notcho_protocol::component::IconName;
 use serde_json::Value;
 
 #[test]
@@ -190,4 +191,50 @@ fn typescript_has_the_bridge_types_and_the_permission_table() {
     ] {
         assert!(ts.contains(entry), "`{entry}` missing");
     }
+}
+
+#[test]
+fn icon_name_is_a_union_of_the_curated_names() {
+    let ts = file("ts/protocol.ts");
+    let decl = ts
+        .lines()
+        .find(|line| line.starts_with("export type IconName = "))
+        .expect("IconName declared");
+    let union: Vec<String> = IconName::NAMES.iter().map(|n| format!("\"{n}\"")).collect();
+    assert_eq!(
+        decl,
+        format!("export type IconName = {};", union.join(" | "))
+    );
+}
+
+#[test]
+fn the_icon_map_names_both_symbols_for_exactly_the_curated_names() {
+    let icons = schema("icons.json");
+    let icons = icons.as_object().expect("an object keyed by icon name");
+    let mut mapped: Vec<&str> = icons.keys().map(String::as_str).collect();
+    let mut names = IconName::NAMES.to_vec();
+    mapped.sort_unstable();
+    names.sort_unstable();
+    assert_eq!(mapped, names, "every name maps, and nothing else does");
+    for (name, symbols) in icons {
+        let symbols = symbols.as_object().expect("an object");
+        let mut sides: Vec<&str> = symbols.keys().map(String::as_str).collect();
+        sides.sort_unstable();
+        assert_eq!(sides, ["lucide", "sfSymbol"], "{name}");
+        for side in symbols.values() {
+            assert!(
+                side.as_str().is_some_and(|s| !s.is_empty()),
+                "{name}: {side}"
+            );
+        }
+    }
+}
+
+#[test]
+fn the_tree_schema_lists_the_icon_names() {
+    let s = schema("schema/node.schema.json");
+    assert_eq!(
+        s["$defs"]["IconName"]["enum"],
+        serde_json::json!(IconName::NAMES)
+    );
 }

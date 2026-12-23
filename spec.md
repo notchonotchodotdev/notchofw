@@ -498,7 +498,7 @@ Components are defined once in `notcho-protocol` as a Rust enum of typed props. 
 
 Adding a component means adding one enum variant and one renderer entry per host.
 
-The generated files are committed under `crates/notcho-protocol/generated/`: `ts/protocol.ts` (every wire, tree, component and manifest type, in one file) and `schema/{manifest,node}.schema.json`. A field that may be left out is optional in TypeScript (`key?: string`), not `T | null`; `null` appears only where it is a value (`notch: Rect | null`, an emptied slot). `bun run format` regenerates them, and `bun run check` fails when they no longer match the Rust types. They are excluded from coverage and lint, but the TypeScript is typechecked.
+The generated files are committed under `crates/notcho-protocol/generated/`: `ts/protocol.ts` (every wire, tree, component and manifest type, in one file), `schema/{manifest,node}.schema.json` and `icons.json` (each icon's SF Symbol and Lucide name, §10.5). A field that may be left out is optional in TypeScript (`key?: string`), not `T | null`; `null` appears only where it is a value (`notch: Rect | null`, an emptied slot). `bun run format` regenerates them, and `bun run check` fails when they no longer match the Rust types. They are excluded from coverage and lint, but the TypeScript is typechecked.
 
 ### 10.5 Components (1.0)
 
@@ -539,7 +539,7 @@ Rules for specific components:
 - **`DateText`** is redrawn by the host, with no plugin renders. `clock` shows the current time (no `date` needed). `time` shows `date`'s time of day. `timer` counts to or from `date` and stops at zero when `countsDown` is true. `relative` shows "in 5 min" or "3 min ago". Formatting follows the system locale. Display updates are aligned to wall-clock second boundaries.
 - **Controlled inputs** (`Slider`, `TextField`, `Toggle`). While the user interacts, the host owns the value. Prop updates are applied only if their revision is newer than the last local event. `Toggle` flips immediately and reconciles. `Slider.onChange` is throttled to 30/s on the trailing edge. `onCommit` always fires at the end of a drag. `TextField` sends no `onChange` during IME composition.
 - **`Image.src`** is either a relative path inside the package (no `..`, no absolute paths) or an `https:` URL allowed by `network`. Remote images are fetched by the core's network service, never by the renderer. PNG, JPEG, GIF (first frame) and WebP only; no SVG. Decoded size is capped at 4096 × 4096 px.
-- **Icons** come from a curated set of about 100 kebab-case names (`IconName::NAMES` in `notcho-protocol`). Each maps to an SF Symbol on macOS and to Lucide (ISC licence) in the simulator.
+- **Icons** come from a curated set of about 100 kebab-case names (`IconName::SYMBOLS` in `notcho-protocol`). Each maps to an SF Symbol on macOS and to Lucide (ISC licence) in the simulator; both hosts read the mapping from the generated `icons.json`. In TypeScript `IconName` is a union of the names, so an unknown icon fails to compile.
 - **Colours**: semantic names map to system colours, or a hex value in `#RGB`, `#RRGGBB` or `#RRGGBBAA`. The notch is always black and always uses the dark appearance, whatever the system setting.
 - **Compact slots** are at most the notch height tall; overflowing content is clipped.
 
