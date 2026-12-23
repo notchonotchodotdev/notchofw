@@ -135,16 +135,22 @@ function reconcile(parent: Instance, child: Child, where: string, ids: HandlerId
   const next = new Map<string, Instance>();
   const nodes: Node[] = [];
   // A loop, not flatMap: each level of the tree costs stack, and the sandbox's holds about 500 frames (§13.2).
-  for (const [at, leaf] of flatten(child)) {
-    if (typeof leaf !== "object") {
-      throw new Error(`The text ${JSON.stringify(leaf)} in <${where}> must be inside <Text>, e.g. <Text>${leaf}</Text>.`);
+  try {
+    for (const [at, leaf] of flatten(child)) {
+      if (typeof leaf !== "object") {
+        throw new Error(`The text ${JSON.stringify(leaf)} in <${where}> must be inside <Text>, e.g. <Text>${leaf}</Text>.`);
+      }
+      let id = leaf.key === undefined ? `#${at}` : `.${leaf.key}`;
+      if (next.has(id)) id = `#${at}`; // a duplicate key (which the core reports, §10.2) falls back to the position
+      const old = parent.children.get(id);
+      const instance = old?.type === leaf.type ? old : mount(leaf.type, parent.root);
+      next.set(id, instance);
+      nodes.push(...renderElement(instance, leaf, ids));
     }
-    let id = leaf.key === undefined ? `#${at}` : `.${leaf.key}`;
-    if (next.has(id)) id = `#${at}`; // a duplicate key (which the core reports, §10.2) falls back to the position
-    const old = parent.children.get(id);
-    const instance = old?.type === leaf.type ? old : mount(leaf.type, parent.root);
-    next.set(id, instance);
-    nodes.push(...renderElement(instance, leaf, ids));
+  } catch (error) {
+    // The old children stay; the ones mounted for this failed pass would be out of reach of unmount, leaking their subscriptions.
+    for (const [id, instance] of next) if (parent.children.get(id) !== instance) unmount(instance);
+    throw error;
   }
   for (const [id, old] of parent.children) if (next.get(id) !== old) unmount(old);
   parent.children = next;
@@ -155,6 +161,7 @@ function renderElement(instance: Instance, element: Element, ids: HandlerIds): N
   if (typeof element.type === "string") return [hostNode(instance, element.type, element, ids)];
   const render = element.type as (props: unknown) => Child;
   current = { instance, cursor: 0 };
+  instance.pending.length = 0; // effects a failed render queued; this render queues them again
   let output: Child;
   try {
     output = render(element.props);

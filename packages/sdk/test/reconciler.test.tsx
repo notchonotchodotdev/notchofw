@@ -210,3 +210,46 @@ describe("Root", () => {
     expect(seen[0]?.mounted).toBe(false);
   });
 });
+
+describe("a render that throws", () => {
+  const Bad = () => {
+    throw new Error("bad");
+  };
+
+  it("unmounts the instances it mounted, so nothing outside the tree keeps them", () => {
+    const { state, render } = slot(null);
+    render();
+    seen.length = 0;
+    state.view = (
+      <Stack>
+        <Counter key="k" label="a" />
+        <Counter label="b" />
+        <Bad />
+      </Stack>
+    );
+    for (let i = 0; i < 3; i++) expect(render).toThrow("bad");
+    expect(seen).toHaveLength(6);
+    expect(seen.every((instance) => !instance.mounted)).toBe(true);
+  });
+
+  it("keeps the instances it had before, with their state", () => {
+    const { state, root, render } = slot(
+      <Stack>
+        <Counter key="k" label="a" />
+      </Stack>,
+    );
+    seen.length = 0;
+    expect(render()).toEqual([`a:${created}`]);
+    const kept = seen[0];
+    state.view = (
+      <Stack>
+        <Counter key="k" label="a" />
+        <Bad />
+      </Stack>
+    );
+    expect(render).toThrow("bad");
+    expect(kept?.mounted).toBe(true);
+    root.unmount();
+    expect(kept?.mounted).toBe(false);
+  });
+});

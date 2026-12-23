@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
-import { Text } from "../src/components.ts";
+import { Stack, Text } from "../src/components.ts";
 import type { Node } from "../src/protocol.ts";
 import { Root } from "../src/reconciler.ts";
 import { store, useStore } from "../src/stores.ts";
@@ -140,5 +140,34 @@ describe("useStore", () => {
       return null;
     }
     expect(() => new Root(Setter, ids).render()).toThrow("Setter set state while it rendered.");
+  });
+});
+
+describe("useStore after a render that throws", () => {
+  it("leaves no listener behind once the root unmounts", () => {
+    const source = store(0);
+    let listeners = 0;
+    const subscribe = source.subscribe;
+    source.subscribe = (listener) => {
+      listeners++;
+      const unsubscribe = subscribe(listener);
+      return () => {
+        listeners--;
+        unsubscribe();
+      };
+    };
+    const state = { boom: false };
+    const Reader = () => <Text value={String(useStore(source))} />;
+    const Bad = () => {
+      if (state.boom) throw new Error("bad");
+      return null;
+    };
+    const root = new Root(() => (state.boom ? <Stack>{[<Reader key="k" />, <Bad key="b" />]}</Stack> : null), ids);
+    root.render();
+    state.boom = true;
+    for (let i = 0; i < 5; i++) expect(() => root.render()).toThrow("bad");
+    expect(listeners).toBe(0);
+    root.unmount();
+    expect(listeners).toBe(0);
   });
 });

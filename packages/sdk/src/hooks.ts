@@ -31,8 +31,8 @@ export function useEffect(effect: () => unknown, deps?: Deps): void {
     return slot;
   });
   if (!changed(state.deps, deps)) return;
-  state.deps = deps;
   state.instance.pending.push(() => {
+    state.deps = deps; // only once it runs: a render that throws never runs its effects
     state.cleanup?.();
     const cleanup = effect();
     state.cleanup = typeof cleanup === "function" ? (cleanup as () => void) : undefined;

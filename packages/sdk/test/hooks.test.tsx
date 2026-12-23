@@ -83,6 +83,61 @@ describe("useState", () => {
 });
 
 describe("useEffect", () => {
+  it("still runs an effect whose render was thrown away by a sibling", () => {
+    const ran: number[] = [];
+    const state = { dep: 1, boom: false };
+    function Effect() {
+      useEffect(() => {
+        ran.push(state.dep);
+      }, [state.dep]);
+      return null;
+    }
+    function Bad() {
+      if (state.boom) throw new Error("bad");
+      return null;
+    }
+    const root = new Root(
+      () => (
+        <Stack>
+          <Effect />
+          <Bad />
+        </Stack>
+      ),
+      ids,
+    );
+    root.render();
+    Object.assign(state, { dep: 2, boom: true });
+    expect(() => root.render()).toThrow("bad");
+    state.boom = false;
+    root.render();
+    root.render();
+    expect(ran).toEqual([1, 2]);
+  });
+
+  it("runs once, not once per try, when its own child threw first", () => {
+    const ran: number[] = [];
+    const state = { boom: true };
+    function Bad() {
+      if (state.boom) throw new Error("bad");
+      return null;
+    }
+    function Effect() {
+      useEffect(() => {
+        ran.push(1);
+      }, []);
+      return (
+        <Stack>
+          <Bad />
+        </Stack>
+      );
+    }
+    const root = new Root(Effect, ids);
+    expect(() => root.render()).toThrow("bad");
+    state.boom = false;
+    root.render();
+    expect(ran).toEqual([1]);
+  });
+
   it("runs after the render, children first, and again only when deps change", () => {
     const log: string[] = [];
     function Child({ dep }: { dep: number }) {
