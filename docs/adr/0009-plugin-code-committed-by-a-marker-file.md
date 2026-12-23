@@ -17,7 +17,7 @@ We will keep each installed version in a numbered folder, `<root>/<id>/code/<n>/
 3. commits by replacing `current` with the shared atomic write (temp file, fsync, rename), the one step that switches versions;
 4. removes the old folder, best effort.
 
-A failure in step 2 or 3 removes the new folder and leaves `current` as it was. The grants are stored only after the commit.
+A failure in step 2 or 3 removes the new folder and leaves `current` as it was. The grants are stored before step 1 and put back if the replace fails (see the amendment below).
 
 ## Alternatives considered
 
@@ -41,3 +41,9 @@ Uninstalling deletes `<root>/<id>/`, code and storage, and that must be all or n
 4. deletes `<root>/.removed/<id>/`, best effort.
 
 `.removed` can't be a plugin id (it has an empty segment), so it never collides with a plugin's folder, and it has no `code/current`, so it is never read as an installed plugin. The grants are revoked only after the rename.
+
+## Amendment: grants stored before the commit (NOT-272, T-1819)
+
+Storing the grants after the commit let a registry that couldn't be saved (a full disk) leave the new code with the old grants, so a grant the user took away in the update prompt stayed. The install now stores the registry entry with the new grants first, then replaces the code; if the replace fails, the old grants (or, for a new plugin, no entry) are stored again. A registry that can't be saved fails the install before any code changes.
+
+If putting the grants back fails too, or the app crashes between the two writes, the stored grants are the user's latest answer while the old code stays. That is the safe side: every call is still checked against the old code's declared permissions, and a new plugin's entry without code is dropped at the next load.

@@ -139,9 +139,15 @@ impl KvStore for FlakyStore {
 struct Files {
     inner: MemoryPluginFiles,
     stores: Mutex<BTreeMap<String, Arc<FlakyStore>>>,
+    /// Runs as a copy starts.
+    on_replace: Mutex<Option<Box<dyn Fn() + Send>>>,
 }
 
 impl Files {
+    fn fail_with(&self, run: impl Fn() + Send + 'static) {
+        *lock(&self.on_replace) = Some(Box::new(run));
+    }
+
     fn flaky(&self, id: &str) -> Arc<FlakyStore> {
         lock(&self.stores).entry(id.to_owned()).or_default().clone()
     }
@@ -149,6 +155,9 @@ impl Files {
 
 impl PluginFiles for Files {
     fn replace(&self, id: &str, package: &Package) -> std::io::Result<()> {
+        if let Some(run) = &*lock(&self.on_replace) {
+            run();
+        }
         self.inner.replace(id, package)
     }
 
@@ -842,6 +851,68 @@ fn an_install_the_registry_cannot_save_is_an_error() {
         "{error:?}"
     );
     assert!(!rig.running(ID));
+    assert!(!rig.installed(ID), "no code without its grants stored");
+}
+
+impl Rig {
+    fn stored_grants(&self, id: &str) -> Option<Vec<Permission>> {
+        let entry = self.manager.registry().get(id)?;
+        Some(entry.granted.clone())
+    }
+}
+
+#[test]
+fn an_update_the_registry_cannot_save_keeps_the_old_code_and_grants() {
+    let mut rig = rig(&[(ID, &["storage"], true)], []);
+    *lock(&rig.registry_store.unwritable) = true;
+    let request = rig.ask(&manifest(ID, "2.0.0", &["storage"]));
+    assert!(rig.decide(request, &[]).is_err());
+    assert_eq!(rig.files.inner.get(ID).unwrap().code, bundle("1.0.0"));
+    assert_eq!(rig.permissions.granted(ID), [Storage]);
+    assert_eq!(rig.stored_grants(ID), Some(vec![Storage]));
+}
+
+#[test]
+fn an_update_that_cannot_be_copied_keeps_the_old_grants_stored() {
+    let mut rig = rig(&[(ID, &["storage"], true)], []);
+    rig.files.inner.set_full(true);
+    let request = rig.ask(&manifest(ID, "2.0.0", &["storage"]));
+    let error = rig.decide(request, &[]).unwrap_err();
+    assert!(
+        matches!(error, ManagerError::Install(InstallError::Copy { .. })),
+        "{error:?}"
+    );
+    assert_eq!(rig.files.inner.get(ID).unwrap().code, bundle("1.0.0"));
+    assert_eq!(rig.permissions.granted(ID), [Storage]);
+    assert_eq!(rig.stored_grants(ID), Some(vec![Storage]), "put back");
+}
+
+#[test]
+fn an_install_that_cannot_be_copied_leaves_no_registry_entry() {
+    let mut rig = rig(&[], []);
+    rig.files.inner.set_full(true);
+    let request = rig.ask(&manifest(ID, "1.0.0", &[]));
+    assert!(rig.decide(request, &[]).is_err());
+    assert_eq!(rig.entry(ID), None);
+    assert!(rig.logged(Level::Error).is_empty());
+}
+
+#[test]
+fn a_registry_that_cannot_be_put_back_is_logged() {
+    let mut rig = rig(&[], []);
+    rig.files.inner.set_full(true);
+    let request = rig.ask(&manifest(ID, "1.0.0", &[]));
+    let registry_store = Arc::clone(&rig.registry_store);
+    // Fail the put-back only: the copy, after the first save, makes the store unwritable.
+    rig.files
+        .fail_with(move || *lock(&registry_store.unwritable) = true);
+    assert!(rig.decide(request, &[]).is_err());
+    assert_eq!(
+        rig.logged(Level::Error).len(),
+        1,
+        "{:?}",
+        rig.logged(Level::Error)
+    );
 }
 
 #[test]

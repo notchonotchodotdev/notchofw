@@ -181,13 +181,16 @@ impl Installer {
         Ok(())
     }
 
-    /// Completes the install `decision` answers: copies the code, then stores the grants.
-    pub fn decide(
+    /// Completes the install `decision` answers: `record`s the plugin's grants, copies the code,
+    /// then applies the grants. A failed `record` copies nothing; after a failed copy the caller
+    /// puts back what it recorded (spec §12.3).
+    pub fn decide<E: From<InstallError>>(
         &mut self,
         decision: PermissionDecision,
         permissions: &mut Permissions,
         now: Duration,
-    ) -> Result<Installed, InstallError> {
+        record: impl FnOnce(&str, &[Permission]) -> Result<(), E>,
+    ) -> Result<Installed, E> {
         let request_id = decision.request_id;
         let answer = self
             .requests
@@ -203,7 +206,12 @@ impl Installer {
             .remove(&request_id.0)
             .expect("every open request was asked")
             .install;
-        let copied = self.files.replace(&answer.plugin, &package);
+        let copied = record(&answer.plugin, &answer.granted).and_then(|()| {
+            self.files.replace(&answer.plugin, &package).map_err(|e| {
+                let (plugin, reason) = (answer.plugin.clone(), e.to_string());
+                InstallError::Copy { plugin, reason }.into()
+            })
+        });
         if copied.is_ok() {
             let now_installed = Previous {
                 version: manifest.version().clone(),
@@ -215,10 +223,7 @@ impl Installer {
                 .for_each(|install| install.previous = Some(now_installed.clone()));
         }
         self.ask_next(&answer.plugin, now);
-        copied.map_err(|e| InstallError::Copy {
-            plugin: answer.plugin.clone(),
-            reason: e.to_string(),
-        })?;
+        copied?;
         permissions.set_grants(&answer.plugin, answer.granted.clone());
         Ok(Installed {
             plugin: answer.plugin,

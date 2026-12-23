@@ -140,6 +140,7 @@ impl Setup {
             },
             &mut self.permissions,
             now,
+            |_, _| Ok::<_, InstallError>(()),
         )
     }
 
@@ -659,7 +660,9 @@ fn an_installed_manifest_that_cannot_be_read_refuses_the_update() {
         granted: vec![],
     };
     installer
-        .decide(decision, &mut Permissions::default(), min(0))
+        .decide(decision, &mut Permissions::default(), min(0), |_, _| {
+            Ok::<_, InstallError>(())
+        })
         .unwrap();
     let manifest = root.join(ID).join("code").join("1").join("notcho.json");
     std::fs::remove_file(&manifest).unwrap();

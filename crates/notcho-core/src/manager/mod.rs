@@ -244,12 +244,31 @@ impl Manager {
         now: Duration,
         timers: &dyn Scheduler,
     ) -> Result<(Installed, Vec<Effect>), ManagerError> {
-        let installed = self.installer.decide(decision, permissions, now);
+        // The grants are stored before the code is committed, and put back if the copy fails, so
+        // code and grants change together (§12.3).
+        let registry = &mut self.registry;
+        let mut recorded = None;
+        let installed = self
+            .installer
+            .decide(decision, permissions, now, |id, granted| {
+                let before = registry.get(id).map(|entry| entry.granted.clone());
+                registry.add(id, granted.to_vec())?;
+                recorded = Some((id.to_owned(), before));
+                Ok::<_, ManagerError>(())
+            });
         // Deciding asks the next install of the same plugin that waited, if any.
         self.arm_prompt_timer(now, timers);
-        let installed = installed?;
+        let installed = match installed {
+            Ok(installed) => installed,
+            Err(e) => {
+                if let Some((id, before)) = recorded {
+                    self.put_back(&id, before);
+                }
+                return Err(e);
+            }
+        };
         let id = installed.plugin.as_str();
-        let enabled = self.registry.add(id, installed.granted.clone())?.enabled;
+        let enabled = self.registry.get(id).is_some_and(|entry| entry.enabled);
         let effects = if enabled {
             self.restart(id, timers)
         } else {
@@ -451,6 +470,20 @@ impl Manager {
             settled.push(effect);
         }
         settled
+    }
+
+    /// Puts back the grants stored for `plugin` before an install whose copy failed, or drops
+    /// the entry of a new one. If that can't be saved, the stored grants are the user's latest
+    /// answer, still checked against the old code's declared permissions (ADR 0009).
+    fn put_back(&mut self, plugin: &str, granted: Option<Vec<Permission>>) {
+        let restored = match granted {
+            Some(granted) => self.registry.add(plugin, granted).map(|_| ()),
+            None => self.registry.remove(plugin),
+        };
+        if let Err(e) = restored {
+            let message = format!("the failed install couldn't be undone in the registry: {e}");
+            self.log(Level::Error, plugin, &message);
+        }
     }
 
     /// Drops an uninstalled plugin's registry entry. If that can't be saved, the next load drops
