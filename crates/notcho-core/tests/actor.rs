@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use notcho_core::actor::{Core, Input, Logic, Ports, Rejected};
 use notcho_core::clock::{Clock, SystemClock, VirtualClock};
-use notcho_core::host::{HostCall, HostNotice, RecordingHost, Severity};
+use notcho_core::host::{HostCall, HostNotice, RecordingHost, Severity, Url};
 use notcho_core::log::{CapturingLogger, Level};
 use notcho_core::scheduler::{ClockScheduler, Scheduler, TimerId};
 use notcho_protocol::event::{
@@ -409,7 +409,7 @@ fn every_call() -> Vec<HostCall> {
         }),
         ReadText(RequestId(1)),
         WriteText("t".to_owned()),
-        Open("https://notchonotcho.dev".to_owned()),
+        Open(Url::parse("https://notchonotcho.dev").unwrap()),
         Prompt(PermissionRequest {
             id: RequestId(2),
             plugin: "p".to_owned(),

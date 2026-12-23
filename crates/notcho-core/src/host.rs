@@ -7,6 +7,8 @@ use notcho_protocol::event::RequestId;
 use notcho_protocol::frame::{RenderFrame, StateFrame};
 use notcho_protocol::permission::PermissionRequest;
 
+pub use crate::services::open_url::Url;
+
 pub trait Presenter: Send + Sync {
     fn apply_state(&self, frame: StateFrame);
     fn render(&self, frame: RenderFrame);
@@ -19,8 +21,7 @@ pub trait ClipboardPort: Send + Sync {
 }
 
 pub trait UrlOpener: Send + Sync {
-    // shortcut: a plain string until the openUrl service (T-905) adds the checked `Url` type.
-    fn open(&self, url: String);
+    fn open(&self, url: Url);
 }
 
 pub trait PermissionPrompter: Send + Sync {
@@ -58,7 +59,7 @@ pub enum HostCall {
     Render(RenderFrame),
     ReadText(RequestId),
     WriteText(String),
-    Open(String),
+    Open(Url),
     Prompt(PermissionRequest),
     Dismiss(RequestId),
     Notify(HostNotice),
@@ -124,7 +125,7 @@ impl ClipboardPort for RecordingHost {
 }
 
 impl UrlOpener for RecordingHost {
-    fn open(&self, url: String) {
+    fn open(&self, url: Url) {
         self.record(HostCall::Open(url));
     }
 }

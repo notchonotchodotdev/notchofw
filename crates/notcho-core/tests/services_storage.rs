@@ -12,8 +12,9 @@ use notcho_core::kv::{Entries, KvError, KvStore};
 use notcho_core::log::{CapturedRecord, CapturingLogger, Level};
 use notcho_core::permissions::Permissions;
 use notcho_core::scheduler::{ClockScheduler, Scheduler, TimerId};
+use notcho_core::services::clipboard::Clipboard;
 use notcho_core::services::storage::{FLUSH_DELAY, MAX_KEY_LENGTH, QUOTA_BYTES, Storage};
-use notcho_core::services::{Plugin, serve};
+use notcho_core::services::{Plugin, Served, serve};
 use notcho_protocol::bridge::{
     HostApi, HostCall, HostError, HostErrorName, HostOutcome, HostReply, StorageEntry,
 };
@@ -113,9 +114,11 @@ impl World {
             call,
             plugin,
             &self.permissions,
+            &mut Clipboard::default(),
             self.clock.monotonic(),
             &self.timers,
         )
+        .map(only_reply)
     }
 
     /// The outcome of a call this service serves: `Ok(value)` or the error's name.
@@ -152,6 +155,12 @@ impl World {
     fn errors(&self) -> Vec<CapturedRecord> {
         self.logger.records()
     }
+}
+
+/// A storage call's reply; storage never calls a host port.
+fn only_reply(served: Served) -> HostReply {
+    assert_eq!(served.effect, None);
+    served.reply.expect("storage replies at once")
 }
 
 fn stored(pairs: &[(&str, Value)]) -> Entries {
@@ -518,9 +527,11 @@ fn serve_as(
         call,
         plugin,
         &world.permissions,
+        &mut Clipboard::default(),
         Duration::ZERO,
         &world.timers,
     )
+    .map(only_reply)
 }
 
 fn error_name(reply: Option<HostReply>) -> HostErrorName {

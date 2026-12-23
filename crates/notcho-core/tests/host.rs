@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use notcho_core::host::{
     ClipboardPort, HostCall, HostNotice, Notifier, PermissionPrompter, Presenter, RecordingHost,
-    Severity, UrlOpener,
+    Severity, Url, UrlOpener,
 };
 use notcho_protocol::event::{HostEvent, RequestId};
 use notcho_protocol::frame::{Animation, RenderFrame, Seq, StateFrame};
@@ -69,7 +69,7 @@ fn the_fake_records_calls_across_ports_in_order() {
     notifier.notify(notice());
     clipboard.read_text(RequestId(3));
     presenter.render(render_frame());
-    opener.open("https://notchonotcho.dev".to_owned());
+    opener.open(Url::parse("https://notchonotcho.dev").unwrap());
     prompter.prompt(prompt());
     prompter.dismiss(RequestId(9));
 
@@ -81,7 +81,7 @@ fn the_fake_records_calls_across_ports_in_order() {
             HostCall::Notify(notice()),
             HostCall::ReadText(RequestId(3)),
             HostCall::Render(render_frame()),
-            HostCall::Open("https://notchonotcho.dev".to_owned()),
+            HostCall::Open(Url::parse("https://notchonotcho.dev").unwrap()),
             HostCall::Prompt(prompt()),
             HostCall::Dismiss(RequestId(9)),
         ]

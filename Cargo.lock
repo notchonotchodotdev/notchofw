@@ -564,6 +564,7 @@ dependencies = [
  "tempfile",
  "tracing",
  "unicode-normalization",
+ "url",
  "windows-sys",
  "zip",
 ]
