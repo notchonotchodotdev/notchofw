@@ -9,6 +9,7 @@ pub mod ids;
 mod inbox;
 pub mod kv;
 pub mod log;
+pub mod package;
 pub mod scheduler;
 pub mod settings;
 pub mod state;

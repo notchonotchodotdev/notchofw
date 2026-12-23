@@ -731,7 +731,8 @@ Archive rules, checked by the core on install:
 
 - ≤ 20 MB compressed, ≤ 50 MB uncompressed, ≤ 500 entries, compression ratio ≤ 100:1 per entry.
 - No absolute paths, no `..`, no symlinks, no nested archives, no duplicate names, including after case folding and Unicode NFC normalisation.
-- Only the files above. Anything else rejects the package.
+- Only the files above; `assets/` may hold subfolders and PNG, JPEG, GIF and WebP images (by extension, §10.5). Anything else rejects the package.
+- Entries are stored or deflated; no encrypted entries. Paths are portable: no `\`, `:`, control characters, or empty, `.` or `..` segments. A nested archive is recognised by its signature, whatever its name. Each entry is read to at most its declared size, and one that isn't that size rejects the package (ADR 0008).
 
 ### 12.2 Manifest (`notcho.json`, schema v1)
 
