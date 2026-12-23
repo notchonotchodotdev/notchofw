@@ -41,10 +41,17 @@ impl Ran {
     }
 }
 
-/// Runs a session on `messages`, one per line, then the end of input.
+const HELLO: &str = r#"{"v":1,"type":"hello","payload":{"versions":[1]}}"#;
+
+/// Runs a session on `messages`, one per line, after a `hello`, then the end of input. What the
+/// `hello` gets back (its answer and the first state frame) is left out of `out`.
 fn run_with(messages: &[Json], engine: impl Engine) -> Ran {
     let input: String = messages.iter().map(|m| format!("{m}\n")).collect();
-    run_text(&input, engine)
+    let mut ran = run_text(&format!("{HELLO}\n{input}"), engine);
+    let greeting: Vec<Json> = ran.out.drain(..2).collect();
+    assert_eq!(greeting[0]["type"], "hello");
+    assert_eq!(greeting[1]["type"], "state.frame");
+    ran
 }
 
 fn run_text(input: &str, engine: impl Engine) -> Ran {
@@ -83,6 +90,17 @@ fn manifest(id: &str, permissions: &[&str]) -> Json {
         "engines": { "notcho": "^1.0.0" },
         "permissions": permissions,
     })
+}
+
+/// A `dev.load` of a plugin of `category` and `presentation` (§12.2).
+fn load_as(id: &str, plugin: &str, category: &str, presentation: &str, bundle: &str) -> Json {
+    let mut manifest = manifest(plugin, &[]);
+    manifest["category"] = json!(category);
+    manifest["presentation"] = json!(presentation);
+    if category == "alert" {
+        manifest["permissions"] = json!(["notch.alert"]);
+    }
+    json!({ "v": 1, "id": id, "type": "dev.load", "payload": { "manifest": manifest, "bundle": bundle } })
 }
 
 fn load(id: &str, plugin: &str, bundle: &str) -> Json {
@@ -238,7 +256,8 @@ fn a_load_streams_the_first_frame_then_answers() {
         json!({ "plugin": "dev.notcho.counter", "version": "1.2.3" })
     );
     let frame = ran.of("render.frame")[0];
-    assert_eq!(frame["payload"]["seq"], 1);
+    // The hello's state frame was the first.
+    assert_eq!(frame["payload"]["seq"], 2);
     assert_eq!(frame["payload"]["plugin"], "dev.notcho.counter");
     assert_eq!(frame["payload"]["revision"], 1);
     assert_eq!(label(frame), "pressed 0");
@@ -349,7 +368,7 @@ fn a_ui_event_runs_its_handler_and_answers_once_the_plugin_has_settled() {
     );
     let frames = ran.of("render.frame");
     assert_eq!(label(frames[1]), "pressed 1");
-    assert_eq!(frames[1]["payload"]["seq"], 2);
+    assert_eq!(frames[1]["payload"]["seq"], 3);
     assert_eq!(ran.out[4]["id"], "p");
 }
 
@@ -446,10 +465,10 @@ fn a_failing_timer_is_a_plugin_error() {
 }
 
 #[test]
-fn host_calls_are_refused_until_the_services_exist() {
-    let bundle = r#"export default { onLoad(host) { return host.call("notch.setActive", true).catch((e) => console.log(e.name)); } };"#;
+fn notch_calls_are_served_by_the_core() {
+    let bundle = r#"export default { onLoad(host) { return host.call("notch.setActive", true).then((v) => console.log(`${v}`)); } };"#;
     let ran = run(&[load("a", "dev.notcho.calls", bundle)]);
-    assert_eq!(ran.of("plugin.log")[0]["payload"]["message"], "TypeError");
+    assert_eq!(ran.of("plugin.log")[0]["payload"]["message"], "null");
 }
 
 #[test]
@@ -473,7 +492,7 @@ fn blank_lines_and_crlf_endings_are_accepted() {
         "\n\r\n{\"v\":1,\"type\":\"hello\",\"payload\":{\"versions\":[1]}}\r\n",
         quickjs,
     );
-    assert_eq!(ran.types(), ["hello"]);
+    assert_eq!(ran.types(), ["hello", "state.frame"]);
 }
 
 #[test]
@@ -482,11 +501,11 @@ fn every_job_error_reads_as_a_plugin_error() {
         (JobError::Threw("Error: x".into()), "Error: x"),
         (JobError::NoDefaultExport, "no default export"),
         (JobError::NotAPluginDefinition, "isn't a plugin definition"),
-        (JobError::Unsettled, "never settled"),
+        (JobError::Unsettled, "didn't settle"),
         (JobError::Interrupted, "50 ms"),
         (JobError::OutOfMemory, "out of memory"),
         (JobError::Panicked, "a bug in Notcho"),
-        (JobError::Crashed, "has stopped"),
+        (JobError::Crashed, "had stopped"),
     ];
     for (error, text) in cases {
         let fake = FakeEngine::new([Ok(Json::Null), Err(error)]);
@@ -624,7 +643,7 @@ const frame = (label) => ({ revision: 1, slots: { expanded: { type: "Button", pr
 export default {
   onLoad(h) { host = h; host.render(frame("idle")); },
   dispatch() {
-    setTimeout(() => host.call("notch.setActive", true).catch((e) => host.render(frame(e.name))), 0);
+    setTimeout(() => host.call("notch.setActive", "yes").catch((e) => host.render(frame(e.name))), 0);
     return true;
   },
 };
@@ -661,8 +680,9 @@ fn set_displays_gives_later_loads_the_first_display() {
         command("d", "test.setDisplays", json!({ "displays": [display] })),
         load("a", "dev.notcho.where", bundle),
     ]);
+    assert_eq!(ran.out[0]["payload"]["display"], "external");
     assert_eq!(
-        ran.out[0],
+        ran.out[1],
         json!({ "v": 1, "id": "d", "type": "test.setDisplays", "payload": null })
     );
     assert_eq!(
@@ -815,7 +835,7 @@ fn the_pointer_entering_peeks_and_plugins_hear_of_it() {
     assert_eq!(ran.out.last().unwrap()["id"], "h");
     let frame = &ran.of("state.frame")[0]["payload"];
     assert_eq!(frame["display"], "built-in");
-    assert_eq!(frame["seq"], 2);
+    assert_eq!(frame["seq"], 3);
     assert!(frame["frame"]["width"].as_f64().unwrap() > 188.0);
 }
 
@@ -830,8 +850,10 @@ fn a_click_on_the_peek_expands_to_the_first_page_and_a_click_outside_collapses()
             json!({ "type": "click", "value": { "x": 700, "y": 10 } }),
         ),
         pointer("3", json!({ "type": "clickOutside" })),
+        advance("4", 1000),
     ]);
-    assert_eq!(states(&ran), ["peek", "expanding", "collapsing"]);
+    // The page stays visible while the panel collapses, so its content animates out (§9.5).
+    assert_eq!(states(&ran), ["peek", "expanding", "collapsing", "idle"]);
     let page: Vec<_> = ran
         .of("plugin.log")
         .iter()
@@ -842,8 +864,8 @@ fn a_click_on_the_peek_expands_to_the_first_page_and_a_click_outside_collapses()
         page,
         [
             "state peek",
-            "state expanded",
             "expand",
+            "state expanded",
             "state compact",
             "collapse"
         ]
@@ -907,7 +929,7 @@ fn a_new_state_with_the_same_public_state_tells_no_plugin() {
     assert_eq!(states(&ran), ["expanding", "collapsing", "idle"]);
     assert_eq!(
         logged(&ran),
-        ["state expanded", "expand", "state compact", "collapse"]
+        ["expand", "state expanded", "state compact", "collapse"]
     );
     assert_eq!(ran.out.last().unwrap()["id"], "3");
 }
@@ -1016,7 +1038,7 @@ fn advancing_time_runs_the_state_machines_timers() {
     ]);
     // The hover delay (150 ms) expands to the page, then the spring settles.
     assert_eq!(states(&ran), ["peek", "expanding", "expanded"]);
-    assert_eq!(logged(&ran), ["state peek", "state expanded", "expand"]);
+    assert_eq!(logged(&ran), ["state peek", "expand", "state expanded"]);
 }
 
 #[test]
@@ -1149,12 +1171,13 @@ fn set_clock(id: &str, wall: Json) -> Json {
     command(id, "test.setClock", json!({ "wall": wall }))
 }
 
-fn redisplay(id: &str) -> Json {
+/// Plugins hear of a display that changed, so each call gives the display a new `width`.
+fn redisplay(id: &str, width: u32) -> Json {
     command(
         id,
         "test.setDisplays",
         json!({ "displays": [{
-            "id": "built-in", "bounds": { "x": 0, "y": 0, "width": 1512, "height": 982 },
+            "id": "built-in", "bounds": { "x": 0, "y": 0, "width": width, "height": 982 },
             "scale": 2, "notch": null, "menuBarHeight": 37, "isBuiltin": true,
         }] }),
     )
@@ -1166,9 +1189,9 @@ fn plugins_read_the_wall_clock_the_test_set_and_time_moves_it_on() {
         set_clock("c", json!(1_700_000_000_000_i64)),
         load("a", "dev.notcho.now", LOGS_NOW),
         advance("t", 1500),
-        redisplay("d"),
+        redisplay("d", 1512),
         set_clock("back", json!(-2000)),
-        redisplay("e"),
+        redisplay("e", 1728),
     ]);
     assert_eq!(logged(&ran), ["1700000000000", "1700000001500", "-2000"]);
     assert!(ran.of("error").is_empty(), "{:?}", ran.of("error"));
@@ -1498,4 +1521,259 @@ fn a_long_advance_steps_from_deadline_to_deadline() {
     ]);
     assert_eq!(logged(&ran).len(), 60);
     assert_eq!(ran.out.last().unwrap()["id"], "1");
+}
+
+#[test]
+fn hello_sends_the_first_state_frame_the_notch_idle_on_the_built_in_display() {
+    let ran = run_text(&format!("{HELLO}\n"), quickjs);
+    assert_eq!(ran.types(), ["hello", "state.frame"]);
+    let frame = &ran.out[1]["payload"];
+    assert_eq!(frame["state"]["type"], "idle");
+    assert_eq!(frame["display"], "built-in");
+}
+
+const PAGE: &str = r#"{ expanded: { type: "Text", props: { value: "page" } } }"#;
+const COMPACT: &str = r#"{ compactLeading: { type: "Text", props: { value: "l" } }, compactTrailing: { type: "Text", props: { value: "t" } } }"#;
+
+/// A plugin that renders `slots`, then runs `then` in `onLoad`; it logs every mount, unmount,
+/// expand and collapse the core sends it (§9.5).
+fn staged(slots: &str, then: &str) -> String {
+    format!(
+        r#"let host;
+export default {{
+  onLoad(h) {{ host = h; host.render({{ revision: 1, slots: {slots} }}); {then} }},
+  mount(slot) {{ console.log(`mount ${{slot}}`); }},
+  unmount(slot) {{ console.log(`unmount ${{slot}}`); }},
+  onExpand() {{ console.log("expand"); }},
+  onCollapse() {{ console.log("collapse"); }},
+}};"#
+    )
+}
+
+/// What `plugin` logged, in order.
+fn logs_of(ran: &Ran, plugin: &str) -> Vec<String> {
+    ran.of("plugin.log")
+        .iter()
+        .filter(|m| m["payload"]["plugin"] == plugin)
+        .map(|m| m["payload"]["message"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn the_active_plugin_with_the_highest_priority_owns_the_compact_slots() {
+    let ran = run(&[
+        load_as(
+            "a",
+            "dev.notcho.widget",
+            "widget",
+            "persistent",
+            &staged(COMPACT, ""),
+        ),
+        load_as(
+            "b",
+            "dev.notcho.media",
+            "media",
+            "persistent",
+            &staged(COMPACT, ""),
+        ),
+    ]);
+    // Media outranks a widget, so the widget's compact slots go; a plugin still loading mounts
+    // its slots itself.
+    assert_eq!(
+        logs_of(&ran, "dev.notcho.widget"),
+        ["unmount compactLeading", "unmount compactTrailing"]
+    );
+    assert!(logs_of(&ran, "dev.notcho.media").is_empty());
+}
+
+#[test]
+fn the_panel_opens_on_the_compact_owners_page_before_a_higher_inactive_one() {
+    let ran = run(&[
+        load_as(
+            "a",
+            "dev.notcho.media",
+            "media",
+            "on-demand",
+            &staged(PAGE, ""),
+        ),
+        load_as(
+            "b",
+            "dev.notcho.widget",
+            "widget",
+            "persistent",
+            &staged(PAGE, ""),
+        ),
+        hotkey("1"),
+    ]);
+    assert_eq!(
+        logs_of(&ran, "dev.notcho.widget"),
+        [
+            "unmount compactLeading",
+            "unmount compactTrailing",
+            "mount expanded",
+            "expand"
+        ]
+    );
+    assert!(logs_of(&ran, "dev.notcho.media").is_empty());
+}
+
+#[test]
+fn the_arrow_keys_turn_the_page() {
+    let right = json!({ "v": 1, "id": "2", "type": "host.event", "payload": { "type": "key", "value": { "key": { "type": "right" }, "modifiers": { "control": false, "option": false, "shift": false, "command": false } } } });
+    let ran = run(&[
+        load("a", "dev.notcho.one", &staged(PAGE, "")),
+        load("b", "dev.notcho.two", &staged(PAGE, "")),
+        hotkey("1"),
+        right,
+    ]);
+    assert_eq!(
+        logs_of(&ran, "dev.notcho.one"),
+        ["mount expanded", "expand", "collapse", "unmount expanded"]
+    );
+    assert_eq!(
+        logs_of(&ran, "dev.notcho.two"),
+        ["mount expanded", "expand"]
+    );
+}
+
+#[test]
+fn a_plugin_that_sets_itself_active_takes_the_compact_slots() {
+    let activate =
+        r#"return host.call("notch.setActive", true).then(() => console.log("active"));"#;
+    let ran = run(&[
+        load_as(
+            "a",
+            "dev.notcho.widget",
+            "widget",
+            "persistent",
+            &staged(COMPACT, ""),
+        ),
+        load_as(
+            "b",
+            "dev.notcho.media",
+            "media",
+            "on-demand",
+            &staged(COMPACT, activate),
+        ),
+    ]);
+    assert_eq!(
+        logs_of(&ran, "dev.notcho.widget"),
+        ["unmount compactLeading", "unmount compactTrailing"]
+    );
+    assert_eq!(logs_of(&ran, "dev.notcho.media"), ["active"]);
+}
+
+#[test]
+fn a_granted_alert_opens_the_panel_on_its_page() {
+    let alert = r#"return host.call("notch.expand", { duration: 1000 }).then((shown) => console.log(`shown ${shown}`));"#;
+    let ran = run(&[
+        grant("dev.notcho.alarm", &["notch.alert"]),
+        load_as(
+            "a",
+            "dev.notcho.alarm",
+            "alert",
+            "on-demand",
+            &staged(PAGE, alert),
+        ),
+    ]);
+    assert_eq!(states(&ran), ["expanding"]);
+    let frame = &ran.of("state.frame")[0]["payload"]["state"];
+    assert_eq!(frame["value"]["openedBy"], "alert");
+    assert_eq!(logs_of(&ran, "dev.notcho.alarm"), ["shown true"]);
+}
+
+#[test]
+fn every_display_the_setting_chooses_gets_a_notch() {
+    let external = json!({
+        "id": "ext", "bounds": { "x": 1512, "y": 0, "width": 1920, "height": 1080 },
+        "scale": 1, "notch": null, "menuBarHeight": 24, "isBuiltin": false,
+    });
+    let built_in = json!({
+        "id": "built-in", "bounds": { "x": 0, "y": 0, "width": 1512, "height": 982 },
+        "scale": 2, "notch": { "x": 662, "y": 0, "width": 188, "height": 32 },
+        "menuBarHeight": 37, "isBuiltin": true,
+    });
+    let ran = run(&[
+        command("s", "test.setSettings", json!({ "display": "all" })),
+        command(
+            "d",
+            "test.setDisplays",
+            json!({ "displays": [built_in, external] }),
+        ),
+    ]);
+    let displays: Vec<_> = ran
+        .of("state.frame")
+        .iter()
+        .map(|f| f["payload"]["display"].clone())
+        .collect();
+    assert_eq!(displays, ["ext"]);
+}
+
+#[test]
+fn the_priority_order_setting_picks_the_compact_owner_again() {
+    let ran = run(&[
+        load_as(
+            "a",
+            "dev.notcho.one",
+            "widget",
+            "persistent",
+            &staged(COMPACT, ""),
+        ),
+        load_as(
+            "b",
+            "dev.notcho.two",
+            "widget",
+            "persistent",
+            &staged(COMPACT, ""),
+        ),
+        command(
+            "s",
+            "test.setSettings",
+            json!({ "priorityOrder": ["dev.notcho.one"] }),
+        ),
+    ]);
+    // Equals rank the latest started first, until the user's order puts the first back on top.
+    assert_eq!(
+        logs_of(&ran, "dev.notcho.one"),
+        [
+            "unmount compactLeading",
+            "unmount compactTrailing",
+            "mount compactLeading",
+            "mount compactTrailing"
+        ]
+    );
+    assert_eq!(
+        logs_of(&ran, "dev.notcho.two"),
+        ["unmount compactLeading", "unmount compactTrailing"]
+    );
+}
+
+#[test]
+fn a_url_a_plugin_opens_is_logged() {
+    let ran = run(&[
+        grant("dev.notcho.link", &["openUrl"]),
+        load_declaring(
+            "a",
+            "dev.notcho.link",
+            &["openUrl"],
+            &caller("openUrl", r#""https://example.com/""#),
+        ),
+        press(Some("p"), 1, "1.1"),
+    ]);
+    assert_eq!(logged(&ran)[1], "ok");
+    assert!(ran.log.contains("https://example.com/"), "{}", ran.log);
+}
+
+#[test]
+fn an_on_load_still_waiting_when_its_load_settles_fails_later_as_a_plugin_error() {
+    let bundle = r#"export default { onLoad() {
+  return new Promise((_, reject) => setTimeout(() => reject(new Error("late")), 1000));
+} };"#;
+    let ran = run(&[load("a", "dev.notcho.slow", bundle), advance("t", 1000)]);
+    assert_eq!(ran.of("dev.load").len(), 1);
+    let error = ran.of("plugin.error")[0]["payload"]["message"]
+        .as_str()
+        .unwrap();
+    assert!(error.contains("late"), "{error}");
+    assert_eq!(ran.out.last().unwrap()["type"], "test.advanceTime");
 }

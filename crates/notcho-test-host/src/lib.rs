@@ -9,6 +9,7 @@
 mod mocks;
 mod out;
 mod session;
+mod watch;
 
 use std::io::{BufRead, Write};
 use std::sync::Arc;
