@@ -431,9 +431,9 @@ The expanded panel holds **pages**: one per enabled plugin that has an `expanded
 
 1. Duration in milliseconds, default 4,000, maximum 8,000. A duration left out, not positive or not a number takes the default; a longer one is cut to 8,000.
 2. At most 1 alert per plugin per 30 s, counted from each accepted request; extra requests resolve `false` immediately, as do a second request while the plugin's alert is still queued and a request from a plugin without a page. Without the granted permission the promise rejects with `PermissionDeniedError`.
-3. If the panel is closed (`Idle` or `Peek`): the alert is shown if the plugin's priority is ≥ the compact owner's, otherwise the promise resolves `false`. Priority is the §9.3 order without its tie-breaks: the user's order, then the category, so equals tie.
+3. If the panel is closed (`Idle`): the alert is shown if the plugin's priority is ≥ the compact owner's, otherwise the promise resolves `false`. Priority is the §9.3 order without its tie-breaks: the user's order, then the category, so equals tie.
 4. If the panel is open (by the user or by another alert), opening, collapsing or hidden (asleep, locked, full screen): the alert is **queued** (one per plugin, TTL 60 s) and shown after the panel collapses. If the TTL expires, the promise resolves `false`, as it does when the plugin unloads. Requests are weighed once per tick, after the tick's other events: of several waiting alerts the highest priority shows and the rest stay queued.
-5. A user action always beats an alert. Hovering an alert panel turns it into a user-opened panel.
+5. A user action always beats an alert. The core applies a tick's user events before it weighs alerts, and while the pointer is over the notch (`Peek`, or a panel that collapsed under it) alerts wait in the queue as if the panel were open, so a hover, click or hotkey in the same tick as an alert keeps the notch for the user. Hovering an alert panel turns it into a user-opened panel.
 6. The returned promise resolves `true` when the alert becomes visible.
 7. Each alert is announced to VoiceOver (§19).
 

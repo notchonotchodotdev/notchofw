@@ -104,12 +104,14 @@ impl Alerts {
         Request::Queued { expires }
     }
 
-    /// Shows the queued alert with the highest priority if the panel is closed, and refuses those
+    /// Shows the queued alert with the highest priority if the panel is closed and
+    /// the pointer is away, and refuses those
     /// that are gone, expired, or (with the panel closed) below the compact owner's priority.
     /// Call it after each tick's other events.
     pub fn grant(&mut self, registry: &Registry, notch: Notch, now: Duration) -> Grant {
         let mut refused = self.expire(now);
-        if !matches!(notch.state, NotchState::Idle | NotchState::Peek) {
+        // A user pointing at the notch beats an alert (§9.4 rule 5), so it waits in the queue.
+        if notch.state != NotchState::Idle || notch.pointer_inside {
             return Grant {
                 shown: None,
                 refused,

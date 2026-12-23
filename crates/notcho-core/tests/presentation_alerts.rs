@@ -425,14 +425,3 @@ fn an_alert_queued_through_a_long_sleep_resolves_false() {
         }
     );
 }
-
-#[test]
-fn an_alert_shows_while_the_notch_peeks_since_the_panel_is_closed() {
-    let registry = registry([alerter("a", Category::Alert)]);
-    let mut alerts = Alerts::default();
-    alerts.request(&registry, "a", None, secs(0));
-    assert_eq!(
-        alerts.grant(&registry, notch(NotchState::Peek), secs(0)),
-        shown("a", DEFAULT)
-    );
-}
