@@ -1,5 +1,6 @@
-//! The `PluginFiles` port: where an installed plugin's code lives (spec §13.5). A replace is all
-//! or nothing, so a failed install or update leaves the version before it.
+//! The `PluginFiles` port: where an installed plugin's code and storage live (spec §13.5). A
+//! replace and a remove are all or nothing, so a failed install, update or uninstall leaves what
+//! was there before.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -13,17 +14,24 @@ use crate::package::Package;
 
 /// The marker file naming the folder that holds the installed version.
 const CURRENT: &str = "current";
+/// Where a remove moves a plugin's folder before deleting it. Not a valid plugin id.
+const REMOVED: &str = ".removed";
 
 pub trait PluginFiles: Send + Sync {
     /// Makes `package` plugin `id`'s code, in place of any version installed before: all of it
     /// or, on error, none of it. `id` comes from a validated manifest, so it is a safe file name.
     fn replace(&self, id: &str, package: &Package) -> io::Result<()>;
+    /// Deletes plugin `id`'s code and storage: all of it or, on error, none of it. A plugin that
+    /// isn't there is removed already.
+    fn remove(&self, id: &str) -> io::Result<()>;
 }
 
 /// The real adapter. Plugin `id`'s code is in `<root>/<id>/code/<n>/`, where `<n>` is the number
 /// in `<root>/<id>/code/current`. A replace writes the next numbered folder, then commits by
 /// replacing `current` atomically, then removes the old folder; anything else under `code/` is
 /// what a crash left and is removed first. The rest of `<root>/<id>/` (storage) is not touched.
+/// A remove renames `<root>/<id>/` to `<root>/.removed/<id>/`, the one step that removes the
+/// plugin, then deletes that (ADR 0009).
 #[derive(Debug)]
 pub struct DirPluginFiles {
     root: PathBuf,
@@ -105,13 +113,35 @@ impl PluginFiles for DirPluginFiles {
         }
         Ok(())
     }
+
+    fn remove(&self, id: &str) -> io::Result<()> {
+        let folder = self.root.join(id);
+        match fs::symlink_metadata(&folder) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            found => found?,
+        };
+        let removed = self.root.join(REMOVED);
+        fs::create_dir_all(&removed)?;
+        // Windows can't rename a folder over one that exists: clear what a crash left first.
+        let trash = removed.join(id);
+        match fs::remove_dir_all(&trash) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            cleared => cleared?,
+        }
+        fs::rename(&folder, &trash)?;
+        // Best effort: what is left is cleared by the next remove of this plugin.
+        _ = fs::remove_dir_all(&trash);
+        Ok(())
+    }
 }
 
-/// The in-memory fake. [`Self::set_full`] makes every replace fail, as a full disk does.
+/// The in-memory fake. [`Self::set_full`] makes every replace fail, as a full disk does, and
+/// [`Self::set_locked`] every remove, as files another process holds open do.
 #[derive(Debug, Default)]
 pub struct MemoryPluginFiles {
     plugins: Mutex<BTreeMap<String, Package>>,
     full: AtomicBool,
+    locked: AtomicBool,
 }
 
 impl MemoryPluginFiles {
@@ -122,6 +152,10 @@ impl MemoryPluginFiles {
 
     pub fn set_full(&self, full: bool) {
         self.full.store(full, Ordering::Relaxed);
+    }
+
+    pub fn set_locked(&self, locked: bool) {
+        self.locked.store(locked, Ordering::Relaxed);
     }
 
     fn plugins(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Package>> {
@@ -135,6 +169,14 @@ impl PluginFiles for MemoryPluginFiles {
             return Err(io::Error::new(io::ErrorKind::StorageFull, "disk full"));
         }
         self.plugins().insert(id.to_owned(), package.clone());
+        Ok(())
+    }
+
+    fn remove(&self, id: &str) -> io::Result<()> {
+        if self.locked.load(Ordering::Relaxed) {
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "locked"));
+        }
+        self.plugins().remove(id);
         Ok(())
     }
 }

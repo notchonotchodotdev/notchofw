@@ -2,9 +2,10 @@
 //! range and the bridge ABI, ask the user for every declared permission, then copy the code and
 //! store the grants. Nothing changes until the copy has succeeded, so a refused, cancelled or
 //! failed install leaves what was installed before. One install per plugin id runs at a time;
-//! another for the same id waits for it.
+//! another for the same id waits for it. Uninstalling is [`Uninstaller`]'s.
 
 mod files;
+mod uninstall;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
@@ -17,6 +18,7 @@ use notcho_protocol::manifest::{Manifest, ManifestError};
 use notcho_protocol::permission::{PendingRequests, Permission, PermissionDecision};
 
 pub use files::{DirPluginFiles, MemoryPluginFiles, PluginFiles};
+pub use uninstall::{UNLOAD_TIMEOUT, Uninstall, UninstallError, Uninstaller};
 
 use crate::host::PermissionPrompter;
 use crate::package::{Package, PackageError, read_package_file};
