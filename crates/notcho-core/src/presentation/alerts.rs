@@ -51,6 +51,8 @@ pub enum Refusal {
     AlreadyQueued,
     /// The alert waited 60 s.
     Expired,
+    /// The user revoked `notch.alert` while it waited.
+    Revoked,
     /// The panel was closed and `owner`, the compact owner, has a higher priority.
     BelowOwner { owner: String },
 }
@@ -151,10 +153,14 @@ impl Alerts {
             .collect();
         let ranked = registry.by_priority();
         let rank = |id: &str| ranked.iter().position(|&ranked| ranked == id);
-        let (mut queue, gone): (Vec<Queued>, Vec<Queued>) = std::mem::take(&mut self.queue)
+        let (queue, gone): (Vec<Queued>, Vec<Queued>) = std::mem::take(&mut self.queue)
             .into_iter()
             .partition(|q| rank(&q.plugin).is_some());
         refused.extend(gone.into_iter().map(|q| (q.plugin, Refusal::NotLoaded)));
+        let may_alert = |q: &Queued| registry.plugin(&q.plugin).is_some_and(|p| p.may_alert);
+        let (mut queue, revoked): (Vec<Queued>, Vec<Queued>) =
+            queue.into_iter().partition(may_alert);
+        refused.extend(revoked.into_iter().map(|q| (q.plugin, Refusal::Revoked)));
         queue.sort_by_key(|q| rank(&q.plugin));
         // A user pointing at the notch beats an alert (§9.4 rule 5), so it waits in the queue.
         let blocked = match notch.state {

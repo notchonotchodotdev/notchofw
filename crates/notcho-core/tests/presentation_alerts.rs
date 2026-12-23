@@ -521,3 +521,42 @@ fn a_queued_alert_whose_plugin_is_gone_is_refused_even_with_the_panel_open() {
         refused("a", Refusal::NotLoaded)
     );
 }
+
+#[test]
+fn a_grant_changed_at_run_time_is_followed_by_the_next_request() {
+    let mut plugin = alerter("a", Category::Alert);
+    plugin.may_alert = false;
+    let mut registry = registry([plugin]);
+    let mut alerts = Alerts::default();
+    assert_eq!(
+        alerts.request(&registry, "a", None, secs(0)),
+        Request::NotPermitted
+    );
+    registry.set_may_alert("a", true);
+    assert!(registry.plugin("a").unwrap().may_alert);
+    assert!(matches!(
+        alerts.request(&registry, "a", None, secs(0)),
+        Request::Queued { .. }
+    ));
+    registry.set_may_alert("gone", true);
+    assert!(
+        registry.plugin("gone").is_none(),
+        "not loaded: nothing to change"
+    );
+}
+
+#[test]
+fn a_queued_alert_whose_grant_was_revoked_is_refused_at_grant() {
+    let mut registry = registry([alerter("a", Category::Alert), alerter("b", Category::Alert)]);
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "a", None, secs(0));
+    alerts.request(&registry, "b", None, secs(0));
+    registry.set_may_alert("a", false);
+    assert_eq!(
+        alerts.grant(&registry, idle(), secs(1)),
+        Grant {
+            refused: vec![("a".into(), Refusal::Revoked)],
+            ..shown("b", DEFAULT)
+        }
+    );
+}

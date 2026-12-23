@@ -139,6 +139,14 @@ impl Registry {
         }
     }
 
+    /// The user granted or revoked `notch.alert` in Settings; a plugin not loaded reads its
+    /// grants when it loads.
+    pub fn set_may_alert(&mut self, id: &str, may_alert: bool) {
+        if let Some(entry) = self.plugins.get_mut(id) {
+            entry.plugin.may_alert = may_alert;
+        }
+    }
+
     /// Unloads the plugin: it crashed, was disabled or uninstalled.
     pub fn remove(&mut self, id: &str) {
         self.plugins.remove(id);

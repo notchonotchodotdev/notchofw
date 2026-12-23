@@ -359,15 +359,17 @@ impl Driver {
     }
 
     /// Replaces what the user granted `plugin`, from Settings or a test; see [`Manager::grant`].
+    /// `notch.alert` reaches the stage at once, so a queued alert of a plugin that lost it
+    /// resolves `false`; one already showing finishes.
     pub fn grant(
         &mut self,
         plugin: &str,
         granted: Vec<Permission>,
         timers: &dyn Scheduler,
     ) -> Result<Vec<HostCall>, RegistryError> {
+        let may_alert = granted.contains(&Permission::NotchAlert);
         self.manager.grant(plugin, granted, &mut self.permissions)?;
-        // shortcut: a staged plugin keeps the `may_alert` it loaded with; once
-        // `presentation::Registry::set_may_alert` lands (NOT-249), re-check it here.
+        self.stage.set_may_alert(plugin, may_alert);
         Ok(self.finish(timers))
     }
 

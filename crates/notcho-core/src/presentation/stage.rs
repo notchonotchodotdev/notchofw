@@ -80,6 +80,12 @@ impl Stage {
         self.registry.set_user_order(order);
     }
 
+    /// See [`Registry::set_may_alert`]. A queued alert of a plugin that may no longer alert is
+    /// refused at the next [`Self::tick`].
+    pub fn set_may_alert(&mut self, id: &str, may_alert: bool) {
+        self.registry.set_may_alert(id, may_alert);
+    }
+
     #[must_use]
     pub fn registry(&self) -> &Registry {
         &self.registry

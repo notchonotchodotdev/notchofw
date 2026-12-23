@@ -786,6 +786,102 @@ fn an_alert_without_the_grant_is_refused() {
     assert!(refused, "{jobs:?}");
 }
 
+// ---- Grants changed at run time (T-807j) -------------------------------------------------------
+
+fn alerter() -> Json {
+    manifest(B, "alert", "on-demand", &["notch.alert"])
+}
+
+impl Rig {
+    fn set_grants(&mut self, plugin: &str, granted: &[Permission]) -> Vec<HostCall> {
+        let timers = Arc::clone(&self.timers);
+        let calls = self.driver.grant(plugin, granted.to_vec(), &*timers);
+        let mut calls = calls.unwrap();
+        calls.extend(self.pump());
+        calls
+    }
+
+    fn granted(&self, plugin: &str) -> Vec<Permission> {
+        self.driver
+            .manager()
+            .registry()
+            .get(plugin)
+            .unwrap()
+            .granted
+            .clone()
+    }
+}
+
+#[test]
+fn an_alert_granted_after_a_refusal_opens_the_panel() {
+    let mut rig = rig(&[(alerter(), true, &[])], &[]);
+    rig.render(B, 1, json!({ "expanded": null }));
+    rig.call(B, 1, HostApi::NotchExpand, json!({}));
+    let calls = rig.set_grants(B, &[Permission::NotchAlert]);
+    assert!(states(&calls).is_empty(), "granting shows nothing");
+    assert_eq!(rig.granted(B), [Permission::NotchAlert], "stored");
+    let calls = rig.call(B, 1, HostApi::NotchExpand, json!({}));
+    let alert = NotchState::Expanding {
+        opened_by: OpenedBy::Alert,
+        focused: false,
+    };
+    assert_eq!(states(&calls)[0].state, alert);
+}
+
+#[test]
+fn a_queued_alert_whose_grant_is_revoked_resolves_false_and_never_shows() {
+    let mut rig = rig(
+        &[(widget(A), true, &[]), (alerter(), true, &["notch.alert"])],
+        &[],
+    );
+    rig.render(A, 1, BOTH());
+    rig.render(B, 2, json!({ "expanded": null }));
+    rig.expand();
+    let calls = rig.call(B, 2, HostApi::NotchExpand, json!({}));
+    assert!(states(&calls).is_empty(), "queued while the panel is open");
+    let calls = rig.set_grants(B, &[]);
+    assert!(states(&calls).is_empty(), "the user's panel stays");
+    let jobs = rig.engine.jobs();
+    assert!(jobs.contains(&FakeJob::Reply(RequestId(7), Ok(json!(false)))));
+    rig.key(Key::Escape);
+    let mut calls = rig.pointer(PointerKind::Exit);
+    calls.extend(rig.advance(SETTLE));
+    calls.extend(rig.advance(SETTLE));
+    let opened_by_alert = states(&calls).iter().any(|f| {
+        matches!(
+            f.state,
+            NotchState::Expanding {
+                opened_by: OpenedBy::Alert,
+                ..
+            }
+        )
+    });
+    assert!(!opened_by_alert, "{calls:?}");
+}
+
+#[test]
+fn revoking_while_an_alert_shows_lets_it_finish() {
+    let mut rig = rig(&[(alerter(), true, &["notch.alert"])], &[]);
+    rig.render(B, 1, json!({ "expanded": null }));
+    let calls = rig.call(B, 1, HostApi::NotchExpand, json!({ "duration": 4000 }));
+    assert_eq!(states(&calls)[0].visible.page.as_deref(), Some(B));
+    let calls = rig.set_grants(B, &[]);
+    assert!(states(&calls).is_empty(), "the alert stays: {calls:?}");
+    assert!(rig.granted(B).is_empty());
+}
+
+#[test]
+fn grants_of_a_plugin_not_running_are_stored_and_read_when_it_starts() {
+    let mut rig = rig(&[(alerter(), false, &[])], &[]);
+    let calls = rig.set_grants(B, &[Permission::NotchAlert]);
+    assert!(calls.is_empty(), "{calls:?}");
+    assert_eq!(rig.granted(B), [Permission::NotchAlert]);
+    let timers = Arc::clone(&rig.timers);
+    // Grants for an id that isn't installed are kept for a later side-load (spec §13.4).
+    let later = rig.driver.grant("com.example.none", Vec::new(), &*timers);
+    assert!(later.is_ok());
+}
+
 // ---- Routing -----------------------------------------------------------------------------------
 
 #[test]
