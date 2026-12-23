@@ -1,0 +1,110 @@
+//! What a tab sends (spec §14.2): `hello` is answered, host events go to the core, and a bad
+//! message gets an `error`, which closes the connection when the protocol says so.
+
+use std::sync::Arc;
+
+use notcho_core::log::{Level, Logger, Record};
+use notcho_protocol::event::HostEvent;
+use notcho_protocol::wire::{
+    Envelope, Hello, Incoming, MessageType, PROTOCOL_VERSIONS, WireError, host_event, negotiate,
+};
+use serde_json::Value as Json;
+
+use crate::link::envelope;
+
+/// What to send back for a message.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Answer {
+    None,
+    Reply(String),
+    /// Send this, then close the connection.
+    Close(String),
+}
+
+/// Reads tabs' messages for the core.
+pub struct Inbound {
+    events: Arc<dyn Fn(HostEvent) + Send + Sync>,
+    log: Arc<dyn Logger>,
+}
+
+impl Inbound {
+    /// Host events go to `events` (the core's inbox); what is ignored is logged to `log`.
+    pub fn new(events: Arc<dyn Fn(HostEvent) + Send + Sync>, log: Arc<dyn Logger>) -> Self {
+        Self { events, log }
+    }
+
+    pub fn receive(&self, text: &str) -> Answer {
+        let envelope = match Envelope::parse(text) {
+            Ok(Incoming::Message(envelope)) => envelope,
+            Ok(Incoming::Ignored(kind)) => {
+                self.ignore(&format!("ignored a `{kind}` message: unknown type"));
+                return Answer::None;
+            }
+            Err(error) => return answer(&error, None),
+        };
+        let id = envelope.id.clone();
+        match self.message(envelope) {
+            Ok(answer) => answer,
+            Err(error) => answer(&error, id.as_deref()),
+        }
+    }
+
+    /// §14.2 is JSON text, so a binary message is malformed.
+    pub fn receive_binary(&self) -> Answer {
+        answer(&WireError::Malformed("a binary message".into()), None)
+    }
+
+    fn message(&self, message: Envelope) -> Result<Answer, WireError> {
+        let Envelope {
+            id, kind, payload, ..
+        } = message;
+        match kind {
+            MessageType::Hello => {
+                let hello: Hello = parse(payload)?;
+                negotiate(PROTOCOL_VERSIONS, &hello.versions)?;
+                let versions = PROTOCOL_VERSIONS.to_vec();
+                Ok(Answer::Reply(envelope(
+                    "hello",
+                    id.as_deref(),
+                    Hello { versions },
+                )))
+            }
+            MessageType::HostEvent => {
+                if let Some(event) = host_event(payload)? {
+                    (self.events)(event);
+                }
+                Ok(Answer::None)
+            }
+            other => {
+                self.ignore(&format!(
+                    "ignored a `{}` message: the simulator doesn't take it",
+                    other.name()
+                ));
+                Ok(Answer::None)
+            }
+        }
+    }
+
+    fn ignore(&self, message: &str) {
+        self.log.log(&Record {
+            level: Level::Debug,
+            plugin: None,
+            message,
+            fields: &[],
+        });
+    }
+}
+
+/// The `error` for `error`, closing the connection when the protocol says so.
+fn answer(error: &WireError, id: Option<&str>) -> Answer {
+    let text = envelope("error", None, error.payload(id.map(str::to_owned)));
+    if error.closes_connection() {
+        Answer::Close(text)
+    } else {
+        Answer::Reply(text)
+    }
+}
+
+fn parse<T: serde::de::DeserializeOwned>(payload: Json) -> Result<T, WireError> {
+    serde_json::from_value(payload).map_err(|e| WireError::InvalidPayload(e.to_string()))
+}

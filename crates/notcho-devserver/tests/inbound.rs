@@ -1,0 +1,134 @@
+//! What a tab sends (T-1101, spec §14.2): `hello` is answered, host events go to the core, and bad
+//! messages get an `error`, closing the connection when the protocol says so.
+
+use std::sync::{Arc, Mutex};
+
+use notcho_core::log::{CapturingLogger, Level};
+use notcho_devserver::inbound::{Answer, Inbound};
+use notcho_protocol::event::HostEvent;
+use serde_json::{Value as Json, json};
+
+fn inbound() -> (Inbound, Arc<Mutex<Vec<HostEvent>>>, Arc<CapturingLogger>) {
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let log = Arc::new(CapturingLogger::new(Level::Debug));
+    let sink = Arc::clone(&events);
+    let inbound = Inbound::new(
+        Arc::new(move |event| sink.lock().unwrap().push(event)),
+        log.clone(),
+    );
+    (inbound, events, log)
+}
+
+fn json_of(text: &str) -> Json {
+    serde_json::from_str(text).unwrap()
+}
+
+fn reply(answer: Answer) -> Json {
+    match answer {
+        Answer::Reply(text) => json_of(&text),
+        other => panic!("expected a reply, got {other:?}"),
+    }
+}
+
+fn closing(answer: Answer) -> Json {
+    match answer {
+        Answer::Close(text) => json_of(&text),
+        other => panic!("expected a close, got {other:?}"),
+    }
+}
+
+#[test]
+fn hello_is_answered_with_our_versions() {
+    let (inbound, ..) = inbound();
+    let answer = inbound.receive(r#"{"v":1,"id":"h","type":"hello","payload":{"versions":[1,2]}}"#);
+    assert_eq!(
+        reply(answer),
+        json!({ "v": 1, "id": "h", "type": "hello", "payload": { "versions": [1] } })
+    );
+}
+
+#[test]
+fn a_version_mismatch_closes_the_connection() {
+    let (inbound, ..) = inbound();
+    let answer = inbound.receive(r#"{"v":1,"type":"hello","payload":{"versions":[2]}}"#);
+    assert_eq!(closing(answer)["payload"]["code"], "no-common-version");
+}
+
+#[test]
+fn host_events_go_to_the_core() {
+    let (inbound, events, _) = inbound();
+    let answer =
+        inbound.receive(r#"{"v":1,"type":"host.event","payload":{"type":"focus","value":true}}"#);
+    assert_eq!(answer, Answer::None);
+    assert_eq!(*events.lock().unwrap(), vec![HostEvent::Focus(true)]);
+}
+
+#[test]
+fn a_host_event_from_a_newer_host_is_ignored() {
+    let (inbound, events, _) = inbound();
+    let answer = inbound.receive(r#"{"v":1,"type":"host.event","payload":{"type":"teleport"}}"#);
+    assert_eq!(answer, Answer::None);
+    assert!(events.lock().unwrap().is_empty());
+}
+
+#[test]
+fn a_bad_host_event_is_an_error_and_the_connection_stays() {
+    let (inbound, events, _) = inbound();
+    let answer =
+        inbound.receive(r#"{"v":1,"type":"host.event","payload":{"type":"focus","value":"yes"}}"#);
+    assert_eq!(reply(answer)["payload"]["code"], "invalid-payload");
+    let bad_hello = inbound.receive(r#"{"v":1,"id":"h","type":"hello","payload":{}}"#);
+    let error = reply(bad_hello);
+    assert_eq!(error["payload"]["code"], "invalid-payload");
+    assert_eq!(error["payload"]["requestId"], "h");
+    assert!(events.lock().unwrap().is_empty());
+}
+
+#[test]
+fn malformed_json_closes_the_connection() {
+    let (inbound, ..) = inbound();
+    assert_eq!(
+        closing(inbound.receive("nope"))["payload"]["code"],
+        "malformed"
+    );
+}
+
+#[test]
+fn other_envelope_errors_keep_it_open() {
+    let (inbound, ..) = inbound();
+    let answer = inbound.receive(r#"{"v":9,"type":"hello","payload":{}}"#);
+    assert_eq!(reply(answer)["payload"]["code"], "unsupported-version");
+}
+
+#[test]
+fn unknown_and_unserved_messages_are_logged_and_ignored() {
+    let (inbound, events, log) = inbound();
+    assert_eq!(
+        inbound.receive(r#"{"v":1,"type":"party","payload":null}"#),
+        Answer::None
+    );
+    assert_eq!(
+        inbound.receive(r#"{"v":1,"id":"1","type":"test.grant","payload":null}"#),
+        Answer::None
+    );
+    assert!(events.lock().unwrap().is_empty());
+    let messages: Vec<_> = log.records().into_iter().map(|r| r.message).collect();
+    assert_eq!(
+        messages,
+        [
+            "ignored a `party` message: unknown type",
+            "ignored a `test.grant` message: the simulator doesn't take it"
+        ]
+    );
+}
+
+#[test]
+fn a_binary_message_is_malformed() {
+    let (inbound, ..) = inbound();
+    let error = closing(inbound.receive_binary());
+    assert_eq!(error["payload"]["code"], "malformed");
+    assert_eq!(
+        error["payload"]["message"],
+        "malformed message: a binary message"
+    );
+}

@@ -1,0 +1,184 @@
+//! Who may come in (spec §13.4): every request must name this server by a loopback `Host`, which
+//! defeats DNS rebinding; the socket also needs our own `Origin`, which defeats cross-site
+//! WebSocket hijacking, and the token from the URL the developer was given.
+
+use std::io;
+
+use tungstenite::handshake::derive_accept_key;
+
+/// Largest request head read, in bytes.
+pub const MAX_HEAD_BYTES: usize = 16 * 1024;
+const MAX_HEADERS: usize = 64;
+/// Where the simulator UI opens its socket.
+pub const SOCKET_PATH: &str = "/ws";
+
+/// Why a request is turned away.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Refusal {
+    BadRequest,
+    /// A wrong or missing token.
+    BadToken,
+    /// A `Host` that isn't this server on loopback, or none.
+    ForeignHost,
+    /// An `Origin` that isn't the UI this server serves, or none.
+    ForeignOrigin,
+    NotFound,
+    MethodNotAllowed,
+    /// A head over `MAX_HEAD_BYTES`.
+    TooLarge,
+}
+
+impl Refusal {
+    /// The HTTP status line's code and reason.
+    pub fn status(self) -> &'static str {
+        match self {
+            Self::BadRequest => "400 Bad Request",
+            Self::BadToken => "401 Unauthorized",
+            Self::ForeignHost | Self::ForeignOrigin => "403 Forbidden",
+            Self::NotFound => "404 Not Found",
+            Self::MethodNotAllowed => "405 Method Not Allowed",
+            Self::TooLarge => "431 Request Header Fields Too Large",
+        }
+    }
+}
+
+/// Where a let-in request goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Route {
+    /// A file of the UI, relative to its folder, with `/` separators.
+    Page(String),
+    /// The WebSocket, with the `Sec-WebSocket-Accept` value to answer.
+    Socket { accept: String },
+}
+
+/// An HTTP request head.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Head {
+    pub method: String,
+    pub target: String,
+    headers: Vec<(String, Vec<u8>)>,
+    /// Bytes the head took, its blank line included.
+    pub length: usize,
+}
+
+impl Head {
+    /// Reads the head at the start of `bytes`; `None` while it is incomplete.
+    pub fn parse(bytes: &[u8]) -> Result<Option<Self>, Refusal> {
+        let mut headers = [httparse::EMPTY_HEADER; MAX_HEADERS];
+        let mut request = httparse::Request::new(&mut headers);
+        let httparse::Status::Complete(length) =
+            request.parse(bytes).map_err(|_| Refusal::BadRequest)?
+        else {
+            return Ok(None);
+        };
+        // A complete head always has a method and a target.
+        Ok(Some(Self {
+            method: request.method.unwrap_or_default().to_owned(),
+            target: request.path.unwrap_or_default().to_owned(),
+            headers: request
+                .headers
+                .iter()
+                .map(|h| (h.name.to_ascii_lowercase(), h.value.to_vec()))
+                .collect(),
+            length,
+        }))
+    }
+
+    /// The first header called `name` (lowercase), if it is text.
+    fn header(&self, name: &str) -> Option<&str> {
+        let (_, value) = self.headers.iter().find(|(n, _)| n == name)?;
+        std::str::from_utf8(value).ok()
+    }
+}
+
+/// Lets requests in or turns them away, for a server on loopback `port` with `token`.
+pub struct Gate {
+    port: u16,
+    token: String,
+}
+
+impl Gate {
+    pub fn new(port: u16, token: impl Into<String>) -> Self {
+        Self {
+            port,
+            token: token.into(),
+        }
+    }
+
+    pub fn route(&self, head: &Head) -> Result<Route, Refusal> {
+        if !head
+            .header("host")
+            .is_some_and(|host| self.is_loopback(host))
+        {
+            return Err(Refusal::ForeignHost);
+        }
+        if head.method != "GET" {
+            return Err(Refusal::MethodNotAllowed);
+        }
+        let (path, query) = head
+            .target
+            .split_once('?')
+            .unwrap_or((head.target.as_str(), ""));
+        if path == SOCKET_PATH {
+            return self.socket(head, query);
+        }
+        page(path).ok_or(Refusal::NotFound)
+    }
+
+    fn socket(&self, head: &Head, query: &str) -> Result<Route, Refusal> {
+        let origin = head
+            .header("origin")
+            .and_then(|o| o.strip_prefix("http://"));
+        if !origin.is_some_and(|host| self.is_loopback(host)) {
+            return Err(Refusal::ForeignOrigin);
+        }
+        let token = query
+            .split('&')
+            .find_map(|field| field.strip_prefix("token="));
+        if !token.is_some_and(|token| same(token.as_bytes(), self.token.as_bytes())) {
+            return Err(Refusal::BadToken);
+        }
+        let upgrade = head
+            .header("upgrade")
+            .is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
+        match head.header("sec-websocket-key") {
+            Some(key) if upgrade => Ok(Route::Socket {
+                accept: derive_accept_key(key.as_bytes()),
+            }),
+            _ => Err(Refusal::BadRequest),
+        }
+    }
+
+    /// Whether `authority` is this server: `127.0.0.1` or `localhost`, with our port.
+    fn is_loopback(&self, authority: &str) -> bool {
+        let Some((name, port)) = authority.rsplit_once(':') else {
+            return false;
+        };
+        port == self.port.to_string()
+            && (name == "127.0.0.1" || name.eq_ignore_ascii_case("localhost"))
+    }
+}
+
+/// The UI file `path` names: plain segments only, never leaving the UI's folder. Nothing is
+/// percent-decoded, so an encoded name just isn't found.
+fn page(path: &str) -> Option<Route> {
+    if path == "/" {
+        return Some(Route::Page("index.html".into()));
+    }
+    let file = path.strip_prefix('/')?;
+    let plain =
+        |segment: &str| !matches!(segment, "" | "." | "..") && !segment.contains(['\\', ':', '%']);
+    file.split('/').all(plain).then(|| Route::Page(file.into()))
+}
+
+/// Compares in time that depends only on the lengths, so the token can't be guessed byte by byte.
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0, |diff, (x, y)| diff | (x ^ y)) == 0
+}
+
+/// A fresh 128-bit token, in hex, from the OS's secure random source.
+pub fn random_token() -> io::Result<String> {
+    let mut bytes = [0u8; 16];
+    getrandom::fill(&mut bytes).map_err(io::Error::other)?;
+    Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
+}
