@@ -6,8 +6,8 @@
 
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{BufRead, Write};
-use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -16,6 +16,7 @@ use notcho_core::geometry::{Frames, appearance, panel_size};
 use notcho_core::host::{HostCall, RecordingHost};
 use notcho_core::kv::{KvStore, MemoryKvStore};
 use notcho_core::log::{Level, Logger, Record};
+use notcho_core::network::{Caller, Exchange, Fetcher, HttpError, HttpResponse, Scope};
 use notcho_core::permissions::Permissions;
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::services::settings::{SettingsService, UserSettings};
@@ -26,7 +27,7 @@ use notcho_protocol::bridge::{
     HostApi, HostError, HostErrorName, LoadInfo, Platform, PluginIdentity,
 };
 use notcho_protocol::component::HandlerId;
-use notcho_protocol::event::{HostEvent, SystemEvent, UiEvent};
+use notcho_protocol::event::{HostEvent, RequestId, SystemEvent, UiEvent};
 use notcho_protocol::frame::{Animation, RenderFrame, Seq, Sequencer, StateFrame};
 use notcho_protocol::geometry::DisplayInfo;
 use notcho_protocol::manifest::Manifest;
@@ -41,7 +42,7 @@ use notcho_sandbox::{JobError, Load, Outbound, Sandbox, ScriptEngine};
 use serde::Deserialize;
 use serde_json::{Map, Value as Json};
 
-use crate::mocks::{FetchMock, FetchMocks};
+use crate::mocks::{FetchMock, FetchMocks, lock};
 use crate::out::Out;
 
 /// The host version plugins see. Load-time `engines` checks are the core's (T-808), not run here.
@@ -160,6 +161,8 @@ struct Plugin {
     sent: u64,
     /// Its store, when it declares `storage`.
     storage: Option<Storage>,
+    /// Where its `fetch` may reach.
+    network: Scope,
 }
 
 /// The request being worked on: its id and type, and the plugins it waits on to settle.
@@ -170,6 +173,9 @@ struct Request {
     /// For `test.advanceTime`, the monotonic time it moves the clock to, a step at a time.
     until: Option<Duration>,
 }
+
+/// An exchange and its outcome.
+type Answer = (Exchange, Result<HttpResponse, HttpError>);
 
 pub struct Session<W, L> {
     out: Out<W>,
@@ -182,10 +188,12 @@ pub struct Session<W, L> {
     settings: UserSettings,
     /// Between `willSleep` and `didWake`: time passes, but no plugin runs (ADR 0004).
     asleep: bool,
-    fetches: FetchMocks,
-    /// The first `fetch` no mock matched since a request was last answered: the next answer is
-    /// an `unmatched-fetch` error instead, so the test fails.
-    unmatched: Option<String>,
+    /// The first `fetch` no mock matched since a request was last answered makes the next
+    /// answer an `unmatched-fetch` error instead, so the test fails.
+    fetches: Arc<FetchMocks>,
+    fetcher: Fetcher<RequestId>,
+    /// The exchanges the mocks answered, for the fetcher, which may send more as it takes them.
+    exchanges: Arc<Mutex<VecDeque<Answer>>>,
     clipboard: Option<String>,
     /// What each plugin's store holds when it loads, by plugin id.
     stores: BTreeMap<String, Map<String, Json>>,
@@ -213,6 +221,17 @@ impl<W: Write, L: Write> Session<W, L> {
     ) -> Result<(), WireError> {
         let (inputs, received) = mpsc::channel();
         read_lines(input, inputs.clone());
+        let fetches = Arc::new(FetchMocks::default());
+        let exchanges = Arc::new(Mutex::new(VecDeque::new()));
+        let answers = exchanges.clone();
+        let fetcher = Fetcher::new(
+            fetches.clone(),
+            fetches.clone(),
+            clock.clone(),
+            Arc::new(move |exchange, result| {
+                lock(&answers).push_back((exchange, result));
+            }),
+        );
         let mut session = Self {
             out: Out(output),
             log,
@@ -226,8 +245,9 @@ impl<W: Write, L: Write> Session<W, L> {
             permissions: Permissions::default(),
             settings: UserSettings::default(),
             asleep: false,
-            fetches: FetchMocks::default(),
-            unmatched: None,
+            fetches,
+            fetcher,
+            exchanges,
             clipboard: None,
             stores: BTreeMap::new(),
             plugins: BTreeMap::new(),
@@ -382,7 +402,7 @@ impl<W: Write, L: Write> Session<W, L> {
     /// Answers request `id`; with an `unmatched-fetch` error if a fetch went unmatched since the
     /// last answer.
     fn answer_request(&mut self, kind: &MessageType, id: &str) {
-        match self.unmatched.take() {
+        match self.fetches.take_unmatched() {
             Some(message) => self.out.failed("unmatched-fetch", &message, id),
             None => self.out.send(&kind.name(), Some(id), Json::Null),
         }
@@ -504,6 +524,11 @@ impl<W: Write, L: Write> Session<W, L> {
                 trees: BTreeMap::new(),
                 sent: 0,
                 storage,
+                // Test-host plugins are side-loaded in developer mode, so they may reach localhost.
+                network: Scope {
+                    hosts: manifest.network_hosts().to_vec(),
+                    developer: true,
+                },
             },
         );
         self.busy = Some(Request {
@@ -663,6 +688,11 @@ impl<W: Write, L: Write> Session<W, L> {
         plugin.sent += 1;
         match message {
             Outbound::Render(frame) => self.render(generation, &frame),
+            Outbound::Call {
+                id,
+                api: api @ (HostApi::Fetch | HostApi::FetchAbort),
+                args,
+            } => self.fetch(generation, id, api, args),
             Outbound::Call { id, api, args } => {
                 let now = self.clock.monotonic();
                 let outcome = self
@@ -701,12 +731,6 @@ impl<W: Write, L: Write> Session<W, L> {
                 self.clipboard = Some(text);
                 Ok(())
             }
-            HostApi::Fetch => {
-                return self.fetches.reply(&args).map_err(|message| {
-                    self.unmatched.get_or_insert(message.clone());
-                    type_error(message)
-                });
-            }
             // shortcut: the notch APIs and openUrl are refused until the core's services run here (NOT-230).
             _ => Err(type_error(format!(
                 "{} is not available in the test host yet",
@@ -714,6 +738,55 @@ impl<W: Write, L: Write> Session<W, L> {
             ))),
         }
         .map(|()| Json::Null)
+    }
+
+    /// Serves `fetch` and `fetch.abort` as the core does: the fetcher checks the call and sends
+    /// its exchanges to the mocks, which answer at once, so the call is answered before the next
+    /// message from the plugin.
+    fn fetch(&mut self, generation: u32, id: RequestId, api: HostApi, args: Json) {
+        let plugin = &self.plugins[&generation];
+        let outcome = if api == HostApi::FetchAbort {
+            // `fetch.abort`'s argument is the id of the `fetch` call to stop.
+            call_args::<RequestId>(args).map(|fetch| {
+                self.fetcher.abort(&plugin.id, &fetch);
+                Json::Null
+            })
+        } else {
+            let caller = Caller {
+                plugin: &plugin.id,
+                declared: &plugin.declared,
+                scope: &plugin.network,
+            };
+            match call_args(args)
+                .and_then(|request| self.fetcher.fetch(&caller, &self.permissions, id, request))
+            {
+                Ok(()) => return self.take_exchanges(),
+                Err(error) => Err(error),
+            }
+        };
+        plugin.sandbox.reply(id, outcome);
+    }
+
+    /// Hands the mocks' answers to the fetcher; each fetch that finished answers its call.
+    fn take_exchanges(&mut self) {
+        loop {
+            // Popped on its own line, so the lock is free while the fetcher sends redirects.
+            let next = lock(&self.exchanges).pop_front();
+            let Some((exchange, result)) = next else {
+                return;
+            };
+            if let Some(finished) = self.fetcher.on_response(exchange, result) {
+                let plugin = self
+                    .plugins
+                    .values()
+                    .find(|p| p.id == finished.plugin)
+                    .expect("fetches finish while their plugin's call is served");
+                let reply = finished
+                    .result
+                    .map(|r| serde_json::to_value(r).expect("JSON"));
+                plugin.sandbox.reply(finished.tag, reply);
+            }
+        }
     }
 
     /// The store `plugin` loads with: what the test set, else empty.

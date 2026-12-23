@@ -1210,7 +1210,12 @@ fn an_unmatched_fetch_fails_the_plugins_call_and_the_request() {
         command("t", "test.advanceTime", json!({ "ms": 0 })),
     ]);
     let message = "no mockFetch matches DELETE https://example.com/a";
-    assert_eq!(logged(&ran), [format!("TypeError: {message}")]);
+    assert_eq!(
+        logged(&ran),
+        [format!(
+            "TypeError: fetching `https://example.com/a` failed: {message}"
+        )]
+    );
     let answer = ran.out.iter().find(|m| m["type"] == "error").unwrap();
     assert_eq!(
         answer["payload"],
@@ -1247,6 +1252,66 @@ fn a_mock_of_the_wrong_shape_or_a_fetch_without_a_url_is_refused() {
         "{:?}",
         logged(&ran)
     );
+}
+
+#[test]
+fn a_host_outside_network_hosts_is_blocked_even_when_mocked() {
+    let ran = run(&[
+        grant("dev.notcho.net", &["network"]),
+        mock_fetch("https://other.com/a", None, 200),
+        load_networked(&fetching("https://other.com/a", "GET")),
+    ]);
+    assert_eq!(
+        logged(&ran),
+        ["NetworkBlockedError: `other.com` is not allowed: add it to network.hosts in notcho.json"]
+    );
+    assert!(
+        ran.of("error").is_empty(),
+        "a blocked fetch isn't unmatched"
+    );
+}
+
+#[test]
+fn a_mocked_redirect_is_followed_to_its_mock() {
+    let redirect = json!({ "url": "https://example.com/old", "response": { "status": 302, "headers": [["location", "/new"]], "body": "" } });
+    let ran = run(&[
+        grant("dev.notcho.net", &["network"]),
+        command("m", "test.mockFetch", redirect),
+        mock_fetch("https://example.com/new", None, 200),
+        load_networked(&fetching("https://example.com/old", "GET")),
+    ]);
+    let reply: Json = serde_json::from_str(&logged(&ran)[0]).unwrap();
+    assert_eq!(reply["url"], "https://example.com/new");
+    assert_eq!(reply["redirected"], true);
+    assert_eq!(reply["status"], 200);
+}
+
+#[test]
+fn a_mock_matches_its_url_as_parsed() {
+    let ran = run(&[
+        grant("dev.notcho.net", &["network"]),
+        mock_fetch("https://EXAMPLE.com", None, 204),
+        load_networked(&fetching("https://example.com/", "GET")),
+    ]);
+    let reply: Json = serde_json::from_str(&logged(&ran)[0]).unwrap();
+    assert_eq!(reply["status"], 204);
+}
+
+#[test]
+fn an_aborted_fetch_rejects_and_its_abort_call_is_answered() {
+    let bundle = r#"export default { async onLoad(host) {
+  const controller = new AbortController();
+  const fetched = fetch("https://example.com/a", { signal: controller.signal });
+  controller.abort();
+  await fetched.catch((e) => console.log(e.name));
+  console.log(JSON.stringify(await host.call("fetch.abort", 1)));
+} };"#;
+    let ran = run(&[
+        grant("dev.notcho.net", &["network"]),
+        mock_fetch("https://example.com/a", None, 200),
+        load_networked(bundle),
+    ]);
+    assert_eq!(logged(&ran), ["AbortError", "null"]);
 }
 
 #[test]

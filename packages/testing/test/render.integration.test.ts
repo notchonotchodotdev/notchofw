@@ -96,3 +96,18 @@ it("seeds the store and the clipboard, and sees what the plugin copies", async (
   expect(rendered.errors).toEqual([]);
   await rendered.unmount();
 });
+
+it("answers the SDK's fetch from the mocks, behind the plugin's network.hosts", async () => {
+  const fetch = [
+    { url: "https://api.example.com/today", body: "Sunny" },
+    { url: "https://elsewhere.example.org/today", body: "Leaked" },
+  ];
+  const rendered = await render(fixture("weather"), { fetch });
+  await rendered.expand();
+  await rendered.press(rendered.getByText("Today"));
+  expect(() => rendered.getByText("200 Sunny")).not.toThrow();
+  await rendered.press(rendered.getByText("Elsewhere"));
+  expect(() => rendered.getByText("NetworkBlockedError")).not.toThrow();
+  expect(rendered.errors).toEqual([]);
+  await rendered.unmount();
+});

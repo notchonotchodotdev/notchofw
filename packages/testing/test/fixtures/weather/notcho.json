@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "id": "dev.example.weather",
+  "name": "Weather",
+  "version": "1.0.0",
+  "category": "widget",
+  "presentation": "on-demand",
+  "engines": { "notcho": "^1.0.0" },
+  "permissions": ["network"],
+  "network": { "hosts": ["api.example.com"] }
+}

@@ -996,11 +996,13 @@ dependencies = [
 name = "notcho-test-host"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "notcho-core",
  "notcho-protocol",
  "notcho-sandbox",
  "serde",
  "serde_json",
+ "url",
 ]
 
 [[package]]
