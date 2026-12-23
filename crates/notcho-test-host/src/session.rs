@@ -529,9 +529,8 @@ impl<W: Write, L: Write> Session<W, L> {
         if !busy.is_some_and(|request| request.waiting.remove(&serial)) {
             return;
         }
-        if next.is_none_or(|due| due > now) {
-            self.settled.insert(serial, (sent, next));
-        }
+        self.settled
+            .extend(quiet(next, now).then_some((serial, (sent, next))));
         let request = self.busy.as_ref().expect("checked above");
         if request.waiting.is_empty() {
             self.settle_reached();
@@ -776,6 +775,28 @@ fn fields(settings: UserSettings) -> [Setting; 7] {
     ]
 }
 
+/// A sandbox has settled unless a timer of its is already due: its next pass will run that.
+fn quiet(next: Option<Duration>, now: Duration) -> bool {
+    next.is_none_or(|due| due > now)
+}
+
 fn parse<T: for<'de> Deserialize<'de>>(payload: Json) -> Result<T, WireError> {
     serde_json::from_value(payload).map_err(|e| WireError::InvalidPayload(e.to_string()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::quiet;
+    use std::time::Duration;
+
+    // Whether a sandbox answers with a timer due now depends on thread timing, so the rule is
+    // tested here rather than left to whichever case a run happens to hit.
+    #[test]
+    fn only_a_sandbox_with_no_timer_due_yet_has_settled() {
+        let now = Duration::from_millis(10);
+        assert!(quiet(None, now));
+        assert!(quiet(Some(Duration::from_millis(11)), now));
+        assert!(!quiet(Some(now), now));
+        assert!(!quiet(Some(Duration::from_millis(9)), now));
+    }
 }
