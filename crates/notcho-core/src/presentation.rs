@@ -191,4 +191,11 @@ impl Registry {
             id,
         )
     }
+
+    /// The plugin whose components fill the compact slots: the active plugin with the highest
+    /// priority. `None` leaves the slots empty, so nothing covers the menu bar.
+    #[must_use]
+    pub fn compact_owner(&self) -> Option<&str> {
+        self.by_priority().into_iter().find(|id| self.is_active(id))
+    }
 }
