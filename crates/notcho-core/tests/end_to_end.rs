@@ -2,7 +2,9 @@
 //! timers, events decoded from wire JSON, and a recording host. Two launches share one data
 //! directory, so a restart must keep settings and storage. The frames sent are written to
 //! `tests/generated/frames.ts`, which `bun run check` type-checks against the generated protocol
-//! types; `NOTCHO_REGENERATE=1 cargo test -p notcho-core --test end_to_end` rewrites it.
+//! types; `NOTCHO_REGENERATE=1 cargo test -p notcho-core --test end_to_end` rewrites it. A plugin's
+//! lifecycle runs through the actor too, on the fake engine, its messages coming from another
+//! thread as a sandbox's would.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -15,12 +17,17 @@ use notcho_core::actor::{Core, Input, Logic, Mailbox, Ports};
 use notcho_core::clock::{Clock, SystemClock};
 use notcho_core::host::{HostCall, HostNotice, RecordingHost, Severity};
 use notcho_core::kv::{FileKvStore, KvStore};
+use notcho_core::lifecycle::{Effect, Lifecycle, Start};
 use notcho_core::log::{CapturingLogger, Level};
+use notcho_core::permissions::Permissions;
+use notcho_core::sandbox::{FakeEngine, FakeJob, Load, Outbound};
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::settings::{FileSettingsRepo, SettingsRepo};
-use notcho_protocol::event::{HostEvent, PointerKind};
-use notcho_protocol::frame::{Animation, RenderFrame, Seq, StateFrame};
+use notcho_protocol::bridge::{HostApi, LoadInfo};
+use notcho_protocol::event::{HostEvent, PointerKind, RequestId, SystemEvent};
+use notcho_protocol::frame::{Animation, RenderFrame, Seq, Sequencer, StateFrame};
 use notcho_protocol::geometry::Rect;
+use notcho_protocol::permission::Permission;
 use notcho_protocol::state::NotchState;
 use notcho_protocol::tree::{self, Mode, Slot};
 use notcho_protocol::wire::{self, Envelope, Incoming};
@@ -258,4 +265,187 @@ where
 {
     let mut logic = Some(logic);
     move |_: &Mailbox| logic.take().expect("built once")
+}
+
+/// The plugin side of the logic: starts the counter plugin on the first displays, stops it when
+/// focus goes, and turns the lifecycle's effects into host calls.
+struct Plugins {
+    life: Lifecycle,
+    permissions: Permissions,
+    store: Arc<dyn KvStore>,
+    seq: Sequencer,
+}
+
+impl Plugins {
+    fn start(&self) -> Start {
+        let info: LoadInfo = serde_json::from_value(json!({
+            "plugin": { "id": PLUGIN, "version": "1.0.0" },
+            "hostVersion": "1.0.0", "platform": "test", "features": [], "generation": 0,
+            "storage": null, "state": "compact",
+            "display": serde_json::from_str::<serde_json::Value>(DISPLAYS).unwrap()
+                ["payload"]["value"][0],
+        }))
+        .unwrap();
+        Start {
+            load: Load {
+                plugin: PLUGIN.to_owned(),
+                bundle: "export default {}".to_owned(),
+                declared: vec![Permission::Storage],
+                source_map: None,
+            },
+            store: Some(self.store.clone()),
+            info,
+            mode: Mode::Production,
+        }
+    }
+
+    fn host_calls(&mut self, effects: Vec<Effect>) -> Vec<HostCall> {
+        effects
+            .into_iter()
+            .map(|effect| match effect {
+                Effect::Port(call) => call,
+                Effect::Rendered(mut frame) => {
+                    frame.seq = self.seq.stamp();
+                    HostCall::Render(frame)
+                }
+                other => HostCall::Notify(HostNotice {
+                    severity: Severity::Info,
+                    plugin: Some(PLUGIN.to_owned()),
+                    message: format!("{other:?}"),
+                }),
+            })
+            .collect()
+    }
+}
+
+impl Logic for Plugins {
+    fn handle(&mut self, input: Input, timers: &dyn Scheduler) -> Vec<HostCall> {
+        let effects = match input {
+            Input::Host(HostEvent::DisplaysChanged(_)) => self.life.start(self.start(), timers),
+            Input::Host(HostEvent::Focus(false)) => self.life.stop(PLUGIN, timers),
+            Input::Host(HostEvent::System(SystemEvent::DidWake)) => {
+                self.life.wake();
+                Vec::new()
+            }
+            Input::Plugin(event) => self.life.on_event(event, &self.permissions, timers),
+            Input::Timer(id) => self.life.on_timer(id, timers).unwrap_or_default(),
+            Input::Host(_) => Vec::new(),
+        };
+        self.host_calls(effects)
+    }
+}
+
+/// Waits until the recorded calls satisfy `done`.
+fn wait_until<T>(what: &str, mut done: impl FnMut() -> Option<T>) -> T {
+    // Generous: Windows CI under coverage runs several times slower.
+    let deadline = std::time::Instant::now() + Duration::from_secs(30);
+    loop {
+        if let Some(value) = done() {
+            return value;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for {what}"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+#[test]
+fn a_plugin_loads_renders_stores_and_unloads_through_the_actor() {
+    let dir = TempDir::new().unwrap();
+    let path = dir.path().join("plugins").join(PLUGIN).join("store.json");
+    let store: Arc<dyn KvStore> = Arc::new(FileKvStore::new(&path));
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let host = Arc::new(RecordingHost::new());
+    let engine = FakeEngine::default();
+    let core = Core::start(
+        {
+            let (engine, store, clock) = (engine.clone(), store.clone(), clock.clone());
+            move |mailbox: &Mailbox| {
+                let mailbox = mailbox.clone();
+                let mut permissions = Permissions::default();
+                permissions.set_grants(PLUGIN, vec![Permission::Storage]);
+                Plugins {
+                    life: Lifecycle::new(
+                        Arc::new(engine.clone()),
+                        Arc::new(move |event| mailbox.post(event)),
+                        clock.clone(),
+                        Arc::new(CapturingLogger::new(Level::Debug)),
+                    ),
+                    permissions,
+                    store: store.clone(),
+                    seq: Sequencer::default(),
+                }
+            }
+        },
+        Ports::all(host.clone()),
+        Arc::new(ClockScheduler::new(clock.clone())),
+        clock,
+        Arc::new(CapturingLogger::new(Level::Debug)),
+        64,
+    );
+    let job = |wanted: &str| {
+        let wanted = wanted.to_owned();
+        let engine = engine.clone();
+        move || {
+            let jobs = engine.jobs();
+            jobs.iter()
+                .any(|j| matches!(j, FakeJob::Call(m, _) if *m == wanted))
+                .then_some(())
+        }
+    };
+
+    core.send(from_wire(DISPLAYS)).unwrap();
+    wait_until("onLoad", job("onLoad"));
+
+    // What the plugin sends comes from this thread, as from its sandbox's.
+    engine.send(Outbound::Render(json!({ "revision": 1, "slots": {
+        "expanded": { "type": "Stack", "children": [
+            { "type": "Text", "props": { "value": "0 clicks" } },
+        ]},
+    }})));
+    engine.send(Outbound::Call {
+        id: RequestId(1),
+        api: HostApi::StorageSet,
+        args: json!({ "key": "clicks", "value": 1 }),
+    });
+    let replied = wait_until("the storage reply", || {
+        engine
+            .jobs()
+            .into_iter()
+            .find(|j| matches!(j, FakeJob::Reply(..)))
+    });
+    assert_eq!(
+        replied,
+        FakeJob::Reply(RequestId(1), Ok(serde_json::Value::Null))
+    );
+    let rendered = wait_until("the frame", || {
+        host.calls()
+            .into_iter()
+            .find(|c| matches!(c, HostCall::Render(_)))
+    });
+    assert_eq!(rendered_text(&rendered), "0 clicks");
+
+    core.send(HostEvent::System(SystemEvent::DidWake)).unwrap();
+    wait_until("the wake", || {
+        engine.jobs().contains(&FakeJob::Wake).then_some(())
+    });
+
+    core.send(HostEvent::Focus(false)).unwrap();
+    wait_until("onUnload", job("onUnload"));
+    let stopped = format!("{:?}", Effect::Stopped(PLUGIN.to_owned()));
+    wait_until("the stop", || {
+        host.calls()
+            .iter()
+            .any(|c| matches!(c, HostCall::Notify(n) if n.message == stopped))
+            .then_some(())
+    });
+    core.shutdown();
+    core.join();
+    assert_eq!(
+        store.load().unwrap()["clicks"],
+        1,
+        "storage was flushed on unload"
+    );
 }
