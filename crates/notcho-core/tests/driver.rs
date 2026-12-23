@@ -487,6 +487,52 @@ fn a_new_display_choice_lays_the_notches_out_again() {
 
 // ---- Displays and state frames -----------------------------------------------------------------
 
+fn screen() -> DisplayInfo {
+    let bounds = Rect::new(1512.0, 0.0, 1920.0, 1080.0).unwrap();
+    let screen = DisplayId::new("screen").unwrap();
+    DisplayInfo::new(screen, bounds, 1.0, None, 25.0, false).unwrap()
+}
+
+#[test]
+fn a_display_that_loses_the_notch_is_told_with_a_hidden_frame_first() {
+    let mut rig = rig(&[(widget(A), true, &[])], &[]);
+    let owned = rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    let [last] = states(&owned).try_into().unwrap();
+    // The lid closes: the built-in display goes and the notch moves to the external one.
+    let closed = rig.send(HostEvent::DisplaysChanged(vec![screen()]));
+    let [left, moved] = states(&closed).try_into().unwrap();
+    assert_eq!(left.display, id());
+    assert_eq!(left.state, NotchState::Hidden);
+    assert_eq!(left.animation, Animation::None);
+    assert_eq!(left.visible, VisiblePlugins::default(), "shows nothing");
+    assert_eq!(
+        (left.frame, &left.appearance),
+        (last.frame, &last.appearance)
+    );
+    assert!(left.seq.is_newer_than(last.seq));
+    assert_eq!(moved.display, *screen().id());
+    assert!(moved.seq.is_newer_than(left.seq));
+}
+
+#[test]
+fn a_display_that_regains_the_notch_is_drawn_again() {
+    let mut rig = rig(&[], &[]);
+    rig.send(HostEvent::DisplaysChanged(vec![screen()]));
+    let opened = rig.send(HostEvent::DisplaysChanged(vec![laptop(), screen()]));
+    let drawn: Vec<(DisplayId, NotchState)> = states(&opened)
+        .into_iter()
+        .map(|f| (f.display, f.state))
+        .collect();
+    assert_eq!(
+        drawn,
+        [
+            (screen().id().clone(), NotchState::Hidden),
+            (id(), NotchState::Idle)
+        ],
+        "the lid opens: the notch is back on the laptop"
+    );
+}
+
 #[test]
 fn the_first_displays_draw_an_idle_notch_and_tell_plugins_their_display() {
     let mut rig = rig(&[(widget(A), true, &[])], &[]);
@@ -512,10 +558,11 @@ fn the_first_displays_draw_an_idle_notch_and_tell_plugins_their_display() {
 }
 
 #[test]
-fn before_any_display_nothing_is_drawn_or_told() {
+fn with_no_display_nothing_is_drawn_or_told() {
     let mut rig = rig(&[(widget(A), true, &[])], &[]);
     let calls = rig.send(HostEvent::DisplaysChanged(Vec::new()));
-    assert!(states(&calls).is_empty());
+    let [left] = states(&calls).try_into().unwrap();
+    assert_eq!((left.display, left.state), (id(), NotchState::Hidden));
     let from = rig.jobs();
     let calls = rig.pointer(PointerKind::Enter);
     assert!(calls.is_empty());

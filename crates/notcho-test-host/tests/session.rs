@@ -680,9 +680,14 @@ fn set_displays_gives_later_loads_the_first_display() {
         command("d", "test.setDisplays", json!({ "displays": [display] })),
         load("a", "dev.notcho.where", bundle),
     ]);
-    assert_eq!(ran.out[0]["payload"]["display"], "external");
+    let left = &ran.out[0]["payload"];
     assert_eq!(
-        ran.out[1],
+        (&left["display"], &left["state"]["type"]),
+        (&json!("built-in"), &json!("hidden"))
+    );
+    assert_eq!(ran.out[1]["payload"]["display"], "external");
+    assert_eq!(
+        ran.out[2],
         json!({ "v": 1, "id": "d", "type": "test.setDisplays", "payload": null })
     );
     assert_eq!(

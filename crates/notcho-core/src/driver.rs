@@ -445,8 +445,22 @@ impl Driver {
     }
 
     /// A state frame for each notch whose state, frame or look changed: with the animation its
-    /// machine presented, or a spring for a resize or a new look.
+    /// machine presented, or a spring for a resize or a new look. Each display that lost its notch
+    /// gets a hidden frame first.
     fn draw(&mut self) {
+        // A display that lost its notch is told first, with a hidden frame, and forgotten, so a
+        // notch coming back to it is drawn afresh.
+        let (drawn, left) = std::mem::take(&mut self.drawn)
+            .into_iter()
+            .partition(|(id, _)| self.notches.notch(id).is_some());
+        self.drawn = drawn;
+        for (_, mut frame) in left {
+            frame.seq = self.stage.stamp();
+            frame.state = NotchState::Hidden;
+            frame.animation = Animation::None;
+            frame.visible = VisiblePlugins::default();
+            self.calls.push(HostCall::ApplyState(frame));
+        }
         let settings = self.settings.current();
         let owner = self.stage.registry().compact_owner().map(str::to_owned);
         for (id, notch) in self.notches.all() {
