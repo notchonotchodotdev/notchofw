@@ -119,8 +119,9 @@ const ALLOWED_GLOBALS: &[&str] = &[
 /// Heap limit per plugin (spec §13.2).
 const HEAP_LIMIT: usize = 64 * 1024 * 1024;
 
-/// JS stack limit per plugin (spec §13.2).
-const STACK_LIMIT: usize = 512 * 1024;
+/// JS stack limit per plugin (spec §13.2). QuickJS frames are about 4.5 times larger when built with
+/// MSVC, so Windows gets 5 times the bytes and the same depth, about 500 levels (ADR 0005).
+const STACK_LIMIT: usize = if cfg!(windows) { 5 } else { 1 } * 512 * 1024;
 
 /// CPU time per job, microtasks included (spec §13.2).
 const CPU_BUDGET: Duration = Duration::from_millis(50);
@@ -128,8 +129,8 @@ const CPU_BUDGET: Duration = Duration::from_millis(50);
 /// How QuickJS reports a failed allocation when it can still allocate the error.
 const OUT_OF_MEMORY: &str = "InternalError: out of memory";
 
-/// Headroom over the 512 KB JS stack for native and Rust frames (ADR 0005).
-const THREAD_STACK: usize = 2 * 1024 * 1024;
+/// The JS stack plus 1.5 MB of headroom for native and Rust frames (ADR 0005).
+const THREAD_STACK: usize = STACK_LIMIT + 1536 * 1024;
 
 /// The bundle's module name, as it shows in stack traces.
 const BUNDLE: &str = "plugin.js";

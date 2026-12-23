@@ -159,7 +159,7 @@ fn moderate_recursion_is_fine() {
     assert_eq!(
         load_quickjs(
             "let deepest = 0;
-             const f = (n) => { deepest = Math.max(deepest, n); return n < 150 ? f(n + 1) : n; };
+             const f = (n) => { deepest = Math.max(deepest, n); return n < 400 ? f(n + 1) : n; };
              try { f(0); } catch { throw `overflowed at depth ${deepest}`; }
              export default {};"
         ),
