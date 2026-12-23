@@ -18,6 +18,7 @@
   "include": [
     "tooling/**/*.ts",
     "packages/**/*",
+    "apps/**/*",
     "website/**/*.ts",
     "website/.vitepress/**/*.ts",
     "vitest*.config.ts",

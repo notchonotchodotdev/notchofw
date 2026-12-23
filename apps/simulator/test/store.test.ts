@@ -1,0 +1,123 @@
+import { describe, expect, it, vi } from "vitest";
+import { Store } from "../src/store.ts";
+import { envelope, render, state, text } from "./frames.ts";
+
+describe("Store", () => {
+  it("starts empty and connecting", () => {
+    const store = new Store();
+    expect(store.state).toEqual({ connection: "connecting", notches: {}, plugins: {}, errors: [], logs: [] });
+  });
+
+  it("keeps the latest state frame of each display", () => {
+    const store = new Store();
+    store.apply(envelope("state.frame", state(1, "idle")));
+    store.apply(envelope("state.frame", state(2, "peek")));
+    store.apply(envelope("state.frame", state(3, "hidden", "external")));
+    expect(store.state.notches["built-in"]?.state).toEqual({ type: "peek" });
+    expect(store.state.notches.external?.seq).toBe(3);
+  });
+
+  it("drops a state frame that arrives after a newer one of its display", () => {
+    const store = new Store();
+    store.apply(envelope("state.frame", state(5, "peek")));
+    store.apply(envelope("state.frame", state(4, "idle")));
+    store.apply(envelope("state.frame", state(5, "idle")));
+    expect(store.state.notches["built-in"]?.state).toEqual({ type: "peek" });
+    // Another display's stream is its own.
+    store.apply(envelope("state.frame", state(1, "idle", "external")));
+    expect(store.state.notches.external?.seq).toBe(1);
+  });
+
+  it("folds render frames: a slot left out is kept and null empties it", () => {
+    const store = new Store();
+    store.apply(envelope("render.frame", render(1, { expanded: text("a"), compactLeading: text("b") })));
+    store.apply(envelope("render.frame", render(2, { expanded: text("c"), compactLeading: null })));
+    expect(store.state.plugins["dev.notcho.demo"]).toEqual({
+      id: "dev.notcho.demo",
+      revision: 2,
+      trees: { expanded: text("c"), compactLeading: null },
+    });
+  });
+
+  it("drops a render frame that arrives after a newer one of its plugin", () => {
+    const store = new Store();
+    store.apply(envelope("render.frame", render(3, { expanded: text("new") })));
+    store.apply(envelope("render.frame", render(2, { expanded: text("old") })));
+    store.apply(envelope("render.frame", render(3, { expanded: text("same seq") })));
+    expect(store.state.plugins["dev.notcho.demo"]?.trees.expanded).toEqual(text("new"));
+    store.apply(envelope("render.frame", render(1, { expanded: text("other") }, "dev.notcho.other")));
+    expect(store.state.plugins["dev.notcho.other"]?.trees.expanded).toEqual(text("other"));
+  });
+
+  it("tracks plugins loaded and unloaded", () => {
+    const store = new Store();
+    store.apply(envelope("plugin.loaded", { plugin: "dev.notcho.demo", version: "1.2.0" }));
+    expect(store.state.plugins["dev.notcho.demo"]).toEqual({ id: "dev.notcho.demo", version: "1.2.0", revision: 0, trees: {} });
+    store.apply(envelope("render.frame", render(1, { expanded: text("a") })));
+    expect(store.state.plugins["dev.notcho.demo"]?.version).toBe("1.2.0");
+    store.apply(envelope("plugin.unloaded", { plugin: "dev.notcho.demo" }));
+    expect(store.state.plugins).toEqual({});
+  });
+
+  it("a plugin loaded again starts with no trees", () => {
+    const store = new Store();
+    store.apply(envelope("render.frame", render(1, { expanded: text("a") })));
+    store.apply(envelope("plugin.loaded", { plugin: "dev.notcho.demo", version: "2.0.0" }));
+    expect(store.state.plugins["dev.notcho.demo"]?.trees).toEqual({});
+    // Its new frames still count up from the core's one counter.
+    store.apply(envelope("render.frame", render(2, { expanded: text("b") })));
+    expect(store.state.plugins["dev.notcho.demo"]?.trees.expanded).toEqual(text("b"));
+  });
+
+  it("keeps plugin errors and logs", () => {
+    const store = new Store();
+    store.apply(envelope("plugin.error", { plugin: "p", message: "boom" }));
+    store.apply(envelope("plugin.log", { plugin: "p", level: "info", message: "hi" }));
+    expect(store.state.errors).toEqual([{ plugin: "p", message: "boom" }]);
+    expect(store.state.logs).toEqual([{ plugin: "p", level: "info", message: "hi" }]);
+  });
+
+  it("ignores message types it doesn't draw", () => {
+    const store = new Store();
+    const before = store.state;
+    store.apply(envelope("hello", { versions: [1] }));
+    store.apply(envelope("party", null));
+    expect(store.state).toBe(before);
+  });
+
+  it("resets to empty for a re-sync, keeping the connection status", () => {
+    const store = new Store();
+    store.setConnection("open");
+    store.apply(envelope("state.frame", state(9)));
+    store.apply(envelope("render.frame", render(9, { expanded: text("a") })));
+    store.apply(envelope("plugin.error", { plugin: "p", message: "boom" }));
+    store.reset();
+    expect(store.state).toEqual({ connection: "open", notches: {}, plugins: {}, errors: [], logs: [] });
+    // A restarted core numbers frames from 1 again.
+    store.apply(envelope("state.frame", state(1)));
+    expect(store.state.notches["built-in"]?.seq).toBe(1);
+  });
+
+  it("tells subscribers about each change until they unsubscribe", () => {
+    const store = new Store();
+    const listener = vi.fn();
+    const unsubscribe = store.subscribe(listener);
+    store.apply(envelope("state.frame", state(1)));
+    store.setConnection("open");
+    store.setConnection("open");
+    store.apply(envelope("party", null));
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(listener).toHaveBeenLastCalledWith(store.state);
+    unsubscribe();
+    store.reset();
+    expect(listener).toHaveBeenCalledTimes(2);
+  });
+
+  it("each change is a new state object, so views can compare by identity", () => {
+    const store = new Store();
+    const before = store.state;
+    store.apply(envelope("state.frame", state(1)));
+    expect(store.state).not.toBe(before);
+    expect(before.notches).toEqual({});
+  });
+});
