@@ -155,9 +155,11 @@ fn deep_structures_overflow_the_stack_without_crashing() {
 
 #[test]
 fn moderate_recursion_is_fine() {
+    // QuickJS frames are larger on Windows (MSVC): 400 levels overflow 512 KB there, so this checks a
+    // depth every platform holds (ADR 0005).
     assert_eq!(
         load_quickjs(
-            "const f = (n) => (n ? f(n - 1) + 1 : 0); if (f(400) !== 400) throw 0; export default {};"
+            "const f = (n) => (n ? f(n - 1) + 1 : 0); if (f(150) !== 150) throw 0; export default {};"
         ),
         Ok(())
     );
