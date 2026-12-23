@@ -4,7 +4,7 @@
 use std::time::Duration;
 
 use notcho_core::presentation::{
-    Alerts, Grant, Granted, Plugin, Registry, Request, alert_duration,
+    Alerts, Grant, Granted, Plugin, Refusal, Registry, Request, Wait, alert_duration,
 };
 use notcho_core::state::Notch;
 use notcho_protocol::manifest::{Category, Presentation};
@@ -60,8 +60,33 @@ fn shown(plugin: &str, duration: Duration) -> Grant {
             plugin: plugin.into(),
             duration,
         }),
-        refused: Vec::new(),
+        ..Grant::default()
     }
+}
+
+fn refused(plugin: &str, reason: Refusal) -> Grant {
+    Grant {
+        refused: vec![(plugin.into(), reason)],
+        ..Grant::default()
+    }
+}
+
+fn waiting(plugins: &[(&str, Wait)]) -> Grant {
+    Grant {
+        waiting: plugins
+            .iter()
+            .map(|(p, w)| ((*p).into(), w.clone()))
+            .collect(),
+        ..Grant::default()
+    }
+}
+
+fn busy(plugin: &str) -> Grant {
+    waiting(&[(plugin, Wait::NotchBusy)])
+}
+
+fn out_ranked(by: &str) -> Wait {
+    Wait::OutRanked { by: by.into() }
 }
 
 fn queued(at: Duration) -> Request {
@@ -109,7 +134,7 @@ fn an_unknown_plugin_is_refused() {
     let registry = Registry::default();
     assert_eq!(
         alerts.request(&registry, "ghost", None, secs(0)),
-        Request::Refused
+        Request::Refused(Refusal::NotLoaded)
     );
 }
 
@@ -122,7 +147,7 @@ fn a_plugin_without_a_page_is_refused() {
     let mut alerts = Alerts::default();
     assert_eq!(
         alerts.request(&registry, "a", None, secs(0)),
-        Request::Refused
+        Request::Refused(Refusal::NoPage)
     );
 }
 
@@ -179,10 +204,12 @@ fn an_alert_below_the_compact_owners_priority_is_refused() {
     alerts.request(&registry, "widget", None, secs(0));
     assert_eq!(
         alerts.grant(&registry, idle(), secs(0)),
-        Grant {
-            shown: None,
-            refused: vec!["widget".into()],
-        }
+        refused(
+            "widget",
+            Refusal::BelowOwner {
+                owner: "media".into()
+            }
+        )
     );
 }
 
@@ -213,9 +240,12 @@ fn two_alerts_in_the_same_tick_show_the_higher_priority_and_queue_the_other() {
     alerts.request(&registry, "alert", None, secs(0));
     assert_eq!(
         alerts.grant(&registry, idle(), secs(0)),
-        shown("alert", DEFAULT)
+        Grant {
+            waiting: vec![("widget".into(), out_ranked("alert"))],
+            ..shown("alert", DEFAULT)
+        }
     );
-    assert_eq!(alerts.grant(&registry, open(), secs(1)), Grant::default());
+    assert_eq!(alerts.grant(&registry, open(), secs(1)), busy("widget"));
     assert_eq!(
         alerts.grant(&registry, idle(), secs(9)),
         shown("widget", DEFAULT)
@@ -236,10 +266,7 @@ fn an_alert_while_another_shows_is_queued() {
         opened_by: OpenedBy::Alert,
         focused: false,
     });
-    assert_eq!(
-        alerts.grant(&registry, alert_panel, secs(1)),
-        Grant::default()
-    );
+    assert_eq!(alerts.grant(&registry, alert_panel, secs(1)), busy("b"));
     assert_eq!(
         alerts.grant(&registry, idle(), secs(5)),
         shown("b", DEFAULT)
@@ -261,7 +288,7 @@ fn no_alert_shows_while_the_panel_opens_closes_or_is_hidden() {
     ] {
         assert_eq!(
             alerts.grant(&registry, notch(state), secs(1)),
-            Grant::default(),
+            busy("a"),
             "{state:?}"
         );
     }
@@ -278,13 +305,36 @@ fn queued_alerts_are_shown_in_priority_order_after_collapse() {
     for id in ["ambient", "progress", "media"] {
         alerts.request(&registry, id, None, secs(0));
     }
-    assert_eq!(alerts.grant(&registry, open(), secs(1)), Grant::default());
-    for (at, id) in [(2, "media"), (7, "progress"), (12, "ambient")] {
-        assert_eq!(
-            alerts.grant(&registry, idle(), secs(at)),
-            shown(id, DEFAULT)
-        );
-    }
+    assert_eq!(
+        alerts.grant(&registry, open(), secs(1)),
+        waiting(&[
+            ("media", Wait::NotchBusy),
+            ("progress", Wait::NotchBusy),
+            ("ambient", Wait::NotchBusy),
+        ]),
+        "waiting in the order they will show"
+    );
+    assert_eq!(
+        alerts.grant(&registry, idle(), secs(2)),
+        Grant {
+            waiting: vec![
+                ("progress".into(), out_ranked("media")),
+                ("ambient".into(), out_ranked("media")),
+            ],
+            ..shown("media", DEFAULT)
+        }
+    );
+    assert_eq!(
+        alerts.grant(&registry, idle(), secs(7)),
+        Grant {
+            waiting: vec![("ambient".into(), out_ranked("progress"))],
+            ..shown("progress", DEFAULT)
+        }
+    );
+    assert_eq!(
+        alerts.grant(&registry, idle(), secs(12)),
+        shown("ambient", DEFAULT)
+    );
 }
 
 #[test]
@@ -305,10 +355,7 @@ fn a_late_grant_refuses_an_expired_alert_instead_of_showing_it() {
     alerts.request(&registry, "a", None, secs(0));
     assert_eq!(
         alerts.grant(&registry, idle(), TTL),
-        Grant {
-            shown: None,
-            refused: vec!["a".into()],
-        }
+        refused("a", Refusal::Expired)
     );
 }
 
@@ -319,10 +366,7 @@ fn an_alert_queued_while_open_expires_in_the_tick_its_ttl_ends() {
     alerts.request(&registry, "a", None, secs(0));
     assert_eq!(
         alerts.grant(&registry, open(), TTL),
-        Grant {
-            shown: None,
-            refused: vec!["a".into()],
-        }
+        refused("a", Refusal::Expired)
     );
 }
 
@@ -345,10 +389,7 @@ fn a_queued_alert_whose_plugin_is_gone_is_refused_at_grant() {
     registry.remove("a");
     assert_eq!(
         alerts.grant(&registry, idle(), secs(1)),
-        Grant {
-            shown: None,
-            refused: vec!["a".into()],
-        }
+        refused("a", Refusal::NotLoaded)
     );
 }
 
@@ -360,7 +401,7 @@ fn a_second_request_inside_30_s_is_refused_at_once() {
     alerts.grant(&registry, idle(), secs(10));
     assert_eq!(
         alerts.request(&registry, "a", None, secs(39)),
-        Request::Refused
+        Request::Refused(Refusal::TooSoon)
     );
     assert_eq!(
         alerts.request(&registry, "a", None, secs(40)),
@@ -388,7 +429,7 @@ fn a_plugin_queues_one_alert_at_a_time() {
     alerts.request(&registry, "a", None, secs(0));
     assert_eq!(
         alerts.request(&registry, "a", None, secs(45)),
-        Request::Refused
+        Request::Refused(Refusal::AlreadyQueued)
     );
     assert_eq!(
         alerts.grant(&registry, idle(), secs(46)),
@@ -403,7 +444,7 @@ fn an_alert_during_sleep_waits_for_wake() {
     alerts.request(&registry, "a", None, secs(0));
     assert_eq!(
         alerts.grant(&registry, notch(NotchState::Hidden), secs(0)),
-        Grant::default()
+        busy("a")
     );
     assert_eq!(
         alerts.grant(&registry, idle(), secs(30)),
@@ -419,9 +460,64 @@ fn an_alert_queued_through_a_long_sleep_resolves_false() {
     alerts.grant(&registry, notch(NotchState::Hidden), secs(0));
     assert_eq!(
         alerts.grant(&registry, idle(), secs(3_600)),
+        refused("a", Refusal::Expired)
+    );
+}
+
+#[test]
+fn a_queued_alert_refused_with_the_panel_closed_names_the_owner_it_lost_to() {
+    let mut registry = registry([
+        alerter("media", Category::Media),
+        alerter("widget", Category::Widget),
+        alerter("ambient", Category::Ambient),
+    ]);
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "widget", None, secs(0));
+    alerts.request(&registry, "ambient", None, secs(0));
+    registry.set_active("media", true, secs(0));
+    assert_eq!(
+        alerts.grant(&registry, idle(), secs(1)).refused,
+        vec![
+            (
+                "widget".into(),
+                Refusal::BelowOwner {
+                    owner: "media".into()
+                }
+            ),
+            (
+                "ambient".into(),
+                Refusal::BelowOwner {
+                    owner: "media".into()
+                }
+            ),
+        ]
+    );
+}
+
+#[test]
+fn an_expired_alert_and_a_waiting_one_each_have_their_reason() {
+    let registry = registry([alerter("a", Category::Alert), alerter("b", Category::Alert)]);
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "a", None, secs(0));
+    alerts.request(&registry, "b", None, secs(30));
+    assert_eq!(
+        alerts.grant(&registry, open(), TTL),
         Grant {
-            shown: None,
-            refused: vec!["a".into()],
+            refused: vec![("a".into(), Refusal::Expired)],
+            waiting: vec![("b".into(), Wait::NotchBusy)],
+            ..Grant::default()
         }
+    );
+}
+
+#[test]
+fn a_queued_alert_whose_plugin_is_gone_is_refused_even_with_the_panel_open() {
+    let mut registry = registry([alerter("a", Category::Alert)]);
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "a", None, secs(0));
+    registry.remove("a");
+    assert_eq!(
+        alerts.grant(&registry, open(), secs(1)),
+        refused("a", Refusal::NotLoaded)
     );
 }

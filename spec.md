@@ -436,6 +436,7 @@ The expanded panel holds **pages**: one per enabled plugin that has an `expanded
 5. A user action always beats an alert. The core applies a tick's user events before it weighs alerts, and while the pointer is over the notch (`Peek`, or a panel that collapsed under it) alerts wait in the queue as if the panel were open, so a hover, click or hotkey in the same tick as an alert keeps the notch for the user. Hovering an alert panel turns it into a user-opened panel.
 6. The returned promise resolves `true` when the alert becomes visible.
 7. Each alert is announced to VoiceOver (§19).
+8. Every decision carries its reason, for the simulator's arbitration panel (§16): a refused request or alert says why (not loaded, no page, under 30 s since the last, already queued, expired after 60 s, or below the compact owner, named), and each alert left queued says why it waits (the panel is open, opening, collapsing or hidden; the user's pointer is over the notch; or another alert, named, showed first). An alert whose plugin is gone is refused at the next weighing, even while the panel is open. For the compact slots, `Registry::ownership` says whether a plugin owns them, isn't active, or is outranked by the owner, named.
 
 ### 9.5 Visibility and lifecycle
 

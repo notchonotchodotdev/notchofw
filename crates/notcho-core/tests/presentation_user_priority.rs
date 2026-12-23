@@ -4,7 +4,7 @@
 
 use std::time::Duration;
 
-use notcho_core::presentation::{Alerts, Grant, Granted, Plugin, Registry};
+use notcho_core::presentation::{Alerts, Grant, Granted, Plugin, Registry, Wait};
 use notcho_core::state::{Context, Event, Notch, transition};
 use notcho_protocol::event::PointerKind;
 use notcho_protocol::manifest::{Category, Presentation};
@@ -50,7 +50,14 @@ fn shown() -> Grant {
             plugin: "a".into(),
             duration: Duration::from_secs(4),
         }),
-        refused: Vec::new(),
+        ..Grant::default()
+    }
+}
+
+fn waits(reason: Wait) -> Grant {
+    Grant {
+        waiting: vec![("a".into(), reason)],
+        ..Grant::default()
     }
 }
 
@@ -62,7 +69,7 @@ fn a_hover_in_the_same_tick_as_an_alert_keeps_the_notch_for_the_user() {
     let enter = [Event::Pointer(PointerKind::Enter)];
     let (notch, grant) = tick(Notch::default(), &enter, &mut alerts, &registry);
     assert_eq!(notch.state, NotchState::Peek);
-    assert_eq!(grant, Grant::default());
+    assert_eq!(grant, waits(Wait::UserPointing));
 }
 
 #[test]
@@ -73,7 +80,7 @@ fn the_alert_waits_while_the_pointer_rests_on_the_notch_and_shows_once_it_leaves
     let enter = [Event::Pointer(PointerKind::Enter)];
     let (peek, _) = tick(Notch::default(), &enter, &mut alerts, &registry);
     let (peek, grant) = tick(peek, &[], &mut alerts, &registry);
-    assert_eq!(grant, Grant::default());
+    assert_eq!(grant, waits(Wait::UserPointing));
     let exit = [Event::Pointer(PointerKind::Exit)];
     let (idle, grant) = tick(peek, &exit, &mut alerts, &registry);
     assert_eq!(idle.state, NotchState::Idle);
@@ -93,7 +100,7 @@ fn the_hotkey_in_the_same_tick_as_an_alert_opens_the_panel_for_the_user() {
             focused: true,
         }
     );
-    assert_eq!(grant, Grant::default());
+    assert_eq!(grant, waits(Wait::NotchBusy));
 }
 
 #[test]
@@ -116,6 +123,6 @@ fn a_panel_collapsed_under_the_pointer_keeps_the_alert_waiting() {
     };
     assert_eq!(
         alerts.grant(&registry, under_pointer, NOW),
-        Grant::default()
+        waits(Wait::UserPointing)
     );
 }

@@ -10,12 +10,12 @@ use crate::state::Notch;
 use super::Registry;
 
 /// What a `notch.expand` request got at once.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
     /// The plugin may not alert: reject the call with a permission error.
     NotPermitted,
     /// Resolve the promise `false` now.
-    Refused,
+    Refused(Refusal),
     /// Waiting for [`Alerts::grant`]. Call [`Alerts::expire`] at `expires`.
     Queued { expires: Duration },
 }
@@ -28,12 +28,42 @@ pub struct Granted {
     pub duration: Duration,
 }
 
-/// What [`Alerts::grant`] decided.
+/// What [`Alerts::grant`] decided, with a reason for each alert it didn't show (§16).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Grant {
     pub shown: Option<Granted>,
     /// Plugins whose queued alert resolves `false`.
-    pub refused: Vec<String>,
+    pub refused: Vec<(String, Refusal)>,
+    /// Plugins whose alert stays queued, in the order they will show.
+    pub waiting: Vec<(String, Wait)>,
+}
+
+/// Why an alert resolves `false`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Refusal {
+    /// The plugin isn't loaded, or unloaded while its alert waited.
+    NotLoaded,
+    /// The plugin has no page to show.
+    NoPage,
+    /// The plugin's last accepted alert came less than 30 s ago.
+    TooSoon,
+    /// The plugin's earlier alert is still queued.
+    AlreadyQueued,
+    /// The alert waited 60 s.
+    Expired,
+    /// The panel was closed and `owner`, the compact owner, has a higher priority.
+    BelowOwner { owner: String },
+}
+
+/// Why a queued alert still waits.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Wait {
+    /// The panel is open, opening, collapsing or hidden.
+    NotchBusy,
+    /// The user's pointer is over the notch (§9.4 rule 5).
+    UserPointing,
+    /// `by` has a higher priority, or showed in this tick.
+    OutRanked { by: String },
 }
 
 /// An alert's default and longest duration (§9.4).
@@ -82,7 +112,7 @@ impl Alerts {
         now: Duration,
     ) -> Request {
         let Some(plugin) = registry.plugin(id) else {
-            return Request::Refused;
+            return Request::Refused(Refusal::NotLoaded);
         };
         if !plugin.may_alert {
             return Request::NotPermitted;
@@ -91,55 +121,86 @@ impl Alerts {
             .last
             .get(id)
             .is_some_and(|&last| now.saturating_sub(last) < ALERT_INTERVAL);
-        if !plugin.has_page || too_soon || self.queue.iter().any(|q| q.plugin == id) {
-            return Request::Refused;
-        }
-        self.last.insert(id.to_owned(), now);
-        let expires = now + QUEUE_TTL;
-        self.queue.push(Queued {
-            plugin: id.to_owned(),
-            duration: alert_duration(millis),
-            expires,
-        });
-        Request::Queued { expires }
+        let refusal = if !plugin.has_page {
+            Refusal::NoPage
+        } else if too_soon {
+            Refusal::TooSoon
+        } else if self.queue.iter().any(|q| q.plugin == id) {
+            Refusal::AlreadyQueued
+        } else {
+            self.last.insert(id.to_owned(), now);
+            let expires = now + QUEUE_TTL;
+            self.queue.push(Queued {
+                plugin: id.to_owned(),
+                duration: alert_duration(millis),
+                expires,
+            });
+            return Request::Queued { expires };
+        };
+        Request::Refused(refusal)
     }
 
-    /// Shows the queued alert with the highest priority if the panel is closed and
-    /// the pointer is away, and refuses those
-    /// that are gone, expired, or (with the panel closed) below the compact owner's priority.
-    /// Call it after each tick's other events.
+    /// Shows the queued alert with the highest priority if the panel is closed and the pointer is
+    /// away, and refuses those that are gone, expired, or (with the panel closed) below the
+    /// compact owner's priority. Call it after each tick's other events.
     pub fn grant(&mut self, registry: &Registry, notch: Notch, now: Duration) -> Grant {
-        let mut refused = self.expire(now);
+        let mut refused: Vec<(String, Refusal)> = self
+            .expire(now)
+            .into_iter()
+            .map(|plugin| (plugin, Refusal::Expired))
+            .collect();
+        let ranked = registry.by_priority();
+        let rank = |id: &str| ranked.iter().position(|&ranked| ranked == id);
+        let (mut queue, gone): (Vec<Queued>, Vec<Queued>) = std::mem::take(&mut self.queue)
+            .into_iter()
+            .partition(|q| rank(&q.plugin).is_some());
+        refused.extend(gone.into_iter().map(|q| (q.plugin, Refusal::NotLoaded)));
+        queue.sort_by_key(|q| rank(&q.plugin));
         // A user pointing at the notch beats an alert (§9.4 rule 5), so it waits in the queue.
-        if notch.state != NotchState::Idle || notch.pointer_inside {
+        let blocked = match notch.state {
+            NotchState::Idle | NotchState::Peek if notch.pointer_inside => Some(Wait::UserPointing),
+            NotchState::Idle => None,
+            _ => Some(Wait::NotchBusy),
+        };
+        if let Some(wait) = blocked {
+            let waiting = queue
+                .iter()
+                .map(|q| (q.plugin.clone(), wait.clone()))
+                .collect();
+            self.queue = queue;
             return Grant {
                 shown: None,
                 refused,
+                waiting,
             };
         }
-        // User order overrides category, so compare the registry's priority, not the number.
-        let owner = registry
-            .compact_owner()
-            .and_then(|id| registry.priority(id));
-        let (showable, rest): (Vec<Queued>, Vec<Queued>) =
-            std::mem::take(&mut self.queue).into_iter().partition(|q| {
-                registry
-                    .priority(&q.plugin)
-                    .is_some_and(|priority| owner.is_none_or(|owner| priority <= owner))
-            });
-        let ranked = registry.by_priority();
-        let rank = |id: &str| ranked.iter().position(|&ranked| ranked == id);
-        refused.extend(rest.into_iter().map(|q| q.plugin));
-        self.queue = showable;
-        self.queue.sort_by_key(|q| rank(&q.plugin));
-        let shown = (!self.queue.is_empty()).then(|| {
-            let q = self.queue.remove(0);
-            Granted {
+        if let Some(owner) = registry.compact_owner() {
+            // User order overrides category, so compare the registry's priority, not the number.
+            let owner_priority = registry.priority(owner);
+            let (showable, below): (Vec<Queued>, Vec<Queued>) = queue
+                .into_iter()
+                .partition(|q| registry.priority(&q.plugin) <= owner_priority);
+            refused.extend(below.into_iter().map(|q| {
+                let owner = owner.to_owned();
+                (q.plugin, Refusal::BelowOwner { owner })
+            }));
+            queue = showable;
+        }
+        let shown = (!queue.is_empty()).then(|| queue.remove(0));
+        let waiting = shown.as_ref().map_or_else(Vec::new, |shown| {
+            let by = &shown.plugin;
+            let out_ranked = |q: &Queued| (q.plugin.clone(), Wait::OutRanked { by: by.clone() });
+            queue.iter().map(out_ranked).collect()
+        });
+        self.queue = queue;
+        Grant {
+            shown: shown.map(|q| Granted {
                 plugin: q.plugin,
                 duration: q.duration,
-            }
-        });
-        Grant { shown, refused }
+            }),
+            refused,
+            waiting,
+        }
     }
 
     /// Drops the alerts queued for 60 s by `now`, returning their plugins.

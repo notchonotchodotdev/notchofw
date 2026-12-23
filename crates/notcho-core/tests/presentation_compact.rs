@@ -111,3 +111,28 @@ fn an_inactive_plugin_the_user_ranks_first_does_not_own_the_slots() {
     registry.set_user_order(vec!["media".into()]);
     assert_eq!(registry.compact_owner(), Some("widget"));
 }
+
+#[test]
+fn ownership_says_why_a_plugin_does_or_doesnt_own_the_compact_slots() {
+    use notcho_core::presentation::Ownership;
+    let mut registry = Registry::default();
+    for (id, category) in [("media", Category::Media), ("widget", Category::Widget)] {
+        registry.add(Plugin {
+            id: id.into(),
+            category,
+            presentation: Presentation::OnDemand,
+            has_page: false,
+            may_alert: false,
+        });
+    }
+    assert_eq!(registry.ownership("ghost"), None);
+    assert_eq!(registry.ownership("media"), Some(Ownership::Inactive));
+    registry.set_active("widget", true, Duration::ZERO);
+    assert_eq!(registry.ownership("widget"), Some(Ownership::Owner));
+    registry.set_active("media", true, Duration::ZERO);
+    assert_eq!(registry.ownership("media"), Some(Ownership::Owner));
+    assert_eq!(
+        registry.ownership("widget"),
+        Some(Ownership::OutRanked { by: "media".into() })
+    );
+}

@@ -13,7 +13,7 @@ mod alerts;
 mod frames;
 mod visibility;
 
-pub use alerts::{Alerts, Grant, Granted, Request, alert_duration};
+pub use alerts::{Alerts, Grant, Granted, Refusal, Request, Wait, alert_duration};
 pub use frames::{FRAME_INTERVAL, Frames};
 pub use visibility::{Lifecycle, Visible, lifecycle};
 
@@ -27,6 +27,17 @@ pub struct Plugin {
     pub has_page: bool,
     /// Whether the manifest declares `notch.alert` and the user granted it (§9.4).
     pub may_alert: bool,
+}
+
+/// Why a plugin does or doesn't own the compact slots (§16).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Ownership {
+    /// It owns them.
+    Owner,
+    /// It isn't active.
+    Inactive,
+    /// `by`, the owner, comes first in the priority order.
+    OutRanked { by: String },
 }
 
 /// What a `setActive` request did.
@@ -229,6 +240,19 @@ impl Registry {
             .into_iter()
             .find(|entry| entry.is_active())
             .map(|entry| entry.plugin.id.as_str())
+    }
+
+    /// Why plugin `id` does or doesn't own the compact slots; `None` if it isn't loaded.
+    #[must_use]
+    pub fn ownership(&self, id: &str) -> Option<Ownership> {
+        let entry = self.plugins.get(id)?;
+        Some(match self.compact_owner() {
+            _ if !entry.is_active() => Ownership::Inactive,
+            Some(owner) if owner != id => Ownership::OutRanked {
+                by: owner.to_owned(),
+            },
+            _ => Ownership::Owner,
+        })
     }
 
     /// The expanded panel's pages, as plugin ids: active plugins by priority, then inactive ones
