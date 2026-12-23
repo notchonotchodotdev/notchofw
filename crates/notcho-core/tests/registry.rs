@@ -1,0 +1,487 @@
+//! The plugin registry (spec §12.3, §13.2): which plugins are installed and enabled, which were
+//! disabled by crashes, and their grants, kept across restarts. At most 32 are enabled.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+
+use notcho_core::installer::{DirPluginFiles, MemoryPluginFiles, PluginFiles};
+use notcho_core::kv::{Entries, FileKvStore, KvError, KvStore, MemoryKvStore};
+use notcho_core::log::{CapturingLogger, Level};
+use notcho_core::package::Package;
+use notcho_core::permissions::{Permissions, PermissionsChanged};
+use notcho_core::registry::{Entry, MAX_ENABLED, Registry, RegistryError};
+use notcho_protocol::permission::Permission::*;
+use serde_json::json;
+use tempfile::TempDir;
+
+const ID: &str = "com.example.focus";
+
+fn package() -> Package {
+    Package {
+        manifest: "{}".into(),
+        code: "export default {};".into(),
+        source_map: None,
+        assets: BTreeMap::new(),
+    }
+}
+
+fn plugin(n: usize) -> String {
+    format!("com.example.p{n:02}")
+}
+
+struct Setup {
+    store: Arc<MemoryKvStore>,
+    files: Arc<MemoryPluginFiles>,
+    logger: CapturingLogger,
+    permissions: Permissions,
+}
+
+fn setup() -> Setup {
+    Setup {
+        store: Arc::new(MemoryKvStore::default()),
+        files: Arc::new(MemoryPluginFiles::default()),
+        logger: CapturingLogger::new(Level::Debug),
+        permissions: Permissions::default(),
+    }
+}
+
+impl Setup {
+    fn install_files(&self, id: &str) {
+        self.files.replace(id, &package()).unwrap();
+    }
+
+    fn load(&mut self) -> Registry {
+        Registry::load(
+            self.store.clone(),
+            self.files.as_ref(),
+            &self.logger,
+            &mut self.permissions,
+        )
+        .unwrap()
+    }
+
+    /// `ID` installed and granted storage, as the installer leaves it.
+    fn with_one(&mut self) -> Registry {
+        self.install_files(ID);
+        let mut registry = self.load();
+        registry.add(ID, vec![Storage]).unwrap();
+        registry
+    }
+
+    fn stored(&self) -> Entries {
+        self.store.load().unwrap()
+    }
+
+    fn logs(&self) -> Vec<(Level, Option<String>, String)> {
+        self.logger
+            .records()
+            .into_iter()
+            .map(|r| (r.level, r.plugin, r.message))
+            .collect()
+    }
+}
+
+#[test]
+fn at_most_32_plugins_are_enabled() {
+    assert_eq!(MAX_ENABLED, 32);
+}
+
+#[test]
+fn an_added_plugin_is_enabled_with_its_grants_and_stored() {
+    let mut s = setup();
+    let registry = s.with_one();
+    let entry = Entry {
+        enabled: true,
+        granted: vec![Storage],
+        crashed: None,
+    };
+    assert_eq!(registry.get(ID), Some(&entry));
+    assert_eq!(registry.enabled().collect::<Vec<_>>(), [ID]);
+    assert_eq!(
+        s.stored(),
+        Entries::from([(ID.into(), json!({"enabled": true, "granted": ["storage"]}))])
+    );
+}
+
+#[test]
+fn entries_and_grants_survive_a_restart() {
+    let mut s = setup();
+    let mut registry = s.with_one();
+    registry.disable(ID).unwrap();
+    s.permissions = Permissions::default();
+    let registry = s.load();
+    assert_eq!(registry.get(ID).map(|e| e.enabled), Some(false));
+    assert_eq!(s.permissions.granted(ID), [Storage], "grants are restored");
+    assert_eq!(registry.entries().len(), 1);
+}
+
+#[test]
+fn adding_again_replaces_the_grants_and_keeps_the_rest() {
+    let mut s = setup();
+    let mut registry = s.with_one();
+    registry.crashed(ID, "boom".into()).unwrap();
+    registry.add(ID, vec![Network]).unwrap();
+    assert_eq!(
+        registry.get(ID),
+        Some(&Entry {
+            enabled: false,
+            granted: vec![Network],
+            crashed: Some("boom".into()),
+        })
+    );
+}
+
+#[test]
+fn enabling_the_33rd_plugin_is_refused() {
+    let mut s = setup();
+    for n in 0..=MAX_ENABLED {
+        s.install_files(&plugin(n));
+    }
+    let mut registry = s.load();
+    for n in 0..MAX_ENABLED {
+        assert!(registry.add(&plugin(n), vec![]).unwrap().enabled);
+    }
+    let last = plugin(MAX_ENABLED);
+    assert!(
+        !registry.add(&last, vec![]).unwrap().enabled,
+        "the 33rd is installed disabled"
+    );
+    let error = registry.enable(&last).unwrap_err();
+    assert!(matches!(error, RegistryError::TooManyEnabled));
+    assert_eq!(
+        error.to_string(),
+        "at most 32 plugins can be enabled: disable one first"
+    );
+    assert_eq!(registry.enabled().count(), MAX_ENABLED);
+    registry.enable(&plugin(0)).unwrap();
+    assert_eq!(
+        registry.enabled().count(),
+        MAX_ENABLED,
+        "enabling an enabled plugin is no change"
+    );
+    registry.disable(&plugin(0)).unwrap();
+    registry.enable(&last).unwrap();
+    assert!(registry.get(&last).unwrap().enabled);
+}
+
+#[test]
+fn a_crash_disables_the_plugin_and_re_enabling_clears_it() {
+    let mut s = setup();
+    let mut registry = s.with_one();
+    registry
+        .crashed(ID, "TypeError: x is undefined".into())
+        .unwrap();
+    let entry = registry.get(ID).unwrap();
+    assert!(!entry.enabled);
+    assert_eq!(entry.crashed.as_deref(), Some("TypeError: x is undefined"));
+    assert_eq!(registry.enabled().count(), 0);
+    registry.enable(ID).unwrap();
+    assert_eq!(registry.get(ID).unwrap().crashed, None);
+    assert!(registry.get(ID).unwrap().enabled);
+}
+
+#[test]
+fn the_crash_survives_a_restart() {
+    let mut s = setup();
+    let mut registry = s.with_one();
+    registry.crashed(ID, "boom".into()).unwrap();
+    let registry = s.load();
+    assert_eq!(registry.get(ID).unwrap().crashed.as_deref(), Some("boom"));
+}
+
+#[test]
+fn changing_grants_stores_them_and_tells_the_plugin() {
+    let mut s = setup();
+    let mut registry = s.with_one();
+    s.permissions.set_grants(ID, vec![Storage]);
+    let changed = registry
+        .set_grants(ID, vec![Storage, Network], &mut s.permissions)
+        .unwrap();
+    assert_eq!(
+        changed,
+        Some(PermissionsChanged {
+            plugin: ID.into(),
+            granted: vec![Storage, Network],
+        })
+    );
+    assert_eq!(s.permissions.granted(ID), [Storage, Network]);
+    assert_eq!(s.stored()[ID]["granted"], json!(["storage", "network"]));
+}
+
+#[test]
+fn removing_drops_the_entry() {
+    let mut s = setup();
+    let mut registry = s.with_one();
+    registry.remove(ID).unwrap();
+    assert_eq!(registry.get(ID), None);
+    assert!(s.stored().is_empty());
+    registry.remove(ID).unwrap();
+}
+
+#[test]
+fn unknown_plugins_are_not_installed() {
+    let mut s = setup();
+    let mut registry = s.load();
+    let unknown = "com.example.unknown";
+    for result in [
+        registry.enable(unknown),
+        registry.disable(unknown),
+        registry.crashed(unknown, "boom".into()),
+        registry
+            .set_grants(unknown, vec![], &mut s.permissions)
+            .map(drop),
+    ] {
+        let error = result.unwrap_err();
+        assert!(matches!(&error, RegistryError::NotInstalled(id) if id == unknown));
+        assert_eq!(error.to_string(), "com.example.unknown isn't installed");
+    }
+    assert!(s.stored().is_empty());
+}
+
+#[test]
+fn entries_for_deleted_folders_are_cleaned() {
+    let mut s = setup();
+    let mut registry = s.with_one();
+    s.install_files("com.example.kept");
+    registry.add("com.example.kept", vec![]).unwrap();
+    s.files.remove(ID).unwrap();
+    s.permissions = Permissions::default();
+    let registry = s.load();
+    assert_eq!(registry.get(ID), None);
+    assert_eq!(s.permissions.granted(ID), []);
+    assert_eq!(s.stored().keys().collect::<Vec<_>>(), ["com.example.kept"]);
+    assert!(s.logs().contains(&(
+        Level::Info,
+        Some(ID.into()),
+        "registry entry without installed code removed".into()
+    )));
+}
+
+#[test]
+fn folders_without_an_entry_are_ignored_and_logged() {
+    let mut s = setup();
+    s.install_files(ID);
+    let registry = s.load();
+    assert_eq!(registry.get(ID), None);
+    assert_eq!(registry.entries().len(), 0);
+    assert_eq!(
+        s.logs(),
+        [(
+            Level::Warn,
+            Some(ID.into()),
+            "plugin folder without a registry entry ignored".into()
+        )]
+    );
+    assert!(s.stored().is_empty(), "nothing to clean, nothing written");
+}
+
+#[test]
+fn an_unreadable_entry_is_dropped_and_logged() {
+    let mut s = setup();
+    s.install_files(ID);
+    s.store
+        .flush(&Entries::from([(ID.into(), json!({"enabled": "yes"}))]))
+        .unwrap();
+    let registry = s.load();
+    assert_eq!(registry.get(ID), None);
+    assert!(s.stored().is_empty());
+    let logs = s.logs();
+    assert_eq!(logs[0].0, Level::Warn);
+    assert!(
+        logs[0].2.starts_with("unreadable registry entry removed: "),
+        "{logs:?}"
+    );
+}
+
+#[test]
+fn a_registry_with_too_many_enabled_keeps_the_first_32() {
+    let mut s = setup();
+    let mut stored = Entries::new();
+    for n in 0..MAX_ENABLED + 2 {
+        s.install_files(&plugin(n));
+        stored.insert(plugin(n), json!({"enabled": true, "granted": []}));
+    }
+    s.store.flush(&stored).unwrap();
+    let registry = s.load();
+    assert_eq!(registry.enabled().count(), MAX_ENABLED);
+    assert!(!registry.get(&plugin(MAX_ENABLED)).unwrap().enabled);
+    assert_eq!(
+        s.stored()[&plugin(MAX_ENABLED + 1)]["enabled"],
+        json!(false)
+    );
+}
+
+/// A store whose load fails with the error its function makes.
+struct BrokenStore(fn() -> KvError);
+
+impl KvStore for BrokenStore {
+    fn load(&self) -> Result<Entries, KvError> {
+        Err(self.0())
+    }
+
+    fn flush(&self, _: &Entries) -> Result<(), KvError> {
+        unreachable!("nothing loaded, nothing to save")
+    }
+}
+
+fn load_broken(s: &mut Setup, error: fn() -> KvError) -> Result<Registry, RegistryError> {
+    Registry::load(
+        Arc::new(BrokenStore(error)),
+        s.files.as_ref(),
+        &s.logger,
+        &mut s.permissions,
+    )
+}
+
+#[test]
+fn a_corrupt_registry_starts_empty_and_is_logged() {
+    let mut s = setup();
+    let registry = load_broken(&mut s, || KvError::Corrupt {
+        backup: "registry.json.corrupt".into(),
+        reason: "bad".into(),
+    })
+    .unwrap();
+    assert_eq!(registry.entries().len(), 0);
+    assert_eq!(s.logs()[0].0, Level::Error);
+    assert!(s.logs()[0].2.starts_with("corrupt store"));
+}
+
+#[test]
+fn a_registry_that_cannot_be_read_fails_the_load() {
+    let mut s = setup();
+    let error = load_broken(&mut s, || KvError::UnsupportedVersion(2))
+        .err()
+        .unwrap();
+    assert!(matches!(
+        error,
+        RegistryError::Store(KvError::UnsupportedVersion(2))
+    ));
+    assert!(error.to_string().starts_with("the plugin registry: "));
+}
+
+#[test]
+fn a_failed_save_changes_nothing() {
+    let mut s = setup();
+    s.install_files(ID);
+    let store = Arc::new(MemoryKvStore::default());
+    store
+        .flush(&Entries::from([(
+            ID.into(),
+            json!({"enabled": true, "granted": []}),
+        )]))
+        .unwrap();
+    let flaky = Arc::new(FlakyStore(store, std::sync::atomic::AtomicBool::new(false)));
+    let mut registry = Registry::load(
+        flaky.clone(),
+        s.files.as_ref(),
+        &s.logger,
+        &mut s.permissions,
+    )
+    .unwrap();
+    flaky.1.store(true, std::sync::atomic::Ordering::Relaxed);
+    let before = registry.entries().clone();
+    assert!(matches!(registry.disable(ID), Err(RegistryError::Store(_))));
+    assert!(matches!(
+        registry.add("com.example.new", vec![]),
+        Err(RegistryError::Store(_))
+    ));
+    assert!(
+        registry
+            .set_grants(ID, vec![Storage], &mut s.permissions)
+            .is_err()
+    );
+    assert_eq!(
+        s.permissions.granted(ID),
+        [],
+        "grants change only once stored"
+    );
+    assert!(registry.remove(ID).is_err());
+    assert_eq!(registry.entries(), &before);
+}
+
+/// A memory store whose flushes fail while the flag is set.
+struct FlakyStore(Arc<MemoryKvStore>, std::sync::atomic::AtomicBool);
+
+impl KvStore for FlakyStore {
+    fn load(&self) -> Result<Entries, KvError> {
+        self.0.load()
+    }
+
+    fn flush(&self, entries: &Entries) -> Result<(), KvError> {
+        if self.1.load(std::sync::atomic::Ordering::Relaxed) {
+            return Err(KvError::Io(std::io::Error::other("disk full")));
+        }
+        self.0.flush(entries)
+    }
+}
+
+#[test]
+fn a_folder_list_that_cannot_be_read_fails_the_load() {
+    let dir = TempDir::new().unwrap();
+    let blocker = dir.path().join("a file");
+    std::fs::write(&blocker, b"").unwrap();
+    let files = DirPluginFiles::new(&blocker);
+    let error = Registry::load(
+        Arc::new(MemoryKvStore::default()),
+        &files,
+        &CapturingLogger::new(Level::Debug),
+        &mut Permissions::default(),
+    )
+    .err()
+    .unwrap();
+    assert!(matches!(error, RegistryError::Files(_)));
+    assert!(error.to_string().starts_with("the plugin folders: "));
+}
+
+#[test]
+fn the_real_adapters_keep_the_registry_across_a_restart() {
+    let dir = TempDir::new().unwrap();
+    let root = dir.path().join("plugins dir");
+    let files = DirPluginFiles::new(&root);
+    let store = || Arc::new(FileKvStore::new(dir.path().join("plugin registry.json")));
+    let logger = CapturingLogger::new(Level::Debug);
+    let mut registry =
+        Registry::load(store(), &files, &logger, &mut Permissions::default()).unwrap();
+    files.replace(ID, &package()).unwrap();
+    registry.add(ID, vec![Storage, OpenUrl]).unwrap();
+    let mut permissions = Permissions::default();
+    let registry = Registry::load(store(), &files, &logger, &mut permissions).unwrap();
+    assert!(registry.get(ID).unwrap().enabled);
+    assert_eq!(permissions.granted(ID), [Storage, OpenUrl]);
+    assert!(logger.records().is_empty());
+}
+
+#[test]
+fn a_cleaning_load_that_cannot_save_fails_and_restores_no_grants() {
+    let mut s = setup();
+    s.install_files(ID);
+    let store = Arc::new(MemoryKvStore::default());
+    store
+        .flush(&Entries::from([
+            (ID.into(), json!({"enabled": true, "granted": ["storage"]})),
+            (
+                "com.example.gone".into(),
+                json!({"enabled": true, "granted": []}),
+            ),
+        ]))
+        .unwrap();
+    let flaky = Arc::new(FlakyStore(store, std::sync::atomic::AtomicBool::new(true)));
+    let error = Registry::load(flaky, s.files.as_ref(), &s.logger, &mut s.permissions)
+        .err()
+        .unwrap();
+    assert!(matches!(error, RegistryError::Store(KvError::Io(_))));
+    assert_eq!(s.permissions.granted(ID), []);
+}
+
+#[test]
+fn fields_from_a_newer_notcho_are_tolerated() {
+    let mut s = setup();
+    s.install_files(ID);
+    s.store
+        .flush(&Entries::from([(
+            ID.into(),
+            json!({"enabled": true, "granted": [], "pinned": true}),
+        )]))
+        .unwrap();
+    assert!(s.load().get(ID).unwrap().enabled);
+}

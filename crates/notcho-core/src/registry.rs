@@ -1,0 +1,242 @@
+//! The plugin registry (spec §12.3, §13.2): every installed plugin, whether it is enabled, the
+//! error that disabled it after repeated crashes, and its grants, kept in a [`KvStore`] across
+//! restarts. At most [`MAX_ENABLED`] plugins are enabled. The code on disk is the truth for what
+//! is installed: [`Registry::load`] drops entries whose code is gone and ignores code without one.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::io;
+use std::sync::Arc;
+
+use notcho_protocol::permission::Permission;
+use serde::{Deserialize, Serialize};
+
+use crate::installer::PluginFiles;
+use crate::kv::{Entries, KvError, KvStore};
+use crate::log::{Level, Logger, Record};
+use crate::permissions::{Permissions, PermissionsChanged};
+
+/// How many plugins can be enabled at once.
+pub const MAX_ENABLED: usize = 32;
+
+/// One installed plugin.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Entry {
+    pub enabled: bool,
+    pub granted: Vec<Permission>,
+    /// Why crashes disabled it, for Settings to show beside "Re-enable".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub crashed: Option<String>,
+}
+
+#[derive(Debug)]
+pub enum RegistryError {
+    /// Enabling another would exceed [`MAX_ENABLED`].
+    TooManyEnabled,
+    NotInstalled(String),
+    /// The registry couldn't be read or saved; nothing changed.
+    Store(KvError),
+    /// The plugin folders couldn't be listed.
+    Files(io::Error),
+}
+
+impl fmt::Display for RegistryError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::TooManyEnabled => write!(
+                f,
+                "at most {MAX_ENABLED} plugins can be enabled: disable one first"
+            ),
+            Self::NotInstalled(plugin) => write!(f, "{plugin} isn't installed"),
+            Self::Store(e) => write!(f, "the plugin registry: {e}"),
+            Self::Files(e) => write!(f, "the plugin folders: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for RegistryError {}
+
+pub struct Registry {
+    store: Arc<dyn KvStore>,
+    entries: BTreeMap<String, Entry>,
+}
+
+impl Registry {
+    /// Reads the registry, keeps the entries whose plugin has code in `files`, and restores their
+    /// grants into `permissions`. A corrupt registry (backed up by the store) starts empty.
+    pub fn load(
+        store: Arc<dyn KvStore>,
+        files: &dyn PluginFiles,
+        logger: &dyn Logger,
+        permissions: &mut Permissions,
+    ) -> Result<Self, RegistryError> {
+        let installed = files.installed().map_err(RegistryError::Files)?;
+        let stored = match store.load() {
+            Err(e @ KvError::Corrupt { .. }) => {
+                log(logger, Level::Error, None, &e.to_string());
+                Entries::new()
+            }
+            loaded => loaded.map_err(RegistryError::Store)?,
+        };
+        let mut changed = false;
+        let mut entries = BTreeMap::new();
+        for (plugin, value) in stored {
+            if !installed.contains(&plugin) {
+                let message = "registry entry without installed code removed";
+                log(logger, Level::Info, Some(&plugin), message);
+                changed = true;
+                continue;
+            }
+            match serde_json::from_value::<Entry>(value) {
+                Ok(entry) => _ = entries.insert(plugin, entry),
+                Err(e) => {
+                    let message = format!("unreadable registry entry removed: {e}");
+                    log(logger, Level::Warn, Some(&plugin), &message);
+                    changed = true;
+                }
+            }
+        }
+        // The store is a file anyone can edit: keep the limit whatever it says.
+        for entry in entries.values_mut().filter(|e| e.enabled).skip(MAX_ENABLED) {
+            entry.enabled = false;
+            changed = true;
+        }
+        for plugin in installed.iter().filter(|p| !entries.contains_key(*p)) {
+            let message = "plugin folder without a registry entry ignored";
+            log(logger, Level::Warn, Some(plugin), message);
+        }
+        let mut registry = Self {
+            store,
+            entries: BTreeMap::new(),
+        };
+        if changed {
+            registry.save(entries)?;
+        } else {
+            registry.entries = entries;
+        }
+        for (plugin, entry) in &registry.entries {
+            permissions.set_grants(plugin, entry.granted.clone());
+        }
+        Ok(registry)
+    }
+
+    pub fn get(&self, plugin: &str) -> Option<&Entry> {
+        self.entries.get(plugin)
+    }
+
+    /// Every installed plugin, in id order.
+    pub fn entries(&self) -> &BTreeMap<String, Entry> {
+        &self.entries
+    }
+
+    /// The enabled plugins, in id order.
+    pub fn enabled(&self) -> impl Iterator<Item = &str> {
+        self.entries
+            .iter()
+            .filter(|(_, entry)| entry.enabled)
+            .map(|(plugin, _)| plugin.as_str())
+    }
+
+    /// Records an install with what was `granted` (the installer has set them in [`Permissions`]).
+    /// A new plugin is enabled if there is room, else installed disabled; an update keeps its
+    /// state and replaces its grants.
+    pub fn add(&mut self, plugin: &str, granted: Vec<Permission>) -> Result<&Entry, RegistryError> {
+        let enabled = self.enabled().count() < MAX_ENABLED;
+        let mut entries = self.entries.clone();
+        entries
+            .entry(plugin.to_owned())
+            .or_insert(Entry {
+                enabled,
+                granted: Vec::new(),
+                crashed: None,
+            })
+            .granted = granted;
+        self.save(entries)?;
+        Ok(&self.entries[plugin])
+    }
+
+    /// Forgets an uninstalled plugin.
+    pub fn remove(&mut self, plugin: &str) -> Result<(), RegistryError> {
+        let mut entries = self.entries.clone();
+        entries.remove(plugin);
+        self.save(entries)
+    }
+
+    /// Enables `plugin`, or re-enables it after crashes; the lifecycle starts its counters afresh.
+    pub fn enable(&mut self, plugin: &str) -> Result<(), RegistryError> {
+        let was_enabled = self.entry(plugin)?.enabled;
+        if !was_enabled && self.enabled().count() >= MAX_ENABLED {
+            return Err(RegistryError::TooManyEnabled);
+        }
+        self.update(plugin, |entry| {
+            entry.enabled = true;
+            entry.crashed = None;
+        })
+    }
+
+    pub fn disable(&mut self, plugin: &str) -> Result<(), RegistryError> {
+        self.update(plugin, |entry| entry.enabled = false)
+    }
+
+    /// Crashes disabled `plugin` with `error` (spec §13.2: 3 in 5 minutes).
+    pub fn crashed(&mut self, plugin: &str, error: String) -> Result<(), RegistryError> {
+        self.update(plugin, |entry| {
+            entry.enabled = false;
+            entry.crashed = Some(error);
+        })
+    }
+
+    /// The user changed `plugin`'s grants in Settings: stores them, then applies them. The event
+    /// is for the plugin, `None` when the set didn't change.
+    pub fn set_grants(
+        &mut self,
+        plugin: &str,
+        granted: Vec<Permission>,
+        permissions: &mut Permissions,
+    ) -> Result<Option<PermissionsChanged>, RegistryError> {
+        let stored = granted.clone();
+        self.update(plugin, |entry| entry.granted = stored)?;
+        Ok(permissions.set_grants(plugin, granted))
+    }
+
+    fn entry(&self, plugin: &str) -> Result<&Entry, RegistryError> {
+        self.entries
+            .get(plugin)
+            .ok_or_else(|| RegistryError::NotInstalled(plugin.to_owned()))
+    }
+
+    fn update(
+        &mut self,
+        plugin: &str,
+        change: impl FnOnce(&mut Entry),
+    ) -> Result<(), RegistryError> {
+        let mut entry = self.entry(plugin)?.clone();
+        change(&mut entry);
+        let mut entries = self.entries.clone();
+        entries.insert(plugin.to_owned(), entry);
+        self.save(entries)
+    }
+
+    /// Stores `entries`, then keeps them: on error nothing changes.
+    fn save(&mut self, entries: BTreeMap<String, Entry>) -> Result<(), RegistryError> {
+        let stored: Entries = entries
+            .iter()
+            .map(|(plugin, entry)| {
+                let value = serde_json::to_value(entry).expect("an entry serialises");
+                (plugin.clone(), value)
+            })
+            .collect();
+        self.store.flush(&stored).map_err(RegistryError::Store)?;
+        self.entries = entries;
+        Ok(())
+    }
+}
+
+fn log(logger: &dyn Logger, level: Level, plugin: Option<&str>, message: &str) {
+    logger.log(&Record {
+        level,
+        plugin,
+        message,
+        fields: &[],
+    });
+}

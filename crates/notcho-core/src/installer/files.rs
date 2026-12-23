@@ -2,7 +2,7 @@
 //! replace and a remove are all or nothing, so a failed install, update or uninstall leaves what
 //! was there before.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -24,6 +24,8 @@ pub trait PluginFiles: Send + Sync {
     /// Deletes plugin `id`'s code and storage: all of it or, on error, none of it. A plugin that
     /// isn't there is removed already.
     fn remove(&self, id: &str) -> io::Result<()>;
+    /// The ids of every plugin whose code is installed, whatever else lies beside them.
+    fn installed(&self) -> io::Result<BTreeSet<String>>;
 }
 
 /// The real adapter. Plugin `id`'s code is in `<root>/<id>/code/<n>/`, where `<n>` is the number
@@ -133,6 +135,28 @@ impl PluginFiles for DirPluginFiles {
         _ = fs::remove_dir_all(&trash);
         Ok(())
     }
+
+    fn installed(&self) -> io::Result<BTreeSet<String>> {
+        let entries = match fs::read_dir(&self.root) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(BTreeSet::new()),
+            read => read?,
+        };
+        let mut ids = BTreeSet::new();
+        for entry in entries {
+            let entry = entry?;
+            let code = entry.path().join("code");
+            // A missing or unreadable marker means nothing is installed (ADR 0009).
+            let committed = fs::read_to_string(code.join(CURRENT))
+                .ok()
+                .and_then(|marker| marker.parse::<u64>().ok())
+                .is_some_and(|n| code.join(n.to_string()).is_dir());
+            // A name that isn't UTF-8 can't be a plugin id.
+            if let (true, Ok(id)) = (committed, entry.file_name().into_string()) {
+                ids.insert(id);
+            }
+        }
+        Ok(ids)
+    }
 }
 
 /// The in-memory fake. [`Self::set_full`] makes every replace fail, as a full disk does, and
@@ -178,5 +202,9 @@ impl PluginFiles for MemoryPluginFiles {
         }
         self.plugins().remove(id);
         Ok(())
+    }
+
+    fn installed(&self) -> io::Result<BTreeSet<String>> {
+        Ok(self.plugins().keys().cloned().collect())
     }
 }

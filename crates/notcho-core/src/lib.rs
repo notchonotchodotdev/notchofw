@@ -13,6 +13,7 @@ pub mod log;
 pub mod package;
 pub mod permissions;
 pub mod presentation;
+pub mod registry;
 pub mod scheduler;
 pub mod settings;
 pub mod state;

@@ -147,6 +147,45 @@ fn remove_contract(
     );
 }
 
+/// The plugins with installed code, as a sorted list.
+fn listed(files: &dyn PluginFiles) -> Vec<String> {
+    files.installed().unwrap().into_iter().collect()
+}
+
+fn list_contract(files: &dyn PluginFiles) {
+    assert!(listed(files).is_empty());
+    files.replace(ID, &package("1.0.0")).unwrap();
+    files.replace("com.example.a", &package("1.0.0")).unwrap();
+    assert_eq!(listed(files), ["com.example.a", ID]);
+    files.remove(ID).unwrap();
+    assert_eq!(listed(files), ["com.example.a"]);
+}
+
+#[test]
+fn the_fake_passes_the_list_contract() {
+    list_contract(&MemoryPluginFiles::default());
+}
+
+#[test]
+fn the_directory_adapter_passes_the_list_contract() {
+    let dir = TempDir::new().unwrap();
+    list_contract(&DirPluginFiles::new(root(&dir)));
+}
+
+#[test]
+fn only_folders_with_committed_code_are_listed() {
+    let dir = TempDir::new().unwrap();
+    let root = root(&dir);
+    let files = DirPluginFiles::new(&root);
+    files.replace(ID, &package("1.0.0")).unwrap();
+    fs::create_dir_all(root.join("com.example.storage-only")).unwrap();
+    fs::create_dir_all(root.join("com.example.corrupt").join("code").join("1")).unwrap();
+    fs::write(root.join("com.example.corrupt/code/current"), b"x").unwrap();
+    fs::create_dir_all(root.join(".removed").join("com.example.gone").join("code")).unwrap();
+    fs::write(root.join("registry.json"), b"{}").unwrap();
+    assert_eq!(listed(&files), [ID]);
+}
+
 #[test]
 fn the_fake_passes_the_remove_contract() {
     let files = MemoryPluginFiles::default();
@@ -198,6 +237,10 @@ impl PluginFiles for FailingWhenTooBig<'_> {
 
     fn remove(&self, id: &str) -> io::Result<()> {
         self.0.remove(id)
+    }
+
+    fn installed(&self) -> io::Result<std::collections::BTreeSet<String>> {
+        self.0.installed()
     }
 }
 
