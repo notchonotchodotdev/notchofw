@@ -423,7 +423,7 @@ The expanded panel holds **pages**: one per enabled plugin that has an `expanded
 10  ambient
 ```
 
-4. `setActive` is rate limited to 10 changes per second per plugin; extra calls are coalesced.
+4. `setActive` is rate limited to 10 changes per second per plugin; extra calls are coalesced. Only calls that change the state count. Over the limit, the latest call waits until the oldest change is a second old and then applies; earlier waiting calls are dropped, and a call back to the current state cancels the wait. Calls from a persistent or unloaded plugin change nothing.
 
 ### 9.4 Alerts
 

@@ -1,0 +1,149 @@
+//! The presentation manager (spec §9): which plugins are active and, from that, who owns the
+//! compact slots and which pages the expanded panel holds. Pure logic: time comes in as the
+//! core's monotonic `now`, and a deferred change names the deadline at which to call
+//! [`Registry::flush`].
+
+use std::collections::{BTreeMap, VecDeque};
+use std::time::Duration;
+
+use notcho_protocol::manifest::{Category, Presentation};
+
+/// A loaded, enabled plugin as the presentation manager sees it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Plugin {
+    pub id: String,
+    pub category: Category,
+    pub presentation: Presentation,
+}
+
+/// What a `setActive` request did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SetActive {
+    /// The plugin's active state changed.
+    Applied,
+    /// Nothing changed: the plugin was already in that state, is persistent, or isn't loaded.
+    Unchanged,
+    /// Over the rate limit: the latest request waits until [`Registry::flush`] at `until`.
+    Deferred { until: Duration },
+}
+
+/// `setActive` changes a plugin may make per [`RATE_WINDOW`] (§9.3).
+const RATE_LIMIT: usize = 10;
+const RATE_WINDOW: Duration = Duration::from_secs(1);
+
+/// The loaded plugins and their active state (§9.3).
+#[derive(Debug, Default)]
+pub struct Registry {
+    plugins: BTreeMap<String, Entry>,
+    /// Counts activations, so a higher stamp means more recently activated.
+    activations: u64,
+}
+
+#[derive(Debug)]
+struct Entry {
+    plugin: Plugin,
+    /// The plugin's last applied `setActive`.
+    requested: bool,
+    /// The latest request the rate limit holds back.
+    pending: Option<bool>,
+    /// When the last [`RATE_LIMIT`] changes were applied, oldest first.
+    changes: VecDeque<Duration>,
+    /// The [`Registry::activations`] stamp of the plugin's last activation; 0 if never.
+    activated: u64,
+}
+
+impl Entry {
+    fn is_active(&self) -> bool {
+        self.requested || self.plugin.presentation == Presentation::Persistent
+    }
+
+    /// Records a change at `now` if the rate limit allows one, or says when it will.
+    fn admit(&mut self, now: Duration) -> Result<(), Duration> {
+        self.changes
+            .retain(|&change| now.saturating_sub(change) < RATE_WINDOW);
+        match self.changes.front() {
+            Some(&oldest) if self.changes.len() >= RATE_LIMIT => Err(oldest + RATE_WINDOW),
+            _ => {
+                self.changes.push_back(now);
+                Ok(())
+            }
+        }
+    }
+}
+
+impl Registry {
+    /// Loads `plugin`, replacing (and resetting) one with the same id. A persistent plugin is
+    /// activated now.
+    pub fn add(&mut self, plugin: Plugin) {
+        let mut entry = Entry {
+            plugin,
+            requested: false,
+            pending: None,
+            changes: VecDeque::new(),
+            activated: 0,
+        };
+        if entry.is_active() {
+            self.activations += 1;
+            entry.activated = self.activations;
+        }
+        self.plugins.insert(entry.plugin.id.clone(), entry);
+    }
+
+    /// Unloads the plugin: it crashed, was disabled or uninstalled.
+    pub fn remove(&mut self, id: &str) {
+        self.plugins.remove(id);
+    }
+
+    /// `notch.setActive(on)` from plugin `id` at `now`. Over the rate limit the request replaces
+    /// any earlier held-back one, so only the latest is applied.
+    pub fn set_active(&mut self, id: &str, on: bool, now: Duration) -> SetActive {
+        match self.plugins.get_mut(id) {
+            Some(entry) if entry.plugin.presentation == Presentation::OnDemand => {
+                entry.pending = Some(on);
+                self.flush(id, now)
+            }
+            _ => SetActive::Unchanged,
+        }
+    }
+
+    /// Applies plugin `id`'s held-back request, if the rate limit now allows it.
+    pub fn flush(&mut self, id: &str, now: Duration) -> SetActive {
+        let Self {
+            plugins,
+            activations,
+        } = self;
+        let Some(entry) = plugins.get_mut(id) else {
+            return SetActive::Unchanged;
+        };
+        let Some(on) = entry.pending.filter(|&on| on != entry.requested) else {
+            entry.pending = None;
+            return SetActive::Unchanged;
+        };
+        if let Err(until) = entry.admit(now) {
+            return SetActive::Deferred { until };
+        }
+        entry.pending = None;
+        entry.requested = on;
+        if on {
+            *activations += 1;
+            entry.activated = *activations;
+        }
+        SetActive::Applied
+    }
+
+    #[must_use]
+    pub fn is_active(&self, id: &str) -> bool {
+        self.plugins.get(id).is_some_and(Entry::is_active)
+    }
+
+    /// The active plugins, most recently activated first.
+    #[must_use]
+    pub fn active(&self) -> Vec<&str> {
+        let mut active: Vec<&Entry> = self.plugins.values().filter(|e| e.is_active()).collect();
+        active.sort_by_key(|entry| std::cmp::Reverse(entry.activated));
+        active
+            .iter()
+            .map(|entry| entry.plugin.id.as_str())
+            .collect()
+    }
+}
