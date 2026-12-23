@@ -394,6 +394,8 @@ Hit testing and click-through always follow the shape as drawn, radii and positi
 
 The compact height is always the notch height (the island height on displays without a notch). `compactWidth` is a user setting (default 120 pt, min 24 pt) that caps every plugin's compact width.
 
+**Frames.** `notcho-core::geometry` turns a `DisplayInfo` and the sizes into each state's frame, in global coordinates. Compact is the notch (or the island) with one compact slot on each side, or the notch alone when no plugin is active. `Peek` grows the compact shape by 4 pt to the left, the right and down. The expanded panel hangs from the top edge centred on the notch, at most as wide and tall as the display. The compact and peek shapes stay on the notch, so the screen edge cuts them; the panel moves inward to stay whole on screen. Every edge is rounded to the nearest device pixel, so fractional scales draw crisply. A custom compact width that isn't a number, or a `compactWidth` setting below 24 pt or not a number, counts as 24 pt.
+
 On displays without a notch, the island is drawn at the top centre with the same slots. When no plugin is active, nothing is drawn beside the notch and the menu bar underneath stays fully clickable.
 
 **Menu bar trade-off.** Compact slots cover part of the menu bar while a plugin is active. Clicks on drawn compact content expand the notch; clicks elsewhere pass through. Because `compactWidth` caps every plugin, people with crowded menu bars can shrink the slots.
