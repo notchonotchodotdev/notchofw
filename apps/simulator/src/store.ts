@@ -1,4 +1,18 @@
-import type { Node, PluginError, PluginLoaded, PluginLog, PluginUnloaded, RenderFrame, Slot, StateFrame } from "./protocol.ts";
+import type {
+  ClipboardWrite,
+  HostNotice,
+  Node,
+  PermissionDismiss,
+  PermissionRequest,
+  PluginError,
+  PluginLoaded,
+  PluginLog,
+  PluginUnloaded,
+  RenderFrame,
+  Slot,
+  StateFrame,
+  UrlOpen,
+} from "./protocol.ts";
 
 /**
  * Where the link to the devserver stands. `incompatible` (the two sides share no protocol version) and `unreachable`
@@ -21,6 +35,13 @@ export interface SimulatorState {
   plugins: Record<string, PluginView>;
   errors: PluginError[];
   logs: PluginLog[];
+  /** The simulated system clipboard: what plugins copied, kept across re-syncs. */
+  clipboard: string | null;
+  /** Permission prompts neither answered nor dismissed. */
+  prompts: PermissionRequest[];
+  notices: HostNotice[];
+  /** URLs plugins opened. */
+  opened: string[];
 }
 
 /** A §14.2 envelope as the simulator reads it. */
@@ -29,7 +50,17 @@ export interface Envelope {
   payload: unknown;
 }
 
-const empty = (connection: Connection): SimulatorState => ({ connection, notches: {}, plugins: {}, errors: [], logs: [] });
+const empty = (connection: Connection, clipboard: string | null = null): SimulatorState => ({
+  connection,
+  notches: {},
+  plugins: {},
+  errors: [],
+  logs: [],
+  clipboard,
+  prompts: [],
+  notices: [],
+  opened: [],
+});
 
 /**
  * What the simulator shows, built from what the core sends. Frames older than the last applied one of their stream
@@ -54,7 +85,7 @@ export class Store {
   /** Forgets everything the core sent, for a re-sync with a core that may have restarted. */
   reset() {
     this.renderSeqs = new Map();
-    this.set(empty(this.state.connection));
+    this.set(empty(this.state.connection, this.state.clipboard));
   }
 
   apply(message: Envelope) {
@@ -91,6 +122,20 @@ export class Store {
         return { ...state, errors: [...state.errors, payload as PluginError] };
       case "plugin.log":
         return { ...state, logs: [...state.logs, payload as PluginLog] };
+      case "clipboard.write":
+        return { ...state, clipboard: (payload as ClipboardWrite).text };
+      case "permission.prompt": {
+        const prompt = payload as PermissionRequest;
+        return { ...state, prompts: [...state.prompts.filter((p) => p.id !== prompt.id), prompt] };
+      }
+      case "permission.dismiss": {
+        const { requestId } = payload as PermissionDismiss;
+        return { ...state, prompts: state.prompts.filter((p) => p.id !== requestId) };
+      }
+      case "host.notice":
+        return { ...state, notices: [...state.notices, payload as HostNotice] };
+      case "url.open":
+        return { ...state, opened: [...state.opened, (payload as UrlOpen).url] };
     }
     return undefined;
   }

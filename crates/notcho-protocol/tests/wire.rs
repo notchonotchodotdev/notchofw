@@ -74,6 +74,12 @@ fn every_known_type_parses() {
         ("plugin.error", MessageType::PluginError),
         ("plugin.log", MessageType::PluginLog),
         ("error", MessageType::Error),
+        ("clipboard.read", MessageType::ClipboardRead),
+        ("clipboard.write", MessageType::ClipboardWrite),
+        ("url.open", MessageType::UrlOpen),
+        ("permission.prompt", MessageType::PermissionPrompt),
+        ("permission.dismiss", MessageType::PermissionDismiss),
+        ("host.notice", MessageType::HostNotice),
     ];
     for (name, kind) in cases {
         let e = message(json!({ "v": 1, "type": name, "payload": null }));

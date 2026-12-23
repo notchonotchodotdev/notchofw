@@ -1,7 +1,7 @@
 import type { TimerPort } from "./client.ts";
 import { Animator, type FramePort } from "./notch/animator.ts";
 import { pathOf, type Shape, shapeOf } from "./notch/shape.ts";
-import type { HostEvent, Slot } from "./protocol.ts";
+import type { HostEvent, HostNotice, PermissionRequest, Slot } from "./protocol.ts";
 import type { Locale } from "./render/format.ts";
 import { Renderer } from "./render/renderer.ts";
 import type { Connection, SimulatorState, Store } from "./store.ts";
@@ -41,16 +41,27 @@ interface NotchView {
 export class Page {
   private readonly root: HTMLElement;
   private readonly ports: PagePorts;
+  private readonly store: Store;
   private readonly status: HTMLElement;
+  private readonly prompts: HTMLElement;
+  private readonly notices: HTMLElement;
   private readonly views = new Map<string, NotchView>();
   private readonly unsubscribe: () => void;
+  /** What the prompts and notices were last drawn from; redrawn only when it changes, so buttons keep focus. */
+  private drawn: Pick<SimulatorState, "prompts" | "notices" | "opened"> | undefined;
 
   constructor(root: HTMLElement, store: Store, ports: PagePorts) {
     this.root = root;
     this.ports = ports;
-    this.status = root.ownerDocument.createElement("p");
+    this.store = store;
+    const document = root.ownerDocument;
+    this.status = document.createElement("p");
     this.status.className = "status";
-    root.append(this.status);
+    this.prompts = document.createElement("section");
+    this.prompts.className = "prompts";
+    this.notices = document.createElement("ul");
+    this.notices.className = "notices";
+    root.append(this.status, this.prompts, this.notices);
     this.unsubscribe = store.subscribe((state) => this.draw(state));
     this.draw(store.state);
   }
@@ -63,6 +74,13 @@ export class Page {
   private draw(state: SimulatorState) {
     this.status.dataset.connection = state.connection;
     this.status.textContent = STATUS[state.connection];
+    const { prompts, notices, opened } = state;
+    if (prompts !== this.drawn?.prompts) this.prompts.replaceChildren(...prompts.map((p) => this.prompt(p)));
+    if (notices !== this.drawn?.notices || opened !== this.drawn?.opened) {
+      const entries = [...notices.map((n) => this.notice(n)), ...opened.map((url) => this.openedUrl(url))];
+      this.notices.replaceChildren(...entries);
+    }
+    this.drawn = { prompts, notices, opened };
     for (const [display, view] of this.views) {
       if (state.notches[display]) continue;
       dispose(view);
@@ -87,6 +105,51 @@ export class Page {
         renderer.render(plugin?.trees[slot] ?? null, plugin?.revision ?? 0);
       }
     }
+  }
+
+  /** Asks the user for a plugin's permissions (§12.3); the answer goes to the core and closes the prompt. */
+  private prompt(request: PermissionRequest): HTMLElement {
+    const document = this.root.ownerDocument;
+    const dialog = document.createElement("div");
+    dialog.className = "prompt";
+    const question = document.createElement("p");
+    question.textContent = `${request.name} wants ${request.permissions.join(", ")}`;
+    dialog.append(question);
+    for (const [answer, granted] of [
+      ["allow", request.permissions],
+      ["deny", []],
+    ] as const) {
+      const button = document.createElement("button");
+      button.dataset.answer = answer;
+      button.textContent = answer === "allow" ? "Allow" : "Deny";
+      button.addEventListener("click", () => {
+        this.ports.send({ type: "permissionDecision", value: { requestId: request.id, granted: [...granted] } });
+        this.store.apply({ type: "permission.dismiss", payload: { requestId: request.id } });
+      });
+      dialog.append(button);
+    }
+    return dialog;
+  }
+
+  private notice({ severity, plugin, message }: HostNotice): HTMLElement {
+    const entry = this.root.ownerDocument.createElement("li");
+    entry.dataset.severity = severity;
+    entry.textContent = plugin === undefined ? message : `${plugin}: ${message}`;
+    return entry;
+  }
+
+  /** A link rather than a new tab: a browser blocks windows opened without a click. */
+  private openedUrl(url: string): HTMLElement {
+    const document = this.root.ownerDocument;
+    const entry = document.createElement("li");
+    entry.dataset.severity = "info";
+    const link = document.createElement("a");
+    link.href = url;
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+    link.textContent = url;
+    entry.append("Opened ", link);
+    return entry;
   }
 
   private create(display: string): NotchView {

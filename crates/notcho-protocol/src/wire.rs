@@ -7,7 +7,7 @@ use std::fmt;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::event::HostEvent;
+use crate::event::{HostEvent, RequestId};
 
 /// Protocol versions this build speaks.
 pub const PROTOCOL_VERSIONS: &[u32] = &[1];
@@ -111,6 +111,13 @@ pub enum MessageType {
     PluginError,
     PluginLog,
     DevLoad,
+    /// The host ports beyond `Presenter` (§6), core → host.
+    ClipboardRead,
+    ClipboardWrite,
+    UrlOpen,
+    PermissionPrompt,
+    PermissionDismiss,
+    HostNotice,
     /// `test.<command>`: test harness control.
     Test(String),
     Error,
@@ -129,6 +136,12 @@ impl MessageType {
             "plugin.error" => Self::PluginError,
             "plugin.log" => Self::PluginLog,
             "dev.load" => Self::DevLoad,
+            "clipboard.read" => Self::ClipboardRead,
+            "clipboard.write" => Self::ClipboardWrite,
+            "url.open" => Self::UrlOpen,
+            "permission.prompt" => Self::PermissionPrompt,
+            "permission.dismiss" => Self::PermissionDismiss,
+            "host.notice" => Self::HostNotice,
             "error" => Self::Error,
             "cancel" => Self::Cancel,
             _ => Self::Test(name.strip_prefix("test.")?.into()),
@@ -146,6 +159,12 @@ impl MessageType {
             Self::PluginError => "plugin.error".into(),
             Self::PluginLog => "plugin.log".into(),
             Self::DevLoad => "dev.load".into(),
+            Self::ClipboardRead => "clipboard.read".into(),
+            Self::ClipboardWrite => "clipboard.write".into(),
+            Self::UrlOpen => "url.open".into(),
+            Self::PermissionPrompt => "permission.prompt".into(),
+            Self::PermissionDismiss => "permission.dismiss".into(),
+            Self::HostNotice => "host.notice".into(),
             Self::Test(command) => format!("test.{command}"),
             Self::Error => "error".into(),
             Self::Cancel => "cancel".into(),
@@ -284,6 +303,52 @@ pub struct ErrorPayload {
     #[serde(skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub request_id: Option<String>,
+}
+
+/// `clipboard.read`: answered with a `clipboardText` host event carrying the same `requestId`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ClipboardRead {
+    pub request_id: RequestId,
+}
+
+/// `clipboard.write`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+pub struct ClipboardWrite {
+    pub text: String,
+}
+
+/// `url.open`: an `https:` or `mailto:` URL the core has already checked.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+pub struct UrlOpen {
+    pub url: String,
+}
+
+/// `permission.dismiss`: close the prompt for `requestId`, which the core cancelled. A prompt the
+/// user already answered ignores it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PermissionDismiss {
+    pub request_id: RequestId,
+}
+
+/// `host.notice`: an install result, error or warning the host shows the user (`Notifier`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+pub struct HostNotice {
+    pub severity: Severity,
+    /// The plugin it is about, if any.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub plugin: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub enum Severity {
+    Info,
+    Warning,
+    Error,
 }
 
 fn malformed(why: &str) -> WireError {

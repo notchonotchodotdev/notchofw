@@ -310,6 +310,38 @@ export type PluginLog = { plugin: string, level: LogLevel, message: string, };
 
 export type ErrorPayload = { code: string, message: string, requestId?: string, };
 
+export type ClipboardRead = { requestId: RequestId, };
+
+export type ClipboardWrite = { text: string, };
+
+export type UrlOpen = { url: string, };
+
+export type PermissionRequest = { id: RequestId, plugin: string, name: string, author?: string, version: string, permissions: Array<Permission>, 
+/**
+ * Set on an update: the prompt warns that the package replaces the installed plugin.
+ */
+replaces?: Replaces, 
+/**
+ * Shown already granted: on an update, the previous grants that are still asked for.
+ */
+preselected: Array<Permission>, };
+
+export type Replaces = { version: string, 
+/**
+ * The new version is lower, so the user must confirm it explicitly.
+ */
+downgrade: boolean, };
+
+export type PermissionDismiss = { requestId: RequestId, };
+
+export type HostNotice = { severity: Severity, 
+/**
+ * The plugin it is about, if any.
+ */
+plugin?: string, message: string, };
+
+export type Severity = "info" | "warning" | "error";
+
 export type PluginIdentity = { id: string, version: string, };
 
 export type Platform = "macos" | "windows" | "linux" | "simulator" | "test";

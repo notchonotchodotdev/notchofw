@@ -7,6 +7,8 @@ use notcho_protocol::event::RequestId;
 use notcho_protocol::frame::{RenderFrame, StateFrame};
 use notcho_protocol::permission::PermissionRequest;
 
+pub use notcho_protocol::wire::{HostNotice, Severity};
+
 pub use crate::services::open_url::Url;
 
 pub trait Presenter: Send + Sync {
@@ -35,21 +37,6 @@ pub trait PermissionPrompter: Send + Sync {
 /// Install results, errors and warnings the host shows the user.
 pub trait Notifier: Send + Sync {
     fn notify(&self, notice: HostNotice);
-}
-
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HostNotice {
-    pub severity: Severity,
-    /// The plugin it is about, if any.
-    pub plugin: Option<String>,
-    pub message: String,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Severity {
-    Info,
-    Warning,
-    Error,
 }
 
 /// One call to a host port, as `RecordingHost` saw it.

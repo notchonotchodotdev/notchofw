@@ -10,7 +10,7 @@ use notcho_protocol::wire::{
 };
 use serde_json::Value as Json;
 
-use crate::link::envelope;
+use crate::link::{Link, envelope};
 
 /// What to send back for a message.
 #[derive(Debug, PartialEq, Eq)]
@@ -31,6 +31,21 @@ impl Inbound {
     /// Host events go to `events` (the core's inbox); what is ignored is logged to `log`.
     pub fn new(events: Arc<dyn Fn(HostEvent) + Send + Sync>, log: Arc<dyn Logger>) -> Self {
         Self { events, log }
+    }
+
+    /// Lets `link` see the tab's permission decisions, so it stops offering answered prompts.
+    #[must_use]
+    pub fn observing(self, link: Arc<Link>) -> Self {
+        let events = self.events;
+        Self {
+            events: Arc::new(move |event| {
+                if let HostEvent::PermissionDecision(decision) = &event {
+                    link.answered(decision.request_id);
+                }
+                events(event);
+            }),
+            log: self.log,
+        }
     }
 
     pub fn receive(&self, text: &str) -> Answer {

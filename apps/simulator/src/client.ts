@@ -1,4 +1,4 @@
-import type { HostEvent } from "./protocol.ts";
+import type { ClipboardRead, HostEvent } from "./protocol.ts";
 import type { Envelope, Store } from "./store.ts";
 
 /** What a socket tells its owner. */
@@ -103,6 +103,9 @@ export class Client {
       }
     } else if (message?.type === "error" && (message.payload as { code?: unknown } | null)?.code === "no-common-version") {
       this.incompatible(socket);
+    } else if (message?.type === "clipboard.read") {
+      const { requestId } = message.payload as ClipboardRead;
+      this.send({ type: "clipboardText", value: { requestId, text: this.store.state.clipboard } });
     } else if (message) {
       this.store.apply(message);
     }

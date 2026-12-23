@@ -166,3 +166,35 @@ body {
     transform: rotate(1turn);
   }
 }
+
+.prompts,
+.notices {
+  position: fixed;
+  right: 16px;
+  margin: 0;
+  color: var(--notcho-primary);
+}
+
+.prompts {
+  top: 16px;
+}
+
+.prompt {
+  margin-bottom: 8px;
+  padding: 12px;
+  border-radius: 10px;
+  background: #2c2c2e;
+}
+
+.notices {
+  bottom: 16px;
+  list-style: none;
+}
+
+.notices [data-severity="warning"] {
+  color: var(--notcho-orange);
+}
+
+.notices [data-severity="error"] {
+  color: var(--notcho-red);
+}

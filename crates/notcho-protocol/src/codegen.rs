@@ -68,6 +68,8 @@ fn typescript() -> String {
         manifest::Raw, manifest::Engines, manifest::Network, Category, Presentation, Build,
         // Wire messages
         Hello, PluginLoaded, PluginUnloaded, PluginError, LogLevel, PluginLog, ErrorPayload,
+        ClipboardRead, ClipboardWrite, UrlOpen, PermissionRequest, Replaces, PermissionDismiss,
+        HostNotice, Severity,
         // Plugin bridge
         PluginIdentity, Platform, LoadInfo, StorageSnapshot, Corners, CornerRadius, NotchPosition, Offset, Border,
         Shadow, NotchAppearance, SizePreset, CompactSize, ExpandedSize, ExpandOptions,

@@ -13,12 +13,12 @@ use notcho_protocol::event::{
 };
 use notcho_protocol::frame::{Animation, RenderFrame, Seq, Spring, StateFrame, VisiblePlugins};
 use notcho_protocol::geometry::{DisplayId, DisplayInfo, Point, Rect, Size};
-use notcho_protocol::permission::{Permission, PermissionDecision};
+use notcho_protocol::permission::{Permission, PermissionDecision, PermissionRequest, Replaces};
 use notcho_protocol::state::{NotchState, OpenedBy};
 use notcho_protocol::tree::{Mode, Slot};
 use notcho_protocol::wire::{
-    ErrorPayload, Hello, LogLevel, PluginError, PluginLoaded, PluginLog, PluginUnloaded, WireError,
-    host_event,
+    ClipboardRead, ClipboardWrite, ErrorPayload, Hello, HostNotice, LogLevel, PermissionDismiss,
+    PluginError, PluginLoaded, PluginLog, PluginUnloaded, Severity, UrlOpen, WireError, host_event,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -577,5 +577,95 @@ fn a_wire_error_becomes_an_error_payload() {
         round_trip(&p).get("requestId"),
         None,
         "left out when there is no request"
+    );
+}
+
+// ---- host ports over the wire (T-1111) ---------------------------------------------------------
+
+#[test]
+fn host_port_calls_are_plain_json() {
+    let cases = [
+        (
+            to_value(ClipboardRead {
+                request_id: RequestId(3),
+            }),
+            json!({ "requestId": 3 }),
+        ),
+        (
+            to_value(ClipboardWrite { text: "hi".into() }),
+            json!({ "text": "hi" }),
+        ),
+        (
+            to_value(UrlOpen {
+                url: "https://example.com/".into(),
+            }),
+            json!({ "url": "https://example.com/" }),
+        ),
+        (
+            to_value(PermissionDismiss {
+                request_id: RequestId(4),
+            }),
+            json!({ "requestId": 4 }),
+        ),
+        (
+            to_value(HostNotice {
+                severity: Severity::Warning,
+                plugin: Some("com.example.a".into()),
+                message: "slow".into(),
+            }),
+            json!({ "severity": "warning", "plugin": "com.example.a", "message": "slow" }),
+        ),
+        (
+            to_value(HostNotice {
+                severity: Severity::Error,
+                plugin: None,
+                message: "bad package".into(),
+            }),
+            json!({ "severity": "error", "message": "bad package" }),
+        ),
+    ];
+    for (value, expected) in cases {
+        assert_eq!(value.unwrap(), expected);
+    }
+    round_trip(&HostNotice {
+        severity: Severity::Info,
+        plugin: None,
+        message: "installed".into(),
+    });
+    round_trip(&ClipboardRead {
+        request_id: RequestId(1),
+    });
+    round_trip(&ClipboardWrite { text: "x".into() });
+    round_trip(&UrlOpen {
+        url: "mailto:a@example.com".into(),
+    });
+    round_trip(&PermissionDismiss {
+        request_id: RequestId(1),
+    });
+}
+
+#[test]
+fn a_permission_prompt_carries_what_the_prompt_shows() {
+    let request = PermissionRequest {
+        id: RequestId(9),
+        plugin: "com.example.a".into(),
+        name: "A".into(),
+        author: None,
+        version: "2.0.0".into(),
+        permissions: vec![Permission::Network, Permission::NotchAlert],
+        replaces: Some(Replaces {
+            version: "3.0.0".into(),
+            downgrade: true,
+        }),
+        preselected: vec![Permission::Network],
+    };
+    assert_eq!(
+        round_trip(&request),
+        json!({
+            "id": 9, "plugin": "com.example.a", "name": "A", "version": "2.0.0",
+            "permissions": ["network", "notch.alert"],
+            "replaces": { "version": "3.0.0", "downgrade": true },
+            "preselected": ["network"],
+        })
     );
 }

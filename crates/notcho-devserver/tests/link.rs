@@ -4,11 +4,17 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use notcho_core::host::Presenter;
+use notcho_core::host::{
+    ClipboardPort, HostNotice, Notifier, PermissionPrompter, Presenter, Severity, Url, UrlOpener,
+};
+use notcho_core::log::{CapturingLogger, Level};
+use notcho_devserver::inbound::Inbound;
 use notcho_devserver::link::{Link, Peer};
 use notcho_protocol::bridge::NotchAppearance;
+use notcho_protocol::event::RequestId;
 use notcho_protocol::frame::{Animation, RenderFrame, Seq, StateFrame};
 use notcho_protocol::geometry::{DisplayId, Rect};
+use notcho_protocol::permission::{Permission, PermissionRequest};
 use notcho_protocol::state::NotchState;
 use serde_json::{Value as Json, json};
 
@@ -103,4 +109,104 @@ fn a_tab_that_leaves_stops_getting_frames() {
     link.render(render(1));
     assert!(tab.sent().is_empty());
     assert_eq!(tab.closed(), None);
+}
+
+// ---- host ports beyond the presenter (T-1111) --------------------------------------------------
+
+fn request(id: u64) -> PermissionRequest {
+    PermissionRequest {
+        id: RequestId(id),
+        plugin: "com.example.a".into(),
+        name: "A".into(),
+        author: None,
+        version: "1.0.0".into(),
+        permissions: vec![Permission::Network],
+        replaces: None,
+        preselected: Vec::new(),
+    }
+}
+
+fn types(tab: &Tab) -> Vec<(String, Json)> {
+    tab.sent()
+        .into_iter()
+        .map(|m| (m["type"].as_str().unwrap().to_owned(), m["payload"].clone()))
+        .collect()
+}
+
+#[test]
+fn host_port_calls_go_to_the_tab_as_envelopes() {
+    let link = Link::default();
+    let tab = Tab::default();
+    link.attach(Box::new(tab.clone()));
+    link.read_text(RequestId(1));
+    link.write_text("copied".into());
+    link.open(Url::parse("https://example.com/").unwrap());
+    link.prompt(request(2));
+    link.dismiss(RequestId(2));
+    link.notify(HostNotice {
+        severity: Severity::Info,
+        plugin: None,
+        message: "installed".into(),
+    });
+    let expected = [
+        ("clipboard.read", json!({ "requestId": 1 })),
+        ("clipboard.write", json!({ "text": "copied" })),
+        ("url.open", json!({ "url": "https://example.com/" })),
+        (
+            "permission.prompt",
+            serde_json::to_value(request(2)).unwrap(),
+        ),
+        ("permission.dismiss", json!({ "requestId": 2 })),
+        (
+            "host.notice",
+            json!({ "severity": "info", "message": "installed" }),
+        ),
+    ]
+    .map(|(t, p)| (t.to_owned(), p));
+    assert_eq!(types(&tab), expected);
+    assert_eq!(tab.sent()[0]["v"], 1);
+}
+
+#[test]
+fn a_prompt_with_no_tab_open_waits_for_the_next_tab() {
+    let link = Link::default();
+    link.prompt(request(1));
+    link.prompt(request(2));
+    link.dismiss(RequestId(2));
+    let tab = Tab::default();
+    link.attach(Box::new(tab.clone()));
+    let prompts: Vec<_> = types(&tab)
+        .into_iter()
+        .map(|(t, p)| (t, p["id"].clone()))
+        .collect();
+    assert_eq!(prompts, [("permission.prompt".to_owned(), json!(1))]);
+}
+
+#[test]
+fn a_tab_taking_over_gets_the_prompts_still_open() {
+    let link = Link::default();
+    let first = Tab::default();
+    link.attach(Box::new(first.clone()));
+    link.prompt(request(1));
+    link.prompt(request(2));
+    // The first tab answers prompt 1: the decision passes through the inbound side.
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&events);
+    let link = Arc::new(link);
+    let inbound = Inbound::new(
+        Arc::new(move |event| sink.lock().unwrap().push(event)),
+        Arc::new(CapturingLogger::new(Level::Debug)),
+    )
+    .observing(Arc::clone(&link));
+    let decision = json!({ "v": 1, "type": "host.event", "payload": {
+        "type": "permissionDecision", "value": { "requestId": 1, "granted": ["network"] } } });
+    inbound.receive(&decision.to_string());
+    assert_eq!(events.lock().unwrap().len(), 1, "the core still gets it");
+    let second = Tab::default();
+    link.attach(Box::new(second.clone()));
+    let prompts: Vec<_> = types(&second)
+        .into_iter()
+        .map(|(t, p)| (t, p["id"].clone()))
+        .collect();
+    assert_eq!(prompts, [("permission.prompt".to_owned(), json!(2))]);
 }

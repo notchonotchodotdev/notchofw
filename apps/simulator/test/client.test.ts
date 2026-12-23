@@ -47,6 +47,18 @@ describe("Client", () => {
     expect(store.state.plugins["dev.notcho.demo"]?.trees.expanded).toEqual(text("a"));
   });
 
+  it("answers a clipboard read with the simulated clipboard", () => {
+    const { sockets } = connected();
+    sockets.last.receive(envelope("clipboard.read", { requestId: 4 }));
+    sockets.last.receive(envelope("clipboard.write", { text: "copied" }));
+    sockets.last.receive(envelope("clipboard.read", { requestId: 5 }));
+    const answers = sockets.last.sent.slice(1);
+    expect(answers).toEqual([
+      { v: 1, type: "host.event", payload: { type: "clipboardText", value: { requestId: 4, text: null } } },
+      { v: 1, type: "host.event", payload: { type: "clipboardText", value: { requestId: 5, text: "copied" } } },
+    ]);
+  });
+
   it("ignores text that isn't an envelope", () => {
     const { sockets, store } = connected();
     const before = store.state;

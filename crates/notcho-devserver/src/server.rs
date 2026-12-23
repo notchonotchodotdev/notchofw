@@ -52,7 +52,7 @@ impl DevServer {
             gate: Gate::new(address.port(), config.token.clone()),
             ui: config.ui,
             link: Arc::clone(&link),
-            inbound,
+            inbound: inbound.observing(Arc::clone(&link)),
         });
         thread::spawn(move || accept(&listener, &shared));
         Ok(Self {

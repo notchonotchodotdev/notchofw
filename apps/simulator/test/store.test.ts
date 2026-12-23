@@ -5,7 +5,52 @@ import { envelope, render, state, text } from "./frames.ts";
 describe("Store", () => {
   it("starts empty and connecting", () => {
     const store = new Store();
-    expect(store.state).toEqual({ connection: "connecting", notches: {}, plugins: {}, errors: [], logs: [] });
+    expect(store.state).toEqual({
+      connection: "connecting",
+      notches: {},
+      plugins: {},
+      errors: [],
+      logs: [],
+      clipboard: null,
+      prompts: [],
+      notices: [],
+      opened: [],
+    });
+  });
+
+  it("keeps what the host ports ask: the clipboard, prompts until dismissed, notices and opened URLs", () => {
+    const store = new Store();
+    const prompt = (id: number) => ({
+      id,
+      plugin: "com.example.a",
+      name: "A",
+      version: "1.0.0",
+      permissions: ["network"],
+      preselected: [],
+    });
+    store.apply(envelope("clipboard.write", { text: "copied" }));
+    store.apply(envelope("permission.prompt", prompt(1)));
+    store.apply(envelope("permission.prompt", prompt(2)));
+    store.apply(envelope("permission.prompt", prompt(1)));
+    expect(store.state.prompts.map((p) => p.id)).toEqual([2, 1]);
+    store.apply(envelope("permission.dismiss", { requestId: 1 }));
+    store.apply(envelope("host.notice", { severity: "info", message: "installed" }));
+    store.apply(envelope("url.open", { url: "https://example.com/" }));
+    expect(store.state.clipboard).toBe("copied");
+    expect(store.state.prompts).toEqual([prompt(2)]);
+    expect(store.state.notices).toEqual([{ severity: "info", message: "installed" }]);
+    expect(store.state.opened).toEqual(["https://example.com/"]);
+    store.apply(envelope("permission.dismiss", { requestId: 9 }));
+    expect(store.state.prompts).toEqual([prompt(2)]);
+  });
+
+  it("keeps the simulated clipboard across a re-sync, which the devserver re-sends prompts for", () => {
+    const store = new Store();
+    store.apply(envelope("clipboard.write", { text: "copied" }));
+    store.apply(envelope("permission.prompt", { id: 1 }));
+    store.reset();
+    expect(store.state.clipboard).toBe("copied");
+    expect(store.state.prompts).toEqual([]);
   });
 
   it("keeps the latest state frame of each display", () => {
@@ -92,7 +137,7 @@ describe("Store", () => {
     store.apply(envelope("render.frame", render(9, { expanded: text("a") })));
     store.apply(envelope("plugin.error", { plugin: "p", message: "boom" }));
     store.reset();
-    expect(store.state).toEqual({ connection: "open", notches: {}, plugins: {}, errors: [], logs: [] });
+    expect(store.state).toMatchObject({ connection: "open", notches: {}, plugins: {}, errors: [], logs: [], prompts: [] });
     // A restarted core numbers frames from 1 again.
     store.apply(envelope("state.frame", state(1)));
     expect(store.state.notches["built-in"]?.seq).toBe(1);

@@ -71,6 +71,7 @@ describe("Page", () => {
     expect(notch()?.style.height).toBe("32px");
     expect(notch()?.style.transition).toBe("");
     const svg = notch()?.querySelector("svg");
+    expect(svg?.namespaceURI).toBe("http://www.w3.org/2000/svg");
     expect([svg?.getAttribute("width"), svg?.getAttribute("height")]).toEqual(["188", "32"]);
     expect(svg?.querySelector("path")?.getAttribute("d")).toMatch(/^M 0 0 Q 0 0 0 0 L 0 18/);
   });
@@ -142,6 +143,51 @@ describe("Page", () => {
     expect(timers.pending.every((t) => t.cancelled)).toBe(true);
     apply("state.frame", state(1));
     expect(root.querySelectorAll(".notch")).toHaveLength(1);
+  });
+
+  it("asks for a plugin's permissions and sends the user's decision", () => {
+    const { apply, root, sent, store, window } = setup();
+    const prompt = { id: 3, plugin: A, name: "Weather", version: "1.0.0", permissions: ["network", "storage"], preselected: [] };
+    apply("permission.prompt", prompt);
+    apply("permission.prompt", { ...prompt, id: 4 });
+    const click = (el: Element | null | undefined) => el?.dispatchEvent(new window.Event("click", { bubbles: true }) as unknown as Event);
+    const dialogs = () => Array.from(root.querySelectorAll<HTMLElement>(".prompts > .prompt"));
+    expect(dialogs()).toHaveLength(2);
+    expect(dialogs()[0]?.querySelector("p")?.textContent).toBe("Weather wants network, storage");
+    const labels = Array.from(dialogs()[0]?.querySelectorAll("button") ?? []).map((b) => b.textContent);
+    expect(labels).toEqual(["Allow", "Deny"]);
+    const allow = dialogs()[0]?.querySelector('[data-answer="allow"]');
+    apply("render.frame", render(1, {}, A));
+    expect(dialogs()[0]?.querySelector('[data-answer="allow"]')).toBe(allow);
+    click(dialogs()[0]?.querySelector('[data-answer="allow"]'));
+    click(dialogs()[0]?.querySelector('[data-answer="deny"]'));
+    expect(sent).toEqual([
+      { type: "permissionDecision", value: { requestId: 3, granted: ["network", "storage"] } },
+      { type: "permissionDecision", value: { requestId: 4, granted: [] } },
+    ]);
+    expect(dialogs()).toHaveLength(0);
+    expect(store.state.prompts).toEqual([]);
+  });
+
+  it("lists notices and the URLs plugins opened", () => {
+    const { apply, root } = setup();
+    apply("host.notice", { severity: "warning", plugin: A, message: "slow" });
+    apply("host.notice", { severity: "error", message: "bad package" });
+    apply("url.open", { url: "https://example.com/" });
+    const entries = Array.from(root.querySelectorAll<HTMLElement>(".notices li"));
+    expect(entries.map((e) => [e.dataset.severity, e.textContent])).toEqual([
+      ["warning", `${A}: slow`],
+      ["error", "bad package"],
+      ["info", "Opened https://example.com/"],
+    ]);
+    apply("render.frame", render(1, {}, A));
+    expect(root.querySelector(".notices li")).toBe(entries[0]);
+    const link = entries[2]?.querySelector("a");
+    expect([link?.getAttribute("href"), link?.getAttribute("target"), link?.getAttribute("rel")]).toEqual([
+      "https://example.com/",
+      "_blank",
+      "noopener noreferrer",
+    ]);
   });
 
   it("stops drawing once disposed", () => {

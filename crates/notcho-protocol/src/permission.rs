@@ -43,23 +43,27 @@ impl Permission {
 }
 
 /// The core asks the host to prompt the user (`PermissionPrompter::prompt`) with what §12.3 says
-/// the prompt shows.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// the prompt shows: `permission.prompt` over the wire (§14.2).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 pub struct PermissionRequest {
     pub id: RequestId,
     pub plugin: String,
     pub name: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub author: Option<String>,
     pub version: String,
     pub permissions: Vec<Permission>,
     /// Set on an update: the prompt warns that the package replaces the installed plugin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
     pub replaces: Option<Replaces>,
     /// Shown already granted: on an update, the previous grants that are still asked for.
     pub preselected: Vec<Permission>,
 }
 
 /// The installed plugin an update replaces.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 pub struct Replaces {
     pub version: String,
     /// The new version is lower, so the user must confirm it explicitly.
