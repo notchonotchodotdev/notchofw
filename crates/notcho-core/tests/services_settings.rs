@@ -10,6 +10,7 @@ use notcho_core::host::{HostCall, HostNotice, RecordingHost, Severity};
 use notcho_core::services::settings::{Hotkey, Modifier, Setting, SettingsService, UserSettings};
 use notcho_core::settings::{Loaded, Settings, SettingsError, SettingsRepo, Warning};
 use notcho_core::state::DisplayChoice;
+use notcho_protocol::bridge::NotchAppearance;
 use notcho_protocol::geometry::DisplayId;
 use serde_json::{Value, json};
 
@@ -94,6 +95,10 @@ fn display(id: &str) -> DisplayChoice {
     DisplayChoice::Id(DisplayId::new(id).unwrap())
 }
 
+fn appearance(partial: Value) -> NotchAppearance {
+    serde_json::from_value(partial).unwrap()
+}
+
 fn ids(ids: &[&str]) -> Vec<String> {
     ids.iter().map(|&id| id.to_owned()).collect()
 }
@@ -110,7 +115,7 @@ fn an_empty_document_is_all_defaults() {
             hide_in_full_screen: true,
             hide_from_sharing: false,
             priority_order: vec![],
-            enabled_plugins: vec![],
+            appearance: NotchAppearance::default(),
             developer_connection: false,
         }
     );
@@ -129,7 +134,7 @@ fn stored_values_of_every_kind_load() {
             "hideInFullScreen": false,
             "hideFromSharing": true,
             "priorityOrder": ["com.example.b", "com.example.a"],
-            "enabledPlugins": ["com.example.a"],
+            "appearance": { "position": "left", "offset": { "x": 12 } },
         }))
     });
     assert_eq!(
@@ -141,7 +146,7 @@ fn stored_values_of_every_kind_load() {
             hide_in_full_screen: false,
             hide_from_sharing: true,
             priority_order: ids(&["com.example.b", "com.example.a"]),
-            enabled_plugins: ids(&["com.example.a"]),
+            appearance: appearance(json!({ "position": "left", "offset": { "x": 12 } })),
             developer_connection: false,
         }
     );
@@ -195,8 +200,8 @@ fn every_stored_setting_of_the_wrong_type_or_out_of_range_falls_back_with_a_warn
         ("priorityOrder", json!("com.example.a")),
         ("priorityOrder", json!([1])),
         ("priorityOrder", json!(["a", "a"])),
-        ("enabledPlugins", json!([""])),
-        ("enabledPlugins", json!(null)),
+        ("appearance", json!("dark")),
+        ("appearance", json!({ "position": "middle" })),
     ];
     for (field, value) in bad {
         let (settings, notices) = load_field(field, value.clone());
@@ -246,7 +251,7 @@ fn every_setting_is_saved_in_its_stored_form() {
         Setting::HideInFullScreen(false),
         Setting::HideFromSharing(true),
         Setting::PriorityOrder(ids(&["com.example.b", "com.example.a"])),
-        Setting::EnabledPlugins(ids(&["com.example.a"])),
+        Setting::Appearance(appearance(json!({ "background": "#112233" }))),
         Setting::Display(DisplayChoice::Main),
     ];
     for change in changes {
@@ -259,7 +264,7 @@ fn every_setting_is_saved_in_its_stored_form() {
             "hideInFullScreen": false,
             "hideFromSharing": true,
             "priorityOrder": ["com.example.b", "com.example.a"],
-            "enabledPlugins": ["com.example.a"],
+            "appearance": { "background": "#112233" },
             "display": "main",
         })
     );
@@ -281,7 +286,9 @@ fn saved_settings_load_back_the_same() {
         .set(Setting::PriorityOrder(ids(&["a.b.c"])))
         .unwrap();
     service
-        .set(Setting::EnabledPlugins(ids(&["a.b.c", "d.e.f"])))
+        .set(Setting::Appearance(appearance(
+            json!({ "cornerRadius": { "compact": { "bottom": 20 } } }),
+        )))
         .unwrap();
     service.set(Setting::HideInFullScreen(false)).unwrap();
     SAVED.with(|s| *s.borrow_mut() = repo.saved().last().unwrap().clone());
@@ -335,11 +342,31 @@ fn compact_width_must_be_24_to_120_pt() {
 fn plugin_lists_need_distinct_non_empty_ids() {
     let (mut service, repo, _) = start(empty);
     for list in [ids(&[""]), ids(&["a.b.c", "a.b.c"])] {
-        assert!(service.set(Setting::PriorityOrder(list.clone())).is_err());
-        assert!(service.set(Setting::EnabledPlugins(list)).is_err());
+        assert!(service.set(Setting::PriorityOrder(list)).is_err());
     }
     assert!(repo.saved().is_empty());
-    assert_eq!(service.set(Setting::EnabledPlugins(vec![])), Ok(None));
+    assert_eq!(service.set(Setting::PriorityOrder(vec![])), Ok(None));
+}
+
+#[test]
+fn a_stored_enabled_list_is_handed_over_once_and_dropped_at_the_next_save() {
+    let (mut service, repo, host) =
+        start(|| loaded(json!({ "enabledPlugins": ["com.example.a", 7, "com.example.b"] })));
+    assert_eq!(
+        service.take_legacy_enabled(),
+        ids(&["com.example.a", "com.example.b"]),
+        "the registry owns enabled plugins now; what isn't an id is skipped"
+    );
+    assert_eq!(service.take_legacy_enabled(), Vec::<String>::new());
+    assert!(notices(&host).is_empty());
+    service.set(Setting::HideFromSharing(true)).unwrap();
+    assert_eq!(repo.last_saved(), json!({ "hideFromSharing": true }));
+}
+
+#[test]
+fn a_stored_enabled_list_that_is_not_a_list_hands_over_nothing() {
+    let (mut service, _, _) = start(|| loaded(json!({ "enabledPlugins": "com.example.a" })));
+    assert_eq!(service.take_legacy_enabled(), Vec::<String>::new());
 }
 
 #[test]

@@ -7,6 +7,7 @@
 use std::ops::RangeInclusive;
 use std::sync::Arc;
 
+use notcho_protocol::bridge::NotchAppearance;
 use notcho_protocol::geometry::DisplayId;
 use serde_json::{Value, json};
 
@@ -97,7 +98,8 @@ pub struct UserSettings {
     pub hide_from_sharing: bool,
     /// Plugin ids, first first; the rest follow by category (spec §9.3).
     pub priority_order: Vec<String>,
-    pub enabled_plugins: Vec<String>,
+    /// The user's notch look, under a plugin's and over the built-in defaults (spec §9.1).
+    pub appearance: NotchAppearance,
     /// Off at every start (spec §13.4), so it is never stored.
     pub developer_connection: bool,
 }
@@ -114,7 +116,7 @@ impl Default for UserSettings {
             hide_in_full_screen: true,
             hide_from_sharing: false,
             priority_order: Vec::new(),
-            enabled_plugins: Vec::new(),
+            appearance: NotchAppearance::default(),
             developer_connection: false,
         }
     }
@@ -135,7 +137,7 @@ impl UserSettings {
             Setting::HideInFullScreen(v) => replace(&mut self.hide_in_full_screen, v),
             Setting::HideFromSharing(v) => replace(&mut self.hide_from_sharing, v),
             Setting::PriorityOrder(v) => replace(&mut self.priority_order, v),
-            Setting::EnabledPlugins(v) => replace(&mut self.enabled_plugins, v),
+            Setting::Appearance(v) => replace(&mut self.appearance, v),
             Setting::DeveloperConnection(v) => replace(&mut self.developer_connection, v),
         }
     }
@@ -150,7 +152,7 @@ pub enum Setting {
     HideInFullScreen(bool),
     HideFromSharing(bool),
     PriorityOrder(Vec<String>),
-    EnabledPlugins(Vec<String>),
+    Appearance(NotchAppearance),
     DeveloperConnection(bool),
 }
 
@@ -162,8 +164,11 @@ const STORED: [&str; 7] = [
     "hideInFullScreen",
     "hideFromSharing",
     "priorityOrder",
-    "enabledPlugins",
+    "appearance",
 ];
+
+/// Where earlier builds stored the enabled plugins, which the registry owns now.
+const LEGACY_ENABLED: &str = "enabledPlugins";
 
 impl Setting {
     /// Its key in the document; `None` for one that is never stored.
@@ -175,7 +180,7 @@ impl Setting {
             Self::HideInFullScreen(_) => "hideInFullScreen",
             Self::HideFromSharing(_) => "hideFromSharing",
             Self::PriorityOrder(_) => "priorityOrder",
-            Self::EnabledPlugins(_) => "enabledPlugins",
+            Self::Appearance(_) => "appearance",
             Self::DeveloperConnection(_) => return None,
         })
     }
@@ -186,7 +191,7 @@ impl Setting {
             Self::CompactWidth(width) if !COMPACT_WIDTH_RANGE.contains(width) => {
                 Err(format!("compactWidth must be 24 to 120 pt, not {width}"))
             }
-            Self::PriorityOrder(ids) | Self::EnabledPlugins(ids) => check_ids(ids),
+            Self::PriorityOrder(ids) => check_ids(ids),
             _ => Ok(()),
         }
     }
@@ -207,7 +212,9 @@ impl Setting {
             | Self::DeveloperConnection(on) => {
                 json!(on)
             }
-            Self::PriorityOrder(ids) | Self::EnabledPlugins(ids) => json!(ids),
+            Self::PriorityOrder(ids) => json!(ids),
+            // Its numbers are clamped where it is applied, as a plugin's are.
+            Self::Appearance(appearance) => json!(appearance),
         }
     }
 
@@ -220,7 +227,9 @@ impl Setting {
             "hideInFullScreen" => Self::HideInFullScreen(value.as_bool().ok_or("not a boolean")?),
             "hideFromSharing" => Self::HideFromSharing(value.as_bool().ok_or("not a boolean")?),
             "priorityOrder" => Self::PriorityOrder(strings(value)?),
-            _ => Self::EnabledPlugins(strings(value)?),
+            _ => {
+                Self::Appearance(serde_json::from_value(value.clone()).map_err(|e| e.to_string())?)
+            }
         };
         setting.check()?;
         Ok(setting)
@@ -288,13 +297,14 @@ pub struct SettingsService {
     document: Settings,
     current: UserSettings,
     read_only: bool,
+    legacy_enabled: Vec<String>,
 }
 
 impl SettingsService {
     /// Loads the settings and shows what went wrong as notices: the repo's warning, each invalid
     /// field, or a file that couldn't be read (the defaults apply, and nothing is saved over it).
     pub fn load(repo: Arc<dyn SettingsRepo>, notifier: Arc<dyn Notifier>) -> Self {
-        let (document, read_only) = match repo.load() {
+        let (mut document, read_only) = match repo.load() {
             Ok(loaded) => {
                 if let Some(warning) = &loaded.warning {
                     notify(&*notifier, Severity::Warning, warning.to_string());
@@ -311,6 +321,13 @@ impl SettingsService {
                 (Settings::new(), true)
             }
         };
+        let legacy_enabled = document
+            .remove(LEGACY_ENABLED)
+            .and_then(|list| list.as_array().cloned())
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|id| id.as_str().map(str::to_owned))
+            .collect();
         let mut current = UserSettings::default();
         for key in STORED {
             let Some(value) = document.get(key) else {
@@ -333,7 +350,14 @@ impl SettingsService {
             document,
             current,
             read_only,
+            legacy_enabled,
         }
+    }
+
+    /// The enabled plugins an earlier build stored here, once, for the registry to enable; the
+    /// next save drops them from the file.
+    pub fn take_legacy_enabled(&mut self) -> Vec<String> {
+        std::mem::take(&mut self.legacy_enabled)
     }
 
     pub fn current(&self) -> &UserSettings {
