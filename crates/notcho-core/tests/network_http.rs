@@ -94,7 +94,16 @@ fn http_errors_explain_themselves() {
     );
     assert_eq!(HttpError::TimedOut.to_string(), "the request timed out");
     assert_eq!(
+        HttpError::BodyTooLarge.to_string(),
+        "the response body is over 10 MB"
+    );
+    assert_eq!(
         HttpError::Failed("connection refused".into()).to_string(),
         "connection refused"
     );
+}
+
+#[test]
+fn bodies_are_capped_at_ten_megabytes() {
+    assert_eq!(notcho_core::network::MAX_BODY, 10 * 1024 * 1024);
 }

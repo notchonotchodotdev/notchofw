@@ -11,14 +11,14 @@ use std::thread;
 use std::time::Duration;
 
 use notcho_core::network::{
-    FilteringResolver, HttpClient, HttpError, HttpRequest, HttpResponse, MemoryResolver,
+    FilteringResolver, HttpClient, HttpError, HttpRequest, HttpResponse, MAX_BODY, MemoryResolver,
     ResolveError, Resolver,
 };
 use notcho_network::{ReqwestClient, SystemResolver, USER_AGENT};
 use url::Url;
 
 /// Long enough for a slow CI machine; the exchanges themselves take milliseconds.
-const PATIENCE: Duration = Duration::from_secs(20);
+const PATIENCE: Duration = Duration::from_secs(60);
 const HOST: &str = "contract.test";
 
 /// What the server read: the request line and headers (lowercased names), then the body.
@@ -38,9 +38,9 @@ impl Seen {
     }
 }
 
-/// A one-connection HTTP/1.1 server on loopback. It answers `reply` (raw bytes), or never if
-/// `reply` is `None`, and reports what it read.
-fn serve(reply: Option<&'static [u8]>) -> (u16, Receiver<Seen>) {
+/// A one-connection HTTP/1.1 server on loopback. It answers `reply` (raw bytes), then holds the
+/// connection open until the client goes away if `hold`, and reports what it read.
+fn serve(reply: Vec<u8>, hold: bool) -> (u16, Receiver<Seen>) {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
     let (tx, rx) = mpsc::channel();
@@ -48,14 +48,10 @@ fn serve(reply: Option<&'static [u8]>) -> (u16, Receiver<Seen>) {
         let (stream, _) = listener.accept().unwrap();
         let seen = read_request(&stream);
         let _ = tx.send(seen);
-        match reply {
-            Some(bytes) => {
-                let _ = (&stream).write_all(bytes);
-            }
-            // Hold the connection open until the client goes away.
-            None => {
-                let _ = (&stream).read(&mut [0; 1]);
-            }
+        // The client may hang up before reading it all, as when a body is too large.
+        let _ = (&stream).write_all(&reply);
+        if hold {
+            let _ = (&stream).read(&mut [0; 1]);
         }
     });
     (port, rx)
@@ -114,9 +110,10 @@ fn exchange(client: &ReqwestClient, request: HttpRequest) -> Result<HttpResponse
 
 #[test]
 fn a_get_returns_status_headers_and_body() {
-    let (port, seen) = serve(Some(
-        b"HTTP/1.1 201 Created\r\nContent-Length: 5\r\nX-Reply: yes\r\n\r\nhello",
-    ));
+    let (port, seen) = serve(
+        b"HTTP/1.1 201 Created\r\nContent-Length: 5\r\nX-Reply: yes\r\n\r\nhello".to_vec(),
+        false,
+    );
     let mut get = request(port, "/a/b?c=d");
     get.headers.push(("x-plugin".into(), "one".into()));
     let response = exchange(&client(), get).unwrap();
@@ -143,7 +140,7 @@ fn the_user_agent_is_notcho_and_its_version() {
 
 #[test]
 fn a_post_sends_its_body() {
-    let (port, seen) = serve(Some(b"HTTP/1.1 204 No Content\r\n\r\n"));
+    let (port, seen) = serve(b"HTTP/1.1 204 No Content\r\n\r\n".to_vec(), false);
     let mut post = request(port, "/submit");
     post.method = "POST".into();
     post.body = b"{\"a\":1}".to_vec();
@@ -158,9 +155,7 @@ fn a_post_sends_its_body() {
 
 #[test]
 fn a_redirect_is_returned_not_followed() {
-    let (port, _seen) = serve(Some(
-        b"HTTP/1.1 302 Found\r\nLocation: http://contract.test/elsewhere\r\nContent-Length: 0\r\n\r\n",
-    ));
+    let (port, _seen) = serve(b"HTTP/1.1 302 Found\r\nLocation: http://contract.test/elsewhere\r\nContent-Length: 0\r\n\r\n".to_vec(), false);
     let response = exchange(&client(), request(port, "/")).unwrap();
     assert_eq!(response.status, 302);
     assert!(response.headers.contains(&(
@@ -171,7 +166,7 @@ fn a_redirect_is_returned_not_followed() {
 
 #[test]
 fn an_address_the_filter_refuses_is_reported_as_blocked() {
-    let (port, _seen) = serve(Some(b"HTTP/1.1 200 OK\r\n\r\n"));
+    let (port, _seen) = serve(b"HTTP/1.1 200 OK\r\n\r\n".to_vec(), false);
     let filtered = FilteringResolver::new(MemoryResolver::default().with(HOST, &["127.0.0.1"]));
     let client = ReqwestClient::new(Arc::new(filtered)).unwrap();
     assert_eq!(
@@ -223,7 +218,7 @@ fn an_invalid_method_or_header_fails_without_sending() {
 
 #[test]
 fn a_silent_server_times_out() {
-    let (port, _seen) = serve(None);
+    let (port, _seen) = serve(Vec::new(), true);
     let mut slow = request(port, "/");
     slow.timeout = Duration::from_millis(200);
     assert_eq!(exchange(&client(), slow), Err(HttpError::TimedOut));
@@ -231,7 +226,7 @@ fn a_silent_server_times_out() {
 
 #[test]
 fn an_aborted_exchange_is_never_answered() {
-    let (port, seen) = serve(None);
+    let (port, seen) = serve(Vec::new(), true);
     let (tx, rx) = mpsc::channel();
     let client = client();
     let in_flight = client.send(request(port, "/"), Box::new(move |r| tx.send(r).unwrap()));
@@ -250,5 +245,89 @@ fn the_system_resolver_reads_literals_and_refuses_impossible_names() {
     assert!(matches!(
         SystemResolver.resolve("nul\0byte"),
         Err(ResolveError::Failed(_))
+    ));
+}
+
+fn gzip(data: &[u8]) -> Vec<u8> {
+    let mut encoder = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
+    encoder.write_all(data).unwrap();
+    encoder.finish().unwrap()
+}
+
+fn with_body(head: &str, body: &[u8]) -> Vec<u8> {
+    let mut reply = head.as_bytes().to_vec();
+    reply.extend_from_slice(body);
+    reply
+}
+
+#[test]
+fn a_body_of_exactly_the_cap_arrives_whole() {
+    let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {MAX_BODY}\r\n\r\n");
+    let (port, _seen) = serve(with_body(&head, &vec![b'a'; MAX_BODY]), false);
+    let response = exchange(&client(), request(port, "/")).unwrap();
+    assert_eq!(response.body.len(), MAX_BODY);
+}
+
+#[test]
+fn a_chunked_body_without_a_length_is_cut_off_past_the_cap() {
+    let chunk = vec![b'a'; 1024 * 1024];
+    let mut reply = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+    for _ in 0..11 {
+        reply.extend_from_slice(format!("{:x}\r\n", chunk.len()).as_bytes());
+        reply.extend_from_slice(&chunk);
+        reply.extend_from_slice(b"\r\n");
+    }
+    reply.extend_from_slice(b"0\r\n\r\n");
+    let (port, _seen) = serve(reply, false);
+    assert_eq!(
+        exchange(&client(), request(port, "/")),
+        Err(HttpError::BodyTooLarge)
+    );
+}
+
+#[test]
+fn gzip_is_asked_for_and_decompressed() {
+    let body = gzip(b"hello");
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n",
+        body.len()
+    );
+    let (port, seen) = serve(with_body(&head, &body), false);
+    let response = exchange(&client(), request(port, "/")).unwrap();
+    assert_eq!(response.body, b"hello");
+    let seen = seen.recv_timeout(PATIENCE).unwrap();
+    assert_eq!(seen.header("accept-encoding"), Some("gzip"));
+}
+
+#[test]
+fn a_gzip_bomb_is_cut_off_past_the_cap_after_decompression() {
+    let bomb = gzip(&vec![0; MAX_BODY + 1]);
+    assert!(bomb.len() < MAX_BODY / 100);
+    let head = format!(
+        "HTTP/1.1 200 OK\r\nContent-Encoding: gzip\r\nContent-Length: {}\r\n\r\n",
+        bomb.len()
+    );
+    let (port, _seen) = serve(with_body(&head, &bomb), false);
+    assert_eq!(
+        exchange(&client(), request(port, "/")),
+        Err(HttpError::BodyTooLarge)
+    );
+}
+
+#[test]
+fn an_exchange_aborted_mid_body_is_never_answered() {
+    let (port, seen) = serve(
+        b"HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\npartial...".to_vec(),
+        true,
+    );
+    let (tx, rx) = mpsc::channel();
+    let client = client();
+    let in_flight = client.send(request(port, "/"), Box::new(move |r| tx.send(r).unwrap()));
+    seen.recv_timeout(PATIENCE).unwrap();
+    thread::sleep(Duration::from_millis(100));
+    in_flight.abort();
+    assert!(matches!(
+        rx.recv_timeout(Duration::from_millis(300)),
+        Err(mpsc::RecvTimeoutError::Disconnected)
     ));
 }

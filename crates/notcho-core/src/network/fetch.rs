@@ -1,0 +1,341 @@
+//! Plugins' fetches (spec §13.3): checked, sent, redirected and limited. The [`Fetcher`] never
+//! waits: each exchange's answer comes back through its `Deliver` sink, and its owner hands it to
+//! [`Fetcher::on_response`], which follows a redirect or finishes the fetch.
+
+use std::mem;
+use std::sync::Arc;
+use std::time::Duration;
+
+use notcho_protocol::bridge::{HostApi, HostError};
+use notcho_protocol::manifest::Manifest;
+
+use super::policy::{self, Route, Scope, blocked, type_error};
+use super::{HttpClient, HttpError, HttpRequest, HttpResponse, InFlight};
+use crate::clock::Clock;
+use crate::permissions::Permissions;
+
+/// Fetches one plugin may have running at once; more wait their turn (spec §13.2).
+pub const MAX_CONCURRENT: usize = 4;
+/// Redirects followed before a fetch fails.
+pub const MAX_REDIRECTS: usize = 5;
+/// The whole fetch, every redirect included, from when it starts running.
+pub const TOTAL_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// What a plugin asks to fetch.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchRequest {
+    pub method: String,
+    pub url: String,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+/// What a fetch settles to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FetchResponse {
+    /// The URL of the last exchange, after any redirects.
+    pub url: String,
+    pub redirected: bool,
+    pub status: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: Vec<u8>,
+}
+
+/// The plugin fetching: its id and manifest, and whether it is side-loaded in developer mode.
+#[derive(Debug, Clone, Copy)]
+pub struct Caller<'a> {
+    pub plugin: &'a str,
+    pub manifest: &'a Manifest,
+    pub developer: bool,
+}
+
+/// One exchange sent through a client, named so its answer finds its fetch.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Exchange(u64);
+
+/// Where exchanges' answers go, from whichever thread the client answers on. The owner passes
+/// each back to [`Fetcher::on_response`] on its own thread.
+pub type Deliver = Arc<dyn Fn(Exchange, Result<HttpResponse, HttpError>) + Send + Sync>;
+
+/// A fetch that settled, with the tag it was started with.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Finished<T> {
+    pub plugin: String,
+    pub tag: T,
+    pub result: Result<FetchResponse, HostError>,
+}
+
+struct Fetch<T> {
+    plugin: String,
+    tag: T,
+    scope: Scope,
+    route: Route,
+    /// The next exchange to send.
+    request: HttpRequest,
+    redirects: usize,
+}
+
+impl<T> Fetch<T> {
+    fn finish(self, result: Result<FetchResponse, HostError>) -> Finished<T> {
+        Finished {
+            plugin: self.plugin,
+            tag: self.tag,
+            result,
+        }
+    }
+}
+
+struct Running<T> {
+    fetch: Fetch<T>,
+    exchange: Exchange,
+    started: Duration,
+    in_flight: Box<dyn InFlight>,
+}
+
+/// Sends exchanges and numbers them.
+struct Sender {
+    public: Arc<dyn HttpClient>,
+    localhost: Arc<dyn HttpClient>,
+    clock: Arc<dyn Clock>,
+    deliver: Deliver,
+    next: u64,
+}
+
+impl Sender {
+    fn start<T>(&mut self, fetch: Fetch<T>, started: Duration) -> Running<T> {
+        let exchange = Exchange(self.next);
+        self.next += 1;
+        let client = match fetch.route {
+            Route::Public => &self.public,
+            Route::Localhost => &self.localhost,
+        };
+        let deliver = Arc::clone(&self.deliver);
+        let in_flight = client.send(
+            fetch.request.clone(),
+            Box::new(move |result| deliver(exchange, result)),
+        );
+        Running {
+            fetch,
+            exchange,
+            started,
+            in_flight,
+        }
+    }
+}
+
+/// Every plugin's fetches. Tags name a plugin's fetches for [`Fetcher::abort`], so each plugin
+/// keeps its tags unique among its unfinished fetches.
+pub struct Fetcher<T> {
+    sender: Sender,
+    running: Vec<Running<T>>,
+    /// In the order they were asked for.
+    waiting: Vec<Fetch<T>>,
+}
+
+impl<T: PartialEq> Fetcher<T> {
+    /// `public` carries every request through the filtering resolver; `localhost` only the
+    /// developer-mode requests to this machine.
+    pub fn new(
+        public: Arc<dyn HttpClient>,
+        localhost: Arc<dyn HttpClient>,
+        clock: Arc<dyn Clock>,
+        deliver: Deliver,
+    ) -> Self {
+        Self {
+            sender: Sender {
+                public,
+                localhost,
+                clock,
+                deliver,
+                next: 0,
+            },
+            running: Vec::new(),
+            waiting: Vec::new(),
+        }
+    }
+
+    /// Starts `caller`'s fetch, or queues it behind the plugin's [`MAX_CONCURRENT`] running ones.
+    /// An error refuses it before anything is sent.
+    pub fn fetch(
+        &mut self,
+        caller: &Caller<'_>,
+        grants: &Permissions,
+        tag: T,
+        request: FetchRequest,
+    ) -> Result<(), HostError> {
+        let now = self.sender.clock.monotonic();
+        grants.check(
+            caller.plugin,
+            caller.manifest.permissions(),
+            HostApi::Fetch,
+            now,
+        )?;
+        let url = policy::parse(&request.url)?;
+        policy::check_request(&request.method, &request.headers)?;
+        let scope = Scope {
+            hosts: caller.manifest.network_hosts().to_vec(),
+            developer: caller.developer,
+        };
+        let route = policy::route(&scope, &url)?;
+        let fetch = Fetch {
+            plugin: caller.plugin.to_owned(),
+            tag,
+            scope,
+            route,
+            request: HttpRequest {
+                method: request.method,
+                url,
+                headers: request.headers,
+                body: request.body,
+                timeout: TOTAL_TIMEOUT,
+            },
+            redirects: 0,
+        };
+        if self.running_for(caller.plugin) < MAX_CONCURRENT {
+            let running = self.sender.start(fetch, now);
+            self.running.push(running);
+        } else {
+            self.waiting.push(fetch);
+        }
+        Ok(())
+    }
+
+    /// Takes an exchange's answer. Returns the fetch it settled, or `None` when a redirect was
+    /// followed or nobody waits for the exchange any more (aborted, unloaded).
+    pub fn on_response(
+        &mut self,
+        exchange: Exchange,
+        result: Result<HttpResponse, HttpError>,
+    ) -> Option<Finished<T>> {
+        let index = self.running.iter().position(|r| r.exchange == exchange)?;
+        let Running { fetch, started, .. } = self.running.swap_remove(index);
+        let response = match result {
+            Ok(response) => response,
+            Err(error) => {
+                let failure = failure(&fetch.request, &error);
+                return Some(self.settle(fetch, Err(failure)));
+            }
+        };
+        let Some(location) = policy::location(&response) else {
+            let done = FetchResponse {
+                url: fetch.request.url.to_string(),
+                redirected: fetch.redirects > 0,
+                status: response.status,
+                headers: response.headers,
+                body: response.body,
+            };
+            return Some(self.settle(fetch, Ok(done)));
+        };
+        let elapsed = self.sender.clock.monotonic().saturating_sub(started);
+        match next_hop(&fetch, response.status, location, elapsed) {
+            Ok((request, route)) => {
+                let next = Fetch {
+                    request,
+                    route,
+                    redirects: fetch.redirects + 1,
+                    ..fetch
+                };
+                let running = self.sender.start(next, started);
+                self.running.push(running);
+                None
+            }
+            Err(error) => Some(self.settle(fetch, Err(error))),
+        }
+    }
+
+    /// Stops `plugin`'s fetch tagged `tag`, running or waiting. Nothing settles it.
+    pub fn abort(&mut self, plugin: &str, tag: &T) {
+        let is_it = |f: &Fetch<T>| f.plugin == plugin && f.tag == *tag;
+        if let Some(index) = self.running.iter().position(|r| is_it(&r.fetch)) {
+            self.running.swap_remove(index).in_flight.abort();
+            self.start_waiting(plugin);
+        } else {
+            self.waiting.retain(|f| !is_it(f));
+        }
+    }
+
+    /// Stops every fetch of `plugin`, as it unloads.
+    pub fn unload(&mut self, plugin: &str) {
+        self.waiting.retain(|f| f.plugin != plugin);
+        let (gone, kept) = mem::take(&mut self.running)
+            .into_iter()
+            .partition(|r| r.fetch.plugin == plugin);
+        self.running = kept;
+        for running in gone {
+            running.in_flight.abort();
+        }
+    }
+
+    fn running_for(&self, plugin: &str) -> usize {
+        self.running
+            .iter()
+            .filter(|r| r.fetch.plugin == plugin)
+            .count()
+    }
+
+    /// Finishes `fetch`; its slot goes to the plugin's longest-waiting fetch.
+    fn settle(&mut self, fetch: Fetch<T>, result: Result<FetchResponse, HostError>) -> Finished<T> {
+        self.start_waiting(&fetch.plugin);
+        fetch.finish(result)
+    }
+
+    /// Starts `plugin`'s next waiting fetch. Only called as one of its slots frees.
+    fn start_waiting(&mut self, plugin: &str) {
+        if let Some(index) = self.waiting.iter().position(|f| f.plugin == plugin) {
+            let fetch = self.waiting.remove(index);
+            let now = self.sender.clock.monotonic();
+            let running = self.sender.start(fetch, now);
+            self.running.push(running);
+        }
+    }
+}
+
+/// The exchange a redirect to `location` makes, checked like the first one, with what is left
+/// of the time budget.
+fn next_hop<T>(
+    fetch: &Fetch<T>,
+    status: u16,
+    location: &str,
+    elapsed: Duration,
+) -> Result<(HttpRequest, Route), HostError> {
+    let current = &fetch.request;
+    if fetch.redirects == MAX_REDIRECTS {
+        return Err(type_error(format!("more than {MAX_REDIRECTS} redirects")));
+    }
+    let remaining = TOTAL_TIMEOUT
+        .checked_sub(elapsed)
+        .filter(|r| !r.is_zero())
+        .ok_or_else(|| timed_out(current))?;
+    let url = current
+        .url
+        .join(location)
+        .map_err(|e| policy::invalid_url(location, &e))?;
+    let route = policy::route(&fetch.scope, &url)?;
+    if fetch.route == Route::Public && route == Route::Localhost {
+        return Err(blocked(format!(
+            "`{}` redirects to `{url}`: only a plugin's own requests may reach localhost",
+            current.url
+        )));
+    }
+    let mut next = policy::redirected(current, status, url);
+    next.timeout = remaining;
+    Ok((next, route))
+}
+
+fn failure(request: &HttpRequest, error: &HttpError) -> HostError {
+    let url = &request.url;
+    match error {
+        HttpError::Blocked { .. } => blocked(error.to_string()),
+        HttpError::TimedOut => timed_out(request),
+        HttpError::BodyTooLarge => type_error(error.to_string()),
+        HttpError::Failed(why) => type_error(format!("fetching `{url}` failed: {why}")),
+    }
+}
+
+fn timed_out(request: &HttpRequest) -> HostError {
+    let seconds = TOTAL_TIMEOUT.as_secs();
+    type_error(format!(
+        "fetching `{}` took more than {seconds} s",
+        request.url
+    ))
+}

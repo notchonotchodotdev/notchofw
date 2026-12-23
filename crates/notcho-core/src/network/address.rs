@@ -4,6 +4,22 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
 
 use super::{ResolveError, Resolver};
 
+/// Resolves only `localhost`, to the loopback addresses, without asking DNS: the resolver of the
+/// client that carries developer-mode requests (spec §13.3).
+#[derive(Debug, Clone, Copy, Default)]
+pub struct LocalhostResolver;
+
+impl Resolver for LocalhostResolver {
+    fn resolve(&self, host: &str) -> Result<Vec<IpAddr>, ResolveError> {
+        if host == "localhost" {
+            return Ok(vec![Ipv4Addr::LOCALHOST.into(), Ipv6Addr::LOCALHOST.into()]);
+        }
+        Err(ResolveError::Failed(format!(
+            "only `localhost` resolves in developer mode, not `{host}`"
+        )))
+    }
+}
+
 /// Azure's metadata and DNS endpoint: a public address only reachable from inside Azure.
 const AZURE_WIRESERVER: Ipv4Addr = Ipv4Addr::new(168, 63, 129, 16);
 

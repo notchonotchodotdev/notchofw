@@ -10,7 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use notcho_core::network::{
-    Done, HttpClient, HttpError, HttpRequest, HttpResponse, InFlight, ResolveError, Resolver,
+    Done, HttpClient, HttpError, HttpRequest, HttpResponse, InFlight, MAX_BODY, ResolveError,
+    Resolver,
 };
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::{Client, Method, redirect, retry};
@@ -26,7 +27,8 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// HTTP/1.1 over rustls (ring, the OS trust store), on its own Tokio runtime. It follows no
 /// redirect, keeps no cookie, ignores proxy settings (a proxy would resolve names itself) and
-/// never retries; names resolve only through the resolver it was built with.
+/// never retries; names resolve only through the resolver it was built with. It asks for gzip
+/// and refuses a body over `MAX_BODY` bytes once decompressed.
 pub struct ReqwestClient {
     client: Client,
     runtime: Runtime,
@@ -80,7 +82,7 @@ async fn exchange(client: &Client, request: HttpRequest) -> Result<HttpResponse,
     for (name, value) in request.headers {
         builder = builder.header(name, value);
     }
-    let response = builder.send().await.map_err(classify)?;
+    let mut response = builder.send().await.map_err(classify)?;
     let status = response.status().as_u16();
     let headers = response
         .headers()
@@ -90,7 +92,14 @@ async fn exchange(client: &Client, request: HttpRequest) -> Result<HttpResponse,
             (name.as_str().to_owned(), value)
         })
         .collect();
-    let body = response.bytes().await.map_err(classify)?.to_vec();
+    // Chunks arrive decompressed, so the cap holds against a gzip bomb too.
+    let mut body = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(classify)? {
+        if body.len() + chunk.len() > MAX_BODY {
+            return Err(HttpError::BodyTooLarge);
+        }
+        body.extend_from_slice(&chunk);
+    }
     Ok(HttpResponse {
         status,
         headers,

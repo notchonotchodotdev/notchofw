@@ -3,7 +3,9 @@
 
 use std::net::IpAddr;
 
-use notcho_core::network::{FilteringResolver, MemoryResolver, ResolveError, Resolver, is_public};
+use notcho_core::network::{
+    FilteringResolver, LocalhostResolver, MemoryResolver, ResolveError, Resolver, is_public,
+};
 
 fn ip(text: &str) -> IpAddr {
     text.parse().unwrap()
@@ -201,4 +203,18 @@ fn errors_explain_themselves() {
     );
     let failed = ResolveError::Failed("`x.example` did not resolve".into());
     assert_eq!(failed.to_string(), "`x.example` did not resolve");
+}
+
+#[test]
+fn the_localhost_resolver_knows_only_localhost() {
+    assert_eq!(
+        LocalhostResolver.resolve("localhost"),
+        Ok(vec![ip("127.0.0.1"), ip("::1")])
+    );
+    assert_eq!(
+        LocalhostResolver.resolve("api.example.com"),
+        Err(ResolveError::Failed(
+            "only `localhost` resolves in developer mode, not `api.example.com`".into()
+        ))
+    );
 }

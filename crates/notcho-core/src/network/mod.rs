@@ -1,10 +1,13 @@
-//! The network service's ports (spec §3.2, §13.3): `Resolver` turns a hostname into addresses
-//! and `HttpClient` sends one HTTP exchange. [`FilteringResolver`] refuses every address a plugin
-//! may not reach, so a name that resolves (or rebinds) to one is blocked. The real adapters live
-//! outside the core (`notcho-network`); the in-memory fakes here serve the tests.
+//! The network service (spec §3.2, §13.3). `Resolver` turns a hostname into addresses and
+//! `HttpClient` sends one HTTP exchange; [`FilteringResolver`] refuses every address a plugin may
+//! not reach, so a name that resolves (or rebinds) to one is blocked. [`Fetcher`] applies the
+//! fetch policy on top: permission, allowlist, redirects, limits. The real adapters live outside
+//! the core (`notcho-network`); the in-memory fakes here serve the tests.
 
 mod address;
+mod fetch;
 mod memory;
+mod policy;
 
 use std::fmt;
 use std::net::IpAddr;
@@ -12,8 +15,15 @@ use std::time::Duration;
 
 use url::Url;
 
-pub use address::{FilteringResolver, is_public};
+pub use address::{FilteringResolver, LocalhostResolver, is_public};
+pub use fetch::{
+    Caller, Deliver, Exchange, FetchRequest, FetchResponse, Fetcher, Finished, MAX_CONCURRENT,
+    MAX_REDIRECTS, TOTAL_TIMEOUT,
+};
 pub use memory::{MemoryHttpClient, MemoryResolver};
+
+/// The most body bytes a response may have, counted while it streams and after decompression.
+pub const MAX_BODY: usize = 10 * 1024 * 1024;
 
 /// Turns a hostname into the addresses to connect to.
 pub trait Resolver: Send + Sync {
@@ -73,6 +83,8 @@ pub enum HttpError {
     Blocked { host: String, address: IpAddr },
     /// The request's timeout passed first.
     TimedOut,
+    /// The body grew past [`MAX_BODY`].
+    BodyTooLarge,
     /// Anything else (refused connection, TLS, malformed response); the text says what.
     Failed(String),
 }
@@ -82,6 +94,7 @@ impl fmt::Display for HttpError {
         match self {
             Self::Blocked { host, address } => blocked(f, host, *address),
             Self::TimedOut => f.write_str("the request timed out"),
+            Self::BodyTooLarge => f.write_str("the response body is over 10 MB"),
             Self::Failed(why) => f.write_str(why),
         }
     }
