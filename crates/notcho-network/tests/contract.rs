@@ -232,8 +232,9 @@ fn an_aborted_exchange_is_never_answered() {
     let in_flight = client.send(request(port, "/"), Box::new(move |r| tx.send(r).unwrap()));
     seen.recv_timeout(PATIENCE).unwrap();
     in_flight.abort();
+    // Aborting drops `done` unanswered, which disconnects the channel; an answer would arrive.
     assert!(matches!(
-        rx.recv_timeout(Duration::from_millis(300)),
+        rx.recv_timeout(PATIENCE),
         Err(mpsc::RecvTimeoutError::Disconnected)
     ));
 }
@@ -326,8 +327,9 @@ fn an_exchange_aborted_mid_body_is_never_answered() {
     seen.recv_timeout(PATIENCE).unwrap();
     thread::sleep(Duration::from_millis(100));
     in_flight.abort();
+    // Aborting drops `done` unanswered, which disconnects the channel; an answer would arrive.
     assert!(matches!(
-        rx.recv_timeout(Duration::from_millis(300)),
+        rx.recv_timeout(PATIENCE),
         Err(mpsc::RecvTimeoutError::Disconnected)
     ));
 }
