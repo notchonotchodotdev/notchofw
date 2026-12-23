@@ -5,7 +5,11 @@
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use notcho_sandbox::{CpuClock, Done, Failed, JobError, QuickJsEngine, Sandbox, ScriptEngine};
+use notcho_protocol::permission::Permission;
+use notcho_sandbox::{
+    Answered, CpuClock, Done, JobError, Outbound, Outbox, QuickJsEngine, Sandbox, ScriptEngine,
+};
+use serde_json::Value as Json;
 
 /// Long enough for a slow CI machine; a hung sandbox fails the test instead of hanging it.
 const ANSWER_WITHIN: Duration = Duration::from_secs(60);
@@ -17,54 +21,87 @@ pub fn answer() -> (Done, mpsc::Receiver<Result<(), JobError>>) {
     (done, rx)
 }
 
+/// An `Answered` and the receiver its single answer arrives on.
+pub fn answered() -> (Answered, mpsc::Receiver<Result<Json, JobError>>) {
+    let (tx, rx) = mpsc::channel();
+    // The test may have stopped waiting, e.g. for a call answered only when the sandbox stops.
+    let answered: Answered = Box::new(move |outcome| _ = tx.send(outcome));
+    (answered, rx)
+}
+
 /// Waits for the one answer on `rx`, and checks that no second one follows.
-pub fn wait(rx: &mpsc::Receiver<Result<(), JobError>>) -> Result<(), JobError> {
+pub fn wait<T>(rx: &mpsc::Receiver<T>) -> T {
     let outcome = rx.recv_timeout(ANSWER_WITHIN).expect("the sandbox answers");
     assert!(rx.try_recv().is_err(), "answered twice");
     outcome
 }
 
-/// Starts a sandbox with `bundle` and waits for the load outcome. Failures of the jobs the plugin
-/// queues itself are ignored; [`start`] keeps them.
+/// Starts a sandbox with `bundle` and waits for the load outcome. What the plugin sends is
+/// ignored; [`start`] keeps it.
 pub fn load(engine: &dyn ScriptEngine, bundle: &str) -> (Box<dyn Sandbox>, Result<(), JobError>) {
     let (sandbox, loaded, _) = start(engine, bundle);
     (sandbox, loaded)
 }
 
-/// Starts a sandbox with `bundle` and waits for the load outcome. The receiver gets the failures
-/// of the jobs the plugin queues itself, such as timers, and disconnects when the sandbox stops.
+/// Starts a sandbox with `bundle`, declaring no permissions, and waits for the load outcome.
 pub fn start(
     engine: &dyn ScriptEngine,
     bundle: &str,
 ) -> (
     Box<dyn Sandbox>,
     Result<(), JobError>,
-    mpsc::Receiver<JobError>,
+    mpsc::Receiver<Outbound>,
+) {
+    start_declaring(engine, bundle, &[])
+}
+
+/// Starts a sandbox with `bundle` and `declared` permissions and waits for the load outcome. The
+/// receiver gets what the plugin sends, and disconnects when the sandbox stops.
+pub fn start_declaring(
+    engine: &dyn ScriptEngine,
+    bundle: &str,
+    declared: &[Permission],
+) -> (
+    Box<dyn Sandbox>,
+    Result<(), JobError>,
+    mpsc::Receiver<Outbound>,
 ) {
     let (done, rx) = answer();
-    let (tx, failures) = mpsc::channel();
-    // The test may stop listening first; its failures then have nowhere to go.
-    let failed: Failed = Box::new(move |error| _ = tx.send(error));
-    let sandbox = engine.start(bundle.to_owned(), done, failed);
-    (sandbox, wait(&rx), failures)
+    let (tx, sent) = mpsc::channel();
+    // The test may stop listening first; what the plugin sends then has nowhere to go.
+    let outbox: Outbox = Box::new(move |message| _ = tx.send(message));
+    let sandbox = engine.start(bundle.to_owned(), declared.to_vec(), done, outbox);
+    (sandbox, wait(&rx), sent)
 }
 
-/// The next failure on `failures`, waiting at most as long as for an answer.
-pub fn next_failure(failures: &mpsc::Receiver<JobError>) -> JobError {
-    failures
-        .recv_timeout(ANSWER_WITHIN)
-        .expect("the sandbox reports a failure")
+/// The next message on `sent`, waiting at most as long as for an answer.
+pub fn next_sent(sent: &mpsc::Receiver<Outbound>) -> Outbound {
+    sent.recv_timeout(ANSWER_WITHIN)
+        .expect("the sandbox sends a message")
 }
 
-/// Calls `method` and waits for the outcome.
-pub fn call(sandbox: &dyn Sandbox, method: &str) -> Result<(), JobError> {
-    let (done, rx) = answer();
-    sandbox.call(method.to_owned(), done);
+/// The next message on `sent`, which must be a failure.
+pub fn next_failure(sent: &mpsc::Receiver<Outbound>) -> JobError {
+    match next_sent(sent) {
+        Outbound::Failed(error) => error,
+        other => panic!("want a failure, got {other:?}"),
+    }
+}
+
+/// Calls `method` with `args` and waits for the outcome.
+pub fn call_with(sandbox: &dyn Sandbox, method: &str, args: Vec<Json>) -> Result<Json, JobError> {
+    let (answered, rx) = answered();
+    sandbox.call(method.to_owned(), args, answered);
     wait(&rx)
 }
 
+/// Calls `method` without arguments and waits for the outcome, ignoring its value.
+pub fn call(sandbox: &dyn Sandbox, method: &str) -> Result<(), JobError> {
+    call_with(sandbox, method, Vec::new()).map(drop)
+}
+
 /// The `Threw` message, or a panic naming what came instead.
-pub fn threw(outcome: Result<(), JobError>) -> String {
+pub fn threw<T: std::fmt::Debug>(outcome: Result<T, JobError>) -> String {
     match outcome {
         Err(JobError::Threw(message)) => message,
         other => panic!("want Threw, got {other:?}"),

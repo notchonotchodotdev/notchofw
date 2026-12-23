@@ -1,6 +1,6 @@
 //! The QuickJS adapter (ADR 0005): one thread and one `rquickjs` runtime per plugin.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -8,30 +8,32 @@ use std::thread;
 use std::time::Duration;
 
 use notcho_core::clock::{Clock, SystemClock};
-use rquickjs::context::intrinsic::{
-    Date, Json, MapSet, Promise, Proxy, RegExp, RegExpCompiler, TypedArrays, WeakRef,
-};
+use notcho_protocol::event::RequestId;
+use notcho_protocol::permission::Permission;
+use rquickjs::context::intrinsic;
 use rquickjs::convert::Coerced;
-use rquickjs::function::This;
+use rquickjs::function::{Rest, This};
 use rquickjs::promise::PromiseState;
-use rquickjs::{Context, Ctx, Filter, FromJs, Module, Object, Persistent, Runtime, Value};
+use rquickjs::{Context, Ctx, Filter, FromJs, Module, Object, Persistent, Promise, Runtime, Value};
+use serde_json::Value as Json;
 
+use crate::bridge::{self, Bridge};
 use crate::cpu::{CpuClock, ThreadCpuClock};
-use crate::port::{Done, Failed, JobError, Sandbox, ScriptEngine};
+use crate::port::{Answered, Done, HostError, JobError, Outbound, Outbox, Sandbox, ScriptEngine};
 use crate::timers::{Callback, Timers};
 
 /// Every intrinsic except `Eval` (no compiler, so no `eval` or `new Function`), `Performance` and
 /// `DOMException`, which spec §11.6 leaves out.
 type SandboxIntrinsics = (
-    Date,
-    RegExpCompiler,
-    RegExp,
-    Json,
-    Proxy,
-    MapSet,
-    TypedArrays,
-    Promise,
-    WeakRef,
+    intrinsic::Date,
+    intrinsic::RegExpCompiler,
+    intrinsic::RegExp,
+    intrinsic::Json,
+    intrinsic::Proxy,
+    intrinsic::MapSet,
+    intrinsic::TypedArrays,
+    intrinsic::Promise,
+    intrinsic::WeakRef,
 );
 
 /// The globals spec §11.6 allows: the ES2023 built-ins, then the web APIs the sandbox provides.
@@ -171,20 +173,30 @@ impl Default for QuickJsEngine {
 }
 
 enum Message {
-    Call(String, Done),
+    Call(String, Vec<Json>, Answered),
+    Reply(RequestId, Result<Json, HostError>),
     /// Fire the timers that are due.
     Wake,
 }
 
 impl ScriptEngine for QuickJsEngine {
-    fn start(&self, bundle: String, loaded: Done, failed: Failed) -> Box<dyn Sandbox> {
+    fn start(
+        &self,
+        bundle: String,
+        declared: Vec<Permission>,
+        loaded: Done,
+        outbox: Outbox,
+    ) -> Box<dyn Sandbox> {
         let (messages, inbox) = mpsc::channel();
         let cpu = Arc::clone(&self.cpu);
         let clock = Arc::clone(&self.clock);
         thread::Builder::new()
             .name("notcho-plugin".to_owned())
             .stack_size(THREAD_STACK)
-            .spawn(move || serve(&bundle, cpu, clock, loaded, failed, &inbox))
+            .spawn(move || {
+                let plugin = Plugin::load(&bundle, cpu, Arc::clone(&clock), declared, outbox);
+                serve(plugin, &*clock, loaded, &inbox);
+            })
             .expect("the OS starts a plugin thread");
         Box::new(QuickJsSandbox(messages))
     }
@@ -192,11 +204,15 @@ impl ScriptEngine for QuickJsEngine {
 
 struct QuickJsSandbox(mpsc::Sender<Message>);
 
+// The thread serves until this handle drops, so only a panic there could refuse a message.
+// shortcut: a panicking plugin thread drops its unanswered jobs; T-609 answers them.
 impl Sandbox for QuickJsSandbox {
-    fn call(&self, method: String, done: Done) {
-        // The thread serves until this handle drops, so only a panic there could refuse the job.
-        // shortcut: a panicking plugin thread drops its unanswered jobs; T-609 answers them.
-        _ = self.0.send(Message::Call(method, done));
+    fn call(&self, method: String, args: Vec<Json>, answered: Answered) {
+        _ = self.0.send(Message::Call(method, args, answered));
+    }
+
+    fn reply(&self, id: RequestId, outcome: Result<Json, HostError>) {
+        _ = self.0.send(Message::Reply(id, outcome));
     }
 
     fn wake(&self) {
@@ -204,26 +220,22 @@ impl Sandbox for QuickJsSandbox {
     }
 }
 
-/// The plugin thread's event loop: loads the bundle, then fires due timers and answers jobs until
-/// the handle drops. Timers still armed then are dropped with the plugin.
+/// The plugin thread's event loop: reports the load, then fires due timers, answers calls whose
+/// promises settled and handles messages until the handle drops. Timers still armed and calls
+/// still waiting then are dropped with the plugin.
 fn serve(
-    bundle: &str,
-    cpu: Arc<dyn CpuClock>,
-    clock: Arc<dyn Clock>,
+    plugin: Result<Plugin, JobError>,
+    clock: &dyn Clock,
     loaded: Done,
-    mut failed: Failed,
     inbox: &mpsc::Receiver<Message>,
 ) {
-    let (mut plugin, outcome) = match Plugin::load(bundle, cpu, Arc::clone(&clock)) {
+    let (mut plugin, outcome) = match plugin {
         Ok(plugin) => (Some(plugin), Ok(())),
         Err(error) => (None, Err(error)),
     };
     loaded(outcome);
     loop {
-        if plugin
-            .as_ref()
-            .is_some_and(|live| live.fire_due(&mut failed))
-        {
+        if plugin.as_ref().is_some_and(Plugin::catch_up) {
             plugin = None; // Frees the heap now, not when the handle drops.
         }
         let wait = plugin
@@ -233,14 +245,19 @@ fn serve(
         let Some(message) = receive(inbox, wait) else {
             return;
         };
-        if let Message::Call(method, done) = message {
-            let outcome = plugin
-                .as_ref()
-                .map_or(Err(JobError::Crashed), |live| live.call(&method));
-            if outcome.as_ref().is_err_and(JobError::stops_sandbox) {
-                plugin = None;
+        let stopped = match (message, &plugin) {
+            (Message::Call(method, args, answered), Some(live)) => {
+                live.call(&method, args, answered)
             }
-            done(outcome);
+            (Message::Call(.., answered), None) => {
+                answered(Err(JobError::Crashed));
+                false
+            }
+            (Message::Reply(id, outcome), Some(live)) => live.reply(id, outcome),
+            _ => false, // A wake, or a reply after the plugin stopped.
+        };
+        if stopped {
+            plugin = None;
         }
     }
 }
@@ -256,24 +273,41 @@ fn receive(inbox: &mpsc::Receiver<Message>, wait: Option<Duration>) -> Option<Me
     }
 }
 
-/// A loaded plugin: its sandbox context, its definition, its timers and its CPU budget.
+/// A call whose method returned a promise that hasn't settled yet.
+type Awaiting = (Persistent<Promise<'static>>, Answered);
+
+/// A loaded plugin: its sandbox context, its definition, its timers, its bridge, the calls waiting
+/// on promises and its CPU budget.
 struct Plugin {
     // Declared first so it's released while its runtime still exists.
     definition: Persistent<Object<'static>>,
+    awaiting: RefCell<Vec<Awaiting>>,
     timers: Rc<Timers>,
+    bridge: Rc<Bridge>,
     context: Context,
     budget: Rc<Budget>,
 }
 
 impl Drop for Plugin {
     fn drop(&mut self) {
-        // The timers hold JS values; the runtime must still exist when they're released.
+        // These hold JS values; the runtime must still exist when they're released.
         self.timers.clear();
+        self.bridge.clear();
+        for (promise, answered) in self.awaiting.take() {
+            drop(promise);
+            answered(Err(JobError::Crashed));
+        }
     }
 }
 
 impl Plugin {
-    fn load(bundle: &str, cpu: Arc<dyn CpuClock>, clock: Arc<dyn Clock>) -> Result<Self, JobError> {
+    fn load(
+        bundle: &str,
+        cpu: Arc<dyn CpuClock>,
+        clock: Arc<dyn Clock>,
+        declared: Vec<Permission>,
+        outbox: Outbox,
+    ) -> Result<Self, JobError> {
         let runtime = Runtime::new().map_err(|_| JobError::OutOfMemory)?;
         runtime.set_memory_limit(HEAP_LIMIT);
         runtime.set_max_stack_size(STACK_LIMIT);
@@ -323,15 +357,23 @@ impl Plugin {
         })?;
         Ok(Self {
             definition,
+            awaiting: RefCell::default(),
             timers,
+            bridge: Rc::new(Bridge::new(declared, outbox)),
             context,
             budget,
         })
     }
 
+    /// Fires the due timers, then answers the calls whose promises have settled. Returns whether
+    /// that stopped the sandbox.
+    fn catch_up(&self) -> bool {
+        self.fire_due() || self.settle()
+    }
+
     /// Runs each due timer as a job of its own and reports the ones that fail. Returns whether one
     /// stopped the sandbox; the timers due after it don't run.
-    fn fire_due(&self, failed: &mut Failed) -> bool {
+    fn fire_due(&self) -> bool {
         let mut stopped = false;
         self.timers.fire_due(&mut |callback| {
             if stopped {
@@ -339,7 +381,7 @@ impl Plugin {
             }
             if let Err(error) = self.run(callback) {
                 stopped = error.stops_sandbox();
-                failed(error);
+                self.bridge.send(Outbound::Failed(error));
             }
         });
         stopped
@@ -354,8 +396,10 @@ impl Plugin {
         })
     }
 
-    fn call(&self, method: &str) -> Result<(), JobError> {
-        self.budget.run(|| {
+    /// Calls `method` with `args`. `answered` gets the outcome now, or once the promise it
+    /// returned settles. Returns whether the call stopped the sandbox.
+    fn call(&self, method: &str, args: Vec<Json>, answered: Answered) -> bool {
+        let outcome = self.budget.run(|| {
             self.context.with(|ctx| {
                 let definition = self
                     .definition
@@ -364,19 +408,106 @@ impl Plugin {
                     .expect("saved in this runtime");
                 let value: Value = definition.get(method).map_err(|_| threw(&ctx))?;
                 if value.is_undefined() {
-                    return Ok(());
+                    return Ok(Ok(Json::Null));
                 }
                 let Some(function) = value.as_function() else {
                     return Err(JobError::Threw(format!(
                         "TypeError: {method} is not a function"
                     )));
                 };
-                function
-                    .call::<_, ()>((This(definition),))
+                let mut args = args
+                    .iter()
+                    .map(|arg| ctx.json_parse(arg.to_string()))
+                    .collect::<rquickjs::Result<Vec<_>>>()
+                    .map_err(|_| threw(&ctx))?;
+                if method == "onLoad" {
+                    let info = if args.is_empty() {
+                        Value::new_undefined(ctx.clone())
+                    } else {
+                        args.remove(0)
+                    };
+                    args.insert(0, self.bridge.host(&ctx, info).map_err(|_| threw(&ctx))?);
+                }
+                let result: Value = function
+                    .call((This(definition), Rest(args)))
+                    .map_err(|_| threw(&ctx))?;
+                drain(&ctx)?;
+                // A promise is answered by `settle`, which runs before the next message.
+                match result.clone().into_promise() {
+                    Some(promise) => Ok(Err(Persistent::save(&ctx, promise))),
+                    None => bridge::returned(&ctx, result)
+                        .map_err(|_| threw(&ctx))
+                        .map(Ok),
+                }
+            })
+        });
+        match outcome {
+            Ok(Ok(value)) => answered(Ok(value)),
+            Ok(Err(promise)) => self.awaiting.borrow_mut().push((promise, answered)),
+            Err(error) => {
+                let stopped = error.stops_sandbox();
+                answered(Err(error));
+                return stopped;
+            }
+        }
+        false
+    }
+
+    /// Answers each call whose promise has settled, reading its value under a budget of its own.
+    /// Returns whether that stopped the sandbox.
+    fn settle(&self) -> bool {
+        let mut awaiting = self.awaiting.take().into_iter();
+        while let Some((promise, answered)) = awaiting.next() {
+            let outcome = self.budget.run(|| {
+                self.context.with(|ctx| {
+                    let promise = promise
+                        .clone()
+                        .restore(&ctx)
+                        .expect("saved in this runtime");
+                    if promise.state() == PromiseState::Pending {
+                        return Ok(None);
+                    }
+                    match promise.result::<Value>() {
+                        Some(Ok(value)) => bridge::returned(&ctx, value)
+                            .map_err(|_| threw(&ctx))
+                            .map(Some),
+                        _ => Err(threw(&ctx)), // Rejected: `result` threw the reason.
+                    }
+                })
+            });
+            match outcome {
+                Ok(None) => self.awaiting.borrow_mut().push((promise, answered)),
+                Ok(Some(value)) => answered(Ok(value)),
+                Err(error) => {
+                    let stopped = error.stops_sandbox();
+                    answered(Err(error));
+                    if stopped {
+                        // The rest are answered as crashed when the plugin drops.
+                        self.awaiting.borrow_mut().extend(awaiting);
+                        return true;
+                    }
+                }
+            }
+        }
+        false
+    }
+
+    /// Answers host call `id`, as a job of its own. Returns whether that stopped the sandbox.
+    fn reply(&self, id: RequestId, outcome: Result<Json, HostError>) -> bool {
+        let outcome = self.budget.run(|| {
+            self.context.with(|ctx| {
+                self.bridge
+                    .reply(&ctx, id, outcome)
                     .map_err(|_| threw(&ctx))?;
                 drain(&ctx)
             })
-        })
+        });
+        let Err(error) = outcome else {
+            return false;
+        };
+        let stopped = error.stops_sandbox();
+        self.bridge.send(Outbound::Failed(error));
+        stopped
     }
 }
 

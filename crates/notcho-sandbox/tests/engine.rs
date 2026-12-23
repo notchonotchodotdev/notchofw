@@ -6,8 +6,9 @@ use std::iter;
 use std::sync::mpsc;
 use std::thread;
 
-use common::{answer, call, load, threw, wait};
+use common::{answered, call, load, threw, wait};
 use notcho_sandbox::{FakeEngine, FakeJob, JobError, QuickJsEngine, ScriptEngine};
+use serde_json::Value as Json;
 
 const PLUGIN: &str = "export default { onLoad() {} };";
 
@@ -27,12 +28,16 @@ fn contract(engine: &dyn ScriptEngine, good: &str, bad: &str) {
         let tx = tx.clone();
         plugin.call(
             "onLoad".to_owned(),
+            Vec::new(),
             Box::new(move |outcome| tx.send((i, outcome)).expect("waiting")),
         );
     }
     drop(tx);
     let answers: Vec<_> = rx.iter().collect();
-    assert_eq!(answers, (0..5).map(|i| (i, Ok(()))).collect::<Vec<_>>());
+    assert_eq!(
+        answers,
+        (0..5).map(|i| (i, Ok(Json::Null))).collect::<Vec<_>>()
+    );
 
     // Running out of memory stops the sandbox for good.
     assert_eq!(call(&*plugin, "grow"), Err(JobError::OutOfMemory));
@@ -57,7 +62,7 @@ fn quickjs_passes_the_contract() {
 #[test]
 fn fake_passes_the_contract() {
     let engine = FakeEngine::new(
-        iter::repeat_n(Ok(()), 8)
+        iter::repeat_n(Ok(Json::Null), 8)
             .chain([Err(JobError::OutOfMemory), Err(JobError::NoDefaultExport)]),
     );
     contract(&engine, "good", "bad");
@@ -83,16 +88,16 @@ fn fake_records_jobs_and_answers_ok_when_the_script_runs_out() {
     assert_eq!(
         engine.jobs(),
         [
-            FakeJob::Load("bundle".to_owned()),
-            FakeJob::Load("again".to_owned()),
-            FakeJob::Call("onExpand".to_owned()),
+            FakeJob::Load("bundle".to_owned(), Vec::new()),
+            FakeJob::Load("again".to_owned(), Vec::new()),
+            FakeJob::Call("onExpand".to_owned(), Vec::new()),
         ]
     );
 }
 
 #[test]
 fn a_failing_call_does_not_stop_the_sandbox() {
-    let engine = FakeEngine::new([Ok(()), Err(JobError::Threw("x".to_owned()))]);
+    let engine = FakeEngine::new([Ok(Json::Null), Err(JobError::Threw("x".to_owned()))]);
     let (plugin, _) = load(&engine, "bundle");
     assert!(call(&*plugin, "a").is_err());
     assert_eq!(call(&*plugin, "a"), Ok(()));
@@ -266,6 +271,7 @@ fn each_plugin_has_its_own_thread_and_heap() {
     let (tx, rx) = mpsc::channel();
     a.call(
         "anything".to_owned(),
+        Vec::new(),
         Box::new(move |_| tx.send(thread::current().id()).expect("waiting")),
     );
     assert_ne!(rx.recv().expect("answered"), caller);
@@ -274,10 +280,10 @@ fn each_plugin_has_its_own_thread_and_heap() {
 #[test]
 fn the_sandbox_answers_queued_jobs_after_it_is_dropped() {
     let (plugin, _) = load(&QuickJsEngine::new(), PLUGIN);
-    let (done, rx) = answer();
-    plugin.call("onLoad".to_owned(), done);
+    let (answered, rx) = answered();
+    plugin.call("onLoad".to_owned(), Vec::new(), answered);
     drop(plugin);
-    assert_eq!(wait(&rx), Ok(()));
+    assert_eq!(wait(&rx), Ok(Json::Null));
 }
 
 #[test]

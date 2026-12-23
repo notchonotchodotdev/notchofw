@@ -10,7 +10,9 @@ use std::time::{Duration, SystemTime};
 
 use common::{call, next_failure, start, threw};
 use notcho_core::clock::{SystemClock, VirtualClock};
-use notcho_sandbox::{FakeEngine, FakeJob, JobError, QuickJsEngine, Sandbox, ThreadCpuClock};
+use notcho_sandbox::{
+    FakeEngine, FakeJob, JobError, Outbound, QuickJsEngine, Sandbox, ThreadCpuClock,
+};
 
 const MS: Duration = Duration::from_millis(1);
 
@@ -138,7 +140,7 @@ fn the_microtasks_a_timer_queues_run_in_its_job() {
     assert_eq!(loaded, Ok(()));
     clock.advance(5 * MS);
     plugin.wake();
-    assert_eq!(threw(Err(next_failure(&failures))), "Error: late");
+    assert_eq!(threw::<()>(Err(next_failure(&failures))), "Error: late");
 }
 
 // ---- Delays ---------------------------------------------------------------------------------------
@@ -354,9 +356,9 @@ fn a_timer_that_runs_out_of_memory_stops_the_sandbox() {
     assert_eq!(next_failure(&failures), JobError::OutOfMemory);
     assert_eq!(call(&*plugin, "check"), Err(JobError::Crashed));
     assert_eq!(
-        failures.recv_timeout(Duration::from_millis(100)),
-        Err(RecvTimeoutError::Timeout),
-        "the other due timer never ran"
+        failures.recv_timeout(Duration::from_secs(5)),
+        Err(RecvTimeoutError::Disconnected),
+        "the sandbox stopped, and the other due timer never ran"
     );
 }
 
@@ -395,14 +397,17 @@ fn the_default_engine_runs_timers_on_the_system_clock() {
 #[test]
 fn the_fake_records_wakes_and_reports_scripted_failures() {
     let engine = FakeEngine::new([]);
-    engine.fail(JobError::Interrupted); // No sandbox to report to yet.
+    engine.send(Outbound::Failed(JobError::Interrupted)); // No sandbox to report to yet.
     let (plugin, loaded, failures) = start(&engine, "bundle");
     assert_eq!(loaded, Ok(()));
     plugin.wake();
-    engine.fail(JobError::Interrupted);
+    engine.send(Outbound::Failed(JobError::Interrupted));
     assert_eq!(next_failure(&failures), JobError::Interrupted);
     assert_eq!(
         engine.jobs(),
-        [FakeJob::Load("bundle".to_owned()), FakeJob::Wake]
+        [
+            FakeJob::Load("bundle".to_owned(), Vec::new()),
+            FakeJob::Wake
+        ]
     );
 }

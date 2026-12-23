@@ -3,6 +3,7 @@
 //! [`ScriptEngine`] is the port the core depends on (spec §3.2); [`QuickJsEngine`] is the real
 //! adapter (ADR 0005) and [`FakeEngine`] the scripted fake for tests.
 
+mod bridge;
 mod cpu;
 mod fake;
 mod port;
@@ -11,5 +12,5 @@ mod timers;
 
 pub use cpu::{CpuClock, Strikes, ThreadCpuClock};
 pub use fake::{FakeEngine, FakeJob};
-pub use port::{Done, Failed, JobError, Sandbox, ScriptEngine};
+pub use port::{Answered, Done, HostError, JobError, Outbound, Outbox, Sandbox, ScriptEngine};
 pub use quickjs::QuickJsEngine;
