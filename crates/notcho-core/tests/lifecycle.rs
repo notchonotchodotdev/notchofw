@@ -547,10 +547,9 @@ fn running_out_of_memory_or_panicking_is_a_crash_reported_once() {
 fn a_throw_is_a_plugin_error_that_keeps_it_running_and_its_last_tree() {
     let mut rig = Rig::new([Ok(Json::Null), Ok(Json::Null), threw("handler")]);
     rig.start(plain());
-    for effects in [
-        rig.send(Outbound::Failed(JobError::Threw("render".to_owned()))),
-        rig.dispatch(),
-    ] {
+    let rendering = rig.send(Outbound::Failed(JobError::Threw("render".to_owned())));
+    rig.clock.advance(Duration::from_secs(1));
+    for effects in [rendering, rig.dispatch()] {
         assert_eq!(effects.len(), 1, "a notice and no frame: {effects:?}");
         let notice = &notices(&effects)[0];
         assert_eq!(notice.severity, Severity::Error);
@@ -558,6 +557,51 @@ fn a_throw_is_a_plugin_error_that_keeps_it_running_and_its_last_tree() {
     }
     assert!(rig.life.is_running(PLUGIN));
     assert!(rig.send(Outbound::Failed(JobError::Crashed)).is_empty());
+}
+
+fn throw(rig: &mut Rig, text: &str) -> Vec<String> {
+    let effects = rig.send(Outbound::Failed(JobError::Threw(text.to_owned())));
+    notices(&effects).into_iter().map(|n| n.message).collect()
+}
+
+#[test]
+fn a_huge_error_is_cut_to_8_kb_in_its_notice() {
+    let mut rig = Rig::new([Ok(Json::Null)]);
+    rig.start(plain());
+    // 8 KB falls inside the last "é" kept whole: one byte in front of it is "x".
+    let huge = format!("x{}", "é".repeat(10 * 1024));
+    let message = throw(&mut rig, &huge).remove(0);
+    let kept = 8 * 1024 - 1;
+    let expected = format!(
+        "{PLUGIN} failed: {}… ({} more bytes)",
+        &huge[..kept],
+        huge.len() - kept
+    );
+    assert_eq!(message, expected, "cut at a character boundary");
+    let fits = "x".repeat(8 * 1024);
+    rig.clock.advance(Duration::from_secs(1));
+    assert_eq!(throw(&mut rig, &fits), [format!("{PLUGIN} failed: {fits}")]);
+}
+
+#[test]
+fn errors_past_one_a_second_are_counted_into_the_next_notice() {
+    let mut rig = Rig::new([Ok(Json::Null)]);
+    rig.start(plain());
+    assert_eq!(throw(&mut rig, "a"), [format!("{PLUGIN} failed: a")]);
+    for _ in 0..3 {
+        assert!(throw(&mut rig, "b").is_empty(), "held back");
+    }
+    rig.clock.advance(Duration::from_millis(999));
+    assert!(throw(&mut rig, "c").is_empty(), "still within the second");
+    rig.clock.advance(Duration::from_millis(1));
+    assert_eq!(
+        throw(&mut rig, "d"),
+        [format!(
+            "{PLUGIN} failed: d (and 4 more errors since the last notice)"
+        )]
+    );
+    rig.clock.advance(Duration::from_secs(1));
+    assert_eq!(throw(&mut rig, "e"), [format!("{PLUGIN} failed: e")]);
 }
 
 #[test]

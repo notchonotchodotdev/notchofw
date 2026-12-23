@@ -121,6 +121,7 @@ struct Plugin {
     start: Start,
     crashes: Crashes,
     strikes: Strikes,
+    errors: Errors,
     /// The backoff timer while it waits to restart.
     restart: Option<TimerId>,
 }
@@ -210,6 +211,7 @@ impl Lifecycle {
             start,
             crashes: Crashes::default(),
             strikes: Strikes::default(),
+            errors: Errors::default(),
             restart: None,
         };
         self.plugins.insert(id.clone(), plugin);
@@ -446,7 +448,14 @@ impl Lifecycle {
             error if error.stops_sandbox() => self.crash(id, &error.to_string(), timers),
             // The sandbox stopped earlier, and that crash was handled then.
             JobError::Crashed => Vec::new(),
-            error => vec![notice(Severity::Error, id, format!("{id} failed: {error}"))],
+            error => {
+                let now = self.clock.monotonic();
+                let plugin = self.plugins.get_mut(id).expect("a live plugin is started");
+                let text = plugin.errors.notice(now, &error.to_string());
+                text.map_or_else(Vec::new, |text| {
+                    vec![notice(Severity::Error, id, format!("{id} failed: {text}"))]
+                })
+            }
         }
     }
 
@@ -655,6 +664,44 @@ fn type_error(message: String) -> HostError {
     HostError {
         name: HostErrorName::TypeError,
         message,
+    }
+}
+
+/// At most one error notice per plugin in this window; the rest are counted into the next.
+const NOTICE_INTERVAL: Duration = Duration::from_secs(1);
+/// The longest error text a notice carries, as the sandbox's console cuts lines.
+const MAX_ERROR: usize = 8 * 1024;
+
+/// A plugin's error notices, kept few and short: a plugin throwing 20 MB 20 times a second
+/// mustn't flood the host.
+#[derive(Default)]
+struct Errors {
+    last: Option<Duration>,
+    held: usize,
+}
+
+impl Errors {
+    /// The text to tell the user of an error at `now`, cut to [`MAX_ERROR`] bytes at a character
+    /// boundary; `None` while the last notice is under [`NOTICE_INTERVAL`] old.
+    fn notice(&mut self, now: Duration, error: &str) -> Option<String> {
+        if self
+            .last
+            .is_some_and(|last| now.saturating_sub(last) < NOTICE_INTERVAL)
+        {
+            self.held += 1;
+            return None;
+        }
+        self.last = Some(now);
+        let end = error.floor_char_boundary(MAX_ERROR);
+        let mut text = error[..end].to_owned();
+        if end < error.len() {
+            text += &format!("… ({} more bytes)", error.len() - end);
+        }
+        let held = std::mem::take(&mut self.held);
+        if held > 0 {
+            text += &format!(" (and {held} more errors since the last notice)");
+        }
+        Some(text)
     }
 }
 
