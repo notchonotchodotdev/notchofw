@@ -68,6 +68,9 @@ export class Root {
     const updates: Updates = {
       effects: [],
       update: () => {
+        if (current !== undefined) {
+          throw new Error(`${subject(current.instance)} set state while it rendered. Set state in an event handler or an effect instead.`);
+        }
         this.#dirty = true;
         if (!this.#rendering) onUpdate();
       },
