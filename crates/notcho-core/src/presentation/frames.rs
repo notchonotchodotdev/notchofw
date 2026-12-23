@@ -61,6 +61,12 @@ impl Frames {
         self.held.remove(plugin);
     }
 
+    /// Drops all kept for uninstalled `plugin`, so one installed again renders at once.
+    pub fn forget(&mut self, plugin: &str) {
+        self.held.remove(plugin);
+        self.sent.remove(plugin);
+    }
+
     /// The held frames due by `now`, stamped by `seq`. Visibility is checked as they go, so a
     /// slot that stopped being visible since its plugin rendered it is dropped, and so is a frame
     /// left with no slot.

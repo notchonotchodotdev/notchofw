@@ -115,20 +115,6 @@ fn a_fraction_of_a_millisecond_is_kept() {
 }
 
 #[test]
-fn a_plugin_without_the_permission_is_not_permitted() {
-    let registry = registry([Plugin {
-        may_alert: false,
-        ..alerter("a", Category::Alert)
-    }]);
-    let mut alerts = Alerts::default();
-    assert_eq!(
-        alerts.request(&registry, "a", None, secs(0)),
-        Request::NotPermitted
-    );
-    assert_eq!(alerts.grant(&registry, idle(), secs(0)), Grant::default());
-}
-
-#[test]
 fn an_unknown_plugin_is_refused() {
     let mut alerts = Alerts::default();
     let registry = Registry::default();
@@ -523,21 +509,12 @@ fn a_queued_alert_whose_plugin_is_gone_is_refused_even_with_the_panel_open() {
 }
 
 #[test]
-fn a_grant_changed_at_run_time_is_followed_by_the_next_request() {
+fn a_grant_changed_at_run_time_reaches_the_registry() {
     let mut plugin = alerter("a", Category::Alert);
     plugin.may_alert = false;
     let mut registry = registry([plugin]);
-    let mut alerts = Alerts::default();
-    assert_eq!(
-        alerts.request(&registry, "a", None, secs(0)),
-        Request::NotPermitted
-    );
     registry.set_may_alert("a", true);
     assert!(registry.plugin("a").unwrap().may_alert);
-    assert!(matches!(
-        alerts.request(&registry, "a", None, secs(0)),
-        Request::Queued { .. }
-    ));
     registry.set_may_alert("gone", true);
     assert!(
         registry.plugin("gone").is_none(),

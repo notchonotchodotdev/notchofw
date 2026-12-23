@@ -12,8 +12,6 @@ use super::Registry;
 /// What a `notch.expand` request got at once.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Request {
-    /// The plugin may not alert: reject the call with a permission error.
-    NotPermitted,
     /// Resolve the promise `false` now.
     Refused(Refusal),
     /// Waiting for [`Alerts::grant`]. Call [`Alerts::expire`] at `expires`.
@@ -104,8 +102,9 @@ struct Queued {
 }
 
 impl Alerts {
-    /// `notch.expand({ duration })` from plugin `id` at `now`. Every accepted alert waits for
-    /// [`Self::grant`], so alerts made in the same tick are weighed against each other.
+    /// `notch.expand({ duration })` from plugin `id` at `now`, which passed the permission check.
+    /// Every accepted alert waits for [`Self::grant`], so alerts made in the same tick are weighed
+    /// against each other.
     pub fn request(
         &mut self,
         registry: &Registry,
@@ -116,9 +115,6 @@ impl Alerts {
         let Some(plugin) = registry.plugin(id) else {
             return Request::Refused(Refusal::NotLoaded);
         };
-        if !plugin.may_alert {
-            return Request::NotPermitted;
-        }
         let too_soon = self
             .last
             .get(id)
@@ -216,6 +212,11 @@ impl Alerts {
             .partition(|q| q.expires <= now);
         self.queue = waiting;
         expired.into_iter().map(|q: Queued| q.plugin).collect()
+    }
+
+    /// Forgets when uninstalled plugin `id` last alerted.
+    pub fn forget(&mut self, id: &str) {
+        self.last.remove(id);
     }
 
     /// Drops plugin `id`'s queued alert, which resolves `false`; `false` if it had none.

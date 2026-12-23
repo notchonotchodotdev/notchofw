@@ -148,17 +148,14 @@ impl Stage {
             self.registry.add_page(&plugin);
         }
         let due = self.frames.push(frame, now);
-        let armed = self
-            .timers
-            .values()
-            .any(|d| matches!(d, Due::Send(p) if *p == plugin));
+        let armed = self.armed(|d| matches!(d, Due::Send(p) if *p == plugin));
         if !armed {
             let timer = timers.set_timeout(due.saturating_sub(now));
             self.timers.insert(timer, Due::Send(plugin));
         }
     }
 
-    /// Serves a `notch.*` call that passed the permission check.
+    /// Serves a `notch.*` call that passed the permission check, so `notch.expand` was granted.
     pub fn serve(
         &mut self,
         plugin: &str,
@@ -170,8 +167,10 @@ impl Stage {
         let outcome = match call.api {
             HostApi::NotchSetActive => match call.args {
                 Json::Bool(on) => {
-                    if let SetActive::Deferred { until } = self.registry.set_active(plugin, on, now)
-                    {
+                    let deferred = self.registry.set_active(plugin, on, now);
+                    // The armed flush applies the latest request, so one timer is enough.
+                    let armed = self.armed(|d| matches!(d, Due::Flush(p) if p == plugin));
+                    if let (SetActive::Deferred { until }, false) = (deferred, armed) {
                         let timer = timers.set_timeout(until.saturating_sub(now));
                         self.timers.insert(timer, Due::Flush(plugin.to_owned()));
                     }
@@ -192,10 +191,6 @@ impl Stage {
                         return staged;
                     }
                     Request::Refused(_) => HostOutcome::Ok(Json::Bool(false)),
-                    Request::NotPermitted => error(
-                        HostErrorName::PermissionDeniedError,
-                        "the user hasn't granted `notch.alert`".to_owned(),
-                    ),
                 }
             }
             HostApi::NotchCollapse => {
@@ -250,6 +245,13 @@ impl Stage {
         }
     }
 
+    /// Drops what the stage keeps of an uninstalled plugin across restarts: when its last frame
+    /// went and when it last alerted. Call [`Self::gone`] for it first.
+    pub fn forget(&mut self, plugin: &str) {
+        self.frames.forget(plugin);
+        self.alerts.forget(plugin);
+    }
+
     /// Handles `timer` if it is the stage's; `None` if it isn't.
     pub fn on_timer(&mut self, timer: TimerId, now: Duration) -> Option<Staged> {
         Some(match self.timers.remove(&timer)? {
@@ -273,6 +275,11 @@ impl Stage {
 }
 
 impl Stage {
+    /// Whether a timer `is` the one wanted is armed.
+    fn armed(&self, is: impl Fn(&Due) -> bool) -> bool {
+        self.timers.values().any(is)
+    }
+
     /// Parses `args` and keeps them in `plugin`'s look; ones that don't parse are a `TypeError`.
     fn keep<T: DeserializeOwned>(
         &mut self,

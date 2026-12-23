@@ -126,6 +126,20 @@ fn rig_numbering(
     outcomes: impl IntoIterator<Item = Result<Json, JobError>>,
     frames: Sequence,
 ) -> Rig {
+    let mut rig = bare(installed, settings, files, outcomes, frames);
+    let displayed = rig.send(HostEvent::DisplaysChanged(vec![laptop()]));
+    rig.calls.extend(displayed);
+    rig
+}
+
+/// A rig whose host hasn't listed its displays yet.
+fn bare(
+    installed: Installed,
+    settings: Json,
+    files: MemoryPluginFiles,
+    outcomes: impl IntoIterator<Item = Result<Json, JobError>>,
+    frames: Sequence,
+) -> Rig {
     let files = Arc::new(files);
     let mut stored = Entries::new();
     for (manifest, enabled, granted) in installed {
@@ -198,8 +212,6 @@ fn rig_numbering(
         calls: Vec::new(),
     };
     rig.calls = rig.pump();
-    let displayed = rig.send(HostEvent::DisplaysChanged(vec![laptop()]));
-    rig.calls.extend(displayed);
     rig
 }
 
@@ -831,6 +843,78 @@ fn a_granted_alert_opens_the_alerting_plugin_s_page_and_collapses_if_it_goes() {
 
     let calls = rig.from(B, 2, Outbound::Failed(JobError::OutOfMemory));
     assert_eq!(states(&calls).last().unwrap().state, NotchState::Collapsing);
+}
+
+#[test]
+fn an_alert_with_no_notch_waits_for_one() {
+    let mut rig = rig(&[(alerter(), true, &["notch.alert"])], &[]);
+    rig.send(HostEvent::DisplaysChanged(Vec::new()));
+    rig.render(B, 1, json!({ "expanded": null }));
+    let calls = rig.call(B, 1, HostApi::NotchExpand, json!({}));
+    assert!(states(&calls).is_empty(), "{calls:?}");
+    assert!(!replied(&rig, true), "granted with no notch");
+    let calls = rig.send(HostEvent::DisplaysChanged(vec![laptop()]));
+    assert!(replied(&rig, true), "granted once the notch is back");
+    assert_eq!(states(&calls)[0].visible.page.as_deref(), Some(B));
+}
+
+#[test]
+fn an_alert_before_the_first_displays_waits_for_them() {
+    let installed: Installed = &[(alerter(), true, &["notch.alert"])];
+    let files = MemoryPluginFiles::default();
+    let mut rig = bare(installed, json!({}), files, [], Sequence::default());
+    rig.render(B, 1, json!({ "expanded": null }));
+    rig.call(B, 1, HostApi::NotchExpand, json!({}));
+    assert!(!replied(&rig, true), "granted with no notch");
+    rig.send(HostEvent::DisplaysChanged(vec![laptop()]));
+    assert!(replied(&rig, true), "granted once the notch is there");
+}
+
+fn replied(rig: &Rig, granted: bool) -> bool {
+    let reply = FakeJob::Reply(RequestId(7), Ok(json!(granted)));
+    rig.engine.jobs().contains(&reply)
+}
+
+#[test]
+fn a_set_active_flood_arms_one_flush_timer() {
+    let mut rig = rig(&[(widget(A), true, &[])], &[]);
+    for i in 0..1000 {
+        rig.call(A, 1, HostApi::NotchSetActive, json!(i % 2 == 0));
+    }
+    rig.clock.advance(Duration::from_secs(2));
+    let mut due = 0;
+    rig.timers.fire_due(&mut |_| due += 1);
+    assert_eq!(due, 1, "{due} flush timers armed");
+}
+
+#[test]
+fn an_uninstalled_plugin_s_alert_cooldown_is_forgotten() {
+    let mut rig = rig(&[(alerter(), true, &["notch.alert"])], &[]);
+    rig.render(B, 1, json!({ "expanded": null }));
+    rig.call(B, 1, HostApi::NotchExpand, json!({ "duration": 1000 }));
+    assert!(replied(&rig, true));
+    let timers = Arc::clone(&rig.timers);
+    rig.driver.uninstall(B, &*timers).unwrap();
+    rig.pump();
+    rig.advance(SETTLE);
+    rig.advance(SETTLE);
+    rig.advance(SETTLE);
+    let code = Code {
+        manifest: alerter().to_string(),
+        bundle: "export default {}".to_owned(),
+        source_map: None,
+    };
+    rig.driver.side_load(code, &*timers).unwrap();
+    rig.pump();
+    rig.driver
+        .grant(B, vec![Permission::NotchAlert], &*timers)
+        .unwrap();
+    let from = rig.engine.jobs().len();
+    rig.render(B, 2, json!({ "expanded": null }));
+    rig.call(B, 2, HostApi::NotchExpand, json!({}));
+    let jobs = rig.engine.jobs();
+    let again = FakeJob::Reply(RequestId(7), Ok(json!(true)));
+    assert!(jobs[from..].contains(&again), "within 30 s: {jobs:?}");
 }
 
 #[test]

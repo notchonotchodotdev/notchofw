@@ -22,7 +22,7 @@ use crate::host::HostCall;
 use crate::installer::{Code, InstallError};
 use crate::lifecycle::Effect;
 use crate::log::{Level, Logger, Record};
-use crate::manager::{Manager, SideLoadError};
+use crate::manager::{Manager, ManagerError, SideLoadError};
 use crate::permissions::Permissions;
 use crate::presentation::{self, Lifecycle as Call, Sequence, Stage, Staged, Visible};
 use crate::registry::RegistryError;
@@ -100,6 +100,8 @@ impl Driver {
             calls: Vec::new(),
             presented: Vec::new(),
         };
+        // No notch until the host lists its displays: alerts wait for one.
+        driver.show();
         driver.apply(effects, timers);
         driver
     }
@@ -274,9 +276,14 @@ impl Driver {
     }
 
     /// Settles the page for the notch's new state and tells the stage. A panel that opens shows
-    /// the opening page (an alert sets its own first); one at rest shows none.
+    /// the opening page (an alert sets its own first); one at rest shows none. With no notch the
+    /// stage sees it hidden.
     fn show(&mut self) {
-        let notch = self.primary().unwrap_or_default();
+        let hidden = Notch {
+            state: NotchState::Hidden,
+            ..Notch::default()
+        };
+        let notch = self.primary().unwrap_or(hidden);
         self.page = match notch.state {
             NotchState::Expanding { .. } | NotchState::Expanded { .. } => self
                 .page
@@ -358,6 +365,21 @@ impl Driver {
     ) -> Result<Vec<HostCall>, SideLoadError> {
         let effects = self.manager.unload(plugin, &mut self.permissions, timers)?;
         Ok(self.carry_out(effects, timers))
+    }
+
+    /// Uninstalls `plugin`; see [`Manager::uninstall`]. An install of it later starts afresh on
+    /// the stage, with no frame or alert rate carried over.
+    pub fn uninstall(
+        &mut self,
+        plugin: &str,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<HostCall>, ManagerError> {
+        let effects = self
+            .manager
+            .uninstall(plugin, &mut self.permissions, timers)?;
+        let calls = self.carry_out(effects, timers);
+        self.stage.forget(plugin);
+        Ok(calls)
     }
 
     /// Replaces what the user granted `plugin`, from Settings or a test; see [`Manager::grant`].

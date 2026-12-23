@@ -234,6 +234,52 @@ fn coalescing_carries_across_a_restart_of_the_same_plugin() {
     assert_eq!(sent(&staged), [(A.to_owned(), 1, 2)]);
 }
 
+#[test]
+fn a_forgotten_plugin_s_next_frame_goes_at_once() {
+    let mut rig = Rig::new();
+    rig.stage.add(plugin(A, Category::Widget));
+    rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    rig.render(A, 1, compact("1"));
+    rig.advance(Duration::ZERO);
+    rig.stage.gone(A);
+    rig.stage.forget(A);
+
+    // Installed again: a new plugin, with nothing carried over.
+    rig.stage.add(plugin(A, Category::Widget));
+    rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    rig.render(A, 1, compact("new"));
+    let staged = rig.advance(Duration::ZERO);
+    assert_eq!(sent(&staged), [(A.to_owned(), 1, 2)]);
+}
+
+#[test]
+fn a_forgotten_plugin_may_alert_again_at_once() {
+    let mut rig = Rig::new();
+    rig.stage.add(plugin(A, Category::Alert));
+    rig.call(A, 1, HostApi::NotchExpand, json!({}));
+    rig.tick();
+    rig.stage.gone(A);
+    rig.stage.forget(A);
+    rig.stage.add(plugin(A, Category::Alert));
+    rig.call(A, 2, HostApi::NotchExpand, json!({}));
+    assert_eq!(answers(&rig.tick(), A), [(2, ok(json!(true)))]);
+}
+
+#[test]
+fn a_set_active_flood_arms_one_flush_timer_per_plugin() {
+    let mut rig = Rig::new();
+    rig.stage.add(plugin(A, Category::Widget));
+    rig.stage.add(plugin(B, Category::Widget));
+    for n in 0..100 {
+        rig.call(A, n, HostApi::NotchSetActive, json!(n % 2 == 0));
+        rig.call(B, n, HostApi::NotchSetActive, json!(n % 2 == 0));
+    }
+    rig.clock.advance(Duration::from_secs(1));
+    let mut due = 0;
+    rig.timers.fire_due(&mut |_| due += 1);
+    assert_eq!(due, 2);
+}
+
 // ---- notch.setActive, collapse, the rest ---------------------------------------------------
 
 #[test]
@@ -448,7 +494,7 @@ fn an_alert_waits_for_the_tick_then_shows_and_resolves_true() {
 }
 
 #[test]
-fn an_alert_refused_at_once_resolves_false_and_one_not_permitted_rejects() {
+fn an_alert_refused_at_once_resolves_false() {
     let mut rig = Rig::new();
     rig.stage.add(Plugin {
         has_page: false,
@@ -456,14 +502,6 @@ fn an_alert_refused_at_once_resolves_false_and_one_not_permitted_rejects() {
     });
     let staged = rig.call(A, 1, HostApi::NotchExpand, json!({}));
     assert_eq!(answers(&staged, A), [(1, ok(json!(false)))], "no page");
-
-    rig.stage.add(Plugin {
-        may_alert: false,
-        ..plugin(B, Category::Alert)
-    });
-    let staged = rig.call(B, 2, HostApi::NotchExpand, Json::Null);
-    let name = error_name(&answers(&staged, B)[0].1);
-    assert_eq!(name, HostErrorName::PermissionDeniedError);
 }
 
 #[test]
