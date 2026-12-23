@@ -1,0 +1,878 @@
+//! The plugin lifecycle (spec §13.2, §12.3, §11.3): load order, the onLoad and onUnload limits,
+//! crashes with backoff, strikes, and what a running plugin sends, driven through the fake engine.
+
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
+
+use notcho_core::clock::VirtualClock;
+use notcho_core::host::{HostCall, HostNotice, Severity, Url};
+use notcho_core::kv::{Entries, KvError, KvStore, MemoryKvStore};
+use notcho_core::lifecycle::{
+    BACKOFF, CRASH_WINDOW, Crashes, Effect, Job, LOAD_TIMEOUT, Lifecycle, PluginEvent, Sent, Start,
+    UNLOAD_TIMEOUT,
+};
+use notcho_core::log::{CapturingLogger, Level};
+use notcho_core::permissions::Permissions;
+use notcho_core::sandbox::{
+    Answered, Done, FakeEngine, FakeJob, JobError, Load, Outbound, Outbox, Sandbox, ScriptEngine,
+};
+use notcho_core::scheduler::{ClockScheduler, Scheduler};
+use notcho_protocol::bridge::{HostApi, HostError, HostErrorName, LoadInfo};
+use notcho_protocol::event::{RequestId, UiEvent};
+use notcho_protocol::permission::Permission;
+use notcho_protocol::tree::Mode;
+use serde_json::{Value as Json, json};
+
+const PLUGIN: &str = "com.example.counter";
+
+fn info() -> LoadInfo {
+    serde_json::from_value(json!({
+        "plugin": { "id": PLUGIN, "version": "1.0.0" },
+        "hostVersion": "1.0.0",
+        "platform": "test",
+        "features": [],
+        "generation": 0,
+        "storage": null,
+        "state": "compact",
+        "display": {
+            "id": "built-in",
+            "bounds": { "x": 0.0, "y": 0.0, "width": 1512.0, "height": 982.0 },
+            "scale": 2.0,
+            "notch": null,
+            "menuBarHeight": 32.0,
+            "isBuiltin": true,
+        },
+    }))
+    .expect("valid load info")
+}
+
+fn load(declared: Vec<Permission>) -> Load {
+    Load {
+        plugin: PLUGIN.to_owned(),
+        bundle: "export default {}".to_owned(),
+        declared,
+        source_map: None,
+    }
+}
+
+fn plain() -> Start {
+    Start {
+        load: load(vec![]),
+        store: None,
+        info: info(),
+        mode: Mode::Production,
+    }
+}
+
+fn with_store(store: Arc<dyn KvStore>, mut declared: Vec<Permission>) -> Start {
+    declared.push(Permission::Storage);
+    Start {
+        load: load(declared),
+        store: Some(store),
+        ..plain()
+    }
+}
+
+type Posted = Arc<Mutex<Vec<PluginEvent>>>;
+
+struct Rig {
+    life: Lifecycle,
+    engine: FakeEngine,
+    posted: Posted,
+    clock: Arc<VirtualClock>,
+    timers: Arc<ClockScheduler>,
+    permissions: Permissions,
+}
+
+impl Rig {
+    fn new(outcomes: impl IntoIterator<Item = Result<Json, JobError>>) -> Self {
+        let engine = FakeEngine::new(outcomes);
+        Self::on(Arc::new(engine.clone()), engine)
+    }
+
+    fn on(engine: Arc<dyn ScriptEngine>, fake: FakeEngine) -> Self {
+        let clock = Arc::new(VirtualClock::new(SystemTime::UNIX_EPOCH));
+        let posted = Posted::default();
+        let life = Lifecycle::new(
+            engine,
+            {
+                let posted = posted.clone();
+                Arc::new(move |event| lock(&posted).push(event))
+            },
+            clock.clone(),
+            Arc::new(CapturingLogger::new(Level::Debug)),
+        );
+        Self {
+            life,
+            engine: fake,
+            posted,
+            timers: Arc::new(ClockScheduler::new(clock.clone())),
+            clock,
+            permissions: Permissions::default(),
+        }
+    }
+
+    /// Hands every posted event to the lifecycle, as the actor would.
+    fn pump(&mut self) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        loop {
+            let events: Vec<_> = lock(&self.posted).drain(..).collect();
+            if events.is_empty() {
+                return effects;
+            }
+            for event in events {
+                effects.extend(self.life.on_event(event, &self.permissions, &*self.timers));
+            }
+        }
+    }
+
+    fn start(&mut self, start: Start) -> Vec<Effect> {
+        let mut effects = self.life.start(start, &*self.timers);
+        effects.extend(self.pump());
+        effects
+    }
+
+    fn stop(&mut self) -> Vec<Effect> {
+        let mut effects = self.life.stop(PLUGIN, &*self.timers);
+        effects.extend(self.pump());
+        effects
+    }
+
+    /// Moves the clock on and fires the timers due, as the actor would.
+    fn advance(&mut self, by: Duration) -> Vec<Effect> {
+        self.clock.advance(by);
+        let mut due = Vec::new();
+        self.timers.fire_due(&mut |id| due.push(id));
+        let mut effects = Vec::new();
+        for id in due {
+            let handled = self.life.on_timer(id, &*self.timers);
+            effects.extend(handled.expect("every timer is the lifecycle's"));
+        }
+        effects.extend(self.pump());
+        effects
+    }
+
+    fn send(&mut self, message: Outbound) -> Vec<Effect> {
+        self.engine.send(message);
+        self.pump()
+    }
+
+    fn call(&mut self, id: u64, api: HostApi, args: Json) -> Vec<Effect> {
+        self.send(Outbound::Call {
+            id: RequestId(id),
+            api,
+            args,
+        })
+    }
+
+    fn dispatch(&mut self) -> Vec<Effect> {
+        let event: UiEvent =
+            serde_json::from_value(json!({ "revision": 1, "handler": "1.1" })).unwrap();
+        self.life.dispatch(PLUGIN, &event, &mut self.permissions);
+        self.pump()
+    }
+
+    fn grant(&mut self, granted: Vec<Permission>) {
+        self.permissions.set_grants(PLUGIN, granted);
+    }
+
+    fn loads(&self) -> usize {
+        let jobs = self.engine.jobs();
+        jobs.iter()
+            .filter(|j| matches!(j, FakeJob::Load(_)))
+            .count()
+    }
+
+    fn last_job(&self) -> FakeJob {
+        self.engine.jobs().pop().expect("a job")
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn threw(text: &str) -> Result<Json, JobError> {
+    Err(JobError::Threw(text.to_owned()))
+}
+
+fn notices(effects: &[Effect]) -> Vec<HostNotice> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Port(HostCall::Notify(notice)) => Some(notice.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn crashed(effects: &[Effect]) -> Option<bool> {
+    effects.iter().find_map(|effect| match effect {
+        Effect::Crashed {
+            plugin, disabled, ..
+        } if plugin == PLUGIN => Some(*disabled),
+        _ => None,
+    })
+}
+
+fn reply(id: u64, outcome: Result<Json, HostError>) -> FakeJob {
+    FakeJob::Reply(RequestId(id), outcome)
+}
+
+fn refused(name: HostErrorName) -> impl Fn(&FakeJob) -> bool {
+    move |job| matches!(job, FakeJob::Reply(_, Err(e)) if e.name == name)
+}
+
+// ---- Crash policy ----------------------------------------------------------------------------
+
+#[test]
+fn crashes_back_off_1_5_then_30_seconds_and_three_in_5_minutes_disable() {
+    let mut crashes = Crashes::default();
+    let minute = Duration::from_secs(60);
+    assert_eq!(BACKOFF, [1, 5, 30].map(Duration::from_secs));
+    assert_eq!(CRASH_WINDOW, 5 * minute);
+    assert_eq!(crashes.record(Duration::ZERO), Some(BACKOFF[0]));
+    assert_eq!(crashes.record(4 * minute), Some(BACKOFF[1]));
+    // The first is exactly 5 minutes old: it no longer counts, so this third crash restarts.
+    assert_eq!(crashes.record(5 * minute), Some(BACKOFF[2]));
+    assert_eq!(crashes.record(20 * minute), Some(BACKOFF[2]), "capped");
+    assert_eq!(crashes.record(21 * minute), Some(BACKOFF[2]));
+    assert_eq!(crashes.record(24 * minute), None, "three within 5 minutes");
+}
+
+// ---- Loading ---------------------------------------------------------------------------------
+
+#[test]
+fn storage_loads_before_on_load_which_gets_the_load_info_with_its_snapshot() {
+    let store = Arc::new(MemoryKvStore::default());
+    store
+        .flush(&Entries::from([("k".to_owned(), json!(1))]))
+        .unwrap();
+    let mut rig = Rig::new([]);
+    assert_eq!(rig.start(with_store(store, vec![])), vec![]);
+
+    let mut expected = info();
+    expected.generation = 1;
+    expected.storage = Some(
+        serde_json::from_value(json!({
+            "values": { "k": 1 }, "quotaBytes": 5_242_880
+        }))
+        .unwrap(),
+    );
+    let FakeJob::Load(loaded) = &rig.engine.jobs()[0] else {
+        panic!("the load first")
+    };
+    assert_eq!(loaded.declared, vec![Permission::Storage]);
+    assert_eq!(
+        rig.last_job(),
+        FakeJob::Call(
+            "onLoad".to_owned(),
+            vec![serde_json::to_value(&expected).unwrap()]
+        )
+    );
+    assert!(rig.life.is_running(PLUGIN));
+    assert!(
+        rig.advance(LOAD_TIMEOUT).is_empty(),
+        "onLoad answered in time"
+    );
+}
+
+#[test]
+fn a_plugin_without_storage_gets_null_storage_and_starting_it_again_does_nothing() {
+    let mut rig = Rig::new([]);
+    rig.start(plain());
+    let FakeJob::Call(_, args) = rig.last_job() else {
+        panic!("onLoad")
+    };
+    assert_eq!(args[0]["storage"], Json::Null);
+    assert_eq!(rig.start(plain()), vec![]);
+    assert_eq!(rig.loads(), 1);
+}
+
+struct Unreadable;
+
+impl KvStore for Unreadable {
+    fn load(&self) -> Result<Entries, KvError> {
+        Err(KvError::UnsupportedVersion(9))
+    }
+    fn flush(&self, _: &Entries) -> Result<(), KvError> {
+        unreachable!("an unreadable store is never flushed")
+    }
+}
+
+#[test]
+fn a_store_that_cant_be_read_fails_the_start_as_a_crash_without_a_sandbox() {
+    let mut rig = Rig::new([]);
+    let effects = rig.start(with_store(Arc::new(Unreadable), vec![]));
+    assert_eq!(crashed(&effects), Some(false));
+    assert_eq!(rig.loads(), 0);
+    assert!(!rig.life.is_running(PLUGIN));
+    let notice = &notices(&effects)[0];
+    assert_eq!(notice.severity, Severity::Error);
+    assert_eq!(notice.plugin.as_deref(), Some(PLUGIN));
+    assert!(notice.message.contains("newer"), "{}", notice.message);
+    assert!(
+        notice.message.contains("restarts in 1 s"),
+        "{}",
+        notice.message
+    );
+}
+
+#[test]
+fn a_failed_load_is_a_crash_and_restarts_after_1_second() {
+    let mut rig = Rig::new([threw("SyntaxError")]);
+    let effects = rig.start(plain());
+    assert_eq!(crashed(&effects), Some(false));
+    assert!(!rig.life.is_running(PLUGIN));
+    assert!(
+        rig.advance(BACKOFF[0] - Duration::from_millis(1))
+            .is_empty()
+    );
+    assert_eq!(rig.loads(), 1);
+    rig.advance(Duration::from_millis(1));
+    assert_eq!(rig.loads(), 2);
+    let FakeJob::Call(_, args) = rig.last_job() else {
+        panic!("onLoad")
+    };
+    assert_eq!(args[0]["generation"], 2, "each start is a new generation");
+    assert!(rig.life.is_running(PLUGIN));
+}
+
+#[test]
+fn a_crash_during_on_load_restarts_and_three_in_5_minutes_disable() {
+    let mut rig = Rig::new([
+        Ok(Json::Null),
+        threw("boom"),
+        Ok(Json::Null),
+        Err(JobError::Interrupted),
+        Ok(Json::Null),
+        threw("boom"),
+    ]);
+    assert_eq!(crashed(&rig.start(plain())), Some(false));
+    assert_eq!(crashed(&rig.advance(BACKOFF[0])), Some(false));
+    assert!(
+        rig.advance(BACKOFF[1] - Duration::from_millis(1))
+            .is_empty()
+    );
+    let effects = rig.advance(Duration::from_millis(1));
+    assert_eq!(crashed(&effects), Some(true));
+    let notice = &notices(&effects)[0];
+    assert!(notice.message.contains("disabled"), "{}", notice.message);
+    assert!(notice.message.contains("boom"), "{}", notice.message);
+    assert!(!rig.life.is_running(PLUGIN));
+    assert!(
+        rig.advance(Duration::from_secs(600)).is_empty(),
+        "no restart"
+    );
+    assert_eq!(rig.loads(), 3);
+}
+
+/// A sandbox that loads and then never answers a call.
+struct Silent(FakeEngine);
+
+struct Hung;
+
+impl Sandbox for Hung {
+    fn call(&self, _: String, _: Vec<Json>, _: Answered) {}
+    fn reply(&self, _: RequestId, _: Result<Json, HostError>) {}
+    fn wake(&self) {}
+}
+
+impl ScriptEngine for Silent {
+    fn start(&self, load: Load, loaded: Done, outbox: Outbox) -> Box<dyn Sandbox> {
+        drop(self.0.start(load, loaded, outbox));
+        Box::new(Hung)
+    }
+}
+
+fn silent() -> Rig {
+    let fake = FakeEngine::default();
+    Rig::on(Arc::new(Silent(fake.clone())), fake)
+}
+
+#[test]
+fn an_on_load_that_runs_past_5_seconds_is_a_crash() {
+    let mut rig = silent();
+    rig.start(plain());
+    assert!(
+        rig.advance(LOAD_TIMEOUT - Duration::from_millis(1))
+            .is_empty()
+    );
+    let effects = rig.advance(Duration::from_millis(1));
+    assert_eq!(crashed(&effects), Some(false));
+    assert!(notices(&effects)[0].message.contains("5 s"));
+    assert!(!rig.life.is_running(PLUGIN));
+}
+
+#[test]
+fn an_event_from_a_crashed_sandbox_during_backoff_is_ignored() {
+    let mut rig = Rig::new([threw("boom")]);
+    rig.start(plain());
+    for sent in [
+        Sent::Outbound(Outbound::Failed(JobError::OutOfMemory)),
+        Sent::Loaded(Ok(())),
+        Sent::Answered(Job::OnLoad, Ok(Json::Null)),
+    ] {
+        let late = PluginEvent {
+            plugin: PLUGIN.to_owned(),
+            generation: 1,
+            sent,
+        };
+        assert!(
+            rig.life
+                .on_event(late, &rig.permissions, &*rig.timers)
+                .is_empty()
+        );
+    }
+    let unknown = PluginEvent {
+        plugin: "com.example.other".to_owned(),
+        generation: 1,
+        sent: Sent::Loaded(Ok(())),
+    };
+    assert!(
+        rig.life
+            .on_event(unknown, &rig.permissions, &*rig.timers)
+            .is_empty()
+    );
+    rig.advance(BACKOFF[0]);
+    assert!(rig.life.is_running(PLUGIN), "the restart still happens");
+}
+
+#[test]
+fn disabling_during_backoff_cancels_the_restart() {
+    let mut rig = Rig::new([threw("boom")]);
+    rig.start(plain());
+    assert_eq!(rig.stop(), vec![Effect::Stopped(PLUGIN.to_owned())]);
+    assert!(rig.advance(Duration::from_secs(60)).is_empty());
+    assert_eq!(rig.loads(), 1);
+    assert_eq!(rig.stop(), vec![], "nothing left to stop");
+}
+
+#[test]
+fn re_enabling_after_crashes_starts_the_counters_afresh() {
+    let failures = [threw("1"), threw("2"), threw("3"), threw("4")];
+    let mut rig = Rig::new(failures);
+    rig.start(plain());
+    rig.advance(BACKOFF[0]);
+    assert_eq!(crashed(&rig.advance(BACKOFF[1])), Some(true));
+    // The user re-enables it: a crash now is the first again.
+    let effects = rig.start(plain());
+    assert_eq!(crashed(&effects), Some(false));
+    assert!(notices(&effects)[0].message.contains("restarts in 1 s"));
+}
+
+// ---- Running ---------------------------------------------------------------------------------
+
+#[test]
+fn three_interrupts_within_a_minute_suspend_and_a_restart_forgets_them() {
+    let mut rig = Rig::new([]);
+    rig.start(plain());
+    let interrupted = || Outbound::Failed(JobError::Interrupted);
+    assert!(rig.send(interrupted()).is_empty());
+    rig.advance(Duration::from_secs(60));
+    assert!(
+        rig.send(interrupted()).is_empty(),
+        "the first is a minute old"
+    );
+    assert!(rig.send(interrupted()).is_empty());
+    let effects = rig.send(interrupted());
+    assert!(effects.contains(&Effect::Suspended(PLUGIN.to_owned())));
+    let notice = &notices(&effects)[0];
+    assert_eq!(notice.severity, Severity::Warning);
+    assert!(notice.message.contains("suspended"), "{}", notice.message);
+    assert!(!rig.life.is_running(PLUGIN));
+    assert!(
+        rig.advance(Duration::from_secs(60)).is_empty(),
+        "no restart"
+    );
+
+    rig.start(plain());
+    assert!(rig.send(interrupted()).is_empty());
+    assert!(rig.send(interrupted()).is_empty());
+    assert!(rig.life.is_running(PLUGIN));
+}
+
+#[test]
+fn an_interrupted_handler_is_a_strike_too() {
+    let interrupted = || Err(JobError::Interrupted);
+    let mut rig = Rig::new([Ok(Json::Null), Ok(Json::Null), interrupted(), interrupted()]);
+    rig.start(plain());
+    assert!(rig.dispatch().is_empty());
+    assert!(rig.dispatch().is_empty());
+    rig.send(Outbound::Failed(JobError::Interrupted));
+    assert!(!rig.life.is_running(PLUGIN));
+}
+
+#[test]
+fn running_out_of_memory_or_panicking_is_a_crash_reported_once() {
+    for fatal in [JobError::OutOfMemory, JobError::Panicked] {
+        let mut rig = Rig::new([Ok(Json::Null), Ok(Json::Null), Err(fatal.clone())]);
+        rig.start(plain());
+        let effects = rig.dispatch();
+        assert_eq!(crashed(&effects), Some(false), "{fatal:?}");
+        assert_eq!(notices(&effects).len(), 1);
+        // What the stopped sandbox still sends is the same crash.
+        assert!(rig.send(Outbound::Failed(JobError::Crashed)).is_empty());
+        assert!(!rig.life.is_running(PLUGIN));
+    }
+}
+
+#[test]
+fn a_throw_is_a_plugin_error_that_keeps_it_running_and_its_last_tree() {
+    let mut rig = Rig::new([Ok(Json::Null), Ok(Json::Null), threw("handler")]);
+    rig.start(plain());
+    for effects in [
+        rig.send(Outbound::Failed(JobError::Threw("render".to_owned()))),
+        rig.dispatch(),
+    ] {
+        assert_eq!(effects.len(), 1, "a notice and no frame: {effects:?}");
+        let notice = &notices(&effects)[0];
+        assert_eq!(notice.severity, Severity::Error);
+        assert_eq!(notice.plugin.as_deref(), Some(PLUGIN));
+    }
+    assert!(rig.life.is_running(PLUGIN));
+    assert!(rig.send(Outbound::Failed(JobError::Crashed)).is_empty());
+}
+
+#[test]
+fn a_valid_frame_is_rendered_and_an_invalid_one_is_a_plugin_error() {
+    let mut rig = Rig::new([]);
+    rig.start(plain());
+    let frame = json!({ "revision": 3, "slots": {
+        "compactLeading": { "type": "Text", "props": { "value": "hi" } },
+    }});
+    let effects = rig.send(Outbound::Render(frame));
+    let [Effect::Rendered(rendered)] = effects.as_slice() else {
+        panic!("one frame: {effects:?}")
+    };
+    assert_eq!((rendered.plugin.as_str(), rendered.revision), (PLUGIN, 3));
+    assert_eq!(rendered.slots.len(), 1);
+
+    let effects = rig.send(Outbound::Render(json!({ "revision": "x" })));
+    assert_eq!(notices(&effects).len(), 1, "{effects:?}");
+    assert_eq!(effects.len(), 1);
+}
+
+#[test]
+fn a_frame_with_an_unknown_field_drops_it_and_still_renders() {
+    let mut rig = Rig::new([]);
+    rig.start(plain());
+    let frame = json!({ "revision": 1, "sparkle": true, "slots": {
+        "compactLeading": { "type": "Text", "props": { "value": "hi" } },
+    }});
+    let effects = rig.send(Outbound::Render(frame));
+    assert!(
+        matches!(effects.as_slice(), [Effect::Rendered(_)]),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn a_host_call_goes_through_the_permission_check_and_its_service() {
+    let store = Arc::new(MemoryKvStore::default());
+    let mut rig = Rig::new([]);
+    rig.start(with_store(store.clone(), vec![]));
+    let entry = json!({ "key": "k", "value": 2 });
+
+    rig.call(1, HostApi::StorageSet, entry.clone());
+    assert!(refused(HostErrorName::PermissionDeniedError)(
+        &rig.last_job()
+    ));
+
+    rig.grant(vec![Permission::Storage]);
+    assert!(rig.call(2, HostApi::StorageSet, entry).is_empty());
+    assert_eq!(rig.last_job(), reply(2, Ok(Json::Null)));
+    rig.advance(Duration::from_millis(250));
+    assert_eq!(store.load().unwrap()["k"], 2, "flushed on its timer");
+}
+
+#[test]
+fn notch_and_fetch_calls_are_refused_until_they_are_wired() {
+    let mut rig = Rig::new([]);
+    rig.start(plain());
+    for (id, api) in [(1, HostApi::NotchSetActive), (2, HostApi::Fetch)] {
+        assert!(rig.call(id, api, Json::Null).is_empty());
+        assert!(refused(HostErrorName::TypeError)(&rig.last_job()));
+    }
+}
+
+#[test]
+fn a_handler_is_a_user_gesture_for_gated_calls() {
+    let mut rig = Rig::new([]);
+    rig.start(Start {
+        load: load(vec![Permission::OpenUrl]),
+        ..plain()
+    });
+    rig.grant(vec![Permission::OpenUrl]);
+    let url = json!("https://notcho.dev");
+    assert!(rig.call(1, HostApi::OpenUrl, url.clone()).is_empty());
+    assert!(refused(HostErrorName::GestureRequiredError)(
+        &rig.last_job()
+    ));
+
+    rig.dispatch();
+    let FakeJob::Call(method, args) = rig.last_job() else {
+        panic!("dispatch")
+    };
+    assert_eq!(method, "dispatch");
+    assert_eq!(
+        args,
+        vec![json!({ "revision": 1, "handler": "1.1", "value": null })]
+    );
+    let effects = rig.call(2, HostApi::OpenUrl, url);
+    let expected = Url::parse("https://notcho.dev").unwrap();
+    assert_eq!(effects, vec![Effect::Port(HostCall::Open(expected))]);
+    assert_eq!(rig.last_job(), reply(2, Ok(Json::Null)));
+}
+
+#[test]
+fn a_clipboard_read_is_answered_when_the_host_answers_unless_the_plugin_stopped() {
+    let mut rig = Rig::new([]);
+    rig.start(Start {
+        load: load(vec![Permission::ClipboardRead]),
+        ..plain()
+    });
+    rig.grant(vec![Permission::ClipboardRead]);
+    rig.dispatch();
+    let effects = rig.call(7, HostApi::ClipboardReadText, Json::Null);
+    let [Effect::Port(HostCall::ReadText(request))] = effects.as_slice() else {
+        panic!("a host read: {effects:?}")
+    };
+    rig.life.on_clipboard_text(
+        RequestId(request.0),
+        Some("copied".to_owned()),
+        &*rig.timers,
+    );
+    assert_eq!(rig.last_job(), reply(7, Ok(json!("copied"))));
+
+    rig.dispatch();
+    rig.call(8, HostApi::ClipboardReadText, Json::Null);
+    rig.stop();
+    let jobs = rig.engine.jobs().len();
+    rig.advance(Duration::from_secs(5)); // the read times out
+    assert_eq!(
+        rig.engine.jobs().len(),
+        jobs,
+        "no reply to a stopped plugin"
+    );
+    rig.life
+        .on_clipboard_text(RequestId(99), None, &*rig.timers);
+    assert_eq!(
+        rig.engine.jobs().len(),
+        jobs,
+        "an unknown request is ignored"
+    );
+}
+
+#[test]
+fn a_clipboard_read_that_times_out_answers_empty() {
+    let mut rig = Rig::new([]);
+    rig.start(Start {
+        load: load(vec![Permission::ClipboardRead]),
+        ..plain()
+    });
+    rig.grant(vec![Permission::ClipboardRead]);
+    rig.dispatch();
+    rig.call(3, HostApi::ClipboardReadText, Json::Null);
+    rig.advance(Duration::from_secs(5));
+    assert_eq!(rig.last_job(), reply(3, Ok(json!(""))));
+}
+
+#[test]
+fn dispatching_to_a_plugin_that_isnt_running_does_nothing() {
+    let mut rig = Rig::new([]);
+    assert!(rig.dispatch().is_empty());
+    assert!(rig.engine.jobs().is_empty());
+}
+
+#[test]
+fn did_wake_wakes_every_sandbox() {
+    let mut rig = Rig::new([]);
+    rig.start(plain());
+    rig.life.wake();
+    assert_eq!(rig.last_job(), FakeJob::Wake);
+}
+
+#[test]
+fn a_timer_that_isnt_the_lifecycles_is_left_to_others() {
+    let rig = Rig::new([]);
+    let id = rig.timers.set_timeout(Duration::from_secs(1));
+    let mut life = rig.life;
+    assert_eq!(life.on_timer(id, &*rig.timers), None);
+}
+
+// ---- Stopping --------------------------------------------------------------------------------
+
+#[test]
+fn stopping_calls_on_unload_flushes_storage_and_reports_it_stopped() {
+    let store = Arc::new(MemoryKvStore::default());
+    let mut rig = Rig::new([]);
+    rig.start(with_store(store.clone(), vec![]));
+    rig.grant(vec![Permission::Storage]);
+    rig.call(1, HostApi::StorageSet, json!({ "key": "k", "value": 1 }));
+
+    let effects = rig.stop();
+    assert_eq!(effects, vec![Effect::Stopped(PLUGIN.to_owned())]);
+    assert!(matches!(rig.last_job(), FakeJob::Call(m, _) if m == "onUnload"));
+    assert_eq!(store.load().unwrap()["k"], 1, "flushed at once");
+    assert!(!rig.life.is_running(PLUGIN));
+    assert!(rig.advance(Duration::from_secs(1)).is_empty());
+}
+
+#[test]
+fn an_on_unload_that_throws_still_stops_the_plugin() {
+    let mut rig = Rig::new([Ok(Json::Null), Ok(Json::Null), threw("bye")]);
+    rig.start(plain());
+    assert_eq!(rig.stop(), vec![Effect::Stopped(PLUGIN.to_owned())]);
+}
+
+#[test]
+fn an_on_unload_that_hangs_is_cut_off_after_1_second() {
+    let mut rig = silent();
+    rig.start(plain());
+    rig.life.on_event(
+        PluginEvent {
+            plugin: PLUGIN.to_owned(),
+            generation: 1,
+            sent: Sent::Answered(Job::OnLoad, Ok(Json::Null)),
+        },
+        &rig.permissions,
+        &*rig.timers,
+    );
+    assert!(rig.stop().is_empty());
+    assert!(rig.life.is_running(PLUGIN), "onUnload runs");
+    assert!(rig.stop().is_empty(), "asking again changes nothing");
+    assert!(
+        rig.advance(UNLOAD_TIMEOUT - Duration::from_millis(1))
+            .is_empty()
+    );
+    let effects = rig.advance(Duration::from_millis(1));
+    assert_eq!(effects, vec![Effect::Stopped(PLUGIN.to_owned())]);
+    assert!(!rig.life.is_running(PLUGIN));
+}
+
+#[test]
+fn stopping_a_loading_plugin_stops_it_at_once() {
+    let mut rig = silent();
+    rig.start(plain());
+    assert_eq!(rig.stop(), vec![Effect::Stopped(PLUGIN.to_owned())]);
+    assert!(
+        rig.advance(LOAD_TIMEOUT).is_empty(),
+        "no onLoad deadline left"
+    );
+}
+
+#[test]
+fn a_fatal_error_while_unloading_finishes_the_stop() {
+    let mut rig = silent();
+    rig.start(plain());
+    rig.life.on_event(
+        PluginEvent {
+            plugin: PLUGIN.to_owned(),
+            generation: 1,
+            sent: Sent::Answered(Job::OnLoad, Ok(Json::Null)),
+        },
+        &rig.permissions,
+        &*rig.timers,
+    );
+    rig.stop();
+    let effects = rig.life.on_event(
+        PluginEvent {
+            plugin: PLUGIN.to_owned(),
+            generation: 1,
+            sent: Sent::Outbound(Outbound::Failed(JobError::OutOfMemory)),
+        },
+        &rig.permissions,
+        &*rig.timers,
+    );
+    assert_eq!(effects, vec![Effect::Stopped(PLUGIN.to_owned())]);
+}
+
+#[test]
+fn job_errors_read_as_text_in_notices() {
+    let texts = [
+        (JobError::Threw("Error: x".to_owned()), "Error: x"),
+        (
+            JobError::NoDefaultExport,
+            "the bundle has no default export",
+        ),
+        (
+            JobError::NotAPluginDefinition,
+            "the default export isn't a plugin definition",
+        ),
+        (
+            JobError::Unsettled,
+            "the bundle's top-level await didn't settle",
+        ),
+        (JobError::Interrupted, "it ran over its 50 ms of CPU time"),
+        (JobError::OutOfMemory, "it ran out of memory"),
+        (JobError::Panicked, "its sandbox failed (a bug in Notcho)"),
+        (JobError::Crashed, "its sandbox had stopped"),
+    ];
+    for (error, text) in texts {
+        assert_eq!(error.to_string(), text);
+    }
+}
+
+fn answer_on_load(rig: &mut Rig, plugin: &str, generation: u32) {
+    let event = PluginEvent {
+        plugin: plugin.to_owned(),
+        generation,
+        sent: Sent::Answered(Job::OnLoad, Ok(Json::Null)),
+    };
+    assert!(
+        rig.life
+            .on_event(event, &rig.permissions, &*rig.timers)
+            .is_empty()
+    );
+}
+
+#[test]
+fn a_second_on_load_answer_changes_nothing() {
+    let mut rig = silent();
+    rig.start(plain());
+    answer_on_load(&mut rig, PLUGIN, 1);
+    answer_on_load(&mut rig, PLUGIN, 1);
+    assert!(rig.stop().is_empty(), "running, so onUnload runs");
+}
+
+#[test]
+fn three_strikes_while_unloading_finish_the_stop() {
+    let mut rig = silent();
+    rig.start(plain());
+    answer_on_load(&mut rig, PLUGIN, 1);
+    rig.stop();
+    let strike = || PluginEvent {
+        plugin: PLUGIN.to_owned(),
+        generation: 1,
+        sent: Sent::Outbound(Outbound::Failed(JobError::Interrupted)),
+    };
+    for _ in 0..2 {
+        assert!(
+            rig.life
+                .on_event(strike(), &rig.permissions, &*rig.timers)
+                .is_empty()
+        );
+    }
+    let effects = rig.life.on_event(strike(), &rig.permissions, &*rig.timers);
+    assert_eq!(effects, vec![Effect::Stopped(PLUGIN.to_owned())]);
+}
+
+#[test]
+fn one_plugin_crashing_leaves_the_others_running() {
+    const OTHER: &str = "com.example.alpha";
+    let mut rig = silent();
+    rig.start(plain());
+    rig.advance(Duration::from_secs(1));
+    let mut other = plain();
+    other.load.plugin = OTHER.to_owned();
+    rig.start(other);
+    let effects = rig.advance(LOAD_TIMEOUT - Duration::from_secs(1));
+    assert_eq!(crashed(&effects), Some(false), "{PLUGIN}'s onLoad ran out");
+    assert!(rig.life.is_running(OTHER));
+    answer_on_load(&mut rig, OTHER, 2);
+    assert!(
+        rig.advance(Duration::from_secs(1)).is_empty(),
+        "{OTHER} loaded in time"
+    );
+}

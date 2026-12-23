@@ -1,0 +1,530 @@
+//! The plugin lifecycle (spec §13.2, §12.3): starts and stops sandboxes, restarts crashed ones
+//! with backoff, suspends ones that keep running over their CPU time, and routes what each plugin
+//! sends: frames to presentation, host calls through [`services::serve`]. Sandboxes answer on
+//! their own threads; their answers reach the actor as [`PluginEvent`]s through its inbox.
+
+mod crashes;
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
+
+use notcho_protocol::bridge::{HostCall as PluginCall, HostError, HostErrorName, HostOutcome};
+use notcho_protocol::bridge::{HostReply, LoadInfo};
+use notcho_protocol::event::{RequestId, UiEvent};
+use notcho_protocol::frame::{RenderFrame, Seq};
+use notcho_protocol::tree::Mode;
+use serde_json::Value as Json;
+
+pub use crate::installer::UNLOAD_TIMEOUT;
+pub use crashes::{BACKOFF, CRASH_WINDOW, Crashes};
+
+use crate::clock::Clock;
+use crate::host::{HostCall, HostNotice, Severity};
+use crate::kv::KvStore;
+use crate::log::{Level, Logger, Record};
+use crate::permissions::Permissions;
+use crate::sandbox::{Answered, JobError, Load, Outbound, Sandbox, ScriptEngine, Strikes};
+use crate::scheduler::{Scheduler, TimerId};
+use crate::services::clipboard::{Answer, Clipboard};
+use crate::services::storage::Storage;
+use crate::services::{self, Served};
+
+/// How long a plugin's load and `onLoad` together may take before it counts as a crash.
+pub const LOAD_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// What a plugin's sandbox sent, tagged with the start it came from: one from an earlier start
+/// (a sandbox since stopped or restarted) is ignored.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PluginEvent {
+    pub plugin: String,
+    pub generation: u32,
+    pub sent: Sent,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Sent {
+    /// The bundle's load finished.
+    Loaded(Result<(), JobError>),
+    /// A call into the definition answered.
+    Answered(Job, Result<Json, JobError>),
+    /// The plugin sent this unasked.
+    Outbound(Outbound),
+}
+
+/// The calls into a plugin's definition the lifecycle waits on.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Job {
+    OnLoad,
+    OnUnload,
+    Dispatch,
+}
+
+/// Where the lifecycle posts what sandboxes send; the actor's [`crate::actor::Mailbox`].
+pub type Post = Arc<dyn Fn(PluginEvent) + Send + Sync>;
+
+/// What a plugin is started with.
+#[derive(Clone)]
+pub struct Start {
+    pub load: Load,
+    /// Its store; `None` when the manifest doesn't declare `storage`.
+    pub store: Option<Arc<dyn KvStore>>,
+    /// Its load info; the lifecycle sets `generation` and `storage`.
+    pub info: LoadInfo,
+    /// How strictly its frames are checked.
+    pub mode: Mode,
+}
+
+/// What the lifecycle asks of the rest of the core.
+#[derive(Debug, Clone, PartialEq)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "effects are handled as soon as they are returned"
+)]
+pub enum Effect {
+    /// A host port call: a notice, or a service's effect (clipboard, open a URL).
+    Port(HostCall),
+    /// A frame the plugin rendered, checked, for `presentation::Frames::push`, which numbers it.
+    Rendered(RenderFrame),
+    /// The plugin stopped as asked, e.g. for `Uninstaller::unloaded`.
+    Stopped(String),
+    /// The plugin crashed and stopped. It restarts after its backoff unless `disabled` (3 crashes
+    /// in 5 minutes), which `Registry::crashed` records with `error`.
+    Crashed {
+        plugin: String,
+        error: String,
+        disabled: bool,
+    },
+    /// The plugin ran over its CPU time 3 times in a minute and stopped until it is started again.
+    Suspended(String),
+}
+
+/// A started plugin: kept from the user's start until it stops, across crash restarts.
+struct Plugin {
+    start: Start,
+    crashes: Crashes,
+    strikes: Strikes,
+    /// The backoff timer while it waits to restart.
+    restart: Option<TimerId>,
+}
+
+/// A plugin's running sandbox.
+struct Live {
+    generation: u32,
+    phase: Phase,
+    sandbox: Box<dyn Sandbox>,
+    storage: Option<Storage>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Phase {
+    /// Loading and in `onLoad`, until this deadline.
+    Loading(TimerId),
+    Running,
+    /// In `onUnload`, until this deadline.
+    Unloading(TimerId),
+}
+
+pub struct Lifecycle {
+    engine: Arc<dyn ScriptEngine>,
+    post: Post,
+    clock: Arc<dyn Clock>,
+    logger: Arc<dyn Logger>,
+    clipboard: Clipboard,
+    generation: u32,
+    plugins: BTreeMap<String, Plugin>,
+    live: BTreeMap<String, Live>,
+}
+
+impl Lifecycle {
+    pub fn new(
+        engine: Arc<dyn ScriptEngine>,
+        post: Post,
+        clock: Arc<dyn Clock>,
+        logger: Arc<dyn Logger>,
+    ) -> Self {
+        Self {
+            engine,
+            post,
+            clock,
+            logger,
+            clipboard: Clipboard::default(),
+            generation: 0,
+            plugins: BTreeMap::new(),
+            live: BTreeMap::new(),
+        }
+    }
+
+    /// Whether `plugin` has a sandbox (loading, running or unloading).
+    pub fn is_running(&self, plugin: &str) -> bool {
+        self.live.contains_key(plugin)
+    }
+
+    /// Starts a plugin with fresh crash and strike counts. One already started is left as it is.
+    pub fn start(&mut self, start: Start, timers: &dyn Scheduler) -> Vec<Effect> {
+        let id = start.load.plugin.clone();
+        if self.plugins.contains_key(&id) {
+            return Vec::new();
+        }
+        let plugin = Plugin {
+            start,
+            crashes: Crashes::default(),
+            strikes: Strikes::default(),
+            restart: None,
+        };
+        self.plugins.insert(id.clone(), plugin);
+        self.launch(&id, timers)
+    }
+
+    /// Stops `plugin`: a running one gets its `onUnload` first, cut off after [`UNLOAD_TIMEOUT`];
+    /// one loading or waiting to restart stops at once. [`Effect::Stopped`] says when it is done.
+    pub fn stop(&mut self, plugin: &str, timers: &dyn Scheduler) -> Vec<Effect> {
+        match self.live.get_mut(plugin) {
+            Some(live) if live.phase == Phase::Running => {
+                live.phase = Phase::Unloading(timers.set_timeout(UNLOAD_TIMEOUT));
+                let answered = answered(&self.post, plugin, live.generation, Job::OnUnload);
+                live.sandbox
+                    .call("onUnload".to_owned(), Vec::new(), answered);
+                Vec::new()
+            }
+            Some(live) if matches!(live.phase, Phase::Unloading(_)) => Vec::new(),
+            _ if self.plugins.contains_key(plugin) => self.finish_stop(plugin, timers),
+            _ => Vec::new(),
+        }
+    }
+
+    /// Calls a running plugin's `dispatch` with a UI event; its handler starts a user gesture.
+    pub fn dispatch(&mut self, plugin: &str, event: &UiEvent, permissions: &mut Permissions) {
+        let Some(live) = self.live.get(plugin).filter(|l| l.phase == Phase::Running) else {
+            return;
+        };
+        permissions.user_gesture(plugin, self.clock.monotonic());
+        // A UI event is plain data, so it is always JSON.
+        let event = serde_json::to_value(event).unwrap_or_default();
+        let answered = answered(&self.post, plugin, live.generation, Job::Dispatch);
+        live.sandbox
+            .call("dispatch".to_owned(), vec![event], answered);
+    }
+
+    /// Fires every sandbox's overdue timers, on did-wake (ADR 0004).
+    pub fn wake(&self) {
+        for live in self.live.values() {
+            live.sandbox.wake();
+        }
+    }
+
+    /// The host's answer to a clipboard read. A plugin that stopped meanwhile gets nothing.
+    pub fn on_clipboard_text(
+        &mut self,
+        request: RequestId,
+        text: Option<String>,
+        timers: &dyn Scheduler,
+    ) {
+        if let Some(answer) = self.clipboard.on_text(request, text, timers) {
+            self.reply_answer(answer);
+        }
+    }
+
+    /// Handles `timer` if it is the lifecycle's or a service's it drives; `None` if it isn't.
+    pub fn on_timer(&mut self, timer: TimerId, timers: &dyn Scheduler) -> Option<Vec<Effect>> {
+        let deadline = self.live.iter().find_map(|(id, live)| match live.phase {
+            Phase::Loading(t) | Phase::Unloading(t) if t == timer => Some((id.clone(), live.phase)),
+            _ => None,
+        });
+        if let Some((id, phase)) = deadline {
+            return Some(match phase {
+                Phase::Loading(_) => self.crash(&id, "onLoad didn't finish within 5 s", timers),
+                _ => self.finish_stop(&id, timers),
+            });
+        }
+        let restart = self.plugins.iter_mut().find_map(|(id, plugin)| {
+            (plugin.restart == Some(timer)).then(|| {
+                plugin.restart = None;
+                id.clone()
+            })
+        });
+        if let Some(id) = restart {
+            return Some(self.launch(&id, timers));
+        }
+        let mut storages = self.live.values_mut().filter_map(|l| l.storage.as_mut());
+        if storages.any(|storage| storage.on_timer(timer)) {
+            return Some(Vec::new());
+        }
+        let answer = self.clipboard.on_timer(timer)?;
+        self.reply_answer(answer);
+        Some(Vec::new())
+    }
+
+    /// Handles what a sandbox sent.
+    pub fn on_event(
+        &mut self,
+        event: PluginEvent,
+        permissions: &Permissions,
+        timers: &dyn Scheduler,
+    ) -> Vec<Effect> {
+        let id = event.plugin.as_str();
+        let Some(live) = self
+            .live
+            .get_mut(id)
+            .filter(|l| l.generation == event.generation)
+        else {
+            return Vec::new();
+        };
+        match event.sent {
+            Sent::Loaded(Ok(())) => {
+                let plugin = &self.plugins[id];
+                let mut info = plugin.start.info.clone();
+                info.generation = live.generation;
+                info.storage = live.storage.as_ref().map(Storage::snapshot);
+                let answered = answered(&self.post, id, live.generation, Job::OnLoad);
+                live.sandbox.on_load(&info, answered);
+                Vec::new()
+            }
+            Sent::Loaded(Err(error)) | Sent::Answered(Job::OnLoad, Err(error)) => {
+                self.crash(id, &error.to_string(), timers)
+            }
+            Sent::Answered(Job::OnLoad, Ok(_)) => {
+                if let Phase::Loading(deadline) = live.phase {
+                    timers.cancel(deadline);
+                    live.phase = Phase::Running;
+                }
+                Vec::new()
+            }
+            Sent::Answered(Job::OnUnload, _) => self.finish_stop(id, timers),
+            Sent::Answered(Job::Dispatch, Ok(_)) => Vec::new(),
+            Sent::Answered(Job::Dispatch, Err(error)) | Sent::Outbound(Outbound::Failed(error)) => {
+                self.failed(id, error, timers)
+            }
+            Sent::Outbound(Outbound::Render(frame)) => self.rendered(id, &frame),
+            Sent::Outbound(Outbound::Call {
+                id: call,
+                api,
+                args,
+            }) => {
+                let call = PluginCall {
+                    id: call,
+                    api,
+                    args,
+                };
+                self.serve(id, call, permissions, timers)
+            }
+        }
+    }
+
+    /// Starts `id`'s sandbox: its store loads first, so `onLoad` gets its snapshot.
+    fn launch(&mut self, id: &str, timers: &dyn Scheduler) -> Vec<Effect> {
+        let start = &self.plugins[id].start;
+        let storage = match &start.store {
+            None => None,
+            Some(store) => match Storage::load(id, Arc::clone(store), Arc::clone(&self.logger)) {
+                Ok(storage) => Some(storage),
+                Err(error) => return self.crash(id, &error.to_string(), timers),
+            },
+        };
+        self.generation += 1;
+        let generation = self.generation;
+        let post = poster(&self.post, id, generation);
+        let loaded = {
+            let post = post.clone();
+            Box::new(move |outcome| post(Sent::Loaded(outcome)))
+        };
+        let outbox = Box::new(move |message| post(Sent::Outbound(message)));
+        let sandbox = self.engine.start(start.load.clone(), loaded, outbox);
+        let live = Live {
+            generation,
+            phase: Phase::Loading(timers.set_timeout(LOAD_TIMEOUT)),
+            sandbox,
+            storage,
+        };
+        self.live.insert(id.to_owned(), live);
+        Vec::new()
+    }
+
+    /// A job failed while the plugin runs.
+    fn failed(&mut self, id: &str, error: JobError, timers: &dyn Scheduler) -> Vec<Effect> {
+        match error {
+            JobError::Interrupted => {
+                let now = self.clock.monotonic();
+                let plugin = self.plugins.get_mut(id).expect("a live plugin is started");
+                if plugin.strikes.record(now) {
+                    self.suspend(id, timers)
+                } else {
+                    Vec::new()
+                }
+            }
+            error if error.stops_sandbox() => self.crash(id, &error.to_string(), timers),
+            // The sandbox stopped earlier, and that crash was handled then.
+            JobError::Crashed => Vec::new(),
+            error => vec![notice(Severity::Error, id, format!("{id} failed: {error}"))],
+        }
+    }
+
+    /// Drops `id`'s sandbox now: its deadline is cancelled and its storage flushed. Returns
+    /// whether it was unloading, which a crash or suspension then simply finishes.
+    fn halt(&mut self, id: &str, timers: &dyn Scheduler) -> bool {
+        let Some(mut live) = self.live.remove(id) else {
+            return false;
+        };
+        if let Phase::Loading(deadline) | Phase::Unloading(deadline) = live.phase {
+            timers.cancel(deadline);
+        }
+        if let Some(storage) = &mut live.storage {
+            storage.unload(timers);
+        }
+        matches!(live.phase, Phase::Unloading(_))
+    }
+
+    fn finish_stop(&mut self, id: &str, timers: &dyn Scheduler) -> Vec<Effect> {
+        self.halt(id, timers);
+        if let Some(Plugin {
+            restart: Some(timer),
+            ..
+        }) = self.plugins.remove(id)
+        {
+            timers.cancel(timer);
+        }
+        vec![Effect::Stopped(id.to_owned())]
+    }
+
+    fn crash(&mut self, id: &str, error: &str, timers: &dyn Scheduler) -> Vec<Effect> {
+        if self.halt(id, timers) {
+            return self.finish_stop(id, timers);
+        }
+        let now = self.clock.monotonic();
+        let plugin = self
+            .plugins
+            .get_mut(id)
+            .expect("a crashed plugin is started");
+        let (message, disabled) = match plugin.crashes.record(now) {
+            Some(delay) => {
+                plugin.restart = Some(timers.set_timeout(delay));
+                let secs = delay.as_secs();
+                (
+                    format!("{id} crashed: {error}; it restarts in {secs} s"),
+                    false,
+                )
+            }
+            None => {
+                self.plugins.remove(id);
+                let message =
+                    format!("{id} crashed 3 times in 5 minutes and was disabled: {error}");
+                (message, true)
+            }
+        };
+        vec![
+            notice(Severity::Error, id, message),
+            Effect::Crashed {
+                plugin: id.to_owned(),
+                error: error.to_owned(),
+                disabled,
+            },
+        ]
+    }
+
+    fn suspend(&mut self, id: &str, timers: &dyn Scheduler) -> Vec<Effect> {
+        if self.halt(id, timers) {
+            return self.finish_stop(id, timers);
+        }
+        self.plugins.remove(id);
+        let message = format!("{id} was suspended: it ran over its CPU time 3 times in a minute");
+        vec![
+            notice(Severity::Warning, id, message),
+            Effect::Suspended(id.to_owned()),
+        ]
+    }
+
+    fn rendered(&self, id: &str, frame: &Json) -> Vec<Effect> {
+        let mode = self.plugins[id].start.mode;
+        // The sequencer numbers the frame when presentation sends it.
+        match RenderFrame::parse(Seq::new(0), id, &frame.to_string(), mode) {
+            Ok((frame, warnings)) => {
+                for warning in warnings {
+                    self.logger.log(&Record {
+                        level: Level::Warn,
+                        plugin: Some(id),
+                        message: &warning,
+                        fields: &[],
+                    });
+                }
+                vec![Effect::Rendered(frame)]
+            }
+            Err(error) => {
+                let message = format!("{id} rendered a frame that was refused: {error}");
+                vec![notice(Severity::Error, id, message)]
+            }
+        }
+    }
+
+    fn serve(
+        &mut self,
+        id: &str,
+        call: PluginCall,
+        permissions: &Permissions,
+        timers: &dyn Scheduler,
+    ) -> Vec<Effect> {
+        let live = self.live.get_mut(id).expect("only a live plugin calls");
+        let plugin = services::Plugin {
+            id,
+            declared: &self.plugins[id].start.load.declared,
+            storage: live.storage.as_mut(),
+        };
+        let (call_id, api) = (call.id, call.api);
+        let now = self.clock.monotonic();
+        let served = services::serve(call, plugin, permissions, &mut self.clipboard, now, timers)
+            // shortcut: `notch.*` waits on the presentation wiring and `fetch` on the network
+            // service (T-807 follow-ups); until then they reject.
+            .unwrap_or_else(|| Served {
+                effect: None,
+                reply: Some(HostReply {
+                    id: call_id,
+                    outcome: HostOutcome::Error(HostError {
+                        name: HostErrorName::TypeError,
+                        message: format!("`{}` isn't available yet", api.name()),
+                    }),
+                }),
+            });
+        if let Some(reply) = served.reply {
+            reply_to(&*live.sandbox, reply);
+        }
+        served.effect.map(Effect::Port).into_iter().collect()
+    }
+
+    fn reply_answer(&self, answer: Answer) {
+        if let Some(live) = self.live.get(&answer.plugin) {
+            reply_to(&*live.sandbox, answer.reply);
+        }
+    }
+}
+
+/// Posts what `id`'s sandbox of this `generation` sends, from its thread.
+fn poster(post: &Post, id: &str, generation: u32) -> impl Fn(Sent) + Clone + Send + 'static {
+    let (post, plugin) = (Arc::clone(post), id.to_owned());
+    move |sent| {
+        post(PluginEvent {
+            plugin: plugin.clone(),
+            generation,
+            sent,
+        });
+    }
+}
+
+fn answered(post: &Post, id: &str, generation: u32, job: Job) -> Answered {
+    let post = poster(post, id, generation);
+    Box::new(move |outcome| post(Sent::Answered(job, outcome)))
+}
+
+fn reply_to(sandbox: &dyn Sandbox, reply: HostReply) {
+    let outcome = match reply.outcome {
+        HostOutcome::Ok(value) => Ok(value),
+        HostOutcome::Error(error) => Err(error),
+    };
+    sandbox.reply(reply.id, outcome);
+}
+
+fn notice(severity: Severity, plugin: &str, message: String) -> Effect {
+    Effect::Port(HostCall::Notify(HostNotice {
+        severity,
+        plugin: Some(plugin.to_owned()),
+        message,
+    }))
+}

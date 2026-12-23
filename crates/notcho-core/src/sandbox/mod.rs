@@ -4,6 +4,7 @@
 mod fake;
 
 use std::collections::VecDeque;
+use std::fmt;
 use std::time::Duration;
 
 use notcho_protocol::bridge::{HostApi, HostError, LoadInfo};
@@ -105,6 +106,21 @@ pub enum JobError {
     /// The sandbox stopped earlier (its load failed, or it ran out of memory) and runs nothing
     /// more. Start a new one.
     Crashed,
+}
+
+impl fmt::Display for JobError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Threw(error) => write!(f, "{error}"),
+            Self::NoDefaultExport => write!(f, "the bundle has no default export"),
+            Self::NotAPluginDefinition => write!(f, "the default export isn't a plugin definition"),
+            Self::Unsettled => write!(f, "the bundle's top-level await didn't settle"),
+            Self::Interrupted => write!(f, "it ran over its 50 ms of CPU time"),
+            Self::OutOfMemory => write!(f, "it ran out of memory"),
+            Self::Panicked => write!(f, "its sandbox failed (a bug in Notcho)"),
+            Self::Crashed => write!(f, "its sandbox had stopped"),
+        }
+    }
 }
 
 impl JobError {
