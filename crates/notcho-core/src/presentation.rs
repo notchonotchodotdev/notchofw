@@ -10,9 +10,11 @@ use std::time::Duration;
 use notcho_protocol::manifest::{Category, Presentation};
 
 mod alerts;
+mod frames;
 mod visibility;
 
 pub use alerts::{Alerts, Grant, Granted, Request, alert_duration};
+pub use frames::{FRAME_INTERVAL, Frames};
 pub use visibility::{Lifecycle, Visible, lifecycle};
 
 /// A loaded, enabled plugin as the presentation manager sees it.

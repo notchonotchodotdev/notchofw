@@ -32,6 +32,17 @@ impl<'a> Visible<'a> {
             }
         }
     }
+
+    /// Whether `plugin`'s component for `slot` is visible.
+    #[must_use]
+    pub fn shows(self, plugin: &str, slot: Slot) -> bool {
+        let owner = if slot == Slot::Expanded {
+            self.page
+        } else {
+            self.compact
+        };
+        owner == Some(plugin)
+    }
 }
 
 /// A call the core makes into a plugin when what is visible changes.
