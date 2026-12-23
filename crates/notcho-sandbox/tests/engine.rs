@@ -18,6 +18,8 @@ fn contract(engine: &dyn ScriptEngine, good: &str, bad: &str) {
     let (plugin, loaded) = load(engine, good);
     assert_eq!(loaded, Ok(()));
     assert_eq!(call(&*plugin, "onLoad"), Ok(()));
+    plugin.wake(); // Nothing is due; the sandbox runs on.
+    assert_eq!(call(&*plugin, "onLoad"), Ok(()));
 
     // Answers come once each, in the order the jobs were sent.
     let (tx, rx) = mpsc::channel();
@@ -55,13 +57,13 @@ fn quickjs_passes_the_contract() {
 #[test]
 fn fake_passes_the_contract() {
     let engine = FakeEngine::new(
-        iter::repeat_n(Ok(()), 7)
+        iter::repeat_n(Ok(()), 8)
             .chain([Err(JobError::OutOfMemory), Err(JobError::NoDefaultExport)]),
     );
     contract(&engine, "good", "bad");
     assert_eq!(
         engine.jobs().len(),
-        9,
+        11,
         "calls to a stopped sandbox never reach the script"
     );
 }

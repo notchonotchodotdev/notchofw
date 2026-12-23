@@ -9,8 +9,8 @@ fn load_quickjs(bundle: &str) -> Result<(), JobError> {
     load(&QuickJsEngine::new(), bundle).1
 }
 
-/// The ES2023 built-ins QuickJS-NG provides, plus `queueMicrotask`. The other §11.6 globals
-/// (`console`, timers, `fetch` and the rest) arrive with T-605, T-607 and T-608.
+/// The ES2023 built-ins QuickJS-NG provides, plus `queueMicrotask` and the timers. The other
+/// §11.6 globals (`console`, `fetch` and the rest) arrive with T-607 and T-608.
 const GLOBALS: &[&str] = &[
     "AggregateError",
     "Array",
@@ -58,6 +58,8 @@ const GLOBALS: &[&str] = &[
     "WeakMap",
     "WeakRef",
     "WeakSet",
+    "clearInterval",
+    "clearTimeout",
     "decodeURI",
     "decodeURIComponent",
     "encodeURI",
@@ -69,6 +71,8 @@ const GLOBALS: &[&str] = &[
     "parseFloat",
     "parseInt",
     "queueMicrotask",
+    "setInterval",
+    "setTimeout",
     "undefined",
     "unescape",
 ];

@@ -370,6 +370,7 @@ name = "notcho-sandbox"
 version = "0.0.0"
 dependencies = [
  "libc",
+ "notcho-core",
  "rquickjs",
  "windows-sys",
 ]

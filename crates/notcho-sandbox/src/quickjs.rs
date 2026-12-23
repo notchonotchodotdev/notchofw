@@ -2,10 +2,12 @@
 
 use std::cell::Cell;
 use std::rc::Rc;
-use std::sync::{Arc, mpsc};
+use std::sync::Arc;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::thread;
 use std::time::Duration;
 
+use notcho_core::clock::{Clock, SystemClock};
 use rquickjs::context::intrinsic::{
     Date, Json, MapSet, Promise, Proxy, RegExp, RegExpCompiler, TypedArrays, WeakRef,
 };
@@ -15,7 +17,8 @@ use rquickjs::promise::PromiseState;
 use rquickjs::{Context, Ctx, Filter, FromJs, Module, Object, Persistent, Runtime, Value};
 
 use crate::cpu::{CpuClock, ThreadCpuClock};
-use crate::port::{Done, JobError, Sandbox, ScriptEngine};
+use crate::port::{Done, Failed, JobError, Sandbox, ScriptEngine};
+use crate::timers::{Callback, Timers};
 
 /// Every intrinsic except `Eval` (no compiler, so no `eval` or `new Function`), `Performance` and
 /// `DOMException`, which spec §11.6 leaves out.
@@ -138,10 +141,11 @@ const BUNDLE: &str = "plugin.js";
 /// Runs each plugin in its own `rquickjs` runtime on its own thread.
 pub struct QuickJsEngine {
     cpu: Arc<dyn CpuClock>,
+    clock: Arc<dyn Clock>,
 }
 
 impl QuickJsEngine {
-    /// The engine, measuring CPU time with the OS's per-thread clock.
+    /// The engine, measuring CPU time with the OS's per-thread clock and timers on the system's.
     #[must_use]
     pub fn new() -> Self {
         Self::with_cpu_clock(Arc::new(ThreadCpuClock))
@@ -150,7 +154,13 @@ impl QuickJsEngine {
     /// The engine, measuring CPU time with `cpu`.
     #[must_use]
     pub fn with_cpu_clock(cpu: Arc<dyn CpuClock>) -> Self {
-        Self { cpu }
+        Self::with_clocks(cpu, Arc::new(SystemClock))
+    }
+
+    /// The engine, measuring CPU time with `cpu` and timer deadlines with `clock`.
+    #[must_use]
+    pub fn with_clocks(cpu: Arc<dyn CpuClock>, clock: Arc<dyn Clock>) -> Self {
+        Self { cpu, clock }
     }
 }
 
@@ -160,59 +170,110 @@ impl Default for QuickJsEngine {
     }
 }
 
-type Job = (String, Done);
+enum Message {
+    Call(String, Done),
+    /// Fire the timers that are due.
+    Wake,
+}
 
 impl ScriptEngine for QuickJsEngine {
-    fn start(&self, bundle: String, loaded: Done) -> Box<dyn Sandbox> {
-        let (jobs, inbox) = mpsc::channel::<Job>();
+    fn start(&self, bundle: String, loaded: Done, failed: Failed) -> Box<dyn Sandbox> {
+        let (messages, inbox) = mpsc::channel();
         let cpu = Arc::clone(&self.cpu);
+        let clock = Arc::clone(&self.clock);
         thread::Builder::new()
             .name("notcho-plugin".to_owned())
             .stack_size(THREAD_STACK)
-            .spawn(move || serve(&bundle, cpu, loaded, &inbox))
+            .spawn(move || serve(&bundle, cpu, clock, loaded, failed, &inbox))
             .expect("the OS starts a plugin thread");
-        Box::new(QuickJsSandbox(jobs))
+        Box::new(QuickJsSandbox(messages))
     }
 }
 
-struct QuickJsSandbox(mpsc::Sender<Job>);
+struct QuickJsSandbox(mpsc::Sender<Message>);
 
 impl Sandbox for QuickJsSandbox {
     fn call(&self, method: String, done: Done) {
         // The thread serves until this handle drops, so only a panic there could refuse the job.
         // shortcut: a panicking plugin thread drops its unanswered jobs; T-609 answers them.
-        _ = self.0.send((method, done));
+        _ = self.0.send(Message::Call(method, done));
+    }
+
+    fn wake(&self) {
+        _ = self.0.send(Message::Wake);
     }
 }
 
-/// The plugin thread: loads the bundle, then answers jobs until the handle drops.
-fn serve(bundle: &str, cpu: Arc<dyn CpuClock>, loaded: Done, inbox: &mpsc::Receiver<Job>) {
-    let (mut plugin, outcome) = match Plugin::load(bundle, cpu) {
+/// The plugin thread's event loop: loads the bundle, then fires due timers and answers jobs until
+/// the handle drops. Timers still armed then are dropped with the plugin.
+fn serve(
+    bundle: &str,
+    cpu: Arc<dyn CpuClock>,
+    clock: Arc<dyn Clock>,
+    loaded: Done,
+    mut failed: Failed,
+    inbox: &mpsc::Receiver<Message>,
+) {
+    let (mut plugin, outcome) = match Plugin::load(bundle, cpu, Arc::clone(&clock)) {
         Ok(plugin) => (Some(plugin), Ok(())),
         Err(error) => (None, Err(error)),
     };
     loaded(outcome);
-    for (method, done) in inbox {
-        let outcome = plugin
+    loop {
+        if plugin
             .as_ref()
-            .map_or(Err(JobError::Crashed), |live| live.call(&method));
-        if outcome.as_ref().is_err_and(JobError::stops_sandbox) {
+            .is_some_and(|live| live.fire_due(&mut failed))
+        {
             plugin = None; // Frees the heap now, not when the handle drops.
         }
-        done(outcome);
+        let wait = plugin
+            .as_ref()
+            .and_then(|live| live.timers.next_deadline())
+            .map(|deadline| deadline.saturating_sub(clock.monotonic()));
+        let Some(message) = receive(inbox, wait) else {
+            return;
+        };
+        if let Message::Call(method, done) = message {
+            let outcome = plugin
+                .as_ref()
+                .map_or(Err(JobError::Crashed), |live| live.call(&method));
+            if outcome.as_ref().is_err_and(JobError::stops_sandbox) {
+                plugin = None;
+            }
+            done(outcome);
+        }
     }
 }
 
-/// A loaded plugin: its sandbox context, its definition and its CPU budget.
+/// The next message, or a wake once `wait` has passed; `None` once the handle has dropped.
+fn receive(inbox: &mpsc::Receiver<Message>, wait: Option<Duration>) -> Option<Message> {
+    let Some(wait) = wait else {
+        return inbox.recv().ok();
+    };
+    match inbox.recv_timeout(wait) {
+        Err(RecvTimeoutError::Disconnected) => None,
+        received => Some(received.unwrap_or(Message::Wake)),
+    }
+}
+
+/// A loaded plugin: its sandbox context, its definition, its timers and its CPU budget.
 struct Plugin {
     // Declared first so it's released while its runtime still exists.
     definition: Persistent<Object<'static>>,
+    timers: Rc<Timers>,
     context: Context,
     budget: Rc<Budget>,
 }
 
+impl Drop for Plugin {
+    fn drop(&mut self) {
+        // The timers hold JS values; the runtime must still exist when they're released.
+        self.timers.clear();
+    }
+}
+
 impl Plugin {
-    fn load(bundle: &str, cpu: Arc<dyn CpuClock>) -> Result<Self, JobError> {
+    fn load(bundle: &str, cpu: Arc<dyn CpuClock>, clock: Arc<dyn Clock>) -> Result<Self, JobError> {
         let runtime = Runtime::new().map_err(|_| JobError::OutOfMemory)?;
         runtime.set_memory_limit(HEAP_LIMIT);
         runtime.set_max_stack_size(STACK_LIMIT);
@@ -228,9 +289,11 @@ impl Plugin {
         let bytecode = compile(&runtime, bundle)?;
         let context =
             Context::custom::<SandboxIntrinsics>(&runtime).map_err(|_| JobError::OutOfMemory)?;
+        let timers = Rc::new(Timers::new(clock));
         let definition = budget.run(|| {
             context.with(|ctx| {
                 restrict_globals(&ctx).map_err(|_| threw(&ctx))?;
+                timers.install(&ctx).map_err(|_| threw(&ctx))?;
                 // SAFETY: `compile` just wrote these bytes in this runtime; bytecode from a package or
                 // from disk is never loaded (ADR 0005).
                 let module =
@@ -260,8 +323,34 @@ impl Plugin {
         })?;
         Ok(Self {
             definition,
+            timers,
             context,
             budget,
+        })
+    }
+
+    /// Runs each due timer as a job of its own and reports the ones that fail. Returns whether one
+    /// stopped the sandbox; the timers due after it don't run.
+    fn fire_due(&self, failed: &mut Failed) -> bool {
+        let mut stopped = false;
+        self.timers.fire_due(&mut |callback| {
+            if stopped {
+                return;
+            }
+            if let Err(error) = self.run(callback) {
+                stopped = error.stops_sandbox();
+                failed(error);
+            }
+        });
+        stopped
+    }
+
+    fn run(&self, callback: &Callback) -> Result<(), JobError> {
+        self.budget.run(|| {
+            self.context.with(|ctx| {
+                callback.call(&ctx).map_err(|_| threw(&ctx))?;
+                drain(&ctx)
+            })
         })
     }
 

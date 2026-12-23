@@ -5,7 +5,7 @@
 use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use notcho_sandbox::{CpuClock, Done, JobError, QuickJsEngine, Sandbox, ScriptEngine};
+use notcho_sandbox::{CpuClock, Done, Failed, JobError, QuickJsEngine, Sandbox, ScriptEngine};
 
 /// Long enough for a slow CI machine; a hung sandbox fails the test instead of hanging it.
 const ANSWER_WITHIN: Duration = Duration::from_secs(60);
@@ -24,11 +24,36 @@ pub fn wait(rx: &mpsc::Receiver<Result<(), JobError>>) -> Result<(), JobError> {
     outcome
 }
 
-/// Starts a sandbox with `bundle` and waits for the load outcome.
+/// Starts a sandbox with `bundle` and waits for the load outcome. Failures of the jobs the plugin
+/// queues itself are ignored; [`start`] keeps them.
 pub fn load(engine: &dyn ScriptEngine, bundle: &str) -> (Box<dyn Sandbox>, Result<(), JobError>) {
+    let (sandbox, loaded, _) = start(engine, bundle);
+    (sandbox, loaded)
+}
+
+/// Starts a sandbox with `bundle` and waits for the load outcome. The receiver gets the failures
+/// of the jobs the plugin queues itself, such as timers, and disconnects when the sandbox stops.
+pub fn start(
+    engine: &dyn ScriptEngine,
+    bundle: &str,
+) -> (
+    Box<dyn Sandbox>,
+    Result<(), JobError>,
+    mpsc::Receiver<JobError>,
+) {
     let (done, rx) = answer();
-    let sandbox = engine.start(bundle.to_owned(), done);
-    (sandbox, wait(&rx))
+    let (tx, failures) = mpsc::channel();
+    // The test may stop listening first; its failures then have nowhere to go.
+    let failed: Failed = Box::new(move |error| _ = tx.send(error));
+    let sandbox = engine.start(bundle.to_owned(), done, failed);
+    (sandbox, wait(&rx), failures)
+}
+
+/// The next failure on `failures`, waiting at most as long as for an answer.
+pub fn next_failure(failures: &mpsc::Receiver<JobError>) -> JobError {
+    failures
+        .recv_timeout(ANSWER_WITHIN)
+        .expect("the sandbox reports a failure")
 }
 
 /// Calls `method` and waits for the outcome.

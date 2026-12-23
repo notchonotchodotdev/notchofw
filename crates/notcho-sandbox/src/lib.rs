@@ -7,8 +7,9 @@ mod cpu;
 mod fake;
 mod port;
 mod quickjs;
+mod timers;
 
 pub use cpu::{CpuClock, Strikes, ThreadCpuClock};
 pub use fake::{FakeEngine, FakeJob};
-pub use port::{Done, JobError, Sandbox, ScriptEngine};
+pub use port::{Done, Failed, JobError, Sandbox, ScriptEngine};
 pub use quickjs::QuickJsEngine;

@@ -1,10 +1,11 @@
 //! The scripted fake engine (spec §3.2): answers every job at once with the next scripted outcome.
+//! It runs no timers; [`FakeEngine::fail`] stands in for a failing one.
 
 use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use crate::port::{Done, JobError, Sandbox, ScriptEngine};
+use crate::port::{Done, Failed, JobError, Sandbox, ScriptEngine};
 
 /// A job the fake was given, in order across all its sandboxes.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -13,17 +14,21 @@ pub enum FakeJob {
     Load(String),
     /// A sandbox was asked to call this method.
     Call(String),
+    /// A sandbox was woken.
+    Wake,
 }
 
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Script {
     outcomes: VecDeque<Result<(), JobError>>,
     jobs: Vec<FakeJob>,
+    /// The latest sandbox's failure sink.
+    failed: Option<Failed>,
 }
 
 /// Answers each job with the next scripted outcome, or `Ok` once the script runs out. Like the
 /// real engine, a sandbox whose load failed answers every later job with [`JobError::Crashed`].
-#[derive(Debug, Default, Clone)]
+#[derive(Default, Clone)]
 pub struct FakeEngine(Arc<Mutex<Script>>);
 
 impl FakeEngine {
@@ -32,8 +37,16 @@ impl FakeEngine {
     pub fn new(outcomes: impl IntoIterator<Item = Result<(), JobError>>) -> Self {
         Self(Arc::new(Mutex::new(Script {
             outcomes: outcomes.into_iter().collect(),
-            jobs: Vec::new(),
+            ..Script::default()
         })))
+    }
+
+    /// Reports `error` as the failure of a job the latest sandbox queued for itself, as a failing
+    /// timer would. Does nothing before a sandbox starts.
+    pub fn fail(&self, error: JobError) {
+        if let Some(failed) = &mut lock(&self.0).failed {
+            failed(error);
+        }
     }
 
     /// Every job given so far.
@@ -50,7 +63,8 @@ impl FakeEngine {
 }
 
 impl ScriptEngine for FakeEngine {
-    fn start(&self, bundle: String, loaded: Done) -> Box<dyn Sandbox> {
+    fn start(&self, bundle: String, loaded: Done, failed: Failed) -> Box<dyn Sandbox> {
+        lock(&self.0).failed = Some(failed);
         let outcome = self.answer(FakeJob::Load(bundle));
         let stopped = outcome.is_err();
         loaded(outcome);
@@ -75,6 +89,10 @@ impl Sandbox for FakeSandbox {
         self.stopped
             .set(outcome.as_ref().is_err_and(JobError::stops_sandbox));
         done(outcome);
+    }
+
+    fn wake(&self) {
+        lock(&self.engine.0).jobs.push(FakeJob::Wake);
     }
 }
 
