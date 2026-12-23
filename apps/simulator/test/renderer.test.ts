@@ -1,0 +1,468 @@
+import { describe, expect, it } from "vitest";
+import type { Node } from "../src/protocol.ts";
+import { THROTTLE_MS } from "../src/render/components.ts";
+import { setup } from "./dom.ts";
+
+const text = (value: string, extra: Record<string, unknown> = {}): Node => ({ type: "Text", props: { value, ...extra } }) as Node;
+const stack = (children: Node[], props: Record<string, unknown> = {}): Node => ({ type: "Stack", props, children }) as Node;
+const slider = (value: number, extra: Record<string, unknown> = {}): Node =>
+  ({ type: "Slider", props: { value, min: 0, max: 10, ...extra }, handlers: { onChange: "1.1", onCommit: "1.2" } }) as Node;
+const toggle = (value: boolean): Node => ({ type: "Toggle", props: { value, label: "Wi-Fi" }, handlers: { onChange: "1.3" } }) as Node;
+const field = (value: string): Node =>
+  ({ type: "TextField", props: { value, placeholder: "Name" }, handlers: { onChange: "1.4", onSubmit: "1.5" } }) as Node;
+
+describe("Renderer: tree and layout (§10.6)", () => {
+  it("draws nothing for an empty slot", () => {
+    const { root, draw } = setup();
+    draw(text("a"));
+    draw(null);
+    expect(root.innerHTML).toBe("");
+  });
+
+  it("Stack is a flex box with its direction, spacing, alignment and justification", () => {
+    const { one, draw } = setup();
+    draw(stack([text("a"), text("b")], { direction: "row", spacing: 4, align: "stretch", justify: "between" }));
+    const box = one('[data-type="Stack"]');
+    expect(box.style.display).toBe("flex");
+    expect(box.style.flexDirection).toBe("row");
+    expect(box.style.gap).toBe("4px");
+    expect(box.style.alignItems).toBe("stretch");
+    expect(box.style.justifyContent).toBe("space-between");
+    expect(box.children).toHaveLength(2);
+  });
+
+  it("Stack defaults to a column, aligned and justified at the start", () => {
+    const { one, draw } = setup();
+    draw(stack([]));
+    const box = one('[data-type="Stack"]');
+    expect(box.style.flexDirection).toBe("column");
+    expect(box.style.gap).toBe("0px");
+    expect(box.style.alignItems).toBe("flex-start");
+    expect(box.style.justifyContent).toBe("flex-start");
+    draw(stack([], { align: "center", justify: "end" }));
+    expect(box.style.alignItems).toBe("center");
+    expect(box.style.justifyContent).toBe("flex-end");
+    draw(stack([], { align: "end", justify: "center" }));
+    expect(box.style.alignItems).toBe("flex-end");
+    expect(box.style.justifyContent).toBe("center");
+  });
+
+  it("layout props apply to every component, and are cleared when dropped", () => {
+    const { one, draw } = setup();
+    draw(text("a", { padding: 2, width: 10, height: 12, minWidth: 5, maxWidth: 20, grow: 1 }));
+    const el = one('[data-type="Text"]');
+    expect([el.style.padding, el.style.width, el.style.height, el.style.minWidth, el.style.maxWidth, el.style.flexGrow]).toEqual([
+      "2px",
+      "10px",
+      "12px",
+      "5px",
+      "20px",
+      "1",
+    ]);
+    draw(text("a"));
+    expect([el.style.padding, el.style.width, el.style.flexGrow]).toEqual(["", "", ""]);
+  });
+
+  it("Overlay stacks its children in one cell, aligned by logical edges", () => {
+    const { one, draw } = setup();
+    draw({ type: "Overlay", props: { align: "bottomEnd" }, children: [text("a"), text("b")] } as Node);
+    const box = one('[data-type="Overlay"]');
+    expect(box.style.display).toBe("grid");
+    expect(box.style.alignItems).toBe("end");
+    expect(box.style.justifyItems).toBe("end");
+    for (const child of Array.from(box.children)) expect((child as HTMLElement).style.gridArea).toBe("1 / 1");
+    draw({ type: "Overlay", props: { align: "topStart" }, children: [] } as Node);
+    expect([box.style.alignItems, box.style.justifyItems]).toEqual(["start", "start"]);
+    draw({ type: "Overlay", props: {}, children: [] } as Node);
+    expect([box.style.alignItems, box.style.justifyItems]).toEqual(["center", "center"]);
+    const aligned = {
+      top: ["start", "center"],
+      topEnd: ["start", "end"],
+      start: ["center", "start"],
+      end: ["center", "end"],
+      bottomStart: ["end", "start"],
+      bottom: ["end", "center"],
+    };
+    for (const [align, expected] of Object.entries(aligned)) {
+      draw({ type: "Overlay", props: { align }, children: [] } as Node);
+      expect([box.style.alignItems, box.style.justifyItems], align).toEqual(expected);
+    }
+  });
+
+  it("Spacer fills free space from its minimum length", () => {
+    const { one, draw } = setup();
+    draw({ type: "Spacer", props: { minLength: 8 } } as Node);
+    const el = one('[data-type="Spacer"]');
+    expect([el.style.flexGrow, el.style.flexBasis]).toEqual(["1", "8px"]);
+    draw({ type: "Spacer", props: {} } as Node);
+    expect(el.style.flexBasis).toBe("0px");
+  });
+
+  it("List and Divider", () => {
+    const { one, draw } = setup();
+    draw({ type: "List", props: {}, children: [{ type: "Divider", props: {} }] } as Node);
+    const list = one('[data-type="List"]');
+    expect([list.getAttribute("role"), list.style.display, list.style.flexDirection]).toEqual(["list", "flex", "column"]);
+    expect(one('[data-type="Divider"]').tagName).toBe("HR");
+  });
+
+  it("right-to-left mirrors rows through the layout direction", () => {
+    const { root, renderer } = setup();
+    renderer.setRightToLeft(true);
+    expect(root.getAttribute("dir")).toBe("rtl");
+    renderer.setRightToLeft(false);
+    expect(root.getAttribute("dir")).toBe("ltr");
+  });
+
+  it("accessibility props become ARIA attributes", () => {
+    const { one, draw } = setup();
+    draw({ type: "Button", props: { icon: "play", accessibilityLabel: "Play", accessibilityHidden: true }, handlers: {} } as Node);
+    const button = one("button");
+    expect(button.textContent).toBe("");
+    expect(button.getAttribute("aria-label")).toBe("Play");
+    expect(button.getAttribute("aria-hidden")).toBe("true");
+    draw({ type: "Button", props: { label: "Go" } } as Node);
+    expect(button.hasAttribute("aria-label")).toBe(false);
+    expect(button.hasAttribute("aria-hidden")).toBe(false);
+  });
+});
+
+describe("Renderer: reconciling", () => {
+  it("keeps elements of the same type and key across frames", () => {
+    const { one, draw } = setup();
+    draw(stack([text("a")]));
+    const before = one('[data-type="Text"]');
+    draw(stack([text("b")]), 2);
+    expect(one('[data-type="Text"]')).toBe(before);
+    expect(before.textContent).toBe("b");
+  });
+
+  it("replaces an element whose type or key changed, and drops extra children", () => {
+    const { root, one, draw } = setup();
+    draw(stack([text("a"), text("b")]));
+    const first = one('[data-type="Text"]');
+    draw(stack([{ ...text("a"), key: "k" } as Node]), 2);
+    expect(one('[data-type="Text"]')).not.toBe(first);
+    expect(root.querySelectorAll('[data-type="Text"]')).toHaveLength(1);
+    draw(stack([{ type: "Divider", props: {} } as Node]), 3);
+    expect(root.querySelectorAll('[data-type="Text"]')).toHaveLength(0);
+    draw({ type: "Divider", props: {} } as Node, 4);
+    expect(root.children).toHaveLength(1);
+  });
+});
+
+describe("Renderer: components", () => {
+  it("Text shows its value, style, weight, colour and line limit", () => {
+    const { one, draw } = setup();
+    draw(text("hi", { style: "headline", weight: "bold", color: "accent", lines: 2 }));
+    const el = one('[data-type="Text"]');
+    expect(el.textContent).toBe("hi");
+    expect(el.className).toBe("text-headline");
+    expect(el.style.fontWeight).toBe("700");
+    expect(el.style.color).toBe("var(--notcho-accent)");
+    expect(el.style.getPropertyValue("--lines")).toBe("2");
+    expect(el.getAttribute("data-lines")).toBe("");
+    draw(text("hi", { color: "#ff000080" }));
+    expect(el.className).toBe("text-body");
+    expect(el.style.fontWeight).toBe("400");
+    expect(el.style.color).toBe("#ff000080");
+    expect(el.style.getPropertyValue("--lines")).toBe("");
+    expect(el.hasAttribute("data-lines")).toBe(false);
+  });
+
+  it("a Text with neither value nor format shows nothing", () => {
+    const { one, draw } = setup();
+    draw({ type: "Text", props: {} } as Node);
+    expect(one('[data-type="Text"]').textContent).toBe("");
+  });
+
+  it("Text weights", () => {
+    const { one, draw } = setup();
+    const weights = { regular: "400", medium: "500", semibold: "600", bold: "700" };
+    for (const [weight, css] of Object.entries(weights)) {
+      draw(text("w", { weight }));
+      expect(one('[data-type="Text"]').style.fontWeight).toBe(css);
+    }
+  });
+
+  it("formatted Text is formatted in the locale", () => {
+    const { one, draw } = setup();
+    draw({ type: "Text", props: { format: { number: { value: 0.5, style: "percent" } } } } as Node);
+    expect(one('[data-type="Text"]').textContent).toBe("50%");
+  });
+
+  it("Icon names its icon, sized", () => {
+    const { one, draw } = setup();
+    draw({ type: "Icon", props: { name: "play", size: 20, color: "red" } } as Node);
+    const icon = one('[data-type="Icon"]');
+    expect(icon.dataset.icon).toBe("play");
+    expect([icon.style.width, icon.style.height, icon.style.color]).toEqual(["20px", "20px", "var(--notcho-red)"]);
+    draw({ type: "Icon", props: { name: "pause" } } as Node);
+    expect([icon.dataset.icon, icon.style.width]).toEqual(["pause", "16px"]);
+  });
+
+  it("Image keeps its box, fit and radius", () => {
+    const { one, draw } = setup();
+    draw({ type: "Image", props: { src: "assets/a.png", width: 30, height: 20, fit: "cover", radius: 4 } } as Node);
+    const image = one('[data-type="Image"]');
+    expect(image.dataset.src).toBe("assets/a.png");
+    expect([image.style.width, image.style.height, image.style.objectFit, image.style.borderRadius]).toEqual([
+      "30px",
+      "20px",
+      "cover",
+      "4px",
+    ]);
+    draw({ type: "Image", props: { src: "assets/b.png" } } as Node);
+    expect([image.style.objectFit, image.style.borderRadius]).toEqual(["contain", "0px"]);
+  });
+
+  it("Button shows its label and icon, and presses", () => {
+    const { one, draw, fire, events } = setup();
+    draw({ type: "Button", props: { label: "Go", icon: "play", variant: "primary" }, handlers: { onPress: "1.9" } } as Node, 4);
+    const button = one<HTMLButtonElement>("button");
+    expect(button.textContent).toBe("Go");
+    expect(button.querySelector('[data-icon="play"]')).not.toBeNull();
+    expect(button.className).toBe("button-primary");
+    fire(button, "click");
+    expect(events()).toEqual([["1.9", null, 4]]);
+    draw({ type: "Button", props: { label: "Off" } } as Node, 5);
+    expect(button.textContent).toBe("Off");
+    expect(button.querySelector("[data-icon]")).toBeNull();
+    expect(button.className).toBe("button-secondary");
+    expect(button.disabled).toBe(true);
+    fire(button, "click");
+    expect(events()).toHaveLength(1);
+  });
+
+  it("ProgressBar shows its value, or none while indeterminate", () => {
+    const { one, draw } = setup();
+    draw({ type: "ProgressBar", props: { value: 0.4, color: "green" } } as Node);
+    const bar = one<HTMLProgressElement>("progress");
+    expect([bar.getAttribute("value"), bar.getAttribute("max"), bar.style.accentColor]).toEqual(["0.4", "1", "var(--notcho-green)"]);
+    draw({ type: "ProgressBar", props: {} } as Node);
+    expect(bar.hasAttribute("value")).toBe(false);
+  });
+
+  it("ProgressRing draws an arc of its value", () => {
+    const { one, draw } = setup();
+    draw({ type: "ProgressRing", props: { value: 0.25, size: 40, lineWidth: 4 } } as Node);
+    const ring = one('[data-type="ProgressRing"]');
+    const arc = ring.querySelector("circle:last-child") as Element;
+    expect([ring.style.width, ring.style.height]).toEqual(["40px", "40px"]);
+    expect(arc.getAttribute("stroke-width")).toBe("4");
+    expect(arc.getAttribute("pathLength")).toBe("1");
+    expect(arc.getAttribute("stroke-dasharray")).toBe("0.25 1");
+    expect(ring.getAttribute("aria-valuenow")).toBe("0.25");
+    expect(ring.getAttribute("role")).toBe("progressbar");
+    expect(ring.classList.contains("indeterminate")).toBe(false);
+    const svg = ring.querySelector("svg") as Element;
+    expect([svg.namespaceURI, svg.getAttribute("viewBox")]).toEqual(["http://www.w3.org/2000/svg", "0 0 1 1"]);
+    expect(["cx", "cy", "fill", "r"].map((name) => arc.getAttribute(name))).toEqual(["0.5", "0.5", "none", "0.45"]);
+    draw({ type: "ProgressRing", props: {} } as Node);
+    expect([ring.style.width, arc.getAttribute("stroke-width"), arc.getAttribute("stroke-dasharray")]).toEqual(["20px", "3", "0.25 1"]);
+    expect(ring.hasAttribute("aria-valuenow")).toBe(false);
+    expect(ring.classList.contains("indeterminate")).toBe(true);
+  });
+});
+
+describe("Renderer: controlled inputs (§10.5)", () => {
+  it("Toggle flips at once, sends the new value, and reconciles with the plugin's answer", () => {
+    const { one, draw, fire, events } = setup();
+    draw(toggle(false), 3);
+    const box = one<HTMLInputElement>('input[type="checkbox"]');
+    expect(box.getAttribute("role")).toBe("switch");
+    expect(box.disabled).toBe(false);
+    expect(box.closest("label")?.textContent).toBe("Wi-Fi");
+    box.checked = true;
+    fire(box, "change");
+    expect(events()).toEqual([["1.3", true, 3]]);
+    // A redraw of the frame the event came from doesn't undo the flip.
+    draw(toggle(false), 3);
+    expect(box.checked).toBe(true);
+    // The plugin's newer frame decides: here it refused.
+    draw(toggle(false), 4);
+    expect(box.checked).toBe(false);
+  });
+
+  it("Slider sends changes throttled to 30 a second, on the trailing edge, and commits at the end", () => {
+    const { one, draw, fire, timers, events } = setup();
+    draw(slider(2, { step: 0.5 }), 5);
+    const range = one<HTMLInputElement>('input[type="range"]');
+    expect(THROTTLE_MS).toBeCloseTo(33.33, 2);
+    expect([range.min, range.max, range.step, range.value]).toEqual(["0", "10", "0.5", "2"]);
+    fire(range, "pointerdown");
+    range.value = "3";
+    fire(range, "input");
+    range.value = "4";
+    fire(range, "input");
+    expect(events()).toEqual([]);
+    expect(timers.fire()).toEqual([THROTTLE_MS]);
+    expect(events()).toEqual([["1.1", 4, 5]]);
+    range.value = "5";
+    fire(range, "input");
+    range.value = "6";
+    fire(range, "change");
+    expect(events()).toEqual([
+      ["1.1", 4, 5],
+      ["1.1", 6, 5],
+      ["1.2", 6, 5],
+    ]);
+    expect(timers.fire()).toEqual([]);
+  });
+
+  it("Slider keeps the dragged value against a late echo", () => {
+    const { one, draw, fire, timers } = setup();
+    draw(slider(2), 5);
+    const range = one<HTMLInputElement>('input[type="range"]');
+    fire(range, "pointerdown");
+    range.value = "7";
+    fire(range, "input");
+    timers.fire();
+    // The plugin's frames during the drag echo older values: the user owns the value meanwhile.
+    draw(slider(3), 6);
+    expect(range.value).toBe("7");
+    fire(range, "change");
+    // A redraw of the frame the commit came from keeps it; a newer frame applies.
+    draw(slider(3), 6);
+    expect(range.value).toBe("7");
+    draw(slider(7), 7);
+    expect(range.value).toBe("7");
+    draw(slider(1), 8);
+    expect(range.value).toBe("1");
+  });
+
+  it("Slider is continuous without a step, and commits without a pending change", () => {
+    const { one, draw, fire, events } = setup();
+    draw({ type: "Slider", props: { value: 1, min: 0, max: 2 }, handlers: { onChange: "1.1" } } as Node, 2);
+    const range = one<HTMLInputElement>('input[type="range"]');
+    expect(range.disabled).toBe(false);
+    draw({ type: "Slider", props: { value: 1, min: 0, max: 2 }, handlers: { onCommit: "1.2" } } as Node, 2);
+    expect([range.step, range.disabled]).toEqual(["any", false]);
+    fire(range, "change");
+    expect(events()).toEqual([["1.2", 1, 2]]);
+  });
+
+  it("an input without handlers is disabled and sends nothing", () => {
+    const { one, draw, fire, timers, events } = setup();
+    draw({ type: "Slider", props: { value: 1, min: 0, max: 2 } } as Node);
+    const range = one<HTMLInputElement>('input[type="range"]');
+    expect(range.disabled).toBe(true);
+    fire(range, "input");
+    timers.fire();
+    fire(range, "change");
+    draw({ type: "Toggle", props: { value: true, label: "x" } } as Node);
+    expect(one<HTMLInputElement>('input[type="checkbox"]').disabled).toBe(true);
+    fire(one('input[type="checkbox"]'), "change");
+    draw({ type: "TextField", props: { value: "" } } as Node);
+    const input = one<HTMLInputElement>('input[type="text"]');
+    expect([input.disabled, input.placeholder]).toEqual([true, ""]);
+    fire(input, "input");
+    fire(input, "keydown", { key: "Enter" });
+    expect(events()).toEqual([]);
+  });
+
+  it("TextField sends each change, nothing during IME composition, and submits on Enter", () => {
+    const { one, draw, fire, events } = setup();
+    draw(field(""), 2);
+    const input = one<HTMLInputElement>('input[type="text"]');
+    expect([input.placeholder, input.disabled]).toEqual(["Name", false]);
+    input.value = "a";
+    fire(input, "input");
+    fire(input, "compositionstart");
+    input.value = "aに";
+    fire(input, "input");
+    fire(input, "keydown", { key: "Enter", isComposing: true });
+    input.value = "a日本";
+    fire(input, "compositionend");
+    fire(input, "keydown", { key: "a" });
+    expect(events()).toHaveLength(2);
+    fire(input, "keydown", { key: "Enter" });
+    expect(events()).toEqual([
+      ["1.4", "a", 2],
+      ["1.4", "a日本", 2],
+      ["1.5", "a日本", 2],
+    ]);
+  });
+
+  it("a control's value is the plugin's at the first revision, and after a change it has no handler for", () => {
+    const { one, draw, fire } = setup();
+    draw({ type: "TextField", props: { value: "x" }, handlers: { onSubmit: "1.5" } } as Node, 1);
+    const input = one<HTMLInputElement>('input[type="text"]');
+    expect([input.value, input.disabled]).toEqual(["x", false]);
+    input.value = "typed";
+    fire(input, "input");
+    draw({ type: "TextField", props: { value: "y" }, handlers: { onSubmit: "1.5" } } as Node, 1);
+    expect(input.value).toBe("y");
+  });
+
+  it("TextField keeps what was typed against a late echo, and takes newer values", () => {
+    const { one, draw, fire } = setup();
+    draw(field(""), 2);
+    const input = one<HTMLInputElement>('input[type="text"]');
+    input.value = "ab";
+    fire(input, "input");
+    draw(field("a"), 2);
+    expect(input.value).toBe("ab");
+    draw(field("AB"), 3);
+    expect(input.value).toBe("AB");
+  });
+});
+
+describe("Renderer: DateText", () => {
+  it("ticks on wall-clock second boundaries while one is drawn", () => {
+    const { one, draw, timers, clock } = setup();
+    draw({ type: "DateText", props: { style: "timer", date: clock.now - 4_250 } } as Node);
+    const el = one('[data-type="DateText"]');
+    expect(el.textContent).toBe("0:04");
+    clock.now += 750;
+    expect(timers.fire()).toEqual([750]);
+    expect(el.textContent).toBe("0:05");
+    clock.now += 1000;
+    expect(timers.fire()).toEqual([1000]);
+    expect(el.textContent).toBe("0:06");
+  });
+
+  it("a countdown stops at zero and stops ticking", () => {
+    const { one, draw, timers, clock } = setup();
+    draw({ type: "DateText", props: { style: "timer", date: clock.now + 1_750, countsDown: true } } as Node);
+    const el = one('[data-type="DateText"]');
+    expect(el.textContent).toBe("0:02");
+    clock.now += 750;
+    timers.fire();
+    expect(el.textContent).toBe("0:01");
+    clock.now += 1000;
+    timers.fire();
+    expect(el.textContent).toBe("0:00");
+    expect(timers.fire()).toEqual([]);
+  });
+
+  it("stops ticking when no DateText is drawn, and starts again for a new one", () => {
+    const { draw, timers, clock } = setup();
+    draw({ type: "DateText", props: { style: "clock" } } as Node);
+    draw(text("a"));
+    expect(timers.fire()).toEqual([]);
+    draw({ type: "DateText", props: { style: "relative", date: clock.now } } as Node, 2);
+    draw({ type: "DateText", props: { style: "relative", date: clock.now } } as Node, 3);
+    expect(timers.pending.filter((t) => !t.cancelled)).toHaveLength(1);
+  });
+
+  it("other styles keep ticking with a past date, whatever countsDown says", () => {
+    const { draw, timers, clock } = setup();
+    draw({ type: "DateText", props: { style: "relative", date: clock.now - 5_000, countsDown: true } } as Node);
+    expect(timers.fire()).toEqual([750]);
+    // A countdown with no date yet hasn't ended.
+    draw({ type: "DateText", props: { style: "timer", countsDown: true } } as Node);
+    expect(timers.fire()).toEqual([750]);
+  });
+
+  it("dispose before drawing anything is fine", () => {
+    setup().renderer.dispose();
+  });
+
+  it("dispose stops the ticking", () => {
+    const { draw, timers, renderer } = setup();
+    draw({ type: "DateText", props: { style: "clock" } } as Node);
+    renderer.dispose();
+    expect(timers.fire()).toEqual([]);
+  });
+});

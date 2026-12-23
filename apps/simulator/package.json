@@ -4,5 +4,8 @@
   "private": true,
   "license": "MIT OR Apache-2.0",
   "type": "module",
-  "description": "The Notcho simulator UI: draws what the devserver's core sends, in the browser"
+  "description": "The Notcho simulator UI: draws what the devserver's core sends, in the browser",
+  "devDependencies": {
+    "happy-dom": "21.0.4"
+  }
 }

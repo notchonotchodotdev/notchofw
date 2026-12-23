@@ -1,0 +1,305 @@
+import type { TimerPort } from "../client.ts";
+import type { Node, OverlayAlign, UiValue } from "../protocol.ts";
+import { dateText, formatText, type Locale } from "./format.ts";
+import { applyLayout, attribute, color, px } from "./layout.ts";
+
+/** `Slider.onChange` is throttled to 30 a second, on the trailing edge (§10.5). */
+export const THROTTLE_MS = 1000 / 30;
+
+/** What a component entry needs from the renderer drawing it. */
+export interface Context {
+  document: Document;
+  /** The revision of the tree being drawn, which events refer back to. */
+  revision: number;
+  locale: Locale;
+  now(): number;
+  timers: TimerPort;
+  /** Fires handler `name` of the node last drawn in `el`; false when it has none. */
+  emit(el: HTMLElement, name: string, value: UiValue): boolean;
+}
+
+/** One component's renderer entry (§10.4): makes its element, then brings it up to date with each node drawn in it. */
+export interface Entry {
+  create(ctx: Context): HTMLElement;
+  /** Runs after the node's children are drawn. */
+  update(el: HTMLElement, node: Node, ctx: Context): void;
+}
+
+type ComponentType = Node["type"];
+type Props<T extends ComponentType> = Extract<Node, { type: T }>["props"];
+const props = <T extends ComponentType>(node: Node) => node.props as Props<T>;
+
+const element = (tag: string) => (ctx: Context) => ctx.document.createElement(tag);
+
+const FLEX: Record<string, string> = {
+  start: "flex-start",
+  center: "center",
+  end: "flex-end",
+  stretch: "stretch",
+  between: "space-between",
+};
+
+const OVERLAY: Record<OverlayAlign, [string, string]> = {
+  topStart: ["start", "start"],
+  top: ["start", "center"],
+  topEnd: ["start", "end"],
+  start: ["center", "start"],
+  center: ["center", "center"],
+  end: ["center", "end"],
+  bottomStart: ["end", "start"],
+  bottom: ["end", "center"],
+  bottomEnd: ["end", "end"],
+};
+
+const WEIGHT = { regular: "400", medium: "500", semibold: "600", bold: "700" };
+
+/** The revision of the tree each control's last local event came from (§10.5). */
+const lastEvent = new WeakMap<HTMLElement, number>();
+/** Sliders being dragged: the user owns their value meanwhile. */
+const dragging = new WeakSet<HTMLElement>();
+
+/** Applies the plugin's `value` to a control unless the user's own newer value must stay (§10.5). */
+function control(el: HTMLElement, ctx: Context, apply: () => void) {
+  const last = lastEvent.get(el);
+  if (dragging.has(el) || (last !== undefined && ctx.revision <= last)) return;
+  apply();
+}
+
+function sent(el: HTMLElement, ctx: Context, name: string, value: UiValue) {
+  if (ctx.emit(el, name, value)) lastEvent.set(el, ctx.revision);
+}
+
+function icon(ctx: Context, name: string) {
+  const span = ctx.document.createElement("span");
+  span.dataset.icon = name;
+  return span;
+}
+
+/** Every component's entry (§10.5): adding a component adds one entry here. */
+export const components: Record<ComponentType, Entry> = {
+  Stack: {
+    create: element("div"),
+    update(el, node) {
+      const { direction, spacing, align, justify } = props<"Stack">(node);
+      el.style.display = "flex";
+      el.style.flexDirection = direction ?? "column";
+      el.style.gap = px(spacing ?? 0);
+      el.style.alignItems = FLEX[align ?? "start"] as string;
+      el.style.justifyContent = FLEX[justify ?? "start"] as string;
+    },
+  },
+  Overlay: {
+    create: element("div"),
+    update(el, node) {
+      const [vertical, horizontal] = OVERLAY[props<"Overlay">(node).align ?? "center"];
+      el.style.display = "grid";
+      el.style.alignItems = vertical;
+      el.style.justifyItems = horizontal;
+      for (const child of Array.from(el.children)) (child as HTMLElement).style.gridArea = "1 / 1";
+    },
+  },
+  Spacer: {
+    create: element("div"),
+    update(el, node) {
+      el.style.flexGrow = "1";
+      el.style.flexBasis = px(props<"Spacer">(node).minLength ?? 0);
+    },
+  },
+  Divider: { create: element("hr"), update() {} },
+  List: {
+    create(ctx) {
+      const list = ctx.document.createElement("div");
+      list.setAttribute("role", "list");
+      list.style.display = "flex";
+      list.style.flexDirection = "column";
+      return list;
+    },
+    update() {},
+  },
+  Text: {
+    create: element("span"),
+    update(el, node, ctx) {
+      const { value, format, style, weight, lines } = props<"Text">(node);
+      el.textContent = format ? formatText(format, ctx.locale) : (value ?? "");
+      el.className = `text-${style ?? "body"}`;
+      el.style.fontWeight = WEIGHT[weight ?? "regular"];
+      el.style.color = color(props<"Text">(node).color);
+      // The stylesheet clamps `[data-lines]` to `--lines` lines.
+      attribute(el, "data-lines", lines === undefined ? undefined : "");
+      el.style.setProperty("--lines", lines === undefined ? "" : String(lines));
+    },
+  },
+  DateText: {
+    create: element("span"),
+    update(el, node, ctx) {
+      el.textContent = dateText(props<"DateText">(node), ctx.now(), ctx.locale);
+    },
+  },
+  Icon: {
+    create: element("span"),
+    update(el, node) {
+      const { name, size } = props<"Icon">(node);
+      el.dataset.icon = name;
+      el.style.width = el.style.height = px(size ?? 16);
+      el.style.color = color(props<"Icon">(node).color);
+    },
+  },
+  Image: {
+    // shortcut: a sized placeholder; the core's decoded pixels need a wire message (spec §10.5, ADR 0011).
+    create: element("div"),
+    update(el, node) {
+      const { src, fit, radius } = props<"Image">(node);
+      el.dataset.src = src;
+      el.style.objectFit = fit ?? "contain";
+      el.style.borderRadius = px(radius ?? 0);
+    },
+  },
+  Button: {
+    create(ctx) {
+      const button = ctx.document.createElement("button");
+      button.addEventListener("click", () => ctx.emit(button, "onPress", null));
+      return button;
+    },
+    update(el, node, ctx) {
+      const { label, variant } = props<"Button">(node);
+      const name = props<"Button">(node).icon;
+      el.replaceChildren(...(name ? [icon(ctx, name)] : []), label ?? "");
+      el.className = `button-${variant ?? "secondary"}`;
+      (el as HTMLButtonElement).disabled = !node.handlers?.onPress;
+    },
+  },
+  Toggle: {
+    create(ctx) {
+      const label = ctx.document.createElement("label");
+      const box = ctx.document.createElement("input");
+      box.type = "checkbox";
+      box.setAttribute("role", "switch");
+      box.addEventListener("change", () => sent(label, ctx, "onChange", box.checked));
+      label.append(box, ctx.document.createElement("span"));
+      return label;
+    },
+    update(el, node, ctx) {
+      const { value, label } = props<"Toggle">(node);
+      const [box, text] = Array.from(el.children) as [HTMLInputElement, HTMLElement];
+      text.textContent = label;
+      box.disabled = !node.handlers?.onChange;
+      control(el, ctx, () => {
+        box.checked = value;
+      });
+    },
+  },
+  Slider: {
+    create(ctx) {
+      const range = ctx.document.createElement("input");
+      range.type = "range";
+      let cancel: (() => void) | undefined;
+      const flush = () => {
+        cancel = undefined;
+        sent(range, ctx, "onChange", Number(range.value));
+      };
+      range.addEventListener("pointerdown", () => dragging.add(range));
+      range.addEventListener("input", () => {
+        cancel ??= ctx.timers.after(THROTTLE_MS, flush);
+      });
+      range.addEventListener("change", () => {
+        dragging.delete(range);
+        if (cancel) {
+          cancel();
+          flush();
+        }
+        sent(range, ctx, "onCommit", Number(range.value));
+      });
+      return range;
+    },
+    update(el, node, ctx) {
+      const { value, min, max, step } = props<"Slider">(node);
+      const range = el as HTMLInputElement;
+      range.min = String(min);
+      range.max = String(max);
+      range.step = step === undefined ? "any" : String(step);
+      range.disabled = !node.handlers?.onChange && !node.handlers?.onCommit;
+      control(el, ctx, () => {
+        range.value = String(value);
+      });
+    },
+  },
+  ProgressBar: {
+    create(ctx) {
+      const bar = ctx.document.createElement("progress");
+      bar.max = 1;
+      return bar;
+    },
+    update(el, node) {
+      const { value } = props<"ProgressBar">(node);
+      attribute(el, "value", value === undefined ? undefined : String(value));
+      el.style.accentColor = color(props<"ProgressBar">(node).color);
+    },
+  },
+  ProgressRing: {
+    create(ctx) {
+      const ring = ctx.document.createElement("div");
+      ring.setAttribute("role", "progressbar");
+      const svg = ctx.document.createElementNS(SVG, "svg");
+      svg.setAttribute("viewBox", "0 0 1 1");
+      for (const _ of [0, 1]) {
+        const circle = ctx.document.createElementNS(SVG, "circle");
+        circle.setAttribute("cx", "0.5");
+        circle.setAttribute("cy", "0.5");
+        circle.setAttribute("fill", "none");
+        circle.setAttribute("pathLength", "1");
+        svg.append(circle);
+      }
+      ring.append(svg);
+      return ring;
+    },
+    update(el, node) {
+      const { value, size = 20, lineWidth = 3 } = props<"ProgressRing">(node);
+      el.style.width = el.style.height = px(size);
+      el.style.color = color(props<"ProgressRing">(node).color);
+      // An indeterminate ring shows a quarter arc, which the stylesheet spins.
+      el.classList.toggle("indeterminate", value === undefined);
+      attribute(el, "aria-valuenow", value === undefined ? undefined : String(value));
+      for (const circle of Array.from(el.querySelectorAll("circle"))) {
+        circle.setAttribute("r", String((size - lineWidth) / 2 / size));
+        circle.setAttribute("stroke-width", String(lineWidth));
+      }
+      (el.querySelector("circle:last-child") as SVGCircleElement).setAttribute("stroke-dasharray", `${value ?? 0.25} 1`);
+    },
+  },
+  TextField: {
+    create(ctx) {
+      const input = ctx.document.createElement("input");
+      input.type = "text";
+      let composing = false;
+      input.addEventListener("compositionstart", () => {
+        composing = true;
+      });
+      input.addEventListener("compositionend", () => {
+        composing = false;
+        sent(input, ctx, "onChange", input.value);
+      });
+      input.addEventListener("input", () => composing || sent(input, ctx, "onChange", input.value));
+      input.addEventListener("keydown", (event) => {
+        if (event.key === "Enter" && !event.isComposing && !composing) sent(input, ctx, "onSubmit", input.value);
+      });
+      return input;
+    },
+    update(el, node, ctx) {
+      const { value, placeholder } = props<"TextField">(node);
+      const input = el as HTMLInputElement;
+      input.placeholder = placeholder ?? "";
+      input.disabled = !node.handlers?.onChange && !node.handlers?.onSubmit;
+      control(el, ctx, () => {
+        input.value = value;
+      });
+    },
+  },
+};
+
+const SVG = "http://www.w3.org/2000/svg";
+
+/** Props every component shares: layout and accessibility. */
+export function common(el: HTMLElement, node: Node) {
+  applyLayout(el, node.props);
+  attribute(el, "aria-label", (node.props as { accessibilityLabel?: string }).accessibilityLabel);
+}
