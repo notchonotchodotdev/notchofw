@@ -23,7 +23,8 @@
     "**/.swiftpm",
     "coverage",
     ".fixtures-tmp",
-    "crates/**",
+    "crates/**/target",
+    "crates/**/src/**",
     "!crates/notcho-sandbox/src/quickjs.rs",
     "hosts"
   ],
