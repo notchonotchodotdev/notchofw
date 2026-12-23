@@ -9,14 +9,14 @@ use std::time::Duration;
 use notcho_protocol::bridge::{CompactSize, ExpandedSize, HostApi, HostOutcome, HostReply};
 use notcho_protocol::bridge::{HostCall as PluginCall, HostError, HostErrorName, NotchAppearance};
 use notcho_protocol::event::RequestId;
-use notcho_protocol::frame::{RenderFrame, Seq, Sequencer, Spring};
+use notcho_protocol::frame::{RenderFrame, Seq, Spring};
 use notcho_protocol::geometry::{DisplayInfo, Rect};
 use notcho_protocol::state::NotchState;
 use notcho_protocol::tree::Slot;
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
-use super::{Alerts, Frames, Granted, Plugin, Registry, Request, SetActive, Visible};
+use super::{Alerts, Frames, Granted, Plugin, Registry, Request, Sequence, SetActive, Visible};
 use crate::geometry::{self, panel_size, slot_width};
 use crate::host::HostCall;
 use crate::scheduler::{Scheduler, TimerId};
@@ -60,7 +60,7 @@ pub struct Stage {
     registry: Registry,
     frames: Frames,
     alerts: Alerts,
-    seq: Sequencer,
+    seq: Sequence,
     timers: BTreeMap<TimerId, Due>,
     /// The `notch.expand` call each queued alert answers.
     expanding: BTreeMap<String, RequestId>,
@@ -70,6 +70,15 @@ pub struct Stage {
 }
 
 impl Stage {
+    /// An empty stage that numbers frames on `seq`.
+    #[must_use]
+    pub fn new(seq: Sequence) -> Self {
+        Self {
+            seq,
+            ..Self::default()
+        }
+    }
+
     /// Loads a plugin into the presentation registry, replacing one with the same id.
     pub fn add(&mut self, plugin: Plugin) {
         self.registry.add(plugin);
@@ -127,7 +136,7 @@ impl Stage {
     }
 
     /// The next frame number: state frames share the render frames' sequence (§5.1).
-    pub fn stamp(&mut self) -> Seq {
+    pub fn stamp(&self) -> Seq {
         self.seq.stamp()
     }
 
@@ -247,7 +256,7 @@ impl Stage {
             Due::Send(_) => {
                 let owner = self.registry.compact_owner();
                 let visible = Visible::of(self.notch.state, owner, self.page.as_deref());
-                let frames = self.frames.take(visible, now, &mut self.seq);
+                let frames = self.frames.take(visible, now, &self.seq);
                 Staged {
                     calls: frames.into_iter().map(HostCall::Render).collect(),
                     ..Staged::default()

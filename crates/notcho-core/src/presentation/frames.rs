@@ -2,14 +2,31 @@
 //! second, with only the slots that are visible (§9.5).
 
 use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use notcho_protocol::frame::{RenderFrame, Sequencer};
+use notcho_protocol::frame::{RenderFrame, Seq, Sequencer};
 
 use super::Visible;
 
 /// The shortest gap between two of a plugin's frames: 60 a second (§10.2).
 pub const FRAME_INTERVAL: Duration = Duration::from_nanos(16_666_667);
+
+/// Numbers the frames the core sends (§5.1 rule 4), state and render alike, from 1. Clones share
+/// the count: the composition root keeps one, so a core rebuilt after a crash carries on and
+/// hosts' frame gates don't drop its frames as old (§3.1 rule 5).
+#[derive(Debug, Clone, Default)]
+pub struct Sequence(Arc<Mutex<Sequencer>>);
+
+impl Sequence {
+    /// The next frame's number.
+    pub fn stamp(&self) -> Seq {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .stamp()
+    }
+}
 
 /// The frames plugins rendered that wait for [`Frames::take`], and when each plugin's last went.
 #[derive(Debug, Default)]
@@ -47,12 +64,7 @@ impl Frames {
     /// The held frames due by `now`, stamped by `seq`. Visibility is checked as they go, so a
     /// slot that stopped being visible since its plugin rendered it is dropped, and so is a frame
     /// left with no slot.
-    pub fn take(
-        &mut self,
-        visible: Visible,
-        now: Duration,
-        seq: &mut Sequencer,
-    ) -> Vec<RenderFrame> {
+    pub fn take(&mut self, visible: Visible, now: Duration, seq: &Sequence) -> Vec<RenderFrame> {
         let (due, waiting) = std::mem::take(&mut self.held)
             .into_iter()
             .partition(|(plugin, _)| {

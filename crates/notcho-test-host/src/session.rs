@@ -22,6 +22,7 @@ use notcho_core::lifecycle::{Job, Lifecycle, PluginEvent, Sent};
 use notcho_core::log::{Level, Logger, Record};
 use notcho_core::manager::{HostContext, Manager};
 use notcho_core::permissions::Permissions;
+use notcho_core::presentation::Sequence;
 use notcho_core::registry::Registry;
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::services::settings::{Setting, SettingsService, UserSettings};
@@ -140,7 +141,15 @@ fn core(
         logger.clone(),
     );
     let settings = SettingsService::load(Arc::new(MemorySettingsRepo::default()), nobody);
-    Driver::new(manager, permissions, settings, clock, logger, timers)
+    Driver::new(
+        manager,
+        permissions,
+        settings,
+        clock,
+        logger,
+        timers,
+        Sequence::default(),
+    )
 }
 
 /// What the session reacts to.

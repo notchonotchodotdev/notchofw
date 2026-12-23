@@ -24,7 +24,7 @@ use crate::lifecycle::Effect;
 use crate::log::{Level, Logger, Record};
 use crate::manager::{Manager, SideLoadError};
 use crate::permissions::Permissions;
-use crate::presentation::{self, Lifecycle as Call, Stage, Staged, Visible};
+use crate::presentation::{self, Lifecycle as Call, Sequence, Stage, Staged, Visible};
 use crate::registry::RegistryError;
 use crate::scheduler::{Scheduler, TimerId};
 use crate::services::settings::{Setting, SettingsService, UserSettings};
@@ -58,7 +58,8 @@ pub struct Driver {
 impl Driver {
     /// Enables the plugins an earlier build stored in settings, then starts every enabled plugin.
     /// Their load info carries the manager's display until the host's first displays arrive.
-    /// `timers` must be the actor's scheduler, which fires the deadlines the launch arms.
+    /// `timers` must be the actor's scheduler, which fires the deadlines the launch arms. Frames are
+    /// numbered on `frames`, which outlives a core crash.
     pub fn new(
         mut manager: Manager,
         mut permissions: Permissions,
@@ -66,6 +67,7 @@ impl Driver {
         clock: Arc<dyn Clock>,
         logger: Arc<dyn Logger>,
         timers: &dyn Scheduler,
+        frames: Sequence,
     ) -> Self {
         let mut effects = Vec::new();
         for plugin in settings.take_legacy_enabled() {
@@ -79,7 +81,7 @@ impl Driver {
             }
         }
         effects.extend(manager.launch(&mut permissions, timers));
-        let mut stage = Stage::default();
+        let mut stage = Stage::new(frames);
         stage.set_user_order(settings.current().priority_order.clone());
         let mut driver = Self {
             manager,

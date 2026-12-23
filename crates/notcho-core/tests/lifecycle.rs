@@ -1,6 +1,7 @@
 //! The plugin lifecycle (spec §13.2, §12.3, §11.3): load order, the onLoad and onUnload limits,
 //! crashes with backoff, strikes, and what a running plugin sends, driven through the fake engine.
 
+use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -81,6 +82,7 @@ type Posted = Arc<Mutex<Vec<PluginEvent>>>;
 
 struct Rig {
     life: Lifecycle,
+    script: Arc<dyn ScriptEngine>,
     engine: FakeEngine,
     posted: Posted,
     clock: Arc<VirtualClock>,
@@ -100,7 +102,7 @@ impl Rig {
         let posted = Posted::default();
         let logger = Arc::new(CapturingLogger::new(Level::Debug));
         let life = Lifecycle::new(
-            engine,
+            engine.clone(),
             {
                 let posted = posted.clone();
                 Arc::new(move |event| lock(&posted).push(event))
@@ -110,6 +112,7 @@ impl Rig {
         );
         Self {
             life,
+            script: engine,
             engine: fake,
             posted,
             timers: Arc::new(ClockScheduler::new(clock.clone())),
@@ -117,6 +120,19 @@ impl Rig {
             permissions: Permissions::default(),
             logger,
         }
+    }
+
+    /// Builds the lifecycle again on the same engine and inbox, as a core crash does, sharing
+    /// `generations`.
+    fn rebuild(&mut self, generations: &Arc<AtomicU32>) {
+        let posted = self.posted.clone();
+        self.life = Lifecycle::new(
+            self.script.clone(),
+            Arc::new(move |event| lock(&posted).push(event)),
+            self.clock.clone(),
+            self.logger.clone(),
+        )
+        .with_generations(generations.clone());
     }
 
     /// Hands every posted event to the lifecycle, as the actor would.
@@ -1064,6 +1080,32 @@ fn an_event_from_before_a_restart_is_dropped() {
     assert_eq!(rig.click(1, "1.1"), None, "the old generation's handler");
     rig.render(1, json!({ "expanded": button("2.1") }));
     assert!(rig.click(1, "2.1").is_some());
+}
+
+#[test]
+fn a_lifecycle_rebuilt_after_a_core_crash_carries_on_the_generations() {
+    let generations = Arc::new(AtomicU32::default());
+    let mut rig = Rig::new([]);
+    rig.rebuild(&generations);
+    rig.start(plain());
+    // The core crashed: its logic, this lifecycle included, is built again.
+    rig.rebuild(&generations);
+    rig.start(plain());
+    let FakeJob::Call(_, args) = rig.last_job() else {
+        panic!("onLoad")
+    };
+    assert_eq!(args[0]["generation"], 2);
+    let late = PluginEvent {
+        plugin: PLUGIN.to_owned(),
+        generation: 1,
+        sent: Sent::Outbound(Outbound::Failed(JobError::OutOfMemory)),
+    };
+    let effects = rig.life.on_event(late, &rig.permissions, &*rig.timers);
+    assert!(
+        effects.is_empty(),
+        "the crashed core's sandbox: {effects:?}"
+    );
+    assert!(rig.life.is_running(PLUGIN));
 }
 
 #[test]

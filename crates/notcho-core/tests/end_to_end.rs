@@ -24,6 +24,7 @@ use notcho_core::log::{CapturingLogger, Level};
 use notcho_core::manager::{HostContext, Manager};
 use notcho_core::package::Package;
 use notcho_core::permissions::Permissions;
+use notcho_core::presentation::Sequence;
 use notcho_core::registry::Registry;
 use notcho_core::sandbox::{FakeEngine, FakeJob, Outbound};
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
@@ -320,6 +321,7 @@ fn driver(
     let settings: Arc<dyn SettingsRepo> =
         Arc::new(FileSettingsRepo::new(data.join("settings.json")));
     let (engine, clock, timers) = (engine.clone(), clock.clone(), timers.clone());
+    let frames = Sequence::default();
     move |mailbox: &Mailbox| {
         let logger = Arc::new(CapturingLogger::new(Level::Debug));
         let host = Arc::new(RecordingHost::new());
@@ -358,6 +360,7 @@ fn driver(
             clock.clone(),
             logger,
             &*timers,
+            frames.clone(),
         )
     }
 }

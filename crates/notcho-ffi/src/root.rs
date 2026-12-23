@@ -4,6 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU32;
 
 use notcho_core::actor::{self, Mailbox, Ports};
 use notcho_core::clock::{Clock, SystemClock};
@@ -16,6 +17,7 @@ use notcho_core::log::Logger;
 use notcho_core::manager::{HostContext, Manager};
 use notcho_core::network::HttpClient;
 use notcho_core::permissions::Permissions;
+use notcho_core::presentation::Sequence;
 use notcho_core::registry::Registry;
 use notcho_core::scheduler::ClockScheduler;
 use notcho_core::services::settings::SettingsService;
@@ -84,6 +86,9 @@ fn driver(
     let registry = Arc::new(FileKvStore::new(setup.data.join("registry.json")));
     let settings = Arc::new(FileSettingsRepo::new(setup.data.join("settings.json")));
     let engine = Arc::new(QuickJsEngine::new().with_logger(logger.clone()));
+    // Outlive every rebuild, so frame numbers and plugin generations never go back (§3.1 rule 5).
+    let frames = Sequence::default();
+    let generations = Arc::new(AtomicU32::default());
     move |mailbox: &Mailbox| {
         let mut permissions = Permissions::default();
         let registry = Registry::load(registry.clone(), &*files, &*logger, &mut permissions)
@@ -110,7 +115,8 @@ fn driver(
             clock.clone(),
             logger.clone(),
         )
-        .with_network(public.clone(), localhost.clone());
+        .with_network(public.clone(), localhost.clone())
+        .with_generations(generations.clone());
         let context = HostContext {
             host_version: setup.host_version.clone(),
             platform: Platform::Macos,
@@ -136,6 +142,7 @@ fn driver(
             clock.clone(),
             logger.clone(),
             &*timers,
+            frames.clone(),
         )
     }
 }

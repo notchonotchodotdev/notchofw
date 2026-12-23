@@ -15,7 +15,7 @@ mod stage;
 mod visibility;
 
 pub use alerts::{Alerts, Grant, Granted, Refusal, Request, Wait, alert_duration};
-pub use frames::{FRAME_INTERVAL, Frames};
+pub use frames::{FRAME_INTERVAL, Frames, Sequence};
 pub use stage::{Stage, Staged};
 pub use visibility::{Lifecycle, Visible, lifecycle};
 

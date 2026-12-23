@@ -9,6 +9,7 @@ pub mod mirror;
 use std::collections::VecDeque;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
 use std::time::Duration;
@@ -24,6 +25,7 @@ use notcho_core::log::{Level, Logger, Record};
 use notcho_core::manager::{HostContext, Manager, SideLoadError};
 use notcho_core::network::HttpClient;
 use notcho_core::permissions::Permissions;
+use notcho_core::presentation::Sequence;
 use notcho_core::registry::Registry;
 use notcho_core::sandbox::ScriptEngine;
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
@@ -165,6 +167,8 @@ impl DevHost {
             settings: Arc::default(),
             requests: Arc::clone(&requests),
             answers: Arc::clone(&answers),
+            frames: Sequence::default(),
+            generations: Arc::default(),
         };
         let core = Core::start(
             move |mailbox: &Mailbox| build.logic(mailbox),
@@ -230,6 +234,9 @@ struct Build {
     settings: Arc<MemorySettingsRepo>,
     requests: Arc<Requests>,
     answers: Answers,
+    /// Outlive every rebuild, so frame numbers and plugin generations never go back.
+    frames: Sequence,
+    generations: Arc<AtomicU32>,
 }
 
 impl Build {
@@ -252,7 +259,8 @@ impl Build {
             Arc::new(move |event| post.post(event)),
             Arc::clone(&self.clock),
             Arc::clone(&logger),
-        );
+        )
+        .with_generations(Arc::clone(&self.generations));
         if let Some(network) = &self.network {
             lifecycle = lifecycle.with_network(network.public.clone(), network.localhost.clone());
         }
@@ -280,6 +288,7 @@ impl Build {
             Arc::clone(&self.clock),
             logger,
             &*self.timers,
+            self.frames.clone(),
         );
         self.requests.attach(mailbox.clone());
         DevLogic {

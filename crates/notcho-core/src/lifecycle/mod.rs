@@ -8,6 +8,7 @@ mod network;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use notcho_protocol::bridge::{HostCall as PluginCall, HostError, HostErrorName, HostOutcome};
@@ -160,7 +161,8 @@ pub struct Lifecycle {
     clipboard: Clipboard,
     /// Serves `fetch`, once [`Lifecycle::with_network`] wires it; tagged by the call's id.
     fetcher: Option<Fetcher<RequestId>>,
-    generation: u32,
+    /// The last start's generation, shared with [`Lifecycle::with_generations`]'s owner.
+    generations: Arc<AtomicU32>,
     plugins: BTreeMap<String, Plugin>,
     live: BTreeMap<String, Live>,
 }
@@ -179,10 +181,18 @@ impl Lifecycle {
             logger,
             clipboard: Clipboard::default(),
             fetcher: None,
-            generation: 0,
+            generations: Arc::default(),
             plugins: BTreeMap::new(),
             live: BTreeMap::new(),
         }
+    }
+
+    /// Numbers starts on `generations`, which the composition root keeps: a lifecycle rebuilt
+    /// after a core crash carries on, so what the crashed core's sandboxes still post is ignored.
+    #[must_use]
+    pub fn with_generations(mut self, generations: Arc<AtomicU32>) -> Self {
+        self.generations = generations;
+        self
     }
 
     /// Whether `plugin` has a sandbox (loading, running or unloading).
@@ -402,8 +412,7 @@ impl Lifecycle {
                 Err(error) => return self.crash(id, &error.to_string(), timers),
             },
         };
-        self.generation += 1;
-        let generation = self.generation;
+        let generation = self.generations.fetch_add(1, Ordering::Relaxed) + 1;
         let post = poster(&self.post, id, generation);
         let loaded = {
             let post = post.clone();

@@ -17,6 +17,7 @@ use notcho_core::log::{CapturingLogger, Level};
 use notcho_core::manager::{HostContext, Manager, SideLoadError};
 use notcho_core::package::Package;
 use notcho_core::permissions::Permissions;
+use notcho_core::presentation::Sequence;
 use notcho_core::registry::Registry;
 use notcho_core::sandbox::{FakeEngine, FakeJob, JobError, Outbound};
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
@@ -114,6 +115,17 @@ fn rig_with(
     files: MemoryPluginFiles,
     outcomes: impl IntoIterator<Item = Result<Json, JobError>>,
 ) -> Rig {
+    rig_numbering(installed, settings, files, outcomes, Sequence::default())
+}
+
+/// A rig whose driver numbers frames on `frames`, as one rebuilt after a core crash does.
+fn rig_numbering(
+    installed: Installed,
+    settings: Json,
+    files: MemoryPluginFiles,
+    outcomes: impl IntoIterator<Item = Result<Json, JobError>>,
+    frames: Sequence,
+) -> Rig {
     let files = Arc::new(files);
     let mut stored = Entries::new();
     for (manifest, enabled, granted) in installed {
@@ -173,6 +185,7 @@ fn rig_with(
         clock.clone(),
         logger.clone(),
         &*timers,
+        frames,
     );
     let mut rig = Rig {
         driver,
@@ -1155,4 +1168,15 @@ fn a_refused_side_load_changes_nothing() {
         Err(SideLoadError::NotLoaded(_))
     ));
     assert_eq!(rig.may_alert(DEV), Some(false));
+}
+
+#[test]
+fn a_driver_rebuilt_after_a_core_crash_carries_on_the_frame_sequence() {
+    let frames = Sequence::default();
+    let files = MemoryPluginFiles::default;
+    let first = rig_numbering(&[], json!({}), files(), [], frames.clone());
+    let before = states(&first.calls)[0].seq;
+    let rebuilt = rig_numbering(&[], json!({}), files(), [], frames);
+    let after = states(&rebuilt.calls)[0].seq;
+    assert!(after.is_newer_than(before), "{after:?} after {before:?}");
 }
