@@ -327,6 +327,10 @@ impl Logic for Plugins {
                 self.life.wake();
                 Vec::new()
             }
+            Input::Host(HostEvent::UiEvent(event)) => {
+                self.life.on_ui_event(&event, &mut self.permissions);
+                Vec::new()
+            }
             Input::Plugin(event) => self.life.on_event(event, &self.permissions, timers),
             Input::Timer(id) => self.life.on_timer(id, timers).unwrap_or_default(),
             Input::Host(_) => Vec::new(),
@@ -403,6 +407,7 @@ fn a_plugin_loads_renders_stores_and_unloads_through_the_actor() {
     engine.send(Outbound::Render(json!({ "revision": 1, "slots": {
         "expanded": { "type": "Stack", "children": [
             { "type": "Text", "props": { "value": "0 clicks" } },
+            { "type": "Button", "props": { "label": "Count" }, "handlers": { "onPress": "1.1" } },
         ]},
     }})));
     engine.send(Outbound::Call {
@@ -426,6 +431,12 @@ fn a_plugin_loads_renders_stores_and_unloads_through_the_actor() {
             .find(|c| matches!(c, HostCall::Render(_)))
     });
     assert_eq!(rendered_text(&rendered), "0 clicks");
+
+    // The host names only the handler; the core finds the plugin whose tree has it.
+    let press = json!({ "v": 1, "type": "host.event", "payload": { "type": "uiEvent",
+        "value": { "revision": 1, "handler": "1.1" } } });
+    core.send(from_wire(&press.to_string())).unwrap();
+    wait_until("the dispatch", job("dispatch"));
 
     core.send(HostEvent::System(SystemEvent::DidWake)).unwrap();
     wait_until("the wake", || {

@@ -13,7 +13,7 @@ use notcho_protocol::bridge::{HostCall as PluginCall, HostError, HostErrorName, 
 use notcho_protocol::bridge::{HostReply, LoadInfo};
 use notcho_protocol::event::{RequestId, UiEvent};
 use notcho_protocol::frame::{RenderFrame, Seq};
-use notcho_protocol::tree::Mode;
+use notcho_protocol::tree::{Mode, Node, Slot};
 use serde_json::Value as Json;
 
 pub use crate::installer::UNLOAD_TIMEOUT;
@@ -114,6 +114,17 @@ struct Live {
     phase: Phase,
     sandbox: Box<dyn Sandbox>,
     storage: Option<Storage>,
+    /// The handler ids in the latest tree it rendered for each slot, which UI events refer to.
+    handlers: BTreeMap<Slot, Vec<String>>,
+}
+
+impl Live {
+    /// Whether this sandbox made `handler` and it is in a tree the plugin last rendered. The SDK
+    /// names handlers `<generation>.<n>`, so a plugin can't claim another's.
+    fn owns(&self, handler: &str) -> bool {
+        let prefix = format!("{}.", self.generation);
+        handler.starts_with(&prefix) && self.handlers.values().flatten().any(|h| h == handler)
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -190,6 +201,22 @@ impl Lifecycle {
             Some(live) if matches!(live.phase, Phase::Unloading(_)) => Vec::new(),
             _ if self.plugins.contains_key(plugin) => self.finish_stop(plugin, timers),
             _ => Vec::new(),
+        }
+    }
+
+    /// Routes a UI event to the plugin whose latest tree holds its handler. One that matches no
+    /// running plugin's tree (it stopped, restarted, or rendered that handler away) is dropped.
+    pub fn on_ui_event(&mut self, event: &UiEvent, permissions: &mut Permissions) {
+        let handler = event.handler.as_str();
+        let owner = self.live.iter().find(|(_, live)| live.owns(handler));
+        match owner.map(|(id, _)| id.clone()) {
+            Some(plugin) => self.dispatch(&plugin, event, permissions),
+            None => self.logger.log(&Record {
+                level: Level::Debug,
+                plugin: None,
+                message: &format!("dropped a UI event for `{handler}`: no running tree has it"),
+                fields: &[],
+            }),
         }
     }
 
@@ -335,6 +362,7 @@ impl Lifecycle {
             phase: Phase::Loading(timers.set_timeout(LOAD_TIMEOUT)),
             sandbox,
             storage,
+            handlers: BTreeMap::new(),
         };
         self.live.insert(id.to_owned(), live);
         Vec::new()
@@ -433,7 +461,7 @@ impl Lifecycle {
         ]
     }
 
-    fn rendered(&self, id: &str, frame: &Json) -> Vec<Effect> {
+    fn rendered(&mut self, id: &str, frame: &Json) -> Vec<Effect> {
         let mode = self.plugins[id].start.mode;
         // The sequencer numbers the frame when presentation sends it.
         match RenderFrame::parse(Seq::new(0), id, &frame.to_string(), mode) {
@@ -445,6 +473,14 @@ impl Lifecycle {
                         message: &warning,
                         fields: &[],
                     });
+                }
+                let live = self.live.get_mut(id).expect("only a live plugin renders");
+                for (&slot, tree) in &frame.slots {
+                    let mut ids = Vec::new();
+                    if let Some(tree) = tree {
+                        handler_ids(tree, &mut ids);
+                    }
+                    live.handlers.insert(slot, ids);
                 }
                 vec![Effect::Rendered(frame)]
             }
@@ -511,6 +547,13 @@ fn poster(post: &Post, id: &str, generation: u32) -> impl Fn(Sent) + Clone + Sen
 fn answered(post: &Post, id: &str, generation: u32, job: Job) -> Answered {
     let post = poster(post, id, generation);
     Box::new(move |outcome| post(Sent::Answered(job, outcome)))
+}
+
+fn handler_ids(node: &Node, ids: &mut Vec<String>) {
+    ids.extend(node.handlers.values().map(|h| h.as_str().to_owned()));
+    for child in &node.children {
+        handler_ids(child, ids);
+    }
 }
 
 fn reply_to(sandbox: &dyn Sandbox, reply: HostReply) {

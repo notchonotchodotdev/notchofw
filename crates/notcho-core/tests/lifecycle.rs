@@ -4,7 +4,7 @@
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
-use notcho_core::clock::VirtualClock;
+use notcho_core::clock::{Clock, VirtualClock};
 use notcho_core::host::{HostCall, HostNotice, Severity, Url};
 use notcho_core::kv::{Entries, KvError, KvStore, MemoryKvStore};
 use notcho_core::lifecycle::{
@@ -82,6 +82,7 @@ struct Rig {
     clock: Arc<VirtualClock>,
     timers: Arc<ClockScheduler>,
     permissions: Permissions,
+    logger: Arc<CapturingLogger>,
 }
 
 impl Rig {
@@ -93,6 +94,7 @@ impl Rig {
     fn on(engine: Arc<dyn ScriptEngine>, fake: FakeEngine) -> Self {
         let clock = Arc::new(VirtualClock::new(SystemTime::UNIX_EPOCH));
         let posted = Posted::default();
+        let logger = Arc::new(CapturingLogger::new(Level::Debug));
         let life = Lifecycle::new(
             engine,
             {
@@ -100,7 +102,7 @@ impl Rig {
                 Arc::new(move |event| lock(&posted).push(event))
             },
             clock.clone(),
-            Arc::new(CapturingLogger::new(Level::Debug)),
+            logger.clone(),
         );
         Self {
             life,
@@ -109,6 +111,7 @@ impl Rig {
             timers: Arc::new(ClockScheduler::new(clock.clone())),
             clock,
             permissions: Permissions::default(),
+            logger,
         }
     }
 
@@ -874,5 +877,160 @@ fn one_plugin_crashing_leaves_the_others_running() {
     assert!(
         rig.advance(Duration::from_secs(1)).is_empty(),
         "{OTHER} loaded in time"
+    );
+}
+
+// ---- UI events (T-807d) ----------------------------------------------------------------------
+
+const OTHER: &str = "com.example.other";
+
+fn button(handler: &str) -> Json {
+    json!({ "type": "Button", "props": { "label": "Go" }, "handlers": { "onPress": handler } })
+}
+
+fn ui_event(revision: u64, handler: &str) -> UiEvent {
+    serde_json::from_value(json!({ "revision": revision, "handler": handler })).unwrap()
+}
+
+impl Rig {
+    /// Starts `plugin`, which the fake loads at once, as the latest sandbox.
+    fn run(&mut self, plugin: &str) {
+        let mut start = plain();
+        start.load.plugin = plugin.to_owned();
+        self.start(start);
+    }
+
+    fn render(&mut self, revision: u64, slots: Json) {
+        let effects = self.send(Outbound::Render(
+            json!({ "revision": revision, "slots": slots }),
+        ));
+        assert!(
+            matches!(effects.as_slice(), [Effect::Rendered(_)]),
+            "{effects:?}"
+        );
+    }
+
+    /// Sends a UI event; returns the event the sandbox's `dispatch` got, if any.
+    fn click(&mut self, revision: u64, handler: &str) -> Option<Json> {
+        let jobs = self.engine.jobs().len();
+        self.life
+            .on_ui_event(&ui_event(revision, handler), &mut self.permissions);
+        self.pump();
+        let jobs = self.engine.jobs().split_off(jobs);
+        match jobs.as_slice() {
+            [] => None,
+            [FakeJob::Call(method, args)] if method == "dispatch" => Some(args[0].clone()),
+            other => panic!("unexpected jobs: {other:?}"),
+        }
+    }
+
+    fn has_gesture(&self, plugin: &str) -> bool {
+        let now = self.clock.monotonic();
+        let api = HostApi::OpenUrl;
+        self.permissions
+            .check(plugin, &[Permission::OpenUrl], api, now)
+            .is_ok()
+    }
+
+    fn dropped(&self, handler: &str) -> bool {
+        self.logger
+            .records()
+            .iter()
+            .any(|r| r.level == Level::Debug && r.message.contains(&format!("`{handler}`")))
+    }
+}
+
+#[test]
+fn a_ui_event_goes_to_the_plugin_whose_frame_had_its_handler_as_a_user_gesture() {
+    let mut rig = Rig::new([]);
+    rig.run(PLUGIN);
+    rig.render(1, json!({ "expanded": button("1.1") }));
+    rig.run(OTHER);
+    rig.render(1, json!({ "expanded": button("2.1") }));
+    for plugin in [PLUGIN, OTHER] {
+        rig.permissions
+            .set_grants(plugin, vec![Permission::OpenUrl]);
+    }
+
+    let got = rig.click(1, "2.1");
+    assert_eq!(
+        got,
+        Some(json!({ "revision": 1, "handler": "2.1", "value": null }))
+    );
+    assert!(rig.has_gesture(OTHER));
+    assert!(!rig.has_gesture(PLUGIN));
+
+    assert!(rig.click(1, "1.1").is_some());
+    assert!(rig.has_gesture(PLUGIN));
+}
+
+#[test]
+fn an_unknown_handler_is_debug_logged_and_dropped() {
+    let mut rig = Rig::new([]);
+    rig.run(PLUGIN);
+    rig.render(1, json!({ "expanded": button("1.1") }));
+    assert_eq!(rig.click(1, "1.9"), None);
+    assert!(rig.dropped("1.9"));
+    assert!(!rig.dropped("1.1"));
+}
+
+#[test]
+fn an_event_for_a_stopped_plugin_is_dropped() {
+    let mut rig = Rig::new([]);
+    rig.run(PLUGIN);
+    rig.render(1, json!({ "expanded": button("1.1") }));
+    rig.stop();
+    assert!(!rig.life.is_running(PLUGIN));
+    assert_eq!(rig.click(1, "1.1"), None);
+    assert!(rig.dropped("1.1"));
+}
+
+#[test]
+fn an_event_from_before_a_restart_is_dropped() {
+    let mut rig = Rig::new([]);
+    rig.run(PLUGIN);
+    rig.render(1, json!({ "expanded": button("1.1") }));
+    let effects = rig.send(Outbound::Failed(JobError::OutOfMemory));
+    assert_eq!(crashed(&effects), Some(false));
+    rig.advance(BACKOFF[0]);
+    assert_eq!(rig.click(1, "1.1"), None, "the old generation's handler");
+    rig.render(1, json!({ "expanded": button("2.1") }));
+    assert!(rig.click(1, "2.1").is_some());
+}
+
+#[test]
+fn only_handlers_of_the_latest_tree_in_each_slot_are_routed() {
+    let mut rig = Rig::new([]);
+    rig.run(PLUGIN);
+    let stack = json!({ "type": "Stack", "children": [button("1.1"), button("1.2")] });
+    rig.render(1, json!({ "expanded": stack }));
+    let text = json!({ "type": "Text", "props": { "value": "hi" } });
+    rig.render(2, json!({ "compactLeading": text }));
+    assert!(
+        rig.click(2, "1.1").is_some(),
+        "a slot left out keeps its tree"
+    );
+
+    rig.render(3, json!({ "expanded": button("1.2") }));
+    assert_eq!(rig.click(3, "1.1"), None, "rendered away");
+    let older = rig.click(1, "1.2").expect("still in the tree");
+    assert_eq!(older["revision"], 1, "the plugin judges an older revision");
+
+    rig.render(4, json!({ "expanded": null }));
+    assert_eq!(rig.click(4, "1.2"), None, "unmounted");
+}
+
+#[test]
+fn a_handler_named_for_another_plugins_generation_is_not_routed_to_it() {
+    let mut rig = Rig::new([]);
+    rig.run(PLUGIN);
+    rig.run(OTHER);
+    rig.render(1, json!({ "expanded": button("1.1") }));
+    rig.permissions
+        .set_grants(PLUGIN, vec![Permission::OpenUrl]);
+    assert_eq!(rig.click(1, "1.1"), None);
+    assert!(
+        !rig.has_gesture(PLUGIN),
+        "no gesture for a plugin that didn't render it"
     );
 }
