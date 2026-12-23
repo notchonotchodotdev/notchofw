@@ -1,0 +1,13 @@
+{
+  "name": "@notcho/sdk",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "description": "The Notcho plugin SDK: JSX runtime, components, hooks and the render bridge",
+  "exports": {
+    ".": "./src/index.ts",
+    "./jsx-runtime": "./src/jsx-runtime.ts",
+    "./jsx-dev-runtime": "./src/jsx-runtime.ts"
+  }
+}

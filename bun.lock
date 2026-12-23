@@ -14,6 +14,10 @@
         "vitest": "^5.1.2",
       },
     },
+    "packages/sdk": {
+      "name": "@notcho/sdk",
+      "version": "0.0.0",
+    },
     "tooling/gates": {
       "name": "@notcho/gates",
     },
@@ -257,6 +261,8 @@
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
     "@notcho/gates": ["@notcho/gates@workspace:tooling/gates"],
+
+    "@notcho/sdk": ["@notcho/sdk@workspace:packages/sdk"],
 
     "@notcho/website": ["@notcho/website@workspace:website"],
 

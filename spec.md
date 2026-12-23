@@ -675,6 +675,16 @@ The SDK ships a `lib` declaration file that matches these globals exactly. Templ
 
 The SDK runtime is bundled into each plugin. `notcho build` writes the SDK version and the bridge ABI version into the packaged manifest (`build.sdk`, `build.abi`). The host refuses to load a plugin whose ABI it does not support and explains why.
 
+### 11.8 JSX and rendering
+
+Plugins use the automatic JSX runtime (`jsxImportSource: "@notcho/sdk"`). JSX builds elements; rendering a slot turns them into its §10.1 tree:
+
+- Built-in components (`Stack`, `Text`, …) are string tags typed through `JSX.IntrinsicElements`. Plugin components are functions and are expanded; fragments add no node.
+- `null`, `undefined` and booleans render nothing; nested arrays are flattened. Props that are `undefined` are left out.
+- Function-valued props become the node's `handlers`, by id (§10.3).
+- String children of `Text` become its `value`, joined. A number child of `Text` is an error with a hint (`{String(n)}`), since numbers are formatted on purpose, not by accident. Text anywhere else is an error naming the component it was in.
+- A slot renders one root node or nothing; several roots are an error that suggests a `Stack`.
+
 ---
 
 ## 12. Plugin package and manifest
