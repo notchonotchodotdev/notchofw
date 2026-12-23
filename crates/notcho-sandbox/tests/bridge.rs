@@ -492,6 +492,118 @@ fn json_nested_more_than_128_levels_deep_is_refused() {
     );
 }
 
+/// A plugin whose `run('sized', api, bytes)` sends, through `render` (`api` null) or `call`, a
+/// value whose JSON is `bytes` long, padded with `é` (two bytes in UTF-8) where it can, and
+/// answers `sent` or the name of what it threw.
+fn sizing_plugin() -> String {
+    plugin(
+        "sized: (api, bytes) => {
+           const make = (pad) => (api ? [pad] : { revision: 1, slots: { expanded: pad } });
+           const left = bytes - JSON.stringify(make('')).length;
+           const pad = 'é'.repeat(Math.floor(left / 2)) + 'x'.repeat(left % 2);
+           try {
+             if (api) host.call(api, make(pad)); else host.render(make(pad));
+             return 'sent';
+           } catch (e) { return e.name + ': ' + e.message; }
+         }",
+    )
+}
+
+#[test]
+fn a_frame_over_256_kb_of_json_is_refused_before_it_leaves() {
+    let (sandbox, loaded, sent) = start(&QuickJsEngine::new(), &sizing_plugin());
+    assert_eq!(loaded, Ok(()));
+    assert_eq!(call(&*sandbox, "onLoad"), Ok(()));
+    let at = |bytes: usize| {
+        call_with(
+            &*sandbox,
+            "run",
+            vec![json!("sized"), Json::Null, json!(bytes)],
+        )
+    };
+    assert_eq!(at(262_144), Ok(json!("sent")));
+    let Outbound::Render(frame) = next_sent(&sent) else {
+        panic!("want a frame")
+    };
+    assert_eq!(frame.to_string().len(), 262_144);
+    assert_eq!(
+        at(262_145),
+        Ok(json!(
+            "TypeError: render takes at most 262144 bytes of JSON, not 262145"
+        ))
+    );
+    assert_eq!(
+        sent.recv_timeout(Duration::from_millis(100)),
+        Err(RecvTimeoutError::Timeout)
+    );
+}
+
+#[test]
+fn host_call_arguments_over_4_mb_of_json_are_refused_before_they_leave() {
+    let (sandbox, loaded, sent) = start_declaring(
+        &QuickJsEngine::new(),
+        &sizing_plugin(),
+        &[Permission::Storage],
+    );
+    assert_eq!(loaded, Ok(()));
+    assert_eq!(call(&*sandbox, "onLoad"), Ok(()));
+    let at = |bytes: usize| {
+        call_with(
+            &*sandbox,
+            "run",
+            vec![json!("sized"), json!("storage.set"), json!(bytes)],
+        )
+    };
+    let limit = 4 * 1024 * 1024;
+    assert_eq!(at(limit), Ok(json!("sent")));
+    let Outbound::Call { args, .. } = next_sent(&sent) else {
+        panic!("want a host call")
+    };
+    assert_eq!(args.to_string().len(), limit);
+    assert_eq!(
+        at(limit + 1),
+        Ok(json!(format!(
+            "TypeError: storage.set takes at most {limit} bytes of JSON, not {}",
+            limit + 1
+        )))
+    );
+    assert_eq!(
+        sent.recv_timeout(Duration::from_millis(100)),
+        Err(RecvTimeoutError::Timeout)
+    );
+}
+
+#[test]
+fn at_most_256_host_calls_wait_at_once() {
+    let (sandbox, loaded, sent) = start(
+        &QuickJsEngine::new(),
+        &plugin(
+            "flood: (n) => {
+               try { for (let i = 0; i < n; i++) host.call('notch.setActive', true); return 'sent'; }
+               catch (e) { return e.name + ': ' + e.message; }
+             }",
+        ),
+    );
+    assert_eq!(loaded, Ok(()));
+    assert_eq!(call(&*sandbox, "onLoad"), Ok(()));
+    assert_eq!(
+        call_with(&*sandbox, "run", vec![json!("flood"), json!(256)]),
+        Ok(json!("sent"))
+    );
+    assert_eq!(
+        call_with(&*sandbox, "run", vec![json!("flood"), json!(1)]),
+        Ok(json!("RangeError: at most 256 host calls can wait at once"))
+    );
+    let Outbound::Call { id, .. } = next_sent(&sent) else {
+        panic!("want a host call")
+    };
+    sandbox.reply(id, Ok(Json::Null));
+    assert_eq!(
+        call_with(&*sandbox, "run", vec![json!("flood"), json!(1)]),
+        Ok(json!("sent"))
+    );
+}
+
 /// A string too big for the plugin's 64 MB heap.
 fn huge() -> Json {
     Json::String("x".repeat(70 * 1024 * 1024))

@@ -16,6 +16,8 @@ use crate::permissions::Permissions;
 
 /// Fetches one plugin may have running at once; more wait their turn (spec §13.2).
 pub const MAX_CONCURRENT: usize = 4;
+/// Fetches one plugin may have waiting for a slot; more are refused (spec §13.3).
+pub const MAX_WAITING: usize = 64;
 /// Redirects followed before a fetch fails.
 pub const MAX_REDIRECTS: usize = 5;
 /// The whole fetch, every redirect included, from when it starts running.
@@ -170,8 +172,18 @@ impl<T: PartialEq> Fetcher<T> {
         if self.running_for(caller.plugin) < MAX_CONCURRENT {
             let running = self.sender.start(fetch, now);
             self.running.push(running);
-        } else {
+        } else if self
+            .waiting
+            .iter()
+            .filter(|f| f.plugin == caller.plugin)
+            .count()
+            < MAX_WAITING
+        {
             self.waiting.push(fetch);
+        } else {
+            return Err(type_error(format!(
+                "too many fetches: at most {MAX_CONCURRENT} run and {MAX_WAITING} wait at once"
+            )));
         }
         Ok(())
     }

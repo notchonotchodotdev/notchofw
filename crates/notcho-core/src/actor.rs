@@ -91,7 +91,7 @@ impl Ports {
 /// Why [`Core::send`] refused a message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rejected {
-    /// The inbox is at capacity; the message was dropped.
+    /// The inbox holds as many host events as its capacity; the message was dropped.
     Full,
     /// The core has shut down; the message was ignored.
     ShutDown,
@@ -110,8 +110,7 @@ pub struct Mailbox(Weak<Shared>);
 impl Mailbox {
     pub fn post(&self, event: PluginEvent) {
         if let Some(shared) = self.0.upgrade() {
-            // shortcut: a full inbox drops the event (the lifecycle's deadlines cover a lost
-            // answer); give plugin events their own bound if plugins ever crowd host events out.
+            // Plugin events are bounded per plugin, never by the host's capacity (inbox.rs).
             _ = shared.inbox.send(Message::Plugin(event));
         }
     }
@@ -124,7 +123,7 @@ pub struct Core(Arc<Shared>);
 impl Core {
     /// Starts the actor thread. `make` builds the logic from persisted state, given the mailbox
     /// its sandboxes post to; it runs on the actor thread at start and again after every crash. `clock` must be the clock `timers` keeps its
-    /// deadlines in.
+    /// deadlines in. `capacity` bounds the host events queued; plugins' events have their own bounds.
     pub fn start<L: Logic>(
         make: impl FnMut(&Mailbox) -> L + Send + 'static,
         ports: Ports,

@@ -1457,7 +1457,9 @@ fn a_seeded_store_is_the_plugins_snapshot_and_takes_writes() {
   await host.call("storage.delete", "a");
   console.log("written");
   await host.call("storage.set", { key: "", value: 1 }).catch((e) => console.log(e.name));
-  await host.call("storage.set", { key: "big", value: "x".repeat(6 * 1024 * 1024) }).catch((e) => console.log(e.name));
+  // A call's arguments stay under 4 MB (spec §13.2), so the 5 MB quota takes two values to fill.
+  await host.call("storage.set", { key: "big", value: "x".repeat(3 * 1024 * 1024) });
+  await host.call("storage.set", { key: "big2", value: "x".repeat(3 * 1024 * 1024) }).catch((e) => console.log(e.name));
   await host.call("storage.delete", 3).catch((e) => console.log(e.name));
 } };"#;
     let ran = run(&[

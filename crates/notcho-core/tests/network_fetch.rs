@@ -8,7 +8,8 @@ use std::time::{Duration, SystemTime};
 use notcho_core::clock::VirtualClock;
 use notcho_core::network::{
     Caller, Exchange, FetchRequest, FetchResponse, Fetcher, Finished, HttpError, HttpRequest,
-    HttpResponse, MAX_CONCURRENT, MAX_REDIRECTS, MemoryHttpClient, Scope, TOTAL_TIMEOUT,
+    HttpResponse, MAX_CONCURRENT, MAX_REDIRECTS, MAX_WAITING, MemoryHttpClient, Scope,
+    TOTAL_TIMEOUT,
 };
 use notcho_core::permissions::Permissions;
 use notcho_protocol::bridge::{HostError, HostErrorName};
@@ -767,6 +768,31 @@ fn each_plugin_has_its_own_four_slots() {
     s.fetch_as(&other, 9, get("https://api.example.com/other"))
         .unwrap();
     assert_eq!(s.sent().len(), 5);
+}
+
+#[test]
+fn at_most_64_fetches_wait_per_plugin() {
+    assert_eq!(MAX_WAITING, 64);
+    let mut s = setup();
+    let other = manifest(OTHER, &["network"], &["api.example.com"]);
+    let all = u64::try_from(MAX_CONCURRENT + MAX_WAITING).unwrap();
+    for tag in 0..all {
+        s.fetch(tag, get("https://api.example.com/")).unwrap();
+    }
+    let refused = s.fetch(all, get("https://api.example.com/")).unwrap_err();
+    assert_eq!(refused.name, HostErrorName::TypeError);
+    assert_eq!(
+        refused.message,
+        "too many fetches: at most 4 run and 64 wait at once"
+    );
+    // Another plugin's queue is its own.
+    for tag in 0..all {
+        s.fetch_as(&other, tag, get("https://api.example.com/other"))
+            .unwrap();
+    }
+    // A waiting fetch that starts frees its place.
+    s.answer(0, Ok(response(200, &[], b"")));
+    s.fetch(all + 1, get("https://api.example.com/")).unwrap();
 }
 
 #[test]

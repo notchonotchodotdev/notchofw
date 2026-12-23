@@ -11,13 +11,15 @@ use std::time::{Duration, SystemTime};
 use notcho_core::actor::{Core, Input, Logic, Mailbox, Ports, Rejected};
 use notcho_core::clock::{Clock, SystemClock, VirtualClock};
 use notcho_core::host::{HostCall, HostNotice, RecordingHost, Severity, Url};
-use notcho_core::lifecycle::{PluginEvent, Sent};
+use notcho_core::lifecycle::{Job, PluginEvent, Sent};
 use notcho_core::log::{CapturingLogger, Level};
+use notcho_core::sandbox::{JobError, Outbound};
 use notcho_core::scheduler::{ClockScheduler, Scheduler, TimerId};
 use notcho_protocol::event::{
     HostEvent, Key, KeyEvent, Modifiers, PointerEvent, PointerKind, SystemEvent,
 };
 use notcho_protocol::geometry::{DisplayId, Point};
+use serde_json::json;
 
 const WAIT: Duration = Duration::from_secs(5);
 
@@ -505,4 +507,183 @@ fn a_plugin_event_posted_from_a_sandbox_thread_arrives_as_an_input() {
     drop(core);
     posts.post(loaded("later")); // gone: ignored
     assert!(seen.try_recv().is_err());
+}
+
+// ---- Plugins' share of the inbox (spec §5.1) ------------------------------------------------------
+
+/// A core of `capacity` whose actor is blocked in an F3 until `open` sends, and its mailbox.
+fn blocked_with_mailbox(capacity: usize) -> (Core, Mailbox, Receiver<Input>, Sender<()>) {
+    let (seen_tx, seen) = mpsc::channel();
+    let (open, gate) = mpsc::channel();
+    let mailbox = Arc::new(OnceLock::new());
+    let clock = Arc::new(VirtualClock::new(SystemTime::UNIX_EPOCH));
+    let core = Core::start(
+        {
+            let mailbox = mailbox.clone();
+            let mut gate = Some(gate);
+            move |posts: &Mailbox| {
+                mailbox.get_or_init(|| posts.clone());
+                Echo {
+                    seen: seen_tx.clone(),
+                    gate: gate.take(),
+                }
+            }
+        },
+        Ports::all(Arc::new(RecordingHost::new())),
+        Arc::new(ClockScheduler::new(clock.clone())),
+        clock,
+        Arc::new(CapturingLogger::new(Level::Debug)),
+        capacity,
+    );
+    core.send(key(3)).unwrap();
+    assert_eq!(next(&seen), Input::Host(key(3)), "the actor is now blocked");
+    let posts = mailbox.get().unwrap().clone();
+    (core, posts, seen, open)
+}
+
+fn event(plugin: &str, generation: u32, sent: Sent) -> PluginEvent {
+    PluginEvent {
+        plugin: plugin.to_owned(),
+        generation,
+        sent,
+    }
+}
+
+fn render(plugin: &str, generation: u32, frame: serde_json::Value) -> PluginEvent {
+    event(plugin, generation, Sent::Outbound(Outbound::Render(frame)))
+}
+
+fn threw(plugin: &str, n: usize) -> PluginEvent {
+    let error = JobError::Threw(format!("Error: {n}"));
+    event(plugin, 1, Sent::Outbound(Outbound::Failed(error)))
+}
+
+/// Unblocks the actor, stops the core and returns what it handled after the F3.
+fn handled(core: &Core, seen: &Receiver<Input>, open: &Sender<()>) -> Vec<Input> {
+    open.send(()).unwrap();
+    stop(core);
+    seen.try_iter().collect()
+}
+
+#[test]
+fn a_plugins_queued_renders_merge_newest_slots_first() {
+    let (core, posts, seen, open) = blocked_with_mailbox(4);
+    posts.post(loaded("a"));
+    posts.post(render(
+        "a",
+        1,
+        json!({ "revision": 1, "slots": { "x": 1, "y": 1 } }),
+    ));
+    posts.post(render(
+        "a",
+        1,
+        json!({ "revision": 2, "slots": { "y": 2, "z": null } }),
+    ));
+    posts.post(render(
+        "a",
+        2,
+        json!({ "revision": 1, "slots": { "x": 3 } }),
+    ));
+    posts.post(render(
+        "b",
+        1,
+        json!({ "revision": 7, "slots": { "x": 4 } }),
+    ));
+    posts.post(render(
+        "a",
+        1,
+        json!({ "revision": 3, "slots": { "x": 5 } }),
+    ));
+    assert_eq!(
+        handled(&core, &seen, &open),
+        [
+            loaded("a"),
+            render(
+                "a",
+                1,
+                json!({ "revision": 3, "slots": { "x": 5, "y": 2, "z": null } })
+            ),
+            render("a", 2, json!({ "revision": 1, "slots": { "x": 3 } })),
+            render("b", 1, json!({ "revision": 7, "slots": { "x": 4 } })),
+        ]
+        .map(Input::Plugin)
+    );
+}
+
+#[test]
+fn a_render_that_cannot_merge_replaces_the_queued_one() {
+    let (core, posts, seen, open) = blocked_with_mailbox(4);
+    posts.post(render(
+        "a",
+        1,
+        json!({ "revision": 1, "slots": { "x": 1 } }),
+    ));
+    posts.post(render("a", 1, json!(42)));
+    posts.post(render("b", 1, json!({ "revision": 1, "slots": [] })));
+    posts.post(render(
+        "b",
+        1,
+        json!({ "revision": 2, "slots": { "x": 1 } }),
+    ));
+    assert_eq!(
+        handled(&core, &seen, &open),
+        [
+            render("a", 1, json!(42)),
+            render("b", 1, json!({ "revision": 2, "slots": { "x": 1 } })),
+        ]
+        .map(Input::Plugin)
+    );
+}
+
+#[test]
+fn past_16_queued_errors_a_plugins_throws_are_dropped_but_not_its_strikes_or_crashes() {
+    let (core, posts, seen, open) = blocked_with_mailbox(4);
+    for n in 0..20 {
+        posts.post(threw("a", n));
+    }
+    let failed = |error| event("a", 1, Sent::Outbound(Outbound::Failed(error)));
+    posts.post(failed(JobError::Interrupted));
+    posts.post(failed(JobError::OutOfMemory));
+    posts.post(threw("b", 0));
+    let mut want: Vec<_> = (0..16).map(|n| threw("a", n)).collect();
+    want.extend([
+        failed(JobError::Interrupted),
+        failed(JobError::OutOfMemory),
+        threw("b", 0),
+    ]);
+    assert_eq!(
+        handled(&core, &seen, &open),
+        want.into_iter().map(Input::Plugin).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn plugin_events_never_crowd_out_host_events_and_answers_are_never_dropped() {
+    let (core, posts, seen, open) = blocked_with_mailbox(1);
+    let answered = |n: u64| event("a", 1, Sent::Answered(Job::Dispatch, Ok(json!(n))));
+    for n in 0..10 {
+        posts.post(answered(n));
+    }
+    core.send(key(40)).unwrap();
+    assert_eq!(core.send(key(41)), Err(Rejected::Full));
+    for n in 10..12 {
+        posts.post(answered(n));
+    }
+    let mut want: Vec<_> = (0..10).map(|n| Input::Plugin(answered(n))).collect();
+    want.push(Input::Host(key(40)));
+    want.extend((10..12).map(|n| Input::Plugin(answered(n))));
+    assert_eq!(handled(&core, &seen, &open), want);
+}
+
+#[test]
+fn a_move_coalesces_into_the_last_host_event_behind_plugin_events() {
+    let (core, posts, seen, open) = blocked_with_mailbox(1);
+    core.send(moved("a", 1.0)).unwrap();
+    posts.post(loaded("a"));
+    core.send(moved("a", 2.0)).unwrap();
+    assert_eq!(core.send(moved("b", 3.0)), Err(Rejected::Full));
+    assert_eq!(
+        handled(&core, &seen, &open),
+        [Input::Host(moved("a", 2.0)), Input::Plugin(loaded("a"))]
+    );
 }

@@ -1,4 +1,8 @@
 //! The core's inbox: a bounded queue that host threads send to and the actor thread waits on.
+//! Host events are bounded by the capacity; plugins' events have bounds of their own (spec
+//! §5.1), so a plugin can't crowd host events out: a plugin's queued renders merge, its queued
+//! throws are capped, and what answers the core (loads, call answers, fetch exchanges, strikes,
+//! crashes, host calls the sandbox already bounds) always gets in.
 
 use std::collections::VecDeque;
 use std::sync::PoisonError;
@@ -10,9 +14,14 @@ use loom::sync::{Condvar, Mutex, MutexGuard};
 use std::sync::{Condvar, Mutex, MutexGuard};
 
 use notcho_protocol::event::{HostEvent, PointerEvent, PointerKind};
+use serde_json::Value as Json;
 
 use crate::actor::Rejected;
-use crate::lifecycle::PluginEvent;
+use crate::lifecycle::{PluginEvent, Sent};
+use crate::sandbox::{JobError, Outbound};
+
+/// At most this many of a plugin's throws wait in the inbox; more are dropped.
+const QUEUED_THROWS: usize = 16;
 
 /// What the actor's inbox carries: the host's events and what plugin sandboxes send.
 #[derive(Debug, Clone, PartialEq)]
@@ -24,6 +33,8 @@ pub(crate) enum Message {
 struct State {
     queue: VecDeque<Message>,
     open: bool,
+    /// How many of `queue` are host events.
+    host: usize,
 }
 
 pub(crate) struct Inbox {
@@ -38,6 +49,7 @@ impl Inbox {
             state: Mutex::new(State {
                 queue: VecDeque::new(),
                 open: true,
+                host: 0,
             }),
             ready: Condvar::new(),
             capacity,
@@ -48,24 +60,38 @@ impl Inbox {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Queues `event`. A pointer move replaces a move for the same display at the back of the
-    /// queue, so moves never fill it.
+    /// Queues `event`. A pointer move replaces a move for the same display that is the last host
+    /// event queued, so moves never fill the inbox; a host event past the capacity is refused. A
+    /// plugin's event never is (it may be merged or dropped, see the module docs).
     pub(crate) fn send(&self, event: Message) -> Result<(), Rejected> {
         let mut state = self.state();
         if !state.open {
             return Err(Rejected::ShutDown);
         }
-        if let Some(display) = move_display(&event)
-            && let Some(last) = state.queue.back_mut()
-            && move_display(last) == Some(display)
-        {
-            *last = event;
-            return Ok(());
+        match event {
+            Message::Host(host) => {
+                if let Some(display) = move_display(&host)
+                    && let Some(Message::Host(last)) = state
+                        .queue
+                        .iter_mut()
+                        .rfind(|m| matches!(m, Message::Host(_)))
+                    && move_display(last) == Some(display)
+                {
+                    *last = host;
+                    return Ok(());
+                }
+                if state.host >= self.capacity {
+                    return Err(Rejected::Full);
+                }
+                state.host += 1;
+                state.queue.push_back(Message::Host(host));
+            }
+            Message::Plugin(event) => {
+                if !admit(&mut state.queue, event) {
+                    return Ok(());
+                }
+            }
         }
-        if state.queue.len() >= self.capacity {
-            return Err(Rejected::Full);
-        }
-        state.queue.push_back(event);
         drop(state);
         self.ready.notify_one();
         Ok(())
@@ -82,6 +108,7 @@ impl Inbox {
         let mut state = self.state();
         state.open = false;
         state.queue.clear();
+        state.host = 0;
     }
 
     /// Waits for a message, for the inbox to close, or until `time_left` says a timer is due:
@@ -105,18 +132,80 @@ impl Inbox {
             };
         }
         let message = state.queue.pop_front();
+        if let Some(Message::Host(_)) = message {
+            state.host -= 1;
+        }
         (message, !state.open && state.queue.is_empty())
     }
 }
 
-fn move_display(event: &Message) -> Option<&str> {
+fn move_display(event: &HostEvent) -> Option<&str> {
     match event {
-        Message::Host(HostEvent::Pointer(PointerEvent {
+        HostEvent::Pointer(PointerEvent {
             display,
             kind: PointerKind::Move(_),
-        })) => Some(display.as_str()),
+        }) => Some(display.as_str()),
         _ => None,
     }
+}
+
+/// Queues a plugin's `event`, unless it merges into a queued one or is a throw past
+/// [`QUEUED_THROWS`]. Returns whether it was queued.
+fn admit(queue: &mut VecDeque<Message>, mut event: PluginEvent) -> bool {
+    let PluginEvent {
+        plugin,
+        generation,
+        sent,
+    } = &mut event;
+    let same_plugin =
+        |queued: &PluginEvent| queued.plugin == *plugin && queued.generation == *generation;
+    match sent {
+        Sent::Outbound(Outbound::Render(newer)) => {
+            let queued = queue.iter_mut().find_map(|m| match m {
+                Message::Plugin(queued) if same_plugin(queued) => match &mut queued.sent {
+                    Sent::Outbound(Outbound::Render(frame)) => Some(frame),
+                    _ => None,
+                },
+                _ => None,
+            });
+            if let Some(queued) = queued {
+                merge(queued, newer.take());
+                return false;
+            }
+        }
+        Sent::Outbound(Outbound::Failed(JobError::Threw(_))) => {
+            let throws = queue
+                .iter()
+                .filter(|m| {
+                    matches!(m, Message::Plugin(queued) if same_plugin(queued)
+                        && matches!(queued.sent, Sent::Outbound(Outbound::Failed(JobError::Threw(_)))))
+                })
+                .count();
+            if throws >= QUEUED_THROWS {
+                return false;
+            }
+        }
+        _ => {}
+    }
+    queue.push_back(Message::Plugin(event));
+    true
+}
+
+/// Merges `newer` into the queued frame `older`: a slot left out of a frame is unchanged (spec
+/// §10.1), so `newer`'s slots go over `older`'s. A frame that isn't an object with a `slots`
+/// object (which the core refuses anyway) replaces the other whole.
+// shortcut: two partial frames under 256 KB each can merge into one over it, which the core then
+// refuses; only while the inbox is backed up. Cap the merge by size if that shows up in practice.
+fn merge(older: &mut Json, mut newer: Json) {
+    if let (Some(Json::Object(slots)), Some(Json::Object(newer_slots))) = (
+        older.get_mut("slots").map(Json::take),
+        newer.get_mut("slots"),
+    ) {
+        let mut merged = slots;
+        merged.append(newer_slots);
+        *newer_slots = merged;
+    }
+    *older = newer;
 }
 
 /// Every interleaving of two producers and one consumer (spec §5.1). Run by `bun run test`, or

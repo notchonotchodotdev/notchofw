@@ -8,7 +8,9 @@ use std::rc::Rc;
 
 use notcho_protocol::bridge::{HostApi, HostError};
 use notcho_protocol::event::RequestId;
+use notcho_protocol::frame::MAX_FRAME_BYTES;
 use notcho_protocol::permission::Permission;
+use notcho_protocol::wire::MAX_MESSAGE_BYTES;
 use rquickjs::{Array, Ctx, Exception, Function, Object, Persistent, Promise, Value};
 use serde_json::Value as Json;
 
@@ -19,6 +21,10 @@ struct Waiting {
     resolve: Persistent<Function<'static>>,
     reject: Persistent<Function<'static>>,
 }
+
+/// At most this many host calls can wait for their replies per plugin, which bounds what a plugin
+/// can queue in the core's inbox (spec §13.2).
+const MAX_WAITING: usize = 256;
 
 /// One plugin's side of the bridge.
 pub struct Bridge {
@@ -56,7 +62,7 @@ impl Bridge {
         };
         let bridge = Rc::clone(self);
         let render = move |ctx: Ctx<'js>, frame: Value<'js>| -> rquickjs::Result<()> {
-            let frame = snapshot(&ctx, frame, "render")?;
+            let frame = snapshot(&ctx, frame, "render", MAX_FRAME_BYTES)?;
             bridge.send(Outbound::Render(frame));
             Ok(())
         };
@@ -113,7 +119,13 @@ impl Bridge {
             )?
             .throw());
         }
-        let args = snapshot(ctx, args, &name)?;
+        if self.waiting.borrow().len() >= MAX_WAITING {
+            return Err(Exception::throw_range(
+                ctx,
+                "at most 256 host calls can wait at once",
+            ));
+        }
+        let args = snapshot(ctx, args, &name, MAX_MESSAGE_BYTES)?;
         let (promise, resolve, reject) = ctx.promise()?;
         let id = RequestId(self.last_id.get() + 1);
         self.last_id.set(id.0);
@@ -172,9 +184,15 @@ impl Bridge {
 }
 
 /// `value` as JSON, read once. Throws a `TypeError` for what JSON can't hold (`undefined`, a
-/// function, a symbol, more than 128 levels of nesting); `JSON.stringify` itself throws for a
-/// cycle or a BigInt.
-pub fn snapshot<'js>(ctx: &Ctx<'js>, value: Value<'js>, what: &str) -> rquickjs::Result<Json> {
+/// function, a symbol, more than 128 levels of nesting) and for JSON over `limit` bytes, which
+/// the core would refuse anyway, before it leaves the plugin's heap; `JSON.stringify` itself
+/// throws for a cycle or a BigInt.
+pub fn snapshot<'js>(
+    ctx: &Ctx<'js>,
+    value: Value<'js>,
+    what: &str,
+    limit: usize,
+) -> rquickjs::Result<Json> {
     let not_json = || {
         Exception::throw_type(
             ctx,
@@ -182,7 +200,15 @@ pub fn snapshot<'js>(ctx: &Ctx<'js>, value: Value<'js>, what: &str) -> rquickjs:
         )
     };
     let text = ctx.json_stringify(value)?.ok_or_else(not_json)?;
-    serde_json::from_str(&text.to_string()?).map_err(|_| not_json())
+    let text = text.to_cstring()?; // In the heap still: nothing is copied out yet.
+    if text.len() > limit {
+        let bytes = text.len();
+        return Err(Exception::throw_type(
+            ctx,
+            &format!("{what} takes at most {limit} bytes of JSON, not {bytes}"),
+        ));
+    }
+    serde_json::from_slice(text.as_bytes()).map_err(|_| not_json())
 }
 
 /// The JSON of what a call returned. `undefined` and other values JSON can't hold read as `null`.
