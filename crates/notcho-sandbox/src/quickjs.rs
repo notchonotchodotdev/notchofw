@@ -112,6 +112,15 @@ const ALLOWED_GLOBALS: &[&str] = &[
     "structuredClone",
 ];
 
+/// Heap limit per plugin (spec §13.2).
+const HEAP_LIMIT: usize = 64 * 1024 * 1024;
+
+/// JS stack limit per plugin (spec §13.2).
+const STACK_LIMIT: usize = 512 * 1024;
+
+/// How QuickJS reports a failed allocation when it can still allocate the error.
+const OUT_OF_MEMORY: &str = "InternalError: out of memory";
+
 /// Headroom over the 512 KB JS stack for native and Rust frames (ADR 0005).
 const THREAD_STACK: usize = 2 * 1024 * 1024;
 
@@ -156,17 +165,19 @@ impl Sandbox for QuickJsSandbox {
 
 /// The plugin thread: loads the bundle, then answers jobs until the handle drops.
 fn serve(bundle: &str, loaded: Done, inbox: &mpsc::Receiver<Job>) {
-    let (plugin, outcome) = match Plugin::load(bundle) {
+    let (mut plugin, outcome) = match Plugin::load(bundle) {
         Ok(plugin) => (Some(plugin), Ok(())),
         Err(error) => (None, Err(error)),
     };
     loaded(outcome);
     for (method, done) in inbox {
-        done(
-            plugin
-                .as_ref()
-                .map_or(Err(JobError::Crashed), |live| live.call(&method)),
-        );
+        let outcome = plugin
+            .as_ref()
+            .map_or(Err(JobError::Crashed), |live| live.call(&method));
+        if outcome.as_ref().is_err_and(JobError::stops_sandbox) {
+            plugin = None; // Frees the heap now, not when the handle drops.
+        }
+        done(outcome);
     }
 }
 
@@ -179,10 +190,12 @@ struct Plugin {
 
 impl Plugin {
     fn load(bundle: &str) -> Result<Self, JobError> {
-        let runtime = Runtime::new().map_err(|_| JobError::Crashed)?;
+        let runtime = Runtime::new().map_err(|_| JobError::OutOfMemory)?;
+        runtime.set_memory_limit(HEAP_LIMIT);
+        runtime.set_max_stack_size(STACK_LIMIT);
         let bytecode = compile(&runtime, bundle)?;
         let context =
-            Context::custom::<SandboxIntrinsics>(&runtime).map_err(|_| JobError::Crashed)?;
+            Context::custom::<SandboxIntrinsics>(&runtime).map_err(|_| JobError::OutOfMemory)?;
         let definition = context.with(|ctx| {
             restrict_globals(&ctx).map_err(|_| threw(&ctx))?;
             // SAFETY: `compile` just wrote these bytes in this runtime; bytecode from a package or
@@ -258,7 +271,7 @@ fn restrict_globals(ctx: &Ctx<'_>) -> rquickjs::Result<()> {
 /// Compiles `bundle` to module bytecode in a throwaway context that has a compiler. Plugin code
 /// never runs there (ADR 0005).
 fn compile(runtime: &Runtime, bundle: &str) -> Result<Vec<u8>, JobError> {
-    let compiler = Context::full(runtime).map_err(|_| JobError::Crashed)?;
+    let compiler = Context::full(runtime).map_err(|_| JobError::OutOfMemory)?;
     compiler.with(|ctx| {
         Module::declare(ctx.clone(), BUNDLE, bundle)
             .and_then(|module| module.write(rquickjs::WriteOptions::default()))
@@ -269,17 +282,28 @@ fn compile(runtime: &Runtime, bundle: &str) -> Result<Vec<u8>, JobError> {
 /// Runs the microtasks queued so far.
 fn drain(ctx: &Ctx<'_>) -> Result<(), JobError> {
     ctx.drain_jobs().map_err(|failed| {
-        JobError::Threw(
-            failed
-                .into_value(ctx)
-                .map_or_else(|_| describe(&ctx.catch()), |v| describe(&v)),
-        )
+        let exception = failed
+            .into_value(ctx)
+            .expect("only this context runs jobs, so its error is still kept");
+        failure(&exception)
     })
 }
 
-/// Takes the pending exception as a [`JobError::Threw`].
+/// Takes the pending exception as a [`JobError`].
 fn threw(ctx: &Ctx<'_>) -> JobError {
-    JobError::Threw(describe(&ctx.catch()))
+    failure(&ctx.catch())
+}
+
+/// What an uncaught `exception` means.
+fn failure(exception: &Value<'_>) -> JobError {
+    // QuickJS throws null when it can't even allocate the error (ADR 0005).
+    if exception.is_null() {
+        return JobError::OutOfMemory;
+    }
+    match describe(exception) {
+        text if text == OUT_OF_MEMORY => JobError::OutOfMemory,
+        text => JobError::Threw(text),
+    }
 }
 
 /// The exception as `String(value)` would show it.

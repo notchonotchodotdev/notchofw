@@ -7,3 +7,8 @@ edition = "2024"
 version = "0.0.0"
 license = "MIT OR Apache-2.0"
 publish = false
+
+# Unoptimised, QuickJS's interpreter frames are about ten times larger, so debug builds would hit
+# the 512 KB JS stack limit (spec §13.2) at a tenth of the shipped depth. Tests should see the real one.
+[profile.dev.package.rquickjs-sys]
+opt-level = 3

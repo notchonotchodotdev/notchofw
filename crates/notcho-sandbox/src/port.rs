@@ -29,6 +29,18 @@ pub enum JobError {
     NotAPluginDefinition,
     /// The bundle's top-level `await` was still waiting when its load job ended.
     Unsettled,
-    /// The sandbox stopped earlier (its load failed) and runs nothing more. Start a new one.
+    /// The heap ran out (64 MB). The sandbox has stopped and its memory is freed.
+    OutOfMemory,
+    /// The sandbox stopped earlier (its load failed, or it ran out of memory) and runs nothing
+    /// more. Start a new one.
     Crashed,
+}
+
+impl JobError {
+    /// Whether this error stops the sandbox for good. Running out of memory does: the plugin
+    /// restarts with a fresh heap rather than run on with a full one (ADR 0005).
+    #[must_use]
+    pub fn stops_sandbox(&self) -> bool {
+        *self == Self::OutOfMemory
+    }
 }

@@ -13,7 +13,7 @@ const PLUGIN: &str = "export default { onLoad() {} };";
 
 // ---- Contract suite (Liskov): the real engine and the fake behave alike -------------------------
 
-/// `engine` must load the first bundle it starts and fail to load the second.
+/// `engine` must load `good`, whose `grow` method runs out of memory, and fail to load `bad`.
 fn contract(engine: &dyn ScriptEngine, good: &str, bad: &str) {
     let (plugin, loaded) = load(engine, good);
     assert_eq!(loaded, Ok(()));
@@ -32,7 +32,11 @@ fn contract(engine: &dyn ScriptEngine, good: &str, bad: &str) {
     let answers: Vec<_> = rx.iter().collect();
     assert_eq!(answers, (0..5).map(|i| (i, Ok(()))).collect::<Vec<_>>());
 
-    // A failed load stops the sandbox for good.
+    // Running out of memory stops the sandbox for good.
+    assert_eq!(call(&*plugin, "grow"), Err(JobError::OutOfMemory));
+    assert_eq!(call(&*plugin, "onLoad"), Err(JobError::Crashed));
+
+    // So does a failed load.
     let (broken, loaded) = load(engine, bad);
     assert!(loaded.is_err());
     assert_eq!(call(&*broken, "onLoad"), Err(JobError::Crashed));
@@ -43,18 +47,21 @@ fn contract(engine: &dyn ScriptEngine, good: &str, bad: &str) {
 fn quickjs_passes_the_contract() {
     contract(
         &QuickJsEngine::new(),
-        PLUGIN,
+        "export default { onLoad() {}, grow() { globalThis.keep = 'x'.repeat(1e8); } };",
         "export const notDefault = 1;",
     );
 }
 
 #[test]
 fn fake_passes_the_contract() {
-    let engine = FakeEngine::new(iter::repeat_n(Ok(()), 7).chain([Err(JobError::NoDefaultExport)]));
+    let engine = FakeEngine::new(
+        iter::repeat_n(Ok(()), 7)
+            .chain([Err(JobError::OutOfMemory), Err(JobError::NoDefaultExport)]),
+    );
     contract(&engine, "good", "bad");
     assert_eq!(
         engine.jobs().len(),
-        8,
+        9,
         "calls to a stopped sandbox never reach the script"
     );
 }

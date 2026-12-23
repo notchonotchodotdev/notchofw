@@ -1,5 +1,6 @@
 //! The scripted fake engine (spec §3.2): answers every job at once with the next scripted outcome.
 
+use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -55,22 +56,25 @@ impl ScriptEngine for FakeEngine {
         loaded(outcome);
         Box::new(FakeSandbox {
             engine: self.clone(),
-            stopped,
+            stopped: Cell::new(stopped),
         })
     }
 }
 
 struct FakeSandbox {
     engine: FakeEngine,
-    stopped: bool,
+    stopped: Cell<bool>,
 }
 
 impl Sandbox for FakeSandbox {
     fn call(&self, method: String, done: Done) {
-        if self.stopped {
+        if self.stopped.get() {
             return done(Err(JobError::Crashed));
         }
-        done(self.engine.answer(FakeJob::Call(method)));
+        let outcome = self.engine.answer(FakeJob::Call(method));
+        self.stopped
+            .set(outcome.as_ref().is_err_and(JobError::stops_sandbox));
+        done(outcome);
     }
 }
 
