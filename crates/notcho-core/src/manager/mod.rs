@@ -90,6 +90,8 @@ pub struct Manager {
     restarting: BTreeSet<String>,
     /// The manifest each plugin last started from.
     manifests: BTreeMap<String, Manifest>,
+    /// Armed for the earliest unanswered install prompt's deadline.
+    prompt_timer: Option<TimerId>,
 }
 
 impl Manager {
@@ -112,6 +114,7 @@ impl Manager {
             logger,
             restarting: BTreeSet::new(),
             manifests: BTreeMap::new(),
+            prompt_timer: None,
         }
     }
 
@@ -135,17 +138,31 @@ impl Manager {
     }
 
     /// Asks to install the package in `file` (see [`Installer::install`]); refused while its
-    /// plugin is being uninstalled. [`Self::decide`] completes it.
+    /// plugin is being uninstalled. [`Self::decide`] completes it; an unanswered prompt is
+    /// cancelled after [`crate::installer::PROMPT_TIMEOUT`].
     pub fn install(
         &mut self,
         file: &mut dyn Read,
         permissions: &Permissions,
         now: Duration,
+        timers: &dyn Scheduler,
     ) -> Result<(), InstallError> {
         let uninstaller = &self.uninstaller;
         let uninstalling = |plugin: &str| uninstaller.is_uninstalling(plugin);
         self.installer
-            .install(file, permissions, &uninstalling, now)
+            .install(file, permissions, &uninstalling, now)?;
+        self.arm_prompt_timer(now, timers);
+        Ok(())
+    }
+
+    /// Arms a timer for the earliest prompt deadline unless one is armed. Prompts all wait as
+    /// long, so later ones are due later; one answered or cancelled first just finds none due.
+    fn arm_prompt_timer(&mut self, now: Duration, timers: &dyn Scheduler) {
+        if self.prompt_timer.is_none()
+            && let Some(deadline) = self.installer.deadline()
+        {
+            self.prompt_timer = Some(timers.set_timeout(deadline.saturating_sub(now)));
+        }
     }
 
     /// For what changes nothing installed: UI events, clipboard answers, did-wake. Starting and
@@ -202,7 +219,10 @@ impl Manager {
         now: Duration,
         timers: &dyn Scheduler,
     ) -> Result<(Installed, Vec<Effect>), ManagerError> {
-        let installed = self.installer.decide(decision, permissions, now)?;
+        let installed = self.installer.decide(decision, permissions, now);
+        // Deciding asks the next install of the same plugin that waited, if any.
+        self.arm_prompt_timer(now, timers);
+        let installed = installed?;
         let id = installed.plugin.as_str();
         let enabled = self.registry.add(id, installed.granted.clone())?.enabled;
         let mut effects = Vec::new();
@@ -248,13 +268,21 @@ impl Manager {
         self.settle(effects, permissions, timers)
     }
 
-    /// Handles `timer` if it is the lifecycle's or a service's it drives; `None` if it isn't.
+    /// Handles `timer` if it is the install prompts', the lifecycle's or a service's it drives;
+    /// `None` if it isn't.
     pub fn on_timer(
         &mut self,
         timer: TimerId,
         permissions: &mut Permissions,
+        now: Duration,
         timers: &dyn Scheduler,
     ) -> Option<Vec<Effect>> {
+        if self.prompt_timer == Some(timer) {
+            self.prompt_timer = None;
+            self.installer.expire(now);
+            self.arm_prompt_timer(now, timers);
+            return Some(Vec::new());
+        }
         let effects = self.lifecycle.on_timer(timer, timers)?;
         Some(self.settle(effects, permissions, timers))
     }

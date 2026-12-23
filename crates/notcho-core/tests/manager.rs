@@ -9,7 +9,9 @@ use std::time::{Duration, SystemTime};
 
 use notcho_core::clock::{Clock, VirtualClock};
 use notcho_core::host::{HostCall, HostNotice, RecordingHost, Severity};
-use notcho_core::installer::{Code, InstallError, Installer, MemoryPluginFiles, PluginFiles};
+use notcho_core::installer::{
+    Code, InstallError, Installer, MemoryPluginFiles, PROMPT_TIMEOUT, PluginFiles,
+};
 use notcho_core::kv::{Entries, KvError, KvStore, MemoryKvStore};
 use notcho_core::lifecycle::{BACKOFF, Effect, Lifecycle, PluginEvent, UNLOAD_TIMEOUT};
 use notcho_core::log::{CapturingLogger, Level};
@@ -268,9 +270,10 @@ impl Rig {
         self.timers.fire_due(&mut |id| due.push(id));
         let mut effects = Vec::new();
         for id in due {
+            let now = self.clock.monotonic();
             let handled = self
                 .manager
-                .on_timer(id, &mut self.permissions, &*self.timers);
+                .on_timer(id, &mut self.permissions, now, &*self.timers);
             effects.extend(handled.expect("every timer is the lifecycle's"));
         }
         effects.extend(self.pump());
@@ -310,7 +313,8 @@ impl Rig {
     fn try_ask(&mut self, manifest: &Json) -> Result<(), InstallError> {
         let now = self.clock.monotonic();
         let file = &mut Cursor::new(zip(manifest));
-        self.manager.install(file, &self.permissions, now)
+        self.manager
+            .install(file, &self.permissions, now, &*self.timers)
     }
 
     fn decide(
@@ -1007,12 +1011,41 @@ fn a_registry_that_cannot_forget_the_plugin_logs_it_and_load_drops_it_later() {
 }
 
 #[test]
+fn an_unanswered_install_prompt_is_cancelled_at_its_deadline() {
+    let mut rig = rig(&[], []);
+    let request = rig.ask(&manifest(ID, "1.0.0", &[]));
+    assert_eq!(rig.advance(PROMPT_TIMEOUT - Duration::from_millis(1)), []);
+    assert_eq!(rig.dismissed(), []);
+    assert_eq!(rig.advance(Duration::from_millis(1)), []);
+    assert_eq!(rig.dismissed(), [request]);
+    assert!(rig.decide(request, &[]).is_err(), "too late");
+}
+
+#[test]
+fn each_prompt_times_out_at_its_own_deadline_and_an_answered_one_never() {
+    let mut rig = rig(&[], []);
+    let half = PROMPT_TIMEOUT / 2;
+    let answered = rig.ask(&manifest(ID, "1.0.0", &[]));
+    rig.advance(half);
+    let first = rig.ask(&manifest(OTHER, "1.0.0", &[]));
+    rig.decide(answered, &[]).unwrap();
+    rig.advance(half);
+    assert_eq!(rig.dismissed(), [], "the answered one is gone");
+    let second = rig.ask(&manifest("com.example.third", "1.0.0", &[]));
+    rig.advance(half);
+    assert_eq!(rig.dismissed(), [first]);
+    rig.advance(half);
+    assert_eq!(rig.dismissed(), [first, second]);
+    assert_eq!(rig.timers.next_deadline(), None, "nothing left to wait for");
+}
+
+#[test]
 fn unknown_timers_are_not_the_managers() {
     let mut rig = rig(&[], []);
     let timer = rig.timers.set_timeout(Duration::from_secs(1));
     assert_eq!(
         rig.manager
-            .on_timer(timer, &mut rig.permissions, &*rig.timers),
+            .on_timer(timer, &mut rig.permissions, Duration::ZERO, &*rig.timers),
         None
     );
 }

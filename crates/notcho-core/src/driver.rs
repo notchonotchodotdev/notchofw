@@ -26,7 +26,7 @@ use crate::manager::Manager;
 use crate::permissions::Permissions;
 use crate::presentation::{self, Lifecycle as Call, Stage, Staged, Visible};
 use crate::scheduler::{Scheduler, TimerId};
-use crate::services::settings::{SettingsService, UserSettings};
+use crate::services::settings::{Setting, SettingsService, UserSettings};
 use crate::state::{Context, Event, Notch, Notches, notch_displays};
 
 pub struct Driver {
@@ -79,7 +79,6 @@ impl Driver {
         }
         effects.extend(manager.launch(&mut permissions, timers));
         let mut stage = Stage::default();
-        // shortcut: read once at start; a live Settings change waits on the settings route (NOT-145).
         stage.set_user_order(settings.current().priority_order.clone());
         let mut driver = Self {
             manager,
@@ -164,7 +163,10 @@ impl Driver {
     fn timer(&mut self, timer: TimerId, timers: &dyn Scheduler) -> Vec<Effect> {
         if self.notches.armed(timer) {
             self.step(|notches, context| notches.fire(timer, context, timers));
-        } else if let Some(effects) = self.manager.on_timer(timer, &mut self.permissions, timers) {
+        } else if let Some(effects) =
+            self.manager
+                .on_timer(timer, &mut self.permissions, self.clock.monotonic(), timers)
+        {
             return effects;
         } else if let Some(staged) = self.stage.on_timer(timer, self.clock.monotonic()) {
             self.staged(staged, timers);
@@ -291,10 +293,35 @@ impl Driver {
     }
 
     /// Starts installing the package in `file`: the user is asked for its permissions, and the
-    /// install completes with their [`HostEvent::PermissionDecision`].
-    pub fn install(&mut self, file: &mut dyn Read) -> Result<(), InstallError> {
+    /// install completes with their [`HostEvent::PermissionDecision`], or is cancelled when the
+    /// prompt's deadline passes on `timers`, which must be the actor's scheduler.
+    pub fn install(
+        &mut self,
+        file: &mut dyn Read,
+        timers: &dyn Scheduler,
+    ) -> Result<(), InstallError> {
         let now = self.clock.monotonic();
-        self.manager.install(file, &self.permissions, now)
+        self.manager.install(file, &self.permissions, now, timers)
+    }
+
+    /// Applies a setting the user changed (NOT-145): it is checked and saved, and what the
+    /// notch shows follows at once. The compact width, appearance and full-screen hiding are read
+    /// as they are used; the priority order and display choice are kept, so they are applied here.
+    pub fn set(
+        &mut self,
+        setting: Setting,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<HostCall>, String> {
+        match self.settings.set(setting)? {
+            None => return Ok(Vec::new()),
+            Some(Setting::PriorityOrder(order)) => self.stage.set_user_order(order),
+            Some(Setting::Display(_)) => {
+                let displays = HostEvent::DisplaysChanged(self.displays.clone());
+                self.host_event(displays, timers);
+            }
+            Some(_) => {}
+        }
+        Ok(self.finish(timers))
     }
 
     fn primary(&self) -> Option<Notch> {

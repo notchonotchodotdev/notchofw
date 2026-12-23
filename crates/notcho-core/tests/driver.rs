@@ -10,7 +10,7 @@ use notcho_core::actor::{Input, Logic};
 use notcho_core::clock::VirtualClock;
 use notcho_core::driver::Driver;
 use notcho_core::host::{HostCall, RecordingHost};
-use notcho_core::installer::{Installer, MemoryPluginFiles, PluginFiles};
+use notcho_core::installer::{Installer, MemoryPluginFiles, PROMPT_TIMEOUT, PluginFiles};
 use notcho_core::kv::{Entries, KvStore, MemoryKvStore};
 use notcho_core::lifecycle::{Lifecycle, PluginEvent, Sent};
 use notcho_core::log::{CapturingLogger, Level};
@@ -20,8 +20,9 @@ use notcho_core::permissions::Permissions;
 use notcho_core::registry::Registry;
 use notcho_core::sandbox::{FakeEngine, FakeJob, JobError, Outbound};
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
-use notcho_core::services::settings::SettingsService;
+use notcho_core::services::settings::{Setting, SettingsService};
 use notcho_core::settings::{MemorySettingsRepo, SettingsRepo};
+use notcho_core::state::DisplayChoice;
 use notcho_protocol::bridge::{HostApi, Platform};
 use notcho_protocol::event::{
     Appearance, HostEvent, Key, KeyEvent, Modifiers, PointerEvent, PointerKind, RequestId,
@@ -399,6 +400,76 @@ fn the_user_s_priority_order_picks_the_compact_owner() {
     );
 }
 
+// ---- Settings changed at run time (T-807i) -----------------------------------------------------
+
+#[test]
+fn a_new_priority_order_picks_the_compact_owner_at_once() {
+    let mut rig = rig(&[(widget(A), true, &[]), (widget(B), true, &[])], &[]);
+    rig.call(B, 2, HostApi::NotchSetActive, json!(true));
+    rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    assert_eq!(rig.driver.stage().registry().compact_owner(), Some(A));
+    let timers = Arc::clone(&rig.timers);
+    let from = rig.jobs();
+    let order = Setting::PriorityOrder(vec![B.to_owned(), A.to_owned()]);
+    let calls = rig.driver.set(order, &*timers).unwrap();
+    assert_eq!(rig.driver.stage().registry().compact_owner(), Some(B));
+    let slots = |method: &str| {
+        let slot = |name: &str| hook(method, vec![json!(name)]);
+        [slot("compactLeading"), slot("compactTrailing")]
+    };
+    let [unmounts, mounts] = [slots("unmount"), slots("mount")];
+    assert_eq!(
+        rig.hooks_since(from),
+        [unmounts, mounts].concat(),
+        "A's slots, then B's"
+    );
+    assert_eq!(
+        states(&calls),
+        [],
+        "both are medium: the notch keeps its shape"
+    );
+}
+
+#[test]
+fn a_new_compact_width_redraws_the_notch_and_an_unchanged_or_invalid_one_does_nothing() {
+    let mut rig = rig(&[(widget(A), true, &[])], &[]);
+    rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    let timers = Arc::clone(&rig.timers);
+    let calls = rig
+        .driver
+        .set(Setting::CompactWidth(50.0), &*timers)
+        .unwrap();
+    let [frame] = states(&calls).try_into().unwrap();
+    assert_eq!(
+        frame.frame.width(),
+        206.0 + 100.0,
+        "capped at the user's width"
+    );
+    let same = rig.driver.set(Setting::CompactWidth(50.0), &*timers);
+    assert_eq!(same, Ok(Vec::new()));
+    assert!(
+        rig.driver
+            .set(Setting::CompactWidth(1.0), &*timers)
+            .is_err()
+    );
+}
+
+#[test]
+fn a_new_display_choice_lays_the_notches_out_again() {
+    let mut rig = rig(&[], &[]);
+    let bounds = Rect::new(1512.0, 0.0, 1920.0, 1080.0).unwrap();
+    let screen = DisplayId::new("screen").unwrap();
+    let external = DisplayInfo::new(screen.clone(), bounds, 1.0, None, 25.0, false).unwrap();
+    rig.send(HostEvent::DisplaysChanged(vec![laptop(), external]));
+    let timers = Arc::clone(&rig.timers);
+    let calls = rig
+        .driver
+        .set(Setting::Display(DisplayChoice::All), &*timers)
+        .unwrap();
+    let drawn: Vec<DisplayId> = states(&calls).into_iter().map(|f| f.display).collect();
+    assert_eq!(drawn, [screen], "a notch on the external display too");
+}
+
 // ---- Displays and state frames -----------------------------------------------------------------
 
 #[test]
@@ -741,8 +812,9 @@ fn zip(manifest: &Json) -> Vec<u8> {
 #[test]
 fn an_install_completes_with_the_user_s_decision_and_starts_the_plugin() {
     let mut rig = rig(&[], &[]);
+    let timers = Arc::clone(&rig.timers);
     rig.driver
-        .install(&mut Cursor::new(zip(&widget(A))))
+        .install(&mut Cursor::new(zip(&widget(A))), &*timers)
         .unwrap();
     let asked = rig.host.calls().into_iter().find_map(|c| match c {
         HostCall::Prompt(request) => Some(request.id),
@@ -763,6 +835,22 @@ fn an_install_completes_with_the_user_s_decision_and_starts_the_plugin() {
             .any(|r| r.message.contains("install not completed")),
         "{logged:?}"
     );
+}
+
+#[test]
+fn an_install_prompt_nobody_answers_is_dismissed_at_its_deadline() {
+    let mut rig = rig(&[], &[]);
+    let timers = Arc::clone(&rig.timers);
+    rig.driver
+        .install(&mut Cursor::new(zip(&widget(A))), &*timers)
+        .unwrap();
+    rig.advance(PROMPT_TIMEOUT);
+    let dismissed = rig
+        .host
+        .calls()
+        .into_iter()
+        .any(|c| matches!(c, HostCall::Dismiss(_)));
+    assert!(dismissed, "the prompt is taken down");
 }
 
 #[test]

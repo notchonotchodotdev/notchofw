@@ -150,6 +150,7 @@ impl App {
                 &mut Cursor::new(zip(version)),
                 &self.permissions,
                 Duration::ZERO,
+                &self.timers,
             )
             .unwrap();
         let request = self
