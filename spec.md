@@ -686,9 +686,9 @@ Errors:
 ### 11.5 Storage semantics
 
 - Before `onLoad`, the plugin's whole store snapshot (≤ 5 MB) is loaded into the sandbox, as the load info's `storage` (`{ values, quotaBytes }`, or `null` when the manifest doesn't declare `storage`, so every storage use throws `PermissionNotDeclaredError`). Reads are synchronous.
-- Writes update the snapshot immediately and are flushed to disk by the core, debounced by 250 ms, and always on unload.
+- Writes update the snapshot immediately and are flushed to disk by the core, debounced by 250 ms, and always on unload. The flush comes 250 ms after the first unsaved write, and later writes join it, so a busy plugin still reaches the disk that often. A flush that fails is retried once; if that fails too, the plugin's log gets the error, memory keeps the values, and the next write or the unload tries again. A corrupt store is backed up and starts empty, with a warning in the plugin's log; one that can't be read (I/O, a newer schema) fails the load, so nothing is flushed over it.
 - Values must be JSON-serialisable (no functions, cycles, `undefined` at top level, `BigInt`, NaN). Keys are 1–256 characters.
-- Exceeding the quota throws `StorageQuotaError` and leaves the stored value unchanged. An entry counts the UTF-8 bytes of its key plus those of its value as JSON; the SDK checks this before sending the write, and the core enforces the same count.
+- The quota is 5 MiB (5,242,880 bytes). Exceeding the quota throws `StorageQuotaError` and leaves the stored value unchanged. An entry counts the UTF-8 bytes of its key plus those of its value as JSON; the SDK checks this before sending the write, and the core enforces the same count (and the key length, in UTF-16 code units as JavaScript counts them), replying `TypeError` for a bad key or arguments.
 
 ### 11.6 Sandbox globals and types
 
