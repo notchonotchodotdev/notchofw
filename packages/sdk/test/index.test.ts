@@ -1,11 +1,12 @@
 import * as sdk from "@notcho/sdk";
 import { expect, it } from "vitest";
 
-it("exports the components, Fragment, hooks and stores from the package root", () => {
+it("exports the components, Fragment, hooks, stores and definePlugin from the package root", () => {
   expect(Object.keys(sdk).sort()).toEqual(
     [
       "Button",
       "DateText",
+      "definePlugin",
       "Divider",
       "Fragment",
       "Icon",

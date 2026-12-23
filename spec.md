@@ -624,6 +624,14 @@ interface PluginContext {
 }
 ```
 
+`definePlugin` returns the bundle's default export, which the host drives through the bridge (T-606) and which keeps the definition's `compactSize` and `expandedSize` for it to read:
+
+- `onLoad(host)` gives persisted stores the host's storage, runs the definition's `onLoad` (rejecting if it throws or takes over 5 s), then sends the first frame with every slot. `host` carries the context's `plugin`, `hostVersion` and `platform`, the `features` that `supports` reports, the load's `generation` (§11.8), `storage`, and `render(frame)`, which takes the plugin's `{ revision, slots }` (§10.1).
+- `onUnload()` unmounts every slot (running effect cleanups), then runs the definition's `onUnload`, rejecting if it throws or takes over 1 s. A render asked for before it is not sent.
+- `onExpand()` and `onCollapse()` call the definition's hooks; `dispatch(event)` runs a `UiEvent`'s handler and returns false for an unknown or dropped id (§10.3).
+
+A definition with no slots is valid but warned about. Calling `definePlugin` twice is an error: a bundle defines one plugin.
+
 ### 11.3 Host APIs
 
 All durations are in milliseconds. All dates are epoch milliseconds.

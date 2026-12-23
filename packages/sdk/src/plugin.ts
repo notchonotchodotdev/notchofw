@@ -1,0 +1,164 @@
+import type { Child } from "./element.ts";
+import { HandlerTable } from "./handlers.ts";
+import { bindStorage, type SyncStorage } from "./persisted.ts";
+import type { RenderFrame, Slot, UiEvent } from "./protocol.ts";
+import { Root } from "./reconciler.ts";
+import { batch, type Defer } from "./scheduler.ts";
+
+/** This SDK's version, as `PluginContext.sdkVersion` reports it. */
+export const SDK_VERSION = "0.0.0";
+
+/** A slot's component: it takes no props. */
+export type SlotComponent = () => Child;
+export type SizePreset = "small" | "medium" | "large";
+export type Platform = "macos" | "windows" | "linux" | "simulator" | "test";
+
+/** What a plugin's lifecycle hooks learn about where they run (§11.2). */
+export interface PluginContext {
+  plugin: { id: string; version: string };
+  sdkVersion: string;
+  hostVersion: string;
+  platform: Platform;
+  /** Feature detection: ask for a feature rather than compare versions. */
+  supports(feature: string): boolean;
+}
+
+/** A plugin: what each slot renders, its sizes, and its lifecycle hooks (§11.2). */
+export interface PluginDefinition {
+  compact?: { leading?: SlotComponent; trailing?: SlotComponent };
+  expanded?: SlotComponent;
+  /** Default "medium" (§9.1). */
+  compactSize?: SizePreset | { width: number };
+  /** Default "medium" (§9.1). */
+  expandedSize?: SizePreset | { width: number; height: number };
+  /** Must finish within 5 s. */
+  onLoad?(ctx: PluginContext): void | Promise<void>;
+  /** Must finish within 1 s. */
+  onUnload?(): void | Promise<void>;
+  onExpand?(): void;
+  onCollapse?(): void;
+}
+
+/** What the host gives the plugin at load, through the bridge (T-606). */
+export interface Host extends Omit<PluginContext, "sdkVersion" | "supports"> {
+  /** The features `PluginContext.supports` reports. */
+  features: readonly string[];
+  /** This load's number (the host's hot-reload count), so handler ids are never reused (§10.3). */
+  generation: number;
+  storage: SyncStorage;
+  /** Sends a frame; the core stamps its `seq` and `plugin` (§10.1). */
+  render(frame: Pick<RenderFrame, "revision" | "slots">): void;
+}
+
+/** The timers the runtime needs; in the sandbox, `setTimeout` and `clearTimeout`. */
+export interface Timers {
+  defer: Defer;
+  /** Runs `run` after `ms`; returns a function that cancels it. */
+  after(ms: number, run: () => void): () => void;
+}
+
+/** A plugin bundle's default export: what the host calls, by name, through the bridge. */
+export interface Plugin {
+  readonly compactSize: PluginDefinition["compactSize"];
+  readonly expandedSize: PluginDefinition["expandedSize"];
+  /** Binds storage, runs `onLoad`, then sends the first frame with every slot. Rejects if `onLoad` throws or times out. */
+  onLoad(host: Host): Promise<void>;
+  /** Unmounts every slot, then runs `onUnload`. Rejects if it throws or times out. */
+  onUnload(): Promise<void>;
+  onExpand(): void;
+  onCollapse(): void;
+  /** Runs a UI event's handler; false when its id is unknown or expired, which the host ignores (§10.3). */
+  dispatch(event: UiEvent): boolean;
+}
+
+const LOAD_TIMEOUT_MS = 5000;
+const UNLOAD_TIMEOUT_MS = 1000;
+
+/** The runtime behind `definePlugin`, with its timers as a port. */
+export function createPlugin(definition: PluginDefinition, timers: Timers): Plugin {
+  const components: [Slot, SlotComponent | undefined][] = [
+    ["compactLeading", definition.compact?.leading],
+    ["compactTrailing", definition.compact?.trailing],
+    ["expanded", definition.expanded],
+  ];
+  const slots = components.filter((entry): entry is [Slot, SlotComponent] => entry[1] !== undefined);
+  if (slots.length === 0)
+    console.warn("This plugin defines no slots (compact.leading, compact.trailing or expanded), so it shows nothing.");
+
+  let table = new HandlerTable();
+  const roots = new Map<Slot, Root>();
+  let loaded = false;
+
+  const within = async (ms: number, hook: string, run: () => unknown) => {
+    let cancel = () => {};
+    const timeout = new Promise<never>((_, reject) => {
+      cancel = timers.after(ms, () => reject(new Error(`${hook} didn't finish within ${ms / 1000} s.`)));
+    });
+    try {
+      await Promise.race([run(), timeout]);
+    } finally {
+      cancel();
+    }
+  };
+
+  let send: Host["render"] = () => {};
+  const flush = (dirty: Slot[]) => {
+    if (!loaded) return;
+    const frame: Pick<RenderFrame, "slots"> = { slots: {} };
+    for (const slot of dirty) {
+      table.slot(slot);
+      frame.slots[slot] = (roots.get(slot) as Root).render();
+    }
+    send({ revision: table.commit(), ...frame });
+  };
+  const request = batch(timers.defer, flush);
+
+  return {
+    compactSize: definition.compactSize,
+    expandedSize: definition.expandedSize,
+    async onLoad(host) {
+      bindStorage(host.storage);
+      send = (frame) => host.render(frame);
+      table = new HandlerTable(host.generation);
+      const { features, plugin, hostVersion, platform } = host;
+      const ctx: PluginContext = {
+        plugin,
+        sdkVersion: SDK_VERSION,
+        hostVersion,
+        platform,
+        supports: (feature) => features.includes(feature),
+      };
+      await within(LOAD_TIMEOUT_MS, "onLoad", () => definition.onLoad?.(ctx));
+      for (const [slot, component] of slots) roots.set(slot, new Root(component, table.slot(slot), () => request(slot)));
+      loaded = true;
+      flush(slots.map(([slot]) => slot));
+    },
+    async onUnload() {
+      loaded = false;
+      for (const root of roots.values()) root.unmount();
+      await within(UNLOAD_TIMEOUT_MS, "onUnload", () => definition.onUnload?.());
+    },
+    onExpand: () => definition.onExpand?.(),
+    onCollapse: () => definition.onCollapse?.(),
+    dispatch: (event) => table.dispatch(event),
+  };
+}
+
+const sandboxTimers: Timers = {
+  defer: (task) => {
+    setTimeout(task, 0);
+  },
+  after: (ms, run) => {
+    const id = setTimeout(run, ms);
+    return () => clearTimeout(id);
+  },
+};
+
+let defined = false;
+
+/** Defines the plugin; export what it returns as the bundle's default export (§11.1). */
+export function definePlugin(definition: PluginDefinition): Plugin {
+  if (defined) throw new Error("definePlugin was called twice. A plugin bundle defines one plugin, as its default export.");
+  defined = true;
+  return createPlugin(definition, sandboxTimers);
+}
