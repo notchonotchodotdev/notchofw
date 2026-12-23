@@ -57,6 +57,7 @@ fn all_events() -> Vec<Event> {
         Event::Elapsed(Timer::Hover),
         Event::Elapsed(Timer::Collapse),
         Event::Elapsed(Timer::Settle),
+        Event::Hotkey,
     ]
 }
 
@@ -92,6 +93,7 @@ fn listed(notch: Notch, event: &Event) -> bool {
                 Expanding { focused: false, .. } | Expanded { focused: false, .. },
                 Event::Focus(true)
             )
+            | (_, Event::Hotkey)
     ) || matches!(
         (notch.state, event),
         (Expanding { .. } | Expanded { .. }, Event::Collapse(plugin)) if plugin == VISIBLE
@@ -518,4 +520,54 @@ fn only_the_visible_plugin_can_collapse_the_panel() {
     };
     let (next, _) = transition(at(HOVERED, true), &Event::Collapse(VISIBLE.into()), &nobody);
     assert_eq!(next, at(HOVERED, true));
+}
+
+// ---- Hotkey (T-405) -----------------------------------------------------------------------------
+
+#[test]
+fn the_hotkey_expands_a_closed_notch_with_focus() {
+    for state in [NotchState::Hidden, NotchState::Idle, NotchState::Collapsing] {
+        let (next, effects) = transition(at(state, false), &Event::Hotkey, &context());
+        assert_eq!(next, at(USER_CLICK, false), "{state:?}");
+        assert_eq!(effects, [settle(), spring()], "{state:?}");
+    }
+}
+
+#[test]
+fn the_hotkey_during_peek_expands_with_focus_and_cancels_the_hover_delay() {
+    let (next, effects) = transition(at(NotchState::Peek, true), &Event::Hotkey, &context());
+    assert_eq!(next, at(USER_CLICK, true));
+    assert_eq!(effects, [Effect::Cancel(Timer::Hover), settle(), spring()]);
+}
+
+#[test]
+fn the_hotkey_toggles_an_open_panel_closed() {
+    for (opened_by, focused) in all_expanding() {
+        for state in [
+            NotchState::Expanding { opened_by, focused },
+            NotchState::Expanded { opened_by, focused },
+        ] {
+            let (next, effects) = transition(at(state, true), &Event::Hotkey, &context());
+            assert_eq!(next, at(NotchState::Collapsing, true), "{state:?}");
+            assert_eq!(effects, collapse(), "{state:?}");
+        }
+    }
+}
+
+#[test]
+fn the_hotkey_without_pages_does_nothing() {
+    let context = Context {
+        has_pages: false,
+        ..context()
+    };
+    for state in [
+        NotchState::Hidden,
+        NotchState::Idle,
+        NotchState::Peek,
+        NotchState::Collapsing,
+    ] {
+        let (next, effects) = transition(at(state, true), &Event::Hotkey, &context);
+        assert_eq!(next, at(state, true), "{state:?}");
+        assert_eq!(effects, [], "{state:?}");
+    }
 }

@@ -53,6 +53,8 @@ pub enum Event {
     /// `notch.collapse()` from the named plugin.
     Collapse(String),
     Elapsed(Timer),
+    /// The global hotkey.
+    Hotkey,
 }
 
 /// What the driver must do after a transition, in order.
@@ -97,7 +99,7 @@ impl Default for Context<'_> {
 /// as it is and has no effects.
 #[must_use]
 pub fn transition(notch: Notch, event: &Event, context: &Context) -> (Notch, Vec<Effect>) {
-    use NotchState::{Collapsing, Expanded, Expanding, Idle, Peek};
+    use NotchState::{Collapsing, Expanded, Expanding, Hidden, Idle, Peek};
     use PointerKind::{Click, ClickOutside, Enter, Exit};
 
     let mut next = notch;
@@ -126,12 +128,15 @@ pub fn transition(notch: Notch, event: &Event, context: &Context) -> (Notch, Vec
         (Peek, Event::Elapsed(Timer::Hover)) if context.has_pages => {
             (expanding(false), vec![settle, present])
         }
-        (Peek, Event::Pointer(Click(_))) if context.has_pages => (
+        (Peek, Event::Pointer(Click(_)) | Event::Hotkey) if context.has_pages => (
             expanding(true),
             vec![Effect::Cancel(Timer::Hover), settle, present],
         ),
         (Collapsing, Event::Pointer(Enter)) => (expanding(false), vec![settle, present]),
-        (Expanding { .. } | Expanded { .. }, Event::Pointer(ClickOutside))
+        (Hidden | Idle | Collapsing, Event::Hotkey) if context.has_pages => {
+            (expanding(true), vec![settle, present])
+        }
+        (Expanding { .. } | Expanded { .. }, Event::Pointer(ClickOutside) | Event::Hotkey)
         | (
             Expanding { focused: true, .. } | Expanded { focused: true, .. },
             Event::Key(Key::Escape) | Event::Focus(false),
@@ -196,7 +201,7 @@ pub fn transition(notch: Notch, event: &Event, context: &Context) -> (Notch, Vec
     (next, effects)
 }
 
-/// Opening by hand; a click takes keyboard focus, a hover doesn't (§8.3 rules).
+/// Opening by hand; a click or the hotkey takes keyboard focus, a hover doesn't (§8.3 rules).
 fn expanding(focused: bool) -> NotchState {
     NotchState::Expanding {
         opened_by: OpenedBy::User,
