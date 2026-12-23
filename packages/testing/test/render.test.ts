@@ -152,4 +152,18 @@ describe("render", () => {
     expect(rendered.logs).toEqual([{ plugin: "dev.example.one", level: "warn", message: "w" }]);
     expect(rendered.errors).toEqual([{ plugin: "dev.example.one", message: "e" }]);
   });
+
+  it("surfaces the accessibility warnings of the current trees", async () => {
+    const iconOnly = { type: "Button", props: { icon: "play" } };
+    const host = new FakeProcess((message, h) => {
+      if (message.type === "dev.load") {
+        h.write({ v: 1, type: "render.frame", payload: { seq: 1, plugin: "dev.example.one", revision: 1, slots: { expanded: iconOnly } } });
+      }
+      answerAll(message, h);
+    });
+    const rendered = await render(project, {}, fakePorts(files, host).ports);
+    expect(rendered.accessibilityWarnings).toEqual([
+      "expanded > Button[0] (dev.example.one): a Button with no label needs an accessibilityLabel for VoiceOver to read.",
+    ]);
+  });
 });

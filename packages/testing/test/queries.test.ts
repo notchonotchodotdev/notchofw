@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Node, RenderFrame } from "../src/protocol.ts";
-import { byLabel, byText, latest, single, uiEvent } from "../src/queries.ts";
+import { accessibilityWarnings, byLabel, byText, latest, single, uiEvent } from "../src/queries.ts";
 
 const text = (value: string): Node => ({ type: "Text", props: { value } }) as Node;
 const button = (label: string, onPress?: string): Node =>
@@ -110,5 +110,28 @@ describe("uiEvent", () => {
     expect(() => uiEvent(toggle, "onPress", null, "expanded")).toThrow('Toggle "Sound" has no onPress');
     const spacer = { ...toggle, node: { type: "Spacer", props: {} } as Node };
     expect(() => uiEvent(spacer, "onPress", null, "expanded")).toThrow("Spacer has no onPress");
+  });
+});
+
+describe("accessibilityWarnings", () => {
+  it("names each control VoiceOver has no name for, unless it is hidden", () => {
+    const tree = stack(
+      { type: "Button", props: { icon: "play" } } as Node,
+      { type: "Button", props: { icon: "stop", accessibilityLabel: "Stop" } } as Node,
+      { type: "Button", props: { label: "" } } as Node,
+      { type: "Slider", props: { value: 1, min: 0, max: 2 } } as Node,
+      { type: "Slider", props: { value: 1, min: 0, max: 2, accessibilityLabel: "Volume" } } as Node,
+      { type: "TextField", props: { value: "" } } as Node,
+      { type: "TextField", props: { value: "", placeholder: "Name" } } as Node,
+      { type: "Toggle", props: { value: true, label: "Sound" } } as Node,
+      { type: "Button", props: { icon: "play", accessibilityHidden: true } } as Node,
+      text("not a control"),
+    );
+    expect(accessibilityWarnings(latest([frame("a.b.c", 1, { expanded: tree })]))).toEqual([
+      "expanded > Stack[0] > Button[0] (a.b.c): a Button with no label needs an accessibilityLabel for VoiceOver to read.",
+      "expanded > Stack[0] > Button[2] (a.b.c): a Button with no label needs an accessibilityLabel for VoiceOver to read.",
+      "expanded > Stack[0] > Slider[3] (a.b.c): a Slider with no label needs an accessibilityLabel for VoiceOver to read.",
+      "expanded > Stack[0] > TextField[5] (a.b.c): a TextField with no label needs an accessibilityLabel for VoiceOver to read.",
+    ]);
   });
 });

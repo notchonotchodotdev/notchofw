@@ -31,7 +31,7 @@ export function latest(frames: readonly RenderFrame[]): View[] {
 const props = (node: Node) => node.props as Record<string, unknown>;
 
 /** The text a node shows: a `Text`'s value or a `Button`'s label. */
-function textOf(node: Node): unknown {
+export function textOf(node: Node): unknown {
   return node.type === "Text" ? props(node).value : node.type === "Button" ? props(node).label : undefined;
 }
 
@@ -41,17 +41,24 @@ function labelOf(node: Node): unknown {
   return accessibilityLabel ?? label ?? placeholder;
 }
 
-function elements(views: readonly View[]): Element[] {
-  const found: Element[] = [];
-  const walk = (view: View, slot: Slot, node: Node, path: string) => {
-    found.push({ plugin: view.plugin, slot, revision: view.revision, node, path });
-    node.children?.forEach((child, i) => void walk(view, slot, child, `${path} > ${child.type}[${i}]`));
-  };
-  for (const view of views)
-    for (const [slot, root] of Object.entries(view.slots) as [Slot, Node | null][])
-      if (root) walk(view, slot, root, `${slot} > ${root.type}[0]`);
-  return found;
+/** The root element of each slot that has a tree. */
+export function roots(views: readonly View[]): Element[] {
+  return views.flatMap(({ plugin, revision, slots }) =>
+    (Object.entries(slots) as [Slot, Node | null][]).flatMap(([slot, node]) =>
+      node ? [{ plugin, slot, revision, node, path: `${slot} > ${node.type}[0]` }] : [],
+    ),
+  );
 }
+
+/** Each element and everything under it, depth first. */
+export function within(elements: readonly Element[]): Element[] {
+  return elements.flatMap((element) => [
+    element,
+    ...within((element.node.children ?? []).map((node, i) => ({ ...element, node, path: `${element.path} > ${node.type}[${i}]` }))),
+  ]);
+}
+
+const elements = (views: readonly View[]) => within(roots(views));
 
 const matches = (value: unknown, wanted: string | RegExp) =>
   typeof value === "string" && (typeof wanted === "string" ? value === wanted : wanted.test(value));
@@ -86,7 +93,7 @@ const VISIBLE: Record<NotchState["type"], readonly Slot[]> = {
   collapsing: ["expanded"],
 };
 
-const describe = (node: Node) => {
+export const describe = (node: Node) => {
   const name = textOf(node) ?? labelOf(node);
   return typeof name === "string" ? `${node.type} "${name}"` : node.type;
 };
@@ -100,4 +107,14 @@ export function uiEvent(element: Element, handler: string, value: UiValue, state
   const id: HandlerId | undefined = element.node.handlers?.[handler];
   if (id === undefined) throw new Error(`${describe(element.node)} has no ${handler} handler, so it is disabled.`);
   return { revision: element.revision, handler: id, value };
+}
+
+/** Controls that need a name for VoiceOver: their own label, a placeholder, or an `accessibilityLabel`. */
+const NAMED = new Set(["Button", "Toggle", "Slider", "TextField"]);
+
+/** A warning for each control in the trees with no name VoiceOver can read, unless it is hidden from it (§19). */
+export function accessibilityWarnings(views: readonly View[]): string[] {
+  return elements(views)
+    .filter(({ node }) => NAMED.has(node.type) && !props(node).accessibilityHidden && !labelOf(node))
+    .map((e) => `${e.path} (${e.plugin}): a ${e.node.type} with no label needs an accessibilityLabel for VoiceOver to read.`);
 }

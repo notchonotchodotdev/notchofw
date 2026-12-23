@@ -14,7 +14,7 @@ import type {
   Slot,
   UiValue,
 } from "./protocol.ts";
-import { byLabel, byText, type Element, latest, single, uiEvent } from "./queries.ts";
+import { accessibilityWarnings, byLabel, byText, type Element, latest, single, uiEvent } from "./queries.ts";
 
 /** The entry point names a project may use, in the order they are looked for (as `notcho build`). */
 const ENTRIES = ["src/index.tsx", "src/index.ts", "src/index.jsx", "src/index.js"];
@@ -65,6 +65,8 @@ export interface Rendered {
   logs: PluginLog[];
   /** The notch's state, from the last state frame: `idle` until the first. */
   readonly state: NotchState["type"];
+  /** Each control in the current trees that VoiceOver has no name for (§19), with its path and plugin. */
+  readonly accessibilityWarnings: string[];
   /** A slot's current tree; `plugin` defaults to the first plugin given. */
   getTree(slot: Slot, plugin?: string): Node | null;
   /** The one element whose text (a `Text`'s value, a `Button`'s label) is `text`, or matches it. */
@@ -162,6 +164,9 @@ export async function render(plugin: string | string[], options: RenderOptions =
     logs: connection.logs,
     get state() {
       return state();
+    },
+    get accessibilityWarnings() {
+      return accessibilityWarnings(views());
     },
     getTree: (slot, plugin = plugins[0]) => views().find((view) => view.plugin === plugin)?.slots[slot] ?? null,
     getByText: (text) => single(byText(views(), text), `text ${shown(text)}`, views()),
