@@ -1,0 +1,5 @@
+# The Swift module the app imports, and the C module of the XCFramework under it (ADR 0006).
+[bindings.swift]
+module_name = "NotchoCoreFFI"
+ffi_module_name = "NotchoCoreRust"
+ffi_module_filename = "NotchoCoreRust"

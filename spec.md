@@ -866,7 +866,12 @@ The simulator's devserver follows the same rules: loopback only, a token in the 
 
 ### 14.1 In process (macOS)
 
-UniFFI exposes the `Core` and `HostEvent` types and the host port callback interfaces, all generated from `notcho-protocol`. Host ports are synchronous methods that return nothing, called on the core's thread; answers come back through `Core.send`. There are no async ports or async exported methods ([ADR 0006](docs/adr/0006-core-to-swift-over-uniffi.md)).
+UniFFI exposes the `Core` and the host port callback interfaces from `notcho-ffi`, the composition root of the app's core (the `Driver` over the data folder's files, the QuickJS engine and `PluginClients`, on the actor's own scheduler). Host ports are synchronous methods that return nothing, called on the core's thread; answers come back through `Core.send`. There are no async ports or async exported methods ([ADR 0006](docs/adr/0006-core-to-swift-over-uniffi.md)).
+
+- What the wire already carries crosses as its §14.2 JSON, so the protocol stays the one source of truth and the Swift host reads what the simulator's does: `Core.send` takes a `host.event` payload, and `Presenter` gets `StateFrame` and `RenderFrame` JSON. The rest crosses as UniFFI records: notices, the permission prompt (permissions by their manifest names) and log records, through a sixth port, `LogPort`, which writes the core's and plugins' logs to the system log.
+- `Core(config, ports…)` takes the data folder (absolute), the host version and the display plugins load with until the first `displaysChanged`; a bad one throws `CoreError.InvalidConfig`. `send` throws `InvalidEvent` (not protocol v1 JSON, or invalid geometry), `Full` or `ShutDown`, and ignores an event type from a newer host. `versions()` names the core's version, the protocol versions and the bridge ABI. Dropping the last `Core` reference shuts the core down; it releases the ports once the queued events are handled.
+- An unreadable plugin registry (newer or not readable) is an error notice; the core then runs with no plugins and leaves the file alone.
+- `hosts/macos/NotchoCoreFFI/build.sh` builds the static library (this Mac's architecture in debug, or `--release` for arm64 and x86_64 merged), generates the bindings from it and packages the XCFramework; the gates run it before the Swift tests (`swiftPrebuild` in `gates.config.json`).
 
 ### 14.2 Over WebSocket or stdio (simulator, test harness, developer connection)
 

@@ -1,0 +1,402 @@
+//! Every entry point of the FFI surface, driven from Rust with fake ports, over the real
+//! composition: files in a temporary data directory, the real QuickJS engine and the real clock.
+//! The Swift tests in `hosts/macos/NotchoCoreFFI` drive the same surface through the bindings.
+
+#![cfg(not(loom))]
+
+use std::collections::BTreeMap;
+use std::path::Path;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use notcho_core::installer::{DirPluginFiles, PluginFiles};
+use notcho_core::kv::{FileKvStore, KvStore};
+use notcho_core::package::Package;
+use notcho_ffi::{
+    Clipboard, Core, CoreConfig, CoreError, LogLevel, LogPort, Notice, Notifier, PermissionPrompt,
+    PermissionPrompter, Presenter, Severity, UrlOpener, versions,
+};
+use serde_json::{Value as Json, json};
+use tempfile::TempDir;
+
+const DISPLAY: &str = r#"{"id": "37D8832A-2D66-02CA-B9F7-8F30A301B230",
+    "bounds": {"x": 0, "y": 0, "width": 1512, "height": 982}, "scale": 2,
+    "notch": {"x": 653, "y": 0, "width": 206, "height": 32},
+    "menuBarHeight": 37, "isBuiltin": true}"#;
+
+fn displays_changed() -> String {
+    let display: Json = serde_json::from_str(DISPLAY).unwrap();
+    json!({ "type": "displaysChanged", "value": [display] }).to_string()
+}
+
+/// What the fake host saw, in order, as text.
+#[derive(Default)]
+struct Fake {
+    calls: Mutex<Vec<String>>,
+    /// Set: `apply_state` waits until the sender sends or drops.
+    gate: Mutex<Option<Receiver<()>>>,
+    /// `apply_state` panics while this is above zero, counting down.
+    panics: Mutex<u32>,
+}
+
+impl Fake {
+    fn record(&self, call: String) {
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push(call);
+    }
+
+    fn calls(&self) -> Vec<String> {
+        self.calls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn wait_for(&self, what: &str, found: impl Fn(&str) -> bool) -> String {
+        // Generous: CI under coverage runs several times slower.
+        let deadline = Instant::now() + Duration::from_secs(30);
+        loop {
+            if let Some(call) = self.calls().into_iter().find(|c| found(c)) {
+                return call;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "timed out waiting for {what}: {:?}",
+                self.calls()
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+    }
+}
+
+impl Presenter for Fake {
+    fn apply_state(&self, frame: String) {
+        let gate = self
+            .gate
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .take();
+        if let Some(gate) = gate {
+            _ = gate.recv();
+        }
+        {
+            let mut panics = self.panics.lock().unwrap_or_else(PoisonError::into_inner);
+            if *panics > 0 {
+                *panics -= 1;
+                drop(panics);
+                panic!("the presenter broke");
+            }
+        }
+        self.record(format!("state {frame}"));
+    }
+
+    fn render(&self, frame: String) {
+        self.record(format!("render {frame}"));
+    }
+}
+
+impl Clipboard for Fake {
+    fn read_text(&self, request_id: u64) {
+        self.record(format!("read {request_id}"));
+    }
+
+    fn write_text(&self, text: String) {
+        self.record(format!("write {text}"));
+    }
+}
+
+impl UrlOpener for Fake {
+    fn open_url(&self, url: String) {
+        self.record(format!("open {url}"));
+    }
+}
+
+impl PermissionPrompter for Fake {
+    fn prompt(&self, request: PermissionPrompt) {
+        self.record(format!("prompt {request:?}"));
+    }
+
+    fn dismiss(&self, request_id: u64) {
+        self.record(format!("dismiss {request_id}"));
+    }
+}
+
+impl Notifier for Fake {
+    fn notify(&self, notice: Notice) {
+        self.record(format!("notice {notice:?}"));
+    }
+}
+
+impl LogPort for Fake {
+    fn log(&self, level: LogLevel, plugin: Option<String>, message: String) {
+        self.record(format!("log {level:?} {plugin:?} {message}"));
+    }
+}
+
+fn config(data: &Path) -> CoreConfig {
+    CoreConfig {
+        data_dir: data.to_string_lossy().into_owned(),
+        host_version: "1.0.0".to_owned(),
+        display: DISPLAY.to_owned(),
+    }
+}
+
+fn start(config: CoreConfig, host: &Arc<Fake>) -> Result<Arc<Core>, CoreError> {
+    Core::new(
+        config,
+        host.clone(),
+        host.clone(),
+        host.clone(),
+        host.clone(),
+        host.clone(),
+        host.clone(),
+    )
+}
+
+fn started(data: &Path) -> (Arc<Core>, Arc<Fake>) {
+    let host = Arc::new(Fake::default());
+    let core = start(config(data), &host).unwrap();
+    (core, host)
+}
+
+#[test]
+fn versions_name_the_protocol_and_bridge_abi_this_core_speaks() {
+    let versions = versions();
+    assert_eq!(versions.core, env!("CARGO_PKG_VERSION"));
+    assert_eq!(
+        versions.protocol,
+        notcho_protocol::wire::PROTOCOL_VERSIONS.to_vec()
+    );
+    assert_eq!(versions.bridge_abi, notcho_protocol::bridge::BRIDGE_ABI);
+}
+
+#[test]
+fn the_displays_reach_the_presenter_as_a_state_frame() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    core.send(displays_changed()).unwrap();
+    let call = host.wait_for("a state frame", |c| c.starts_with("state "));
+    let frame: Json = serde_json::from_str(&call["state ".len()..]).unwrap();
+    assert_eq!(frame["state"], json!({ "type": "idle" }));
+    assert_eq!(frame["display"], "37D8832A-2D66-02CA-B9F7-8F30A301B230");
+}
+
+#[test]
+fn a_relative_data_dir_is_refused() {
+    let host = Arc::new(Fake::default());
+    let mut config = config(Path::new("relative/data"));
+    let refused = start(config.clone(), &host).err().unwrap();
+    assert!(
+        matches!(refused, CoreError::InvalidConfig { .. }),
+        "{refused}"
+    );
+    config.data_dir = String::new();
+    assert!(matches!(
+        start(config, &host).err().unwrap(),
+        CoreError::InvalidConfig { .. }
+    ));
+}
+
+#[test]
+fn an_invalid_display_is_refused() {
+    let dir = TempDir::new().unwrap();
+    let host = Arc::new(Fake::default());
+    for display in ["not json", r#"{"id": "x"}"#] {
+        let config = CoreConfig {
+            display: display.to_owned(),
+            ..config(dir.path())
+        };
+        let refused = start(config, &host).err().unwrap();
+        assert!(
+            refused.to_string().contains("display"),
+            "{display}: {refused}"
+        );
+    }
+}
+
+#[test]
+fn a_malformed_or_invalid_event_is_refused_and_the_core_runs_on() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    let bad_geometry = json!({ "type": "displaysChanged", "value": [{
+        "id": "A", "bounds": { "x": 0, "y": 0, "width": -1, "height": 1 }, "scale": 1,
+        "menuBarHeight": 0, "isBuiltin": false }] });
+    for event in [
+        "{".to_owned(),
+        "[]".to_owned(),
+        json!({ "type": "focus", "value": "yes" }).to_string(),
+        bad_geometry.to_string(),
+    ] {
+        let refused = core.send(event.clone()).err().unwrap();
+        assert!(matches!(refused, CoreError::InvalidEvent { .. }), "{event}");
+    }
+    core.send(displays_changed()).unwrap();
+    host.wait_for("a state frame", |c| c.starts_with("state "));
+}
+
+#[test]
+fn an_event_from_a_newer_host_is_ignored() {
+    let dir = TempDir::new().unwrap();
+    let (core, _host) = started(dir.path());
+    let newer = json!({ "type": "holographicTouch", "value": 3 }).to_string();
+    assert_eq!(core.send(newer), Ok(()));
+}
+
+#[test]
+fn calls_from_background_threads_all_arrive() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    let senders: Vec<_> = (0..8)
+        .map(|n| {
+            let core = core.clone();
+            thread::spawn(move || {
+                let focus = json!({ "type": "focus", "value": n % 2 == 0 }).to_string();
+                core.send(focus).unwrap();
+            })
+        })
+        .collect();
+    for sender in senders {
+        sender.join().unwrap();
+    }
+    core.send(displays_changed()).unwrap();
+    host.wait_for("a state frame", |c| c.starts_with("state "));
+}
+
+#[test]
+fn a_full_inbox_refuses_the_event() {
+    let dir = TempDir::new().unwrap();
+    let host = Arc::new(Fake::default());
+    let (open, gate): (Sender<()>, Receiver<()>) = mpsc::channel();
+    *host.gate.lock().unwrap() = Some(gate);
+    let core = start(config(dir.path()), &host).unwrap();
+    // The actor blocks in the presenter; what is sent meanwhile queues up until the inbox is full.
+    core.send(displays_changed()).unwrap();
+    let focus = json!({ "type": "focus", "value": true }).to_string();
+    let refused = (0..100_000)
+        .map(|_| core.send(focus.clone()))
+        .find(Result::is_err);
+    assert_eq!(refused, Some(Err(CoreError::Full)));
+    drop(open);
+}
+
+#[test]
+fn after_shutdown_events_are_refused() {
+    let dir = TempDir::new().unwrap();
+    let (core, _host) = started(dir.path());
+    core.shutdown();
+    assert_eq!(core.send(displays_changed()), Err(CoreError::ShutDown));
+    core.shutdown();
+}
+
+#[test]
+fn dropping_the_core_ends_the_actor_and_frees_the_ports() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    let held = Arc::downgrade(&host);
+    drop(host);
+    core.send(displays_changed()).unwrap();
+    drop(core);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while held.upgrade().is_some() {
+        assert!(Instant::now() < deadline, "the core kept its ports");
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn a_panic_in_a_port_is_contained_and_the_host_is_told() {
+    let dir = TempDir::new().unwrap();
+    let host = Arc::new(Fake::default());
+    *host.panics.lock().unwrap() = 1;
+    let core = start(config(dir.path()), &host).unwrap();
+    core.send(displays_changed()).unwrap();
+    let notice = host.wait_for("the crash notice", |c| c.starts_with("notice "));
+    assert!(notice.contains("Error"), "{notice}");
+    assert!(
+        notice.contains("the core crashed and restarted"),
+        "{notice}"
+    );
+    host.wait_for("the panic in the log", |c| {
+        c.starts_with("log Error None core panicked")
+    });
+    core.send(displays_changed()).unwrap();
+    host.wait_for("a state frame after the crash", |c| c.starts_with("state "));
+}
+
+#[test]
+fn an_unreadable_registry_is_reported_and_the_core_runs_without_plugins() {
+    let dir = TempDir::new().unwrap();
+    let registry = json!({ "schemaVersion": 99, "entries": {} });
+    std::fs::write(dir.path().join("registry.json"), registry.to_string()).unwrap();
+    let (core, host) = started(dir.path());
+    // The core builds its logic at the host's first event.
+    core.send(displays_changed()).unwrap();
+    let notice = host.wait_for("the registry notice", |c| c.starts_with("notice "));
+    assert!(notice.contains("plugin registry"), "{notice}");
+    host.wait_for("a state frame", |c| c.starts_with("state "));
+}
+
+const PLUGIN: &str = "com.example.hello";
+
+/// Installs and enables a plugin whose `onLoad` logs what it was loaded with.
+fn install_hello(data: &Path) {
+    let files = DirPluginFiles::new(data.join("plugins"));
+    let manifest = json!({
+        "schemaVersion": 1, "id": PLUGIN, "name": "Hello", "version": "1.0.0",
+        "category": "widget", "presentation": "on-demand",
+        "engines": { "notcho": "^1.0.0" }, "permissions": [],
+        "build": { "sdk": "1.0.0", "abi": 1 }
+    });
+    let code = "export default { onLoad(info) { console.log(`hello from ${info.platform}`); } };";
+    let package = Package {
+        manifest: manifest.to_string(),
+        code: code.to_owned(),
+        source_map: None,
+        assets: BTreeMap::new(),
+    };
+    files.replace(PLUGIN, &package).unwrap();
+    FileKvStore::new(data.join("registry.json"))
+        .flush(&BTreeMap::from([(
+            PLUGIN.to_owned(),
+            json!({ "enabled": true, "granted": [] }),
+        )]))
+        .unwrap();
+}
+
+#[test]
+fn an_enabled_plugin_runs_in_the_real_sandbox_as_a_mac_plugin() {
+    let dir = TempDir::new().unwrap();
+    install_hello(dir.path());
+    let (core, host) = started(dir.path());
+    core.send(displays_changed()).unwrap();
+    let line = host.wait_for("the plugin's log", |c| c.contains("hello from"));
+    assert_eq!(
+        line,
+        format!("log Info Some(\"{PLUGIN}\") hello from macos")
+    );
+    core.shutdown();
+}
+
+#[test]
+fn errors_read_as_what_went_wrong() {
+    let invalid = CoreError::InvalidEvent {
+        message: "bad".to_owned(),
+    };
+    assert_eq!(invalid.to_string(), "invalid host event: bad");
+    let config = CoreError::InvalidConfig {
+        message: "bad".to_owned(),
+    };
+    assert_eq!(config.to_string(), "invalid core config: bad");
+    let network = CoreError::Network {
+        message: "bad".to_owned(),
+    };
+    assert_eq!(network.to_string(), "the network clients: bad");
+    assert_eq!(CoreError::Full.to_string(), "the core's inbox is full");
+    assert_eq!(CoreError::ShutDown.to_string(), "the core has shut down");
+    let _: &dyn std::error::Error = &CoreError::Full;
+    assert_eq!(Severity::Info, Severity::Info);
+}

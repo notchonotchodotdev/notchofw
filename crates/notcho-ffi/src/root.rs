@@ -1,0 +1,141 @@
+//! The composition root of the macOS app's core (spec §5, §7): the actor running the [`Driver`]
+//! over the real ports — files in the data directory, the QuickJS engine, the network clients,
+//! the system clock — and the host's ports.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+
+use notcho_core::actor::{self, Mailbox, Ports};
+use notcho_core::clock::{Clock, SystemClock};
+use notcho_core::driver::Driver;
+use notcho_core::host::{HostNotice, Notifier as _, Severity};
+use notcho_core::installer::{DirPluginFiles, Installer, MemoryPluginFiles};
+use notcho_core::kv::{FileKvStore, MemoryKvStore};
+use notcho_core::lifecycle::Lifecycle;
+use notcho_core::log::Logger;
+use notcho_core::manager::{HostContext, Manager};
+use notcho_core::network::HttpClient;
+use notcho_core::permissions::Permissions;
+use notcho_core::registry::Registry;
+use notcho_core::scheduler::ClockScheduler;
+use notcho_core::services::settings::SettingsService;
+use notcho_core::settings::FileSettingsRepo;
+use notcho_protocol::bridge::Platform;
+use notcho_protocol::geometry::DisplayInfo;
+use notcho_protocol::state::PublicState;
+use notcho_sandbox::QuickJsEngine;
+
+use crate::ports::Host;
+
+/// Host events the inbox holds before it refuses more. Pointer moves replace each other, so only
+/// bursts of discrete events count against it.
+const INBOX_CAPACITY: usize = 1024;
+
+/// What the core is started with, checked.
+pub(crate) struct Setup {
+    /// Absolute: `settings.json`, `registry.json` and `plugins/` live in it.
+    pub data: PathBuf,
+    pub host_version: String,
+    /// Plugins' load info carries it until the host's first displays arrive.
+    pub display: DisplayInfo,
+}
+
+/// The HTTP clients plugins' `fetch` goes through (spec §13.3): public, and localhost-only.
+pub(crate) type Network = (Arc<dyn HttpClient>, Arc<dyn HttpClient>);
+
+/// Starts the actor; dropping every handle doesn't stop it, [`actor::Core::shutdown`] does.
+pub(crate) fn start(
+    setup: Setup,
+    host: Host,
+    logger: Arc<dyn Logger>,
+    network: Network,
+) -> actor::Core {
+    let host = Arc::new(host);
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let timers = Arc::new(ClockScheduler::new(clock.clone()));
+    let make = driver(
+        setup,
+        host.clone(),
+        logger.clone(),
+        network,
+        clock.clone(),
+        timers.clone(),
+    );
+    actor::Core::start(
+        make,
+        Ports::all(host),
+        timers,
+        clock,
+        logger,
+        INBOX_CAPACITY,
+    )
+}
+
+/// Builds the driver from what is on disk, at start and after every crash.
+fn driver(
+    setup: Setup,
+    host: Arc<Host>,
+    logger: Arc<dyn Logger>,
+    (public, localhost): Network,
+    clock: Arc<dyn Clock>,
+    timers: Arc<ClockScheduler>,
+) -> impl FnMut(&Mailbox) -> Driver + Send + 'static {
+    let files = Arc::new(DirPluginFiles::new(setup.data.join("plugins")));
+    let registry = Arc::new(FileKvStore::new(setup.data.join("registry.json")));
+    let settings = Arc::new(FileSettingsRepo::new(setup.data.join("settings.json")));
+    let engine = Arc::new(QuickJsEngine::new().with_logger(logger.clone()));
+    move |mailbox: &Mailbox| {
+        let mut permissions = Permissions::default();
+        let registry = Registry::load(registry.clone(), &*files, &*logger, &mut permissions)
+            .unwrap_or_else(|e| {
+                host.notify(HostNotice {
+                    severity: Severity::Error,
+                    plugin: None,
+                    message: format!("{e}; no plugin runs until it is fixed"),
+                });
+                // shortcut: an unreadable registry runs with none in memory, so nothing on disk is
+                // overwritten; give the registry a read-only mode, as settings have, if users hit it.
+                Registry::load(
+                    Arc::new(MemoryKvStore::default()),
+                    &MemoryPluginFiles::default(),
+                    &*logger,
+                    &mut permissions,
+                )
+                .expect("an empty registry in memory loads")
+            });
+        let mailbox = mailbox.clone();
+        let lifecycle = Lifecycle::new(
+            engine.clone(),
+            Arc::new(move |event| mailbox.post(event)),
+            clock.clone(),
+            logger.clone(),
+        )
+        .with_network(public.clone(), localhost.clone());
+        let context = HostContext {
+            host_version: setup.host_version.clone(),
+            platform: Platform::Macos,
+            features: Vec::new(),
+            state: PublicState::Compact,
+            display: setup.display.clone(),
+        };
+        let installer = Installer::new(setup.host_version.clone(), host.clone(), files.clone());
+        let manager = Manager::new(
+            files.clone(),
+            registry,
+            installer,
+            lifecycle,
+            context,
+            logger.clone(),
+        );
+        let settings = SettingsService::load(settings.clone(), host.clone());
+        // The launch's deadlines go on the actor's own scheduler, which fires them.
+        Driver::new(
+            manager,
+            permissions,
+            settings,
+            clock.clone(),
+            logger.clone(),
+            &*timers,
+        )
+    }
+}

@@ -1,4 +1,5 @@
 {
   "rustNightly": "nightly-2026-12-20",
-  "swiftPackages": ["hosts/macos/NotchoHostKit"]
+  "swiftPackages": ["hosts/macos/NotchoHostKit", "hosts/macos/NotchoCoreFFI"],
+  "swiftPrebuild": [["bash", "hosts/macos/NotchoCoreFFI/build.sh"]]
 }

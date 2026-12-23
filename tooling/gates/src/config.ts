@@ -3,6 +3,8 @@ export interface GatesConfig {
   rustNightly: string;
   /** SwiftPM package folders, relative to the root. */
   swiftPackages: string[];
+  /** Commands run from the root before the Swift packages are tested, e.g. to build a binary target. */
+  swiftPrebuild: string[][];
   /** Globs never measured for coverage. */
   excludes: string[];
   /** Copyleft-licensed dependencies allowed anyway: package name → reason. */
@@ -32,7 +34,13 @@ const isStringArray = (v: unknown): v is string[] => Array.isArray(v) && v.every
 
 /** Parse gates.config.json (undefined when the file is absent). */
 export function loadConfig(text: string | undefined): GatesConfig {
-  const config: GatesConfig = { rustNightly: "nightly", swiftPackages: [], excludes: DEFAULT_EXCLUDES, copyleftAllowed: {} };
+  const config: GatesConfig = {
+    rustNightly: "nightly",
+    swiftPackages: [],
+    swiftPrebuild: [],
+    excludes: DEFAULT_EXCLUDES,
+    copyleftAllowed: {},
+  };
   if (text === undefined) return config;
   let raw: unknown;
   try {
@@ -48,6 +56,11 @@ export function loadConfig(text: string | undefined): GatesConfig {
     } else if (key === "swiftPackages") {
       if (!isStringArray(value)) throw new ConfigError("swiftPackages must be an array of strings");
       config.swiftPackages = value;
+    } else if (key === "swiftPrebuild") {
+      if (!Array.isArray(value) || !value.every((c) => isStringArray(c) && c.length > 0)) {
+        throw new ConfigError("swiftPrebuild must be an array of non-empty commands");
+      }
+      config.swiftPrebuild = value;
     } else if (key === "excludes") {
       if (!isStringArray(value)) throw new ConfigError("excludes must be an array of strings");
       config.excludes = [...DEFAULT_EXCLUDES, ...value];

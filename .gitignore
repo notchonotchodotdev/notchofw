@@ -11,3 +11,6 @@ website/.vitepress/dist/
 website/.vitepress/cache/
 packages/sdk/dist/
 apps/simulator/dist/
+# NotchoCoreFFI's build output (hosts/macos/NotchoCoreFFI/build.sh).
+hosts/macos/NotchoCoreFFI/build/
+hosts/macos/NotchoCoreFFI/Sources/NotchoCoreFFI/generated/

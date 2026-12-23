@@ -97,6 +97,9 @@ const hasRustFunctions = (ctx: Context) =>
     .filter((path) => path.endsWith(".rs") && !matchesAny(path, ctx.config.excludes))
     .some((path) => /\bfn\b/.test(ctx.ports.readText(`${ctx.root}/${path}`) ?? ""));
 
+/** Runs the prebuild commands in order; returns the first that failed, if any. */
+const failedPrebuild = (ctx: Context) => ctx.config.swiftPrebuild.find((command) => run(ctx, command).code !== 0);
+
 export const swiftSuite: Suite = {
   name: "swift",
   skipReason: (ctx) =>
@@ -106,8 +109,11 @@ export const swiftSuite: Suite = {
         ? "no Swift packages configured"
         : null,
   test: (ctx) =>
+    failedPrebuild(ctx) === undefined &&
     ctx.config.swiftPackages.map((pkg) => run(ctx, ["swift", "test", "--package-path", `${ctx.root}/${pkg}`]).code === 0).every(Boolean),
   coverage: (ctx) => {
+    const failed = failedPrebuild(ctx);
+    if (failed !== undefined) return { passed: false, lcov: [], error: `Swift prebuild failed: ${failed.join(" ")}` };
     const lcov: string[] = [];
     for (const pkg of ctx.config.swiftPackages) {
       const path = `${ctx.root}/${pkg}`;

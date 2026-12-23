@@ -5,4 +5,34 @@ version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-[dependencies]
+[lib]
+# A static library for the macOS app's XCFramework (ADR 0006); `lib` for the tests.
+crate-type = ["lib", "staticlib"]
+
+[[bin]]
+# The bindings generator, the same UniFFI version as the scaffolding (ADR 0006).
+name = "uniffi-bindgen-swift"
+path = "src/bin/uniffi-bindgen-swift.rs"
+required-features = ["bindgen"]
+
+[features]
+bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
+
+# The network crate doesn't build under `--cfg loom` (the core's loom models), so neither does this.
+[target.'cfg(not(loom))'.dependencies]
+notcho-core = { path = "../notcho-core" }
+notcho-network = { path = "../notcho-network" }
+notcho-protocol = { path = "../notcho-protocol" }
+notcho-sandbox = { path = "../notcho-sandbox" }
+serde = "=1.0.230"
+serde_json = "=1.0.157"
+uniffi = { version = "=0.33.0", default-features = false, features = [
+  "macro-scaffolding",
+] }
+
+[dev-dependencies]
+notcho-protocol = { path = "../notcho-protocol" }
+tempfile = "=3.27.0"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }

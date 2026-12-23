@@ -94,3 +94,10 @@ We will use UniFFI pinned to `=0.33.0`, with proc macros. The bindgen is built f
 - The rust-std target `x86_64-apple-darwin` must be installed on macOS CI.
 - Spec §5.1, §14.1, §15.1 and the technology table record this.
 - Not tested: a real Intel Mac (only Rosetta), and Xcode's own build of an app target (SwiftPM only). T-1302's CI smoke test covers the second.
+
+## Amendment (T-1301, NOT-117)
+
+- **Protocol types cross as JSON.** `notcho-protocol` types have private, validated fields, which UniFFI records can't mirror without changing the protocol crate. So `Core.send` takes a `host.event` payload and `Presenter` gets `StateFrame` and `RenderFrame` as their §14.2 JSON, read through the same checks as the simulator's. Notices, permission prompts and log records, which the wire doesn't carry, are UniFFI records.
+- **A port method can't be called `open`.** UniFFI 0.33 escapes a Swift keyword with backticks in the generated C header too, which doesn't compile; the URL port's method is `open_url`.
+- **Dropping `Core` closes the inbox.** The actor thread holds the inbox itself, so the exported `Core` shuts the core down in `Drop`; the thread then handles what is queued, ends and releases the ports.
+- **The package:** `hosts/macos/NotchoCoreFFI` wraps the XCFramework (`NotchoCoreRust`, the C module) and the generated Swift (`NotchoCoreFFI`); `build.sh` builds both into git-ignored folders, and the generated Swift carries a `.swift-format-ignore`.

@@ -198,6 +198,42 @@ describe("swiftSuite", () => {
     expect(swiftSuite.test(ctx(fakePorts()))).toBe(true);
   });
 
+  const prebuilt = { ...config, swiftPrebuild: [["bash", "build.sh"], ["make"]] };
+
+  it("runs the prebuild commands before testing", () => {
+    const fake = fakePorts();
+    expect(swiftSuite.test(ctx(fake, { config: prebuilt }))).toBe(true);
+    expect(fake.commandLines()).toEqual(["bash build.sh", "make", `swift test --package-path ${root}/hosts/macos/Kit`]);
+  });
+
+  it("tests nothing when a prebuild command fails", () => {
+    const fake = fakePorts();
+    fake.on((c) => c.command === "bash", { code: 1, stdout: "" });
+    expect(swiftSuite.test(ctx(fake, { config: prebuilt }))).toBe(false);
+    expect(fake.commandLines()).toEqual(["bash build.sh"]);
+  });
+
+  it("runs the prebuild commands before measuring coverage", () => {
+    const fake = swiftFake();
+    expect(swiftSuite.coverage(ctx(fake, { config: prebuilt })).passed).toBe(true);
+    expect(fake.commandLines().slice(0, 3)).toEqual([
+      "bash build.sh",
+      "make",
+      `swift test --package-path ${root}/hosts/macos/Kit --enable-code-coverage`,
+    ]);
+  });
+
+  it("measures nothing when a prebuild command fails", () => {
+    const fake = swiftFake();
+    fake.on((c) => c.command === "bash", { code: 2, stdout: "" });
+    expect(swiftSuite.coverage(ctx(fake, { config: prebuilt }))).toEqual({
+      passed: false,
+      lcov: [],
+      error: "Swift prebuild failed: bash build.sh",
+    });
+    expect(fake.commandLines()).toEqual(["bash build.sh"]);
+  });
+
   it("exports lcov for each test bundle", () => {
     const fake = swiftFake();
     expect(swiftSuite.coverage(ctx(fake))).toEqual({ passed: true, lcov: ["SF:k.swift\nend_of_record"] });

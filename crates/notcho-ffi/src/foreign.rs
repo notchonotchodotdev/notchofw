@@ -1,0 +1,92 @@
+//! The host ports as the Swift host implements them (spec §6, ADR 0006). Frames cross as their
+//! protocol JSON (§14.2), which the simulator's host reads too; what the wire doesn't carry
+//! crosses as UniFFI records. Every method is called on the core's thread, returns nothing and
+//! must not block. Only declarations: UniFFI generates the Swift side's glue at each trait, which
+//! only the Swift tests reach (`coverage-allowlist.md`).
+
+#[uniffi::export(with_foreign)]
+pub trait Presenter: Send + Sync {
+    /// A `StateFrame` as protocol JSON.
+    fn apply_state(&self, frame: String);
+    /// A `RenderFrame` as protocol JSON.
+    fn render(&self, frame: String);
+}
+
+#[uniffi::export(with_foreign)]
+pub trait Clipboard: Send + Sync {
+    /// Answered with a `clipboardText` host event carrying the same `request_id`.
+    fn read_text(&self, request_id: u64);
+    fn write_text(&self, text: String);
+}
+
+#[uniffi::export(with_foreign)]
+pub trait UrlOpener: Send + Sync {
+    /// An `https:` or `mailto:` URL the core has checked.
+    /// Not `open`: UniFFI writes a Swift keyword into the C header escaped, which C rejects.
+    fn open_url(&self, url: String);
+}
+
+#[uniffi::export(with_foreign)]
+pub trait PermissionPrompter: Send + Sync {
+    /// Answered with a `permissionDecision` host event carrying `request.id`.
+    fn prompt(&self, request: PermissionPrompt);
+    /// The core cancelled the prompt; one the user already answered ignores it.
+    fn dismiss(&self, request_id: u64);
+}
+
+#[uniffi::export(with_foreign)]
+pub trait Notifier: Send + Sync {
+    fn notify(&self, notice: Notice);
+}
+
+/// Where the core's and plugins' logs go: the host writes them to the system log.
+#[uniffi::export(with_foreign)]
+pub trait LogPort: Send + Sync {
+    fn log(&self, level: LogLevel, plugin: Option<String>, message: String);
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum Severity {
+    Info,
+    Warning,
+    Error,
+}
+
+/// An install result, error or warning the host shows the user.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Notice {
+    pub severity: Severity,
+    /// The plugin it is about, if any.
+    pub plugin: Option<String>,
+    pub message: String,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, uniffi::Enum)]
+pub enum LogLevel {
+    Debug,
+    Info,
+    Warn,
+    Error,
+}
+
+/// The installed plugin an update replaces.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Replaces {
+    pub version: String,
+    /// The new version is lower, so the user must confirm it explicitly.
+    pub downgrade: bool,
+}
+
+/// What the permission prompt shows (spec §12.3); permissions by their manifest names.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct PermissionPrompt {
+    pub id: u64,
+    pub plugin: String,
+    pub name: String,
+    pub author: Option<String>,
+    pub version: String,
+    pub permissions: Vec<String>,
+    pub replaces: Option<Replaces>,
+    /// Shown already granted: on an update, the previous grants still asked for.
+    pub preselected: Vec<String>,
+}

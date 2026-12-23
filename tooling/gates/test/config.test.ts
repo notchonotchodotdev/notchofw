@@ -3,7 +3,13 @@ import { ConfigError, DEFAULT_EXCLUDES, loadConfig } from "../src/config.ts";
 
 describe("loadConfig", () => {
   it("uses defaults when there is no config file", () => {
-    expect(loadConfig(undefined)).toEqual({ rustNightly: "nightly", swiftPackages: [], excludes: DEFAULT_EXCLUDES, copyleftAllowed: {} });
+    expect(loadConfig(undefined)).toEqual({
+      rustNightly: "nightly",
+      swiftPackages: [],
+      swiftPrebuild: [],
+      excludes: DEFAULT_EXCLUDES,
+      copyleftAllowed: {},
+    });
   });
 
   it("reads every field", () => {
@@ -11,6 +17,7 @@ describe("loadConfig", () => {
       JSON.stringify({
         rustNightly: "nightly-2026-12-20",
         swiftPackages: ["hosts/macos/NotchoHostKit"],
+        swiftPrebuild: [["bash", "hosts/macos/NotchoCoreFFI/build.sh"]],
         excludes: ["x/**"],
         copyleftAllowed: { gpl: "Runs as a separate process." },
       }),
@@ -18,6 +25,7 @@ describe("loadConfig", () => {
     expect(config).toEqual({
       rustNightly: "nightly-2026-12-20",
       swiftPackages: ["hosts/macos/NotchoHostKit"],
+      swiftPrebuild: [["bash", "hosts/macos/NotchoCoreFFI/build.sh"]],
       excludes: [...DEFAULT_EXCLUDES, "x/**"],
       copyleftAllowed: { gpl: "Runs as a separate process." },
     });
@@ -50,6 +58,11 @@ describe("loadConfig", () => {
     ['{"rustNightly": ""}', "rustNightly must be a non-empty string"],
     ['{"swiftPackages": "x"}', "swiftPackages must be an array of strings"],
     ['{"excludes": [1]}', "excludes must be an array of strings"],
+    ['{"swiftPrebuild": "x"}', "swiftPrebuild must be an array of non-empty commands"],
+    ['{"swiftPrebuild": ["x"]}', "swiftPrebuild must be an array of non-empty commands"],
+    ['{"swiftPrebuild": [[]]}', "swiftPrebuild must be an array of non-empty commands"],
+    ['{"swiftPrebuild": [["a", 1]]}', "swiftPrebuild must be an array of non-empty commands"],
+    ['{"swiftPrebuild": [["a"], []]}', "swiftPrebuild must be an array of non-empty commands"],
     ['{"unknown": true}', "unknown field: unknown"],
     ['{"copyleftAllowed": []}', "copyleftAllowed must map package names to a non-empty reason"],
     ['{"copyleftAllowed": null}', "copyleftAllowed must map package names to a non-empty reason"],
