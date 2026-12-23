@@ -191,7 +191,7 @@ fn every_host_event() -> Vec<HostEvent> {
         key(Key::Right, Modifiers::default()),
         key(Key::Character('é'), all),
         key(Key::Function(12), Modifiers::default()),
-        HostEvent::Hotkey,
+        HostEvent::Hotkey { display: id() },
         HostEvent::Focus(true),
         HostEvent::Focus(false),
         ui(UiValue::None),
@@ -249,8 +249,11 @@ fn every_host_event_type_is_known() {
 #[test]
 fn host_events_are_tagged_with_camel_case_names() {
     assert_eq!(
-        to_value(HostEvent::Hotkey).unwrap(),
-        json!({ "type": "hotkey" })
+        to_value(HostEvent::Hotkey {
+            display: DisplayId::new("A").unwrap()
+        })
+        .unwrap(),
+        json!({ "type": "hotkey", "value": { "display": "A" } })
     );
     assert_eq!(
         to_value(HostEvent::ClipboardText {

@@ -233,7 +233,9 @@ fn host_events_carry_what_the_core_needs() {
             request_id: RequestId(1),
             text: None,
         },
-        HostEvent::Hotkey,
+        HostEvent::Hotkey {
+            display: DisplayId::new("A").unwrap(),
+        },
     ];
     assert_eq!(events.len(), 5);
     assert_ne!(

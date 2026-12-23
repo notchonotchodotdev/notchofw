@@ -10,7 +10,7 @@ export type DisplayId = string;
 
 export type DisplayInfo = { id: DisplayId, bounds: Rect, scale: number, notch: Rect | null, menuBarHeight: number, isBuiltin: boolean, };
 
-export type HostEvent = { "type": "displaysChanged", "value": Array<DisplayInfo> } | { "type": "pointer", "value": PointerEvent } | { "type": "key", "value": KeyEvent } | { "type": "hotkey" } | { "type": "focus", "value": boolean } | { "type": "uiEvent", "value": UiEvent } | { "type": "appearanceChanged", "value": Appearance } | { "type": "system", "value": SystemEvent } | { "type": "clipboardText", "value": { requestId: RequestId, text: string | null, } } | { "type": "permissionDecision", "value": PermissionDecision };
+export type HostEvent = { "type": "displaysChanged", "value": Array<DisplayInfo> } | { "type": "pointer", "value": PointerEvent } | { "type": "key", "value": KeyEvent } | { "type": "hotkey", "value": { display: DisplayId, } } | { "type": "focus", "value": boolean } | { "type": "uiEvent", "value": UiEvent } | { "type": "appearanceChanged", "value": Appearance } | { "type": "system", "value": SystemEvent } | { "type": "clipboardText", "value": { requestId: RequestId, text: string | null, } } | { "type": "permissionDecision", "value": PermissionDecision };
 
 export type PointerEvent = { display: DisplayId, kind: PointerKind, };
 

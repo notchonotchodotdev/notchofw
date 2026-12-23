@@ -25,7 +25,11 @@ pub enum HostEvent {
     Pointer(PointerEvent),
     /// Only while the panel is key.
     Key(KeyEvent),
-    Hotkey,
+    /// The global hotkey, with the display the user is on, whose notch it opens in all-displays
+    /// mode (§15.3).
+    Hotkey {
+        display: DisplayId,
+    },
     Focus(bool),
     UiEvent(UiEvent),
     AppearanceChanged(Appearance),

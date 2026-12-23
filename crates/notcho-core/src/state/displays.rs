@@ -50,8 +50,8 @@ pub fn notch_displays(displays: &[DisplayInfo], choice: &DisplayChoice) -> Vec<D
     vec![chosen.unwrap_or(main).id().clone()]
 }
 
-/// The notches, one per display in [`notch_displays`] order. Input that names no display (the
-/// hotkey, keys, focus, plugin requests) goes to the open panel, or else to the first notch.
+/// The notches, one per display in [`notch_displays`] order. Input that names no display (keys,
+/// focus, plugin requests) goes to the open panel, or else to the first notch.
 #[derive(Debug, Default)]
 pub struct Notches {
     notches: Vec<(DisplayId, Machine)>,
@@ -141,13 +141,7 @@ impl Notches {
         let targets: Vec<usize> = if matches!(event, Event::System(_)) {
             (0..self.notches.len()).collect()
         } else {
-            // shortcut: HostEvent::Hotkey names no display, so in all-displays mode the hotkey
-            // opens the first notch, not the one on the active display (§15.3); upgrade when hosts
-            // report the active display.
-            let open = self.notches.iter().position(|(_, m)| is_open(m));
-            open.or((!self.notches.is_empty()).then_some(0))
-                .into_iter()
-                .collect()
+            self.open_or(None).into_iter().collect()
         };
         targets
             .into_iter()
@@ -157,6 +151,32 @@ impl Notches {
                 })
             })
             .collect()
+    }
+
+    /// The hotkey from `display`: it closes the open panel, or else opens `display`'s notch, or the
+    /// first notch when `display` has none (§15.3).
+    pub fn hotkey(
+        &mut self,
+        display: &DisplayId,
+        context: &Context,
+        timers: &dyn Scheduler,
+    ) -> Vec<(DisplayId, Animation)> {
+        let Some(index) = self.open_or(Some(display)) else {
+            return Vec::new();
+        };
+        self.run(index, context, timers, |machine, context| {
+            machine.handle(&Event::Hotkey, context, timers)
+        })
+    }
+
+    /// The notch with the open panel, or else `display`'s notch, or else the first notch.
+    fn open_or(&self, display: Option<&DisplayId>) -> Option<usize> {
+        let on = |display: &DisplayId| self.notches.iter().position(|(id, _)| id == display);
+        self.notches
+            .iter()
+            .position(|(_, m)| is_open(m))
+            .or_else(|| display.and_then(on))
+            .or((!self.notches.is_empty()).then_some(0))
     }
 
     /// Hands a fired timer to the notch that armed it.

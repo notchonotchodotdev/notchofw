@@ -249,7 +249,7 @@ pub enum HostEvent {
     DisplaysChanged(Vec<DisplayInfo>),
     Pointer(PointerEvent),          // enter, exit, move-in-shape, click, click-outside
     Key(KeyEvent),                  // only while the panel is key
-    Hotkey,
+    Hotkey { display: DisplayId },  // the display the user is on (the pointer's)
     Focus(bool),
     UiEvent(UiEvent),               // handler fired (with tree revision)
     AppearanceChanged(Appearance),  // reduce motion, increase contrast, locale, layout direction
@@ -882,7 +882,7 @@ cancel                cancel an in-flight request by id
 - `dev.load`, `test.*` and `cancel` need an `id` (for `cancel`, the id of the request to cancel); an id may not be reused while its request is in flight. Cancelling a finished request does nothing.
 - Other bad messages are answered with `error` and the connection stays open. Codes: `too-large`, `unsupported-version`, `missing-id`, `unknown-request`, `duplicate-id`, `invalid-payload` (a known type whose payload has the wrong shape); `malformed` and `no-common-version` also close it.
 
-Payloads are JSON with camelCase field names. Enums are `{ type, value? }` with camelCase type names, e.g. `{ "type": "focus", "value": true }` or `{ "type": "hotkey" }`; the same goes for nested enums (pointer kind, key, system event, notch state, animation). Geometry is flat (`Rect` is `{ x, y, width, height }`, a `DisplayId` is a string) and is read through the same checks as its constructors (§6.1), so invalid geometry is an `invalid-payload`; a spring read from JSON is clamped like `Spring::new`. A `host.event` with an unknown `type` is from a newer host and is ignored. `render.frame` carries the §10.1 tree, leaving out an empty `key`, `handlers` or `children`. The other payloads:
+Payloads are JSON with camelCase field names. Enums are `{ type, value? }` with camelCase type names, e.g. `{ "type": "focus", "value": true }` or `{ "type": "hotkey", "value": { "display": "…" } }`; the same goes for nested enums (pointer kind, key, system event, notch state, animation). Geometry is flat (`Rect` is `{ x, y, width, height }`, a `DisplayId` is a string) and is read through the same checks as its constructors (§6.1), so invalid geometry is an `invalid-payload`; a spring read from JSON is clamped like `Spring::new`. A `host.event` with an unknown `type` is from a newer host and is ignored. `render.frame` carries the §10.1 tree, leaving out an empty `key`, `handlers` or `children`. The other payloads:
 
 ```text
 hello             { versions: number[] }
@@ -915,7 +915,7 @@ plugin.log        { plugin, level: "debug" | "info" | "warn" | "error", message 
 
 - **Physical notch:** taken from `safeAreaInsets.top`, `auxiliaryTopLeftArea` and `auxiliaryTopRightArea`. Recomputed on every screen-parameter change, including resolution modes such as "More Space".
 - **No notch:** an island of 200 × 32 pt at the top centre.
-- **Display choice:** the built-in display by default, or the main display, a specific display stored by UUID, or **all displays** (one notch per display showing the same compact content; only the one the user hovers, clicks or summons with the hotkey on the active display expands). If the chosen display disappears (clamshell mode, unplugged), the notch falls back to the main display. Every screen-parameter change re-runs the layout, so notches stay centred when displays are added, removed or rearranged. Mirrored displays show one notch. Sidecar displays are ignored. The same choice is available to plugin developers in the simulator (§16) and in `notcho dev`.
+- **Display choice:** the built-in display by default, or the main display, a specific display stored by UUID, or **all displays** (one notch per display showing the same compact content; only the one the user hovers, clicks or summons with the hotkey on the active display expands; the hotkey closes an open panel first, and a hotkey from a display without a notch opens the first one). If the chosen display disappears (clamshell mode, unplugged), the notch falls back to the main display. Every screen-parameter change re-runs the layout, so notches stay centred when displays are added, removed or rearranged. Mirrored displays show one notch. Sidecar displays are ignored. The same choice is available to plugin developers in the simulator (§16) and in `notcho dev`.
 
 ### 15.4 System integration
 

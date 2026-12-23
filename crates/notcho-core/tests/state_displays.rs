@@ -161,6 +161,11 @@ impl Rig {
             .pointer(&id(display), kind, &self.context, &self.timers)
     }
 
+    fn hotkey(&mut self, display: &str) -> Vec<(DisplayId, Animation)> {
+        self.notches
+            .hotkey(&id(display), &self.context, &self.timers)
+    }
+
     fn send(&mut self, event: &Event) -> Vec<(DisplayId, Animation)> {
         self.notches.handle(event, &self.context, &self.timers)
     }
@@ -368,4 +373,53 @@ fn the_notches_know_their_own_timers_only() {
     rig.timers
         .fire_due(&mut |id| fired.push(rig.notches.armed(id)));
     assert_eq!(fired, [true]);
+}
+
+#[test]
+fn the_hotkey_opens_the_notch_on_the_display_it_names() {
+    let mut rig = Rig::new(&["main", "side"]);
+    let presented = rig.hotkey("side");
+    assert_eq!(
+        presented
+            .iter()
+            .map(|(id, _)| id.as_str())
+            .collect::<Vec<_>>(),
+        ["side"]
+    );
+    assert!(matches!(
+        rig.state("side"),
+        Some(NotchState::Expanding { .. })
+    ));
+    assert_eq!(rig.state("main"), Some(NotchState::Idle));
+}
+
+#[test]
+fn the_hotkey_closes_the_open_panel_whichever_display_it_names() {
+    let mut rig = Rig::new(&["main", "side"]);
+    rig.expand("main");
+    rig.hotkey("side");
+    assert_eq!(rig.state("main"), Some(NotchState::Collapsing));
+    assert_eq!(rig.state("side"), Some(NotchState::Idle));
+}
+
+#[test]
+fn a_hotkey_on_a_display_without_a_notch_opens_the_first_notch() {
+    // An unknown or vanished display, or any display but the one notch in a single-display mode.
+    let mut rig = Rig::new(&["main", "side"]);
+    rig.hotkey("gone");
+    assert!(matches!(
+        rig.state("main"),
+        Some(NotchState::Expanding { .. })
+    ));
+    assert_eq!(rig.state("side"), Some(NotchState::Idle));
+
+    let mut rig = Rig::new(&["only"]);
+    rig.hotkey("other");
+    assert!(matches!(
+        rig.state("only"),
+        Some(NotchState::Expanding { .. })
+    ));
+
+    let mut rig = Rig::new(&[]);
+    assert_eq!(rig.hotkey("main"), []);
 }
