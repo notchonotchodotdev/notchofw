@@ -13,7 +13,7 @@ use notcho_core::host::Presenter;
 use notcho_core::log::{CapturingLogger, Level};
 use notcho_devserver::gate::MAX_HEAD_BYTES;
 use notcho_devserver::inbound::Inbound;
-use notcho_devserver::server::{Config, DevServer};
+use notcho_devserver::server::{Config, DevServer, HEAD_TIMEOUT};
 use notcho_protocol::event::HostEvent;
 use notcho_protocol::frame::{RenderFrame, Seq};
 use notcho_protocol::wire::MAX_MESSAGE_BYTES;
@@ -349,4 +349,22 @@ fn a_tab_that_closes_is_let_go() {
             Err(other) => panic!("{other:?}"),
         }
     }
+}
+
+#[test]
+fn a_connection_that_sends_no_request_is_closed_after_the_head_timeout() {
+    let running = start();
+    let mut stream = TcpStream::connect(running.server.address()).unwrap();
+    stream.write_all(b"GET / HT").unwrap();
+    // Long enough for the server's timeout, short enough to fail if it never comes.
+    stream
+        .set_read_timeout(Some(HEAD_TIMEOUT + Duration::from_secs(5)))
+        .unwrap();
+    let mut rest = Vec::new();
+    let closed = stream.read_to_end(&mut rest);
+    assert!(
+        matches!(closed, Ok(0))
+            || matches!(&closed, Err(e) if e.kind() == ErrorKind::ConnectionReset),
+        "{closed:?}"
+    );
 }

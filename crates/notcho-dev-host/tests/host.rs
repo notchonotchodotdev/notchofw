@@ -292,13 +292,14 @@ fn logs_from_info_up_go_to_the_terminal_one_line_each() {
 }
 
 fn parse(args: &[&str]) -> Result<Options, String> {
-    Options::parse(args.iter().map(|&a| a.to_owned()))
+    Options::parse(args.iter().map(|&a| a.to_owned()), None)
 }
 
 #[test]
-fn the_command_line_names_the_ui_and_may_name_the_port_and_token() {
+fn the_command_line_names_the_ui_and_may_name_the_port_and_the_environment_the_token() {
     let token = "0123456789abcdefABCDEF0123456789";
-    let options = parse(&["--port", "4321", "--ui", "the ui", "--token", token]).unwrap();
+    let args = ["--port", "4321", "--ui", "the ui"].map(str::to_owned);
+    let options = Options::parse(args, Some(token.to_owned())).unwrap();
     assert_eq!(
         options,
         Options {
@@ -313,14 +314,21 @@ fn the_command_line_names_the_ui_and_may_name_the_port_and_token() {
 
 #[test]
 fn a_wrong_command_line_says_what_is_wrong() {
+    for token in [
+        "0123456789abcdef0123456789abcde",
+        "0123456789abcdef0123456789abcdeg",
+        "",
+    ] {
+        assert_eq!(
+            Options::parse(["--ui", "ui"].map(str::to_owned), Some(token.to_owned())),
+            Err("NOTCHO_DEV_TOKEN takes 32 hex digits".to_owned()),
+            "{token:?}"
+        );
+    }
     for (args, why) in [
         (
-            &["--ui", "ui", "--token", "0123456789abcdef0123456789abcde"][..],
-            "--token takes 32 hex digits",
-        ),
-        (
-            &["--ui", "ui", "--token", "0123456789abcdef0123456789abcdeg"],
-            "--token takes 32 hex digits",
+            &["--ui", "ui", "--token", "0123456789abcdef0123456789abcdef"][..],
+            "unknown argument \"--token\"",
         ),
         (
             &["--ui", "ui", "--port", "70000"],
@@ -328,7 +336,6 @@ fn a_wrong_command_line_says_what_is_wrong() {
         ),
         (&["--ui"], "--ui needs a value"),
         (&["--ui", "ui", "--port"], "--port needs a value"),
-        (&["--ui", "ui", "--token"], "--token needs a value"),
         (
             &["--ui", "ui", "--verbose"],
             "unknown argument \"--verbose\"",

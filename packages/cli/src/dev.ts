@@ -106,8 +106,10 @@ class Session {
 
   private startHost() {
     const env = this.ports.env.NOTCHO_DEV_HOST;
-    const where = this.address ? ["--port", String(this.address.port), "--token", this.address.token] : [];
-    const host = this.ports.spawn(env ?? "notcho-dev-host", ["--ui", this.ui, ...where], this.ports.cwd);
+    const where = this.address ? ["--port", String(this.address.port)] : [];
+    // The token goes in the environment: other users can read a command line in the process list.
+    const token = this.address && { NOTCHO_DEV_TOKEN: this.address.token };
+    const host = this.ports.spawn(env ?? "notcho-dev-host", ["--ui", this.ui, ...where], this.ports.cwd, token);
     this.host = host;
     host.listen(
       (line) => this.heard(line),
@@ -125,12 +127,14 @@ class Session {
     const { type, id, payload = {} } = message;
     if (type === "dev.ready") this.ready(payload);
     else if (type === "dev.load" && typeof id === "string") {
-      const project = this.loads.get(id) as string;
+      const project = this.loads.get(id);
+      if (project === undefined) return;
       this.loads.delete(id);
       const loaded = idOf(this.ports.readText(inProject(project, MANIFEST)));
       this.ports.out(`${TITLE}: loaded ${loaded} from ${project}`);
     } else if (type === "error") {
       const project = this.loads.get(String(payload.requestId));
+      this.loads.delete(String(payload.requestId));
       if (project === undefined) this.ports.err(`${TITLE}: the dev host refused a message: ${payload.message}`);
       else this.ports.err(`${TITLE}: ${project} didn't load: ${payload.message}`);
     }
@@ -170,6 +174,8 @@ class Session {
       return this.end(EXIT.failure);
     }
     this.restarts++;
+    // The new host answers only what it is sent.
+    this.loads.clear();
     this.ports.err(`${TITLE}: the dev host stopped (exit code ${code}); restarting it`);
     this.startHost();
   }

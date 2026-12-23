@@ -38,8 +38,8 @@ export interface Ports {
   run(command: string, args: readonly string[], cwd: string): Promise<RunResult>;
   /** Runs a program on the CLI's own stdin, stdout and stderr, and resolves with its exit code (127 when it wasn't found). */
   exec(command: string, args: readonly string[], cwd: string): Promise<number>;
-  /** Starts a program to talk to over stdio. */
-  spawn(command: string, args: readonly string[], cwd: string): Process;
+  /** Starts a program to talk to over stdio, with `env` added to the CLI's environment. */
+  spawn(command: string, args: readonly string[], cwd: string, env?: Record<string, string>): Process;
   /** Calls `onChange` with the changed path (relative to `dir`, `/`-separated) for every change under `dir`; returns a function that stops watching. */
   watch(dir: string, onChange: (path: string) => void): () => void;
   /** Calls `fire` once after `ms` milliseconds; returns a function that cancels it. */

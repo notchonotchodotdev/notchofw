@@ -128,6 +128,13 @@ describe("node ports", () => {
       child.close();
       expect(await exited).toBe(5);
 
+      const env = ports.spawn(process.execPath, ["-e", "console.log(process.env.NOTCHO_TEST_VAR, typeof process.env.PATH)"], dir, {
+        NOTCHO_TEST_VAR: "given",
+      });
+      const said: string[] = [];
+      await new Promise<number>((resolve) => env.listen((line) => said.push(line), resolve));
+      expect(said).toEqual(["given string"]);
+
       const missing = ports.spawn("notcho-no-such-program", [], dir);
       missing.send("ignored");
       expect(await new Promise<number>((resolve) => missing.listen(() => {}, resolve))).toBe(127);

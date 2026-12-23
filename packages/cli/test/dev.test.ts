@@ -301,12 +301,44 @@ describe("notcho dev (spec §16, §18)", () => {
     first.exit(101);
 
     const second = await host(fake, 1);
-    expect(second.call.args).toEqual(["--ui", ui, "--port", "5173", "--token", TOKEN]);
+    // The token goes in the environment: other users can read a command line in the process list.
+    expect(second.call.args).toEqual(["--ui", ui, "--port", "5173"]);
+    expect(second.call.env).toEqual({ NOTCHO_DEV_TOKEN: TOKEN });
+    expect(first.call.env).toBeUndefined();
     expect(fake.err).toContain("notcho dev: the dev host stopped (exit code 101); restarting it");
     ready(second);
     await vi.waitFor(() => expect(loadsOf(second)).toHaveLength(1));
     expect(fake.out.filter((line) => line.includes("the simulator is at"))).toHaveLength(1);
     expect(fake.runs.filter((r) => r.command === "open")).toHaveLength(1);
+    expect(await stop(fake, running, second)).toBe(EXIT.ok);
+  });
+
+  it("forgets the loads a stopped dev host never answered, and ignores answers to loads it didn't send", async () => {
+    const fake = setup();
+    const running = start(fake, [focus]);
+    const first = await host(fake);
+    ready(first);
+    await vi.waitFor(() => expect(loadsOf(first)).toHaveLength(1));
+    first.exit(101);
+    const second = await host(fake, 1);
+    const refused = (requestId: string) =>
+      JSON.stringify({ v: 1, type: "error", payload: { code: "load-refused", message: "no", requestId } });
+    second.write(refused("1"));
+    second.write(JSON.stringify({ v: 1, type: "dev.load", id: "99", payload: null }));
+    ready(second);
+    await vi.waitFor(() => expect(loadsOf(second)).toHaveLength(1));
+    second.write(refused("2"));
+    second.write(refused("2"));
+    ready(second);
+    await vi.waitFor(() => expect(loadsOf(second)).toHaveLength(2));
+    second.write(JSON.stringify({ v: 1, type: "dev.load", id: "3", payload: null }));
+    second.write(refused("3"));
+    expect(fake.err.slice(1)).toEqual([
+      "notcho dev: the dev host refused a message: no",
+      `notcho dev: ${focus} didn't load: no`,
+      "notcho dev: the dev host refused a message: no",
+      "notcho dev: the dev host refused a message: no",
+    ]);
     expect(await stop(fake, running, second)).toBe(EXIT.ok);
   });
 

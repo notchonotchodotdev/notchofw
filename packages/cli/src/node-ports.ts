@@ -42,8 +42,8 @@ export function createNodePorts(version: string): Ports {
         child.on("error", () => resolve(127));
         child.on("close", (code) => resolve(exitStatus(code)));
       }),
-    spawn(command, args, cwd): Process {
-      const child = spawn(command, args, { cwd, stdio: ["pipe", "pipe", "inherit"] });
+    spawn(command, args, cwd, env): Process {
+      const child = spawn(command, args, { cwd, env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "inherit"] });
       // A program that failed to start or has exited takes no more input; its exit says why.
       child.stdin.on("error", () => {});
       return {

@@ -1,7 +1,7 @@
 import { relative, sep } from "node:path";
 import type { EntryKind, Ports, Process, RunResult } from "../src/ports.ts";
 
-export type Run = { command: string; args: string[]; cwd: string };
+export type Run = { command: string; args: string[]; cwd: string; env?: Record<string, string> };
 
 /** A scripted program started with `spawn`: what it was sent, and hooks to make it write or exit. */
 export class FakeProcess implements Process {
@@ -97,8 +97,8 @@ export function fakePorts(
       execs.push(call);
       return init.exec?.(call) ?? 0;
     },
-    spawn(command, args, cwd) {
-      const child = new FakeProcess({ command, args: [...args], cwd });
+    spawn(command, args, cwd, env) {
+      const child = new FakeProcess({ command, args: [...args], cwd, ...(env && { env }) });
       processes.push(child);
       init.spawn?.(child);
       return child;

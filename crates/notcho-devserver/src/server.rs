@@ -26,6 +26,10 @@ use crate::link::{Link, Peer};
 // across threads if 5 ms ever shows in the simulator.
 const POLL: Duration = Duration::from_millis(5);
 
+/// How long a connection may take to send its request head, so a silent one doesn't hold a
+/// thread forever.
+pub const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
+
 /// What the devserver needs.
 pub struct Config {
     /// The port to try first; another is picked when it is taken. 0 lets the OS choose.
@@ -93,6 +97,7 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>) {
 
 /// Serves one connection; any I/O failure just drops it.
 fn serve(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
+    stream.set_read_timeout(Some(HEAD_TIMEOUT))?;
     let Some(head) = read_head(&mut stream)? else {
         return Ok(());
     };

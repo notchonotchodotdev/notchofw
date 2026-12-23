@@ -57,7 +57,11 @@ const INBOX: usize = 256;
 /// Where answers go: one line each, without the newline.
 pub type Answers = Arc<dyn Fn(String) + Send + Sync>;
 
-/// The command line: `--ui <folder> [--port <n>] [--token <32 hex digits>]`.
+/// The environment variable that carries the token: on the command line, other users of the
+/// machine could read it from the process list.
+pub const TOKEN_VAR: &str = "NOTCHO_DEV_TOKEN";
+
+/// The command line, `--ui <folder> [--port <n>]`, and the token from [`TOKEN_VAR`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Options {
     /// The built simulator UI the devserver serves.
@@ -70,9 +74,13 @@ pub struct Options {
 }
 
 impl Options {
-    /// Reads the arguments after the program name; a fresh token is made when none is given.
-    pub fn parse(args: impl IntoIterator<Item = String>) -> Result<Self, String> {
-        let (mut ui, mut port, mut token) = (None, 0, None);
+    /// Reads the arguments after the program name and [`TOKEN_VAR`]'s value; a fresh token is
+    /// made when none is given.
+    pub fn parse(
+        args: impl IntoIterator<Item = String>,
+        token: Option<String>,
+    ) -> Result<Self, String> {
+        let (mut ui, mut port) = (None, 0);
         let mut args = args.into_iter();
         while let Some(flag) = args.next() {
             let value = args.next();
@@ -83,9 +91,7 @@ impl Options {
                         .parse()
                         .map_err(|_| format!("--port takes a port number, not {value:?}"))?;
                 }
-                ("--token", Some(value)) if is_token(&value) => token = Some(value),
-                ("--token", Some(_)) => return Err("--token takes 32 hex digits".to_owned()),
-                ("--ui" | "--port" | "--token", None) => {
+                ("--ui" | "--port", None) => {
                     return Err(format!("{flag} needs a value"));
                 }
                 _ => return Err(format!("unknown argument {flag:?}")),
@@ -93,7 +99,8 @@ impl Options {
         }
         let ui = ui.ok_or("--ui <folder> is needed: the built simulator UI")?;
         let token = match token {
-            Some(token) => token,
+            Some(token) if is_token(&token) => token,
+            Some(_) => return Err(format!("{TOKEN_VAR} takes 32 hex digits")),
             None => random_token().map_err(|e| format!("no random token: {e}"))?,
         };
         Ok(Self { ui, port, token })

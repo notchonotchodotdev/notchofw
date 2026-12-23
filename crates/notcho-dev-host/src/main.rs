@@ -7,11 +7,11 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use notcho_core::clock::SystemClock;
-use notcho_dev_host::{Answers, DevHost, LineLogger, Network, Options};
+use notcho_dev_host::{Answers, DevHost, LineLogger, Network, Options, TOKEN_VAR};
 use notcho_sandbox::{QuickJsEngine, ThreadCpuClock};
 
 fn main() -> io::Result<ExitCode> {
-    let options = match Options::parse(std::env::args().skip(1)) {
+    let options = match Options::parse(std::env::args().skip(1), std::env::var(TOKEN_VAR).ok()) {
         Ok(options) => options,
         Err(why) => {
             eprintln!("notcho-dev-host: {why}");

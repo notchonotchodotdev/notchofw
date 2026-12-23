@@ -13,6 +13,7 @@ use tungstenite::stream::MaybeTlsStream;
 use tungstenite::{Message, WebSocket};
 
 const TOKEN: &str = "00112233445566778899aabbccddeeff";
+use notcho_dev_host::TOKEN_VAR;
 
 /// Becomes active, so its compact slot shows while the notch is idle; its page opens on the hotkey.
 const PLUGIN: &str = r#"export default { onLoad(host) {
@@ -50,13 +51,23 @@ impl Running {
     }
 }
 
+/// Starts the binary with the test token in `NOTCHO_DEV_TOKEN`.
 fn run(args: &[&str]) -> Running {
+    start(args, Some(TOKEN))
+}
+
+fn start(args: &[&str], token: Option<&str>) -> Running {
     let ui = tempfile::Builder::new()
         .prefix("simulator ui")
         .tempdir()
         .unwrap();
     std::fs::write(ui.path().join("index.html"), "<!doctype html>").unwrap();
-    let mut child = Command::new(env!("CARGO_BIN_EXE_notcho-dev-host"))
+    let mut command = Command::new(env!("CARGO_BIN_EXE_notcho-dev-host"));
+    match token {
+        Some(token) => command.env(TOKEN_VAR, token),
+        None => command.env_remove(TOKEN_VAR),
+    };
+    let mut child = command
         .arg("--ui")
         .arg(ui.path())
         .args(args)
@@ -115,7 +126,7 @@ fn until(socket: &mut Socket, kind: &str, wanted: impl Fn(&Json) -> bool) -> Jso
 
 #[test]
 fn it_says_where_the_simulator_is_and_exits_when_stdin_closes() {
-    let mut running = run(&["--token", TOKEN]);
+    let mut running = run(&[]);
     let ready = running.line();
     assert_eq!(ready["type"], "dev.ready");
     let port = ready["payload"]["port"].as_u64().unwrap();
@@ -128,7 +139,7 @@ fn it_says_where_the_simulator_is_and_exits_when_stdin_closes() {
 
 #[test]
 fn a_fresh_token_is_made_when_none_is_given() {
-    let mut running = run(&[]);
+    let mut running = start(&[], None);
     let token = running.line()["payload"]["token"]
         .as_str()
         .unwrap()
@@ -145,14 +156,14 @@ fn the_port_asked_for_is_used() {
         .local_addr()
         .unwrap()
         .port();
-    let mut running = run(&["--port", &port.to_string(), "--token", TOKEN]);
+    let mut running = run(&["--port", &port.to_string()]);
     assert_eq!(running.line()["payload"]["port"], port);
     running.finish();
 }
 
 #[test]
 fn a_tab_that_connects_later_gets_the_notch_and_the_plugins_trees_and_reloads_reach_it() {
-    let mut running = run(&["--token", TOKEN]);
+    let mut running = run(&[]);
     let port = running.line()["payload"]["port"].as_u64().unwrap();
     running.send(&load("1", "hi"));
     assert_eq!(
@@ -191,7 +202,7 @@ fn a_tab_that_connects_later_gets_the_notch_and_the_plugins_trees_and_reloads_re
 
 #[test]
 fn plugins_may_fetch_from_this_machine() {
-    let mut running = run(&["--token", TOKEN]);
+    let mut running = run(&[]);
     let port = running.line()["payload"]["port"].as_u64().unwrap();
     let bundle = format!(
         r#"export default {{ onLoad(host) {{
@@ -217,8 +228,16 @@ fn plugins_may_fetch_from_this_machine() {
 
 #[test]
 fn a_wrong_command_line_exits_2_and_says_why() {
+    let running = start(&[], Some("short"));
+    let output = running.child.wait_with_output().unwrap();
+    assert_eq!(output.status.code(), Some(2));
+    assert!(
+        String::from_utf8(output.stderr)
+            .unwrap()
+            .contains(TOKEN_VAR)
+    );
     for (args, why) in [
-        (vec!["--token", "short"], "--token"),
+        (vec!["--token", TOKEN], "--token"),
         (vec!["--port", "70000"], "--port"),
         (vec!["--port"], "--port"),
         (vec!["--verbose"], "--verbose"),
