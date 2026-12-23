@@ -3,14 +3,17 @@ import { Fragment, jsx, jsxs } from "@notcho/sdk/jsx-runtime";
 import { describe, expect, it } from "vitest";
 import { Button, Icon, Stack, Text } from "../src/components.ts";
 import type { Child } from "../src/element.ts";
-import { renderSlot } from "../src/render.ts";
+import { Root } from "../src/reconciler.ts";
 
 const seen = new Map<unknown, string>();
 const ids = (fn: unknown) => {
   if (!seen.has(fn)) seen.set(fn, `h${seen.size + 1}`);
   return seen.get(fn) as string;
 };
-const render = (child: Child) => renderSlot(child, ids);
+const render = (child: Child) =>
+  new Root(function Slot() {
+    return child;
+  }, ids).render();
 
 describe("jsx", () => {
   it("builds an element with the key as a string", () => {
@@ -21,7 +24,7 @@ describe("jsx", () => {
   });
 });
 
-describe("renderSlot", () => {
+describe("rendering a slot", () => {
   it("turns a tree of built-in components into the §10.1 tree", () => {
     const tree = (
       <Stack direction="row" spacing={4}>
@@ -97,7 +100,7 @@ describe("renderSlot", () => {
   it("rejects text outside Text", () => {
     expect(() => render(<Stack>hi</Stack>)).toThrow('The text "hi" in <Stack> must be inside <Text>, e.g. <Text>hi</Text>.');
     expect(() => render(<Stack>{3}</Stack>)).toThrow("The text 3 in <Stack> must be inside <Text>");
-    expect(() => render("hi")).toThrow("in <slot> must be inside <Text>");
+    expect(() => render("hi")).toThrow("in <Slot> must be inside <Text>");
   });
 
   it("names the plugin component that returned stray text", () => {

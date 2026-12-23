@@ -685,6 +685,7 @@ Plugins use the automatic JSX runtime (`jsxImportSource: "@notcho/sdk"`). JSX bu
 - Function-valued props become the node's `handlers`, by id (§10.3).
 - String children of `Text` become its `value`, joined. A number child of `Text` is an error with a hint (`{String(n)}`), since numbers are formatted on purpose, not by accident. Text anywhere else is an error naming the component it was in.
 - A slot renders one root node or nothing; several roots are an error that suggests a `Stack`.
+- Each slot has its own root, so the same component in two slots has separate state. Re-rendering matches each child to the previous render's by key, else by its position in the children (empty positions such as `{cond && <X />}` count, so siblings keep their identity). A child keeps its hook state while its type stays the same; a different type at the same position, or a removed child, unmounts it and all its descendants. A key repeated among siblings falls back to the position (the core reports the duplicate, §10.2).
 
 ---
 
