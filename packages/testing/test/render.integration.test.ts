@@ -64,3 +64,25 @@ it("presses a button after expanding, and the real SDK re-renders", async () => 
   expect(rendered.state).toBe("expanding");
   await rendered.unmount();
 });
+
+it("advances virtual time through plugin timers and the notch's own", async () => {
+  const rendered = await render(fixture("ticker"));
+  await rendered.advanceTime(2500);
+  expect(rendered.getByText("2 s on 1512 pt").plugin).toBe("dev.example.ticker");
+  await rendered.sleep();
+  await rendered.advanceTime(10_000);
+  expect(() => rendered.getByText("2 s on 1512 pt")).not.toThrow();
+  await rendered.wake();
+  // The interval missed ten periods asleep and fires once on wake.
+  expect(() => rendered.getByText("3 s on 1512 pt")).not.toThrow();
+  await rendered.setDisplays([
+    { id: "ext", bounds: { x: 0, y: 0, width: 1920, height: 1080 }, scale: 1, notch: null, menuBarHeight: 24, isBuiltin: false },
+  ]);
+  expect(() => rendered.getByText("3 s on 1920 pt")).not.toThrow();
+  await rendered.hover();
+  await rendered.advanceTime(150);
+  expect(rendered.state).toBe("expanding");
+  await rendered.advanceTime(1000);
+  expect(rendered.state).toBe("expanded");
+  await rendered.unmount();
+});

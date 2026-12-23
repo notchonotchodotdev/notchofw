@@ -9,19 +9,23 @@ use std::io::{BufRead, Write};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
+use std::time::Duration;
 
-use notcho_core::clock::Clock;
+use notcho_core::clock::{Clock, VirtualClock};
 use notcho_core::geometry::{Frames, appearance, panel_size};
+use notcho_core::host::{HostCall, RecordingHost};
 use notcho_core::log::{Level, Logger, Record};
 use notcho_core::permissions::Permissions;
-use notcho_core::scheduler::ClockScheduler;
+use notcho_core::scheduler::{ClockScheduler, Scheduler};
+use notcho_core::services::settings::{SettingsService, UserSettings};
+use notcho_core::settings::{MemorySettingsRepo, Settings, SettingsRepo};
 use notcho_core::state::{Context, Event, Machine};
 use notcho_protocol::bridge::{
     HostError, HostErrorName, LoadInfo, Platform, PluginIdentity, StorageSnapshot,
 };
 use notcho_protocol::component::HandlerId;
-use notcho_protocol::event::{HostEvent, UiEvent};
-use notcho_protocol::frame::{RenderFrame, Seq, Sequencer, StateFrame};
+use notcho_protocol::event::{HostEvent, SystemEvent, UiEvent};
+use notcho_protocol::frame::{Animation, RenderFrame, Seq, Sequencer, StateFrame};
 use notcho_protocol::geometry::DisplayInfo;
 use notcho_protocol::manifest::Manifest;
 use notcho_protocol::permission::Permission;
@@ -46,9 +50,15 @@ const STORAGE_QUOTA_BYTES: u64 = 5 * 1024 * 1024;
 /// A method no plugin defines: the sandbox answers it `null` after the jobs queued before it, and
 /// after the timers that fell due before it ran, such as the SDK's batched render. The session
 /// settles again while the plugin sent anything meanwhile.
-// shortcut: a chain of 0 ms timers that sends nothing for a turn can outlast a settle; ask the
-// sandbox whether timers are due if a plugin ever needs that.
+// shortcut: a chain of two or more 0 ms timers that send nothing can outlast a settle (its two wakes
+// cover one); ask the sandbox whether timers are due (NOT-236).
 const SETTLE: &str = "__notchoTestHostSettle";
+
+/// How far `test.advanceTime` moves the clock between settles while plugins run: their timers are
+/// whole ms, so each fires at its own time, and what it arms counts from then.
+// shortcut: settles every ms, as the session can't see plugins' deadlines; ask the sandbox for its
+// next deadline (NOT-236) when long advances get slow.
+const TICK: Duration = Duration::from_millis(1);
 
 /// The display plugins are told they are on: a 14" MacBook Pro.
 fn default_display() -> DisplayInfo {
@@ -77,6 +87,12 @@ struct DevLoad {
 #[derive(Deserialize)]
 struct SetDisplays {
     displays: Vec<DisplayInfo>,
+}
+
+/// `test.advanceTime`: how long to let pass.
+#[derive(Deserialize)]
+struct AdvanceTime {
+    ms: u64,
 }
 
 /// `test.grant`: what the user granted a plugin, replacing earlier grants.
@@ -136,16 +152,8 @@ struct Request {
     id: String,
     kind: MessageType,
     waiting: BTreeSet<u32>,
-}
-
-impl Request {
-    fn new(id: String, kind: MessageType, waiting: impl IntoIterator<Item = u32>) -> Self {
-        Self {
-            id,
-            kind,
-            waiting: waiting.into_iter().collect(),
-        }
-    }
+    /// For `test.advanceTime`, the monotonic time it moves the clock to, a step at a time.
+    until: Option<Duration>,
 }
 
 pub struct Session<W, L> {
@@ -153,10 +161,13 @@ pub struct Session<W, L> {
     log: L,
     inputs: Sender<Input>,
     engine: Box<dyn ScriptEngine>,
-    clock: Arc<dyn Clock>,
+    clock: Arc<VirtualClock>,
     display: DisplayInfo,
     permissions: Permissions,
-    // shortcut: one notch, on the first display; the core's `Notches` (one per display) when T-1004 adds displays.
+    settings: UserSettings,
+    /// Between `willSleep` and `didWake`: time passes, but no plugin runs (ADR 0004).
+    asleep: bool,
+    // shortcut: one notch, on the first display; the core's `Notches` (one per display) with NOT-230.
     machine: Machine,
     timers: ClockScheduler,
     plugins: BTreeMap<u32, Plugin>,
@@ -173,21 +184,23 @@ impl<W: Write, L: Write> Session<W, L> {
         input: impl BufRead + Send + 'static,
         output: W,
         log: L,
-        clock: Arc<dyn Clock>,
-        engine: impl FnOnce(Arc<dyn Logger>) -> Box<dyn ScriptEngine>,
+        clock: Arc<VirtualClock>,
+        engine: impl FnOnce(Arc<dyn Logger>, Arc<dyn Clock>) -> Box<dyn ScriptEngine>,
     ) -> Result<(), WireError> {
         let (inputs, received) = mpsc::channel();
         read_lines(input, inputs.clone());
         let mut session = Self {
             out: Out(output),
             log,
-            engine: engine(Arc::new(Forward(inputs.clone()))),
+            engine: engine(Arc::new(Forward(inputs.clone())), clock.clone()),
             inputs,
             machine: Machine::default(),
-            timers: ClockScheduler::new(Arc::clone(&clock)),
+            timers: ClockScheduler::new(clock.clone()),
             clock,
             display: default_display(),
             permissions: Permissions::default(),
+            settings: UserSettings::default(),
+            asleep: false,
             plugins: BTreeMap::new(),
             generation: 0,
             sequencer: Sequencer::default(),
@@ -284,16 +297,36 @@ impl<W: Write, L: Write> Session<W, L> {
         Ok(())
     }
 
-    /// A `test.*` command, answered at once.
+    /// A `test.*` command, answered once the plugins it reached have settled.
     fn command(&mut self, command: &str, id: &str, payload: Json) -> Result<(), WireError> {
+        let kind = MessageType::Test(command.to_owned());
         match command {
+            "advanceTime" => {
+                let AdvanceTime { ms } = parse(payload)?;
+                let until = self.clock.monotonic() + Duration::from_millis(ms);
+                self.busy = Some(Request {
+                    id: id.to_owned(),
+                    kind,
+                    waiting: BTreeSet::new(),
+                    until: Some(until),
+                });
+                self.step();
+                return Ok(());
+            }
             "setDisplays" => {
                 let SetDisplays { displays } = parse(payload)?;
-                // shortcut: plugins loaded before learn of the change with T-1004 (onDisplayChange).
                 self.display = displays.into_iter().next().ok_or_else(|| {
                     WireError::InvalidPayload("`displays` needs at least one display".into())
                 })?;
+                let display = serde_json::to_value(&self.display).expect("a display is JSON");
+                for &generation in self.plugins.keys() {
+                    self.call(generation, "onDisplayChange", vec![display.clone()]);
+                }
+                let reached = self.plugins.keys().copied().collect();
+                self.wait(id.to_owned(), kind, reached);
+                return Ok(());
             }
+            "setSettings" => self.settings = user_settings(parse(payload)?)?,
             "grant" => {
                 let Grant {
                     plugin,
@@ -307,9 +340,72 @@ impl<W: Write, L: Write> Session<W, L> {
                 return Ok(());
             }
         }
-        self.out
-            .send(&format!("test.{command}"), Some(id), Json::Null);
+        self.out.send(&kind.name(), Some(id), Json::Null);
         Ok(())
+    }
+
+    /// Answers the request once every plugin in `reached` has settled; at once if there are none.
+    fn wait(&mut self, id: String, kind: MessageType, reached: Vec<u32>) {
+        if reached.is_empty() {
+            self.out.send(&kind.name(), Some(&id), Json::Null);
+            return;
+        }
+        self.busy = Some(Request {
+            id,
+            kind,
+            waiting: reached.iter().copied().collect(),
+            until: None,
+        });
+        for plugin in reached {
+            self.settle(plugin);
+        }
+    }
+
+    /// Moves the clock on for the busy `test.advanceTime`, to the next instant something may fall
+    /// due, and lets what fell due run; answers it once the clock is there and all has settled.
+    /// Asleep, time jumps: nothing runs until `didWake`.
+    fn step(&mut self) {
+        let until = self
+            .busy
+            .as_ref()
+            .and_then(|request| request.until)
+            .expect("advancing time is busy");
+        loop {
+            let now = self.clock.monotonic();
+            if now >= until {
+                return self.answer_busy();
+            }
+            // Asleep, the machine's timers are stopped and no plugin runs.
+            let running = !self.asleep && !self.plugins.is_empty();
+            let tick = if running {
+                (now + TICK).min(until)
+            } else {
+                until
+            };
+            let next = self
+                .timers
+                .next_deadline()
+                .map_or(tick, |due| due.min(tick));
+            self.clock.advance(next - now);
+            self.fire_timers();
+            if running {
+                break;
+            }
+        }
+        let request = self.busy.as_mut().expect("checked above");
+        request.waiting = self.plugins.keys().copied().collect();
+        for &plugin in self.plugins.keys() {
+            self.settle(plugin);
+        }
+    }
+
+    /// Feeds the state machine's timers that fell due back to it.
+    fn fire_timers(&mut self) {
+        let mut due = Vec::new();
+        self.timers.fire_due(&mut |id| due.push(id));
+        for id in due {
+            self.transition(|machine, context, timers| machine.fire(id, context, timers));
+        }
     }
 
     fn load(&mut self, id: String, payload: Json) -> Result<(), WireError> {
@@ -369,7 +465,12 @@ impl<W: Write, L: Write> Session<W, L> {
                 sent: 0,
             },
         );
-        self.busy = Some(Request::new(id, MessageType::DevLoad, [generation]));
+        self.busy = Some(Request {
+            id,
+            kind: MessageType::DevLoad,
+            waiting: BTreeSet::from([generation]),
+            until: None,
+        });
         Ok(())
     }
 
@@ -380,27 +481,45 @@ impl<W: Write, L: Write> Session<W, L> {
             Some(HostEvent::Key(key)) => self.notch(&Event::Key(key.key)),
             Some(HostEvent::Hotkey { .. }) => self.notch(&Event::Hotkey),
             Some(HostEvent::Focus(focused)) => self.notch(&Event::Focus(focused)),
-            Some(HostEvent::System(system)) => self.notch(&Event::System(system)),
-            // shortcut: displays, appearance and replies reach the core with T-1004 and T-1005.
+            Some(HostEvent::System(system)) => self.system(system),
+            // shortcut: displays come as `test.setDisplays`; appearance (Reduce Motion) with NOT-230,
+            // replies with the mocks (T-1005).
             _ => Vec::new(),
         };
         if let Some(id) = id {
-            if reached.is_empty() {
-                self.out.send("host.event", Some(&id), Json::Null);
-            } else {
-                self.busy = Some(Request::new(id, MessageType::HostEvent, reached.clone()));
-                for plugin in reached {
-                    self.settle(plugin);
-                }
-            }
+            self.wait(id, MessageType::HostEvent, reached);
         }
         Ok(())
+    }
+
+    /// A system event: through the state machine, and on wake every plugin runs the timers that
+    /// fell due while asleep (ADR 0004).
+    fn system(&mut self, event: SystemEvent) -> Vec<u32> {
+        let woke = event == SystemEvent::DidWake;
+        if event == SystemEvent::WillSleep {
+            self.asleep = true;
+        } else if woke {
+            self.asleep = false;
+        }
+        let reached = self.notch(&Event::System(event));
+        if woke {
+            return self.plugins.keys().copied().collect();
+        }
+        reached
     }
 
     /// Runs `event` through the state machine. A new state is sent to hosts, and a new public
     /// state to every plugin, with `onExpand` or `onCollapse` for the visible page. Returns the
     /// plugins told.
     fn notch(&mut self, event: &Event) -> Vec<u32> {
+        self.transition(|machine, context, timers| machine.handle(event, context, timers))
+    }
+
+    /// Runs one step of the state machine, as [`Self::notch`] describes.
+    fn transition(
+        &mut self,
+        run: impl FnOnce(&mut Machine, &Context, &ClockScheduler) -> Option<Animation>,
+    ) -> Vec<u32> {
         // shortcut: the visible page is the first plugin with an expanded tree, until the core's
         // presentation manager (T-1007's routing and pages) runs here.
         let page = self
@@ -412,10 +531,11 @@ impl<W: Write, L: Write> Session<W, L> {
         let context = Context {
             has_pages: page.is_some(),
             display: Some(self.display.id()),
+            hide_in_full_screen: self.settings.hide_in_full_screen,
             ..Context::default()
         };
         let before = self.machine.notch().state.public();
-        let Some(animation) = self.machine.handle(event, &context, &self.timers) else {
+        let Some(animation) = run(&mut self.machine, &context, &self.timers) else {
             return Vec::new();
         };
         let state = self.machine.notch().state;
@@ -570,22 +690,37 @@ impl<W: Write, L: Write> Session<W, L> {
     fn settle(&self, generation: u32) {
         let plugin = &self.plugins[&generation];
         let job = Job::Settle(plugin.sent);
+        // A sandbox waiting for a message checked its timers before the clock last moved: the
+        // first wake runs those due now, the second what they armed for 0 ms, such as the SDK's
+        // batched render after a timer set state.
+        plugin.sandbox.wake();
+        plugin.sandbox.wake();
         plugin
             .sandbox
             .call(SETTLE.to_owned(), Vec::new(), self.answer(generation, job));
     }
 
-    /// `generation` has settled: the busy request is answered once nothing else it waits on is left.
+    /// `generation` has settled: once nothing else the busy request waits on is left, it is
+    /// answered, or time advances another step.
     fn finish(&mut self, generation: u32) {
         let request = self
             .busy
             .as_mut()
             .expect("a settle answers the busy request");
         request.waiting.remove(&generation);
-        if let Some(request) = self.busy.take_if(|r| r.waiting.is_empty()) {
-            self.out
-                .send(&request.kind.name(), Some(&request.id), Json::Null);
+        if !request.waiting.is_empty() {
+            return;
         }
+        if request.until.is_some() {
+            return self.step();
+        }
+        self.answer_busy();
+    }
+
+    fn answer_busy(&mut self) {
+        let request = self.busy.take().expect("a request is busy");
+        self.out
+            .send(&request.kind.name(), Some(&request.id), Json::Null);
     }
 
     /// The plugin's load failed: it is reported, dropped, and the load answered with an error.
@@ -638,6 +773,19 @@ fn read_lines(input: impl BufRead + Send + 'static, inputs: Sender<Input>) {
             _ = inputs.send(Input::End);
         })
         .expect("the OS starts the input thread");
+}
+
+/// The user's settings from a settings document, checked as the settings service checks a file;
+/// a field the service would warn about and reset is refused.
+fn user_settings(document: Settings) -> Result<UserSettings, WireError> {
+    let repo = MemorySettingsRepo::default();
+    repo.save(&document).expect("memory saves");
+    let notices = Arc::new(RecordingHost::new());
+    let service = SettingsService::load(Arc::new(repo), notices.clone());
+    if let Some(HostCall::Notify(notice)) = notices.calls().first() {
+        return Err(WireError::InvalidPayload(notice.message.clone()));
+    }
+    Ok(service.current().clone())
 }
 
 fn parse<T: for<'de> Deserialize<'de>>(payload: Json) -> Result<T, WireError> {

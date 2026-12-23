@@ -16,8 +16,8 @@ fn main() -> ExitCode {
         BufReader::new(io::stdin()),
         io::stdout().lock(),
         io::stderr().lock(),
-        clock.clone(),
-        |logger| {
+        clock,
+        |logger, clock| {
             Box::new(
                 QuickJsEngine::with_clocks(Arc::new(ThreadCpuClock), clock).with_logger(logger),
             )

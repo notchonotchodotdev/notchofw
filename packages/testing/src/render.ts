@@ -24,6 +24,19 @@ export interface RenderOptions {
   display?: DisplayInfo;
   /** What the user granted each plugin, by id. A plugin left out is granted everything its manifest declares. */
   permissions?: Partial<Record<string, Permission[]>>;
+  /** The user's settings, as in Notcho's settings file (spec §15.6); the rest keep their defaults. */
+  settings?: Settings;
+}
+
+/** The settings a user can change (spec §15.6), as stored. */
+export interface Settings {
+  display?: "builtIn" | "main" | "all" | { id: string };
+  hotkey?: { key: string; modifiers: ("control" | "option" | "shift" | "command")[] };
+  compactWidth?: number;
+  hideInFullScreen?: boolean;
+  hideFromSharing?: boolean;
+  priorityOrder?: string[];
+  enabledPlugins?: string[];
 }
 
 /** Plugins running in a test host. */
@@ -57,6 +70,18 @@ export interface Rendered {
   /** A click outside the open panel. */
   collapse(): Promise<void>;
   pressHotkey(): Promise<void>;
+  /** Lets `ms` of virtual time pass: each timer due meanwhile fires at its own time, in order. Asleep, none fires until `wake()`. */
+  advanceTime(ms: number): Promise<void>;
+  /** The Mac goes to sleep: the notch hides and plugins' timers stop. */
+  sleep(): Promise<void>;
+  /** The Mac wakes: timers that fell due while asleep fire once each, in order. */
+  wake(): Promise<void>;
+  lockScreen(): Promise<void>;
+  unlockScreen(): Promise<void>;
+  /** A full-screen app shows on the notch's display, or stops showing. */
+  setFullScreen(on: boolean): Promise<void>;
+  /** Replaces the displays; the notch and later input are on the first, and loaded plugins hear of it. */
+  setDisplays(displays: DisplayInfo[]): Promise<void>;
   /** Stops the test host, which unloads the plugins. */
   unmount(): Promise<void>;
 }
@@ -74,6 +99,7 @@ export async function render(plugin: string | string[], options: RenderOptions =
   try {
     await connection.request("hello", { versions: [1] });
     if (options.display) await connection.request("test.setDisplays", { displays: [options.display] });
+    if (options.settings) await connection.request("test.setSettings", options.settings);
     for (const { manifest, bundle } of built) {
       const permissions = options.permissions?.[manifest.id] ?? manifest.permissions ?? [];
       await connection.request("test.grant", { plugin: manifest.id, permissions });
@@ -87,9 +113,10 @@ export async function render(plugin: string | string[], options: RenderOptions =
   }
   const plugins = built.map(({ manifest }) => manifest.id);
   // The test host's own display is named "built-in" (spec §17).
-  const display = options.display?.id ?? "built-in";
+  let display = options.display?.id ?? "built-in";
   const views = () => latest(connection.frames);
   const send = (event: HostEvent) => connection.request("host.event", event);
+  const system = (value: Extract<HostEvent, { type: "system" }>["value"]) => send({ type: "system", value });
   const pointer = (kind: Extract<HostEvent, { type: "pointer" }>["value"]["kind"]) => send({ type: "pointer", value: { display, kind } });
   const state = () => connection.states.at(-1)?.state.type ?? "idle";
   const fire = (element: Element, handler: string, value: UiValue) =>
@@ -119,6 +146,20 @@ export async function render(plugin: string | string[], options: RenderOptions =
     },
     collapse: () => pointer({ type: "clickOutside" }),
     pressHotkey: () => send({ type: "hotkey", value: { display } }),
+    async advanceTime(ms) {
+      if (!Number.isSafeInteger(ms) || ms < 0) throw new Error(`advanceTime takes a whole number of ms, 0 or more, not ${ms}.`);
+      await connection.request("test.advanceTime", { ms });
+    },
+    sleep: () => system({ type: "willSleep" }),
+    wake: () => system({ type: "didWake" }),
+    lockScreen: () => system({ type: "screenLocked" }),
+    unlockScreen: () => system({ type: "screenUnlocked" }),
+    setFullScreen: (on) => system({ type: "fullScreenChanged", value: { display, on } }),
+    async setDisplays(displays) {
+      await connection.request("test.setDisplays", { displays });
+      // The host refuses an empty list, so there is a first.
+      display = (displays[0] as DisplayInfo).id;
+    },
     unmount: async () => void (await connection.close()),
   };
 }

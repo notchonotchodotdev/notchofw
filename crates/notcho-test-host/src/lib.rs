@@ -12,22 +12,22 @@ mod session;
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 
-use notcho_core::clock::Clock;
+use notcho_core::clock::{Clock, VirtualClock};
 use notcho_core::log::Logger;
 use notcho_protocol::wire::WireError;
 use notcho_sandbox::ScriptEngine;
 
 /// Serves one connection until `input` ends: `Ok` then, or the error that closed it.
 ///
-/// `engine` gets the logger that turns plugins' `console` output into `plugin.log` messages.
-/// What the session itself logs (ignored messages, events no plugin handles) goes to `log`.
-/// `clock` times user gestures; it must be the clock the engine's timers run on.
+/// `engine` gets the logger that turns plugins' `console` output into `plugin.log` messages, and
+/// `clock`, which its timers must run on: only `test.advanceTime` moves it. What the session itself
+/// logs (ignored messages, events no plugin handles) goes to `log`.
 pub fn serve(
     input: impl BufRead + Send + 'static,
     output: impl Write,
     log: impl Write,
-    clock: Arc<dyn Clock>,
-    engine: impl FnOnce(Arc<dyn Logger>) -> Box<dyn ScriptEngine>,
+    clock: Arc<VirtualClock>,
+    engine: impl FnOnce(Arc<dyn Logger>, Arc<dyn Clock>) -> Box<dyn ScriptEngine>,
 ) -> Result<(), WireError> {
     session::Session::run(input, output, log, clock, engine)
 }

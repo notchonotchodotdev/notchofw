@@ -12,14 +12,13 @@ use notcho_sandbox::{FakeEngine, JobError, QuickJsEngine, ScriptEngine, ThreadCp
 use notcho_test_host::serve;
 use serde_json::{Value as Json, json};
 
-fn clock() -> Arc<dyn Clock> {
-    Arc::new(VirtualClock::new(UNIX_EPOCH))
-}
-
-fn quickjs(logger: Arc<dyn Logger>) -> Box<dyn ScriptEngine> {
-    let clock = Arc::new(VirtualClock::new(UNIX_EPOCH));
+fn quickjs(logger: Arc<dyn Logger>, clock: Arc<dyn Clock>) -> Box<dyn ScriptEngine> {
     Box::new(QuickJsEngine::with_clocks(Arc::new(ThreadCpuClock), clock).with_logger(logger))
 }
+
+/// How a session's engine is made: from its logger and its virtual clock.
+trait Engine: FnOnce(Arc<dyn Logger>, Arc<dyn Clock>) -> Box<dyn ScriptEngine> {}
+impl<F: FnOnce(Arc<dyn Logger>, Arc<dyn Clock>) -> Box<dyn ScriptEngine>> Engine for F {}
 
 /// What a session wrote back, its outcome, and what it logged.
 struct Ran {
@@ -43,22 +42,19 @@ impl Ran {
 }
 
 /// Runs a session on `messages`, one per line, then the end of input.
-fn run_with(
-    messages: &[Json],
-    engine: impl FnOnce(Arc<dyn Logger>) -> Box<dyn ScriptEngine>,
-) -> Ran {
+fn run_with(messages: &[Json], engine: impl Engine) -> Ran {
     let input: String = messages.iter().map(|m| format!("{m}\n")).collect();
     run_text(&input, engine)
 }
 
-fn run_text(input: &str, engine: impl FnOnce(Arc<dyn Logger>) -> Box<dyn ScriptEngine>) -> Ran {
+fn run_text(input: &str, engine: impl Engine) -> Ran {
     let mut out = Vec::new();
     let mut log = Vec::new();
     let outcome = serve(
         Cursor::new(input.to_owned()),
         &mut out,
         &mut log,
-        clock(),
+        Arc::new(VirtualClock::new(UNIX_EPOCH)),
         engine,
     );
     let out = String::from_utf8(out).expect("UTF-8 out");
@@ -174,7 +170,7 @@ fn input_that_is_not_utf8_is_malformed() {
         Cursor::new(vec![0xff, b'\n']),
         &mut out,
         Vec::new(),
-        clock(),
+        Arc::new(VirtualClock::new(UNIX_EPOCH)),
         quickjs,
     );
     assert!(matches!(outcome, Err(WireError::Malformed(_))));
@@ -460,7 +456,9 @@ fn host_calls_are_refused_until_the_services_exist() {
 fn a_sandbox_that_crashes_while_settling_ends_the_wait() {
     // Load, onLoad, then the settle call crashes.
     let fake = FakeEngine::new([Ok(Json::Null), Ok(Json::Null), Err(JobError::Panicked)]);
-    let ran = run_with(&[load("a", "dev.notcho.fake", "")], move |_| Box::new(fake));
+    let ran = run_with(&[load("a", "dev.notcho.fake", "")], move |_, _| {
+        Box::new(fake)
+    });
     assert_eq!(ran.types(), ["plugin.loaded", "plugin.error", "dev.load"]);
 }
 
@@ -487,7 +485,9 @@ fn every_job_error_reads_as_a_plugin_error() {
     ];
     for (error, text) in cases {
         let fake = FakeEngine::new([Ok(Json::Null), Err(error)]);
-        let ran = run_with(&[load("a", "dev.notcho.fake", "")], move |_| Box::new(fake));
+        let ran = run_with(&[load("a", "dev.notcho.fake", "")], move |_, _| {
+            Box::new(fake)
+        });
         let message = ran.of("plugin.error")[0]["payload"]["message"]
             .as_str()
             .unwrap()
@@ -514,7 +514,7 @@ fn a_read_error_ends_the_input() {
         std::io::BufReader::new(Broken),
         Vec::new(),
         Vec::new(),
-        clock(),
+        Arc::new(VirtualClock::new(UNIX_EPOCH)),
         quickjs,
     );
     assert_eq!(outcome, Ok(()));
@@ -940,4 +940,200 @@ fn full_screen_on_the_notchs_display_hides_it() {
         full_screen("2", "built-in"),
     ]);
     assert_eq!(states(&ran), ["hidden"]);
+}
+
+fn advance(id: &str, ms: u64) -> Json {
+    command(id, "test.advanceTime", json!({ "ms": ms }))
+}
+
+fn system(id: &str, event: &str) -> Json {
+    json!({ "v": 1, "id": id, "type": "host.event", "payload": { "type": "system", "value": { "type": event } } })
+}
+
+/// Logs each timer as it fires: timeouts at 100, 200 and 300 ms, one at 250 ms armed by the one at
+/// 200, and a 120 ms interval.
+const TIMERS: &str = r#"export default { onLoad() {
+  setTimeout(() => console.log("300"), 300);
+  setTimeout(() => console.log("100"), 100);
+  setTimeout(() => { console.log("200"); setTimeout(() => console.log("250"), 50); }, 200);
+  setInterval(() => console.log("tick"), 120);
+} };"#;
+
+#[test]
+fn advancing_time_fires_each_timer_at_its_own_time_in_order() {
+    let ran = run(&[
+        load("a", "dev.notcho.timers", TIMERS),
+        advance("1", 150),
+        advance("2", 150),
+    ]);
+    assert_eq!(logged(&ran), ["100", "tick", "200", "tick", "250", "300"]);
+    let answers: Vec<_> = ran.out.iter().filter(|m| m["id"].is_string()).collect();
+    assert_eq!(
+        answers[1],
+        &json!({ "v": 1, "id": "1", "type": "test.advanceTime", "payload": null })
+    );
+    // The first advance answers once the timers due by 150 ms have run, before the rest fire.
+    let first = ran.out.iter().position(|m| m["id"] == "1").unwrap();
+    let logs_before: Vec<_> = ran.out[..first]
+        .iter()
+        .filter(|m| m["type"] == "plugin.log")
+        .collect();
+    assert_eq!(logs_before.len(), 2);
+}
+
+#[test]
+fn advancing_no_time_settles_and_answers() {
+    let ran = run(&[load("a", "dev.notcho.timers", TIMERS), advance("1", 0)]);
+    assert!(logged(&ran).is_empty());
+    assert_eq!(ran.out.last().unwrap()["id"], "1");
+}
+
+#[test]
+fn advancing_time_without_plugins_answers() {
+    let ran = run(&[advance("1", 1000)]);
+    assert_eq!(ran.types(), ["test.advanceTime"]);
+}
+
+#[test]
+fn advancing_by_a_negative_or_missing_time_is_an_invalid_payload() {
+    let ran = run(&[
+        command("1", "test.advanceTime", json!({ "ms": -5 })),
+        command("2", "test.advanceTime", json!({})),
+    ]);
+    assert_eq!(ran.types(), ["error", "error"]);
+    assert_eq!(ran.out[1]["payload"]["code"], "invalid-payload");
+}
+
+#[test]
+fn advancing_time_runs_the_state_machines_timers() {
+    let ran = run(&[
+        load("a", "dev.notcho.page", &watcher(true)),
+        pointer("1", json!({ "type": "enter" })),
+        advance("2", 149),
+        advance("3", 1),
+        advance("4", 1000),
+    ]);
+    // The hover delay (150 ms) expands to the page, then the spring settles.
+    assert_eq!(states(&ran), ["peek", "expanding", "expanded"]);
+    assert_eq!(logged(&ran), ["state peek", "state expanded", "expand"]);
+}
+
+#[test]
+fn timers_do_not_fire_asleep_and_the_overdue_ones_fire_once_on_wake() {
+    let ran = run(&[
+        load("a", "dev.notcho.timers", TIMERS),
+        system("1", "willSleep"),
+        advance("2", 1000),
+        system("3", "didWake"),
+        advance("4", 120),
+    ]);
+    // Overdue timers fire in deadline order, the interval once; the 250 ms one, armed on wake by
+    // the 200 ms one, is due 50 ms after it.
+    assert_eq!(logged(&ran), ["100", "tick", "200", "300", "250", "tick"]);
+    let woke = ran.out.iter().position(|m| m["id"] == "3").unwrap();
+    let asleep = ran.out.iter().position(|m| m["id"] == "2").unwrap();
+    assert!(ran.out[..asleep].iter().all(|m| m["type"] != "plugin.log"));
+    assert_eq!(
+        ran.out[..woke]
+            .iter()
+            .filter(|m| m["type"] == "plugin.log")
+            .count(),
+        4
+    );
+}
+
+#[test]
+fn set_displays_tells_the_plugins_already_loaded() {
+    let bundle = r#"export default {
+  onLoad(host) { console.log(`on ${host.display.id}`); },
+  onDisplayChange(display) { console.log(`now on ${display.id}`); },
+};"#;
+    let display = json!({
+        "id": "ext", "bounds": { "x": 0, "y": 0, "width": 1920, "height": 1080 },
+        "scale": 1, "notch": null, "menuBarHeight": 24, "isBuiltin": false,
+    });
+    let ran = run(&[
+        load("a", "dev.notcho.display", bundle),
+        command("d", "test.setDisplays", json!({ "displays": [display] })),
+    ]);
+    assert_eq!(logged(&ran), ["on built-in", "now on ext"]);
+    assert_eq!(ran.out.last().unwrap()["id"], "d");
+}
+
+fn full_screen(id: &str) -> Json {
+    json!({ "v": 1, "id": id, "type": "host.event", "payload": { "type": "system", "value": { "type": "fullScreenChanged", "value": { "display": "built-in", "on": true } } } })
+}
+
+#[test]
+fn settings_reach_the_state_machine() {
+    let ran = run(&[
+        load("a", "dev.notcho.page", &watcher(true)),
+        command(
+            "s",
+            "test.setSettings",
+            json!({ "hideInFullScreen": false }),
+        ),
+        full_screen("1"),
+    ]);
+    assert!(states(&ran).is_empty());
+    assert_eq!(ran.of("test.setSettings").len(), 1);
+}
+
+#[test]
+fn an_invalid_setting_is_an_invalid_payload_and_changes_nothing() {
+    let ran = run(&[
+        command(
+            "s",
+            "test.setSettings",
+            json!({ "hideInFullScreen": false, "compactWidth": 3 }),
+        ),
+        command("t", "test.setSettings", json!([])),
+        load("a", "dev.notcho.page", &watcher(true)),
+        full_screen("1"),
+    ]);
+    assert_eq!(ran.out[0]["payload"]["code"], "invalid-payload");
+    assert!(
+        ran.out[0]["payload"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("compactWidth")
+    );
+    assert_eq!(ran.out[1]["payload"]["code"], "invalid-payload");
+    assert_eq!(states(&ran), ["hidden"]);
+}
+
+#[test]
+fn what_a_timer_due_on_wake_renders_a_turn_later_arrives_before_the_answer() {
+    let bundle = r#"let host; let ticks = 0;
+export default { onLoad(h) {
+  host = h;
+  setInterval(() => {
+    ticks += 1;
+    setTimeout(() => host.render({ revision: ticks, slots: { expanded: { type: "Text", props: { value: `${ticks}` } } } }), 0);
+  }, 100);
+} };"#;
+    let ran = run(&[
+        load("a", "dev.notcho.batch", bundle),
+        system("1", "willSleep"),
+        advance("2", 1000),
+        system("3", "didWake"),
+    ]);
+    let rendered = ran
+        .out
+        .iter()
+        .position(|m| m["type"] == "render.frame")
+        .unwrap();
+    let woke = ran.out.iter().position(|m| m["id"] == "3").unwrap();
+    assert!(rendered < woke, "{:?}", ran.types());
+}
+
+#[test]
+fn asleep_a_long_advance_is_one_jump() {
+    let ran = run(&[
+        load("a", "dev.notcho.timers", TIMERS),
+        system("1", "willSleep"),
+        advance("2", 30 * 86_400_000),
+        system("3", "didWake"),
+    ]);
+    assert_eq!(logged(&ran), ["100", "tick", "200", "300"]);
 }
