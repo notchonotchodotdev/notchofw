@@ -223,3 +223,66 @@ describe("accessibility in the sources (spec §19)", () => {
     ]);
   });
 });
+
+describe("what the sandbox can't load, in the sources (spec §11.6)", () => {
+  it("refuses imports of Node built-ins, which the bundler would silently replace", () => {
+    const code = [
+      'import fs from "node:fs";',
+      'import { join } from "path";',
+      'import "fs/promises";',
+      'export * from "node:os";',
+      'export { EventEmitter } from "events";',
+      'import type { Stats } from "node:fs";',
+      'import lib from "pathlib";',
+    ].join("\n");
+    expect(analyse({ "index.tsx": code }).findings).toEqual([
+      "error src/index.tsx:1:1 `node:fs` is a Node built-in; plugins can't use Node APIs (spec §11.6)",
+      "error src/index.tsx:2:1 `path` is a Node built-in; plugins can't use Node APIs (spec §11.6)",
+      "error src/index.tsx:3:1 `fs/promises` is a Node built-in; plugins can't use Node APIs (spec §11.6)",
+      "error src/index.tsx:4:1 `node:os` is a Node built-in; plugins can't use Node APIs (spec §11.6)",
+      "error src/index.tsx:5:1 `events` is a Node built-in; plugins can't use Node APIs (spec §11.6)",
+    ]);
+  });
+
+  it("refuses a dynamic import() the bundler can't inline, and accepts one it can", () => {
+    const files = {
+      "index.tsx": 'const a = await import("./a");\nconst b = await import("./" + name);\nconst c = await import(name);',
+      "a.ts": "export const a = 1;",
+    };
+    expect(analyse(files).findings).toEqual([
+      "error src/index.tsx:2:17 import() needs a string literal, so the bundler can include the module; the sandbox has no module loader",
+      "error src/index.tsx:3:17 import() needs a string literal, so the bundler can include the module; the sandbox has no module loader",
+    ]);
+  });
+});
+
+describe("images in the sources (spec §10.5)", () => {
+  const images = (jsx: string) => {
+    const code = `import { Image } from "@notcho/sdk";\nexport const x = ${jsx};`;
+    const result = analyseSources(project, src("index.tsx"), (path) => (path === src("index.tsx") ? code : undefined));
+    return {
+      assets: result.assets.map((a) => `${a.file}:${a.line}:${a.column} ${a.src}`),
+      findings: result.findings.map((f) => f.message),
+    };
+  };
+
+  it("lists the package assets an Image names", () => {
+    expect(images('<Image src="assets/logo.png" />')).toEqual({ assets: ["src/index.tsx:2:18 assets/logo.png"], findings: [] });
+    expect(images('<Image src={"assets/a b.png"} width={4} />').assets).toEqual(["src/index.tsx:2:18 assets/a b.png"]);
+  });
+
+  it("ignores remote images and sources it can't see", () => {
+    for (const jsx of ['<Image src="https://example.com/a.png" />', "<Image src={url} />", "<Image {...props} />", "<Image />"]) {
+      expect(images(jsx), jsx).toEqual({ assets: [], findings: [] });
+    }
+  });
+
+  it("refuses an image path outside the package", () => {
+    for (const src of ["../logo.png", "assets/../../logo.png", "/logo.png", "C:\\\\logo.png", "assets\\\\..\\\\..\\\\x.png"]) {
+      expect(images(`<Image src="${src}" />`), src).toEqual({
+        assets: [],
+        findings: ["an Image src is a path inside the package (no `..`, not absolute) or an https: URL"],
+      });
+    }
+  });
+});

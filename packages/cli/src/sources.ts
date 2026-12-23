@@ -1,6 +1,8 @@
+import { isBuiltin } from "node:module";
 import { dirname, join, relative, sep } from "node:path";
 import traverse, { type NodePath } from "@babel/traverse";
 import type { File, JSXOpeningElement, Node } from "@babel/types";
+import { buttonProblem, imageAsset } from "./elements.ts";
 import type { Finding } from "./findings.ts";
 import { at, parseModule } from "./parse.ts";
 import { permissionFor, type Use } from "./permissions.ts";
@@ -25,13 +27,23 @@ interface Module {
 
 export interface SourceAnalysis {
   uses: Use[];
-  /** Accessibility errors and files that don't parse. */
+  /** The package files the sources' `Image`s show, project-relative as written. */
+  assets: Asset[];
+  /** Accessibility errors, what the sandbox can't load, and files that don't parse. */
   findings: Finding[];
 }
 
+export interface Asset {
+  src: string;
+  file: string;
+  line: number;
+  column: number;
+}
+
 /**
- * Follows the project's modules from `entry` and finds the permissioned APIs they use and the icon-only
- * Buttons without an accessibility label (§18, §19), through alias imports, namespaces and re-exports.
+ * Follows the project's modules from `entry` and finds the permissioned APIs they use, the icon-only
+ * Buttons without an accessibility label, the images they show (§18, §19, §10.5), through alias imports,
+ * namespaces and re-exports, and what the sandbox can't load: Node built-ins and computed `import()` (§11.6).
  * shortcut: an SDK object passed around as a value (`const n = notch`) is not followed; at worst that
  * misses an error the runtime still raises, or warns about a permission that is used.
  */
@@ -56,6 +68,17 @@ export function analyseSources(project: string, entry: string, read: (path: stri
     modules.set(file, module);
     const resolve = (specifier: string) => (specifier === SDK ? SDK : resolveFile(dirname(file), specifier, load));
     for (const statement of ast.program.body) {
+      const source = "source" in statement ? statement.source : undefined;
+      const typeOnly =
+        "importKind" in statement ? statement.importKind === "type" : "exportKind" in statement && statement.exportKind === "type";
+      if (source && !typeOnly && isBuiltin(source.value)) {
+        findings.push({
+          level: "error",
+          file: display(file),
+          ...at(statement.loc),
+          message: `\`${source.value}\` is a Node built-in; plugins can't use Node APIs (spec §11.6)`,
+        });
+      }
       if (statement.type === "ImportDeclaration") {
         const from = resolve(statement.source.value);
         if (from === undefined || statement.importKind === "type") continue;
@@ -107,12 +130,23 @@ export function analyseSources(project: string, entry: string, read: (path: stri
     "sdk" in ref ? { sdk: [...ref.sdk, name] } : exported(ref.module, name, new Set());
 
   const uses: Use[] = [];
+  const assets: Asset[] = [];
   for (const [file, module] of modules) {
     const record = (path: readonly string[], node: Node) => {
       const reached = permissionFor(path);
       if (reached) uses.push({ ...reached, file: display(file), ...at(node.loc) });
     };
     traverse(module.ast, {
+      ImportExpression({ node }) {
+        if (node.source.type !== "StringLiteral") {
+          findings.push({
+            level: "error",
+            file: display(file),
+            ...at(node.loc),
+            message: "import() needs a string literal, so the bundler can include the module; the sandbox has no module loader",
+          });
+        }
+      },
       ReferencedIdentifier(path) {
         const { name } = path.node;
         if (path.parentPath.isExportSpecifier()) return;
@@ -131,21 +165,19 @@ export function analyseSources(project: string, entry: string, read: (path: stri
         }
         if (!ref || !("sdk" in ref)) return;
         record(ref.sdk, path.node);
-        if (ref.sdk.join(".") === "Button" && outer.parentPath.isJSXOpeningElement()) {
-          const element = outer.parentPath.node as JSXOpeningElement;
-          if (isIconOnly(element)) {
-            findings.push({
-              level: "error",
-              file: display(file),
-              ...at(element.loc),
-              message: "an icon-only Button needs an accessibilityLabel for VoiceOver (spec §19)",
-            });
-          }
-        }
+        if (!outer.parentPath.isJSXOpeningElement()) return;
+        const element = outer.parentPath.node as JSXOpeningElement;
+        const where = { file: display(file), ...at(element.loc) };
+        const component = ref.sdk.join(".");
+        const problem = component === "Button" ? buttonProblem(element) : undefined;
+        const image = component === "Image" ? imageAsset(element) : undefined;
+        if (problem) findings.push({ level: "error", ...where, message: problem });
+        if (image && "problem" in image) findings.push({ level: "error", ...where, message: image.problem });
+        else if (image) assets.push({ src: image.asset, ...where });
       },
     });
   }
-  return { uses, findings };
+  return { uses, assets, findings };
 }
 
 const exportName = (node: { type: string; name?: string; value?: string }) =>
@@ -160,22 +192,6 @@ function staticProperty(path: NodePath): string | undefined {
   }
   if (parent.type === "JSXMemberExpression" && parent.object === path.node) return parent.property.name;
   return undefined;
-}
-
-/** An `icon` without a non-empty `label` or `accessibilityLabel`; spread props can't be seen, so they pass. */
-function isIconOnly(element: JSXOpeningElement): boolean {
-  const props = new Map<string, Node | null>();
-  for (const attribute of element.attributes) {
-    if (attribute.type === "JSXSpreadAttribute") return false;
-    props.set(attribute.name.type === "JSXIdentifier" ? attribute.name.name : "", attribute.value ?? null);
-  }
-  const present = (name: string) => {
-    if (!props.has(name)) return false;
-    const value = props.get(name) as Node | null;
-    const literal = value?.type === "JSXExpressionContainer" ? value.expression : value;
-    return literal?.type !== "StringLiteral" || literal.value.trim() !== "";
-  };
-  return props.has("icon") && !present("label") && !present("accessibilityLabel");
 }
 
 /** The project file a relative specifier names, loaded on first sight; undefined for packages and missing files. */

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -22,6 +22,27 @@ describe("node ports", () => {
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  it("writes files and runs programs in a folder with spaces, passing arguments as they are", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "notcho cli "));
+    try {
+      const ports = createNodePorts("1.0.0");
+      ports.writeText(join(dir, "out.json"), "{ }");
+      expect(ports.readText(join(dir, "out.json"))).toBe("{ }");
+      const script = "console.log(process.cwd(), process.argv[1]); console.error('oops'); process.exit(3)";
+      const result = await ports.run(process.execPath, ["-e", script, "an argument"], dir);
+      expect(result).toEqual({ code: 3, stdout: `${realpathSync(dir)} an argument\n`, stderr: "oops\n" });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reports a missing program as exit code 127 and a killed one as a failure", async () => {
+    const ports = createNodePorts("1.0.0");
+    expect(await ports.run("notcho-no-such-program", [], tmpdir())).toEqual({ code: 127, stdout: "", stderr: "" });
+    const killed = await ports.run(process.execPath, ["-e", "process.kill(process.pid, 'SIGTERM')"], tmpdir());
+    expect(killed.code).toBe(1);
   });
 
   it("writes lines to stdout and stderr", () => {

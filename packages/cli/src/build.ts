@@ -1,0 +1,115 @@
+import { dirname, join } from "node:path";
+import semver from "semver";
+import type { Command } from "./cli.ts";
+import { EXIT } from "./cli.ts";
+import type { Finding } from "./findings.ts";
+import type { Ports } from "./ports.ts";
+import { BUNDLE, ENTRIES, findEntry, inProject, MANIFEST, OUT_DIR } from "./project.ts";
+import { report, validate } from "./validate.ts";
+
+const TITLE = "notcho build";
+/** The oldest Bun whose bundler `notcho build` is tested with. */
+const MIN_BUN = "1.2.0";
+// shortcut: the bridge ABI (§11.7, §21) has no constant in notcho-protocol yet; move it there (NOT-216).
+const BRIDGE_ABI = 1;
+const NOT_FOUND = 127;
+const PACKAGED_MANIFEST = `${OUT_DIR}/${MANIFEST}`;
+
+/** `notcho build`: type-check, bundle to one ESM file with a source map, write the build section, validate (§18). */
+export function buildCommand(ports: Ports): Command {
+  return {
+    name: "build",
+    summary: "type-check, bundle to dist/index.js with a source map, write the build section, then validate",
+    flags: {},
+    run: (invocation) => build(invocation.project, ports),
+  };
+}
+
+async function build(project: string, ports: Ports): Promise<number> {
+  const bun = await ports.run("bun", ["--version"], project);
+  if (bun.code === NOT_FOUND) return fail(ports, "Bun is needed to build plugins: install it from https://bun.sh");
+  const version = bun.stdout.trim();
+  if (!semver.valid(version) || semver.lt(version, MIN_BUN)) {
+    return fail(ports, `Bun ${version} is too old; notcho build needs Bun ${MIN_BUN} or later (run bun upgrade)`);
+  }
+
+  const entry = findEntry(project, ports);
+  if (entry === undefined) {
+    return report(
+      [{ level: "error", file: ENTRIES[0] as string, message: "no entry point: add src/index.tsx (or .ts, .jsx, .js)" }],
+      ports,
+      TITLE,
+    );
+  }
+
+  if (ports.exists(inProject(project, "tsconfig.json"))) {
+    const tsc = await ports.run("bun", ["x", "tsc", "--noEmit", "--pretty", "false", "-p", "."], project);
+    if (tsc.code !== 0) return report(typeErrors(tsc.stdout, tsc.stderr), ports, TITLE);
+  }
+
+  const bundled = await ports.run(
+    "bun",
+    ["build", entry, "--outdir", OUT_DIR, "--entry-naming", "index.js", "--target", "browser", "--format", "esm", "--sourcemap=external"],
+    project,
+  );
+  if (bundled.code !== 0) {
+    for (const line of bundled.stderr.trimEnd().split("\n")) ports.err(line);
+    return fail(ports, "bun build failed");
+  }
+
+  const sdk = sdkVersion(project, ports);
+  if (sdk === undefined) {
+    const message = "@notcho/sdk is not installed: add it to dependencies and run bun install";
+    return report([{ level: "error", file: "package.json", message }], ports, TITLE);
+  }
+  const manifest = parseObject(ports.readText(inProject(project, MANIFEST)));
+  if (manifest)
+    ports.writeText(
+      inProject(project, PACKAGED_MANIFEST),
+      `${JSON.stringify({ ...manifest, build: { sdk, abi: BRIDGE_ABI } }, null, 2)}\n`,
+    );
+  ports.out(`${TITLE}: wrote ${BUNDLE}${manifest ? `, ${BUNDLE}.map and ${PACKAGED_MANIFEST}` : ` and ${BUNDLE}.map`}`);
+  return report(validate(project, ports), ports, TITLE);
+}
+
+function fail(ports: Ports, message: string): number {
+  ports.err(`${TITLE}: ${message}`);
+  return EXIT.failure;
+}
+
+/** The manifest as an object, or undefined for validation to explain. */
+function parseObject(text: string | undefined): Record<string, unknown> | undefined {
+  try {
+    const value: unknown = JSON.parse(text ?? "");
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** The version of the `@notcho/sdk` the bundle includes, from the nearest node_modules up from the project. */
+function sdkVersion(project: string, ports: Ports): string | undefined {
+  for (let dir = project; ; dir = dirname(dir)) {
+    const version = parseObject(ports.readText(join(dir, "node_modules", "@notcho", "sdk", "package.json")))?.version;
+    if (typeof version === "string") return version;
+    if (dirname(dir) === dir) return undefined;
+  }
+}
+
+/** tsc's `--pretty false` diagnostics as findings: `file(line,col): error TSxxxx: message`, indented lines continuing one. */
+function typeErrors(stdout: string, stderr: string): Finding[] {
+  const findings: Finding[] = [];
+  for (const line of stdout.split("\n")) {
+    const located = /^(.+?)\((\d+),(\d+)\): error (TS\d+: .*)$/.exec(line);
+    const global = /^error (TS\d+: .*)$/.exec(line);
+    const last = findings.at(-1);
+    if (located) {
+      const [, file, row, column, message] = located as unknown as [string, string, string, string, string];
+      findings.push({ level: "error", file: file.replaceAll("\\", "/"), line: Number(row), column: Number(column), message });
+    } else if (global) findings.push({ level: "error", file: "tsconfig.json", message: global[1] as string });
+    else if (last && /^\s+\S/.test(line)) last.message += ` ${line.trim()}`;
+  }
+  if (findings.length === 0)
+    findings.push({ level: "error", file: "tsconfig.json", message: `tsc failed: ${`${stdout}${stderr}`.trim()}` });
+  return findings;
+}

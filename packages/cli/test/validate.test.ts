@@ -120,6 +120,15 @@ describe("notcho validate (spec §18)", () => {
     }
   });
 
+  it("refuses images the package doesn't have", async () => {
+    const source = `${goodSource}\nimport { Image } from "@notcho/sdk";\nexport const i = <><Image src="assets/logo.png" /><Image src="assets/sub/a b.png" /></>;`;
+    expect((await run({ "src/index.tsx": source, "assets/sub/a b.png": "png" })).out).toEqual([
+      "src/index.tsx:5:20: error: assets/logo.png is missing: an Image shows it",
+      "notcho validate: 1 error, 0 warnings",
+    ]);
+    expect((await run({ "src/index.tsx": source, "assets/sub/a b.png": "png", "assets/logo.png": "png" })).code).toBe(EXIT.ok);
+  });
+
   it("skips the permission checks when the manifest can't be read", async () => {
     expect((await run({ "notcho.json": "{" })).out).toEqual([
       expect.stringMatching(/^notcho\.json: error: not valid JSON: /),

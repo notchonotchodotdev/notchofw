@@ -1,0 +1,223 @@
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { buildCommand } from "../src/build.ts";
+import { EXIT } from "../src/cli.ts";
+import type { RunResult } from "../src/ports.ts";
+import { fakePorts, type Run } from "./fakes.ts";
+
+const root = join("/", "Users", "me", "my plugin");
+const at = (path: string) => join(root, ...path.split("/"));
+const manifest = {
+  schemaVersion: 1,
+  id: "com.example.focus",
+  name: "Focus",
+  version: "1.0.0",
+  category: "widget",
+  presentation: "on-demand",
+  engines: { notcho: "^1.0.0" },
+};
+const BUNDLE = "export default {};";
+
+type Script = (call: Run) => Partial<RunResult> | undefined;
+/** A project whose `bun build` writes `bundle`, plus `files` (undefined removes one). */
+function project(files: Record<string, string | undefined> = {}, script: Script = () => undefined, bundle = BUNDLE) {
+  const all: Record<string, string | undefined> = {
+    "notcho.json": JSON.stringify(manifest),
+    "tsconfig.json": "{}",
+    "src/index.tsx": "export default {};",
+    "node_modules/@notcho/sdk/package.json": JSON.stringify({ name: "@notcho/sdk", version: "0.4.2" }),
+    ...files,
+  };
+  const entries = Object.entries(all).filter((e): e is [string, string] => e[1] !== undefined);
+  const fake = fakePorts({
+    cwd: root,
+    files: Object.fromEntries(entries.map(([name, text]) => [at(name), text])),
+    run: (call) => {
+      const scripted = script(call);
+      if (scripted) return scripted;
+      if (call.args[0] === "--version") return { stdout: "1.4.5\n" };
+      if (call.args[0] === "build") fake.files.set(at("dist/index.js"), bundle);
+      return undefined;
+    },
+  });
+  return fake;
+}
+
+async function build(fake: ReturnType<typeof project>) {
+  const code = await buildCommand(fake.ports).run({ project: root, flags: new Set() });
+  return { code, out: fake.out, err: fake.err };
+}
+
+describe("notcho build (spec §18)", () => {
+  it("is described for --help", () => {
+    const command = buildCommand(project().ports);
+    expect(command.name).toBe("build");
+    expect(command.summary).toBe("type-check, bundle to dist/index.js with a source map, write the build section, then validate");
+    expect(command.flags).toEqual({});
+  });
+
+  it("type-checks, bundles to one ESM file with a source map, writes the build section and validates", async () => {
+    const fake = project();
+    expect(await build(fake)).toEqual({
+      code: EXIT.ok,
+      out: ["notcho build: wrote dist/index.js, dist/index.js.map and dist/notcho.json", "notcho build: no problems found"],
+      err: [],
+    });
+    expect(fake.runs).toEqual([
+      { command: "bun", args: ["--version"], cwd: root },
+      { command: "bun", args: ["x", "tsc", "--noEmit", "--pretty", "false", "-p", "."], cwd: root },
+      {
+        command: "bun",
+        args: [
+          "build",
+          "src/index.tsx",
+          "--outdir",
+          "dist",
+          "--entry-naming",
+          "index.js",
+          "--target",
+          "browser",
+          "--format",
+          "esm",
+          "--sourcemap=external",
+        ],
+        cwd: root,
+      },
+    ]);
+    expect(JSON.parse(fake.files.get(at("dist/notcho.json")) as string)).toEqual({ ...manifest, build: { sdk: "0.4.2", abi: 1 } });
+    expect(fake.files.get(at("dist/notcho.json"))).toMatch(/^\{\n {2}"schemaVersion": 1,[\s\S]*\}\n$/);
+  });
+
+  it("finds the SDK in a parent folder's node_modules (a workspace) and replaces an authored build section", async () => {
+    const fake = project({
+      "notcho.json": JSON.stringify({ ...manifest, build: { sdk: "9.9.9", abi: 7 } }),
+      "node_modules/@notcho/sdk/package.json": undefined,
+    });
+    fake.files.set(join(root, "..", "node_modules", "@notcho", "sdk", "package.json"), JSON.stringify({ version: "1.0.0-beta.2" }));
+    expect((await build(fake)).code).toBe(EXIT.ok);
+    expect(JSON.parse(fake.files.get(at("dist/notcho.json")) as string).build).toEqual({ sdk: "1.0.0-beta.2", abi: 1 });
+  });
+
+  it("needs Bun", async () => {
+    const fake = project({}, (call) => (call.args[0] === "--version" ? { code: 127 } : undefined));
+    expect(await build(fake)).toEqual({
+      code: EXIT.failure,
+      out: [],
+      err: ["notcho build: Bun is needed to build plugins: install it from https://bun.sh"],
+    });
+    expect(fake.runs).toHaveLength(1);
+  });
+
+  it.each(["1.1.9", "0.9.0", "garbage", ""])("refuses Bun %j as too old", async (version) => {
+    const fake = project({}, (call) => (call.args[0] === "--version" ? { stdout: `${version}\n` } : undefined));
+    expect(await build(fake)).toEqual({
+      code: EXIT.failure,
+      out: [],
+      err: [`notcho build: Bun ${version} is too old; notcho build needs Bun 1.2.0 or later (run bun upgrade)`],
+    });
+  });
+
+  it("accepts Bun 1.2.0 and pre-release builds of later versions", async () => {
+    for (const version of ["1.2.0", "1.3.0-canary.12+abc", "2.0.0"]) {
+      const fake = project({}, (call) => (call.args[0] === "--version" ? { stdout: version } : undefined));
+      expect((await build(fake)).code, version).toBe(EXIT.ok);
+    }
+  });
+
+  it("fails on TypeScript errors, with their locations, and doesn't bundle", async () => {
+    const stdout = [
+      "src/index.tsx(3,7): error TS2322: Type 'string' is not assignable to type 'number'.",
+      "src\\ui\\a b.tsx(10,1): error TS2304: Cannot find name 'x'.",
+      "  Some detail of the error above.",
+      "error TS5083: Cannot read file 'base.json'.",
+      "",
+    ].join("\n");
+    const fake = project({}, (call) => (call.args[1] === "tsc" ? { code: 2, stdout } : undefined));
+    expect(await build(fake)).toEqual({
+      code: EXIT.failure,
+      out: [
+        "src/index.tsx:3:7: error: TS2322: Type 'string' is not assignable to type 'number'.",
+        "src/ui/a b.tsx:10:1: error: TS2304: Cannot find name 'x'. Some detail of the error above.",
+        "tsconfig.json: error: TS5083: Cannot read file 'base.json'.",
+        "notcho build: 3 errors, 0 warnings",
+      ],
+      err: [],
+    });
+    expect(fake.runs.map((r) => r.args[0])).toEqual(["--version", "x"]);
+  });
+
+  it("reports a failing type check even when its output can't be read", async () => {
+    const fake = project({}, (call) =>
+      call.args[1] === "tsc" ? { code: 1, stdout: "", stderr: "bun x: could not install typescript\n" } : undefined,
+    );
+    expect((await build(fake)).out).toEqual([
+      "tsconfig.json: error: tsc failed: bun x: could not install typescript",
+      "notcho build: 1 error, 0 warnings",
+    ]);
+  });
+
+  it("skips the type check in a project without a tsconfig.json", async () => {
+    const fake = project({ "tsconfig.json": undefined, "src/index.tsx": undefined, "src/index.js": "export default {};" });
+    expect((await build(fake)).code).toBe(EXIT.ok);
+    expect(fake.runs.map((r) => r.args[0])).toEqual(["--version", "build"]);
+    expect(fake.runs[1]?.args[1]).toBe("src/index.js");
+  });
+
+  it("passes on what bun build reports when it fails", async () => {
+    const stderr = 'error: Could not resolve: "./missing"\n    at src/index.tsx:1:8\n';
+    const fake = project({}, (call) => (call.args[0] === "build" ? { code: 1, stderr } : undefined));
+    expect(await build(fake)).toEqual({
+      code: EXIT.failure,
+      out: [],
+      err: ['error: Could not resolve: "./missing"', "    at src/index.tsx:1:8", "notcho build: bun build failed"],
+    });
+    expect(fake.files.has(at("dist/notcho.json"))).toBe(false);
+  });
+
+  it("needs an entry point", async () => {
+    const fake = project({ "src/index.tsx": undefined });
+    expect(await build(fake)).toEqual({
+      code: EXIT.failure,
+      out: ["src/index.tsx: error: no entry point: add src/index.tsx (or .ts, .jsx, .js)", "notcho build: 1 error, 0 warnings"],
+      err: [],
+    });
+    expect(fake.runs.map((r) => r.args[0])).toEqual(["--version"]);
+  });
+
+  it("needs the SDK installed to record its version", async () => {
+    const fake = project({ "node_modules/@notcho/sdk/package.json": undefined });
+    expect((await build(fake)).out).toEqual([
+      "package.json: error: @notcho/sdk is not installed: add it to dependencies and run bun install",
+      "notcho build: 1 error, 0 warnings",
+    ]);
+    expect(fake.files.has(at("dist/notcho.json"))).toBe(false);
+  });
+
+  it("validates after bundling and fails on what validation finds, such as an import left in the bundle", async () => {
+    const fake = project({}, () => undefined, 'import x from "y";\nexport default x;');
+    expect(await build(fake)).toEqual({
+      code: EXIT.failure,
+      out: [
+        "notcho build: wrote dist/index.js, dist/index.js.map and dist/notcho.json",
+        'dist/index.js:1:1: error: import of "y": a bundle is one file with no imports, since the sandbox has no module loader',
+        "notcho build: 1 error, 0 warnings",
+      ],
+      err: [],
+    });
+  });
+
+  it("leaves a manifest it can't read to validation, without writing the build section", async () => {
+    const fake = project({ "notcho.json": "[]" });
+    expect((await build(fake)).out).toEqual([
+      "notcho build: wrote dist/index.js and dist/index.js.map",
+      "notcho.json: error: the manifest must be a JSON object",
+      "notcho build: 1 error, 0 warnings",
+    ]);
+    expect(fake.files.has(at("dist/notcho.json"))).toBe(false);
+    for (const text of ["null", "3", "{", '"x"']) {
+      const other = project({ "notcho.json": text });
+      await build(other);
+      expect(other.files.has(at("dist/notcho.json")), text).toBe(false);
+    }
+  });
+});

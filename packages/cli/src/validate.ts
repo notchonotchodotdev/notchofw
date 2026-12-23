@@ -24,6 +24,10 @@ export function validate(project: string, ports: Ports): Finding[] {
   } else {
     const sources = analyseSources(project, inProject(project, entry), ports.readText);
     findings.push(...sources.findings);
+    for (const { src, ...where } of sources.assets) {
+      if (!ports.exists(inProject(project, src)))
+        findings.push({ level: "error", ...where, message: `${src} is missing: an Image shows it` });
+    }
     if (manifest.permissions) findings.push(...checkPermissionUsage(sources.uses, manifest.permissions));
   }
   return findings;
@@ -32,16 +36,14 @@ export function validate(project: string, ports: Ports): Finding[] {
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
 const where = (f: Finding) => (f.line === undefined ? f.file : `${f.file}:${f.line}:${f.column}`);
 
-/** Prints the findings as text (or JSON) and returns the exit code: errors fail, warnings don't. */
-export function report(findings: readonly Finding[], json: boolean, ports: Ports): number {
+/** Prints the findings as text (or JSON) under `title` and returns the exit code: errors fail, warnings don't. */
+export function report(findings: readonly Finding[], ports: Ports, title: string, json = false): number {
   const errors = findings.filter((f) => f.level === "error").length;
   const warnings = findings.length - errors;
   if (json) ports.out(JSON.stringify({ ok: errors === 0, errors, warnings, findings }, null, 2));
   else {
     for (const f of findings) ports.out(`${where(f)}: ${f.level}: ${f.message}`);
-    ports.out(
-      `notcho validate: ${findings.length === 0 ? "no problems found" : `${count(errors, "error")}, ${count(warnings, "warning")}`}`,
-    );
+    ports.out(`${title}: ${findings.length === 0 ? "no problems found" : `${count(errors, "error")}, ${count(warnings, "warning")}`}`);
   }
   return errors === 0 ? EXIT.ok : EXIT.failure;
 }
@@ -51,6 +53,6 @@ export function validateCommand(ports: Ports): Command {
     name: "validate",
     summary: "check the manifest, bundle, accessibility and permission usage",
     flags: { "--json": "print the report as JSON, for CI" },
-    run: async ({ project, flags }) => report(validate(project, ports), flags.has("--json"), ports),
+    run: async ({ project, flags }) => report(validate(project, ports), ports, "notcho validate", flags.has("--json")),
   };
 }
