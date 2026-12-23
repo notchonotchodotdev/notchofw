@@ -13,7 +13,9 @@ use notcho_core::log::{CapturedRecord, CapturingLogger, Level};
 use notcho_core::permissions::Permissions;
 use notcho_core::scheduler::{ClockScheduler, Scheduler, TimerId};
 use notcho_core::services::clipboard::Clipboard;
-use notcho_core::services::storage::{FLUSH_DELAY, MAX_KEY_LENGTH, QUOTA_BYTES, Storage};
+use notcho_core::services::storage::{
+    BACKOFF_STEP_BYTES, FLUSH_DELAY, MAX_KEY_LENGTH, QUOTA_BYTES, Storage,
+};
 use notcho_core::services::{Plugin, Served, serve};
 use notcho_protocol::bridge::{
     HostApi, HostCall, HostError, HostErrorName, HostOutcome, HostReply, StorageEntry,
@@ -174,6 +176,7 @@ fn stored(pairs: &[(&str, Value)]) -> Entries {
 fn the_limits_are_the_spec_s() {
     assert_eq!(QUOTA_BYTES, 5 * 1024 * 1024);
     assert_eq!(FLUSH_DELAY, Duration::from_millis(250));
+    assert_eq!(BACKOFF_STEP_BYTES, 256 * 1024);
     assert_eq!(MAX_KEY_LENGTH, 256);
 }
 
@@ -414,6 +417,47 @@ fn one_byte_over_the_quota_is_refused_and_changes_nothing() {
     assert_eq!(world.values(), json!({ "small": 1 }));
     world.advance(FLUSH_DELAY);
     assert_eq!(world.store.flushes(), 0, "a refused write arms nothing");
+}
+
+/// Advances to one millisecond before `delay` and checks nothing was flushed, then to `delay`.
+fn flushes_after(world: &mut World, delay: Duration) {
+    let before = world.store.flushes();
+    world.advance(delay - Duration::from_millis(1));
+    assert_eq!(world.store.flushes(), before, "not before {delay:?}");
+    world.advance(Duration::from_millis(1));
+    assert_eq!(world.store.flushes(), before + 1, "at {delay:?}");
+}
+
+#[test]
+fn a_store_just_under_one_step_flushes_after_250_ms() {
+    let mut world = World::new(&[]);
+    world.set("k", filler("k", BACKOFF_STEP_BYTES - 1)).unwrap();
+    flushes_after(&mut world, FLUSH_DELAY);
+}
+
+#[test]
+fn each_full_step_of_store_adds_250_ms_to_the_flush_delay() {
+    let mut world = World::new(&[]);
+    world.set("k", filler("k", BACKOFF_STEP_BYTES)).unwrap();
+    flushes_after(&mut world, FLUSH_DELAY * 2);
+    world
+        .set("k", filler("k", 3 * BACKOFF_STEP_BYTES + 1))
+        .unwrap();
+    flushes_after(&mut world, FLUSH_DELAY * 4);
+}
+
+#[test]
+fn a_full_store_flushes_at_most_every_5_25_s() {
+    let mut world = World::new(&[]);
+    world.set("k", filler("k", QUOTA_BYTES)).unwrap();
+    flushes_after(&mut world, Duration::from_millis(5250));
+}
+
+#[test]
+fn the_delay_follows_the_store_as_loaded() {
+    let mut world = World::new(&[("big", filler("big", BACKOFF_STEP_BYTES))]);
+    world.delete("missing").unwrap();
+    flushes_after(&mut world, FLUSH_DELAY * 2);
 }
 
 #[test]

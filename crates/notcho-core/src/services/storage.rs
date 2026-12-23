@@ -1,8 +1,8 @@
 //! The storage service (spec §11.5). The plugin's whole store is loaded before `onLoad` and handed
 //! to the sandbox as a [`StorageSnapshot`]; the SDK reads it synchronously and writes through
 //! with `storage.set` and `storage.delete`, which this service checks the way the SDK does (key
-//! length, quota) and flushes to the [`KvStore`] [`FLUSH_DELAY`] after the first unsaved write,
-//! and on unload.
+//! length, quota) and flushes to the [`KvStore`] after the first unsaved write, [`FLUSH_DELAY`]
+//! later and one more for each [`BACKOFF_STEP_BYTES`] the store holds, and on unload.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -20,6 +20,13 @@ pub const QUOTA_BYTES: u64 = 5 * 1024 * 1024;
 /// How long after the first unsaved write the store is flushed. Later writes join that flush, so
 /// a busy plugin still reaches the disk this often.
 pub const FLUSH_DELAY: Duration = Duration::from_millis(250);
+
+/// Each full step of this many stored bytes adds a [`FLUSH_DELAY`] to the flush's wait. A flush
+/// rewrites and syncs the whole store on the actor's thread, so a big store flushes less often:
+/// a full one every 5.25 s at most.
+// shortcut: the write still blocks the actor; move it to a worker if a full store's flush shows
+// up as a dropped frame.
+pub const BACKOFF_STEP_BYTES: u64 = 256 * 1024;
 
 /// The longest key, in UTF-16 code units, as JavaScript's `length` counts them.
 pub const MAX_KEY_LENGTH: usize = 256;
@@ -124,7 +131,8 @@ impl Storage {
     fn written(&mut self, timers: &dyn Scheduler) {
         self.unsaved = true;
         if self.flush_timer.is_none() {
-            self.flush_timer = Some(timers.set_timeout(FLUSH_DELAY));
+            let steps = 1 + self.used / BACKOFF_STEP_BYTES;
+            self.flush_timer = Some(timers.set_timeout(FLUSH_DELAY * steps as u32));
         }
     }
 
