@@ -11,6 +11,7 @@ fn page(id: &str, category: Category) -> Plugin {
         category,
         presentation: Presentation::OnDemand,
         has_page: true,
+        may_alert: false,
     }
 }
 

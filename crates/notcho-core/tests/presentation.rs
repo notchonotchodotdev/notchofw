@@ -18,6 +18,7 @@ fn on_demand(id: &str) -> Plugin {
         category: Category::Widget,
         presentation: Presentation::OnDemand,
         has_page: true,
+        may_alert: false,
     }
 }
 

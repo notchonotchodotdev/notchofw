@@ -1,0 +1,438 @@
+//! Alerts (spec §9.4): permission, duration, the 30 s rate limit, priority against the compact
+//! owner, and the 60 s queue while the panel is open.
+
+use std::time::Duration;
+
+use notcho_core::presentation::{
+    Alerts, Grant, Granted, Plugin, Registry, Request, alert_duration,
+};
+use notcho_core::state::Notch;
+use notcho_protocol::manifest::{Category, Presentation};
+use notcho_protocol::state::{NotchState, OpenedBy};
+
+const DEFAULT: Duration = Duration::from_secs(4);
+const MAX: Duration = Duration::from_secs(8);
+const TTL: Duration = Duration::from_secs(60);
+
+fn secs(n: u64) -> Duration {
+    Duration::from_secs(n)
+}
+
+fn alerter(id: &str, category: Category) -> Plugin {
+    Plugin {
+        id: id.into(),
+        category,
+        presentation: Presentation::OnDemand,
+        has_page: true,
+        may_alert: true,
+    }
+}
+
+fn registry(plugins: impl IntoIterator<Item = Plugin>) -> Registry {
+    let mut registry = Registry::default();
+    for plugin in plugins {
+        registry.add(plugin);
+    }
+    registry
+}
+
+fn notch(state: NotchState) -> Notch {
+    Notch {
+        state,
+        ..Notch::default()
+    }
+}
+
+fn idle() -> Notch {
+    Notch::default()
+}
+
+fn open() -> Notch {
+    notch(NotchState::Expanded {
+        opened_by: OpenedBy::User,
+        focused: false,
+    })
+}
+
+fn shown(plugin: &str, duration: Duration) -> Grant {
+    Grant {
+        shown: Some(Granted {
+            plugin: plugin.into(),
+            duration,
+        }),
+        refused: Vec::new(),
+    }
+}
+
+fn queued(at: Duration) -> Request {
+    Request::Queued { expires: at + TTL }
+}
+
+#[test]
+fn durations_default_to_4_s_and_are_clamped_to_8_s() {
+    assert_eq!(alert_duration(None), DEFAULT);
+    assert_eq!(alert_duration(Some(2_500.0)), Duration::from_millis(2_500));
+    assert_eq!(alert_duration(Some(8_000.0)), MAX);
+    assert_eq!(alert_duration(Some(8_001.0)), MAX);
+    assert_eq!(alert_duration(Some(f64::INFINITY)), MAX);
+}
+
+#[test]
+fn a_duration_that_is_not_positive_or_not_a_number_takes_the_default() {
+    for millis in [0.0, -0.0, -1.0, f64::NAN, f64::NEG_INFINITY] {
+        assert_eq!(alert_duration(Some(millis)), DEFAULT, "{millis}");
+    }
+}
+
+#[test]
+fn a_fraction_of_a_millisecond_is_kept() {
+    assert_eq!(alert_duration(Some(0.5)), Duration::from_micros(500));
+}
+
+#[test]
+fn a_plugin_without_the_permission_is_not_permitted() {
+    let registry = registry([Plugin {
+        may_alert: false,
+        ..alerter("a", Category::Alert)
+    }]);
+    let mut alerts = Alerts::default();
+    assert_eq!(
+        alerts.request(&registry, "a", None, secs(0)),
+        Request::NotPermitted
+    );
+    assert_eq!(alerts.grant(&registry, idle(), secs(0)), Grant::default());
+}
+
+#[test]
+fn an_unknown_plugin_is_refused() {
+    let mut alerts = Alerts::default();
+    let registry = Registry::default();
+    assert_eq!(
+        alerts.request(&registry, "ghost", None, secs(0)),
+        Request::Refused
+    );
+}
+
+#[test]
+fn a_plugin_without_a_page_is_refused() {
+    let registry = registry([Plugin {
+        has_page: false,
+        ..alerter("a", Category::Alert)
+    }]);
+    let mut alerts = Alerts::default();
+    assert_eq!(
+        alerts.request(&registry, "a", None, secs(0)),
+        Request::Refused
+    );
+}
+
+#[test]
+fn an_alert_with_the_panel_closed_is_shown_for_its_duration() {
+    let registry = registry([alerter("a", Category::Alert)]);
+    let mut alerts = Alerts::default();
+    assert_eq!(
+        alerts.request(&registry, "a", Some(6_000.0), secs(5)),
+        queued(secs(5))
+    );
+    assert_eq!(
+        alerts.grant(&registry, idle(), secs(5)),
+        shown("a", secs(6))
+    );
+    assert_eq!(alerts.grant(&registry, idle(), secs(5)), Grant::default());
+}
+
+#[test]
+fn an_alert_shows_when_its_priority_is_at_least_the_compact_owners() {
+    let mut registry = registry([
+        alerter("media", Category::Media),
+        alerter("other", Category::Media),
+    ]);
+    registry.set_active("media", true, secs(0));
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "other", None, secs(0));
+    assert_eq!(
+        alerts.grant(&registry, idle(), secs(0)),
+        shown("other", DEFAULT)
+    );
+}
+
+#[test]
+fn the_compact_owner_may_alert() {
+    let mut registry = registry([alerter("a", Category::Widget)]);
+    registry.set_active("a", true, secs(0));
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "a", None, secs(0));
+    assert_eq!(
+        alerts.grant(&registry, idle(), secs(0)),
+        shown("a", DEFAULT)
+    );
+}
+
+#[test]
+fn an_alert_below_the_compact_owners_priority_is_refused() {
+    let mut registry = registry([
+        alerter("media", Category::Media),
+        alerter("widget", Category::Widget),
+    ]);
+    registry.set_active("media", true, secs(0));
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "widget", None, secs(0));
+    assert_eq!(
+        alerts.grant(&registry, idle(), secs(0)),
+        Grant {
+            shown: None,
+            refused: vec!["widget".into()],
+        }
+    );
+}
+
+#[test]
+fn priority_follows_the_users_order_not_the_category() {
+    let mut registry = registry([
+        alerter("media", Category::Media),
+        alerter("widget", Category::Widget),
+    ]);
+    registry.set_user_order(vec!["widget".into()]);
+    registry.set_active("media", true, secs(0));
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "widget", None, secs(0));
+    assert_eq!(
+        alerts.grant(&registry, idle(), secs(0)),
+        shown("widget", DEFAULT)
+    );
+}
+
+#[test]
+fn two_alerts_in_the_same_tick_show_the_higher_priority_and_queue_the_other() {
+    let registry = registry([
+        alerter("widget", Category::Widget),
+        alerter("alert", Category::Alert),
+    ]);
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "widget", None, secs(0));
+    alerts.request(&registry, "alert", None, secs(0));
+    assert_eq!(
+        alerts.grant(&registry, idle(), secs(0)),
+        shown("alert", DEFAULT)
+    );
+    assert_eq!(alerts.grant(&registry, open(), secs(1)), Grant::default());
+    assert_eq!(
+        alerts.grant(&registry, idle(), secs(9)),
+        shown("widget", DEFAULT)
+    );
+}
+
+#[test]
+fn an_alert_while_another_shows_is_queued() {
+    let registry = registry([alerter("a", Category::Alert), alerter("b", Category::Alert)]);
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "a", None, secs(0));
+    alerts.grant(&registry, idle(), secs(0));
+    assert_eq!(
+        alerts.request(&registry, "b", None, secs(1)),
+        queued(secs(1))
+    );
+    let alert_panel = notch(NotchState::Expanded {
+        opened_by: OpenedBy::Alert,
+        focused: false,
+    });
+    assert_eq!(
+        alerts.grant(&registry, alert_panel, secs(1)),
+        Grant::default()
+    );
+    assert_eq!(
+        alerts.grant(&registry, idle(), secs(5)),
+        shown("b", DEFAULT)
+    );
+}
+
+#[test]
+fn no_alert_shows_while_the_panel_opens_closes_or_is_hidden() {
+    let registry = registry([alerter("a", Category::Alert)]);
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "a", None, secs(0));
+    for state in [
+        NotchState::Expanding {
+            opened_by: OpenedBy::User,
+            focused: true,
+        },
+        NotchState::Collapsing,
+        NotchState::Hidden,
+    ] {
+        assert_eq!(
+            alerts.grant(&registry, notch(state), secs(1)),
+            Grant::default(),
+            "{state:?}"
+        );
+    }
+}
+
+#[test]
+fn queued_alerts_are_shown_in_priority_order_after_collapse() {
+    let registry = registry([
+        alerter("ambient", Category::Ambient),
+        alerter("progress", Category::Progress),
+        alerter("media", Category::Media),
+    ]);
+    let mut alerts = Alerts::default();
+    for id in ["ambient", "progress", "media"] {
+        alerts.request(&registry, id, None, secs(0));
+    }
+    assert_eq!(alerts.grant(&registry, open(), secs(1)), Grant::default());
+    for (at, id) in [(2, "media"), (7, "progress"), (12, "ambient")] {
+        assert_eq!(
+            alerts.grant(&registry, idle(), secs(at)),
+            shown(id, DEFAULT)
+        );
+    }
+}
+
+#[test]
+fn a_queued_alert_that_outlives_its_ttl_resolves_false() {
+    let registry = registry([alerter("a", Category::Alert)]);
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "a", None, secs(10));
+    assert_eq!(alerts.expire(secs(69)), Vec::<String>::new());
+    assert_eq!(alerts.expire(secs(70)), vec!["a".to_owned()]);
+    assert_eq!(alerts.expire(secs(70)), Vec::<String>::new());
+    assert_eq!(alerts.grant(&registry, idle(), secs(70)), Grant::default());
+}
+
+#[test]
+fn a_late_grant_refuses_an_expired_alert_instead_of_showing_it() {
+    let registry = registry([alerter("a", Category::Alert)]);
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "a", None, secs(0));
+    assert_eq!(
+        alerts.grant(&registry, idle(), TTL),
+        Grant {
+            shown: None,
+            refused: vec!["a".into()],
+        }
+    );
+}
+
+#[test]
+fn an_alert_queued_while_open_expires_in_the_tick_its_ttl_ends() {
+    let registry = registry([alerter("a", Category::Alert)]);
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "a", None, secs(0));
+    assert_eq!(
+        alerts.grant(&registry, open(), TTL),
+        Grant {
+            shown: None,
+            refused: vec!["a".into()],
+        }
+    );
+}
+
+#[test]
+fn unloading_a_plugin_resolves_its_queued_alert_false() {
+    let mut registry = registry([alerter("a", Category::Alert)]);
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "a", None, secs(0));
+    registry.remove("a");
+    assert!(alerts.remove("a"));
+    assert!(!alerts.remove("a"));
+    assert_eq!(alerts.grant(&registry, idle(), secs(1)), Grant::default());
+}
+
+#[test]
+fn a_queued_alert_whose_plugin_is_gone_is_refused_at_grant() {
+    let mut registry = registry([alerter("a", Category::Alert)]);
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "a", None, secs(0));
+    registry.remove("a");
+    assert_eq!(
+        alerts.grant(&registry, idle(), secs(1)),
+        Grant {
+            shown: None,
+            refused: vec!["a".into()],
+        }
+    );
+}
+
+#[test]
+fn a_second_request_inside_30_s_is_refused_at_once() {
+    let registry = registry([alerter("a", Category::Alert)]);
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "a", None, secs(10));
+    alerts.grant(&registry, idle(), secs(10));
+    assert_eq!(
+        alerts.request(&registry, "a", None, secs(39)),
+        Request::Refused
+    );
+    assert_eq!(
+        alerts.request(&registry, "a", None, secs(40)),
+        queued(secs(40))
+    );
+}
+
+#[test]
+fn a_refused_request_does_not_restart_the_30_s() {
+    let registry = registry([alerter("a", Category::Alert)]);
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "a", None, secs(0));
+    alerts.grant(&registry, idle(), secs(0));
+    alerts.request(&registry, "a", None, secs(20));
+    assert_eq!(
+        alerts.request(&registry, "a", None, secs(30)),
+        queued(secs(30))
+    );
+}
+
+#[test]
+fn a_plugin_queues_one_alert_at_a_time() {
+    let registry = registry([alerter("a", Category::Alert)]);
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "a", None, secs(0));
+    assert_eq!(
+        alerts.request(&registry, "a", None, secs(45)),
+        Request::Refused
+    );
+    assert_eq!(
+        alerts.grant(&registry, idle(), secs(46)),
+        shown("a", DEFAULT)
+    );
+}
+
+#[test]
+fn an_alert_during_sleep_waits_for_wake() {
+    let registry = registry([alerter("a", Category::Alert)]);
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "a", None, secs(0));
+    assert_eq!(
+        alerts.grant(&registry, notch(NotchState::Hidden), secs(0)),
+        Grant::default()
+    );
+    assert_eq!(
+        alerts.grant(&registry, idle(), secs(30)),
+        shown("a", DEFAULT)
+    );
+}
+
+#[test]
+fn an_alert_queued_through_a_long_sleep_resolves_false() {
+    let registry = registry([alerter("a", Category::Alert)]);
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "a", None, secs(0));
+    alerts.grant(&registry, notch(NotchState::Hidden), secs(0));
+    assert_eq!(
+        alerts.grant(&registry, idle(), secs(3_600)),
+        Grant {
+            shown: None,
+            refused: vec!["a".into()],
+        }
+    );
+}
+
+#[test]
+fn an_alert_shows_while_the_notch_peeks_since_the_panel_is_closed() {
+    let registry = registry([alerter("a", Category::Alert)]);
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "a", None, secs(0));
+    assert_eq!(
+        alerts.grant(&registry, notch(NotchState::Peek), secs(0)),
+        shown("a", DEFAULT)
+    );
+}

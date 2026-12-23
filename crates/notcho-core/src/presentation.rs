@@ -9,6 +9,10 @@ use std::time::Duration;
 
 use notcho_protocol::manifest::{Category, Presentation};
 
+mod alerts;
+
+pub use alerts::{Alerts, Grant, Granted, Request, alert_duration};
+
 /// A loaded, enabled plugin as the presentation manager sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plugin {
@@ -17,6 +21,8 @@ pub struct Plugin {
     pub presentation: Presentation,
     /// Whether the plugin defines an `expanded` component, which gives it a page (§9.2).
     pub has_page: bool,
+    /// Whether the manifest declares `notch.alert` and the user granted it (§9.4).
+    pub may_alert: bool,
 }
 
 /// What a `setActive` request did.
@@ -45,6 +51,9 @@ pub fn default_priority(category: Category) -> u8 {
 /// `setActive` changes a plugin may make per [`RATE_WINDOW`] (§9.3).
 const RATE_LIMIT: usize = 10;
 const RATE_WINDOW: Duration = Duration::from_secs(1);
+
+/// A priority as [`Registry::priority`] gives it: the user's order, then the category.
+pub(crate) type Priority = (usize, Reverse<u8>);
 
 /// The loaded plugins and their active state (§9.3).
 #[derive(Debug, Default)]
@@ -149,6 +158,12 @@ impl Registry {
         SetActive::Applied
     }
 
+    /// The loaded plugin with this id.
+    #[must_use]
+    pub fn plugin(&self, id: &str) -> Option<&Plugin> {
+        self.plugins.get(id).map(|entry| &entry.plugin)
+    }
+
     #[must_use]
     pub fn is_active(&self, id: &str) -> bool {
         self.plugins.get(id).is_some_and(Entry::is_active)
@@ -180,16 +195,25 @@ impl Registry {
         plugins
     }
 
-    /// The sort key for [`Self::ranked`]: the user's order, then those the user hasn't
-    /// ordered by category, then the most recently activated, then the id so the order is total.
-    fn rank<'a>(&self, entry: &'a Entry) -> (usize, Reverse<u8>, Reverse<u64>, &'a str) {
+    /// The sort key for [`Self::ranked`]: the plugin's priority, then the most recently
+    /// activated, then the id so the order is total.
+    fn rank<'a>(&self, entry: &'a Entry) -> (Priority, Reverse<u64>, &'a str) {
+        let id = entry.plugin.id.as_str();
+        (self.priority_of(entry), Reverse(entry.activated), id)
+    }
+
+    /// Plugin `id`'s priority, where less is higher: unlike [`Self::by_priority`], equals tie.
+    pub(crate) fn priority(&self, id: &str) -> Option<Priority> {
+        self.plugins.get(id).map(|entry| self.priority_of(entry))
+    }
+
+    /// The user's order, then those the user hasn't ordered by category.
+    fn priority_of(&self, entry: &Entry) -> Priority {
         let id = entry.plugin.id.as_str();
         let ordered = self.user_order.iter().position(|ordered| ordered == id);
         (
             ordered.unwrap_or(usize::MAX),
             Reverse(default_priority(entry.plugin.category)),
-            Reverse(entry.activated),
-            id,
         )
     }
 
