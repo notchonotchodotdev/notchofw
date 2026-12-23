@@ -109,6 +109,28 @@ fn large_advances_of_days_are_exact() {
 }
 
 #[test]
+fn the_wall_clock_moves_by_exactly_the_time_advanced_in_steps_of_any_ns() {
+    // Windows keeps a SystemTime in 100 ns units; stepping it by each frame's 16,666,667 ns would
+    // drop 67 ns a step, and 1.5 s in frames would read 1,499 ms (PR #76's Windows failure).
+    let clock = VirtualClock::new(start());
+    for _ in 0..90 {
+        clock.advance(Duration::from_nanos(16_666_667));
+    }
+    assert_eq!(clock.wall(), start() + Duration::from_nanos(1_500_000_030));
+    assert_eq!(
+        clock.wall().duration_since(start()).unwrap().as_millis(),
+        1_500
+    );
+
+    // The same from a wall time the user set.
+    clock.set_wall(start());
+    for _ in 0..90 {
+        clock.advance(Duration::from_nanos(16_666_667));
+    }
+    assert_eq!(clock.wall(), start() + Duration::from_nanos(1_500_000_030));
+}
+
+#[test]
 fn monotonic_counts_a_simulated_sleep() {
     // ADR 0004: sleep is time passing on the sleep-counting clock, unlike std::time::Instant on macOS.
     let clock = VirtualClock::new(start());
