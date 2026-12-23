@@ -69,6 +69,8 @@ pub enum InstallError {
     },
     /// No install waits for this answer: never asked, already answered, or cancelled.
     UnknownRequest(RequestId),
+    /// The plugin is being uninstalled, so its files can't be replaced until that has finished.
+    Uninstalling(String),
 }
 
 impl fmt::Display for InstallError {
@@ -103,6 +105,10 @@ impl fmt::Display for InstallError {
             Self::UnknownRequest(id) => {
                 write!(f, "no install is waiting for permission request {}", id.0)
             }
+            Self::Uninstalling(plugin) => write!(
+                f,
+                "{plugin} is being uninstalled; install it again once that has finished"
+            ),
         }
     }
 }
@@ -153,14 +159,20 @@ impl Installer {
 
     /// Checks the package in `file` and asks the user for its permissions, or, while another
     /// install of the same plugin waits for its answer, queues it behind that one. `permissions`
-    /// holds the grants an update pre-selects.
+    /// holds the grants an update pre-selects. A plugin `uninstalling` says is being uninstalled
+    /// is refused, so its files are never replaced while they are being removed.
     pub fn install(
         &mut self,
         file: &mut dyn Read,
         permissions: &Permissions,
+        uninstalling: &dyn Fn(&str) -> bool,
         now: Duration,
     ) -> Result<(), InstallError> {
         let install = self.check(file, permissions)?;
+        let plugin = install.manifest.id();
+        if uninstalling(plugin) {
+            return Err(InstallError::Uninstalling(plugin.to_owned()));
+        }
         if self.is_asking(install.manifest.id()) {
             self.waiting.push_back(install);
         } else {

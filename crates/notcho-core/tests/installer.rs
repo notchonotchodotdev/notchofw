@@ -86,8 +86,12 @@ fn setup() -> Setup {
 
 impl Setup {
     fn install(&mut self, manifest: &Value, now: Duration) -> Result<(), InstallError> {
-        self.installer
-            .install(&mut Cursor::new(zip(manifest)), &self.permissions, now)
+        self.installer.install(
+            &mut Cursor::new(zip(manifest)),
+            &self.permissions,
+            &|_| false,
+            now,
+        )
     }
 
     fn prompts(&self) -> Vec<PermissionRequest> {
@@ -389,8 +393,12 @@ fn an_unsupported_abi_is_refused_before_asking() {
 fn an_invalid_package_or_manifest_is_refused_before_asking() {
     let mut s = setup();
     assert!(matches!(
-        s.installer
-            .install(&mut Cursor::new(b"not a zip"), &s.permissions, min(0)),
+        s.installer.install(
+            &mut Cursor::new(b"not a zip"),
+            &s.permissions,
+            &|_| false,
+            min(0)
+        ),
         Err(InstallError::Package(PackageError::Malformed(_)))
     ));
     assert!(matches!(
@@ -635,7 +643,12 @@ fn an_installed_manifest_that_cannot_be_read_refuses_the_update() {
     let mut installer = Installer::new(HOST, host.clone(), files);
     let permissions = Permissions::default();
     let install = |installer: &mut Installer| {
-        installer.install(&mut Cursor::new(zip(&manifest())), &permissions, min(0))
+        installer.install(
+            &mut Cursor::new(zip(&manifest())),
+            &permissions,
+            &|_| false,
+            min(0),
+        )
     };
     install(&mut installer).unwrap();
     let HostCall::Prompt(request) = host.calls().remove(0) else {
@@ -686,4 +699,22 @@ fn cancelling_a_plugin_drops_its_shown_and_waiting_installs_only() {
     assert_eq!(s.files.get(ID), None);
     s.installer.cancel(ID);
     assert_eq!(s.dismissed(), [shown], "nothing more to cancel");
+}
+
+#[test]
+fn an_install_of_a_plugin_being_uninstalled_is_refused_without_a_prompt() {
+    let mut s = setup();
+    let uninstalling = |plugin: &str| plugin == ID;
+    let file = &mut Cursor::new(zip(&manifest()));
+    let error = s
+        .installer
+        .install(file, &s.permissions, &uninstalling, min(0))
+        .unwrap_err();
+    assert_eq!(error, InstallError::Uninstalling(ID.to_owned()));
+    assert_eq!(
+        error.to_string(),
+        format!("{ID} is being uninstalled; install it again once that has finished")
+    );
+    assert_eq!(s.prompts(), []);
+    assert_eq!(s.installer.deadline(), None);
 }

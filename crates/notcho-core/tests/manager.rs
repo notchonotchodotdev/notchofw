@@ -9,7 +9,7 @@ use std::time::{Duration, SystemTime};
 
 use notcho_core::clock::{Clock, VirtualClock};
 use notcho_core::host::{HostCall, HostNotice, RecordingHost, Severity};
-use notcho_core::installer::{Code, Installer, MemoryPluginFiles, PluginFiles};
+use notcho_core::installer::{Code, InstallError, Installer, MemoryPluginFiles, PluginFiles};
 use notcho_core::kv::{Entries, KvError, KvStore, MemoryKvStore};
 use notcho_core::lifecycle::{BACKOFF, Effect, Lifecycle, PluginEvent, UNLOAD_TIMEOUT};
 use notcho_core::log::{CapturingLogger, Level};
@@ -303,15 +303,14 @@ impl Rig {
 
     /// Asks to install `manifest`; its prompt's id.
     fn ask(&mut self, manifest: &Json) -> RequestId {
-        self.manager
-            .installer()
-            .install(
-                &mut Cursor::new(zip(manifest)),
-                &self.permissions,
-                self.clock.monotonic(),
-            )
-            .unwrap();
+        self.try_ask(manifest).unwrap();
         self.prompts().pop().expect("a prompt")
+    }
+
+    fn try_ask(&mut self, manifest: &Json) -> Result<(), InstallError> {
+        let now = self.clock.monotonic();
+        let file = &mut Cursor::new(zip(manifest));
+        self.manager.install(file, &self.permissions, now)
     }
 
     fn decide(
@@ -916,6 +915,29 @@ fn uninstalling_cancels_a_waiting_update_of_the_same_plugin() {
     assert_eq!(rig.dismissed(), [request]);
     assert!(rig.decide(request, &[]).is_err());
     assert!(!rig.installed(ID));
+}
+
+#[test]
+fn an_install_while_the_plugin_is_being_uninstalled_is_refused_until_it_is_removed() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    rig.launch();
+    rig.manager
+        .uninstall(ID, &mut rig.permissions, &*rig.timers)
+        .unwrap();
+    let update = manifest(ID, "2.0.0", &[]);
+    assert_eq!(
+        rig.try_ask(&update),
+        Err(InstallError::Uninstalling(ID.to_owned()))
+    );
+    assert_eq!(rig.prompts(), []);
+    assert_eq!(rig.pump(), [stopped(ID)]);
+    assert!(!rig.installed(ID));
+    let request = rig.ask(&update);
+    rig.decide(request, &[]).unwrap();
+    assert!(
+        rig.installed(ID),
+        "installed afresh once the uninstall finished"
+    );
 }
 
 #[test]

@@ -7,6 +7,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
+use std::io::Read;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -133,9 +134,18 @@ impl Manager {
         &self.registry
     }
 
-    /// For asking to install and for the prompts' timeouts; [`Self::decide`] completes an install.
-    pub fn installer(&mut self) -> &mut Installer {
-        &mut self.installer
+    /// Asks to install the package in `file` (see [`Installer::install`]); refused while its
+    /// plugin is being uninstalled. [`Self::decide`] completes it.
+    pub fn install(
+        &mut self,
+        file: &mut dyn Read,
+        permissions: &Permissions,
+        now: Duration,
+    ) -> Result<(), InstallError> {
+        let uninstaller = &self.uninstaller;
+        let uninstalling = |plugin: &str| uninstaller.is_uninstalling(plugin);
+        self.installer
+            .install(file, permissions, &uninstalling, now)
     }
 
     /// For what changes nothing installed: UI events, clipboard answers, did-wake. Starting and

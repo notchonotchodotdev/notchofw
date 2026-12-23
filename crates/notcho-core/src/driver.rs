@@ -294,9 +294,7 @@ impl Driver {
     /// install completes with their [`HostEvent::PermissionDecision`].
     pub fn install(&mut self, file: &mut dyn Read) -> Result<(), InstallError> {
         let now = self.clock.monotonic();
-        self.manager
-            .installer()
-            .install(file, &self.permissions, now)
+        self.manager.install(file, &self.permissions, now)
     }
 
     fn primary(&self) -> Option<Notch> {

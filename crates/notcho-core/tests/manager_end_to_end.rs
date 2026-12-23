@@ -146,7 +146,6 @@ impl App {
 
     fn install(&mut self, version: &str) {
         self.manager
-            .installer()
             .install(
                 &mut Cursor::new(zip(version)),
                 &self.permissions,
