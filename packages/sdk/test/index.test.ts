@@ -1,7 +1,7 @@
 import * as sdk from "@notcho/sdk";
 import { expect, it } from "vitest";
 
-it("exports the components, Fragment, hooks, stores and definePlugin from the package root", () => {
+it("exports the components, Fragment, hooks, stores, host APIs, errors and definePlugin from the package root", () => {
   expect(Object.keys(sdk).sort()).toEqual(
     [
       "Button",
@@ -29,6 +29,17 @@ it("exports the components, Fragment, hooks, stores and definePlugin from the pa
       "useRef",
       "useState",
       "useStore",
+      "clipboard",
+      "notch",
+      "openUrl",
+      "storage",
+      "useDisplay",
+      "useNotchState",
+      "GestureRequiredError",
+      "NetworkBlockedError",
+      "PermissionDeniedError",
+      "PermissionNotDeclaredError",
+      "StorageQuotaError",
     ].sort(),
   );
 });

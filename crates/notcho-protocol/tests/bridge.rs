@@ -2,11 +2,12 @@
 //! and the permission each host API needs.
 
 use notcho_protocol::bridge::{
-    HostApi, HostCall, HostError, HostErrorName, HostOutcome, HostReply, LoadInfo, NotchAppearance,
-    Platform,
+    CompactSize, ExpandOptions, ExpandedSize, HostApi, HostCall, HostError, HostErrorName,
+    HostOutcome, HostReply, LoadInfo, NotchAppearance, Platform, SizePreset, StorageEntry,
 };
 use notcho_protocol::event::RequestId;
 use notcho_protocol::permission::Permission;
+use notcho_protocol::state::PublicState;
 use serde_json::{Value, json};
 
 fn load_info() -> Value {
@@ -16,6 +17,16 @@ fn load_info() -> Value {
         "platform": "macos",
         "features": ["haptics", "appearance"],
         "generation": 3,
+        "storage": { "values": { "visits": 4 }, "quotaBytes": 5_242_880 },
+        "state": "compact",
+        "display": {
+            "id": "built-in",
+            "bounds": { "x": 0.0, "y": 0.0, "width": 1512.0, "height": 982.0 },
+            "scale": 2.0,
+            "notch": { "x": 656.0, "y": 0.0, "width": 200.0, "height": 32.0 },
+            "menuBarHeight": 32.0,
+            "isBuiltin": true,
+        },
     })
 }
 
@@ -30,7 +41,35 @@ fn load_info_round_trips_in_camel_case() {
     assert_eq!(info.platform, Platform::Macos);
     assert_eq!(info.features, ["haptics", "appearance"]);
     assert_eq!(info.generation, 3);
+    let storage = info.storage.as_ref().unwrap();
+    assert_eq!(storage.values["visits"], json!(4));
+    assert_eq!(storage.quota_bytes, 5_242_880);
+    assert_eq!(info.state, PublicState::Compact);
+    assert_eq!(info.display.scale(), 2.0);
     assert_eq!(serde_json::to_value(&info).unwrap(), load_info());
+}
+
+#[test]
+fn load_info_has_no_storage_when_the_manifest_does_not_declare_it() {
+    let mut info = load_info();
+    info["storage"] = json!(null);
+    assert_eq!(
+        serde_json::from_value::<LoadInfo>(info).unwrap().storage,
+        None
+    );
+}
+
+#[test]
+fn load_info_refuses_an_invalid_display_or_state() {
+    let mut info = load_info();
+    info["display"]["scale"] = json!(0);
+    assert!(serde_json::from_value::<LoadInfo>(info).is_err());
+    let mut info = load_info();
+    info["state"] = json!("idle");
+    assert!(
+        serde_json::from_value::<LoadInfo>(info).is_err(),
+        "plugins see the public state"
+    );
 }
 
 #[test]
@@ -228,4 +267,83 @@ fn a_host_error_is_named_as_the_plugin_sees_it() {
         assert_eq!(error.as_str(), name);
         assert_eq!(serde_json::to_value(error).unwrap(), json!(name));
     }
+}
+
+// ---- Host call arguments ------------------------------------------------------------------------
+
+#[test]
+fn a_size_is_a_preset_or_a_custom_size() {
+    for (name, preset) in [
+        ("small", SizePreset::Small),
+        ("medium", SizePreset::Medium),
+        ("large", SizePreset::Large),
+    ] {
+        assert_eq!(
+            serde_json::from_value::<CompactSize>(json!(name)).unwrap(),
+            CompactSize::Preset(preset)
+        );
+        assert_eq!(
+            serde_json::from_value::<ExpandedSize>(json!(name)).unwrap(),
+            ExpandedSize::Preset(preset)
+        );
+    }
+    let compact = json!({ "width": 60.0 });
+    assert_eq!(
+        serde_json::from_value::<CompactSize>(compact.clone()).unwrap(),
+        CompactSize::Custom { width: 60.0 }
+    );
+    assert_eq!(
+        serde_json::to_value(CompactSize::Custom { width: 60.0 }).unwrap(),
+        compact
+    );
+    let expanded = json!({ "width": 360.0, "height": 96.0 });
+    let size: ExpandedSize = serde_json::from_value(expanded.clone()).unwrap();
+    assert_eq!(
+        size,
+        ExpandedSize::Custom {
+            width: 360.0,
+            height: 96.0
+        }
+    );
+    assert_eq!(serde_json::to_value(size).unwrap(), expanded);
+}
+
+#[test]
+fn an_invalid_size_is_refused() {
+    for bad in [
+        json!("huge"),
+        json!({}),
+        json!({ "width": "wide" }),
+        json!(3),
+    ] {
+        assert!(
+            serde_json::from_value::<CompactSize>(bad.clone()).is_err(),
+            "{bad}"
+        );
+        assert!(
+            serde_json::from_value::<ExpandedSize>(bad.clone()).is_err(),
+            "{bad}"
+        );
+    }
+    assert!(serde_json::from_value::<ExpandedSize>(json!({ "width": 360 })).is_err());
+}
+
+#[test]
+fn expand_options_may_leave_out_the_duration() {
+    let none: ExpandOptions = serde_json::from_value(json!({})).unwrap();
+    assert_eq!(none.duration, None);
+    let some: ExpandOptions = serde_json::from_value(json!({ "duration": 3000 })).unwrap();
+    assert_eq!(some.duration, Some(3000));
+    assert_eq!(serde_json::to_value(none).unwrap(), json!({}));
+}
+
+#[test]
+fn a_storage_entry_is_a_key_and_a_json_value() {
+    let wire = json!({ "key": "endsAt", "value": { "at": 5 } });
+    let entry: StorageEntry = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(
+        (entry.key.as_str(), &entry.value),
+        ("endsAt", &json!({ "at": 5 }))
+    );
+    assert_eq!(serde_json::to_value(entry).unwrap(), wire);
 }

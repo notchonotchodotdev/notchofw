@@ -1,34 +1,16 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { bindStorage, persistedStore, type SyncStorage } from "../src/persisted.ts";
+import { PermissionNotDeclaredError, StorageQuotaError } from "../src/errors.ts";
+import { bindHost } from "../src/host.ts";
+import { persistedStore } from "../src/persisted.ts";
+import { storage } from "../src/storage.ts";
+import { fakeHost } from "./fake-host.ts";
 
-/** An in-memory storage that enforces §11.5 the way the host's does: JSON only, a quota, and the permission. */
-function fakeStorage(quota = 100) {
-  const saved = new Map<string, string>();
-  const storage = {
-    declared: true,
-    writes: 0,
-    get(key: string) {
-      if (!storage.declared) throw new Error("add `storage` to permissions in notcho.json");
-      const json = saved.get(key);
-      return json === undefined ? undefined : JSON.parse(json);
-    },
-    set(key: string, value: unknown) {
-      if (!storage.declared) throw new Error("add `storage` to permissions in notcho.json");
-      const json = JSON.stringify(value);
-      if (json === undefined || Number.isNaN(value)) throw new TypeError("not JSON-serialisable");
-      if (json.length > quota) throw new Error("StorageQuotaError");
-      storage.writes++;
-      saved.set(key, json);
-    },
-  } satisfies SyncStorage & Record<string, unknown>;
-  return { storage, saved };
-}
-
-let fake = fakeStorage();
+let fake = fakeHost({ stored: {} });
 beforeEach(() => {
-  fake = fakeStorage();
-  bindStorage(fake.storage);
+  fake = fakeHost({ stored: {} });
+  bindHost(fake.host);
 });
+const writes = () => fake.calls.filter(([api]) => api === "storage.set").length;
 
 describe("persistedStore", () => {
   it("starts from the initial value when storage has none", () => {
@@ -36,7 +18,8 @@ describe("persistedStore", () => {
   });
 
   it("starts from the stored value when storage has one", () => {
-    fake.saved.set("count", "7");
+    fake = fakeHost({ stored: { count: 7 } });
+    bindHost(fake.host);
     expect(persistedStore("count", 3).get()).toBe(7);
   });
 
@@ -46,19 +29,19 @@ describe("persistedStore", () => {
     count.subscribe(listener);
     count.set(1);
     count.set((n) => n + 1);
-    expect(fake.saved.get("count")).toBe("2");
+    expect(storage.get("count")).toBe(2);
     expect(listener.mock.calls).toEqual([[1], [2]]);
   });
 
   it("doesn't write the same value", () => {
     const name = persistedStore("name", "a");
     name.set("a");
-    expect(fake.storage.writes).toBe(0);
+    expect(writes()).toBe(0);
   });
 
   it.each([
-    ["isn't JSON-serialisable", () => {}, "not JSON-serialisable"],
-    ["exceeds the quota", "x".repeat(200), "StorageQuotaError"],
+    ["isn't JSON-serialisable", () => {}, TypeError],
+    ["exceeds the quota", "x".repeat(200), StorageQuotaError],
   ])("throws when the value %s, leaving the value unchanged", (_, value, error) => {
     const kept = persistedStore<unknown>("kept", "before");
     const listener = vi.fn();
@@ -69,14 +52,14 @@ describe("persistedStore", () => {
   });
 
   it("throws synchronously when the storage permission is missing", () => {
-    fake.storage.declared = false;
+    bindHost(fakeHost({ declared: [] }).host);
     const locked = persistedStore("locked", 0);
-    expect(() => locked.get()).toThrow("add `storage` to permissions");
-    expect(() => locked.set(1)).toThrow("add `storage` to permissions");
+    expect(() => locked.get()).toThrow(PermissionNotDeclaredError);
+    expect(() => locked.set(1)).toThrow(PermissionNotDeclaredError);
   });
 
   it("reads storage once, on first use, so it can be created before the plugin loads", () => {
-    const get = vi.spyOn(fake.storage, "get");
+    const get = vi.spyOn(storage, "get");
     const early = persistedStore("early", 0);
     expect(get).not.toHaveBeenCalled();
     early.get();
@@ -88,7 +71,7 @@ describe("persistedStore", () => {
     vi.resetModules();
     const fresh = await import("../src/persisted.ts");
     expect(() => fresh.persistedStore("soon", 0).get()).toThrow(
-      'persistedStore "soon" was used before the plugin loaded. Read it in a component, a handler or onLoad.',
+      "storage was used before the plugin loaded. Use it in a component, a handler or onLoad.",
     );
   });
 });

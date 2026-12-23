@@ -290,7 +290,26 @@ features: Array<string>,
 /**
  * This load's number (the host's hot-reload count), so handler ids are never reused (§11.8).
  */
-generation: number, };
+generation: number, 
+/**
+ * The plugin's stored values, read synchronously by the SDK (§11.5); `null` when the
+ * manifest doesn't declare `storage`.
+ */
+storage: StorageSnapshot | null, 
+/**
+ * What `useNotchState` starts from; the core then calls the bundle's `onStateChange`.
+ */
+state: PublicState, 
+/**
+ * The plugin's display, for `useDisplay`; the core then calls the bundle's `onDisplayChange`.
+ */
+display: DisplayInfo, };
+
+export type StorageSnapshot = { values: Record<string, unknown>, 
+/**
+ * The most the store may hold: UTF-8 bytes of each key plus its value as JSON.
+ */
+quotaBytes: number, };
 
 export type Corners = { top?: number, bottom?: number, };
 
@@ -309,6 +328,20 @@ export type NotchAppearance = { cornerRadius?: CornerRadius, position?: NotchPos
  * For the expanded panel only.
  */
 shadow?: Shadow, spring?: Spring, };
+
+export type SizePreset = "small" | "medium" | "large";
+
+export type CompactSize = SizePreset | { width: number, };
+
+export type ExpandedSize = SizePreset | { width: number, height: number, };
+
+export type ExpandOptions = { 
+/**
+ * How long the alert stays open, in milliseconds.
+ */
+duration?: number, };
+
+export type StorageEntry = { key: string, value: unknown, };
 
 export type HostApi = "notch.setActive" | "notch.expand" | "notch.collapse" | "notch.setExpandedSize" | "notch.setCompactSize" | "notch.setAppearance" | "storage.set" | "storage.delete" | "fetch" | "clipboard.readText" | "clipboard.writeText" | "openUrl";
 

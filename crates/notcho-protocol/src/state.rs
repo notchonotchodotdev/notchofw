@@ -35,7 +35,7 @@ pub enum NotchState {
 }
 
 /// The state plugins see through `useNotchState`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, ts_rs::TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub enum PublicState {
     Hidden,

@@ -67,8 +67,9 @@ fn typescript() -> String {
         // Wire messages
         Hello, PluginLoaded, PluginUnloaded, PluginError, LogLevel, PluginLog, ErrorPayload,
         // Plugin bridge
-        PluginIdentity, Platform, LoadInfo, Corners, CornerRadius, NotchPosition, Offset, Border,
-        Shadow, NotchAppearance, HostApi, HostCall, HostReply, HostOutcome, HostError,
+        PluginIdentity, Platform, LoadInfo, StorageSnapshot, Corners, CornerRadius, NotchPosition, Offset, Border,
+        Shadow, NotchAppearance, SizePreset, CompactSize, ExpandedSize, ExpandOptions,
+        StorageEntry, HostApi, HostCall, HostReply, HostOutcome, HostError,
         HostErrorName,
     ) {
         out.push_str("\nexport ");

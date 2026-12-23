@@ -2,12 +2,14 @@
 //! calls a plugin makes, the core's replies, and the permission each host API needs.
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::component::Color;
 use crate::event::RequestId;
 use crate::frame::Spring;
+use crate::geometry::DisplayInfo;
 use crate::permission::Permission;
+use crate::state::PublicState;
 
 /// A plugin's identity, from its manifest.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
@@ -29,7 +31,7 @@ pub enum Platform {
 
 /// The core's load info: the first argument of the bundle's `onLoad`, to which the bridge adds
 /// `render` and `call` (spec §11.2, §13.2).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct LoadInfo {
     pub plugin: PluginIdentity,
@@ -39,6 +41,23 @@ pub struct LoadInfo {
     pub features: Vec<String>,
     /// This load's number (the host's hot-reload count), so handler ids are never reused (§11.8).
     pub generation: u32,
+    /// The plugin's stored values, read synchronously by the SDK (§11.5); `null` when the
+    /// manifest doesn't declare `storage`.
+    pub storage: Option<StorageSnapshot>,
+    /// What `useNotchState` starts from; the core then calls the bundle's `onStateChange`.
+    pub state: PublicState,
+    /// The plugin's display, for `useDisplay`; the core then calls the bundle's `onDisplayChange`.
+    pub display: DisplayInfo,
+}
+
+/// The plugin's whole store, loaded before `onLoad` (spec §11.5).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct StorageSnapshot {
+    #[ts(type = "Record<string, unknown>")]
+    pub values: Map<String, Value>,
+    /// The most the store may hold: UTF-8 bytes of each key plus its value as JSON.
+    pub quota_bytes: u64,
 }
 
 /// The top and bottom corner radii of one shape, in points.
@@ -116,6 +135,47 @@ pub struct NotchAppearance {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub spring: Option<Spring>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub enum SizePreset {
+    Small,
+    Medium,
+    Large,
+}
+
+/// The width of each compact slot (spec §9.1): a preset, or points that the core clamps.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(untagged)]
+pub enum CompactSize {
+    Preset(SizePreset),
+    Custom { width: f64 },
+}
+
+/// The expanded panel's size (spec §9.1): a preset, or points that the core clamps.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(untagged)]
+pub enum ExpandedSize {
+    Preset(SizePreset),
+    Custom { width: f64, height: f64 },
+}
+
+/// `notch.expand`'s argument.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+pub struct ExpandOptions {
+    /// How long the alert stays open, in milliseconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub duration: Option<u64>,
+}
+
+/// `storage.set`'s argument.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+pub struct StorageEntry {
+    pub key: String,
+    #[ts(type = "unknown")]
+    pub value: Value,
 }
 
 /// Declares every host API once: its variant, its name on the bridge, and its permission.

@@ -3,44 +3,14 @@ import pkg from "../package.json" with { type: "json" };
 import { Button, Text } from "../src/components.ts";
 import { useEffect } from "../src/hooks.ts";
 import { persistedStore } from "../src/persisted.ts";
-import { createPlugin, type Host, type PluginDefinition, SDK_VERSION, type Timers } from "../src/plugin.ts";
-import type { RenderFrame } from "../src/protocol.ts";
+import { createPlugin, type PluginDefinition, SDK_VERSION } from "../src/plugin.ts";
 import { store, useStore } from "../src/stores.ts";
+import { fakeHost as fake, fakeTimers } from "./fake-host.ts";
 
-type Frame = Pick<RenderFrame, "revision" | "slots">;
-
-function fakeHost(): Host & { frames: Frame[] } {
-  const saved = new Map<string, unknown>([["visits", 4]]);
-  const frames: Frame[] = [];
-  return {
-    plugin: { id: "dev.notcho.timer", version: "1.2.0" },
-    hostVersion: "1.0.0",
-    platform: "test",
-    features: ["haptics"],
-    generation: 3,
-    storage: { get: (key) => saved.get(key), set: (key, value) => saved.set(key, value) },
-    render: (frame) => frames.push(frame),
-    call: () => Promise.resolve(null),
-    frames,
-  };
-}
-
-/** Timers that only fire when the test says so. */
-function fakeTimers() {
-  const tasks: (() => void)[] = [];
-  const timeouts: { ms: number; run: () => void; cancelled: boolean }[] = [];
-  const timers: Timers = {
-    defer: (task) => tasks.push(task),
-    after: (ms, run) => {
-      const timeout = { ms, run, cancelled: false };
-      timeouts.push(timeout);
-      return () => {
-        timeout.cancelled = true;
-      };
-    },
-  };
-  return { timers, tasks, timeouts, nextTask: () => (tasks.shift() as () => void)() };
-}
+const fakeHost = () => {
+  const { host, frames } = fake();
+  return Object.assign(host, { frames });
+};
 
 const never = () => new Promise<void>(() => {});
 const quiet = () => vi.spyOn(console, "warn").mockImplementation(() => {});

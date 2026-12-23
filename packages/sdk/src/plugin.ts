@@ -1,7 +1,20 @@
+import { hostChanged } from "./apis.ts";
 import type { Child } from "./element.ts";
 import { HandlerTable } from "./handlers.ts";
-import { bindStorage, type SyncStorage } from "./persisted.ts";
-import type { HostApi, LoadInfo, NotchAppearance, Platform, RenderFrame, Slot, UiEvent } from "./protocol.ts";
+import { bindHost } from "./host.ts";
+import type {
+  CompactSize,
+  DisplayInfo,
+  ExpandedSize,
+  HostApi,
+  LoadInfo,
+  NotchAppearance,
+  Platform,
+  PublicState,
+  RenderFrame,
+  Slot,
+  UiEvent,
+} from "./protocol.ts";
 import { Root } from "./reconciler.ts";
 import { batch, type Defer } from "./scheduler.ts";
 
@@ -10,7 +23,6 @@ export const SDK_VERSION = "0.0.0";
 
 /** A slot's component: it takes no props. */
 export type SlotComponent = () => Child;
-export type SizePreset = "small" | "medium" | "large";
 
 /** What a plugin's lifecycle hooks learn about where they run (§11.2). */
 export interface PluginContext {
@@ -27,9 +39,9 @@ export interface PluginDefinition {
   compact?: { leading?: SlotComponent; trailing?: SlotComponent };
   expanded?: SlotComponent;
   /** Default "medium" (§9.1). */
-  compactSize?: SizePreset | { width: number };
+  compactSize?: CompactSize;
   /** Default "medium" (§9.1). */
-  expandedSize?: SizePreset | { width: number; height: number };
+  expandedSize?: ExpandedSize;
   /** Overrides of the notch's look; anything left out keeps the user's setting or the default (§9.1). */
   appearance?: NotchAppearance;
   /** Must finish within 5 s. */
@@ -42,7 +54,6 @@ export interface PluginDefinition {
 
 /** What the host gives the plugin at load: the core's load info, plus what the bridge adds (§13.2). */
 export interface Host extends LoadInfo {
-  storage: SyncStorage;
   /** Sends a frame; the core stamps its `seq` and `plugin` (§10.1). */
   render(frame: Pick<RenderFrame, "revision" | "slots">): void;
   /** Calls a host API. Throws at once when the manifest lacks its permission; else the core's reply settles it (§11.3). */
@@ -61,12 +72,16 @@ export interface Plugin {
   readonly compactSize: PluginDefinition["compactSize"];
   readonly expandedSize: PluginDefinition["expandedSize"];
   readonly appearance: PluginDefinition["appearance"];
-  /** Binds storage, runs `onLoad`, then sends the first frame with every slot. Rejects if `onLoad` throws or times out. */
+  /** Binds the host APIs, runs `onLoad`, then sends the first frame with every slot. Rejects if `onLoad` throws or times out. */
   onLoad(host: Host): Promise<void>;
   /** Unmounts every slot, then runs `onUnload`. Rejects if it throws or times out. */
   onUnload(): Promise<void>;
   onExpand(): void;
   onCollapse(): void;
+  /** The notch's state changed: `useNotchState` re-renders. */
+  onStateChange(state: PublicState): void;
+  /** The plugin's display changed: `useDisplay` re-renders. */
+  onDisplayChange(display: DisplayInfo): void;
   /** Runs a UI event's handler; false when its id is unknown or expired, which the host ignores (§10.3). */
   dispatch(event: UiEvent): boolean;
 }
@@ -118,7 +133,9 @@ export function createPlugin(definition: PluginDefinition, timers: Timers): Plug
     expandedSize: definition.expandedSize,
     appearance: definition.appearance,
     async onLoad(host) {
-      bindStorage(host.storage);
+      bindHost(host);
+      hostChanged.state(host.state);
+      hostChanged.display(host.display);
       send = (frame) => host.render(frame);
       table = new HandlerTable(host.generation);
       const { features, plugin, hostVersion, platform } = host;
@@ -141,6 +158,8 @@ export function createPlugin(definition: PluginDefinition, timers: Timers): Plug
     },
     onExpand: () => definition.onExpand?.(),
     onCollapse: () => definition.onCollapse?.(),
+    onStateChange: hostChanged.state,
+    onDisplayChange: hostChanged.display,
     dispatch: (event) => table.dispatch(event),
   };
 }
