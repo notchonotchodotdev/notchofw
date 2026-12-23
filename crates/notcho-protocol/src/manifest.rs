@@ -174,7 +174,10 @@ impl Manifest {
         let raw: Raw = serde_path_to_error::deserialize(serde_ignored::Deserializer::new(
             value,
             &mut |path: serde_ignored::Path| {
-                warnings.push(format!("unknown field `{path}` ignored"))
+                // serde_ignored writes an `Option` section as `network.?.proxy`; the manifest
+                // nests at most one, right after the section name.
+                let field = path.to_string().replacen(".?.", ".", 1);
+                warnings.push(format!("unknown field `{field}` ignored"))
             },
         ))
         .map_err(|e| {

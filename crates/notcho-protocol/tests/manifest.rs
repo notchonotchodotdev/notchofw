@@ -122,6 +122,25 @@ fn an_unknown_top_level_field_is_a_warning() {
     assert_eq!(warnings, ["unknown field `homepage` ignored"]);
 }
 
+#[test]
+fn an_unknown_field_in_a_section_is_named_by_its_path() {
+    let mut m = base();
+    // A `?` key is the author's, not serde_ignored's marker for an optional section.
+    m["network"] = json!({ "proxy": true, "?": 1 });
+    m["build"] = json!({ "sdk": "1.0.0", "abi": 1, "bundler": "esbuild" });
+    m["engines"]["node"] = json!(">=20");
+    let (_, warnings) = parse(&m).unwrap();
+    assert_eq!(
+        warnings,
+        [
+            "unknown field `build.bundler` ignored",
+            "unknown field `engines.node` ignored",
+            "unknown field `network.?` ignored",
+            "unknown field `network.proxy` ignored",
+        ]
+    );
+}
+
 // ---- id -----------------------------------------------------------------------------------------
 
 #[test]
