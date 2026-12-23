@@ -139,6 +139,9 @@ const STACK_LIMIT: usize = if cfg!(windows) { 5 } else { 1 } * 512 * 1024;
 /// CPU time per job, microtasks included (spec §13.2).
 const CPU_BUDGET: Duration = Duration::from_millis(50);
 
+/// CPU time a plugin may bank (spec §13.2): it earns half a second each second, up to this.
+const CPU_BANK: Duration = Duration::from_secs(1);
+
 /// How QuickJS reports a failed allocation when it can still allocate the error.
 const OUT_OF_MEMORY: &str = "InternalError: out of memory";
 
@@ -380,8 +383,11 @@ impl Plugin {
         runtime.set_max_stack_size(STACK_LIMIT);
         let budget = Rc::new(Budget {
             cpu,
+            clock: Arc::clone(&clock),
             started: Cell::new(None),
             spent: Cell::new(false),
+            debt: Cell::new(Duration::ZERO),
+            settled: Cell::new(clock.monotonic()),
         });
         runtime.set_interrupt_handler(Some(Box::new({
             let budget = Rc::clone(&budget);
@@ -630,24 +636,48 @@ impl Plugin {
 /// between bytecode instructions and in callbacks, so the job and the microtasks it drains are
 /// covered, and its "interrupted" error can't be caught (ADR 0005). Outside a job (the sandbox's
 /// own setup) nothing is interrupted.
+///
+/// QuickJS polls only every 10,000 instructions, so a job of costly builtins can run far past its
+/// budget before a poll, or end first. So each job is also charged the CPU it used when it ends,
+/// against the plugin's bank: [`CPU_BANK`], earned back at half a second a second. While the
+/// plugin owes more than the bank, its jobs are refused as interrupted without running.
+///
+/// shortcut: a job still runs up to 10,000 of its costliest builtin calls before a poll stops it;
+/// lowering QuickJS's interrupt counter needs a patched QuickJS, if that proves too long.
 struct Budget {
     cpu: Arc<dyn CpuClock>,
+    clock: Arc<dyn Clock>,
     /// When the running job started, in thread CPU time; `None` between jobs.
     started: Cell<Option<Duration>>,
     spent: Cell<bool>,
+    /// CPU time used and not yet earned back.
+    debt: Cell<Duration>,
+    /// When `debt` was last paid down, in the clock's monotonic time.
+    settled: Cell<Duration>,
 }
 
 impl Budget {
-    /// Runs `job` under a fresh budget.
+    /// Runs `job` under a fresh budget, or refuses it while the plugin owes more than its bank.
     fn run<T>(&self, job: impl FnOnce() -> Result<T, JobError>) -> Result<T, JobError> {
-        self.spent.set(false);
-        self.started.set(Some(self.cpu.thread_time()));
-        let outcome = job();
-        self.started.set(None);
-        if self.spent.get() {
+        let now = self.clock.monotonic();
+        let earned = now.saturating_sub(self.settled.replace(now)) / 2;
+        self.debt.set(self.debt.get().saturating_sub(earned));
+        if self.debt.get() > CPU_BANK {
             return Err(JobError::Interrupted);
         }
-        outcome
+        self.spent.set(false);
+        let started = self.cpu.thread_time();
+        self.started.set(Some(started));
+        let outcome = job();
+        self.started.set(None);
+        let used = self.cpu.thread_time().saturating_sub(started);
+        self.debt.set(self.debt.get() + used);
+        match outcome {
+            // A crash outranks the interrupt: the sandbox has stopped either way.
+            Err(error) if error.stops_sandbox() => Err(error),
+            _ if self.spent.get() || used > CPU_BUDGET => Err(JobError::Interrupted),
+            outcome => outcome,
+        }
     }
 
     /// The interrupt handler: whether the running job has used up its budget.

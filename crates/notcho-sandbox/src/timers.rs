@@ -18,6 +18,12 @@ const MAX_LIVE: usize = 100;
 /// A shorter interval would keep the plugin's thread busy; 16 ms is one frame at 60 fps.
 const MIN_INTERVAL: Duration = Duration::from_millis(16);
 
+/// A timeout nested deeper than this in timer callbacks waits at least [`NESTED_MIN_DELAY`], as in
+/// browsers, so a chain of 0 ms timeouts can't keep the plugin's thread busy.
+const MAX_UNCLAMPED_NESTING: u32 = 5;
+
+const NESTED_MIN_DELAY: Duration = Duration::from_millis(4);
+
 /// The longest delay, in ms: browsers keep delays in 32 bits too.
 const MAX_DELAY_MS: f64 = 2_147_483_647.0;
 
@@ -47,6 +53,8 @@ struct Timer {
     id: f64,
     scheduled: TimerId,
     repeats: bool,
+    /// How many timer callbacks deep it was set, counting its own.
+    nesting: u32,
     callback: Callback,
 }
 
@@ -55,6 +63,8 @@ pub struct Timers {
     scheduler: ClockScheduler,
     live: RefCell<Vec<Timer>>,
     last_id: Cell<f64>,
+    /// The nesting of the timer whose callback is running; 0 outside one.
+    running: Cell<u32>,
 }
 
 impl Timers {
@@ -63,6 +73,7 @@ impl Timers {
             scheduler: ClockScheduler::new(clock),
             live: RefCell::default(),
             last_id: Cell::new(0.0),
+            running: Cell::new(0),
         }
     }
 
@@ -96,19 +107,22 @@ impl Timers {
     /// then, so its callback can arm another in its place.
     pub fn fire_due(&self, run: &mut dyn FnMut(&Callback)) {
         self.scheduler.fire_due(&mut |scheduled| {
-            let callback = {
+            let (callback, nesting) = {
                 let mut live = self.live.borrow_mut();
                 let index = live
                     .iter()
                     .position(|t| t.scheduled == scheduled)
                     .expect("a timer is live while it is armed");
+                let nesting = live[index].nesting;
                 if live[index].repeats {
-                    live[index].callback.clone()
+                    (live[index].callback.clone(), nesting)
                 } else {
-                    live.swap_remove(index).callback
+                    (live.swap_remove(index).callback, nesting)
                 }
             }; // Not borrowed while the callback runs: it may set or clear timers.
+            self.running.set(nesting);
             run(&callback);
+            self.running.set(0);
         });
     }
 
@@ -141,6 +155,12 @@ impl Timers {
                 "at most 100 timers can be live at once",
             ));
         }
+        let nesting = self.running.get().saturating_add(1);
+        let delay = if nesting > MAX_UNCLAMPED_NESTING {
+            delay.max(NESTED_MIN_DELAY)
+        } else {
+            delay
+        };
         let scheduled = if repeats {
             self.scheduler.set_interval(delay.max(MIN_INTERVAL))
         } else {
@@ -152,6 +172,7 @@ impl Timers {
             id,
             scheduled,
             repeats,
+            nesting,
             callback: Callback {
                 function: Persistent::save(ctx, function),
                 args: args

@@ -1504,7 +1504,8 @@ fn a_seed_for_a_plugin_without_storage_is_not_handed_over() {
 
 #[test]
 fn a_chain_of_quiet_zero_ms_timers_runs_before_the_answer() {
-    let bundle = r#"let host; let left = 50;
+    // Five deep: nested deeper, a timeout waits at least 4 ms (spec §13.2).
+    let bundle = r#"let host; let left = 5;
 const step = () => {
   left -= 1;
   if (left > 0) return setTimeout(step, 0);

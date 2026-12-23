@@ -160,6 +160,50 @@ fn an_interval_under_16_ms_is_clamped_to_16_ms() {
     );
 }
 
+/// Lets `by` pass, then gives the sandbox ten turns, enough for any chain of 0 ms timers that
+/// many deep, and checks that `log` reads `want`.
+fn settled(plugin: &dyn Sandbox, clock: &VirtualClock, by: Duration, want: &str) {
+    clock.advance(by);
+    for _ in 0..10 {
+        assert_eq!(call(plugin, "check"), Ok(()));
+    }
+    assert_eq!(
+        call(plugin, &format!("expect:{want}")),
+        Ok(()),
+        "after {by:?}"
+    );
+}
+
+#[test]
+fn timeouts_nested_more_than_5_deep_wait_at_least_4_ms() {
+    let (plugin, clock) = started(
+        "let n = 0;
+         const next = () => { log.push(++n); if (n < 8) setTimeout(next, n === 7 ? 9 : 0); };
+         setTimeout(next, 0);",
+    );
+    settled(&*plugin, &clock, Duration::ZERO, "1,2,3,4,5");
+    settled(&*plugin, &clock, 3 * MS, "1,2,3,4,5");
+    settled(&*plugin, &clock, MS, "1,2,3,4,5,6");
+    settled(&*plugin, &clock, 4 * MS, "1,2,3,4,5,6,7");
+    // A delay over 4 ms is kept.
+    settled(&*plugin, &clock, 8 * MS, "1,2,3,4,5,6,7");
+    settled(&*plugin, &clock, MS, "1,2,3,4,5,6,7,8");
+}
+
+#[test]
+fn a_timeout_set_outside_a_timer_starts_a_new_nesting() {
+    let (plugin, clock) = started(
+        "let n = 0;
+         const next = () => { log.push(++n); if (n < 6) setTimeout(next, 0); };
+         setTimeout(next, 0);
+         globalThis.onCheck = () => {
+           if (n === 6 && !globalThis.again) { globalThis.again = true; setTimeout(() => log.push('call'), 0); }
+         };",
+    );
+    settled(&*plugin, &clock, Duration::ZERO, "1,2,3,4,5");
+    settled(&*plugin, &clock, 4 * MS, "1,2,3,4,5,6,call");
+}
+
 #[test]
 fn odd_delays_mean_zero_and_numeric_strings_count() {
     let (plugin, clock) = started(
