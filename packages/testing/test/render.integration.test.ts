@@ -50,3 +50,17 @@ it("shows a build error with its source location", async () => {
   writeFileSync(join(project, "src", "index.ts"), "const x = ;\n");
   await expect(render(project)).rejects.toThrow(/Building .*broken plugin failed:[\s\S]*index\.ts:1:11/);
 });
+
+it("presses a button after expanding, and the real SDK re-renders", async () => {
+  const rendered = await render(fixture("counter"));
+  await expect(rendered.press(rendered.getByText("Add"))).rejects.toThrow("not visible while the notch is idle");
+  await rendered.expand();
+  expect(rendered.state).toBe("expanding");
+  await rendered.press(rendered.getByText("Add"));
+  expect(rendered.getByText("Count 1").plugin).toBe("dev.example.counter");
+  await rendered.collapse();
+  expect(rendered.state).toBe("collapsing");
+  await rendered.pressHotkey();
+  expect(rendered.state).toBe("expanding");
+  await rendered.unmount();
+});

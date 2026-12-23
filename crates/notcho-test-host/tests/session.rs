@@ -770,3 +770,174 @@ fn a_grant_of_the_wrong_shape_is_an_invalid_payload() {
     )]);
     assert_eq!(ran.out[0]["payload"]["code"], "invalid-payload");
 }
+
+/// A plugin that logs every state change, expand and collapse; `expanded` says whether it has a page.
+fn watcher(expanded: bool) -> String {
+    let slots = if expanded {
+        r#"{ expanded: { type: "Text", props: { value: "page" } } }"#
+    } else {
+        r#"{ compactLeading: { type: "Text", props: { value: "compact" } } }"#
+    };
+    format!(
+        r#"export default {{
+  onLoad(host) {{ host.render({{ revision: 1, slots: {slots} }}); }},
+  onStateChange(state) {{ console.log(`state ${{state}}`); }},
+  onExpand() {{ console.log("expand"); }},
+  onCollapse() {{ console.log("collapse"); }},
+}};"#
+    )
+}
+
+fn pointer(id: &str, kind: Json) -> Json {
+    json!({ "v": 1, "id": id, "type": "host.event", "payload": { "type": "pointer", "value": { "display": "built-in", "kind": kind } } })
+}
+
+fn hotkey(id: &str) -> Json {
+    json!({ "v": 1, "id": id, "type": "host.event", "payload": { "type": "hotkey", "value": { "display": "built-in" } } })
+}
+
+fn states(ran: &Ran) -> Vec<String> {
+    ran.of("state.frame")
+        .iter()
+        .map(|f| f["payload"]["state"]["type"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn the_pointer_entering_peeks_and_plugins_hear_of_it() {
+    let ran = run(&[
+        load("a", "dev.notcho.watch", &watcher(true)),
+        pointer("h", json!({ "type": "enter" })),
+    ]);
+    assert_eq!(states(&ran), ["peek"]);
+    assert_eq!(logged(&ran), ["state peek"]);
+    assert_eq!(ran.out.last().unwrap()["id"], "h");
+    let frame = &ran.of("state.frame")[0]["payload"];
+    assert_eq!(frame["display"], "built-in");
+    assert_eq!(frame["seq"], 2);
+    assert!(frame["frame"]["width"].as_f64().unwrap() > 188.0);
+}
+
+#[test]
+fn a_click_on_the_peek_expands_to_the_first_page_and_a_click_outside_collapses() {
+    let ran = run(&[
+        load("a", "dev.notcho.compact", &watcher(false)),
+        load("b", "dev.notcho.page", &watcher(true)),
+        pointer("1", json!({ "type": "enter" })),
+        pointer(
+            "2",
+            json!({ "type": "click", "value": { "x": 700, "y": 10 } }),
+        ),
+        pointer("3", json!({ "type": "clickOutside" })),
+    ]);
+    assert_eq!(states(&ran), ["peek", "expanding", "collapsing"]);
+    let page: Vec<_> = ran
+        .of("plugin.log")
+        .iter()
+        .filter(|m| m["payload"]["plugin"] == "dev.notcho.page")
+        .map(|m| m["payload"]["message"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(
+        page,
+        [
+            "state peek",
+            "state expanded",
+            "expand",
+            "state compact",
+            "collapse"
+        ]
+    );
+    let compact: Vec<_> = ran
+        .of("plugin.log")
+        .iter()
+        .filter(|m| m["payload"]["plugin"] == "dev.notcho.compact")
+        .map(|m| m["payload"]["message"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(compact, ["state peek", "state expanded", "state compact"]);
+}
+
+#[test]
+fn the_hotkey_toggles_the_panel() {
+    let ran = run(&[
+        load("a", "dev.notcho.page", &watcher(true)),
+        hotkey("1"),
+        hotkey("2"),
+    ]);
+    assert_eq!(states(&ran), ["expanding", "collapsing"]);
+    let expanded = &ran.of("state.frame")[0]["payload"];
+    assert_eq!(expanded["frame"]["width"], 480.0);
+    assert_eq!(expanded["state"]["value"]["focused"], true);
+}
+
+#[test]
+fn without_a_page_the_hotkey_does_nothing() {
+    let ran = run(&[
+        load("a", "dev.notcho.compact", &watcher(false)),
+        hotkey("1"),
+    ]);
+    assert!(states(&ran).is_empty());
+    assert_eq!(ran.out.last().unwrap()["id"], "1");
+}
+
+#[test]
+fn focus_keys_and_system_events_reach_the_state_machine() {
+    let key = |id: &str| json!({ "v": 1, "id": id, "type": "host.event", "payload": { "type": "key", "value": { "key": { "type": "escape" }, "modifiers": { "control": false, "option": false, "shift": false, "command": false } } } });
+    let system = |id: &str, event: &str| json!({ "v": 1, "id": id, "type": "host.event", "payload": { "type": "system", "value": { "type": event } } });
+    let ran = run(&[
+        load("a", "dev.notcho.page", &watcher(true)),
+        hotkey("1"),
+        key("2"),
+        system("3", "screenLocked"),
+        system("4", "screenUnlocked"),
+        json!({ "v": 1, "id": "5", "type": "host.event", "payload": { "type": "focus", "value": true } }),
+    ]);
+    assert_eq!(states(&ran), ["expanding", "collapsing", "hidden", "idle"]);
+}
+
+#[test]
+fn a_new_state_with_the_same_public_state_tells_no_plugin() {
+    let system = json!({ "v": 1, "id": "3", "type": "host.event", "payload": { "type": "system", "value": { "type": "willSleep" } } });
+    let ran = run(&[
+        load("a", "dev.notcho.page", &watcher(true)),
+        hotkey("1"),
+        hotkey("2"),
+        system,
+    ]);
+    assert_eq!(states(&ran), ["expanding", "collapsing", "idle"]);
+    assert_eq!(
+        logged(&ran),
+        ["state expanded", "expand", "state compact", "collapse"]
+    );
+    assert_eq!(ran.out.last().unwrap()["id"], "3");
+}
+
+#[test]
+fn without_a_page_the_pointer_still_peeks() {
+    let ran = run(&[
+        load("a", "dev.notcho.compact", &watcher(false)),
+        pointer("1", json!({ "type": "enter" })),
+    ]);
+    assert_eq!(states(&ran), ["peek"]);
+    assert_eq!(logged(&ran), ["state peek"]);
+}
+
+#[test]
+fn losing_focus_collapses_a_focused_panel() {
+    let ran = run(&[
+        load("a", "dev.notcho.page", &watcher(true)),
+        hotkey("1"),
+        json!({ "v": 1, "id": "2", "type": "host.event", "payload": { "type": "focus", "value": false } }),
+    ]);
+    assert_eq!(states(&ran), ["expanding", "collapsing"]);
+}
+
+#[test]
+fn full_screen_on_the_notchs_display_hides_it() {
+    let full_screen = |id: &str, display: &str| json!({ "v": 1, "id": id, "type": "host.event", "payload": { "type": "system", "value": { "type": "fullScreenChanged", "value": { "display": display, "on": true } } } });
+    let ran = run(&[
+        load("a", "dev.notcho.page", &watcher(true)),
+        full_screen("1", "elsewhere"),
+        full_screen("2", "built-in"),
+    ]);
+    assert_eq!(states(&ran), ["hidden"]);
+}

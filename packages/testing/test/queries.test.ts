@@ -1,0 +1,114 @@
+import { describe, expect, it } from "vitest";
+import type { Node, RenderFrame } from "../src/protocol.ts";
+import { byLabel, byText, latest, single, uiEvent } from "../src/queries.ts";
+
+const text = (value: string): Node => ({ type: "Text", props: { value } }) as Node;
+const button = (label: string, onPress?: string): Node =>
+  ({ type: "Button", props: { label }, ...(onPress ? { handlers: { onPress } } : {}) }) as Node;
+const stack = (...children: Node[]): Node => ({ type: "Stack", props: {}, children }) as Node;
+const frame = (plugin: string, revision: number, slots: RenderFrame["slots"]): RenderFrame => ({ seq: revision, plugin, revision, slots });
+
+const frames = [
+  frame("a.b.one", 1, { expanded: stack(text("Count 0"), button("Add", "1.1")), compactLeading: text("0") }),
+  frame("a.b.two", 1, { compactTrailing: text("two") }),
+  frame("a.b.one", 2, { expanded: stack(text("Count 1"), button("Add", "1.2"), button("Off")) }),
+  frame("a.b.two", 2, { compactTrailing: null }),
+];
+
+describe("latest", () => {
+  it("folds frames into each plugin's current trees: a slot left out is kept, null empties it", () => {
+    expect(latest(frames)).toEqual([
+      { plugin: "a.b.one", revision: 2, slots: { expanded: frames[2]?.slots.expanded, compactLeading: text("0") } },
+      { plugin: "a.b.two", revision: 2, slots: { compactTrailing: null } },
+    ]);
+  });
+});
+
+describe("byText and byLabel", () => {
+  const views = latest(frames);
+
+  it("find text and button labels, with each element's path", () => {
+    const [found] = byText(views, "Count 1");
+    expect(found).toMatchObject({ plugin: "a.b.one", slot: "expanded", revision: 2, path: "expanded > Stack[0] > Text[0]" });
+    expect(byText(views, /^Add$/).map((e) => e.path)).toEqual(["expanded > Stack[0] > Button[1]"]);
+    expect(byText(views, "0").map((e) => e.slot)).toEqual(["compactLeading"]);
+  });
+
+  it("find by accessibility label, then a control's own label or placeholder", () => {
+    const tree = stack(
+      { type: "Button", props: { icon: "play", accessibilityLabel: "Play" } } as Node,
+      { type: "Toggle", props: { value: true, label: "Sound" } } as Node,
+      { type: "TextField", props: { value: "", placeholder: "Name" } } as Node,
+      { type: "Slider", props: { value: 1, min: 0, max: 2 } } as Node,
+    );
+    const views = latest([frame("a.b.c", 1, { expanded: tree })]);
+    expect(byLabel(views, "Play")).toHaveLength(1);
+    expect(byLabel(views, "Sound")[0]?.node.type).toBe("Toggle");
+    expect(byLabel(views, "Name")[0]?.node.type).toBe("TextField");
+    expect(byText(views, "Sound")).toEqual([]);
+  });
+});
+
+describe("single", () => {
+  const views = latest(frames);
+
+  it("returns the one element found", () => {
+    expect(single(byText(views, "Off"), 'text "Off"', views).node).toEqual(button("Off"));
+  });
+
+  it("lists what is there when nothing matches", () => {
+    expect(() => single([], 'text "Nope"', views)).toThrow(
+      'No element with text "Nope". Text rendered: "Count 1" (a.b.one, expanded), "Add" (a.b.one, expanded), "Off" (a.b.one, expanded), "0" (a.b.one, compactLeading).',
+    );
+  });
+
+  it("says when there is no text at all", () => {
+    expect(() => single([], 'label "X"', [])).toThrow('No element with label "X". Nothing with text is rendered.');
+  });
+
+  it("lists every match when there is more than one", () => {
+    const twice = latest([frame("a.b.c", 1, { expanded: stack(text("hi"), text("hi")) })]);
+    expect(() => single(byText(twice, "hi"), 'text "hi"', twice)).toThrow(
+      '2 elements with text "hi": expanded > Stack[0] > Text[0] (a.b.c), expanded > Stack[0] > Text[1] (a.b.c). Narrow the query.',
+    );
+  });
+});
+
+describe("uiEvent", () => {
+  const views = latest(frames);
+  const add = single(byText(views, "Add"), "", views);
+
+  it("fires the element's handler from the revision it was found in", () => {
+    expect(uiEvent(add, "onPress", null, "expanded")).toEqual({ revision: 2, handler: "1.2", value: null });
+  });
+
+  it("refuses an element without that handler: it is disabled", () => {
+    const off = single(byText(views, "Off"), "", views);
+    expect(() => uiEvent(off, "onPress", null, "expanded")).toThrow('Button "Off" has no onPress handler, so it is disabled.');
+  });
+
+  it("refuses an element whose slot is not visible in the notch's state", () => {
+    expect(() => uiEvent(add, "onPress", null, "idle")).toThrow(
+      'Button "Add" is in the expanded slot, which is not visible while the notch is idle. Call expand() first.',
+    );
+    const zero = single(byText(views, "0"), "", views);
+    expect(() => uiEvent(zero, "onPress", null, "expanding")).toThrow(
+      "compactLeading slot, which is not visible while the notch is expanding",
+    );
+    expect(() => uiEvent(zero, "onPress", null, "hidden")).toThrow("not visible while the notch is hidden");
+    expect(() => uiEvent(zero, "onPress", null, "peek")).toThrow('Text "0" has no onPress handler');
+  });
+
+  it("names an element by its label, else its type", () => {
+    const toggle = {
+      plugin: "p",
+      slot: "expanded",
+      revision: 1,
+      path: "",
+      node: { type: "Toggle", props: { value: true, label: "Sound" } } as Node,
+    } as const;
+    expect(() => uiEvent(toggle, "onPress", null, "expanded")).toThrow('Toggle "Sound" has no onPress');
+    const spacer = { ...toggle, node: { type: "Spacer", props: {} } as Node };
+    expect(() => uiEvent(spacer, "onPress", null, "expanded")).toThrow("Spacer has no onPress");
+  });
+});

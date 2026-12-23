@@ -1,3 +1,4 @@
 // @notcho/test: run plugins in the real core and sandbox, through the test host (spec §17).
+export type { Element } from "./queries.ts";
 export type { Rendered, RenderOptions } from "./render.ts";
 export { render } from "./render.ts";

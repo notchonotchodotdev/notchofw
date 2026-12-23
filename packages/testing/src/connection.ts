@@ -1,5 +1,5 @@
 import type { HostProcess } from "./ports.ts";
-import type { ErrorPayload, PluginError, PluginLog, RenderFrame } from "./protocol.ts";
+import type { ErrorPayload, PluginError, PluginLog, RenderFrame, StateFrame } from "./protocol.ts";
 
 interface Envelope {
   v: 1;
@@ -16,6 +16,7 @@ interface Waiting {
 /** The test's end of a test host session (spec §14.2, §17): requests, and what the host streams back. */
 export class Connection {
   readonly frames: RenderFrame[] = [];
+  readonly states: StateFrame[] = [];
   readonly errors: PluginError[] = [];
   readonly logs: PluginLog[] = [];
   private readonly waiting = new Map<string, Waiting>();
@@ -63,6 +64,9 @@ export class Connection {
     switch (message.type) {
       case "render.frame":
         this.frames.push(message.payload as RenderFrame);
+        break;
+      case "state.frame":
+        this.states.push(message.payload as StateFrame);
         break;
       case "plugin.error":
         this.errors.push(message.payload as PluginError);

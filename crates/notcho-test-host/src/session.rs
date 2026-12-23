@@ -4,21 +4,24 @@
 //! own), and each sandbox's load outcome, messages, logs and answers. Messages from one sandbox
 //! keep its order, so a call's answer comes after everything the plugin sent before it.
 
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::io::{BufRead, Write};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
 use notcho_core::clock::Clock;
+use notcho_core::geometry::{ExpandedSize, Frames};
 use notcho_core::log::{Level, Logger, Record};
 use notcho_core::permissions::Permissions;
+use notcho_core::scheduler::ClockScheduler;
+use notcho_core::state::{Context, Event, Machine};
 use notcho_protocol::bridge::{
     HostError, HostErrorName, LoadInfo, Platform, PluginIdentity, StorageSnapshot,
 };
 use notcho_protocol::component::HandlerId;
 use notcho_protocol::event::{HostEvent, UiEvent};
-use notcho_protocol::frame::{RenderFrame, Seq, Sequencer};
+use notcho_protocol::frame::{RenderFrame, Seq, Sequencer, StateFrame};
 use notcho_protocol::geometry::DisplayInfo;
 use notcho_protocol::manifest::Manifest;
 use notcho_protocol::permission::Permission;
@@ -87,7 +90,8 @@ struct Grant {
 #[derive(Debug)]
 enum Job {
     OnLoad,
-    Dispatch,
+    /// A call whose effects a settle call sent right after it waits for.
+    Call,
     /// A settle call, sent when the plugin had sent this many messages.
     Settle(u64),
 }
@@ -127,11 +131,21 @@ struct Plugin {
     sent: u64,
 }
 
-/// The request being worked on: its id and type, and the plugin it waits on.
+/// The request being worked on: its id and type, and the plugins it waits on to settle.
 struct Request {
     id: String,
     kind: MessageType,
-    plugin: u32,
+    waiting: BTreeSet<u32>,
+}
+
+impl Request {
+    fn new(id: String, kind: MessageType, waiting: impl IntoIterator<Item = u32>) -> Self {
+        Self {
+            id,
+            kind,
+            waiting: waiting.into_iter().collect(),
+        }
+    }
 }
 
 pub struct Session<W, L> {
@@ -142,6 +156,9 @@ pub struct Session<W, L> {
     clock: Arc<dyn Clock>,
     display: DisplayInfo,
     permissions: Permissions,
+    // shortcut: one notch, on the first display; the core's `Notches` (one per display) when T-1004 adds displays.
+    machine: Machine,
+    timers: ClockScheduler,
     plugins: BTreeMap<u32, Plugin>,
     generation: u32,
     sequencer: Sequencer,
@@ -166,6 +183,8 @@ impl<W: Write, L: Write> Session<W, L> {
             log,
             engine: engine(Arc::new(Forward(inputs.clone()))),
             inputs,
+            machine: Machine::default(),
+            timers: ClockScheduler::new(Arc::clone(&clock)),
             clock,
             display: default_display(),
             permissions: Permissions::default(),
@@ -350,32 +369,88 @@ impl<W: Write, L: Write> Session<W, L> {
                 sent: 0,
             },
         );
-        self.busy = Some(Request {
-            id,
-            kind: MessageType::DevLoad,
-            plugin: generation,
-        });
+        self.busy = Some(Request::new(id, MessageType::DevLoad, [generation]));
         Ok(())
     }
 
     fn host_event(&mut self, id: Option<String>, payload: Json) -> Result<(), WireError> {
-        let target = match host_event(payload)? {
-            Some(HostEvent::UiEvent(event)) => self.dispatch(event),
-            // shortcut: only UI events reach plugins yet; the rest come with T-1003 and T-1004.
-            _ => None,
+        let reached = match host_event(payload)? {
+            Some(HostEvent::UiEvent(event)) => self.dispatch(event).into_iter().collect(),
+            Some(HostEvent::Pointer(pointer)) => self.notch(&Event::Pointer(pointer.kind)),
+            Some(HostEvent::Key(key)) => self.notch(&Event::Key(key.key)),
+            Some(HostEvent::Hotkey { .. }) => self.notch(&Event::Hotkey),
+            Some(HostEvent::Focus(focused)) => self.notch(&Event::Focus(focused)),
+            Some(HostEvent::System(system)) => self.notch(&Event::System(system)),
+            // shortcut: displays, appearance and replies reach the core with T-1004 and T-1005.
+            _ => Vec::new(),
         };
-        match (id, target) {
-            (Some(id), Some(plugin)) => {
-                self.busy = Some(Request {
-                    id,
-                    kind: MessageType::HostEvent,
-                    plugin,
-                });
+        if let Some(id) = id {
+            if reached.is_empty() {
+                self.out.send("host.event", Some(&id), Json::Null);
+            } else {
+                self.busy = Some(Request::new(id, MessageType::HostEvent, reached.clone()));
+                for plugin in reached {
+                    self.settle(plugin);
+                }
             }
-            (Some(id), None) => self.out.send("host.event", Some(&id), Json::Null),
-            (None, _) => {}
         }
         Ok(())
+    }
+
+    /// Runs `event` through the state machine. A new state is sent to hosts, and a new public
+    /// state to every plugin, with `onExpand` or `onCollapse` for the visible page. Returns the
+    /// plugins told.
+    fn notch(&mut self, event: &Event) -> Vec<u32> {
+        // shortcut: the visible page is the first plugin with an expanded tree, until the core's
+        // presentation manager (T-1007's routing and pages) runs here.
+        let page = self
+            .plugins
+            .iter()
+            .find(|(_, p)| p.trees.get(&Slot::Expanded).is_some_and(Option::is_some))
+            .map(|(&generation, _)| generation);
+        // No `visible_plugin`: it only gates `notch.collapse()`, which host calls can't reach yet.
+        let context = Context {
+            has_pages: page.is_some(),
+            display: Some(self.display.id()),
+            ..Context::default()
+        };
+        let before = self.machine.notch().state.public();
+        let Some(animation) = self.machine.handle(event, &context, &self.timers) else {
+            return Vec::new();
+        };
+        let state = self.machine.notch().state;
+        let frames = Frames::new(&self.display, None, ExpandedSize::default().size());
+        let frame = StateFrame {
+            seq: self.sequencer.stamp(),
+            state,
+            display: self.display.id().clone(),
+            frame: frames.of(state),
+            animation,
+        };
+        self.out.send("state.frame", None, frame);
+        let after = state.public();
+        if after == before {
+            return Vec::new();
+        }
+        let public = serde_json::to_value(after).expect("a state is JSON");
+        for &generation in self.plugins.keys() {
+            self.call(generation, "onStateChange", vec![public.clone()]);
+        }
+        if let Some(generation) = page {
+            if after == PublicState::Expanded {
+                self.call(generation, "onExpand", Vec::new());
+            } else if before == PublicState::Expanded {
+                self.call(generation, "onCollapse", Vec::new());
+            }
+        }
+        self.plugins.keys().copied().collect()
+    }
+
+    fn call(&self, generation: u32, method: &str, args: Vec<Json>) {
+        let job = self.answer(generation, Job::Call);
+        self.plugins[&generation]
+            .sandbox
+            .call(method.to_owned(), args, job);
     }
 
     /// Sends `event` to the plugin that rendered its handler; returns that plugin.
@@ -398,11 +473,7 @@ impl<W: Write, L: Write> Session<W, L> {
         self.permissions
             .user_gesture(&plugin.id, self.clock.monotonic());
         let event = serde_json::to_value(&event).expect("a UI event is JSON");
-        plugin.sandbox.call(
-            "dispatch".to_owned(),
-            vec![event],
-            self.answer(generation, Job::Dispatch),
-        );
+        self.call(generation, "dispatch", vec![event]);
         Some(generation)
     }
 
@@ -475,11 +546,14 @@ impl<W: Write, L: Write> Session<W, L> {
         }
         match (job, outcome) {
             (Job::OnLoad, Err(error)) => self.load_failed(generation, &error),
-            (Job::OnLoad | Job::Dispatch, Ok(_)) => self.settle(generation),
+            (Job::OnLoad, Ok(_)) => self.settle(generation),
             (Job::Settle(sent), Ok(_)) if self.plugins[&generation].sent != sent => {
                 self.settle(generation);
             }
-            (Job::Dispatch | Job::Settle(_), Err(error)) => {
+            // The settle call sent after it answers the request.
+            (Job::Call, Ok(_)) => {}
+            (Job::Call, Err(error)) => self.plugin_error(generation, &error),
+            (Job::Settle(_), Err(error)) => {
                 self.plugin_error(generation, &error);
                 self.finish(generation);
             }
@@ -487,20 +561,24 @@ impl<W: Write, L: Write> Session<W, L> {
         }
     }
 
-    /// Waits for the plugin to settle if a request waits on it.
+    /// Waits for the plugin to settle, for the busy request. Only requests send settle calls, one
+    /// at a time per plugin, so their answers always belong to the busy request.
     fn settle(&self, generation: u32) {
-        if self.busy.as_ref().is_some_and(|r| r.plugin == generation) {
-            let plugin = &self.plugins[&generation];
-            let job = Job::Settle(plugin.sent);
-            plugin
-                .sandbox
-                .call(SETTLE.to_owned(), Vec::new(), self.answer(generation, job));
-        }
+        let plugin = &self.plugins[&generation];
+        let job = Job::Settle(plugin.sent);
+        plugin
+            .sandbox
+            .call(SETTLE.to_owned(), Vec::new(), self.answer(generation, job));
     }
 
-    /// Answers the request waiting on `generation`, if there is one.
+    /// `generation` has settled: the busy request is answered once nothing else it waits on is left.
     fn finish(&mut self, generation: u32) {
-        if let Some(request) = self.busy.take_if(|r| r.plugin == generation) {
+        let request = self
+            .busy
+            .as_mut()
+            .expect("a settle answers the busy request");
+        request.waiting.remove(&generation);
+        if let Some(request) = self.busy.take_if(|r| r.waiting.is_empty()) {
             self.out
                 .send(&request.kind.name(), Some(&request.id), Json::Null);
         }
