@@ -128,7 +128,6 @@ fn listed(notch: Notch, event: &Event) -> bool {
                 Event::Focus(true)
             )
             | (_, Event::Hotkey)
-            | (Idle | Peek, Event::Alert(_))
             | (
                 Peek | Expanding { .. } | Expanded { .. } | Collapsing,
                 Event::System(SystemEvent::WillSleep)
@@ -151,6 +150,9 @@ fn listed(notch: Notch, event: &Event) -> bool {
                 },
                 Event::Elapsed(Timer::Alert)
             )
+    ) || matches!(
+        (notch.state, notch.pointer_inside, event),
+        (Idle, false, Event::Alert(_))
     ) || matches!(
         (notch.state, event),
         (Expanding { .. } | Expanded { .. }, Event::Collapse(plugin)) if plugin == VISIBLE
@@ -662,20 +664,29 @@ const FOUR_SECONDS: Duration = Duration::from_secs(4);
 
 #[test]
 fn a_granted_alert_expands_unfocused_and_starts_its_duration() {
-    for (state, inside) in [(NotchState::Idle, false), (NotchState::Peek, true)] {
-        let (next, effects) =
-            transition(at(state, inside), &Event::Alert(FOUR_SECONDS), &context());
-        assert_eq!(next, at(ALERTING, inside), "{state:?}");
-        assert_eq!(
-            effects,
-            [
-                Effect::Cancel(Timer::Hover),
-                Effect::Start(Timer::Alert, FOUR_SECONDS),
-                settle(),
-                spring(),
-            ],
-            "{state:?}"
-        );
+    let (next, effects) = transition(
+        at(NotchState::Idle, false),
+        &Event::Alert(FOUR_SECONDS),
+        &context(),
+    );
+    assert_eq!(next, at(ALERTING, false));
+    assert_eq!(
+        effects,
+        [
+            Effect::Start(Timer::Alert, FOUR_SECONDS),
+            settle(),
+            spring()
+        ]
+    );
+}
+
+#[test]
+fn an_alert_with_the_pointer_over_the_notch_changes_nothing() {
+    // The user's hover beats an alert (§9.4 rule 5), whether in Peek or collapsed under it.
+    for state in [NotchState::Peek, NotchState::Idle] {
+        let (next, effects) = transition(at(state, true), &Event::Alert(FOUR_SECONDS), &context());
+        assert_eq!(next, at(state, true), "{state:?}");
+        assert_eq!(effects, [], "{state:?}");
     }
 }
 

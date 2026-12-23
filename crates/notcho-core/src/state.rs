@@ -205,17 +205,13 @@ pub fn transition(notch: Notch, event: &Event, context: &Context) -> (Notch, Vec
         {
             collapse()
         }
-        (Idle | Peek, Event::Alert(duration)) => (
+        // The presentation manager grants only with the pointer away (§9.4 rule 5).
+        (Idle, Event::Alert(duration)) if !notch.pointer_inside => (
             NotchState::Expanding {
                 opened_by: OpenedBy::Alert,
                 focused: false,
             },
-            vec![
-                Effect::Cancel(Timer::Hover),
-                Effect::Start(Timer::Alert, *duration),
-                settle,
-                present,
-            ],
+            vec![Effect::Start(Timer::Alert, *duration), settle, present],
         ),
         // The pointer inside, or keyboard focus, keeps the panel as a user-opened one (§9.4).
         (
