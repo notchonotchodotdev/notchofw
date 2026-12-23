@@ -4,7 +4,7 @@ import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
 import type { Finding } from "./findings.ts";
 import type { Ports } from "./ports.ts";
-import { BUNDLE, ENTRIES, findEntry, inProject, MANIFEST, OUT_DIR } from "./project.ts";
+import { BUNDLE, ENTRIES, findEntry, inProject, MANIFEST, OUT_DIR, PACKAGED_MANIFEST } from "./project.ts";
 import { report, validate } from "./validate.ts";
 
 const TITLE = "notcho build";
@@ -13,7 +13,6 @@ const MIN_BUN = "1.2.0";
 // shortcut: the bridge ABI (§11.7, §21) has no constant in notcho-protocol yet; move it there (NOT-216).
 const BRIDGE_ABI = 1;
 const NOT_FOUND = 127;
-const PACKAGED_MANIFEST = `${OUT_DIR}/${MANIFEST}`;
 
 /** `notcho build`: type-check, bundle to one ESM file with a source map, write the build section, validate (§18). */
 export function buildCommand(ports: Ports): Command {
@@ -25,7 +24,8 @@ export function buildCommand(ports: Ports): Command {
   };
 }
 
-async function build(project: string, ports: Ports): Promise<number> {
+/** Runs `notcho build` in `project` and returns its exit code. */
+export async function build(project: string, ports: Ports): Promise<number> {
   const bun = await ports.run("bun", ["--version"], project);
   if (bun.code === NOT_FOUND) return fail(ports, "Bun is needed to build plugins: install it from https://bun.sh");
   const version = bun.stdout.trim();

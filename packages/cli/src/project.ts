@@ -5,6 +5,8 @@ export const MANIFEST = "notcho.json";
 /** Where `notcho build` writes the bundle, its source map and the packaged manifest (§12.1). */
 export const OUT_DIR = "dist";
 export const BUNDLE = `${OUT_DIR}/index.js`;
+/** The manifest with the build section, as it goes into the package. */
+export const PACKAGED_MANIFEST = `${OUT_DIR}/${MANIFEST}`;
 /** The entry point names a project may use, in the order they are looked for. */
 export const ENTRIES = ["src/index.tsx", "src/index.ts", "src/index.jsx", "src/index.js"];
 

@@ -1,0 +1,142 @@
+import { deflateSync, zipSync } from "fflate";
+import { build } from "./build.ts";
+import type { Command } from "./cli.ts";
+import { EXIT } from "./cli.ts";
+import type { Finding } from "./findings.ts";
+import type { EntryKind, Ports } from "./ports.ts";
+import { inProject, MANIFEST, OUT_DIR, PACKAGED_MANIFEST } from "./project.ts";
+import { report } from "./validate.ts";
+
+// The archive rules of spec §12.1, as notcho-core's `read_package` checks them on install, so that
+// what `notcho pack` writes installs. Names outside the allowed set are left out with a warning;
+// anything else the core would refuse stops the pack.
+// shortcut: a second copy of the core's rules; run the core's own check once the `notcho` binary
+// ships (T-1209).
+
+const TITLE = "notcho pack";
+const MB = 1024 * 1024;
+const MAX_COMPRESSED = 20 * MB;
+const MAX_UNCOMPRESSED = 50 * MB;
+const MAX_ENTRIES = 500;
+const MAX_RATIO = 100;
+const ASSETS = "assets";
+/** What goes into the package from `dist/`, under the name it has there. */
+const FROM_DIST = [MANIFEST, "index.js", "index.js.map"];
+const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
+const UNPORTABLE = /[\\:\p{Cc}]/u;
+/** Names Windows reserves for devices, with any extension. */
+const DEVICE = /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i;
+/** A DOS time stamp of 1980-01-01 00:00 in any time zone: fflate reads the date's local fields. */
+const MTIME = new Date(1980, 0, 1);
+/** How each archive format the core refuses to nest starts, at `offset`. */
+const ARCHIVE_SIGNATURES: readonly (readonly [number, readonly number[]])[] = [
+  [0, [0x50, 0x4b, 0x03, 0x04]], // zip
+  [0, [0x50, 0x4b, 0x05, 0x06]], // empty zip
+  [0, [0x1f, 0x8b]], // gzip
+  [0, [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c]], // 7-Zip
+  [0, [0x52, 0x61, 0x72, 0x21, 0x1a, 0x07]], // RAR
+  [0, [0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00]], // xz
+  [0, [0x28, 0xb5, 0x2f, 0xfd]], // zstd
+  [4, [0x31, 0x41, 0x59, 0x26, 0x53, 0x59]], // bzip2, after `BZh` and the block size
+  [257, [0x75, 0x73, 0x74, 0x61, 0x72, 0x00]], // POSIX tar
+  [257, [0x75, 0x73, 0x74, 0x61, 0x72, 0x20, 0x20, 0x00]], // GNU tar
+];
+
+/** `notcho pack`: build, then write the `.notchoplugin` (§12.1, §18). */
+export function packCommand(ports: Ports): Command {
+  return {
+    name: "pack",
+    summary: "build, then put dist/ and assets/ into <id>-<version>.notchoplugin",
+    flags: {},
+    run: (invocation) => pack(invocation.project, ports),
+  };
+}
+
+/** Why an entry under `assets/` is left out of the package, or undefined if it goes in. */
+export function exclusionReason(name: string, kind: EntryKind): string | undefined {
+  if (kind === "symlink") return "a symlink";
+  if (kind === "other") return "not a file or folder";
+  if (UNPORTABLE.test(name)) return "a package path can't hold `\\`, `:` or control characters";
+  if (DEVICE.test(name)) return "a reserved file name on Windows";
+  if (kind === "file" && !IMAGE.test(name)) return "assets/ holds PNG, JPEG, GIF and WebP images only";
+  return undefined;
+}
+
+async function pack(project: string, ports: Ports): Promise<number> {
+  const built = await build(project, ports);
+  if (built !== EXIT.ok) return built;
+  // A successful build wrote a valid manifest, so the id and version are safe in a file name.
+  const { id, version } = JSON.parse(ports.readText(inProject(project, PACKAGED_MANIFEST)) as string) as Record<string, string>;
+  const output = `${id}-${version}.notchoplugin`;
+
+  const findings: Finding[] = [];
+  const warn = (file: string, reason: string) => void findings.push({ level: "warning", file, message: `not packed: ${reason}` });
+  const files = new Map<string, Uint8Array>();
+  for (const name of FROM_DIST) {
+    const data = ports.readBytes(inProject(project, `${OUT_DIR}/${name}`));
+    if (data) files.set(name, data);
+  }
+  for (const { name } of sorted(ports.list(inProject(project, OUT_DIR)))) {
+    if (!FROM_DIST.includes(name)) warn(`${OUT_DIR}/${name}`, "a package holds only notcho.json, index.js and index.js.map from dist/");
+  }
+  addAssets(project, ASSETS, ports, files, warn);
+
+  const errors = packageProblems(files, output);
+  if (errors.length > 0) return report([...findings, ...errors], ports, TITLE);
+  const archive = zipSync(
+    Object.fromEntries([...files].map(([name, data]) => [name, [data, { level: deflatesTooWell(data) ? 0 : 9, mtime: MTIME }]])),
+  );
+  if (archive.length > MAX_COMPRESSED) {
+    return report([...findings, { level: "error", file: output, message: "the package would be over 20 MB" }], ports, TITLE);
+  }
+
+  const path = inProject(project, output);
+  const replacing = ports.exists(path);
+  ports.writeBytes(path, archive);
+  report(findings, ports, TITLE);
+  ports.out(`${TITLE}: ${replacing ? "replaced" : "wrote"} ${output} (${files.size} files)`);
+  return EXIT.ok;
+}
+
+const sorted = (entries: { name: string; kind: EntryKind }[]) => entries.sort((a, b) => (a.name < b.name ? -1 : 1));
+
+/** Adds the images under `dir` (project-relative), depth first in name order, reporting what it leaves out. */
+function addAssets(
+  project: string,
+  dir: string,
+  ports: Ports,
+  files: Map<string, Uint8Array>,
+  warn: (file: string, reason: string) => void,
+) {
+  for (const { name, kind } of sorted(ports.list(inProject(project, dir)))) {
+    const path = `${dir}/${name}`;
+    const reason = exclusionReason(name, kind);
+    if (reason) warn(path, reason);
+    else if (kind === "directory") addAssets(project, path, ports, files, warn);
+    else files.set(path, ports.readBytes(inProject(project, path)) as Uint8Array);
+  }
+}
+
+/** What would make the core refuse the package: clashing names, too many files or bytes, nested archives. */
+function packageProblems(files: Map<string, Uint8Array>, output: string): Finding[] {
+  const problems: Finding[] = [];
+  const error = (file: string, message: string) => void problems.push({ level: "error", file, message });
+  const seen = new Map<string, string>();
+  for (const name of files.keys()) {
+    const folded = name.toLowerCase().normalize("NFC");
+    const first = seen.get(folded);
+    if (first === undefined) seen.set(folded, name);
+    else error(name, `${first} is the same name once case and Unicode normalisation are ignored: rename one`);
+  }
+  if (files.size > MAX_ENTRIES) error(output, `the package would hold ${files.size} files; at most ${MAX_ENTRIES} are allowed`);
+  const total = [...files.values()].reduce((sum, data) => sum + data.length, 0);
+  if (total > MAX_UNCOMPRESSED) error(output, "the package would unpack to over 50 MB");
+  for (const [name, data] of files) if (isArchive(data)) error(name, "an archive: a package can't hold one");
+  return problems;
+}
+
+/** Whether deflating `data` would pass the core's 100:1 zip-bomb limit; such data is stored instead. */
+const deflatesTooWell = (data: Uint8Array) => data.length > deflateSync(data, { level: 9 }).length * MAX_RATIO;
+
+const isArchive = (data: Uint8Array) =>
+  ARCHIVE_SIGNATURES.some(([offset, signature]) => signature.every((byte, i) => data[offset + i] === byte));

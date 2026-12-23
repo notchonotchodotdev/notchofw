@@ -1,0 +1,288 @@
+import { join } from "node:path";
+import { unzipSync } from "fflate";
+import { describe, expect, it } from "vitest";
+import { EXIT } from "../src/cli.ts";
+import { exclusionReason, packCommand } from "../src/pack.ts";
+import type { EntryKind } from "../src/ports.ts";
+import { fakePorts } from "./fakes.ts";
+
+const root = join("/", "Users", "me", "my plugin");
+const at = (path: string) => join(root, ...path.split("/"));
+const manifest = {
+  schemaVersion: 1,
+  id: "com.example.focus",
+  name: "Focus",
+  version: "1.0.0-beta.1",
+  category: "widget",
+  presentation: "on-demand",
+  engines: { notcho: "^1.0.0" },
+};
+const PACKAGE = "com.example.focus-1.0.0-beta.1.notchoplugin";
+const BUNDLE = "export default {};";
+const MAP = '{"version":3,"sources":[],"mappings":""}';
+const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+const MB = 1024 * 1024;
+
+/** A plugin project whose `bun build` writes the bundle and its source map, plus `files`. */
+function project(files: Record<string, string | Uint8Array> = {}, kinds: Record<string, EntryKind> = {}, buildFails = false) {
+  const fake = fakePorts({
+    cwd: root,
+    files: Object.fromEntries(
+      Object.entries({
+        "notcho.json": JSON.stringify(manifest),
+        "src/index.ts": BUNDLE,
+        "node_modules/@notcho/sdk/package.json": JSON.stringify({ version: "0.4.2" }),
+        ...files,
+      }).map(([name, data]) => [at(name), data]),
+    ),
+    kinds: Object.fromEntries(Object.entries(kinds).map(([name, kind]) => [at(name), kind])),
+    run: (call) => {
+      if (call.args[0] === "--version") return { stdout: "1.4.5\n" };
+      if (buildFails) return { code: 1, stderr: "boom" };
+      fake.files.set(at("dist/index.js"), BUNDLE);
+      fake.files.set(at("dist/index.js.map"), MAP);
+      return undefined;
+    },
+  });
+  return fake;
+}
+
+async function pack(fake: ReturnType<typeof project>) {
+  const code = await packCommand(fake.ports).run({ project: root, flags: new Set() });
+  return { code, out: fake.out, err: fake.err };
+}
+
+const written = (fake: ReturnType<typeof project>) => fake.files.get(at(PACKAGE)) as Uint8Array;
+const contents = (fake: ReturnType<typeof project>) => unzipSync(written(fake));
+const BUILT = ["notcho build: wrote dist/index.js, dist/index.js.map and dist/notcho.json", "notcho build: no problems found"];
+
+describe("notcho pack (spec §12.1, §18)", () => {
+  it("is described for --help", () => {
+    const command = packCommand(project().ports);
+    expect(command.name).toBe("pack");
+    expect(command.summary).toBe("build, then put dist/ and assets/ into <id>-<version>.notchoplugin");
+    expect(command.flags).toEqual({});
+  });
+
+  it("builds, then zips the packaged manifest, the bundle, its source map and the assets", async () => {
+    const fake = project({ "assets/logo.png": PNG, "assets/icons/a b.WEBP": PNG, "assets/photo.jpeg": PNG });
+    expect(await pack(fake)).toEqual({
+      code: EXIT.ok,
+      out: [...BUILT, "notcho pack: no problems found", `notcho pack: wrote ${PACKAGE} (6 files)`],
+      err: [],
+    });
+    const files = contents(fake);
+    expect(Object.keys(files)).toEqual([
+      "notcho.json",
+      "index.js",
+      "index.js.map",
+      "assets/icons/a b.WEBP",
+      "assets/logo.png",
+      "assets/photo.jpeg",
+    ]);
+    expect(JSON.parse(new TextDecoder().decode(files["notcho.json"]))).toEqual({ ...manifest, build: { sdk: "0.4.2", abi: 1 } });
+    expect(new TextDecoder().decode(files["index.js"])).toBe(BUNDLE);
+    expect(new TextDecoder().decode(files["index.js.map"])).toBe(MAP);
+    expect(files["assets/logo.png"]).toEqual(PNG);
+  });
+
+  it("gives byte-identical output for the same input, with a fixed time stamp whatever the time zone", async () => {
+    const first = project({ "assets/logo.png": PNG });
+    const second = project({ "assets/logo.png": PNG });
+    await pack(first);
+    await pack(second);
+    expect(written(first)).toEqual(written(second));
+    const header = new DataView(written(first).buffer, written(first).byteOffset);
+    expect([header.getUint16(10, true), header.getUint16(12, true)]).toEqual([0, (1 << 5) | 1]);
+  });
+
+  it("packs without a source map or an assets folder", async () => {
+    const fake = project();
+    fake.ports.run = async (_, args) => {
+      if (args[0] === "--version") return { code: 0, stdout: "1.4.5", stderr: "" };
+      fake.files.set(at("dist/index.js"), BUNDLE);
+      return { code: 0, stdout: "", stderr: "" };
+    };
+    expect((await pack(fake)).code).toBe(EXIT.ok);
+    expect(Object.keys(contents(fake))).toEqual(["notcho.json", "index.js"]);
+  });
+
+  it("stops when the build fails and writes nothing", async () => {
+    const fake = project({}, {}, true);
+    expect((await pack(fake)).code).toBe(EXIT.failure);
+    expect(fake.err).toEqual(["boom", "notcho build: bun build failed"]);
+    expect(fake.files.has(at(PACKAGE))).toBe(false);
+  });
+
+  it("replaces a package that is already there, and says so", async () => {
+    const fake = project({ [PACKAGE]: "old" });
+    expect((await pack(fake)).out.at(-1)).toBe(`notcho pack: replaced ${PACKAGE} (3 files)`);
+    expect(Object.keys(contents(fake))).toHaveLength(3);
+  });
+
+  it("excludes and reports files outside the allowed set", async () => {
+    const fake = project(
+      {
+        "assets/.DS_Store": "x",
+        "assets/notes.txt": "x",
+        "assets/logo.svg": "<svg/>",
+        "assets/link.png": PNG,
+        "assets/pipe": "",
+        "assets/CON.png": PNG,
+        "assets/aux/x.png": PNG,
+        "assets/a:b.png": PNG,
+        "assets/ok.gif": PNG,
+        "dist/chunk-1.js": "x",
+        "dist/old/index.js": "x",
+      },
+      { "assets/link.png": "symlink", "assets/pipe": "other" },
+    );
+    const { code, out } = await pack(fake);
+    expect(code).toBe(EXIT.ok);
+    expect(out.slice(BUILT.length)).toEqual([
+      "dist/chunk-1.js: warning: not packed: a package holds only notcho.json, index.js and index.js.map from dist/",
+      "dist/old: warning: not packed: a package holds only notcho.json, index.js and index.js.map from dist/",
+      "assets/.DS_Store: warning: not packed: assets/ holds PNG, JPEG, GIF and WebP images only",
+      "assets/CON.png: warning: not packed: a reserved file name on Windows",
+      "assets/a:b.png: warning: not packed: a package path can't hold `\\`, `:` or control characters",
+      "assets/aux: warning: not packed: a reserved file name on Windows",
+      "assets/link.png: warning: not packed: a symlink",
+      "assets/logo.svg: warning: not packed: assets/ holds PNG, JPEG, GIF and WebP images only",
+      "assets/notes.txt: warning: not packed: assets/ holds PNG, JPEG, GIF and WebP images only",
+      "assets/pipe: warning: not packed: not a file or folder",
+      "notcho pack: 0 errors, 10 warnings",
+      `notcho pack: wrote ${PACKAGE} (4 files)`,
+    ]);
+    expect(Object.keys(contents(fake))).toEqual(["notcho.json", "index.js", "index.js.map", "assets/ok.gif"]);
+  });
+
+  it.each([
+    ["logo.png", undefined],
+    ["logo.PNG", undefined],
+    ["a.jpg", undefined],
+    ["a.JPEG", undefined],
+    ["a.gif", undefined],
+    ["a.webp", undefined],
+    ["console.png", undefined],
+    ["com10.png", undefined],
+    ["beacon.png", undefined],
+    ["nul", "a reserved file name on Windows"],
+    ["Nul.tar.gz", "a reserved file name on Windows"],
+    ["prn.png", "a reserved file name on Windows"],
+    ["com1.png", "a reserved file name on Windows"],
+    ["COM9.png", "a reserved file name on Windows"],
+    ["lpt3.png", "a reserved file name on Windows"],
+    ["a\\b.png", "a package path can't hold `\\`, `:` or control characters"],
+    ["a:b.png", "a package path can't hold `\\`, `:` or control characters"],
+    ["a\u0007.png", "a package path can't hold `\\`, `:` or control characters"],
+    ["a\u007f.png", "a package path can't hold `\\`, `:` or control characters"],
+    ["png", "assets/ holds PNG, JPEG, GIF and WebP images only"],
+    ["a.png.zip", "assets/ holds PNG, JPEG, GIF and WebP images only"],
+    ["a.bmp", "assets/ holds PNG, JPEG, GIF and WebP images only"],
+  ])("judges the asset name %j", (name, reason) => {
+    expect(exclusionReason(name, "file")).toBe(reason);
+  });
+
+  it("judges folder names by the path rules only", () => {
+    expect(exclusionReason("icons", "directory")).toBeUndefined();
+    expect(exclusionReason("lpt1", "directory")).toBe("a reserved file name on Windows");
+    expect(exclusionReason("a:b", "directory")).toBe("a package path can't hold `\\`, `:` or control characters");
+  });
+
+  it("refuses names that are the same after case folding or Unicode normalisation, and writes nothing", async () => {
+    const fake = project({ "assets/A.png": PNG, "assets/a.png": PNG, "assets/e\u0301.png": PNG, "assets/\u00e9.png": PNG });
+    expect((await pack(fake)).out.slice(BUILT.length)).toEqual([
+      "assets/a.png: error: assets/A.png is the same name once case and Unicode normalisation are ignored: rename one",
+      "assets/\u00e9.png: error: assets/e\u0301.png is the same name once case and Unicode normalisation are ignored: rename one",
+      "notcho pack: 2 errors, 0 warnings",
+    ]);
+    expect(fake.files.has(at(PACKAGE))).toBe(false);
+  });
+
+  it("folds case as the core does: simple lower-casing, so ß and ss stay apart", async () => {
+    expect((await pack(project({ "assets/ß.png": PNG, "assets/ss.png": PNG }))).code).toBe(EXIT.ok);
+  });
+
+  it.each([
+    ["zip", [0x50, 0x4b, 0x03, 0x04], 0],
+    ["empty zip", [0x50, 0x4b, 0x05, 0x06], 0],
+    ["gzip", [0x1f, 0x8b], 0],
+    ["7-Zip", [0x37, 0x7a, 0xbc, 0xaf, 0x27, 0x1c], 0],
+    ["RAR", [0x52, 0x61, 0x72, 0x21, 0x1a, 0x07], 0],
+    ["xz", [0xfd, 0x37, 0x7a, 0x58, 0x5a, 0x00], 0],
+    ["zstd", [0x28, 0xb5, 0x2f, 0xfd], 0],
+    ["bzip2", [0x31, 0x41, 0x59, 0x26, 0x53, 0x59], 4],
+    ["POSIX tar", [0x75, 0x73, 0x74, 0x61, 0x72, 0x00], 257],
+    ["GNU tar", [0x75, 0x73, 0x74, 0x61, 0x72, 0x20, 0x20, 0x00], 257],
+  ])("refuses a nested %s archive, whatever its name", async (_, signature, offset) => {
+    const data = new Uint8Array(offset + signature.length + 4);
+    data.set(signature, offset);
+    const fake = project({ "assets/photo.png": data });
+    expect((await pack(fake)).out.slice(BUILT.length)).toEqual([
+      "assets/photo.png: error: an archive: a package can't hold one",
+      "notcho pack: 1 error, 0 warnings",
+    ]);
+    expect(fake.files.has(at(PACKAGE))).toBe(false);
+  });
+
+  it("accepts data that only starts like an archive's signature or has it in the wrong place", async () => {
+    const fake = project({ "assets/a.png": new Uint8Array([0x50, 0x4b, 0x03]), "assets/b.png": new Uint8Array([0, 0x1f, 0x8b]) });
+    expect((await pack(fake)).code).toBe(EXIT.ok);
+  });
+
+  it("allows 500 files and refuses more", async () => {
+    const assets = (n: number) => Object.fromEntries(Array.from({ length: n }, (_, i) => [`assets/${i}.png`, PNG]));
+    expect((await pack(project(assets(497)))).code).toBe(EXIT.ok);
+    const fake = project(assets(498));
+    expect((await pack(fake)).out.slice(BUILT.length)).toEqual([
+      `${PACKAGE}: error: the package would hold 501 files; at most 500 are allowed`,
+      "notcho pack: 1 error, 0 warnings",
+    ]);
+    expect(fake.files.has(at(PACKAGE))).toBe(false);
+  });
+
+  it("refuses a package that would unpack to over 50 MB", async () => {
+    const fake = project({ "assets/big.png": new Uint8Array(50 * MB - BUNDLE.length - MAP.length) });
+    expect((await pack(fake)).out.slice(BUILT.length, -1)).toEqual([`${PACKAGE}: error: the package would unpack to over 50 MB`]);
+    expect(fake.files.has(at(PACKAGE))).toBe(false);
+  });
+
+  it("allows exactly 50 MB unpacked and exactly 20 MB packed", async () => {
+    const packaged = `${JSON.stringify({ ...manifest, build: { sdk: "0.4.2", abi: 1 } }, null, 2)}\n`;
+    const unpacked = project({ "assets/big.png": new Uint8Array(50 * MB - BUNDLE.length - MAP.length - packaged.length) });
+    expect((await pack(unpacked)).out.slice(BUILT.length, -1)).toEqual([`${PACKAGE}: error: the package would be over 20 MB`]);
+
+    const probe = project({ "assets/zeros.png": new Uint8Array(MB) });
+    await pack(probe);
+    const overhead = written(probe).length - MB;
+    const packed = project({ "assets/zeros.png": new Uint8Array(20 * MB - overhead) });
+    expect((await pack(packed)).code).toBe(EXIT.ok);
+    expect(written(packed).length).toBe(20 * MB);
+  });
+
+  it("stores what deflates more than 100:1 instead of refusing it, and refuses a package over 20 MB", async () => {
+    const fits = project({ "assets/zeros.png": new Uint8Array(MB) });
+    expect((await pack(fits)).code).toBe(EXIT.ok);
+    expect(written(fits).length).toBeGreaterThan(MB);
+    expect(contents(fits)["assets/zeros.png"]).toEqual(new Uint8Array(MB));
+
+    const over = project({ "assets/zeros.png": new Uint8Array(20 * MB) });
+    expect((await pack(over)).out.slice(BUILT.length)).toEqual([
+      `${PACKAGE}: error: the package would be over 20 MB`,
+      "notcho pack: 1 error, 0 warnings",
+    ]);
+    expect(over.files.has(at(PACKAGE))).toBe(false);
+  });
+
+  it("deflates what compresses up to 100:1", async () => {
+    let seed = 1;
+    const digits = Array.from({ length: 64 * 1024 }, () => {
+      seed = (seed * 1103515245 + 12345) % 2 ** 31;
+      return "0123456789abcdef"[seed % 16];
+    });
+    const text = new TextEncoder().encode(digits.join(""));
+    const fake = project({ "assets/noise.png": text });
+    expect((await pack(fake)).code).toBe(EXIT.ok);
+    expect(written(fake).length).toBeLessThan(text.length * 0.7);
+  });
+});
