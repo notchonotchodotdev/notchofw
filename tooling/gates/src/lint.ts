@@ -72,19 +72,15 @@ export const codegenLinter: Linter = {
   ],
 };
 
+const isSwift = (path: string) => path.endsWith(".swift");
+
+/** Every Swift file, packages' and the app's; generated code opts out with a `.swift-format-ignore`. */
 export const swiftLinter: Linter = {
   name: "swift",
-  matches: (path) => path.endsWith(".swift"),
-  skipReason: (ctx) => {
-    if (ctx.ports.platform !== "darwin") return "Swift runs on macOS only";
-    return ctx.config.swiftPackages.length > 0 ? null : "no Swift packages configured";
-  },
-  check: (ctx, files) => [
-    files === undefined
-      ? ["xcrun", "swift-format", "lint", "--strict", "--recursive", ...ctx.config.swiftPackages]
-      : ["xcrun", "swift-format", "lint", "--strict", ...files],
-  ],
-  fix: (ctx) => [["xcrun", "swift-format", "format", "--in-place", "--recursive", ...ctx.config.swiftPackages]],
+  matches: isSwift,
+  skipReason: (ctx) => (ctx.ports.platform !== "darwin" ? "Swift runs on macOS only" : noneReason(ctx, isSwift, "Swift files")),
+  check: (ctx, files) => [["xcrun", "swift-format", "lint", "--strict", ...(files ?? filesOf(ctx, isSwift))]],
+  fix: (ctx) => [["xcrun", "swift-format", "format", "--in-place", ...filesOf(ctx, isSwift)]],
 };
 
 const isToml = (path: string) => path.endsWith(".toml");

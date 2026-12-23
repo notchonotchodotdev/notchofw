@@ -1,0 +1,47 @@
+# The Notcho app (spec §15.1), as an XcodeGen spec: `xcodegen generate` writes Notcho.xcodeproj,
+# which git ignores. The app target is thin; logic lives in NotchoHostKit and in the core, which
+# NotchoCoreFFI wraps (`NotchoCoreFFI/build.sh` builds it first).
+name: Notcho
+options:
+  deploymentTarget:
+    macOS: "14.0"
+packages:
+  NotchoHostKit:
+    path: NotchoHostKit
+  NotchoCoreFFI:
+    path: NotchoCoreFFI
+settings:
+  base:
+    SWIFT_VERSION: "6.0"
+    SWIFT_STRICT_CONCURRENCY: complete
+    SWIFT_TREAT_WARNINGS_AS_ERRORS: true
+    GCC_TREAT_WARNINGS_AS_ERRORS: true
+    # Signed to run locally; release signing (Developer ID) comes with the release pipeline.
+    CODE_SIGN_IDENTITY: "-"
+    CODE_SIGN_STYLE: Manual
+    ENABLE_HARDENED_RUNTIME: true
+targets:
+  Notcho:
+    type: application
+    platform: macOS
+    sources: [NotchoHost]
+    dependencies:
+      - package: NotchoHostKit
+      - package: NotchoCoreFFI
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: dev.notchonotcho.notcho
+        MARKETING_VERSION: "0.0.0"
+        CURRENT_PROJECT_VERSION: "1"
+        GENERATE_INFOPLIST_FILE: true
+        # A menu bar app: no Dock icon, no main menu (spec §15.6).
+        INFOPLIST_KEY_LSUIElement: true
+        INFOPLIST_KEY_CFBundleDisplayName: Notcho
+        # App code may default to the main actor; the generated bindings can't (ADR 0006), and live
+        # in their own module.
+        SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
+schemes:
+  Notcho:
+    build:
+      targets:
+        Notcho: all

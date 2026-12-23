@@ -147,12 +147,13 @@ describe("rustLinter", () => {
 });
 
 describe("swiftLinter", () => {
-  const withPackages = loadConfig('{"swiftPackages":["hosts/macos/Kit","b c"]}');
+  // Package sources and app sources alike; generated code opts out with a `.swift-format-ignore`.
+  const swiftRepo = () => repoWith("hosts/macos/Kit/A.swift", "hosts/macos/App/b c.swift", "README.md");
 
-  it("runs on macOS only, and only with configured packages", () => {
-    expect(swiftLinter.skipReason(ctx(fakePorts({ platform: "linux" }), withPackages))).toBe("Swift runs on macOS only");
-    expect(swiftLinter.skipReason(ctx(fakePorts()))).toBe("no Swift packages configured");
-    expect(swiftLinter.skipReason(ctx(fakePorts(), withPackages))).toBeNull();
+  it("runs on macOS only, and only where there are Swift files", () => {
+    expect(swiftLinter.skipReason(ctx(fakePorts({ platform: "linux", files: { "/repo/A.swift": "" } })))).toBe("Swift runs on macOS only");
+    expect(swiftLinter.skipReason(ctx(repoWith("a.ts")))).toBe("no Swift files");
+    expect(swiftLinter.skipReason(ctx(swiftRepo()))).toBeNull();
   });
 
   it("matches Swift files only", () => {
@@ -160,21 +161,19 @@ describe("swiftLinter", () => {
     expect(swiftLinter.matches("a/B.swiftinterface")).toBe(false);
   });
 
-  it("lints every configured package strictly", () => {
-    expect(swiftLinter.check(ctx(fakePorts(), withPackages))).toEqual([
-      ["xcrun", "swift-format", "lint", "--strict", "--recursive", "hosts/macos/Kit", "b c"],
+  it("lints every Swift file strictly, not only the packages'", () => {
+    expect(swiftLinter.check(ctx(swiftRepo()))).toEqual([
+      ["xcrun", "swift-format", "lint", "--strict", "hosts/macos/Kit/A.swift", "hosts/macos/App/b c.swift"],
     ]);
   });
 
   it("lints only the given files", () => {
-    expect(swiftLinter.check(ctx(fakePorts(), withPackages), ["a/B.swift"])).toEqual([
-      ["xcrun", "swift-format", "lint", "--strict", "a/B.swift"],
-    ]);
+    expect(swiftLinter.check(ctx(swiftRepo()), ["a/B.swift"])).toEqual([["xcrun", "swift-format", "lint", "--strict", "a/B.swift"]]);
   });
 
-  it("fixes by formatting every package in place", () => {
-    expect(swiftLinter.fix(ctx(fakePorts(), withPackages))).toEqual([
-      ["xcrun", "swift-format", "format", "--in-place", "--recursive", "hosts/macos/Kit", "b c"],
+  it("fixes by formatting every Swift file in place", () => {
+    expect(swiftLinter.fix(ctx(swiftRepo()))).toEqual([
+      ["xcrun", "swift-format", "format", "--in-place", "hosts/macos/Kit/A.swift", "hosts/macos/App/b c.swift"],
     ]);
   });
 });

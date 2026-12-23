@@ -163,7 +163,7 @@ Significant decisions are written as short ADRs in `docs/adr/`. Spikes (§24) en
 | Lint and format                   | Biome (TS, incl. rules of hooks), `rustfmt` + `clippy -D warnings`, `swift-format`                     |
 | CI                                | GitHub Actions on Linux, Windows and macOS runners                                                     |
 
-Plugin authors need only Bun. Contributors to this repository need Bun, Node LTS, Rust and, for the Mac app, Xcode.
+Plugin authors need only Bun. Contributors to this repository need Bun, Node LTS, Rust and, for the Mac app, Xcode and XcodeGen.
 
 ---
 
@@ -932,6 +932,7 @@ image.ready       { plugin, src, width, height, url }   url serves the pixels as
 - `NotchoHostKit`: a pure Swift package with no AppKit or SwiftUI. It holds geometry, coordinate conversion, hit testing, click-through and focus decisions, input routing, tree → view model, and colour and icon mapping. Coverage is 100 %.
 - `NotchoCoreFFI`: the UniFFI-generated Swift and the XCFramework, in a module of their own, compiled without default main-actor isolation and excluded from coverage as generated code. Host port classes are `nonisolated`, hop to the main actor themselves, and hold `Core` weakly.
 - `NotchoHost` (app target): thin adapters for `NSPanel`, the event monitors, `NSScreen`, `NSPasteboard`, `NSWorkspace`, `SMAppService`, the SwiftUI views, the menu bar and settings. Each system API sits behind a protocol from `NotchoHostKit`.
+- The Xcode project is generated: `hosts/macos/project.yml` is an XcodeGen spec, and `xcodegen generate` writes `Notcho.xcodeproj`, which git ignores. The app target is Swift 6 with complete strict concurrency, warnings as errors and main-actor default isolation; it depends on the `NotchoHostKit` and `NotchoCoreFFI` packages and is an `LSUIElement` app (no Dock icon). `hosts/macos/smoke.sh` builds it with `xcodebuild` and checks that it launches, reaches the core and keeps running; CI runs it on macOS. Every Swift file in the repository is formatted and linted, the app's included; generated code opts out with a `.swift-format-ignore`.
 
 ### 15.2 Window
 
