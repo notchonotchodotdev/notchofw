@@ -94,6 +94,52 @@ fn every_path_that_escapes_or_is_not_portable_is_refused() {
 }
 
 #[test]
+fn windows_reserved_names_are_refused_in_any_case_and_with_any_extension() {
+    for name in [
+        "assets/con.png",
+        "assets/CON.png",
+        "assets/Aux.png",
+        "assets/nul.tar.png",
+        "assets/prn/a.png",
+        "assets/com1.png",
+        "assets/LPT9.png",
+        "assets/com\u{b9}.png",
+        "assets/lpt\u{b3}.png",
+        "assets/conin$.png",
+        "assets/CONOUT$.png",
+        "assets/con .png",
+        "assets/a.png.",
+        "assets/a.png ",
+        "assets/dir./a.png",
+    ] {
+        assert_eq!(
+            read(archive_with(&[(name, b"x")])),
+            unsafe_path(name),
+            "{name:?}"
+        );
+    }
+    let mut archive = archive_with(&[]);
+    archive.push(Entry::directory("assets/aux/"), b"");
+    assert_eq!(read(archive), unsafe_path("assets/aux/"));
+}
+
+#[test]
+fn names_that_only_start_like_a_reserved_one_are_fine() {
+    for name in [
+        "assets/console.png",
+        "assets/con-icon.png",
+        "assets/com0.png",
+        "assets/com10.png",
+        "assets/lpt.png",
+        "assets/nully.png",
+        "assets/my con.png",
+        "assets/icon.con.png",
+    ] {
+        assert!(read(archive_with(&[(name, b"x")])).is_ok(), "{name:?}");
+    }
+}
+
+#[test]
 fn a_symlink_is_refused() {
     let mut archive = archive_with(&[]);
     archive.push(

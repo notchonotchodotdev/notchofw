@@ -7,6 +7,7 @@ pub mod geometry;
 pub mod host;
 pub mod ids;
 mod inbox;
+pub mod installer;
 pub mod kv;
 pub mod log;
 pub mod package;

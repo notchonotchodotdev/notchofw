@@ -733,7 +733,7 @@ Archive rules, checked by the core on install:
 - ≤ 20 MB compressed, ≤ 50 MB uncompressed, ≤ 500 entries, compression ratio ≤ 100:1 per entry.
 - No absolute paths, no `..`, no symlinks, no nested archives, no duplicate names, including after case folding and Unicode NFC normalisation.
 - Only the files above; `assets/` may hold subfolders and PNG, JPEG, GIF and WebP images (by extension, §10.5). Anything else rejects the package.
-- Entries are stored or deflated; no encrypted entries. Paths are portable: no `\`, `:`, control characters, or empty, `.` or `..` segments. A nested archive is recognised by its signature, whatever its name. Each entry is read to at most its declared size, and one that isn't that size rejects the package (ADR 0008).
+- Entries are stored or deflated; no encrypted entries. Paths are portable: no `\`, `:`, control characters, or empty, `.` or `..` segments, and no segment Windows can't create (a device name such as `con` or `COM1` whatever its case or extension, or a name ending in `.` or a space). A nested archive is recognised by its signature, whatever its name. Each entry is read to at most its declared size, and one that isn't that size rejects the package (ADR 0008). The package file is read to at most 20 MB and one byte, so a larger file is refused without holding more of it.
 
 ### 12.2 Manifest (`notcho.json`, schema v1)
 
@@ -773,6 +773,9 @@ Validation runs in `notcho validate`, `notcho pack`, and in the host at install.
 ### 12.3 Install, update, uninstall
 
 - **Install:** validate → show name, author and every requested permission → the user grants or denies each one → copy into the app container.
+  - Validation covers the package (§12.1), the manifest (§12.2), `engines.notcho` against the host's version and `build.abi` against the host's bridge ABI (a package without `build` was not built by `notcho build` and is refused).
+  - A prompt unanswered for 10 minutes cancels the install. A second install of the same `id` waits until the first is answered, cancelled or failed, and its own 10 minutes start when it is shown.
+  - Nothing changes until the copy has succeeded: the code is copied whole, then the grants are stored. A failure at any step (a full disk included) leaves the previous version and its grants as they were ([ADR 0009](docs/adr/0009-plugin-code-committed-by-a-marker-file.md)).
 - **Update** (same `id`, the package is not signed): the user sees a warning that the package replaces the installed plugin, plus the full permission list again, with previous grants pre-selected. Storage is kept. A lower version needs explicit confirmation.
 - **Uninstall:** stops the plugin and deletes its code and storage. If it is running, `onUnload` runs first.
 
@@ -838,6 +841,7 @@ The simulator's devserver follows the same rules: loopback only, a token in the 
 
 - App Sandbox with only these entitlements: `network.client`, `network.server` (developer mode), and user-selected read-only files (install). Hardened runtime. Developer ID signed and notarized.
 - Plugin code and storage live in the app container, one directory per plugin. Its name comes from the validated id, so it can't contain a path traversal.
+- A plugin's code is in `<id>/code/<n>/`, where `current` in `<id>/code/` names `<n>`. Installing writes the next numbered folder and then replaces `current` atomically, so a crash leaves the old version or the new one; leftovers are removed by the next install. Storage lives beside `code/` and is kept across updates.
 
 ---
 

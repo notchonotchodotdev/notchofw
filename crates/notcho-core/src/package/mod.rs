@@ -8,6 +8,7 @@ mod zip;
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
+use std::io::Read;
 
 use unicode_normalization::UnicodeNormalization;
 
@@ -25,6 +26,40 @@ const SOURCE_MAP: &str = "index.js.map";
 const ASSETS: &str = "assets";
 /// The image formats `Image` shows (spec §10.5).
 const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
+
+/// The device names Windows reserves in every folder.
+const WINDOWS_DEVICES: [&str; 30] = [
+    "con",
+    "prn",
+    "aux",
+    "nul",
+    "conin$",
+    "conout$",
+    "com1",
+    "com2",
+    "com3",
+    "com4",
+    "com5",
+    "com6",
+    "com7",
+    "com8",
+    "com9",
+    "com\u{b9}",
+    "com\u{b2}",
+    "com\u{b3}",
+    "lpt1",
+    "lpt2",
+    "lpt3",
+    "lpt4",
+    "lpt5",
+    "lpt6",
+    "lpt7",
+    "lpt8",
+    "lpt9",
+    "lpt\u{b9}",
+    "lpt\u{b2}",
+    "lpt\u{b3}",
+];
 
 /// How each archive format we refuse to nest starts, at `offset`.
 const ARCHIVE_SIGNATURES: [(usize, &[u8]); 10] = [
@@ -236,6 +271,16 @@ pub fn read_package(archive: &mut dyn PackageArchive) -> Result<Package, Package
     Ok(package)
 }
 
+/// Reads a package file and checks it like [`read_package`]. At most 20 MB and one byte are read,
+/// so a file too large is refused without holding more of it.
+pub fn read_package_file(file: &mut dyn Read) -> Result<Package, PackageError> {
+    let mut bytes = Vec::new();
+    file.take(MAX_COMPRESSED + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|e| PackageError::Malformed(format!("the file couldn't be read: {e}")))?;
+    read_package(&mut ZipArchive::new(&bytes))
+}
+
 /// The rules one entry's listing must meet on its own.
 fn check(entry: &Entry) -> Result<(), PackageError> {
     let name = &entry.name;
@@ -262,12 +307,22 @@ fn check(entry: &Entry) -> Result<(), PackageError> {
 }
 
 /// Whether `path` is relative, stays inside the package, and is portable: no `.`, `..` or empty
-/// segments, no `\` (a separator on Windows), `:` (a drive or a stream) or control characters.
+/// segments, no `\` (a separator on Windows), `:` (a drive or a stream) or control characters,
+/// and no segment Windows can't create.
 fn is_safe(path: &str) -> bool {
     !path
         .chars()
         .any(|c| c == '\\' || c == ':' || c.is_control())
-        && path.split('/').all(|part| !matches!(part, "" | "." | ".."))
+        && path
+            .split('/')
+            .all(|part| !matches!(part, "" | "." | "..") && !is_windows_reserved(part))
+}
+
+/// Whether Windows refuses `part` as a file name: a device name whatever its extension or case
+/// (`con.png`, `COM1`), or a name ending in `.` or a space.
+fn is_windows_reserved(part: &str) -> bool {
+    let stem = part.split('.').next().unwrap_or(part).trim_end();
+    part.ends_with(['.', ' ']) || WINDOWS_DEVICES.contains(&stem.to_lowercase().as_str())
 }
 
 /// Whether a package may hold an entry of `kind` at `path` (spec §12.1).

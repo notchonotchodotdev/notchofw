@@ -5,6 +5,7 @@ use std::io::{Cursor, Write};
 
 use notcho_core::package::{
     Entry, EntryKind, MemoryArchive, PackageArchive, PackageError, ZipArchive, read_package,
+    read_package_file,
 };
 use zip::unstable::write::FileOptionsExt;
 use zip::write::SimpleFileOptions;
@@ -261,4 +262,74 @@ fn replace_all(bytes: &[u8], from: &[u8], to: &[u8]) -> Vec<u8> {
     }
     assert_ne!(out, bytes, "nothing replaced");
     out
+}
+
+// ---- reading the package file ------------------------------------------------------------------
+
+/// A file that is `size` bytes long and counts how much was read from it.
+struct CountingFile {
+    left: u64,
+    read: u64,
+}
+
+impl std::io::Read for CountingFile {
+    fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        let n = buf
+            .len()
+            .min(usize::try_from(self.left).unwrap_or(usize::MAX));
+        buf[..n].fill(0);
+        self.left -= n as u64;
+        self.read += n as u64;
+        Ok(n)
+    }
+}
+
+#[test]
+fn a_package_file_is_read_and_checked() {
+    let bytes = package_with(&[("assets/icon.png", b"\x89PNG")]);
+    let package = read_package_file(&mut Cursor::new(bytes)).unwrap();
+    assert_eq!(package.code.as_bytes(), CODE);
+    assert_eq!(package.assets.len(), 1);
+}
+
+#[test]
+fn a_file_over_20_mb_is_refused_after_reading_one_byte_too_many() {
+    let mut file = CountingFile {
+        left: u64::MAX,
+        read: 0,
+    };
+    assert_eq!(
+        read_package_file(&mut file),
+        Err(PackageError::CompressedTooLarge)
+    );
+    assert_eq!(file.read, 20 * 1024 * 1024 + 1);
+}
+
+#[test]
+fn a_file_of_exactly_20_mb_is_read_to_the_end() {
+    let mut file = CountingFile {
+        left: 20 * 1024 * 1024,
+        read: 0,
+    };
+    assert!(matches!(
+        read_package_file(&mut file),
+        Err(PackageError::Malformed(_))
+    ));
+    assert_eq!(file.read, 20 * 1024 * 1024);
+}
+
+#[test]
+fn a_file_that_fails_to_read_is_malformed() {
+    struct Broken;
+    impl std::io::Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("device gone"))
+        }
+    }
+    assert_eq!(
+        read_package_file(&mut Broken),
+        Err(PackageError::Malformed(
+            "the file couldn't be read: device gone".into()
+        ))
+    );
 }

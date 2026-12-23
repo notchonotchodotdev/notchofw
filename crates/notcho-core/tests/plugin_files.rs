@@ -1,0 +1,276 @@
+//! The `PluginFiles` port (spec §12.3, §13.5): installing a plugin's code is all or nothing. The
+//! directory adapter and the in-memory fake pass the same contract; the directory adapter also
+//! commits with one atomic write and cleans up what a crash left behind.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+
+use notcho_core::installer::{DirPluginFiles, MemoryPluginFiles, PluginFiles};
+use notcho_core::package::Package;
+use tempfile::TempDir;
+
+const ID: &str = "com.example.focus";
+
+fn package(version: &str) -> Package {
+    Package {
+        manifest: format!(r#"{{"version":"{version}"}}"#),
+        code: format!("export default {{}}; // {version}"),
+        source_map: Some("{}".into()),
+        assets: BTreeMap::from([
+            ("assets/icon.png".into(), b"\x89PNG".to_vec()),
+            ("assets/deep er/photo.jpg".into(), b"\xff\xd8".to_vec()),
+        ]),
+    }
+}
+
+/// A root with spaces in it, under a folder that doesn't exist yet.
+fn root(dir: &TempDir) -> PathBuf {
+    dir.path().join("Application Support").join("plugins dir")
+}
+
+fn code(root: &Path) -> PathBuf {
+    root.join(ID).join("code")
+}
+
+fn current(root: &Path) -> String {
+    fs::read_to_string(code(root).join("current")).unwrap()
+}
+
+/// What the directory adapter installed for `ID`, read back from disk.
+fn on_disk(root: &Path) -> Option<Package> {
+    let marker = fs::read_to_string(code(root).join("current")).ok()?;
+    let dir = code(root).join(marker);
+    let text = |name: &str| fs::read_to_string(dir.join(name));
+    let mut assets = BTreeMap::new();
+    let mut folders = vec![dir.join("assets")];
+    while let Some(folder) = folders.pop() {
+        for entry in fs::read_dir(&folder).into_iter().flatten() {
+            let path = entry.unwrap().path();
+            if path.is_dir() {
+                folders.push(path);
+            } else {
+                let name = path.strip_prefix(&dir).unwrap().to_str().unwrap();
+                assets.insert(name.replace('\\', "/"), fs::read(&path).unwrap());
+            }
+        }
+    }
+    Some(Package {
+        manifest: text("notcho.json").unwrap(),
+        code: text("index.js").unwrap(),
+        source_map: text("index.js.map").ok(),
+        assets,
+    })
+}
+
+fn names(dir: &Path) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(dir)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    names
+}
+
+/// Fails the write of any file whose bytes are `disk full`, as a full disk would mid-copy.
+fn full_on_marker(file: &mut fs::File, bytes: &[u8]) -> io::Result<()> {
+    if bytes == b"disk full" {
+        return Err(io::Error::new(io::ErrorKind::StorageFull, "disk full"));
+    }
+    file.write_all(bytes)
+}
+
+/// Fails only the commit: the write of the `current` marker for version 2.
+fn full_on_commit(file: &mut fs::File, bytes: &[u8]) -> io::Result<()> {
+    if bytes == b"2" {
+        return Err(io::Error::new(io::ErrorKind::StorageFull, "disk full"));
+    }
+    file.write_all(bytes)
+}
+
+fn too_big(version: &str) -> Package {
+    let mut package = package(version);
+    package
+        .assets
+        .insert("assets/z.png".into(), b"disk full".to_vec());
+    package
+}
+
+// ---- contract: both adapters behave the same (Liskov) ------------------------------------------
+
+/// `files` fails exactly the replaces whose package holds `assets/z.png` (see [`too_big`]).
+fn contract(files: &dyn PluginFiles, read: &dyn Fn() -> Option<Package>) {
+    assert_eq!(read(), None);
+    files.replace(ID, &package("1.0.0")).unwrap();
+    assert_eq!(read(), Some(package("1.0.0")));
+    files.replace(ID, &package("2.0.0")).unwrap();
+    assert_eq!(read(), Some(package("2.0.0")), "a replace replaces");
+    let error = files.replace(ID, &too_big("3.0.0")).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::StorageFull);
+    assert_eq!(
+        read(),
+        Some(package("2.0.0")),
+        "a failed replace changes nothing"
+    );
+    let mut minimal = package("4.0.0");
+    minimal.source_map = None;
+    minimal.assets.clear();
+    files.replace(ID, &minimal).unwrap();
+    assert_eq!(read(), Some(minimal));
+}
+
+#[test]
+fn the_fake_passes_the_contract() {
+    let files = MemoryPluginFiles::default();
+    contract(&FailingWhenTooBig(&files), &|| files.get(ID));
+}
+
+#[test]
+fn the_directory_adapter_passes_the_contract() {
+    let dir = TempDir::new().unwrap();
+    let files = DirPluginFiles::with_writer(root(&dir), full_on_marker);
+    contract(&files, &|| on_disk(&root(&dir)));
+}
+
+/// Makes the fake fail the way the contract expects: full exactly for [`too_big`] packages.
+struct FailingWhenTooBig<'a>(&'a MemoryPluginFiles);
+
+impl PluginFiles for FailingWhenTooBig<'_> {
+    fn replace(&self, id: &str, package: &Package) -> io::Result<()> {
+        self.0.set_full(package.assets.contains_key("assets/z.png"));
+        self.0.replace(id, package)
+    }
+}
+
+#[test]
+fn the_fake_keeps_each_plugin_apart() {
+    let files = MemoryPluginFiles::default();
+    files.replace(ID, &package("1.0.0")).unwrap();
+    files
+        .replace("com.example.other", &package("9.0.0"))
+        .unwrap();
+    assert_eq!(files.get(ID), Some(package("1.0.0")));
+    assert_eq!(files.get("com.example.other"), Some(package("9.0.0")));
+    files.set_full(true);
+    assert!(files.replace("com.example.new", &package("1.0.0")).is_err());
+    assert_eq!(files.get("com.example.new"), None);
+    files.set_full(false);
+    assert!(files.replace("com.example.new", &package("1.0.0")).is_ok());
+}
+
+// ---- the directory adapter ---------------------------------------------------------------------
+
+#[test]
+fn code_goes_into_a_numbered_folder_named_by_the_current_marker() {
+    let dir = TempDir::new().unwrap();
+    let root = root(&dir);
+    let files = DirPluginFiles::new(&root);
+    files.replace(ID, &package("1.0.0")).unwrap();
+    assert_eq!(names(&code(&root)), ["1", "current"]);
+    assert_eq!(current(&root), "1");
+    assert_eq!(
+        names(&code(&root).join("1")),
+        ["assets", "index.js", "index.js.map", "notcho.json"]
+    );
+    files.replace(ID, &package("2.0.0")).unwrap();
+    assert_eq!(
+        names(&code(&root)),
+        ["2", "current"],
+        "the old folder is removed"
+    );
+    assert_eq!(on_disk(&root), Some(package("2.0.0")));
+}
+
+#[test]
+fn the_rest_of_the_plugin_folder_is_kept() {
+    let dir = TempDir::new().unwrap();
+    let root = root(&dir);
+    let files = DirPluginFiles::new(&root);
+    files.replace(ID, &package("1.0.0")).unwrap();
+    fs::write(root.join(ID).join("storage.json"), b"{}").unwrap();
+    files.replace(ID, &package("2.0.0")).unwrap();
+    assert_eq!(names(&root.join(ID)), ["code", "storage.json"]);
+}
+
+#[test]
+fn a_full_disk_mid_copy_leaves_the_installed_version_and_no_partial_copy() {
+    let dir = TempDir::new().unwrap();
+    let root = root(&dir);
+    let files = DirPluginFiles::with_writer(&root, full_on_marker);
+    files.replace(ID, &package("1.0.0")).unwrap();
+    assert!(files.replace(ID, &too_big("2.0.0")).is_err());
+    assert_eq!(names(&code(&root)), ["1", "current"]);
+    assert_eq!(on_disk(&root), Some(package("1.0.0")));
+}
+
+#[test]
+fn a_failed_first_install_leaves_nothing_to_load() {
+    let dir = TempDir::new().unwrap();
+    let root = root(&dir);
+    let files = DirPluginFiles::with_writer(&root, full_on_marker);
+    assert!(files.replace(ID, &too_big("1.0.0")).is_err());
+    assert_eq!(on_disk(&root), None);
+    assert!(names(&code(&root)).is_empty());
+}
+
+#[test]
+fn a_failed_commit_leaves_the_installed_version() {
+    let dir = TempDir::new().unwrap();
+    let root = root(&dir);
+    let files = DirPluginFiles::with_writer(&root, full_on_commit);
+    files.replace(ID, &package("1.0.0")).unwrap();
+    let error = files.replace(ID, &package("2.0.0")).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::StorageFull);
+    assert_eq!(current(&root), "1");
+    assert_eq!(names(&code(&root)), ["1", "current"]);
+    assert_eq!(on_disk(&root), Some(package("1.0.0")));
+}
+
+#[test]
+fn what_a_crash_left_behind_is_cleaned_up_on_the_next_replace() {
+    let dir = TempDir::new().unwrap();
+    let root = root(&dir);
+    let files = DirPluginFiles::new(&root);
+    files.replace(ID, &package("1.0.0")).unwrap();
+    // A crash mid-copy leaves a numbered folder; one mid-commit leaves the marker's temp file.
+    fs::create_dir_all(code(&root).join("2").join("assets")).unwrap();
+    fs::write(code(&root).join("current.tmp"), b"2").unwrap();
+    files.replace(ID, &package("2.0.0")).unwrap();
+    assert_eq!(names(&code(&root)), ["2", "current"]);
+    assert_eq!(on_disk(&root), Some(package("2.0.0")));
+}
+
+#[test]
+fn a_corrupt_marker_counts_as_nothing_installed() {
+    let dir = TempDir::new().unwrap();
+    let root = root(&dir);
+    fs::create_dir_all(code(&root).join("1")).unwrap();
+    fs::write(code(&root).join("current"), b"not a number").unwrap();
+    let files = DirPluginFiles::new(&root);
+    files.replace(ID, &package("1.0.0")).unwrap();
+    assert_eq!(names(&code(&root)), ["1", "current"]);
+    assert_eq!(current(&root), "1");
+    assert_eq!(on_disk(&root), Some(package("1.0.0")));
+}
+
+#[test]
+fn a_marker_that_cannot_be_read_fails_the_replace_and_touches_nothing() {
+    let dir = TempDir::new().unwrap();
+    let root = root(&dir);
+    fs::create_dir_all(code(&root).join("current")).unwrap();
+    // Any write would fail with this, so a failure without it came before writing.
+    let files = DirPluginFiles::with_writer(&root, |_, _| Err(io::Error::other("written")));
+    let error = files.replace(ID, &package("1.0.0")).unwrap_err();
+    assert_ne!(error.to_string(), "written");
+    assert_eq!(names(&code(&root)), ["current"]);
+}
+
+#[test]
+fn a_root_that_cannot_be_created_fails_the_replace() {
+    let dir = TempDir::new().unwrap();
+    let blocker = dir.path().join("a file");
+    fs::write(&blocker, b"").unwrap();
+    let files = DirPluginFiles::new(blocker.join("plugins"));
+    assert!(files.replace(ID, &package("1.0.0")).is_err());
+}
