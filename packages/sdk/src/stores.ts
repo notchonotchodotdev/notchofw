@@ -20,14 +20,25 @@ export function store<T>(initial: T, options: { key?: string } = {}): Store<T> {
       throw new Error(`Two stores have the key "${key}". Give each store its own key, so hot reload keeps the right value.`);
     keys.add(key);
   }
-  let value = initial;
+  return createStore(
+    () => initial,
+    () => {},
+  );
+}
+
+/** A store whose value `load` reads on first use, and that hands each new value to `save` before taking it, so a throw leaves it unchanged. */
+export function createStore<T>(load: () => T, save: (value: T) => void): Store<T> {
+  let state: { value: T } | undefined;
+  const current = () => (state ??= { value: load() });
   const listeners = new Set<(value: T) => void>();
   return {
-    get: () => value,
+    get: () => current().value,
     set(next) {
-      const resolved = typeof next === "function" ? (next as (current: T) => T)(value) : next;
-      if (Object.is(resolved, value)) return;
-      value = resolved;
+      const held = current();
+      const value = typeof next === "function" ? (next as (current: T) => T)(held.value) : next;
+      if (Object.is(value, held.value)) return;
+      save(value);
+      held.value = value;
       // A snapshot, so listeners added or removed while notifying don't change who hears this value.
       for (const listener of [...listeners]) listener(value);
     },

@@ -657,7 +657,7 @@ Errors:
 
 - Hooks: `useState`, `useEffect` (with cleanup), `useRef`, `useMemo`, `useCallback`. Same rules as React; the Biome rules-of-hooks lint is on in templates.
 - Stores: `store(initial, { key? })` with `.get()`, `.set(value | fn)`, `.subscribe()`, and `useStore(s)`. A `key` lets hot reload keep the value; two stores with the same key are an error. Setting the same value (`Object.is`) notifies no one; a set notifies everyone subscribed when it began, once, even if one unsubscribes another meanwhile.
-- `persistedStore(key, initial)` saves to `storage` (requires `storage`).
+- `persistedStore(key, initial)` saves to `storage` (requires `storage`). It starts from the stored value, else `initial`, read on first use, so it can be created at the top of a module; using it before the plugin loads is an error. Each set is written through first: a value storage rejects (not JSON-serialisable, over quota, permission missing) throws and leaves the store unchanged.
 
 ### 11.5 Storage semantics
 

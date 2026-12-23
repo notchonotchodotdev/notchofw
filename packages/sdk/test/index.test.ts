@@ -20,6 +20,7 @@ it("exports the components, Fragment, hooks and stores from the package root", (
       "Text",
       "TextField",
       "Toggle",
+      "persistedStore",
       "store",
       "useCallback",
       "useEffect",
