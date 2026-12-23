@@ -140,7 +140,15 @@ fn a_second_load_of_the_same_id_hot_reloads_it() {
         ..
     } = start();
     let manifest = manifest(json!([]));
-    serve(host, load("1", &manifest) + &load("2", &manifest));
+    // The input stays open until the reload is seen: it starts once the first copy has unloaded.
+    let (reader, mut writer) = io::pipe().unwrap();
+    let serving = thread::spawn(move || host.serve(BufReader::new(reader)));
+    writer
+        .write_all((load("1", &manifest) + &load("2", &manifest)).as_bytes())
+        .unwrap();
+    wait_until("the reload", || (loads(&engine).len() == 2).then_some(()));
+    drop(writer);
+    serving.join().unwrap();
     let ids: Vec<_> = answers
         .lock()
         .unwrap()
@@ -155,7 +163,6 @@ fn a_second_load_of_the_same_id_hot_reloads_it() {
             .iter()
             .all(|a| a["type"] == "dev.load")
     );
-    assert_eq!(loads(&engine).len(), 2);
 }
 
 #[test]
