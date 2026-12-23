@@ -780,7 +780,7 @@ Validation runs in `notcho validate`, `notcho pack`, and in the host at install.
   - A prompt unanswered for 10 minutes cancels the install. A second install of the same `id` waits until the first is answered, cancelled or failed, and its own 10 minutes start when it is shown.
   - Nothing changes until the copy has succeeded: the code is copied whole, then the grants are stored. A failure at any step (a full disk included) leaves the previous version and its grants as they were ([ADR 0009](docs/adr/0009-plugin-code-committed-by-a-marker-file.md)).
 - **Update** (same `id`, the package is not signed): the user sees a warning that the package replaces the installed plugin, plus the full permission list again, with previous grants pre-selected. Storage is kept. A lower version needs explicit confirmation.
-- **Uninstall:** stops the plugin and deletes its code and storage. If it is running, `onUnload` runs first.
+- **Uninstall:** stops the plugin, deletes its code and storage, then revokes its grants. If it is running, `onUnload` runs first, for at most 1 s; then it is stopped (timers, fetches in flight and queued alerts go with it) whether `onUnload` answered or not. The delete is all or nothing: a plugin folder that can't be moved (a file held open, say) fails the uninstall and leaves the plugin and its grants as they were; one already missing counts as deleted ([ADR 0009](docs/adr/0009-plugin-code-committed-by-a-marker-file.md)).
 
 ---
 
@@ -844,7 +844,7 @@ The simulator's devserver follows the same rules: loopback only, a token in the 
 
 - App Sandbox with only these entitlements: `network.client`, `network.server` (developer mode), and user-selected read-only files (install). Hardened runtime. Developer ID signed and notarized.
 - Plugin code and storage live in the app container, one directory per plugin. Its name comes from the validated id, so it can't contain a path traversal.
-- A plugin's code is in `<id>/code/<n>/`, where `current` in `<id>/code/` names `<n>`. Installing writes the next numbered folder and then replaces `current` atomically, so a crash leaves the old version or the new one; leftovers are removed by the next install. Storage lives beside `code/` and is kept across updates.
+- A plugin's code is in `<id>/code/<n>/`, where `current` in `<id>/code/` names `<n>`. Installing writes the next numbered folder and then replaces `current` atomically, so a crash leaves the old version or the new one; leftovers are removed by the next install. Storage lives beside `code/` and is kept across updates. Uninstalling renames `<id>/` to `.removed/<id>/` in one step and then deletes that, so a crash leaves the plugin or nothing; a leftover is cleared by the next uninstall of that id.
 
 ---
 

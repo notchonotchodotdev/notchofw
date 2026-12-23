@@ -1,6 +1,6 @@
-//! The `PluginFiles` port (spec §12.3, §13.5): installing a plugin's code is all or nothing. The
-//! directory adapter and the in-memory fake pass the same contract; the directory adapter also
-//! commits with one atomic write and cleans up what a crash left behind.
+//! The `PluginFiles` port (spec §12.3, §13.5): installing a plugin's code and removing the plugin
+//! are all or nothing. The directory adapter and the in-memory fake pass the same contract; the
+//! directory adapter also commits with one atomic write and cleans up what a crash left behind.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -120,6 +120,60 @@ fn contract(files: &dyn PluginFiles, read: &dyn Fn() -> Option<Package>) {
     assert_eq!(read(), Some(minimal));
 }
 
+/// `lock(true)` makes every later remove fail, as a file another process holds open would.
+fn remove_contract(
+    files: &dyn PluginFiles,
+    read: &dyn Fn() -> Option<Package>,
+    lock: &dyn Fn(bool),
+) {
+    files.remove(ID).unwrap();
+    assert_eq!(read(), None, "removing what isn't there succeeds");
+    files.replace(ID, &package("1.0.0")).unwrap();
+    lock(true);
+    assert!(files.remove(ID).is_err());
+    assert_eq!(
+        read(),
+        Some(package("1.0.0")),
+        "a failed remove changes nothing"
+    );
+    lock(false);
+    files.remove(ID).unwrap();
+    assert_eq!(read(), None);
+    files.replace(ID, &package("2.0.0")).unwrap();
+    assert_eq!(
+        read(),
+        Some(package("2.0.0")),
+        "a removed plugin can be installed again"
+    );
+}
+
+#[test]
+fn the_fake_passes_the_remove_contract() {
+    let files = MemoryPluginFiles::default();
+    remove_contract(&files, &|| files.get(ID), &|locked| {
+        files.set_locked(locked)
+    });
+}
+
+#[test]
+fn the_directory_adapter_passes_the_remove_contract() {
+    let dir = TempDir::new().unwrap();
+    let files = DirPluginFiles::new(root(&dir));
+    remove_contract(&files, &|| on_disk(&root(&dir)), &|locked| {
+        lock_removal(&root(&dir), locked);
+    });
+}
+
+/// Blocks the folder removed plugins are moved into with a file of the same name.
+fn lock_removal(root: &Path, locked: bool) {
+    let removed = root.join(".removed");
+    _ = fs::remove_dir_all(&removed);
+    _ = fs::remove_file(&removed);
+    if locked {
+        fs::write(&removed, b"").unwrap();
+    }
+}
+
 #[test]
 fn the_fake_passes_the_contract() {
     let files = MemoryPluginFiles::default();
@@ -140,6 +194,10 @@ impl PluginFiles for FailingWhenTooBig<'_> {
     fn replace(&self, id: &str, package: &Package) -> io::Result<()> {
         self.0.set_full(package.assets.contains_key("assets/z.png"));
         self.0.replace(id, package)
+    }
+
+    fn remove(&self, id: &str) -> io::Result<()> {
+        self.0.remove(id)
     }
 }
 
@@ -273,4 +331,104 @@ fn a_root_that_cannot_be_created_fails_the_replace() {
     fs::write(&blocker, b"").unwrap();
     let files = DirPluginFiles::new(blocker.join("plugins"));
     assert!(files.replace(ID, &package("1.0.0")).is_err());
+}
+
+#[test]
+fn a_remove_deletes_code_and_storage_and_nothing_else() {
+    let dir = TempDir::new().unwrap();
+    let root = root(&dir);
+    let files = DirPluginFiles::new(&root);
+    files.replace(ID, &package("1.0.0")).unwrap();
+    files
+        .replace("com.example.other", &package("9.0.0"))
+        .unwrap();
+    fs::write(root.join(ID).join("storage.json"), b"{}").unwrap();
+    files.remove(ID).unwrap();
+    assert!(!root.join(ID).exists());
+    assert_eq!(names(&root), [".removed", "com.example.other"]);
+    assert!(
+        names(&root.join(".removed")).is_empty(),
+        "nothing is left behind"
+    );
+}
+
+#[test]
+fn a_failed_remove_leaves_code_and_storage() {
+    let dir = TempDir::new().unwrap();
+    let root = root(&dir);
+    let files = DirPluginFiles::new(&root);
+    files.replace(ID, &package("1.0.0")).unwrap();
+    fs::write(root.join(ID).join("storage.json"), b"{}").unwrap();
+    lock_removal(&root, true);
+    assert!(files.remove(ID).is_err());
+    assert_eq!(names(&root.join(ID)), ["code", "storage.json"]);
+    assert_eq!(on_disk(&root), Some(package("1.0.0")));
+}
+
+#[test]
+fn a_remove_clears_what_a_crashed_remove_left_behind() {
+    let dir = TempDir::new().unwrap();
+    let root = root(&dir);
+    let files = DirPluginFiles::new(&root);
+    fs::create_dir_all(root.join(".removed").join(ID).join("code")).unwrap();
+    files.replace(ID, &package("1.0.0")).unwrap();
+    files.remove(ID).unwrap();
+    assert!(names(&root.join(".removed")).is_empty());
+    assert!(!root.join(ID).exists());
+}
+
+#[test]
+fn a_missing_root_is_nothing_to_remove() {
+    let dir = TempDir::new().unwrap();
+    let files = DirPluginFiles::new(root(&dir));
+    files.remove(ID).unwrap();
+    assert!(!root(&dir).exists(), "nothing is created");
+}
+
+#[cfg(unix)]
+#[test]
+fn a_root_without_write_access_fails_the_remove_and_touches_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new().unwrap();
+    let root = root(&dir);
+    let files = DirPluginFiles::new(&root);
+    files.replace(ID, &package("1.0.0")).unwrap();
+    fs::create_dir_all(root.join(".removed")).unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o555)).unwrap();
+    let removed = files.remove(ID);
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(removed.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(on_disk(&root), Some(package("1.0.0")));
+}
+
+#[cfg(unix)]
+#[test]
+fn leftovers_that_cannot_be_cleared_fail_the_remove_and_touch_nothing() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new().unwrap();
+    let root = root(&dir);
+    let files = DirPluginFiles::new(&root);
+    files.replace(ID, &package("1.0.0")).unwrap();
+    let removed = root.join(".removed");
+    fs::create_dir_all(removed.join(ID)).unwrap();
+    fs::set_permissions(&removed, fs::Permissions::from_mode(0o555)).unwrap();
+    let result = files.remove(ID);
+    fs::set_permissions(&removed, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(on_disk(&root), Some(package("1.0.0")));
+}
+
+#[cfg(unix)]
+#[test]
+fn a_plugin_folder_that_cannot_be_looked_up_fails_the_remove() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new().unwrap();
+    let root = root(&dir);
+    let files = DirPluginFiles::new(&root);
+    files.replace(ID, &package("1.0.0")).unwrap();
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o000)).unwrap();
+    let result = files.remove(ID);
+    fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+    assert_eq!(on_disk(&root), Some(package("1.0.0")));
 }

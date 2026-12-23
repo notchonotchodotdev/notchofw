@@ -46,6 +46,12 @@ impl Permissions {
         })
     }
 
+    /// Drops everything kept for `plugin`, for an uninstall. No event: the plugin is gone.
+    pub fn forget(&mut self, plugin: &str) {
+        self.grants.remove(plugin);
+        self.gestures.remove(plugin);
+    }
+
     /// A handler of `plugin`'s started at `now`. A nested handler extends the window; one that
     /// started earlier never shortens it.
     pub fn user_gesture(&mut self, plugin: &str, now: Duration) {

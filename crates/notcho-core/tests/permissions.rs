@@ -246,3 +246,20 @@ fn the_same_grants_again_are_no_event() {
         "same count, different set"
     );
 }
+
+#[test]
+fn forgetting_a_plugin_drops_its_grants_and_its_gesture() {
+    let mut permissions = granted_all();
+    permissions.user_gesture(PLUGIN, ms(0));
+    permissions.set_grants("com.example.other", vec![Storage]);
+    permissions.forget(PLUGIN);
+    assert_eq!(permissions.granted(PLUGIN), []);
+    assert_eq!(permissions.granted("com.example.other"), [Storage]);
+    permissions.set_grants(PLUGIN, ALL.to_vec());
+    assert_eq!(
+        check(&permissions, HostApi::ClipboardReadText, ms(1)),
+        Err(HostErrorName::GestureRequiredError),
+        "a reinstall starts without the old gesture"
+    );
+    permissions.forget("com.example.unknown");
+}
