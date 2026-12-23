@@ -129,6 +129,22 @@ describe("notcho validate (spec §18)", () => {
     expect((await run({ "src/index.tsx": source, "assets/sub/a b.png": "png", "assets/logo.png": "png" })).code).toBe(EXIT.ok);
   });
 
+  it("refuses images notcho pack would leave out", async () => {
+    const images = ["assets", "logo.png", "assets/logo.svg", "assets/con.png", "./assets/a.png", "assets//a.png", "assets/sub./a.png"];
+    const source = `${goodSource}\nimport { Image } from "@notcho/sdk";\nexport const i = <>${images.map((src) => `<Image src="${src}" />`).join("")}</>;`;
+    const files = Object.fromEntries(images.map((src) => [src, "png"]));
+    expect((await run({ "src/index.tsx": source, ...files })).out).toEqual([
+      "src/index.tsx:5:20: error: assets won't be packed: an Image shows files under assets/ only",
+      "src/index.tsx:5:42: error: logo.png won't be packed: an Image shows files under assets/ only",
+      "src/index.tsx:5:66: error: assets/logo.svg won't be packed: assets/ holds PNG, JPEG, GIF and WebP images only",
+      "src/index.tsx:5:97: error: assets/con.png won't be packed: a reserved file name on Windows",
+      "src/index.tsx:5:127: error: ./assets/a.png won't be packed: an Image shows files under assets/ only",
+      "src/index.tsx:5:157: error: assets//a.png won't be packed: a package path has no empty, `.` or `..` segment",
+      "src/index.tsx:5:186: error: assets/sub./a.png won't be packed: a reserved file name on Windows",
+      "notcho validate: 7 errors, 0 warnings",
+    ]);
+  });
+
   it("skips the permission checks when the manifest can't be read", async () => {
     expect((await run({ "notcho.json": "{" })).out).toEqual([
       expect.stringMatching(/^notcho\.json: error: not valid JSON: /),

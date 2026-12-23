@@ -6,7 +6,8 @@
   "type": "module",
   "description": "Test Notcho plugins against the real core and sandbox, through the test host",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./bundling": "./src/bundling.ts"
   },
   "devDependencies": {
     "@notcho/sdk": "workspace:*"

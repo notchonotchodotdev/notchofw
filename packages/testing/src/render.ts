@@ -1,4 +1,5 @@
 import { join } from "node:path";
+import { BUNDLE_FLAGS, ENTRIES } from "./bundling.ts";
 import { type Alert, Connection } from "./connection.ts";
 import { nodePorts } from "./node-ports.ts";
 import type { Ports } from "./ports.ts";
@@ -15,9 +16,6 @@ import type {
   UiValue,
 } from "./protocol.ts";
 import { accessibilityWarnings, byLabel, byText, type Element, latest, single, uiEvent } from "./queries.ts";
-
-/** The entry point names a project may use, in the order they are looked for (as `notcho build`). */
-const ENTRIES = ["src/index.tsx", "src/index.ts", "src/index.jsx", "src/index.js"];
 
 export interface RenderOptions {
   /** The display plugins are on; by default a 14" MacBook Pro. */
@@ -254,7 +252,7 @@ async function build(project: string, ports: Ports): Promise<Built> {
   }
   const entry = ENTRIES.map((name) => join(project, ...name.split("/"))).find((path) => ports.exists(path));
   if (entry === undefined) throw new Error(`${project} has no entry point: ${ENTRIES.slice(0, -1).join(", ")} or ${ENTRIES.at(-1)}.`);
-  const result = await ports.run("bun", ["build", entry, "--target", "browser", "--format", "esm"], project);
+  const result = await ports.run("bun", ["build", entry, ...BUNDLE_FLAGS], project);
   if (result.code !== 0) throw new Error(`Building ${project} failed:\n${(result.stderr || result.stdout).trim()}`);
   return { manifest, bundle: result.stdout };
 }

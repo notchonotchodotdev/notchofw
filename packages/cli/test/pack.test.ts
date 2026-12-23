@@ -175,6 +175,18 @@ describe("notcho pack (spec §12.1, §18)", () => {
     ["com1.png", "a reserved file name on Windows"],
     ["COM9.png", "a reserved file name on Windows"],
     ["lpt3.png", "a reserved file name on Windows"],
+    ["com0.png", undefined],
+    ["lpt0.png", undefined],
+    ["conin$.png", "a reserved file name on Windows"],
+    ["CONOUT$.gif", "a reserved file name on Windows"],
+    ["com\u00b9.png", "a reserved file name on Windows"],
+    ["LPT\u00b3.png", "a reserved file name on Windows"],
+    ["con .png", "a reserved file name on Windows"],
+    ["con\u3000.png", "a reserved file name on Windows"],
+    ["con\ufeff.png", undefined],
+    [" con.png", undefined],
+    ["logo.png.", "a reserved file name on Windows"],
+    ["logo.png ", "a reserved file name on Windows"],
     ["a\\b.png", "a package path can't hold `\\`, `:` or control characters"],
     ["a:b.png", "a package path can't hold `\\`, `:` or control characters"],
     ["a\u0007.png", "a package path can't hold `\\`, `:` or control characters"],
@@ -189,6 +201,9 @@ describe("notcho pack (spec §12.1, §18)", () => {
   it("judges folder names by the path rules only", () => {
     expect(exclusionReason("icons", "directory")).toBeUndefined();
     expect(exclusionReason("lpt1", "directory")).toBe("a reserved file name on Windows");
+    expect(exclusionReason("icons.", "directory")).toBe("a reserved file name on Windows");
+    expect(exclusionReason("icons ", "directory")).toBe("a reserved file name on Windows");
+    for (const name of ["", ".", ".."]) expect(exclusionReason(name, "directory")).toBe("a package path has no empty, `.` or `..` segment");
     expect(exclusionReason("a:b", "directory")).toBe("a package path can't hold `\\`, `:` or control characters");
   });
 

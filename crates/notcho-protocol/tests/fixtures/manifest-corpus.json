@@ -48,6 +48,9 @@
     },
     { "name": "an id with digits and dashes", "with": { "id": "com.my-company2.focus-timer" } },
     { "name": "an id that only looks reserved", "with": { "id": "dev.notchonotchoes.focus" } },
+    { "name": "an id starting with com0, which is no device", "with": { "id": "com0.example.app" } },
+    { "name": "an id starting with a longer word than a device name", "with": { "id": "console.example.app" } },
+    { "name": "an id with a device name after its first segment", "with": { "id": "example.con.app" } },
     { "name": "a one-character name", "with": { "name": "a" } },
     { "name": "a name of 40 characters", "with": { "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" } },
     {
@@ -268,6 +271,26 @@
       "name": "a reserved Apple id",
       "with": { "id": "com.apple.focus" },
       "refuse": { "field": "id", "message": "ids starting with `dev.notchonotcho.` or `com.apple.` are reserved" }
+    },
+    {
+      "name": "an id starting with the device name con",
+      "with": { "id": "con.example.app" },
+      "refuse": { "field": "id", "message": "an id can't start with a Windows device name such as `con` or `com1`" }
+    },
+    {
+      "name": "an id starting with the device name com1",
+      "with": { "id": "com1.example.app" },
+      "refuse": { "field": "id", "message": "an id can't start with a Windows device name such as `con` or `com1`" }
+    },
+    {
+      "name": "an id starting with the device name aux",
+      "with": { "id": "aux.x.y" },
+      "refuse": { "field": "id", "message": "an id can't start with a Windows device name such as `con` or `com1`" }
+    },
+    {
+      "name": "an id starting with the device name lpt9",
+      "with": { "id": "lpt9.example.app" },
+      "refuse": { "field": "id", "message": "an id can't start with a Windows device name such as `con` or `com1`" }
     },
     { "name": "an empty name", "with": { "name": "" }, "refuse": { "field": "name", "message": "a name is 1 to 40 characters" } },
     { "name": "a name of spaces", "with": { "name": "   " }, "refuse": { "field": "name", "message": "a name is 1 to 40 characters" } },

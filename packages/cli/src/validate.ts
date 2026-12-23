@@ -3,6 +3,7 @@ import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
 import type { Finding } from "./findings.ts";
 import { checkManifest } from "./manifest.ts";
+import { assetProblem } from "./pack.ts";
 import { checkPermissionUsage } from "./permissions.ts";
 import type { Ports } from "./ports.ts";
 import { BUNDLE, ENTRIES, findEntry, inProject, MANIFEST } from "./project.ts";
@@ -25,7 +26,9 @@ export function validate(project: string, ports: Ports): Finding[] {
     const sources = analyseSources(project, inProject(project, entry), ports.readText);
     findings.push(...sources.findings);
     for (const { src, ...where } of sources.assets) {
-      if (!ports.exists(inProject(project, src)))
+      const problem = assetProblem(src);
+      if (problem) findings.push({ level: "error", ...where, message: `${src} won't be packed: ${problem}` });
+      else if (!ports.exists(inProject(project, src)))
         findings.push({ level: "error", ...where, message: `${src} is missing: an Image shows it` });
     }
     if (manifest.permissions) findings.push(...checkPermissionUsage(sources.uses, manifest.permissions));

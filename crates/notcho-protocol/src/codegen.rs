@@ -85,7 +85,17 @@ fn typescript() -> String {
     ));
     out.push_str(&host_api_permissions());
     out.push_str(&icon_name_union());
+    out.push_str(&windows_device_names());
     out
+}
+
+/// The Windows device names, so the CLI refuses the ids and asset names the host refuses.
+fn windows_device_names() -> String {
+    // A list of strings always serializes.
+    let names = serde_json::to_string(&manifest::WINDOWS_DEVICE_NAMES).unwrap_or_default();
+    format!(
+        "\n/** The device names Windows reserves in every folder, lowercase, whatever the case or extension (spec §12.1). */\nexport const WINDOWS_DEVICE_NAMES: readonly string[] = {names};\n"
+    )
 }
 
 /// `IconName` as a union of the curated names, so a typo fails to compile (ts-rs sees only a `String`).

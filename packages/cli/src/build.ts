@@ -1,18 +1,18 @@
 import { dirname, join } from "node:path";
 import { sandboxLib } from "@notcho/sdk/sandbox-lib";
+import { BUNDLE_FLAGS } from "@notcho/test/bundling";
 import semver from "semver";
 import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
 import type { Finding } from "./findings.ts";
 import type { Ports } from "./ports.ts";
 import { BUNDLE, ENTRIES, findEntry, inProject, MANIFEST, OUT_DIR, PACKAGED_MANIFEST } from "./project.ts";
+import { BRIDGE_ABI } from "./protocol.ts";
 import { report, validate } from "./validate.ts";
 
 const TITLE = "notcho build";
 /** The oldest Bun whose bundler `notcho build` is tested with. */
 const MIN_BUN = "1.2.0";
-// shortcut: the bridge ABI (§11.7, §21) has no constant in notcho-protocol yet; move it there (NOT-216).
-const BRIDGE_ABI = 1;
 const NOT_FOUND = 127;
 /** The ES2023 library without what the sandbox lacks, which the project's tsconfig lists. */
 export const SANDBOX_LIB = ".notcho/es2023.d.ts";
@@ -55,7 +55,7 @@ export async function build(project: string, ports: Ports): Promise<number> {
 
   const bundled = await ports.run(
     "bun",
-    ["build", entry, "--outdir", OUT_DIR, "--entry-naming", "index.js", "--target", "browser", "--format", "esm", "--sourcemap=external"],
+    ["build", entry, "--outdir", OUT_DIR, "--entry-naming", "index.js", ...BUNDLE_FLAGS, "--sourcemap=external"],
     project,
   );
   if (bundled.code !== 0) {

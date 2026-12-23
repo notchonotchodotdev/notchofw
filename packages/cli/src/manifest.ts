@@ -2,7 +2,7 @@ import semver from "semver";
 import schema from "../../../crates/notcho-protocol/generated/schema/manifest.schema.json" with { type: "json" };
 import type { Finding } from "./findings.ts";
 import { MANIFEST } from "./project.ts";
-import type { Permission } from "./protocol.ts";
+import { type Permission, WINDOWS_DEVICE_NAMES } from "./protocol.ts";
 
 // The rules of spec §12.2, mirroring notcho-protocol's `Manifest::parse` (the host's check), but
 // reporting every problem instead of the first. Field names and enums come from the generated schema;
@@ -26,7 +26,8 @@ const MAX_VERSION_CHARS = 256;
 const MAX_ABI = 0xffff_ffff;
 const NESTED_FIELDS: Record<string, readonly string[]> = { engines: ["notcho"], network: ["hosts"], build: ["sdk", "abi"] };
 /** What Rust's `str::trim` removes (Unicode White_Space); JavaScript's `trim` also removes U+FEFF and keeps U+0085. */
-const RUST_WHITESPACE = /^[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$/;
+export const RUST_SPACE = "[\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]";
+const RUST_WHITESPACE = new RegExp(`^${RUST_SPACE}*$`);
 /** The integer fields; the host refuses them written as a fraction or exponent, even `1.0`. */
 const INTEGER_FIELDS = ["schemaVersion", "abi"];
 
@@ -180,6 +181,8 @@ function idProblem(id: string): string | undefined {
   if (segments.includes("")) return "an id has no empty segment (no leading, trailing or double dot)";
   if (segments.length < 3) return "an id is reverse-DNS with at least 3 segments, e.g. com.example.focus";
   if (RESERVED_ID_PREFIXES.some((p) => id.startsWith(p))) return "ids starting with `dev.notchonotcho.` or `com.apple.` are reserved";
+  // The id names the plugin's folder.
+  if (WINDOWS_DEVICE_NAMES.includes(segments[0] as string)) return "an id can't start with a Windows device name such as `con` or `com1`";
   return undefined;
 }
 

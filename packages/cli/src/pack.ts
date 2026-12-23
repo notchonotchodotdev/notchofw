@@ -3,8 +3,10 @@ import { build } from "./build.ts";
 import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
 import type { Finding } from "./findings.ts";
+import { RUST_SPACE } from "./manifest.ts";
 import type { EntryKind, Ports } from "./ports.ts";
 import { inProject, MANIFEST, OUT_DIR, PACKAGED_MANIFEST } from "./project.ts";
+import { WINDOWS_DEVICE_NAMES } from "./protocol.ts";
 import { report } from "./validate.ts";
 
 // The archive rules of spec §12.1, as notcho-core's `read_package` checks them on install, so that
@@ -19,13 +21,12 @@ const MAX_COMPRESSED = 20 * MB;
 const MAX_UNCOMPRESSED = 50 * MB;
 const MAX_ENTRIES = 500;
 const MAX_RATIO = 100;
-const ASSETS = "assets";
+export const ASSETS = "assets";
 /** What goes into the package from `dist/`, under the name it has there. */
 const FROM_DIST = [MANIFEST, "index.js", "index.js.map"];
 const IMAGE = /\.(png|jpe?g|gif|webp)$/i;
 const UNPORTABLE = /[\\:\p{Cc}]/u;
-/** Names Windows reserves for devices, with any extension. */
-const DEVICE = /^(con|prn|aux|nul|com\d|lpt\d)(\.|$)/i;
+const TRAILING_SPACE = new RegExp(`${RUST_SPACE}+$`);
 /** A DOS time stamp of 1980-01-01 00:00 in any time zone: fflate reads the date's local fields. */
 const MTIME = new Date(1980, 0, 1);
 /** How each archive format the core refuses to nest starts, at `offset`. */
@@ -56,10 +57,25 @@ export function packCommand(ports: Ports): Command {
 export function exclusionReason(name: string, kind: EntryKind): string | undefined {
   if (kind === "symlink") return "a symlink";
   if (kind === "other") return "not a file or folder";
+  if (["", ".", ".."].includes(name)) return "a package path has no empty, `.` or `..` segment";
   if (UNPORTABLE.test(name)) return "a package path can't hold `\\`, `:` or control characters";
-  if (DEVICE.test(name)) return "a reserved file name on Windows";
+  if (isWindowsReserved(name)) return "a reserved file name on Windows";
   if (kind === "file" && !IMAGE.test(name)) return "assets/ holds PNG, JPEG, GIF and WebP images only";
   return undefined;
+}
+
+/** Why `notcho pack` would leave out the project-relative `path` an Image shows, or undefined if it goes in. */
+export function assetProblem(path: string): string | undefined {
+  const [top, ...rest] = path.split("/");
+  if (top !== ASSETS || rest.length === 0) return `an Image shows files under ${ASSETS}/ only`;
+  return rest.map((name, i) => exclusionReason(name, i === rest.length - 1 ? "file" : "directory")).find((reason) => reason);
+}
+
+/** Whether Windows refuses `name`, as the core's `is_windows_reserved` judges it: a device name whatever its
+ * extension, case or trailing space (`con.png`, `COM1`, `con .png`), or a name ending in `.` or a space. */
+function isWindowsReserved(name: string): boolean {
+  const stem = (name.split(".")[0] as string).replace(TRAILING_SPACE, "").toLowerCase();
+  return /[. ]$/.test(name) || WINDOWS_DEVICE_NAMES.includes(stem);
 }
 
 async function pack(project: string, ports: Ports): Promise<number> {

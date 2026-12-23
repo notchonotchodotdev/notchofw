@@ -1,4 +1,5 @@
 import { dirname, join } from "node:path";
+import { ENTRIES } from "@notcho/test/bundling";
 import type { Ports } from "./ports.ts";
 
 export const MANIFEST = "notcho.json";
@@ -7,8 +8,7 @@ export const OUT_DIR = "dist";
 export const BUNDLE = `${OUT_DIR}/index.js`;
 /** The manifest with the build section, as it goes into the package. */
 export const PACKAGED_MANIFEST = `${OUT_DIR}/${MANIFEST}`;
-/** The entry point names a project may use, in the order they are looked for. */
-export const ENTRIES = ["src/index.tsx", "src/index.ts", "src/index.jsx", "src/index.js"];
+export { ENTRIES };
 
 /** A project-relative forward-slash path as a native absolute one. */
 export const inProject = (project: string, path: string) => join(project, ...path.split("/"));
