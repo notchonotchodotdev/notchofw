@@ -441,6 +441,7 @@ The expanded panel holds **pages**: one per enabled plugin that has an `expanded
 
 - A slot's component is **mounted only while its slot is visible**. Effects in it start on mount and clean up on unmount. Long-running logic belongs in `onLoad` and stores.
 - `onExpand` fires on the plugin whose page becomes visible; `onCollapse` when its page stops being visible.
+- `Idle` and `Peek` show the compact owner's two compact slots; `Expanding`, `Expanded` and `Collapsing` show only the panel's page (it stays mounted while the panel collapses, so its content animates out); `Hidden` shows nothing, so sleep, lock and full screen unmount everything. When this changes, whatever stops being visible ends before anything new starts: `onCollapse` then unmount for the old page, unmount then mount for the compact slots, mount then `onExpand` for the new page. Switching pages therefore collapses the old page before it expands the new one, and collapsing an alert panel calls `onCollapse` on the alerting plugin, not the compact owner.
 
 ---
 
