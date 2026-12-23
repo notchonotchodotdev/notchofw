@@ -9,6 +9,7 @@ mod cpu;
 mod fake;
 mod port;
 mod quickjs;
+mod rejections;
 mod timers;
 mod web;
 

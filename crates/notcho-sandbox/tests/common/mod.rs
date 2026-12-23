@@ -92,9 +92,13 @@ pub fn start_declaring(
     (sandbox, wait(&rx), sent)
 }
 
-/// Waits until the sandbox that sends on `sent` has stopped, ignoring what it still sends.
-pub fn stopped(sent: &mpsc::Receiver<Outbound>) {
-    while sent.recv_timeout(ANSWER_WITHIN).is_ok() {}
+/// Waits until the sandbox that sends on `sent` has stopped, and returns what it sent until then.
+pub fn stopped(sent: &mpsc::Receiver<Outbound>) -> Vec<Outbound> {
+    let mut messages = Vec::new();
+    while let Ok(message) = sent.recv_timeout(ANSWER_WITHIN) {
+        messages.push(message);
+    }
+    messages
 }
 
 /// The next message on `sent`, waiting at most as long as for an answer.

@@ -1,6 +1,7 @@
 //! The QuickJS adapter (ADR 0005): one thread and one `rquickjs` runtime per plugin.
 
 use std::cell::{Cell, RefCell};
+use std::panic::{self, AssertUnwindSafe};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -23,6 +24,7 @@ use crate::cpu::{CpuClock, ThreadCpuClock};
 use crate::port::{
     Answered, Done, HostError, JobError, Load, Outbound, Outbox, Sandbox, ScriptEngine,
 };
+use crate::rejections::Rejections;
 use crate::timers::{Callback, Timers};
 use crate::web;
 
@@ -189,7 +191,7 @@ impl Default for QuickJsEngine {
 }
 
 enum Message {
-    Call(String, Vec<Json>, Answered),
+    Call(String, Vec<Json>, Answer),
     Reply(RequestId, Result<Json, HostError>),
     /// Fire the timers that are due.
     Wake,
@@ -205,8 +207,15 @@ impl ScriptEngine for QuickJsEngine {
             .name("notcho-plugin".to_owned())
             .stack_size(THREAD_STACK)
             .spawn(move || {
-                let plugin = Plugin::load(load, cpu, Arc::clone(&clock), logger, outbox);
-                serve(plugin, &*clock, loaded, &inbox);
+                let plugin = panic::catch_unwind(AssertUnwindSafe(|| {
+                    Plugin::load(load, cpu, Arc::clone(&clock), logger, outbox)
+                }));
+                serve(
+                    plugin.unwrap_or(Err(JobError::Panicked)),
+                    &*clock,
+                    loaded,
+                    &inbox,
+                );
             })
             .expect("the OS starts a plugin thread");
         Box::new(QuickJsSandbox(messages))
@@ -215,11 +224,12 @@ impl ScriptEngine for QuickJsEngine {
 
 struct QuickJsSandbox(mpsc::Sender<Message>);
 
-// The thread serves until this handle drops, so only a panic there could refuse a message.
-// shortcut: a panicking plugin thread drops its unanswered jobs; T-609 answers them.
+// A message the thread refuses or drops is a call answered as crashed, or nothing to answer.
 impl Sandbox for QuickJsSandbox {
     fn call(&self, method: String, args: Vec<Json>, answered: Answered) {
-        _ = self.0.send(Message::Call(method, args, answered));
+        _ = self
+            .0
+            .send(Message::Call(method, args, Answer(Some(answered))));
     }
 
     fn reply(&self, id: RequestId, outcome: Result<Json, HostError>) {
@@ -231,9 +241,28 @@ impl Sandbox for QuickJsSandbox {
     }
 }
 
-/// The plugin thread's event loop: reports the load, then fires due timers, answers calls whose
-/// promises settled and handles messages until the handle drops. Timers still armed and calls
-/// still waiting then are dropped with the plugin.
+/// A call's [`Answered`], which answers [`JobError::Crashed`] if it's dropped unanswered: the
+/// sandbox stopped, or its thread panicked, first.
+struct Answer(Option<Answered>);
+
+impl Answer {
+    fn send(mut self, outcome: Result<Json, JobError>) {
+        let answered = self.0.take().expect("only dropping takes it otherwise");
+        answered(outcome);
+    }
+}
+
+impl Drop for Answer {
+    fn drop(&mut self) {
+        if let Some(answered) = self.0.take() {
+            answered(Err(JobError::Crashed));
+        }
+    }
+}
+
+/// The plugin thread's event loop: reports the load, then takes turns until the handle drops.
+/// Timers still armed and calls still waiting then are dropped with the plugin. A panic stops the
+/// plugin, as a crash, and the thread serves on, answering calls as crashed (spec §3 rule 5).
 fn serve(
     plugin: Result<Plugin, JobError>,
     clock: &dyn Clock,
@@ -246,31 +275,40 @@ fn serve(
     };
     loaded(outcome);
     loop {
-        if plugin.as_ref().is_some_and(Plugin::catch_up) {
-            plugin = None; // Frees the heap now, not when the handle drops.
-        }
-        let wait = plugin
-            .as_ref()
-            .and_then(|live| live.timers.next_deadline())
-            .map(|deadline| deadline.saturating_sub(clock.monotonic()));
-        let Some(message) = receive(inbox, wait) else {
-            return;
-        };
-        let stopped = match (message, &plugin) {
-            (Message::Call(method, args, answered), Some(live)) => {
-                live.call(&method, args, answered)
+        match panic::catch_unwind(AssertUnwindSafe(|| turn(&mut plugin, clock, inbox))) {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(_) => {
+                if let Some(live) = plugin.take() {
+                    live.bridge.send(Outbound::Failed(JobError::Panicked));
+                }
             }
-            (Message::Call(.., answered), None) => {
-                answered(Err(JobError::Crashed));
-                false
-            }
-            (Message::Reply(id, outcome), Some(live)) => live.reply(id, outcome),
-            _ => false, // A wake, or a reply after the plugin stopped.
-        };
-        if stopped {
-            plugin = None;
         }
     }
+}
+
+/// One turn of the event loop: fires due timers, answers calls whose promises settled, reports
+/// unhandled rejections, then handles the next message. Returns `false` once the handle dropped.
+fn turn(plugin: &mut Option<Plugin>, clock: &dyn Clock, inbox: &mpsc::Receiver<Message>) -> bool {
+    if plugin.as_ref().is_some_and(Plugin::catch_up) {
+        *plugin = None; // Frees the heap now, not when the handle drops.
+    }
+    let wait = plugin
+        .as_ref()
+        .and_then(|live| live.timers.next_deadline())
+        .map(|deadline| deadline.saturating_sub(clock.monotonic()));
+    let Some(message) = receive(inbox, wait) else {
+        return false;
+    };
+    let stopped = match (message, &*plugin) {
+        (Message::Call(method, args, answer), Some(live)) => live.call(&method, args, answer),
+        (Message::Reply(id, outcome), Some(live)) => live.reply(id, outcome),
+        _ => false, // A wake, or a message after the plugin stopped: dropping a call answers it.
+    };
+    if stopped {
+        *plugin = None;
+    }
+    true
 }
 
 /// The next message, or a wake once `wait` has passed; `None` once the handle has dropped.
@@ -285,7 +323,7 @@ fn receive(inbox: &mpsc::Receiver<Message>, wait: Option<Duration>) -> Option<Me
 }
 
 /// A call whose method returned a promise that hasn't settled yet.
-type Awaiting = (Persistent<Promise<'static>>, Answered);
+type Awaiting = (Persistent<Promise<'static>>, Answer);
 
 /// A loaded plugin: its sandbox context, its definition, its timers, its bridge, the calls waiting
 /// on promises and its CPU budget.
@@ -293,6 +331,7 @@ struct Plugin {
     // Declared first so it's released while its runtime still exists.
     definition: Persistent<Object<'static>>,
     awaiting: RefCell<Vec<Awaiting>>,
+    rejections: Rc<Rejections>,
     timers: Rc<Timers>,
     bridge: Rc<Bridge>,
     console: Rc<Console>,
@@ -306,10 +345,7 @@ impl Drop for Plugin {
         // These hold JS values; the runtime must still exist when they're released.
         self.timers.clear();
         self.bridge.clear();
-        for (promise, answered) in self.awaiting.take() {
-            drop(promise);
-            answered(Err(JobError::Crashed));
-        }
+        self.awaiting.get_mut().clear(); // Answers them as crashed.
     }
 }
 
@@ -333,6 +369,8 @@ impl Plugin {
             let budget = Rc::clone(&budget);
             move || budget.check()
         })));
+        // Declared after the runtime, so its JS values are released first on every way out.
+        let rejections = Rejections::track(&runtime);
         let web = compile(&runtime, web::NAME, web::SOURCE)?;
         let bytecode = compile(&runtime, BUNDLE, &load.bundle)?;
         let context =
@@ -373,6 +411,7 @@ impl Plugin {
         Ok(Self {
             definition,
             awaiting: RefCell::default(),
+            rejections,
             timers,
             bridge: Rc::new(Bridge::new(load.declared, outbox)),
             console,
@@ -381,10 +420,36 @@ impl Plugin {
         })
     }
 
-    /// Fires the due timers, then answers the calls whose promises have settled. Returns whether
-    /// that stopped the sandbox.
+    /// Fires the due timers, answers the calls whose promises have settled, then reports the
+    /// promises rejected with no handler. Returns whether that stopped the sandbox.
     fn catch_up(&self) -> bool {
-        self.fire_due() || self.settle()
+        let stopped = self.fire_due() || self.settle();
+        if !stopped {
+            self.report_unhandled();
+        }
+        stopped
+    }
+
+    /// Reports each promise rejected with no handler since the last report as a failed job.
+    /// Showing a reason can run plugin code, so that's a job of its own.
+    fn report_unhandled(&self) {
+        let reasons = self.rejections.take();
+        let shown = self.budget.run(|| {
+            self.context.with(|ctx| {
+                Ok(reasons
+                    .into_iter()
+                    .map(|reason| describe(&reason.restore(&ctx).expect("saved in this runtime")))
+                    .collect::<Vec<_>>())
+            })
+        });
+        match shown {
+            Ok(reasons) => {
+                for reason in reasons {
+                    self.bridge.send(Outbound::Failed(JobError::Threw(reason)));
+                }
+            }
+            Err(error) => self.bridge.send(Outbound::Failed(error)),
+        }
     }
 
     /// Runs each due timer as a job of its own and reports the ones that fail. Returns whether one
@@ -414,7 +479,7 @@ impl Plugin {
 
     /// Calls `method` with `args`. `answered` gets the outcome now, or once the promise it
     /// returned settles. Returns whether the call stopped the sandbox.
-    fn call(&self, method: &str, args: Vec<Json>, answered: Answered) -> bool {
+    fn call(&self, method: &str, args: Vec<Json>, answer: Answer) -> bool {
         let outcome = self.budget.run(|| {
             self.context.with(|ctx| {
                 let definition = self
@@ -458,11 +523,11 @@ impl Plugin {
             })
         });
         match outcome {
-            Ok(Ok(value)) => answered(Ok(value)),
-            Ok(Err(promise)) => self.awaiting.borrow_mut().push((promise, answered)),
+            Ok(Ok(value)) => answer.send(Ok(value)),
+            Ok(Err(promise)) => self.awaiting.borrow_mut().push((promise, answer)),
             Err(error) => {
                 let stopped = error.stops_sandbox();
-                answered(Err(error));
+                answer.send(Err(error));
                 return stopped;
             }
         }
@@ -473,7 +538,7 @@ impl Plugin {
     /// Returns whether that stopped the sandbox.
     fn settle(&self) -> bool {
         let mut awaiting = self.awaiting.take().into_iter();
-        while let Some((promise, answered)) = awaiting.next() {
+        while let Some((promise, answer)) = awaiting.next() {
             let outcome = self.budget.run(|| {
                 self.context.with(|ctx| {
                     let promise = promise
@@ -483,6 +548,7 @@ impl Plugin {
                     if promise.state() == PromiseState::Pending {
                         return Ok(None);
                     }
+                    self.rejections.forget(&ctx, promise.as_value()); // The core handles it.
                     match promise.result::<Value>() {
                         Some(Ok(value)) => bridge::returned(&ctx, value)
                             .map_err(|_| threw(&ctx))
@@ -492,11 +558,11 @@ impl Plugin {
                 })
             });
             match outcome {
-                Ok(None) => self.awaiting.borrow_mut().push((promise, answered)),
-                Ok(Some(value)) => answered(Ok(value)),
+                Ok(None) => self.awaiting.borrow_mut().push((promise, answer)),
+                Ok(Some(value)) => answer.send(Ok(value)),
                 Err(error) => {
                     let stopped = error.stops_sandbox();
-                    answered(Err(error));
+                    answer.send(Err(error));
                     if stopped {
                         // The rest are answered as crashed when the plugin drops.
                         self.awaiting.borrow_mut().extend(awaiting);
