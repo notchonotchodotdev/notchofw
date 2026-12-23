@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::Duration;
 
-use notcho_core::actor::{Core, Input, Logic, Ports};
+use notcho_core::actor::{Core, Input, Logic, Mailbox, Ports};
 use notcho_core::clock::{Clock, SystemClock};
 use notcho_core::host::{HostCall, HostNotice, RecordingHost, Severity};
 use notcho_core::kv::{FileKvStore, KvStore};
@@ -107,7 +107,7 @@ impl Logic for Counter {
                     message: "ready".to_owned(),
                 })]
             }
-            Input::Host(_) => vec![],
+            Input::Host(_) | Input::Plugin(_) => vec![],
         }
     }
 }
@@ -252,10 +252,10 @@ fn write_or_check_fixture(state: &HostCall, render: &HostCall) {
 }
 
 /// Hands out `logic` once; these tests never crash, so the core never builds it again.
-fn once<L>(logic: L) -> impl FnMut() -> L + Send + 'static
+fn once<L>(logic: L) -> impl FnMut(&Mailbox) -> L + Send + 'static
 where
     L: Send + 'static,
 {
     let mut logic = Some(logic);
-    move || logic.take().expect("built once")
+    move |_: &Mailbox| logic.take().expect("built once")
 }

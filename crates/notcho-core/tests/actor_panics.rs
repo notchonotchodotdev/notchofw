@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
-use notcho_core::actor::{Core, Input, Logic, Ports, Rejected};
+use notcho_core::actor::{Core, Input, Logic, Mailbox, Ports, Rejected};
 use notcho_core::clock::VirtualClock;
 use notcho_core::host::{HostCall, HostNotice, RecordingHost, Severity};
 use notcho_core::log::{CapturingLogger, Level};
@@ -93,7 +93,7 @@ fn rig(fail_builds: std::ops::Range<u32>) -> Rig {
     let builds = Arc::new(Mutex::new(0));
     let counter = Arc::clone(&builds);
     let core = Core::start(
-        move || {
+        move |_: &Mailbox| {
             let n = {
                 let mut n = counter.lock().unwrap();
                 *n += 1;
@@ -315,7 +315,7 @@ fn a_panic_with_a_non_string_payload_is_reported_generically() {
     let host = Arc::new(RecordingHost::new());
     let clock = Arc::new(VirtualClock::new(SystemTime::UNIX_EPOCH));
     let core = Core::start(
-        || Odd,
+        |_: &Mailbox| Odd,
         Ports::all(host.clone()),
         Arc::new(ClockScheduler::new(clock.clone())),
         clock,

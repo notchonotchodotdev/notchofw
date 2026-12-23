@@ -8,9 +8,10 @@ use std::sync::{Arc, OnceLock};
 use std::thread;
 use std::time::{Duration, SystemTime};
 
-use notcho_core::actor::{Core, Input, Logic, Ports, Rejected};
+use notcho_core::actor::{Core, Input, Logic, Mailbox, Ports, Rejected};
 use notcho_core::clock::{Clock, SystemClock, VirtualClock};
 use notcho_core::host::{HostCall, HostNotice, RecordingHost, Severity, Url};
+use notcho_core::lifecycle::{PluginEvent, Sent};
 use notcho_core::log::{CapturingLogger, Level};
 use notcho_core::scheduler::{ClockScheduler, Scheduler, TimerId};
 use notcho_protocol::event::{
@@ -73,7 +74,7 @@ impl Logic for Echo {
                 vec![notice(format!("F{n}"))]
             }
             Input::Host(other) => vec![notice(format!("{other:?}"))],
-            Input::Timer(_) => vec![],
+            Input::Timer(_) | Input::Plugin(_) => vec![],
         };
         // Reported after any timer is armed, so the test can't move the clock first.
         self.seen.send(input).unwrap();
@@ -302,7 +303,7 @@ struct Alarm {
 impl Logic for Alarm {
     fn handle(&mut self, input: Input, timers: &dyn Scheduler) -> Vec<HostCall> {
         match input {
-            Input::Host(_) => {
+            Input::Host(_) | Input::Plugin(_) => {
                 timers.set_timeout(self.delay);
             }
             Input::Timer(id) => self.fired.send(id).unwrap(),
@@ -449,10 +450,58 @@ fn each_effect_goes_to_its_port() {
 }
 
 /// Hands out `logic` once; these tests never crash, so the core never builds it again.
-fn once<L>(logic: L) -> impl FnMut() -> L + Send + 'static
+fn once<L>(logic: L) -> impl FnMut(&Mailbox) -> L + Send + 'static
 where
     L: Send + 'static,
 {
     let mut logic = Some(logic);
-    move || logic.take().expect("built once")
+    move |_: &Mailbox| logic.take().expect("built once")
+}
+
+fn loaded(plugin: &str) -> PluginEvent {
+    PluginEvent {
+        plugin: plugin.to_owned(),
+        generation: 1,
+        sent: Sent::Loaded(Ok(())),
+    }
+}
+
+#[test]
+fn a_plugin_event_posted_from_a_sandbox_thread_arrives_as_an_input() {
+    let (seen_tx, seen) = mpsc::channel();
+    let mailbox = Arc::new(OnceLock::new());
+    let clock = Arc::new(VirtualClock::new(SystemTime::UNIX_EPOCH));
+    let core = Core::start(
+        {
+            let mailbox = mailbox.clone();
+            move |posts: &Mailbox| {
+                mailbox.get_or_init(|| posts.clone());
+                Echo {
+                    seen: seen_tx.clone(),
+                    gate: None,
+                }
+            }
+        },
+        Ports::all(Arc::new(RecordingHost::new())),
+        Arc::new(ClockScheduler::new(clock.clone())),
+        clock,
+        Arc::new(CapturingLogger::new(Level::Debug)),
+        8,
+    );
+    core.send(key(9)).unwrap();
+    next(&seen); // the logic is built, so the mailbox is known
+    let posts: Mailbox = mailbox.get().unwrap().clone();
+    thread::spawn({
+        let posts = posts.clone();
+        move || posts.post(loaded("a"))
+    })
+    .join()
+    .unwrap();
+    assert_eq!(next(&seen), Input::Plugin(loaded("a")));
+
+    stop(&core);
+    posts.post(loaded("late")); // shut down: refused quietly
+    drop(core);
+    posts.post(loaded("later")); // gone: ignored
+    assert!(seen.try_recv().is_err());
 }

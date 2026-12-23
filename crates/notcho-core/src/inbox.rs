@@ -12,9 +12,17 @@ use std::sync::{Condvar, Mutex, MutexGuard};
 use notcho_protocol::event::{HostEvent, PointerEvent, PointerKind};
 
 use crate::actor::Rejected;
+use crate::lifecycle::PluginEvent;
+
+/// What the actor's inbox carries: the host's events and what plugin sandboxes send.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Message {
+    Host(HostEvent),
+    Plugin(PluginEvent),
+}
 
 struct State {
-    queue: VecDeque<HostEvent>,
+    queue: VecDeque<Message>,
     open: bool,
 }
 
@@ -42,7 +50,7 @@ impl Inbox {
 
     /// Queues `event`. A pointer move replaces a move for the same display at the back of the
     /// queue, so moves never fill it.
-    pub(crate) fn send(&self, event: HostEvent) -> Result<(), Rejected> {
+    pub(crate) fn send(&self, event: Message) -> Result<(), Rejected> {
         let mut state = self.state();
         if !state.open {
             return Err(Rejected::ShutDown);
@@ -79,10 +87,7 @@ impl Inbox {
     /// Waits for a message, for the inbox to close, or until `time_left` says a timer is due:
     /// `None` means no timer, so wait for a message. Returns the message, if any, and whether
     /// the inbox is closed with nothing left to hand out.
-    pub(crate) fn next(
-        &self,
-        time_left: impl Fn() -> Option<Duration>,
-    ) -> (Option<HostEvent>, bool) {
+    pub(crate) fn next(&self, time_left: impl Fn() -> Option<Duration>) -> (Option<Message>, bool) {
         let mut state = self.state();
         while state.queue.is_empty() && state.open {
             state = match time_left() {
@@ -104,12 +109,12 @@ impl Inbox {
     }
 }
 
-fn move_display(event: &HostEvent) -> Option<&str> {
+fn move_display(event: &Message) -> Option<&str> {
     match event {
-        HostEvent::Pointer(PointerEvent {
+        Message::Host(HostEvent::Pointer(PointerEvent {
             display,
             kind: PointerKind::Move(_),
-        }) => Some(display.as_str()),
+        })) => Some(display.as_str()),
         _ => None,
     }
 }
@@ -120,39 +125,39 @@ fn move_display(event: &HostEvent) -> Option<&str> {
 #[cfg(test)]
 #[cfg(loom)]
 mod models {
-    use super::Inbox;
+    use super::{Inbox, Message};
     use crate::actor::Rejected;
     use loom::sync::Arc;
     use loom::thread;
     use notcho_protocol::event::{HostEvent, Key, KeyEvent, Modifiers, PointerEvent, PointerKind};
     use notcho_protocol::geometry::{DisplayId, Point};
 
-    fn key(n: u8) -> HostEvent {
-        HostEvent::Key(KeyEvent {
+    fn key(n: u8) -> Message {
+        Message::Host(HostEvent::Key(KeyEvent {
             key: Key::Function(n),
             modifiers: Modifiers::default(),
-        })
+        }))
     }
 
-    fn moved(x: f64) -> HostEvent {
-        HostEvent::Pointer(PointerEvent {
+    fn moved(x: f64) -> Message {
+        Message::Host(HostEvent::Pointer(PointerEvent {
             display: DisplayId::new("main").unwrap(),
             kind: PointerKind::Move(Point::new(x, 1.0).unwrap()),
-        })
+        }))
     }
 
-    fn x(event: &HostEvent) -> Option<f64> {
+    fn x(event: &Message) -> Option<f64> {
         match event {
-            HostEvent::Pointer(PointerEvent {
+            Message::Host(HostEvent::Pointer(PointerEvent {
                 kind: PointerKind::Move(point),
                 ..
-            }) => Some(point.x()),
+            })) => Some(point.x()),
             _ => None,
         }
     }
 
     /// Takes messages until the inbox says it is shutting down.
-    fn drain(inbox: &Inbox) -> Vec<HostEvent> {
+    fn drain(inbox: &Inbox) -> Vec<Message> {
         let mut got = Vec::new();
         loop {
             let (message, stopping) = inbox.next(|| None);
@@ -167,7 +172,7 @@ mod models {
 
     /// Runs `a` on a second producer thread and `b` on this one while a consumer drains the
     /// inbox, then closes it. Returns each producer's send results and what the consumer got.
-    fn race(capacity: usize, a: Vec<HostEvent>, b: Vec<HostEvent>) -> (Sent, Sent, Vec<HostEvent>) {
+    fn race(capacity: usize, a: Vec<Message>, b: Vec<Message>) -> (Sent, Sent, Vec<Message>) {
         let inbox = Arc::new(Inbox::new(capacity));
         let consumer = {
             let inbox = Arc::clone(&inbox);

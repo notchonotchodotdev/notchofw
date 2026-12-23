@@ -16,7 +16,7 @@ use std::any::Any;
 use std::cell::RefCell;
 use std::collections::VecDeque;
 use std::panic::{self, AssertUnwindSafe};
-use std::sync::{Arc, Mutex, Once, PoisonError};
+use std::sync::{Arc, Mutex, Once, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
@@ -27,7 +27,8 @@ use crate::host::{
     ClipboardPort, HostCall, HostNotice, Notifier, PermissionPrompter, Presenter, Severity,
     UrlOpener,
 };
-use crate::inbox::Inbox;
+use crate::inbox::{Inbox, Message};
+use crate::lifecycle::PluginEvent;
 use crate::log::{Level, Logger, Record};
 use crate::scheduler::{Scheduler, TimerId};
 
@@ -36,6 +37,7 @@ use crate::scheduler::{Scheduler, TimerId};
 pub enum Input {
     Host(HostEvent),
     Timer(TimerId),
+    Plugin(PluginEvent),
 }
 
 /// The core's decisions (state machine, presentation, …), run on the actor thread only.
@@ -100,16 +102,31 @@ struct Shared {
     actor: Mutex<Option<JoinHandle<()>>>,
 }
 
+/// Where plugin sandboxes post what they send, from their own threads, into the actor's inbox.
+/// The logic gets it when it is built. Posting to a core that has stopped does nothing.
+#[derive(Clone)]
+pub struct Mailbox(Weak<Shared>);
+
+impl Mailbox {
+    pub fn post(&self, event: PluginEvent) {
+        if let Some(shared) = self.0.upgrade() {
+            // shortcut: a full inbox drops the event (the lifecycle's deadlines cover a lost
+            // answer); give plugin events their own bound if plugins ever crowd host events out.
+            _ = shared.inbox.send(Message::Plugin(event));
+        }
+    }
+}
+
 /// A handle to the running core; clones share it.
 #[derive(Clone)]
 pub struct Core(Arc<Shared>);
 
 impl Core {
-    /// Starts the actor thread. `make` builds the logic from persisted state; it runs on the actor
-    /// thread at start and again after every crash. `clock` must be the clock `timers` keeps its
+    /// Starts the actor thread. `make` builds the logic from persisted state, given the mailbox
+    /// its sandboxes post to; it runs on the actor thread at start and again after every crash. `clock` must be the clock `timers` keeps its
     /// deadlines in.
     pub fn start<L: Logic>(
-        make: impl FnMut() -> L + Send + 'static,
+        make: impl FnMut(&Mailbox) -> L + Send + 'static,
         ports: Ports,
         timers: Arc<dyn Scheduler>,
         clock: Arc<dyn Clock>,
@@ -134,7 +151,7 @@ impl Core {
     /// Queues `event` and returns at once. A pointer move replaces a move for the same display
     /// at the back of the inbox, so moves never fill it.
     pub fn send(&self, event: HostEvent) -> Result<(), Rejected> {
-        self.0.inbox.send(event)
+        self.0.inbox.send(Message::Host(event))
     }
 
     /// Stops taking messages; the actor handles what is queued, then stops. Returns at once.
@@ -161,8 +178,8 @@ const MAX_RESTARTS: usize = 3;
 const CRASH_WINDOW: Duration = Duration::from_secs(60);
 
 fn run<L: Logic>(
-    shared: &Shared,
-    make: impl FnMut() -> L,
+    shared: &Arc<Shared>,
+    mut make: impl FnMut(&Mailbox) -> L,
     ports: &Ports,
     timers: &dyn Scheduler,
     clock: &dyn Clock,
@@ -175,7 +192,10 @@ fn run<L: Logic>(
         ports,
         timers,
         clock,
-        make,
+        make: {
+            let mailbox = Mailbox(Arc::downgrade(shared));
+            move || make(&mailbox)
+        },
         logic: None,
         crashes: VecDeque::new(),
     };
@@ -188,8 +208,12 @@ fn run<L: Logic>(
         // Each input is guarded on its own, so a crash loses only the input that caused it.
         let running = core.guarded(|logic| {
             timers.fire_due(&mut |id| ports.perform(logic.handle(Input::Timer(id), timers)));
-        }) && message.is_none_or(|event| {
-            core.guarded(|logic| ports.perform(logic.handle(Input::Host(event), timers)))
+        }) && message.is_none_or(|message| {
+            let input = match message {
+                Message::Host(event) => Input::Host(event),
+                Message::Plugin(event) => Input::Plugin(event),
+            };
+            core.guarded(|logic| ports.perform(logic.handle(input, timers)))
         });
         if !running || stopping {
             return;
