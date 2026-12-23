@@ -606,8 +606,17 @@ export default (natives) => {
   /** Nesting deeper than this shows as `[Object]` or `[Array]`. */
   const MAX_DEPTH = 4;
 
-  // shortcut: Map, Set, Date and the like show their own enumerable properties (usually `{}`), and
-  // errors show without their stack; T-611 (NOT-208) shows them in full.
+  /** An error as the console shows it at the top of a line: its text, then its stack if readable. */
+  const showError = (error) => {
+    let stack;
+    try {
+      stack = error.stack;
+    } catch {
+      // The plugin's own `stack` getter threw; show the error without it.
+    }
+    return typeof stack === "string" && stack.trim() !== "" ? `${error}\n${stack.trimEnd()}` : String(error);
+  };
+
   /** `value` as the console shows it, inside `ancestors`: strings are quoted only inside objects. */
   const show = (value, ancestors) => {
     if (typeof value === "string") return ancestors.length === 0 ? value : JSON.stringify(value);
@@ -615,14 +624,22 @@ export default (natives) => {
     if (typeof value === "symbol") return value.toString();
     if (typeof value === "function") return `[Function ${value.name || "(anonymous)"}]`;
     if (typeof value !== "object" || value === null) return String(value);
-    if (value instanceof Error) return String(value);
+    // A nested error shows as text only: its stack would break up the line around it.
+    if (value instanceof Error) return ancestors.length === 0 ? showError(value) : String(value);
+    if (value instanceof Date) return Number.isNaN(value.getTime()) ? "Invalid Date" : value.toISOString();
     if (ancestors.includes(value)) return "[Circular]";
-    const isArray = Array.isArray(value);
-    if (ancestors.length === MAX_DEPTH) return isArray ? "[Array]" : "[Object]";
+    const kind = value instanceof Map ? "Map" : value instanceof Set ? "Set" : Array.isArray(value) ? "Array" : "Object";
+    if (ancestors.length === MAX_DEPTH) return `[${kind}]`;
     const inner = [...ancestors, value];
-    if (isArray) return `[${value.map((item) => show(item, inner)).join(", ")}]`;
+    const shown = (item) => show(item, inner);
+    if (kind === "Map") {
+      const entries = [...value].map(([key, item]) => `${shown(key)} => ${shown(item)}`);
+      return `Map(${value.size}) {${entries.join(", ")}}`;
+    }
+    if (kind === "Set") return `Set(${value.size}) {${[...value].map(shown).join(", ")}}`;
+    if (kind === "Array") return `[${value.map(shown).join(", ")}]`;
     return `{${Object.keys(value)
-      .map((key) => `${key}: ${show(value[key], inner)}`)
+      .map((key) => `${key}: ${shown(value[key])}`)
       .join(", ")}}`;
   };
 

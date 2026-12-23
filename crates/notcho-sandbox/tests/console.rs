@@ -6,7 +6,7 @@ mod common;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use common::{PLUGIN_ID, call, start, stopped, unlimited_cpu};
+use common::{PLUGIN_ID, call, load_of, start, start_loading, stopped, unlimited_cpu};
 use notcho_core::clock::VirtualClock;
 use notcho_core::log::{CapturedRecord, CapturingLogger, Level};
 use notcho_sandbox::QuickJsEngine;
@@ -85,7 +85,7 @@ fn arguments_are_joined_with_spaces_and_shown_readably() {
             "[]",
             "{}",
             "",
-            "TypeError: bad",
+            "TypeError: bad\n    at run (plugin.js:3:79)",
         ]
     );
 }
@@ -206,4 +206,87 @@ fn lines_dropped_before_the_sandbox_stops_are_still_summarised() {
 #[test]
 fn a_quiet_plugin_gets_no_summary() {
     assert_eq!(messages_of("console.log('once');"), ["once"]);
+}
+
+#[test]
+fn an_error_shows_with_its_stack() {
+    assert_eq!(
+        messages_of("const e = new RangeError('far');\nconsole.error('failed:', e);"),
+        ["failed: RangeError: far\n    at run (plugin.js:1:40)"]
+    );
+}
+
+#[test]
+fn an_error_without_a_readable_stack_shows_as_text() {
+    assert_eq!(
+        messages_of(
+            "const thrower = new Error('getter');
+             Object.defineProperty(thrower, 'stack', { get() { throw new Error('stack'); } });
+             const none = new Error('none');
+             Object.defineProperty(none, 'stack', { value: undefined });
+             const empty = new Error('empty');
+             Object.defineProperty(empty, 'stack', { value: '' });
+             console.log(thrower); console.log(none); console.log(empty);"
+        ),
+        ["Error: getter", "Error: none", "Error: empty"]
+    );
+}
+
+#[test]
+fn an_error_inside_a_cyclic_object_shows_as_text() {
+    assert_eq!(
+        messages_of("const o = { e: new Error('inner') }; o.self = o; console.log(o);"),
+        ["{e: Error: inner, self: [Circular]}"]
+    );
+}
+
+#[test]
+fn a_huge_stack_is_cut_at_8_kb() {
+    let messages = messages_of(
+        "const e = new Error('deep');
+         Object.defineProperty(e, 'stack', { value: '    at f (lib.js:1:1)\\n'.repeat(1000) });
+         console.error(e);",
+    );
+    assert!(messages[0].starts_with("Error: deep\n    at f (lib.js:1:1)\n"));
+    assert!(
+        messages[0].ends_with("… (13819 more bytes)"),
+        "{}",
+        &messages[0][8000..]
+    );
+}
+
+#[test]
+fn with_a_source_map_a_logged_stack_shows_the_plugins_sources() {
+    let (engine, logger, _) = engine();
+    let mut load = load_of(
+        "export default { run() { console.error(new Error('boom')); } };",
+        &[],
+    );
+    // Line 1 of the bundle came from line 3 of `src/app.tsx`.
+    load.source_map =
+        Some(r#"{"version":3,"sources":["src/app.tsx"],"mappings":"AAEA"}"#.to_owned());
+    let (sandbox, loaded, _) = start_loading(&engine, load);
+    assert_eq!(loaded, Ok(()));
+    assert_eq!(call(&*sandbox, "run"), Ok(()));
+    assert_eq!(
+        logger.records()[0].message,
+        "Error: boom\n    at run (src/app.tsx:3:1)"
+    );
+}
+
+#[test]
+fn maps_sets_and_dates_show_their_contents() {
+    assert_eq!(
+        messages_of(
+            "const cyclic = new Map(); cyclic.set('self', cyclic);
+             console.log(new Map([[1, 'a'], ['k', { x: 1 }]]), new Set([1, 's']), new Map(), new Set());
+             console.log({ when: new Date(0), never: new Date(NaN) });
+             console.log(cyclic, { a: { b: { c: { d: new Set([1]) } } } });"
+        ),
+        [
+            "Map(2) {1 => \"a\", \"k\" => {x: 1}} Set(2) {1, \"s\"} Map(0) {} Set(0) {}",
+            "{when: 1970-01-01T00:00:00.000Z, never: Invalid Date}",
+            "Map(1) {\"self\" => [Circular]} {a: {b: {c: {d: [Set]}}}}",
+        ]
+    );
 }

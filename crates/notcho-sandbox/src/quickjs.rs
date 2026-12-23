@@ -144,7 +144,7 @@ const OUT_OF_MEMORY: &str = "InternalError: out of memory";
 const THREAD_STACK: usize = STACK_LIMIT + 1536 * 1024;
 
 /// The bundle's module name, as it shows in stack traces.
-const BUNDLE: &str = "plugin.js";
+pub(crate) const BUNDLE: &str = "plugin.js";
 
 /// Runs each plugin in its own `rquickjs` runtime on its own thread.
 pub struct QuickJsEngine {

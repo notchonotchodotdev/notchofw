@@ -11,6 +11,9 @@ use notcho_core::clock::Clock;
 use notcho_core::log::{Level, Logger, Record};
 use rquickjs::{Ctx, Function, Object};
 
+use crate::quickjs::BUNDLE;
+use crate::sourcemap::SourceMap;
+
 /// Lines kept per plugin per second; the rest are counted and summarised.
 const LINES_PER_SECOND: usize = 100;
 
@@ -50,7 +53,8 @@ impl Console {
         }
     }
 
-    /// Adds `debug`, `info`, `warn` and `error` to `natives`: each logs the line it gets.
+    /// Adds `debug`, `info`, `warn` and `error` to `natives`: each logs the line it gets, with the
+    /// stack frames in it showing the plugin's own sources when it has a source map (T-610).
     pub fn install<'js>(
         self: &Rc<Self>,
         ctx: &Ctx<'js>,
@@ -63,7 +67,10 @@ impl Console {
             ("error", Level::Error),
         ] {
             let console = Rc::clone(self);
-            let log = move |line: String| console.log(level, &line);
+            let log = move |ctx: Ctx<'js>, line: String| match ctx.userdata::<SourceMap>() {
+                Some(map) => console.log(level, &map.apply(&line, BUNDLE)),
+                None => console.log(level, &line),
+            };
             natives.set(name, Function::new(ctx.clone(), log)?)?;
         }
         Ok(())
