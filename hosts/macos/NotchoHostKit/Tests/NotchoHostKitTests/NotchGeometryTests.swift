@@ -78,6 +78,14 @@ private func theNotchComesFromTheInsetAndTheAreasBesideIt(model: Fixture) {
     #expect(NotchGeometry.notch(screenSize: size, safeAreaTop: 32, auxiliaryTopLeft: area, auxiliaryTopRight: nil) == nil)
 }
 
+@Test func anInsetAsTallAsTheDisplayIsStillANotch() {
+    let notch = NotchGeometry.notch(
+        screenSize: CGSize(width: 1512, height: 982), safeAreaTop: 982,
+        auxiliaryTopLeft: CGRect(x: 0, y: 0, width: 653, height: 982),
+        auxiliaryTopRight: CGRect(x: 859, y: 0, width: 653, height: 982))
+    #expect(notch == CGRect(x: 653, y: 0, width: 206, height: 982))
+}
+
 /// Values the core would refuse (spec §6.1: a notch inside the display, finite, not empty) give
 /// the island instead.
 @Test(arguments: [

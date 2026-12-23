@@ -957,7 +957,7 @@ image.ready       { plugin, src, width, height, url }   url serves the pixels as
 
 ### 15.5 Shape and animation
 
-- The shape has concave top corners that join the screen edge and rounded bottom corners, matching the hardware notch.
+- The shape has concave top corners that join the screen edge and rounded bottom corners, matching the hardware notch. The state frame's `frame` is the shape's body: the bottom radius rounds its corners inside it (at most half its width and its whole height), and the top radius adds a concave ear outside each top corner, so the body still covers the physical notch (at most the body's height). `NotchoHostKit.NotchShape` defines it once for drawing and hit testing; hit testing is half-open like `Rect::contains`, and points exactly on an arc are inside. `ClickThrough` keeps the last pointer location and each panel's target shape and reports only the panels the pointer came onto or left.
 - Springs come from the core's state frame. Content cross-fades and scales in from the notch.
 - Target: no dropped frames at 120 Hz on ProMotion displays.
 - Reduce Motion and Increase Contrast are respected.
