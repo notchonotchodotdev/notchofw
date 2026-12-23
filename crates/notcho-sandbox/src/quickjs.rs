@@ -27,7 +27,7 @@ use crate::sourcemap::SourceMap;
 use crate::timers::{Callback, Timers};
 use crate::web;
 use notcho_core::sandbox::{
-    Answered, Done, JobError, Load, Outbound, Outbox, Sandbox, ScriptEngine,
+    Answered, Done, JobError, Load, NextDeadline, Outbound, Outbox, Sandbox, ScriptEngine,
 };
 
 /// Every intrinsic except `Eval` (no compiler, so no `eval` or `new Function`), `Performance` and
@@ -197,6 +197,8 @@ enum Message {
     Reply(RequestId, Result<Json, HostError>),
     /// Fire the timers that are due.
     Wake,
+    /// Fire the timers that are due, then answer the next deadline.
+    NextDeadline(NextDeadline),
 }
 
 impl ScriptEngine for QuickJsEngine {
@@ -240,6 +242,10 @@ impl Sandbox for QuickJsSandbox {
 
     fn wake(&self) {
         _ = self.0.send(Message::Wake);
+    }
+
+    fn next_deadline(&self, answered: NextDeadline) {
+        _ = self.0.send(Message::NextDeadline(answered));
     }
 }
 
@@ -305,6 +311,16 @@ fn turn(plugin: &mut Option<Plugin>, clock: &dyn Clock, inbox: &mpsc::Receiver<M
     let stopped = match (message, &*plugin) {
         (Message::Call(method, args, answer), Some(live)) => live.call(&method, args, answer),
         (Message::Reply(id, outcome), Some(live)) => live.reply(id, outcome),
+        // The clock may have moved since this turn began, so what fell due meanwhile runs first.
+        (Message::NextDeadline(answered), Some(live)) => {
+            let stopped = live.catch_up();
+            answered(live.timers.next_deadline().filter(|_| !stopped));
+            stopped
+        }
+        (Message::NextDeadline(answered), None) => {
+            answered(None);
+            false
+        }
         _ => false, // A wake, or a message after the plugin stopped: dropping a call answers it.
     };
     if stopped {
@@ -416,8 +432,12 @@ impl Plugin {
                     }
                 })
             })
-            // A failed load can leave host calls waiting; their JS values go while the runtime lives.
-            .inspect_err(|_| bridge.clear())?;
+            // A failed load can leave host calls waiting and timers armed; their JS values go while
+            // the runtime lives.
+            .inspect_err(|_| {
+                bridge.clear();
+                timers.clear();
+            })?;
         Ok(Self {
             definition,
             awaiting: RefCell::default(),

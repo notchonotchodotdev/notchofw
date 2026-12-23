@@ -454,12 +454,17 @@ fn host_calls_are_refused_until_the_services_exist() {
 
 #[test]
 fn a_sandbox_that_crashes_while_settling_ends_the_wait() {
-    // Load, onLoad, then the settle call crashes.
-    let fake = FakeEngine::new([Ok(Json::Null), Ok(Json::Null), Err(JobError::Panicked)]);
-    let ran = run_with(&[load("a", "dev.notcho.fake", "")], move |_, _| {
-        Box::new(fake)
-    });
+    let bundle = r#"export default { onLoad() {
+  setTimeout(() => { globalThis.keep = "x".repeat(1e8); }, 0);
+} };"#;
+    let ran = run(&[load("a", "dev.notcho.heavy", bundle)]);
     assert_eq!(ran.types(), ["plugin.loaded", "plugin.error", "dev.load"]);
+    assert!(
+        ran.of("plugin.error")[0]["payload"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("out of memory")
+    );
 }
 
 #[test]
@@ -1467,4 +1472,30 @@ fn a_seed_for_a_plugin_without_storage_is_not_handed_over() {
     ]);
     assert_eq!(ran.out[1]["payload"]["code"], "invalid-payload");
     assert_eq!(logged(&ran), ["null"]);
+}
+
+#[test]
+fn a_chain_of_quiet_zero_ms_timers_runs_before_the_answer() {
+    let bundle = r#"let host; let left = 50;
+const step = () => {
+  left -= 1;
+  if (left > 0) return setTimeout(step, 0);
+  host.render({ revision: 1, slots: { expanded: { type: "Text", props: { value: "late" } } } });
+};
+export default { onLoad(h) { host = h; setTimeout(step, 0); } };"#;
+    let ran = run(&[load("a", "dev.notcho.chain", bundle)]);
+    assert_eq!(ran.types(), ["plugin.loaded", "render.frame", "dev.load"]);
+}
+
+#[test]
+fn a_long_advance_steps_from_deadline_to_deadline() {
+    let bundle = r#"export default { onLoad() {
+  setInterval(() => console.log("minute"), 60_000);
+} };"#;
+    let ran = run(&[
+        load("a", "dev.notcho.minutes", bundle),
+        advance("1", 3_600_000),
+    ]);
+    assert_eq!(logged(&ran).len(), 60);
+    assert_eq!(ran.out.last().unwrap()["id"], "1");
 }

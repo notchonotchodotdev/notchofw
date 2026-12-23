@@ -9,7 +9,9 @@ use notcho_protocol::bridge::HostError;
 use notcho_protocol::event::RequestId;
 use serde_json::Value as Json;
 
-use super::{Answered, Done, JobError, Load, Outbound, Outbox, Sandbox, ScriptEngine};
+use super::{
+    Answered, Done, JobError, Load, NextDeadline, Outbound, Outbox, Sandbox, ScriptEngine,
+};
 
 /// A job the fake was given, in order across all its sandboxes.
 #[derive(Debug, Clone, PartialEq)]
@@ -22,6 +24,8 @@ pub enum FakeJob {
     Reply(RequestId, Result<Json, HostError>),
     /// A sandbox was woken.
     Wake,
+    /// A sandbox was asked for its next timer deadline. The fake has no timers: it answers `None`.
+    NextDeadline,
 }
 
 #[derive(Default)]
@@ -108,6 +112,11 @@ impl Sandbox for FakeSandbox {
 
     fn wake(&self) {
         self.engine.record(FakeJob::Wake);
+    }
+
+    fn next_deadline(&self, answered: NextDeadline) {
+        self.engine.record(FakeJob::NextDeadline);
+        answered(None);
     }
 }
 

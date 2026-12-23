@@ -21,6 +21,10 @@ pub type Done = Box<dyn FnOnce(Result<(), JobError>) + Send>;
 /// what its promise resolved to once it settles (`null` for `undefined`).
 pub type Answered = Box<dyn FnOnce(Result<Json, JobError>) + Send>;
 
+/// Receives, once, on the sandbox's thread, the earliest deadline of the plugin's timers, in the
+/// core's monotonic time; `None` when it has none armed.
+pub type NextDeadline = Box<dyn FnOnce(Option<Duration>) + Send>;
+
 /// Receives, on the sandbox's thread, every message the plugin sends the core unasked.
 pub type Outbox = Box<dyn FnMut(Outbound) + Send>;
 
@@ -83,6 +87,14 @@ pub trait Sandbox: Send {
     /// Fires the plugin's timers that are now due. A sandbox fires them by itself, but it waits on
     /// a clock that stops while the computer sleeps, so the core calls this on did-wake (ADR 0004).
     fn wake(&self);
+
+    /// Answers with the plugin's next timer deadline, once the jobs sent before have run and the
+    /// timers due now have fired. A deadline not after now is a timer they armed for 0 ms. A host
+    /// on a virtual clock moves time to it (the test host). A sandbox with no timers of its own
+    /// keeps this default, which answers `None`.
+    fn next_deadline(&self, answered: NextDeadline) {
+        answered(None);
+    }
 }
 
 /// Why a job failed.

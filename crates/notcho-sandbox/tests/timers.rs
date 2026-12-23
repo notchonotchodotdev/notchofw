@@ -5,14 +5,15 @@
 mod common;
 
 use std::sync::Arc;
-use std::sync::mpsc::RecvTimeoutError;
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, SystemTime};
 
-use common::{call, load_job, next_failure, start, threw};
+use common::{call, load_job, next_failure, start, threw, wait};
 use notcho_core::clock::{SystemClock, VirtualClock};
 use notcho_sandbox::{
     FakeEngine, FakeJob, JobError, Outbound, QuickJsEngine, Sandbox, ThreadCpuClock,
 };
+use serde_json::Value as Json;
 
 const MS: Duration = Duration::from_millis(1);
 
@@ -390,6 +391,90 @@ fn the_default_engine_runs_timers_on_the_system_clock() {
         JobError::Threw("Error: fired".to_owned())
     );
     drop(plugin);
+}
+
+// ---- The next deadline ---------------------------------------------------------------------------
+
+/// The sandbox's next timer deadline, once the jobs before it and the timers due now have run.
+fn next_deadline(plugin: &dyn Sandbox) -> Option<Duration> {
+    let (tx, rx) = mpsc::channel();
+    plugin.next_deadline(Box::new(move |deadline| _ = tx.send(deadline)));
+    wait(&rx)
+}
+
+#[test]
+fn without_timers_there_is_no_next_deadline() {
+    let (plugin, _) = started("");
+    assert_eq!(next_deadline(&*plugin), None);
+}
+
+#[test]
+fn the_next_deadline_is_the_earliest_timer_on_the_clock() {
+    let (plugin, clock) = started(
+        "setTimeout(() => {}, 250);
+         setTimeout(() => {}, 100);",
+    );
+    clock.advance(40 * MS);
+    assert_eq!(next_deadline(&*plugin), Some(100 * MS));
+}
+
+#[test]
+fn timers_due_now_run_first_and_a_zero_ms_timer_they_arm_is_due_now() {
+    let (plugin, clock) = started(
+        "setTimeout(() => {
+           log.push('first');
+           setTimeout(() => log.push('second'), 0);
+         }, 10);",
+    );
+    clock.advance(10 * MS);
+    assert_eq!(
+        next_deadline(&*plugin),
+        Some(10 * MS),
+        "the 0 ms timer is due"
+    );
+    assert_eq!(next_deadline(&*plugin), None, "asking again ran it");
+    assert_eq!(call(&*plugin, "expect:first,second"), Ok(()));
+}
+
+#[test]
+fn an_interval_that_fires_is_next_due_a_period_later() {
+    let (plugin, clock) = started("setInterval(() => log.push('tick'), 20);");
+    clock.advance(25 * MS);
+    assert_eq!(next_deadline(&*plugin), Some(45 * MS));
+    assert_eq!(call(&*plugin, "expect:tick"), Ok(()));
+}
+
+#[test]
+fn the_next_deadline_comes_after_the_jobs_sent_before_it() {
+    let (plugin, _) = started("globalThis.onCheck = () => setTimeout(() => {}, 5);");
+    let (answered, checked) = common::answered();
+    plugin.call("check".to_owned(), Vec::new(), answered);
+    assert_eq!(next_deadline(&*plugin), Some(5 * MS));
+    assert_eq!(wait(&checked), Ok(Json::Null));
+}
+
+#[test]
+fn a_stopped_sandbox_has_no_next_deadline() {
+    let (engine, clock) = virtual_engine();
+    let (plugin, loaded, failures) = start(
+        &engine,
+        &plugin_with(
+            "setTimeout(() => { globalThis.keep = 'x'.repeat(1e8); }, 1);
+             setTimeout(() => {}, 50);",
+        ),
+    );
+    assert_eq!(loaded, Ok(()));
+    clock.advance(MS);
+    assert_eq!(next_deadline(&*plugin), None);
+    assert_eq!(next_failure(&failures), JobError::OutOfMemory);
+}
+
+#[test]
+fn a_sandbox_whose_load_failed_has_no_next_deadline() {
+    let (engine, _) = virtual_engine();
+    let (plugin, loaded, _) = start(&engine, "setTimeout(() => {}, 5); throw new Error('no');");
+    assert!(loaded.is_err());
+    assert_eq!(next_deadline(&*plugin), None);
 }
 
 // ---- The fake -------------------------------------------------------------------------------------

@@ -48,19 +48,6 @@ use crate::out::Out;
 /// The host version plugins see. Load-time `engines` checks are the core's (T-808), not run here.
 const HOST_VERSION: &str = "1.0.0";
 
-/// A method no plugin defines: the sandbox answers it `null` after the jobs queued before it, and
-/// after the timers that fell due before it ran, such as the SDK's batched render. The session
-/// settles again while the plugin sent anything meanwhile.
-// shortcut: a chain of two or more 0 ms timers that send nothing can outlast a settle (its two wakes
-// cover one); ask the sandbox whether timers are due (NOT-236).
-const SETTLE: &str = "__notchoTestHostSettle";
-
-/// How far `test.advanceTime` moves the clock between settles while plugins run: their timers are
-/// whole ms, so each fires at its own time, and what it arms counts from then.
-// shortcut: settles every ms, as the session can't see plugins' deadlines; ask the sandbox for its
-// next deadline (NOT-236) when long advances get slow.
-const TICK: Duration = Duration::from_millis(1);
-
 /// The display plugins are told they are on: a 14" MacBook Pro.
 fn default_display() -> DisplayInfo {
     serde_json::from_value(serde_json::json!({
@@ -126,10 +113,8 @@ struct Grant {
 #[derive(Debug)]
 enum Job {
     OnLoad,
-    /// A call whose effects a settle call sent right after it waits for.
+    /// A call whose effects the settle asked right after it waits for.
     Call,
-    /// A settle call, sent when the plugin had sent this many messages.
-    Settle(u64),
 }
 
 /// What the session reacts to. Plugins are named by their load's generation.
@@ -140,6 +125,8 @@ enum Input {
     Loaded(u32, Result<(), JobError>),
     Sent(u32, Outbound),
     Answered(u32, Job, Result<Json, JobError>),
+    /// A plugin's next timer deadline, asked when it had sent this many messages.
+    Settled(u32, u64, Option<Duration>),
     Log(String, Level, String),
 }
 
@@ -165,6 +152,8 @@ struct Plugin {
     trees: BTreeMap<Slot, Option<Node>>,
     /// How many messages it has sent; a settle that saw more come in meanwhile goes again.
     sent: u64,
+    /// Its next timer deadline, as of its last settle.
+    next: Option<Duration>,
     /// Its store, when it declares `storage`.
     storage: Option<Storage>,
     /// Where its `fetch` may reach.
@@ -275,6 +264,7 @@ impl<W: Write, L: Write> Session<W, L> {
                 Input::Loaded(plugin, outcome) => self.loaded(plugin, outcome),
                 Input::Sent(plugin, message) => self.sent(plugin, message),
                 Input::Answered(plugin, job, outcome) => self.answered(plugin, job, outcome),
+                Input::Settled(plugin, sent, next) => self.settled(plugin, sent, next),
                 Input::Log(plugin, level, message) => self.plugin_log(plugin, level, message),
             }
             while self.busy.is_none()
@@ -365,7 +355,12 @@ impl<W: Write, L: Write> Session<W, L> {
                     waiting: BTreeSet::new(),
                     until: Some(until),
                 });
-                self.step();
+                // Plugins reached without a wait may have armed timers since they last settled.
+                if self.running() {
+                    self.settle_all();
+                } else {
+                    self.step();
+                }
                 return Ok(());
             }
             "setDisplays" => {
@@ -442,9 +437,9 @@ impl<W: Write, L: Write> Session<W, L> {
         }
     }
 
-    /// Moves the clock on for the busy `test.advanceTime`, to the next instant something may fall
-    /// due, and lets what fell due run; answers it once the clock is there and all has settled.
-    /// Asleep, time jumps: nothing runs until `didWake`.
+    /// Moves the clock on for the busy `test.advanceTime` to the next deadline, the state
+    /// machine's or a plugin's, and lets what fell due run; answers it once the clock is there and
+    /// all has settled. Asleep, time jumps: nothing runs until `didWake`.
     fn step(&mut self) {
         let until = self
             .busy
@@ -456,24 +451,30 @@ impl<W: Write, L: Write> Session<W, L> {
             if now >= until {
                 return self.answer_busy();
             }
-            // Asleep, the machine's timers are stopped and no plugin runs.
-            let running = !self.asleep && !self.plugins.is_empty();
-            let tick = if running {
-                (now + TICK).min(until)
-            } else {
-                until
-            };
-            let next = self
-                .timers
-                .next_deadline()
-                .map_or(tick, |due| due.min(tick));
+            let running = self.running();
+            let plugins = self
+                .plugins
+                .values()
+                .filter_map(|p| p.next.filter(|_| running));
+            let next = plugins
+                .chain(self.timers.next_deadline())
+                .fold(until, Duration::min);
             self.clock.advance(next - now);
             self.fire_timers();
             if running {
-                break;
+                return self.settle_all();
             }
         }
-        let request = self.busy.as_mut().expect("checked above");
+    }
+
+    /// Whether plugins run: there are some, and the Mac is awake.
+    fn running(&self) -> bool {
+        !self.asleep && !self.plugins.is_empty()
+    }
+
+    /// Settles every plugin for the busy request.
+    fn settle_all(&mut self) {
+        let request = self.busy.as_mut().expect("a request is busy");
         request.waiting = self.plugins.keys().copied().collect();
         for &plugin in self.plugins.keys() {
             self.settle(plugin);
@@ -541,6 +542,7 @@ impl<W: Write, L: Write> Session<W, L> {
                 sandbox,
                 trees: BTreeMap::new(),
                 sent: 0,
+                next: None,
                 storage,
                 // Test-host plugins are side-loaded in developer mode, so they may reach localhost.
                 network: Scope {
@@ -850,33 +852,36 @@ impl<W: Write, L: Write> Session<W, L> {
         match (job, outcome) {
             (Job::OnLoad, Err(error)) => self.load_failed(generation, &error),
             (Job::OnLoad, Ok(_)) => self.settle(generation),
-            (Job::Settle(sent), Ok(_)) if self.plugins[&generation].sent != sent => {
-                self.settle(generation);
-            }
-            // The settle call sent after it answers the request.
+            // The settle asked after it answers the request.
             (Job::Call, Ok(_)) => {}
             (Job::Call, Err(error)) => self.plugin_error(generation, &error),
-            (Job::Settle(_), Err(error)) => {
-                self.plugin_error(generation, &error);
-                self.finish(generation);
-            }
-            (Job::Settle(_), Ok(_)) => self.finish(generation),
         }
     }
 
-    /// Waits for the plugin to settle, for the busy request. Only requests send settle calls, one
-    /// at a time per plugin, so their answers always belong to the busy request.
+    /// Waits for the plugin to settle, for the busy request: its queued jobs run, then the timers
+    /// due now. Only requests settle plugins, one settle at a time per plugin, so its answer always
+    /// belongs to the busy request.
     fn settle(&self, generation: u32) {
         let plugin = &self.plugins[&generation];
-        let job = Job::Settle(plugin.sent);
-        // A sandbox waiting for a message checked its timers before the clock last moved: the
-        // first wake runs those due now, the second what they armed for 0 ms, such as the SDK's
-        // batched render after a timer set state.
-        plugin.sandbox.wake();
-        plugin.sandbox.wake();
-        plugin
-            .sandbox
-            .call(SETTLE.to_owned(), Vec::new(), self.answer(generation, job));
+        let (inputs, sent) = (self.inputs.clone(), plugin.sent);
+        plugin.sandbox.next_deadline(Box::new(move |next| {
+            _ = inputs.send(Input::Settled(generation, sent, next));
+        }));
+    }
+
+    /// The plugin answered a settle. It settles again while it sent anything meanwhile, or a timer
+    /// is due now, such as the SDK's batched render after a timer set state.
+    fn settled(&mut self, generation: u32, sent: u64, next: Option<Duration>) {
+        let now = self.clock.monotonic();
+        let plugin = self
+            .plugins
+            .get_mut(&generation)
+            .expect("only loaded plugins settle, and they stay");
+        if plugin.sent != sent || next.is_some_and(|due| due <= now) {
+            return self.settle(generation);
+        }
+        plugin.next = next;
+        self.finish(generation);
     }
 
     /// `generation` has settled: once nothing else the busy request waits on is left, it is

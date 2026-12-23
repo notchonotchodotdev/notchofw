@@ -15,7 +15,7 @@ mod web;
 pub use cpu::{CpuClock, ThreadCpuClock};
 // The port lives in the core, which owns it (spec §3.2); re-exported so users of this crate see one API.
 pub use notcho_core::sandbox::{
-    Answered, Done, FakeEngine, FakeJob, JobError, Load, Outbound, Outbox, Sandbox, ScriptEngine,
-    Strikes,
+    Answered, Done, FakeEngine, FakeJob, JobError, Load, NextDeadline, Outbound, Outbox, Sandbox,
+    ScriptEngine, Strikes,
 };
 pub use quickjs::QuickJsEngine;
