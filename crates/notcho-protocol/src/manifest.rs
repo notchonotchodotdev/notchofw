@@ -205,15 +205,18 @@ impl Manifest {
                     format!("`{}` is not a semver version such as 1.0.0", raw.version),
                 )
             })?;
-        let engines = Range::parse(&raw.engines.notcho).map_err(|_| {
-            error(
-                "engines.notcho",
-                format!(
-                    "`{}` is not a semver range such as ^1.0.0",
-                    raw.engines.notcho
-                ),
-            )
-        })?;
+        let engines = Some(&raw.engines.notcho)
+            .filter(|range| is_npm_range(range))
+            .and_then(|range| Range::parse(range).ok())
+            .ok_or_else(|| {
+                error(
+                    "engines.notcho",
+                    format!(
+                        "`{}` is not a semver range such as ^1.0.0",
+                        raw.engines.notcho
+                    ),
+                )
+            })?;
         for (i, p) in raw.permissions.iter().enumerate() {
             if raw.permissions[..i].contains(p) {
                 return Err(error(
@@ -327,6 +330,52 @@ impl Manifest {
             ..self
         }
     }
+}
+
+const RANGE_OPERATORS: [&str; 8] = ["<=", ">=", "~>", "<", ">", "=", "~", "^"];
+
+/// Whether `range` is npm range syntax (§12.2). nodejs-semver alone also takes trailing words,
+/// leading zeros and a dangling operator or hyphen, which `notcho validate` refuses.
+fn is_npm_range(range: &str) -> bool {
+    range.split("||").all(|set| {
+        // npm allows a space between an operator and its version: `>= 1.0.0`.
+        let mut glued = String::new();
+        for c in set.chars() {
+            if !(c.is_whitespace() && glued.ends_with(['<', '>', '=', '~', '^'])) {
+                glued.push(c);
+            }
+        }
+        match glued.split_whitespace().collect::<Vec<_>>()[..] {
+            [low, "-", high] => is_partial(low) && is_partial(high),
+            ref comparators => comparators.iter().all(|c| {
+                let operator = RANGE_OPERATORS.iter().find(|op| c.starts_with(*op));
+                is_partial(&c[operator.map_or(0, |op| op.len())..])
+            }),
+        }
+    })
+}
+
+/// `1`, `1.x` or `1.2.3-beta.1+build`, optionally after a `v`. Only what nodejs-semver lets
+/// through is checked here: a number with a leading zero, or no number at all.
+fn is_partial(partial: &str) -> bool {
+    let partial = partial.strip_prefix('v').unwrap_or(partial);
+    let (core, qualifier) = partial
+        .find(['-', '+'])
+        .map_or((partial, ""), |i| partial.split_at(i));
+    let pre = qualifier.split_once('+').map_or(qualifier, |(pre, _)| pre);
+    core.split('.')
+        .all(|part| matches!(part, "x" | "X" | "*") || is_number(part))
+        && pre.strip_prefix('-').is_none_or(|pre| {
+            pre.split('.')
+                .all(|id| is_number(id) || id.chars().any(|c| !c.is_ascii_digit()))
+        })
+}
+
+/// `0` or a number without a leading zero.
+fn is_number(text: &str) -> bool {
+    !text.is_empty()
+        && text.chars().all(|c| c.is_ascii_digit())
+        && (text == "0" || !text.starts_with('0'))
 }
 
 fn check_id(id: &str) -> Result<(), ManifestError> {
