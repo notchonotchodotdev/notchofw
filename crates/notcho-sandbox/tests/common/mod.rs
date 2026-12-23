@@ -24,6 +24,7 @@ pub fn load_of(bundle: &str, declared: &[Permission]) -> Load {
         plugin: PLUGIN_ID.to_owned(),
         bundle: bundle.to_owned(),
         declared: declared.to_vec(),
+        source_map: None,
     }
 }
 
@@ -73,8 +74,7 @@ pub fn start(
     start_declaring(engine, bundle, &[])
 }
 
-/// Starts a sandbox with `bundle` and `declared` permissions and waits for the load outcome. The
-/// receiver gets what the plugin sends, and disconnects when the sandbox stops.
+/// Starts a sandbox with `bundle` and `declared` permissions and waits for the load outcome.
 pub fn start_declaring(
     engine: &dyn ScriptEngine,
     bundle: &str,
@@ -84,11 +84,24 @@ pub fn start_declaring(
     Result<(), JobError>,
     mpsc::Receiver<Outbound>,
 ) {
+    start_loading(engine, load_of(bundle, declared))
+}
+
+/// Starts a sandbox with `load` and waits for the load outcome. The receiver gets what the plugin
+/// sends, and disconnects when the sandbox stops.
+pub fn start_loading(
+    engine: &dyn ScriptEngine,
+    load: Load,
+) -> (
+    Box<dyn Sandbox>,
+    Result<(), JobError>,
+    mpsc::Receiver<Outbound>,
+) {
     let (done, rx) = answer();
     let (tx, sent) = mpsc::channel();
     // The test may stop listening first; what the plugin sends then has nowhere to go.
     let outbox: Outbox = Box::new(move |message| _ = tx.send(message));
-    let sandbox = engine.start(load_of(bundle, declared), done, outbox);
+    let sandbox = engine.start(load, done, outbox);
     (sandbox, wait(&rx), sent)
 }
 
@@ -107,11 +120,24 @@ pub fn next_sent(sent: &mpsc::Receiver<Outbound>) -> Outbound {
         .expect("the sandbox sends a message")
 }
 
-/// The next message on `sent`, which must be a failure.
+/// The next message on `sent`, which must be a failure, without the stack of a [`JobError::Threw`].
 pub fn next_failure(sent: &mpsc::Receiver<Outbound>) -> JobError {
     match next_sent(sent) {
-        Outbound::Failed(error) => error,
+        Outbound::Failed(error) => without_stack(error),
         other => panic!("want a failure, got {other:?}"),
+    }
+}
+
+/// `error`, without the stack a [`JobError::Threw`] has on the lines after its message.
+pub fn without_stack(error: JobError) -> JobError {
+    match error {
+        JobError::Threw(text) => JobError::Threw(
+            text.split("\n    at ")
+                .next()
+                .unwrap_or_default()
+                .to_owned(),
+        ),
+        other => other,
     }
 }
 
@@ -127,8 +153,13 @@ pub fn call(sandbox: &dyn Sandbox, method: &str) -> Result<(), JobError> {
     call_with(sandbox, method, Vec::new()).map(drop)
 }
 
-/// The `Threw` message, or a panic naming what came instead.
+/// The `Threw` message, without its stack, or a panic naming what came instead.
 pub fn threw<T: std::fmt::Debug>(outcome: Result<T, JobError>) -> String {
+    threw_in_full(outcome.map_err(without_stack))
+}
+
+/// The `Threw` message with its stack, or a panic naming what came instead.
+pub fn threw_in_full<T: std::fmt::Debug>(outcome: Result<T, JobError>) -> String {
     match outcome {
         Err(JobError::Threw(message)) => message,
         other => panic!("want Threw, got {other:?}"),

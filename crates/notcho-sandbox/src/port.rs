@@ -48,6 +48,9 @@ pub struct Load {
     pub bundle: String,
     /// The permissions the manifest lists: a host call needing anything else throws at once.
     pub declared: Vec<Permission>,
+    /// The bundle's source map, which development builds ship: stacks then show the plugin's own
+    /// sources. A malformed one is ignored.
+    pub source_map: Option<String>,
 }
 
 /// Starts plugin sandboxes. Each one runs on its own thread with its own heap (spec §5.1).

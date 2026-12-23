@@ -25,6 +25,7 @@ use crate::port::{
     Answered, Done, HostError, JobError, Load, Outbound, Outbox, Sandbox, ScriptEngine,
 };
 use crate::rejections::Rejections;
+use crate::sourcemap::SourceMap;
 use crate::timers::{Callback, Timers};
 use crate::web;
 
@@ -371,10 +372,14 @@ impl Plugin {
         })));
         // Declared after the runtime, so its JS values are released first on every way out.
         let rejections = Rejections::track(&runtime);
-        let web = compile(&runtime, web::NAME, web::SOURCE)?;
-        let bytecode = compile(&runtime, BUNDLE, &load.bundle)?;
         let context =
             Context::custom::<SandboxIntrinsics>(&runtime).map_err(|_| JobError::OutOfMemory)?;
+        if let Some(map) = load.source_map.as_deref().and_then(SourceMap::parse) {
+            // Nothing borrows the runtime's userdata yet, so storing it can't fail.
+            context.with(|ctx| _ = ctx.store_userdata(map));
+        }
+        let web = compile(&runtime, web::NAME, web::SOURCE)?;
+        let bytecode = compile(&runtime, BUNDLE, &load.bundle)?;
         let console = Rc::new(Console::new(load.plugin, logger, Arc::clone(&clock)));
         let timers = Rc::new(Timers::new(clock));
         let definition = context.with(|ctx| {
@@ -431,9 +436,12 @@ impl Plugin {
     }
 
     /// Reports each promise rejected with no handler since the last report as a failed job.
-    /// Showing a reason can run plugin code, so that's a job of its own.
+    /// Showing a reason can run plugin code, so that's a job of its own; without any, no job runs.
     fn report_unhandled(&self) {
         let reasons = self.rejections.take();
+        if reasons.is_empty() {
+            return;
+        }
         let shown = self.budget.run(|| {
             self.context.with(|ctx| {
                 Ok(reasons
@@ -699,14 +707,19 @@ fn failure(exception: &Value<'_>) -> JobError {
     if exception.is_null() {
         return JobError::OutOfMemory;
     }
-    match describe(exception) {
+    match text_of(exception) {
         text if text == OUT_OF_MEMORY => JobError::OutOfMemory,
-        text => JobError::Threw(text),
+        text => JobError::Threw(with_stack(text, exception)),
     }
 }
 
-/// The exception as `String(value)` would show it.
+/// A thrown value as `String(value)` shows it, then its stack, if it has one.
 fn describe(value: &Value<'_>) -> String {
+    with_stack(text_of(value), value)
+}
+
+/// The value as `String(value)` would show it.
+fn text_of(value: &Value<'_>) -> String {
     Coerced::<String>::from_js(value.ctx(), value.clone()).map_or_else(
         |_| {
             value.ctx().catch(); // toString threw; drop that too.
@@ -714,4 +727,28 @@ fn describe(value: &Value<'_>) -> String {
         },
         |text| text.0,
     )
+}
+
+/// `text`, then the stack of `value` on the lines after it, if it has one as text. The stack shows
+/// the plugin's own sources when it has a source map (T-610).
+fn with_stack(text: String, value: &Value<'_>) -> String {
+    let ctx = value.ctx();
+    let Some(error) = value.as_object() else {
+        return text;
+    };
+    let Ok(stack) = error.get::<_, Value>("stack") else {
+        ctx.catch(); // The plugin's own `stack` getter threw; drop that.
+        return text;
+    };
+    let Some(stack) = stack.as_string().and_then(|stack| stack.to_string().ok()) else {
+        return text;
+    };
+    let stack = stack.trim_end();
+    if stack.is_empty() {
+        return text;
+    }
+    match ctx.userdata::<SourceMap>() {
+        Some(map) => format!("{text}\n{}", map.apply(stack, BUNDLE)),
+        None => format!("{text}\n{stack}"),
+    }
 }

@@ -10,6 +10,7 @@ mod fake;
 mod port;
 mod quickjs;
 mod rejections;
+mod sourcemap;
 mod timers;
 mod web;
 

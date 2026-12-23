@@ -6,7 +6,10 @@ mod common;
 use std::sync::mpsc::RecvTimeoutError;
 use std::time::Duration;
 
-use common::{answered, call, call_with, load_job, next_sent, start, start_declaring, threw, wait};
+use common::{
+    answered, call, call_with, load_job, next_failure, next_sent, start, start_declaring, threw,
+    wait,
+};
 use notcho_protocol::event::RequestId;
 use notcho_protocol::permission::Permission;
 use notcho_sandbox::{FakeEngine, FakeJob, HostError, JobError, Outbound, QuickJsEngine};
@@ -310,8 +313,8 @@ fn a_reply_whose_continuation_throws_is_reported() {
     };
     sandbox.reply(id, Ok(Json::Null));
     assert_eq!(
-        next_sent(&sent),
-        Outbound::Failed(JobError::Threw("Error: then".to_owned()))
+        next_failure(&sent),
+        JobError::Threw("Error: then".to_owned())
     );
 }
 

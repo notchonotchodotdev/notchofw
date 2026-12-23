@@ -6,18 +6,26 @@ mod common;
 use std::sync::Arc;
 use std::sync::mpsc;
 
-use common::{answered, call, call_with, next_failure, next_sent, start, stopped, threw, wait};
+use common::{
+    answered, call, call_with, next_failure, next_sent, start, stopped, threw, wait, without_stack,
+};
 use notcho_core::log::{Logger, Record};
 use notcho_sandbox::{JobError, Outbound, QuickJsEngine, ThreadCpuClock};
 use serde_json::{Value as Json, json};
 
-/// What a sandbox sent until it stopped, after the test dropped it.
+/// What a sandbox sent until it stopped, after the test dropped it, without stacks.
 fn sent_after_drop(
     sandbox: Box<dyn notcho_sandbox::Sandbox>,
     sent: &mpsc::Receiver<Outbound>,
 ) -> Vec<Outbound> {
     drop(sandbox);
     stopped(sent)
+        .into_iter()
+        .map(|message| match message {
+            Outbound::Failed(error) => Outbound::Failed(without_stack(error)),
+            other => other,
+        })
+        .collect()
 }
 
 // ---- Throws -------------------------------------------------------------------------------------
@@ -111,7 +119,7 @@ fn run(bundle: &str) -> (Result<Json, JobError>, Vec<Outbound>) {
     let engine = QuickJsEngine::new();
     let (sandbox, loaded, sent) = start(&engine, bundle);
     assert_eq!(loaded, Ok(()));
-    let answer = call_with(&*sandbox, "run", vec![]);
+    let answer = call_with(&*sandbox, "run", vec![]).map_err(without_stack);
     (answer, sent_after_drop(sandbox, &sent))
 }
 

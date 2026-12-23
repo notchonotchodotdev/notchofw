@@ -607,7 +607,7 @@ export default (natives) => {
   const MAX_DEPTH = 4;
 
   // shortcut: Map, Set, Date and the like show their own enumerable properties (usually `{}`), and
-  // errors show without their stack; show them in full when the dev console needs it (T-610 on).
+  // errors show without their stack; T-611 (NOT-208) shows them in full.
   /** `value` as the console shows it, inside `ancestors`: strings are quoted only inside objects. */
   const show = (value, ancestors) => {
     if (typeof value === "string") return ancestors.length === 0 ? value : JSON.stringify(value);

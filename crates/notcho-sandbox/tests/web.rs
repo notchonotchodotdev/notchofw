@@ -6,9 +6,9 @@ mod common;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
-use common::{call, load};
+use common::{call, load, threw};
 use notcho_core::clock::VirtualClock;
-use notcho_sandbox::{JobError, QuickJsEngine, ThreadCpuClock};
+use notcho_sandbox::{QuickJsEngine, ThreadCpuClock};
 
 /// Assertion helpers the cases use: `eq` compares by `Object.is`, or by JSON for objects;
 /// `throws` expects `f` to throw an error named `name` and returns it.
@@ -426,10 +426,7 @@ fn a_throwing_abort_listener_is_reported_after_the_others_run() {
          };",
     );
     assert_eq!(loaded, Ok(()));
-    assert_eq!(
-        call(&*plugin, "go"),
-        Err(JobError::Threw("Error: listener".to_owned()))
-    );
+    assert_eq!(threw(call(&*plugin, "go")), "Error: listener");
     assert_eq!(call(&*plugin, "check"), Ok(()));
 }
 
