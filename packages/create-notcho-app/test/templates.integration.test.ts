@@ -12,6 +12,8 @@ import { TEMPLATES } from "../src/templates.ts";
 // packages, as `bun install` would link them once they are published (T-1210's done-when, short of the registry).
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
 const notcho = join(repo, "packages", "cli", "src", "bin.ts");
+// Run by path: on Windows the linked .bin launcher looks for Biome inside the project.
+const biome = join(repo, "node_modules", "@biomejs", "biome", "bin", "biome");
 const work = mkdtempSync(join(tmpdir(), "create notcho app "));
 afterAll(() => rmSync(work, { recursive: true, force: true }));
 
@@ -39,8 +41,9 @@ function install(project: string) {
   ]) {
     symlinkSync(join(repo, "packages", folder as string), join(modules, "@notcho", name as string), "junction");
   }
-  symlinkSync(join(repo, "node_modules", "typescript"), join(modules, "typescript"), "junction");
-  symlinkSync(join(repo, "node_modules", ".bin"), join(modules, ".bin"), "junction");
+  for (const name of ["typescript", ".bin"]) {
+    symlinkSync(join(repo, "node_modules", name), join(modules, name), "junction");
+  }
 }
 
 describe("create-notcho-app's templates (spec §18)", () => {
@@ -55,7 +58,7 @@ describe("create-notcho-app's templates (spec §18)", () => {
       expect(build.code, build.output).toBe(0);
       expect(existsSync(join(project, ".notcho", "es2023.d.ts"))).toBe(true);
 
-      const lint = run("bun", ["x", "biome", "check", "."], project);
+      const lint = run("bun", [biome, "check", "."], project);
       expect(lint.code, lint.output).toBe(0);
 
       const test = run("bun", [notcho, "test"], project);
