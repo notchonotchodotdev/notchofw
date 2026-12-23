@@ -764,3 +764,58 @@ fn an_install_completes_with_the_user_s_decision_and_starts_the_plugin() {
         "{logged:?}"
     );
 }
+
+#[test]
+fn when_the_last_page_s_plugin_stops_the_panel_moves_to_the_one_before() {
+    const C: &str = "com.example.c";
+    let mut rig = rig(
+        &[
+            (widget(A), true, &[]),
+            (widget(B), true, &[]),
+            (widget(C), true, &[]),
+        ],
+        &[],
+    );
+    rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    for (plugin, generation) in [(A, 1), (B, 2), (C, 3)] {
+        rig.render(plugin, generation, json!({ "expanded": null }));
+    }
+    rig.call(B, 2, HostApi::NotchSetExpandedSize, json!("large"));
+    rig.expand();
+    rig.key(Key::Right);
+    rig.key(Key::Right);
+    let calls = rig.from(C, 3, Outbound::Failed(JobError::OutOfMemory));
+    let [frame] = states(&calls).try_into().unwrap();
+    assert_eq!(
+        frame.frame.height(),
+        360.0,
+        "B's large page, not A's opening one"
+    );
+}
+
+#[test]
+fn a_page_that_goes_while_the_panel_collapses_hands_over_to_no_page() {
+    let mut rig = two_pages();
+    rig.expand();
+    rig.call(A, 1, HostApi::NotchCollapse, Json::Null);
+    let from = rig.jobs();
+    rig.from(A, 1, Outbound::Failed(JobError::OutOfMemory));
+    let hooks = rig.hooks_since(from);
+    assert!(!hooks.contains(&hook("onExpand", vec![])), "{hooks:?}");
+}
+
+#[test]
+fn full_screen_leaves_the_notch_when_the_user_says_so() {
+    let mut rig = rig_with(
+        &[],
+        json!({ "hideInFullScreen": false }),
+        MemoryPluginFiles::default(),
+        [],
+    );
+    let full = SystemEvent::FullScreenChanged {
+        display: id(),
+        on: true,
+    };
+    let calls = rig.send(HostEvent::System(full));
+    assert!(states(&calls).is_empty(), "{calls:?}");
+}
