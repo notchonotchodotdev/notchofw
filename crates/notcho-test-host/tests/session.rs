@@ -1,0 +1,626 @@
+//! The test host's session (T-1001): §14.2 envelopes over a byte stream, with plugins running in
+//! the real sandbox on a virtual clock.
+
+use std::io::Cursor;
+use std::sync::Arc;
+use std::time::UNIX_EPOCH;
+
+use notcho_core::clock::VirtualClock;
+use notcho_core::log::Logger;
+use notcho_protocol::wire::WireError;
+use notcho_sandbox::{FakeEngine, JobError, QuickJsEngine, ScriptEngine, ThreadCpuClock};
+use notcho_test_host::serve;
+use serde_json::{Value as Json, json};
+
+fn quickjs(logger: Arc<dyn Logger>) -> Box<dyn ScriptEngine> {
+    let clock = Arc::new(VirtualClock::new(UNIX_EPOCH));
+    Box::new(QuickJsEngine::with_clocks(Arc::new(ThreadCpuClock), clock).with_logger(logger))
+}
+
+/// What a session wrote back, its outcome, and what it logged.
+struct Ran {
+    out: Vec<Json>,
+    outcome: Result<(), WireError>,
+    log: String,
+}
+
+impl Ran {
+    /// The messages of type `kind`, in order.
+    fn of(&self, kind: &str) -> Vec<&Json> {
+        self.out.iter().filter(|m| m["type"] == kind).collect()
+    }
+
+    fn types(&self) -> Vec<&str> {
+        self.out
+            .iter()
+            .map(|m| m["type"].as_str().unwrap_or("?"))
+            .collect()
+    }
+}
+
+/// Runs a session on `messages`, one per line, then the end of input.
+fn run_with(
+    messages: &[Json],
+    engine: impl FnOnce(Arc<dyn Logger>) -> Box<dyn ScriptEngine>,
+) -> Ran {
+    let input: String = messages.iter().map(|m| format!("{m}\n")).collect();
+    run_text(&input, engine)
+}
+
+fn run_text(input: &str, engine: impl FnOnce(Arc<dyn Logger>) -> Box<dyn ScriptEngine>) -> Ran {
+    let mut out = Vec::new();
+    let mut log = Vec::new();
+    let outcome = serve(Cursor::new(input.to_owned()), &mut out, &mut log, engine);
+    let out = String::from_utf8(out).expect("UTF-8 out");
+    Ran {
+        out: out
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("each line is JSON"))
+            .collect(),
+        outcome,
+        log: String::from_utf8(log).expect("UTF-8 log"),
+    }
+}
+
+fn run(messages: &[Json]) -> Ran {
+    run_with(messages, quickjs)
+}
+
+fn manifest(id: &str, permissions: &[&str]) -> Json {
+    json!({
+        "schemaVersion": 1,
+        "id": id,
+        "name": "Test",
+        "version": "1.2.3",
+        "category": "widget",
+        "presentation": "on-demand",
+        "engines": { "notcho": "^1.0.0" },
+        "permissions": permissions,
+    })
+}
+
+fn load(id: &str, plugin: &str, bundle: &str) -> Json {
+    json!({ "v": 1, "id": id, "type": "dev.load", "payload": { "manifest": manifest(plugin, &[]), "bundle": bundle } })
+}
+
+/// A plugin with one button labelled with its press count; pressing it re-renders after a 0 ms
+/// timer, as the SDK batches renders.
+const COUNTER: &str = r#"
+let host;
+let presses = 0;
+const frame = (revision) => ({
+  revision,
+  slots: { expanded: { type: "Button", props: { label: `pressed ${presses}` }, handlers: { onPress: `${host.generation}.${revision}` } } },
+});
+export default {
+  onLoad(h) { host = h; host.render(frame(1)); },
+  dispatch(event) {
+    if (event.handler !== `${host.generation}.${event.revision}`) return false;
+    presses += 1;
+    setTimeout(() => host.render(frame(event.revision + 1)), 0);
+    return true;
+  },
+};
+"#;
+
+fn press(id: Option<&str>, revision: u64, handler: &str) -> Json {
+    let mut message = json!({ "v": 1, "type": "host.event", "payload": { "type": "uiEvent", "value": { "revision": revision, "handler": handler } } });
+    if let Some(id) = id {
+        message["id"] = json!(id);
+    }
+    message
+}
+
+fn label(frame: &Json) -> &Json {
+    &frame["payload"]["slots"]["expanded"]["props"]["label"]
+}
+
+#[test]
+fn hello_answers_with_the_versions_spoken() {
+    let ran = run(&[json!({ "v": 1, "type": "hello", "payload": { "versions": [3, 1] } })]);
+    assert_eq!(
+        ran.out,
+        [json!({ "v": 1, "type": "hello", "payload": { "versions": [1] } })]
+    );
+    assert_eq!(ran.outcome, Ok(()));
+}
+
+#[test]
+fn hello_without_a_common_version_closes_with_an_error() {
+    let ran = run(&[
+        json!({ "v": 1, "type": "hello", "payload": { "versions": [7] } }),
+        json!({ "v": 1, "type": "hello", "payload": { "versions": [1] } }),
+    ]);
+    assert_eq!(ran.types(), ["error"]);
+    assert_eq!(ran.out[0]["payload"]["code"], "no-common-version");
+    assert!(matches!(
+        ran.outcome,
+        Err(WireError::NoCommonVersion { .. })
+    ));
+}
+
+#[test]
+fn a_hello_without_versions_is_an_invalid_payload() {
+    let ran = run(&[json!({ "v": 1, "type": "hello", "payload": {} })]);
+    assert_eq!(ran.out[0]["payload"]["code"], "invalid-payload");
+    assert_eq!(ran.outcome, Ok(()));
+}
+
+#[test]
+fn a_malformed_message_closes_the_connection_with_an_error() {
+    let ran = run_text(
+        "{not json\n{\"v\":1,\"type\":\"hello\",\"payload\":{\"versions\":[1]}}\n",
+        quickjs,
+    );
+    assert_eq!(ran.types(), ["error"]);
+    assert_eq!(ran.out[0]["payload"]["code"], "malformed");
+    assert!(matches!(ran.outcome, Err(WireError::Malformed(_))));
+}
+
+#[test]
+fn input_that_is_not_utf8_is_malformed() {
+    let mut out = Vec::new();
+    let outcome = serve(
+        Cursor::new(vec![0xff, b'\n']),
+        &mut out,
+        Vec::new(),
+        quickjs,
+    );
+    assert!(matches!(outcome, Err(WireError::Malformed(_))));
+    assert!(String::from_utf8(out).unwrap().contains("malformed"));
+}
+
+#[test]
+fn other_bad_messages_are_answered_and_the_connection_stays_open() {
+    let ran = run(&[
+        json!({ "v": 9, "type": "hello", "payload": { "versions": [1] } }),
+        json!({ "v": 1, "type": "test.advanceTime", "payload": {} }),
+        json!({ "v": 1, "type": "hello", "payload": { "versions": [1] } }),
+    ]);
+    assert_eq!(ran.types(), ["error", "error", "hello"]);
+    assert_eq!(ran.out[0]["payload"]["code"], "unsupported-version");
+    assert_eq!(ran.out[1]["payload"]["code"], "missing-id");
+}
+
+#[test]
+fn unknown_message_types_are_logged_and_ignored() {
+    let ran = run(&[json!({ "v": 1, "type": "from.the.future", "payload": {} })]);
+    assert!(ran.out.is_empty());
+    assert!(ran.log.contains("from.the.future"), "{}", ran.log);
+}
+
+#[test]
+fn messages_a_test_host_only_sends_are_refused() {
+    let ran = run(&[json!({ "v": 1, "type": "render.frame", "payload": {} })]);
+    assert_eq!(ran.out[0]["payload"]["code"], "invalid-payload");
+}
+
+#[test]
+fn a_test_command_it_does_not_know_is_answered_with_an_error() {
+    let ran = run(&[json!({ "v": 1, "id": "7", "type": "test.teleport", "payload": {} })]);
+    assert_eq!(ran.types(), ["error"]);
+    assert_eq!(ran.out[0]["payload"]["code"], "unknown-command");
+    assert_eq!(ran.out[0]["payload"]["requestId"], "7");
+}
+
+#[test]
+fn cancelling_a_finished_request_does_nothing() {
+    let ran = run(&[json!({ "v": 1, "id": "1", "type": "cancel", "payload": null })]);
+    assert!(ran.out.is_empty());
+}
+
+#[test]
+fn the_end_of_input_ends_the_session_cleanly() {
+    let ran = run(&[]);
+    assert!(ran.out.is_empty());
+    assert_eq!(ran.outcome, Ok(()));
+}
+
+#[test]
+fn the_end_of_input_ends_the_session_with_plugins_loaded() {
+    let ran = run(&[load("1", "dev.notcho.counter", COUNTER)]);
+    assert_eq!(ran.outcome, Ok(()));
+    assert_eq!(ran.types(), ["plugin.loaded", "render.frame", "dev.load"]);
+}
+
+#[test]
+fn a_load_streams_the_first_frame_then_answers() {
+    let ran = run(&[load("a", "dev.notcho.counter", COUNTER)]);
+    assert_eq!(
+        ran.of("plugin.loaded")[0]["payload"],
+        json!({ "plugin": "dev.notcho.counter", "version": "1.2.3" })
+    );
+    let frame = ran.of("render.frame")[0];
+    assert_eq!(frame["payload"]["seq"], 1);
+    assert_eq!(frame["payload"]["plugin"], "dev.notcho.counter");
+    assert_eq!(frame["payload"]["revision"], 1);
+    assert_eq!(label(frame), "pressed 0");
+    assert_eq!(
+        ran.of("dev.load")[0],
+        &json!({ "v": 1, "id": "a", "type": "dev.load", "payload": null })
+    );
+}
+
+#[test]
+fn a_plugin_gets_the_test_platform_and_its_identity() {
+    let bundle = r#"export default { onLoad(host) { console.log(`${host.platform} ${host.plugin.id} ${host.plugin.version} ${host.state} ${host.storage}`); } };"#;
+    let ran = run(&[load("a", "dev.notcho.who", bundle)]);
+    let log = ran.of("plugin.log");
+    assert_eq!(
+        log[0]["payload"],
+        json!({ "plugin": "dev.notcho.who", "level": "info", "message": "test dev.notcho.who 1.2.3 compact null" })
+    );
+}
+
+#[test]
+fn a_plugin_declaring_storage_gets_an_empty_snapshot() {
+    let bundle =
+        r#"export default { onLoad(host) { console.log(JSON.stringify(host.storage)); } };"#;
+    let message = json!({ "v": 1, "id": "a", "type": "dev.load", "payload": { "manifest": manifest("dev.notcho.kv", &["storage"]), "bundle": bundle } });
+    let ran = run(&[message]);
+    let logged = ran.of("plugin.log")[0]["payload"]["message"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    let snapshot: Json = serde_json::from_str(&logged).unwrap();
+    assert_eq!(snapshot, json!({ "values": {}, "quotaBytes": 5_242_880 }));
+}
+
+#[test]
+fn a_bundle_that_throws_is_a_plugin_error_and_a_failed_load() {
+    let ran = run(&[load("a", "dev.notcho.bad", "throw new Error('boom');")]);
+    assert_eq!(ran.types(), ["plugin.error", "error"]);
+    assert_eq!(ran.out[0]["payload"]["plugin"], "dev.notcho.bad");
+    assert!(
+        ran.out[0]["payload"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("boom")
+    );
+    assert_eq!(ran.out[1]["payload"]["code"], "load-failed");
+    assert_eq!(ran.out[1]["payload"]["requestId"], "a");
+}
+
+#[test]
+fn an_on_load_that_throws_is_a_plugin_error_and_a_failed_load() {
+    let bundle = "export default { onLoad() { throw new Error('no'); } };";
+    let ran = run(&[load("a", "dev.notcho.bad", bundle)]);
+    assert_eq!(ran.types(), ["plugin.loaded", "plugin.error", "error"]);
+    assert_eq!(ran.out[2]["payload"]["code"], "load-failed");
+}
+
+#[test]
+fn a_failed_plugin_is_gone_so_its_id_can_load_again() {
+    let ran = run(&[
+        load("a", "dev.notcho.counter", "throw 1;"),
+        load("b", "dev.notcho.counter", COUNTER),
+    ]);
+    assert_eq!(ran.of("dev.load").len(), 1);
+}
+
+#[test]
+fn an_invalid_manifest_is_an_invalid_payload() {
+    let message = json!({ "v": 1, "id": "a", "type": "dev.load", "payload": { "manifest": { "id": "nope" }, "bundle": "" } });
+    let ran = run(&[message]);
+    assert_eq!(ran.types(), ["error"]);
+    assert_eq!(ran.out[0]["payload"]["code"], "invalid-payload");
+    assert_eq!(ran.out[0]["payload"]["requestId"], "a");
+}
+
+#[test]
+fn a_load_payload_of_the_wrong_shape_is_an_invalid_payload() {
+    let ran = run(&[json!({ "v": 1, "id": "a", "type": "dev.load", "payload": { "bundle": 3 } })]);
+    assert_eq!(ran.out[0]["payload"]["code"], "invalid-payload");
+}
+
+#[test]
+fn loading_a_plugin_id_twice_is_refused() {
+    let ran = run(&[
+        load("a", "dev.notcho.counter", COUNTER),
+        load("b", "dev.notcho.counter", COUNTER),
+    ]);
+    let errors = ran.of("error");
+    assert_eq!(errors[0]["payload"]["code"], "invalid-payload");
+    assert_eq!(errors[0]["payload"]["requestId"], "b");
+}
+
+#[test]
+fn a_ui_event_runs_its_handler_and_answers_once_the_plugin_has_settled() {
+    let ran = run(&[
+        load("a", "dev.notcho.counter", COUNTER),
+        press(Some("p"), 1, "1.1"),
+    ]);
+    assert_eq!(
+        ran.types(),
+        [
+            "plugin.loaded",
+            "render.frame",
+            "dev.load",
+            "render.frame",
+            "host.event"
+        ]
+    );
+    let frames = ran.of("render.frame");
+    assert_eq!(label(frames[1]), "pressed 1");
+    assert_eq!(frames[1]["payload"]["seq"], 2);
+    assert_eq!(ran.out[4]["id"], "p");
+}
+
+#[test]
+fn a_ui_event_without_an_id_is_not_answered() {
+    let ran = run(&[
+        load("a", "dev.notcho.counter", COUNTER),
+        press(None, 1, "1.1"),
+    ]);
+    assert!(ran.of("host.event").is_empty());
+}
+
+#[test]
+fn a_ui_event_for_a_handler_nobody_rendered_is_answered_and_logged() {
+    let ran = run(&[
+        load("a", "dev.notcho.counter", COUNTER),
+        press(Some("p"), 1, "9.9"),
+    ]);
+    assert_eq!(ran.of("render.frame").len(), 1);
+    assert_eq!(ran.of("host.event").len(), 1);
+    assert!(ran.log.contains("9.9"), "{}", ran.log);
+}
+
+#[test]
+fn ui_events_go_to_the_plugin_that_rendered_the_handler() {
+    let ran = run(&[
+        load("a", "dev.notcho.first", COUNTER),
+        load("b", "dev.notcho.second", COUNTER),
+        press(Some("p"), 1, "2.1"),
+    ]);
+    let frames = ran.of("render.frame");
+    assert_eq!(frames.len(), 3);
+    assert_eq!(frames[2]["payload"]["plugin"], "dev.notcho.second");
+    assert_eq!(label(frames[2]), "pressed 1");
+}
+
+#[test]
+fn an_invalid_host_event_is_an_invalid_payload() {
+    let ran = run(&[
+        json!({ "v": 1, "type": "host.event", "payload": { "type": "uiEvent", "value": { "handler": "" } } }),
+    ]);
+    assert_eq!(ran.out[0]["payload"]["code"], "invalid-payload");
+}
+
+#[test]
+fn host_events_the_test_host_does_not_use_yet_are_answered() {
+    let ran = run(&[
+        json!({ "v": 1, "id": "f", "type": "host.event", "payload": { "type": "focus", "value": true } }),
+        json!({ "v": 1, "id": "n", "type": "host.event", "payload": { "type": "fromTheFuture" } }),
+    ]);
+    assert_eq!(ran.types(), ["host.event", "host.event"]);
+}
+
+#[test]
+fn an_invalid_frame_is_a_plugin_error_and_is_not_forwarded() {
+    let bundle = r#"export default { onLoad(host) { host.render({ revision: 1, slots: { expanded: { type: "Text", props: { value: 3 } } } }); } };"#;
+    let ran = run(&[load("a", "dev.notcho.bad", bundle)]);
+    assert_eq!(ran.types(), ["plugin.loaded", "plugin.error", "dev.load"]);
+    assert!(
+        ran.out[1]["payload"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("expanded")
+    );
+}
+
+#[test]
+fn what_a_frame_drops_is_logged_as_a_plugin_warning() {
+    let bundle = r#"export default { onLoad(host) { host.render({ revision: 1, slots: { expanded: { type: "Text", props: { value: "hi", glow: true } } } }); } };"#;
+    let ran = run(&[load("a", "dev.notcho.newer", bundle)]);
+    let warning = ran.of("plugin.log")[0];
+    assert_eq!(warning["payload"]["level"], "warn");
+    assert!(
+        warning["payload"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("glow")
+    );
+    assert_eq!(ran.of("render.frame").len(), 1);
+}
+
+#[test]
+fn a_failing_timer_is_a_plugin_error() {
+    let bundle =
+        "export default { onLoad() { setTimeout(() => { throw new Error('tick'); }, 0); } };";
+    let ran = run(&[load("a", "dev.notcho.tick", bundle)]);
+    let errors = ran.of("plugin.error");
+    assert!(
+        errors[0]["payload"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("tick")
+    );
+}
+
+#[test]
+fn host_calls_are_refused_until_the_services_exist() {
+    let bundle = r#"export default { onLoad(host) { return host.call("notch.setActive", true).catch((e) => console.log(e.name)); } };"#;
+    let ran = run(&[load("a", "dev.notcho.calls", bundle)]);
+    assert_eq!(ran.of("plugin.log")[0]["payload"]["message"], "TypeError");
+}
+
+#[test]
+fn a_sandbox_that_crashes_while_settling_ends_the_wait() {
+    // Load, onLoad, then the settle call crashes.
+    let fake = FakeEngine::new([Ok(Json::Null), Ok(Json::Null), Err(JobError::Panicked)]);
+    let ran = run_with(&[load("a", "dev.notcho.fake", "")], move |_| Box::new(fake));
+    assert_eq!(ran.types(), ["plugin.loaded", "plugin.error", "dev.load"]);
+}
+
+#[test]
+fn blank_lines_and_crlf_endings_are_accepted() {
+    let ran = run_text(
+        "\n\r\n{\"v\":1,\"type\":\"hello\",\"payload\":{\"versions\":[1]}}\r\n",
+        quickjs,
+    );
+    assert_eq!(ran.types(), ["hello"]);
+}
+
+#[test]
+fn every_job_error_reads_as_a_plugin_error() {
+    let cases = [
+        (JobError::Threw("Error: x".into()), "Error: x"),
+        (JobError::NoDefaultExport, "no default export"),
+        (JobError::NotAPluginDefinition, "isn't a plugin definition"),
+        (JobError::Unsettled, "never settled"),
+        (JobError::Interrupted, "50 ms"),
+        (JobError::OutOfMemory, "out of memory"),
+        (JobError::Panicked, "a bug in Notcho"),
+        (JobError::Crashed, "has stopped"),
+    ];
+    for (error, text) in cases {
+        let fake = FakeEngine::new([Ok(Json::Null), Err(error)]);
+        let ran = run_with(&[load("a", "dev.notcho.fake", "")], move |_| Box::new(fake));
+        let message = ran.of("plugin.error")[0]["payload"]["message"]
+            .as_str()
+            .unwrap()
+            .to_owned();
+        assert!(message.contains(text), "{message}");
+        assert!(
+            ran.of("error")[0]["payload"]["message"]
+                .as_str()
+                .unwrap()
+                .contains(text)
+        );
+    }
+}
+
+#[test]
+fn a_read_error_ends_the_input() {
+    struct Broken;
+    impl std::io::Read for Broken {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other("gone"))
+        }
+    }
+    let outcome = serve(
+        std::io::BufReader::new(Broken),
+        Vec::new(),
+        Vec::new(),
+        quickjs,
+    );
+    assert_eq!(outcome, Ok(()));
+}
+
+#[test]
+fn what_a_failed_plugin_sends_afterwards_is_dropped() {
+    let bundle = r#"export default { onLoad(host) {
+      setTimeout(() => host.render({ revision: 1, slots: { expanded: null } }), 0);
+      throw new Error("late");
+    } };"#;
+    let ran = run(&[
+        load("a", "dev.notcho.late", bundle),
+        load("b", "dev.notcho.counter", COUNTER),
+    ]);
+    let plugins: Vec<_> = ran
+        .of("render.frame")
+        .iter()
+        .map(|f| f["payload"]["plugin"].clone())
+        .collect();
+    assert_eq!(plugins, ["dev.notcho.counter"]);
+}
+
+/// Like `COUNTER`, but its handler throws.
+const THROWER: &str = r#"
+let host;
+export default {
+  onLoad(h) { host = h; host.render({ revision: 1, slots: { expanded: { type: "Button", props: { label: "x" }, handlers: { onPress: `${host.generation}.1` } } } }); },
+  dispatch() { throw new Error("handler threw"); },
+};
+"#;
+
+#[test]
+fn a_handler_that_throws_is_a_plugin_error_and_the_event_is_answered() {
+    let ran = run(&[
+        load("a", "dev.notcho.thrower", THROWER),
+        press(Some("p"), 1, "1.1"),
+    ]);
+    assert!(
+        ran.of("plugin.error")[0]["payload"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("handler threw")
+    );
+    assert_eq!(ran.of("host.event")[0]["id"], "p");
+}
+
+#[test]
+fn events_without_an_id_do_not_end_another_plugins_wait() {
+    let ran = run(&[
+        load("a", "dev.notcho.thrower", THROWER),
+        load("b", "dev.notcho.counter", COUNTER),
+        load("c", "dev.notcho.other", COUNTER),
+        press(None, 1, "1.1"),
+        press(None, 1, "3.1"),
+        press(Some("p"), 1, "2.1"),
+    ]);
+    let answer = ran
+        .out
+        .iter()
+        .position(|m| m["type"] == "host.event")
+        .unwrap();
+    // B's answer comes after B's own frame, whatever A and C did meanwhile.
+    let last_b = ran
+        .out
+        .iter()
+        .rposition(|m| m["payload"]["plugin"] == "dev.notcho.counter")
+        .unwrap();
+    assert!(last_b < answer);
+    assert_eq!(label(&ran.out[last_b]), "pressed 1");
+}
+
+#[test]
+fn handlers_are_found_anywhere_in_a_tree() {
+    let bundle = r#"
+let host;
+export default {
+  onLoad(h) { host = h; host.render({ revision: 1, slots: { expanded: { type: "Stack", props: {}, children: [
+    { type: "Text", props: { value: "title" } },
+    { type: "Button", props: { label: "deep" }, handlers: { onPress: `${host.generation}.1` } },
+  ] } } }); },
+  dispatch() { console.log("pressed deep"); return true; },
+};
+"#;
+    let ran = run(&[
+        load("a", "dev.notcho.deep", bundle),
+        press(Some("p"), 1, "1.1"),
+    ]);
+    assert_eq!(
+        ran.of("plugin.log")[0]["payload"]["message"],
+        "pressed deep"
+    );
+}
+
+#[test]
+fn an_answer_waits_for_what_replies_to_host_calls_set_off() {
+    // The call leaves from a timer after the handler, so its reply arrives after the first
+    // settle call was sent; the answer must still come after the frame the reply causes.
+    let bundle = r#"
+let host;
+const frame = (label) => ({ revision: 1, slots: { expanded: { type: "Button", props: { label }, handlers: { onPress: `${host.generation}.1` } } } });
+export default {
+  onLoad(h) { host = h; host.render(frame("idle")); },
+  dispatch() {
+    setTimeout(() => host.call("notch.setActive", true).catch((e) => host.render(frame(e.name))), 0);
+    return true;
+  },
+};
+"#;
+    let ran = run(&[
+        load("a", "dev.notcho.caller", bundle),
+        press(Some("p"), 1, "1.1"),
+    ]);
+    assert_eq!(
+        &ran.types()[3..],
+        ["render.frame", "host.event"],
+        "{:?}",
+        ran.out
+    );
+    assert_eq!(label(&ran.out[3]), "TypeError");
+}

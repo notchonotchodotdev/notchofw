@@ -1,0 +1,530 @@
+//! One connection: reads envelopes, runs plugins in sandboxes, and writes back what they send.
+//!
+//! Everything arrives on one channel, in order: lines from the input (read on a thread of their
+//! own), and each sandbox's load outcome, messages, logs and answers. Messages from one sandbox
+//! keep its order, so a call's answer comes after everything the plugin sent before it.
+
+use std::collections::{BTreeMap, VecDeque};
+use std::io::{BufRead, Write};
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
+
+use notcho_core::log::{Level, Logger, Record};
+use notcho_protocol::bridge::{
+    HostError, HostErrorName, LoadInfo, Platform, PluginIdentity, StorageSnapshot,
+};
+use notcho_protocol::component::HandlerId;
+use notcho_protocol::event::{HostEvent, UiEvent};
+use notcho_protocol::frame::{RenderFrame, Seq, Sequencer};
+use notcho_protocol::geometry::DisplayInfo;
+use notcho_protocol::manifest::Manifest;
+use notcho_protocol::permission::Permission;
+use notcho_protocol::state::PublicState;
+use notcho_protocol::tree::{Mode, Node, Slot};
+use notcho_protocol::wire::{
+    Envelope, Hello, Incoming, MessageType, PROTOCOL_VERSIONS, PluginError, PluginLoaded,
+    PluginLog, WireError, host_event, negotiate,
+};
+use notcho_sandbox::{JobError, Load, Outbound, Sandbox, ScriptEngine};
+use serde::Deserialize;
+use serde_json::{Map, Value as Json};
+
+use crate::out::Out;
+
+/// The host version plugins see. Load-time `engines` checks are the core's (T-808), not run here.
+const HOST_VERSION: &str = "1.0.0";
+
+/// A store's quota (spec §11.5).
+const STORAGE_QUOTA_BYTES: u64 = 5 * 1024 * 1024;
+
+/// A method no plugin defines: the sandbox answers it `null` after the jobs queued before it, and
+/// after the timers that fell due before it ran, such as the SDK's batched render. The session
+/// settles again while the plugin sent anything meanwhile.
+// shortcut: a chain of 0 ms timers that sends nothing for a turn can outlast a settle; ask the
+// sandbox whether timers are due if a plugin ever needs that.
+const SETTLE: &str = "__notchoTestHostSettle";
+
+/// The display plugins are told they are on: a 14" MacBook Pro.
+fn default_display() -> DisplayInfo {
+    serde_json::from_value(serde_json::json!({
+        "id": "built-in",
+        "bounds": { "x": 0, "y": 0, "width": 1512, "height": 982 },
+        "scale": 2,
+        "notch": { "x": 662, "y": 0, "width": 188, "height": 32 },
+        "menuBarHeight": 37,
+        "isBuiltin": true,
+    }))
+    .expect("a valid display")
+}
+
+/// `dev.load`: a plugin's manifest (`notcho.json`) and its bundle.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DevLoad {
+    manifest: Json,
+    bundle: String,
+    #[serde(default)]
+    source_map: Option<String>,
+}
+
+/// A sandbox job whose answer the session waits for.
+#[derive(Debug)]
+enum Job {
+    OnLoad,
+    Dispatch,
+    /// A settle call, sent when the plugin had sent this many messages.
+    Settle(u64),
+}
+
+/// What the session reacts to. Plugins are named by their load's generation.
+enum Input {
+    /// A line of input, or why it isn't text.
+    Line(Result<String, String>),
+    End,
+    Loaded(u32, Result<(), JobError>),
+    Sent(u32, Outbound),
+    Answered(u32, Job, Result<Json, JobError>),
+    Log(String, Level, String),
+}
+
+/// Sends what plugins log to the session as `plugin.log`.
+struct Forward(Sender<Input>);
+
+impl Logger for Forward {
+    fn log(&self, record: &Record<'_>) {
+        let plugin = record.plugin.unwrap_or_default().to_owned();
+        _ = self
+            .0
+            .send(Input::Log(plugin, record.level, record.message.to_owned()));
+    }
+}
+
+/// A loaded plugin.
+struct Plugin {
+    id: String,
+    version: String,
+    sandbox: Box<dyn Sandbox>,
+    /// The last good tree of each slot it rendered.
+    trees: BTreeMap<Slot, Option<Node>>,
+    /// How many messages it has sent; a settle that saw more come in meanwhile goes again.
+    sent: u64,
+}
+
+/// The request being worked on: its id and type, and the plugin it waits on.
+struct Request {
+    id: String,
+    kind: MessageType,
+    plugin: u32,
+}
+
+pub struct Session<W, L> {
+    out: Out<W>,
+    log: L,
+    inputs: Sender<Input>,
+    engine: Box<dyn ScriptEngine>,
+    plugins: BTreeMap<u32, Plugin>,
+    generation: u32,
+    sequencer: Sequencer,
+    busy: Option<Request>,
+    /// Lines read while a request was being worked on.
+    backlog: VecDeque<Result<String, String>>,
+    ended: bool,
+}
+
+impl<W: Write, L: Write> Session<W, L> {
+    pub fn run(
+        input: impl BufRead + Send + 'static,
+        output: W,
+        log: L,
+        engine: impl FnOnce(Arc<dyn Logger>) -> Box<dyn ScriptEngine>,
+    ) -> Result<(), WireError> {
+        let (inputs, received) = mpsc::channel();
+        read_lines(input, inputs.clone());
+        let mut session = Self {
+            out: Out(output),
+            log,
+            engine: engine(Arc::new(Forward(inputs.clone()))),
+            inputs,
+            plugins: BTreeMap::new(),
+            generation: 0,
+            sequencer: Sequencer::default(),
+            busy: None,
+            backlog: VecDeque::new(),
+            ended: false,
+        };
+        session.serve(&received)
+    }
+
+    fn serve(&mut self, received: &Receiver<Input>) -> Result<(), WireError> {
+        // Whenever no request is busy, the backlog has just been worked through.
+        while !(self.ended && self.busy.is_none()) {
+            match received.recv().expect("the session holds a sender") {
+                Input::Line(line) => self.backlog.push_back(line),
+                Input::End => self.ended = true,
+                Input::Loaded(plugin, outcome) => self.loaded(plugin, outcome),
+                Input::Sent(plugin, message) => self.sent(plugin, message),
+                Input::Answered(plugin, job, outcome) => self.answered(plugin, job, outcome),
+                Input::Log(plugin, level, message) => self.plugin_log(plugin, level, message),
+            }
+            while self.busy.is_none()
+                && let Some(line) = self.backlog.pop_front()
+            {
+                self.line(line)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Handles one line; an error that closes the connection is sent, then returned.
+    fn line(&mut self, line: Result<String, String>) -> Result<(), WireError> {
+        let parsed =
+            line.map_err(WireError::Malformed)
+                .and_then(|line| match line.trim_end_matches('\r') {
+                    "" => Ok(None),
+                    text => Envelope::parse(text).map(Some),
+                });
+        let envelope = match parsed {
+            Ok(Some(Incoming::Message(envelope))) => envelope,
+            Ok(Some(Incoming::Ignored(kind))) => {
+                self.note(&format!("ignored a `{kind}` message: unknown type"));
+                return Ok(());
+            }
+            Ok(None) => return Ok(()),
+            Err(error) => {
+                self.out.error(&error, None);
+                return if error.closes_connection() {
+                    Err(error)
+                } else {
+                    Ok(())
+                };
+            }
+        };
+        let id = envelope.id.clone();
+        match self.message(envelope) {
+            Err(error) if error.closes_connection() => {
+                self.out.error(&error, id.as_deref());
+                Err(error)
+            }
+            Err(error) => {
+                self.out.error(&error, id.as_deref());
+                Ok(())
+            }
+            Ok(()) => Ok(()),
+        }
+    }
+
+    fn message(&mut self, envelope: Envelope) -> Result<(), WireError> {
+        let Envelope {
+            id, kind, payload, ..
+        } = envelope;
+        match kind {
+            MessageType::Hello => {
+                let hello: Hello = parse(payload)?;
+                negotiate(PROTOCOL_VERSIONS, &hello.versions)?;
+                let versions = PROTOCOL_VERSIONS.to_vec();
+                self.out.send("hello", id.as_deref(), Hello { versions });
+            }
+            MessageType::DevLoad => self.load(id.expect("a request has an id"), payload)?,
+            MessageType::HostEvent => self.host_event(id, payload)?,
+            MessageType::Test(command) => self.out.failed(
+                "unknown-command",
+                &format!("the test host has no `test.{command}` command"),
+                &id.expect("a request has an id"),
+            ),
+            // Requests are worked on one at a time, so none is in flight to cancel.
+            MessageType::Cancel => {}
+            other => {
+                return Err(WireError::InvalidPayload(format!(
+                    "a test host doesn't take `{}` messages",
+                    other.name()
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    fn load(&mut self, id: String, payload: Json) -> Result<(), WireError> {
+        let load: DevLoad = parse(payload)?;
+        let (manifest, _) = Manifest::parse(&load.manifest.to_string())
+            .map_err(|e| WireError::InvalidPayload(format!("manifest: {e}")))?;
+        if self.plugins.values().any(|p| p.id == manifest.id()) {
+            return Err(WireError::InvalidPayload(format!(
+                "`{}` is loaded already",
+                manifest.id()
+            )));
+        }
+        // Each load has its own generation, so handler ids never repeat across plugins or loads.
+        self.generation += 1;
+        let generation = self.generation;
+        let inputs = self.inputs.clone();
+        let outbox = self.inputs.clone();
+        let sandbox = self.engine.start(
+            Load {
+                plugin: manifest.id().to_owned(),
+                bundle: load.bundle,
+                declared: manifest.permissions().to_vec(),
+                source_map: load.source_map,
+            },
+            Box::new(move |outcome| _ = inputs.send(Input::Loaded(generation, outcome))),
+            Box::new(move |message| _ = outbox.send(Input::Sent(generation, message))),
+        );
+        let storage = manifest
+            .permissions()
+            .contains(&Permission::Storage)
+            .then(|| StorageSnapshot {
+                values: Map::new(),
+                quota_bytes: STORAGE_QUOTA_BYTES,
+            });
+        let info = LoadInfo {
+            plugin: PluginIdentity {
+                id: manifest.id().to_owned(),
+                version: manifest.version().to_string(),
+            },
+            host_version: HOST_VERSION.to_owned(),
+            platform: Platform::Test,
+            features: Vec::new(),
+            generation,
+            storage,
+            state: PublicState::Compact,
+            display: default_display(),
+        };
+        sandbox.on_load(&info, self.answer(generation, Job::OnLoad));
+        self.plugins.insert(
+            generation,
+            Plugin {
+                id: info.plugin.id,
+                version: info.plugin.version,
+                sandbox,
+                trees: BTreeMap::new(),
+                sent: 0,
+            },
+        );
+        self.busy = Some(Request {
+            id,
+            kind: MessageType::DevLoad,
+            plugin: generation,
+        });
+        Ok(())
+    }
+
+    fn host_event(&mut self, id: Option<String>, payload: Json) -> Result<(), WireError> {
+        let target = match host_event(payload)? {
+            Some(HostEvent::UiEvent(event)) => self.dispatch(event),
+            // shortcut: only UI events reach plugins yet; the rest come with T-1003 and T-1004.
+            _ => None,
+        };
+        match (id, target) {
+            (Some(id), Some(plugin)) => {
+                self.busy = Some(Request {
+                    id,
+                    kind: MessageType::HostEvent,
+                    plugin,
+                });
+            }
+            (Some(id), None) => self.out.send("host.event", Some(&id), Json::Null),
+            (None, _) => {}
+        }
+        Ok(())
+    }
+
+    /// Sends `event` to the plugin that rendered its handler; returns that plugin.
+    fn dispatch(&mut self, event: UiEvent) -> Option<u32> {
+        let found = self.plugins.iter().find(|(_, plugin)| {
+            plugin
+                .trees
+                .values()
+                .flatten()
+                .any(|tree| has_handler(tree, &event.handler))
+        });
+        let Some((&generation, plugin)) = found else {
+            self.note(&format!(
+                "no plugin rendered handler `{}`",
+                event.handler.as_str()
+            ));
+            return None;
+        };
+        let event = serde_json::to_value(&event).expect("a UI event is JSON");
+        plugin.sandbox.call(
+            "dispatch".to_owned(),
+            vec![event],
+            self.answer(generation, Job::Dispatch),
+        );
+        Some(generation)
+    }
+
+    fn loaded(&mut self, generation: u32, outcome: Result<(), JobError>) {
+        match outcome {
+            Ok(()) => {
+                let plugin = &self.plugins[&generation];
+                let loaded = PluginLoaded {
+                    plugin: plugin.id.clone(),
+                    version: plugin.version.clone(),
+                };
+                self.out.send("plugin.loaded", None, loaded);
+            }
+            Err(error) => self.load_failed(generation, &error),
+        }
+    }
+
+    fn sent(&mut self, generation: u32, message: Outbound) {
+        let Some(plugin) = self.plugins.get_mut(&generation) else {
+            return; // from a plugin whose load failed
+        };
+        plugin.sent += 1;
+        match message {
+            Outbound::Render(frame) => self.render(generation, &frame),
+            Outbound::Call { id, api, .. } => {
+                // shortcut: no services yet (M9); every call is refused until mocks (T-1005) and the core's services land.
+                let refused = HostError {
+                    name: HostErrorName::TypeError,
+                    message: format!("{} is not available in the test host yet", api.name()),
+                };
+                plugin.sandbox.reply(id, Err(refused));
+            }
+            Outbound::Failed(error) => self.plugin_error(generation, &error),
+        }
+    }
+
+    /// Validates a frame as the core does and forwards it; an invalid one is a plugin error.
+    fn render(&mut self, generation: u32, frame: &Json) {
+        let plugin = self
+            .plugins
+            .get_mut(&generation)
+            .expect("checked by caller");
+        match RenderFrame::parse(Seq::new(0), &plugin.id, &frame.to_string(), Mode::Dev) {
+            Ok((mut frame, warnings)) => {
+                frame.seq = self.sequencer.stamp();
+                plugin.trees.extend(frame.slots.clone());
+                let id = plugin.id.clone();
+                for warning in warnings {
+                    self.plugin_log(id.clone(), Level::Warn, warning);
+                }
+                self.out.send("render.frame", None, frame);
+            }
+            Err(error) => {
+                let error = PluginError {
+                    plugin: plugin.id.clone(),
+                    message: error.to_string(),
+                };
+                self.out.send("plugin.error", None, error);
+            }
+        }
+    }
+
+    fn answered(&mut self, generation: u32, job: Job, outcome: Result<Json, JobError>) {
+        if !self.plugins.contains_key(&generation) {
+            return; // the onLoad of a plugin whose bundle failed, answered as crashed
+        }
+        match (job, outcome) {
+            (Job::OnLoad, Err(error)) => self.load_failed(generation, &error),
+            (Job::OnLoad | Job::Dispatch, Ok(_)) => self.settle(generation),
+            (Job::Settle(sent), Ok(_)) if self.plugins[&generation].sent != sent => {
+                self.settle(generation);
+            }
+            (Job::Dispatch | Job::Settle(_), Err(error)) => {
+                self.plugin_error(generation, &error);
+                self.finish(generation);
+            }
+            (Job::Settle(_), Ok(_)) => self.finish(generation),
+        }
+    }
+
+    /// Waits for the plugin to settle if a request waits on it.
+    fn settle(&self, generation: u32) {
+        if self.busy.as_ref().is_some_and(|r| r.plugin == generation) {
+            let plugin = &self.plugins[&generation];
+            let job = Job::Settle(plugin.sent);
+            plugin
+                .sandbox
+                .call(SETTLE.to_owned(), Vec::new(), self.answer(generation, job));
+        }
+    }
+
+    /// Answers the request waiting on `generation`, if there is one.
+    fn finish(&mut self, generation: u32) {
+        if let Some(request) = self.busy.take_if(|r| r.plugin == generation) {
+            self.out
+                .send(&request.kind.name(), Some(&request.id), Json::Null);
+        }
+    }
+
+    /// The plugin's load failed: it is reported, dropped, and the load answered with an error.
+    fn load_failed(&mut self, generation: u32, error: &JobError) {
+        self.plugin_error(generation, error);
+        self.plugins.remove(&generation);
+        // Loads are requests, worked on one at a time, so the busy request is this load.
+        let request = self.busy.take().expect("a load is busy");
+        self.out
+            .failed("load-failed", &describe(error), &request.id);
+    }
+
+    fn plugin_error(&mut self, generation: u32, error: &JobError) {
+        let error = PluginError {
+            plugin: self.plugins[&generation].id.clone(),
+            message: describe(error),
+        };
+        self.out.send("plugin.error", None, error);
+    }
+
+    fn plugin_log(&mut self, plugin: String, level: Level, message: String) {
+        let log = PluginLog {
+            plugin,
+            level,
+            message,
+        };
+        self.out.send("plugin.log", None, log);
+    }
+
+    fn answer(&self, generation: u32, job: Job) -> notcho_sandbox::Answered {
+        let inputs = self.inputs.clone();
+        Box::new(move |outcome| _ = inputs.send(Input::Answered(generation, job, outcome)))
+    }
+
+    /// Writes a line to the session's own log.
+    fn note(&mut self, line: &str) {
+        _ = writeln!(self.log, "notcho-test-host: {line}");
+    }
+}
+
+/// Reads `input` line by line on a thread of its own, then reports its end.
+fn read_lines(input: impl BufRead + Send + 'static, inputs: Sender<Input>) {
+    thread::Builder::new()
+        .name("notcho-test-host-input".to_owned())
+        .spawn(move || {
+            for bytes in input.split(b'\n').map_while(Result::ok) {
+                let line = String::from_utf8(bytes).map_err(|e| e.to_string());
+                _ = inputs.send(Input::Line(line));
+            }
+            _ = inputs.send(Input::End);
+        })
+        .expect("the OS starts the input thread");
+}
+
+fn parse<T: for<'de> Deserialize<'de>>(payload: Json) -> Result<T, WireError> {
+    serde_json::from_value(payload).map_err(|e| WireError::InvalidPayload(e.to_string()))
+}
+
+fn has_handler(node: &Node, handler: &HandlerId) -> bool {
+    node.handlers.values().any(|h| h == handler)
+        || node
+            .children
+            .iter()
+            .any(|child| has_handler(child, handler))
+}
+
+/// A job error as a plugin error's message.
+fn describe(error: &JobError) -> String {
+    match error {
+        JobError::Threw(exception) => exception.clone(),
+        JobError::NoDefaultExport => "the bundle has no default export".to_owned(),
+        JobError::NotAPluginDefinition => {
+            "the bundle's default export isn't a plugin definition".to_owned()
+        }
+        JobError::Unsettled => "the bundle's top-level await never settled".to_owned(),
+        JobError::Interrupted => "a job ran over its 50 ms of CPU time and was stopped".to_owned(),
+        JobError::OutOfMemory => "the plugin ran out of memory (64 MB) and stopped".to_owned(),
+        JobError::Panicked => "the sandbox crashed (a bug in Notcho)".to_owned(),
+        JobError::Crashed => "the sandbox has stopped".to_owned(),
+    }
+}
