@@ -16,6 +16,15 @@
   },
   "tempDirName": ".stryker-tmp",
   "cleanTempDir": "always",
-  "ignorePatterns": ["target", "**/.build", "**/.swiftpm", "coverage", ".fixtures-tmp", "crates", "hosts"],
+  "ignorePatterns": [
+    "target",
+    "**/.build",
+    "**/.swiftpm",
+    "coverage",
+    ".fixtures-tmp",
+    "crates/**",
+    "!crates/notcho-sandbox/src/quickjs.rs",
+    "hosts"
+  ],
   "plugins": ["@stryker-mutator/vitest-runner"]
 }
