@@ -1,4 +1,5 @@
 import { isDeepStrictEqual } from "node:util";
+import type { Alert } from "./connection.ts";
 import type { Node, RenderFrame } from "./protocol.ts";
 import { describe, type Element, latest, roots, textOf, within } from "./queries.ts";
 
@@ -8,12 +9,20 @@ export interface NodeMatch {
   props?: Record<string, unknown>;
 }
 
+/** What an alert must be for `toHaveAlerted`: from this plugin, for this duration (`null`: the default). */
+export interface AlertMatch {
+  plugin?: string;
+  duration?: number | null;
+}
+
 /** The matchers' signatures, to add to your runner's `Matchers` (Bun) or `Assertion` (Vitest) interface. */
 export interface NotchoMatchers<R = unknown> {
   /** Some text or button label in the trees (or under the element) contains `text`, or matches it. */
   toContainText(text: string | RegExp): R;
   /** Some node in the trees (or under the element) has `type` and every prop given. */
   toHaveNode(node: NodeMatch): R;
+  /** Some plugin asked to alert (`notch.expand`), shown or not, matching what is given. Takes what `render()` returned. */
+  toHaveAlerted(alert?: AlertMatch): R;
 }
 
 interface MatcherResult {
@@ -62,7 +71,31 @@ export const matchers = {
       },
     };
   },
+
+  toHaveAlerted(received: unknown, expected: AlertMatch = {}): MatcherResult {
+    if (typeof received !== "object" || received === null || !("alerts" in received)) {
+      throw new TypeError("toHaveAlerted takes what render() returned.");
+    }
+    const alerts = received.alerts as Alert[];
+    const { plugin, duration } = expected;
+    const match = alerts.find((a) => (plugin === undefined || a.plugin === plugin) && (duration === undefined || a.duration === duration));
+    const from = plugin === undefined ? "" : ` from ${plugin}`;
+    const what = `alert${from}${duration === undefined ? "" : ` of ${lasting(duration)}`}`;
+    const asked =
+      alerts.length === 0
+        ? "No plugin asked to alert."
+        : `Alerts asked for:\n${alerts.map((a) => `  ${a.plugin}, ${lasting(a.duration)}`).join("\n")}`;
+    return {
+      pass: match !== undefined,
+      message: () =>
+        match
+          ? `Expected no ${what}, but ${match.plugin} asked for one (${lasting(match.duration)}).`
+          : `No ${what} was asked for.\n${asked}`,
+    };
+  },
 };
+
+const lasting = (duration: number | null) => (duration === null ? "the default duration" : `${duration} ms`);
 
 const props = (node: Node) => node.props as Record<string, unknown>;
 

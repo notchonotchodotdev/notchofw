@@ -1777,3 +1777,49 @@ fn an_on_load_still_waiting_when_its_load_settles_fails_later_as_a_plugin_error(
     assert!(error.contains("late"), "{error}");
     assert_eq!(ran.out.last().unwrap()["type"], "test.advanceTime");
 }
+
+/// What each `test.alert` the session sent carried.
+fn alerts(ran: &Ran) -> Vec<Json> {
+    ran.of("test.alert")
+        .iter()
+        .map(|m| m["payload"].clone())
+        .collect()
+}
+
+#[test]
+fn an_alert_a_plugin_asks_for_reaches_the_test_even_when_refused() {
+    let ask = r#"return host.call("notch.expand", { duration: 1000 }).catch((e) => console.log(e.name));"#;
+    let ran = run(&[load_as(
+        "a",
+        "dev.notcho.alarm",
+        "alert",
+        "on-demand",
+        &staged(PAGE, ask),
+    )]);
+    assert_eq!(logs_of(&ran, "dev.notcho.alarm"), ["PermissionDeniedError"]);
+    assert_eq!(
+        alerts(&ran),
+        [json!({ "plugin": "dev.notcho.alarm", "duration": 1000 })]
+    );
+}
+
+#[test]
+fn an_alert_that_waited_out_its_60_s_behind_the_open_panel_was_still_asked_for() {
+    let bundle = r#"let host;
+export default {
+  onLoad(h) { host = h; host.render({ revision: 1, slots: { expanded: { type: "Button", props: { label: "go" }, handlers: { onPress: `${host.generation}.1` } } } }); },
+  dispatch() { host.call("notch.expand", {}).then((shown) => console.log(`shown ${shown}`)); return true; },
+};"#;
+    let ran = run(&[
+        grant("dev.notcho.alarm", &["notch.alert"]),
+        load_as("a", "dev.notcho.alarm", "alert", "on-demand", bundle),
+        hotkey("1"),
+        press(Some("p"), 1, "1.1"),
+        advance("t", 60_000),
+    ]);
+    assert_eq!(logs_of(&ran, "dev.notcho.alarm"), ["shown false"]);
+    assert_eq!(
+        alerts(&ran),
+        [json!({ "plugin": "dev.notcho.alarm", "duration": null })]
+    );
+}

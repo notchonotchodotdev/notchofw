@@ -1,5 +1,5 @@
 import { join } from "node:path";
-import { Connection } from "./connection.ts";
+import { type Alert, Connection } from "./connection.ts";
 import { nodePorts } from "./node-ports.ts";
 import type { Ports } from "./ports.ts";
 import type {
@@ -65,6 +65,8 @@ export interface Rendered {
   frames: RenderFrame[];
   errors: PluginError[];
   logs: PluginLog[];
+  /** Every alert the plugins asked for with `notch.expand`, in order: shown, queued, expired or refused. */
+  alerts: Alert[];
   /** The notch's state, from the last state frame: `idle` until the first. */
   readonly state: NotchState["type"];
   /** Each control in the current trees that VoiceOver has no name for (§19), with its path and plugin. */
@@ -165,6 +167,7 @@ export async function render(plugin: string | string[], options: RenderOptions =
     frames: connection.frames,
     errors: connection.errors,
     logs: connection.logs,
+    alerts: connection.alerts,
     get state() {
       return state();
     },

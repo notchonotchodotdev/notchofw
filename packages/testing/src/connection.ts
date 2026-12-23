@@ -1,6 +1,13 @@
 import type { HostProcess } from "./ports.ts";
 import type { ErrorPayload, PluginError, PluginLog, RenderFrame, StateFrame } from "./protocol.ts";
 
+/** An alert a plugin asked for with `notch.expand` (§9.4): shown, queued or refused alike. */
+export interface Alert {
+  plugin: string;
+  /** In ms; `null` for the default. */
+  duration: number | null;
+}
+
 interface Envelope {
   v: 1;
   id?: string;
@@ -19,6 +26,7 @@ export class Connection {
   readonly states: StateFrame[] = [];
   readonly errors: PluginError[] = [];
   readonly logs: PluginLog[] = [];
+  readonly alerts: Alert[] = [];
   /** The clipboard's text, as the test set it or a plugin last wrote it. */
   clipboard: string | null = null;
   private readonly waiting = new Map<string, Waiting>();
@@ -75,6 +83,9 @@ export class Connection {
         break;
       case "plugin.log":
         this.logs.push(message.payload as PluginLog);
+        break;
+      case "test.alert":
+        this.alerts.push(message.payload as Alert);
         break;
       case "test.clipboard":
         this.clipboard = (message.payload as { text: string }).text;

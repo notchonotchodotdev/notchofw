@@ -151,19 +151,21 @@ describe("render", () => {
     expect(host.closed).toBe(true);
   });
 
-  it("keeps what the plugins render, report and log", async () => {
+  it("keeps what the plugins render, alert, report and log", async () => {
     const frame = { seq: 1, plugin: "dev.example.one", revision: 1, slots: { expanded: null } };
     const host = new FakeProcess((message, h) => {
       if (message.type === "dev.load") {
         h.write({ v: 1, type: "render.frame", payload: frame });
         h.write({ v: 1, type: "plugin.log", payload: { plugin: "dev.example.one", level: "warn", message: "w" } });
         h.write({ v: 1, type: "plugin.error", payload: { plugin: "dev.example.one", message: "e" } });
+        h.write({ v: 1, type: "test.alert", payload: { plugin: "dev.example.one", duration: null } });
       }
       answerAll(message, h);
     });
     const { ports } = fakePorts(files, host);
     const rendered = await render(project, {}, ports);
     expect(rendered.frames).toEqual([frame]);
+    expect(rendered.alerts).toEqual([{ plugin: "dev.example.one", duration: null }]);
     expect(rendered.logs).toEqual([{ plugin: "dev.example.one", level: "warn", message: "w" }]);
     expect(rendered.errors).toEqual([{ plugin: "dev.example.one", message: "e" }]);
   });

@@ -26,7 +26,7 @@ use notcho_core::registry::Registry;
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::services::settings::{Setting, SettingsService, UserSettings};
 use notcho_core::settings::{MemorySettingsRepo, Settings, SettingsRepo};
-use notcho_protocol::bridge::Platform;
+use notcho_protocol::bridge::{HostApi, Platform};
 use notcho_protocol::event::{HostEvent, SystemEvent};
 use notcho_protocol::frame::{RenderFrame, Seq, Sequencer};
 use notcho_protocol::geometry::DisplayInfo;
@@ -39,7 +39,7 @@ use notcho_protocol::wire::{
 };
 use notcho_sandbox::{JobError, Outbound, ScriptEngine};
 use serde::Deserialize;
-use serde_json::{Map, Value as Json};
+use serde_json::{Map, Value as Json, json};
 
 use crate::mocks::{FetchMock, FetchMocks, lock};
 use crate::out::Out;
@@ -50,7 +50,7 @@ const HOST_VERSION: &str = "1.0.0";
 
 /// The display plugins are told they are on: a 14" MacBook Pro.
 fn default_display() -> DisplayInfo {
-    serde_json::from_value(serde_json::json!({
+    serde_json::from_value(json!({
         "id": "built-in",
         "bounds": { "x": 0, "y": 0, "width": 1512, "height": 982 },
         "scale": 2,
@@ -621,7 +621,17 @@ impl<W: Write, L: Write> Session<W, L> {
             }
             // A call's answer, or a fetch's next exchange (a redirect's), may come back through the
             // channel after a settle; an exchange names no plugin, so every plugin settles again.
-            Sent::Outbound(Outbound::Call { .. }) | Sent::Fetched(..) => {
+            Sent::Outbound(Outbound::Call { api, args, .. }) => {
+                // Every alert asked for counts for `toHaveAlerted`, shown, queued or refused.
+                if *api == HostApi::NotchExpand {
+                    let duration = args.get("duration").cloned().unwrap_or_default();
+                    let alert = json!({ "plugin": plugin, "duration": duration });
+                    self.out.send("test.alert", None, alert);
+                }
+                self.sandboxes.touch();
+                None
+            }
+            Sent::Fetched(..) => {
                 self.sandboxes.touch();
                 None
             }
@@ -686,7 +696,7 @@ impl<W: Write, L: Write> Session<W, L> {
                     self.input(Input::Host(HostEvent::ClipboardText { request_id, text }));
                 }
                 HostCall::WriteText(text) => {
-                    let written = serde_json::json!({ "text": text });
+                    let written = json!({ "text": text });
                     self.out.send("test.clipboard", None, written);
                     self.clipboard = Some(text);
                 }

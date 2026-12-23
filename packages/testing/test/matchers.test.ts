@@ -9,6 +9,7 @@ declare module "vitest" {
   interface Assertion {
     toContainText(text: string | RegExp): void;
     toHaveNode(node: { type: string; props?: Record<string, unknown> }): void;
+    toHaveAlerted(alert?: { plugin?: string; duration?: number | null }): void;
   }
 }
 
@@ -107,5 +108,50 @@ ${OUTLINE}`,
     expect(() => expect(42).toHaveNode({ type: "Text" })).toThrow("toHaveNode takes what render() returned, or an element a query found.");
     expect(() => expect({}).toHaveNode({ type: "Text" })).toThrow("toHaveNode takes");
     expect(() => expect(null).toContainText("x")).toThrow("toContainText takes what render() returned, or an element a query found.");
+  });
+});
+
+describe("toHaveAlerted", () => {
+  const alerted = {
+    alerts: [
+      { plugin: "a.b.one", duration: 1000 },
+      { plugin: "a.b.two", duration: null },
+    ],
+  };
+  const ASKED = `Alerts asked for:
+  a.b.one, 1000 ms
+  a.b.two, the default duration`;
+
+  it("passes when a plugin asked to alert, shown or not, matching the plugin and duration given", () => {
+    expect(alerted).toHaveAlerted();
+    expect(alerted).toHaveAlerted({ plugin: "a.b.two" });
+    expect(alerted).toHaveAlerted({ duration: 1000 });
+    expect(alerted).toHaveAlerted({ plugin: "a.b.two", duration: null });
+    expect(alerted).not.toHaveAlerted({ plugin: "a.b.one", duration: null });
+    expect(alerted).not.toHaveAlerted({ plugin: "a.b.three" });
+    expect({ alerts: [] }).not.toHaveAlerted();
+  });
+
+  it("fails with every alert asked for, or says none was", () => {
+    expect(() => expect(alerted).toHaveAlerted({ plugin: "a.b.one", duration: 5000 })).toThrow(
+      `No alert from a.b.one of 5000 ms was asked for.\n${ASKED}`,
+    );
+    expect(() => expect(alerted).toHaveAlerted({ duration: null, plugin: "a.b.one" })).toThrow(
+      `No alert from a.b.one of the default duration was asked for.\n${ASKED}`,
+    );
+    expect(() => expect({ alerts: [] }).toHaveAlerted()).toThrow("No alert was asked for.\nNo plugin asked to alert.");
+  });
+
+  it("names the alert that matched when negated", () => {
+    expect(() => expect(alerted).not.toHaveAlerted()).toThrow("Expected no alert, but a.b.one asked for one (1000 ms).");
+    expect(() => expect(alerted).not.toHaveAlerted({ plugin: "a.b.two" })).toThrow(
+      "Expected no alert from a.b.two, but a.b.two asked for one (the default duration).",
+    );
+  });
+
+  it("refuses what isn't a render", () => {
+    expect(() => expect({ frames: [] }).toHaveAlerted()).toThrow("toHaveAlerted takes what render() returned.");
+    expect(() => expect(null).toHaveAlerted()).toThrow("toHaveAlerted takes what render() returned.");
+    expect(() => expect(42).toHaveAlerted()).toThrow("toHaveAlerted takes what render() returned.");
   });
 });

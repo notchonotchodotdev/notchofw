@@ -38,7 +38,7 @@ describe("Connection", () => {
     await expect(connection.request("hello", {})).rejects.toThrow(/^The test host exited with code 1\.$/);
   });
 
-  it("keeps frames, plugin errors and logs in order", () => {
+  it("keeps frames, alerts, plugin errors and logs in order", () => {
     const host = new FakeProcess();
     const connection = new Connection(host);
     const frame = { seq: 1, plugin: "a.b.c", revision: 1, slots: { expanded: null } };
@@ -46,8 +46,10 @@ describe("Connection", () => {
     host.write({ v: 1, type: "plugin.error", payload: { plugin: "a.b.c", message: "x" } });
     host.write({ v: 1, type: "plugin.log", payload: { plugin: "a.b.c", level: "info", message: "y" } });
     host.write({ v: 1, type: "plugin.loaded", payload: { plugin: "a.b.c", version: "1.0.0" } });
+    host.write({ v: 1, type: "test.alert", payload: { plugin: "a.b.c", duration: 1000 } });
     host.write("not json");
     expect(connection.frames).toEqual([frame]);
+    expect(connection.alerts).toEqual([{ plugin: "a.b.c", duration: 1000 }]);
     expect(connection.errors).toEqual([{ plugin: "a.b.c", message: "x" }]);
     expect(connection.logs).toEqual([{ plugin: "a.b.c", level: "info", message: "y" }]);
   });

@@ -4,7 +4,15 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
-import { render } from "../src/index.ts";
+import { matchers, render } from "../src/index.ts";
+
+expect.extend(matchers);
+
+declare module "vitest" {
+  interface Assertion {
+    toHaveAlerted(alert?: { plugin?: string; duration?: number | null }): void;
+  }
+}
 
 // The real chain: `bun build` bundles a plugin with the SDK, and the cargo-built test host runs it in QuickJS.
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
@@ -125,5 +133,16 @@ it("sets the wall clock the plugin's Date reads, and time moves it on", async ()
 it("starts the wall clock at the time given, so the first render reads it", async () => {
   const rendered = await render(fixture("clock"), { clock: new Date("2026-12-23T09:30:00Z") });
   expect(() => rendered.getByText("Loaded 2026-12-23T09:30:00.000Z")).not.toThrow();
+  await rendered.unmount();
+});
+
+it("counts an alert asked for behind the open panel that waited out its 60 s", async () => {
+  const rendered = await render(fixture("alarm"));
+  expect(rendered).not.toHaveAlerted();
+  await rendered.expand();
+  await rendered.press(rendered.getByText("Ring"));
+  await rendered.advanceTime(60_000);
+  expect(rendered).toHaveAlerted({ plugin: "dev.example.alarm", duration: 3000 });
+  expect(rendered.errors).toEqual([]);
   await rendered.unmount();
 });
