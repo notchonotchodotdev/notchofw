@@ -7,7 +7,7 @@ use std::time::{Duration, UNIX_EPOCH};
 use notcho_core::clock::{Clock, VirtualClock};
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::state::{Context, Event, Machine};
-use notcho_protocol::event::PointerKind;
+use notcho_protocol::event::{PointerKind, SystemEvent};
 use notcho_protocol::frame::{Animation, Spring};
 use notcho_protocol::state::{NotchState, OpenedBy};
 
@@ -239,4 +239,41 @@ fn a_collapse_during_an_alert_cancels_its_duration() {
     rig.advance(Duration::from_secs(1));
     assert_eq!(rig.state(), NotchState::Idle);
     assert_eq!(rig.timers.next_deadline(), None);
+}
+
+#[test]
+fn an_alert_due_during_sleep_shows_on_wake() {
+    let mut rig = expanded();
+    // A Focus-style plugin timer that ends a session 25 minutes from now.
+    let session_end = rig.timers.set_timeout(Duration::from_secs(25 * 60));
+    rig.machine.handle(
+        &Event::System(SystemEvent::WillSleep),
+        &rig.context,
+        &rig.timers,
+    );
+    assert_eq!(rig.state(), NotchState::Idle);
+
+    // The monotonic clock counts the hour asleep, so on did-wake the overdue deadline fires once.
+    rig.clock.advance(Duration::from_secs(60 * 60));
+    rig.machine.handle(
+        &Event::System(SystemEvent::DidWake),
+        &rig.context,
+        &rig.timers,
+    );
+    let mut due = Vec::new();
+    rig.timers.fire_due(&mut |id| due.push(id));
+    assert_eq!(due, [session_end], "sleep left no machine timer behind");
+
+    rig.machine.handle(
+        &Event::Alert(Duration::from_secs(4)),
+        &rig.context,
+        &rig.timers,
+    );
+    assert_eq!(
+        rig.state(),
+        NotchState::Expanding {
+            opened_by: OpenedBy::Alert,
+            focused: false
+        }
+    );
 }

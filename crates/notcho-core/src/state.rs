@@ -7,8 +7,9 @@ mod spring;
 
 use std::time::Duration;
 
-use notcho_protocol::event::{Key, PointerKind};
+use notcho_protocol::event::{Key, PointerKind, SystemEvent};
 use notcho_protocol::frame::{Animation, Spring};
+use notcho_protocol::geometry::DisplayId;
 use notcho_protocol::state::{NotchState, OpenedBy};
 
 pub use machine::Machine;
@@ -20,6 +21,10 @@ pub struct Notch {
     pub state: NotchState,
     /// Whether the pointer is over the notch shape (last `Enter` without an `Exit`).
     pub pointer_inside: bool,
+    /// The screen is locked: the notch stays `Hidden` until it is unlocked.
+    pub locked: bool,
+    /// A full-screen app shows on the notch's display (ADR 0003).
+    pub full_screen: bool,
 }
 
 impl Default for Notch {
@@ -27,6 +32,8 @@ impl Default for Notch {
         Self {
             state: NotchState::Idle,
             pointer_inside: false,
+            locked: false,
+            full_screen: false,
         }
     }
 }
@@ -61,6 +68,7 @@ pub enum Event {
     Alert(Duration),
     /// The named plugin crashed, unloaded or was disabled.
     PluginGone(String),
+    System(SystemEvent),
 }
 
 /// What the driver must do after a transition, in order.
@@ -85,10 +93,14 @@ pub struct Context<'a> {
     pub has_pages: bool,
     /// The plugin whose page the expanded panel shows.
     pub visible_plugin: Option<&'a str>,
+    /// The display the notch is on; full screen elsewhere doesn't touch it.
+    pub display: Option<&'a DisplayId>,
+    /// The "hide in full screen" setting.
+    pub hide_in_full_screen: bool,
 }
 
 impl Default for Context<'_> {
-    /// The §8.2 defaults, with no pages.
+    /// The §8.2 defaults, with no pages and no display.
     fn default() -> Self {
         Self {
             hover_delay: Duration::from_millis(150),
@@ -97,6 +109,8 @@ impl Default for Context<'_> {
             reduce_motion: false,
             has_pages: false,
             visible_plugin: None,
+            display: None,
+            hide_in_full_screen: true,
         }
     }
 }
@@ -109,11 +123,21 @@ pub fn transition(notch: Notch, event: &Event, context: &Context) -> (Notch, Vec
     use PointerKind::{Click, ClickOutside, Enter, Exit};
 
     let mut next = notch;
+    let on_this_display = |display: &DisplayId| context.display.is_some_and(|this| this == display);
     match event {
         Event::Pointer(Enter) => next.pointer_inside = true,
         Event::Pointer(Exit) => next.pointer_inside = false,
+        Event::System(SystemEvent::ScreenLocked) => next.locked = true,
+        Event::System(SystemEvent::ScreenUnlocked) => next.locked = false,
+        Event::System(SystemEvent::FullScreenChanged { display, on })
+            if on_this_display(display) =>
+        {
+            next.full_screen = *on;
+        }
         _ => {}
     }
+    let must_hide = next.locked || (next.full_screen && context.hide_in_full_screen);
+    let at_rest = if must_hide { Hidden } else { Idle };
     let (animation, settles_in) = motion(context);
     let present = Effect::Present(animation);
     let settle = Effect::Start(Timer::Settle, settles_in);
@@ -127,6 +151,30 @@ pub fn transition(notch: Notch, event: &Event, context: &Context) -> (Notch, Vec
         (Collapsing, effects)
     };
     let (state, effects) = match (notch.state, event) {
+        (Hidden, Event::System(SystemEvent::DidWake | SystemEvent::ScreenUnlocked))
+            if !must_hide =>
+        {
+            (Idle, vec![present])
+        }
+        (Hidden, Event::System(SystemEvent::FullScreenChanged { display, .. }))
+            if on_this_display(display) && !must_hide =>
+        {
+            (Idle, vec![present])
+        }
+        (state, Event::System(SystemEvent::ScreenLocked)) if state != Hidden => {
+            return stop(next, Hidden);
+        }
+        (state, Event::System(SystemEvent::FullScreenChanged { display, on: true }))
+            if state != Hidden && on_this_display(display) && must_hide =>
+        {
+            return stop(next, Hidden);
+        }
+        (
+            Peek | Expanding { .. } | Expanded { .. } | Collapsing,
+            Event::System(SystemEvent::WillSleep),
+        ) => {
+            return stop(next, at_rest);
+        }
         (Idle, Event::Pointer(Enter)) => (
             Peek,
             vec![Effect::Start(Timer::Hover, context.hover_delay), present],
@@ -140,7 +188,7 @@ pub fn transition(notch: Notch, event: &Event, context: &Context) -> (Notch, Vec
             vec![Effect::Cancel(Timer::Hover), settle, present],
         ),
         (Collapsing, Event::Pointer(Enter)) => (expanding(false), vec![settle, present]),
-        (Hidden | Idle | Collapsing, Event::Hotkey) if context.has_pages => {
+        (Hidden | Idle | Collapsing, Event::Hotkey) if context.has_pages && !notch.locked => {
             (expanding(true), vec![settle, present])
         }
         (Expanding { .. } | Expanded { .. }, Event::Pointer(ClickOutside) | Event::Hotkey)
@@ -268,12 +316,24 @@ pub fn transition(notch: Notch, event: &Event, context: &Context) -> (Notch, Vec
             (Expanded { opened_by, focused }, effects)
         }
         (Collapsing, Event::Elapsed(Timer::Settle)) => {
-            (Idle, vec![Effect::Present(Animation::None)])
+            (at_rest, vec![Effect::Present(Animation::None)])
         }
         _ => return (next, Vec::new()),
     };
     next.state = state;
     (next, effects)
+}
+
+/// Moves straight to `state` with every timer stopped, as sleep, lock and full screen do (§8.3: no
+/// animation). The pointer is forgotten: hosts send no exit for a notch that disappears.
+fn stop(mut notch: Notch, state: NotchState) -> (Notch, Vec<Effect>) {
+    notch.state = state;
+    notch.pointer_inside = false;
+    let mut effects: Vec<Effect> = [Timer::Hover, Timer::Collapse, Timer::Settle, Timer::Alert]
+        .map(Effect::Cancel)
+        .into();
+    effects.push(Effect::Present(Animation::None));
+    (notch, effects)
 }
 
 /// Opening by hand; a click or the hotkey takes keyboard focus, a hover doesn't (§8.3 rules).

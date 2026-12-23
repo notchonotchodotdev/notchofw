@@ -1,24 +1,31 @@
 //! Notch state machine (spec §8): the pure transition function, tested without a clock or display.
 
 use notcho_core::state::{Context, Effect, Event, Notch, Timer, settle_time, transition};
+use std::sync::LazyLock;
 use std::time::Duration;
 
-use notcho_protocol::event::{Key, PointerKind};
+use notcho_protocol::event::{Key, PointerKind, SystemEvent};
 use notcho_protocol::frame::{Animation, Spring};
-use notcho_protocol::geometry::Point;
+use notcho_protocol::geometry::{DisplayId, Point};
 use notcho_protocol::state::{NotchState, OpenedBy};
 
 const VISIBLE: &str = "visible.plugin";
+
+/// The display the notch is on.
+static MAIN: LazyLock<DisplayId> = LazyLock::new(|| DisplayId::new("main").expect("not blank"));
+static OTHER: LazyLock<DisplayId> = LazyLock::new(|| DisplayId::new("other").expect("not blank"));
 
 fn context() -> Context<'static> {
     Context {
         has_pages: true,
         visible_plugin: Some(VISIBLE),
+        display: Some(&MAIN),
         ..Context::default()
     }
 }
 
-/// Every state the machine can be in, with the pointer inside and outside.
+/// Every state the machine can be in, with the pointer inside and outside, locked or not and in
+/// full screen or not.
 fn all_notches() -> Vec<Notch> {
     let mut states = vec![NotchState::Hidden, NotchState::Idle, NotchState::Peek];
     for opened_by in [OpenedBy::User, OpenedBy::Alert] {
@@ -30,11 +37,15 @@ fn all_notches() -> Vec<Notch> {
     states.push(NotchState::Collapsing);
     states
         .into_iter()
-        .flat_map(|state| {
-            [false, true].map(|pointer_inside| Notch {
-                state,
-                pointer_inside,
-            })
+        .flat_map(|state| [false, true].map(|pointer_inside| at(state, pointer_inside)))
+        .flat_map(|notch| {
+            [(false, false), (true, false), (false, true), (true, true)].map(
+                |(locked, full_screen)| Notch {
+                    locked,
+                    full_screen,
+                    ..notch
+                },
+            )
         })
         .collect()
 }
@@ -62,12 +73,28 @@ fn all_events() -> Vec<Event> {
         Event::Elapsed(Timer::Alert),
         Event::PluginGone(VISIBLE.into()),
         Event::PluginGone("hidden.plugin".into()),
+        Event::System(SystemEvent::WillSleep),
+        Event::System(SystemEvent::DidWake),
+        Event::System(SystemEvent::ScreenLocked),
+        Event::System(SystemEvent::ScreenUnlocked),
+        Event::System(SystemEvent::ClockChanged),
+        full_screen(&MAIN, true),
+        full_screen(&MAIN, false),
+        full_screen(&OTHER, true),
+        full_screen(&OTHER, false),
     ]
+}
+
+fn full_screen(display: &DisplayId, on: bool) -> Event {
+    Event::System(SystemEvent::FullScreenChanged {
+        display: display.clone(),
+        on,
+    })
 }
 
 /// The (state, event) pairs §8.3 gives a transition. Each is tested on its own below.
 fn listed(notch: Notch, event: &Event) -> bool {
-    use NotchState::{Collapsing, Expanded, Expanding, Idle, Peek};
+    use NotchState::{Collapsing, Expanded, Expanding, Hidden, Idle, Peek};
     matches!(
         (notch.state, event),
         (Idle | Collapsing, Event::Pointer(PointerKind::Enter))
@@ -103,6 +130,18 @@ fn listed(notch: Notch, event: &Event) -> bool {
             | (_, Event::Hotkey)
             | (Idle | Peek, Event::Alert(_))
             | (
+                Peek | Expanding { .. } | Expanded { .. } | Collapsing,
+                Event::System(SystemEvent::WillSleep)
+            )
+            | (
+                Idle | Peek | Expanding { .. } | Expanded { .. } | Collapsing,
+                Event::System(SystemEvent::ScreenLocked)
+            )
+            | (
+                Hidden,
+                Event::System(SystemEvent::DidWake | SystemEvent::ScreenUnlocked)
+            )
+            | (
                 Expanding {
                     opened_by: OpenedBy::Alert,
                     ..
@@ -115,6 +154,9 @@ fn listed(notch: Notch, event: &Event) -> bool {
     ) || matches!(
         (notch.state, event),
         (Expanding { .. } | Expanded { .. }, Event::Collapse(plugin)) if plugin == VISIBLE
+    ) || matches!(
+        (notch.state, event),
+        (_, Event::System(SystemEvent::FullScreenChanged { display, .. })) if *display == *MAIN
     ) || matches!(
         (notch.state, event),
         (
@@ -147,7 +189,9 @@ fn the_machine_starts_idle_with_the_pointer_outside() {
         Notch::default(),
         Notch {
             state: NotchState::Idle,
-            pointer_inside: false
+            pointer_inside: false,
+            locked: false,
+            full_screen: false,
         }
     );
 }
@@ -158,6 +202,7 @@ fn at(state: NotchState, pointer_inside: bool) -> Notch {
     Notch {
         state,
         pointer_inside,
+        ..Notch::default()
     }
 }
 
@@ -737,4 +782,243 @@ fn an_alert_while_the_panel_is_open_or_hidden_changes_nothing() {
         assert_eq!(next, at(state, false), "{state:?}");
         assert_eq!(effects, [], "{state:?}");
     }
+}
+
+// ---- System events (T-407) ----------------------------------------------------------------------
+
+fn system(event: SystemEvent) -> Event {
+    Event::System(event)
+}
+
+/// What hiding or sleeping does to whatever was running: every timer stops and hosts jump there.
+fn stop() -> [Effect; 5] {
+    [
+        Effect::Cancel(Timer::Hover),
+        Effect::Cancel(Timer::Collapse),
+        Effect::Cancel(Timer::Settle),
+        Effect::Cancel(Timer::Alert),
+        Effect::Present(Animation::None),
+    ]
+}
+
+fn locked(state: NotchState) -> Notch {
+    Notch {
+        locked: true,
+        ..at(state, false)
+    }
+}
+
+fn in_full_screen(state: NotchState) -> Notch {
+    Notch {
+        full_screen: true,
+        ..at(state, false)
+    }
+}
+
+/// Every state that shows something.
+fn visible_states() -> Vec<NotchState> {
+    let mut states = vec![NotchState::Idle, NotchState::Peek, NotchState::Collapsing];
+    for (opened_by, focused) in all_expanding() {
+        states.push(NotchState::Expanding { opened_by, focused });
+        states.push(NotchState::Expanded { opened_by, focused });
+    }
+    states
+}
+
+#[test]
+fn sleep_drops_to_idle_with_no_animation_from_any_visible_state() {
+    for state in visible_states() {
+        if state == NotchState::Idle {
+            continue;
+        }
+        let (next, effects) =
+            transition(at(state, true), &system(SystemEvent::WillSleep), &context());
+        assert_eq!(next, at(NotchState::Idle, false), "{state:?}");
+        assert_eq!(effects, stop(), "{state:?}");
+    }
+}
+
+#[test]
+fn sleep_during_expanding_stops_the_animation_timer() {
+    let (next, effects) = transition(
+        at(USER_HOVER, true),
+        &system(SystemEvent::WillSleep),
+        &context(),
+    );
+    assert_eq!(next.state, NotchState::Idle);
+    assert!(
+        effects.contains(&Effect::Cancel(Timer::Settle)),
+        "{effects:?}"
+    );
+}
+
+#[test]
+fn sleep_with_a_panel_open_over_full_screen_goes_back_to_hidden() {
+    let (next, effects) = transition(
+        in_full_screen(FOCUSED),
+        &system(SystemEvent::WillSleep),
+        &context(),
+    );
+    assert_eq!(next, in_full_screen(NotchState::Hidden));
+    assert_eq!(effects, stop());
+}
+
+#[test]
+fn locking_hides_every_visible_state_with_no_animation() {
+    for state in visible_states() {
+        let (next, effects) = transition(
+            at(state, true),
+            &system(SystemEvent::ScreenLocked),
+            &context(),
+        );
+        assert_eq!(next, locked(NotchState::Hidden), "{state:?}");
+        assert_eq!(effects, stop(), "{state:?}");
+    }
+}
+
+#[test]
+fn unlocking_shows_the_idle_notch() {
+    let (next, effects) = transition(
+        locked(NotchState::Hidden),
+        &system(SystemEvent::ScreenUnlocked),
+        &context(),
+    );
+    assert_eq!(next, at(NotchState::Idle, false));
+    assert_eq!(effects, [spring()]);
+}
+
+#[test]
+fn waking_shows_a_notch_that_nothing_hides() {
+    let (next, effects) = transition(
+        at(NotchState::Hidden, false),
+        &system(SystemEvent::DidWake),
+        &context(),
+    );
+    assert_eq!(next, at(NotchState::Idle, false));
+    assert_eq!(effects, [spring()]);
+}
+
+#[test]
+fn waking_while_locked_stays_hidden() {
+    let (next, effects) = transition(
+        locked(NotchState::Hidden),
+        &system(SystemEvent::DidWake),
+        &context(),
+    );
+    assert_eq!(next, locked(NotchState::Hidden));
+    assert_eq!(effects, []);
+}
+
+#[test]
+fn full_screen_on_the_notch_display_hides_it() {
+    for state in visible_states() {
+        let (next, effects) = transition(at(state, true), &full_screen(&MAIN, true), &context());
+        assert_eq!(next, in_full_screen(NotchState::Hidden), "{state:?}");
+        assert_eq!(effects, stop(), "{state:?}");
+    }
+}
+
+#[test]
+fn full_screen_on_another_display_leaves_this_notch_alone() {
+    let (next, effects) = transition(at(HOVERED, true), &full_screen(&OTHER, true), &context());
+    assert_eq!(next, at(HOVERED, true));
+    assert_eq!(effects, []);
+    let (next, effects) = transition(
+        in_full_screen(NotchState::Hidden),
+        &full_screen(&OTHER, false),
+        &context(),
+    );
+    assert_eq!(next, in_full_screen(NotchState::Hidden));
+    assert_eq!(effects, []);
+}
+
+#[test]
+fn full_screen_ending_shows_the_idle_notch() {
+    let (next, effects) = transition(
+        in_full_screen(NotchState::Hidden),
+        &full_screen(&MAIN, false),
+        &context(),
+    );
+    assert_eq!(next, at(NotchState::Idle, false));
+    assert_eq!(effects, [spring()]);
+}
+
+#[test]
+fn full_screen_ending_while_locked_stays_hidden_until_unlocked() {
+    let both = Notch {
+        locked: true,
+        ..in_full_screen(NotchState::Hidden)
+    };
+    let (next, effects) = transition(both, &full_screen(&MAIN, false), &context());
+    assert_eq!(next, locked(NotchState::Hidden));
+    assert_eq!(effects, []);
+    let (next, _) = transition(next, &system(SystemEvent::ScreenUnlocked), &context());
+    assert_eq!(next, at(NotchState::Idle, false));
+}
+
+#[test]
+fn unlocking_while_in_full_screen_stays_hidden() {
+    let both = Notch {
+        locked: true,
+        ..in_full_screen(NotchState::Hidden)
+    };
+    let (next, effects) = transition(both, &system(SystemEvent::ScreenUnlocked), &context());
+    assert_eq!(next, in_full_screen(NotchState::Hidden));
+    assert_eq!(effects, []);
+}
+
+#[test]
+fn with_the_setting_off_full_screen_hides_nothing() {
+    let context = Context {
+        hide_in_full_screen: false,
+        ..context()
+    };
+    let (next, effects) = transition(at(HOVERED, true), &full_screen(&MAIN, true), &context);
+    assert_eq!(
+        next,
+        Notch {
+            full_screen: true,
+            ..at(HOVERED, true)
+        }
+    );
+    assert_eq!(effects, []);
+}
+
+#[test]
+fn the_hotkey_works_over_full_screen_and_the_notch_hides_again_after() {
+    let (open, effects) = transition(
+        in_full_screen(NotchState::Hidden),
+        &Event::Hotkey,
+        &context(),
+    );
+    assert_eq!(open, in_full_screen(USER_CLICK));
+    assert_eq!(effects, [settle(), spring()]);
+    let (next, effects) = transition(
+        in_full_screen(NotchState::Collapsing),
+        &Event::Elapsed(Timer::Settle),
+        &context(),
+    );
+    assert_eq!(next, in_full_screen(NotchState::Hidden));
+    assert_eq!(effects, [Effect::Present(Animation::None)]);
+}
+
+#[test]
+fn the_hotkey_does_nothing_while_locked() {
+    let (next, effects) = transition(locked(NotchState::Hidden), &Event::Hotkey, &context());
+    assert_eq!(next, locked(NotchState::Hidden));
+    assert_eq!(effects, []);
+}
+
+#[test]
+fn clock_changes_leave_the_state_alone() {
+    for notch in all_notches() {
+        let (next, effects) = transition(notch, &system(SystemEvent::ClockChanged), &context());
+        assert_eq!(next, notch);
+        assert_eq!(effects, []);
+    }
+}
+
+#[test]
+fn hide_in_full_screen_is_on_by_default() {
+    assert!(Context::default().hide_in_full_screen);
 }
