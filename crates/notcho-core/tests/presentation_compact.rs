@@ -11,6 +11,7 @@ fn plugin(id: &str, category: Category) -> Plugin {
         id: id.into(),
         category,
         presentation: Presentation::OnDemand,
+        has_page: true,
     }
 }
 

@@ -404,7 +404,7 @@ On displays without a notch, the island is drawn at the top centre with the same
 
 The expanded panel holds **pages**: one per enabled plugin that has an `expanded` component.
 
-- Order: active plugins by priority, then inactive ones in the user's order.
+- Order: active plugins by priority, then inactive ones in the user's order (plugins the user hasn't ordered follow by category, as in §9.3). A page is named by its plugin, so when the order changes the visible page stays on screen and only its position moves.
 - The panel opens on the compact owner's page, or the first page.
 - The user switches pages with page dots, arrow keys (when focused) or a horizontal swipe.
 - With no pages, hover and click do nothing beyond `Peek`.

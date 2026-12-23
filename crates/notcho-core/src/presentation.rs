@@ -15,6 +15,8 @@ pub struct Plugin {
     pub id: String,
     pub category: Category,
     pub presentation: Presentation,
+    /// Whether the plugin defines an `expanded` component, which gives it a page (§9.2).
+    pub has_page: bool,
 }
 
 /// What a `setActive` request did.
@@ -157,10 +159,7 @@ impl Registry {
     pub fn active(&self) -> Vec<&str> {
         let mut active: Vec<&Entry> = self.plugins.values().filter(|e| e.is_active()).collect();
         active.sort_by_key(|entry| Reverse(entry.activated));
-        active
-            .iter()
-            .map(|entry| entry.plugin.id.as_str())
-            .collect()
+        ids(active)
     }
 
     /// The user's priority order from Settings, highest first.
@@ -171,15 +170,17 @@ impl Registry {
     /// Every loaded plugin, highest priority first.
     #[must_use]
     pub fn by_priority(&self) -> Vec<&str> {
+        ids(self.ranked())
+    }
+
+    /// Every loaded plugin, highest priority first.
+    fn ranked(&self) -> Vec<&Entry> {
         let mut plugins: Vec<&Entry> = self.plugins.values().collect();
         plugins.sort_by(|a, b| self.rank(a).cmp(&self.rank(b)));
         plugins
-            .iter()
-            .map(|entry| entry.plugin.id.as_str())
-            .collect()
     }
 
-    /// Sorts plugins highest priority first: the user's order, then those the user hasn't
+    /// The sort key for [`Self::ranked`]: the user's order, then those the user hasn't
     /// ordered by category, then the most recently activated, then the id so the order is total.
     fn rank<'a>(&self, entry: &'a Entry) -> (usize, Reverse<u8>, Reverse<u64>, &'a str) {
         let id = entry.plugin.id.as_str();
@@ -196,6 +197,38 @@ impl Registry {
     /// priority. `None` leaves the slots empty, so nothing covers the menu bar.
     #[must_use]
     pub fn compact_owner(&self) -> Option<&str> {
-        self.by_priority().into_iter().find(|id| self.is_active(id))
+        self.ranked()
+            .into_iter()
+            .find(|entry| entry.is_active())
+            .map(|entry| entry.plugin.id.as_str())
     }
+
+    /// The expanded panel's pages, as plugin ids: active plugins by priority, then inactive ones
+    /// (§9.2).
+    #[must_use]
+    pub fn pages(&self) -> Vec<&str> {
+        let mut pages: Vec<&Entry> = self
+            .ranked()
+            .into_iter()
+            .filter(|e| e.plugin.has_page)
+            .collect();
+        pages.sort_by_key(|entry| !entry.is_active());
+        ids(pages)
+    }
+
+    /// The page the panel opens on: the compact owner's, or the first.
+    #[must_use]
+    pub fn opening_page(&self) -> Option<&str> {
+        let pages = self.pages();
+        self.compact_owner()
+            .filter(|owner| pages.contains(owner))
+            .or_else(|| pages.first().copied())
+    }
+}
+
+fn ids(entries: Vec<&Entry>) -> Vec<&str> {
+    entries
+        .into_iter()
+        .map(|entry| entry.plugin.id.as_str())
+        .collect()
 }

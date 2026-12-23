@@ -17,6 +17,7 @@ fn on_demand(id: &str) -> Plugin {
         id: id.into(),
         category: Category::Widget,
         presentation: Presentation::OnDemand,
+        has_page: true,
     }
 }
 
