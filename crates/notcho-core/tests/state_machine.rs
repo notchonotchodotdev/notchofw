@@ -159,3 +159,46 @@ fn a_collapse_settles_back_to_idle() {
     assert_eq!(rig.state(), NotchState::Idle);
     assert_eq!(rig.timers.next_deadline(), None);
 }
+
+/// Hovers until the panel has expanded and settled, with the pointer inside.
+fn expanded() -> Rig {
+    let mut rig = Rig::new();
+    rig.send(PointerKind::Enter);
+    rig.advance(HOVER);
+    rig.advance(Duration::from_secs(1));
+    rig
+}
+
+#[test]
+fn the_pointer_returning_1_ms_before_the_collapse_delay_keeps_the_panel_open() {
+    let mut rig = expanded();
+    rig.send(PointerKind::Exit);
+    rig.advance(Duration::from_millis(399));
+    rig.send(PointerKind::Enter);
+    rig.advance(Duration::from_secs(1));
+    assert!(matches!(rig.state(), NotchState::Expanded { .. }));
+    assert_eq!(rig.timers.next_deadline(), None);
+}
+
+#[test]
+fn the_pointer_staying_out_for_the_collapse_delay_collapses_to_idle() {
+    let mut rig = expanded();
+    rig.send(PointerKind::Exit);
+    rig.advance(Duration::from_millis(400));
+    assert_eq!(rig.state(), NotchState::Collapsing);
+    rig.advance(Duration::from_secs(1));
+    assert_eq!(rig.state(), NotchState::Idle);
+}
+
+#[test]
+fn a_collapse_trigger_stops_a_running_collapse_delay() {
+    let mut rig = expanded();
+    rig.send(PointerKind::Exit);
+    rig.send(PointerKind::ClickOutside);
+    assert_eq!(
+        rig.advance(Duration::from_secs(1)),
+        1,
+        "only the settle timer"
+    );
+    assert_eq!(rig.state(), NotchState::Idle);
+}

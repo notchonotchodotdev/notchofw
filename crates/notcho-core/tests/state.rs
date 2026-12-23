@@ -76,6 +76,25 @@ fn listed(notch: Notch, event: &Event) -> bool {
                 Expanding { .. } | Expanded { .. },
                 Event::Pointer(PointerKind::ClickOutside)
             )
+            | (
+                Expanded { focused: false, .. },
+                Event::Pointer(PointerKind::Exit)
+            )
+            | (
+                Expanded { .. },
+                Event::Pointer(PointerKind::Enter) | Event::Elapsed(Timer::Collapse)
+            )
+            | (
+                Expanding { focused: true, .. } | Expanded { focused: true, .. },
+                Event::Key(Key::Escape) | Event::Focus(false)
+            )
+            | (
+                Expanding { focused: false, .. } | Expanded { focused: false, .. },
+                Event::Focus(true)
+            )
+    ) || matches!(
+        (notch.state, event),
+        (Expanding { .. } | Expanded { .. }, Event::Collapse(plugin)) if plugin == VISIBLE
     )
 }
 
@@ -127,6 +146,11 @@ fn settle() -> Effect {
         Timer::Settle,
         settle_time(spring.response(), spring.damping_fraction()),
     )
+}
+
+/// What every collapse trigger does.
+fn collapse() -> [Effect; 3] {
+    [Effect::Cancel(Timer::Collapse), settle(), spring()]
 }
 
 fn click() -> Event {
@@ -269,7 +293,7 @@ fn a_click_outside_collapses_while_expanding_or_expanded() {
                 &context(),
             );
             assert_eq!(next, at(NotchState::Collapsing, false), "{state:?}");
-            assert_eq!(effects, [settle(), spring()], "{state:?}");
+            assert_eq!(effects, collapse(), "{state:?}");
         }
     }
 }
@@ -314,4 +338,157 @@ fn the_settle_time_follows_the_configured_spring() {
         effects.contains(&Effect::Start(Timer::Settle, settle_time(0.9, 0.6))),
         "{effects:?}"
     );
+}
+
+// ---- Collapse rules (T-404) ---------------------------------------------------------------------
+
+const HOVERED: NotchState = NotchState::Expanded {
+    opened_by: OpenedBy::User,
+    focused: false,
+};
+
+const FOCUSED: NotchState = NotchState::Expanded {
+    opened_by: OpenedBy::User,
+    focused: true,
+};
+
+#[test]
+fn leaving_an_unfocused_panel_starts_the_collapse_delay() {
+    let context = Context {
+        collapse_delay: Duration::from_millis(250),
+        ..context()
+    };
+    let (next, effects) = transition(
+        at(HOVERED, true),
+        &Event::Pointer(PointerKind::Exit),
+        &context,
+    );
+    assert_eq!(next, at(HOVERED, false));
+    assert_eq!(
+        effects,
+        [Effect::Start(Timer::Collapse, Duration::from_millis(250))]
+    );
+}
+
+#[test]
+fn leaving_a_focused_panel_keeps_it_open() {
+    let (next, effects) = transition(
+        at(FOCUSED, true),
+        &Event::Pointer(PointerKind::Exit),
+        &context(),
+    );
+    assert_eq!(next, at(FOCUSED, false));
+    assert_eq!(effects, []);
+}
+
+#[test]
+fn returning_to_the_panel_cancels_the_collapse_delay() {
+    let (next, effects) = transition(
+        at(HOVERED, false),
+        &Event::Pointer(PointerKind::Enter),
+        &context(),
+    );
+    assert_eq!(next, at(HOVERED, true));
+    assert_eq!(effects, [Effect::Cancel(Timer::Collapse)]);
+}
+
+#[test]
+fn the_collapse_delay_collapses() {
+    let (next, effects) = transition(
+        at(HOVERED, false),
+        &Event::Elapsed(Timer::Collapse),
+        &context(),
+    );
+    assert_eq!(next, at(NotchState::Collapsing, false));
+    assert_eq!(effects, collapse());
+}
+
+#[test]
+fn a_panel_opened_by_hand_that_settles_with_the_pointer_outside_starts_the_collapse_delay() {
+    let (next, effects) = transition(
+        at(USER_HOVER, false),
+        &Event::Elapsed(Timer::Settle),
+        &context(),
+    );
+    assert_eq!(next, at(HOVERED, false));
+    assert_eq!(
+        effects,
+        [
+            Effect::Present(Animation::None),
+            Effect::Start(Timer::Collapse, Duration::from_millis(400)),
+        ]
+    );
+}
+
+#[test]
+fn a_focused_or_alert_panel_that_settles_with_the_pointer_outside_stays_open() {
+    for state in [
+        USER_CLICK,
+        NotchState::Expanding {
+            opened_by: OpenedBy::Alert,
+            focused: false,
+        },
+    ] {
+        let (_, effects) = transition(at(state, false), &Event::Elapsed(Timer::Settle), &context());
+        assert_eq!(effects, [Effect::Present(Animation::None)], "{state:?}");
+    }
+}
+
+#[test]
+fn escape_collapses_only_a_focused_panel() {
+    for state in [USER_CLICK, FOCUSED] {
+        let (next, effects) = transition(at(state, true), &Event::Key(Key::Escape), &context());
+        assert_eq!(next, at(NotchState::Collapsing, true), "{state:?}");
+        assert_eq!(effects, collapse(), "{state:?}");
+    }
+    for state in [USER_HOVER, HOVERED] {
+        let (next, effects) = transition(at(state, true), &Event::Key(Key::Escape), &context());
+        assert_eq!(next, at(state, true), "{state:?}");
+        assert_eq!(effects, [], "{state:?}");
+    }
+}
+
+#[test]
+fn losing_focus_collapses_even_with_the_pointer_inside() {
+    for state in [USER_CLICK, FOCUSED] {
+        let (next, effects) = transition(at(state, true), &Event::Focus(false), &context());
+        assert_eq!(next, at(NotchState::Collapsing, true), "{state:?}");
+        assert_eq!(effects, collapse(), "{state:?}");
+    }
+}
+
+#[test]
+fn gaining_focus_marks_the_panel_focused_and_stops_the_collapse_delay() {
+    let (next, effects) = transition(at(HOVERED, false), &Event::Focus(true), &context());
+    assert_eq!(next, at(FOCUSED, false));
+    assert_eq!(effects, [Effect::Cancel(Timer::Collapse)]);
+    let (next, _) = transition(at(USER_HOVER, true), &Event::Focus(true), &context());
+    assert_eq!(next, at(USER_CLICK, true));
+}
+
+#[test]
+fn only_the_visible_plugin_can_collapse_the_panel() {
+    for state in [USER_HOVER, HOVERED] {
+        let (next, effects) = transition(
+            at(state, true),
+            &Event::Collapse(VISIBLE.into()),
+            &context(),
+        );
+        assert_eq!(next, at(NotchState::Collapsing, true), "{state:?}");
+        assert_eq!(effects, collapse(), "{state:?}");
+
+        let (next, effects) = transition(
+            at(state, true),
+            &Event::Collapse("other".into()),
+            &context(),
+        );
+        assert_eq!(next, at(state, true), "{state:?}");
+        assert_eq!(effects, [], "{state:?}");
+    }
+    let nobody = Context {
+        visible_plugin: None,
+        ..context()
+    };
+    let (next, _) = transition(at(HOVERED, true), &Event::Collapse(VISIBLE.into()), &nobody);
+    assert_eq!(next, at(HOVERED, true));
 }

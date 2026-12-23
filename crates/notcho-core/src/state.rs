@@ -109,6 +109,14 @@ pub fn transition(notch: Notch, event: &Event, context: &Context) -> (Notch, Vec
     let (animation, settles_in) = motion(context);
     let present = Effect::Present(animation);
     let settle = Effect::Start(Timer::Settle, settles_in);
+    let collapse = || {
+        let effects = vec![
+            Effect::Cancel(Timer::Collapse),
+            settle.clone(),
+            present.clone(),
+        ];
+        (Collapsing, effects)
+    };
     let (state, effects) = match (notch.state, event) {
         (Idle, Event::Pointer(Enter)) => (
             Peek,
@@ -123,13 +131,58 @@ pub fn transition(notch: Notch, event: &Event, context: &Context) -> (Notch, Vec
             vec![Effect::Cancel(Timer::Hover), settle, present],
         ),
         (Collapsing, Event::Pointer(Enter)) => (expanding(false), vec![settle, present]),
-        (Expanding { .. } | Expanded { .. }, Event::Pointer(ClickOutside)) => {
-            (Collapsing, vec![settle, present])
+        (Expanding { .. } | Expanded { .. }, Event::Pointer(ClickOutside))
+        | (
+            Expanding { focused: true, .. } | Expanded { focused: true, .. },
+            Event::Key(Key::Escape) | Event::Focus(false),
+        )
+        | (Expanded { .. }, Event::Elapsed(Timer::Collapse)) => collapse(),
+        (Expanding { .. } | Expanded { .. }, Event::Collapse(plugin))
+            if context.visible_plugin == Some(plugin.as_str()) =>
+        {
+            collapse()
         }
-        (Expanding { opened_by, focused }, Event::Elapsed(Timer::Settle)) => (
-            Expanded { opened_by, focused },
-            vec![Effect::Present(Animation::None)],
+        (Expanded { focused: false, .. }, Event::Pointer(Exit)) => (
+            notch.state,
+            vec![Effect::Start(Timer::Collapse, context.collapse_delay)],
         ),
+        (Expanded { .. }, Event::Pointer(Enter)) => {
+            (notch.state, vec![Effect::Cancel(Timer::Collapse)])
+        }
+        (
+            Expanding {
+                opened_by,
+                focused: false,
+            },
+            Event::Focus(true),
+        ) => (
+            Expanding {
+                opened_by,
+                focused: true,
+            },
+            vec![Effect::Cancel(Timer::Collapse)],
+        ),
+        (
+            Expanded {
+                opened_by,
+                focused: false,
+            },
+            Event::Focus(true),
+        ) => (
+            Expanded {
+                opened_by,
+                focused: true,
+            },
+            vec![Effect::Cancel(Timer::Collapse)],
+        ),
+        (Expanding { opened_by, focused }, Event::Elapsed(Timer::Settle)) => {
+            let mut effects = vec![Effect::Present(Animation::None)];
+            // A hover-opened panel the pointer already left (§8.3: Expanding, pointer exits).
+            if opened_by == OpenedBy::User && !focused && !notch.pointer_inside {
+                effects.push(Effect::Start(Timer::Collapse, context.collapse_delay));
+            }
+            (Expanded { opened_by, focused }, effects)
+        }
         (Collapsing, Event::Elapsed(Timer::Settle)) => {
             (Idle, vec![Effect::Present(Animation::None)])
         }

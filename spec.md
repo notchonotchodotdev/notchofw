@@ -351,6 +351,7 @@ Rules:
 - Collapse triggers in `Expanding` reverse the animation from its current value (host behaviour); the core simply changes target and timer.
 - Plugins never set state. They make requests the core may refuse.
 - Esc only works while the panel is key (focused). A hover-opened panel does not take keyboard focus from the user's app; clicking inside it does.
+- The `collapseDelay` timer runs only while an unfocused `Expanded` panel has the pointer outside: leaving starts it; re-entering, gaining focus and every collapse cancel it. A user-opened, unfocused panel that settles with the pointer already outside starts it then; an alert panel waits for its duration instead. Focus events only set the `focused` flag; the host already knows, so they send no state frame. `notch.collapse()` collapses only when the context names the caller as the visible plugin.
 
 ---
 
