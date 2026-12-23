@@ -298,15 +298,47 @@ describe("the definition", () => {
     expect(() => [bare.onExpand(), bare.onCollapse()]).not.toThrow();
   });
 
-  it("passes its sizes and appearance through for the host, and isn't warned about when it has a slot", () => {
+  it("reaches the core at load, through notch.set*, before onLoad, so the plugin's own set* calls merge over it", async () => {
     const warn = quiet();
+    const { host, calls } = fake();
     const appearance = { cornerRadius: { compact: { bottom: 10 } }, background: "#101010" };
     const plugin = createPlugin(
-      { expanded: () => null, compactSize: "small", expandedSize: { width: 360, height: 96 }, appearance },
+      {
+        expanded: () => null,
+        compactSize: "small",
+        expandedSize: { width: 360, height: 96 },
+        appearance,
+        onLoad: () => void host.call("notch.setAppearance", { background: "#202020" }),
+      },
       fakeTimers().timers,
     );
-    expect([plugin.compactSize, plugin.expandedSize, plugin.appearance]).toEqual(["small", { width: 360, height: 96 }, appearance]);
+    await plugin.onLoad(host);
+    expect(calls).toEqual([
+      ["notch.setCompactSize", "small"],
+      ["notch.setExpandedSize", { width: 360, height: 96 }],
+      ["notch.setAppearance", appearance],
+      ["notch.setAppearance", { background: "#202020" }],
+    ]);
     expect(warn).not.toHaveBeenCalled();
+  });
+
+  it("sends none of them that it leaves out", async () => {
+    const { host, calls } = fake();
+    await createPlugin({ expanded: () => null, expandedSize: "large" }, fakeTimers().timers).onLoad(host);
+    expect(calls).toEqual([["notch.setExpandedSize", "large"]]);
+  });
+
+  it("ignores a host that refuses them, as the test host does, and fails the load for an invalid size", async () => {
+    const refusing = fake();
+    refusing.reject("notch.setCompactSize", "TypeError");
+    const host = fakeHost();
+    await createPlugin({ expanded: () => null, compactSize: "small" }, fakeTimers().timers).onLoad(refusing.host);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    const invalid = createPlugin({ expanded: () => null, compactSize: "huge" as "small" }, fakeTimers().timers);
+    await expect(invalid.onLoad(host)).rejects.toThrow(
+      'notch.setCompactSize takes "small", "medium", "large" or { width } in points; got "huge".',
+    );
+    expect(host.frames).toEqual([]);
   });
 
   it("is valid with no slots at all, but warned about", async () => {

@@ -1,4 +1,4 @@
-import { hostChanged } from "./apis.ts";
+import { hostChanged, notch } from "./apis.ts";
 import type { Child } from "./element.ts";
 import { HandlerTable } from "./handlers.ts";
 import { bindHost } from "./host.ts";
@@ -73,10 +73,11 @@ export interface Timers {
 
 /** A plugin bundle's default export: what the host calls, by name, through the bridge. */
 export interface Plugin {
-  readonly compactSize: PluginDefinition["compactSize"];
-  readonly expandedSize: PluginDefinition["expandedSize"];
-  readonly appearance: PluginDefinition["appearance"];
-  /** Binds the host APIs, runs `onLoad`, then sends the first frame with every slot. Rejects if `onLoad` throws or times out. */
+  /**
+   * Binds the host APIs, gives the core the definition's sizes and appearance (as `notch.set*` calls, so the plugin's
+   * own calls merge over them), runs `onLoad`, then sends the first frame with every slot. Rejects if a size is invalid
+   * or `onLoad` throws or times out.
+   */
   onLoad(host: Host): Promise<void>;
   /** Unmounts every slot, then runs `onUnload`. Rejects if it throws or times out. */
   onUnload(): Promise<void>;
@@ -142,12 +143,15 @@ export function createPlugin(definition: PluginDefinition, timers: Timers): Plug
     if (component !== undefined && !roots.has(slot)) roots.set(slot, new Root(component, table.slot(slot), () => request(slot)));
   };
 
+  const ignore = () => {};
   return {
-    compactSize: definition.compactSize,
-    expandedSize: definition.expandedSize,
-    appearance: definition.appearance,
     async onLoad(host) {
       bindHost(host);
+      // The core refuses only what these checks rule out, or every notch call when it has no notch (the test host).
+      const { compactSize, expandedSize, appearance } = definition;
+      if (compactSize !== undefined) notch.setCompactSize(compactSize).catch(ignore);
+      if (expandedSize !== undefined) notch.setExpandedSize(expandedSize).catch(ignore);
+      if (appearance !== undefined) notch.setAppearance(appearance).catch(ignore);
       hostChanged.state(host.state);
       hostChanged.display(host.display);
       send = (frame) => host.render(frame);
