@@ -48,7 +48,7 @@ function project(files: Record<string, string | Uint8Array> = {}, kinds: Record<
 }
 
 async function pack(fake: ReturnType<typeof project>) {
-  const code = await packCommand(fake.ports).run({ project: root, flags: new Set() });
+  const code = await packCommand(fake.ports).run({ project: root, projects: [root], flags: new Set(), operands: [] });
   return { code, out: fake.out, err: fake.err };
 }
 

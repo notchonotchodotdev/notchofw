@@ -1,0 +1,333 @@
+//! The dev host (T-1204): `notcho dev` sends `dev.load` lines; each is side-loaded into the real
+//! core with every permission its manifest declares granted, or hot-reloaded when its id is loaded
+//! already, and answered. Runs on the fake engine; the binary's tests run the real sandbox.
+
+use std::io::{self, BufReader, Cursor, Write};
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use notcho_core::log::{CapturingLogger, Level};
+use notcho_core::sandbox::{FakeEngine, FakeJob, Outbound};
+use notcho_dev_host::{Answers, DevHost, Options};
+use notcho_protocol::bridge::{HostApi, HostErrorName};
+use notcho_protocol::event::RequestId;
+use serde_json::{Value as Json, json};
+use tempfile::TempDir;
+
+const PLUGIN: &str = "com.example.focus";
+
+fn manifest(permissions: Json) -> Json {
+    json!({
+        "schemaVersion": 1, "id": PLUGIN, "name": "Focus", "version": "1.0.0",
+        "category": "widget", "presentation": "on-demand",
+        "engines": { "notcho": "^1.0.0" }, "permissions": permissions,
+    })
+}
+
+fn load(id: &str, manifest: &Json) -> String {
+    let payload = json!({ "manifest": manifest, "bundle": "export default {}", "sourceMap": "{}" });
+    format!(
+        "{}\n",
+        json!({ "v": 1, "id": id, "type": "dev.load", "payload": payload })
+    )
+}
+
+struct Started {
+    host: DevHost,
+    answers: Arc<Mutex<Vec<Json>>>,
+    engine: FakeEngine,
+    _ui: TempDir,
+}
+
+fn start() -> Started {
+    let ui = TempDir::new().unwrap();
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    let sink = answers.clone();
+    let answer: Answers = Arc::new(move |line: String| {
+        sink.lock()
+            .unwrap()
+            .push(serde_json::from_str(&line).unwrap());
+    });
+    let engine = FakeEngine::default();
+    let options = Options {
+        ui: ui.path().to_owned(),
+        port: 0,
+        token: "0123456789abcdef0123456789abcdef".to_owned(),
+    };
+    let logger = Arc::new(CapturingLogger::new(Level::Debug));
+    let host = DevHost::start(options, Arc::new(engine.clone()), None, answer, logger).unwrap();
+    Started {
+        host,
+        answers,
+        engine,
+        _ui: ui,
+    }
+}
+
+fn wait_until<T>(what: &str, mut found: impl FnMut() -> Option<T>) -> T {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if let Some(found) = found() {
+            return found;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        thread::sleep(Duration::from_millis(5));
+    }
+}
+
+fn loads(engine: &FakeEngine) -> Vec<notcho_core::sandbox::Load> {
+    engine
+        .jobs()
+        .into_iter()
+        .filter_map(|job| match job {
+            FakeJob::Load(load) => Some(load),
+            _ => None,
+        })
+        .collect()
+}
+
+/// Serves `input` on a thread of its own; returns once it has ended.
+fn serve(host: DevHost, input: String) {
+    thread::spawn(move || host.serve(Cursor::new(input)))
+        .join()
+        .unwrap();
+}
+
+#[test]
+fn ready_names_the_url_port_and_token() {
+    let Started { host, .. } = start();
+    let ready: Json = serde_json::from_str(&host.ready()).unwrap();
+    assert_eq!(ready["type"], "dev.ready");
+    let port = ready["payload"]["port"].as_u64().unwrap();
+    assert_ne!(port, 0);
+    assert_eq!(
+        ready["payload"]["token"],
+        "0123456789abcdef0123456789abcdef"
+    );
+    assert_eq!(
+        ready["payload"]["url"],
+        format!("http://127.0.0.1:{port}/?token=0123456789abcdef0123456789abcdef")
+    );
+}
+
+#[test]
+fn a_load_side_loads_the_plugin_and_answers_it() {
+    let Started {
+        host,
+        answers,
+        engine,
+        ..
+    } = start();
+    serve(host, load("1", &manifest(json!([]))));
+    // Input ended, so the core shut down after handling what was queued.
+    assert_eq!(
+        *answers.lock().unwrap(),
+        [json!({ "v": 1, "type": "dev.load", "id": "1", "payload": null })]
+    );
+    let loaded = loads(&engine);
+    assert_eq!(loaded.len(), 1);
+    assert_eq!(loaded[0].plugin, PLUGIN);
+    assert_eq!(loaded[0].source_map.as_deref(), Some("{}"));
+}
+
+#[test]
+fn a_second_load_of_the_same_id_hot_reloads_it() {
+    let Started {
+        host,
+        answers,
+        engine,
+        ..
+    } = start();
+    let manifest = manifest(json!([]));
+    serve(host, load("1", &manifest) + &load("2", &manifest));
+    let ids: Vec<_> = answers
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|a| a["id"].clone())
+        .collect();
+    assert_eq!(ids, [json!("1"), json!("2")]);
+    assert!(
+        answers
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|a| a["type"] == "dev.load")
+    );
+    assert_eq!(loads(&engine).len(), 2);
+}
+
+#[test]
+fn every_declared_permission_is_granted() {
+    let Started { host, engine, .. } = start();
+    let input = load("1", &manifest(json!(["clipboard.write"])));
+    // The input stays open while the plugin runs, as the CLI's pipe does.
+    let (reader, mut writer) = io::pipe().unwrap();
+    let serving = thread::spawn(move || host.serve(BufReader::new(reader)));
+    writer.write_all(input.as_bytes()).unwrap();
+    wait_until("the load", || (!loads(&engine).is_empty()).then_some(()));
+    wait_until("onLoad", || {
+        engine
+            .jobs()
+            .iter()
+            .any(|j| matches!(j, FakeJob::Call(m, _) if m == "onLoad"))
+            .then_some(())
+    });
+    engine.send(Outbound::Call {
+        id: RequestId(7),
+        api: HostApi::ClipboardWriteText,
+        args: json!("copied"),
+    });
+    let reply = wait_until("the reply", || {
+        engine.jobs().into_iter().find_map(|job| match job {
+            FakeJob::Reply(RequestId(7), result) => Some(result),
+            _ => None,
+        })
+    });
+    // Granted, so the call passes the permission check and stops only at the gesture check.
+    let refused = reply.unwrap_err();
+    assert_eq!(
+        refused.name,
+        HostErrorName::GestureRequiredError,
+        "{refused:?}"
+    );
+    drop(writer);
+    serving.join().unwrap();
+}
+
+#[test]
+fn a_refused_load_is_answered_with_why() {
+    let Started { host, answers, .. } = start();
+    let mut bad = manifest(json!([]));
+    bad["version"] = json!("one");
+    serve(host, load("9", &bad));
+    let answers = answers.lock().unwrap();
+    assert_eq!(answers.len(), 1);
+    assert_eq!(answers[0]["type"], "error");
+    assert_eq!(answers[0]["payload"]["code"], "load-refused");
+    assert_eq!(answers[0]["payload"]["requestId"], "9");
+    assert!(
+        answers[0]["payload"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("version"),
+        "{answers:?}"
+    );
+}
+
+#[test]
+fn lines_that_are_not_loads_are_answered_with_an_error_and_reading_goes_on() {
+    let Started {
+        host,
+        answers,
+        engine,
+        ..
+    } = start();
+    let input = [
+        "nope".to_owned(),
+        r#"{"v":1,"type":"hello","payload":{"versions":[1]}}"#.to_owned(),
+        r#"{"v":1,"type":"dev.unknown"}"#.to_owned(),
+        r#"{"v":1,"id":"3","type":"dev.load","payload":{"bundle":1}}"#.to_owned(),
+        String::new(),
+        "\r".to_owned(),
+        load("4", &manifest(json!([]))),
+    ]
+    .join("\n");
+    serve(host, input);
+    let answers = answers.lock().unwrap();
+    let codes: Vec<_> = answers
+        .iter()
+        .map(|a| a["payload"]["code"].clone())
+        .collect();
+    assert_eq!(
+        codes,
+        [
+            json!("malformed"),
+            json!("invalid-payload"),
+            json!("invalid-payload"),
+            json!("invalid-payload"),
+            Json::Null
+        ]
+    );
+    assert_eq!(
+        answers[1]["payload"]["message"],
+        "invalid payload: the dev host takes only `dev.load`, not `hello`"
+    );
+    assert_eq!(answers[3]["payload"]["requestId"], "3");
+    assert_eq!(answers[4]["id"], "4");
+    assert_eq!(loads(&engine).len(), 1);
+}
+
+#[test]
+fn logs_from_info_up_go_to_the_terminal_one_line_each() {
+    use notcho_core::log::{Logger, Record};
+    use notcho_dev_host::LineLogger;
+    let logger = LineLogger::new(Vec::new());
+    for (level, plugin) in [
+        (Level::Debug, None),
+        (Level::Info, None),
+        (Level::Warn, Some(PLUGIN)),
+        (Level::Error, Some(PLUGIN)),
+    ] {
+        logger.log(&Record {
+            level,
+            plugin,
+            message: "said",
+            fields: &[],
+        });
+    }
+    let written = String::from_utf8(logger.into_inner()).unwrap();
+    assert_eq!(
+        written,
+        format!("info: said\nwarn [{PLUGIN}]: said\nerror [{PLUGIN}]: said\n")
+    );
+}
+
+fn parse(args: &[&str]) -> Result<Options, String> {
+    Options::parse(args.iter().map(|&a| a.to_owned()))
+}
+
+#[test]
+fn the_command_line_names_the_ui_and_may_name_the_port_and_token() {
+    let token = "0123456789abcdefABCDEF0123456789";
+    let options = parse(&["--port", "4321", "--ui", "the ui", "--token", token]).unwrap();
+    assert_eq!(
+        options,
+        Options {
+            ui: "the ui".into(),
+            port: 4321,
+            token: token.to_owned()
+        }
+    );
+    let fresh = parse(&["--ui", "ui"]).unwrap();
+    assert_eq!((fresh.port, fresh.token.len()), (0, 32));
+}
+
+#[test]
+fn a_wrong_command_line_says_what_is_wrong() {
+    for (args, why) in [
+        (
+            &["--ui", "ui", "--token", "0123456789abcdef0123456789abcde"][..],
+            "--token takes 32 hex digits",
+        ),
+        (
+            &["--ui", "ui", "--token", "0123456789abcdef0123456789abcdeg"],
+            "--token takes 32 hex digits",
+        ),
+        (
+            &["--ui", "ui", "--port", "70000"],
+            "--port takes a port number, not \"70000\"",
+        ),
+        (&["--ui"], "--ui needs a value"),
+        (&["--ui", "ui", "--port"], "--port needs a value"),
+        (&["--ui", "ui", "--token"], "--token needs a value"),
+        (
+            &["--ui", "ui", "--verbose"],
+            "unknown argument \"--verbose\"",
+        ),
+        (&[], "--ui <folder> is needed: the built simulator UI"),
+    ] {
+        assert_eq!(parse(args), Err(why.to_owned()), "{args:?}");
+    }
+}

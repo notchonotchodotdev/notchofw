@@ -2,10 +2,15 @@
 import { readFileSync } from "node:fs";
 import { buildCommand } from "./build.ts";
 import { main } from "./cli.ts";
+import { devCommand } from "./dev.ts";
 import { createNodePorts } from "./node-ports.ts";
 import { packCommand } from "./pack.ts";
 import { validateCommand } from "./validate.ts";
 
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
 const ports = createNodePorts(version);
-process.exitCode = await main(process.argv.slice(2), [buildCommand(ports), packCommand(ports), validateCommand(ports)], ports);
+process.exitCode = await main(
+  process.argv.slice(2),
+  [buildCommand(ports), devCommand(ports), packCommand(ports), validateCommand(ports)],
+  ports,
+);

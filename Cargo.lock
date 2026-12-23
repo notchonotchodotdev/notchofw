@@ -1014,6 +1014,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "notcho-dev-host"
+version = "0.0.0"
+dependencies = [
+ "notcho-core",
+ "notcho-devserver",
+ "notcho-network",
+ "notcho-protocol",
+ "notcho-sandbox",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tungstenite",
+]
+
+[[package]]
 name = "notcho-devserver"
 version = "0.0.0"
 dependencies = [

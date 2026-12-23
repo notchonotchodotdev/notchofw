@@ -1,0 +1,390 @@
+import { join } from "node:path";
+import { describe, expect, it, vi } from "vitest";
+import { EXIT } from "../src/cli.ts";
+import { BUNDLED_UI, devCommand } from "../src/dev.ts";
+import { type FakeProcess, fakePorts } from "./fakes.ts";
+
+const work = join("/", "Users", "me", "my plugins");
+const focus = join(work, "focus plugin");
+const timer = join(work, "timer");
+const ui = join("/", "opt", "notcho ui");
+const TOKEN = "00112233445566778899aabbccddeeff";
+const URL = `http://127.0.0.1:5173/?token=${TOKEN}`;
+
+const manifest = (id: string) => ({
+  schemaVersion: 1,
+  id,
+  name: "Plugin",
+  version: "1.0.0",
+  category: "widget",
+  presentation: "on-demand",
+  engines: { notcho: "^1.0.0" },
+});
+
+/** Two plugin projects whose `bun build` writes a bundle naming the project, a simulator UI, and a dev host. */
+function setup(
+  init: {
+    ids?: [string, string];
+    env?: Record<string, string | undefined>;
+    platform?: NodeJS.Platform;
+    open?: number;
+    tsc?: (project: string) => number;
+  } = {},
+) {
+  const [focusId, timerId] = init.ids ?? ["com.example.focus", "com.example.timer"];
+  const files: Record<string, string> = { [join(ui, "index.html")]: "<!doctype html>" };
+  for (const [project, id] of [
+    [focus, focusId],
+    [timer, timerId],
+  ] as const) {
+    files[join(project, "notcho.json")] = JSON.stringify(manifest(id));
+    files[join(project, "tsconfig.json")] = "{}";
+    files[join(project, "src", "index.tsx")] = "export default {};";
+    files[join(project, "node_modules", "@notcho", "sdk", "package.json")] = JSON.stringify({ version: "0.4.2" });
+  }
+  const fake = fakePorts({
+    cwd: work,
+    files,
+    env: { NOTCHO_SIMULATOR_UI: ui, ...init.env },
+    platform: init.platform ?? "darwin",
+    run: (call) => {
+      if (call.args[0] === "--version") return { stdout: "1.4.5\n" };
+      if (call.args[0] === "x") return { code: init.tsc?.(call.cwd) ?? 0, stdout: `src/index.tsx(1,1): error TS1: broken in ${call.cwd}` };
+      if (call.args[0] === "build") {
+        fake.files.set(join(call.cwd, "dist", "index.js"), `export default {}; // ${call.cwd}`);
+        fake.files.set(join(call.cwd, "dist", "index.js.map"), "{}");
+      }
+      if (["open", "xdg-open", "cmd"].includes(call.command)) return { code: init.open ?? 0 };
+      return undefined;
+    },
+  });
+  return fake;
+}
+
+type Fake = ReturnType<typeof setup>;
+
+function start(fake: Fake, projects = [focus, timer]) {
+  return devCommand(fake.ports).run({ project: projects[0] as string, projects, flags: new Set(), operands: [] });
+}
+
+/** The dev host started `n`th (from 0), once it has. */
+async function host(fake: Fake, n = 0): Promise<FakeProcess> {
+  await vi.waitFor(() => expect(fake.processes.length).toBeGreaterThan(n));
+  return fake.processes[n] as FakeProcess;
+}
+
+function ready(child: FakeProcess, port = 5173) {
+  const url = `http://127.0.0.1:${port}/?token=${TOKEN}`;
+  child.write(JSON.stringify({ v: 1, type: "dev.ready", payload: { url, port, token: TOKEN } }));
+}
+
+/** Answers every load sent so far. */
+function answer(child: FakeProcess) {
+  for (const { id } of child.messages()) child.write(JSON.stringify({ v: 1, type: "dev.load", id, payload: null }));
+}
+
+const loadsOf = (child: FakeProcess) => child.messages().filter((m) => m.type === "dev.load");
+const bundles = (child: FakeProcess) => loadsOf(child).map((m) => m.payload.bundle);
+
+async function stop(fake: Fake, running: Promise<number>, child: FakeProcess) {
+  fake.interrupt();
+  await vi.waitFor(() => expect(child.closed).toBe(true));
+  child.exit(0);
+  return running;
+}
+
+describe("notcho dev (spec §16, §18)", () => {
+  it("is described for --help", () => {
+    const command = devCommand(setup().ports);
+    expect(command.name).toBe("dev");
+    expect(command.summary).toBe("run plugins in the simulator, rebuilding and reloading them on save");
+    expect(command.flags).toEqual({});
+    expect(command.operands).toEqual({
+      usage: "[paths...]",
+      summary: "the plugin projects to load (default: the current one)",
+      projects: true,
+    });
+  });
+
+  it("builds each plugin, starts the dev host, opens the simulator and side-loads the plugins", async () => {
+    const fake = setup();
+    const running = start(fake);
+    const child = await host(fake);
+    expect(child.call).toEqual({ command: "notcho-dev-host", args: ["--ui", ui], cwd: work });
+    expect(fake.files.has(join(focus, "dist", "index.js"))).toBe(true);
+    expect(fake.files.has(join(timer, "dist", "index.js"))).toBe(true);
+
+    ready(child);
+    await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(2));
+    const [first, second] = loadsOf(child);
+    expect(first).toEqual({
+      v: 1,
+      id: "1",
+      type: "dev.load",
+      payload: {
+        manifest: { ...manifest("com.example.focus"), build: { sdk: "0.4.2", abi: 1 } },
+        bundle: `export default {}; // ${focus}`,
+        sourceMap: "{}",
+      },
+    });
+    expect(second?.payload.bundle).toBe(`export default {}; // ${timer}`);
+    expect(fake.runs).toContainEqual({ command: "open", args: [URL], cwd: work });
+    expect(fake.out).toContain(`notcho dev: the simulator is at ${URL}`);
+
+    answer(child);
+    expect(fake.out).toContain(`notcho dev: loaded com.example.focus from ${focus}`);
+    expect(fake.out).toContain(`notcho dev: loaded com.example.timer from ${timer}`);
+    expect(await stop(fake, running, child)).toBe(EXIT.ok);
+  });
+
+  it("finds the simulator UI and the dev host from the environment, else the bundled UI and the PATH", async () => {
+    const fake = setup({ env: { NOTCHO_DEV_HOST: join("/", "bin", "dev host") } });
+    const running = start(fake, [focus]);
+    const child = await host(fake);
+    expect(child.call.command).toBe(join("/", "bin", "dev host"));
+    await stop(fake, running, child);
+
+    const bundled = setup({ env: { NOTCHO_SIMULATOR_UI: undefined } });
+    bundled.files.set(join(BUNDLED_UI, "index.html"), "");
+    const again = start(bundled, [focus]);
+    const bundledHost = await host(bundled);
+    expect(bundledHost.call.args).toEqual(["--ui", BUNDLED_UI]);
+    await stop(bundled, again, bundledHost);
+  });
+
+  it("says how to build the simulator UI when it is missing", async () => {
+    const fake = setup({ env: { NOTCHO_SIMULATOR_UI: join("/", "nowhere") } });
+    expect(await start(fake)).toBe(EXIT.failure);
+    expect(fake.err).toEqual([
+      `notcho dev: the simulator UI isn't built: no index.html in ${join("/", "nowhere")}.`,
+      "Build it with: bun run --cwd apps/simulator build (or set NOTCHO_SIMULATOR_UI to its folder)",
+    ]);
+    expect(fake.processes).toEqual([]);
+  });
+
+  it("refuses two plugins with the same id, and loads a project named twice once", async () => {
+    const fake = setup({ ids: ["com.example.same", "com.example.same"] });
+    expect(await start(fake)).toBe(EXIT.failure);
+    expect(fake.err).toEqual([`notcho dev: ${focus} and ${timer} are both com.example.same; a plugin can be loaded once.`]);
+    expect(fake.processes).toEqual([]);
+
+    const twice = setup();
+    const running = start(twice, [focus, focus]);
+    const child = await host(twice);
+    ready(child);
+    await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(1));
+    await stop(twice, running, child);
+  });
+
+  it("prints the URL instead of opening a browser where there is none", async () => {
+    for (const env of [{ CI: "true" }, {}]) {
+      const fake = setup({ env, platform: env.CI ? "darwin" : "linux" });
+      const running = start(fake, [focus]);
+      const child = await host(fake);
+      ready(child);
+      await vi.waitFor(() => expect(fake.out).toContain(`notcho dev: the simulator is at ${URL}`));
+      expect(fake.out).toContain("notcho dev: no browser to open here; open that address in one");
+      expect(fake.runs.filter((r) => ["open", "xdg-open", "cmd"].includes(r.command))).toEqual([]);
+      await stop(fake, running, child);
+    }
+  });
+
+  it("opens the browser the platform's way, and says so when it can't", async () => {
+    for (const [platform, env, command, args] of [
+      ["linux", { WAYLAND_DISPLAY: "wayland-0" }, "xdg-open", [URL]],
+      ["linux", { DISPLAY: ":0" }, "xdg-open", [URL]],
+      ["win32", {}, "cmd", ["/c", "start", '""', URL]],
+    ] as const) {
+      const fake = setup({ platform, env, open: 1 });
+      const running = start(fake, [focus]);
+      const child = await host(fake);
+      ready(child);
+      await vi.waitFor(() => expect(fake.runs).toContainEqual({ command, args, cwd: work }));
+      await vi.waitFor(() => expect(fake.err).toContain("notcho dev: couldn't open a browser; open that address in one"));
+      await stop(fake, running, child);
+    }
+  });
+
+  it("rebuilds and reloads a plugin when its files change, once per burst of changes", async () => {
+    const fake = setup();
+    const running = start(fake);
+    const child = await host(fake);
+    ready(child);
+    await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(2));
+
+    const onChange = fake.watchers.get(focus) as (path: string) => void;
+    // The build's output, dependencies and hidden folders aren't sources.
+    for (const path of ["dist/index.js", "node_modules/x/y.js", ".git/index", "dist"]) onChange(path);
+    expect(fake.timers.size).toBe(0);
+    for (const path of ["src/index.tsx", "src/view.tsx", "distance.ts"]) onChange(path);
+    expect(fake.timers.size).toBe(1);
+    fake.tick();
+    await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(3));
+    expect(loadsOf(child)[2]?.payload.bundle).toBe(`export default {}; // ${focus}`);
+
+    child.write(JSON.stringify({ v: 1, type: "dev.load", id: "3", payload: null }));
+    expect(fake.out).toContain(`notcho dev: loaded com.example.focus from ${focus}`);
+    expect(await stop(fake, running, child)).toBe(EXIT.ok);
+  });
+
+  it("builds once more when files change during a build", async () => {
+    const fake = setup();
+    let release = () => {};
+    const running = start(fake, [focus]);
+    const child = await host(fake);
+    ready(child);
+    await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(1));
+    const builds = () => fake.runs.filter((r) => r.args[0] === "build").length;
+
+    // Hold the next type-check until released, so the build is still running when files change.
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const run = fake.ports.run;
+    fake.ports.run = async (command, args, cwd) => {
+      if (args[0] === "x") await gate;
+      return run(command, args, cwd);
+    };
+    const onChange = fake.watchers.get(focus) as (path: string) => void;
+    onChange("src/index.tsx");
+    fake.tick();
+    onChange("src/index.tsx");
+    fake.tick();
+    onChange("src/other.tsx");
+    fake.tick();
+    release();
+    await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(3));
+    expect(builds()).toBe(3);
+    expect(await stop(fake, running, child)).toBe(EXIT.ok);
+  });
+
+  it("doesn't load a plugin whose build fails, and loads it once a save fixes it", async () => {
+    let broken = true;
+    const fake = setup({ tsc: (project) => (project === focus && broken ? 2 : 0) });
+    const running = start(fake);
+    const child = await host(fake);
+    ready(child);
+    await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(1));
+    expect(bundles(child)).toEqual([`export default {}; // ${timer}`]);
+    expect(fake.out).toContain(`src/index.tsx:1:1: error: TS1: broken in ${focus}`);
+
+    broken = false;
+    fake.watchers.get(focus)?.("src/index.tsx");
+    fake.tick();
+    await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(2));
+    expect(bundles(child)[1]).toBe(`export default {}; // ${focus}`);
+    expect(await stop(fake, running, child)).toBe(EXIT.ok);
+  });
+
+  it("reports a load the core refused, and ignores lines it doesn't know", async () => {
+    const fake = setup();
+    const running = start(fake, [focus]);
+    const child = await host(fake);
+    child.write("not JSON");
+    child.write(JSON.stringify({ v: 1, type: "plugin.log", payload: {} }));
+    ready(child);
+    await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(1));
+    const payload = { code: "load-refused", message: "needs Notcho ^9.0.0", requestId: "1" };
+    child.write(JSON.stringify({ v: 1, type: "error", payload }));
+    child.write(JSON.stringify({ v: 1, type: "error", payload: { code: "malformed", message: "bad line" } }));
+    expect(fake.err).toEqual([
+      `notcho dev: ${focus} didn't load: needs Notcho ^9.0.0`,
+      "notcho dev: the dev host refused a message: bad line",
+    ]);
+    expect(await stop(fake, running, child)).toBe(EXIT.ok);
+  });
+
+  it("restarts a dev host that exits, on the same port and token, and loads the plugins again", async () => {
+    const fake = setup();
+    const running = start(fake, [focus]);
+    const first = await host(fake);
+    ready(first);
+    await vi.waitFor(() => expect(loadsOf(first)).toHaveLength(1));
+    first.exit(101);
+
+    const second = await host(fake, 1);
+    expect(second.call.args).toEqual(["--ui", ui, "--port", "5173", "--token", TOKEN]);
+    expect(fake.err).toContain("notcho dev: the dev host stopped (exit code 101); restarting it");
+    ready(second);
+    await vi.waitFor(() => expect(loadsOf(second)).toHaveLength(1));
+    expect(fake.out.filter((line) => line.includes("the simulator is at"))).toHaveLength(1);
+    expect(fake.runs.filter((r) => r.command === "open")).toHaveLength(1);
+    expect(await stop(fake, running, second)).toBe(EXIT.ok);
+  });
+
+  it("gives up after the dev host stops three times in a row", async () => {
+    const fake = setup();
+    const running = start(fake, [focus]);
+    for (let n = 0; n < 4; n++) (await host(fake, n)).exit(1);
+    expect(await running).toBe(EXIT.failure);
+    expect(fake.processes).toHaveLength(4);
+    expect(fake.err.at(-1)).toBe("notcho dev: the dev host keeps stopping; giving up");
+    expect(fake.watchers.size).toBe(0);
+  });
+
+  it("says how to get the dev host when it isn't found", async () => {
+    const fake = setup();
+    const running = start(fake, [focus]);
+    (await host(fake)).exit(127);
+    expect(await running).toBe(EXIT.failure);
+    expect(fake.err).toEqual(["notcho dev: notcho-dev-host wasn't found: put it on the PATH or set NOTCHO_DEV_HOST to it"]);
+    expect(fake.processes).toHaveLength(1);
+  });
+
+  it("stops watching and building on Ctrl-C", async () => {
+    const fake = setup();
+    const running = start(fake, [focus]);
+    const child = await host(fake);
+    ready(child);
+    fake.watchers.get(focus)?.("src/index.tsx");
+    expect(await stop(fake, running, child)).toBe(EXIT.ok);
+    expect(fake.watchers.size).toBe(0);
+    expect(fake.timers.size).toBe(0);
+  });
+
+  it("leaves a manifest without a readable id to the build to report", async () => {
+    for (const text of ["{ not json", JSON.stringify({ ...manifest("x"), id: 7 })]) {
+      const fake = setup();
+      fake.files.set(join(focus, "notcho.json"), text);
+      fake.files.set(join(timer, "notcho.json"), text);
+      const running = start(fake);
+      const child = await host(fake);
+      ready(child);
+      expect(fake.out.join("\n")).toContain("notcho.json");
+      expect(loadsOf(child)).toEqual([]);
+      await stop(fake, running, child);
+    }
+  });
+
+  it("loads a plugin rebuilt before the dev host is ready once it is", async () => {
+    const fake = setup();
+    const running = start(fake, [focus]);
+    const child = await host(fake);
+    fake.watchers.get(focus)?.("src/index.tsx");
+    fake.tick();
+    await vi.waitFor(() => expect(fake.runs.filter((r) => r.args[0] === "build")).toHaveLength(2));
+    expect(loadsOf(child)).toEqual([]);
+    ready(child);
+    expect(loadsOf(child)).toHaveLength(1);
+    await stop(fake, running, child);
+  });
+
+  it("doesn't load what finishes building after Ctrl-C", async () => {
+    const fake = setup();
+    const running = start(fake, [focus]);
+    const child = await host(fake);
+    ready(child);
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const run = fake.ports.run;
+    fake.ports.run = async (command, args, cwd) => {
+      if (args[0] === "x") await gate;
+      return run(command, args, cwd);
+    };
+    fake.watchers.get(focus)?.("src/index.tsx");
+    fake.tick();
+    const stopped = stop(fake, running, child);
+    release();
+    expect(await stopped).toBe(EXIT.ok);
+    await vi.waitFor(() => expect(fake.runs.filter((r) => r.args[0] === "build")).toHaveLength(2));
+    expect(loadsOf(child)).toHaveLength(1);
+  });
+});

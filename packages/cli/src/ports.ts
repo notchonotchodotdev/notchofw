@@ -8,11 +8,23 @@ export interface RunResult {
 /** What a folder entry is. Symlinks are reported as such, not followed. */
 export type EntryKind = "file" | "directory" | "symlink" | "other";
 
+/** A program running alongside the CLI, talked to over stdio. Its stderr goes to the CLI's. */
+export interface Process {
+  /** Writes one line to its stdin. */
+  send(line: string): void;
+  /** Registers for each line it writes to stdout and, once, its exit code (127 when it couldn't start). */
+  listen(onLine: (line: string) => void, onExit: (code: number) => void): void;
+  /** Closes its stdin, which asks it to finish. */
+  close(): void;
+}
+
 /** Everything the CLI needs from the outside world (spec §3.2: dependencies come through ports). */
 export interface Ports {
   cwd: string;
   /** The CLI's own version, from its package.json. */
   version: string;
+  env: Readonly<Record<string, string | undefined>>;
+  platform: NodeJS.Platform;
   exists(path: string): boolean;
   /** File contents, or undefined if the file does not exist. */
   readText(path: string): string | undefined;
@@ -24,6 +36,16 @@ export interface Ports {
   list(dir: string): { name: string; kind: EntryKind }[];
   /** Runs a program (no shell, so arguments with spaces pass as they are) and captures its output. */
   run(command: string, args: readonly string[], cwd: string): Promise<RunResult>;
+  /** Runs a program on the CLI's own stdin, stdout and stderr, and resolves with its exit code (127 when it wasn't found). */
+  exec(command: string, args: readonly string[], cwd: string): Promise<number>;
+  /** Starts a program to talk to over stdio. */
+  spawn(command: string, args: readonly string[], cwd: string): Process;
+  /** Calls `onChange` with the changed path (relative to `dir`, `/`-separated) for every change under `dir`; returns a function that stops watching. */
+  watch(dir: string, onChange: (path: string) => void): () => void;
+  /** Calls `fire` once after `ms` milliseconds; returns a function that cancels it. */
+  after(ms: number, fire: () => void): () => void;
+  /** Resolves when the user interrupts the CLI (Ctrl-C). */
+  interrupted(): Promise<void>;
   /** Writes a line to standard output. */
   out(line: string): void;
   /** Writes a line to standard error. */

@@ -1,0 +1,227 @@
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { build } from "./build.ts";
+import type { Command } from "./cli.ts";
+import { EXIT } from "./cli.ts";
+import type { Ports, Process } from "./ports.ts";
+import { BUNDLE, inProject, MANIFEST, PACKAGED_MANIFEST } from "./project.ts";
+
+const TITLE = "notcho dev";
+// shortcut: the simulator UI is found in this repository's apps/simulator/dist; ship it with the CLI (NOT-115).
+export const BUNDLED_UI = fileURLToPath(new URL("../../../apps/simulator/dist", import.meta.url));
+/** How long a burst of file changes may go quiet before the plugin is rebuilt. */
+const QUIET_MS = 100;
+/** Dev host stops in a row (without becoming ready in between) that are restarted. */
+const RESTARTS = 3;
+const NOT_FOUND = 127;
+/** Folders whose changes don't touch the plugin's sources: the build's output, dependencies, and hidden ones. */
+const IGNORED = /^(?:dist|node_modules|\.[^/]*)(?:\/|$)/;
+
+/** `notcho dev [paths...]`: the plugins in the simulator, rebuilt and hot-reloaded on save (§16, §18). */
+export function devCommand(ports: Ports): Command {
+  return {
+    name: "dev",
+    summary: "run plugins in the simulator, rebuilding and reloading them on save",
+    flags: {},
+    operands: { usage: "[paths...]", summary: "the plugin projects to load (default: the current one)", projects: true },
+    run: ({ projects }) => dev([...new Set(projects)], ports),
+  };
+}
+
+async function dev(projects: readonly string[], ports: Ports): Promise<number> {
+  const ui = ports.env.NOTCHO_SIMULATOR_UI ?? BUNDLED_UI;
+  if (!ports.exists(join(ui, "index.html"))) {
+    ports.err(`${TITLE}: the simulator UI isn't built: no index.html in ${ui}.`);
+    ports.err("Build it with: bun run --cwd apps/simulator build (or set NOTCHO_SIMULATOR_UI to its folder)");
+    return EXIT.failure;
+  }
+  const seen = new Map<unknown, string>();
+  for (const project of projects) {
+    const id = idOf(ports.readText(inProject(project, MANIFEST)));
+    const other = seen.get(id);
+    if (other !== undefined) {
+      ports.err(`${TITLE}: ${other} and ${project} are both ${id}; a plugin can be loaded once.`);
+      return EXIT.failure;
+    }
+    // A missing id is the build's to report.
+    if (id !== undefined) seen.set(id, project);
+  }
+  return new Session(projects, ui, ports).run();
+}
+
+/** The manifest's `id`, if it has one. */
+function idOf(manifest: string | undefined): string | undefined {
+  try {
+    const id: unknown = JSON.parse(manifest as string).id;
+    return typeof id === "string" ? id : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** One plugin's build state. */
+interface Plugin {
+  project: string;
+  /** Whether its last build succeeded, so it can be loaded. */
+  built: boolean;
+  building: boolean;
+  /** Files changed during the running build, so it builds again after. */
+  again: boolean;
+  cancelQuiet: () => void;
+}
+
+/** One `notcho dev` run: the builds, the watchers and the dev host. */
+class Session {
+  private readonly plugins: Plugin[];
+  // Started by `run` before anything can use it.
+  private host!: Process;
+  /** The first ready host's port and token, which restarts keep so an open tab reconnects (§16). */
+  private address: { port: number; token: string } | undefined;
+  private restarts = 0;
+  private stopping = false;
+  /** The project each unanswered load is for, by request id. */
+  private readonly loads = new Map<string, string>();
+  private requests = 0;
+  private readonly unwatch: (() => void)[] = [];
+  // Set by `run` before the host can end the session.
+  private finish!: (code: number) => void;
+
+  private readonly ui: string;
+  private readonly ports: Ports;
+
+  constructor(projects: readonly string[], ui: string, ports: Ports) {
+    this.ui = ui;
+    this.ports = ports;
+    this.plugins = projects.map((project) => ({ project, built: false, building: false, again: false, cancelQuiet: () => {} }));
+  }
+
+  async run(): Promise<number> {
+    for (const plugin of this.plugins) await this.build(plugin);
+    const finished = new Promise<number>((resolve) => (this.finish = resolve));
+    this.startHost();
+    for (const plugin of this.plugins) this.unwatch.push(this.ports.watch(plugin.project, (path) => this.changed(plugin, path)));
+    void this.ports.interrupted().then(() => this.stop());
+    return finished;
+  }
+
+  private startHost() {
+    const env = this.ports.env.NOTCHO_DEV_HOST;
+    const where = this.address ? ["--port", String(this.address.port), "--token", this.address.token] : [];
+    const host = this.ports.spawn(env ?? "notcho-dev-host", ["--ui", this.ui, ...where], this.ports.cwd);
+    this.host = host;
+    host.listen(
+      (line) => this.heard(line),
+      (code) => this.exited(code),
+    );
+  }
+
+  private heard(line: string) {
+    let message: { type?: unknown; id?: unknown; payload?: Record<string, unknown> };
+    try {
+      message = JSON.parse(line);
+    } catch {
+      return;
+    }
+    const { type, id, payload = {} } = message;
+    if (type === "dev.ready") this.ready(payload);
+    else if (type === "dev.load" && typeof id === "string") {
+      const project = this.loads.get(id) as string;
+      this.loads.delete(id);
+      const loaded = idOf(this.ports.readText(inProject(project, MANIFEST)));
+      this.ports.out(`${TITLE}: loaded ${loaded} from ${project}`);
+    } else if (type === "error") {
+      const project = this.loads.get(String(payload.requestId));
+      if (project === undefined) this.ports.err(`${TITLE}: the dev host refused a message: ${payload.message}`);
+      else this.ports.err(`${TITLE}: ${project} didn't load: ${payload.message}`);
+    }
+  }
+
+  private ready(payload: Record<string, unknown>) {
+    this.restarts = 0;
+    if (this.address === undefined) {
+      this.address = { port: Number(payload.port), token: String(payload.token) };
+      void this.open(String(payload.url));
+    }
+    for (const plugin of this.plugins) if (plugin.built) this.load(plugin);
+  }
+
+  private async open(url: string) {
+    this.ports.out(`${TITLE}: the simulator is at ${url}`);
+    const { env, platform } = this.ports;
+    if (env.CI !== undefined || (platform === "linux" && !env.DISPLAY && !env.WAYLAND_DISPLAY)) {
+      this.ports.out(`${TITLE}: no browser to open here; open that address in one`);
+      return;
+    }
+    // `start`'s first quoted argument is the window title, so the URL goes after an empty one.
+    const [command, ...args] =
+      platform === "darwin" ? ["open", url] : platform === "win32" ? ["cmd", "/c", "start", '""', url] : ["xdg-open", url];
+    const opened = await this.ports.run(command as string, args, this.ports.cwd);
+    if (opened.code !== 0) this.ports.err(`${TITLE}: couldn't open a browser; open that address in one`);
+  }
+
+  private exited(code: number) {
+    if (this.stopping) return this.finish(EXIT.ok);
+    if (code === NOT_FOUND) {
+      this.ports.err(`${TITLE}: notcho-dev-host wasn't found: put it on the PATH or set NOTCHO_DEV_HOST to it`);
+      return this.end(EXIT.failure);
+    }
+    if (this.restarts === RESTARTS) {
+      this.ports.err(`${TITLE}: the dev host keeps stopping; giving up`);
+      return this.end(EXIT.failure);
+    }
+    this.restarts++;
+    this.ports.err(`${TITLE}: the dev host stopped (exit code ${code}); restarting it`);
+    this.startHost();
+  }
+
+  private load(plugin: Plugin) {
+    const read = (path: string) => this.ports.readText(inProject(plugin.project, path));
+    const id = String(++this.requests);
+    this.loads.set(id, plugin.project);
+    const payload = { manifest: JSON.parse(read(PACKAGED_MANIFEST) as string), bundle: read(BUNDLE), sourceMap: read(`${BUNDLE}.map`) };
+    this.host.send(JSON.stringify({ v: 1, id, type: "dev.load", payload }));
+  }
+
+  private changed(plugin: Plugin, path: string) {
+    if (IGNORED.test(path)) return;
+    plugin.cancelQuiet();
+    plugin.cancelQuiet = this.ports.after(QUIET_MS, () => void this.rebuild(plugin));
+  }
+
+  private async rebuild(plugin: Plugin) {
+    if (plugin.building) {
+      plugin.again = true;
+      return;
+    }
+    await this.build(plugin);
+    if (this.stopping) return;
+    if (plugin.built && this.address) this.load(plugin);
+    if (plugin.again) {
+      plugin.again = false;
+      await this.rebuild(plugin);
+    }
+  }
+
+  private async build(plugin: Plugin) {
+    plugin.building = true;
+    plugin.built = (await build(plugin.project, this.ports)) === EXIT.ok;
+    plugin.building = false;
+  }
+
+  /** Ctrl-C: stop watching, then let the dev host finish. */
+  private stop() {
+    this.stopping = true;
+    this.unwatchAll();
+    this.host.close();
+  }
+
+  private end(code: number) {
+    this.unwatchAll();
+    this.finish(code);
+  }
+
+  private unwatchAll() {
+    for (const unwatch of this.unwatch.splice(0)) unwatch();
+    for (const plugin of this.plugins) plugin.cancelQuiet();
+  }
+}

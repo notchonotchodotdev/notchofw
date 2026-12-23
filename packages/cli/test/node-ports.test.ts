@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createNodePorts, entryKind, exitStatus } from "../src/node-ports.ts";
+import { changedPath, createNodePorts, entryKind, exitStatus } from "../src/node-ports.ts";
 
 describe("node ports", () => {
   afterEach(() => vi.restoreAllMocks());
@@ -90,5 +90,95 @@ describe("node ports", () => {
     ports.err("oops");
     expect(stdout).toHaveBeenCalledWith("hello\n");
     expect(stderr).toHaveBeenCalledWith("oops\n");
+  });
+
+  it("knows the environment and the platform", () => {
+    const ports = createNodePorts("1.0.0");
+    expect(ports.env).toBe(process.env);
+    expect(ports.platform).toBe(process.platform);
+  });
+
+  it("runs a program on the CLI's own stdio and resolves with its exit code", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "notcho cli "));
+    try {
+      const ports = createNodePorts("1.0.0");
+      const script = "require('fs').writeFileSync('ran here', process.argv[1]); process.exit(4)";
+      expect(await ports.exec(process.execPath, ["-e", script, "an argument"], dir)).toBe(4);
+      expect(ports.readText(join(dir, "ran here"))).toBe("an argument");
+      expect(await ports.exec("notcho-no-such-program", [], dir)).toBe(127);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("talks to a program over stdio, line by line, until it exits", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "notcho cli "));
+    try {
+      const ports = createNodePorts("1.0.0");
+      const script =
+        "process.stdin.on('data', (d) => process.stdout.write(String(d).toUpperCase())); process.stdin.on('end', () => process.exit(5))";
+      const child = ports.spawn(process.execPath, ["-e", script], dir);
+      const lines: string[] = [];
+      const exited = new Promise<number>((resolve) => child.listen((line) => lines.push(line), resolve));
+      child.send("hello there");
+      await vi.waitFor(() => expect(lines).toEqual(["HELLO THERE"]), { timeout: 10_000 });
+      child.close();
+      expect(await exited).toBe(5);
+
+      const missing = ports.spawn("notcho-no-such-program", [], dir);
+      missing.send("ignored");
+      expect(await new Promise<number>((resolve) => missing.listen(() => {}, resolve))).toBe(127);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("watches a folder's tree, reporting changed paths with forward slashes, until stopped", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "notcho cli "));
+    try {
+      mkdirSync(join(dir, "src dir"));
+      const ports = createNodePorts("1.0.0");
+      const changes: string[] = [];
+      const stop = ports.watch(dir, (path) => changes.push(path));
+      writeFileSync(join(dir, "src dir", "a.ts"), "1");
+      await vi.waitFor(() => expect(changes).toContain("src dir/a.ts"), { timeout: 10_000 });
+      stop();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }, 30_000);
+
+  it("names a changed path with forward slashes, or none when the platform doesn't say", () => {
+    // Windows reports backslashes, and some platforms no name at all; every CI checks coverage.
+    expect(changedPath(join("src", "a.ts"))).toBe("src/a.ts");
+    expect(changedPath("src\\ui\\b.ts")).toBe("src/ui/b.ts");
+    expect(changedPath(null)).toBe("");
+  });
+
+  it("fires a timer once unless it is cancelled", () => {
+    vi.useFakeTimers();
+    try {
+      const ports = createNodePorts("1.0.0");
+      const fired: string[] = [];
+      ports.after(100, () => fired.push("kept"));
+      const cancel = ports.after(100, () => fired.push("cancelled"));
+      cancel();
+      vi.advanceTimersByTime(99);
+      expect(fired).toEqual([]);
+      vi.advanceTimersByTime(1);
+      expect(fired).toEqual(["kept"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("resolves when the user presses Ctrl-C", async () => {
+    const once = vi.spyOn(process, "once").mockImplementation(((event: string, listener: () => void) => {
+      expect(event).toBe("SIGINT");
+      listener();
+      return process;
+    }) as typeof process.once);
+    await createNodePorts("1.0.0").interrupted();
+    expect(once).toHaveBeenCalledTimes(1);
   });
 });

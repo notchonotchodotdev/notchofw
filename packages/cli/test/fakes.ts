@@ -1,7 +1,40 @@
 import { relative, sep } from "node:path";
-import type { EntryKind, Ports, RunResult } from "../src/ports.ts";
+import type { EntryKind, Ports, Process, RunResult } from "../src/ports.ts";
 
 export type Run = { command: string; args: string[]; cwd: string };
+
+/** A scripted program started with `spawn`: what it was sent, and hooks to make it write or exit. */
+export class FakeProcess implements Process {
+  readonly sent: string[] = [];
+  closed = false;
+  private onLine: (line: string) => void = () => {};
+  private onExit: (code: number) => void = () => {};
+  readonly call: Run;
+  constructor(call: Run) {
+    this.call = call;
+  }
+  send(line: string) {
+    this.sent.push(line);
+  }
+  listen(onLine: (line: string) => void, onExit: (code: number) => void) {
+    this.onLine = onLine;
+    this.onExit = onExit;
+  }
+  close() {
+    this.closed = true;
+  }
+  /** Writes a line to its stdout. */
+  write(line: string) {
+    this.onLine(line);
+  }
+  exit(code: number) {
+    this.onExit(code);
+  }
+  /** What it was sent, parsed. */
+  messages(): { id?: string; type: string; payload: Record<string, unknown> }[] {
+    return this.sent.map((line) => JSON.parse(line));
+  }
+}
 
 /**
  * In-memory Ports for tests: files (text or bytes; folders are implied by the paths), scripted
@@ -13,9 +46,19 @@ export function fakePorts(
     files?: Record<string, string | Uint8Array>;
     kinds?: Record<string, EntryKind>;
     version?: string;
+    env?: Record<string, string | undefined>;
+    platform?: NodeJS.Platform;
     run?: (call: Run) => Partial<RunResult> | undefined;
+    exec?: (call: Run) => number;
+    spawn?: (process: FakeProcess) => void;
   } = {},
 ) {
+  const execs: Run[] = [];
+  const processes: FakeProcess[] = [];
+  const watchers = new Map<string, (path: string) => void>();
+  const timers = new Set<{ ms: number; fire: () => void }>();
+  let interrupt = () => {};
+  const interrupted = new Promise<void>((resolve) => (interrupt = resolve));
   const files = new Map(Object.entries(init.files ?? {}));
   const out: string[] = [];
   const err: string[] = [];
@@ -23,7 +66,8 @@ export function fakePorts(
   const ports: Ports = {
     cwd: init.cwd ?? "/work/plugin",
     version: init.version ?? "1.2.3",
-    exists: (path) => files.has(path),
+    // A folder exists when something is in it.
+    exists: (path) => files.has(path) || [...files.keys()].some((file) => file.startsWith(`${path}${sep}`)),
     readText(path) {
       const data = files.get(path);
       return data instanceof Uint8Array ? new TextDecoder().decode(data) : data;
@@ -48,8 +92,38 @@ export function fakePorts(
       runs.push(call);
       return { code: 0, stdout: "", stderr: "", ...init.run?.(call) };
     },
+    async exec(command, args, cwd) {
+      const call = { command, args: [...args], cwd };
+      execs.push(call);
+      return init.exec?.(call) ?? 0;
+    },
+    spawn(command, args, cwd) {
+      const child = new FakeProcess({ command, args: [...args], cwd });
+      processes.push(child);
+      init.spawn?.(child);
+      return child;
+    },
+    watch(dir, onChange) {
+      watchers.set(dir, onChange);
+      return () => void watchers.delete(dir);
+    },
+    after(ms, fire) {
+      const timer = { ms, fire };
+      timers.add(timer);
+      return () => void timers.delete(timer);
+    },
+    interrupted: () => interrupted,
+    env: init.env ?? {},
+    platform: init.platform ?? "darwin",
     out: (line) => void out.push(line),
     err: (line) => void err.push(line),
   };
-  return { ports, files, out, err, runs };
+  /** Fires every pending timer, as if their time had come. */
+  const tick = () => {
+    for (const timer of [...timers]) {
+      timers.delete(timer);
+      timer.fire();
+    }
+  };
+  return { ports, files, out, err, runs, execs, processes, watchers, timers, tick, interrupt };
 }

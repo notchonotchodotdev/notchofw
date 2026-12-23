@@ -31,7 +31,7 @@ function project(files: Record<string, string | undefined> = {}) {
 
 async function run(files: Record<string, string | undefined> = {}, flags: string[] = []) {
   const fake = project(files);
-  const code = await validateCommand(fake.ports).run({ project: root, flags: new Set(flags) });
+  const code = await validateCommand(fake.ports).run({ project: root, projects: [root], flags: new Set(flags), operands: [] });
   return { code, out: fake.out, err: fake.err };
 }
 

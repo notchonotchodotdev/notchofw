@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import type { Ports } from "./ports.ts";
 import { findProject, MANIFEST } from "./project.ts";
 import { closest } from "./suggest.ts";
@@ -11,13 +12,24 @@ export interface Command {
   summary: string;
   /** The boolean flags it takes, e.g. `--json`, each with a one-line description. */
   flags: Readonly<Record<string, string>>;
+  /** The arguments it takes besides flags, if any. Without these, an argument is a usage error. */
+  operands?: {
+    /** How they read in the usage line, e.g. `[paths...]`. */
+    usage: string;
+    summary: string;
+    /** Each names a plugin project (a folder in one), which the command runs in instead of the working directory's. */
+    projects?: boolean;
+  };
   run(invocation: Invocation): Promise<number>;
 }
 
 export interface Invocation {
-  /** The plugin project's root folder. */
+  /** The plugin project's root folder: the first of `projects`. */
   project: string;
+  /** Every project the command runs in: those its operands name, else the working directory's. */
+  projects: readonly string[];
   flags: ReadonlySet<string>;
+  operands: readonly string[];
 }
 
 const HELP_FLAGS = ["-h", "--help"];
@@ -42,8 +54,17 @@ export async function main(argv: readonly string[], commands: readonly Command[]
 
   const prefix = `notcho ${command.name}`;
   const flags = new Set<string>();
-  for (const arg of rest) {
-    if (!arg.startsWith("-")) return usageError(ports, prefix, `unexpected argument "${arg}".`, `Run ${prefix} --help for its usage.`);
+  const operands: string[] = [];
+  for (const [at, arg] of rest.entries()) {
+    if (arg === "--" && command.operands) {
+      operands.push(...rest.slice(at + 1));
+      break;
+    }
+    if (!arg.startsWith("-")) {
+      if (!command.operands) return usageError(ports, prefix, `unexpected argument "${arg}".`, `Run ${prefix} --help for its usage.`);
+      operands.push(arg);
+      continue;
+    }
     if (!Object.hasOwn(command.flags, arg)) {
       const hint = closest(arg, Object.keys(command.flags));
       return usageError(ports, prefix, `unknown option "${arg}".${didYouMean(hint)}`, `Run ${prefix} --help to see the options.`);
@@ -51,13 +72,23 @@ export async function main(argv: readonly string[], commands: readonly Command[]
     flags.add(arg);
   }
 
-  const project = findProject(ports);
-  if (project === undefined) {
-    ports.err(`${prefix}: not inside a Notcho plugin project: no ${MANIFEST} in ${ports.cwd} or any folder above it.`);
-    ports.err("Run it in a plugin's folder, or create a plugin with: bunx create-notcho-app my-plugin");
-    return EXIT.failure;
+  const named = command.operands?.projects && operands.length > 0;
+  const starts = named ? operands.map((path) => resolve(ports.cwd, path)) : [ports.cwd];
+  const projects: string[] = [];
+  for (const start of starts) {
+    if (named && !ports.exists(start)) {
+      ports.err(`${prefix}: ${start} doesn't exist.`);
+      return EXIT.failure;
+    }
+    const project = findProject(start, ports);
+    if (project === undefined) {
+      ports.err(`${prefix}: not inside a Notcho plugin project: no ${MANIFEST} in ${start} or any folder above it.`);
+      ports.err("Run it in a plugin's folder, or create a plugin with: bunx create-notcho-app my-plugin");
+      return EXIT.failure;
+    }
+    projects.push(project);
   }
-  return command.run({ project, flags });
+  return command.run({ project: projects[0] as string, projects, flags, operands });
 }
 
 const didYouMean = (hint: string | undefined) => (hint === undefined ? "" : ` Did you mean "${hint}"?`);
@@ -92,11 +123,13 @@ function globalHelp(commands: readonly Command[]): string[] {
 }
 
 function commandHelp(command: Command): string[] {
+  const { operands } = command;
   return [
-    `Usage: notcho ${command.name} [options]`,
+    `Usage: notcho ${command.name} [options]${operands ? ` ${operands.usage}` : ""}`,
     "",
     command.summary,
     "",
+    ...(operands ? ["Arguments:", ...table([[operands.usage, operands.summary]]), ""] : []),
     "Options:",
     ...table([...Object.entries(command.flags), HELP_LINE]),
   ];

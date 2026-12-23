@@ -44,7 +44,7 @@ function project(files: Record<string, string | undefined> = {}, script: Script 
 }
 
 async function build(fake: ReturnType<typeof project>) {
-  const code = await buildCommand(fake.ports).run({ project: root, flags: new Set() });
+  const code = await buildCommand(fake.ports).run({ project: root, projects: [root], flags: new Set(), operands: [] });
   return { code, out: fake.out, err: fake.err };
 }
 

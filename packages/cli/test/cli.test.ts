@@ -6,8 +6,12 @@ import { fakePorts } from "./fakes.ts";
 const root = join("/", "work", "plugin");
 const inProject = () => fakePorts({ cwd: root, files: { [join(root, "notcho.json")]: "{}" } });
 
-function command(name: string, flags: Record<string, string> = {}): Command & { run: ReturnType<typeof vi.fn> } {
-  return { name, summary: `${name} the plugin`, flags, run: vi.fn(async () => 0) };
+function command(
+  name: string,
+  flags: Record<string, string> = {},
+  operands?: Command["operands"],
+): Command & { run: ReturnType<typeof vi.fn> } {
+  return { name, summary: `${name} the plugin`, flags, ...(operands && { operands }), run: vi.fn(async () => 0) };
 }
 
 describe("notcho (spec §18)", () => {
@@ -62,14 +66,14 @@ describe("notcho (spec §18)", () => {
     const validate = command("validate", { "--json": "JSON" });
     validate.run.mockResolvedValue(EXIT.failure);
     expect(await main(["validate", "--json"], [command("build"), validate], ports)).toBe(EXIT.failure);
-    expect(validate.run).toHaveBeenCalledWith({ project: root, flags: new Set(["--json"]) });
+    expect(validate.run).toHaveBeenCalledWith({ project: root, projects: [root], flags: new Set(["--json"]), operands: [] });
   });
 
   it("finds the project in a parent directory", async () => {
     const { ports } = fakePorts({ cwd: join(root, "src", "ui"), files: { [join(root, "notcho.json")]: "{}" } });
     const build = command("build");
     expect(await main(["build"], [build], ports)).toBe(EXIT.ok);
-    expect(build.run).toHaveBeenCalledWith({ project: root, flags: new Set() });
+    expect(build.run).toHaveBeenCalledWith({ project: root, projects: [root], flags: new Set(), operands: [] });
   });
 
   it("explains a run outside a plugin project", async () => {
@@ -118,5 +122,71 @@ describe("notcho (spec §18)", () => {
     expect(await main(["build", "extra"], [build], ports)).toBe(EXIT.usage);
     expect(err).toEqual(['notcho build: unexpected argument "extra".', "Run notcho build --help for its usage."]);
     expect(build.run).not.toHaveBeenCalled();
+  });
+
+  it("passes operands to a command that takes them, flags anywhere, and everything after -- as operands", async () => {
+    const { ports } = inProject();
+    const test = command("test", { "--watch": "watch" }, { usage: "[filters...]", summary: "only test files matching these" });
+    expect(await main(["test", "timer", "--watch", "--", "-t", "a name"], [test], ports)).toBe(EXIT.ok);
+    expect(test.run).toHaveBeenCalledWith({
+      project: root,
+      projects: [root],
+      flags: new Set(["--watch"]),
+      operands: ["timer", "-t", "a name"],
+    });
+  });
+
+  it("shows a command's operands in its help", async () => {
+    const { ports, out } = fakePorts();
+    const dev = command("dev", {}, { usage: "[paths...]", summary: "the plugin projects to load" });
+    expect(await main(["dev", "--help"], [dev], ports)).toBe(EXIT.ok);
+    expect(out).toEqual([
+      "Usage: notcho dev [options] [paths...]",
+      "",
+      "dev the plugin",
+      "",
+      "Arguments:",
+      "  [paths...]  the plugin projects to load",
+      "",
+      "Options:",
+      "  -h, --help  show help",
+    ]);
+  });
+
+  it("runs in each project given as an operand, from wherever it is started", async () => {
+    const other = join("/", "work", "other plugin");
+    const { ports } = fakePorts({
+      cwd: join("/", "work"),
+      files: { [join(root, "notcho.json")]: "{}", [join(other, "notcho.json")]: "{}", [join(other, "src", "index.ts")]: "" },
+    });
+    const dev = command("dev", {}, { usage: "[paths...]", summary: "projects", projects: true });
+    expect(await main(["dev", "plugin", join(other, "src")], [dev], ports)).toBe(EXIT.ok);
+    expect(dev.run).toHaveBeenCalledWith({
+      project: root,
+      projects: [root, other],
+      flags: new Set(),
+      operands: ["plugin", join(other, "src")],
+    });
+  });
+
+  it("uses the project around the working directory when no project operand is given", async () => {
+    const { ports } = inProject();
+    const dev = command("dev", {}, { usage: "[paths...]", summary: "projects", projects: true });
+    expect(await main(["dev"], [dev], ports)).toBe(EXIT.ok);
+    expect(dev.run).toHaveBeenCalledWith({ project: root, projects: [root], flags: new Set(), operands: [] });
+  });
+
+  it("refuses a project operand that doesn't exist or isn't in a project", async () => {
+    const dev = command("dev", {}, { usage: "[paths...]", summary: "projects", projects: true });
+    const missing = fakePorts({ cwd: root, files: { [join(root, "notcho.json")]: "{}" } });
+    expect(await main(["dev", "nowhere"], [dev], missing.ports)).toBe(EXIT.failure);
+    expect(missing.err).toEqual([`notcho dev: ${join(root, "nowhere")} doesn't exist.`]);
+
+    const outside = fakePorts({ cwd: join("/", "home"), files: { [join("/", "home", "notes", "a.txt")]: "" } });
+    expect(await main(["dev", "notes"], [dev], outside.ports)).toBe(EXIT.failure);
+    expect(outside.err.join("\n")).toContain(
+      `not inside a Notcho plugin project: no notcho.json in ${join("/", "home", "notes")} or any folder above it`,
+    );
+    expect(dev.run).not.toHaveBeenCalled();
   });
 });

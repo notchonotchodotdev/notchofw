@@ -16,9 +16,9 @@ export const inProject = (project: string, path: string) => join(project, ...pat
 /** The project's entry point (project-relative), if it has one. */
 export const findEntry = (project: string, ports: Ports) => ENTRIES.find((entry) => ports.exists(inProject(project, entry)));
 
-/** The plugin project containing `ports.cwd`: the nearest folder, from there upwards, with a notcho.json. */
-export function findProject(ports: Ports): string | undefined {
-  for (let dir = ports.cwd; ; dir = dirname(dir)) {
+/** The plugin project containing `start`: the nearest folder, from there upwards, with a notcho.json. */
+export function findProject(start: string, ports: Ports): string | undefined {
+  for (let dir = start; ; dir = dirname(dir)) {
     if (ports.exists(join(dir, MANIFEST))) return dir;
     if (dirname(dir) === dir) return undefined;
   }
