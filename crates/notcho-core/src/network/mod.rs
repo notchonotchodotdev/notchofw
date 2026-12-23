@@ -1,11 +1,13 @@
 //! The network service (spec §3.2, §13.3). `Resolver` turns a hostname into addresses and
 //! `HttpClient` sends one HTTP exchange; [`FilteringResolver`] refuses every address a plugin may
 //! not reach, so a name that resolves (or rebinds) to one is blocked. [`Fetcher`] applies the
-//! fetch policy on top: permission, allowlist, redirects, limits. The real adapters live outside
+//! fetch policy on top: permission, allowlist, redirects, limits; [`Images`] loads remote
+//! images through it. The real adapters live outside
 //! the core (`notcho-network`); the in-memory fakes here serve the tests.
 
 mod address;
 mod fetch;
+mod image;
 mod memory;
 mod policy;
 
@@ -19,6 +21,9 @@ pub use address::{FilteringResolver, LocalhostResolver, is_public};
 pub use fetch::{
     Caller, Deliver, Exchange, FetchRequest, FetchResponse, Fetcher, Finished, MAX_CONCURRENT,
     MAX_REDIRECTS, TOTAL_TIMEOUT,
+};
+pub use image::{
+    IMAGE_CACHE_BYTES, Image, ImageCache, ImageError, Images, MAX_IMAGE_SIDE, Purpose, decode_image,
 };
 pub use memory::{MemoryHttpClient, MemoryResolver};
 
