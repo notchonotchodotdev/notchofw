@@ -4,6 +4,8 @@ export interface Ports {
   /** The CLI's own version, from its package.json. */
   version: string;
   exists(path: string): boolean;
+  /** File contents, or undefined if the file does not exist. */
+  readText(path: string): string | undefined;
   /** Writes a line to standard output. */
   out(line: string): void;
   /** Writes a line to standard error. */

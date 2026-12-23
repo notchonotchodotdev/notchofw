@@ -1,0 +1,130 @@
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { EXIT } from "../src/cli.ts";
+import { validateCommand } from "../src/validate.ts";
+import { fakePorts } from "./fakes.ts";
+
+const root = join("/", "Users", "me", "my plugin");
+const manifest = {
+  schemaVersion: 1,
+  id: "com.example.focus",
+  name: "Focus",
+  version: "1.0.0",
+  category: "widget",
+  presentation: "on-demand",
+  engines: { notcho: "^1.0.0" },
+  permissions: ["storage"],
+};
+const goodSource =
+  'import { storage, Button } from "@notcho/sdk";\nstorage.set("k", 1);\nexport const b = <Button icon="play" accessibilityLabel="Play" />;';
+
+function project(files: Record<string, string | undefined> = {}) {
+  const all: Record<string, string | undefined> = {
+    "notcho.json": JSON.stringify(manifest),
+    "dist/index.js": "export default {};",
+    "src/index.tsx": goodSource,
+    ...files,
+  };
+  const entries = Object.entries(all).filter((e): e is [string, string] => e[1] !== undefined);
+  return fakePorts({ cwd: root, files: Object.fromEntries(entries.map(([name, code]) => [join(root, ...name.split("/")), code])) });
+}
+
+async function run(files: Record<string, string | undefined> = {}, flags: string[] = []) {
+  const fake = project(files);
+  const code = await validateCommand(fake.ports).run({ project: root, flags: new Set(flags) });
+  return { code, out: fake.out, err: fake.err };
+}
+
+describe("notcho validate (spec §18)", () => {
+  it("declares its --json flag", () => {
+    const command = validateCommand(project().ports);
+    expect(command.name).toBe("validate");
+    expect(command.summary).toBe("check the manifest, bundle, accessibility and permission usage");
+    expect(command.flags).toEqual({ "--json": "print the report as JSON, for CI" });
+  });
+
+  it("passes a good project", async () => {
+    expect(await run()).toEqual({ code: EXIT.ok, out: ["notcho validate: no problems found"], err: [] });
+  });
+
+  it("reports every failure, not only the first, and fails", async () => {
+    const result = await run({
+      "notcho.json": JSON.stringify({ ...manifest, name: "", permissions: ["storage", "openUrl"] }),
+      "dist/index.js": 'import x from "y";\nprocess.exit();',
+      "src/index.tsx": 'import { notch as n, Button } from "@notcho/sdk";\nn.expand();\nexport const b = <Button icon="play" />;',
+    });
+    expect(result).toEqual({
+      code: EXIT.failure,
+      out: [
+        "notcho.json: error: name: a name is 1 to 40 characters",
+        'dist/index.js:1:1: error: import of "y": a bundle is one file with no imports, since the sandbox has no module loader',
+        "dist/index.js:2:1: error: `process` is not available in the sandbox (spec §11.6)",
+        "src/index.tsx:3:18: error: an icon-only Button needs an accessibilityLabel for VoiceOver (spec §19)",
+        "src/index.tsx:2:1: error: `notch.expand` needs the `notch.alert` permission: add `notch.alert` to permissions in notcho.json",
+        "notcho.json: warning: the `storage` permission is declared but never used",
+        "notcho.json: warning: the `openUrl` permission is declared but never used",
+        "notcho validate: 5 errors, 2 warnings",
+      ],
+      err: [],
+    });
+  });
+
+  it("passes with warnings", async () => {
+    const result = await run({ "src/index.tsx": "export {};" });
+    expect(result).toEqual({
+      code: EXIT.ok,
+      out: ["notcho.json: warning: the `storage` permission is declared but never used", "notcho validate: 0 errors, 1 warning"],
+      err: [],
+    });
+  });
+
+  it("prints a JSON report for CI with --json", async () => {
+    const result = await run({ "src/index.tsx": 'import { openUrl } from "@notcho/sdk";\nopenUrl("x");' }, ["--json"]);
+    expect(result.code).toBe(EXIT.failure);
+    expect(result.out).toHaveLength(1);
+    expect(JSON.parse(result.out[0] as string)).toEqual({
+      ok: false,
+      errors: 1,
+      warnings: 1,
+      findings: [
+        {
+          level: "error",
+          file: "src/index.tsx",
+          line: 2,
+          column: 1,
+          message: "`openUrl` needs the `openUrl` permission: add `openUrl` to permissions in notcho.json",
+        },
+        { level: "warning", file: "notcho.json", message: "the `storage` permission is declared but never used" },
+      ],
+    });
+    const good = await run({}, ["--json"]);
+    expect(good.code).toBe(EXIT.ok);
+    expect(JSON.parse(good.out[0] as string)).toEqual({ ok: true, errors: 0, warnings: 0, findings: [] });
+  });
+
+  it("asks for a build when there is no bundle", async () => {
+    expect((await run({ "dist/index.js": undefined })).out).toEqual([
+      "dist/index.js: error: no bundle: run notcho build first",
+      "notcho validate: 1 error, 0 warnings",
+    ]);
+  });
+
+  it("asks for an entry point when there is none, and finds the other entry names", async () => {
+    expect((await run({ "src/index.tsx": undefined })).out).toEqual([
+      "src/index.tsx: error: no entry point: add src/index.tsx (or .ts, .jsx, .js)",
+      "notcho validate: 1 error, 0 warnings",
+    ]);
+    for (const entry of ["src/index.ts", "src/index.jsx", "src/index.js"]) {
+      const source = 'import { storage } from "@notcho/sdk";\nstorage.keys();';
+      expect((await run({ "src/index.tsx": undefined, [entry]: source })).code, entry).toBe(EXIT.ok);
+    }
+  });
+
+  it("skips the permission checks when the manifest can't be read", async () => {
+    expect((await run({ "notcho.json": "{" })).out).toEqual([
+      expect.stringMatching(/^notcho\.json: error: not valid JSON: /),
+      "notcho validate: 1 error, 0 warnings",
+    ]);
+    expect((await run({ "notcho.json": undefined })).out[0]).toBe("notcho.json: error: not valid JSON: Unexpected end of JSON input");
+  });
+});

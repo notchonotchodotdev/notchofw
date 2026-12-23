@@ -9,6 +9,7 @@ export function fakePorts(init: { cwd?: string; files?: Record<string, string>; 
     cwd: init.cwd ?? "/work/plugin",
     version: init.version ?? "1.2.3",
     exists: (path) => files.has(path),
+    readText: (path) => files.get(path),
     out: (line) => void out.push(line),
     err: (line) => void err.push(line),
   };

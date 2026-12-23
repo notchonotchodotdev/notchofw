@@ -1,0 +1,225 @@
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { analyseSources } from "../src/sources.ts";
+
+const project = join("/", "my plugin");
+const src = (name: string) => join(project, "src", name);
+
+/** Analyses a project of `files` (names under src/) from src/index.tsx; uses read as "file:line:col api→permission". */
+function analyse(files: Record<string, string>) {
+  const contents = new Map(Object.entries(files).map(([name, code]) => [src(name), code]));
+  const result = analyseSources(project, src("index.tsx"), (path) => contents.get(path));
+  return {
+    uses: result.uses.map((u) => `${u.file}:${u.line}:${u.column} ${u.api}→${u.permission}`),
+    findings: result.findings.map((f) => `${f.level} ${f.file}:${f.line}:${f.column} ${f.message}`),
+  };
+}
+const uses = (files: Record<string, string>) => analyse(files).uses;
+
+describe("permission usage in the sources (spec §18)", () => {
+  it("finds each permissioned API, at its location", () => {
+    const code = [
+      'import { notch, storage, clipboard, openUrl, persistedStore } from "@notcho/sdk";',
+      "notch.expand();",
+      "notch.setActive(true);",
+      "storage.set('k', 1);",
+      "storage.get('k');",
+      "clipboard.readText();",
+      "clipboard.writeText('x');",
+      "openUrl('https://example.com');",
+      "persistedStore('k', 0);",
+      "fetch('https://example.com');",
+    ].join("\n");
+    expect(uses({ "index.tsx": code })).toEqual([
+      "src/index.tsx:2:1 notch.expand→notch.alert",
+      "src/index.tsx:4:1 storage.set→storage",
+      "src/index.tsx:5:1 storage.get→storage",
+      "src/index.tsx:6:1 clipboard.readText→clipboard.read",
+      "src/index.tsx:7:1 clipboard.writeText→clipboard.write",
+      "src/index.tsx:8:1 openUrl→openUrl",
+      "src/index.tsx:9:1 persistedStore→storage",
+      "src/index.tsx:10:1 fetch→network",
+    ]);
+  });
+
+  it("follows alias and namespace imports, and string-keyed members", () => {
+    const code = [
+      'import { notch as n, clipboard as c } from "@notcho/sdk";',
+      'import * as sdk from "@notcho/sdk";',
+      "n.expand();",
+      "sdk.clipboard.writeText('x');",
+      "c['readText']();",
+      "sdk.storage;",
+      "sdk.notch.collapse();",
+    ].join("\n");
+    expect(uses({ "index.tsx": code })).toEqual([
+      "src/index.tsx:3:1 notch.expand→notch.alert",
+      "src/index.tsx:4:1 clipboard.writeText→clipboard.write",
+      "src/index.tsx:5:1 clipboard.readText→clipboard.read",
+      "src/index.tsx:6:1 storage→storage",
+    ]);
+  });
+
+  it("follows re-exports through the project's own modules", () => {
+    const files = {
+      "index.tsx": [
+        'import { n, clip, everything, local, Store } from "./api";',
+        'import * as api from "./api.ts";',
+        'import { openUrl as open } from "./deep";',
+        "n.expand();",
+        "clip.readText();",
+        "everything.storage.keys();",
+        "local.writeText('x');",
+        "open('https://x.dev');",
+        "api.persistedStore('k', 1);",
+        "Store;",
+        'import { j } from "./j";',
+        'import { k } from "./k";',
+        'import { second } from "./stars";',
+        "j.expand(); k.expand(); second.expand();",
+        "n?.expand();",
+      ].join("\n"),
+      "api.ts": [
+        'export { notch as n } from "@notcho/sdk";',
+        'export { clipboard as clip } from "@notcho/sdk";',
+        'export * as everything from "@notcho/sdk";',
+        'import { clipboard } from "@notcho/sdk";',
+        "export { clipboard as local };",
+        'export * from "./more.js";',
+        "export const Store = 1;",
+      ].join("\n"),
+      "more.ts": 'export { persistedStore } from "@notcho/sdk";',
+      "deep/index.ts": 'export * from "@notcho/sdk";',
+      "j.jsx": 'export { notch as j } from "@notcho/sdk";',
+      "k.js": 'export { notch as k } from "@notcho/sdk";',
+      "stars.ts": 'export * from "./k";\nexport { notch as second } from "@notcho/sdk";\nexport * from "./empty";',
+      "empty.ts": "export {};",
+    };
+    expect(uses(files)).toEqual([
+      "src/index.tsx:4:1 notch.expand→notch.alert",
+      "src/index.tsx:5:1 clipboard.readText→clipboard.read",
+      "src/index.tsx:6:1 storage.keys→storage",
+      "src/index.tsx:7:1 clipboard.writeText→clipboard.write",
+      "src/index.tsx:8:1 openUrl→openUrl",
+      "src/index.tsx:9:1 persistedStore→storage",
+      "src/index.tsx:14:1 notch.expand→notch.alert",
+      "src/index.tsx:14:13 notch.expand→notch.alert",
+      "src/index.tsx:14:25 notch.expand→notch.alert",
+      "src/index.tsx:15:1 notch.expand→notch.alert",
+    ]);
+  });
+
+  it("does not count a re-export, a shadowing local, a type or a property name as a use", () => {
+    const files = {
+      "index.tsx": [
+        'import { notch, storage, clipboard } from "@notcho/sdk";',
+        'import type { Display } from "@notcho/sdk";',
+        'export { storage } from "@notcho/sdk";',
+        "export { clipboard };",
+        "function f(notch: { expand(): void }) { notch.expand(); }",
+        "const fetch = (u: string) => u;",
+        "fetch('x');",
+        "const o = { openUrl: 1, storage: 2 };",
+        "o.storage;",
+        "let d: Display | undefined;",
+        "if (typeof globalThis.fetch === 'function') {}",
+        "notch.setActive(true);",
+        'import { persistedStore } from "@notcho/sdk";',
+        "export { persistedStore as keep };",
+        'import type { openUrl } from "@notcho/sdk";',
+        "type Open = typeof openUrl;",
+        'const readText = "writeText";',
+        "clipboard[readText]();",
+      ].join("\n"),
+    };
+    expect(uses(files)).toEqual([]);
+  });
+
+  it("reads string-named imports and ignores computed members and default imports it can't follow", () => {
+    const files = {
+      "index.tsx": [
+        'import { "notch" as n } from "@notcho/sdk";',
+        'import d, { x, y, z } from "./m";',
+        "n[key]();",
+        "d.expand();",
+        "x.expand(); y.expand(); z.expand();",
+      ].join("\n"),
+      "m.ts":
+        'export default 1;\nexport * from "lib";\nexport * as x from "lib";\nexport { y } from "lib";\nexport { notch as "z" } from "@notcho/sdk";',
+    };
+    expect(uses(files)).toEqual(["src/index.tsx:5:25 notch.expand→notch.alert"]);
+  });
+
+  it("ignores modules outside the entry's imports, cycles, and imports it can't resolve", () => {
+    const files = {
+      "index.tsx":
+        'import { a } from "./a";\nimport { gone } from "./missing";\nimport lib from "some-lib";\nimport { x } from "lib";\na.expand();\ngone.expand();\nlib.fetch();\nx.expand();',
+      "lib.ts": 'export { notch as x } from "@notcho/sdk";',
+      "a.ts": 'export { a } from "./b";',
+      "b.ts": 'export { a } from "./a";\nexport { b } from "./b";',
+      "index.test.tsx": 'import { notch } from "@notcho/sdk";\nnotch.expand();',
+    };
+    expect(analyse(files)).toEqual({ uses: [], findings: [] });
+  });
+
+  it("reports a source file that doesn't parse, and still analyses the others", () => {
+    const files = {
+      "index.tsx": 'import "./broken";\nimport "./other";\nimport { openUrl } from "@notcho/sdk";\nopenUrl("x");',
+      "other.ts": 'import "./broken.ts";',
+      "broken.ts": "const = 1;",
+    };
+    expect(analyse(files)).toEqual({
+      uses: ["src/index.tsx:4:1 openUrl→openUrl"],
+      findings: [expect.stringMatching(/^error src\/broken\.ts:1:7 not valid JavaScript: /)],
+    });
+  });
+
+  it("parses TypeScript without JSX in .ts files", () => {
+    const files = { "index.tsx": 'import { x } from "./cast";\nx;', "cast.ts": "export const x = <number>(1 as unknown);" };
+    expect(analyse(files)).toEqual({ uses: [], findings: [] });
+  });
+});
+
+describe("accessibility in the sources (spec §19)", () => {
+  const button = (jsx: string) =>
+    analyse({ "index.tsx": `import { Button, Icon } from "@notcho/sdk";\nimport * as sdk from "@notcho/sdk";\nexport const x = ${jsx};` })
+      .findings;
+
+  it("refuses an icon-only Button without an accessibilityLabel", () => {
+    expect(button('<Button icon="play" />')).toEqual([
+      "error src/index.tsx:3:18 an icon-only Button needs an accessibilityLabel for VoiceOver (spec §19)",
+    ]);
+    expect(button('<Button icon="play" label="" accessibilityLabel=" " />')).toHaveLength(1);
+    expect(button('<Button icon="play" accessibilityLabel={""} />')).toHaveLength(1);
+    expect(button('<sdk.Button icon="play"></sdk.Button>')).toHaveLength(1);
+    expect(button('<Button icon="play" xlink:label="Start" />')).toHaveLength(1);
+  });
+
+  it("accepts a labelled Button, a Button with an accessibilityLabel, and props it can't see", () => {
+    for (const jsx of [
+      '<Button icon="play" accessibilityLabel="Start" />',
+      '<Button icon="play" accessibilityLabel={label} />',
+      '<Button label="Start" icon="play" />',
+      '<Button label={"Start"} />',
+      "<Button label />",
+      '<Button icon="play" label />',
+      '<Icon icon="play" />',
+      '<Button icon="play" {...props} />',
+      "<Button />",
+      '<button icon="play" />',
+      '<Other icon="play" />',
+    ]) {
+      expect(button(jsx), jsx).toEqual([]);
+    }
+  });
+
+  it("finds a Button imported under another name or through a re-export", () => {
+    const files = {
+      "index.tsx": 'import { Btn } from "./ui";\nexport const x = <Btn icon="play" />;',
+      "ui.tsx": 'export { Button as Btn } from "@notcho/sdk";',
+    };
+    expect(analyse(files).findings).toEqual([
+      "error src/index.tsx:2:18 an icon-only Button needs an accessibilityLabel for VoiceOver (spec §19)",
+    ]);
+  });
+});

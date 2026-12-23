@@ -1,0 +1,56 @@
+import { checkBundle } from "./bundle.ts";
+import type { Command } from "./cli.ts";
+import { EXIT } from "./cli.ts";
+import type { Finding } from "./findings.ts";
+import { checkManifest } from "./manifest.ts";
+import { checkPermissionUsage } from "./permissions.ts";
+import type { Ports } from "./ports.ts";
+import { BUNDLE, ENTRIES, findEntry, inProject, MANIFEST } from "./project.ts";
+import { analyseSources } from "./sources.ts";
+
+/** Every check of `notcho validate` on a project, in report order (§18). */
+export function validate(project: string, ports: Ports): Finding[] {
+  const read = (path: string) => ports.readText(inProject(project, path));
+  const manifest = checkManifest(read(MANIFEST) ?? "");
+  const findings = [...manifest.findings];
+
+  const bundle = read(BUNDLE);
+  if (bundle === undefined) findings.push({ level: "error", file: BUNDLE, message: "no bundle: run notcho build first" });
+  else findings.push(...checkBundle(bundle, BUNDLE));
+
+  const entry = findEntry(project, ports);
+  if (entry === undefined) {
+    findings.push({ level: "error", file: ENTRIES[0] as string, message: "no entry point: add src/index.tsx (or .ts, .jsx, .js)" });
+  } else {
+    const sources = analyseSources(project, inProject(project, entry), ports.readText);
+    findings.push(...sources.findings);
+    if (manifest.permissions) findings.push(...checkPermissionUsage(sources.uses, manifest.permissions));
+  }
+  return findings;
+}
+
+const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
+const where = (f: Finding) => (f.line === undefined ? f.file : `${f.file}:${f.line}:${f.column}`);
+
+/** Prints the findings as text (or JSON) and returns the exit code: errors fail, warnings don't. */
+export function report(findings: readonly Finding[], json: boolean, ports: Ports): number {
+  const errors = findings.filter((f) => f.level === "error").length;
+  const warnings = findings.length - errors;
+  if (json) ports.out(JSON.stringify({ ok: errors === 0, errors, warnings, findings }, null, 2));
+  else {
+    for (const f of findings) ports.out(`${where(f)}: ${f.level}: ${f.message}`);
+    ports.out(
+      `notcho validate: ${findings.length === 0 ? "no problems found" : `${count(errors, "error")}, ${count(warnings, "warning")}`}`,
+    );
+  }
+  return errors === 0 ? EXIT.ok : EXIT.failure;
+}
+
+export function validateCommand(ports: Ports): Command {
+  return {
+    name: "validate",
+    summary: "check the manifest, bundle, accessibility and permission usage",
+    flags: { "--json": "print the report as JSON, for CI" },
+    run: async ({ project, flags }) => report(validate(project, ports), flags.has("--json"), ports),
+  };
+}

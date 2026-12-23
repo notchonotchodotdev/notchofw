@@ -16,6 +16,9 @@ describe("node ports", () => {
       expect(ports.version).toBe("9.9.9");
       expect(ports.exists(join(dir, "notcho.json"))).toBe(true);
       expect(ports.exists(join(dir, "missing.json"))).toBe(false);
+      expect(ports.readText(join(dir, "notcho.json"))).toBe("{}");
+      expect(ports.readText(join(dir, "missing.json"))).toBeUndefined();
+      expect(() => ports.readText(dir)).toThrow(/EISDIR/);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
