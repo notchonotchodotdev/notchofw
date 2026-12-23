@@ -10,6 +10,7 @@ use std::sync::Arc;
 
 use notcho_protocol::permission::Permission;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::installer::PluginFiles;
 use crate::kv::{Entries, KvError, KvStore};
@@ -80,12 +81,16 @@ impl Registry {
         };
         let mut changed = false;
         let mut entries = BTreeMap::new();
-        for (plugin, value) in stored {
+        for (plugin, mut value) in stored {
             if !installed.contains(&plugin) {
                 let message = "registry entry without installed code removed";
                 log(logger, Level::Info, Some(&plugin), message);
                 changed = true;
                 continue;
+            }
+            for unknown in drop_unknown_grants(&mut value) {
+                let message = format!("unknown permission {unknown} dropped from the grants");
+                log(logger, Level::Warn, Some(&plugin), &message);
             }
             match serde_json::from_value::<Entry>(value) {
                 Ok(entry) => _ = entries.insert(plugin, entry),
@@ -230,6 +235,20 @@ impl Registry {
         self.entries = entries;
         Ok(())
     }
+}
+
+/// Takes out of a stored entry's grants what this build doesn't know as a permission (one a newer
+/// Notcho added, say), so the rest of the entry still reads; returns what it took. The store keeps
+/// them until the entry is next saved.
+fn drop_unknown_grants(entry: &mut Value) -> Vec<Value> {
+    let Some(granted) = entry.get_mut("granted").and_then(Value::as_array_mut) else {
+        return Vec::new();
+    };
+    let (known, unknown) = granted
+        .drain(..)
+        .partition(|grant| Permission::deserialize(grant).is_ok());
+    *granted = known;
+    unknown
 }
 
 fn log(logger: &dyn Logger, level: Level, plugin: Option<&str>, message: &str) {

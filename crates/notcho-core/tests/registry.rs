@@ -485,3 +485,60 @@ fn fields_from_a_newer_notcho_are_tolerated() {
         .unwrap();
     assert!(s.load().get(ID).unwrap().enabled);
 }
+
+#[test]
+fn a_grant_this_build_does_not_know_is_dropped_and_logged_and_the_entry_kept() {
+    let mut s = setup();
+    s.install_files(ID);
+    let stored = Entries::from([(
+        ID.into(),
+        json!({"enabled": true, "granted": ["storage", "camera", "network"], "crashed": "boom"}),
+    )]);
+    s.store.flush(&stored).unwrap();
+    let registry = s.load();
+    assert_eq!(
+        registry.get(ID),
+        Some(&Entry {
+            enabled: true,
+            granted: vec![Storage, Network],
+            crashed: Some("boom".into()),
+        })
+    );
+    assert_eq!(s.permissions.granted(ID), [Storage, Network]);
+    assert_eq!(
+        s.logs(),
+        [(
+            Level::Warn,
+            Some(ID.into()),
+            r#"unknown permission "camera" dropped from the grants"#.into()
+        )]
+    );
+    assert_eq!(
+        s.stored(),
+        stored,
+        "not rewritten: a newer Notcho reads the grant again"
+    );
+}
+
+#[test]
+fn an_entry_whose_grants_are_all_unknown_is_kept_with_none() {
+    let mut s = setup();
+    s.install_files(ID);
+    s.store
+        .flush(&Entries::from([(
+            ID.into(),
+            json!({"enabled": false, "granted": ["camera", 42]}),
+        )]))
+        .unwrap();
+    let registry = s.load();
+    assert_eq!(registry.get(ID).unwrap().granted, []);
+    assert!(!registry.get(ID).unwrap().enabled);
+    let logged: Vec<String> = s.logs().into_iter().map(|(_, _, m)| m).collect();
+    assert_eq!(
+        logged,
+        [
+            r#"unknown permission "camera" dropped from the grants"#,
+            "unknown permission 42 dropped from the grants",
+        ]
+    );
+}
