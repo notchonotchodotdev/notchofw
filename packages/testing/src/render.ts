@@ -88,6 +88,8 @@ export interface Rendered {
   pressHotkey(): Promise<void>;
   /** Lets `ms` of virtual time pass: each timer due meanwhile fires at its own time, in order. Asleep, none fires until `wake()`. */
   advanceTime(ms: number): Promise<void>;
+  /** Sets the wall clock plugins' `Date` reads, as the user or NTP does; timers keep their deadlines. */
+  setClock(date: Date): Promise<void>;
   /** The Mac goes to sleep: the notch hides and plugins' timers stop. */
   sleep(): Promise<void>;
   /** The Mac wakes: timers that fell due while asleep fire once each, in order. */
@@ -181,6 +183,11 @@ export async function render(plugin: string | string[], options: RenderOptions =
     async advanceTime(ms) {
       if (!Number.isSafeInteger(ms) || ms < 0) throw new Error(`advanceTime takes a whole number of ms, 0 or more, not ${ms}.`);
       await connection.request("test.advanceTime", { ms });
+    },
+    async setClock(date) {
+      const wall = date.getTime();
+      if (Number.isNaN(wall)) throw new Error(`setClock takes a valid Date, not ${date}.`);
+      await connection.request("test.setClock", { wall });
     },
     sleep: () => system({ type: "willSleep" }),
     wake: () => system({ type: "didWake" }),

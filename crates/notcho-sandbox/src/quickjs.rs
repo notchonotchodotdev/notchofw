@@ -382,12 +382,12 @@ impl Plugin {
         let web = compile(&runtime, web::NAME, web::SOURCE)?;
         let bytecode = compile(&runtime, BUNDLE, &load.bundle)?;
         let console = Rc::new(Console::new(load.plugin, logger, Arc::clone(&clock)));
-        let timers = Rc::new(Timers::new(clock));
+        let timers = Rc::new(Timers::new(Arc::clone(&clock)));
         let bridge = Rc::new(Bridge::new(load.declared, outbox));
         let definition = context
             .with(|ctx| {
                 // The sandbox's own setup runs outside any job, so it can't be interrupted.
-                set_up(&ctx, &timers, &console, &bridge, &web).map_err(|_| threw(&ctx))?;
+                set_up(&ctx, &timers, &console, &bridge, &web, clock).map_err(|_| threw(&ctx))?;
                 budget.run(|| {
                     // SAFETY: `compile` just wrote these bytes in this runtime; bytecode from a package or
                     // from disk is never loaded (ADR 0005).
@@ -669,17 +669,19 @@ fn compile(runtime: &Runtime, name: &str, source: &str) -> Result<Vec<u8>, JobEr
 }
 
 /// Gives a new context exactly the §11.6 globals: deletes the rest, then adds the timers and the web
-/// globals (`web.js`, compiled to `web`) with the console and `fetch` over the bridge.
+/// globals (`web.js`, compiled to `web`) with the console, `fetch` over the bridge and `Date` on
+/// `clock`'s wall time.
 fn set_up(
     ctx: &Ctx<'_>,
     timers: &Rc<Timers>,
     console: &Rc<Console>,
     bridge: &Rc<Bridge>,
     web: &[u8],
+    clock: Arc<dyn Clock>,
 ) -> rquickjs::Result<()> {
     restrict_globals(ctx)?;
     timers.install(ctx)?;
-    install_web(ctx, console, bridge, web)
+    install_web(ctx, console, bridge, web, clock)
 }
 
 /// Runs `web.js`, compiled to `bytecode`, which defines the web globals and `console`.
@@ -688,11 +690,12 @@ fn install_web(
     console: &Rc<Console>,
     bridge: &Rc<Bridge>,
     bytecode: &[u8],
+    clock: Arc<dyn Clock>,
 ) -> rquickjs::Result<()> {
     // SAFETY: `compile` just wrote these bytes in this runtime, from source built into the binary.
     let (module, _) = unsafe { Module::load(ctx.clone(), bytecode) }?.eval()?;
     let install: rquickjs::Function = module.namespace()?.get("default")?;
-    let natives = web::natives(ctx)?;
+    let natives = web::natives(ctx, clock)?;
     console.install(ctx, &natives)?;
     bridge.add_natives(ctx, &natives)?;
     install.call((natives,))

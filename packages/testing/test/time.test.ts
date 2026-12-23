@@ -43,6 +43,24 @@ describe("time and system", () => {
     expect(sent(host)).toEqual([]);
   });
 
+  it("sets the wall clock plugins read, before 1970 too", async () => {
+    const host = new FakeProcess();
+    const r = await render(project, {}, fakePorts(files, host).ports);
+    await r.setClock(new Date("2026-12-23T09:30:00.250Z"));
+    await r.setClock(new Date(-1));
+    expect(sent(host)).toEqual([
+      { type: "test.setClock", payload: { wall: Date.UTC(2026, 11, 23, 9, 30, 0, 250) } },
+      { type: "test.setClock", payload: { wall: -1 } },
+    ]);
+  });
+
+  it("refuses an invalid date", async () => {
+    const host = new FakeProcess();
+    const r = await render(project, {}, fakePorts(files, host).ports);
+    await expect(r.setClock(new Date(Number.NaN))).rejects.toThrow("setClock takes a valid Date, not Invalid Date");
+    expect(sent(host)).toEqual([]);
+  });
+
   it("sleeps, wakes, locks and unlocks the screen, and goes full screen on the notch's display", async () => {
     const host = new FakeProcess();
     const r = await render(project, { display: external }, fakePorts(files, host).ports);

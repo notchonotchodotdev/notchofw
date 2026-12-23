@@ -884,6 +884,27 @@ export default (natives) => {
     error: (...args) => natives.error(line(args)),
   };
 
+  // ---- Date -------------------------------------------------------------------------------------
+
+  /** `Date` reading "now" from the engine's wall clock (spec §8.2); a date from a value is as built in. */
+  const SystemDate = globalThis.Date;
+  const now = () => natives.now();
+  const WallDate = function (...args) {
+    if (new.target === undefined) return new SystemDate(now()).toString();
+    return Reflect.construct(SystemDate, args.length === 0 ? [now()] : args, new.target);
+  };
+  const method = (value) => ({ value, writable: true, configurable: true });
+  Object.defineProperties(WallDate, {
+    name: { value: "Date" },
+    prototype: { value: SystemDate.prototype, writable: false },
+    length: { value: SystemDate.length },
+    now: method(now),
+    parse: method(SystemDate.parse),
+    UTC: method(SystemDate.UTC),
+  });
+  Object.defineProperty(SystemDate.prototype, "constructor", method(WallDate));
+  Object.defineProperty(globalThis, "Date", method(WallDate));
+
   // ---- Install ------------------------------------------------------------------------------------
 
   const globals = {

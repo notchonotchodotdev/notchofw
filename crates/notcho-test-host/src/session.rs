@@ -9,7 +9,7 @@ use std::io::{BufRead, Write};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use notcho_core::clock::{Clock, VirtualClock};
 use notcho_core::geometry::{Frames, appearance, panel_size};
@@ -94,6 +94,12 @@ struct SetDisplays {
 #[derive(Deserialize)]
 struct AdvanceTime {
     ms: u64,
+}
+
+/// `test.setClock`: the wall time, in ms since 1970 as `Date` counts it.
+#[derive(Deserialize)]
+struct SetClock {
+    wall: i64,
 }
 
 /// `test.setClipboard`: the text on the clipboard.
@@ -376,6 +382,18 @@ impl<W: Write, L: Write> Session<W, L> {
                 return Ok(());
             }
             "setSettings" => self.settings = user_settings(parse(payload)?)?,
+            "setClock" => {
+                let SetClock { wall } = parse(payload)?;
+                let from_1970 = Duration::from_millis(wall.unsigned_abs());
+                let wall = if wall < 0 {
+                    UNIX_EPOCH - from_1970
+                } else {
+                    UNIX_EPOCH + from_1970
+                };
+                self.clock.set_wall(wall);
+                // As when the user or NTP sets the clock: the state machine hears of it.
+                self.notch(&Event::System(SystemEvent::ClockChanged));
+            }
             "mockFetch" => self.fetches.add(parse::<FetchMock>(payload)?),
             "setClipboard" => self.clipboard = parse::<SetClipboard>(payload)?.text,
             "setStorage" => {

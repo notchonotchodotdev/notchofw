@@ -1134,6 +1134,54 @@ fn asleep_a_long_advance_is_one_jump() {
     assert_eq!(logged(&ran), ["100", "tick", "200", "300"]);
 }
 
+/// Logs `Date.now()` on load and on every `onDisplayChange`, so a `test.setDisplays` reads it.
+const LOGS_NOW: &str = r#"export default {
+  onLoad() { console.log(`${Date.now()}`); },
+  onDisplayChange() { console.log(`${Date.now()}`); },
+};"#;
+
+fn set_clock(id: &str, wall: Json) -> Json {
+    command(id, "test.setClock", json!({ "wall": wall }))
+}
+
+fn redisplay(id: &str) -> Json {
+    command(
+        id,
+        "test.setDisplays",
+        json!({ "displays": [{
+            "id": "built-in", "bounds": { "x": 0, "y": 0, "width": 1512, "height": 982 },
+            "scale": 2, "notch": null, "menuBarHeight": 37, "isBuiltin": true,
+        }] }),
+    )
+}
+
+#[test]
+fn plugins_read_the_wall_clock_the_test_set_and_time_moves_it_on() {
+    let ran = run(&[
+        set_clock("c", json!(1_700_000_000_000_i64)),
+        load("a", "dev.notcho.now", LOGS_NOW),
+        advance("t", 1500),
+        redisplay("d"),
+        set_clock("back", json!(-2000)),
+        redisplay("e"),
+    ]);
+    assert_eq!(logged(&ran), ["1700000000000", "1700000001500", "-2000"]);
+    assert!(ran.of("error").is_empty(), "{:?}", ran.of("error"));
+}
+
+#[test]
+fn setting_the_clock_leaves_the_notch_alone() {
+    let ran = run(&[set_clock("c", json!(5)), system("s", "clockChanged")]);
+    assert_eq!(ran.types(), ["test.setClock", "host.event"]);
+}
+
+#[test]
+fn a_clock_that_isnt_whole_ms_is_refused() {
+    let ran = run(&[set_clock("c", json!(1.5)), set_clock("d", json!("now"))]);
+    let codes: Vec<_> = ran.out.iter().map(|m| &m["payload"]["code"]).collect();
+    assert_eq!(codes, ["invalid-payload", "invalid-payload"]);
+}
+
 fn grant(plugin: &str, permissions: &[&str]) -> Json {
     command(
         "g",

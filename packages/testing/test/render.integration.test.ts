@@ -111,3 +111,13 @@ it("answers the SDK's fetch from the mocks, behind the plugin's network.hosts", 
   expect(rendered.errors).toEqual([]);
   await rendered.unmount();
 });
+
+it("sets the wall clock the plugin's Date reads, and time moves it on", async () => {
+  const rendered = await render(fixture("clock"));
+  await rendered.expand();
+  await rendered.setClock(new Date("2026-12-23T09:30:00Z"));
+  await rendered.advanceTime(1500);
+  await rendered.press(rendered.getByText("Read"));
+  expect(() => rendered.getByText("2026-12-23T09:30:01.500Z")).not.toThrow();
+  await rendered.unmount();
+});
