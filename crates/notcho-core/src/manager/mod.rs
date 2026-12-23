@@ -279,7 +279,7 @@ impl Manager {
     }
 
     /// Replaces what the user granted `plugin`: stored for an installed one, kept in memory for
-    /// any other, such as one side-loaded or about to be.
+    /// any other, such as one side-loaded or about to be. A running one hears of the change.
     pub fn grant(
         &mut self,
         plugin: &str,
@@ -291,6 +291,7 @@ impl Manager {
         } else {
             permissions.set_grants(plugin, granted);
         }
+        self.lifecycle.tell_grants(plugin, permissions);
         Ok(())
     }
 
@@ -555,6 +556,7 @@ impl Manager {
             features: context.features.clone(),
             generation: 0,
             storage: None,
+            granted: Vec::new(),
             state: context.state,
             display: context.display.clone(),
         };

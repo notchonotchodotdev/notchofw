@@ -12,6 +12,7 @@
         "features": ["haptics"],
         "generation": 2,
         "storage": null,
+        "granted": [],
         "state": "expanded",
         "display": {
           "id": "built-in",

@@ -1015,6 +1015,16 @@ fn revoking_while_an_alert_shows_lets_it_finish() {
 }
 
 #[test]
+fn a_grant_reaches_the_running_plugin() {
+    let mut rig = rig(&[(alerter(), true, &["notch.alert"])], &[]);
+    rig.set_grants(B, &[]);
+    let told = rig.engine.jobs().into_iter().any(
+        |j| matches!(j, FakeJob::Call(m, args) if m == "onPermissionsChange" && args == [json!([])]),
+    );
+    assert!(told, "{:?}", rig.engine.jobs());
+}
+
+#[test]
 fn grants_of_a_plugin_not_running_are_stored_and_read_when_it_starts() {
     let mut rig = rig(&[(alerter(), false, &[])], &[]);
     let calls = rig.set_grants(B, &[Permission::NotchAlert]);

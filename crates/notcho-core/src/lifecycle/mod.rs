@@ -16,9 +16,10 @@ use notcho_protocol::bridge::{HostReply, LoadInfo};
 use notcho_protocol::event::{RequestId, UiEvent};
 use notcho_protocol::frame::{RenderFrame, Seq};
 use notcho_protocol::geometry::DisplayInfo;
+use notcho_protocol::permission::Permission;
 use notcho_protocol::state::PublicState;
 use notcho_protocol::tree::{Mode, Node, Slot};
-use serde_json::Value as Json;
+use serde_json::{Value as Json, json};
 
 pub use crate::installer::UNLOAD_TIMEOUT;
 pub use crashes::{BACKOFF, CRASH_WINDOW, Crashes};
@@ -134,6 +135,8 @@ struct Live {
     storage: Option<Storage>,
     /// The handler ids in the latest tree it rendered for each slot, which UI events refer to.
     handlers: BTreeMap<Slot, Vec<String>>,
+    /// The grants it was last told of, at load or by `onPermissionsChange`.
+    granted: Vec<Permission>,
 }
 
 impl Live {
@@ -288,6 +291,28 @@ impl Lifecycle {
         }
     }
 
+    /// Tells a running `plugin` what it may now use, through its definition's
+    /// `onPermissionsChange` (§13.1): the permissions it declares that the user granted, when they
+    /// differ from what it last heard. One in `onLoad` hears once it finishes; one not running
+    /// reads them in its next load info.
+    pub fn tell_grants(&mut self, plugin: &str, permissions: &Permissions) {
+        let Some(live) = self
+            .live
+            .get_mut(plugin)
+            .filter(|l| l.phase == Phase::Running)
+        else {
+            return;
+        };
+        let granted = usable(&self.plugins[plugin].start, permissions);
+        if granted != live.granted {
+            let answered = answered(&self.post, plugin, live.generation, Job::Hook);
+            let args = vec![json!(granted)];
+            live.sandbox
+                .call("onPermissionsChange".to_owned(), args, answered);
+            live.granted = granted;
+        }
+    }
+
     /// Answers `plugin`'s host call. A plugin that stopped meanwhile gets nothing.
     pub fn reply(&self, plugin: &str, reply: HostReply) {
         if let Some(live) = self.live.get(plugin) {
@@ -369,6 +394,8 @@ impl Lifecycle {
                 let mut info = plugin.start.info.clone();
                 info.generation = live.generation;
                 info.storage = live.storage.as_ref().map(Storage::snapshot);
+                info.granted = usable(&plugin.start, permissions);
+                live.granted.clone_from(&info.granted);
                 let answered = answered(&self.post, id, live.generation, Job::OnLoad);
                 live.sandbox.on_load(&info, answered);
                 vec![Effect::Loaded(id.to_owned())]
@@ -381,6 +408,7 @@ impl Lifecycle {
                     timers.cancel(deadline);
                     live.phase = Phase::Running;
                 }
+                self.tell_grants(id, permissions);
                 Vec::new()
             }
             Sent::Answered(Job::OnUnload, _) => self.finish_stop(id, timers),
@@ -428,6 +456,7 @@ impl Lifecycle {
             sandbox,
             storage,
             handlers: BTreeMap::new(),
+            granted: Vec::new(),
         };
         self.live.insert(id.to_owned(), live);
         Vec::new()
@@ -633,6 +662,13 @@ fn poster(post: &Post, id: &str, generation: u32) -> impl Fn(Sent) + Clone + Sen
 fn answered(post: &Post, id: &str, generation: u32, job: Job) -> Answered {
     let post = poster(post, id, generation);
     Box::new(move |outcome| post(Sent::Answered(job, outcome)))
+}
+
+/// What `start`'s plugin declares and was granted, in its manifest's order.
+fn usable(start: &Start, permissions: &Permissions) -> Vec<Permission> {
+    let granted = permissions.granted(&start.load.plugin);
+    let declared = start.load.declared.iter().copied();
+    declared.filter(|p| granted.contains(p)).collect()
 }
 
 fn handler_ids(node: &Node, ids: &mut Vec<String>) {

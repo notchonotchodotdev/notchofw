@@ -48,6 +48,9 @@ pub struct LoadInfo {
     /// The plugin's stored values, read synchronously by the SDK (§11.5); `null` when the
     /// manifest doesn't declare `storage`.
     pub storage: Option<StorageSnapshot>,
+    /// What `usePermissions` starts from: the permissions the manifest declares that the user
+    /// granted, in the manifest's order; the core then calls the bundle's `onPermissionsChange`.
+    pub granted: Vec<Permission>,
     /// What `useNotchState` starts from; the core then calls the bundle's `onStateChange`.
     pub state: PublicState,
     /// The plugin's display, for `useDisplay`; the core then calls the bundle's `onDisplayChange`.

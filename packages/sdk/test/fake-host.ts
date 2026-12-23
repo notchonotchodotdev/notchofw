@@ -35,7 +35,7 @@ export const builtIn: DisplayInfo = {
   isBuiltin: true,
 };
 
-const everyPermission: Permission[] = ["notch.alert", "storage", "network", "clipboard.read", "clipboard.write", "openUrl"];
+export const everyPermission: Permission[] = ["notch.alert", "storage", "network", "clipboard.read", "clipboard.write", "openUrl"];
 
 /**
  * A host that behaves like the bridge and the core: a call whose permission the manifest lacks throws at once; any
@@ -55,6 +55,7 @@ export function fakeHost(options: { declared?: Permission[]; stored?: Record<str
     storage: declared.includes("storage")
       ? { values: { ...(options.stored ?? { visits: 4 }) }, quotaBytes: options.quotaBytes ?? 100 }
       : null,
+    granted: declared,
     state: "compact",
     display: builtIn,
     render: (frame) => frames.push(frame),

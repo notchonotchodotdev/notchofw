@@ -37,6 +37,7 @@ fn info() -> LoadInfo {
         "features": [],
         "generation": 0,
         "storage": null,
+        "granted": [],
         "state": "compact",
         "display": {
             "id": "built-in",
@@ -1259,4 +1260,124 @@ fn a_broadcast_reaches_every_running_plugin() {
         rig.last_job(),
         FakeJob::Call("onStateChange".to_owned(), vec![json!("expanded")])
     );
+}
+
+// ---- Grants at run time (T-809, spec §13.1) ---------------------------------------------------
+
+const ALERT: Permission = Permission::NotchAlert;
+const OPEN: Permission = Permission::OpenUrl;
+
+fn declaring(declared: Vec<Permission>) -> Start {
+    Start {
+        load: load(declared),
+        ..plain()
+    }
+}
+
+impl Rig {
+    /// Changes the grants, then tells the plugin, as `Manager::grant` does.
+    fn regrant(&mut self, granted: Vec<Permission>) {
+        self.grant(granted);
+        self.life.tell_grants(PLUGIN, &self.permissions);
+        self.pump();
+    }
+
+    /// Every `onPermissionsChange` the plugin heard, in order.
+    fn told(&self) -> Vec<Json> {
+        let jobs = self.engine.jobs();
+        jobs.into_iter()
+            .filter_map(|job| match job {
+                FakeJob::Call(m, args) if m == "onPermissionsChange" => Some(args[0].clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn granted_at_load(&self) -> Vec<Json> {
+        let jobs = self.engine.jobs();
+        jobs.into_iter()
+            .filter_map(|job| match job {
+                FakeJob::Call(m, args) if m == "onLoad" => Some(args[0]["granted"].clone()),
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn the_load_info_carries_what_the_plugin_declares_and_was_granted() {
+    let mut rig = Rig::new([]);
+    rig.grant(vec![Permission::Storage, OPEN, ALERT]);
+    rig.start(declaring(vec![ALERT, OPEN, Permission::Network]));
+    assert_eq!(rig.granted_at_load(), [json!(["notch.alert", "openUrl"])]);
+    assert!(rig.told().is_empty(), "nothing changed since the load");
+}
+
+#[test]
+fn a_running_plugin_hears_each_change_and_the_same_set_again_is_silent() {
+    let mut rig = Rig::new([]);
+    rig.start(declaring(vec![ALERT, OPEN]));
+    rig.regrant(vec![ALERT]);
+    rig.regrant(vec![ALERT]);
+    rig.regrant(vec![OPEN, ALERT]);
+    rig.regrant(vec![ALERT, OPEN]);
+    assert_eq!(
+        rig.told(),
+        [json!(["notch.alert"]), json!(["notch.alert", "openUrl"])],
+        "two quick changes are two events, the last one current"
+    );
+}
+
+#[test]
+fn a_grant_the_manifest_does_not_declare_is_not_told() {
+    let mut rig = Rig::new([]);
+    rig.start(declaring(vec![ALERT]));
+    rig.regrant(vec![OPEN]);
+    assert!(rig.told().is_empty(), "{:?}", rig.told());
+}
+
+#[test]
+fn a_plugin_not_running_hears_nothing_and_reads_its_grants_at_the_next_load() {
+    let mut rig = Rig::new([]);
+    rig.regrant(vec![ALERT]);
+    rig.start(declaring(vec![ALERT]));
+    rig.stop();
+    rig.regrant(vec![]);
+    assert!(rig.told().is_empty());
+    rig.start(declaring(vec![ALERT]));
+    assert_eq!(rig.granted_at_load(), [json!(["notch.alert"]), json!([])]);
+}
+
+/// Starts the plugin and runs its load, leaving it in `onLoad` with the answer not yet handled.
+fn in_on_load(rig: &mut Rig) -> Vec<PluginEvent> {
+    rig.life.start(declaring(vec![ALERT]), &*rig.timers);
+    let loaded: Vec<_> = lock(&rig.posted).drain(..).collect();
+    for event in loaded {
+        rig.life.on_event(event, &rig.permissions, &*rig.timers);
+    }
+    lock(&rig.posted).drain(..).collect()
+}
+
+#[test]
+fn a_change_during_on_load_is_told_once_it_finishes() {
+    let mut rig = Rig::new([]);
+    let on_load = in_on_load(&mut rig);
+    rig.regrant(vec![ALERT]);
+    assert!(rig.told().is_empty(), "onLoad still runs");
+    for event in on_load {
+        rig.life.on_event(event, &rig.permissions, &*rig.timers);
+    }
+    assert_eq!(rig.told(), [json!(["notch.alert"])]);
+}
+
+#[test]
+fn a_change_undone_during_on_load_is_not_told() {
+    let mut rig = Rig::new([]);
+    let on_load = in_on_load(&mut rig);
+    rig.regrant(vec![ALERT]);
+    rig.regrant(vec![]);
+    for event in on_load {
+        rig.life.on_event(event, &rig.permissions, &*rig.timers);
+    }
+    assert!(rig.told().is_empty());
 }

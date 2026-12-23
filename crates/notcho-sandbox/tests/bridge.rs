@@ -243,6 +243,7 @@ fn load_info() -> LoadInfo {
         "features": ["haptics"],
         "generation": 2,
         "storage": null,
+        "granted": [],
         "state": "compact",
         "display": {
             "id": "built-in",

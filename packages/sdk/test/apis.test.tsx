@@ -1,10 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clipboard, notch, openUrl, useDisplay, useNotchState } from "../src/apis.ts";
+import { clipboard, notch, openUrl, useDisplay, useNotchState, usePermissions } from "../src/apis.ts";
 import { Text } from "../src/components.ts";
 import { GestureRequiredError, PermissionNotDeclaredError } from "../src/errors.ts";
 import { bindHost } from "../src/host.ts";
 import { createPlugin, type SlotComponent } from "../src/plugin.ts";
-import { builtIn, fakeHost, fakeTimers } from "./fake-host.ts";
+import { builtIn, everyPermission, fakeHost, fakeTimers } from "./fake-host.ts";
 
 let fake = fakeHost();
 beforeEach(() => {
@@ -132,7 +132,7 @@ describe("clipboard and openUrl", () => {
   });
 });
 
-describe("useNotchState and useDisplay", () => {
+describe("useNotchState, useDisplay and usePermissions", () => {
   async function load(component: SlotComponent) {
     const timers = fakeTimers();
     const { host, frames } = fakeHost();
@@ -162,6 +162,19 @@ describe("useNotchState and useDisplay", () => {
     ]);
   });
 
+  it("usePermissions starts from the load info's grants and follows the core's permissions events", async () => {
+    const { plugin, frames, timers } = await load(() => <Text value={usePermissions().join(", ")} />);
+    plugin.onPermissionsChange(["storage"]);
+    timers.nextTask();
+    plugin.onPermissionsChange([]);
+    timers.nextTask();
+    expect(frames.map((f) => f.slots.expanded?.props)).toEqual([
+      { value: everyPermission.join(", ") },
+      { value: "storage" },
+      { value: "" },
+    ]);
+  });
+
   it("each load starts from its own load info", async () => {
     const Shown = () => <Text value={`${useNotchState()}, notch: ${useDisplay().hasNotch}`} />;
     const first = await load(Shown);
@@ -170,16 +183,24 @@ describe("useNotchState and useDisplay", () => {
     const { host, frames } = fakeHost();
     host.state = "peek";
     host.display = { ...builtIn, notch: null };
-    await createPlugin({ expanded: Shown }, timers.timers).onLoad(host);
+    host.granted = ["storage"];
+    const Granted = () => <Text value={`${usePermissions().length}`} />;
+    await createPlugin({ expanded: Shown, compact: { leading: Granted } }, timers.timers).onLoad(host);
     expect(frames[0]?.slots.expanded?.props).toEqual({ value: "peek, notch: false" });
+    expect(frames[0]?.slots.compactLeading?.props).toEqual({ value: "1" });
   });
 
-  it.each(["useNotchState", "useDisplay"])("%s is an error before the plugin loads", async (name) => {
+  it.each(["useNotchState", "useDisplay", "usePermissions"])("%s is an error before the plugin loads", async (name) => {
     vi.resetModules();
     const apis = await import("../src/apis.ts");
     const { Root } = await import("../src/reconciler.ts");
     const { HandlerTable } = await import("../src/handlers.ts");
-    const use = name === "useNotchState" ? () => apis.useNotchState() : () => apis.useDisplay().width;
+    const uses: Record<string, () => unknown> = {
+      useNotchState: () => apis.useNotchState(),
+      useDisplay: () => apis.useDisplay().width,
+      usePermissions: () => apis.usePermissions().length,
+    };
+    const use = uses[name] as () => unknown;
     const root = new Root(() => <Text value={String(use())} />, new HandlerTable().slot("expanded"));
     expect(() => root.render()).toThrow(`${name} was used before the plugin loaded.`);
   });

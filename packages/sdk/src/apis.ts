@@ -1,5 +1,14 @@
 import { call, loaded } from "./host.ts";
-import type { CompactSize, DisplayInfo, ExpandedSize, ExpandOptions, NotchAppearance, PublicState, SizePreset } from "./protocol.ts";
+import type {
+  CompactSize,
+  DisplayInfo,
+  ExpandedSize,
+  ExpandOptions,
+  NotchAppearance,
+  Permission,
+  PublicState,
+  SizePreset,
+} from "./protocol.ts";
 import { createStore, useStore } from "./stores.ts";
 
 const presets: Record<SizePreset, true> = { small: true, medium: true, large: true };
@@ -67,11 +76,13 @@ const toDisplay = ({ bounds, scale, notch }: DisplayInfo): Display => ({
 const noSave = () => {};
 const notchState = createStore<PublicState>(() => loaded("useNotchState").state, noSave);
 const display = createStore<Display>(() => toDisplay(loaded("useDisplay").display), noSave);
+const granted = createStore<Permission[]>(() => loaded("usePermissions").granted, noSave);
 
 /** What the runtime calls when the core reports a change, and once at load. */
 export const hostChanged = {
   state: (state: PublicState) => notchState.set(state),
   display: (info: DisplayInfo) => display.set(toDisplay(info)),
+  permissions: (permissions: Permission[]) => granted.set(permissions),
 };
 
 /** The notch's state as plugins see it, re-rendering when it changes. */
@@ -79,3 +90,6 @@ export const useNotchState = (): PublicState => useStore(notchState);
 
 /** The plugin's display, re-rendering when it changes. */
 export const useDisplay = (): Display => useStore(display);
+
+/** The permissions the plugin declares that the user granted, re-rendering when the user changes them (§13.1). */
+export const usePermissions = (): Permission[] => useStore(granted);

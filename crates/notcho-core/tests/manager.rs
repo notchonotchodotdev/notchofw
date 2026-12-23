@@ -1505,6 +1505,22 @@ fn grants_for_an_installed_plugin_are_stored() {
 }
 
 #[test]
+fn a_running_plugin_hears_its_grants_changed_installed_or_side_loaded() {
+    let mut rig = rig(&[(ID, &["storage"], true)], []);
+    rig.launch();
+    rig.side_load(dev_code(DEV, "dev", &["notch.alert"]))
+        .unwrap();
+    rig.manager.grant(ID, vec![], &mut rig.permissions).unwrap();
+    rig.manager
+        .grant(DEV, vec![NotchAlert], &mut rig.permissions)
+        .unwrap();
+    assert_eq!(
+        rig.calls("onPermissionsChange"),
+        [vec![json!([])], vec![json!(["notch.alert"])]]
+    );
+}
+
+#[test]
 fn grants_for_any_other_plugin_are_kept_in_memory() {
     let mut rig = rig(&[], []);
     rig.manager

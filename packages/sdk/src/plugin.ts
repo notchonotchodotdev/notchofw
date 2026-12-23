@@ -10,6 +10,7 @@ import type {
   HostApi,
   LoadInfo,
   NotchAppearance,
+  Permission,
   Platform,
   PublicState,
   RenderFrame,
@@ -92,6 +93,8 @@ export interface Plugin {
   onStateChange(state: PublicState): void;
   /** The plugin's display changed: `useDisplay` re-renders. */
   onDisplayChange(display: DisplayInfo): void;
+  /** The user changed what the plugin may use: `usePermissions` re-renders (§13.1). */
+  onPermissionsChange(granted: Permission[]): void;
   /** Runs a UI event's handler; false when its id is unknown or expired, which the host ignores (§10.3). */
   dispatch(event: UiEvent): boolean;
 }
@@ -155,6 +158,7 @@ export function createPlugin(definition: PluginDefinition, timers: Timers): Plug
       if (appearance !== undefined) notch.setAppearance(appearance).catch(ignore);
       hostChanged.state(host.state);
       hostChanged.display(host.display);
+      hostChanged.permissions(host.granted);
       send = (frame) => host.render(frame);
       table = new HandlerTable(host.generation);
       const { features, plugin, hostVersion, platform } = host;
@@ -191,6 +195,7 @@ export function createPlugin(definition: PluginDefinition, timers: Timers): Plug
     },
     onStateChange: hostChanged.state,
     onDisplayChange: hostChanged.display,
+    onPermissionsChange: hostChanged.permissions,
     dispatch: (event) => table.dispatch(event),
   };
 }

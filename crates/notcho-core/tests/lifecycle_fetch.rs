@@ -24,7 +24,7 @@ fn start(scope: Scope) -> Start {
     let info: LoadInfo = serde_json::from_value(json!({
         "plugin": { "id": PLUGIN, "version": "1.0.0" },
         "hostVersion": "1.0.0", "platform": "test", "features": [], "generation": 0,
-        "storage": null, "state": "compact",
+        "storage": null, "granted": [], "state": "compact",
         "display": {
             "id": "built-in", "bounds": { "x": 0.0, "y": 0.0, "width": 1512.0, "height": 982.0 },
             "scale": 2.0, "notch": null, "menuBarHeight": 32.0, "isBuiltin": true,

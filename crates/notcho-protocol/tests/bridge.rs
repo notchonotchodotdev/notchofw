@@ -19,6 +19,7 @@ fn load_info() -> Value {
         "features": ["haptics", "appearance"],
         "generation": 3,
         "storage": { "values": { "visits": 4 }, "quotaBytes": 5_242_880 },
+        "granted": ["storage"],
         "state": "compact",
         "display": {
             "id": "built-in",

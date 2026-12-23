@@ -363,6 +363,11 @@ generation: number,
  */
 storage: StorageSnapshot | null, 
 /**
+ * What `usePermissions` starts from: the permissions the manifest declares that the user
+ * granted, in the manifest's order; the core then calls the bundle's `onPermissionsChange`.
+ */
+granted: Array<Permission>, 
+/**
  * What `useNotchState` starts from; the core then calls the bundle's `onStateChange`.
  */
 state: PublicState, 
