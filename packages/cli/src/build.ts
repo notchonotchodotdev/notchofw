@@ -1,4 +1,5 @@
 import { dirname, join } from "node:path";
+import { sandboxLib } from "@notcho/sdk/sandbox-lib";
 import semver from "semver";
 import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
@@ -13,6 +14,8 @@ const MIN_BUN = "1.2.0";
 // shortcut: the bridge ABI (§11.7, §21) has no constant in notcho-protocol yet; move it there (NOT-216).
 const BRIDGE_ABI = 1;
 const NOT_FOUND = 127;
+/** The ES2023 library without what the sandbox lacks, which the project's tsconfig lists. */
+export const SANDBOX_LIB = ".notcho/es2023.d.ts";
 
 /** `notcho build`: type-check, bundle to one ESM file with a source map, write the build section, validate (§18). */
 export function buildCommand(ports: Ports): Command {
@@ -43,6 +46,9 @@ export async function build(project: string, ports: Ports): Promise<number> {
   }
 
   if (ports.exists(inProject(project, "tsconfig.json"))) {
+    // Plugins compile with `noLib` against this (§11.6); it is built from the project's own TypeScript, so it matches tsc.
+    const lib = await ports.typescriptLib(project);
+    if (lib) ports.writeText(inProject(project, SANDBOX_LIB), sandboxLib(lib));
     const tsc = await ports.run("bun", ["x", "tsc", "--noEmit", "--pretty", "false", "-p", "."], project);
     if (tsc.code !== 0) return report(typeErrors(tsc.stdout, tsc.stderr), ports, TITLE);
   }

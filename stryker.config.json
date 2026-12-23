@@ -10,6 +10,7 @@
     "!**/generated/**",
     "!tooling/gates/src/bin.ts",
     "!packages/cli/src/bin.ts",
+    "!packages/create-notcho-app/src/bin.ts",
     "!apps/simulator/src/main.ts"
   ],
   "reporters": ["clear-text", "progress", "json"],

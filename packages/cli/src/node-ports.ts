@@ -1,6 +1,13 @@
 import { spawn } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, watch, writeFileSync } from "node:fs";
+import * as fs from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, watch, writeFileSync } from "node:fs";
+import * as module from "node:module";
+import { createRequire } from "node:module";
+import * as nodePath from "node:path";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
+import * as url from "node:url";
+import { pathToFileURL } from "node:url";
 import type { EntryKind, Ports, Process, RunResult } from "./ports.ts";
 
 /** Real Ports backed by the process, Node's fs and child_process (Bun implements all three). */
@@ -12,7 +19,10 @@ export function createNodePorts(version: string): Ports {
     platform: process.platform,
     exists: existsSync,
     readText: (path) => unlessMissing(() => readFileSync(path, "utf8")),
-    writeText: (path, text) => writeFileSync(path, text),
+    writeText: (file, text) => {
+      mkdirSync(dirname(file), { recursive: true });
+      writeFileSync(file, text);
+    },
     readBytes: (path) => unlessMissing(() => new Uint8Array(readFileSync(path))),
     writeBytes: (path, data) => writeFileSync(path, data),
     list: (dir) => unlessMissing(() => readdirSync(dir, { withFileTypes: true }).map((e) => ({ name: e.name, kind: entryKind(e) }))) ?? [],
@@ -54,10 +64,31 @@ export function createNodePorts(version: string): Ports {
       const timer = setTimeout(fire, ms);
       return () => clearTimeout(timer);
     },
+    typescriptLib: async (project) => {
+      const lib = await typescriptLibDir(project);
+      return lib === undefined ? undefined : (file) => readFileSync(join(lib, file), "utf8");
+    },
     interrupted: () => new Promise<void>((resolve) => void process.once("SIGINT", () => resolve())),
     out: (line) => void process.stdout.write(`${line}\n`),
     err: (line) => void process.stderr.write(`${line}\n`),
   };
+}
+
+/** Where the TypeScript installed for `project` keeps its lib files, if one is. */
+export async function typescriptLibDir(project: string): Promise<string | undefined> {
+  let typescript: string;
+  try {
+    typescript = dirname(createRequire(join(project, "package.json")).resolve("typescript/package.json"));
+  } catch {
+    return undefined;
+  }
+  const bundled = join(typescript, "lib");
+  if (existsSync(join(bundled, "lib.es5.d.ts"))) return bundled;
+  // TypeScript 7 keeps them beside its native compiler, in a per-platform package it knows how to find.
+  const { default: getExePath } = (await import(pathToFileURL(join(typescript, "lib", "getExePath.js")).href)) as {
+    default: (modules: { fs: typeof fs; module: typeof module; path: typeof nodePath; url: typeof url }) => string;
+  };
+  return dirname(getExePath({ fs, module, path: nodePath, url }));
 }
 
 /** A watcher's file name as a `/`-separated path; empty when the platform doesn't name the file. */

@@ -113,6 +113,7 @@ export function fakePorts(
       return () => void timers.delete(timer);
     },
     interrupted: () => interrupted,
+    typescriptLib: async () => undefined,
     env: init.env ?? {},
     platform: init.platform ?? "darwin",
     out: (line) => void out.push(line),

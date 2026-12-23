@@ -1,8 +1,11 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { changedPath, createNodePorts, entryKind, exitStatus } from "../src/node-ports.ts";
+import { changedPath, createNodePorts, entryKind, exitStatus, typescriptLibDir } from "../src/node-ports.ts";
+
+const repo = fileURLToPath(new URL("../../..", import.meta.url));
 
 describe("node ports", () => {
   afterEach(() => vi.restoreAllMocks());
@@ -140,8 +143,15 @@ describe("node ports", () => {
       const ports = createNodePorts("1.0.0");
       const changes: string[] = [];
       const stop = ports.watch(dir, (path) => changes.push(path));
-      writeFileSync(join(dir, "src dir", "a.ts"), "1");
-      await vi.waitFor(() => expect(changes).toContain("src dir/a.ts"), { timeout: 10_000 });
+      // A watcher may start reporting a moment after it is made, so the file is written until a change is seen.
+      let n = 0;
+      await vi.waitFor(
+        () => {
+          writeFileSync(join(dir, "src dir", "a.ts"), String(n++));
+          expect(changes).toContain("src dir/a.ts");
+        },
+        { timeout: 10_000, interval: 100 },
+      );
       stop();
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -180,5 +190,32 @@ describe("node ports", () => {
     }) as typeof process.once);
     await createNodePorts("1.0.0").interrupted();
     expect(once).toHaveBeenCalledTimes(1);
+  });
+
+  it("creates the folders a written file goes in", () => {
+    const dir = mkdtempSync(join(tmpdir(), "notcho cli "));
+    try {
+      createNodePorts("1.0.0").writeText(join(dir, "new dir", "deeper", "a.d.ts"), "x");
+      expect(createNodePorts("1.0.0").readText(join(dir, "new dir", "deeper", "a.d.ts"))).toBe("x");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("reads the lib files of the TypeScript a project has: TypeScript 7's beside its compiler, older ones in lib/", async () => {
+    const read = await createNodePorts("1.0.0").typescriptLib(join(repo, "packages", "cli"));
+    expect(read?.("lib.es5.d.ts")).toContain("interface Array<T>");
+
+    const dir = mkdtempSync(join(tmpdir(), "notcho cli "));
+    try {
+      const typescript = join(dir, "node_modules", "typescript");
+      mkdirSync(join(typescript, "lib"), { recursive: true });
+      writeFileSync(join(typescript, "package.json"), JSON.stringify({ name: "typescript", version: "5.9.0" }));
+      writeFileSync(join(typescript, "lib", "lib.es5.d.ts"), "interface Old {}");
+      expect(await typescriptLibDir(dir)).toBe(join(realpathSync(typescript), "lib"));
+      expect(await createNodePorts("1.0.0").typescriptLib(join(tmpdir(), "no typescript here"))).toBeUndefined();
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

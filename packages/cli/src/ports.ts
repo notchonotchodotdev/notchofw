@@ -44,6 +44,8 @@ export interface Ports {
   watch(dir: string, onChange: (path: string) => void): () => void;
   /** Calls `fire` once after `ms` milliseconds; returns a function that cancels it. */
   after(ms: number, fire: () => void): () => void;
+  /** Reads the lib files (`lib.es5.d.ts`, …) of the TypeScript installed for `project`; undefined when there is none. */
+  typescriptLib(project: string): Promise<((file: string) => string) | undefined>;
   /** Resolves when the user interrupts the CLI (Ctrl-C). */
   interrupted(): Promise<void>;
   /** Writes a line to standard output. */

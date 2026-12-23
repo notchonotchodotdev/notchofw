@@ -88,6 +88,37 @@ describe("notcho build (spec §18)", () => {
     expect(fake.files.get(at("dist/notcho.json"))).toMatch(/^\{\n {2}"schemaVersion": 1,[\s\S]*\}\n$/);
   });
 
+  it("writes the sandbox's ES2023 library from the project's TypeScript before type-checking", async () => {
+    const fake = project();
+    const libs = {
+      "lib.es2023.d.ts": '/// <reference lib="es5" />\ninterface A {}',
+      "lib.es5.d.ts": "declare function eval(x: string): any;\ninterface B {}",
+    };
+    fake.ports.typescriptLib = async (dir) => (dir === root ? (file) => libs[file as keyof typeof libs] : undefined);
+    const tsc = fake.ports.run;
+    fake.ports.run = async (command, args, cwd) => {
+      if (args[0] === "x") expect(fake.files.get(at(".notcho/es2023.d.ts"))).toBe("interface B {}\ninterface A {}\n");
+      return tsc(command, args, cwd);
+    };
+    expect((await build(fake)).code).toBe(EXIT.ok);
+    expect(fake.runs.some((r) => r.args[0] === "x")).toBe(true);
+  });
+
+  it("leaves the library to tsc to miss when the project has no TypeScript, and needs none without a tsconfig", async () => {
+    const fake = project();
+    expect((await build(fake)).code).toBe(EXIT.ok);
+    expect(fake.files.has(at(".notcho/es2023.d.ts"))).toBe(false);
+
+    const plain = project({ "tsconfig.json": undefined });
+    let asked = false;
+    plain.ports.typescriptLib = async () => {
+      asked = true;
+      return undefined;
+    };
+    expect((await build(plain)).code).toBe(EXIT.ok);
+    expect(asked).toBe(false);
+  });
+
   it("finds the SDK in a parent folder's node_modules (a workspace) and replaces an authored build section", async () => {
     const fake = project({
       "notcho.json": JSON.stringify({ ...manifest, build: { sdk: "9.9.9", abi: 7 } }),

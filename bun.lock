@@ -31,12 +31,20 @@
         "@babel/parser": "8.1.9",
         "@babel/traverse": "8.1.8",
         "@babel/types": "8.1.8",
+        "@notcho/sdk": "workspace:*",
         "@notcho/test": "workspace:*",
         "fflate": "0.8.4",
         "semver": "7.8.6",
       },
       "devDependencies": {
         "@types/semver": "7.7.1",
+      },
+    },
+    "packages/create-notcho-app": {
+      "name": "create-notcho-app",
+      "version": "0.0.0",
+      "bin": {
+        "create-notcho-app": "./src/bin.ts",
       },
     },
     "packages/sdk": {
@@ -589,6 +597,8 @@
     "convert-source-map": ["convert-source-map@2.0.0", "", {}, "sha512-Kvp459HrV2FEJ1CAsi1Ku+MY3kasH19TFykTz2xWmMeq6bk2NU3XXvfJ+Q61m0xktWwt+1HSYf3JZsTms3aRJg=="],
 
     "copy-anything": ["copy-anything@4.1.5", "", {}, "sha512-vePst2VLTSqPglW7Q98VwFpGiGpOHTyXIo81MO5VyLecA5zMbZw/P/V1vmwD1jksa2iJpn/YkDrJ3XhTfzUyhQ=="],
+
+    "create-notcho-app": ["create-notcho-app@workspace:packages/create-notcho-app"],
 
     "cross-spawn": ["cross-spawn@7.1.2", "", { "dependencies": { "path-key": "^3.1.0", "shebang-command": "^2.0.0", "which": "^2.0.1" } }, "sha512-8BPK2r+sKWC8sDinRwLwrFMq2lXTBBwzYYEB9LiCznfMurOi4FOvQflq3XOLGG+HPdMSVpe+k/s96+AtDEOgPg=="],
 

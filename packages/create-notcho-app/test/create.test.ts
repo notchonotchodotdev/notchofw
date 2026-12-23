@@ -1,0 +1,187 @@
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { create, displayName, EXIT } from "../src/create.ts";
+import type { Ports } from "../src/ports.ts";
+
+const cwd = join("/", "Users", "me", "my plugins");
+
+/** In-memory ports: `folders` exist with the entries given; written files and made folders are recorded. */
+function fake(folders: Record<string, string[]> = {}) {
+  const files = new Map<string, string>();
+  const made: string[] = [];
+  const out: string[] = [];
+  const err: string[] = [];
+  const ports: Ports = {
+    cwd,
+    version: "0.7.0",
+    entries: (dir) => folders[dir],
+    mkdir: (dir) => void made.push(dir),
+    writeText: (path, text) => void files.set(path, text),
+    out: (line) => void out.push(line),
+    err: (line) => void err.push(line),
+  };
+  const json = (path: string) => JSON.parse(files.get(path) as string);
+  return { ports, files, made, out, err, json };
+}
+
+describe("create-notcho-app (spec §18)", () => {
+  it("prints its usage for --help, -h and no arguments, needing a name for the last", async () => {
+    for (const argv of [["--help"], ["-h"]]) {
+      const { ports, out } = fake();
+      expect(await create(argv, ports)).toBe(EXIT.ok);
+      expect(out).toEqual([
+        "Usage: create-notcho-app <name> [--template minimal|timer|network-widget]",
+        "",
+        "Creates a Notcho plugin project in the folder <name>. Templates:",
+        "  minimal         a plugin that says hello (the default)",
+        "  timer           a countdown with Start, Pause and Reset",
+        "  network-widget  a widget that fetches from a server",
+      ]);
+    }
+    const { ports, err } = fake();
+    expect(await create([], ports)).toBe(EXIT.usage);
+    expect(err).toEqual([
+      "create-notcho-app: name the plugin: create-notcho-app my-plugin",
+      "Usage: create-notcho-app <name> [--template minimal|timer|network-widget]",
+    ]);
+  });
+
+  it("generates the minimal template by default, with the manifest, package, tsconfig, Biome and README", async () => {
+    const { ports, files, made, out, json } = fake();
+    expect(await create(["focus-timer"], ports)).toBe(EXIT.ok);
+    const at = (path: string) => join(cwd, "focus-timer", ...path.split("/"));
+    expect([...files.keys()].sort()).toEqual(
+      [".gitignore", "README.md", "biome.json", "notcho.json", "package.json", "src/index.test.tsx", "src/index.tsx", "tsconfig.json"]
+        .map(at)
+        .sort(),
+    );
+    expect(made).toEqual([at("assets")]);
+    expect(json(at("notcho.json"))).toEqual({
+      $schema: "https://notchonotcho.dev/schema/manifest-v1.json",
+      schemaVersion: 1,
+      id: "com.example.focus-timer",
+      name: "Focus Timer",
+      version: "0.1.0",
+      description: "A Notcho plugin",
+      category: "widget",
+      presentation: "on-demand",
+      engines: { notcho: "^1.0.0" },
+      permissions: [],
+    });
+    expect(json(at("package.json"))).toEqual({
+      name: "focus-timer",
+      version: "0.1.0",
+      private: true,
+      type: "module",
+      scripts: { dev: "notcho dev", build: "notcho build", test: "notcho test", pack: "notcho pack", lint: "biome check ." },
+      dependencies: { "@notcho/sdk": "0.7.0" },
+      devDependencies: { "@biomejs/biome": "2.6.11", "@notcho/cli": "0.7.0", "@notcho/test": "0.7.0", typescript: "7.1.2" },
+    });
+    // Written as Biome formats JSON, so the project passes its own lint.
+    expect(files.get(at("tsconfig.json"))).toBe(`{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "noLib": true,
+    "types": [],
+    "jsx": "react-jsx",
+    "jsxImportSource": "@notcho/sdk"
+  },
+  "files": [".notcho/es2023.d.ts", "node_modules/@notcho/sdk/sandbox.d.ts"],
+  "include": ["src"],
+  "exclude": ["src/**/*.test.tsx"]
+}
+`);
+    expect(json(at("biome.json"))).toEqual({
+      $schema: "https://biomejs.dev/schemas/2.6.11/schema.json",
+      files: { includes: ["**", "!**/node_modules", "!dist", "!.notcho"] },
+      formatter: { indentStyle: "space", lineWidth: 120 },
+      linter: { rules: { preset: "recommended", correctness: { useHookAtTopLevel: "error", useExhaustiveDependencies: "error" } } },
+    });
+    expect(files.get(at(".gitignore"))).toBe("node_modules/\ndist/\n.notcho/\n*.notchoplugin\n");
+    expect(files.get(at("README.md"))).toContain("# Focus Timer");
+    expect(files.get(at("src/index.tsx"))).toContain("definePlugin");
+    expect(files.get(at("src/index.test.tsx"))).toContain("@notcho/test");
+    expect(out).toEqual([
+      `create-notcho-app: created Focus Timer (com.example.focus-timer) from the minimal template in ${join(cwd, "focus-timer")}`,
+      "Next:",
+      "  cd focus-timer",
+      "  bun install",
+      "  bun run dev",
+    ]);
+  });
+
+  it("generates each template with the permissions its code uses", async () => {
+    const timer = fake();
+    expect(await create(["--template", "timer", "egg"], timer.ports)).toBe(EXIT.ok);
+    expect(timer.json(join(cwd, "egg", "notcho.json"))).toMatchObject({ category: "widget", permissions: [] });
+    expect(timer.files.get(join(cwd, "egg", "src", "index.tsx"))).toContain("setInterval");
+
+    const network = fake();
+    expect(await create(["weather", "--template", "network-widget"], network.ports)).toBe(EXIT.ok);
+    expect(network.json(join(cwd, "weather", "notcho.json"))).toMatchObject({
+      permissions: ["network"],
+      network: { hosts: ["api.example.com"] },
+    });
+    expect(network.files.get(join(cwd, "weather", "src", "index.tsx"))).toContain("fetch(");
+  });
+
+  it("refuses an unknown template, listing the ones there are", async () => {
+    const { ports, err, files } = fake();
+    expect(await create(["egg", "--template", "clock"], ports)).toBe(EXIT.usage);
+    expect(err).toEqual(['create-notcho-app: unknown template "clock"; the templates are minimal, timer and network-widget.']);
+    expect(files.size).toBe(0);
+  });
+
+  it("refuses a wrong command line", async () => {
+    for (const [argv, message] of [
+      [["egg", "--template"], "--template needs a template name"],
+      [["egg", "--force"], 'unknown option "--force"'],
+      [["egg", "more"], 'unexpected argument "more"'],
+    ] as const) {
+      const { ports, err } = fake();
+      expect(await create(argv, ports), argv.join(" ")).toBe(EXIT.usage);
+      expect(err).toEqual([`create-notcho-app: ${message}.`, "Usage: create-notcho-app <name> [--template minimal|timer|network-widget]"]);
+    }
+  });
+
+  it("refuses an invalid project name, saying what a name may be", async () => {
+    for (const name of ["My Plugin", "egg.", "egg-", "egg_timer", "Égg", "egg--timer", "a".repeat(41), "."]) {
+      const { ports, err, files } = fake();
+      expect(await create([name], ports), name).toBe(EXIT.usage);
+      expect(err).toEqual([
+        `create-notcho-app: "${name}" can't name a plugin: use 1 to 40 lowercase letters, digits and single dashes, starting and ending with a letter or digit, e.g. my-plugin.`,
+      ]);
+      expect(files.size).toBe(0);
+    }
+    expect(await create(["a".repeat(40)], fake().ports)).toBe(EXIT.ok);
+  });
+
+  it("creates the project in a path's last folder, with spaces in the path", async () => {
+    const { ports, json, out } = fake();
+    expect(await create([join("my work", "egg-2")], ports)).toBe(EXIT.ok);
+    expect(json(join(cwd, "my work", "egg-2", "package.json")).name).toBe("egg-2");
+    expect(out).toContain(`  cd "${join("my work", "egg-2")}"`);
+  });
+
+  it("refuses a folder that exists and isn't empty, and uses an empty one", async () => {
+    const target = join(cwd, "egg");
+    const busy = fake({ [target]: ["notes.txt"] });
+    expect(await create(["egg"], busy.ports)).toBe(EXIT.failure);
+    expect(busy.err).toEqual([`create-notcho-app: ${target} already exists and isn't empty; pick another name or empty it.`]);
+    expect(busy.files.size).toBe(0);
+
+    const empty = fake({ [target]: [] });
+    expect(await create(["egg"], empty.ports)).toBe(EXIT.ok);
+  });
+
+  it("turns a name into the display name", () => {
+    expect(displayName("my-plugin")).toBe("My Plugin");
+    expect(displayName("egg2-go")).toBe("Egg2 Go");
+    expect(displayName("x")).toBe("X");
+  });
+});
