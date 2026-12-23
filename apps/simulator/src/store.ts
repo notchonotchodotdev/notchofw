@@ -5,9 +5,7 @@ import type {
   Node,
   PermissionDismiss,
   PermissionRequest,
-  PluginError,
   PluginLoaded,
-  PluginLog,
   PluginUnloaded,
   RenderFrame,
   Slot,
@@ -36,14 +34,13 @@ export interface SimulatorState {
   /** The latest state frame of each display. */
   notches: Record<string, StateFrame>;
   plugins: Record<string, PluginView>;
-  errors: PluginError[];
-  logs: PluginLog[];
   /** The simulated system clipboard: what plugins copied, kept across re-syncs. */
   clipboard: string | null;
   /** Permission prompts neither answered nor dismissed. */
   prompts: PermissionRequest[];
+  /** The latest notices, at most `KEPT`. */
   notices: HostNotice[];
-  /** URLs plugins opened. */
+  /** The latest URLs plugins opened, at most `KEPT`. */
   opened: string[];
 }
 
@@ -53,12 +50,14 @@ export interface Envelope {
   payload: unknown;
 }
 
+/** How many notices and opened URLs the page keeps, so a plugin sending them for hours can't grow it without bound. */
+const KEPT = 200;
+const latest = <T>(list: T[], item: T) => [...list.slice(1 - KEPT), item];
+
 const empty = (connection: Connection, clipboard: string | null = null): SimulatorState => ({
   connection,
   notches: {},
   plugins: {},
-  errors: [],
-  logs: [],
   clipboard,
   prompts: [],
   notices: [],
@@ -121,10 +120,6 @@ export class Store {
         const { [(payload as PluginUnloaded).plugin]: _gone, ...plugins } = state.plugins;
         return { ...state, plugins };
       }
-      case "plugin.error":
-        return { ...state, errors: [...state.errors, payload as PluginError] };
-      case "plugin.log":
-        return { ...state, logs: [...state.logs, payload as PluginLog] };
       case "clipboard.write":
         return { ...state, clipboard: (payload as ClipboardWrite).text };
       case "permission.prompt": {
@@ -136,7 +131,7 @@ export class Store {
         return { ...state, prompts: state.prompts.filter((p) => p.id !== requestId) };
       }
       case "host.notice":
-        return { ...state, notices: [...state.notices, payload as HostNotice] };
+        return { ...state, notices: latest(state.notices, payload as HostNotice) };
       case "image.ready": {
         const { plugin: id, src, url } = payload as ImageReady;
         const before = state.plugins[id] ?? { id, revision: 0, trees: {} };
@@ -144,7 +139,7 @@ export class Store {
         return { ...state, plugins: { ...state.plugins, [id]: plugin } };
       }
       case "url.open":
-        return { ...state, opened: [...state.opened, (payload as UrlOpen).url] };
+        return { ...state, opened: latest(state.opened, (payload as UrlOpen).url) };
     }
     return undefined;
   }

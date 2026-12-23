@@ -9,8 +9,6 @@ describe("Store", () => {
       connection: "connecting",
       notches: {},
       plugins: {},
-      errors: [],
-      logs: [],
       clipboard: null,
       prompts: [],
       notices: [],
@@ -130,12 +128,17 @@ describe("Store", () => {
     expect(store.state.plugins["dev.notcho.demo"]?.trees.expanded).toEqual(text("b"));
   });
 
-  it("keeps plugin errors and logs", () => {
+  it("keeps the latest 200 notices and opened URLs", () => {
     const store = new Store();
-    store.apply(envelope("plugin.error", { plugin: "p", message: "boom" }));
-    store.apply(envelope("plugin.log", { plugin: "p", level: "info", message: "hi" }));
-    expect(store.state.errors).toEqual([{ plugin: "p", message: "boom" }]);
-    expect(store.state.logs).toEqual([{ plugin: "p", level: "info", message: "hi" }]);
+    for (let i = 0; i < 205; i++) {
+      store.apply(envelope("host.notice", { severity: "info", message: `n${i}` }));
+      store.apply(envelope("url.open", { url: `https://example.com/${i}` }));
+    }
+    expect(store.state.notices).toHaveLength(200);
+    expect(store.state.notices[0]?.message).toBe("n5");
+    expect(store.state.notices.at(-1)?.message).toBe("n204");
+    expect(store.state.opened).toHaveLength(200);
+    expect(store.state.opened[0]).toBe("https://example.com/5");
   });
 
   it("ignores message types it doesn't draw", () => {
@@ -143,6 +146,9 @@ describe("Store", () => {
     const before = store.state;
     store.apply(envelope("hello", { versions: [1] }));
     store.apply(envelope("party", null));
+    // Logs and errors reach the terminal through the dev host, so the page keeps none.
+    store.apply(envelope("plugin.error", { plugin: "p", message: "boom" }));
+    store.apply(envelope("plugin.log", { plugin: "p", level: "info", message: "hi" }));
     expect(store.state).toBe(before);
   });
 
@@ -151,9 +157,9 @@ describe("Store", () => {
     store.setConnection("open");
     store.apply(envelope("state.frame", state(9)));
     store.apply(envelope("render.frame", render(9, { expanded: text("a") })));
-    store.apply(envelope("plugin.error", { plugin: "p", message: "boom" }));
+    store.apply(envelope("host.notice", { severity: "info", message: "installed" }));
     store.reset();
-    expect(store.state).toMatchObject({ connection: "open", notches: {}, plugins: {}, errors: [], logs: [], prompts: [] });
+    expect(store.state).toMatchObject({ connection: "open", notches: {}, plugins: {}, prompts: [], notices: [] });
     // A restarted core numbers frames from 1 again.
     store.apply(envelope("state.frame", state(1)));
     expect(store.state.notches["built-in"]?.seq).toBe(1);
