@@ -73,7 +73,16 @@ mod platform {
 /// The test fake: time moves only when told to.
 #[derive(Debug)]
 pub struct VirtualClock {
-    now: Mutex<(Duration, SystemTime)>,
+    now: Mutex<Now>,
+}
+
+/// The wall time is read as `wall_set + (monotonic - set_at)`, never stepped: on Windows a
+/// `SystemTime` counts 100 ns units, so adding each step to it would drop the step's remainder.
+#[derive(Debug)]
+struct Now {
+    monotonic: Duration,
+    wall_set: SystemTime,
+    set_at: Duration,
 }
 
 impl VirtualClock {
@@ -81,23 +90,27 @@ impl VirtualClock {
     #[must_use]
     pub fn new(wall: SystemTime) -> Self {
         Self {
-            now: Mutex::new((Duration::ZERO, wall)),
+            now: Mutex::new(Now {
+                monotonic: Duration::ZERO,
+                wall_set: wall,
+                set_at: Duration::ZERO,
+            }),
         }
     }
 
     /// Lets `by` pass on both clocks, as running or sleeping does.
     pub fn advance(&self, by: Duration) {
-        let mut now = self.lock();
-        now.0 += by;
-        now.1 += by;
+        self.lock().monotonic += by;
     }
 
     /// Sets the wall clock, as the user or NTP does; monotonic is untouched.
     pub fn set_wall(&self, to: SystemTime) {
-        self.lock().1 = to;
+        let mut now = self.lock();
+        now.wall_set = to;
+        now.set_at = now.monotonic;
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, (Duration, SystemTime)> {
+    fn lock(&self) -> std::sync::MutexGuard<'_, Now> {
         // The guarded values are always consistent, so a panic elsewhere can't leave them broken.
         self.now.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -105,10 +118,11 @@ impl VirtualClock {
 
 impl Clock for VirtualClock {
     fn monotonic(&self) -> Duration {
-        self.lock().0
+        self.lock().monotonic
     }
 
     fn wall(&self) -> SystemTime {
-        self.lock().1
+        let now = self.lock();
+        now.wall_set + (now.monotonic - now.set_at)
     }
 }
