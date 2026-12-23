@@ -56,6 +56,9 @@ const written = (fake: ReturnType<typeof project>) => fake.files.get(at(PACKAGE)
 const contents = (fake: ReturnType<typeof project>) => unzipSync(written(fake));
 const BUILT = ["notcho build: wrote dist/index.js, dist/index.js.map and dist/notcho.json", "notcho build: no problems found"];
 
+// Deflating tens of megabytes takes several seconds on Windows CI with coverage on.
+const LARGE_PACKAGE_TIMEOUT = 60_000;
+
 describe("notcho pack (spec §12.1, §18)", () => {
   it("is described for --help", () => {
     const command = packCommand(project().ports);
@@ -247,32 +250,40 @@ describe("notcho pack (spec §12.1, §18)", () => {
     expect(fake.files.has(at(PACKAGE))).toBe(false);
   });
 
-  it("allows exactly 50 MB unpacked and exactly 20 MB packed", async () => {
-    const packaged = `${JSON.stringify({ ...manifest, build: { sdk: "0.4.2", abi: 1 } }, null, 2)}\n`;
-    const unpacked = project({ "assets/big.png": new Uint8Array(50 * MB - BUNDLE.length - MAP.length - packaged.length) });
-    expect((await pack(unpacked)).out.slice(BUILT.length, -1)).toEqual([`${PACKAGE}: error: the package would be over 20 MB`]);
+  it(
+    "allows exactly 50 MB unpacked and exactly 20 MB packed",
+    async () => {
+      const packaged = `${JSON.stringify({ ...manifest, build: { sdk: "0.4.2", abi: 1 } }, null, 2)}\n`;
+      const unpacked = project({ "assets/big.png": new Uint8Array(50 * MB - BUNDLE.length - MAP.length - packaged.length) });
+      expect((await pack(unpacked)).out.slice(BUILT.length, -1)).toEqual([`${PACKAGE}: error: the package would be over 20 MB`]);
 
-    const probe = project({ "assets/zeros.png": new Uint8Array(MB) });
-    await pack(probe);
-    const overhead = written(probe).length - MB;
-    const packed = project({ "assets/zeros.png": new Uint8Array(20 * MB - overhead) });
-    expect((await pack(packed)).code).toBe(EXIT.ok);
-    expect(written(packed).length).toBe(20 * MB);
-  });
+      const probe = project({ "assets/zeros.png": new Uint8Array(MB) });
+      await pack(probe);
+      const overhead = written(probe).length - MB;
+      const packed = project({ "assets/zeros.png": new Uint8Array(20 * MB - overhead) });
+      expect((await pack(packed)).code).toBe(EXIT.ok);
+      expect(written(packed).length).toBe(20 * MB);
+    },
+    LARGE_PACKAGE_TIMEOUT,
+  );
 
-  it("stores what deflates more than 100:1 instead of refusing it, and refuses a package over 20 MB", async () => {
-    const fits = project({ "assets/zeros.png": new Uint8Array(MB) });
-    expect((await pack(fits)).code).toBe(EXIT.ok);
-    expect(written(fits).length).toBeGreaterThan(MB);
-    expect(contents(fits)["assets/zeros.png"]).toEqual(new Uint8Array(MB));
+  it(
+    "stores what deflates more than 100:1 instead of refusing it, and refuses a package over 20 MB",
+    async () => {
+      const fits = project({ "assets/zeros.png": new Uint8Array(MB) });
+      expect((await pack(fits)).code).toBe(EXIT.ok);
+      expect(written(fits).length).toBeGreaterThan(MB);
+      expect(contents(fits)["assets/zeros.png"]).toEqual(new Uint8Array(MB));
 
-    const over = project({ "assets/zeros.png": new Uint8Array(20 * MB) });
-    expect((await pack(over)).out.slice(BUILT.length)).toEqual([
-      `${PACKAGE}: error: the package would be over 20 MB`,
-      "notcho pack: 1 error, 0 warnings",
-    ]);
-    expect(over.files.has(at(PACKAGE))).toBe(false);
-  });
+      const over = project({ "assets/zeros.png": new Uint8Array(20 * MB) });
+      expect((await pack(over)).out.slice(BUILT.length)).toEqual([
+        `${PACKAGE}: error: the package would be over 20 MB`,
+        "notcho pack: 1 error, 0 warnings",
+      ]);
+      expect(over.files.has(at(PACKAGE))).toBe(false);
+    },
+    LARGE_PACKAGE_TIMEOUT,
+  );
 
   it("deflates what compresses up to 100:1", async () => {
     let seed = 1;
