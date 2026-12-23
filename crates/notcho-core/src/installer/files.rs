@@ -26,6 +26,8 @@ pub trait PluginFiles: Send + Sync {
     fn remove(&self, id: &str) -> io::Result<()>;
     /// The ids of every plugin whose code is installed, whatever else lies beside them.
     fn installed(&self) -> io::Result<BTreeSet<String>>;
+    /// The `notcho.json` of plugin `id`'s installed code; `None` if none is installed.
+    fn manifest(&self, id: &str) -> io::Result<Option<String>>;
 }
 
 /// The real adapter. Plugin `id`'s code is in `<root>/<id>/code/<n>/`, where `<n>` is the number
@@ -144,19 +146,28 @@ impl PluginFiles for DirPluginFiles {
         let mut ids = BTreeSet::new();
         for entry in entries {
             let entry = entry?;
-            let code = entry.path().join("code");
-            // A missing or unreadable marker means nothing is installed (ADR 0009).
-            let committed = fs::read_to_string(code.join(CURRENT))
-                .ok()
-                .and_then(|marker| marker.parse::<u64>().ok())
-                .is_some_and(|n| code.join(n.to_string()).is_dir());
             // A name that isn't UTF-8 can't be a plugin id.
-            if let (true, Ok(id)) = (committed, entry.file_name().into_string()) {
+            if let (Some(_), Ok(id)) = (committed(&entry.path()), entry.file_name().into_string()) {
                 ids.insert(id);
             }
         }
         Ok(ids)
     }
+
+    fn manifest(&self, id: &str) -> io::Result<Option<String>> {
+        committed(&self.root.join(id))
+            .map(|dir| fs::read_to_string(dir.join("notcho.json")))
+            .transpose()
+    }
+}
+
+/// The folder holding the code installed in `plugin` (a `<root>/<id>/`), if any. A missing or
+/// unreadable marker means nothing is installed (ADR 0009).
+fn committed(plugin: &Path) -> Option<PathBuf> {
+    let code = plugin.join("code");
+    let marker = fs::read_to_string(code.join(CURRENT)).ok()?;
+    let dir = code.join(marker.parse::<u64>().ok()?.to_string());
+    dir.is_dir().then_some(dir)
 }
 
 /// The in-memory fake. [`Self::set_full`] makes every replace fail, as a full disk does, and
@@ -206,5 +217,9 @@ impl PluginFiles for MemoryPluginFiles {
 
     fn installed(&self) -> io::Result<BTreeSet<String>> {
         Ok(self.plugins().keys().cloned().collect())
+    }
+
+    fn manifest(&self, id: &str) -> io::Result<Option<String>> {
+        Ok(self.get(id).map(|package| package.manifest))
     }
 }

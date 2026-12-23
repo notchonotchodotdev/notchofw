@@ -157,8 +157,12 @@ fn list_contract(files: &dyn PluginFiles) {
     files.replace(ID, &package("1.0.0")).unwrap();
     files.replace("com.example.a", &package("1.0.0")).unwrap();
     assert_eq!(listed(files), ["com.example.a", ID]);
+    files.replace(ID, &package("2.0.0")).unwrap();
+    let manifest = files.manifest(ID).unwrap();
+    assert_eq!(manifest, Some(package("2.0.0").manifest), "the current one");
     files.remove(ID).unwrap();
     assert_eq!(listed(files), ["com.example.a"]);
+    assert_eq!(files.manifest(ID).unwrap(), None, "nothing installed");
 }
 
 #[test]
@@ -184,6 +188,9 @@ fn only_folders_with_committed_code_are_listed() {
     fs::create_dir_all(root.join(".removed").join("com.example.gone").join("code")).unwrap();
     fs::write(root.join("registry.json"), b"{}").unwrap();
     assert_eq!(listed(&files), [ID]);
+    for unlisted in ["com.example.storage-only", "com.example.corrupt"] {
+        assert_eq!(files.manifest(unlisted).unwrap(), None, "{unlisted}");
+    }
 }
 
 #[test]
@@ -241,6 +248,10 @@ impl PluginFiles for FailingWhenTooBig<'_> {
 
     fn installed(&self) -> io::Result<std::collections::BTreeSet<String>> {
         self.0.installed()
+    }
+
+    fn manifest(&self, id: &str) -> io::Result<Option<String>> {
+        self.0.manifest(id)
     }
 }
 

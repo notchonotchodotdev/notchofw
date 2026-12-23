@@ -1,7 +1,8 @@
 //! Installing a plugin (spec §12.3): read and check the package, check the manifest, the engines
 //! range and the bridge ABI, ask the user for every declared permission, then copy the code and
 //! store the grants. Nothing changes until the copy has succeeded, so a refused, cancelled or
-//! failed install leaves what was installed before. One install per plugin id runs at a time;
+//! failed install leaves what was installed before. An update (the id is installed) says what it
+//! replaces and pre-selects the grants still asked for. One install per plugin id runs at a time;
 //! another for the same id waits for it. Uninstalling is [`Uninstaller`]'s.
 
 mod files;
@@ -14,8 +15,9 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use notcho_protocol::event::RequestId;
-use notcho_protocol::manifest::{Manifest, ManifestError};
-use notcho_protocol::permission::{PendingRequests, Permission, PermissionDecision};
+use notcho_protocol::manifest::{Manifest, ManifestError, Version};
+use notcho_protocol::permission::{PendingRequests, Permission, PermissionDecision, Previous};
+use serde::Deserialize;
 
 pub use files::{DirPluginFiles, MemoryPluginFiles, PluginFiles};
 pub use uninstall::{UNLOAD_TIMEOUT, Uninstall, UninstallError, Uninstaller};
@@ -48,6 +50,7 @@ pub enum InstallError {
     /// `engines.notcho` doesn't include this host's version.
     Engines {
         plugin: String,
+        engines: String,
         host: String,
     },
     /// Built for another bridge ABI, or (`None`) not built by `notcho build`.
@@ -56,6 +59,11 @@ pub enum InstallError {
         abi: Option<u32>,
     },
     Copy {
+        plugin: String,
+        reason: String,
+    },
+    /// The installed version, which an update must name, couldn't be read.
+    Installed {
         plugin: String,
         reason: String,
     },
@@ -68,10 +76,11 @@ impl fmt::Display for InstallError {
         match self {
             Self::Package(e) => e.fmt(f),
             Self::Manifest(e) => e.fmt(f),
-            Self::Engines { plugin, host } => write!(
-                f,
-                "{plugin} doesn't support this version of Notcho ({host})"
-            ),
+            Self::Engines {
+                plugin,
+                engines,
+                host,
+            } => write!(f, "{plugin} needs Notcho {engines}; this is Notcho {host}"),
             Self::Abi {
                 plugin,
                 abi: Some(abi),
@@ -87,6 +96,10 @@ impl fmt::Display for InstallError {
                 f,
                 "{plugin} couldn't be copied ({reason}); nothing was changed"
             ),
+            Self::Installed { plugin, reason } => write!(
+                f,
+                "{plugin} is installed, but its version couldn't be read ({reason}); uninstall it first"
+            ),
             Self::UnknownRequest(id) => {
                 write!(f, "no install is waiting for permission request {}", id.0)
             }
@@ -101,6 +114,8 @@ struct Checked {
     manifest: Manifest,
     warnings: Vec<String>,
     package: Package,
+    /// What it replaces, as of when it is asked.
+    previous: Option<Previous>,
 }
 
 /// An install waiting for the user's answer.
@@ -137,9 +152,15 @@ impl Installer {
     }
 
     /// Checks the package in `file` and asks the user for its permissions, or, while another
-    /// install of the same plugin waits for its answer, queues it behind that one.
-    pub fn install(&mut self, file: &mut dyn Read, now: Duration) -> Result<(), InstallError> {
-        let install = self.check(file)?;
+    /// install of the same plugin waits for its answer, queues it behind that one. `permissions`
+    /// holds the grants an update pre-selects.
+    pub fn install(
+        &mut self,
+        file: &mut dyn Read,
+        permissions: &Permissions,
+        now: Duration,
+    ) -> Result<(), InstallError> {
+        let install = self.check(file, permissions)?;
         if self.is_asking(install.manifest.id()) {
             self.waiting.push_back(install);
         } else {
@@ -164,12 +185,23 @@ impl Installer {
             manifest,
             warnings,
             package,
+            ..
         } = self
             .asked
             .remove(&request_id.0)
             .expect("every open request was asked")
             .install;
         let copied = self.files.replace(&answer.plugin, &package);
+        if copied.is_ok() {
+            let now_installed = Previous {
+                version: manifest.version().clone(),
+                granted: answer.granted.clone(),
+            };
+            self.waiting
+                .iter_mut()
+                .filter(|install| install.manifest.id() == answer.plugin)
+                .for_each(|install| install.previous = Some(now_installed.clone()));
+        }
         self.ask_next(&answer.plugin, now);
         copied.map_err(|e| InstallError::Copy {
             plugin: answer.plugin.clone(),
@@ -196,11 +228,8 @@ impl Installer {
             .collect();
         due.into_iter()
             .map(|id| {
-                // Closes the request; the empty answer is discarded.
-                _ = self.requests.answer(PermissionDecision {
-                    request_id: RequestId(id),
-                    granted: Vec::new(),
-                });
+                self.requests.cancel(RequestId(id));
+                self.prompter.dismiss(RequestId(id));
                 let plugin = self
                     .asked
                     .remove(&id)
@@ -217,7 +246,11 @@ impl Installer {
         self.asked.values().map(|asked| asked.deadline).min()
     }
 
-    fn check(&self, file: &mut dyn Read) -> Result<Checked, InstallError> {
+    fn check(
+        &self,
+        file: &mut dyn Read,
+        permissions: &Permissions,
+    ) -> Result<Checked, InstallError> {
         let package = read_package_file(file).map_err(InstallError::Package)?;
         let (manifest, warnings) =
             Manifest::parse(&package.manifest).map_err(InstallError::Manifest)?;
@@ -225,6 +258,7 @@ impl Installer {
         if !manifest.supports_host(&self.host_version) {
             return Err(InstallError::Engines {
                 plugin,
+                engines: manifest.engines().to_owned(),
                 host: self.host_version.clone(),
             });
         }
@@ -232,11 +266,37 @@ impl Installer {
         if abi != Some(BRIDGE_ABI) {
             return Err(InstallError::Abi { plugin, abi });
         }
+        let previous = self
+            .installed_version(&plugin)
+            .map_err(|reason| InstallError::Installed {
+                plugin: plugin.clone(),
+                reason,
+            })?
+            .map(|version| Previous {
+                version,
+                granted: permissions.granted(&plugin).to_vec(),
+            });
         Ok(Checked {
             manifest,
             warnings,
             package,
+            previous,
         })
+    }
+
+    /// Only the version is read: the installed manifest passed an earlier build's checks, which
+    /// this build's may not repeat.
+    fn installed_version(&self, plugin: &str) -> Result<Option<Version>, String> {
+        #[derive(Deserialize)]
+        struct Versioned {
+            version: String,
+        }
+        let Some(text) = self.files.manifest(plugin).map_err(|e| e.to_string())? else {
+            return Ok(None);
+        };
+        let versioned: Versioned = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        let version = Version::parse(&versioned.version).map_err(|e| e.to_string())?;
+        Ok(Some(version))
     }
 
     fn is_asking(&self, plugin: &str) -> bool {
@@ -246,8 +306,9 @@ impl Installer {
     }
 
     fn ask(&mut self, install: Checked, now: Duration) {
-        // shortcut: always a first install; an update passes what it replaces (T-804).
-        let request = self.requests.ask(&install.manifest, None);
+        let request = self
+            .requests
+            .ask(&install.manifest, install.previous.as_ref());
         self.asked.insert(
             request.id.0,
             Asked {

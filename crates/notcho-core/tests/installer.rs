@@ -6,13 +6,14 @@ use std::time::Duration;
 
 use notcho_core::host::{HostCall, RecordingHost};
 use notcho_core::installer::{
-    BRIDGE_ABI, InstallError, Installed, Installer, MemoryPluginFiles, PROMPT_TIMEOUT,
+    BRIDGE_ABI, DirPluginFiles, InstallError, Installed, Installer, MemoryPluginFiles,
+    PROMPT_TIMEOUT, PluginFiles,
 };
 use notcho_core::package::PackageError;
 use notcho_core::permissions::Permissions;
 use notcho_protocol::event::RequestId;
 use notcho_protocol::permission::Permission::{self, *};
-use notcho_protocol::permission::{PermissionDecision, PermissionRequest};
+use notcho_protocol::permission::{PermissionDecision, PermissionRequest, Replaces};
 use serde_json::{Value, json};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -85,18 +86,37 @@ fn setup() -> Setup {
 
 impl Setup {
     fn install(&mut self, manifest: &Value, now: Duration) -> Result<(), InstallError> {
-        self.installer.install(&mut Cursor::new(zip(manifest)), now)
+        self.installer
+            .install(&mut Cursor::new(zip(manifest)), &self.permissions, now)
     }
 
     fn prompts(&self) -> Vec<PermissionRequest> {
         self.host
             .calls()
             .into_iter()
-            .map(|call| match call {
-                HostCall::Prompt(request) => request,
+            .filter_map(|call| match call {
+                HostCall::Prompt(request) => Some(request),
+                HostCall::Dismiss(_) => None,
                 other => panic!("only prompts expected, got {other:?}"),
             })
             .collect()
+    }
+
+    fn dismissed(&self) -> Vec<RequestId> {
+        self.host
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                HostCall::Dismiss(id) => Some(id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Installs `manifest`, granting `granted`.
+    fn installed(&mut self, manifest: &Value, granted: &[Permission]) {
+        self.install(manifest, min(0)).unwrap();
+        self.decide(self.last_prompt(), granted, min(0)).unwrap();
     }
 
     fn last_prompt(&self) -> RequestId {
@@ -215,7 +235,9 @@ fn a_prompt_never_answered_is_cancelled_after_10_minutes() {
         s.installer.expire(min(11) - Duration::from_millis(1)),
         Vec::<String>::new()
     );
+    assert!(s.dismissed().is_empty());
     assert_eq!(s.installer.expire(min(11)), [ID]);
+    assert_eq!(s.dismissed(), [request], "the host closes the prompt");
     assert_eq!(s.installer.deadline(), None);
     assert_eq!(s.files.get(ID), None, "nothing installed");
     assert_eq!(
@@ -325,6 +347,7 @@ fn an_engines_mismatch_is_refused_before_asking() {
         s.install(&with(json!({ "engines": { "notcho": "^2.0.0" } })), min(0)),
         Err(InstallError::Engines {
             plugin: ID.into(),
+            engines: "^2.0.0".into(),
             host: HOST.into(),
         })
     );
@@ -366,7 +389,8 @@ fn an_unsupported_abi_is_refused_before_asking() {
 fn an_invalid_package_or_manifest_is_refused_before_asking() {
     let mut s = setup();
     assert!(matches!(
-        s.installer.install(&mut Cursor::new(b"not a zip"), min(0)),
+        s.installer
+            .install(&mut Cursor::new(b"not a zip"), &s.permissions, min(0)),
         Err(InstallError::Package(PackageError::Malformed(_)))
     ));
     assert!(matches!(
@@ -395,9 +419,18 @@ fn every_error_says_what_is_wrong() {
         (
             InstallError::Engines {
                 plugin: ID.into(),
+                engines: "^2.0.0".into(),
                 host: HOST.into(),
             },
-            "com.example.focus doesn't support this version of Notcho (1.2.0)",
+            "com.example.focus needs Notcho ^2.0.0; this is Notcho 1.2.0",
+        ),
+        (
+            InstallError::Installed {
+                plugin: ID.into(),
+                reason: "no version".into(),
+            },
+            "com.example.focus is installed, but its version couldn't be read (no version); \
+             uninstall it first",
         ),
         (
             InstallError::Abi {
@@ -433,4 +466,193 @@ fn every_error_says_what_is_wrong() {
         InstallError::Manifest(manifest.clone()).to_string(),
         manifest.to_string()
     );
+}
+
+// ---- updates (T-804) ---------------------------------------------------------------------------
+
+#[test]
+fn a_first_install_replaces_nothing_and_preselects_nothing() {
+    let mut s = setup();
+    s.install(&manifest(), min(0)).unwrap();
+    assert_eq!(s.prompts()[0].replaces, None);
+    assert_eq!(s.prompts()[0].preselected, []);
+}
+
+#[test]
+fn an_update_warns_it_replaces_the_installed_version_and_preselects_its_grants() {
+    let mut s = setup();
+    s.installed(&manifest(), &[Storage]);
+    s.install(&with(json!({ "version": "1.1.0" })), min(1))
+        .unwrap();
+    let prompt = s.prompts().last().unwrap().clone();
+    assert_eq!(
+        prompt.replaces,
+        Some(Replaces {
+            version: "1.0.0".into(),
+            downgrade: false,
+        })
+    );
+    assert_eq!(
+        prompt.permissions,
+        [Storage, Network],
+        "the full list again"
+    );
+    assert_eq!(prompt.preselected, [Storage]);
+}
+
+#[test]
+fn the_same_version_reinstalled_is_an_update_but_not_a_downgrade() {
+    let mut s = setup();
+    s.installed(&manifest(), &[]);
+    s.install(&manifest(), min(1)).unwrap();
+    assert_eq!(
+        s.prompts().last().unwrap().replaces,
+        Some(Replaces {
+            version: "1.0.0".into(),
+            downgrade: false,
+        })
+    );
+}
+
+#[test]
+fn a_lower_version_is_a_downgrade_to_confirm() {
+    let mut s = setup();
+    s.installed(&with(json!({ "version": "2.0.0" })), &[]);
+    s.install(&with(json!({ "version": "2.0.0-beta.1" })), min(1))
+        .unwrap();
+    assert_eq!(
+        s.prompts().last().unwrap().replaces,
+        Some(Replaces {
+            version: "2.0.0".into(),
+            downgrade: true,
+        })
+    );
+}
+
+#[test]
+fn a_new_permission_is_asked_for_but_not_preselected() {
+    let mut s = setup();
+    s.installed(&manifest(), &[Storage, Network]);
+    s.install(
+        &with(json!({ "version": "2.0.0", "permissions": ["storage", "network", "openUrl"] })),
+        min(1),
+    )
+    .unwrap();
+    let prompt = s.prompts().last().unwrap().clone();
+    assert_eq!(prompt.permissions, [Storage, Network, OpenUrl]);
+    assert_eq!(prompt.preselected, [Storage, Network]);
+}
+
+#[test]
+fn a_permission_the_update_no_longer_declares_is_revoked() {
+    let mut s = setup();
+    s.installed(&manifest(), &[Storage, Network]);
+    s.install(
+        &with(json!({ "version": "2.0.0", "permissions": ["storage"], "network": null })),
+        min(1),
+    )
+    .unwrap();
+    assert_eq!(s.prompts().last().unwrap().preselected, [Storage]);
+    let installed = s.decide(s.last_prompt(), &[Storage, Network], min(1));
+    assert_eq!(installed.unwrap().granted, [Storage]);
+    assert_eq!(s.permissions.granted(ID), [Storage]);
+}
+
+#[test]
+fn an_update_that_fails_validation_leaves_the_installed_version() {
+    let mut s = setup();
+    s.installed(&manifest(), &[Storage]);
+    let prompts = s.prompts().len();
+    let refused = s.install(
+        &with(json!({ "version": "2.0.0", "engines": { "notcho": "^9.0.0" } })),
+        min(1),
+    );
+    assert!(matches!(refused, Err(InstallError::Engines { .. })));
+    assert_eq!(s.prompts().len(), prompts, "not asked");
+    assert_eq!(s.installed_version().as_deref(), Some("\"1.0.0\""));
+    assert_eq!(s.permissions.granted(ID), [Storage]);
+}
+
+#[test]
+fn a_waiting_update_replaces_what_the_install_before_it_installed() {
+    let mut s = setup();
+    s.install(&manifest(), min(0)).unwrap();
+    s.install(&with(json!({ "version": "2.0.0" })), min(0))
+        .unwrap();
+    s.decide(s.last_prompt(), &[Network], min(1)).unwrap();
+    let second = s.prompts().last().unwrap().clone();
+    assert_eq!(
+        second.replaces,
+        Some(Replaces {
+            version: "1.0.0".into(),
+            downgrade: false,
+        })
+    );
+    assert_eq!(second.preselected, [Network]);
+}
+
+#[test]
+fn a_waiting_install_keeps_what_was_installed_when_the_one_before_it_is_cancelled_or_fails() {
+    let mut s = setup();
+    s.installed(&manifest(), &[Storage]);
+    for version in ["2.0.0", "3.0.0", "4.0.0"] {
+        s.install(&with(json!({ "version": version })), min(1))
+            .unwrap();
+    }
+    s.installer.expire(min(11));
+    let after_cancel = s.prompts().last().unwrap().clone();
+    assert_eq!(after_cancel.version, "3.0.0");
+    s.files.set_full(true);
+    assert!(s.decide(after_cancel.id, &[], min(11)).is_err());
+    let after_failure = s.prompts().last().unwrap().clone();
+    assert_eq!(after_failure.version, "4.0.0");
+    for prompt in [after_cancel, after_failure] {
+        assert_eq!(prompt.replaces.unwrap().version, "1.0.0");
+        assert_eq!(prompt.preselected, [Storage]);
+    }
+}
+
+#[test]
+fn an_installed_version_that_cannot_be_read_refuses_the_update() {
+    let mut s = setup();
+    s.installed(&manifest(), &[]);
+    let mut package = s.files.get(ID).unwrap();
+    package.manifest = r#"{"version":"one"}"#.into();
+    s.files.replace(ID, &package).unwrap();
+    let refused = s.install(&with(json!({ "version": "2.0.0" })), min(1));
+    assert!(
+        matches!(&refused, Err(InstallError::Installed { plugin, .. }) if plugin == ID),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn an_installed_manifest_that_cannot_be_read_refuses_the_update() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let root = dir.path().join("plugins dir");
+    let host = Arc::new(RecordingHost::new());
+    let files = Arc::new(DirPluginFiles::new(&root));
+    let mut installer = Installer::new(HOST, host.clone(), files);
+    let permissions = Permissions::default();
+    let install = |installer: &mut Installer| {
+        installer.install(&mut Cursor::new(zip(&manifest())), &permissions, min(0))
+    };
+    install(&mut installer).unwrap();
+    let HostCall::Prompt(request) = host.calls().remove(0) else {
+        panic!("a prompt")
+    };
+    let decision = PermissionDecision {
+        request_id: request.id,
+        granted: vec![],
+    };
+    installer
+        .decide(decision, &mut Permissions::default(), min(0))
+        .unwrap();
+    let manifest = root.join(ID).join("code").join("1").join("notcho.json");
+    std::fs::remove_file(&manifest).unwrap();
+    std::fs::create_dir(&manifest).unwrap();
+    assert!(matches!(
+        install(&mut installer),
+        Err(InstallError::Installed { .. })
+    ));
 }
