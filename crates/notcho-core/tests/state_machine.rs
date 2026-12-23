@@ -202,3 +202,41 @@ fn a_collapse_trigger_stops_a_running_collapse_delay() {
     );
     assert_eq!(rig.state(), NotchState::Idle);
 }
+
+#[test]
+fn an_alert_collapses_after_its_duration_and_leaves_no_timers() {
+    let mut rig = Rig::new();
+    rig.machine.handle(
+        &Event::Alert(Duration::from_secs(4)),
+        &rig.context,
+        &rig.timers,
+    );
+    rig.advance(Duration::from_secs(1));
+    assert_eq!(
+        rig.state(),
+        NotchState::Expanded {
+            opened_by: OpenedBy::Alert,
+            focused: false
+        }
+    );
+    rig.advance(Duration::from_secs(3));
+    assert_eq!(rig.state(), NotchState::Collapsing);
+    rig.advance(Duration::from_secs(1));
+    assert_eq!(rig.state(), NotchState::Idle);
+    assert_eq!(rig.timers.next_deadline(), None);
+}
+
+#[test]
+fn a_collapse_during_an_alert_cancels_its_duration() {
+    let mut rig = Rig::new();
+    rig.machine.handle(
+        &Event::Alert(Duration::from_secs(4)),
+        &rig.context,
+        &rig.timers,
+    );
+    rig.advance(Duration::from_secs(1));
+    rig.send(PointerKind::ClickOutside);
+    rig.advance(Duration::from_secs(1));
+    assert_eq!(rig.state(), NotchState::Idle);
+    assert_eq!(rig.timers.next_deadline(), None);
+}

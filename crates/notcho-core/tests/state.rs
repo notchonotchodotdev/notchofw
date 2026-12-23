@@ -58,6 +58,10 @@ fn all_events() -> Vec<Event> {
         Event::Elapsed(Timer::Collapse),
         Event::Elapsed(Timer::Settle),
         Event::Hotkey,
+        Event::Alert(Duration::from_secs(4)),
+        Event::Elapsed(Timer::Alert),
+        Event::PluginGone(VISIBLE.into()),
+        Event::PluginGone("hidden.plugin".into()),
     ]
 }
 
@@ -78,7 +82,10 @@ fn listed(notch: Notch, event: &Event) -> bool {
                 Event::Pointer(PointerKind::ClickOutside)
             )
             | (
-                Expanded { focused: false, .. },
+                Expanded {
+                    opened_by: OpenedBy::User,
+                    focused: false
+                },
                 Event::Pointer(PointerKind::Exit)
             )
             | (
@@ -94,9 +101,26 @@ fn listed(notch: Notch, event: &Event) -> bool {
                 Event::Focus(true)
             )
             | (_, Event::Hotkey)
+            | (Idle | Peek, Event::Alert(_))
+            | (
+                Expanding {
+                    opened_by: OpenedBy::Alert,
+                    ..
+                } | Expanded {
+                    opened_by: OpenedBy::Alert,
+                    ..
+                },
+                Event::Elapsed(Timer::Alert)
+            )
     ) || matches!(
         (notch.state, event),
         (Expanding { .. } | Expanded { .. }, Event::Collapse(plugin)) if plugin == VISIBLE
+    ) || matches!(
+        (notch.state, event),
+        (
+            Expanding { opened_by: OpenedBy::Alert, .. } | Expanded { opened_by: OpenedBy::Alert, .. },
+            Event::PluginGone(plugin)
+        ) if plugin == VISIBLE
     )
 }
 
@@ -151,8 +175,13 @@ fn settle() -> Effect {
 }
 
 /// What every collapse trigger does.
-fn collapse() -> [Effect; 3] {
-    [Effect::Cancel(Timer::Collapse), settle(), spring()]
+fn collapse() -> [Effect; 4] {
+    [
+        Effect::Cancel(Timer::Collapse),
+        Effect::Cancel(Timer::Alert),
+        settle(),
+        spring(),
+    ]
 }
 
 fn click() -> Event {
@@ -568,6 +597,144 @@ fn the_hotkey_without_pages_does_nothing() {
     ] {
         let (next, effects) = transition(at(state, true), &Event::Hotkey, &context);
         assert_eq!(next, at(state, true), "{state:?}");
+        assert_eq!(effects, [], "{state:?}");
+    }
+}
+
+// ---- Alert-opened state (T-406) -----------------------------------------------------------------
+
+const ALERTING: NotchState = NotchState::Expanding {
+    opened_by: OpenedBy::Alert,
+    focused: false,
+};
+
+const ALERT: NotchState = NotchState::Expanded {
+    opened_by: OpenedBy::Alert,
+    focused: false,
+};
+
+const FOUR_SECONDS: Duration = Duration::from_secs(4);
+
+#[test]
+fn a_granted_alert_expands_unfocused_and_starts_its_duration() {
+    for (state, inside) in [(NotchState::Idle, false), (NotchState::Peek, true)] {
+        let (next, effects) =
+            transition(at(state, inside), &Event::Alert(FOUR_SECONDS), &context());
+        assert_eq!(next, at(ALERTING, inside), "{state:?}");
+        assert_eq!(
+            effects,
+            [
+                Effect::Cancel(Timer::Hover),
+                Effect::Start(Timer::Alert, FOUR_SECONDS),
+                settle(),
+                spring(),
+            ],
+            "{state:?}"
+        );
+    }
+}
+
+#[test]
+fn an_alert_panel_that_settles_with_the_pointer_outside_waits_for_its_duration() {
+    let (next, effects) = transition(
+        at(ALERTING, false),
+        &Event::Elapsed(Timer::Settle),
+        &context(),
+    );
+    assert_eq!(next, at(ALERT, false));
+    assert_eq!(effects, [Effect::Present(Animation::None)]);
+}
+
+#[test]
+fn the_pointer_leaving_an_alert_panel_does_not_start_the_collapse_delay() {
+    let (next, effects) = transition(
+        at(ALERT, true),
+        &Event::Pointer(PointerKind::Exit),
+        &context(),
+    );
+    assert_eq!(next, at(ALERT, false));
+    assert_eq!(effects, []);
+}
+
+#[test]
+fn the_alert_duration_with_the_pointer_outside_collapses() {
+    for state in [ALERTING, ALERT] {
+        let (next, effects) =
+            transition(at(state, false), &Event::Elapsed(Timer::Alert), &context());
+        assert_eq!(next, at(NotchState::Collapsing, false), "{state:?}");
+        assert_eq!(effects, collapse(), "{state:?}");
+    }
+}
+
+#[test]
+fn the_alert_duration_with_the_pointer_inside_converts_to_a_user_panel() {
+    let (next, effects) = transition(at(ALERT, true), &Event::Elapsed(Timer::Alert), &context());
+    assert_eq!(next, at(HOVERED, true));
+    assert_eq!(effects, [Effect::Present(Animation::None)]);
+
+    let (next, effects) = transition(
+        at(ALERTING, true),
+        &Event::Elapsed(Timer::Alert),
+        &context(),
+    );
+    assert_eq!(next, at(USER_HOVER, true));
+    assert_eq!(effects, [spring()], "the running animation carries on");
+}
+
+#[test]
+fn a_focused_alert_panel_converts_to_a_user_panel_when_its_duration_ends() {
+    let focused_alert = NotchState::Expanded {
+        opened_by: OpenedBy::Alert,
+        focused: true,
+    };
+    let (next, _) = transition(
+        at(focused_alert, false),
+        &Event::Elapsed(Timer::Alert),
+        &context(),
+    );
+    assert_eq!(next, at(FOCUSED, false));
+
+    let focused_alerting = NotchState::Expanding {
+        opened_by: OpenedBy::Alert,
+        focused: true,
+    };
+    let (next, _) = transition(
+        at(focused_alerting, false),
+        &Event::Elapsed(Timer::Alert),
+        &context(),
+    );
+    assert_eq!(next, at(USER_CLICK, false));
+}
+
+#[test]
+fn the_pointer_leaving_after_the_conversion_starts_the_collapse_delay() {
+    let (converted, _) = transition(at(ALERT, true), &Event::Elapsed(Timer::Alert), &context());
+    let (next, effects) = transition(converted, &Event::Pointer(PointerKind::Exit), &context());
+    assert_eq!(next, at(HOVERED, false));
+    assert_eq!(
+        effects,
+        [Effect::Start(Timer::Collapse, Duration::from_millis(400))]
+    );
+}
+
+#[test]
+fn the_alert_plugin_going_away_mid_alert_collapses() {
+    for state in [ALERTING, ALERT] {
+        let (next, effects) = transition(
+            at(state, false),
+            &Event::PluginGone(VISIBLE.into()),
+            &context(),
+        );
+        assert_eq!(next, at(NotchState::Collapsing, false), "{state:?}");
+        assert_eq!(effects, collapse(), "{state:?}");
+    }
+}
+
+#[test]
+fn an_alert_while_the_panel_is_open_or_hidden_changes_nothing() {
+    for state in [NotchState::Hidden, HOVERED, ALERT, NotchState::Collapsing] {
+        let (next, effects) = transition(at(state, false), &Event::Alert(FOUR_SECONDS), &context());
+        assert_eq!(next, at(state, false), "{state:?}");
         assert_eq!(effects, [], "{state:?}");
     }
 }

@@ -40,6 +40,8 @@ pub enum Timer {
     Collapse,
     /// The expand or collapse animation's settle time (`AnimationSettled`).
     Settle,
+    /// An alert panel's duration (§9.4).
+    Alert,
 }
 
 /// What the machine reacts to.
@@ -55,6 +57,10 @@ pub enum Event {
     Elapsed(Timer),
     /// The global hotkey.
     Hotkey,
+    /// The presentation manager granted the visible plugin an alert for this long (§9.4).
+    Alert(Duration),
+    /// The named plugin crashed, unloaded or was disabled.
+    PluginGone(String),
 }
 
 /// What the driver must do after a transition, in order.
@@ -114,6 +120,7 @@ pub fn transition(notch: Notch, event: &Event, context: &Context) -> (Notch, Vec
     let collapse = || {
         let effects = vec![
             Effect::Cancel(Timer::Collapse),
+            Effect::Cancel(Timer::Alert),
             settle.clone(),
             present.clone(),
         ];
@@ -147,7 +154,75 @@ pub fn transition(notch: Notch, event: &Event, context: &Context) -> (Notch, Vec
         {
             collapse()
         }
-        (Expanded { focused: false, .. }, Event::Pointer(Exit)) => (
+        (Idle | Peek, Event::Alert(duration)) => (
+            NotchState::Expanding {
+                opened_by: OpenedBy::Alert,
+                focused: false,
+            },
+            vec![
+                Effect::Cancel(Timer::Hover),
+                Effect::Start(Timer::Alert, *duration),
+                settle,
+                present,
+            ],
+        ),
+        // The pointer inside, or keyboard focus, keeps the panel as a user-opened one (§9.4).
+        (
+            Expanding {
+                opened_by: OpenedBy::Alert,
+                focused,
+            },
+            Event::Elapsed(Timer::Alert),
+        ) if notch.pointer_inside || focused => (
+            Expanding {
+                opened_by: OpenedBy::User,
+                focused,
+            },
+            vec![present],
+        ),
+        (
+            Expanded {
+                opened_by: OpenedBy::Alert,
+                focused,
+            },
+            Event::Elapsed(Timer::Alert),
+        ) if notch.pointer_inside || focused => (
+            Expanded {
+                opened_by: OpenedBy::User,
+                focused,
+            },
+            vec![Effect::Present(Animation::None)],
+        ),
+        (
+            Expanding {
+                opened_by: OpenedBy::Alert,
+                ..
+            }
+            | Expanded {
+                opened_by: OpenedBy::Alert,
+                ..
+            },
+            Event::Elapsed(Timer::Alert),
+        ) => collapse(),
+        (
+            Expanding {
+                opened_by: OpenedBy::Alert,
+                ..
+            }
+            | Expanded {
+                opened_by: OpenedBy::Alert,
+                ..
+            },
+            Event::PluginGone(plugin),
+        ) if context.visible_plugin == Some(plugin.as_str()) => collapse(),
+        // An alert panel waits for its duration instead (§8.3 rules).
+        (
+            Expanded {
+                opened_by: OpenedBy::User,
+                focused: false,
+            },
+            Event::Pointer(Exit),
+        ) => (
             notch.state,
             vec![Effect::Start(Timer::Collapse, context.collapse_delay)],
         ),
