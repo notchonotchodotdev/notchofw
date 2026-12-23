@@ -1,0 +1,615 @@
+{
+  "$comment": [
+    "The manifest conformance corpus (spec §12.2): one set of cases that both Manifest::parse (tests/manifest_corpus.rs) and the CLI's notcho validate (packages/cli/test/manifest-corpus.test.ts) must agree on.",
+    "A case's manifest is `base` with `with` merged over its top-level fields and the fields in `without` removed; or `manifest`, a whole JSON value; or `text`, the raw file.",
+    "`refuse`: both refuse it, for `field` (the host's path, e.g. permissions[0]; a missing field is named by its own path), and with exactly `message` when one is given (type errors are worded by each parser). The CLI must report that one problem only.",
+    "`cliStricter`: the host accepts it, the CLI refuses it for `field`. Only for cases where the host is laxer than npm range syntax (§12.2); each one is a host bug to fix (NOT-219), not a rule.",
+    "Otherwise both accept it, with exactly `warnings` (default none, in any order)."
+  ],
+  "base": {
+    "schemaVersion": 1,
+    "id": "com.example.focus",
+    "name": "Focus",
+    "version": "1.0.0",
+    "category": "widget",
+    "presentation": "on-demand",
+    "engines": { "notcho": "^1.0.0" }
+  },
+  "cases": [
+    { "name": "the minimal manifest" },
+    {
+      "name": "the spec's example",
+      "with": {
+        "$schema": "https://notchonotcho.dev/schema/manifest-v1.json",
+        "description": "A Pomodoro timer in your notch",
+        "author": "Example",
+        "category": "alert",
+        "permissions": ["notch.alert", "storage"],
+        "network": { "hosts": [] }
+      }
+    },
+    { "name": "optional fields set to null", "with": { "$schema": null, "description": null, "author": null, "network": null } },
+    { "name": "category media", "with": { "category": "media" } },
+    { "name": "category progress", "with": { "category": "progress" } },
+    { "name": "category ambient", "with": { "category": "ambient" } },
+    { "name": "presentation persistent", "with": { "presentation": "persistent" } },
+    {
+      "name": "every permission",
+      "with": {
+        "category": "alert",
+        "permissions": ["notch.alert", "storage", "network", "clipboard.read", "clipboard.write", "openUrl"],
+        "network": { "hosts": ["api.example.com"] }
+      }
+    },
+    {
+      "name": "an id of exactly 128 characters",
+      "with": {
+        "id": "com.example.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    { "name": "an id with digits and dashes", "with": { "id": "com.my-company2.focus-timer" } },
+    { "name": "an id that only looks reserved", "with": { "id": "dev.notchonotchoes.focus" } },
+    { "name": "a one-character name", "with": { "name": "a" } },
+    { "name": "a name of 40 characters", "with": { "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" } },
+    {
+      "name": "a name of 40 astral characters",
+      "with": { "name": "🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅🍅" }
+    },
+    { "name": "a name that is a byte order mark, which Rust doesn't count as space", "with": { "name": "\ufeff" } },
+    { "name": "a pre-release version with build metadata", "with": { "version": "1.0.0-beta.1+build.5" } },
+    { "name": "version 0.0.0", "with": { "version": "0.0.0" } },
+    { "name": "numeric pre-release identifiers", "with": { "version": "1.0.0-0.3.7" } },
+    { "name": "alphanumeric pre-release identifiers", "with": { "version": "1.0.0-x-y.1a" } },
+    { "name": "a pre-release identifier that is only a dash", "with": { "version": "1.0.0--" } },
+    { "name": "build metadata only", "with": { "version": "1.0.0+20130313144700" } },
+    { "name": "the largest safe major version", "with": { "version": "9007199254740991.0.0" } },
+    { "name": "a numeric pre-release above 2^64", "with": { "version": "1.0.0-99999999999999999999" } },
+    {
+      "name": "a version of 256 characters",
+      "with": {
+        "version": "1.0.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      }
+    },
+    { "name": "a range with an upper bound", "with": { "engines": { "notcho": ">=1.0.0 <2.0.0" } } },
+    { "name": "an x-range", "with": { "engines": { "notcho": "1.x" } } },
+    { "name": "an upper-case X-range", "with": { "engines": { "notcho": "1.X" } } },
+    { "name": "a pre-release range", "with": { "engines": { "notcho": "^1.0.0-beta.1" } } },
+    { "name": "an empty range, meaning any version", "with": { "engines": { "notcho": "" } } },
+    { "name": "a range of spaces", "with": { "engines": { "notcho": "   " } } },
+    { "name": "a range with surrounding whitespace", "with": { "engines": { "notcho": "\t ^1.0.0 \n" } } },
+    { "name": "the star range", "with": { "engines": { "notcho": "*" } } },
+    { "name": "the x range", "with": { "engines": { "notcho": "x" } } },
+    { "name": "a hyphen range", "with": { "engines": { "notcho": "1.0.0 - 2.0.0" } } },
+    { "name": "an or-range", "with": { "engines": { "notcho": ">=1 <2 || 3" } } },
+    { "name": "an empty or-range", "with": { "engines": { "notcho": "||" } } },
+    { "name": "a tilde-greater range", "with": { "engines": { "notcho": "~>1.0" } } },
+    { "name": "a v-prefixed exact range", "with": { "engines": { "notcho": "v1.0.0" } } },
+    { "name": "an equals range", "with": { "engines": { "notcho": "=1.0.0" } } },
+    { "name": "a range with a space after the operator", "with": { "engines": { "notcho": ">= 1.0.0" } } },
+    { "name": "a range that matches nothing", "with": { "engines": { "notcho": "1.0.0 2.0.0" } } },
+    {
+      "name": "good hosts",
+      "with": {
+        "permissions": ["network"],
+        "network": {
+          "hosts": [
+            "api.example.com",
+            "*.example.org",
+            "xn--bcher-kva.example",
+            "a-b.co",
+            "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com",
+            "example.123abc"
+          ]
+        }
+      }
+    },
+    { "name": "an empty host list without the network permission", "with": { "network": { "hosts": [] } } },
+    { "name": "null hosts without the network permission", "with": { "network": { "hosts": null } } },
+    { "name": "a build section", "with": { "build": { "sdk": "0.0.1", "abi": 99 } } },
+    {
+      "name": "an unknown top-level field",
+      "with": { "homepage": "https://example.com" },
+      "warnings": ["unknown field `homepage` ignored"]
+    },
+    {
+      "name": "an unknown engine",
+      "with": { "engines": { "notcho": "^1.0.0", "node": "20" } },
+      "warnings": ["unknown field `engines.node` ignored"]
+    },
+    {
+      "name": "an unknown network field",
+      "with": { "network": { "proxy": true } },
+      "warnings": ["unknown field `network.proxy` ignored"]
+    },
+    {
+      "name": "an unknown build field",
+      "with": { "build": { "sdk": "0.0.1", "abi": 1, "bundler": "bun" } },
+      "warnings": ["unknown field `build.bundler` ignored"]
+    },
+    {
+      "name": "hosts without the network permission",
+      "with": { "network": { "hosts": ["api.example.com"] } },
+      "warnings": ["network.hosts is ignored without the `network` permission"]
+    },
+
+    { "name": "an array", "manifest": [], "refuse": { "field": "notcho.json", "message": "the manifest must be a JSON object" } },
+    { "name": "null", "manifest": null, "refuse": { "field": "notcho.json", "message": "the manifest must be a JSON object" } },
+    { "name": "a number", "manifest": 3, "refuse": { "field": "notcho.json", "message": "the manifest must be a JSON object" } },
+    { "name": "a string", "manifest": "{}", "refuse": { "field": "notcho.json", "message": "the manifest must be a JSON object" } },
+    {
+      "name": "no schemaVersion",
+      "without": ["schemaVersion"],
+      "refuse": { "field": "schemaVersion", "message": "schemaVersion is required" }
+    },
+    {
+      "name": "schemaVersion 2",
+      "with": { "schemaVersion": 2 },
+      "refuse": { "field": "schemaVersion", "message": "schemaVersion 2 is not supported; this version of Notcho reads schema version 1" }
+    },
+    {
+      "name": "schemaVersion as a string",
+      "with": { "schemaVersion": "1" },
+      "refuse": {
+        "field": "schemaVersion",
+        "message": "schemaVersion \"1\" is not supported; this version of Notcho reads schema version 1"
+      }
+    },
+    {
+      "name": "schemaVersion null",
+      "with": { "schemaVersion": null },
+      "refuse": {
+        "field": "schemaVersion",
+        "message": "schemaVersion null is not supported; this version of Notcho reads schema version 1"
+      }
+    },
+    {
+      "name": "schemaVersion -1",
+      "with": { "schemaVersion": -1 },
+      "refuse": { "field": "schemaVersion", "message": "schemaVersion -1 is not supported; this version of Notcho reads schema version 1" }
+    },
+    {
+      "name": "schemaVersion written as a float",
+      "text": "{ \"schemaVersion\": 1.0, \"id\": \"com.example.focus\", \"name\": \"Focus\", \"version\": \"1.0.0\", \"category\": \"widget\", \"presentation\": \"on-demand\", \"engines\": { \"notcho\": \"^1.0.0\" } }",
+      "refuse": { "field": "schemaVersion", "message": "schemaVersion 1.0 is not supported; this version of Notcho reads schema version 1" }
+    },
+    { "name": "no id", "without": ["id"], "refuse": { "field": "id" } },
+    { "name": "no name", "without": ["name"], "refuse": { "field": "name" } },
+    { "name": "no version", "without": ["version"], "refuse": { "field": "version" } },
+    { "name": "no category", "without": ["category"], "refuse": { "field": "category" } },
+    { "name": "no presentation", "without": ["presentation"], "refuse": { "field": "presentation" } },
+    { "name": "no engines", "without": ["engines"], "refuse": { "field": "engines" } },
+    { "name": "no engines.notcho", "with": { "engines": {} }, "refuse": { "field": "engines.notcho" } },
+    { "name": "id null", "with": { "id": null }, "refuse": { "field": "id" } },
+    { "name": "id a number", "with": { "id": 5 }, "refuse": { "field": "id" } },
+    { "name": "name a list", "with": { "name": [] }, "refuse": { "field": "name" } },
+    { "name": "version a number", "with": { "version": 1 }, "refuse": { "field": "version" } },
+    { "name": "description a number", "with": { "description": 2 }, "refuse": { "field": "description" } },
+    { "name": "author an object", "with": { "author": {} }, "refuse": { "field": "author" } },
+    { "name": "$schema a boolean", "with": { "$schema": true }, "refuse": { "field": "$schema" } },
+    { "name": "category a number", "with": { "category": 1 }, "refuse": { "field": "category" } },
+    { "name": "presentation null", "with": { "presentation": null }, "refuse": { "field": "presentation" } },
+    { "name": "engines a string", "with": { "engines": "1" }, "refuse": { "field": "engines" } },
+    { "name": "engines null", "with": { "engines": null }, "refuse": { "field": "engines" } },
+    { "name": "engines.notcho a number", "with": { "engines": { "notcho": 1 } }, "refuse": { "field": "engines.notcho" } },
+    { "name": "engines.notcho null", "with": { "engines": { "notcho": null } }, "refuse": { "field": "engines.notcho" } },
+    { "name": "permissions a string", "with": { "permissions": "storage" }, "refuse": { "field": "permissions" } },
+    { "name": "permissions null", "with": { "permissions": null }, "refuse": { "field": "permissions" } },
+    { "name": "a permission that is a number", "with": { "permissions": [3] }, "refuse": { "field": "permissions[0]" } },
+    { "name": "network a string", "with": { "network": "x" }, "refuse": { "field": "network" } },
+    {
+      "name": "hosts a string without the network permission",
+      "with": { "network": { "hosts": "x" } },
+      "refuse": { "field": "network.hosts" }
+    },
+    {
+      "name": "a host that is a number without the network permission",
+      "with": { "network": { "hosts": [7] } },
+      "refuse": { "field": "network.hosts[0]" }
+    },
+    { "name": "build a string", "with": { "build": "x" }, "refuse": { "field": "build" } },
+    { "name": "build.sdk a number", "with": { "build": { "sdk": 1, "abi": 1 } }, "refuse": { "field": "build.sdk" } },
+    { "name": "build.abi negative", "with": { "build": { "sdk": "1.0.0", "abi": -1 } }, "refuse": { "field": "build.abi" } },
+    { "name": "build.abi a fraction", "with": { "build": { "sdk": "1.0.0", "abi": 1.5 } }, "refuse": { "field": "build.abi" } },
+    { "name": "build.abi above 2^32", "with": { "build": { "sdk": "1.0.0", "abi": 4294967296 } }, "refuse": { "field": "build.abi" } },
+    { "name": "no build.abi", "with": { "build": { "sdk": "1.0.0" } }, "refuse": { "field": "build.abi" } },
+    { "name": "no build.sdk", "with": { "build": { "abi": 1 } }, "refuse": { "field": "build.sdk" } },
+    {
+      "name": "an id with capitals",
+      "with": { "id": "Com.Example.Focus" },
+      "refuse": { "field": "id", "message": "use lowercase letters, digits, `-` and `.` only" }
+    },
+    {
+      "name": "an id with an underscore",
+      "with": { "id": "com.example.fo_cus" },
+      "refuse": { "field": "id", "message": "use lowercase letters, digits, `-` and `.` only" }
+    },
+    {
+      "name": "an id with an accent",
+      "with": { "id": "com.exämple.focus" },
+      "refuse": { "field": "id", "message": "use lowercase letters, digits, `-` and `.` only" }
+    },
+    {
+      "name": "an id of 129 characters",
+      "with": {
+        "id": "com.example.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "refuse": { "field": "id", "message": "an id is at most 128 characters" }
+    },
+    {
+      "name": "an id with a double dot",
+      "with": { "id": "com..focus" },
+      "refuse": { "field": "id", "message": "an id has no empty segment (no leading, trailing or double dot)" }
+    },
+    {
+      "name": "an id with a leading dot",
+      "with": { "id": ".com.example.focus" },
+      "refuse": { "field": "id", "message": "an id has no empty segment (no leading, trailing or double dot)" }
+    },
+    {
+      "name": "an id with a trailing dot",
+      "with": { "id": "com.example." },
+      "refuse": { "field": "id", "message": "an id has no empty segment (no leading, trailing or double dot)" }
+    },
+    {
+      "name": "an empty id",
+      "with": { "id": "" },
+      "refuse": { "field": "id", "message": "an id has no empty segment (no leading, trailing or double dot)" }
+    },
+    {
+      "name": "an id of two segments",
+      "with": { "id": "com.focus" },
+      "refuse": { "field": "id", "message": "an id is reverse-DNS with at least 3 segments, e.g. com.example.focus" }
+    },
+    {
+      "name": "a reserved Notcho id",
+      "with": { "id": "dev.notchonotcho.focus" },
+      "refuse": { "field": "id", "message": "ids starting with `dev.notchonotcho.` or `com.apple.` are reserved" }
+    },
+    {
+      "name": "a reserved Apple id",
+      "with": { "id": "com.apple.focus" },
+      "refuse": { "field": "id", "message": "ids starting with `dev.notchonotcho.` or `com.apple.` are reserved" }
+    },
+    { "name": "an empty name", "with": { "name": "" }, "refuse": { "field": "name", "message": "a name is 1 to 40 characters" } },
+    { "name": "a name of spaces", "with": { "name": "   " }, "refuse": { "field": "name", "message": "a name is 1 to 40 characters" } },
+    {
+      "name": "a name of next-line characters, which Rust counts as space",
+      "with": { "name": "\u0085" },
+      "refuse": { "field": "name", "message": "a name is 1 to 40 characters" }
+    },
+    {
+      "name": "a name of ideographic spaces",
+      "with": { "name": "\u3000" },
+      "refuse": { "field": "name", "message": "a name is 1 to 40 characters" }
+    },
+    {
+      "name": "a name of 41 characters",
+      "with": { "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" },
+      "refuse": { "field": "name", "message": "a name is 1 to 40 characters" }
+    },
+    {
+      "name": "version 1.0",
+      "with": { "version": "1.0" },
+      "refuse": { "field": "version", "message": "`1.0` is not a semver version such as 1.0.0" }
+    },
+    {
+      "name": "a v-prefixed version",
+      "with": { "version": "v1.0.0" },
+      "refuse": { "field": "version", "message": "`v1.0.0` is not a semver version such as 1.0.0" }
+    },
+    {
+      "name": "an equals-prefixed version",
+      "with": { "version": "=1.0.0" },
+      "refuse": { "field": "version", "message": "`=1.0.0` is not a semver version such as 1.0.0" }
+    },
+    {
+      "name": "a version with a leading space",
+      "with": { "version": " 1.0.0" },
+      "refuse": { "field": "version", "message": "` 1.0.0` is not a semver version such as 1.0.0" }
+    },
+    {
+      "name": "a version with a trailing space",
+      "with": { "version": "1.0.0 " },
+      "refuse": { "field": "version", "message": "`1.0.0 ` is not a semver version such as 1.0.0" }
+    },
+    {
+      "name": "a word for a version",
+      "with": { "version": "latest" },
+      "refuse": { "field": "version", "message": "`latest` is not a semver version such as 1.0.0" }
+    },
+    {
+      "name": "a leading zero in the major version",
+      "with": { "version": "01.0.0" },
+      "refuse": { "field": "version", "message": "`01.0.0` is not a semver version such as 1.0.0" }
+    },
+    {
+      "name": "a leading zero in the minor version",
+      "with": { "version": "1.02.0" },
+      "refuse": { "field": "version", "message": "`1.02.0` is not a semver version such as 1.0.0" }
+    },
+    {
+      "name": "a leading zero in the patch version",
+      "with": { "version": "1.0.03" },
+      "refuse": { "field": "version", "message": "`1.0.03` is not a semver version such as 1.0.0" }
+    },
+    {
+      "name": "a leading zero in a numeric pre-release",
+      "with": { "version": "1.0.0-01" },
+      "refuse": { "field": "version", "message": "`1.0.0-01` is not a semver version such as 1.0.0" }
+    },
+    {
+      "name": "a leading zero in a later pre-release",
+      "with": { "version": "1.0.0-a.01" },
+      "refuse": { "field": "version", "message": "`1.0.0-a.01` is not a semver version such as 1.0.0" }
+    },
+    {
+      "name": "a leading zero in build metadata",
+      "with": { "version": "1.0.0+01" },
+      "refuse": { "field": "version", "message": "`1.0.0+01` is not a semver version such as 1.0.0" }
+    },
+    {
+      "name": "an empty pre-release",
+      "with": { "version": "1.0.0-" },
+      "refuse": { "field": "version", "message": "`1.0.0-` is not a semver version such as 1.0.0" }
+    },
+    {
+      "name": "an empty pre-release identifier",
+      "with": { "version": "1.0.0-a..b" },
+      "refuse": { "field": "version", "message": "`1.0.0-a..b` is not a semver version such as 1.0.0" }
+    },
+    {
+      "name": "empty build metadata",
+      "with": { "version": "1.0.0+" },
+      "refuse": { "field": "version", "message": "`1.0.0+` is not a semver version such as 1.0.0" }
+    },
+    {
+      "name": "a trailing dot in build metadata",
+      "with": { "version": "1.0.0+a." },
+      "refuse": { "field": "version", "message": "`1.0.0+a.` is not a semver version such as 1.0.0" }
+    },
+    {
+      "name": "two plus signs",
+      "with": { "version": "1.0.0+a+b" },
+      "refuse": { "field": "version", "message": "`1.0.0+a+b` is not a semver version such as 1.0.0" }
+    },
+    {
+      "name": "a major version above the largest safe integer",
+      "with": { "version": "9007199254740992.0.0" },
+      "refuse": { "field": "version", "message": "`9007199254740992.0.0` is not a semver version such as 1.0.0" }
+    },
+    {
+      "name": "a patch version above 2^64",
+      "with": { "version": "1.0.99999999999999999999" },
+      "refuse": { "field": "version", "message": "`1.0.99999999999999999999` is not a semver version such as 1.0.0" }
+    },
+    {
+      "name": "a version of 257 characters",
+      "with": {
+        "version": "1.0.0-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      "refuse": { "field": "version" }
+    },
+    {
+      "name": "a phrase for a range",
+      "with": { "engines": { "notcho": "not a range" } },
+      "refuse": { "field": "engines.notcho", "message": "`not a range` is not a semver range such as ^1.0.0" }
+    },
+    {
+      "name": "a tag for a range",
+      "with": { "engines": { "notcho": "latest" } },
+      "refuse": { "field": "engines.notcho", "message": "`latest` is not a semver range such as ^1.0.0" }
+    },
+    {
+      "name": "a four-part range",
+      "with": { "engines": { "notcho": "1.2.3.4" } },
+      "refuse": { "field": "engines.notcho", "message": "`1.2.3.4` is not a semver range such as ^1.0.0" }
+    },
+    {
+      "name": "a four-part x-range",
+      "with": { "engines": { "notcho": "1.2.x.x" } },
+      "refuse": { "field": "engines.notcho", "message": "`1.2.x.x` is not a semver range such as ^1.0.0" }
+    },
+    {
+      "name": "an operator alone",
+      "with": { "engines": { "notcho": ">=" } },
+      "refuse": { "field": "engines.notcho", "message": "`>=` is not a semver range such as ^1.0.0" }
+    },
+    {
+      "name": "an or of words",
+      "with": { "engines": { "notcho": "a || b" } },
+      "refuse": { "field": "engines.notcho", "message": "`a || b` is not a semver range such as ^1.0.0" }
+    },
+    {
+      "name": "an empty pre-release in a range",
+      "with": { "engines": { "notcho": "<1.0.0-" } },
+      "refuse": { "field": "engines.notcho", "message": "`<1.0.0-` is not a semver range such as ^1.0.0" }
+    },
+    {
+      "name": "a caret range whose bound overflows",
+      "with": { "engines": { "notcho": "^9007199254740991.0.0" } },
+      "refuse": { "field": "engines.notcho", "message": "`^9007199254740991.0.0` is not a semver range such as ^1.0.0" }
+    },
+    {
+      "name": "a range above the largest safe integer",
+      "with": { "engines": { "notcho": "99999999999999999999.0.0" } },
+      "refuse": { "field": "engines.notcho", "message": "`99999999999999999999.0.0` is not a semver range such as ^1.0.0" }
+    },
+    { "name": "an unknown category", "with": { "category": "game" }, "refuse": { "field": "category" } },
+    { "name": "a capitalised category", "with": { "category": "Alert" }, "refuse": { "field": "category" } },
+    { "name": "an unknown presentation", "with": { "presentation": "always" }, "refuse": { "field": "presentation" } },
+    { "name": "an unknown permission", "with": { "permissions": ["camera"] }, "refuse": { "field": "permissions[0]" } },
+    {
+      "name": "a permission listed twice",
+      "with": { "permissions": ["storage", "storage"] },
+      "refuse": { "field": "permissions", "message": "`storage` is listed twice" }
+    },
+    {
+      "name": "category alert without notch.alert",
+      "with": { "category": "alert" },
+      "refuse": { "field": "category", "message": "category `alert` needs the `notch.alert` permission" }
+    },
+    {
+      "name": "the network permission without network",
+      "with": { "permissions": ["network"] },
+      "refuse": { "field": "network.hosts", "message": "network.hosts is required with the `network` permission" }
+    },
+    {
+      "name": "the network permission with network null",
+      "with": { "permissions": ["network"], "network": null },
+      "refuse": { "field": "network.hosts", "message": "network.hosts is required with the `network` permission" }
+    },
+    {
+      "name": "the network permission without hosts",
+      "with": { "permissions": ["network"], "network": {} },
+      "refuse": { "field": "network.hosts", "message": "network.hosts is required with the `network` permission" }
+    },
+    {
+      "name": "the network permission with hosts null",
+      "with": { "permissions": ["network"], "network": { "hosts": null } },
+      "refuse": { "field": "network.hosts", "message": "network.hosts is required with the `network` permission" }
+    },
+    {
+      "name": "the network permission with no hosts",
+      "with": { "permissions": ["network"], "network": { "hosts": [] } },
+      "refuse": { "field": "network.hosts", "message": "list at least one host" }
+    },
+    {
+      "name": "the network permission with network a string",
+      "with": { "permissions": ["network"], "network": "x" },
+      "refuse": { "field": "network" }
+    },
+    {
+      "name": "the network permission with hosts a string",
+      "with": { "permissions": ["network"], "network": { "hosts": "x" } },
+      "refuse": { "field": "network.hosts" }
+    },
+    {
+      "name": "an empty host",
+      "with": { "permissions": ["network"], "network": { "hosts": [""] } },
+      "refuse": { "field": "network.hosts", "message": "``: a host must not be empty" }
+    },
+    {
+      "name": "a host with a scheme",
+      "with": { "permissions": ["network"], "network": { "hosts": ["https://example.com"] } },
+      "refuse": { "field": "network.hosts", "message": "`https://example.com`: no scheme: write the hostname only" }
+    },
+    {
+      "name": "a host with a path",
+      "with": { "permissions": ["network"], "network": { "hosts": ["example.com/api"] } },
+      "refuse": { "field": "network.hosts", "message": "`example.com/api`: no path: write the hostname only" }
+    },
+    {
+      "name": "an IPv6 host",
+      "with": { "permissions": ["network"], "network": { "hosts": ["[::1]"] } },
+      "refuse": { "field": "network.hosts", "message": "`[::1]`: IP addresses are not allowed" }
+    },
+    {
+      "name": "a host with a port",
+      "with": { "permissions": ["network"], "network": { "hosts": ["example.com:443"] } },
+      "refuse": { "field": "network.hosts", "message": "`example.com:443`: no port: write the hostname only" }
+    },
+    {
+      "name": "a host that isn't punycode",
+      "with": { "permissions": ["network"], "network": { "hosts": ["bücher.example"] } },
+      "refuse": { "field": "network.hosts", "message": "`bücher.example`: write internationalised names in punycode (xn--…)" }
+    },
+    {
+      "name": "a host with a control character",
+      "with": { "permissions": ["network"], "network": { "hosts": ["a\u0001b.example.com"] } },
+      "refuse": { "field": "network.hosts", "message": "`a\u0001b.example.com`: each label is 1 to 63 letters, digits or inner `-`" }
+    },
+    {
+      "name": "a host with a delete character",
+      "with": { "permissions": ["network"], "network": { "hosts": ["a\u007fb.example.com"] } },
+      "refuse": { "field": "network.hosts", "message": "`a\u007fb.example.com`: each label is 1 to 63 letters, digits or inner `-`" }
+    },
+    {
+      "name": "an upper-case host",
+      "with": { "permissions": ["network"], "network": { "hosts": ["Example.com"] } },
+      "refuse": { "field": "network.hosts", "message": "`Example.com`: hostnames are lowercase" }
+    },
+    {
+      "name": "a wildcard with no name",
+      "with": { "permissions": ["network"], "network": { "hosts": ["*."] } },
+      "refuse": { "field": "network.hosts", "message": "`*.`: a hostname is needed after `*.`" }
+    },
+    {
+      "name": "a bare wildcard",
+      "with": { "permissions": ["network"], "network": { "hosts": ["*"] } },
+      "refuse": { "field": "network.hosts", "message": "`*`: a hostname is needed after `*.`" }
+    },
+    {
+      "name": "a double wildcard",
+      "with": { "permissions": ["network"], "network": { "hosts": ["**.x.com"] } },
+      "refuse": { "field": "network.hosts", "message": "`**.x.com`: a wildcard is only allowed as a single leading `*.`" }
+    },
+    {
+      "name": "an inner wildcard",
+      "with": { "permissions": ["network"], "network": { "hosts": ["a.*.example.com"] } },
+      "refuse": { "field": "network.hosts", "message": "`a.*.example.com`: a wildcard is only allowed as a single leading `*.`" }
+    },
+    {
+      "name": "a label starting with a dash",
+      "with": { "permissions": ["network"], "network": { "hosts": ["-a.example.com"] } },
+      "refuse": { "field": "network.hosts", "message": "`-a.example.com`: each label is 1 to 63 letters, digits or inner `-`" }
+    },
+    {
+      "name": "a label ending with a dash",
+      "with": { "permissions": ["network"], "network": { "hosts": ["a-.example.com"] } },
+      "refuse": { "field": "network.hosts", "message": "`a-.example.com`: each label is 1 to 63 letters, digits or inner `-`" }
+    },
+    {
+      "name": "an empty label",
+      "with": { "permissions": ["network"], "network": { "hosts": ["a..example.com"] } },
+      "refuse": { "field": "network.hosts", "message": "`a..example.com`: each label is 1 to 63 letters, digits or inner `-`" }
+    },
+    {
+      "name": "a label of 64 characters",
+      "with": {
+        "permissions": ["network"],
+        "network": { "hosts": ["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com"] }
+      },
+      "refuse": {
+        "field": "network.hosts",
+        "message": "`aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.com`: each label is 1 to 63 letters, digits or inner `-`"
+      }
+    },
+    {
+      "name": "a label with an underscore",
+      "with": { "permissions": ["network"], "network": { "hosts": ["a_b.example.com"] } },
+      "refuse": { "field": "network.hosts", "message": "`a_b.example.com`: each label is 1 to 63 letters, digits or inner `-`" }
+    },
+    {
+      "name": "an IPv4 host",
+      "with": { "permissions": ["network"], "network": { "hosts": ["192.168.0.1"] } },
+      "refuse": { "field": "network.hosts", "message": "`192.168.0.1`: IP addresses are not allowed" }
+    },
+    {
+      "name": "a single-label host",
+      "with": { "permissions": ["network"], "network": { "hosts": ["localhost"] } },
+      "refuse": { "field": "network.hosts", "message": "`localhost`: a hostname has at least two labels, e.g. example.com" }
+    },
+    {
+      "name": "a host that is a number",
+      "with": { "permissions": ["network"], "network": { "hosts": [7] } },
+      "refuse": { "field": "network.hosts[0]" }
+    },
+
+    {
+      "name": "a range with trailing words",
+      "with": { "engines": { "notcho": "^1.0.0 garbage" } },
+      "cliStricter": { "field": "engines.notcho" }
+    },
+    { "name": "a range with a leading zero", "with": { "engines": { "notcho": "01.0.0" } }, "cliStricter": { "field": "engines.notcho" } },
+    {
+      "name": "a hyphen range with no upper bound",
+      "with": { "engines": { "notcho": "1.0.0 - " } },
+      "cliStricter": { "field": "engines.notcho" }
+    },
+    {
+      "name": "a range ending in an operator",
+      "with": { "engines": { "notcho": ">1.0.0 <=" } },
+      "cliStricter": { "field": "engines.notcho" }
+    }
+  ]
+}

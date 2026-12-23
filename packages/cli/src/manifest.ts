@@ -5,19 +5,30 @@ import { MANIFEST } from "./project.ts";
 import type { Permission } from "./protocol.ts";
 
 // The rules of spec §12.2, mirroring notcho-protocol's `Manifest::parse` (the host's check), but
-// reporting every problem instead of the first. Field names and enums come from the generated schema.
-// shortcut: the rules themselves are a second copy of the Rust ones; route this through the `notcho`
-// binary once it ships (T-1209), or share a conformance corpus.
+// reporting every problem instead of the first. Field names and enums come from the generated schema;
+// the rules are a second copy of the Rust ones, kept in step by the conformance corpus both test
+// suites read (crates/notcho-protocol/tests/fixtures/manifest-corpus.json).
 
 const SCHEMA_VERSION = 1;
 const MAX_ID_CHARS = 128;
 const MAX_NAME_CHARS = 40;
 const RESERVED_ID_PREFIXES = ["dev.notchonotcho.", "com.apple."];
 const PERMISSIONS = schema.$defs.Permission.enum as Permission[];
-// semver.org's own pattern; `semver.valid` would accept a leading `v` or `=` and drop build metadata.
-const SEMVER =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-((?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*)(?:\.(?:0|[1-9]\d*|\d*[a-zA-Z-][0-9a-zA-Z-]*))*))?(?:\+([0-9a-zA-Z-]+(?:\.[0-9a-zA-Z-]+)*))?$/;
-const NESTED_FIELDS: Record<string, readonly string[]> = { engines: ["notcho"], network: ["hosts"] };
+// semver.org's pattern, as the host's nodejs-semver reads it: no leading zeros in numeric build
+// identifiers either, at most 256 characters, numbers no larger than JavaScript's safe integers.
+// `semver.valid` would accept a leading `v` or `=` and drop build metadata.
+const IDENTIFIER = "(?:0|[1-9]\\d*|\\d*[a-zA-Z-][0-9a-zA-Z-]*)";
+const NUMBER = "(0|[1-9]\\d*)";
+const SEMVER = new RegExp(
+  `^${NUMBER}\\.${NUMBER}\\.${NUMBER}(?:-${IDENTIFIER}(?:\\.${IDENTIFIER})*)?(?:\\+${IDENTIFIER}(?:\\.${IDENTIFIER})*)?$`,
+);
+const MAX_VERSION_CHARS = 256;
+const MAX_ABI = 0xffff_ffff;
+const NESTED_FIELDS: Record<string, readonly string[]> = { engines: ["notcho"], network: ["hosts"], build: ["sdk", "abi"] };
+/** What Rust's `str::trim` removes (Unicode White_Space); JavaScript's `trim` also removes U+FEFF and keeps U+0085. */
+const RUST_WHITESPACE = /^[\t\n\v\f\r \u0085\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000]*$/;
+/** The integer fields; the host refuses them written as a fraction or exponent, even `1.0`. */
+const INTEGER_FIELDS = ["schemaVersion", "abi"];
 
 export interface ManifestCheck {
   findings: Finding[];
@@ -37,7 +48,7 @@ export function checkManifest(text: string): ManifestCheck {
 
   let manifest: unknown;
   try {
-    manifest = JSON.parse(text);
+    manifest = JSON.parse(text, keepWrittenFloats);
   } catch (e) {
     return refuse(`not valid JSON: ${(e as Error).message}`);
   }
@@ -87,15 +98,16 @@ export function checkManifest(text: string): ManifestCheck {
     if (problem) error("id", problem);
   }
   const name = required("name");
-  if (name !== undefined && (name.trim() === "" || [...name].length > MAX_NAME_CHARS)) error("name", "a name is 1 to 40 characters");
+  if (name !== undefined && (RUST_WHITESPACE.test(name) || [...name].length > MAX_NAME_CHARS))
+    error("name", "a name is 1 to 40 characters");
   const version = required("version");
-  if (version !== undefined && !SEMVER.test(version)) error("version", `\`${version}\` is not a semver version such as 1.0.0`);
+  if (version !== undefined && !isSemver(version)) error("version", `\`${version}\` is not a semver version such as 1.0.0`);
   optional("description");
   optional("author");
   const category = oneOf("category", schema.$defs.Category.enum);
   oneOf("presentation", schema.$defs.Presentation.enum);
 
-  if (manifest.engines === undefined) error("engines", "engines is required");
+  if (manifest.engines === undefined || manifest.engines === null) error("engines", "engines is required");
   const engines = nested("engines", "a `notcho` range");
   const range = engines && stringField("engines.notcho", engines.notcho, true);
   if (range !== undefined && semver.validRange(range) === null)
@@ -107,19 +119,29 @@ export function checkManifest(text: string): ManifestCheck {
   }
 
   const network = nested("network", "a `hosts` list");
-  const hosts = network?.hosts;
   const networkMalformed = manifest.network !== undefined && manifest.network !== null && network === undefined;
+  const hosts = network?.hosts ?? undefined;
+  if (hosts !== undefined && !Array.isArray(hosts)) error("network.hosts", "must be a list of hostnames");
+  const hostList: unknown[] = Array.isArray(hosts) ? hosts : [];
+  // The host reads the hosts' types whatever the permissions, and checks the names only with `network`.
+  for (const host of hostList) if (typeof host !== "string") error("network.hosts", `\`${String(host)}\`: must be a string`);
   if (permissions?.includes("network") && !networkMalformed) {
-    if (hosts === undefined || hosts === null) error("network.hosts", "network.hosts is required with the `network` permission");
-    else if (!Array.isArray(hosts)) error("network.hosts", "must be a list of hostnames");
-    else if (hosts.length === 0) error("network.hosts", "list at least one host");
-    else {
-      for (const host of hosts) {
-        const problem = typeof host === "string" ? hostProblem(host) : "must be a string";
-        if (problem) error("network.hosts", `\`${String(host)}\`: ${problem}`);
-      }
+    if (hosts === undefined) error("network.hosts", "network.hosts is required with the `network` permission");
+    else if (Array.isArray(hosts) && hosts.length === 0) error("network.hosts", "list at least one host");
+    for (const host of hostList) {
+      const problem = typeof host === "string" && hostProblem(host);
+      if (problem) error("network.hosts", `\`${host}\`: ${problem}`);
     }
-  } else if (Array.isArray(hosts) && hosts.length > 0) warn("network.hosts is ignored without the `network` permission");
+  } else if (hostList.length > 0) warn("network.hosts is ignored without the `network` permission");
+
+  const build = nested("build", "`sdk` and `abi`");
+  if (build) {
+    stringField("build.sdk", build.sdk, true);
+    const abi = build.abi;
+    if (abi === undefined || abi === null) error("build.abi", "build.abi is required");
+    else if (!Number.isInteger(abi) || (abi as number) < 0 || (abi as number) > MAX_ABI)
+      error("build.abi", `must be a whole number from 0 to ${MAX_ABI}`);
+  }
 
   return { findings, permissions };
 }
@@ -140,6 +162,17 @@ function checkPermissions(value: unknown, error: (field: string, message: string
   return permissions;
 }
 
+/** JSON.parse's reviver: an integer field written as `1.0` or `1e0` stays as written, so it isn't read as 1. */
+const keepWrittenFloats = ((key: string, value: unknown, { source }: { source: string }) =>
+  INTEGER_FIELDS.includes(key) && typeof value === "number" && !/^-?\d+$/.test(source)
+    ? (JSON as unknown as { rawJSON(text: string): unknown }).rawJSON(source)
+    : value) as (key: string, value: unknown) => unknown;
+
+function isSemver(version: string): boolean {
+  const match = SEMVER.exec(version);
+  return match !== null && version.length <= MAX_VERSION_CHARS && match.slice(1, 4).every((n) => Number(n) <= Number.MAX_SAFE_INTEGER);
+}
+
 function idProblem(id: string): string | undefined {
   if (!/^[a-z0-9.-]*$/.test(id)) return "use lowercase letters, digits, `-` and `.` only";
   if (id.length > MAX_ID_CHARS) return "an id is at most 128 characters";
@@ -157,7 +190,7 @@ function hostProblem(host: string): string | undefined {
   if (host.includes("/")) return "no path: write the hostname only";
   if (host.startsWith("[")) return "IP addresses are not allowed";
   if (host.includes(":")) return "no port: write the hostname only";
-  if (!/^[\x20-\x7e]*$/.test(host)) return "write internationalised names in punycode (xn--…)";
+  if (/\P{ASCII}/u.test(host)) return "write internationalised names in punycode (xn--…)";
   if (/[A-Z]/.test(host)) return "hostnames are lowercase";
   const name = host.startsWith("*.") ? host.slice(2) : host;
   if (name === "" || host === "*") return "a hostname is needed after `*.`";

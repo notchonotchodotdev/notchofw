@@ -203,6 +203,7 @@ describe("manifest checks (spec §12.2)", () => {
       7,
     ];
     expect(errors({ permissions: ["notch.alert", "network"], network: { hosts } })).toEqual([
+      "error: network.hosts: `7`: must be a string",
       "error: network.hosts: ``: a host must not be empty",
       "error: network.hosts: `https://example.com`: no scheme: write the hostname only",
       "error: network.hosts: `example.com/api`: no path: write the hostname only",
@@ -220,7 +221,6 @@ describe("manifest checks (spec §12.2)", () => {
       "error: network.hosts: `a_b.example.com`: each label is 1 to 63 letters, digits or inner `-`",
       "error: network.hosts: `192.168.0.1`: IP addresses are not allowed",
       "error: network.hosts: `localhost`: a hostname has at least two labels, e.g. example.com",
-      "error: network.hosts: `7`: must be a string",
     ]);
     expect(
       errors({
@@ -244,6 +244,24 @@ describe("manifest checks (spec §12.2)", () => {
     ]);
     expect(messages({ network: { hosts: [] } })).toEqual([]);
     expect(messages({ network: null })).toEqual([]);
+  });
+
+  it("checks a build section's shape, as the host reads it", () => {
+    expect(errors({ build: { sdk: "1.0.0", abi: 0 } })).toEqual([]);
+    expect(errors({ build: { sdk: "1.0.0", abi: 4294967295 } })).toEqual([]);
+    expect(errors({ build: "x" })).toEqual(["error: build: must be an object with `sdk` and `abi`"]);
+    expect(errors({ build: {} })).toEqual(["error: build.sdk: build.sdk is required", "error: build.abi: build.abi is required"]);
+    expect(errors({ build: { sdk: "1.0.0", abi: null } })).toEqual(["error: build.abi: build.abi is required"]);
+    for (const abi of [-1, 4294967296, 1.5, "1"]) {
+      expect(errors({ build: { sdk: "1.0.0", abi } })).toEqual(["error: build.abi: must be a whole number from 0 to 4294967295"]);
+    }
+    const written = (abi: string) => checkManifest(JSON.stringify(valid).replace(/}$/, `, "build": { "sdk": "1", "abi": ${abi} } }`));
+    expect(written("1.0").findings.map((f) => f.message)).toEqual(["build.abi: must be a whole number from 0 to 4294967295"]);
+    expect(written("1").findings).toEqual([]);
+  });
+
+  it("counts only Unicode white space as an empty name", () => {
+    expect(errors({ name: "\v" })).toEqual(["error: name: a name is 1 to 40 characters"]);
   });
 
   it("reports all problems at once", () => {
