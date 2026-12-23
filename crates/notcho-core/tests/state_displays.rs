@@ -355,3 +355,17 @@ fn the_hotkey_redraws_only_the_notch_it_changes() {
     rig.advance(HOVER);
     assert_eq!(rig.state("main"), Some(NotchState::Collapsing));
 }
+
+#[test]
+fn the_notches_know_their_own_timers_only() {
+    let mut rig = Rig::new(&["main"]);
+    let foreign = rig.timers.set_timeout(HOVER);
+    assert!(!rig.notches.armed(foreign));
+    rig.timers.cancel(foreign);
+    rig.pointer("main", PointerKind::Enter);
+    rig.clock.advance(HOVER);
+    let mut fired = Vec::new();
+    rig.timers
+        .fire_due(&mut |id| fired.push(rig.notches.armed(id)));
+    assert_eq!(fired, [true]);
+}

@@ -66,6 +66,12 @@ impl Notches {
             .map(|(_, machine)| machine.notch())
     }
 
+    /// Whether `id` is a running timer of one of the notches.
+    #[must_use]
+    pub fn armed(&self, id: TimerId) -> bool {
+        self.notches.iter().any(|(_, machine)| machine.armed(id))
+    }
+
     /// Moves the notches onto `displays`. A notch whose display remains keeps its state; one whose
     /// display vanished moves, state and timers included, to a display that has no notch yet (the
     /// fallback); any left over are dropped. New displays get an idle notch, hidden while locked.
