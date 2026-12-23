@@ -10,9 +10,10 @@ use common::{
     answered, call, call_with, load_job, next_failure, next_sent, start, start_declaring, threw,
     wait,
 };
+use notcho_protocol::bridge::{HostApi, HostError, HostErrorName, LoadInfo};
 use notcho_protocol::event::RequestId;
 use notcho_protocol::permission::Permission;
-use notcho_sandbox::{FakeEngine, FakeJob, HostError, JobError, Outbound, QuickJsEngine};
+use notcho_sandbox::{FakeEngine, FakeJob, JobError, Outbound, QuickJsEngine};
 use serde_json::{Value as Json, json};
 
 /// A plugin whose `onLoad` keeps the host, and whose `run(code)` runs `code` with `host` in
@@ -109,7 +110,7 @@ fn a_call_that_returns_a_promise_is_answered_when_it_settles() {
     let Outbound::Call { id, api, args } = next_sent(&sent) else {
         panic!("want a host call")
     };
-    assert_eq!((api.as_str(), args), ("clipboard.readText", json!({})));
+    assert_eq!((api, args), (HostApi::ClipboardReadText, json!({})));
     assert_eq!(asked.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty));
     sandbox.reply(id, Ok(json!("copied")));
     assert_eq!(wait(&asked), Ok(json!("copied!")));
@@ -121,7 +122,7 @@ fn a_call_that_returns_a_promise_is_answered_when_it_settles() {
     };
     assert_ne!(denied, id, "every call has its own id");
     let error = HostError {
-        name: "PermissionDeniedError".to_owned(),
+        name: HostErrorName::PermissionDeniedError,
         message: "the user denied openUrl".to_owned(),
     };
     sandbox.reply(denied, Err(error));
@@ -154,32 +155,140 @@ fn a_call_with_an_undeclared_permission_throws_at_once() {
     );
     assert_eq!(loaded, Ok(()));
     assert_eq!(call(&*sandbox, "onLoad"), Ok(()));
-    for (api, permission) in [
-        ("storage.set", "storage"),
-        ("notch.expand", "notch.alert"),
-        ("fetch", "network"),
-        ("clipboard.readText", "clipboard.read"),
-        ("clipboard.writeText", "clipboard.write"),
-        ("openUrl", "openUrl"),
-    ] {
-        let message = format!(
-            "{api} needs the `{permission}` permission: add `{permission}` to permissions in notcho.json"
-        );
+    for &api in HostApi::ALL {
+        let outcome = call_with(&*sandbox, "run", vec![json!("try"), json!(api.name())]);
+        match api.permission() {
+            Some(permission) => {
+                let (name, permission) = (api.name(), permission.as_str());
+                let message = format!(
+                    "{name} needs the `{permission}` permission: add `{permission}` to permissions in notcho.json"
+                );
+                assert_eq!(outcome, Ok(json!(["PermissionNotDeclaredError", message])));
+            }
+            // An API that needs no permission is sent.
+            None => {
+                assert_eq!(outcome, Ok(json!("sent")), "{api:?}");
+                assert!(
+                    matches!(next_sent(&sent), Outbound::Call { api: sent, .. } if sent == api)
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn a_call_to_an_unknown_api_throws_a_type_error_and_nothing_is_sent() {
+    let (sandbox, loaded, sent) = start_declaring(
+        &QuickJsEngine::new(),
+        &plugin(
+            "try: (api) => {
+               try { host.call(api, {}); } catch (e) { return [e instanceof TypeError, e.message]; }
+               return 'sent';
+             }",
+        ),
+        &[Permission::Storage],
+    );
+    assert_eq!(loaded, Ok(()));
+    assert_eq!(call(&*sandbox, "onLoad"), Ok(()));
+    // Storage reads come from the snapshot, so `storage.get` is no host API either.
+    for api in ["nope", "storage.get", "", "Fetch"] {
         assert_eq!(
             call_with(&*sandbox, "run", vec![json!("try"), json!(api)]),
-            Ok(json!(["PermissionNotDeclaredError", message]))
+            Ok(json!([true, format!("{api} is not a host API")])),
+            "{api}"
         );
     }
-    // An API that needs no permission is sent.
+    drop(sandbox);
     assert_eq!(
-        call_with(
-            &*sandbox,
-            "run",
-            vec![json!("try"), json!("notch.setActive")]
-        ),
-        Ok(json!("sent"))
+        sent.recv_timeout(Duration::from_secs(5)),
+        Err(RecvTimeoutError::Disconnected)
     );
-    assert!(matches!(next_sent(&sent), Outbound::Call { api, .. } if api == "notch.setActive"));
+}
+
+#[test]
+fn every_host_error_rejects_with_its_name() {
+    let (sandbox, loaded, sent) = start(
+        &QuickJsEngine::new(),
+        &plugin(
+            "ask: () => host.call('notch.setActive', true).catch((e) => [e.name, e.message, e instanceof Error])",
+        ),
+    );
+    assert_eq!(loaded, Ok(()));
+    assert_eq!(call(&*sandbox, "onLoad"), Ok(()));
+    for name in [
+        HostErrorName::PermissionNotDeclaredError,
+        HostErrorName::PermissionDeniedError,
+        HostErrorName::GestureRequiredError,
+        HostErrorName::NetworkBlockedError,
+        HostErrorName::StorageQuotaError,
+        HostErrorName::TypeError,
+    ] {
+        let (ask, asked) = answered();
+        sandbox.call("run".to_owned(), vec![json!("ask")], ask);
+        let Outbound::Call { id, .. } = next_sent(&sent) else {
+            panic!("want a host call")
+        };
+        let message = "why".to_owned();
+        sandbox.reply(id, Err(HostError { name, message }));
+        assert_eq!(wait(&asked), Ok(json!([name.as_str(), "why", true])));
+    }
+}
+
+/// The load info of spec §11.2, as the core sends it.
+fn load_info() -> LoadInfo {
+    serde_json::from_value(json!({
+        "plugin": { "id": "dev.notcho.test", "version": "1.0.0" },
+        "hostVersion": "1.0.0",
+        "platform": "test",
+        "features": ["haptics"],
+        "generation": 2,
+        "storage": null,
+        "state": "compact",
+        "display": {
+            "id": "built-in",
+            "bounds": { "x": 0.0, "y": 0.0, "width": 1512.0, "height": 982.0 },
+            "scale": 2.0,
+            "notch": null,
+            "menuBarHeight": 32.0,
+            "isBuiltin": true,
+        },
+    }))
+    .expect("valid load info")
+}
+
+#[test]
+fn on_load_passes_the_load_info_as_data_with_the_bridge_added() {
+    let (sandbox, loaded, _sent) = start(
+        &QuickJsEngine::new(),
+        "export default {
+           onLoad(host) {
+             const { render, call, ...info } = host;
+             return [typeof render, typeof call, info];
+           },
+         };",
+    );
+    assert_eq!(loaded, Ok(()));
+    let info = load_info();
+    let (on_load, rx) = answered();
+    sandbox.on_load(&info, on_load);
+    let Ok(Json::Array(got)) = wait(&rx) else {
+        panic!("want what onLoad returned")
+    };
+    assert_eq!(got[..2], [json!("function"), json!("function")]);
+    let got: LoadInfo = serde_json::from_value(got[2].clone()).expect("the plugin got load info");
+    assert_eq!(got, info);
+
+    let engine = FakeEngine::default();
+    let (fake, loaded, _) = start(&engine, "bundle");
+    assert_eq!(loaded, Ok(()));
+    let (on_load, rx) = answered();
+    fake.on_load(&info, on_load);
+    assert_eq!(wait(&rx), Ok(Json::Null));
+    let want = serde_json::to_value(&info).expect("load info is JSON");
+    assert_eq!(
+        engine.jobs()[1],
+        FakeJob::Call("onLoad".to_owned(), vec![want])
+    );
 }
 
 #[test]

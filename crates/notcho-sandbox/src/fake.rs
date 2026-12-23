@@ -5,12 +5,11 @@ use std::cell::Cell;
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use notcho_protocol::bridge::HostError;
 use notcho_protocol::event::RequestId;
 use serde_json::Value as Json;
 
-use crate::port::{
-    Answered, Done, HostError, JobError, Load, Outbound, Outbox, Sandbox, ScriptEngine,
-};
+use crate::port::{Answered, Done, JobError, Load, Outbound, Outbox, Sandbox, ScriptEngine};
 
 /// A job the fake was given, in order across all its sandboxes.
 #[derive(Debug, Clone, PartialEq)]

@@ -1,5 +1,6 @@
 //! The `ScriptEngine` port (spec §3.2): one sandbox per plugin; every job answers through a callback.
 
+use notcho_protocol::bridge::{HostApi, HostError, LoadInfo};
 use notcho_protocol::event::RequestId;
 use notcho_protocol::permission::Permission;
 use serde_json::Value as Json;
@@ -26,17 +27,9 @@ pub enum Outbound {
     /// checks the grant, then answers with [`Sandbox::reply`] and the same id.
     Call {
         id: RequestId,
-        api: String,
+        api: HostApi,
         args: Json,
     },
-}
-
-/// Why the core refused or failed a host call. The plugin's promise rejects with an error of this
-/// name, e.g. `PermissionDeniedError` (spec §11.3).
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HostError {
-    pub name: String,
-    pub message: String,
 }
 
 /// What a sandbox loads.
@@ -67,6 +60,13 @@ pub trait Sandbox: Send {
     /// method the plugin doesn't define answers `null`. `onLoad`'s first argument also gets the
     /// bridge: `render(frame)` and `call(api, args)`. Returns at once; `answered` gets the outcome.
     fn call(&self, method: String, args: Vec<Json>, answered: Answered);
+
+    /// Calls the plugin's `onLoad` with `info`, to which the bridge adds `render` and `call`.
+    fn on_load(&self, info: &LoadInfo, answered: Answered) {
+        // Every field of `LoadInfo` is JSON already (finite numbers, string keys).
+        let info = serde_json::to_value(info).unwrap_or_default();
+        self.call("onLoad".to_owned(), vec![info], answered);
+    }
 
     /// Answers the host call `id`. An id the plugin isn't waiting on is ignored.
     fn reply(&self, id: RequestId, outcome: Result<Json, HostError>);

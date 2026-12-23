@@ -10,6 +10,7 @@ use std::time::Duration;
 
 use notcho_core::clock::{Clock, SystemClock};
 use notcho_core::log::{Level, Logger, TracingLogger};
+use notcho_protocol::bridge::HostError;
 use notcho_protocol::event::RequestId;
 use rquickjs::context::intrinsic;
 use rquickjs::convert::Coerced;
@@ -21,9 +22,7 @@ use serde_json::Value as Json;
 use crate::bridge::{self, Bridge};
 use crate::console::Console;
 use crate::cpu::{CpuClock, ThreadCpuClock};
-use crate::port::{
-    Answered, Done, HostError, JobError, Load, Outbound, Outbox, Sandbox, ScriptEngine,
-};
+use crate::port::{Answered, Done, JobError, Load, Outbound, Outbox, Sandbox, ScriptEngine};
 use crate::rejections::Rejections;
 use crate::sourcemap::SourceMap;
 use crate::timers::{Callback, Timers};

@@ -6,27 +6,13 @@ use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use notcho_protocol::bridge::{HostApi, HostError};
 use notcho_protocol::event::RequestId;
 use notcho_protocol::permission::Permission;
 use rquickjs::{Ctx, Exception, Function, Object, Persistent, Value};
 use serde_json::Value as Json;
 
-use crate::port::{HostError, Outbound, Outbox};
-
-/// The permission each gated host API needs (spec §11.3). Other APIs need none.
-// shortcut: the API names are the bridge ABI, agreed with the SDK in prose; move them into
-// notcho-protocol with the host load-info shape so both sides are generated from one list.
-fn permission_for(api: &str) -> Option<Permission> {
-    match api {
-        "notch.expand" => Some(Permission::NotchAlert),
-        "fetch" => Some(Permission::Network),
-        "clipboard.readText" => Some(Permission::ClipboardRead),
-        "clipboard.writeText" => Some(Permission::ClipboardWrite),
-        "openUrl" => Some(Permission::OpenUrl),
-        _ if api.starts_with("storage.") => Some(Permission::Storage),
-        _ => None,
-    }
-}
+use crate::port::{Outbound, Outbox};
 
 /// A host call's promise, waiting for its reply.
 struct Waiting {
@@ -81,24 +67,30 @@ impl Bridge {
         Ok(host.into_value())
     }
 
-    /// A host call: throws at once if the manifest doesn't declare its permission, else sends it
-    /// and returns a promise for the reply.
+    /// A host call: throws at once for an API that doesn't exist or whose permission the manifest
+    /// doesn't declare, else sends it and returns a promise for the reply.
     fn call<'js>(
         &self,
         ctx: &Ctx<'js>,
-        api: String,
+        name: String,
         args: Value<'js>,
     ) -> rquickjs::Result<Value<'js>> {
-        if let Some(permission) = permission_for(&api).filter(|p| !self.declared.contains(p)) {
-            let name = permission.as_str();
+        let Some(api) = HostApi::from_name(&name) else {
+            return Err(Exception::throw_type(
+                ctx,
+                &format!("{name} is not a host API"),
+            ));
+        };
+        if let Some(permission) = api.permission().filter(|p| !self.declared.contains(p)) {
+            let permission = permission.as_str();
             return Err(named_error(
                 ctx,
                 "PermissionNotDeclaredError",
-                &format!("{api} needs the `{name}` permission: add `{name}` to permissions in notcho.json"),
+                &format!("{name} needs the `{permission}` permission: add `{permission}` to permissions in notcho.json"),
             )?
             .throw());
         }
-        let args = snapshot(ctx, args, &api)?;
+        let args = snapshot(ctx, args, &name)?;
         let (promise, resolve, reject) = ctx.promise()?;
         let id = RequestId(self.last_id.get() + 1);
         self.last_id.set(id.0);
@@ -135,7 +127,7 @@ impl Bridge {
                     .call((value,))
             }
             Err(error) => {
-                let error = named_error(ctx, &error.name, &error.message)?;
+                let error = named_error(ctx, error.name.as_str(), &error.message)?;
                 waiting
                     .reject
                     .restore(ctx)

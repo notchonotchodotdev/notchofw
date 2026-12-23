@@ -16,7 +16,5 @@ mod web;
 
 pub use cpu::{CpuClock, Strikes, ThreadCpuClock};
 pub use fake::{FakeEngine, FakeJob};
-pub use port::{
-    Answered, Done, HostError, JobError, Load, Outbound, Outbox, Sandbox, ScriptEngine,
-};
+pub use port::{Answered, Done, JobError, Load, Outbound, Outbox, Sandbox, ScriptEngine};
 pub use quickjs::QuickJsEngine;
