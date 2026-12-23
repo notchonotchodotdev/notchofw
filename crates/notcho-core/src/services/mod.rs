@@ -15,6 +15,7 @@ use crate::scheduler::Scheduler;
 
 pub mod clipboard;
 pub mod open_url;
+pub mod settings;
 pub mod storage;
 
 use clipboard::Clipboard;
