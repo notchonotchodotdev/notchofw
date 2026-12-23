@@ -29,6 +29,8 @@ pub enum JobError {
     NotAPluginDefinition,
     /// The bundle's top-level `await` was still waiting when its load job ended.
     Unsettled,
+    /// The job used more than its 50 ms of CPU time and was stopped. The sandbox keeps running.
+    Interrupted,
     /// The heap ran out (64 MB). The sandbox has stopped and its memory is freed.
     OutOfMemory,
     /// The sandbox stopped earlier (its load failed, or it ran out of memory) and runs nothing

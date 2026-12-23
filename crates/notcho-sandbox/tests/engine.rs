@@ -104,7 +104,7 @@ fn a_failing_call_does_not_stop_the_sandbox() {
 // ---- Loading (edge cases from T-601) -------------------------------------------------------------
 
 fn load_quickjs(bundle: &str) -> Result<(), JobError> {
-    load(&QuickJsEngine::new(), bundle).1
+    load(&QuickJsEngine::default(), bundle).1
 }
 
 #[test]

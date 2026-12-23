@@ -1,0 +1,247 @@
+//! CPU limit: 50 ms of thread CPU time per job, microtasks included; three strikes in a minute
+//! suspend the plugin (spec §13.2, ADR 0005).
+
+mod common;
+
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
+use std::thread;
+use std::time::{Duration, Instant};
+
+use common::{call, load};
+use notcho_sandbox::{CpuClock, JobError, QuickJsEngine, Strikes, ThreadCpuClock};
+
+const MS: Duration = Duration::from_millis(1);
+
+/// Answers reads from a script, then repeats the last value. Starts at zero; tests script the
+/// reads before each job, once the previous one has answered, so the script never depends on how
+/// often QuickJS polls.
+struct ScriptedCpuClock(Mutex<VecDeque<Duration>>);
+
+impl ScriptedCpuClock {
+    fn new() -> Arc<Self> {
+        Arc::new(Self(Mutex::new(VecDeque::from([Duration::ZERO]))))
+    }
+
+    fn script(&self, reads: impl IntoIterator<Item = Duration>) {
+        *self.0.lock().expect("not poisoned") = reads.into_iter().collect();
+    }
+}
+
+impl CpuClock for ScriptedCpuClock {
+    fn thread_time(&self) -> Duration {
+        let mut reads = self.0.lock().expect("not poisoned");
+        if reads.len() > 1 {
+            reads.pop_front().expect("not empty")
+        } else {
+            reads[0]
+        }
+    }
+}
+
+/// Runs long enough for QuickJS to poll the interrupt handler many times, then ends.
+const BUSY: &str =
+    "export default { work() { let n = 0; for (let i = 0; i < 2e6; i++) n += i; } };";
+
+/// Calls `work` from [`BUSY`] with the job starting at `start` and every poll seeing `now`.
+fn work(start: Duration, now: Duration) -> Result<(), JobError> {
+    let clock = ScriptedCpuClock::new();
+    let (plugin, loaded) = load(&QuickJsEngine::with_cpu_clock(clock.clone()), BUSY);
+    assert_eq!(loaded, Ok(()));
+    clock.script([start, now]);
+    call(&*plugin, "work")
+}
+
+// ---- The budget's edge, on a scripted clock -------------------------------------------------------
+
+#[test]
+fn exactly_fifty_ms_is_within_the_budget() {
+    assert_eq!(work(Duration::ZERO, 50 * MS), Ok(()));
+}
+
+#[test]
+fn a_nanosecond_past_fifty_ms_is_interrupted() {
+    assert_eq!(
+        work(Duration::ZERO, 50 * MS + Duration::from_nanos(1)),
+        Err(JobError::Interrupted)
+    );
+}
+
+#[test]
+fn the_budget_counts_from_the_start_of_each_job() {
+    // Thread CPU time keeps growing over the plugin's life; only this job's share counts.
+    assert_eq!(work(1000 * MS, 1050 * MS), Ok(()));
+    assert_eq!(work(1000 * MS, 1051 * MS), Err(JobError::Interrupted));
+}
+
+#[test]
+fn the_load_is_a_job_too() {
+    let clock = ScriptedCpuClock::new();
+    clock.script([Duration::ZERO, 51 * MS]);
+    let (plugin, loaded) = load(
+        &QuickJsEngine::with_cpu_clock(clock),
+        "for (;;) {} export default {};",
+    );
+    assert_eq!(loaded, Err(JobError::Interrupted));
+    assert_eq!(call(&*plugin, "work"), Err(JobError::Crashed));
+}
+
+// ---- Runaway code, on the real thread CPU clock ---------------------------------------------------
+
+/// Loads `body` as a method and checks that calling it is interrupted, and that the plugin
+/// still works afterwards.
+fn interrupted(body: &str) {
+    let (plugin, loaded) = load(
+        &QuickJsEngine::new(),
+        &format!(
+            "let after = false;
+             export default {{
+               run() {{ {body} }},
+               check() {{ if (after) throw new Error('code after the interrupt ran'); }},
+             }};"
+        ),
+    );
+    assert_eq!(loaded, Ok(()));
+    assert_eq!(call(&*plugin, "run"), Err(JobError::Interrupted), "{body}");
+    assert_eq!(call(&*plugin, "check"), Ok(()), "{body}");
+}
+
+#[test]
+fn an_endless_loop_is_interrupted() {
+    interrupted("while (true) {}");
+}
+
+#[test]
+fn the_interrupt_cannot_be_caught() {
+    interrupted("try { for (;;) {} } catch { after = true; }");
+    interrupted("try { for (;;) {} } finally { after = true; }");
+}
+
+#[test]
+fn an_endless_promise_chain_is_interrupted() {
+    let (plugin, _) = load(
+        &QuickJsEngine::new(),
+        "export default {
+           run() { const next = () => Promise.resolve().then(next); next(); },
+           ping() {},
+         };",
+    );
+    assert_eq!(call(&*plugin, "run"), Err(JobError::Interrupted));
+    // QuickJS can't drop queued microtasks, so a chain that survives the interrupt runs on into
+    // the next job, which may be interrupted too: another strike. Either way, the job answers.
+    let next = call(&*plugin, "ping");
+    assert!(
+        matches!(next, Ok(()) | Err(JobError::Interrupted)),
+        "{next:?}"
+    );
+}
+
+#[test]
+fn recursion_through_queue_microtask_is_interrupted() {
+    interrupted("const again = () => queueMicrotask(again); again();");
+}
+
+#[test]
+fn a_loop_inside_a_microtask_is_interrupted() {
+    interrupted("queueMicrotask(() => { for (;;) {} });");
+}
+
+#[test]
+fn an_await_loop_is_interrupted() {
+    interrupted("(async () => { for (;;) await 0; })();");
+}
+
+#[test]
+fn native_work_is_interrupted() {
+    interrupted(
+        "const a = Array.from({ length: 2e6 }, (_, i) => (i * 7919) % 2e6);
+         for (;;) a.sort((x, y) => y - x);",
+    );
+    interrupted("for (;;) /(a+)+$/.test('a'.repeat(40) + 'b');");
+}
+
+#[test]
+fn an_interrupt_stops_the_job_soon_after_the_budget() {
+    let (plugin, _) = load(
+        &QuickJsEngine::new(),
+        "export default { run() { for (;;) {} } };",
+    );
+    let started = Instant::now();
+    assert_eq!(call(&*plugin, "run"), Err(JobError::Interrupted));
+    // Generous: a loaded CI machine may not run the thread all the time.
+    assert!(
+        started.elapsed() < Duration::from_secs(10),
+        "{:?}",
+        started.elapsed()
+    );
+}
+
+// ---- The thread CPU clock -------------------------------------------------------------------------
+
+#[test]
+fn thread_cpu_time_counts_work_not_waiting() {
+    let clock = ThreadCpuClock;
+    let start = clock.thread_time();
+    thread::sleep(Duration::from_millis(100));
+    let slept = clock.thread_time() - start;
+    assert!(slept < Duration::from_millis(50), "sleeping used {slept:?}");
+
+    let start = clock.thread_time();
+    let busy = Instant::now();
+    while busy.elapsed() < Duration::from_millis(30) {
+        std::hint::black_box(0);
+    }
+    assert!(clock.thread_time() > start, "spinning used no CPU time");
+}
+
+#[test]
+fn thread_cpu_time_is_per_thread() {
+    let clock = ThreadCpuClock;
+    let busy = Instant::now();
+    while busy.elapsed() < Duration::from_millis(100) {
+        std::hint::black_box(0);
+    }
+    let fresh = thread::spawn(move || clock.thread_time())
+        .join()
+        .expect("ran");
+    assert!(
+        fresh < Duration::from_millis(50),
+        "a new thread starts near zero: {fresh:?}"
+    );
+}
+
+// ---- Strikes --------------------------------------------------------------------------------------
+
+const SECOND: Duration = Duration::from_secs(1);
+
+#[test]
+fn three_strikes_within_a_minute_suspend() {
+    let mut strikes = Strikes::default();
+    assert!(!strikes.record(Duration::ZERO));
+    assert!(!strikes.record(30 * SECOND));
+    assert!(strikes.record(59 * SECOND));
+}
+
+#[test]
+fn strikes_older_than_a_minute_are_forgotten() {
+    let mut strikes = Strikes::default();
+    assert!(!strikes.record(Duration::ZERO));
+    assert!(!strikes.record(30 * SECOND));
+    assert!(!strikes.record(61 * SECOND));
+    assert!(
+        strikes.record(62 * SECOND),
+        "30 s, 61 s and 62 s are within a minute"
+    );
+}
+
+#[test]
+fn a_strike_exactly_a_minute_old_is_forgotten() {
+    let mut strikes = Strikes::default();
+    assert!(!strikes.record(Duration::ZERO));
+    assert!(!strikes.record(SECOND));
+    assert!(
+        !strikes.record(60 * SECOND),
+        "the strike at 0 s has just expired"
+    );
+    assert!(strikes.record(60 * SECOND + SECOND / 2));
+}

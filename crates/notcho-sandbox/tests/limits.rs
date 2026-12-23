@@ -1,12 +1,13 @@
-//! Heap (64 MB) and stack (512 KB) limits (spec §13.2, ADR 0005).
+//! Heap (64 MB) and stack (512 KB) limits (spec §13.2, ADR 0005). The CPU limit is off here, so
+//! runaway allocation reaches the heap limit however slow the machine.
 
 mod common;
 
-use common::{call, load, threw};
-use notcho_sandbox::{JobError, QuickJsEngine};
+use common::{call, load, threw, without_cpu_limit};
+use notcho_sandbox::JobError;
 
 fn load_quickjs(bundle: &str) -> Result<(), JobError> {
-    load(&QuickJsEngine::new(), bundle).1
+    load(&without_cpu_limit(), bundle).1
 }
 
 const STACK_OVERFLOW: &str = "Maximum call stack size exceeded";
@@ -62,7 +63,7 @@ fn a_plugin_cannot_catch_running_out_of_memory() {
 #[test]
 fn memory_comes_back_when_the_plugin_drops_its_references() {
     let (plugin, _) = load(
-        &QuickJsEngine::new(),
+        &without_cpu_limit(),
         "let kept = null;
          export default {
            grow() { kept = new ArrayBuffer(40 * 1024 * 1024); },
@@ -76,7 +77,7 @@ fn memory_comes_back_when_the_plugin_drops_its_references() {
 
 #[test]
 fn after_running_out_of_memory_the_plugin_is_crashed_and_others_keep_running() {
-    let engine = QuickJsEngine::new();
+    let engine = without_cpu_limit();
     let (greedy, _) = load(
         &engine,
         "export default { grow() { globalThis.keep = 'x'.repeat(1e8); }, ping() {} };",
@@ -90,7 +91,7 @@ fn after_running_out_of_memory_the_plugin_is_crashed_and_others_keep_running() {
 #[test]
 fn running_out_of_memory_in_a_microtask_crashes_the_plugin() {
     let (plugin, _) = load(
-        &QuickJsEngine::new(),
+        &without_cpu_limit(),
         "export default {
            grow() { queueMicrotask(() => { const all = []; for (;;) all.push([0]); }); },
          };",
@@ -113,7 +114,7 @@ fn a_thrown_null_counts_as_out_of_memory() {
 #[test]
 fn deep_recursion_overflows_the_stack_without_crashing() {
     let (plugin, loaded) = load(
-        &QuickJsEngine::new(),
+        &without_cpu_limit(),
         "export default { recurse() { const f = () => f() + 1; f(); }, ping() {} };",
     );
     assert_eq!(loaded, Ok(()));

@@ -8,3 +8,12 @@ publish.workspace = true
 [dependencies]
 # ADR 0005: default features only (no `parallel`, so a runtime stays on its own thread).
 rquickjs = "=0.15.0"
+
+[target.'cfg(unix)'.dependencies]
+libc = "=0.2.192"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "=0.61.2", features = [
+  "Win32_Foundation",
+  "Win32_System_Threading",
+] }

@@ -2,10 +2,10 @@
 
 #![allow(dead_code, reason = "each test file uses a different subset")]
 
-use std::sync::mpsc;
+use std::sync::{Arc, mpsc};
 use std::time::Duration;
 
-use notcho_sandbox::{Done, JobError, Sandbox, ScriptEngine};
+use notcho_sandbox::{CpuClock, Done, JobError, QuickJsEngine, Sandbox, ScriptEngine};
 
 /// Long enough for a slow CI machine; a hung sandbox fails the test instead of hanging it.
 const ANSWER_WITHIN: Duration = Duration::from_secs(60);
@@ -44,4 +44,18 @@ pub fn threw(outcome: Result<(), JobError>) -> String {
         Err(JobError::Threw(message)) => message,
         other => panic!("want Threw, got {other:?}"),
     }
+}
+
+/// A CPU clock that never moves, so a job's CPU limit never fires.
+struct StoppedCpuClock;
+
+impl CpuClock for StoppedCpuClock {
+    fn thread_time(&self) -> Duration {
+        Duration::ZERO
+    }
+}
+
+/// The real engine without a CPU limit, for tests about something else that take a while.
+pub fn without_cpu_limit() -> QuickJsEngine {
+    QuickJsEngine::with_cpu_clock(Arc::new(StoppedCpuClock))
 }

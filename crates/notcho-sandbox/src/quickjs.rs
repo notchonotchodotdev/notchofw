@@ -1,7 +1,10 @@
 //! The QuickJS adapter (ADR 0005): one thread and one `rquickjs` runtime per plugin.
 
-use std::sync::mpsc;
+use std::cell::Cell;
+use std::rc::Rc;
+use std::sync::{Arc, mpsc};
 use std::thread;
+use std::time::Duration;
 
 use rquickjs::context::intrinsic::{
     Date, Json, MapSet, Promise, Proxy, RegExp, RegExpCompiler, TypedArrays, WeakRef,
@@ -11,6 +14,7 @@ use rquickjs::function::This;
 use rquickjs::promise::PromiseState;
 use rquickjs::{Context, Ctx, Filter, FromJs, Module, Object, Persistent, Runtime, Value};
 
+use crate::cpu::{CpuClock, ThreadCpuClock};
 use crate::port::{Done, JobError, Sandbox, ScriptEngine};
 
 /// Every intrinsic except `Eval` (no compiler, so no `eval` or `new Function`), `Performance` and
@@ -118,6 +122,9 @@ const HEAP_LIMIT: usize = 64 * 1024 * 1024;
 /// JS stack limit per plugin (spec §13.2).
 const STACK_LIMIT: usize = 512 * 1024;
 
+/// CPU time per job, microtasks included (spec §13.2).
+const CPU_BUDGET: Duration = Duration::from_millis(50);
+
 /// How QuickJS reports a failed allocation when it can still allocate the error.
 const OUT_OF_MEMORY: &str = "InternalError: out of memory";
 
@@ -128,14 +135,27 @@ const THREAD_STACK: usize = 2 * 1024 * 1024;
 const BUNDLE: &str = "plugin.js";
 
 /// Runs each plugin in its own `rquickjs` runtime on its own thread.
-#[derive(Debug, Default)]
-pub struct QuickJsEngine;
+pub struct QuickJsEngine {
+    cpu: Arc<dyn CpuClock>,
+}
 
 impl QuickJsEngine {
-    /// The engine.
+    /// The engine, measuring CPU time with the OS's per-thread clock.
     #[must_use]
     pub fn new() -> Self {
-        Self
+        Self::with_cpu_clock(Arc::new(ThreadCpuClock))
+    }
+
+    /// The engine, measuring CPU time with `cpu`.
+    #[must_use]
+    pub fn with_cpu_clock(cpu: Arc<dyn CpuClock>) -> Self {
+        Self { cpu }
+    }
+}
+
+impl Default for QuickJsEngine {
+    fn default() -> Self {
+        Self::new()
     }
 }
 
@@ -144,10 +164,11 @@ type Job = (String, Done);
 impl ScriptEngine for QuickJsEngine {
     fn start(&self, bundle: String, loaded: Done) -> Box<dyn Sandbox> {
         let (jobs, inbox) = mpsc::channel::<Job>();
+        let cpu = Arc::clone(&self.cpu);
         thread::Builder::new()
             .name("notcho-plugin".to_owned())
             .stack_size(THREAD_STACK)
-            .spawn(move || serve(&bundle, loaded, &inbox))
+            .spawn(move || serve(&bundle, cpu, loaded, &inbox))
             .expect("the OS starts a plugin thread");
         Box::new(QuickJsSandbox(jobs))
     }
@@ -164,8 +185,8 @@ impl Sandbox for QuickJsSandbox {
 }
 
 /// The plugin thread: loads the bundle, then answers jobs until the handle drops.
-fn serve(bundle: &str, loaded: Done, inbox: &mpsc::Receiver<Job>) {
-    let (mut plugin, outcome) = match Plugin::load(bundle) {
+fn serve(bundle: &str, cpu: Arc<dyn CpuClock>, loaded: Done, inbox: &mpsc::Receiver<Job>) {
+    let (mut plugin, outcome) = match Plugin::load(bundle, cpu) {
         Ok(plugin) => (Some(plugin), Ok(())),
         Err(error) => (None, Err(error)),
     };
@@ -181,76 +202,120 @@ fn serve(bundle: &str, loaded: Done, inbox: &mpsc::Receiver<Job>) {
     }
 }
 
-/// A loaded plugin: its sandbox context and its definition.
+/// A loaded plugin: its sandbox context, its definition and its CPU budget.
 struct Plugin {
     // Declared first so it's released while its runtime still exists.
     definition: Persistent<Object<'static>>,
     context: Context,
+    budget: Rc<Budget>,
 }
 
 impl Plugin {
-    fn load(bundle: &str) -> Result<Self, JobError> {
+    fn load(bundle: &str, cpu: Arc<dyn CpuClock>) -> Result<Self, JobError> {
         let runtime = Runtime::new().map_err(|_| JobError::OutOfMemory)?;
         runtime.set_memory_limit(HEAP_LIMIT);
         runtime.set_max_stack_size(STACK_LIMIT);
+        let budget = Rc::new(Budget {
+            cpu,
+            started: Cell::new(Duration::ZERO),
+            spent: Cell::new(false),
+        });
+        runtime.set_interrupt_handler(Some(Box::new({
+            let budget = Rc::clone(&budget);
+            move || budget.check()
+        })));
         let bytecode = compile(&runtime, bundle)?;
         let context =
             Context::custom::<SandboxIntrinsics>(&runtime).map_err(|_| JobError::OutOfMemory)?;
-        let definition = context.with(|ctx| {
-            restrict_globals(&ctx).map_err(|_| threw(&ctx))?;
-            // SAFETY: `compile` just wrote these bytes in this runtime; bytecode from a package or
-            // from disk is never loaded (ADR 0005).
-            let module =
-                unsafe { Module::load(ctx.clone(), &bytecode) }.map_err(|_| threw(&ctx))?;
-            let (module, evaluated) = module.eval().map_err(|_| threw(&ctx))?;
-            drain(&ctx)?;
-            match evaluated.state() {
-                PromiseState::Pending => return Err(JobError::Unsettled),
-                PromiseState::Rejected => {
-                    _ = evaluated.result::<Value>(); // Throws the rejection reason.
-                    return Err(threw(&ctx));
+        let definition = budget.run(|| {
+            context.with(|ctx| {
+                restrict_globals(&ctx).map_err(|_| threw(&ctx))?;
+                // SAFETY: `compile` just wrote these bytes in this runtime; bytecode from a package or
+                // from disk is never loaded (ADR 0005).
+                let module =
+                    unsafe { Module::load(ctx.clone(), &bytecode) }.map_err(|_| threw(&ctx))?;
+                let (module, evaluated) = module.eval().map_err(|_| threw(&ctx))?;
+                drain(&ctx)?;
+                match evaluated.state() {
+                    PromiseState::Pending => return Err(JobError::Unsettled),
+                    PromiseState::Rejected => {
+                        _ = evaluated.result::<Value>(); // Throws the rejection reason.
+                        return Err(threw(&ctx));
+                    }
+                    PromiseState::Resolved => {}
                 }
-                PromiseState::Resolved => {}
-            }
-            let exports = module.namespace().map_err(|_| threw(&ctx))?;
-            if !exports.contains_key("default").map_err(|_| threw(&ctx))? {
-                return Err(JobError::NoDefaultExport);
-            }
-            let definition: Value = exports.get("default").map_err(|_| threw(&ctx))?;
-            match definition.into_object() {
-                Some(object) if !object.is_function() && !object.is_array() => {
-                    Ok(Persistent::save(&ctx, object))
+                let exports = module.namespace().map_err(|_| threw(&ctx))?;
+                if !exports.contains_key("default").map_err(|_| threw(&ctx))? {
+                    return Err(JobError::NoDefaultExport);
                 }
-                _ => Err(JobError::NotAPluginDefinition),
-            }
+                let definition: Value = exports.get("default").map_err(|_| threw(&ctx))?;
+                match definition.into_object() {
+                    Some(object) if !object.is_function() && !object.is_array() => {
+                        Ok(Persistent::save(&ctx, object))
+                    }
+                    _ => Err(JobError::NotAPluginDefinition),
+                }
+            })
         })?;
         Ok(Self {
             definition,
             context,
+            budget,
         })
     }
 
     fn call(&self, method: &str) -> Result<(), JobError> {
-        self.context.with(|ctx| {
-            let definition = self
-                .definition
-                .clone()
-                .restore(&ctx)
-                .expect("saved in this runtime");
-            let value: Value = definition.get(method).map_err(|_| threw(&ctx))?;
-            if value.is_undefined() {
-                return Ok(());
-            }
-            let Some(function) = value.as_function() else {
-                return Err(JobError::Threw(format!(
-                    "TypeError: {method} is not a function"
-                )));
-            };
-            function
-                .call::<_, ()>((This(definition),))
-                .map_err(|_| threw(&ctx))?;
-            drain(&ctx)
+        self.budget.run(|| {
+            self.context.with(|ctx| {
+                let definition = self
+                    .definition
+                    .clone()
+                    .restore(&ctx)
+                    .expect("saved in this runtime");
+                let value: Value = definition.get(method).map_err(|_| threw(&ctx))?;
+                if value.is_undefined() {
+                    return Ok(());
+                }
+                let Some(function) = value.as_function() else {
+                    return Err(JobError::Threw(format!(
+                        "TypeError: {method} is not a function"
+                    )));
+                };
+                function
+                    .call::<_, ()>((This(definition),))
+                    .map_err(|_| threw(&ctx))?;
+                drain(&ctx)
+            })
         })
+    }
+}
+
+/// One job's CPU budget, checked by the runtime's interrupt handler. QuickJS polls the handler
+/// between bytecode instructions and in callbacks, so the job and the microtasks it drains are
+/// covered, and its "interrupted" error can't be caught (ADR 0005).
+struct Budget {
+    cpu: Arc<dyn CpuClock>,
+    started: Cell<Duration>,
+    spent: Cell<bool>,
+}
+
+impl Budget {
+    /// Runs `job` under a fresh budget.
+    fn run<T>(&self, job: impl FnOnce() -> Result<T, JobError>) -> Result<T, JobError> {
+        self.spent.set(false);
+        self.started.set(self.cpu.thread_time());
+        let outcome = job();
+        if self.spent.get() {
+            return Err(JobError::Interrupted);
+        }
+        outcome
+    }
+
+    /// The interrupt handler: whether the running job has used up its budget.
+    fn check(&self) -> bool {
+        let spent = self.cpu.thread_time().saturating_sub(self.started.get()) > CPU_BUDGET;
+        self.spent.set(self.spent.get() || spent);
+        spent
     }
 }
 
