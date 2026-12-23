@@ -1,0 +1,11 @@
+{
+  "name": "@notcho/cli",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "description": "The notcho command: build, validate and develop Notcho plugins",
+  "bin": {
+    "notcho": "./src/bin.ts"
+  }
+}

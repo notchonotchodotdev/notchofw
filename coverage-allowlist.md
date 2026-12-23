@@ -11,3 +11,4 @@ Rules:
 | Path                       | Reason                                                                                                                                                                       |
 | -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `tooling/gates/src/bin.ts` | Process entry point (composition root): it only wires real ports into `main`, and runs in child processes, which V8 coverage can't see. Exercised by `bun run verify-gates`. |
+| `packages/cli/src/bin.ts`  | Process entry point (composition root) of the `notcho` command: it only wires real ports and the commands into `main`.                                                       |

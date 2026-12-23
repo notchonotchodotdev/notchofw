@@ -8,7 +8,8 @@
     "{tooling,packages,apps,examples}/**/src/**/*.{ts,tsx}",
     "!**/*.test.{ts,tsx}",
     "!**/generated/**",
-    "!tooling/gates/src/bin.ts"
+    "!tooling/gates/src/bin.ts",
+    "!packages/cli/src/bin.ts"
   ],
   "reporters": ["clear-text", "progress", "json"],
   "jsonReporter": {

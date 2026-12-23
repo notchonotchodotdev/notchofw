@@ -1000,6 +1000,8 @@ notcho pack                  # produce <id>-<version>.notchoplugin
 notcho doctor                # Bun version, CLI/SDK versions, app reachability, dev connection
 ```
 
+`notcho --help` lists the commands and `notcho <command> --help` a command's options; `notcho --version` prints the CLI's version. Exit codes: 0 success, 1 the command failed, 2 a wrong command line (an unknown command, with the closest command suggested; an unknown option, likewise; an unexpected argument). Commands run in the plugin project: the nearest folder, from the working directory upwards, that has a `notcho.json`. Outside one, the command says so, suggests `create-notcho-app`, and exits 1.
+
 `notcho validate` checks:
 
 - The manifest schema.
