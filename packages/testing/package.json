@@ -1,0 +1,14 @@
+{
+  "name": "@notcho/test",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "description": "Test Notcho plugins against the real core and sandbox, through the test host",
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "devDependencies": {
+    "@notcho/sdk": "workspace:*"
+  }
+}

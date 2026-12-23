@@ -35,6 +35,13 @@
       "name": "@notcho/sdk",
       "version": "0.0.0",
     },
+    "packages/testing": {
+      "name": "@notcho/test",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@notcho/sdk": "workspace:*",
+      },
+    },
     "tooling/gates": {
       "name": "@notcho/gates",
     },
@@ -282,6 +289,8 @@
     "@notcho/gates": ["@notcho/gates@workspace:tooling/gates"],
 
     "@notcho/sdk": ["@notcho/sdk@workspace:packages/sdk"],
+
+    "@notcho/test": ["@notcho/test@workspace:packages/testing"],
 
     "@notcho/website": ["@notcho/website@workspace:website"],
 

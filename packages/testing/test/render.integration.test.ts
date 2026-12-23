@@ -1,0 +1,52 @@
+import { spawnSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { afterAll, beforeAll, expect, it } from "vitest";
+import { render } from "../src/index.ts";
+
+// The real chain: `bun build` bundles a plugin with the SDK, and the cargo-built test host runs it in QuickJS.
+const repo = fileURLToPath(new URL("../../..", import.meta.url));
+const fixture = (name: string) => fileURLToPath(new URL(`./fixtures/${name}`, import.meta.url));
+const work = mkdtempSync(join(tmpdir(), "notcho test render "));
+afterAll(() => rmSync(work, { recursive: true, force: true }));
+
+beforeAll(() => {
+  const built = spawnSync("cargo", ["build", "--quiet", "-p", "notcho-test-host"], { cwd: repo, encoding: "utf8" });
+  expect(built.status, built.stderr).toBe(0);
+  const exe = process.platform === "win32" ? "notcho-test-host.exe" : "notcho-test-host";
+  process.env.NOTCHO_TEST_HOST = join(repo, "target", "debug", exe);
+});
+
+it("renders a plugin's first frame from the real sandbox", async () => {
+  const rendered = await render(fixture("counter"));
+  const tree = rendered.frames[0]?.slots.expanded;
+  expect(tree?.children?.[0]?.props).toMatchObject({ value: "Count 0" });
+  expect(rendered.errors).toEqual([]);
+  await rendered.unmount();
+});
+
+it("renders several plugins on the display given", async () => {
+  const display = {
+    id: "ext",
+    bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+    scale: 1,
+    notch: null,
+    menuBarHeight: 24,
+    isBuiltin: false,
+  };
+  const rendered = await render([fixture("counter"), fixture("greeter")], { display });
+  expect(rendered.plugins).toEqual(["dev.example.counter", "dev.example.greeter"]);
+  const greeting = rendered.frames.find((frame) => frame.plugin === "dev.example.greeter");
+  expect(greeting?.slots.compactLeading?.props).toMatchObject({ value: "Hello on 1920 pt" });
+  await rendered.unmount();
+});
+
+it("shows a build error with its source location", async () => {
+  const project = join(work, "broken plugin");
+  mkdirSync(join(project, "src"), { recursive: true });
+  writeFileSync(join(project, "notcho.json"), "{}");
+  writeFileSync(join(project, "src", "index.ts"), "const x = ;\n");
+  await expect(render(project)).rejects.toThrow(/Building .*broken plugin failed:[\s\S]*index\.ts:1:11/);
+});

@@ -5,12 +5,16 @@ use std::io::Cursor;
 use std::sync::Arc;
 use std::time::UNIX_EPOCH;
 
-use notcho_core::clock::VirtualClock;
+use notcho_core::clock::{Clock, VirtualClock};
 use notcho_core::log::Logger;
 use notcho_protocol::wire::WireError;
 use notcho_sandbox::{FakeEngine, JobError, QuickJsEngine, ScriptEngine, ThreadCpuClock};
 use notcho_test_host::serve;
 use serde_json::{Value as Json, json};
+
+fn clock() -> Arc<dyn Clock> {
+    Arc::new(VirtualClock::new(UNIX_EPOCH))
+}
 
 fn quickjs(logger: Arc<dyn Logger>) -> Box<dyn ScriptEngine> {
     let clock = Arc::new(VirtualClock::new(UNIX_EPOCH));
@@ -50,7 +54,13 @@ fn run_with(
 fn run_text(input: &str, engine: impl FnOnce(Arc<dyn Logger>) -> Box<dyn ScriptEngine>) -> Ran {
     let mut out = Vec::new();
     let mut log = Vec::new();
-    let outcome = serve(Cursor::new(input.to_owned()), &mut out, &mut log, engine);
+    let outcome = serve(
+        Cursor::new(input.to_owned()),
+        &mut out,
+        &mut log,
+        clock(),
+        engine,
+    );
     let out = String::from_utf8(out).expect("UTF-8 out");
     Ran {
         out: out
@@ -164,6 +174,7 @@ fn input_that_is_not_utf8_is_malformed() {
         Cursor::new(vec![0xff, b'\n']),
         &mut out,
         Vec::new(),
+        clock(),
         quickjs,
     );
     assert!(matches!(outcome, Err(WireError::Malformed(_))));
@@ -503,6 +514,7 @@ fn a_read_error_ends_the_input() {
         std::io::BufReader::new(Broken),
         Vec::new(),
         Vec::new(),
+        clock(),
         quickjs,
     );
     assert_eq!(outcome, Ok(()));
@@ -623,4 +635,138 @@ export default {
         ran.out
     );
     assert_eq!(label(&ran.out[3]), "TypeError");
+}
+
+fn command(id: &str, kind: &str, payload: Json) -> Json {
+    json!({ "v": 1, "id": id, "type": kind, "payload": payload })
+}
+
+fn load_declaring(id: &str, plugin: &str, permissions: &[&str], bundle: &str) -> Json {
+    json!({ "v": 1, "id": id, "type": "dev.load", "payload": { "manifest": manifest(plugin, permissions), "bundle": bundle } })
+}
+
+#[test]
+fn set_displays_gives_later_loads_the_first_display() {
+    let display = json!({
+        "id": "external", "bounds": { "x": 0, "y": 0, "width": 1920, "height": 1080 },
+        "scale": 1, "notch": null, "menuBarHeight": 24, "isBuiltin": false,
+    });
+    let bundle = "export default { onLoad(host) { console.log(`${host.display.id} ${host.display.bounds.width}`); } };";
+    let ran = run(&[
+        command("d", "test.setDisplays", json!({ "displays": [display] })),
+        load("a", "dev.notcho.where", bundle),
+    ]);
+    assert_eq!(
+        ran.out[0],
+        json!({ "v": 1, "id": "d", "type": "test.setDisplays", "payload": null })
+    );
+    assert_eq!(
+        ran.of("plugin.log")[0]["payload"]["message"],
+        "external 1920"
+    );
+}
+
+#[test]
+fn set_displays_needs_at_least_one_valid_display() {
+    let ran = run(&[
+        command("d", "test.setDisplays", json!({ "displays": [] })),
+        command(
+            "e",
+            "test.setDisplays",
+            json!({ "displays": [{ "id": "x" }] }),
+        ),
+    ]);
+    assert_eq!(ran.types(), ["error", "error"]);
+    assert_eq!(ran.out[0]["payload"]["code"], "invalid-payload");
+    assert_eq!(ran.out[1]["payload"]["requestId"], "e");
+}
+
+/// Calls `api` from `onLoad`, or from its handler, and logs the error's name.
+fn caller(api: &str, args: &str) -> String {
+    format!(
+        r#"
+let host;
+const call = () => host.call("{api}", {args}).then(() => console.log("ok"), (e) => console.log(`${{e.name}}: ${{e.message}}`));
+export default {{
+  onLoad(h) {{ host = h; host.render({{ revision: 1, slots: {{ expanded: {{ type: "Button", props: {{ label: "go" }}, handlers: {{ onPress: `${{host.generation}}.1` }} }} }} }}); return call(); }},
+  dispatch() {{ call(); return true; }},
+}};
+"#
+    )
+}
+
+fn logged(ran: &Ran) -> Vec<String> {
+    ran.of("plugin.log")
+        .iter()
+        .map(|m| m["payload"]["message"].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[test]
+fn a_call_without_a_grant_is_denied() {
+    let ran = run(&[load_declaring(
+        "a",
+        "dev.notcho.kv",
+        &["storage"],
+        &caller("storage.set", r#"{ key: "k", value: 1 }"#),
+    )]);
+    assert!(
+        logged(&ran)[0].starts_with("PermissionDeniedError"),
+        "{:?}",
+        logged(&ran)
+    );
+}
+
+#[test]
+fn a_granted_call_passes_the_check() {
+    let ran = run(&[
+        command(
+            "g",
+            "test.grant",
+            json!({ "plugin": "dev.notcho.kv", "permissions": ["storage"] }),
+        ),
+        load_declaring(
+            "a",
+            "dev.notcho.kv",
+            &["storage"],
+            &caller("storage.set", r#"{ key: "k", value: 1 }"#),
+        ),
+    ]);
+    assert_eq!(ran.out[0]["type"], "test.grant");
+    assert!(
+        logged(&ran)[0].starts_with("TypeError: storage.set is not available"),
+        "{:?}",
+        logged(&ran)
+    );
+}
+
+#[test]
+fn a_gesture_gated_call_needs_a_handler() {
+    let ran = run(&[
+        command(
+            "g",
+            "test.grant",
+            json!({ "plugin": "dev.notcho.clip", "permissions": ["clipboard.write"] }),
+        ),
+        load_declaring(
+            "a",
+            "dev.notcho.clip",
+            &["clipboard.write"],
+            &caller("clipboard.writeText", r#""hi""#),
+        ),
+        press(Some("p"), 1, "1.1"),
+    ]);
+    let logs = logged(&ran);
+    assert!(logs[0].starts_with("GestureRequiredError"), "{logs:?}");
+    assert!(logs[1].starts_with("TypeError"), "{logs:?}");
+}
+
+#[test]
+fn a_grant_of_the_wrong_shape_is_an_invalid_payload() {
+    let ran = run(&[command(
+        "g",
+        "test.grant",
+        json!({ "plugin": "dev.notcho.kv", "permissions": ["teleport"] }),
+    )]);
+    assert_eq!(ran.out[0]["payload"]["code"], "invalid-payload");
 }

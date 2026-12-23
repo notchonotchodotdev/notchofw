@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "dev.example.greeter",
+  "name": "Greeter",
+  "version": "2.0.0",
+  "category": "ambient",
+  "presentation": "persistent",
+  "engines": { "notcho": "^1.0.0" }
+}

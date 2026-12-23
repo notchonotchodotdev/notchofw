@@ -10,7 +10,9 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
 
+use notcho_core::clock::Clock;
 use notcho_core::log::{Level, Logger, Record};
+use notcho_core::permissions::Permissions;
 use notcho_protocol::bridge::{
     HostError, HostErrorName, LoadInfo, Platform, PluginIdentity, StorageSnapshot,
 };
@@ -68,6 +70,19 @@ struct DevLoad {
     source_map: Option<String>,
 }
 
+/// `test.setDisplays`: the displays, the one plugins are on first.
+#[derive(Deserialize)]
+struct SetDisplays {
+    displays: Vec<DisplayInfo>,
+}
+
+/// `test.grant`: what the user granted a plugin, replacing earlier grants.
+#[derive(Deserialize)]
+struct Grant {
+    plugin: String,
+    permissions: Vec<Permission>,
+}
+
 /// A sandbox job whose answer the session waits for.
 #[derive(Debug)]
 enum Job {
@@ -104,6 +119,7 @@ impl Logger for Forward {
 struct Plugin {
     id: String,
     version: String,
+    declared: Vec<Permission>,
     sandbox: Box<dyn Sandbox>,
     /// The last good tree of each slot it rendered.
     trees: BTreeMap<Slot, Option<Node>>,
@@ -123,6 +139,9 @@ pub struct Session<W, L> {
     log: L,
     inputs: Sender<Input>,
     engine: Box<dyn ScriptEngine>,
+    clock: Arc<dyn Clock>,
+    display: DisplayInfo,
+    permissions: Permissions,
     plugins: BTreeMap<u32, Plugin>,
     generation: u32,
     sequencer: Sequencer,
@@ -137,6 +156,7 @@ impl<W: Write, L: Write> Session<W, L> {
         input: impl BufRead + Send + 'static,
         output: W,
         log: L,
+        clock: Arc<dyn Clock>,
         engine: impl FnOnce(Arc<dyn Logger>) -> Box<dyn ScriptEngine>,
     ) -> Result<(), WireError> {
         let (inputs, received) = mpsc::channel();
@@ -146,6 +166,9 @@ impl<W: Write, L: Write> Session<W, L> {
             log,
             engine: engine(Arc::new(Forward(inputs.clone()))),
             inputs,
+            clock,
+            display: default_display(),
+            permissions: Permissions::default(),
             plugins: BTreeMap::new(),
             generation: 0,
             sequencer: Sequencer::default(),
@@ -227,11 +250,9 @@ impl<W: Write, L: Write> Session<W, L> {
             }
             MessageType::DevLoad => self.load(id.expect("a request has an id"), payload)?,
             MessageType::HostEvent => self.host_event(id, payload)?,
-            MessageType::Test(command) => self.out.failed(
-                "unknown-command",
-                &format!("the test host has no `test.{command}` command"),
-                &id.expect("a request has an id"),
-            ),
+            MessageType::Test(command) => {
+                self.command(&command, &id.expect("a request has an id"), payload)?;
+            }
             // Requests are worked on one at a time, so none is in flight to cancel.
             MessageType::Cancel => {}
             other => {
@@ -241,6 +262,34 @@ impl<W: Write, L: Write> Session<W, L> {
                 )));
             }
         }
+        Ok(())
+    }
+
+    /// A `test.*` command, answered at once.
+    fn command(&mut self, command: &str, id: &str, payload: Json) -> Result<(), WireError> {
+        match command {
+            "setDisplays" => {
+                let SetDisplays { displays } = parse(payload)?;
+                // shortcut: plugins loaded before learn of the change with T-1004 (onDisplayChange).
+                self.display = displays.into_iter().next().ok_or_else(|| {
+                    WireError::InvalidPayload("`displays` needs at least one display".into())
+                })?;
+            }
+            "grant" => {
+                let Grant {
+                    plugin,
+                    permissions,
+                } = parse(payload)?;
+                self.permissions.set_grants(&plugin, permissions);
+            }
+            _ => {
+                let message = format!("the test host has no `test.{command}` command");
+                self.out.failed("unknown-command", &message, id);
+                return Ok(());
+            }
+        }
+        self.out
+            .send(&format!("test.{command}"), Some(id), Json::Null);
         Ok(())
     }
 
@@ -287,7 +336,7 @@ impl<W: Write, L: Write> Session<W, L> {
             generation,
             storage,
             state: PublicState::Compact,
-            display: default_display(),
+            display: self.display.clone(),
         };
         sandbox.on_load(&info, self.answer(generation, Job::OnLoad));
         self.plugins.insert(
@@ -295,6 +344,7 @@ impl<W: Write, L: Write> Session<W, L> {
             Plugin {
                 id: info.plugin.id,
                 version: info.plugin.version,
+                declared: manifest.permissions().to_vec(),
                 sandbox,
                 trees: BTreeMap::new(),
                 sent: 0,
@@ -344,6 +394,9 @@ impl<W: Write, L: Write> Session<W, L> {
             ));
             return None;
         };
+        // A handler running is a user gesture (spec §10.3).
+        self.permissions
+            .user_gesture(&plugin.id, self.clock.monotonic());
         let event = serde_json::to_value(&event).expect("a UI event is JSON");
         plugin.sandbox.call(
             "dispatch".to_owned(),
@@ -375,11 +428,15 @@ impl<W: Write, L: Write> Session<W, L> {
         match message {
             Outbound::Render(frame) => self.render(generation, &frame),
             Outbound::Call { id, api, .. } => {
-                // shortcut: no services yet (M9); every call is refused until mocks (T-1005) and the core's services land.
-                let refused = HostError {
+                let now = self.clock.monotonic();
+                let checked = self
+                    .permissions
+                    .check(&plugin.id, &plugin.declared, api, now);
+                // shortcut: no services yet (M9); a call that passes the check is refused until mocks (T-1005) and the core's services land.
+                let refused = checked.err().unwrap_or_else(|| HostError {
                     name: HostErrorName::TypeError,
                     message: format!("{} is not available in the test host yet", api.name()),
-                };
+                });
                 plugin.sandbox.reply(id, Err(refused));
             }
             Outbound::Failed(error) => self.plugin_error(generation, &error),

@@ -1,0 +1,155 @@
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { render } from "../src/render.ts";
+import { answerAll, FakeProcess, fakePorts } from "./fakes.ts";
+
+const manifest = (id: string, permissions: string[] = []) =>
+  JSON.stringify({
+    schemaVersion: 1,
+    id,
+    name: "P",
+    version: "1.0.0",
+    category: "widget",
+    presentation: "on-demand",
+    engines: { notcho: "^1.0.0" },
+    permissions,
+  });
+
+const project = "/work/my plugin";
+const other = "/work/other plugin";
+const files = {
+  [join(project, "notcho.json")]: manifest("dev.example.one", ["storage"]),
+  [join(project, "src", "index.tsx")]: "",
+  [join(other, "notcho.json")]: manifest("dev.example.two"),
+  [join(other, "src", "index.ts")]: "",
+};
+
+const types = (host: FakeProcess) => host.sent.map((m) => m.type);
+
+describe("render", () => {
+  it("builds the plugin, starts the test host and loads it", async () => {
+    const host = new FakeProcess();
+    const { ports, runs, spawned } = fakePorts(files, host);
+    const rendered = await render(project, {}, ports);
+    expect(runs).toEqual([
+      { command: "bun", args: ["build", join(project, "src", "index.tsx"), "--target", "browser", "--format", "esm"], cwd: project },
+    ]);
+    expect(spawned).toEqual([{ command: "notcho-test-host", args: [] }]);
+    expect(types(host)).toEqual(["hello", "test.grant", "dev.load"]);
+    expect(host.sent[0]?.payload).toEqual({ versions: [1] });
+    expect(host.sent[1]?.payload).toEqual({ plugin: "dev.example.one", permissions: ["storage"] });
+    expect(host.sent[2]?.payload).toEqual({
+      manifest: JSON.parse(files[join(project, "notcho.json")] as string),
+      bundle: `// bundle of ${join(project, "src", "index.tsx")}`,
+    });
+    expect(rendered.plugins).toEqual(["dev.example.one"]);
+    await rendered.unmount();
+    expect(host.closed).toBe(true);
+  });
+
+  it("runs the test host NOTCHO_TEST_HOST names", async () => {
+    const host = new FakeProcess();
+    const { ports, spawned } = fakePorts(files, host);
+    ports.env.NOTCHO_TEST_HOST = "/opt/my tools/notcho-test-host";
+    await render(project, {}, ports);
+    expect(spawned[0]?.command).toBe("/opt/my tools/notcho-test-host");
+  });
+
+  it("loads several plugins in order", async () => {
+    const host = new FakeProcess();
+    const { ports } = fakePorts(files, host);
+    const rendered = await render([project, other], {}, ports);
+    expect(types(host)).toEqual(["hello", "test.grant", "dev.load", "test.grant", "dev.load"]);
+    expect(host.sent[3]?.payload).toEqual({ plugin: "dev.example.two", permissions: [] });
+    expect(rendered.plugins).toEqual(["dev.example.one", "dev.example.two"]);
+  });
+
+  it("puts plugins on the display given", async () => {
+    const host = new FakeProcess();
+    const { ports } = fakePorts(files, host);
+    const display = {
+      id: "ext",
+      bounds: { x: 0, y: 0, width: 1920, height: 1080 },
+      scale: 1,
+      notch: null,
+      menuBarHeight: 24,
+      isBuiltin: false,
+    };
+    await render(project, { display }, ports);
+    expect(host.sent[1]).toMatchObject({ type: "test.setDisplays", payload: { displays: [display] } });
+  });
+
+  it("grants what the options name instead of what the manifest declares", async () => {
+    const host = new FakeProcess();
+    const { ports } = fakePorts(files, host);
+    await render([project, other], { permissions: { "dev.example.one": [] } }, ports);
+    expect(host.sent[1]?.payload).toEqual({ plugin: "dev.example.one", permissions: [] });
+    expect(host.sent[3]?.payload).toEqual({ plugin: "dev.example.two", permissions: [] });
+  });
+
+  it("grants nothing to a plugin whose manifest declares nothing", async () => {
+    const host = new FakeProcess();
+    const bare = JSON.stringify({ ...JSON.parse(manifest("dev.example.one")), permissions: undefined });
+    const { ports } = fakePorts({ ...files, [join(project, "notcho.json")]: bare }, host);
+    await render(project, {}, ports);
+    expect(host.sent[1]?.payload).toEqual({ plugin: "dev.example.one", permissions: [] });
+  });
+
+  it("shows a build error with bun's source location and starts no host", async () => {
+    const host = new FakeProcess();
+    const failed = { code: 1, stdout: "", stderr: `error: Unexpected ;\n    at ${project}/src/index.tsx:1:11\n` };
+    const { ports, spawned } = fakePorts(files, host, () => Promise.resolve(failed));
+    await expect(render(project, {}, ports)).rejects.toThrow(
+      `Building ${project} failed:\nerror: Unexpected ;\n    at ${project}/src/index.tsx:1:11`,
+    );
+    expect(spawned).toEqual([]);
+  });
+
+  it("falls back to stdout when a failed build printed nothing on stderr", async () => {
+    const { ports } = fakePorts(files, new FakeProcess(), () => Promise.resolve({ code: 1, stdout: "bad\n", stderr: "" }));
+    await expect(render(project, {}, ports)).rejects.toThrow("failed:\nbad");
+  });
+
+  it("refuses a folder without a notcho.json", async () => {
+    const { ports } = fakePorts({}, new FakeProcess());
+    await expect(render("/nowhere", {}, ports)).rejects.toThrow(`No notcho.json in /nowhere`);
+  });
+
+  it("refuses a notcho.json that isn't JSON", async () => {
+    const { ports } = fakePorts({ [join(project, "notcho.json")]: "{" }, new FakeProcess());
+    await expect(render(project, {}, ports)).rejects.toThrow(`${join(project, "notcho.json")} is not valid JSON`);
+  });
+
+  it("refuses a project without an entry point", async () => {
+    const { ports } = fakePorts({ [join(project, "notcho.json")]: manifest("dev.example.one") }, new FakeProcess());
+    await expect(render(project, {}, ports)).rejects.toThrow("no entry point: src/index.tsx, src/index.ts, src/index.jsx or src/index.js");
+  });
+
+  it("fails with the plugin's error when its load fails, and stops the host", async () => {
+    const host = new FakeProcess((message, h) => {
+      if (message.type !== "dev.load") return answerAll(message, h);
+      h.write({ v: 1, type: "plugin.error", payload: { plugin: "dev.example.one", message: "Error: boom" } });
+      h.write({ v: 1, type: "error", payload: { code: "load-failed", message: "Error: boom", requestId: message.id } });
+    });
+    const { ports } = fakePorts(files, host);
+    await expect(render(project, {}, ports)).rejects.toThrow("dev.example.one failed to load: load-failed: Error: boom");
+    expect(host.closed).toBe(true);
+  });
+
+  it("keeps what the plugins render, report and log", async () => {
+    const frame = { seq: 1, plugin: "dev.example.one", revision: 1, slots: { expanded: null } };
+    const host = new FakeProcess((message, h) => {
+      if (message.type === "dev.load") {
+        h.write({ v: 1, type: "render.frame", payload: frame });
+        h.write({ v: 1, type: "plugin.log", payload: { plugin: "dev.example.one", level: "warn", message: "w" } });
+        h.write({ v: 1, type: "plugin.error", payload: { plugin: "dev.example.one", message: "e" } });
+      }
+      answerAll(message, h);
+    });
+    const { ports } = fakePorts(files, host);
+    const rendered = await render(project, {}, ports);
+    expect(rendered.frames).toEqual([frame]);
+    expect(rendered.logs).toEqual([{ plugin: "dev.example.one", level: "warn", message: "w" }]);
+    expect(rendered.errors).toEqual([{ plugin: "dev.example.one", message: "e" }]);
+  });
+});
