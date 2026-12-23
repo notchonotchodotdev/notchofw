@@ -3,8 +3,9 @@
 
 mod common;
 
-use common::{call, load, threw, without_cpu_limit};
+use common::{call, call_with, load, load_of, start_loading, threw, without_cpu_limit};
 use notcho_sandbox::JobError;
+use serde_json::json;
 
 fn load_quickjs(bundle: &str) -> Result<(), JobError> {
     load(&without_cpu_limit(), bundle).1
@@ -165,4 +166,29 @@ fn moderate_recursion_is_fine() {
         ),
         Ok(())
     );
+}
+
+#[test]
+fn native_code_called_at_the_deepest_js_frame_has_room() {
+    // Each level does its native work after the deeper call overflowed; work that overflows
+    // throws to the level above, which tries again. So it runs as deep as the JS limit allows, and
+    // the Rust it calls (bridge, serde_json, source map, logger) lives on the thread's headroom.
+    let mut load = load_of(
+        "let host;
+         const nested = (n) => (n === 0 ? 0 : [nested(n - 1)]);
+         const work = () => {
+           host.render(nested(120));
+           host.call('notch.setActive', nested(120));
+           console.error(new Error('deep'));
+           structuredClone(nested(120));
+         };
+         const deep = (n) => { try { return deep(n + 1); } catch { work(); return n; } };
+         export default { onLoad(h) { host = h; }, run() { return deep(0) > 100; } };",
+        &[],
+    );
+    load.source_map = Some(r#"{"version":3,"sources":["a.ts"],"mappings":"AAAA"}"#.to_owned());
+    let (plugin, loaded, _sent) = start_loading(&without_cpu_limit(), load);
+    assert_eq!(loaded, Ok(()));
+    assert_eq!(call(&*plugin, "onLoad"), Ok(()));
+    assert_eq!(call_with(&*plugin, "run", vec![]), Ok(json!(true)));
 }
