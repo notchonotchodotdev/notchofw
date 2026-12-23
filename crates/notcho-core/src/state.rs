@@ -3,6 +3,7 @@
 //! or display; whoever drives it arms the timers and feeds their expiry back as events.
 
 mod machine;
+mod spring;
 
 use std::time::Duration;
 
@@ -11,6 +12,7 @@ use notcho_protocol::frame::{Animation, Spring};
 use notcho_protocol::state::{NotchState, OpenedBy};
 
 pub use machine::Machine;
+pub use spring::{SETTLE_THRESHOLD, settle_time};
 
 /// The machine's state: the notch state hosts see, plus what the machine remembers about input.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -95,8 +97,8 @@ impl Default for Context<'_> {
 /// as it is and has no effects.
 #[must_use]
 pub fn transition(notch: Notch, event: &Event, context: &Context) -> (Notch, Vec<Effect>) {
-    use NotchState::{Idle, Peek};
-    use PointerKind::{Click, Enter, Exit};
+    use NotchState::{Collapsing, Expanded, Expanding, Idle, Peek};
+    use PointerKind::{Click, ClickOutside, Enter, Exit};
 
     let mut next = notch;
     match event {
@@ -104,7 +106,9 @@ pub fn transition(notch: Notch, event: &Event, context: &Context) -> (Notch, Vec
         Event::Pointer(Exit) => next.pointer_inside = false,
         _ => {}
     }
-    let present = Effect::Present(animation(context));
+    let (animation, settles_in) = motion(context);
+    let present = Effect::Present(animation);
+    let settle = Effect::Start(Timer::Settle, settles_in);
     let (state, effects) = match (notch.state, event) {
         (Idle, Event::Pointer(Enter)) => (
             Peek,
@@ -112,10 +116,22 @@ pub fn transition(notch: Notch, event: &Event, context: &Context) -> (Notch, Vec
         ),
         (Peek, Event::Pointer(Exit)) => (Idle, vec![Effect::Cancel(Timer::Hover), present]),
         (Peek, Event::Elapsed(Timer::Hover)) if context.has_pages => {
-            (expanding(false), vec![present])
+            (expanding(false), vec![settle, present])
         }
-        (Peek, Event::Pointer(Click(_))) if context.has_pages => {
-            (expanding(true), vec![Effect::Cancel(Timer::Hover), present])
+        (Peek, Event::Pointer(Click(_))) if context.has_pages => (
+            expanding(true),
+            vec![Effect::Cancel(Timer::Hover), settle, present],
+        ),
+        (Collapsing, Event::Pointer(Enter)) => (expanding(false), vec![settle, present]),
+        (Expanding { .. } | Expanded { .. }, Event::Pointer(ClickOutside)) => {
+            (Collapsing, vec![settle, present])
+        }
+        (Expanding { opened_by, focused }, Event::Elapsed(Timer::Settle)) => (
+            Expanded { opened_by, focused },
+            vec![Effect::Present(Animation::None)],
+        ),
+        (Collapsing, Event::Elapsed(Timer::Settle)) => {
+            (Idle, vec![Effect::Present(Animation::None)])
         }
         _ => return (next, Vec::new()),
     };
@@ -131,11 +147,19 @@ fn expanding(focused: bool) -> NotchState {
     }
 }
 
-/// How hosts move between states (§8.2).
-fn animation(context: &Context) -> Animation {
+/// How hosts move to a new state and when that animation ends (§8.2): a spring and its settle
+/// time, or under Reduce Motion a cross-fade.
+fn motion(context: &Context) -> (Animation, Duration) {
     if context.reduce_motion {
-        Animation::CrossFade
+        (Animation::CrossFade, CROSS_FADE)
     } else {
-        Animation::Spring(context.spring)
+        let spring = context.spring;
+        (
+            Animation::Spring(spring),
+            settle_time(spring.response(), spring.damping_fraction()),
+        )
     }
 }
+
+/// The Reduce Motion cross-fade's length (§8.2).
+const CROSS_FADE: Duration = Duration::from_millis(150);

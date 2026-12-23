@@ -40,14 +40,15 @@ impl Rig {
             .handle(&Event::Pointer(kind), &self.context, &self.timers)
     }
 
-    /// Lets `by` pass, then fires every due timer, as the actor does.
-    fn advance(&mut self, by: Duration) {
+    /// Lets `by` pass, then fires every due timer, as the actor does. Returns how many fired.
+    fn advance(&mut self, by: Duration) -> usize {
         self.clock.advance(by);
         let mut due = Vec::new();
         self.timers.fire_due(&mut |id| due.push(id));
-        for id in due {
-            self.machine.fire(id, &self.context, &self.timers);
+        for id in &due {
+            self.machine.fire(*id, &self.context, &self.timers);
         }
+        due.len()
     }
 
     fn state(&self) -> NotchState {
@@ -122,4 +123,39 @@ fn a_timer_the_machine_did_not_arm_is_ignored() {
     let stranger = rig.timers.set_timeout(Duration::ZERO);
     assert_eq!(rig.machine.fire(stranger, &rig.context, &rig.timers), None);
     assert_eq!(rig.state(), NotchState::Idle);
+}
+
+#[test]
+fn reversing_ten_times_leaks_no_timers() {
+    let mut rig = Rig::new();
+    rig.send(PointerKind::Enter);
+    rig.advance(HOVER);
+    for _ in 0..10 {
+        rig.send(PointerKind::Exit);
+        rig.send(PointerKind::ClickOutside);
+        assert_eq!(rig.state(), NotchState::Collapsing);
+        rig.send(PointerKind::Enter);
+        assert_eq!(rig.state(), EXPANDING);
+        rig.advance(Duration::from_millis(10));
+    }
+    assert_eq!(
+        rig.advance(Duration::from_secs(1)),
+        1,
+        "only the last settle timer runs"
+    );
+    assert!(matches!(rig.state(), NotchState::Expanded { .. }));
+    assert_eq!(rig.timers.next_deadline(), None);
+}
+
+#[test]
+fn a_collapse_settles_back_to_idle() {
+    let mut rig = Rig::new();
+    rig.send(PointerKind::Enter);
+    rig.advance(HOVER);
+    rig.advance(Duration::from_secs(1));
+    rig.send(PointerKind::Exit);
+    rig.send(PointerKind::ClickOutside);
+    rig.advance(Duration::from_secs(1));
+    assert_eq!(rig.state(), NotchState::Idle);
+    assert_eq!(rig.timers.next_deadline(), None);
 }

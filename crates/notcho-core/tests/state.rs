@@ -1,6 +1,6 @@
 //! Notch state machine (spec §8): the pure transition function, tested without a clock or display.
 
-use notcho_core::state::{Context, Effect, Event, Notch, Timer, transition};
+use notcho_core::state::{Context, Effect, Event, Notch, Timer, settle_time, transition};
 use std::time::Duration;
 
 use notcho_protocol::event::{Key, PointerKind};
@@ -62,15 +62,20 @@ fn all_events() -> Vec<Event> {
 
 /// The (state, event) pairs §8.3 gives a transition. Each is tested on its own below.
 fn listed(notch: Notch, event: &Event) -> bool {
-    use NotchState::{Idle, Peek};
+    use NotchState::{Collapsing, Expanded, Expanding, Idle, Peek};
     matches!(
         (notch.state, event),
-        (Idle, Event::Pointer(PointerKind::Enter))
+        (Idle | Collapsing, Event::Pointer(PointerKind::Enter))
             | (
                 Peek,
                 Event::Pointer(PointerKind::Exit | PointerKind::Click(_))
             )
             | (Peek, Event::Elapsed(Timer::Hover))
+            | (Expanding { .. } | Collapsing, Event::Elapsed(Timer::Settle))
+            | (
+                Expanding { .. } | Expanded { .. },
+                Event::Pointer(PointerKind::ClickOutside)
+            )
     )
 }
 
@@ -113,6 +118,15 @@ fn at(state: NotchState, pointer_inside: bool) -> Notch {
 
 fn spring() -> Effect {
     Effect::Present(Animation::Spring(Spring::default()))
+}
+
+/// Starts `AnimationSettled` for the default spring.
+fn settle() -> Effect {
+    let spring = Spring::default();
+    Effect::Start(
+        Timer::Settle,
+        settle_time(spring.response(), spring.damping_fraction()),
+    )
 }
 
 fn click() -> Event {
@@ -169,15 +183,14 @@ fn the_hover_delay_expands_without_taking_focus() {
         &context(),
     );
     assert_eq!(next, at(USER_HOVER, true));
-    assert!(effects.contains(&spring()), "{effects:?}");
+    assert_eq!(effects, [settle(), spring()]);
 }
 
 #[test]
 fn a_click_during_peek_before_the_delay_expands_with_focus_and_cancels_the_delay() {
     let (next, effects) = transition(at(NotchState::Peek, true), &click(), &context());
     assert_eq!(next, at(USER_CLICK, true));
-    assert_eq!(effects.first(), Some(&Effect::Cancel(Timer::Hover)));
-    assert!(effects.contains(&spring()), "{effects:?}");
+    assert_eq!(effects, [Effect::Cancel(Timer::Hover), settle(), spring()]);
 }
 
 #[test]
@@ -206,6 +219,99 @@ fn reduce_motion_cross_fades_instead_of_springing() {
     );
     assert!(
         effects.contains(&Effect::Present(Animation::CrossFade)),
+        "{effects:?}"
+    );
+}
+
+// ---- Expanding and Collapsing (T-403) -----------------------------------------------------------
+
+fn all_expanding() -> Vec<(OpenedBy, bool)> {
+    [OpenedBy::User, OpenedBy::Alert]
+        .into_iter()
+        .flat_map(|opened_by| [(opened_by, false), (opened_by, true)])
+        .collect()
+}
+
+#[test]
+fn expanding_settles_into_expanded_as_it_was_opened() {
+    for (opened_by, focused) in all_expanding() {
+        let (next, effects) = transition(
+            at(NotchState::Expanding { opened_by, focused }, true),
+            &Event::Elapsed(Timer::Settle),
+            &context(),
+        );
+        assert_eq!(next, at(NotchState::Expanded { opened_by, focused }, true));
+        assert_eq!(effects, [Effect::Present(Animation::None)]);
+    }
+}
+
+#[test]
+fn collapsing_settles_into_idle() {
+    let (next, effects) = transition(
+        at(NotchState::Collapsing, false),
+        &Event::Elapsed(Timer::Settle),
+        &context(),
+    );
+    assert_eq!(next, at(NotchState::Idle, false));
+    assert_eq!(effects, [Effect::Present(Animation::None)]);
+}
+
+#[test]
+fn a_click_outside_collapses_while_expanding_or_expanded() {
+    for (opened_by, focused) in all_expanding() {
+        for state in [
+            NotchState::Expanding { opened_by, focused },
+            NotchState::Expanded { opened_by, focused },
+        ] {
+            let (next, effects) = transition(
+                at(state, false),
+                &Event::Pointer(PointerKind::ClickOutside),
+                &context(),
+            );
+            assert_eq!(next, at(NotchState::Collapsing, false), "{state:?}");
+            assert_eq!(effects, [settle(), spring()], "{state:?}");
+        }
+    }
+}
+
+#[test]
+fn entering_while_collapsing_reverses_into_a_user_expansion() {
+    let (next, effects) = transition(
+        at(NotchState::Collapsing, false),
+        &Event::Pointer(PointerKind::Enter),
+        &context(),
+    );
+    assert_eq!(next, at(USER_HOVER, true));
+    assert_eq!(effects, [settle(), spring()]);
+}
+
+#[test]
+fn reduce_motion_settles_after_a_150_ms_fade() {
+    let context = Context {
+        reduce_motion: true,
+        ..context()
+    };
+    let (_, effects) = transition(at(NotchState::Peek, true), &click(), &context);
+    assert_eq!(
+        effects,
+        [
+            Effect::Cancel(Timer::Hover),
+            Effect::Start(Timer::Settle, Duration::from_millis(150)),
+            Effect::Present(Animation::CrossFade),
+        ]
+    );
+}
+
+#[test]
+fn the_settle_time_follows_the_configured_spring() {
+    let spring = Spring::new(0.9, 0.6);
+    let context = Context {
+        spring,
+        ..context()
+    };
+    let (_, effects) = transition(at(NotchState::Peek, true), &click(), &context);
+    assert!(
+        effects.contains(&Effect::Start(Timer::Settle, settle_time(0.9, 0.6))),
         "{effects:?}"
     );
 }

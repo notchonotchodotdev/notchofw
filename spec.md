@@ -314,7 +314,8 @@ Every state also carries `openedBy: user | alert` when expanding or expanded.
 
 - `hoverDelay` 150 ms, `collapseDelay` 400 ms, both configurable.
 - Animations use springs (`response`, `dampingFraction`). The core computes each spring's settle time and schedules `AnimationSettled` itself. It needs no callback from the host. Hosts retarget springs from their current presentation value, so interruptions look continuous.
-- Reduce Motion: springs are replaced by a 150 ms cross-fade.
+- Settle time (`settle_time`): when the spring, released at rest, last strays more than 0.1 % of its travel from the target, with ω = 2π / `response` and ζ = `dampingFraction`. It is an upper bound: the decay envelope e^(−ζωt) / √(1 − ζ²) for ζ < 1, the exact (1 + ωt)·e^(−ωt) for ζ = 1, and the slow mode for ζ > 1. The default spring settles in about 0.55 s. A reversal mid-animation restarts the settle timer with the full settle time. On settling, hosts get the end state with no animation.
+- Reduce Motion: springs are replaced by a 150 ms cross-fade, which settles after those 150 ms.
 - The state machine uses the **monotonic** clock. `Date.now()` in plugins and `DateText` use the **wall** clock.
 - The monotonic clock counts time asleep (`mach_continuous_time` on macOS). The actor's timed wait only wakes the core: deadlines are kept in monotonic time, and on did-wake every deadline that has passed fires once, in deadline order ([ADR 0004](docs/adr/0004-timers-across-sleep-and-app-nap.md)).
 
