@@ -40,7 +40,7 @@ describe("renderSlot", () => {
   });
 
   it("leaves out undefined props and an empty children list", () => {
-    expect(render(<Stack spacing={undefined}>{[]}</Stack>)).toStrictEqual({ type: "Stack", props: {} });
+    expect(render(jsx(Stack, { spacing: undefined, children: [] }))).toStrictEqual({ type: "Stack", props: {} });
   });
 
   it("moves function props into handlers, by id", () => {
@@ -77,30 +77,21 @@ describe("renderSlot", () => {
     expect(render(<Text>{null}</Text>)).toEqual({ type: "Text", props: {} });
   });
 
+  // Calls through `jsx` bypass the prop types, as untyped JavaScript plugins do.
   it("rejects a number as a child of Text with a hint", () => {
-    expect(() => render(<Text>{5}</Text>)).toThrow("<Text> got the number 5 as a child. Write {String(5)}, or format it first.");
+    expect(() => render(jsx(Text, { children: 5 }))).toThrow("<Text> got the number 5 as a child. Write {String(5)}, or format it first.");
   });
 
   it("rejects Text with both a value and children", () => {
-    expect(() => render(<Text value="a">b</Text>)).toThrow("<Text> takes its text as value or as children, not both.");
+    expect(() => render(jsx(Text, { value: "a", children: "b" }))).toThrow("<Text> takes its text as value or as children, not both.");
   });
 
   it("rejects an element inside Text", () => {
-    expect(() =>
-      render(
-        <Text>
-          <Icon name="x" />
-        </Text>,
-      ),
-    ).toThrow("<Text> takes only text, but got <Icon>. Put them side by side in a <Stack>.");
+    expect(() => render(jsx(Text, { children: <Icon name="x" /> }))).toThrow(
+      "<Text> takes only text, but got <Icon>. Put them side by side in a <Stack>.",
+    );
     const Label = () => <Icon name="x" />;
-    expect(() =>
-      render(
-        <Text>
-          <Label />
-        </Text>,
-      ),
-    ).toThrow("but got <Label>");
+    expect(() => render(jsx(Text, { children: <Label /> }))).toThrow("but got <Label>");
   });
 
   it("rejects text outside Text", () => {

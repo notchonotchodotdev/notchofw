@@ -680,6 +680,7 @@ The SDK runtime is bundled into each plugin. `notcho build` writes the SDK versi
 Plugins use the automatic JSX runtime (`jsxImportSource: "@notcho/sdk"`). JSX builds elements; rendering a slot turns them into its §10.1 tree:
 
 - Built-in components (`Stack`, `Text`, …) are string tags typed through `JSX.IntrinsicElements`. Plugin components are functions and are expanded; fragments add no node.
+- Each built-in component's JSX props are its generated wire props (§10.4) plus its children and handlers: only `Stack`, `Overlay` and `List` take children, `Text` takes a `value` or string children (not both), and handlers are typed by their value (§10.3). A `Button` needs a `label` or an `icon`; an icon-only `Button` needs an `accessibilityLabel`. These are compile-time checks; the core still validates every tree (§10.2).
 - `null`, `undefined` and booleans render nothing; nested arrays are flattened. Props that are `undefined` are left out.
 - Function-valued props become the node's `handlers`, by id (§10.3).
 - String children of `Text` become its `value`, joined. A number child of `Text` is an error with a hint (`{String(n)}`), since numbers are formatted on purpose, not by accident. Text anywhere else is an error naming the component it was in.

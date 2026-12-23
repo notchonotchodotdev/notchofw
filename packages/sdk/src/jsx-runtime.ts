@@ -1,3 +1,4 @@
+import type { ComponentPropsMap } from "./components.ts";
 import type { Child, ComponentType, Element as SdkElement } from "./element.ts";
 
 export { Fragment, jsx, jsx as jsxDEV, jsxs } from "./element.ts";
@@ -13,5 +14,5 @@ export declare namespace JSX {
   interface ElementChildrenAttribute {
     children: unknown;
   }
-  type IntrinsicElements = { [K in ComponentType]: Record<string, unknown> & { children?: Child } };
+  interface IntrinsicElements extends ComponentPropsMap {}
 }

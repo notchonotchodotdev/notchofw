@@ -1,3 +1,53 @@
+import type { Child, ComponentType } from "./element.ts";
+import type {
+  ButtonProps,
+  DateTextProps,
+  IconName,
+  IconProps,
+  ImageProps,
+  OverlayProps,
+  PlainProps,
+  ProgressBarProps,
+  ProgressRingProps,
+  SliderProps,
+  SpacerProps,
+  StackProps,
+  TextFieldProps,
+  TextProps,
+  ToggleProps,
+} from "./protocol.ts";
+
+/** Text a `Text` takes as children: strings only, so numbers are formatted on purpose (§11.8). */
+export type TextChild = string | boolean | null | undefined | readonly TextChild[];
+
+type Container = { children?: Child };
+type Leaf = { children?: never };
+
+// A button needs a label, an icon or both; an icon-only button needs an accessibility label (§10.5, §19).
+type ButtonContent = { label: string } | { label?: never; icon: IconName; accessibilityLabel: string };
+
+/** The JSX props of each built-in component: its generated wire props, plus children and handlers (§10.5). */
+export interface ComponentPropsMap {
+  Stack: StackProps & Container;
+  Overlay: OverlayProps & Container;
+  Spacer: SpacerProps & Leaf;
+  Divider: PlainProps & Leaf;
+  Text: Omit<TextProps, "value"> & ({ value: string; children?: never } | { value?: never; children: TextChild });
+  DateText: DateTextProps & Leaf;
+  Icon: IconProps & Leaf;
+  Image: ImageProps & Leaf;
+  Button: ButtonProps & ButtonContent & Leaf & { onPress?: () => void };
+  Toggle: ToggleProps & Leaf & { onChange?: (value: boolean) => void };
+  Slider: SliderProps & Leaf & { onChange?: (value: number) => void; onCommit?: (value: number) => void };
+  ProgressBar: ProgressBarProps & Leaf;
+  ProgressRing: ProgressRingProps & Leaf;
+  TextField: TextFieldProps & Leaf & { onChange?: (value: string) => void; onSubmit?: (value: string) => void };
+  List: PlainProps & Container;
+}
+
+/** The JSX props of the built-in component `T`. */
+export type ComponentProps<T extends ComponentType> = ComponentPropsMap[T];
+
 // Built-in components (§10.5). Each is its own name: JSX looks its props up in `JSX.IntrinsicElements`.
 export const Stack = "Stack";
 export const Overlay = "Overlay";
