@@ -692,7 +692,7 @@ Where the web throws a `DOMException` (`InvalidCharacterError`, `DataCloneError`
 
 Not available in 1.0: `Intl` (use `DateText` or the SDK's `format` helpers, which are locale-aware via the host), DOM, Node or Bun APIs, `eval`, `new Function`, dynamic `import`.
 
-The SDK ships a `lib` declaration file that matches these globals exactly. Templates use it, so unavailable APIs fail at compile time, not at runtime.
+The SDK ships a `lib` declaration file, `@notcho/sdk/sandbox`, that matches these globals exactly; a test fails when it and the sandbox's allowed globals drift apart. Templates compile with `"lib": ["ES2023"], "types": []` plus that file, so unavailable APIs fail at compile time, not at runtime.
 
 ### 11.7 SDK ABI
 

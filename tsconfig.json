@@ -23,5 +23,5 @@
     "vitest*.config.ts",
     "crates/**/generated/**/*.ts"
   ],
-  "exclude": ["**/node_modules", "**/.fixtures-tmp"]
+  "exclude": ["**/node_modules", "**/.fixtures-tmp", "packages/sdk/sandbox.d.ts"]
 }
