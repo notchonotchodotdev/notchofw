@@ -2,3 +2,4 @@
 export * from "./components.ts";
 export { type Child, type Element, Fragment, type FunctionComponent } from "./element.ts";
 export * from "./hooks.ts";
+export * from "./stores.ts";

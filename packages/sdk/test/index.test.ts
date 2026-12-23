@@ -1,7 +1,7 @@
 import * as sdk from "@notcho/sdk";
 import { expect, it } from "vitest";
 
-it("exports the components, Fragment and hooks from the package root", () => {
+it("exports the components, Fragment, hooks and stores from the package root", () => {
   expect(Object.keys(sdk).sort()).toEqual(
     [
       "Button",
@@ -20,11 +20,13 @@ it("exports the components, Fragment and hooks from the package root", () => {
       "Text",
       "TextField",
       "Toggle",
+      "store",
       "useCallback",
       "useEffect",
       "useMemo",
       "useRef",
       "useState",
+      "useStore",
     ].sort(),
   );
 });

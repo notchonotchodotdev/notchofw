@@ -656,7 +656,7 @@ Errors:
 ### 11.4 State
 
 - Hooks: `useState`, `useEffect` (with cleanup), `useRef`, `useMemo`, `useCallback`. Same rules as React; the Biome rules-of-hooks lint is on in templates.
-- Stores: `store(initial, { key? })` with `.get()`, `.set(value | fn)`, `.subscribe()`, and `useStore(s)`. A `key` lets hot reload keep the value.
+- Stores: `store(initial, { key? })` with `.get()`, `.set(value | fn)`, `.subscribe()`, and `useStore(s)`. A `key` lets hot reload keep the value; two stores with the same key are an error. Setting the same value (`Object.is`) notifies no one; a set notifies everyone subscribed when it began, once, even if one unsubscribes another meanwhile.
 - `persistedStore(key, initial)` saves to `storage` (requires `storage`).
 
 ### 11.5 Storage semantics
