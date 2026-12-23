@@ -5,6 +5,7 @@ export const state: StateFrame = {
   "animation": {
     "type": "none"
   },
+  "appearance": {},
   "display": "37D8832A-2D66-02CA-B9F7-8F30A301B230",
   "frame": {
     "height": 32.0,

@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, HashMap};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::bridge::NotchAppearance;
 use crate::geometry::{DisplayId, Rect};
 use crate::state::NotchState;
 use crate::tree::{self, Mode, Node, Slot, TreeError, error};
@@ -181,6 +182,9 @@ pub struct StateFrame {
     /// The shape's frame in global coordinates.
     pub frame: Rect,
     pub animation: Animation,
+    /// The look to draw and hit-test the shape with (§9.1), resolved and clamped by the core:
+    /// every field is set, except `border` and `shadow` when there is none.
+    pub appearance: NotchAppearance,
 }
 
 /// A plugin's trees by slot (`HostPort::render`). A slot left out is unchanged; `None` empties it.

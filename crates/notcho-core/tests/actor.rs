@@ -399,6 +399,7 @@ fn every_call() -> Vec<HostCall> {
             display: DisplayId::new("a").unwrap(),
             frame: Rect::new(0.0, 0.0, 10.0, 10.0).unwrap(),
             animation: Animation::None,
+            appearance: notcho_protocol::bridge::NotchAppearance::default(),
         }),
         Render(RenderFrame {
             seq: Seq::new(2),

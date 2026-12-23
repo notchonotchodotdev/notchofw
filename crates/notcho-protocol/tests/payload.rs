@@ -5,7 +5,8 @@
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 
-use notcho_protocol::component::HandlerId;
+use notcho_protocol::bridge::{NotchAppearance, Shadow};
+use notcho_protocol::component::{Color, HandlerId};
 use notcho_protocol::event::{
     Appearance, HostEvent, Key, KeyEvent, Modifiers, PointerEvent, PointerKind, RequestId,
     SystemEvent, UiEvent, UiValue,
@@ -363,6 +364,7 @@ fn every_state_frame_round_trips() {
                 display: id(),
                 frame: Rect::new(656.0, 0.0, 200.0, 32.0).unwrap(),
                 animation,
+                appearance: NotchAppearance::default(),
             });
         }
     }
@@ -379,6 +381,14 @@ fn a_state_frame_is_plain_json() {
         display: id(),
         frame: Rect::new(656.0, 0.0, 200.0, 32.0).unwrap(),
         animation: Animation::Spring(Spring::default()),
+        appearance: NotchAppearance {
+            background: Some(Color::Hex("#000000".into())),
+            shadow: Some(Shadow {
+                radius: 8.0,
+                opacity: 0.5,
+            }),
+            ..NotchAppearance::default()
+        },
     };
     assert_eq!(
         to_value(&frame).unwrap(),
@@ -388,6 +398,7 @@ fn a_state_frame_is_plain_json() {
             "display": "main",
             "frame": { "x": 656.0, "y": 0.0, "width": 200.0, "height": 32.0 },
             "animation": { "type": "spring", "value": { "response": 0.38, "dampingFraction": 0.82 } },
+            "appearance": { "background": "#000000", "shadow": { "radius": 8.0, "opacity": 0.5 } },
         })
     );
 }

@@ -21,6 +21,7 @@ fn state_frame() -> StateFrame {
         display: DisplayId::new("built-in").unwrap(),
         frame: Rect::new(10.0, 0.0, 200.0, 32.0).unwrap(),
         animation: Animation::None,
+        appearance: notcho_protocol::bridge::NotchAppearance::default(),
     }
 }
 

@@ -682,7 +682,7 @@ fn expanded_radii_are_clamped_to_0_to_60_and_half_the_panel_height() {
 }
 
 #[test]
-fn a_border_is_0_to_4_wide_and_a_shadow_is_never_negative_or_over_opaque() {
+fn a_border_is_0_to_4_wide_and_a_shadow_is_0_to_64_pt_and_never_over_opaque() {
     let none = NotchAppearance::default();
     let look = |width: f64, radius: f64, opacity: f64| {
         let set = NotchAppearance {
@@ -699,6 +699,12 @@ fn a_border_is_0_to_4_wide_and_a_shadow_is_never_negative_or_over_opaque() {
     };
     assert_eq!(look(0.0, 0.0, 0.0), (0.0, 0.0, 0.0));
     assert_eq!(look(4.0, 10.0, 1.0), (4.0, 10.0, 1.0));
+    assert_eq!(look(4.0, 64.0, 1.0), (4.0, 64.0, 1.0));
+    assert_eq!(
+        look(4.0, 1e9, 1.0),
+        (4.0, 64.0, 1.0),
+        "a huge blur would stall the host renderer"
+    );
     assert_eq!(look(4.5, -1.0, 1.5), (4.0, 0.0, 1.0));
     assert_eq!(look(-1.0, 10.0, -0.5), (0.0, 10.0, 0.0));
     assert_eq!(look(f64::NAN, f64::NAN, f64::NAN), (0.0, 0.0, 0.0));

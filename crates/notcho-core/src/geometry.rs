@@ -29,6 +29,8 @@ const EXPANDED_RADII: (f64, f64) = (0.0, 32.0);
 const MAX_COMPACT_RADIUS: f64 = 40.0;
 const MAX_EXPANDED_RADIUS: f64 = 60.0;
 const MAX_BORDER: f64 = 4.0;
+/// A huge blur would stall the host renderer.
+const MAX_SHADOW_RADIUS: f64 = 64.0;
 
 /// The width of each compact slot in points for a plugin's `compactSize` (medium when left out):
 /// a custom width clamped to 24–120 pt, then capped by the user's `compact_width` setting, which
@@ -112,8 +114,7 @@ pub fn appearance(
             color: border.color.clone(),
         }),
         shadow: shadow.map(|shadow| Shadow {
-            // `max` turns a radius that isn't a number into 0.
-            radius: shadow.radius.max(0.0),
+            radius: clamp_or(shadow.radius, 0.0, MAX_SHADOW_RADIUS, 0.0),
             opacity: clamp_or(shadow.opacity, 0.0, 1.0, 0.0),
         }),
         spring: Some(plugin.spring.or(user.spring).unwrap_or_default()),

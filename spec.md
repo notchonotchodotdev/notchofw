@@ -224,7 +224,7 @@ Hosts implement small ports. Each call from the core is asynchronous and returns
 
 ```rust
 pub trait Presenter: Send + Sync {
-    fn apply_state(&self, frame: StateFrame);      // seq, state, geometry, spring
+    fn apply_state(&self, frame: StateFrame);      // seq, state, geometry, spring, appearance
     fn render(&self, frame: RenderFrame);          // seq, revision, trees by slot
 }
 pub trait ClipboardPort: Send + Sync {
@@ -379,7 +379,7 @@ Rules:
 | `"large"`  | 120 pt                             | 640 × 360 pt                                  |
 | custom     | `{ width }`, 24–120 pt             | `{ width, height }`, 200 × 60 to 640 × 360 pt |
 
-**Appearance.** Everything about the notch's look is customisable, and every field is optional: anything left out keeps the default below. The plugin that owns the notch sets it with `appearance` in its definition or `notch.setAppearance(partial)` at run time (animated). Users set their own defaults in Settings, which apply when the owner sets nothing. The order is plugin, then user, then built-in default.
+**Appearance.** Everything about the notch's look is customisable, and every field is optional: anything left out keeps the default below. The plugin that owns the notch sets it with `appearance` in its definition or `notch.setAppearance(partial)` at run time (animated). Users set their own defaults in Settings, which apply when the owner sets nothing. The order is plugin, then user, then built-in default. A plugin that calls `notch.setAppearance` while another plugin owns the notch keeps its partial, which applies when it becomes the owner, as its definition's `appearance` does. Each state frame carries the resolved appearance, every field filled and clamped, so the host draws and hit-tests exactly that.
 
 | Field                                     | Default                                     | Notes                                                                                                                                                                                     |
 | ----------------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -388,7 +388,7 @@ Rules:
 | `position`                                | `"center"`                                  | `"center"`, `"left"` or `"right"` along the top edge, plus `offset: { x }` in points. Only on displays without a notch: on a notched display the shape always sits on the physical notch. |
 | `background`                              | black, opaque                               | Any colour (§10.6). Opaque black by default so the shape merges with the physical notch.                                                                                                  |
 | `border`                                  | none                                        | `{ width, color }`, width 0–4 pt.                                                                                                                                                         |
-| `shadow`                                  | none                                        | `{ radius, opacity }` for the expanded panel only.                                                                                                                                        |
+| `shadow`                                  | none                                        | `{ radius, opacity }` for the expanded panel only. Radius 0–64 pt (a larger blur would stall the host's renderer), opacity 0–1.                                                           |
 | `spring` `{ response, dampingFraction }`  | `{ response: 0.38, dampingFraction: 0.82 }` | The expand, collapse and resize animation (§8). Clamped to 0.1–1.0 s and 0.5–1.0. Reduce Motion replaces it with a fade.                                                                  |
 
 Hit testing and click-through always follow the shape as drawn, radii and position included.

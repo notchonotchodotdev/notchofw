@@ -56,7 +56,12 @@ export type StateFrame = { seq: Seq, state: NotchState, display: DisplayId,
 /**
  * The shape's frame in global coordinates.
  */
-frame: Rect, animation: Animation, };
+frame: Rect, animation: Animation, 
+/**
+ * The look to draw and hit-test the shape with (§9.1), resolved and clamped by the core:
+ * every field is set, except `border` and `shadow` when there is none.
+ */
+appearance: NotchAppearance, };
 
 export type RenderFrame = { seq: Seq, plugin: string, 
 /**

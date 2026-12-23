@@ -82,6 +82,7 @@ impl Logic for Counter {
                     display: display.id().clone(),
                     frame: Rect::new(notch.x(), 0.0, notch.width(), notch.height()).unwrap(),
                     animation: Animation::None,
+                    appearance: notcho_protocol::bridge::NotchAppearance::default(),
                 });
                 let clicks = self
                     .store

@@ -182,6 +182,7 @@ fn the_whole_frame_is_limited_to_256_kb() {
 mod sequencing {
     use std::collections::BTreeMap;
 
+    use notcho_protocol::bridge::NotchAppearance;
     use notcho_protocol::frame::{Animation, FrameGate, RenderFrame, Seq, Sequencer, StateFrame};
     use notcho_protocol::geometry::{DisplayId, Rect};
     use notcho_protocol::state::NotchState;
@@ -193,6 +194,7 @@ mod sequencing {
             display: DisplayId::new(display).unwrap(),
             frame: Rect::new(0.0, 0.0, 10.0, 10.0).unwrap(),
             animation: Animation::None,
+            appearance: NotchAppearance::default(),
         }
     }
 
