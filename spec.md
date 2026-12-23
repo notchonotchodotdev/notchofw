@@ -280,7 +280,7 @@ pub struct DisplayInfo {
 
 | Module         | Responsibility                                                     |
 | -------------- | ------------------------------------------------------------------ |
-| `state`        | Pure state machine `(state, event, now) -> (state, effects)`       |
+| `state`        | Pure state machine `(state, event, context) -> (state, effects)`   |
 | `geometry`     | Frames for compact, peek and expanded from `DisplayInfo` and sizes |
 | `presentation` | Active plugins, priority, slot ownership, pages, alerts            |
 | `permissions`  | Grants, checks, user-gesture window, prompts                       |
@@ -346,6 +346,7 @@ Every state also carries `openedBy: user | alert` when expanding or expanded.
 Rules:
 
 - Every transition is a pure function. Timers are effects. The machine is tested without a clock or display.
+- In `notcho-core::state`, `transition(notch, event, context)` returns the next state and its effects: start a named timer (`Hover`, `Collapse`, `Settle`; starting a running one restarts it), cancel one, or present the new state with an `Animation`. The driver arms the timers and feeds their expiry back as events. Besides the `NotchState`, the machine remembers whether the pointer is inside the shape. The context carries the §8.2 timing, Reduce Motion, whether any page exists and the visible plugin. Any (state, event) pair not in the table above is a no-op.
 - Collapse triggers in `Expanding` reverse the animation from its current value (host behaviour); the core simply changes target and timer.
 - Plugins never set state. They make requests the core may refuse.
 - Esc only works while the panel is key (focused). A hover-opened panel does not take keyboard focus from the user's app; clicking inside it does.

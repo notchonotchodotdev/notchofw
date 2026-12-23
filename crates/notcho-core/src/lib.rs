@@ -10,3 +10,4 @@ pub mod kv;
 pub mod log;
 pub mod scheduler;
 pub mod settings;
+pub mod state;
