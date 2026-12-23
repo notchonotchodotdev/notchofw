@@ -216,6 +216,30 @@ describe("Renderer: components", () => {
     expect([image.style.objectFit, image.style.borderRadius]).toEqual(["contain", "0px"]);
   });
 
+  it("Image draws the core's pixels once they are ready, and is a placeholder until then", () => {
+    const { one, renderer } = setup();
+    const tree = (src: string, fit: "contain" | "cover" = "contain") =>
+      ({
+        type: "Stack",
+        props: {},
+        children: [
+          { type: "Image", props: { src, width: 30, height: 20, fit } },
+          { type: "Image", props: { src } },
+        ],
+      }) as Node;
+    renderer.render(tree("https://example.com/a.png"), 1);
+    const image = one<HTMLImageElement>('[data-type="Image"]');
+    expect(image.tagName).toBe("IMG");
+    expect(image.getAttribute("alt")).toBe("");
+    expect(image.hasAttribute("src")).toBe(false);
+    renderer.render(tree("https://example.com/a.png", "cover"), 2, { "https://example.com/a.png": "/images/1.png?token=t" });
+    const both = Array.from(image.parentElement?.children ?? []).map((el) => el.getAttribute("src"));
+    expect(both).toEqual(["/images/1.png?token=t", "/images/1.png?token=t"]);
+    expect(image.style.objectFit).toBe("cover");
+    renderer.render(tree("https://example.com/b.png"), 3, { "https://example.com/a.png": "/images/1.png?token=t" });
+    expect(image.hasAttribute("src")).toBe(false);
+  });
+
   it("Button shows its label and icon, and presses", () => {
     const { one, draw, fire, events } = setup();
     draw({ type: "Button", props: { label: "Go", icon: "play", variant: "primary" }, handlers: { onPress: "1.9" } } as Node, 4);

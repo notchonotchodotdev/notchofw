@@ -69,7 +69,7 @@ fn typescript() -> String {
         // Wire messages
         Hello, PluginLoaded, PluginUnloaded, PluginError, LogLevel, PluginLog, ErrorPayload,
         ClipboardRead, ClipboardWrite, UrlOpen, PermissionRequest, Replaces, PermissionDismiss,
-        HostNotice, Severity,
+        HostNotice, Severity, ImageReady,
         // Plugin bridge
         PluginIdentity, Platform, LoadInfo, StorageSnapshot, Corners, CornerRadius, NotchPosition, Offset, Border,
         Shadow, NotchAppearance, SizePreset, CompactSize, ExpandedSize, ExpandOptions,

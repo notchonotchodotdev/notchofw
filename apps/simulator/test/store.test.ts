@@ -104,6 +104,22 @@ describe("Store", () => {
     expect(store.state.plugins).toEqual({});
   });
 
+  it("keeps each plugin's ready images by source until it unloads", () => {
+    const store = new Store();
+    const ready = (plugin: string, src: string, n: number) =>
+      envelope("image.ready", { plugin, src, width: 1, height: 1, url: `/images/${n}.png` });
+    store.apply(ready("dev.notcho.demo", "a.png", 1));
+    store.apply(ready("dev.notcho.demo", "b.png", 2));
+    store.apply(ready("dev.notcho.demo", "a.png", 3));
+    store.apply(ready("dev.notcho.other", "a.png", 4));
+    expect(store.state.plugins["dev.notcho.demo"]?.images).toEqual({ "a.png": "/images/3.png", "b.png": "/images/2.png" });
+    expect(store.state.plugins["dev.notcho.demo"]?.trees).toEqual({});
+    store.apply(envelope("render.frame", render(1, { expanded: text("a") })));
+    expect(store.state.plugins["dev.notcho.demo"]?.images?.["a.png"]).toBe("/images/3.png");
+    store.apply(envelope("plugin.unloaded", { plugin: "dev.notcho.demo" }));
+    expect(store.state.plugins["dev.notcho.other"]?.images).toEqual({ "a.png": "/images/4.png" });
+  });
+
   it("a plugin loaded again starts with no trees", () => {
     const store = new Store();
     store.apply(envelope("render.frame", render(1, { expanded: text("a") })));

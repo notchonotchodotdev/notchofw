@@ -47,7 +47,7 @@ impl DevServer {
     pub fn start(config: Config, inbound: Inbound) -> io::Result<Self> {
         let listener = bind_loopback(config.port)?;
         let address = listener.local_addr()?;
-        let link = Arc::new(Link::default());
+        let link = Arc::new(Link::new(config.token.clone()));
         let shared = Arc::new(Shared {
             gate: Gate::new(address.port(), config.token.clone()),
             ui: config.ui,
@@ -103,6 +103,10 @@ fn serve(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
             Err(_) => respond(&mut stream, Refusal::NotFound.status(), "text/plain", &[]),
         },
         Ok(Route::Socket { accept }) => socket(stream, &accept, shared),
+        Ok(Route::Image(n)) => match shared.link.png(n) {
+            Some(png) => respond(&mut stream, "200 OK", "image/png", &png),
+            None => respond(&mut stream, Refusal::NotFound.status(), "text/plain", &[]),
+        },
     }
 }
 

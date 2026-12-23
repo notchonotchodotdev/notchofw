@@ -118,6 +118,8 @@ pub enum MessageType {
     PermissionPrompt,
     PermissionDismiss,
     HostNotice,
+    /// An image's decoded pixels are ready to draw (simulator).
+    ImageReady,
     /// `test.<command>`: test harness control.
     Test(String),
     Error,
@@ -142,6 +144,7 @@ impl MessageType {
             "permission.prompt" => Self::PermissionPrompt,
             "permission.dismiss" => Self::PermissionDismiss,
             "host.notice" => Self::HostNotice,
+            "image.ready" => Self::ImageReady,
             "error" => Self::Error,
             "cancel" => Self::Cancel,
             _ => Self::Test(name.strip_prefix("test.")?.into()),
@@ -165,6 +168,7 @@ impl MessageType {
             Self::PermissionPrompt => "permission.prompt".into(),
             Self::PermissionDismiss => "permission.dismiss".into(),
             Self::HostNotice => "host.notice".into(),
+            Self::ImageReady => "image.ready".into(),
             Self::Test(command) => format!("test.{command}"),
             Self::Error => "error".into(),
             Self::Cancel => "cancel".into(),
@@ -349,6 +353,18 @@ pub enum Severity {
     Info,
     Warning,
     Error,
+}
+
+/// `image.ready`: the pixels the core fetched and decoded for `plugin`'s `Image` with `src`
+/// (§10.5), as a PNG the devserver re-encoded from them and serves at `url` (ADR 0011). The
+/// plugin's file never reaches the browser. An image that failed sends nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+pub struct ImageReady {
+    pub plugin: String,
+    pub src: String,
+    pub width: u32,
+    pub height: u32,
+    pub url: String,
 }
 
 fn malformed(why: &str) -> WireError {

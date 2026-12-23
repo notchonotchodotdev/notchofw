@@ -32,6 +32,7 @@ export class Renderer {
     this.context = {
       document: root.ownerDocument,
       revision: 0,
+      images: {},
       locale: ports.locale,
       now: ports.now,
       timers: ports.timers,
@@ -39,8 +40,10 @@ export class Renderer {
     };
   }
 
-  render(tree: Node | null, revision: number) {
+  /** Draws `tree`; `images` maps its `Image` sources to the URLs of their pixels, where ready. */
+  render(tree: Node | null, revision: number, images: Readonly<Record<string, string>> = {}) {
     this.context.revision = revision;
+    this.context.images = images;
     this.patchChildren(this.root, tree ? [tree] : []);
     this.tick();
   }

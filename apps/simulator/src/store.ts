@@ -1,6 +1,7 @@
 import type {
   ClipboardWrite,
   HostNotice,
+  ImageReady,
   Node,
   PermissionDismiss,
   PermissionRequest,
@@ -26,6 +27,8 @@ export interface PluginView {
   version?: string;
   revision: number;
   trees: Partial<Record<Slot, Node | null>>;
+  /** The URL of each `Image` source's pixels, once the core has them (`image.ready`). */
+  images?: Record<string, string>;
 }
 
 export interface SimulatorState {
@@ -134,6 +137,12 @@ export class Store {
       }
       case "host.notice":
         return { ...state, notices: [...state.notices, payload as HostNotice] };
+      case "image.ready": {
+        const { plugin: id, src, url } = payload as ImageReady;
+        const before = state.plugins[id] ?? { id, revision: 0, trees: {} };
+        const plugin = { ...before, images: { ...before.images, [src]: url } };
+        return { ...state, plugins: { ...state.plugins, [id]: plugin } };
+      }
       case "url.open":
         return { ...state, opened: [...state.opened, (payload as UrlOpen).url] };
     }

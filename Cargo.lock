@@ -1019,6 +1019,7 @@ version = "0.0.0"
 dependencies = [
  "getrandom 0.4.4",
  "httparse",
+ "image",
  "notcho-core",
  "notcho-protocol",
  "serde",

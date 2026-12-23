@@ -11,6 +11,8 @@ export interface Context {
   document: Document;
   /** The revision of the tree being drawn, which events refer back to. */
   revision: number;
+  /** The URL of each `Image` source's pixels that are ready. */
+  images: Readonly<Record<string, string>>;
   locale: Locale;
   now(): number;
   timers: TimerPort;
@@ -145,11 +147,13 @@ export const components: Record<ComponentType, Entry> = {
     },
   },
   Image: {
-    // shortcut: a sized placeholder; the core's decoded pixels need a wire message (spec §10.5, ADR 0011).
-    create: element("div"),
-    update(el, node) {
+    // The pixels the core decoded, re-encoded by the devserver; without them the box is a placeholder (ADR 0011).
+    // An empty `alt` keeps an unlabelled image from being read out by its URL; a label comes as `aria-label`.
+    create: (ctx) => Object.assign(ctx.document.createElement("img"), { alt: "" }),
+    update(el, node, ctx) {
       const { src, fit, radius } = props<"Image">(node);
       el.dataset.src = src;
+      attribute(el, "src", ctx.images[src]);
       el.style.objectFit = fit ?? "contain";
       el.style.borderRadius = px(radius ?? 0);
     },

@@ -102,7 +102,7 @@ export class Page {
         }
         const plugin = state.plugins[id];
         element.dataset.plugin = id;
-        renderer.render(plugin?.trees[slot] ?? null, plugin?.revision ?? 0);
+        renderer.render(plugin?.trees[slot] ?? null, plugin?.revision ?? 0, plugin?.images);
       }
     }
   }

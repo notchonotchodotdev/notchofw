@@ -235,3 +235,30 @@ fn tokens_are_random_hex() {
     assert!(a.bytes().all(|c| c.is_ascii_hexdigit()));
     assert_ne!(a, b);
 }
+
+#[test]
+fn image_pixels_need_the_token_and_a_number() {
+    assert_eq!(
+        gate().route(&head("/images/3.png?token=s3cret", &[HOST])),
+        Ok(Route::Image(3))
+    );
+    for target in ["/images/3.png", "/images/3.png?token=nope"] {
+        assert_eq!(
+            gate().route(&head(target, &[HOST])),
+            Err(Refusal::BadToken),
+            "{target}"
+        );
+    }
+    for target in [
+        "/images/x.png?token=s3cret",
+        "/images/3?token=s3cret",
+        "/images/-1.png?token=s3cret",
+        "/images/3.png/more?token=s3cret",
+    ] {
+        assert_eq!(
+            gate().route(&head(target, &[HOST])),
+            Err(Refusal::NotFound),
+            "{target}"
+        );
+    }
+}

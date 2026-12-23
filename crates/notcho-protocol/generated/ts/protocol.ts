@@ -342,6 +342,8 @@ plugin?: string, message: string, };
 
 export type Severity = "info" | "warning" | "error";
 
+export type ImageReady = { plugin: string, src: string, width: number, height: number, url: string, };
+
 export type PluginIdentity = { id: string, version: string, };
 
 export type Platform = "macos" | "windows" | "linux" | "simulator" | "test";

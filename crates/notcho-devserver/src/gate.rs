@@ -11,6 +11,8 @@ pub const MAX_HEAD_BYTES: usize = 16 * 1024;
 const MAX_HEADERS: usize = 64;
 /// Where the simulator UI opens its socket.
 pub const SOCKET_PATH: &str = "/ws";
+/// Where image pixels are served: `/images/<n>.png?token=<token>`.
+pub const IMAGES_PATH: &str = "/images/";
 
 /// Why a request is turned away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,6 +51,8 @@ pub enum Route {
     Page(String),
     /// The WebSocket, with the `Sec-WebSocket-Accept` value to answer.
     Socket { accept: String },
+    /// The PNG of the image the link offered as number `n`.
+    Image(u64),
 }
 
 /// An HTTP request head.
@@ -122,6 +126,15 @@ impl Gate {
         if path == SOCKET_PATH {
             return self.socket(head, query);
         }
+        if let Some(image) = path.strip_prefix(IMAGES_PATH) {
+            let n = image.strip_suffix(".png").and_then(|n| n.parse().ok());
+            let n = n.ok_or(Refusal::NotFound)?;
+            return if self.has_token(query) {
+                Ok(Route::Image(n))
+            } else {
+                Err(Refusal::BadToken)
+            };
+        }
         page(path).ok_or(Refusal::NotFound)
     }
 
@@ -132,10 +145,7 @@ impl Gate {
         if !origin.is_some_and(|host| self.is_loopback(host)) {
             return Err(Refusal::ForeignOrigin);
         }
-        let token = query
-            .split('&')
-            .find_map(|field| field.strip_prefix("token="));
-        if !token.is_some_and(|token| same(token.as_bytes(), self.token.as_bytes())) {
+        if !self.has_token(query) {
             return Err(Refusal::BadToken);
         }
         let upgrade = head
@@ -150,6 +160,14 @@ impl Gate {
     }
 
     /// Whether `authority` is this server: `127.0.0.1` or `localhost`, with our port.
+    /// Whether `query` carries the token, compared in constant time.
+    fn has_token(&self, query: &str) -> bool {
+        let token = query
+            .split('&')
+            .find_map(|field| field.strip_prefix("token="));
+        token.is_some_and(|token| same(token.as_bytes(), self.token.as_bytes()))
+    }
+
     fn is_loopback(&self, authority: &str) -> bool {
         let Some((name, port)) = authority.rsplit_once(':') else {
             return false;

@@ -8,6 +8,8 @@ publish.workspace = true
 [dependencies]
 getrandom = "=0.4.4"
 httparse = "=1.10.1"
+# Re-encodes the core's decoded pixels as PNG for the browser (ADR 0011).
+image = { version = "=0.25.10", default-features = false, features = ["png"] }
 notcho-core = { path = "../notcho-core" }
 notcho-protocol = { path = "../notcho-protocol" }
 serde = { version = "=1.0.230", features = ["derive"] }

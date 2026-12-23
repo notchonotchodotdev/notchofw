@@ -80,6 +80,7 @@ fn every_known_type_parses() {
         ("permission.prompt", MessageType::PermissionPrompt),
         ("permission.dismiss", MessageType::PermissionDismiss),
         ("host.notice", MessageType::HostNotice),
+        ("image.ready", MessageType::ImageReady),
     ];
     for (name, kind) in cases {
         let e = message(json!({ "v": 1, "type": name, "payload": null }));

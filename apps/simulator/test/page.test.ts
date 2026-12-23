@@ -124,6 +124,15 @@ describe("Page", () => {
     expect(sent).toEqual([{ type: "uiEvent", value: { revision: 7, handler: "1.1", value: null } }]);
   });
 
+  it("draws a visible plugin's images from the pixels the devserver serves", () => {
+    const { apply, slot } = setup();
+    apply("state.frame", state(1, "idle", "built-in", { compact: A, page: null }));
+    apply("render.frame", render(2, { compactLeading: { type: "Image", props: { src: "a.png" } } }, A));
+    expect(slot("compactLeading")?.querySelector("img")?.hasAttribute("src")).toBe(false);
+    apply("image.ready", { plugin: A, src: "a.png", width: 1, height: 1, url: "/images/1.png?token=t" });
+    expect(slot("compactLeading")?.querySelector("img")?.getAttribute("src")).toBe("/images/1.png?token=t");
+  });
+
   it("leaves a slot empty for a plugin that isn't loaded or sent no tree for it", () => {
     const { apply, slot } = setup();
     apply("render.frame", render(1, { compactLeading: text("only leading") }, A));

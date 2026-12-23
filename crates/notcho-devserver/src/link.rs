@@ -3,16 +3,19 @@
 //! open, so a prompt made while no tab was open waits for one.
 
 use std::collections::BTreeMap;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
+use image::codecs::png::PngEncoder;
+use image::{ExtendedColorType, ImageEncoder};
 use notcho_core::host::{
     ClipboardPort, HostNotice, Notifier, PermissionPrompter, Presenter, Url, UrlOpener,
 };
+use notcho_core::network::Image;
 use notcho_protocol::event::RequestId;
 use notcho_protocol::frame::{RenderFrame, StateFrame};
 use notcho_protocol::permission::PermissionRequest;
 use notcho_protocol::wire::{
-    ClipboardRead, ClipboardWrite, PROTOCOL_VERSIONS, PermissionDismiss, UrlOpen,
+    ClipboardRead, ClipboardWrite, ImageReady, PROTOCOL_VERSIONS, PermissionDismiss, UrlOpen,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -32,6 +35,8 @@ pub trait Peer: Send {
 #[derive(Default)]
 pub struct Link {
     current: Mutex<Current>,
+    /// The devserver's token, which image URLs carry.
+    token: String,
 }
 
 #[derive(Default)]
@@ -40,16 +45,39 @@ struct Current {
     attached: u64,
     /// The `permission.prompt` envelopes neither answered nor dismissed, by request id.
     prompts: BTreeMap<u64, String>,
+    /// The images offered, by number: the latest of each plugin and source.
+    // shortcut: an unloaded plugin's images stay until replaced; forget them when the core
+    // tells hosts of unloads through a port.
+    images: BTreeMap<u64, Offered>,
+    offered: u64,
+}
+
+struct Offered {
+    plugin: String,
+    src: String,
+    png: Arc<[u8]>,
+    /// Its `image.ready` envelope, for a tab that connects later.
+    ready: String,
 }
 
 impl Link {
-    /// Makes `peer` the tab drawn into, closing the one before. The ticket detaches it.
+    /// A link whose image URLs carry `token`.
+    pub fn new(token: impl Into<String>) -> Self {
+        Self {
+            current: Mutex::default(),
+            token: token.into(),
+        }
+    }
+
+    /// Makes `peer` the tab drawn into, closing the one before, and offers it the open prompts
+    /// and the images. The ticket detaches it.
     pub fn attach(&self, peer: Box<dyn Peer>) -> u64 {
         let mut current = self.current();
         current.attached += 1;
         let ticket = current.attached;
-        for prompt in current.prompts.values() {
-            peer.send(prompt.clone());
+        let images = current.images.values().map(|image| &image.ready);
+        for message in current.prompts.values().chain(images) {
+            peer.send(message.clone());
         }
         if let Some((_, before)) = current.peer.replace((ticket, peer)) {
             before.close(TAKEN_OVER);
@@ -68,6 +96,59 @@ impl Link {
     /// The tab answered the prompt for `request_id`, so a tab taking over doesn't get it.
     pub fn answered(&self, request_id: RequestId) {
         self.current().prompts.remove(&request_id.0);
+    }
+
+    /// Offers `image`, the pixels the core decoded for `plugin`'s `Image` with `src`, to the tab
+    /// as a PNG at a URL of its own (ADR 0011), replacing that plugin and source's last one.
+    /// Pixels that don't fill their size, or an empty image, are not offered, so the tab keeps
+    /// its placeholder.
+    pub fn image(&self, plugin: &str, src: &str, image: &Image) {
+        let (width, height) = (image.width, image.height);
+        // The encoder panics on a short buffer rather than failing.
+        if image.rgba.len() as u64 != u64::from(width) * u64::from(height) * 4 {
+            return;
+        }
+        let mut png = Vec::new();
+        let encoder = PngEncoder::new(&mut png);
+        if encoder
+            .write_image(&image.rgba, width, height, ExtendedColorType::Rgba8)
+            .is_err()
+        {
+            return;
+        }
+        let mut current = self.current();
+        current
+            .images
+            .retain(|_, offered| (offered.plugin.as_str(), offered.src.as_str()) != (plugin, src));
+        current.offered += 1;
+        let n = current.offered;
+        let ready = ImageReady {
+            plugin: plugin.to_owned(),
+            src: src.to_owned(),
+            width,
+            height,
+            url: format!("/images/{n}.png?token={}", self.token),
+        };
+        let ready = envelope("image.ready", None, ready);
+        if let Some((_, peer)) = &current.peer {
+            peer.send(ready.clone());
+        }
+        let (plugin, src, png) = (plugin.to_owned(), src.to_owned(), png.into());
+        let offered = Offered {
+            plugin,
+            src,
+            png,
+            ready,
+        };
+        current.images.insert(n, offered);
+    }
+
+    /// The PNG of image `n`, while it is offered.
+    pub fn png(&self, n: u64) -> Option<Arc<[u8]>> {
+        self.current()
+            .images
+            .get(&n)
+            .map(|image| Arc::clone(&image.png))
     }
 
     fn send(&self, kind: &str, payload: impl Serialize) {

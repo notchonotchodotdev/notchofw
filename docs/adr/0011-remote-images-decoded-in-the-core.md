@@ -25,3 +25,7 @@ We will fetch remote images through the core's `Fetcher`, as the plugin's own `f
 - Decoding runs where `Images::on_finished` is called; until the fetcher is wired into the actor (NOT-231) that is the caller's thread, and a large image takes tens of milliseconds.
 - `THIRD_PARTY_NOTICES` lists `image` and its decoders.
 - Spec §10.5 describes the rules.
+
+## Amendment: pixels to the simulator (NOT-245, T-1112)
+
+The simulator's browser needs the decoded pixels too, over §14.2. Sending raw RGBA inside a JSON message would not fit: a 4096 × 4096 image is 64 MB of pixels, 16 times the 4 MB message limit, and a third more again as base64. Instead the devserver re-encodes the core's RGBA as a PNG (the `image` crate's `png` encoder, the same pinned version) and serves it at `/images/<n>.png?token=<token>`; an `image.ready { plugin, src, width, height, url }` message tells the tab, whose renderer sets the URL on an `<img>`. The core still fetches and decodes; the browser only ever decodes a PNG we wrote from validated pixels, never the plugin's file. The token keeps other web pages from embedding a plugin's images.

@@ -8,6 +8,7 @@ use notcho_core::host::{
     ClipboardPort, HostNotice, Notifier, PermissionPrompter, Presenter, Severity, Url, UrlOpener,
 };
 use notcho_core::log::{CapturingLogger, Level};
+use notcho_core::network::Image;
 use notcho_devserver::inbound::Inbound;
 use notcho_devserver::link::{Link, Peer};
 use notcho_protocol::bridge::NotchAppearance;
@@ -209,4 +210,89 @@ fn a_tab_taking_over_gets_the_prompts_still_open() {
         .map(|(t, p)| (t, p["id"].clone()))
         .collect();
     assert_eq!(prompts, [("permission.prompt".to_owned(), json!(2))]);
+}
+
+// ---- image pixels (T-1112) ---------------------------------------------------------------------
+
+fn pixels(width: u32, height: u32, rgba: [u8; 4]) -> Image {
+    let bytes: Vec<u8> = rgba.repeat((width * height) as usize);
+    Image {
+        width,
+        height,
+        rgba: bytes.into(),
+    }
+}
+
+#[test]
+fn an_image_s_pixels_are_offered_at_a_url_with_the_token() {
+    let link = Link::new("t0ken");
+    let tab = Tab::default();
+    link.attach(Box::new(tab.clone()));
+    link.image(
+        "com.example.a",
+        "https://example.com/a.png",
+        &pixels(2, 1, [255, 0, 0, 128]),
+    );
+    let [(kind, ready)] = types(&tab).try_into().unwrap();
+    assert_eq!(kind, "image.ready");
+    assert_eq!(
+        ready,
+        json!({ "plugin": "com.example.a", "src": "https://example.com/a.png",
+                "width": 2, "height": 1, "url": "/images/1.png?token=t0ken" })
+    );
+    let png = link.png(1).unwrap();
+    let decoded = image::load_from_memory_with_format(&png, image::ImageFormat::Png)
+        .unwrap()
+        .into_rgba8();
+    assert_eq!((decoded.width(), decoded.height()), (2, 1));
+    assert_eq!(decoded.into_raw(), [255, 0, 0, 128, 255, 0, 0, 128]);
+}
+
+#[test]
+fn a_new_image_for_the_same_source_replaces_the_old_one() {
+    let link = Link::new("t");
+    link.image("p", "a.png", &pixels(1, 1, [0; 4]));
+    link.image("q", "a.png", &pixels(1, 1, [0; 4]));
+    link.image("p", "a.png", &pixels(1, 1, [9; 4]));
+    assert!(link.png(1).is_none(), "replaced");
+    assert!(link.png(2).is_some(), "another plugin's");
+    assert!(link.png(3).is_some());
+    assert!(link.png(4).is_none(), "never offered");
+}
+
+#[test]
+fn an_image_with_no_tab_open_reaches_the_next_tab() {
+    let link = Link::new("t");
+    link.image("p", "a.png", &pixels(1, 1, [0; 4]));
+    let tab = Tab::default();
+    link.attach(Box::new(tab.clone()));
+    let kinds: Vec<_> = types(&tab).into_iter().map(|(k, _)| k).collect();
+    assert_eq!(kinds, ["image.ready"]);
+}
+
+#[test]
+fn pixels_that_don_t_fill_their_size_and_empty_images_are_not_offered() {
+    let link = Link::new("t");
+    let tab = Tab::default();
+    link.attach(Box::new(tab.clone()));
+    let short = Image {
+        width: 2,
+        height: 2,
+        rgba: vec![0; 4].into(),
+    };
+    link.image("p", "a.png", &short);
+    let long = Image {
+        width: 1,
+        height: 1,
+        rgba: vec![0; 8].into(),
+    };
+    link.image("p", "a.png", &long);
+    let empty = Image {
+        width: 0,
+        height: 0,
+        rgba: Vec::new().into(),
+    };
+    link.image("p", "a.png", &empty);
+    assert!(tab.sent().is_empty());
+    assert!(link.png(1).is_none());
 }

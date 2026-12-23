@@ -17,8 +17,9 @@ use notcho_protocol::permission::{Permission, PermissionDecision, PermissionRequ
 use notcho_protocol::state::{NotchState, OpenedBy};
 use notcho_protocol::tree::{Mode, Slot};
 use notcho_protocol::wire::{
-    ClipboardRead, ClipboardWrite, ErrorPayload, Hello, HostNotice, LogLevel, PermissionDismiss,
-    PluginError, PluginLoaded, PluginLog, PluginUnloaded, Severity, UrlOpen, WireError, host_event,
+    ClipboardRead, ClipboardWrite, ErrorPayload, Hello, HostNotice, ImageReady, LogLevel,
+    PermissionDismiss, PluginError, PluginLoaded, PluginLog, PluginUnloaded, Severity, UrlOpen,
+    WireError, host_event,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -667,5 +668,21 @@ fn a_permission_prompt_carries_what_the_prompt_shows() {
             "replaces": { "version": "3.0.0", "downgrade": true },
             "preselected": ["network"],
         })
+    );
+}
+
+#[test]
+fn an_image_ready_names_its_plugin_source_size_and_where_its_pixels_are() {
+    let ready = ImageReady {
+        plugin: "com.example.a".into(),
+        src: "https://example.com/a.png".into(),
+        width: 640,
+        height: 480,
+        url: "/images/1.png?token=t".into(),
+    };
+    assert_eq!(
+        round_trip(&ready),
+        json!({ "plugin": "com.example.a", "src": "https://example.com/a.png",
+                "width": 640, "height": 480, "url": "/images/1.png?token=t" })
     );
 }

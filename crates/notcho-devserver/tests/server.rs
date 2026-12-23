@@ -153,6 +153,25 @@ fn the_ui_is_served_from_its_folder() {
 }
 
 #[test]
+fn image_pixels_are_served_as_png_with_the_token() {
+    let running = start();
+    let image = notcho_core::network::Image {
+        width: 1,
+        height: 1,
+        rgba: vec![1, 2, 3, 4].into(),
+    };
+    running.server.link().image("p", "a.png", &image);
+    let png = get(&running.server, "/images/1.png?token=t0ken");
+    assert!(png.starts_with("HTTP/1.1 200 OK\r\n"), "{png}");
+    assert!(png.contains("Content-Type: image/png\r\n"));
+    assert!(png.contains("PNG\r\n"), "a PNG signature");
+    let refused = get(&running.server, "/images/1.png?token=wrong");
+    assert!(refused.starts_with("HTTP/1.1 401 Unauthorized\r\n"));
+    let gone = get(&running.server, "/images/2.png?token=t0ken");
+    assert!(gone.starts_with("HTTP/1.1 404 Not Found\r\n"));
+}
+
+#[test]
 fn a_missing_file_is_not_found() {
     let running = start();
     assert!(get(&running.server, "/nope.js").starts_with("HTTP/1.1 404 Not Found\r\n"));
