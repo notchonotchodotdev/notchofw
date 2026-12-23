@@ -741,3 +741,105 @@ fn only_stack_overlay_and_list_take_children() {
     assert_eq!(containers, [&"Stack", &"Overlay", &"List"]);
     assert!(!Component::takes_children("Chart"));
 }
+
+// ---- Layout (§10.6) -----------------------------------------------------------------------------
+
+const LAYOUT: [&str; 6] = ["padding", "width", "height", "minWidth", "maxWidth", "grow"];
+
+/// The least props `name` parses with.
+fn required(name: &str) -> Value {
+    match name {
+        "Text" => json!({ "value": "x" }),
+        "DateText" => json!({ "style": "clock" }),
+        "Icon" => json!({ "name": "timer" }),
+        "Image" => json!({ "src": "a.png" }),
+        "Button" => json!({ "label": "x" }),
+        "Toggle" => json!({ "value": true, "label": "x" }),
+        "Slider" => json!({ "value": 0, "min": 0, "max": 1 }),
+        "TextField" => json!({ "value": "" }),
+        _ => json!({}),
+    }
+}
+
+#[test]
+fn every_component_takes_the_layout_props() {
+    for name in Component::NAMES {
+        let mut props = required(name);
+        for (i, prop) in LAYOUT.iter().enumerate() {
+            props[prop] = json!(i + 1);
+        }
+        let parsed = Component::parse(name, props.clone())
+            .unwrap_or_else(|e| panic!("{name} should take layout props: {e}"));
+        assert!(
+            parsed.unknown_props.is_empty(),
+            "{name}: {:?}",
+            parsed.unknown_props
+        );
+        let wire = serde_json::to_value(&parsed.component).unwrap();
+        for prop in LAYOUT {
+            assert_eq!(
+                wire["props"][prop].as_f64(),
+                props[prop].as_f64(),
+                "{name}.{prop}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_tree_from_an_older_sdk_without_layout_props_still_parses_and_sends_none() {
+    for name in Component::NAMES {
+        let wire = serde_json::to_value(parse(name, required(name))).unwrap();
+        for prop in LAYOUT {
+            assert!(wire["props"].get(prop).is_none(), "{name}.{prop}");
+        }
+    }
+}
+
+#[test]
+fn layout_props_may_be_zero_but_not_negative_or_not_a_number() {
+    for prop in LAYOUT {
+        let mut zero = json!({});
+        zero[prop] = json!(0);
+        let wire = serde_json::to_value(parse("Stack", zero)).unwrap();
+        assert_eq!(wire["props"][prop], json!(0.0), "{prop}");
+        for bad in [json!(-1), json!(-0.5), json!("NaN"), json!(null)] {
+            let mut props = json!({});
+            props[prop] = bad.clone();
+            let e = Component::parse("Stack", props).unwrap_err();
+            assert_eq!(e.prop.as_deref(), Some(prop), "{prop} = {bad}");
+        }
+    }
+}
+
+#[test]
+fn min_width_must_not_exceed_max_width() {
+    parse(
+        "Text",
+        json!({ "value": "x", "minWidth": 40, "maxWidth": 40 }),
+    );
+    parse("Text", json!({ "value": "x", "minWidth": 400 }));
+    parse("Text", json!({ "value": "x", "maxWidth": 4 }));
+    let e = Component::parse(
+        "Text",
+        json!({ "value": "x", "minWidth": 41, "maxWidth": 40 }),
+    )
+    .unwrap_err();
+    assert_eq!(e.prop.as_deref(), Some("minWidth"));
+    assert!(e.message.contains("41") && e.message.contains("40"), "{e}");
+}
+
+#[test]
+fn an_image_size_must_still_be_above_zero() {
+    for prop in ["width", "height"] {
+        let mut props = json!({ "src": "a.png" });
+        props[prop] = json!(0);
+        assert_eq!(
+            Component::parse("Image", props)
+                .unwrap_err()
+                .prop
+                .as_deref(),
+            Some(prop)
+        );
+    }
+}

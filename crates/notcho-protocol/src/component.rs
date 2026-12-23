@@ -55,10 +55,6 @@ fn opt_non_negative<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::E
     non_negative(d).map(Some)
 }
 
-fn opt_positive<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
-    positive(d).map(Some)
-}
-
 /// A progress value: 0 to 1, or `null` for indeterminate.
 fn opt_unit<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
     match Option::<f64>::deserialize(d)? {
@@ -575,10 +571,46 @@ pub enum ButtonVariant {
     Destructive,
 }
 
-// ---- Props --------------------------------------------------------------------------------------
+// ---- Props ----------------------------------------------------------------------------------------
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
+/// Declares a props struct with the props every component takes: the layout props (§10.6) and
+/// `accessibilityHidden` (§10.5). They are fields, not a `#[serde(flatten)]` struct, so an unknown
+/// prop is still reported and an error still names its prop.
+macro_rules! props {
+    ($(#[$meta:meta])* pub struct $name:ident { $($field:tt)* }) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
+        #[serde(rename_all = "camelCase")]
+        pub struct $name {
+            $($field)*
+            /// Space between the edges and the content, in points.
+            #[serde(default, deserialize_with = "opt_non_negative", skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            pub padding: Option<f64>,
+            #[serde(default, deserialize_with = "opt_non_negative", skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            pub width: Option<f64>,
+            #[serde(default, deserialize_with = "opt_non_negative", skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            pub height: Option<f64>,
+            #[serde(default, deserialize_with = "opt_non_negative", skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            pub min_width: Option<f64>,
+            #[serde(default, deserialize_with = "opt_non_negative", skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            pub max_width: Option<f64>,
+            /// This component's share of a `Stack`'s free space; no effect elsewhere.
+            #[serde(default, deserialize_with = "opt_non_negative", skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            pub grow: Option<f64>,
+            #[serde(default)]
+            #[ts(optional = nullable)]
+            pub accessibility_hidden: bool,
+        }
+    };
+}
+
+props! {
 pub struct StackProps {
     #[serde(default)]
     #[ts(optional = nullable)]
@@ -592,24 +624,18 @@ pub struct StackProps {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub justify: Justify,
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub accessibility_hidden: bool,
+}
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
+props! {
 pub struct OverlayProps {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub align: OverlayAlign,
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub accessibility_hidden: bool,
+}
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
+props! {
 pub struct SpacerProps {
     #[serde(
         default,
@@ -618,22 +644,16 @@ pub struct SpacerProps {
     )]
     #[ts(optional)]
     pub min_length: Option<f64>,
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub accessibility_hidden: bool,
+}
 }
 
+props! {
 /// For components with no props of their own: `Divider` and `List`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
 pub struct PlainProps {
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub accessibility_hidden: bool,
+}
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
+props! {
 pub struct TextProps {
     pub value: String,
     #[serde(default)]
@@ -648,13 +668,10 @@ pub struct TextProps {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub weight: TextWeight,
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub accessibility_hidden: bool,
+}
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
+props! {
 pub struct DateTextProps {
     /// Epoch milliseconds; required by every style except `clock`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -664,17 +681,14 @@ pub struct DateTextProps {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub counts_down: bool,
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub accessibility_hidden: bool,
+}
 }
 
 const fn default_icon_size() -> f64 {
     16.0
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
+props! {
 pub struct IconProps {
     pub name: IconName,
     #[serde(default = "default_icon_size", deserialize_with = "positive")]
@@ -683,42 +697,22 @@ pub struct IconProps {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub color: Option<Color>,
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub accessibility_hidden: bool,
+}
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
+props! {
 pub struct ImageProps {
     pub src: ImageSrc,
-    #[serde(
-        default,
-        deserialize_with = "opt_positive",
-        skip_serializing_if = "Option::is_none"
-    )]
-    #[ts(optional)]
-    pub width: Option<f64>,
-    #[serde(
-        default,
-        deserialize_with = "opt_positive",
-        skip_serializing_if = "Option::is_none"
-    )]
-    #[ts(optional)]
-    pub height: Option<f64>,
     #[serde(default)]
     #[ts(optional = nullable)]
     pub fit: ImageFit,
     #[serde(default, deserialize_with = "non_negative")]
     #[ts(optional = nullable)]
     pub radius: f64,
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub accessibility_hidden: bool,
+}
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
+props! {
 pub struct ButtonProps {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
@@ -732,26 +726,20 @@ pub struct ButtonProps {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub accessibility_label: Option<String>,
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub accessibility_hidden: bool,
+}
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
+props! {
 pub struct ToggleProps {
     pub value: bool,
     pub label: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub accessibility_label: Option<String>,
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub accessibility_hidden: bool,
+}
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
+props! {
 pub struct SliderProps {
     pub value: f64,
     pub min: f64,
@@ -763,13 +751,10 @@ pub struct SliderProps {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub accessibility_label: Option<String>,
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub accessibility_hidden: bool,
+}
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
+props! {
 pub struct ProgressBarProps {
     /// 0 to 1, or `None` (null or missing) for indeterminate.
     #[serde(default, deserialize_with = "opt_unit")]
@@ -778,9 +763,7 @@ pub struct ProgressBarProps {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub color: Option<Color>,
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub accessibility_hidden: bool,
+}
 }
 
 const fn default_ring_size() -> f64 {
@@ -791,8 +774,7 @@ const fn default_line_width() -> f64 {
     3.0
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
+props! {
 pub struct ProgressRingProps {
     #[serde(default, deserialize_with = "opt_unit")]
     #[ts(optional)]
@@ -806,13 +788,10 @@ pub struct ProgressRingProps {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub color: Option<Color>,
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub accessibility_hidden: bool,
+}
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
-#[serde(rename_all = "camelCase")]
+props! {
 pub struct TextFieldProps {
     pub value: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -821,9 +800,7 @@ pub struct TextFieldProps {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub accessibility_label: Option<String>,
-    #[serde(default)]
-    #[ts(optional = nullable)]
-    pub accessibility_hidden: bool,
+}
 }
 
 /// A parsed component, and the props it ignored.
@@ -858,6 +835,13 @@ macro_rules! registry {
             pub fn accessibility_hidden(&self) -> bool {
                 match self {
                     $(Self::$name(p) => p.accessibility_hidden,)*
+                }
+            }
+
+            /// `minWidth` and `maxWidth` (§10.6).
+            fn width_bounds(&self) -> (Option<f64>, Option<f64>) {
+                match self {
+                    $(Self::$name(p) => (p.min_width, p.max_width),)*
                 }
             }
 
@@ -947,7 +931,21 @@ impl Component {
 
     /// Rules that span more than one prop; an error names the prop it blames.
     fn check(&self) -> Result<(), (&'static str, String)> {
+        if let (Some(min), Some(max)) = self.width_bounds()
+            && min > max
+        {
+            return Err((
+                "minWidth",
+                format!("minWidth ({min}) must not be more than maxWidth ({max})"),
+            ));
+        }
         match self {
+            Self::Image(i) if i.width == Some(0.0) => {
+                Err(("width", "an image's width must be above 0".into()))
+            }
+            Self::Image(i) if i.height == Some(0.0) => {
+                Err(("height", "an image's height must be above 0".into()))
+            }
             Self::DateText(d) if d.date.is_none() && d.style != DateStyle::Clock => {
                 Err(("date", "date is required unless style is clock".into()))
             }

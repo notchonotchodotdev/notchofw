@@ -293,6 +293,21 @@
             "null"
           ]
         },
+        "grow": {
+          "description": "This component's share of a `Stack`'s free space; no effect elsewhere.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "icon": {
           "anyOf": [
             {
@@ -309,9 +324,38 @@
             "null"
           ]
         },
+        "maxWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "padding": {
+          "description": "Space between the edges and the content, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "variant": {
           "$ref": "#/$defs/ButtonVariant",
           "default": "secondary"
+        },
+        "width": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         }
       }
     },
@@ -356,8 +400,52 @@
           ],
           "format": "int64"
         },
+        "grow": {
+          "description": "This component's share of a `Stack`'s free space; no effect elsewhere.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "maxWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "padding": {
+          "description": "Space between the edges and the content, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "style": {
           "$ref": "#/$defs/DateStyle"
+        },
+        "width": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         }
       },
       "required": [
@@ -396,13 +484,57 @@
             }
           ]
         },
+        "grow": {
+          "description": "This component's share of a `Stack`'s free space; no effect elsewhere.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "maxWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "name": {
           "$ref": "#/$defs/IconName"
+        },
+        "padding": {
+          "description": "Space between the edges and the content, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         },
         "size": {
           "type": "number",
           "format": "double",
           "default": 16.0
+        },
+        "width": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         }
       },
       "required": [
@@ -427,7 +559,37 @@
           "$ref": "#/$defs/ImageFit",
           "default": "contain"
         },
+        "grow": {
+          "description": "This component's share of a `Stack`'s free space; no effect elsewhere.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "height": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "maxWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "padding": {
+          "description": "Space between the edges and the content, in points.",
           "type": [
             "number",
             "null"
@@ -492,6 +654,50 @@
         "align": {
           "$ref": "#/$defs/OverlayAlign",
           "default": "center"
+        },
+        "grow": {
+          "description": "This component's share of a `Stack`'s free space; no effect elsewhere.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "maxWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "padding": {
+          "description": "Space between the edges and the content, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "width": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         }
       }
     },
@@ -502,6 +708,50 @@
         "accessibilityHidden": {
           "type": "boolean",
           "default": false
+        },
+        "grow": {
+          "description": "This component's share of a `Stack`'s free space; no effect elsewhere.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "maxWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "padding": {
+          "description": "Space between the edges and the content, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "width": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         }
       }
     },
@@ -522,6 +772,43 @@
             }
           ]
         },
+        "grow": {
+          "description": "This component's share of a `Stack`'s free space; no effect elsewhere.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "maxWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "padding": {
+          "description": "Space between the edges and the content, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "value": {
           "description": "0 to 1, or `None` (null or missing) for indeterminate.",
           "type": [
@@ -530,6 +817,13 @@
           ],
           "format": "double",
           "default": null
+        },
+        "width": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         }
       }
     },
@@ -550,10 +844,47 @@
             }
           ]
         },
+        "grow": {
+          "description": "This component's share of a `Stack`'s free space; no effect elsewhere.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "lineWidth": {
           "type": "number",
           "format": "double",
           "default": 3.0
+        },
+        "maxWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "padding": {
+          "description": "Space between the edges and the content, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         },
         "size": {
           "type": "number",
@@ -567,6 +898,13 @@
           ],
           "format": "double",
           "default": null
+        },
+        "width": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         }
       }
     },
@@ -583,12 +921,49 @@
             "null"
           ]
         },
+        "grow": {
+          "description": "This component's share of a `Stack`'s free space; no effect elsewhere.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "max": {
           "type": "number",
           "format": "double"
         },
+        "maxWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "min": {
           "type": "number",
+          "format": "double"
+        },
+        "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "padding": {
+          "description": "Space between the edges and the content, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "double"
         },
         "step": {
@@ -601,6 +976,13 @@
         },
         "value": {
           "type": "number",
+          "format": "double"
+        },
+        "width": {
+          "type": [
+            "number",
+            "null"
+          ],
           "format": "double"
         }
       },
@@ -617,7 +999,51 @@
           "type": "boolean",
           "default": false
         },
+        "grow": {
+          "description": "This component's share of a `Stack`'s free space; no effect elsewhere.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "maxWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "minLength": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "padding": {
+          "description": "Space between the edges and the content, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "width": {
           "type": [
             "number",
             "null"
@@ -641,14 +1067,58 @@
           "$ref": "#/$defs/Direction",
           "default": "column"
         },
+        "grow": {
+          "description": "This component's share of a `Stack`'s free space; no effect elsewhere.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "justify": {
           "$ref": "#/$defs/Justify",
           "default": "start"
+        },
+        "maxWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "padding": {
+          "description": "Space between the edges and the content, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         },
         "spacing": {
           "type": "number",
           "format": "double",
           "default": 0.0
+        },
+        "width": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         }
       }
     },
@@ -665,6 +1135,43 @@
             "null"
           ]
         },
+        "grow": {
+          "description": "This component's share of a `Stack`'s free space; no effect elsewhere.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "maxWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "padding": {
+          "description": "Space between the edges and the content, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "placeholder": {
           "type": [
             "string",
@@ -673,6 +1180,13 @@
         },
         "value": {
           "type": "string"
+        },
+        "width": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         }
       },
       "required": [
@@ -696,6 +1210,21 @@
             }
           ]
         },
+        "grow": {
+          "description": "This component's share of a `Stack`'s free space; no effect elsewhere.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "lines": {
           "type": [
             "integer",
@@ -703,6 +1232,28 @@
           ],
           "format": "uint32",
           "minimum": 1
+        },
+        "maxWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "padding": {
+          "description": "Space between the edges and the content, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         },
         "style": {
           "$ref": "#/$defs/TextStyle",
@@ -714,6 +1265,13 @@
         "weight": {
           "$ref": "#/$defs/TextWeight",
           "default": "regular"
+        },
+        "width": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         }
       },
       "required": [
@@ -755,11 +1313,55 @@
             "null"
           ]
         },
+        "grow": {
+          "description": "This component's share of a `Stack`'s free space; no effect elsewhere.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "label": {
           "type": "string"
         },
+        "maxWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "padding": {
+          "description": "Space between the edges and the content, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "value": {
           "type": "boolean"
+        },
+        "width": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         }
       },
       "required": [

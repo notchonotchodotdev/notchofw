@@ -139,3 +139,25 @@ fn the_tree_schema_describes_a_node() {
         assert!(text.contains(&format!("\"{component}\"")), "{component}");
     }
 }
+
+#[test]
+fn every_component_has_the_layout_props_in_typescript() {
+    let ts = file("ts/protocol.ts");
+    let props: Vec<&str> = ts
+        .split("export type ")
+        .filter(|decl| decl.contains("Props = {"))
+        .collect();
+    assert_eq!(
+        props.len(),
+        14,
+        "one props type per component, `PlainProps` shared"
+    );
+    for decl in props {
+        for prop in ["padding", "width", "height", "minWidth", "maxWidth", "grow"] {
+            assert!(
+                decl.contains(&format!("{prop}?: number")),
+                "{prop} in {decl}"
+            );
+        }
+    }
+}

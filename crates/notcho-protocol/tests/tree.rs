@@ -418,3 +418,14 @@ fn only_containers_take_children() {
 fn an_empty_children_list_is_fine_anywhere() {
     root(&json!({ "type": "Spacer", "children": [] }));
 }
+
+#[test]
+fn grow_outside_a_stack_is_allowed_and_has_no_effect_to_check() {
+    let tree = json!({ "type": "Overlay", "children": [
+        { "type": "Text", "props": { "value": "x", "grow": 1, "padding": 4 } }
+    ] });
+    let validated = ok(Slot::Expanded, &tree);
+    assert!(validated.warnings.is_empty(), "{:?}", validated.warnings);
+    let wire = serde_json::to_value(validated.root).unwrap();
+    assert_eq!(wire["children"][0]["props"]["grow"], json!(1.0));
+}

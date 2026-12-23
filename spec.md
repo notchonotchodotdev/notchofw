@@ -545,7 +545,7 @@ Every interactive component takes `accessibilityLabel`. Every component takes `a
 ### 10.6 Layout
 
 - `Stack` with `direction` (`row` | `column`), `spacing`, `align` (`start` | `center` | `end` | `stretch`), `justify` (`start` | `center` | `end` | `between`).
-- `padding`, `width`, `height`, `minWidth`, `maxWidth`, `grow` on every component.
+- `padding`, `width`, `height`, `minWidth`, `maxWidth`, `grow` on every component: numbers ≥ 0, all optional, and `minWidth` at most `maxWidth`. `grow` is the component's share of its `Stack`'s free space; elsewhere it has no effect. `Image` keeps its own rule that `width` and `height` are above 0.
 - `Spacer` fills free space. `Overlay` stacks children.
 - Units are points. No absolute positioning.
 - `row` follows the system layout direction (mirrored in right-to-left locales) in both renderers.
