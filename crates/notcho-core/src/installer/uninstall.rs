@@ -1,8 +1,8 @@
-//! Uninstalling a plugin (spec §12.3): a running plugin gets its `onUnload`, cut off after
-//! [`UNLOAD_TIMEOUT`], and is stopped; then its code and storage are deleted and its grants
+//! Uninstalling a plugin (spec §12.3): a running plugin is stopped first (the lifecycle gives its
+//! `onUnload` at most [`UNLOAD_TIMEOUT`]); then its code and storage are deleted and its grants
 //! revoked. A failed delete changes nothing, so the plugin stays installed with its grants.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
 use std::fmt;
 use std::sync::Arc;
 use std::time::Duration;
@@ -16,19 +16,17 @@ pub const UNLOAD_TIMEOUT: Duration = Duration::from_secs(1);
 /// What [`Uninstaller::uninstall`] needs the actor to do next.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Uninstall {
-    /// The plugin is running. Call its `onUnload`; when it answers, stop the plugin (its timers,
-    /// fetches in flight and queued alerts go with it) and call [`Uninstaller::unloaded`]. At
-    /// `deadline`, [`Uninstaller::expire`] removes it anyway and the actor stops it then.
-    Unload { deadline: Duration },
+    /// The plugin is running. Stop it (the lifecycle cuts its `onUnload` off after
+    /// [`UNLOAD_TIMEOUT`]); once it has stopped, call [`Uninstaller::unloaded`].
+    Unload,
     /// Code, storage and grants are gone.
     Removed,
 }
-
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum UninstallError {
     /// The files couldn't be deleted (locked, say); the plugin and its grants are as they were.
     Remove { plugin: String, reason: String },
-    /// No uninstall of this plugin waits for its `onUnload`: a late answer.
+    /// No uninstall of this plugin waits for it to stop.
     NotUninstalling(String),
 }
 
@@ -46,79 +44,52 @@ impl fmt::Display for UninstallError {
 
 impl std::error::Error for UninstallError {}
 
-/// Runs uninstalls; the actor tells it which plugins are running, when one unloaded, and the time.
+/// Runs uninstalls; the actor tells it which plugins are running and when one has stopped.
 pub struct Uninstaller {
     files: Arc<dyn PluginFiles>,
-    /// Plugins whose `onUnload` runs, to the time it is cut off.
-    unloading: BTreeMap<String, Duration>,
+    /// Plugins being stopped before they are removed.
+    unloading: BTreeSet<String>,
 }
 
 impl Uninstaller {
     pub fn new(files: Arc<dyn PluginFiles>) -> Self {
         Self {
             files,
-            unloading: BTreeMap::new(),
+            unloading: BTreeSet::new(),
         }
     }
 
-    /// Uninstalls `plugin`, at once unless it is `running`. Asking again while its `onUnload`
-    /// runs keeps the first deadline.
+    /// Uninstalls `plugin`, at once unless it is `running`. Asking again while it is being
+    /// stopped waits for the same stop.
     pub fn uninstall(
         &mut self,
         plugin: &str,
         running: bool,
         permissions: &mut Permissions,
-        now: Duration,
     ) -> Result<Uninstall, UninstallError> {
-        if let Some(&deadline) = self.unloading.get(plugin) {
-            return Ok(Uninstall::Unload { deadline });
-        }
-        if running {
-            let deadline = now + UNLOAD_TIMEOUT;
-            self.unloading.insert(plugin.to_owned(), deadline);
-            return Ok(Uninstall::Unload { deadline });
+        if running || self.is_uninstalling(plugin) {
+            self.unloading.insert(plugin.to_owned());
+            return Ok(Uninstall::Unload);
         }
         self.remove(plugin, permissions)?;
         Ok(Uninstall::Removed)
     }
 
-    /// `plugin`'s `onUnload` answered (or threw) and the plugin was stopped: removes it.
+    /// Whether `plugin` is being stopped to be uninstalled.
+    pub fn is_uninstalling(&self, plugin: &str) -> bool {
+        self.unloading.contains(plugin)
+    }
+
+    /// `plugin` stopped (its `onUnload` answered, threw or was cut off): removes it.
     pub fn unloaded(
         &mut self,
         plugin: &str,
         permissions: &mut Permissions,
     ) -> Result<(), UninstallError> {
-        self.unloading
-            .remove(plugin)
-            .ok_or_else(|| UninstallError::NotUninstalling(plugin.to_owned()))?;
+        if !self.unloading.remove(plugin) {
+            return Err(UninstallError::NotUninstalling(plugin.to_owned()));
+        }
         self.remove(plugin, permissions)
-    }
-
-    /// Removes every plugin whose `onUnload` still runs at its deadline, and returns them with
-    /// how each removal went. The actor stops these plugins in the same turn.
-    pub fn expire(
-        &mut self,
-        now: Duration,
-        permissions: &mut Permissions,
-    ) -> Vec<(String, Result<(), UninstallError>)> {
-        let due: Vec<String> = self
-            .unloading
-            .iter()
-            .filter(|(_, deadline)| **deadline <= now)
-            .map(|(plugin, _)| plugin.clone())
-            .collect();
-        due.into_iter()
-            .map(|plugin| {
-                self.unloading.remove(&plugin);
-                let removed = self.remove(&plugin, permissions);
-                (plugin, removed)
-            })
-            .collect()
-    }
-
-    /// When the next `onUnload` is cut off, for the actor to wake then.
-    pub fn deadline(&self) -> Option<Duration> {
-        self.unloading.values().min().copied()
     }
 
     fn remove(&self, plugin: &str, permissions: &mut Permissions) -> Result<(), UninstallError> {

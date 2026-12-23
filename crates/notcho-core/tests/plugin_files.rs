@@ -7,7 +7,8 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 
-use notcho_core::installer::{DirPluginFiles, MemoryPluginFiles, PluginFiles};
+use notcho_core::installer::{Code, DirPluginFiles, MemoryPluginFiles, PluginFiles};
+use notcho_core::kv::{Entries, KvStore};
 use notcho_core::package::Package;
 use tempfile::TempDir;
 
@@ -158,11 +159,70 @@ fn list_contract(files: &dyn PluginFiles) {
     files.replace("com.example.a", &package("1.0.0")).unwrap();
     assert_eq!(listed(files), ["com.example.a", ID]);
     files.replace(ID, &package("2.0.0")).unwrap();
-    let manifest = files.manifest(ID).unwrap();
-    assert_eq!(manifest, Some(package("2.0.0").manifest), "the current one");
+    let code = files.code(ID).unwrap();
+    assert_eq!(code, Some(code_of(&package("2.0.0"))), "the current one");
     files.remove(ID).unwrap();
     assert_eq!(listed(files), ["com.example.a"]);
-    assert_eq!(files.manifest(ID).unwrap(), None, "nothing installed");
+    assert_eq!(files.code(ID).unwrap(), None, "nothing installed");
+    let mut no_map = package("3.0.0");
+    no_map.source_map = None;
+    files.replace(ID, &no_map).unwrap();
+    assert_eq!(files.code(ID).unwrap(), Some(code_of(&no_map)));
+}
+
+fn code_of(package: &Package) -> Code {
+    Code {
+        manifest: package.manifest.clone(),
+        bundle: package.code.clone(),
+        source_map: package.source_map.clone(),
+    }
+}
+
+/// A plugin's store lives beside its code: an update keeps it, a remove deletes it.
+fn store_contract(files: &dyn PluginFiles) {
+    let stored = Entries::from([("count".to_owned(), serde_json::json!(3))]);
+    files.replace(ID, &package("1.0.0")).unwrap();
+    files.store(ID).flush(&stored).unwrap();
+    assert_eq!(
+        files.store(ID).load().unwrap(),
+        stored,
+        "the same store again"
+    );
+    assert!(
+        files.store("com.example.a").load().unwrap().is_empty(),
+        "one per plugin"
+    );
+    files.replace(ID, &package("2.0.0")).unwrap();
+    assert_eq!(
+        files.store(ID).load().unwrap(),
+        stored,
+        "an update keeps it"
+    );
+    files.remove(ID).unwrap();
+    assert!(
+        files.store(ID).load().unwrap().is_empty(),
+        "a remove deletes it"
+    );
+}
+
+#[test]
+fn the_fake_passes_the_store_contract() {
+    store_contract(&MemoryPluginFiles::default());
+}
+
+#[test]
+fn the_directory_adapter_passes_the_store_contract() {
+    let dir = TempDir::new().unwrap();
+    store_contract(&DirPluginFiles::new(root(&dir)));
+}
+
+#[test]
+fn the_store_is_a_file_beside_the_code() {
+    let dir = TempDir::new().unwrap();
+    let files = DirPluginFiles::new(root(&dir));
+    files.replace(ID, &package("1.0.0")).unwrap();
+    files.store(ID).flush(&Entries::new()).unwrap();
+    assert_eq!(names(&root(&dir).join(ID)), ["code", "storage.json"]);
 }
 
 #[test]
@@ -189,7 +249,7 @@ fn only_folders_with_committed_code_are_listed() {
     fs::write(root.join("registry.json"), b"{}").unwrap();
     assert_eq!(listed(&files), [ID]);
     for unlisted in ["com.example.storage-only", "com.example.corrupt"] {
-        assert_eq!(files.manifest(unlisted).unwrap(), None, "{unlisted}");
+        assert_eq!(files.code(unlisted).unwrap(), None, "{unlisted}");
     }
 }
 
@@ -250,8 +310,12 @@ impl PluginFiles for FailingWhenTooBig<'_> {
         self.0.installed()
     }
 
-    fn manifest(&self, id: &str) -> io::Result<Option<String>> {
-        self.0.manifest(id)
+    fn code(&self, id: &str) -> io::Result<Option<Code>> {
+        self.0.code(id)
+    }
+
+    fn store(&self, id: &str) -> std::sync::Arc<dyn KvStore> {
+        self.0.store(id)
     }
 }
 
@@ -485,4 +549,17 @@ fn a_plugin_folder_that_cannot_be_looked_up_fails_the_remove() {
     fs::set_permissions(&root, fs::Permissions::from_mode(0o755)).unwrap();
     assert_eq!(result.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
     assert_eq!(on_disk(&root), Some(package("1.0.0")));
+}
+
+#[test]
+fn committed_code_missing_a_file_reads_as_an_error() {
+    let dir = TempDir::new().unwrap();
+    let root = root(&dir);
+    let files = DirPluginFiles::new(&root);
+    files.replace(ID, &package("1.0.0")).unwrap();
+    let installed = code(&root).join(current(&root));
+    fs::remove_file(installed.join("index.js")).unwrap();
+    assert_eq!(files.code(ID).unwrap_err().kind(), io::ErrorKind::NotFound);
+    fs::remove_file(installed.join("notcho.json")).unwrap();
+    assert_eq!(files.code(ID).unwrap_err().kind(), io::ErrorKind::NotFound);
 }

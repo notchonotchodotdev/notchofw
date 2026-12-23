@@ -1,5 +1,6 @@
-//! Uninstalling a plugin (spec §12.3): a running plugin gets `onUnload`, at most 1 s, and is
-//! stopped; then its code and storage are deleted and its grants revoked, all or nothing.
+//! Uninstalling a plugin (spec §12.3): a running plugin is stopped first (the lifecycle gives its
+//! `onUnload` at most 1 s); then its code and storage are deleted and its grants revoked, all or
+//! nothing.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -14,10 +15,6 @@ use notcho_protocol::permission::Permission::*;
 
 const ID: &str = "com.example.focus";
 const OTHER: &str = "com.example.other";
-
-fn ms(ms: u64) -> Duration {
-    Duration::from_millis(ms)
-}
 
 fn package() -> Package {
     Package {
@@ -50,9 +47,9 @@ fn setup() -> Setup {
 }
 
 impl Setup {
-    fn uninstall(&mut self, running: bool, now: Duration) -> Result<Uninstall, UninstallError> {
+    fn uninstall(&mut self, running: bool) -> Result<Uninstall, UninstallError> {
         self.uninstaller
-            .uninstall(ID, running, &mut self.permissions, now)
+            .uninstall(ID, running, &mut self.permissions)
     }
 
     fn installed(&self, id: &str) -> bool {
@@ -75,46 +72,25 @@ fn on_unload_gets_one_second() {
 #[test]
 fn a_plugin_that_is_not_running_is_removed_at_once() {
     let mut s = setup();
-    assert_eq!(s.uninstall(false, ms(0)), Ok(Uninstall::Removed));
+    assert_eq!(s.uninstall(false), Ok(Uninstall::Removed));
     s.assert_gone();
-    assert_eq!(s.uninstaller.deadline(), None);
 }
 
 #[test]
-fn a_running_plugin_is_unloaded_before_anything_is_deleted() {
+fn a_running_plugin_is_stopped_before_anything_is_deleted() {
     let mut s = setup();
-    assert_eq!(
-        s.uninstall(true, ms(500)),
-        Ok(Uninstall::Unload { deadline: ms(1500) })
-    );
+    assert_eq!(s.uninstall(true), Ok(Uninstall::Unload));
     assert!(s.installed(ID), "onUnload may still use its storage");
     assert_eq!(s.permissions.granted(ID), [Storage]);
-    assert_eq!(s.uninstaller.deadline(), Some(ms(1500)));
     assert_eq!(s.uninstaller.unloaded(ID, &mut s.permissions), Ok(()));
     s.assert_gone();
-    assert_eq!(s.uninstaller.deadline(), None);
 }
 
 #[test]
-fn a_hung_on_unload_is_cut_off_after_one_second() {
+fn a_second_stop_is_not_an_uninstall() {
     let mut s = setup();
-    s.uninstall(true, ms(0)).unwrap();
-    assert_eq!(s.uninstaller.expire(ms(999), &mut s.permissions), []);
-    assert!(s.installed(ID));
-    assert_eq!(
-        s.uninstaller.expire(ms(1000), &mut s.permissions),
-        [(ID.to_owned(), Ok(()))]
-    );
-    s.assert_gone();
-    assert_eq!(s.uninstaller.deadline(), None);
-    assert_eq!(s.uninstaller.expire(ms(5000), &mut s.permissions), []);
-}
-
-#[test]
-fn an_answer_after_the_cut_off_is_a_late_answer() {
-    let mut s = setup();
-    s.uninstall(true, ms(0)).unwrap();
-    s.uninstaller.expire(ms(1000), &mut s.permissions);
+    s.uninstall(true).unwrap();
+    s.uninstaller.unloaded(ID, &mut s.permissions).unwrap();
     assert_eq!(
         s.uninstaller.unloaded(ID, &mut s.permissions),
         Err(UninstallError::NotUninstalling(ID.into()))
@@ -122,42 +98,25 @@ fn an_answer_after_the_cut_off_is_a_late_answer() {
 }
 
 #[test]
-fn uninstalling_again_while_unloading_keeps_the_first_deadline() {
+fn uninstalling_again_while_stopping_waits_for_the_same_stop() {
     let mut s = setup();
-    s.uninstall(true, ms(0)).unwrap();
+    s.uninstall(true).unwrap();
+    assert_eq!(s.uninstall(true), Ok(Uninstall::Unload));
     assert_eq!(
-        s.uninstall(true, ms(800)),
-        Ok(Uninstall::Unload { deadline: ms(1000) })
-    );
-    assert_eq!(
-        s.uninstall(false, ms(900)),
-        Ok(Uninstall::Unload { deadline: ms(1000) }),
+        s.uninstall(false),
+        Ok(Uninstall::Unload),
         "it is still being stopped"
     );
     assert!(s.installed(ID));
-}
-
-#[test]
-fn several_plugins_unload_at_once_and_the_earliest_deadline_wakes_first() {
-    let mut s = setup();
-    s.uninstall(true, ms(300)).unwrap();
-    s.uninstaller
-        .uninstall(OTHER, true, &mut s.permissions, ms(100))
-        .unwrap();
-    assert_eq!(s.uninstaller.deadline(), Some(ms(1100)));
-    assert_eq!(
-        s.uninstaller.expire(ms(1100), &mut s.permissions),
-        [(OTHER.to_owned(), Ok(()))]
-    );
-    assert!(s.installed(ID));
-    assert_eq!(s.uninstaller.deadline(), Some(ms(1300)));
+    assert!(s.uninstaller.is_uninstalling(ID));
+    assert!(!s.uninstaller.is_uninstalling(OTHER));
 }
 
 #[test]
 fn locked_files_fail_the_uninstall_and_keep_the_plugin_and_its_grants() {
     let mut s = setup();
     s.files.set_locked(true);
-    let error = s.uninstall(false, ms(0)).unwrap_err();
+    let error = s.uninstall(false).unwrap_err();
     assert!(matches!(&error, UninstallError::Remove { plugin, .. } if plugin == ID));
     assert_eq!(
         error.to_string(),
@@ -168,28 +127,19 @@ fn locked_files_fail_the_uninstall_and_keep_the_plugin_and_its_grants() {
 }
 
 #[test]
-fn locked_files_fail_the_uninstall_after_unloading_too() {
+fn locked_files_fail_the_uninstall_after_stopping_too() {
     let mut s = setup();
     s.files.set_locked(true);
-    s.uninstall(true, ms(0)).unwrap();
+    s.uninstall(true).unwrap();
     assert!(matches!(
         s.uninstaller.unloaded(ID, &mut s.permissions),
         Err(UninstallError::Remove { .. })
     ));
-    s.uninstall(true, ms(10)).unwrap();
-    let expired = s.uninstaller.expire(ms(1010), &mut s.permissions);
-    assert!(matches!(
-        expired.as_slice(),
-        [(id, Err(UninstallError::Remove { .. }))] if id == ID
-    ));
     assert!(s.installed(ID));
     assert_eq!(s.permissions.granted(ID), [Storage]);
+    assert!(!s.uninstaller.is_uninstalling(ID), "the attempt is over");
     s.files.set_locked(false);
-    assert_eq!(
-        s.uninstall(false, ms(2000)),
-        Ok(Uninstall::Removed),
-        "retry"
-    );
+    assert_eq!(s.uninstall(false), Ok(Uninstall::Removed), "retry");
     s.assert_gone();
 }
 
@@ -197,7 +147,7 @@ fn locked_files_fail_the_uninstall_after_unloading_too() {
 fn missing_files_are_nothing_to_delete_and_the_grants_still_go() {
     let mut s = setup();
     s.files.remove(ID).unwrap();
-    assert_eq!(s.uninstall(false, ms(0)), Ok(Uninstall::Removed));
+    assert_eq!(s.uninstall(false), Ok(Uninstall::Removed));
     s.assert_gone();
 }
 

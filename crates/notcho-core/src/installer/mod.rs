@@ -19,7 +19,7 @@ use notcho_protocol::manifest::{Manifest, ManifestError, Version};
 use notcho_protocol::permission::{PendingRequests, Permission, PermissionDecision, Previous};
 use serde::Deserialize;
 
-pub use files::{DirPluginFiles, MemoryPluginFiles, PluginFiles};
+pub use files::{Code, DirPluginFiles, MemoryPluginFiles, PluginFiles};
 pub use uninstall::{UNLOAD_TIMEOUT, Uninstall, UninstallError, Uninstaller};
 
 use crate::host::PermissionPrompter;
@@ -241,6 +241,22 @@ impl Installer {
             .collect()
     }
 
+    /// Cancels every install of `plugin`, shown or waiting: it is being uninstalled.
+    pub fn cancel(&mut self, plugin: &str) {
+        self.waiting
+            .retain(|install| install.manifest.id() != plugin);
+        let shown = self
+            .asked
+            .iter()
+            .find(|(_, asked)| asked.install.manifest.id() == plugin)
+            .map(|(id, _)| *id);
+        if let Some(id) = shown {
+            self.asked.remove(&id);
+            self.requests.cancel(RequestId(id));
+            self.prompter.dismiss(RequestId(id));
+        }
+    }
+
     /// When the next unanswered prompt times out, for the actor to wake then.
     pub fn deadline(&self) -> Option<Duration> {
         self.asked.values().map(|asked| asked.deadline).min()
@@ -291,10 +307,11 @@ impl Installer {
         struct Versioned {
             version: String,
         }
-        let Some(text) = self.files.manifest(plugin).map_err(|e| e.to_string())? else {
+        let Some(code) = self.files.code(plugin).map_err(|e| e.to_string())? else {
             return Ok(None);
         };
-        let versioned: Versioned = serde_json::from_str(&text).map_err(|e| e.to_string())?;
+        let versioned: Versioned =
+            serde_json::from_str(&code.manifest).map_err(|e| e.to_string())?;
         let version = Version::parse(&versioned.version).map_err(|e| e.to_string())?;
         Ok(Some(version))
     }

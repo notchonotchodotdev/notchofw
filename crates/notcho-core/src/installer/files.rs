@@ -7,15 +7,26 @@ use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::atomic::{Writer, replace, sibling};
+use crate::kv::{FileKvStore, KvStore, MemoryKvStore};
 use crate::package::Package;
 
 /// The marker file naming the folder that holds the installed version.
 const CURRENT: &str = "current";
 /// Where a remove moves a plugin's folder before deleting it. Not a valid plugin id.
 const REMOVED: &str = ".removed";
+/// A plugin's store, beside its `code/` folder.
+const STORAGE: &str = "storage.json";
+
+/// What a plugin runs from: its installed manifest, bundle and source map.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Code {
+    pub manifest: String,
+    pub bundle: String,
+    pub source_map: Option<String>,
+}
 
 pub trait PluginFiles: Send + Sync {
     /// Makes `package` plugin `id`'s code, in place of any version installed before: all of it
@@ -26,8 +37,10 @@ pub trait PluginFiles: Send + Sync {
     fn remove(&self, id: &str) -> io::Result<()>;
     /// The ids of every plugin whose code is installed, whatever else lies beside them.
     fn installed(&self) -> io::Result<BTreeSet<String>>;
-    /// The `notcho.json` of plugin `id`'s installed code; `None` if none is installed.
-    fn manifest(&self, id: &str) -> io::Result<Option<String>>;
+    /// Plugin `id`'s installed code; `None` if none is installed.
+    fn code(&self, id: &str) -> io::Result<Option<Code>>;
+    /// Plugin `id`'s store, which an update keeps and a remove deletes.
+    fn store(&self, id: &str) -> Arc<dyn KvStore>;
 }
 
 /// The real adapter. Plugin `id`'s code is in `<root>/<id>/code/<n>/`, where `<n>` is the number
@@ -155,10 +168,19 @@ impl PluginFiles for DirPluginFiles {
         Ok(ids)
     }
 
-    fn manifest(&self, id: &str) -> io::Result<Option<String>> {
-        committed(&self.root.join(id))
-            .map(|dir| fs::read_to_string(dir.join("notcho.json")))
-            .transpose()
+    fn code(&self, id: &str) -> io::Result<Option<Code>> {
+        let Some(dir) = committed(&self.root.join(id)) else {
+            return Ok(None);
+        };
+        Ok(Some(Code {
+            manifest: fs::read_to_string(dir.join("notcho.json"))?,
+            bundle: fs::read_to_string(dir.join("index.js"))?,
+            source_map: unless_missing(fs::read_to_string(dir.join("index.js.map")))?,
+        }))
+    }
+
+    fn store(&self, id: &str) -> Arc<dyn KvStore> {
+        Arc::new(FileKvStore::new(self.root.join(id).join(STORAGE)))
     }
 }
 
@@ -176,6 +198,7 @@ fn committed(plugin: &Path) -> Option<PathBuf> {
 #[derive(Debug, Default)]
 pub struct MemoryPluginFiles {
     plugins: Mutex<BTreeMap<String, Package>>,
+    stores: Mutex<BTreeMap<String, Arc<MemoryKvStore>>>,
     full: AtomicBool,
     locked: AtomicBool,
 }
@@ -195,8 +218,12 @@ impl MemoryPluginFiles {
     }
 
     fn plugins(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Package>> {
-        self.plugins.lock().unwrap_or_else(PoisonError::into_inner)
+        lock(&self.plugins)
     }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 impl PluginFiles for MemoryPluginFiles {
@@ -213,6 +240,7 @@ impl PluginFiles for MemoryPluginFiles {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "locked"));
         }
         self.plugins().remove(id);
+        lock(&self.stores).remove(id);
         Ok(())
     }
 
@@ -220,8 +248,16 @@ impl PluginFiles for MemoryPluginFiles {
         Ok(self.plugins().keys().cloned().collect())
     }
 
-    fn manifest(&self, id: &str) -> io::Result<Option<String>> {
-        Ok(self.get(id).map(|package| package.manifest))
+    fn code(&self, id: &str) -> io::Result<Option<Code>> {
+        Ok(self.get(id).map(|package| Code {
+            manifest: package.manifest,
+            bundle: package.code,
+            source_map: package.source_map,
+        }))
+    }
+
+    fn store(&self, id: &str) -> Arc<dyn KvStore> {
+        lock(&self.stores).entry(id.to_owned()).or_default().clone()
     }
 }
 

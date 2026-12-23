@@ -656,3 +656,34 @@ fn an_installed_manifest_that_cannot_be_read_refuses_the_update() {
         Err(InstallError::Installed { .. })
     ));
 }
+
+#[test]
+fn cancelling_a_plugin_drops_its_shown_and_waiting_installs_only() {
+    let mut s = setup();
+    s.install(&manifest(), min(0)).unwrap();
+    let shown = s.last_prompt();
+    s.install(&with(json!({ "version": "2.0.0" })), min(0))
+        .unwrap();
+    let other = with(json!({ "id": "com.example.other" }));
+    s.install(&other, min(0)).unwrap();
+    let other_prompt = s.last_prompt();
+    s.installer.cancel(ID);
+    assert_eq!(s.dismissed(), [shown], "the shown prompt closes");
+    assert_eq!(s.prompts().len(), 2, "the waiting update is never shown");
+    assert_eq!(
+        s.decide(shown, &[], min(1)),
+        Err(InstallError::UnknownRequest(shown))
+    );
+    assert_eq!(s.installer.deadline(), Some(min(10)), "the other's prompt");
+    s.install(
+        &with(json!({ "id": "com.example.other", "version": "2.0.0" })),
+        min(0),
+    )
+    .unwrap();
+    s.installer.cancel(ID);
+    assert!(s.decide(other_prompt, &[], min(1)).is_ok());
+    assert_eq!(s.prompts().len(), 3, "the other's waiting update is shown");
+    assert_eq!(s.files.get(ID), None);
+    s.installer.cancel(ID);
+    assert_eq!(s.dismissed(), [shown], "nothing more to cancel");
+}

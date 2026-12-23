@@ -1,0 +1,991 @@
+//! The plugin manager (spec §12.3, §13.2): the registry, the installer, the uninstaller and the
+//! lifecycle composed, on fakes: what starts at launch, what a crash, an enable, a disable, an
+//! install, an update and an uninstall do to the persisted side and to the running plugins.
+
+use std::collections::BTreeMap;
+use std::io::{Cursor, Write};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
+
+use notcho_core::clock::{Clock, VirtualClock};
+use notcho_core::host::{HostCall, HostNotice, RecordingHost, Severity};
+use notcho_core::installer::{Code, Installer, MemoryPluginFiles, PluginFiles};
+use notcho_core::kv::{Entries, KvError, KvStore, MemoryKvStore};
+use notcho_core::lifecycle::{BACKOFF, Effect, Lifecycle, PluginEvent, UNLOAD_TIMEOUT};
+use notcho_core::log::{CapturingLogger, Level};
+use notcho_core::manager::{HostContext, Manager, ManagerError};
+use notcho_core::package::Package;
+use notcho_core::permissions::Permissions;
+use notcho_core::registry::{MAX_ENABLED, Registry, RegistryError};
+use notcho_core::sandbox::{FakeEngine, FakeJob, JobError, Load, Outbound};
+use notcho_core::scheduler::{ClockScheduler, Scheduler};
+use notcho_protocol::bridge::{LoadInfo, Platform};
+use notcho_protocol::event::RequestId;
+use notcho_protocol::geometry::DisplayInfo;
+use notcho_protocol::permission::Permission::{self, *};
+use notcho_protocol::permission::PermissionDecision;
+use notcho_protocol::state::PublicState;
+use serde_json::{Value as Json, json};
+use zip::ZipWriter;
+use zip::write::SimpleFileOptions;
+
+const ID: &str = "com.example.focus";
+const OTHER: &str = "com.example.other";
+const HOST: &str = "1.2.0";
+
+fn manifest(id: &str, version: &str, permissions: &[&str]) -> Json {
+    json!({
+        "schemaVersion": 1,
+        "id": id,
+        "name": "Focus",
+        "version": version,
+        "category": "widget",
+        "presentation": "on-demand",
+        "engines": { "notcho": "^1.0.0" },
+        "permissions": permissions,
+        "build": { "sdk": "1.0.0", "abi": 1 }
+    })
+}
+
+fn bundle(version: &str) -> String {
+    format!("export default {{}}; // {version}")
+}
+
+fn package(id: &str, version: &str, permissions: &[&str]) -> Package {
+    Package {
+        manifest: manifest(id, version, permissions).to_string(),
+        code: bundle(version),
+        source_map: Some(format!("{{\"version\":3}} // {version}")),
+        assets: BTreeMap::new(),
+    }
+}
+
+fn zip(manifest: &Json) -> Vec<u8> {
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    let files = [
+        ("notcho.json", manifest.to_string()),
+        ("index.js", bundle(manifest["version"].as_str().unwrap())),
+    ];
+    for (name, data) in files {
+        writer
+            .start_file(name, SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(data.as_bytes()).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+fn display(width: f64) -> DisplayInfo {
+    serde_json::from_value(json!({
+        "id": "built-in",
+        "bounds": { "x": 0.0, "y": 0.0, "width": width, "height": 982.0 },
+        "scale": 2.0,
+        "notch": null,
+        "menuBarHeight": 32.0,
+        "isBuiltin": true,
+    }))
+    .unwrap()
+}
+
+fn context() -> HostContext {
+    HostContext {
+        host_version: HOST.to_owned(),
+        platform: Platform::Test,
+        features: vec!["haptics".to_owned()],
+        state: PublicState::Compact,
+        display: display(1512.0),
+    }
+}
+
+/// A registry entry as stored.
+fn entry(enabled: bool, granted: &[&str]) -> Json {
+    json!({ "enabled": enabled, "granted": granted })
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// A store whose reads, or writes, can be made to fail.
+#[derive(Default)]
+struct FlakyStore {
+    inner: MemoryKvStore,
+    unreadable: Mutex<bool>,
+    unwritable: Mutex<bool>,
+}
+
+impl KvStore for FlakyStore {
+    fn load(&self) -> Result<Entries, KvError> {
+        if *lock(&self.unreadable) {
+            return Err(KvError::UnsupportedVersion(9));
+        }
+        self.inner.load()
+    }
+
+    fn flush(&self, entries: &Entries) -> Result<(), KvError> {
+        if *lock(&self.unwritable) {
+            return Err(KvError::Io(std::io::ErrorKind::PermissionDenied.into()));
+        }
+        self.inner.flush(entries)
+    }
+}
+
+/// Memory plugin files whose plugin stores are [`FlakyStore`]s.
+#[derive(Default)]
+struct Files {
+    inner: MemoryPluginFiles,
+    stores: Mutex<BTreeMap<String, Arc<FlakyStore>>>,
+}
+
+impl Files {
+    fn flaky(&self, id: &str) -> Arc<FlakyStore> {
+        lock(&self.stores).entry(id.to_owned()).or_default().clone()
+    }
+}
+
+impl PluginFiles for Files {
+    fn replace(&self, id: &str, package: &Package) -> std::io::Result<()> {
+        self.inner.replace(id, package)
+    }
+
+    fn remove(&self, id: &str) -> std::io::Result<()> {
+        self.inner.remove(id)
+    }
+
+    fn installed(&self) -> std::io::Result<std::collections::BTreeSet<String>> {
+        self.inner.installed()
+    }
+
+    fn code(&self, id: &str) -> std::io::Result<Option<Code>> {
+        self.inner.code(id)
+    }
+
+    fn store(&self, id: &str) -> Arc<dyn KvStore> {
+        self.flaky(id)
+    }
+}
+
+type Posted = Arc<Mutex<Vec<PluginEvent>>>;
+
+struct Rig {
+    manager: Manager,
+    engine: FakeEngine,
+    files: Arc<Files>,
+    registry_store: Arc<FlakyStore>,
+    host: Arc<RecordingHost>,
+    logger: Arc<CapturingLogger>,
+    posted: Posted,
+    clock: Arc<VirtualClock>,
+    timers: Arc<ClockScheduler>,
+    permissions: Permissions,
+}
+
+/// Installs `plugins` (id, permissions, enabled) on disk and in the registry, and loads it.
+fn rig(
+    plugins: &[(&str, &[&str], bool)],
+    outcomes: impl IntoIterator<Item = Result<Json, JobError>>,
+) -> Rig {
+    let files = Arc::new(Files::default());
+    let registry_store = Arc::new(FlakyStore::default());
+    let mut stored = Entries::new();
+    for (id, permissions, enabled) in plugins {
+        files
+            .replace(id, &package(id, "1.0.0", permissions))
+            .unwrap();
+        stored.insert((*id).to_owned(), entry(*enabled, permissions));
+    }
+    registry_store.flush(&stored).unwrap();
+    let engine = FakeEngine::new(outcomes);
+    let clock = Arc::new(VirtualClock::new(SystemTime::UNIX_EPOCH));
+    let timers = Arc::new(ClockScheduler::new(clock.clone()));
+    let logger = Arc::new(CapturingLogger::new(Level::Debug));
+    let host = Arc::new(RecordingHost::new());
+    let posted = Posted::default();
+    let mut permissions = Permissions::default();
+    let registry =
+        Registry::load(registry_store.clone(), &*files, &*logger, &mut permissions).unwrap();
+    let lifecycle = Lifecycle::new(
+        Arc::new(engine.clone()),
+        {
+            let posted = posted.clone();
+            Arc::new(move |event| lock(&posted).push(event))
+        },
+        clock.clone(),
+        logger.clone(),
+    );
+    let installer = Installer::new(HOST, host.clone(), files.clone());
+    let manager = Manager::new(
+        files.clone(),
+        registry,
+        installer,
+        lifecycle,
+        context(),
+        logger.clone(),
+    );
+    Rig {
+        manager,
+        engine,
+        files,
+        registry_store,
+        host,
+        logger,
+        posted,
+        clock,
+        timers,
+        permissions,
+    }
+}
+
+impl Rig {
+    /// Hands every posted event to the manager, as the actor would.
+    fn pump(&mut self) -> Vec<Effect> {
+        let mut effects = Vec::new();
+        loop {
+            let events: Vec<_> = lock(&self.posted).drain(..).collect();
+            if events.is_empty() {
+                return effects;
+            }
+            for event in events {
+                let handled = self
+                    .manager
+                    .on_event(event, &mut self.permissions, &*self.timers);
+                effects.extend(handled);
+            }
+        }
+    }
+
+    fn launch(&mut self) -> Vec<Effect> {
+        let mut effects = self.manager.launch(&mut self.permissions, &*self.timers);
+        effects.extend(self.pump());
+        effects
+    }
+
+    /// Moves the clock on and fires the timers due, as the actor would.
+    fn advance(&mut self, by: Duration) -> Vec<Effect> {
+        self.clock.advance(by);
+        let mut due = Vec::new();
+        self.timers.fire_due(&mut |id| due.push(id));
+        let mut effects = Vec::new();
+        for id in due {
+            let handled = self
+                .manager
+                .on_timer(id, &mut self.permissions, &*self.timers);
+            effects.extend(handled.expect("every timer is the lifecycle's"));
+        }
+        effects.extend(self.pump());
+        effects
+    }
+
+    fn enable(&mut self, id: &str) -> Result<Vec<Effect>, ManagerError> {
+        let mut effects = self
+            .manager
+            .enable(id, &mut self.permissions, &*self.timers)?;
+        effects.extend(self.pump());
+        Ok(effects)
+    }
+
+    fn disable(&mut self, id: &str) -> Result<Vec<Effect>, ManagerError> {
+        let mut effects = self
+            .manager
+            .disable(id, &mut self.permissions, &*self.timers)?;
+        effects.extend(self.pump());
+        Ok(effects)
+    }
+
+    fn uninstall(&mut self, id: &str) -> Result<Vec<Effect>, ManagerError> {
+        let mut effects = self
+            .manager
+            .uninstall(id, &mut self.permissions, &*self.timers)?;
+        effects.extend(self.pump());
+        Ok(effects)
+    }
+
+    /// Asks to install `manifest`; its prompt's id.
+    fn ask(&mut self, manifest: &Json) -> RequestId {
+        self.manager
+            .installer()
+            .install(
+                &mut Cursor::new(zip(manifest)),
+                &self.permissions,
+                self.clock.monotonic(),
+            )
+            .unwrap();
+        self.prompts().pop().expect("a prompt")
+    }
+
+    fn decide(
+        &mut self,
+        request: RequestId,
+        granted: &[Permission],
+    ) -> Result<Vec<Effect>, ManagerError> {
+        let decision = PermissionDecision {
+            request_id: request,
+            granted: granted.to_vec(),
+        };
+        let now = self.clock.monotonic();
+        let (_, mut effects) =
+            self.manager
+                .decide(decision, &mut self.permissions, now, &*self.timers)?;
+        effects.extend(self.pump());
+        Ok(effects)
+    }
+
+    fn install(&mut self, manifest: &Json, granted: &[Permission]) -> Vec<Effect> {
+        let request = self.ask(manifest);
+        self.decide(request, granted).unwrap()
+    }
+
+    fn prompts(&self) -> Vec<RequestId> {
+        self.host
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                HostCall::Prompt(request) => Some(request.id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn dismissed(&self) -> Vec<RequestId> {
+        self.host
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                HostCall::Dismiss(id) => Some(id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// The loads the engine was given, in order.
+    fn loads(&self) -> Vec<Load> {
+        let jobs = self.engine.jobs();
+        jobs.into_iter()
+            .filter_map(|job| match job {
+                FakeJob::Load(load) => Some(load),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn loaded(&self) -> Vec<String> {
+        self.loads().into_iter().map(|load| load.bundle).collect()
+    }
+
+    /// The load info every `onLoad` got, in order.
+    fn on_loads(&self) -> Vec<LoadInfo> {
+        self.calls("onLoad")
+            .into_iter()
+            .map(|args| serde_json::from_value(args[0].clone()).unwrap())
+            .collect()
+    }
+
+    fn calls(&self, method: &str) -> Vec<Vec<Json>> {
+        let jobs = self.engine.jobs();
+        jobs.into_iter()
+            .filter_map(|job| match job {
+                FakeJob::Call(name, args) if name == method => Some(args),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn entry(&self, id: &str) -> Option<(bool, Option<String>)> {
+        let registry = self.manager.registry();
+        registry
+            .get(id)
+            .map(|entry| (entry.enabled, entry.crashed.clone()))
+    }
+
+    fn running(&mut self, id: &str) -> bool {
+        self.manager.lifecycle().is_running(id)
+    }
+
+    fn installed(&self, id: &str) -> bool {
+        self.files.inner.get(id).is_some()
+    }
+
+    fn logged(&self, level: Level) -> Vec<String> {
+        let records = self.logger.records();
+        records
+            .into_iter()
+            .filter(|record| record.level == level)
+            .map(|record| record.message)
+            .collect()
+    }
+}
+
+fn notices(effects: &[Effect]) -> Vec<HostNotice> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Port(HostCall::Notify(notice)) => Some(notice.clone()),
+            _ => None,
+        })
+        .collect()
+}
+
+fn stopped(id: &str) -> Effect {
+    Effect::Stopped(id.to_owned())
+}
+
+fn crash() -> Result<Json, JobError> {
+    Err(JobError::Threw("boom".to_owned()))
+}
+
+// ---- Launch ------------------------------------------------------------------------------------
+
+#[test]
+fn launch_starts_every_enabled_plugin_from_its_installed_code() {
+    let mut rig = rig(
+        &[
+            (ID, &["storage", "clipboard.read"], true),
+            (OTHER, &[], true),
+            ("com.example.off", &[], false),
+        ],
+        [],
+    );
+    rig.files
+        .flaky(ID)
+        .flush(&Entries::from([("count".to_owned(), json!(3))]))
+        .unwrap();
+    assert_eq!(rig.launch(), []);
+    let installed = package(ID, "1.0.0", &[]);
+    assert_eq!(
+        rig.loads()[0],
+        Load {
+            plugin: ID.to_owned(),
+            bundle: installed.code,
+            declared: vec![Storage, ClipboardRead],
+            source_map: installed.source_map,
+        }
+    );
+    assert_eq!(rig.loads()[1].plugin, OTHER, "disabled ones don't start");
+    assert_eq!(rig.loads().len(), 2);
+    let info = &rig.on_loads()[0];
+    assert_eq!(
+        (info.plugin.id.as_str(), info.plugin.version.as_str()),
+        (ID, "1.0.0")
+    );
+    assert_eq!(info.host_version, HOST);
+    assert_eq!(info.platform, Platform::Test);
+    assert_eq!(info.features, ["haptics"]);
+    assert_eq!(info.state, PublicState::Compact);
+    assert_eq!(info.display, display(1512.0));
+    let storage = info.storage.as_ref().expect("it declares storage");
+    assert_eq!(storage.values["count"], json!(3), "its store");
+    assert_eq!(rig.on_loads()[1].storage, None, "no storage declared");
+}
+
+#[test]
+fn a_plugin_whose_code_cannot_be_read_is_disabled_with_why_and_the_rest_start() {
+    let mut rig = rig(&[(ID, &[], true), (OTHER, &[], true)], []);
+    let mut broken = package(ID, "1.0.0", &[]);
+    broken.manifest = "{".to_owned();
+    rig.files.inner.replace(ID, &broken).unwrap();
+    let effects = rig.launch();
+    let (enabled, why) = rig.entry(ID).unwrap();
+    assert!(!enabled);
+    let why = why.expect("Settings shows why");
+    assert!(
+        why.starts_with("its installed code couldn't be read: "),
+        "{why}"
+    );
+    assert_eq!(
+        notices(&effects),
+        [HostNotice {
+            severity: Severity::Error,
+            plugin: Some(ID.to_owned()),
+            message: format!("{ID} couldn't start and was disabled: {why}"),
+        }]
+    );
+    assert!(effects.contains(&Effect::Crashed {
+        plugin: ID.to_owned(),
+        error: why,
+        disabled: true,
+    }));
+    assert_eq!(rig.loads().len(), 1);
+    assert_eq!(rig.loads()[0].plugin, OTHER);
+}
+
+#[test]
+fn code_that_went_missing_reads_as_such() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    rig.files.inner.remove(ID).unwrap();
+    rig.launch();
+    let why = rig.entry(ID).unwrap().1.unwrap();
+    assert_eq!(why, "its installed code couldn't be read: it is missing");
+}
+
+#[test]
+fn code_whose_files_fail_to_read_reads_as_such() {
+    struct Unreadable(Arc<Files>);
+    let mut rig = rig(&[(ID, &[], true)], []);
+    // The registry and launch only list and read: route `code` to an I/O error.
+    impl PluginFiles for Unreadable {
+        fn replace(&self, id: &str, package: &Package) -> std::io::Result<()> {
+            self.0.replace(id, package)
+        }
+        fn remove(&self, id: &str) -> std::io::Result<()> {
+            self.0.remove(id)
+        }
+        fn installed(&self) -> std::io::Result<std::collections::BTreeSet<String>> {
+            self.0.installed()
+        }
+        fn code(&self, _: &str) -> std::io::Result<Option<Code>> {
+            Err(std::io::ErrorKind::PermissionDenied.into())
+        }
+        fn store(&self, id: &str) -> Arc<dyn KvStore> {
+            self.0.store(id)
+        }
+    }
+    let files = Arc::new(Unreadable(rig.files.clone()));
+    let registry = Registry::load(
+        rig.registry_store.clone(),
+        &*files,
+        &*rig.logger,
+        &mut rig.permissions,
+    )
+    .unwrap();
+    let lifecycle = Lifecycle::new(
+        Arc::new(rig.engine.clone()),
+        Arc::new(|_| {}),
+        rig.clock.clone(),
+        rig.logger.clone(),
+    );
+    let installer = Installer::new(HOST, rig.host.clone(), files.clone());
+    rig.manager = Manager::new(
+        files,
+        registry,
+        installer,
+        lifecycle,
+        context(),
+        rig.logger.clone(),
+    );
+    rig.launch();
+    let why = rig.entry(ID).unwrap().1.unwrap();
+    assert!(
+        why.starts_with("its installed code couldn't be read: "),
+        "{why}"
+    );
+    assert_ne!(why, "its installed code couldn't be read: it is missing");
+}
+
+#[test]
+fn a_store_that_cannot_be_read_at_start_is_a_crash_that_restarts() {
+    let mut rig = rig(&[(ID, &["storage"], true)], []);
+    *lock(&rig.files.flaky(ID).unreadable) = true;
+    let effects = rig.launch();
+    assert!(effects.contains(&Effect::Crashed {
+        plugin: ID.to_owned(),
+        error: KvError::UnsupportedVersion(9).to_string(),
+        disabled: false,
+    }));
+    assert_eq!(
+        rig.entry(ID),
+        Some((true, None)),
+        "one crash doesn't disable"
+    );
+    *lock(&rig.files.flaky(ID).unreadable) = false;
+    rig.advance(BACKOFF[0]);
+    assert!(rig.running(ID), "it restarts after its backoff");
+}
+
+// ---- Crashes and enabling ----------------------------------------------------------------------
+
+/// Crashes `ID` three times in a row: its load fails each time.
+fn crash_three_times(rig: &mut Rig) -> Vec<Effect> {
+    let mut effects = rig.launch();
+    effects.extend(rig.advance(BACKOFF[0]));
+    effects.extend(rig.advance(BACKOFF[1]));
+    effects
+}
+
+#[test]
+fn three_crashes_disable_the_plugin_in_the_registry_with_the_error() {
+    let mut rig = rig(&[(ID, &[], true)], [crash(), crash(), crash()]);
+    let effects = crash_three_times(&mut rig);
+    assert!(effects.contains(&Effect::Crashed {
+        plugin: ID.to_owned(),
+        error: "boom".to_owned(),
+        disabled: true,
+    }));
+    assert_eq!(rig.entry(ID), Some((false, Some("boom".to_owned()))));
+    assert!(!rig.running(ID));
+}
+
+#[test]
+fn re_enabling_after_crashes_starts_it_with_fresh_counts() {
+    let mut rig = rig(&[(ID, &[], true)], [crash(), crash(), crash(), crash()]);
+    crash_three_times(&mut rig);
+    let effects = rig.enable(ID).unwrap();
+    assert_eq!(rig.entry(ID), Some((true, None)), "the error is cleared");
+    assert!(
+        effects.contains(&Effect::Crashed {
+            plugin: ID.to_owned(),
+            error: "boom".to_owned(),
+            disabled: false,
+        }),
+        "a fourth crash right after is its first again: {effects:?}"
+    );
+    rig.advance(BACKOFF[0]);
+    assert!(rig.running(ID));
+    assert_eq!(rig.loads().len(), 5);
+}
+
+#[test]
+fn re_enabling_at_the_cap_is_refused_and_starts_nothing() {
+    let ids: Vec<String> = (0..MAX_ENABLED)
+        .map(|n| format!("com.example.p{n:02}"))
+        .collect();
+    let mut plugins: Vec<(&str, &[&str], bool)> =
+        ids.iter().map(|id| (id.as_str(), &[][..], true)).collect();
+    plugins.push((ID, &[], false));
+    let mut rig = rig(&plugins, []);
+    let refused = rig.enable(ID).unwrap_err();
+    assert!(
+        matches!(
+            refused,
+            ManagerError::Registry(RegistryError::TooManyEnabled)
+        ),
+        "{refused:?}"
+    );
+    assert_eq!(
+        refused.to_string(),
+        RegistryError::TooManyEnabled.to_string()
+    );
+    assert!(!rig.running(ID));
+}
+
+#[test]
+fn a_registry_that_cannot_save_the_crash_logs_it_and_the_plugin_stays_stopped() {
+    let mut rig = rig(&[(ID, &[], true)], [crash(), crash(), crash()]);
+    *lock(&rig.registry_store.unwritable) = true;
+    crash_three_times(&mut rig);
+    assert_eq!(rig.entry(ID), Some((true, None)), "nothing was saved");
+    assert!(!rig.running(ID));
+    let errors = rig.logged(Level::Error);
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.starts_with("the crash couldn't be recorded: ")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn enabling_a_suspended_plugin_starts_it_again() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    rig.launch();
+    for _ in 0..3 {
+        rig.engine.send(Outbound::Failed(JobError::Interrupted));
+        rig.pump();
+    }
+    assert!(!rig.running(ID), "suspended");
+    assert_eq!(rig.entry(ID), Some((true, None)), "but not disabled");
+    rig.enable(ID).unwrap();
+    assert!(rig.running(ID));
+}
+
+#[test]
+fn disabling_stops_the_plugin_after_its_on_unload() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    rig.launch();
+    let effects = rig.disable(ID).unwrap();
+    assert_eq!(effects, [stopped(ID)]);
+    assert_eq!(rig.calls("onUnload").len(), 1);
+    assert_eq!(rig.entry(ID), Some((false, None)));
+    assert!(!rig.running(ID));
+    assert!(rig.installed(ID), "disabling isn't uninstalling");
+}
+
+#[test]
+fn enabling_while_its_on_unload_runs_starts_it_again_once_it_stopped() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    rig.launch();
+    // Disable without pumping, so its onUnload is still out.
+    rig.manager
+        .disable(ID, &mut rig.permissions, &*rig.timers)
+        .unwrap();
+    assert!(rig.running(ID));
+    assert_eq!(rig.enable(ID).unwrap(), [stopped(ID)]);
+    assert!(rig.running(ID), "started again");
+    assert_eq!(rig.loads().len(), 2);
+}
+
+#[test]
+fn enabling_an_unknown_plugin_is_refused() {
+    let mut rig = rig(&[], []);
+    assert!(matches!(
+        rig.enable(ID),
+        Err(ManagerError::Registry(RegistryError::NotInstalled(_)))
+    ));
+    assert!(matches!(
+        rig.disable(ID),
+        Err(ManagerError::Registry(RegistryError::NotInstalled(_)))
+    ));
+}
+
+#[test]
+fn a_crash_restart_gets_the_state_and_display_of_its_own_launch() {
+    let mut rig = rig(&[(ID, &[], true)], [Ok(Json::Null), crash()]);
+    rig.launch();
+    rig.manager
+        .set_surroundings(PublicState::Expanded, display(1920.0));
+    rig.advance(BACKOFF[0]);
+    let infos = rig.on_loads();
+    assert_eq!(infos.len(), 2, "{infos:?}");
+    assert_eq!(infos[1].state, PublicState::Expanded);
+    assert_eq!(infos[1].display, display(1920.0));
+    rig.disable(ID).unwrap();
+    rig.enable(ID).unwrap();
+    assert_eq!(
+        rig.on_loads()[2].state,
+        PublicState::Expanded,
+        "a new start too"
+    );
+}
+
+// ---- Install and update ------------------------------------------------------------------------
+
+#[test]
+fn an_installed_plugin_is_recorded_enabled_and_started() {
+    let mut rig = rig(&[], []);
+    rig.launch();
+    rig.install(&manifest(ID, "1.0.0", &["storage"]), &[Storage]);
+    assert_eq!(rig.entry(ID), Some((true, None)));
+    assert_eq!(rig.manager.registry().get(ID).unwrap().granted, [Storage]);
+    assert!(rig.running(ID));
+    assert_eq!(rig.loaded(), [bundle("1.0.0")]);
+}
+
+#[test]
+fn one_installed_while_32_are_enabled_is_installed_disabled_and_not_started() {
+    let ids: Vec<String> = (0..MAX_ENABLED)
+        .map(|n| format!("com.example.p{n:02}"))
+        .collect();
+    let plugins: Vec<(&str, &[&str], bool)> =
+        ids.iter().map(|id| (id.as_str(), &[][..], true)).collect();
+    let mut rig = rig(&plugins, []);
+    rig.install(&manifest(ID, "1.0.0", &[]), &[]);
+    assert_eq!(rig.entry(ID), Some((false, None)));
+    assert!(!rig.running(ID));
+}
+
+#[test]
+fn an_update_of_a_running_plugin_stops_it_then_starts_the_new_code() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    rig.launch();
+    let request = rig.ask(&manifest(ID, "2.0.0", &[]));
+    let now = rig.clock.monotonic();
+    let decision = PermissionDecision {
+        request_id: request,
+        granted: vec![],
+    };
+    let (installed, effects) = rig
+        .manager
+        .decide(decision, &mut rig.permissions, now, &*rig.timers)
+        .unwrap();
+    assert_eq!(installed.version, "2.0.0");
+    assert_eq!(effects, [], "it waits for its onUnload");
+    assert_eq!(rig.pump(), [stopped(ID)]);
+    assert_eq!(rig.calls("onUnload").len(), 1);
+    assert_eq!(rig.loaded(), [bundle("1.0.0"), bundle("2.0.0")]);
+    assert!(rig.running(ID));
+}
+
+#[test]
+fn an_update_during_the_backoff_starts_the_new_code_at_once() {
+    let mut rig = rig(&[(ID, &[], true)], [crash()]);
+    rig.launch();
+    assert!(!rig.running(ID));
+    let effects = rig.install(&manifest(ID, "2.0.0", &[]), &[]);
+    assert_eq!(effects, [stopped(ID)]);
+    assert_eq!(rig.loaded(), [bundle("1.0.0"), bundle("2.0.0")]);
+    rig.advance(BACKOFF[0]);
+    assert_eq!(rig.loads().len(), 2, "the old restart was cancelled");
+}
+
+#[test]
+fn an_update_while_crash_disabled_stays_disabled_with_its_error() {
+    let mut rig = rig(&[(ID, &[], true)], [crash(), crash(), crash()]);
+    crash_three_times(&mut rig);
+    rig.install(&manifest(ID, "2.0.0", &[]), &[]);
+    assert_eq!(rig.entry(ID), Some((false, Some("boom".to_owned()))));
+    assert!(!rig.running(ID));
+    assert_eq!(rig.files.inner.get(ID).unwrap().code, bundle("2.0.0"));
+}
+
+#[test]
+fn an_install_the_registry_cannot_save_is_an_error() {
+    let mut rig = rig(&[], []);
+    *lock(&rig.registry_store.unwritable) = true;
+    let request = rig.ask(&manifest(ID, "1.0.0", &[]));
+    let error = rig.decide(request, &[]).unwrap_err();
+    assert!(
+        matches!(error, ManagerError::Registry(RegistryError::Store(_))),
+        "{error:?}"
+    );
+    assert!(!rig.running(ID));
+}
+
+#[test]
+fn a_failed_install_is_an_error() {
+    let mut rig = rig(&[], []);
+    let error = rig.decide(RequestId(99), &[]).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        "no install is waiting for permission request 99"
+    );
+}
+
+// ---- Uninstall ---------------------------------------------------------------------------------
+
+#[test]
+fn uninstalling_a_running_plugin_removes_it_once_its_on_unload_answered() {
+    let mut rig = rig(&[(ID, &["storage"], true), (OTHER, &[], true)], []);
+    rig.launch();
+    let effects = rig
+        .manager
+        .uninstall(ID, &mut rig.permissions, &*rig.timers)
+        .unwrap();
+    assert_eq!(effects, []);
+    assert!(rig.installed(ID), "onUnload may still use its storage");
+    assert_eq!(rig.pump(), [stopped(ID)]);
+    assert!(!rig.installed(ID));
+    assert_eq!(rig.entry(ID), None);
+    assert_eq!(rig.permissions.granted(ID), []);
+    assert!(rig.running(OTHER), "others run on");
+}
+
+#[test]
+fn a_hung_on_unload_is_cut_off_after_one_second_and_the_plugin_removed() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    rig.launch();
+    rig.manager
+        .uninstall(ID, &mut rig.permissions, &*rig.timers)
+        .unwrap();
+    lock(&rig.posted).clear(); // its onUnload never answers
+    rig.advance(UNLOAD_TIMEOUT - Duration::from_millis(1));
+    assert!(rig.installed(ID));
+    assert_eq!(rig.advance(Duration::from_millis(1)), [stopped(ID)]);
+    assert!(!rig.installed(ID));
+    assert_eq!(rig.entry(ID), None);
+}
+
+#[test]
+fn uninstalling_a_stopped_plugin_removes_it_at_once() {
+    let mut rig = rig(&[(ID, &["storage"], false)], []);
+    rig.launch();
+    assert_eq!(rig.uninstall(ID).unwrap(), []);
+    assert!(!rig.installed(ID));
+    assert_eq!(rig.entry(ID), None);
+    assert_eq!(rig.permissions.granted(ID), []);
+}
+
+#[test]
+fn uninstalling_during_the_backoff_removes_it_and_it_never_restarts() {
+    let mut rig = rig(&[(ID, &[], true)], [crash()]);
+    rig.launch();
+    assert_eq!(rig.uninstall(ID).unwrap(), [stopped(ID)]);
+    assert!(!rig.installed(ID));
+    rig.advance(BACKOFF[0]);
+    assert_eq!(rig.loads().len(), 1);
+}
+
+#[test]
+fn uninstalling_during_on_load_stops_it_at_once() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    rig.manager.launch(&mut rig.permissions, &*rig.timers);
+    assert!(rig.running(ID), "loading: its onLoad isn't answered yet");
+    assert_eq!(rig.uninstall(ID).unwrap(), [stopped(ID)]);
+    assert!(!rig.installed(ID));
+    assert_eq!(rig.calls("onUnload").len(), 0);
+}
+
+#[test]
+fn uninstalling_cancels_a_waiting_update_of_the_same_plugin() {
+    let mut rig = rig(&[(ID, &[], false)], []);
+    let request = rig.ask(&manifest(ID, "2.0.0", &[]));
+    rig.uninstall(ID).unwrap();
+    assert_eq!(rig.dismissed(), [request]);
+    assert!(rig.decide(request, &[]).is_err());
+    assert!(!rig.installed(ID));
+}
+
+#[test]
+fn uninstalling_while_an_update_waits_to_restart_removes_it() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    rig.launch();
+    let request = rig.ask(&manifest(ID, "2.0.0", &[]));
+    let now = rig.clock.monotonic();
+    let decision = PermissionDecision {
+        request_id: request,
+        granted: vec![],
+    };
+    rig.manager
+        .decide(decision, &mut rig.permissions, now, &*rig.timers)
+        .unwrap();
+    rig.uninstall(ID).unwrap();
+    assert!(!rig.installed(ID));
+    assert!(!rig.running(ID), "the update doesn't start");
+    assert_eq!(rig.loads().len(), 1);
+}
+
+#[test]
+fn locked_files_fail_the_uninstall_and_keep_the_plugin() {
+    let mut rig = rig(&[(ID, &["storage"], false)], []);
+    rig.files.inner.set_locked(true);
+    let error = rig.uninstall(ID).unwrap_err();
+    assert_eq!(
+        error.to_string(),
+        format!("{ID} couldn't be removed (locked); nothing was changed")
+    );
+    assert!(rig.installed(ID));
+    assert_eq!(rig.entry(ID), Some((false, None)));
+}
+
+#[test]
+fn locked_files_after_the_stop_are_reported_and_keep_the_plugin() {
+    let mut rig = rig(&[(ID, &["storage"], true)], []);
+    rig.launch();
+    rig.files.inner.set_locked(true);
+    let effects = rig.uninstall(ID).unwrap();
+    assert_eq!(
+        notices(&effects),
+        [HostNotice {
+            severity: Severity::Error,
+            plugin: Some(ID.to_owned()),
+            message: format!("{ID} couldn't be removed (locked); nothing was changed"),
+        }]
+    );
+    assert!(rig.installed(ID));
+    assert_eq!(rig.entry(ID), Some((true, None)));
+    assert_eq!(rig.permissions.granted(ID), [Storage]);
+}
+
+#[test]
+fn a_registry_that_cannot_forget_the_plugin_logs_it_and_load_drops_it_later() {
+    let mut rig = rig(&[(ID, &[], false)], []);
+    *lock(&rig.registry_store.unwritable) = true;
+    rig.uninstall(ID).unwrap();
+    assert!(!rig.installed(ID));
+    let errors = rig.logged(Level::Error);
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.starts_with("the uninstall couldn't be recorded: ")),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn unknown_timers_are_not_the_managers() {
+    let mut rig = rig(&[], []);
+    let timer = rig.timers.set_timeout(Duration::from_secs(1));
+    assert_eq!(
+        rig.manager
+            .on_timer(timer, &mut rig.permissions, &*rig.timers),
+        None
+    );
+}

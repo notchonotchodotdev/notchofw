@@ -14,6 +14,8 @@ use notcho_protocol::bridge::{HostCall as PluginCall, HostError, HostErrorName, 
 use notcho_protocol::bridge::{HostReply, LoadInfo};
 use notcho_protocol::event::{RequestId, UiEvent};
 use notcho_protocol::frame::{RenderFrame, Seq};
+use notcho_protocol::geometry::DisplayInfo;
+use notcho_protocol::state::PublicState;
 use notcho_protocol::tree::{Mode, Node, Slot};
 use serde_json::Value as Json;
 
@@ -230,6 +232,15 @@ impl Lifecycle {
                 message: &format!("dropped a UI event for `{handler}`: no running tree has it"),
                 fields: &[],
             }),
+        }
+    }
+
+    /// The notch state and display every started plugin's next launch, a crash restart included,
+    /// puts in its load info.
+    pub fn set_surroundings(&mut self, state: PublicState, display: &DisplayInfo) {
+        for plugin in self.plugins.values_mut() {
+            plugin.start.info.state = state;
+            plugin.start.info.display = display.clone();
         }
     }
 
