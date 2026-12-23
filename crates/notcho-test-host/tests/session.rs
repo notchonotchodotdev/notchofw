@@ -1823,3 +1823,31 @@ export default {
         [json!({ "plugin": "dev.notcho.alarm", "duration": null })]
     );
 }
+
+#[test]
+fn state_frames_name_the_plugins_the_notch_shows() {
+    let ran = run(&[
+        load_as(
+            "a",
+            "dev.notcho.widget",
+            "widget",
+            "persistent",
+            &staged(COMPACT, ""),
+        ),
+        load("b", "dev.notcho.page", &staged(PAGE, "")),
+        hotkey("1"),
+    ]);
+    let visible: Vec<_> = ran
+        .of("state.frame")
+        .iter()
+        .map(|f| f["payload"]["visible"].clone())
+        .collect();
+    assert_eq!(
+        visible,
+        [
+            json!({ "compact": "dev.notcho.widget", "page": null }),
+            // The compact owner has no page, so the panel opens on the first.
+            json!({ "compact": null, "page": "dev.notcho.page" }),
+        ]
+    );
+}
