@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { createNodePorts } from "../src/node-ports.ts";
+import { createNodePorts, exitStatus } from "../src/node-ports.ts";
 
 describe("node ports", () => {
   afterEach(() => vi.restoreAllMocks());
@@ -43,6 +43,13 @@ describe("node ports", () => {
     expect(await ports.run("notcho-no-such-program", [], tmpdir())).toEqual({ code: 127, stdout: "", stderr: "" });
     const killed = await ports.run(process.execPath, ["-e", "process.kill(process.pid, 'SIGTERM')"], tmpdir());
     expect(killed.code).toBe(1);
+  });
+
+  it("counts a process with no exit status (killed by a signal) as a failure", () => {
+    // Windows reports a signal kill as an exit code, so this branch can't be reached by killing a process there.
+    expect(exitStatus(null)).toBe(1);
+    expect(exitStatus(0)).toBe(0);
+    expect(exitStatus(3)).toBe(3);
   });
 
   it("writes lines to stdout and stderr", () => {

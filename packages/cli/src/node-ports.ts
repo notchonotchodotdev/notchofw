@@ -25,10 +25,14 @@ export function createNodePorts(version: string): Ports {
         child.stdout.on("data", (chunk) => (stdout += chunk));
         child.stderr.on("data", (chunk) => (stderr += chunk));
         child.on("error", () => resolve({ code: 127, stdout: "", stderr: "" }));
-        // A process killed by a signal has no exit status; count it as a failure.
-        child.on("close", (code) => resolve({ code: code ?? 1, stdout, stderr }));
+        child.on("close", (code) => resolve({ code: exitStatus(code), stdout, stderr }));
       }),
     out: (line) => void process.stdout.write(`${line}\n`),
     err: (line) => void process.stderr.write(`${line}\n`),
   };
+}
+
+/** A process killed by a signal has no exit status; count it as a failure. */
+export function exitStatus(code: number | null): number {
+  return code ?? 1;
 }
