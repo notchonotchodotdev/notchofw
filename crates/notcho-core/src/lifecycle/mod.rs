@@ -84,8 +84,11 @@ pub struct Start {
 pub enum Effect {
     /// A host port call: a notice, or a service's effect (clipboard, open a URL).
     Port(HostCall),
-    /// A frame the plugin rendered, checked, for `presentation::Frames::push`, which numbers it.
+    /// A frame the plugin rendered, checked, for `presentation::Stage::rendered`, which numbers it.
     Rendered(RenderFrame),
+    /// A `notch.*` call that passed the permission check, for `presentation::Stage::serve`; its
+    /// answer goes back through [`Lifecycle::reply`].
+    Notch { plugin: String, call: PluginCall },
     /// The plugin stopped as asked, e.g. for `Uninstaller::unloaded`.
     Stopped(String),
     /// The plugin crashed and stopped. It restarts after its backoff unless `disabled` (3 crashes
@@ -231,6 +234,13 @@ impl Lifecycle {
         let answered = answered(&self.post, plugin, live.generation, Job::Dispatch);
         live.sandbox
             .call("dispatch".to_owned(), vec![event], answered);
+    }
+
+    /// Answers `plugin`'s host call. A plugin that stopped meanwhile gets nothing.
+    pub fn reply(&self, plugin: &str, reply: HostReply) {
+        if let Some(live) = self.live.get(plugin) {
+            reply_to(&*live.sandbox, reply);
+        }
     }
 
     /// Fires every sandbox's overdue timers, on did-wake (ADR 0004).
@@ -506,19 +516,22 @@ impl Lifecycle {
         };
         let (call_id, api) = (call.id, call.api);
         let now = self.clock.monotonic();
-        let served = services::serve(call, plugin, permissions, &mut self.clipboard, now, timers)
-            // shortcut: `notch.*` waits on the presentation wiring and `fetch` on the network
-            // service (T-807 follow-ups); until then they reject.
-            .unwrap_or_else(|| Served {
-                effect: None,
-                reply: Some(HostReply {
-                    id: call_id,
-                    outcome: HostOutcome::Error(HostError {
-                        name: HostErrorName::TypeError,
-                        message: format!("`{}` isn't available yet", api.name()),
-                    }),
-                }),
-            });
+        let served = if api.name().starts_with("notch.") {
+            match permissions.check(id, plugin.declared, api, now) {
+                Ok(()) => {
+                    let plugin = id.to_owned();
+                    return vec![Effect::Notch { plugin, call }];
+                }
+                Err(error) => refusal(call_id, error),
+            }
+        } else {
+            services::serve(call, plugin, permissions, &mut self.clipboard, now, timers)
+                // shortcut: `fetch` waits on the network service (NOT-231); until then it rejects.
+                .unwrap_or_else(|| {
+                    let message = format!("`{}` isn't available yet", api.name());
+                    refusal(call_id, type_error(message))
+                })
+        };
         if let Some(reply) = served.reply {
             reply_to(&*live.sandbox, reply);
         }
@@ -526,9 +539,7 @@ impl Lifecycle {
     }
 
     fn reply_answer(&self, answer: Answer) {
-        if let Some(live) = self.live.get(&answer.plugin) {
-            reply_to(&*live.sandbox, answer.reply);
-        }
+        self.reply(&answer.plugin, answer.reply);
     }
 }
 
@@ -562,6 +573,23 @@ fn reply_to(sandbox: &dyn Sandbox, reply: HostReply) {
         HostOutcome::Error(error) => Err(error),
     };
     sandbox.reply(reply.id, outcome);
+}
+
+fn refusal(id: RequestId, error: HostError) -> Served {
+    Served {
+        effect: None,
+        reply: Some(HostReply {
+            id,
+            outcome: HostOutcome::Error(error),
+        }),
+    }
+}
+
+fn type_error(message: String) -> HostError {
+    HostError {
+        name: HostErrorName::TypeError,
+        message,
+    }
 }
 
 fn notice(severity: Severity, plugin: &str, message: String) -> Effect {

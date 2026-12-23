@@ -20,13 +20,15 @@ use notcho_core::kv::{FileKvStore, KvStore};
 use notcho_core::lifecycle::{Effect, Lifecycle, Start};
 use notcho_core::log::{CapturingLogger, Level};
 use notcho_core::permissions::Permissions;
+use notcho_core::presentation::{self, Stage, Staged};
 use notcho_core::sandbox::{FakeEngine, FakeJob, Load, Outbound};
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::settings::{FileSettingsRepo, SettingsRepo};
 use notcho_protocol::bridge::{HostApi, LoadInfo};
 use notcho_protocol::event::{HostEvent, PointerKind, RequestId, SystemEvent};
-use notcho_protocol::frame::{Animation, RenderFrame, Seq, Sequencer, StateFrame};
+use notcho_protocol::frame::{Animation, RenderFrame, Seq, StateFrame};
 use notcho_protocol::geometry::Rect;
+use notcho_protocol::manifest::{Category, Presentation};
 use notcho_protocol::permission::Permission;
 use notcho_protocol::state::NotchState;
 use notcho_protocol::tree::{self, Mode, Slot};
@@ -268,12 +270,13 @@ where
 }
 
 /// The plugin side of the logic: starts the counter plugin on the first displays, stops it when
-/// focus goes, and turns the lifecycle's effects into host calls.
+/// focus goes, and hands the lifecycle's frames and notch calls to the stage.
 struct Plugins {
     life: Lifecycle,
+    stage: Stage,
     permissions: Permissions,
     store: Arc<dyn KvStore>,
-    seq: Sequencer,
+    clock: Arc<dyn Clock>,
 }
 
 impl Plugins {
@@ -299,29 +302,54 @@ impl Plugins {
         }
     }
 
-    fn host_calls(&mut self, effects: Vec<Effect>) -> Vec<HostCall> {
-        effects
-            .into_iter()
-            .map(|effect| match effect {
-                Effect::Port(call) => call,
-                Effect::Rendered(mut frame) => {
-                    frame.seq = self.seq.stamp();
-                    HostCall::Render(frame)
+    fn host_calls(&mut self, effects: Vec<Effect>, timers: &dyn Scheduler) -> Vec<HostCall> {
+        let now = self.clock.monotonic();
+        let mut calls = Vec::new();
+        for effect in effects {
+            match effect {
+                Effect::Port(call) => calls.push(call),
+                Effect::Rendered(frame) => self.stage.rendered(frame, now, timers),
+                Effect::Notch { plugin, call } => {
+                    let staged = self.stage.serve(&plugin, call, now, timers);
+                    calls.extend(self.staged(staged));
                 }
-                other => HostCall::Notify(HostNotice {
-                    severity: Severity::Info,
-                    plugin: Some(PLUGIN.to_owned()),
-                    message: format!("{other:?}"),
-                }),
-            })
-            .collect()
+                gone => {
+                    self.stage.gone(PLUGIN);
+                    calls.push(HostCall::Notify(HostNotice {
+                        severity: Severity::Info,
+                        plugin: Some(PLUGIN.to_owned()),
+                        message: format!("{gone:?}"),
+                    }));
+                }
+            }
+        }
+        let tick = self.stage.tick(now);
+        calls.extend(self.staged(tick));
+        calls
+    }
+
+    /// Sends the stage's replies to the plugin and returns its frames.
+    fn staged(&self, staged: Staged) -> Vec<HostCall> {
+        for (plugin, reply) in staged.replies {
+            self.life.reply(&plugin, reply);
+        }
+        staged.calls
     }
 }
 
 impl Logic for Plugins {
     fn handle(&mut self, input: Input, timers: &dyn Scheduler) -> Vec<HostCall> {
         let effects = match input {
-            Input::Host(HostEvent::DisplaysChanged(_)) => self.life.start(self.start(), timers),
+            Input::Host(HostEvent::DisplaysChanged(_)) => {
+                self.stage.add(presentation::Plugin {
+                    id: PLUGIN.to_owned(),
+                    category: Category::Widget,
+                    presentation: Presentation::OnDemand,
+                    has_page: true,
+                    may_alert: false,
+                });
+                self.life.start(self.start(), timers)
+            }
             Input::Host(HostEvent::Focus(false)) => self.life.stop(PLUGIN, timers),
             Input::Host(HostEvent::System(SystemEvent::DidWake)) => {
                 self.life.wake();
@@ -332,10 +360,17 @@ impl Logic for Plugins {
                 Vec::new()
             }
             Input::Plugin(event) => self.life.on_event(event, &self.permissions, timers),
-            Input::Timer(id) => self.life.on_timer(id, timers).unwrap_or_default(),
+            Input::Timer(id) => match self.life.on_timer(id, timers) {
+                Some(effects) => effects,
+                None => {
+                    let now = self.clock.monotonic();
+                    let staged = self.stage.on_timer(id, now).unwrap_or_default();
+                    return self.staged(staged);
+                }
+            },
             Input::Host(_) => Vec::new(),
         };
-        self.host_calls(effects)
+        self.host_calls(effects, timers)
     }
 }
 
@@ -377,9 +412,10 @@ fn a_plugin_loads_renders_stores_and_unloads_through_the_actor() {
                         clock.clone(),
                         Arc::new(CapturingLogger::new(Level::Debug)),
                     ),
+                    stage: Stage::default(),
                     permissions,
                     store: store.clone(),
-                    seq: Sequencer::default(),
+                    clock: clock.clone(),
                 }
             }
         },
@@ -403,8 +439,15 @@ fn a_plugin_loads_renders_stores_and_unloads_through_the_actor() {
     core.send(from_wire(DISPLAYS)).unwrap();
     wait_until("onLoad", job("onLoad"));
 
-    // What the plugin sends comes from this thread, as from its sandbox's.
+    // What the plugin sends comes from this thread, as from its sandbox's. Active, it owns the
+    // compact slots, so its compact frame goes; its page isn't visible while the notch is idle.
+    engine.send(Outbound::Call {
+        id: RequestId(2),
+        api: HostApi::NotchSetActive,
+        args: json!(true),
+    });
     engine.send(Outbound::Render(json!({ "revision": 1, "slots": {
+        "compactLeading": { "type": "Text", "props": { "value": "0 clicks" } },
         "expanded": { "type": "Stack", "children": [
             { "type": "Text", "props": { "value": "0 clicks" } },
             { "type": "Button", "props": { "label": "Count" }, "handlers": { "onPress": "1.1" } },
@@ -415,22 +458,24 @@ fn a_plugin_loads_renders_stores_and_unloads_through_the_actor() {
         api: HostApi::StorageSet,
         args: json!({ "key": "clicks", "value": 1 }),
     });
-    let replied = wait_until("the storage reply", || {
-        engine
-            .jobs()
-            .into_iter()
-            .find(|j| matches!(j, FakeJob::Reply(..)))
-    });
-    assert_eq!(
-        replied,
-        FakeJob::Reply(RequestId(1), Ok(serde_json::Value::Null))
-    );
+    for id in [2, 1] {
+        let replied = FakeJob::Reply(RequestId(id), Ok(serde_json::Value::Null));
+        wait_until("the setActive and storage replies", || {
+            engine.jobs().contains(&replied).then_some(())
+        });
+    }
     let rendered = wait_until("the frame", || {
         host.calls()
             .into_iter()
             .find(|c| matches!(c, HostCall::Render(_)))
     });
-    assert_eq!(rendered_text(&rendered), "0 clicks");
+    let HostCall::Render(frame) = &rendered else {
+        unreachable!()
+    };
+    assert_eq!(
+        frame.slots.keys().copied().collect::<Vec<_>>(),
+        [Slot::CompactLeading]
+    );
 
     // The host names only the handler; the core finds the plugin whose tree has it.
     let press = json!({ "v": 1, "type": "host.event", "payload": { "type": "uiEvent",

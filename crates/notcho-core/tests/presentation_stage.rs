@@ -1,0 +1,380 @@
+//! The stage (spec §9, §10.2): plugins' frames go out on timers at most 60 a second with only
+//! the visible slots, their `notch.*` calls reach the registry and the alert queue, alerts are
+//! weighed once a tick, and a plugin that goes takes its frames and alerts with it.
+
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use notcho_core::clock::{Clock, VirtualClock};
+use notcho_core::host::HostCall;
+use notcho_core::presentation::{FRAME_INTERVAL, Granted, Plugin, Stage, Staged};
+use notcho_core::scheduler::{ClockScheduler, Scheduler};
+use notcho_core::state::{Event, Notch};
+use notcho_protocol::bridge::{HostApi, HostCall as PluginCall, HostErrorName, HostOutcome};
+use notcho_protocol::event::RequestId;
+use notcho_protocol::frame::{RenderFrame, Seq};
+use notcho_protocol::manifest::{Category, Presentation};
+use notcho_protocol::state::{NotchState, OpenedBy};
+use notcho_protocol::tree::{Mode, Slot};
+use serde_json::{Value as Json, json};
+
+const A: &str = "com.example.a";
+const B: &str = "com.example.b";
+
+fn plugin(id: &str, category: Category) -> Plugin {
+    Plugin {
+        id: id.to_owned(),
+        category,
+        presentation: Presentation::OnDemand,
+        has_page: true,
+        may_alert: true,
+    }
+}
+
+fn frame(plugin: &str, revision: u64, slots: Json) -> RenderFrame {
+    let json = json!({ "revision": revision, "slots": slots }).to_string();
+    RenderFrame::parse(Seq::default(), plugin, &json, Mode::Dev)
+        .unwrap()
+        .0
+}
+
+fn compact(value: &str) -> Json {
+    json!({ "compactLeading": { "type": "Text", "props": { "value": value } } })
+}
+
+fn expanded_notch() -> Notch {
+    Notch {
+        state: NotchState::Expanded {
+            opened_by: OpenedBy::User,
+            focused: false,
+        },
+        ..Notch::default()
+    }
+}
+
+struct Rig {
+    stage: Stage,
+    clock: Arc<VirtualClock>,
+    timers: Arc<ClockScheduler>,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let clock = Arc::new(VirtualClock::new(SystemTime::UNIX_EPOCH));
+        Self {
+            stage: Stage::default(),
+            timers: Arc::new(ClockScheduler::new(clock.clone())),
+            clock,
+        }
+    }
+
+    fn now(&self) -> Duration {
+        self.clock.monotonic()
+    }
+
+    /// Moves the clock on and fires the stage's timers that fell due, as the actor would.
+    fn advance(&mut self, by: Duration) -> Staged {
+        self.clock.advance(by);
+        let mut due = Vec::new();
+        self.timers.fire_due(&mut |id| due.push(id));
+        let mut staged = Staged::default();
+        for id in due {
+            let fired = self.stage.on_timer(id, self.now());
+            let fired = fired.expect("every timer is the stage's");
+            staged.calls.extend(fired.calls);
+            staged.replies.extend(fired.replies);
+            staged.events.extend(fired.events);
+        }
+        staged
+    }
+
+    fn render(&mut self, plugin: &str, revision: u64, slots: Json) {
+        let (now, frame) = (self.now(), frame(plugin, revision, slots));
+        self.stage.rendered(frame, now, &*self.timers);
+    }
+
+    fn call(&mut self, plugin: &str, id: u64, api: HostApi, args: Json) -> Staged {
+        let call = PluginCall {
+            id: RequestId(id),
+            api,
+            args,
+        };
+        let now = self.now();
+        self.stage.serve(plugin, call, now, &*self.timers)
+    }
+
+    fn tick(&mut self) -> Staged {
+        let now = self.now();
+        self.stage.tick(now)
+    }
+}
+
+/// The render frames among `staged`'s host calls, as (plugin, revision, seq).
+fn sent(staged: &Staged) -> Vec<(String, u64, u64)> {
+    staged
+        .calls
+        .iter()
+        .map(|call| match call {
+            HostCall::Render(frame) => (frame.plugin.clone(), frame.revision, frame.seq.get()),
+            other => panic!("not a frame: {other:?}"),
+        })
+        .collect()
+}
+
+/// `plugin`'s answers among `staged`'s replies, as (request id, outcome).
+fn answers(staged: &Staged, plugin: &str) -> Vec<(u64, HostOutcome)> {
+    staged
+        .replies
+        .iter()
+        .filter(|(to, _)| to == plugin)
+        .map(|(_, reply)| (reply.id.0, reply.outcome.clone()))
+        .collect()
+}
+
+fn ok(value: Json) -> HostOutcome {
+    HostOutcome::Ok(value)
+}
+
+fn error_name(outcome: &HostOutcome) -> HostErrorName {
+    match outcome {
+        HostOutcome::Error(error) => error.name,
+        HostOutcome::Ok(value) => panic!("resolved {value}"),
+    }
+}
+
+// ---- Frames ----------------------------------------------------------------------------------
+
+#[test]
+fn the_compact_owners_frame_goes_at_once_and_later_ones_coalesce_to_60_a_second() {
+    let mut rig = Rig::new();
+    rig.stage.add(plugin(A, Category::Widget));
+    rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    rig.render(A, 1, compact("1"));
+    assert_eq!(sent(&rig.advance(Duration::ZERO)), [(A.to_owned(), 1, 1)]);
+
+    rig.render(A, 2, compact("2"));
+    rig.render(A, 3, compact("3"));
+    let early = FRAME_INTERVAL - Duration::from_millis(1);
+    assert!(rig.advance(early).calls.is_empty(), "held for the interval");
+    let staged = rig.advance(Duration::from_millis(1));
+    assert_eq!(sent(&staged), [(A.to_owned(), 3, 2)], "merged, next seq");
+}
+
+#[test]
+fn each_plugins_frame_goes_on_its_own_timer_and_only_the_visible_ones_are_sent() {
+    let mut rig = Rig::new();
+    rig.stage.add(plugin(A, Category::Widget));
+    rig.stage.add(plugin(B, Category::Widget));
+    rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    rig.render(A, 1, compact("a"));
+    rig.render(B, 1, compact("b"));
+    let staged = rig.advance(Duration::ZERO);
+    assert_eq!(sent(&staged), [(A.to_owned(), 1, 1)], "B owns nothing");
+}
+
+#[test]
+fn a_frame_for_a_slot_that_isnt_visible_when_it_goes_is_dropped() {
+    let mut rig = Rig::new();
+    rig.stage.add(plugin(A, Category::Widget));
+    rig.render(A, 1, compact("inactive"));
+    assert!(rig.advance(Duration::ZERO).calls.is_empty(), "not active");
+
+    rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    rig.stage.show(expanded_notch(), Some(A.to_owned()));
+    let both = json!({
+        "compactLeading": { "type": "Text", "props": { "value": "c" } },
+        "expanded": { "type": "Text", "props": { "value": "e" } },
+    });
+    rig.render(A, 2, both);
+    let staged = rig.advance(FRAME_INTERVAL);
+    let [HostCall::Render(frame)] = staged.calls.as_slice() else {
+        panic!("one frame: {staged:?}")
+    };
+    let slots: Vec<Slot> = frame.slots.keys().copied().collect();
+    assert_eq!(slots, [Slot::Expanded], "the panel shows only the page");
+}
+
+#[test]
+fn a_frame_from_a_plugin_that_went_before_its_due_time_is_dropped() {
+    let mut rig = Rig::new();
+    rig.stage.add(plugin(A, Category::Widget));
+    rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    rig.render(A, 1, compact("1"));
+    rig.advance(Duration::ZERO);
+    rig.render(A, 2, compact("2"));
+    rig.stage.gone(A);
+    // Back before the old frame's due time: the dead sandbox's frame must not go.
+    rig.stage.add(plugin(A, Category::Widget));
+    rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    assert!(rig.advance(FRAME_INTERVAL).calls.is_empty());
+}
+
+#[test]
+fn coalescing_carries_across_a_restart_of_the_same_plugin() {
+    let mut rig = Rig::new();
+    rig.stage.add(plugin(A, Category::Widget));
+    rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    rig.render(A, 1, compact("1"));
+    rig.advance(Duration::ZERO);
+    rig.stage.gone(A);
+
+    // Restarted: a new generation, the same plugin.
+    rig.stage.add(plugin(A, Category::Widget));
+    rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    rig.render(A, 1, compact("again"));
+    assert!(rig.advance(Duration::from_millis(1)).calls.is_empty());
+    let staged = rig.advance(FRAME_INTERVAL);
+    assert_eq!(sent(&staged), [(A.to_owned(), 1, 2)]);
+}
+
+// ---- notch.setActive, collapse, the rest ---------------------------------------------------
+
+#[test]
+fn set_active_makes_the_plugin_the_compact_owner_and_resolves() {
+    let mut rig = Rig::new();
+    rig.stage.add(plugin(A, Category::Widget));
+    let staged = rig.call(A, 7, HostApi::NotchSetActive, json!(true));
+    assert_eq!(answers(&staged, A), [(7, ok(Json::Null))]);
+    assert_eq!(rig.stage.registry().compact_owner(), Some(A));
+
+    let staged = rig.call(A, 8, HostApi::NotchSetActive, json!("yes"));
+    assert_eq!(
+        error_name(&answers(&staged, A)[0].1),
+        HostErrorName::TypeError
+    );
+}
+
+#[test]
+fn set_active_over_the_rate_limit_applies_when_the_window_allows() {
+    let mut rig = Rig::new();
+    rig.stage.add(plugin(A, Category::Widget));
+    for n in 0..10 {
+        rig.call(A, n, HostApi::NotchSetActive, json!(n % 2 == 0));
+    }
+    assert!(
+        !rig.stage.registry().is_active(A),
+        "ten changes, ending off"
+    );
+    let staged = rig.call(A, 10, HostApi::NotchSetActive, json!(true));
+    assert_eq!(
+        answers(&staged, A),
+        [(10, ok(Json::Null))],
+        "resolves at once"
+    );
+    assert!(!rig.stage.registry().is_active(A), "held back");
+    rig.advance(Duration::from_secs(1));
+    assert!(rig.stage.registry().is_active(A), "applied a second later");
+}
+
+#[test]
+fn collapse_asks_the_state_machine_and_resolves() {
+    let mut rig = Rig::new();
+    rig.stage.add(plugin(A, Category::Widget));
+    let staged = rig.call(A, 1, HostApi::NotchCollapse, Json::Null);
+    assert_eq!(staged.events, [Event::Collapse(A.to_owned())]);
+    assert_eq!(answers(&staged, A), [(1, ok(Json::Null))]);
+}
+
+#[test]
+fn sizes_and_appearance_are_refused_until_the_state_frame_driver_exists() {
+    let mut rig = Rig::new();
+    rig.stage.add(plugin(A, Category::Widget));
+    let apis = [
+        HostApi::NotchSetCompactSize,
+        HostApi::NotchSetExpandedSize,
+        HostApi::NotchSetAppearance,
+    ];
+    for (id, api) in (1..).zip(apis) {
+        let staged = rig.call(A, id, api, json!({}));
+        assert_eq!(
+            error_name(&answers(&staged, A)[0].1),
+            HostErrorName::TypeError
+        );
+    }
+}
+
+// ---- Alerts ----------------------------------------------------------------------------------
+
+#[test]
+fn an_alert_waits_for_the_tick_then_shows_and_resolves_true() {
+    let mut rig = Rig::new();
+    rig.stage.add(plugin(A, Category::Alert));
+    let staged = rig.call(A, 1, HostApi::NotchExpand, json!({ "duration": 6000 }));
+    assert_eq!(staged, Staged::default(), "no answer before the tick");
+
+    let staged = rig.tick();
+    let granted = Granted {
+        plugin: A.to_owned(),
+        duration: Duration::from_secs(6),
+    };
+    assert_eq!(staged.alert, Some(granted));
+    assert_eq!(answers(&staged, A), [(1, ok(json!(true)))]);
+    assert_eq!(rig.tick(), Staged::default(), "answered once");
+}
+
+#[test]
+fn an_alert_refused_at_once_resolves_false_and_one_not_permitted_rejects() {
+    let mut rig = Rig::new();
+    rig.stage.add(Plugin {
+        has_page: false,
+        ..plugin(A, Category::Alert)
+    });
+    let staged = rig.call(A, 1, HostApi::NotchExpand, json!({}));
+    assert_eq!(answers(&staged, A), [(1, ok(json!(false)))], "no page");
+
+    rig.stage.add(Plugin {
+        may_alert: false,
+        ..plugin(B, Category::Alert)
+    });
+    let staged = rig.call(B, 2, HostApi::NotchExpand, Json::Null);
+    let name = error_name(&answers(&staged, B)[0].1);
+    assert_eq!(name, HostErrorName::PermissionDeniedError);
+}
+
+#[test]
+fn a_queued_alert_expires_after_60_seconds_and_resolves_false() {
+    let mut rig = Rig::new();
+    rig.stage.add(plugin(A, Category::Alert));
+    rig.stage.show(expanded_notch(), None);
+    rig.call(A, 1, HostApi::NotchExpand, json!({}));
+    let staged = rig.tick();
+    assert!(
+        staged.alert.is_none() && staged.replies.is_empty(),
+        "queued"
+    );
+    assert!(rig.advance(Duration::from_secs(59)).replies.is_empty());
+    let staged = rig.advance(Duration::from_secs(1));
+    assert_eq!(answers(&staged, A), [(1, ok(json!(false)))]);
+}
+
+#[test]
+fn an_alert_whose_plugin_goes_is_dropped_unanswered_and_the_machine_hears_of_it() {
+    let mut rig = Rig::new();
+    rig.stage.add(plugin(A, Category::Alert));
+    rig.stage.show(expanded_notch(), None);
+    rig.call(A, 1, HostApi::NotchExpand, json!({}));
+    let staged = rig.stage.gone(A);
+    assert_eq!(staged.events, [Event::PluginGone(A.to_owned())]);
+    assert!(staged.replies.is_empty(), "its sandbox is gone");
+    assert_eq!(rig.stage.registry().plugin(A), None);
+    rig.stage.show(Notch::default(), None);
+    assert_eq!(rig.tick(), Staged::default(), "nothing left to weigh");
+}
+
+#[test]
+fn an_alert_shown_then_crashing_tells_the_machine_its_plugin_is_gone() {
+    let mut rig = Rig::new();
+    rig.stage.add(plugin(A, Category::Alert));
+    rig.call(A, 1, HostApi::NotchExpand, json!({}));
+    assert!(rig.tick().alert.is_some());
+    let staged = rig.stage.gone(A);
+    assert_eq!(staged.events, [Event::PluginGone(A.to_owned())]);
+}
+
+#[test]
+fn a_timer_that_isnt_the_stages_is_left_to_others() {
+    let mut rig = Rig::new();
+    let other = rig.timers.set_timeout(Duration::ZERO);
+    let now = rig.now();
+    assert!(rig.stage.on_timer(other, now).is_none());
+}

@@ -38,6 +38,12 @@ impl Frames {
         due
     }
 
+    /// Drops the frame `plugin` holds, as it stopped. When its last frame went is kept, so a
+    /// restart can't send faster than 60 a second.
+    pub fn discard(&mut self, plugin: &str) {
+        self.held.remove(plugin);
+    }
+
     /// The held frames due by `now`, stamped by `seq`. Visibility is checked as they go, so a
     /// slot that stopped being visible since its plugin rendered it is dropped, and so is a frame
     /// left with no slot.

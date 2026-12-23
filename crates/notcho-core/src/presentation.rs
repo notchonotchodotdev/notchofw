@@ -11,10 +11,12 @@ use notcho_protocol::manifest::{Category, Presentation};
 
 mod alerts;
 mod frames;
+mod stage;
 mod visibility;
 
 pub use alerts::{Alerts, Grant, Granted, Refusal, Request, Wait, alert_duration};
 pub use frames::{FRAME_INTERVAL, Frames};
+pub use stage::{Stage, Staged};
 pub use visibility::{Lifecycle, Visible, lifecycle};
 
 /// A loaded, enabled plugin as the presentation manager sees it.

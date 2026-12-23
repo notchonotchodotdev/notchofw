@@ -17,7 +17,9 @@ use notcho_core::sandbox::{
     Answered, Done, FakeEngine, FakeJob, JobError, Load, Outbound, Outbox, Sandbox, ScriptEngine,
 };
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
-use notcho_protocol::bridge::{HostApi, HostError, HostErrorName, LoadInfo};
+use notcho_protocol::bridge::{
+    HostApi, HostCall as PluginCall, HostError, HostErrorName, HostOutcome, HostReply, LoadInfo,
+};
 use notcho_protocol::event::{RequestId, UiEvent};
 use notcho_protocol::permission::Permission;
 use notcho_protocol::tree::Mode;
@@ -590,13 +592,73 @@ fn a_host_call_goes_through_the_permission_check_and_its_service() {
 }
 
 #[test]
-fn notch_and_fetch_calls_are_refused_until_they_are_wired() {
+fn fetch_is_refused_until_it_is_wired() {
     let mut rig = Rig::new([]);
     rig.start(plain());
-    for (id, api) in [(1, HostApi::NotchSetActive), (2, HostApi::Fetch)] {
-        assert!(rig.call(id, api, Json::Null).is_empty());
-        assert!(refused(HostErrorName::TypeError)(&rig.last_job()));
-    }
+    assert!(rig.call(1, HostApi::Fetch, Json::Null).is_empty());
+    assert!(refused(HostErrorName::TypeError)(&rig.last_job()));
+}
+
+#[test]
+fn a_notch_call_that_passes_the_permission_check_goes_to_presentation() {
+    let mut rig = Rig::new([]);
+    rig.start(plain());
+    let effects = rig.call(1, HostApi::NotchSetActive, json!(true));
+    let call = PluginCall {
+        id: RequestId(1),
+        api: HostApi::NotchSetActive,
+        args: json!(true),
+    };
+    assert_eq!(
+        effects,
+        vec![Effect::Notch {
+            plugin: PLUGIN.to_owned(),
+            call
+        }]
+    );
+    assert!(
+        !matches!(rig.last_job(), FakeJob::Reply(..)),
+        "presentation replies"
+    );
+}
+
+#[test]
+fn notch_expand_needs_notch_alert_declared_and_granted() {
+    let mut rig = Rig::new([]);
+    rig.start(plain());
+    assert!(rig.call(1, HostApi::NotchExpand, json!({})).is_empty());
+    assert!(refused(HostErrorName::PermissionNotDeclaredError)(
+        &rig.last_job()
+    ));
+    rig.stop();
+
+    rig.start(Start {
+        load: load(vec![Permission::NotchAlert]),
+        ..plain()
+    });
+    assert!(rig.call(2, HostApi::NotchExpand, json!({})).is_empty());
+    assert!(refused(HostErrorName::PermissionDeniedError)(
+        &rig.last_job()
+    ));
+    rig.grant(vec![Permission::NotchAlert]);
+    let effects = rig.call(3, HostApi::NotchExpand, json!({}));
+    assert!(matches!(effects.as_slice(), [Effect::Notch { .. }]));
+}
+
+#[test]
+fn a_reply_reaches_the_plugin_unless_it_stopped() {
+    let mut rig = Rig::new([]);
+    rig.start(plain());
+    let answer = |id| HostReply {
+        id: RequestId(id),
+        outcome: HostOutcome::Ok(json!(true)),
+    };
+    rig.life.reply(PLUGIN, answer(1));
+    assert_eq!(rig.last_job(), reply(1, Ok(json!(true))));
+    rig.stop();
+    let jobs = rig.engine.jobs().len();
+    rig.life.reply(PLUGIN, answer(2));
+    assert_eq!(rig.engine.jobs().len(), jobs);
 }
 
 #[test]
