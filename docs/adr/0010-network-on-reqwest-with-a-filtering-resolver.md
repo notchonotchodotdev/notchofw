@@ -30,3 +30,9 @@ A host with one public and one private address is refused outright, since either
 - The core stays free of HTTP and its policy is tested deterministically; only the adapter's own contract test opens a socket, to a loopback server that only that test's resolver can reach.
 - `THIRD_PARTY_NOTICES` lists `reqwest`, `hyper`, `rustls`, `ring`, `rustls-platform-verifier`, `tokio` and their dependencies.
 - Spec §13.3 describes the mechanism. T-903 adds the policy (allowlist, redirects, limits, concurrency) on these ports.
+
+## Amendment (T-903a, NOT-231): `fetch` over the bridge
+
+- The bridge carries a fetch as the `fetch` host call (`FetchArgs`, `FetchReply` in `notcho-protocol::bridge`), bodies as base64 since the bridge is JSON. Aborting is a second call, `fetch.abort`, naming the first; the core stops the exchange and the sandbox rejects the promise itself, so an abort never waits on the network.
+- Header values cross every layer as byte strings (one character per byte, as the web's `Headers` keeps them). The adapter used to read a response's header bytes as lossy UTF-8, which turned a non-UTF-8 value into U+FFFD, a character `Headers` refuses; it now maps each byte to one character, and sends each character as one byte.
+- The errors stay as above: a timeout, a body over 10 MB, too many redirects and a failed connection reject with `TypeError`; a host or address the rules refuse with `NetworkBlockedError`.

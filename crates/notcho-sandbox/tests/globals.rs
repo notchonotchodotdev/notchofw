@@ -10,7 +10,7 @@ fn load_quickjs(bundle: &str) -> Result<(), JobError> {
 }
 
 /// The ES2023 built-ins QuickJS-NG provides, plus `queueMicrotask`, the timers and the web APIs of
-/// T-607 and `console` (T-608). `fetch`, `Request` and `Response` arrive with the network.
+/// T-607, `console` (T-608) and `fetch` with `Request` and `Response` (T-903a).
 const GLOBALS: &[&str] = &[
     "AbortController",
     "AbortSignal",
@@ -47,6 +47,8 @@ const GLOBALS: &[&str] = &[
     "ReferenceError",
     "Reflect",
     "RegExp",
+    "Request",
+    "Response",
     "Set",
     "SharedArrayBuffer",
     "String",
@@ -76,6 +78,7 @@ const GLOBALS: &[&str] = &[
     "encodeURI",
     "encodeURIComponent",
     "escape",
+    "fetch",
     "globalThis",
     "isFinite",
     "isNaN",

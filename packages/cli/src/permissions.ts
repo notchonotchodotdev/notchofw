@@ -13,6 +13,7 @@ const HOST_API_PERMISSIONS: HostApiPermissions = {
   "storage.set": "storage",
   "storage.delete": "storage",
   fetch: "network",
+  "fetch.abort": "network",
   "clipboard.readText": "clipboard.read",
   "clipboard.writeText": "clipboard.write",
   openUrl: "openUrl",

@@ -9,7 +9,7 @@ use std::rc::Rc;
 use notcho_protocol::bridge::{HostApi, HostError};
 use notcho_protocol::event::RequestId;
 use notcho_protocol::permission::Permission;
-use rquickjs::{Ctx, Exception, Function, Object, Persistent, Value};
+use rquickjs::{Array, Ctx, Exception, Function, Object, Persistent, Promise, Value};
 use serde_json::Value as Json;
 
 use notcho_core::sandbox::{Outbound, Outbox};
@@ -62,19 +62,42 @@ impl Bridge {
         };
         host.set("render", Function::new(ctx.clone(), render)?)?;
         let bridge = Rc::clone(self);
-        let call = move |ctx: Ctx<'js>, api: String, args: Value<'js>| bridge.call(&ctx, api, args);
+        let call = move |ctx: Ctx<'js>, api: String, args: Value<'js>| {
+            bridge.call(&ctx, api, args).map(|(_, promise)| promise)
+        };
         host.set("call", Function::new(ctx.clone(), call)?)?;
         Ok(host.into_value())
     }
 
+    /// Gives `natives` (the web globals' Rust functions, which plugins never see) `call(api,
+    /// args)`, returning `[id, promise]`, and `forget(id)`, so `fetch` can abort a call.
+    pub fn add_natives<'js>(
+        self: &Rc<Self>,
+        ctx: &Ctx<'js>,
+        natives: &Object<'js>,
+    ) -> rquickjs::Result<()> {
+        let bridge = Rc::clone(self);
+        let call = move |ctx: Ctx<'js>, api: String, args: Value<'js>| {
+            let (id, promise) = bridge.call(&ctx, api, args)?;
+            let pair = Array::new(ctx)?;
+            pair.set(0, id.0)?;
+            pair.set(1, promise)?;
+            Ok::<_, rquickjs::Error>(pair)
+        };
+        natives.set("call", Function::new(ctx.clone(), call)?)?;
+        let bridge = Rc::clone(self);
+        let forget = move |id: u64| bridge.forget(RequestId(id));
+        natives.set("forget", Function::new(ctx.clone(), forget)?)
+    }
+
     /// A host call: throws at once for an API that doesn't exist or whose permission the manifest
-    /// doesn't declare, else sends it and returns a promise for the reply.
+    /// doesn't declare, else sends it and returns its id and a promise for the reply.
     fn call<'js>(
         &self,
         ctx: &Ctx<'js>,
         name: String,
         args: Value<'js>,
-    ) -> rquickjs::Result<Value<'js>> {
+    ) -> rquickjs::Result<(RequestId, Promise<'js>)> {
         let Some(api) = HostApi::from_name(&name) else {
             return Err(Exception::throw_type(
                 ctx,
@@ -102,7 +125,12 @@ impl Bridge {
             },
         );
         self.send(Outbound::Call { id, api, args });
-        Ok(promise.into_value())
+        Ok((id, promise))
+    }
+
+    /// Stops waiting for host call `id`: its promise never settles, and its reply is ignored.
+    pub fn forget(&self, id: RequestId) {
+        self.waiting.borrow_mut().remove(&id);
     }
 
     /// Settles the promise of host call `id`. An id nobody waits on (never sent, or answered

@@ -10,7 +10,7 @@ use image::{Delay, Frame, ImageFormat, Rgba, RgbaImage};
 use notcho_core::clock::VirtualClock;
 use notcho_core::network::{
     Caller, Exchange, FetchResponse, Fetcher, HttpError, HttpResponse, IMAGE_CACHE_BYTES, Image,
-    ImageCache, ImageError, Images, MAX_IMAGE_SIDE, MemoryHttpClient, Purpose, decode_image,
+    ImageCache, ImageError, Images, MAX_IMAGE_SIDE, MemoryHttpClient, Purpose, Scope, decode_image,
 };
 use notcho_core::permissions::Permissions;
 use notcho_protocol::bridge::{HostError, HostErrorName};
@@ -309,10 +309,14 @@ fn setup() -> Setup {
 
 impl Setup {
     fn load(&mut self, url: &str) -> Result<Option<Image>, ImageError> {
+        let scope = Scope {
+            hosts: self.manifest.network_hosts().to_vec(),
+            developer: false,
+        };
         let caller = Caller {
             plugin: PLUGIN,
-            manifest: &self.manifest,
-            developer: false,
+            declared: self.manifest.permissions(),
+            scope: &scope,
         };
         self.images
             .load(&mut self.fetcher, &caller, &self.grants, url)

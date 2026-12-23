@@ -26,6 +26,7 @@ pub use image::{
     IMAGE_CACHE_BYTES, Image, ImageCache, ImageError, Images, MAX_IMAGE_SIDE, Purpose, decode_image,
 };
 pub use memory::{MemoryHttpClient, MemoryResolver};
+pub use policy::Scope;
 
 /// The most body bytes a response may have, counted while it streams and after decompression.
 pub const MAX_BODY: usize = 10 * 1024 * 1024;
@@ -68,7 +69,8 @@ fn blocked(f: &mut fmt::Formatter<'_>, host: &str, address: IpAddr) -> fmt::Resu
 pub struct HttpRequest {
     pub method: String,
     pub url: Url,
-    /// Name and value pairs, sent in order.
+    /// Name and value pairs, sent in order. Values are byte strings: one char per byte, so a
+    /// char above U+00FF fails the exchange.
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
     /// The whole exchange, body included, must finish within this.
@@ -78,6 +80,7 @@ pub struct HttpRequest {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpResponse {
     pub status: u16,
+    /// Values are byte strings, one char per byte, as the web's `Headers` reads them.
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
 }

@@ -19,6 +19,7 @@ use notcho_core::host::{HostCall, HostNotice, RecordingHost, Severity};
 use notcho_core::kv::{FileKvStore, KvStore};
 use notcho_core::lifecycle::{Effect, Lifecycle, Start};
 use notcho_core::log::{CapturingLogger, Level};
+use notcho_core::network::Scope;
 use notcho_core::permissions::Permissions;
 use notcho_core::presentation::{self, Stage, Staged};
 use notcho_core::sandbox::{FakeEngine, FakeJob, Load, Outbound};
@@ -299,6 +300,7 @@ impl Plugins {
             store: Some(self.store.clone()),
             info,
             mode: Mode::Production,
+            network: Scope::default(),
         }
     }
 

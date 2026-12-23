@@ -6,6 +6,8 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# `fetch` bodies cross the JSON bridge as base64 (spec §11.3).
+base64 = "=0.23.1"
 getrandom = "=0.4.4"
 notcho-core = { path = "../notcho-core" }
 notcho-protocol = { path = "../notcho-protocol" }

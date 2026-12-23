@@ -509,6 +509,65 @@ fn headers_are_case_insensitive_and_sorted() {
     );
 }
 
+// ---- Request / Response -----------------------------------------------------------------------------
+
+#[test]
+fn requests_normalise_their_method_and_url_and_keep_a_body_once() {
+    holds(
+        "const r = new Request(new URL('https://A.example/p?q'), { method: 'post', headers: { 'X-A': '1' }, body: 'hi' });
+         eq([r.method, r.url, r.headers.get('x-a'), r.headers.get('content-type')],
+            ['POST', 'https://a.example/p?q', '1', 'text/plain;charset=UTF-8'], 'parts');
+         eq(new Request('https://a/', { method: 'patch' }).method, 'patch', 'only the standard methods are upper-cased');
+         eq(new Request('https://a/').method, 'GET', 'GET by default');
+         eq(new Request('https://a/').signal.aborted, false, 'a signal of its own');
+         const copy = r.clone();
+         eq(await r.text(), 'hi', 'text');
+         eq(r.bodyUsed, true, 'used');
+         eq(await r.text().catch((e) => e.name), 'TypeError', 'read twice');
+         throws(() => r.clone(), 'TypeError', 'clone after reading');
+         throws(() => new Request(r), 'TypeError', 'a used request as input');
+         const again = new Request(copy, { headers: { b: '2' } });
+         eq([again.method, again.url, [...again.headers]], ['POST', 'https://a.example/p?q', [['b', '2']]], 'from a request');
+         eq(Array.from(new Uint8Array(await again.arrayBuffer())), [104, 105], 'its body');
+         const empty = new Request('https://a/');
+         eq([await empty.text(), await empty.text(), empty.bodyUsed], ['', '', false], 'no body is never used');
+         const view = new Uint8Array([9, 1, 2, 9]).subarray(1, 3);
+         eq(Array.from(new Uint8Array(await new Request('https://a/', { method: 'PUT', body: view }).arrayBuffer())), [1, 2], 'a view');
+         eq(Array.from(new Uint8Array(await new Request('https://a/', { method: 'PUT', body: view.buffer }).arrayBuffer())), [9, 1, 2, 9], 'a buffer');
+         throws(() => new Request('/relative'), 'TypeError', 'relative URL');
+         throws(() => new Request('https://a/', { method: 'HEAD', body: 'x' }), 'TypeError', 'HEAD with a body');
+         throws(() => new Request('https://a/', { method: '' }), 'TypeError', 'empty method');
+         throws(() => new Request('https://a/', { signal: 'no' }), 'TypeError', 'not a signal');
+         throws(() => new Request(), 'TypeError', 'no input');
+         eq(Object.prototype.toString.call(r), '[object Request]', 'tag');",
+    );
+}
+
+#[test]
+fn responses_check_their_status_and_read_their_body() {
+    holds(
+        "const r = new Response('{\"a\":1}', { status: 201, statusText: 'Created', headers: { 'X-A': '1' } });
+         eq([r.ok, r.status, r.statusText, r.url, r.redirected, r.headers.get('content-type')],
+            [true, 201, 'Created', '', false, 'text/plain;charset=UTF-8'], 'parts');
+         eq(await r.clone().json(), { a: 1 }, 'json');
+         eq(await r.text(), '{\"a\":1}', 'text');
+         throws(() => r.clone(), 'TypeError', 'clone after reading');
+         const d = new Response();
+         eq([d.status, d.ok, d.statusText, await d.text()], [200, true, '', ''], 'defaults');
+         eq(new Response(null, { status: 404 }).ok, false, 'not ok');
+         eq(new Response(null, { status: 204 }).status, 204, 'no body, null-body status');
+         const j = Response.json({ b: [1] }, { status: 202 });
+         eq([j.status, j.headers.get('content-type'), await j.json()], [202, 'application/json', { b: [1] }], 'Response.json');
+         eq(Response.json(1, { headers: { 'content-type': 'text/x' } }).headers.get('content-type'), 'text/x', 'its own type');
+         const form = new Response(new URLSearchParams('a=1'));
+         eq([form.headers.get('content-type'), await form.text()], ['application/x-www-form-urlencoded;charset=UTF-8', 'a=1'], 'form');
+         for (const status of [199, 600, 2.5, 'x']) throws(() => new Response(null, { status }), 'RangeError', `status ${status}`);
+         throws(() => new Response('x', { status: 204 }), 'TypeError', 'a body with a null-body status');
+         throws(() => Response.json(undefined), 'TypeError', 'not JSON');
+         eq(Object.prototype.toString.call(r), '[object Response]', 'tag');",
+    );
+}
+
 // ---- All of them ------------------------------------------------------------------------------------
 
 #[test]
@@ -526,6 +585,8 @@ fn the_web_globals_tolerate_hostile_plugins() {
            () => new TextDecoder().decode(new Uint8Array([1])),
            () => new AbortController().abort(),
            () => crypto.randomUUID(),
+           () => new Request('https://a/', {{ method: 'POST', body: 'x', headers: {{ a: '1' }} }}).clone(),
+           () => Response.json({{ a: 1 }}).clone(),
          ]) {{ try {{ f(); }} catch {{}} }}
          export default {{ ping() {{}} }};"
     );

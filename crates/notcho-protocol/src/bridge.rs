@@ -191,6 +191,50 @@ pub struct StorageEntry {
     pub value: Value,
 }
 
+/// `fetch`'s argument (spec §13.3): the request the sandbox's `fetch` built.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+pub struct FetchArgs {
+    pub method: String,
+    pub url: String,
+    /// Name and value pairs, sent in order. Values are byte strings: one character per byte.
+    pub headers: Vec<(String, String)>,
+    /// Base64 on the wire, since the bridge carries JSON.
+    #[serde(with = "base64_bytes")]
+    #[ts(type = "string")]
+    pub body: Vec<u8>,
+}
+
+/// What `fetch` resolves with: the last exchange's response.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+pub struct FetchReply {
+    /// The URL of the last exchange, after any redirects.
+    pub url: String,
+    pub redirected: bool,
+    pub status: u16,
+    /// Name and value pairs, as received. Values are byte strings: one character per byte.
+    pub headers: Vec<(String, String)>,
+    /// Base64 on the wire, since the bridge carries JSON.
+    #[serde(with = "base64_bytes")]
+    #[ts(type = "string")]
+    pub body: Vec<u8>,
+}
+
+mod base64_bytes {
+    use base64::Engine;
+    use base64::engine::general_purpose::STANDARD;
+    use serde::{Deserialize, Deserializer, Serializer, de::Error};
+
+    pub fn serialize<S: Serializer>(bytes: &[u8], serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&STANDARD.encode(bytes))
+    }
+
+    pub fn deserialize<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<u8>, D::Error> {
+        STANDARD
+            .decode(String::deserialize(deserializer)?)
+            .map_err(D::Error::custom)
+    }
+}
+
 /// Declares every host API once: its variant, its name on the bridge, and its permission.
 macro_rules! host_apis {
     ($($variant:ident = $name:literal, $permission:expr;)*) => {
@@ -231,6 +275,7 @@ host_apis! {
     StorageSet = "storage.set", Some(Permission::Storage);
     StorageDelete = "storage.delete", Some(Permission::Storage);
     Fetch = "fetch", Some(Permission::Network);
+    FetchAbort = "fetch.abort", Some(Permission::Network);
     ClipboardReadText = "clipboard.readText", Some(Permission::ClipboardRead);
     ClipboardWriteText = "clipboard.writeText", Some(Permission::ClipboardWrite);
     OpenUrl = "openUrl", Some(Permission::OpenUrl);

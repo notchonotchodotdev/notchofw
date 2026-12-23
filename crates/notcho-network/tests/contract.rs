@@ -1,6 +1,7 @@
 //! The `reqwest` adapter's contract (spec §3.2, §13.3), against a loopback server that only this
 //! test's resolver can reach: one exchange per send, no redirect followed, no proxy, the fixed
-//! User-Agent, the resolver's refusal reported as blocked, timeouts, and aborts.
+//! User-Agent, header values as byte strings, the resolver's refusal reported as blocked, timeouts,
+//! aborts, and the two clients plugins' fetches go through.
 #![cfg(not(loom))]
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -14,7 +15,7 @@ use notcho_core::network::{
     FilteringResolver, HttpClient, HttpError, HttpRequest, HttpResponse, MAX_BODY, MemoryResolver,
     ResolveError, Resolver,
 };
-use notcho_network::{ReqwestClient, SystemResolver, USER_AGENT};
+use notcho_network::{PluginClients, ReqwestClient, SystemResolver, USER_AGENT};
 use url::Url;
 
 /// Long enough for a slow CI machine; the exchanges themselves take milliseconds.
@@ -57,14 +58,19 @@ fn serve(reply: Vec<u8>, hold: bool) -> (u16, Receiver<Seen>) {
     (port, rx)
 }
 
+/// A line of the request head, its bytes read as Latin-1, as HTTP header bytes are.
+fn read_line(reader: &mut impl BufRead) -> String {
+    let mut bytes = Vec::new();
+    reader.read_until(b'\n', &mut bytes).unwrap();
+    bytes.iter().map(|&b| char::from(b)).collect()
+}
+
 fn read_request(stream: &TcpStream) -> Seen {
     let mut reader = BufReader::new(stream);
-    let mut line = String::new();
-    reader.read_line(&mut line).unwrap();
+    let line = read_line(&mut reader);
     let mut headers = Vec::new();
     loop {
-        let mut header = String::new();
-        reader.read_line(&mut header).unwrap();
+        let header = read_line(&mut reader);
         let header = header.trim_end();
         if header.is_empty() {
             break;
@@ -212,6 +218,63 @@ fn an_invalid_method_or_header_fails_without_sending() {
     bad_header.headers.push(("bad name".into(), "x".into()));
     assert!(matches!(
         exchange(&client(), bad_header),
+        Err(HttpError::Failed(_))
+    ));
+}
+
+#[test]
+fn header_values_are_byte_strings_both_ways() {
+    let (port, seen) = serve(
+        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nX-Raw: \xff\x80caf\xc3\xa9\r\n\r\n".to_vec(),
+        false,
+    );
+    let mut get = request(port, "/");
+    get.headers.push(("x-latin".into(), "caf\u{e9}".into()));
+    let response = exchange(&client(), get).unwrap();
+    let raw = response.headers.iter().find(|(n, _)| n == "x-raw").unwrap();
+    assert_eq!(
+        raw.1, "\u{ff}\u{80}caf\u{c3}\u{a9}",
+        "one character per byte"
+    );
+
+    let seen = seen.recv_timeout(PATIENCE).unwrap();
+    assert_eq!(
+        seen.header("x-latin"),
+        Some("caf\u{e9}"),
+        "sent as the byte 0xE9"
+    );
+}
+
+#[test]
+fn a_header_value_beyond_a_byte_fails_without_sending() {
+    let mut get = request(1, "/");
+    get.headers.push(("x-wide".into(), "\u{100}".into()));
+    let Err(HttpError::Failed(why)) = exchange(&client(), get) else {
+        panic!("expected a failure");
+    };
+    assert!(why.contains("x-wide"), "{why}");
+}
+
+#[test]
+fn plugins_fetch_public_hosts_through_the_filter_and_localhost_only_in_developer_mode() {
+    let clients = PluginClients::new().unwrap();
+    let (port, seen) = serve(
+        b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nok".to_vec(),
+        false,
+    );
+    let mut local = request(port, "/dev");
+    local.url = Url::parse(&format!("http://localhost:{port}/dev")).unwrap();
+    assert!(matches!(
+        exchange(&clients.public, local.clone()),
+        Err(HttpError::Blocked { .. })
+    ));
+    assert_eq!(exchange(&clients.localhost, local).unwrap().body, b"ok");
+    assert_eq!(
+        seen.recv_timeout(PATIENCE).unwrap().line,
+        "GET /dev HTTP/1.1"
+    );
+    assert!(matches!(
+        exchange(&clients.localhost, request(port, "/")),
         Err(HttpError::Failed(_))
     ));
 }

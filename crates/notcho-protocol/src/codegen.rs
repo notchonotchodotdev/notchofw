@@ -70,7 +70,7 @@ fn typescript() -> String {
         // Plugin bridge
         PluginIdentity, Platform, LoadInfo, StorageSnapshot, Corners, CornerRadius, NotchPosition, Offset, Border,
         Shadow, NotchAppearance, SizePreset, CompactSize, ExpandedSize, ExpandOptions,
-        StorageEntry, HostApi, HostCall, HostReply, HostOutcome, HostError,
+        StorageEntry, FetchArgs, FetchReply, HostApi, HostCall, HostReply, HostOutcome, HostError,
         HostErrorName,
     ) {
         out.push_str("\nexport ");

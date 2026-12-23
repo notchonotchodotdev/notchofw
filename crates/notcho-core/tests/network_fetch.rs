@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 use notcho_core::clock::VirtualClock;
 use notcho_core::network::{
     Caller, Exchange, FetchRequest, FetchResponse, Fetcher, Finished, HttpError, HttpRequest,
-    HttpResponse, MAX_CONCURRENT, MAX_REDIRECTS, MemoryHttpClient, TOTAL_TIMEOUT,
+    HttpResponse, MAX_CONCURRENT, MAX_REDIRECTS, MemoryHttpClient, Scope, TOTAL_TIMEOUT,
 };
 use notcho_core::permissions::Permissions;
 use notcho_protocol::bridge::{HostError, HostErrorName};
@@ -109,10 +109,14 @@ impl Setup {
         tag: u64,
         request: FetchRequest,
     ) -> Result<(), HostError> {
+        let scope = Scope {
+            hosts: manifest.network_hosts().to_vec(),
+            developer: self.developer,
+        };
         let caller = Caller {
             plugin: manifest.id(),
-            manifest,
-            developer: self.developer,
+            declared: manifest.permissions(),
+            scope: &scope,
         };
         self.fetcher.fetch(&caller, &self.grants, tag, request)
     }

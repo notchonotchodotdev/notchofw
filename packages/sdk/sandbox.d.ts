@@ -132,7 +132,6 @@ declare class Headers {
   [Symbol.iterator](): IterableIterator<[string, string]>;
 }
 
-// shortcut: fetch, Request and Response are typed with the common subset; widen them with the network service (§13.3).
 type BodyInit = string | BufferSource | URLSearchParams;
 
 interface RequestInit {
@@ -162,6 +161,7 @@ declare class Response {
   readonly status: number;
   readonly statusText: string;
   readonly url: string;
+  readonly redirected: boolean;
   readonly headers: Headers;
   readonly bodyUsed: boolean;
   arrayBuffer(): Promise<ArrayBuffer>;
@@ -170,5 +170,5 @@ declare class Response {
   clone(): Response;
 }
 
-/** Needs the `network` permission and a host the manifest allows (§13.3). */
+/** Needs the `network` permission and a host the manifest allows (§13.3); rejects rather than throws. */
 declare function fetch(input: string | URL | Request, init?: RequestInit): Promise<Response>;

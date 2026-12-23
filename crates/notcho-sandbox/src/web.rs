@@ -2,6 +2,8 @@
 //! (`web.js`); the parts JS can't do well (WHATWG URL parsing, UTF-8 decoding, randomness) are
 //! Rust functions handed to it, never reachable from plugin code.
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use rquickjs::function::{Func, Opt};
 use rquickjs::{ArrayBuffer, Ctx, Exception, Object, TypedArray};
 use url::{Url, form_urlencoded, quirks};
@@ -23,6 +25,8 @@ pub fn natives<'js>(ctx: &Ctx<'js>) -> rquickjs::Result<Object<'js>> {
     natives.set("decodeUtf8", Func::from(decode_utf8))?;
     natives.set("incompleteTail", Func::from(incomplete_tail))?;
     natives.set("randomBytes", Func::from(random_bytes))?;
+    natives.set("encodeBase64", Func::from(encode_base64))?;
+    natives.set("decodeBase64", Func::from(decode_base64))?;
     Ok(natives)
 }
 
@@ -143,4 +147,17 @@ fn random_bytes<'js>(ctx: Ctx<'js>, length: usize) -> rquickjs::Result<Option<Ar
     let mut bytes = vec![0; length];
     let filled = getrandom::fill(&mut bytes).is_ok();
     filled.then(|| ArrayBuffer::new(ctx, bytes)).transpose()
+}
+
+/// `bytes` as base64, as `fetch` sends a body over the bridge.
+fn encode_base64(bytes: TypedArray<'_, u8>) -> String {
+    STANDARD.encode(read(&bytes))
+}
+
+/// The bytes base64 `text` stands for, as a reply's body arrives; a `TypeError` if it isn't base64.
+fn decode_base64<'js>(ctx: Ctx<'js>, text: String) -> rquickjs::Result<ArrayBuffer<'js>> {
+    let bytes = STANDARD
+        .decode(text)
+        .map_err(|_| Exception::throw_type(&ctx, "The response body is not base64"))?;
+    ArrayBuffer::new(ctx, bytes)
 }

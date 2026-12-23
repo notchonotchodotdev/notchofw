@@ -10,8 +10,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use notcho_core::network::{
-    Done, HttpClient, HttpError, HttpRequest, HttpResponse, InFlight, MAX_BODY, ResolveError,
-    Resolver,
+    Done, FilteringResolver, HttpClient, HttpError, HttpRequest, HttpResponse, InFlight,
+    LocalhostResolver, MAX_BODY, ResolveError, Resolver,
 };
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::{Client, Method, redirect, retry};
@@ -62,6 +62,23 @@ impl ReqwestClient {
     }
 }
 
+/// The two clients the core's `Fetcher` sends plugins' requests through (spec §13.3).
+pub struct PluginClients {
+    /// Resolves through a `FilteringResolver` over [`SystemResolver`]: every plugin request.
+    pub public: ReqwestClient,
+    /// Resolves only `localhost`: side-loaded plugins' developer-mode requests to this machine.
+    pub localhost: ReqwestClient,
+}
+
+impl PluginClients {
+    pub fn new() -> Result<Self, Box<dyn Error + Send + Sync>> {
+        Ok(Self {
+            public: ReqwestClient::new(Arc::new(FilteringResolver::new(SystemResolver)))?,
+            localhost: ReqwestClient::new(Arc::new(LocalhostResolver))?,
+        })
+    }
+}
+
 impl HttpClient for ReqwestClient {
     fn send(&self, request: HttpRequest, done: Done) -> Box<dyn InFlight> {
         let client = self.client.clone();
@@ -80,7 +97,15 @@ async fn exchange(client: &Client, request: HttpRequest) -> Result<HttpResponse,
         .timeout(request.timeout)
         .body(request.body);
     for (name, value) in request.headers {
-        builder = builder.header(name, value);
+        // Header values are byte strings, as the web's `Headers` keeps them: one char per byte.
+        let bytes: Vec<u8> = value
+            .chars()
+            .map(u8::try_from)
+            .collect::<Result<_, _>>()
+            .map_err(|_| {
+                HttpError::Failed(format!("header `{name}` has a character above U+00FF"))
+            })?;
+        builder = builder.header(name, bytes);
     }
     let mut response = builder.send().await.map_err(classify)?;
     let status = response.status().as_u16();
@@ -88,7 +113,7 @@ async fn exchange(client: &Client, request: HttpRequest) -> Result<HttpResponse,
         .headers()
         .iter()
         .map(|(name, value)| {
-            let value = String::from_utf8_lossy(value.as_bytes()).into_owned();
+            let value = value.as_bytes().iter().map(|&b| char::from(b)).collect();
             (name.as_str().to_owned(), value)
         })
         .collect();

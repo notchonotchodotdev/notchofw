@@ -4,6 +4,7 @@
 //! their own threads; their answers reach the actor as [`PluginEvent`]s through its inbox.
 
 mod crashes;
+mod network;
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -23,6 +24,7 @@ use crate::clock::Clock;
 use crate::host::{HostCall, HostNotice, Severity};
 use crate::kv::KvStore;
 use crate::log::{Level, Logger, Record};
+use crate::network::{Exchange, Fetcher, HttpError, HttpResponse, Scope};
 use crate::permissions::Permissions;
 use crate::sandbox::{Answered, JobError, Load, Outbound, Sandbox, ScriptEngine, Strikes};
 use crate::scheduler::{Scheduler, TimerId};
@@ -50,6 +52,9 @@ pub enum Sent {
     Answered(Job, Result<Json, JobError>),
     /// The plugin sent this unasked.
     Outbound(Outbound),
+    /// One of the network's exchanges answered. It finds its fetch itself, so the event's plugin
+    /// and generation are left empty.
+    Fetched(Exchange, Result<HttpResponse, HttpError>),
 }
 
 /// The calls into a plugin's definition the lifecycle waits on.
@@ -73,6 +78,8 @@ pub struct Start {
     pub info: LoadInfo,
     /// How strictly its frames are checked.
     pub mode: Mode,
+    /// Where its `fetch` may reach: its manifest's hosts, and developer mode for side-loaded ones.
+    pub network: Scope,
 }
 
 /// What the lifecycle asks of the rest of the core.
@@ -145,6 +152,8 @@ pub struct Lifecycle {
     clock: Arc<dyn Clock>,
     logger: Arc<dyn Logger>,
     clipboard: Clipboard,
+    /// Serves `fetch`, once [`Lifecycle::with_network`] wires it; tagged by the call's id.
+    fetcher: Option<Fetcher<RequestId>>,
     generation: u32,
     plugins: BTreeMap<String, Plugin>,
     live: BTreeMap<String, Live>,
@@ -163,6 +172,7 @@ impl Lifecycle {
             clock,
             logger,
             clipboard: Clipboard::default(),
+            fetcher: None,
             generation: 0,
             plugins: BTreeMap::new(),
             live: BTreeMap::new(),
@@ -299,6 +309,10 @@ impl Lifecycle {
         permissions: &Permissions,
         timers: &dyn Scheduler,
     ) -> Vec<Effect> {
+        if let Sent::Fetched(exchange, result) = event.sent {
+            self.fetched(exchange, result);
+            return Vec::new();
+        }
         let id = event.plugin.as_str();
         let Some(live) = self
             .live
@@ -328,7 +342,8 @@ impl Lifecycle {
                 Vec::new()
             }
             Sent::Answered(Job::OnUnload, _) => self.finish_stop(id, timers),
-            Sent::Answered(Job::Dispatch, Ok(_)) => Vec::new(),
+            // `Fetched` was handled before the plugin was looked up.
+            Sent::Answered(Job::Dispatch, Ok(_)) | Sent::Fetched(..) => Vec::new(),
             Sent::Answered(Job::Dispatch, Err(error)) | Sent::Outbound(Outbound::Failed(error)) => {
                 self.failed(id, error, timers)
             }
@@ -403,6 +418,7 @@ impl Lifecycle {
         let Some(mut live) = self.live.remove(id) else {
             return false;
         };
+        self.unload_fetches(id);
         if let Phase::Loading(deadline) | Phase::Unloading(deadline) = live.phase {
             timers.cancel(deadline);
         }
@@ -508,6 +524,9 @@ impl Lifecycle {
         permissions: &Permissions,
         timers: &dyn Scheduler,
     ) -> Vec<Effect> {
+        if self.serve_fetch(id, &call, permissions) {
+            return Vec::new();
+        }
         let live = self.live.get_mut(id).expect("only a live plugin calls");
         let plugin = services::Plugin {
             id,
@@ -526,7 +545,7 @@ impl Lifecycle {
             }
         } else {
             services::serve(call, plugin, permissions, &mut self.clipboard, now, timers)
-                // shortcut: `fetch` waits on the network service (NOT-231); until then it rejects.
+                // shortcut: `fetch` on a lifecycle built without `with_network` rejects.
                 .unwrap_or_else(|| {
                     let message = format!("`{}` isn't available yet", api.name());
                     refusal(call_id, type_error(message))

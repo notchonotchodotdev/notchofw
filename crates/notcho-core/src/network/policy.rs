@@ -49,8 +49,8 @@ pub(super) enum Route {
 
 /// Where a plugin may fetch from: its manifest's `network.hosts`, and whether the developer-mode
 /// exception for `http://localhost` and `http://127.0.0.1` applies.
-#[derive(Debug, Clone)]
-pub(super) struct Scope {
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Scope {
     pub hosts: Vec<String>,
     pub developer: bool,
 }

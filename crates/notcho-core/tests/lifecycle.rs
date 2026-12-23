@@ -12,6 +12,7 @@ use notcho_core::lifecycle::{
     UNLOAD_TIMEOUT,
 };
 use notcho_core::log::{CapturingLogger, Level};
+use notcho_core::network::Scope;
 use notcho_core::permissions::Permissions;
 use notcho_core::sandbox::{
     Answered, Done, FakeEngine, FakeJob, JobError, Load, Outbound, Outbox, Sandbox, ScriptEngine,
@@ -63,6 +64,7 @@ fn plain() -> Start {
         store: None,
         info: info(),
         mode: Mode::Production,
+        network: Scope::default(),
     }
 }
 

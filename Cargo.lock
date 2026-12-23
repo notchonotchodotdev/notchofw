@@ -967,6 +967,7 @@ dependencies = [
 name = "notcho-protocol"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "nodejs-semver",
  "schemars",
  "serde",
@@ -980,6 +981,7 @@ dependencies = [
 name = "notcho-sandbox"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "getrandom 0.4.4",
  "libc",
  "notcho-core",

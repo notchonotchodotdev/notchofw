@@ -20,6 +20,7 @@ const needs: HostApiPermissions = {
   "storage.set": "storage",
   "storage.delete": "storage",
   fetch: "network",
+  "fetch.abort": "network",
   "clipboard.readText": "clipboard.read",
   "clipboard.writeText": "clipboard.write",
   openUrl: "openUrl",

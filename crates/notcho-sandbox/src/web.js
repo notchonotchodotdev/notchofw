@@ -601,6 +601,227 @@ export default (natives) => {
     }
   }
 
+  // ---- Request / Response / fetch ----------------------------------------------------------------
+
+  const encoder = new TextEncoder();
+
+  /** A body's bytes and the content type it implies, as the Fetch standard extracts them. */
+  const extractBody = (body) => {
+    if (body instanceof ArrayBuffer) return [new Uint8Array(body.slice(0)), null];
+    if (ArrayBuffer.isView(body)) {
+      return [new Uint8Array(body.buffer.slice(body.byteOffset, body.byteOffset + body.byteLength)), null];
+    }
+    if (body instanceof URLSearchParams) {
+      return [encoder.encode(body.toString()), "application/x-www-form-urlencoded;charset=UTF-8"];
+    }
+    return [encoder.encode(usv(body)), "text/plain;charset=UTF-8"];
+  };
+
+  /** `init.body`'s bytes, with its implied content type added to `headers` unless one is set. */
+  const bodyBytes = (body, headers) => {
+    if (body === undefined || body === null) return null;
+    const [bytes, type] = extractBody(body);
+    if (type && !headers.has("content-type")) headers.set("content-type", type);
+    return bytes;
+  };
+
+  let bytesOf;
+
+  /** What Request and Response share: a body, fully buffered, read once. */
+  class Body {
+    #bytes;
+    #used = false;
+
+    static {
+      bytesOf = (body) => body.#bytes;
+    }
+
+    constructor(bytes) {
+      this.#bytes = bytes;
+    }
+    get bodyUsed() {
+      return this.#used;
+    }
+    #consume() {
+      if (this.#used) throw new TypeError("The body has already been read");
+      if (this.#bytes === null) return new Uint8Array(0);
+      this.#used = true;
+      return this.#bytes;
+    }
+    async arrayBuffer() {
+      return this.#consume().slice().buffer;
+    }
+    async text() {
+      return new TextDecoder().decode(this.#consume());
+    }
+    async json() {
+      return JSON.parse(await this.text());
+    }
+  }
+
+  const METHODS = ["DELETE", "GET", "HEAD", "OPTIONS", "POST", "PUT"];
+
+  class Request extends Body {
+    #method;
+    #url;
+    #headers;
+    #signal;
+
+    constructor(...args) {
+      required(args, 1, "Request");
+      const [input, init = {}] = args;
+      const from = input instanceof Request ? input : null;
+      if (from?.bodyUsed) throw new TypeError("The request's body has already been read");
+      const url = from ? from.url : new URL(usv(input)).href;
+      let method = init.method === undefined ? (from?.method ?? "GET") : String(init.method);
+      if (!TOKEN.test(method)) throw new TypeError(`Invalid method: ${JSON.stringify(method)}`);
+      if (METHODS.includes(method.toUpperCase())) method = method.toUpperCase();
+      const signal = init.signal ?? from?.signal ?? new AbortController().signal;
+      if (!(signal instanceof AbortSignal)) throw new TypeError("signal must be an AbortSignal");
+      const headers = new Headers(init.headers ?? from?.headers);
+      let bytes = from ? bytesOf(from) : null;
+      if (init.body !== undefined && init.body !== null) {
+        if (method === "GET" || method === "HEAD") throw new TypeError(`A ${method} request can't have a body`);
+        bytes = bodyBytes(init.body, headers);
+      }
+      super(bytes);
+      this.#method = method;
+      this.#url = url;
+      this.#headers = headers;
+      this.#signal = signal;
+    }
+    get method() {
+      return this.#method;
+    }
+    get url() {
+      return this.#url;
+    }
+    get headers() {
+      return this.#headers;
+    }
+    get signal() {
+      return this.#signal;
+    }
+    clone() {
+      if (this.bodyUsed) throw new TypeError("The request's body has already been read");
+      return new Request(this);
+    }
+  }
+
+  /** Statuses whose responses have no body. */
+  const NULL_BODY = [101, 103, 204, 205, 304];
+
+  class Response extends Body {
+    #status;
+    #statusText;
+    #headers;
+    #url;
+    #redirected;
+
+    /** `raw` (internal) takes `init` as the response's parts, unchecked, as the network gave them. */
+    constructor(body = null, init = {}, raw = undefined) {
+      const parts = raw === CREATE ? init : checkedResponse(body, init);
+      super(parts.bytes);
+      this.#status = parts.status;
+      this.#statusText = parts.statusText;
+      this.#headers = parts.headers;
+      this.#url = parts.url ?? "";
+      this.#redirected = parts.redirected ?? false;
+    }
+    static json(data, init = {}) {
+      const text = JSON.stringify(data);
+      if (text === undefined) throw new TypeError("Response.json needs JSON-serialisable data");
+      const headers = new Headers(init.headers);
+      if (!headers.has("content-type")) headers.set("content-type", "application/json");
+      return new Response(text, { ...init, headers });
+    }
+    get ok() {
+      return this.#status >= 200 && this.#status <= 299;
+    }
+    get status() {
+      return this.#status;
+    }
+    get statusText() {
+      return this.#statusText;
+    }
+    get headers() {
+      return this.#headers;
+    }
+    get url() {
+      return this.#url;
+    }
+    get redirected() {
+      return this.#redirected;
+    }
+    clone() {
+      if (this.bodyUsed) throw new TypeError("The response's body has already been read");
+      const parts = {
+        bytes: bytesOf(this),
+        status: this.#status,
+        statusText: this.#statusText,
+        headers: new Headers(this.#headers),
+        url: this.#url,
+        redirected: this.#redirected,
+      };
+      return new Response(null, parts, CREATE);
+    }
+  }
+
+  /** A Response's parts from its constructor's arguments, checked as the Fetch standard does. */
+  const checkedResponse = (body, init) => {
+    const status = init.status === undefined ? 200 : Number(init.status);
+    if (!Number.isInteger(status) || status < 200 || status > 599) {
+      throw new RangeError(`A response's status must be 200 to 599, not ${init.status}`);
+    }
+    const statusText = init.statusText === undefined ? "" : String(init.statusText);
+    const headers = new Headers(init.headers);
+    if (body !== null && body !== undefined && NULL_BODY.includes(status)) {
+      throw new TypeError(`A ${status} response can't have a body`);
+    }
+    return { bytes: bodyBytes(body, headers), status, statusText, headers };
+  };
+
+  /** The Response for the core's `fetch` reply (`FetchReply`). */
+  const fromReply = ({ url, redirected, status, headers, body }) => {
+    const bytes = new Uint8Array(natives.decodeBase64(body));
+    const parts = { bytes, status, statusText: "", headers: new Headers(headers), url, redirected };
+    return new Response(null, parts, CREATE);
+  };
+
+  /**
+   * Sends the request as a `fetch` host call. Aborting rejects with the signal's reason at once and
+   * tells the core to stop the exchange, which then settles nothing (spec §13.3).
+   */
+  const fetch = (...args) =>
+    new Promise((resolve, reject) => {
+      const request = new Request(...args);
+      const { signal } = request;
+      signal.throwIfAborted();
+      const [id, reply] = natives.call("fetch", {
+        method: request.method,
+        url: request.url,
+        headers: [...request.headers],
+        body: natives.encodeBase64(bytesOf(request) ?? new Uint8Array(0)),
+      });
+      const onAbort = () => {
+        natives.forget(id);
+        natives.call("fetch.abort", id)[1].catch(() => {});
+        reject(signal.reason);
+      };
+      signal.addEventListener("abort", onAbort);
+      const settled = () => signal.removeEventListener("abort", onAbort);
+      reply.then(fromReply).then(
+        (response) => {
+          settled();
+          resolve(response);
+        },
+        (error) => {
+          settled();
+          reject(error);
+        },
+      );
+    });
+
   // ---- console ----------------------------------------------------------------------------------
 
   /** Nesting deeper than this shows as `[Object]` or `[Array]`. */
@@ -677,6 +898,9 @@ export default (natives) => {
     AbortController,
     AbortSignal,
     Headers,
+    Request,
+    Response,
+    fetch,
     console,
   };
   for (const [name, value] of Object.entries(globals)) {

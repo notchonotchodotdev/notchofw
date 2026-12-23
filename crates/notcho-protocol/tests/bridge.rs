@@ -2,9 +2,9 @@
 //! and the permission each host API needs.
 
 use notcho_protocol::bridge::{
-    BRIDGE_ABI, CompactSize, ExpandOptions, ExpandedSize, HostApi, HostCall, HostError,
-    HostErrorName, HostOutcome, HostReply, LoadInfo, NotchAppearance, Platform, SizePreset,
-    StorageEntry,
+    BRIDGE_ABI, CompactSize, ExpandOptions, ExpandedSize, FetchArgs, FetchReply, HostApi, HostCall,
+    HostError, HostErrorName, HostOutcome, HostReply, LoadInfo, NotchAppearance, Platform,
+    SizePreset, StorageEntry,
 };
 use notcho_protocol::event::RequestId;
 use notcho_protocol::permission::Permission;
@@ -188,6 +188,7 @@ fn each_host_api_needs_the_permission_of_spec_11_3() {
             ("storage.set", Some(Storage)),
             ("storage.delete", Some(Storage)),
             ("fetch", Some(Network)),
+            ("fetch.abort", Some(Network)),
             ("clipboard.readText", Some(ClipboardRead)),
             ("clipboard.writeText", Some(ClipboardWrite)),
             ("openUrl", Some(OpenUrl)),
@@ -376,6 +377,66 @@ fn a_storage_entry_is_a_key_and_a_json_value() {
         ("endsAt", &json!({ "at": 5 }))
     );
     assert_eq!(serde_json::to_value(entry).unwrap(), wire);
+}
+
+#[test]
+fn fetch_args_carry_the_request_with_its_body_as_base64() {
+    let wire = json!({
+        "method": "POST",
+        "url": "https://api.example.com/",
+        "headers": [["content-type", "application/octet-stream"], ["x-a", "1"], ["x-a", "2"]],
+        "body": "AP8Q",
+    });
+    let args: FetchArgs = serde_json::from_value(wire.clone()).unwrap();
+    assert_eq!(
+        args,
+        FetchArgs {
+            method: "POST".into(),
+            url: "https://api.example.com/".into(),
+            headers: vec![
+                ("content-type".into(), "application/octet-stream".into()),
+                ("x-a".into(), "1".into()),
+                ("x-a".into(), "2".into()),
+            ],
+            body: vec![0, 255, 16],
+        }
+    );
+    assert_eq!(serde_json::to_value(args).unwrap(), wire);
+}
+
+#[test]
+fn fetch_args_refuse_a_body_that_is_not_base64_or_a_missing_field() {
+    let args = |body: Value| {
+        serde_json::from_value::<FetchArgs>(
+            json!({ "method": "GET", "url": "https://a.example/", "headers": [], "body": body }),
+        )
+    };
+    assert_eq!(args(json!("")).unwrap().body, Vec::<u8>::new());
+    for bad in [json!("not base64!"), json!("AP8"), json!(5), json!(null)] {
+        assert!(args(bad.clone()).is_err(), "{bad}");
+    }
+    let no_body = json!({ "method": "GET", "url": "https://a.example/", "headers": [] });
+    assert!(serde_json::from_value::<FetchArgs>(no_body).is_err());
+}
+
+#[test]
+fn a_fetch_reply_carries_the_response_with_its_body_as_base64() {
+    let reply = FetchReply {
+        url: "https://api.example.com/final".into(),
+        redirected: true,
+        status: 404,
+        headers: vec![("x-latin-1".into(), "caf\u{e9}".into())],
+        body: vec![0xC3, 0x28],
+    };
+    let wire = json!({
+        "url": "https://api.example.com/final",
+        "redirected": true,
+        "status": 404,
+        "headers": [["x-latin-1", "caf\u{e9}"]],
+        "body": "wyg=",
+    });
+    assert_eq!(serde_json::to_value(&reply).unwrap(), wire);
+    assert_eq!(serde_json::from_value::<FetchReply>(wire).unwrap(), reply);
 }
 
 #[test]

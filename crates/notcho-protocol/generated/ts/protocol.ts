@@ -369,7 +369,31 @@ duration?: number, };
 
 export type StorageEntry = { key: string, value: unknown, };
 
-export type HostApi = "notch.setActive" | "notch.expand" | "notch.collapse" | "notch.setExpandedSize" | "notch.setCompactSize" | "notch.setAppearance" | "storage.set" | "storage.delete" | "fetch" | "clipboard.readText" | "clipboard.writeText" | "openUrl";
+export type FetchArgs = { method: string, url: string, 
+/**
+ * Name and value pairs, sent in order. Values are byte strings: one character per byte.
+ */
+headers: Array<[string, string]>, 
+/**
+ * Base64 on the wire, since the bridge carries JSON.
+ */
+body: string, };
+
+export type FetchReply = { 
+/**
+ * The URL of the last exchange, after any redirects.
+ */
+url: string, redirected: boolean, status: number, 
+/**
+ * Name and value pairs, as received. Values are byte strings: one character per byte.
+ */
+headers: Array<[string, string]>, 
+/**
+ * Base64 on the wire, since the bridge carries JSON.
+ */
+body: string, };
+
+export type HostApi = "notch.setActive" | "notch.expand" | "notch.collapse" | "notch.setExpandedSize" | "notch.setCompactSize" | "notch.setAppearance" | "storage.set" | "storage.delete" | "fetch" | "fetch.abort" | "clipboard.readText" | "clipboard.writeText" | "openUrl";
 
 export type HostCall = { id: RequestId, api: HostApi, args: unknown, };
 
@@ -385,7 +409,7 @@ export type HostErrorName = "PermissionNotDeclaredError" | "PermissionDeniedErro
 export const BRIDGE_ABI = 1;
 
 /** The permission each host API needs (spec §11.3); `null` for none. */
-export type HostApiPermissions = { "notch.setActive": null, "notch.expand": "notch.alert", "notch.collapse": null, "notch.setExpandedSize": null, "notch.setCompactSize": null, "notch.setAppearance": null, "storage.set": "storage", "storage.delete": "storage", "fetch": "network", "clipboard.readText": "clipboard.read", "clipboard.writeText": "clipboard.write", "openUrl": "openUrl" };
+export type HostApiPermissions = { "notch.setActive": null, "notch.expand": "notch.alert", "notch.collapse": null, "notch.setExpandedSize": null, "notch.setCompactSize": null, "notch.setAppearance": null, "storage.set": "storage", "storage.delete": "storage", "fetch": "network", "fetch.abort": "network", "clipboard.readText": "clipboard.read", "clipboard.writeText": "clipboard.write", "openUrl": "openUrl" };
 
 /** A name from the curated icon set (spec §10.5). */
 export type IconName = "play" | "pause" | "stop" | "skip-forward" | "skip-back" | "fast-forward" | "rewind" | "shuffle" | "repeat" | "volume" | "volume-low" | "volume-off" | "mic" | "mic-off" | "music" | "headphones" | "radio" | "video" | "camera" | "image" | "timer" | "clock" | "alarm" | "calendar" | "stopwatch" | "hourglass" | "check" | "check-circle" | "x" | "x-circle" | "alert" | "alert-circle" | "info" | "help" | "bell" | "bell-off" | "star" | "heart" | "flag" | "bookmark" | "pin" | "message" | "mail" | "phone" | "phone-off" | "send" | "at-sign" | "user" | "users" | "share" | "battery" | "battery-low" | "battery-charging" | "wifi" | "wifi-off" | "bluetooth" | "cpu" | "hard-drive" | "monitor" | "laptop" | "keyboard" | "mouse" | "power" | "lock" | "unlock" | "key" | "shield" | "eye" | "eye-off" | "settings" | "sliders" | "sun" | "moon" | "cloud" | "cloud-rain" | "cloud-snow" | "cloud-lightning" | "wind" | "thermometer" | "droplet" | "umbrella" | "plus" | "minus" | "edit" | "trash" | "copy" | "clipboard" | "download" | "upload" | "refresh" | "search" | "filter" | "link" | "external-link" | "home" | "menu" | "more-horizontal" | "chevron-up" | "chevron-down" | "chevron-left" | "chevron-right" | "arrow-up" | "arrow-down" | "arrow-left" | "arrow-right" | "file" | "folder" | "globe" | "map-pin" | "navigation" | "zap" | "flame" | "coffee" | "gift" | "cart" | "dollar" | "code" | "terminal" | "git-branch" | "activity" | "trending-up" | "trending-down" | "bar-chart";

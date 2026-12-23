@@ -7,7 +7,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use notcho_protocol::bridge::{HostApi, HostError};
-use notcho_protocol::manifest::Manifest;
+use notcho_protocol::permission::Permission;
 
 use super::policy::{self, Route, Scope, blocked, type_error};
 use super::{HttpClient, HttpError, HttpRequest, HttpResponse, InFlight};
@@ -21,32 +21,17 @@ pub const MAX_REDIRECTS: usize = 5;
 /// The whole fetch, every redirect included, from when it starts running.
 pub const TOTAL_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// What a plugin asks to fetch.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FetchRequest {
-    pub method: String,
-    pub url: String,
-    pub headers: Vec<(String, String)>,
-    pub body: Vec<u8>,
-}
+/// What a plugin asks to fetch: the bridge's `fetch` argument.
+pub use notcho_protocol::bridge::FetchArgs as FetchRequest;
+/// What a fetch settles to: the bridge's `fetch` reply.
+pub use notcho_protocol::bridge::FetchReply as FetchResponse;
 
-/// What a fetch settles to.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct FetchResponse {
-    /// The URL of the last exchange, after any redirects.
-    pub url: String,
-    pub redirected: bool,
-    pub status: u16,
-    pub headers: Vec<(String, String)>,
-    pub body: Vec<u8>,
-}
-
-/// The plugin fetching: its id and manifest, and whether it is side-loaded in developer mode.
+/// The plugin fetching: its id, the permissions its manifest declares, and where it may fetch.
 #[derive(Debug, Clone, Copy)]
 pub struct Caller<'a> {
     pub plugin: &'a str,
-    pub manifest: &'a Manifest,
-    pub developer: bool,
+    pub declared: &'a [Permission],
+    pub scope: &'a Scope,
 }
 
 /// One exchange sent through a client, named so its answer finds its fetch.
@@ -164,23 +149,14 @@ impl<T: PartialEq> Fetcher<T> {
         request: FetchRequest,
     ) -> Result<(), HostError> {
         let now = self.sender.clock.monotonic();
-        grants.check(
-            caller.plugin,
-            caller.manifest.permissions(),
-            HostApi::Fetch,
-            now,
-        )?;
+        grants.check(caller.plugin, caller.declared, HostApi::Fetch, now)?;
         let url = policy::parse(&request.url)?;
         policy::check_request(&request.method, &request.headers)?;
-        let scope = Scope {
-            hosts: caller.manifest.network_hosts().to_vec(),
-            developer: caller.developer,
-        };
-        let route = policy::route(&scope, &url)?;
+        let route = policy::route(caller.scope, &url)?;
         let fetch = Fetch {
             plugin: caller.plugin.to_owned(),
             tag,
-            scope,
+            scope: caller.scope.clone(),
             route,
             request: HttpRequest {
                 method: request.method,
