@@ -8,7 +8,7 @@ use std::time::Duration;
 
 use common::{
     answered, call, call_with, load_job, next_failure, next_sent, start, start_declaring, threw,
-    wait,
+    wait, without_cpu_limit,
 };
 use notcho_protocol::bridge::{HostApi, HostError, HostErrorName, LoadInfo};
 use notcho_protocol::event::RequestId;
@@ -511,7 +511,7 @@ fn sizing_plugin() -> String {
 
 #[test]
 fn a_frame_over_256_kb_of_json_is_refused_before_it_leaves() {
-    let (sandbox, loaded, sent) = start(&QuickJsEngine::new(), &sizing_plugin());
+    let (sandbox, loaded, sent) = start(&without_cpu_limit(), &sizing_plugin());
     assert_eq!(loaded, Ok(()));
     assert_eq!(call(&*sandbox, "onLoad"), Ok(()));
     let at = |bytes: usize| {
@@ -541,7 +541,7 @@ fn a_frame_over_256_kb_of_json_is_refused_before_it_leaves() {
 #[test]
 fn host_call_arguments_over_4_mb_of_json_are_refused_before_they_leave() {
     let (sandbox, loaded, sent) = start_declaring(
-        &QuickJsEngine::new(),
+        &without_cpu_limit(),
         &sizing_plugin(),
         &[Permission::Storage],
     );
