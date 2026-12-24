@@ -1,7 +1,7 @@
 //! Property tests for the notches (spec §8): random event sequences, sleep, displays and plugin
 //! crashes included, never leave a notch in an invalid state, never leave a timer that no notch
-//! owns or that never ends, and never open two panels at once. Each case is a seed, so a failure
-//! names the seed that replays it.
+//! owns or that never ends, and never open two panels at once. proptest shrinks a failing case to
+//! a minimal sequence of steps and prints it.
 
 use std::sync::Arc;
 use std::time::{Duration, UNIX_EPOCH};
@@ -12,37 +12,13 @@ use notcho_core::state::{Context, Event, Notch, Notches};
 use notcho_protocol::event::{Key, PointerKind, SystemEvent};
 use notcho_protocol::geometry::{DisplayId, Point};
 use notcho_protocol::state::{NotchState, OpenedBy};
+use proptest::collection::vec;
+use proptest::prelude::*;
 
-const CASES: u64 = 10_000;
+const CASES: u32 = 10_000;
 const STEPS: usize = 40;
 const DISPLAYS: [&str; 3] = ["main", "side", "studio"];
 const VISIBLE: &str = "visible.plugin";
-
-/// splitmix64: small, fast and the same on every platform, so a seed always replays the same case.
-struct Random(u64);
-
-impl Random {
-    fn next(&mut self) -> u64 {
-        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
-        let mut z = self.0;
-        z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-        z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-        z ^ (z >> 31)
-    }
-
-    fn below(&mut self, n: u64) -> u64 {
-        self.next() % n
-    }
-
-    fn coin(&mut self) -> bool {
-        self.below(2) == 0
-    }
-
-    fn display(&mut self) -> DisplayId {
-        let index = usize::try_from(self.below(DISPLAYS.len() as u64)).expect("small");
-        id(DISPLAYS[index])
-    }
-}
 
 fn id(name: &str) -> DisplayId {
     DisplayId::new(name).expect("not blank")
@@ -58,54 +34,72 @@ enum Step {
     Pages(bool),
 }
 
-fn step(random: &mut Random) -> Step {
+fn display() -> impl Strategy<Value = DisplayId> {
+    proptest::sample::select(&DISPLAYS[..]).prop_map(id)
+}
+
+fn plugin() -> impl Strategy<Value = String> {
+    prop_oneof![Just(VISIBLE.to_owned()), Just("other.plugin".to_owned())]
+}
+
+fn millis(below: u64) -> impl Strategy<Value = Duration> {
+    (0..below).prop_map(Duration::from_millis)
+}
+
+/// Any step, weighted as the old seeded generator was: each kind of input as likely as the others,
+/// and time moving on in a quarter of the steps.
+fn step() -> impl Strategy<Value = Step> {
     let point = Point::new(1.0, 1.0).expect("finite");
-    let plugin = if random.coin() {
-        VISIBLE
-    } else {
-        "other.plugin"
-    };
-    match random.below(20) {
-        0 => Step::Pointer(random.display(), PointerKind::Enter),
-        1 => Step::Pointer(random.display(), PointerKind::Exit),
-        2 => Step::Pointer(random.display(), PointerKind::Move(point)),
-        3 => Step::Pointer(random.display(), PointerKind::Click(point)),
-        4 => Step::Pointer(random.display(), PointerKind::ClickOutside),
-        5 => Step::Event(Event::Key(if random.coin() {
-            Key::Escape
-        } else {
-            Key::Return
-        })),
-        6 => Step::Event(Event::Focus(random.coin())),
-        7 => Step::Event(Event::Collapse(plugin.into())),
-        8 => Step::Event(Event::Hotkey),
-        9 => Step::Event(Event::Alert(Duration::from_millis(random.below(8_000)))),
-        10 => Step::Event(Event::PluginGone(plugin.into())),
-        11 => Step::Event(Event::System(match random.below(5) {
-            0 => SystemEvent::WillSleep,
-            1 => SystemEvent::DidWake,
-            2 => SystemEvent::ScreenLocked,
-            3 => SystemEvent::ScreenUnlocked,
-            _ => SystemEvent::ClockChanged,
-        })),
-        12 => Step::Event(Event::System(SystemEvent::FullScreenChanged {
-            display: random.display(),
-            on: random.coin(),
-        })),
-        13 => {
-            let mut displays: Vec<_> = DISPLAYS.iter().map(|name| id(name)).collect();
-            displays.retain(|_| random.coin());
-            if random.coin() {
+    let pointer = prop_oneof![
+        Just(PointerKind::Enter),
+        Just(PointerKind::Exit),
+        Just(PointerKind::Move(point)),
+        Just(PointerKind::Click(point)),
+        Just(PointerKind::ClickOutside),
+    ];
+    let system = prop_oneof![
+        Just(SystemEvent::WillSleep),
+        Just(SystemEvent::DidWake),
+        Just(SystemEvent::ScreenLocked),
+        Just(SystemEvent::ScreenUnlocked),
+        Just(SystemEvent::ClockChanged),
+    ];
+    let event = prop_oneof![
+        prop_oneof![Just(Key::Escape), Just(Key::Return)].prop_map(Event::Key),
+        any::<bool>().prop_map(Event::Focus),
+        plugin().prop_map(Event::Collapse),
+        Just(Event::Hotkey),
+        millis(8_000).prop_map(Event::Alert),
+        plugin().prop_map(Event::PluginGone),
+        system.prop_map(Event::System),
+        (display(), any::<bool>()).prop_map(|(display, on)| {
+            Event::System(SystemEvent::FullScreenChanged { display, on })
+        }),
+    ];
+    let layout = (
+        proptest::sample::subsequence(&DISPLAYS[..], 0..=DISPLAYS.len()),
+        any::<bool>(),
+    )
+        .prop_map(|(names, reversed)| {
+            let mut displays: Vec<_> = names.into_iter().map(id).collect();
+            if reversed {
                 displays.reverse();
             }
             Step::Layout(displays)
-        }
-        14 => Step::Pages(random.coin()),
+        });
+    prop_oneof![
+        5 => (display(), pointer).prop_map(|(display, kind)| Step::Pointer(display, kind)),
+        8 => event.prop_map(Step::Event),
+        1 => layout,
+        1 => any::<bool>().prop_map(Step::Pages),
         // Often a little time, sometimes past every delay.
-        15..=17 => Step::Advance(Duration::from_millis(random.below(200))),
-        _ => Step::Advance(Duration::from_millis(random.below(2_000))),
-    }
+        3 => millis(200).prop_map(Step::Advance),
+        2 => millis(2_000).prop_map(Step::Advance),
+    ]
 }
+
+/// The settings a case runs with: whether there are pages, reduced motion, hiding in full screen.
+type Settings = (bool, bool, bool);
 
 struct Rig {
     clock: Arc<VirtualClock>,
@@ -118,7 +112,7 @@ struct Rig {
 }
 
 impl Rig {
-    fn new(random: &mut Random) -> Self {
+    fn new((has_pages, reduce_motion, hide_in_full_screen): Settings) -> Self {
         let clock = Arc::new(VirtualClock::new(UNIX_EPOCH));
         let timers = ClockScheduler::new(Arc::clone(&clock) as Arc<dyn Clock>);
         let mut rig = Self {
@@ -126,9 +120,9 @@ impl Rig {
             timers,
             notches: Notches::default(),
             displays: Vec::new(),
-            has_pages: random.coin(),
-            reduce_motion: random.coin(),
-            hide_in_full_screen: random.coin(),
+            has_pages,
+            reduce_motion,
+            hide_in_full_screen,
         };
         rig.run(Step::Layout(vec![id("main")]));
         rig
@@ -241,22 +235,20 @@ fn is_open(state: NotchState) -> bool {
     )
 }
 
-/// Runs the case for `seed`, then lets it settle.
-fn replay(seed: u64) {
-    let mut random = Random(seed);
-    let mut rig = Rig::new(&mut random);
-    for _ in 0..STEPS {
-        let step = step(&mut random);
-        rig.run(step);
-        rig.check();
-    }
-    rig.settle();
-}
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(CASES))]
 
-#[test]
-fn random_event_sequences_keep_every_invariant() {
-    for seed in 0..CASES {
-        let outcome = std::panic::catch_unwind(|| replay(seed));
-        assert!(outcome.is_ok(), "seed {seed} fails: replay({seed})");
+    /// A failing case shrinks to the fewest, simplest steps that still break an invariant.
+    #[test]
+    fn random_event_sequences_keep_every_invariant(
+        settings in any::<Settings>(),
+        steps in vec(step(), 0..=STEPS),
+    ) {
+        let mut rig = Rig::new(settings);
+        for step in steps {
+            rig.run(step);
+            rig.check();
+        }
+        rig.settle();
     }
 }
