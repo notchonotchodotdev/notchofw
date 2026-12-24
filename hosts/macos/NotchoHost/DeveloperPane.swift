@@ -2,10 +2,14 @@ import AppKit
 import NotchoHostKit
 import SwiftUI
 
-/// Reveal Logs: the logs are in the system log, under the app's subsystem, so Console shows them.
-@MainActor func openConsole() {
-    NSWorkspace.shared.openApplication(
-        at: URL(fileURLWithPath: "/System/Applications/Utilities/Console.app"), configuration: .init())
+/// Reveal Logs: the log file in Finder, or Console, which has the system log, while there is none.
+@MainActor func revealLogs(in folder: URL) {
+    switch Logs.reveal(in: folder, exists: FileManager.default.fileExists(atPath:)) {
+    case .file(let file): NSWorkspace.shared.activateFileViewerSelecting([file])
+    case .console:
+        NSWorkspace.shared.openApplication(
+            at: URL(fileURLWithPath: "/System/Applications/Utilities/Console.app"), configuration: .init())
+    }
 }
 
 /// Settings → Developer: raw SwiftUI, every decision in `DeveloperSettingsModel`.

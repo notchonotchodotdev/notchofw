@@ -23,8 +23,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menu: StatusMenu?
     private var settingsWindow: SettingsWindow?
     private var developerLink: DeveloperLink?
+    /// `~/Library/Logs/<bundle id>` (in the app container under the App Sandbox), where the
+    /// rotating log file goes (spec §14.1).
+    private static let logsFolder = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Logs", isDirectory: true)
+        .appendingPathComponent(Bundle.main.bundleIdentifier ?? "Notcho", isDirectory: true)
+    private static let systemLog = SystemLog(file: LogFile(folder: logsFolder.path))
     /// What the user is told; alerts wait until launch finishes.
-    private let notices = Notices(outlets: NoticeSystem())
+    private let notices = Notices(outlets: NoticeSystem(systemLog: AppDelegate.systemLog))
     /// Packages opened, which wait for the core when opened at launch.
     private lazy var packages = PackageOpener(describe: userMessage, failed: { [notices] in notices.post($0) })
     /// Runs the app shell's commands once the core is built.
@@ -49,7 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let displays = Displays.report(Screen.connected)
         guard let first = displays.first else { throw CoreError.InvalidConfig(message: "no display connected") }
         let link = CoreLink()
-        let log = SystemLog()
+        let log = Self.systemLog
         let windows = Panels()
         let mouse = Mouse(panels: windows) { link.send($0) }
         mouse.screens = Screen.connected
@@ -121,7 +127,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let general = GeneralSettingsModel(login: LoginItems(), conflict: { hotkeys.conflict($0) }, run: run)
         runCommand = run
         let link = DeveloperLink(core: core, folder: data, failed: failed)
-        let developer = DeveloperSettingsModel(connection: link, run: run, revealLogs: openConsole)
+        let developer = DeveloperSettingsModel(connection: link, run: run, revealLogs: { revealLogs(in: Self.logsFolder) })
         let window = SettingsWindow(general: general, plugins: plugins, developer: developer)
         link.asked = { session in
             developer.asked(session)

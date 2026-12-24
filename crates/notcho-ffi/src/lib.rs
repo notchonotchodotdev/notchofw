@@ -25,9 +25,11 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 use notcho_core::actor::{self, Rejected};
+use notcho_core::clock::SystemClock;
 use notcho_core::driver::Driver;
 use notcho_core::host::{HostCall, HostNotice};
 use notcho_core::installer::Code;
+use notcho_core::log::{self, FileLogger, Logger, Record};
 use notcho_core::package::MAX_COMPRESSED;
 use notcho_core::scheduler::Scheduler;
 use notcho_core::services::settings::Setting;
@@ -62,6 +64,39 @@ pub fn versions() -> Versions {
         core: env!("CARGO_PKG_VERSION").to_owned(),
         protocol: PROTOCOL_VERSIONS.to_vec(),
         bridge_abi: BRIDGE_ABI,
+    }
+}
+
+/// The rotating log file the host writes beside the system log, from `info` up (spec §14.1).
+#[derive(uniffi::Object)]
+pub struct LogFile(FileLogger);
+
+#[uniffi::export]
+impl LogFile {
+    /// Logs to `folder`, created as needed; a folder that can't be written logs nothing.
+    #[uniffi::constructor]
+    #[must_use]
+    pub fn new(folder: String) -> Arc<Self> {
+        Arc::new(Self(FileLogger::new(
+            folder,
+            log::Level::Info,
+            Arc::new(SystemClock),
+        )))
+    }
+
+    pub fn log(&self, level: LogLevel, plugin: Option<String>, message: String) {
+        let level = match level {
+            LogLevel::Debug => log::Level::Debug,
+            LogLevel::Info => log::Level::Info,
+            LogLevel::Warn => log::Level::Warn,
+            LogLevel::Error => log::Level::Error,
+        };
+        self.0.log(&Record {
+            level,
+            plugin: plugin.as_deref(),
+            message: &message,
+            fields: &[],
+        });
     }
 }
 

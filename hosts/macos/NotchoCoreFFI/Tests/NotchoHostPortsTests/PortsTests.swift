@@ -342,6 +342,34 @@ func logLevelsMapToTheSystemLogs(level: LogLevel, type: OSLogType) {
         log.log(level: .info, plugin: nil, message: "core line")
         log.log(level: .error, plugin: "com.example.a", message: "plugin line")
     }
+    log.notice(NoticeText(level: .warning, plugin: nil, message: "no file"))
+}
+
+@Test(arguments: [(NoticeLevel.info, LogLevel.info), (.warning, .warn), (.error, .error)])
+func noticeLevelsMapToLogLevels(notice: NoticeLevel, level: LogLevel) {
+    #expect(SystemLog.level(of: notice) == level)
+}
+
+/// The lines of the log file in `folder`, without their times.
+private func logged(in folder: URL) throws -> [Substring] {
+    try String(contentsOf: folder.appendingPathComponent("notcho.log"), encoding: .utf8)
+        .split(separator: "\n").map { $0.dropFirst(25) }
+}
+
+@MainActor
+@Test func theSystemLogAlsoWritesLogsAndNoticesToTheLogFile() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("notcho logs \(UUID().uuidString)")
+    let log = SystemLog(file: LogFile(folder: folder.path))
+    await fromTheCore {
+        log.log(level: .debug, plugin: nil, message: "too fine for the file")
+        log.log(level: .warn, plugin: "com.example.a", message: "plugin line")
+    }
+    log.notice(NoticeText(level: .error, plugin: "com.example.a", message: "not installed: refused"))
+    log.notice(NoticeText(level: .info, plugin: nil, message: "installed"))
+    #expect(
+        try logged(in: folder) == [
+            "WARN  com.example.a plugin line", "ERROR com.example.a not installed: refused", "INFO  core installed",
+        ])
 }
 
 private func display() -> String {

@@ -1,7 +1,7 @@
 import AppKit
 import NotchoHostKit
+import NotchoHostPorts
 import UserNotifications
-import os
 
 // The system services behind the host ports: the raw AppKit calls only, each decision made in
 // NotchoHostKit (spec §3.3). Covered by the manual QA checklist, not by tests.
@@ -19,13 +19,11 @@ struct Workspace: URLOpening {
     func open(_ url: URL) { NSWorkspace.shared.open(url) }
 }
 
-/// Where notices go, which `Notices` decides: the system log, user notifications, an alert.
+/// Where notices go, which `Notices` decides: the logs, user notifications, an alert.
 struct NoticeSystem: NoticeOutlets {
-    func log(_ notice: NoticeText) {
-        // Public, under the plugin's category when it is about one, as `SystemLog` writes its logs.
-        Logger(subsystem: "dev.notchonotcho.notcho", category: notice.subtitle ?? "notices").log(
-            level: notice.level.logType, "\(notice.title, privacy: .public): \(notice.body, privacy: .public)")
-    }
+    let systemLog: SystemLog
+
+    func log(_ notice: NoticeText) { systemLog.notice(notice) }
 
     func authorization(_ answer: @escaping @MainActor (UNAuthorizationStatus) -> Void) {
         Task { answer(await UNUserNotificationCenter.current().notificationSettings().authorizationStatus) }

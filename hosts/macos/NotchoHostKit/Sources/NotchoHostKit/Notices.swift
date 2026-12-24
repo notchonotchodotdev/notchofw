@@ -5,7 +5,7 @@ import os
 /// adapters are the raw system calls.
 @MainActor
 public protocol NoticeOutlets: Sendable {
-    /// Writes the notice to the system log (`Logger`).
+    /// Writes the notice to the system log and the log file.
     func log(_ notice: NoticeText)
     /// Answers with whether the user lets the app post notifications (`UNUserNotificationCenter`).
     func authorization(_ answer: @escaping @MainActor (UNAuthorizationStatus) -> Void)

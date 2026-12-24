@@ -2,6 +2,10 @@
 
 use std::sync::{Mutex, PoisonError};
 
+mod file;
+
+pub use file::{FileLogger, KEPT, MAX_FILE_BYTES};
+
 /// The level `plugin.log` carries, so core and wire agree.
 pub use notcho_protocol::wire::LogLevel as Level;
 
