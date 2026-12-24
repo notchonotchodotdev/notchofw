@@ -1048,3 +1048,42 @@ fn an_unknown_format_option_is_skipped_and_reported() {
     // serde_ignored writes an enum variant as `?`.
     assert_eq!(unknown, "format.?.unitDisplay");
 }
+
+#[test]
+fn a_relative_value_over_a_trillion_units_is_refused() {
+    for ok in [1e12, -1e12, 0.5, 0.0] {
+        let TextFormat::Relative { value, .. } =
+            formatted(json!({ "relative": { "value": ok, "unit": "day" } }))
+        else {
+            unreachable!()
+        };
+        assert_eq!(value, ok);
+    }
+    for bad in [
+        json!(1.000_000_000_1e12),
+        json!(-1e300),
+        json!("3"),
+        json!(null),
+    ] {
+        let e = rejects(
+            "Text",
+            json!({ "format": { "relative": { "value": bad, "unit": "day" } } }),
+        );
+        assert!(e.starts_with("Text.format"), "{e}");
+    }
+}
+
+#[test]
+fn a_date_text_outside_javascripts_dates_is_refused() {
+    for ok in [8_640_000_000_000_000_i64, -8_640_000_000_000_000] {
+        let Component::DateText(d) = parse("DateText", json!({ "style": "timer", "date": ok }))
+        else {
+            unreachable!()
+        };
+        assert_eq!(d.date, Some(ok));
+    }
+    for bad in [8_640_000_000_000_001_i64, -8_640_000_000_000_001] {
+        let e = rejects("DateText", json!({ "style": "timer", "date": bad }));
+        assert!(e.starts_with("DateText.date"), "{e}");
+    }
+}

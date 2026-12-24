@@ -513,29 +513,29 @@ The generated files are committed under `crates/notcho-protocol/generated/`: `ts
 
 ### 10.5 Components (1.0)
 
-| Component      | Key props                                                                         | Slots    |
-| -------------- | --------------------------------------------------------------------------------- | -------- |
-| `Stack`        | `direction`, `spacing`, `align`, `justify`                                        | all      |
-| `Overlay`      | `align`                                                                           | all      |
-| `Spacer`       | `minLength`                                                                       | all      |
-| `Divider`      |                                                                                   | expanded |
-| `Text`         | `value` or `format`, `style`, `color`, `lines`, `weight`                          | all      |
-| `DateText`     | `date?` (epoch ms), `style` (`clock`, `time`, `timer`, `relative`), `countsDown?` | all      |
-| `Icon`         | `name`, `size`, `color`                                                           | all      |
-| `Image`        | `src`, `width`, `height`, `fit`, `radius`                                         | all      |
-| `Button`       | `label?`, `icon?`, `variant`, `onPress`                                           | expanded |
-| `Toggle`       | `value`, `label`, `onChange`                                                      | expanded |
-| `Slider`       | `value`, `min`, `max`, `step`, `onChange`, `onCommit`                             | expanded |
-| `ProgressBar`  | `value` (0–1, or `null` for indeterminate), `color`                               | all      |
-| `ProgressRing` | `value`, `size`, `lineWidth`, `color`                                             | all      |
-| `TextField`    | `value`, `placeholder`, `onChange`, `onSubmit`                                    | expanded |
-| `List`         | children                                                                          | expanded |
+| Component      | Key props                                                                                         | Slots    |
+| -------------- | ------------------------------------------------------------------------------------------------- | -------- |
+| `Stack`        | `direction`, `spacing`, `align`, `justify`                                                        | all      |
+| `Overlay`      | `align`                                                                                           | all      |
+| `Spacer`       | `minLength`                                                                                       | all      |
+| `Divider`      |                                                                                                   | expanded |
+| `Text`         | `value` or `format`, `style`, `color`, `lines`, `weight`                                          | all      |
+| `DateText`     | `date?` (epoch ms within ±8.64e15), `style` (`clock`, `time`, `timer`, `relative`), `countsDown?` | all      |
+| `Icon`         | `name`, `size`, `color`                                                                           | all      |
+| `Image`        | `src`, `width`, `height`, `fit`, `radius`                                                         | all      |
+| `Button`       | `label?`, `icon?`, `variant`, `onPress`                                                           | expanded |
+| `Toggle`       | `value`, `label`, `onChange`                                                                      | expanded |
+| `Slider`       | `value`, `min`, `max`, `step`, `onChange`, `onCommit`                                             | expanded |
+| `ProgressBar`  | `value` (0–1, or `null` for indeterminate), `color`                                               | all      |
+| `ProgressRing` | `value`, `size`, `lineWidth`, `color`                                                             | all      |
+| `TextField`    | `value`, `placeholder`, `onChange`, `onSubmit`                                                    | expanded |
+| `List`         | children                                                                                          | expanded |
 
 Prop values (defaults in bold; every prop is optional unless listed as required in the table above):
 
 - `Stack`: `direction` `row` | **`column`**; `spacing` ≥ 0, **0**; `align` **`start`** | `center` | `end` | `stretch`; `justify` **`start`** | `center` | `end` | `between`.
 - `Overlay.align`: `topStart` | `top` | `topEnd` | `start` | **`center`** | `end` | `bottomStart` | `bottom` | `bottomEnd`. Start and end follow the layout direction.
-- `Text` needs a `value` or a `format`, not both. `format` is one of `{ number: { value, style?, currency?, minimumFractionDigits?, maximumFractionDigits?, notation? } }`, `{ date: { value, dateStyle?, timeStyle? } }` or `{ relative: { value, unit } }`: number `style` **`decimal`** | `percent` | `currency` (which needs `currency`, a three-letter ISO 4217 code, allowed only with it); fraction digits whole numbers 0–20 with the minimum at most the maximum; `notation` **`standard`** | `compact`; a date's `value` epoch ms within ±8.64e15 and its styles `full` | `long` | `medium` | `short` (the date at `medium` when neither is given); `unit` `second` | `minute` | `hour` | `day` | `week` | `month` | `year`.
+- `Text` needs a `value` or a `format`, not both. `format` is one of `{ number: { value, style?, currency?, minimumFractionDigits?, maximumFractionDigits?, notation? } }`, `{ date: { value, dateStyle?, timeStyle? } }` or `{ relative: { value, unit } }`: number `style` **`decimal`** | `percent` | `currency` (which needs `currency`, a three-letter ISO 4217 code, allowed only with it); fraction digits whole numbers 0–20 with the minimum at most the maximum; `notation` **`standard`** | `compact`; a date's `value` epoch ms within ±8.64e15 and its styles `full` | `long` | `medium` | `short` (the date at `medium` when neither is given); a relative `value` at most 1e12 either way (so a host can count it in an integer) and its `unit` `second` | `minute` | `hour` | `day` | `week` | `month` | `year`.
 - `Text`: `style` `largeTitle` | `title` | `headline` | **`body`** | `callout` | `subheadline` | `footnote` | `caption`; `weight` **`regular`** | `medium` | `semibold` | `bold`; `lines` a whole number ≥ 1 (no limit when absent).
 - `Icon.size`: > 0, **16**. `ProgressRing`: `size` > 0, **20**; `lineWidth` > 0, **3**; `value` like `ProgressBar.value`.
 - `Image`: `width` and `height` > 0 (intrinsic size when absent); `fit` **`contain`** | `cover`; `radius` ≥ 0, **0**.

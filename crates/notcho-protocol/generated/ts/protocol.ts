@@ -112,7 +112,11 @@ currency?: string, minimumFractionDigits?: number, maximumFractionDigits?: numbe
 /**
  * Epoch milliseconds.
  */
-value: number, dateStyle?: DateLength, timeStyle?: DateLength, } } | { "relative": { value: number, unit: RelativeUnit, } };
+value: number, dateStyle?: DateLength, timeStyle?: DateLength, } } | { "relative": { 
+/**
+ * At most 1e12 either way.
+ */
+value: number, unit: RelativeUnit, } };
 
 export type NumberStyle = "decimal" | "percent" | "currency";
 
@@ -184,7 +188,7 @@ grow?: number, accessibilityHidden?: boolean, };
 
 export type DateTextProps = { 
 /**
- * Epoch milliseconds; required by every style except `clock`.
+ * Epoch milliseconds within ±8.64e15; required by every style except `clock`.
  */
 date?: number, style: DateStyle, countsDown?: boolean, 
 /**

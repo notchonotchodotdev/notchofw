@@ -402,7 +402,7 @@
           "default": false
         },
         "date": {
-          "description": "Epoch milliseconds; required by every style except `clock`.",
+          "description": "Epoch milliseconds within ±8.64e15; required by every style except `clock`.",
           "type": [
             "integer",
             "null"
@@ -1473,6 +1473,7 @@
                   "$ref": "#/$defs/RelativeUnit"
                 },
                 "value": {
+                  "description": "At most 1e12 either way.",
                   "type": "number",
                   "format": "double"
                 }

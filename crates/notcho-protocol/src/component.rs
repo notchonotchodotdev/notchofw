@@ -623,6 +623,25 @@ fn date_ms<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
     }
 }
 
+fn opt_date_ms<'de, D: Deserializer<'de>>(d: D) -> Result<Option<i64>, D::Error> {
+    date_ms(d).map(Some)
+}
+
+/// The most units a relative time may be from now, either way, so a host can count them in an
+/// integer.
+const MAX_RELATIVE: f64 = 1e12;
+
+fn relative_value<'de, D: Deserializer<'de>>(d: D) -> Result<f64, D::Error> {
+    let value = f64::deserialize(d)?;
+    if value.abs() <= MAX_RELATIVE {
+        Ok(value)
+    } else {
+        Err(D::Error::custom(format!(
+            "{value} units from now is more than 1e12 either way"
+        )))
+    }
+}
+
 /// At most 20 fraction digits, as in `Intl.NumberFormat`.
 fn opt_fraction_digits<'de, D: Deserializer<'de>>(d: D) -> Result<Option<u8>, D::Error> {
     let digits = u8::deserialize(d)?;
@@ -681,7 +700,12 @@ pub enum TextFormat {
         time_style: Option<DateLength>,
     },
     /// `value` units from now, e.g. `-3` days is "3 days ago"; unlike `DateText`, it never updates.
-    Relative { value: f64, unit: RelativeUnit },
+    Relative {
+        /// At most 1e12 either way.
+        #[serde(deserialize_with = "relative_value")]
+        value: f64,
+        unit: RelativeUnit,
+    },
 }
 
 impl TextFormat {
@@ -895,8 +919,12 @@ pub struct TextProps {
 
 props! {
 pub struct DateTextProps {
-    /// Epoch milliseconds; required by every style except `clock`.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    /// Epoch milliseconds within ±8.64e15; required by every style except `clock`.
+    #[serde(
+        default,
+        deserialize_with = "opt_date_ms",
+        skip_serializing_if = "Option::is_none"
+    )]
     #[ts(optional)]
     pub date: Option<i64>,
     pub style: DateStyle,
