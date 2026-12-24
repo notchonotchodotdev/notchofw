@@ -2,7 +2,7 @@
 //! request ids.
 
 use notcho_protocol::wire::{
-    Envelope, Incoming, MAX_MESSAGE_BYTES, MessageType, WireError, negotiate,
+    Envelope, Incoming, MAX_MESSAGE_BYTES, MessageType, WireError, negotiate, request_id,
 };
 use serde_json::json;
 
@@ -152,6 +152,21 @@ fn a_message_over_4_mb_is_rejected_without_closing() {
     assert!(!e.closes_connection());
     assert_eq!(e.code(), "too-large");
     assert!(e.to_string().contains("4194305"), "{e}");
+}
+
+#[test]
+fn a_refused_message_s_request_id_is_read_when_it_has_one() {
+    let big = "x".repeat(MAX_MESSAGE_BYTES);
+    let load = json!({ "v": 1, "id": "7", "type": "dev.load", "payload": { "bundle": big } });
+    assert_eq!(request_id(&load.to_string()), Some("7".to_owned()));
+    for text in [
+        r#"{ "v": 1, "type": "dev.load" }"#,
+        r#"{ "v": 1, "id": 7, "type": "dev.load" }"#,
+        r#"{ "v": 1, "id": "7", "#,
+        "[1]",
+    ] {
+        assert_eq!(request_id(text), None, "{text}");
+    }
 }
 
 #[test]

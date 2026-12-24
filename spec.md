@@ -911,7 +911,7 @@ cancel                cancel an in-flight request by id
 ```
 
 - Requests time out after 5 s by default.
-- Messages over 4 MB are rejected. Malformed JSON closes the connection with an error.
+- Messages over 4 MB are rejected. Malformed JSON closes the connection with an error. The developer connection answers a message it refuses with the request's `id` whenever the JSON has a string one, a message over 4 MB (up to its 8 MB frame limit) included, so the client isn't left waiting for its timeout.
 - Unknown message types are logged and ignored, requests among them, which go unanswered. A client that answers nothing (the simulator, `@notcho/test`) drops a message whose `v` it doesn't speak, as it drops one it can't read.
 - `dev.load`, `test.*` and `cancel` need an `id` (for `cancel`, the id of the request to cancel). Ids are the sender's to pair answers with; nothing checks them for reuse, and a second request with an id still in flight is simply answered too. Cancelling a finished request does nothing.
 - Other bad messages are answered with `error` and the connection stays open. Codes: `too-large`, `unsupported-version`, `missing-id`, `invalid-payload` (a known type whose payload has the wrong shape); `malformed` and `no-common-version` also close it.

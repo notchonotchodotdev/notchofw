@@ -345,6 +345,20 @@ fn a_developer_socket_over_the_frame_limit_is_closed_with_a_reason() {
 }
 
 #[test]
+fn a_load_over_4_mb_but_under_the_frame_limit_is_answered_with_its_request_id() {
+    let running = start();
+    let mut socket = running.connect();
+    let big = "x".repeat(5 * 1024 * 1024);
+    socket.send(load("9", "com.example.hello", &big)).unwrap();
+    let answer = read(&mut socket);
+    assert_eq!(answer["payload"]["code"], "too-large");
+    assert_eq!(answer["payload"]["requestId"], "9");
+    // The session stays open, and asked the user nothing.
+    socket.send(load("10", "com.example.hello", "a")).unwrap();
+    assert!(running.next().starts_with("asked "));
+}
+
+#[test]
 fn a_developer_socket_past_the_connection_limit_is_turned_away() {
     let running = start();
     let mut open: Vec<Socket> = (0..MAX_CONNECTIONS).map(|_| running.connect()).collect();

@@ -10,7 +10,7 @@ export const RESTART = "turn the developer connection off and on in Notcho.app";
 export const NOT_RUNNING = "Notcho.app isn't running, or its developer connection is off (Settings → Developer)";
 /** How long a load may wait for its answer: the session's first waits for the user to allow it (§13.4), unlike §14.2's 5 s. */
 export const ANSWER_MS = 5 * 60_000;
-/** The most bytes of JSON a message to the app may be (§14.2); it refuses a longer one with no request id to answer. */
+/** The most bytes of JSON a message to the app may be (§14.2); checked before sending, so the user hears the size rather than the app's `too-large`. */
 export const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
 
 /** The app's connection file, if it has written one. */

@@ -22,7 +22,7 @@ use base64::engine::general_purpose::STANDARD;
 use notcho_core::installer::{Code, parse_for_host};
 use notcho_protocol::wire::{
     Envelope, Hello, Incoming, MAX_MESSAGE_BYTES, MessageType, PROTOCOL_VERSIONS, WireError,
-    negotiate,
+    negotiate, request_id,
 };
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
@@ -342,7 +342,7 @@ impl Session<'_> {
         let envelope = match Envelope::parse(text) {
             Ok(Incoming::Message(envelope)) => envelope,
             Ok(Incoming::Ignored(_)) => return Answer::None,
-            Err(error) => return answer(&error, None),
+            Err(error) => return answer(&error, request_id(text).as_deref()),
         };
         match envelope.kind {
             MessageType::Hello => hello(envelope.payload),

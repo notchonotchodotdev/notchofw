@@ -231,6 +231,17 @@ impl Envelope {
     }
 }
 
+/// The string `id` of a message [`Envelope::parse`] refused, when it has one, so the `error` names
+/// the request it answers: one too large carries its id too. The JSON is scanned, its other values
+/// skipped, so the socket's own frame limit bounds the work.
+pub fn request_id(text: &str) -> Option<String> {
+    #[derive(Deserialize)]
+    struct Id {
+        id: Option<String>,
+    }
+    serde_json::from_str::<Id>(text).ok()?.id
+}
+
 /// Read a `host.event` payload; `None` for an event type from a newer host, which is ignored.
 pub fn host_event(payload: Value) -> Result<Option<HostEvent>, WireError> {
     let Some(kind) = payload.get("type").and_then(Value::as_str) else {
