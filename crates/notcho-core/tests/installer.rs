@@ -426,6 +426,28 @@ fn an_engines_mismatch_is_refused_before_asking() {
 }
 
 #[test]
+fn an_engines_mismatch_is_named_before_a_value_this_version_lacks() {
+    let mut s = setup();
+    let newer = |range: &str| with(json!({ "category": "game", "engines": { "notcho": range } }));
+    assert_eq!(
+        s.install(&newer("^1.4.0"), min(0)),
+        Err(InstallError::Engines {
+            plugin: ID.into(),
+            engines: "^1.4.0".into(),
+            host: HOST.into(),
+        })
+    );
+    // A range that includes the host, or none readable, keeps the value's own error.
+    for range in ["^1.0.0", "banana"] {
+        assert!(matches!(
+            s.install(&newer(range), min(0)),
+            Err(InstallError::Manifest(e)) if e.field == "category"
+        ));
+    }
+    assert!(s.prompts().is_empty());
+}
+
+#[test]
 fn an_unsupported_abi_is_refused_before_asking() {
     let mut s = setup();
     assert_eq!(

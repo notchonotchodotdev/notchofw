@@ -565,6 +565,18 @@ fn a_plugin_this_host_is_too_old_for_is_refused_at_load_with_why() {
 }
 
 #[test]
+fn a_newer_plugin_with_a_value_this_host_lacks_is_refused_at_load_for_its_engines() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    installed_by_a_newer_host(&rig, |m| {
+        m["category"] = json!("game");
+        m["engines"] = json!({ "notcho": "^1.3.0" });
+    });
+    rig.launch();
+    let why = format!("{ID} needs Notcho ^1.3.0; this is Notcho {HOST}");
+    assert_eq!(rig.entry(ID), Some((false, Some(why))));
+}
+
+#[test]
 fn a_plugin_built_for_another_bridge_abi_is_refused_at_load() {
     let mut rig = rig(&[(ID, &[], true)], []);
     installed_by_a_newer_host(&rig, |m| m["build"]["abi"] = json!(BRIDGE_ABI + 1));
@@ -1429,6 +1441,23 @@ fn an_invalid_side_load_is_refused_as_an_install_would_be() {
     );
     assert!(refused.to_string().contains("^2.0.0"), "{refused}");
     assert!(rig.loads().is_empty());
+}
+
+#[test]
+fn a_side_load_names_an_engines_mismatch_before_a_value_this_version_lacks() {
+    let mut rig = rig(&[], []);
+    let mut newer = manifest(DEV, "0.1.0", &[]);
+    newer["category"] = json!("game");
+    newer["engines"] = json!({ "notcho": "^2.0.0" });
+    let code = Code {
+        manifest: newer.to_string(),
+        ..dev_code(DEV, "a", &[])
+    };
+    let refused = rig.side_load(code).unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        format!("{DEV} needs Notcho ^2.0.0; this is Notcho {HOST}")
+    );
 }
 
 #[test]

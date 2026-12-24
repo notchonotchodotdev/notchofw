@@ -16,7 +16,7 @@ use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
 use notcho_protocol::event::RequestId;
-use notcho_protocol::manifest::{Manifest, ManifestError, Version};
+use notcho_protocol::manifest::{Manifest, ManifestError, Version, excluded_by_engines};
 use notcho_protocol::permission::{PendingRequests, Permission, PermissionDecision, Previous};
 use serde::Deserialize;
 
@@ -125,22 +125,27 @@ struct Checked {
     previous: Option<Previous>,
 }
 
-/// Whether `manifest`'s `engines.notcho` includes `host_version`.
-pub fn check_engines(manifest: &Manifest, host_version: &str) -> Result<(), InstallError> {
-    if manifest.supports_host(host_version) {
-        return Ok(());
+/// Parses `json` for a host of `host_version` (§11.7): a readable `engines.notcho` that excludes
+/// it is refused first, so a newer plugin's value this version lacks reads as the mismatch it is.
+/// Install, side-load and every load of installed code read their manifest with this.
+pub fn parse_for_host(
+    json: &str,
+    host_version: &str,
+) -> Result<(Manifest, Vec<String>), InstallError> {
+    if let Some((plugin, engines)) = excluded_by_engines(json, host_version) {
+        let host = host_version.to_owned();
+        return Err(InstallError::Engines {
+            plugin,
+            engines,
+            host,
+        });
     }
-    Err(InstallError::Engines {
-        plugin: manifest.id().to_owned(),
-        engines: manifest.engines().to_owned(),
-        host: host_version.to_owned(),
-    })
+    Manifest::parse(json).map_err(InstallError::Manifest)
 }
 
-/// Whether this host runs `manifest` (§11.7): its engines include `host_version` and it was built
-/// for [`BRIDGE_ABI`]. Install and every load of installed code check this.
-pub fn check_runs(manifest: &Manifest, host_version: &str) -> Result<(), InstallError> {
-    check_engines(manifest, host_version)?;
+/// Whether `manifest` was built for [`BRIDGE_ABI`] (§11.7). Install and every load of installed
+/// code check this.
+pub fn check_abi(manifest: &Manifest) -> Result<(), InstallError> {
     let abi = manifest.build().map(|build| build.abi);
     if abi != Some(BRIDGE_ABI) {
         let plugin = manifest.id().to_owned();
@@ -327,9 +332,8 @@ impl Installer {
         permissions: &Permissions,
     ) -> Result<Checked, InstallError> {
         let package = read_package_file(file).map_err(InstallError::Package)?;
-        let (manifest, warnings) =
-            Manifest::parse(&package.manifest).map_err(InstallError::Manifest)?;
-        check_runs(&manifest, &self.host_version)?;
+        let (manifest, warnings) = parse_for_host(&package.manifest, &self.host_version)?;
+        check_abi(&manifest)?;
         let plugin = manifest.id().to_owned();
         let previous = self
             .installed_version(&plugin)

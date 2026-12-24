@@ -1,7 +1,7 @@
 //! Plugin manifest, schema v1 (spec §12.2): one test per rule.
 
 use notcho_protocol::manifest::{
-    Build, Category, Manifest, ManifestError, Permission, Presentation,
+    Build, Category, Manifest, ManifestError, Permission, Presentation, excluded_by_engines,
 };
 use serde_json::{Value, json};
 
@@ -402,6 +402,42 @@ fn a_value_this_version_lacks_may_need_a_newer_notcho_naming_its_range_when_read
     // A value of the wrong type is not a newer one.
     let e = rejects(&with("category", json!(1)), "category");
     assert!(!e.contains(hint), "{e}");
+}
+
+#[test]
+fn a_readable_engines_range_that_excludes_the_host_is_read_however_the_rest_reads() {
+    let excluded = |m: &Value, host: &str| excluded_by_engines(&m.to_string(), host);
+    let mut newer = with("category", json!("game"));
+    newer["engines"] = json!({ "notcho": "^1.4.0" });
+    let named = Some((String::from("com.example.focus"), String::from("^1.4.0")));
+    assert_eq!(
+        excluded(&newer, "1.0.0"),
+        named,
+        "a value this version lacks"
+    );
+    assert_eq!(
+        excluded(&newer, "not a version"),
+        named,
+        "as supports_host reads it"
+    );
+    assert_eq!(
+        excluded(&newer, "1.4.2"),
+        None,
+        "the range includes the host"
+    );
+    for range in [json!("banana"), json!("^1.4.0 or later"), json!(1)] {
+        newer["engines"] = json!({ "notcho": range });
+        assert_eq!(excluded(&newer, "1.0.0"), None, "unreadable {range}");
+    }
+    newer["engines"] = json!({ "notcho": "^1.4.0" });
+    for id in [json!("Bad"), json!(1)] {
+        newer["id"] = id;
+        assert_eq!(excluded(&newer, "1.0.0"), None, "no plugin to name");
+    }
+    newer.as_object_mut().unwrap().remove("id");
+    assert_eq!(excluded(&newer, "1.0.0"), None);
+    assert_eq!(excluded_by_engines("not json", "1.0.0"), None);
+    assert_eq!(excluded_by_engines("[]", "1.0.0"), None);
 }
 
 // ---- network.hosts ------------------------------------------------------------------------------

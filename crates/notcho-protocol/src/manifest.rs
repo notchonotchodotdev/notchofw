@@ -328,7 +328,7 @@ impl Manifest {
     /// Whether a host of version `host` may load the plugin (`engines.notcho`, npm semantics: a
     /// pre-release host matches only a range that names a pre-release of the same version).
     pub fn supports_host(&self, host: &str) -> bool {
-        Version::parse(host).is_ok_and(|v| self.engines.satisfies(&v))
+        includes(&self.engines, host)
     }
 
     /// The manifest with `notcho build`'s section in place of whatever the author wrote.
@@ -338,6 +338,27 @@ impl Manifest {
             ..self
         }
     }
+}
+
+fn includes(range: &Range, host: &str) -> bool {
+    Version::parse(host).is_ok_and(|v| range.satisfies(&v))
+}
+
+/// The `id` and `engines.notcho` of the manifest in `json` when both read as valid and the range
+/// excludes `host`, whatever else the manifest holds: a newer plugin's value this version lacks is
+/// then refused as the version mismatch it is (§12.3).
+pub fn excluded_by_engines(json: &str, host: &str) -> Option<(String, String)> {
+    let value: Value = serde_json::from_str(json).ok()?;
+    let id = value
+        .get("id")?
+        .as_str()
+        .filter(|id| check_id(id).is_ok())?;
+    let engines = value
+        .pointer("/engines/notcho")?
+        .as_str()
+        .filter(|range| is_npm_range(range))?;
+    let range = Range::parse(engines).ok()?;
+    (!includes(&range, host)).then(|| (id.to_owned(), engines.to_owned()))
 }
 
 /// serde's `unknown variant` message, worded as `notcho validate` words it: a category,

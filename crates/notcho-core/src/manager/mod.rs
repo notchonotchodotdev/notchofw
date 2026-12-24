@@ -24,7 +24,7 @@ use notcho_protocol::tree::Mode;
 use crate::host::{HostCall, HostNotice, Severity};
 use crate::installer::{
     Code, InstallError, Installed, Installer, MemoryPluginFiles, PluginFiles, Uninstall,
-    UninstallError, Uninstaller, check_engines, check_runs,
+    UninstallError, Uninstaller, check_abi, parse_for_host,
 };
 use crate::lifecycle::{Effect, Lifecycle, PluginEvent, Start};
 use crate::log::{Level, Logger, Record};
@@ -447,10 +447,9 @@ impl Manager {
         permissions: &mut Permissions,
         timers: &dyn Scheduler,
     ) -> Result<Vec<Effect>, SideLoadError> {
-        let (manifest, warnings) = Manifest::parse(&code.manifest)
-            .map_err(|e| SideLoadError::Invalid(InstallError::Manifest(e)))?;
         // A side-load isn't a package, so its `build.abi` isn't checked (§13.4).
-        check_engines(&manifest, self.installer.host_version()).map_err(SideLoadError::Invalid)?;
+        let (manifest, warnings) = parse_for_host(&code.manifest, self.installer.host_version())
+            .map_err(SideLoadError::Invalid)?;
         let id = manifest.id().to_owned();
         // The uninstall's removal, not a restart, follows its stop.
         if self.uninstaller.is_uninstalling(&id) {
@@ -639,8 +638,11 @@ impl Manager {
             .map_err(|e| unreadable(e.to_string()))?
             .ok_or_else(|| unreadable("it is missing".to_owned()))?;
         let (manifest, _) =
-            Manifest::parse(&code.manifest).map_err(|e| unreadable(e.to_string()))?;
-        check_runs(&manifest, self.installer.host_version()).map_err(|e| e.to_string())?;
+            parse_for_host(&code.manifest, self.installer.host_version()).map_err(|e| match e {
+                InstallError::Manifest(e) => unreadable(e.to_string()),
+                engines => engines.to_string(),
+            })?;
+        check_abi(&manifest).map_err(|e| e.to_string())?;
         let start = self.start_from(plugin, &manifest, code, false);
         Ok((start, manifest))
     }

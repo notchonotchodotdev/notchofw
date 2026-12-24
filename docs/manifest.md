@@ -70,7 +70,7 @@ The category sets the plugin's default priority for the compact slots, when seve
 
 ### `engines.notcho`
 
-An npm range: `^1.0.0`, `>=1.0.0 <2.0.0`, `1.x`. It is checked when the plugin is installed **and** each time it loads, since the app may have been downgraded since. A pre-release Notcho matches ranges that include pre-releases.
+An npm range: `^1.0.0`, `>=1.0.0 <2.0.0`, `1.x`. It is checked when the plugin is installed **and** each time it loads, since the app may have been downgraded since. A pre-release Notcho matches ranges that include pre-releases. It is read before the rest of the manifest: a plugin whose range leaves out this Notcho is refused for that (`needs Notcho ^1.4.0; this is Notcho 1.0.0`) even when it also uses a category or permission this version doesn't know.
 
 ### `network.hosts`
 
