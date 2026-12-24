@@ -31,6 +31,10 @@ export const format = {
   },
   /** `value` units from now, e.g. `format.relative(-3, "day")` is "3 days ago". It doesn't update; `DateText` does. */
   relative(value: number, unit: RelativeUnit): TextFormat {
-    return { relative: { value: finite("relative", value), unit } };
+    // The core refuses more, so a host can count the units in an integer.
+    if (Math.abs(finite("relative", value)) > 1e12) {
+      throw new RangeError(`format.relative needs at most 1e12 units either way; got ${value}.`);
+    }
+    return { relative: { value, unit } };
   },
 };

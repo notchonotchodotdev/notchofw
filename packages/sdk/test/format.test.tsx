@@ -53,6 +53,11 @@ describe("format helpers build host-formatted Text props (§10.5)", () => {
   it("formats a relative time", () => {
     expect(format.relative(-3, "day")).toEqual({ relative: { value: -3, unit: "day" } });
     expect(() => format.relative(Number.NaN, "hour")).toThrow(new RangeError("format.relative needs a finite number; got NaN."));
+    expect(format.relative(-1e12, "second")).toEqual({ relative: { value: -1e12, unit: "second" } });
+    expect(format.relative(1e12, "second")).toEqual({ relative: { value: 1e12, unit: "second" } });
+    const far = new RangeError("format.relative needs at most 1e12 units either way; got 1000000000001.");
+    expect(() => format.relative(1e12 + 1, "second")).toThrow(far);
+    expect(() => format.relative(-1e12 - 1, "second")).toThrow(RangeError);
   });
 
   it("renders a Text the host formats, with no text of its own", () => {
