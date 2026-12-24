@@ -98,7 +98,7 @@ describe("create-notcho-app (spec §18)", () => {
       },
       dependencies: { "@notcho/sdk": "0.7.0" },
       devDependencies: {
-        "@biomejs/biome": "2.6.11",
+        "@biomejs/biome": "2.6.12",
         "@notcho/cli": "0.7.0",
         "@notcho/test": "0.7.0",
         "@types/bun": "1.5.0",
@@ -142,7 +142,7 @@ describe("create-notcho-app (spec §18)", () => {
 }
 `);
     expect(json(at("biome.json"))).toEqual({
-      $schema: "https://biomejs.dev/schemas/2.6.11/schema.json",
+      $schema: "https://biomejs.dev/schemas/2.6.12/schema.json",
       files: { includes: ["**", "!**/node_modules", "!dist", "!.notcho"] },
       formatter: { indentStyle: "space", lineWidth: 120 },
       linter: { rules: { preset: "recommended", correctness: { useHookAtTopLevel: "error", useExhaustiveDependencies: "error" } } },
@@ -254,7 +254,7 @@ describe("create-notcho-app (spec §18)", () => {
       const pkg = json(join(cwd, "egg", "package.json"));
       expect(pkg.dependencies).toEqual({ "@notcho/sdk": link("sdk") });
       expect(pkg.devDependencies).toEqual({
-        "@biomejs/biome": "2.6.11",
+        "@biomejs/biome": "2.6.12",
         "@notcho/cli": link("cli"),
         "@notcho/test": link("testing"),
         "@types/bun": "1.5.0",

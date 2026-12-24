@@ -11,7 +11,7 @@ const USAGE = `Usage: ${TITLE} <name> [--template ${NAMES.join("|")}] [--local <
 /** A name that is a valid npm package name and, after `com.example.`, a manifest id segment (§12.2) of 40 characters at most (the manifest's `name` limit). */
 const NAME = /^(?=.{1,40}$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // Pinned, as the repository pins them: the Biome whose rules biome.json names and the TypeScript the sandbox lib is tested with.
-const BIOME = "2.6.11";
+const BIOME = "2.6.12";
 const TYPESCRIPT = "7.1.2";
 const BUN_TYPES = "1.5.0";
 

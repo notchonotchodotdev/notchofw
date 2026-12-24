@@ -30,6 +30,6 @@
     "@notcho/cli-win32-x64": "workspace:*"
   },
   "devDependencies": {
-    "@types/semver": "7.7.1"
+    "@types/semver": "7.8.0"
   }
 }
