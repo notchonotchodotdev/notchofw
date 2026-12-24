@@ -11,7 +11,7 @@ const [containerFile, plainFile] = DEVELOPER_FILES.map((parts) => join(home, ...
 
 function doctor(
   init: {
-    bun?: { code?: number; stdout?: string };
+    bun?: { code?: number; stdout?: string; stderr?: string };
     sdk?: string | undefined;
     files?: Record<string, string>;
     listening?: number[];
@@ -76,6 +76,15 @@ describe("notcho doctor (spec §13.4, §18)", () => {
     const fake = doctor({ bun: { code: 127 } });
     expect(await run(fake)).toBe(EXIT.failure);
     expect(fake.out[0]).toBe("fail  Bun isn't installed: get it from https://bun.sh");
+  });
+
+  it.each([
+    [{ code: 1, stderr: "bun: bad CPU type\n" }, "fail  bun --version failed (exit 1): bun: bad CPU type"],
+    [{ code: 134, stderr: " " }, "fail  bun --version failed (exit 134)"],
+  ])("reports a failing bun --version as the failure it is (%j)", async (bun, line) => {
+    const fake = doctor({ bun });
+    expect(await run(fake)).toBe(EXIT.failure);
+    expect(fake.out[0]).toBe(line);
   });
 
   it.each(["1.1.9", "garbage", ""])("fails with a Bun older than 1.2.0 or an unreadable version (%j)", async (version) => {

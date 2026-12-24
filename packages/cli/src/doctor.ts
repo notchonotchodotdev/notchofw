@@ -30,8 +30,12 @@ export function doctorCommand(ports: Ports): Command {
 }
 
 async function bun(project: string, ports: Ports): Promise<Check> {
-  const { code, stdout } = await ports.run("bun", ["--version"], project);
+  const { code, stdout, stderr } = await ports.run("bun", ["--version"], project);
   if (code === NOT_FOUND) return ["fail", "Bun isn't installed: get it from https://bun.sh"];
+  if (code !== 0) {
+    const why = stderr.trim();
+    return ["fail", `bun --version failed (exit ${code})${why ? `: ${why}` : ""}`];
+  }
   const version = stdout.trim();
   if (!semver.valid(version) || semver.lt(version, MIN_BUN)) {
     return ["fail", `Bun ${version} is too old: notcho needs Bun ${MIN_BUN} or later (run bun upgrade)`];
