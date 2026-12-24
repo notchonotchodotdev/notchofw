@@ -42,6 +42,15 @@ final class Panels: PanelHosting, MousePanels, KeyPanels {
         panel.orderFrontRegardless()
     }
 
+    func fill(display: String, content: PanelContent) {
+        let (panel, notch) = panels[display] ?? make(display)
+        panel.appearance = .notch
+        // Trees change with no animation of their own; the slots move with the shape.
+        var still = Transaction()
+        still.disablesAnimations = true
+        withTransaction(still) { notch.content = content }
+    }
+
     func hide(display: String) {
         panels[display]?.panel.orderOut(nil)
     }
@@ -69,7 +78,7 @@ final class Panels: PanelHosting, MousePanels, KeyPanels {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = false
-        panel.appearance = NSAppearance(named: .darkAqua)
+        panel.appearance = .notch
         // An agent app is never active: a panel that hid on deactivation would never show.
         panel.hidesOnDeactivate = false
         // Clicks reach the menu bar and windows underneath until the pointer is on the shape (ADR 0002).
@@ -129,6 +138,7 @@ extension KeyModifiers {
 /// What a panel draws; the view redraws when it changes.
 @Observable final class NotchModel {
     var look: NotchLook?
+    var content = PanelContent()
     /// Bumped to cross-fade to the new look rather than move to it.
     var fade = 0
 }
@@ -141,6 +151,7 @@ struct NotchView: View {
         ZStack(alignment: .topLeading) {
             if let look = notch.look {
                 NotchFill(look: look).id(notch.fade).transition(.opacity)
+                SlotsView(content: notch.content, shape: look.shape)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

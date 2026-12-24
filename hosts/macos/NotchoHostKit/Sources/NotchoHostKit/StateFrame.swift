@@ -20,6 +20,10 @@ public struct StateFrame: Sendable, Equatable {
     public var isOpen: Bool { phase == .expanding || phase == .expanded }
     /// Open with the keyboard: opened by the hotkey or a click (spec §15.2).
     public let focused: Bool
+    /// The plugins whose trees the notch shows (spec §9.1): the compact owner's compact slots and
+    /// the page's expanded slot, each `nil` for none.
+    public let compactPlugin: String?
+    public let pagePlugin: String?
     /// The shape's body in the core's top-left global space.
     public let frame: CGRect
     public let compact: Corners
@@ -37,6 +41,7 @@ public struct StateFrame: Sendable, Equatable {
         display = wire.display
         phase = wire.state.type
         focused = wire.state.value?.focused ?? false
+        (compactPlugin, pagePlugin) = (wire.visible?.compact, wire.visible?.page)
         frame = CGRect(x: wire.frame.x, y: wire.frame.y, width: wire.frame.width, height: wire.frame.height)
         compact = look.cornerRadius.compact
         expanded = look.cornerRadius.expanded
@@ -93,6 +98,10 @@ public struct StateFrame: Sendable, Equatable {
         let frame: Rect
         let animation: Animation
         let appearance: Appearance
+        /// Left out: none shown.
+        let visible: Visible?
+
+        struct Visible: Decodable { let compact, page: String? }
     }
 }
 

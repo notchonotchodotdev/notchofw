@@ -24,7 +24,11 @@ targets:
   Notcho:
     type: application
     platform: macOS
-    sources: [NotchoHost]
+    sources:
+      - NotchoHost
+      # The icon names' SF Symbols (spec §10.5), read by `IconMap.bundled`.
+      - path: ../../crates/notcho-protocol/generated/icons.json
+        buildPhase: resources
     dependencies:
       - package: NotchoHostKit
       - package: NotchoCoreFFI

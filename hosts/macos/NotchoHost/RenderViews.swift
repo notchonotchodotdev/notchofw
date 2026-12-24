@@ -1,8 +1,61 @@
+import AppKit
 import NotchoHostKit
 import SwiftUI
 
 // The native renderer (spec §10.4–§10.6): one view per component over NotchoHostKit's view model,
 // whose `StackPlan` and `Layout` decide the layout. Raw SwiftUI calls only; manual QA.
+
+/// The slots' trees inside the notch's shape, panel-local (spec §9.1): the compact slots either
+/// side of it, inset 12 pt, and the expanded slot filling the panel, inset 16 × 24 pt, as the
+/// simulator places them. Rows inside follow the user's language direction (spec §10.6).
+struct SlotsView: View {
+    let content: PanelContent
+    let shape: NotchShape
+
+    var body: some View {
+        ZStack {
+            HStack(spacing: 0) {
+                slot(content.compactLeading).padding(.leading, 12)
+                Spacer(minLength: 0)
+                slot(content.compactTrailing).padding(.trailing, 12)
+            }
+            if let expanded = content.expanded {
+                slot(expanded)
+                    .padding(.vertical, 16)
+                    .padding(.horizontal, 24)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
+            }
+        }
+        // The compact slots sit left and right of the notch whatever the language.
+        .environment(\.layoutDirection, .leftToRight)
+        .frame(width: shape.frame.width, height: shape.frame.height)
+        .offset(x: shape.frame.minX, y: shape.frame.minY)
+    }
+
+    @ViewBuilder private func slot(_ tree: RenderNode?) -> some View {
+        if let tree {
+            NodeView(node: tree)
+                .environment(\.layoutDirection, rightToLeft(language: Locale.preferredLanguages.first) ? .rightToLeft : .leftToRight)
+        }
+    }
+}
+
+extension NSAppearance {
+    /// The notch's appearance: dark, high-contrast under Increase Contrast (`PanelAppearance`).
+    static var notch: NSAppearance? {
+        NSAppearance(
+            named: NSAppearance.Name(
+                PanelAppearance(increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast).rawValue))
+    }
+}
+
+extension IconMap {
+    /// The generated `icons.json` the app bundles; without it every icon is the placeholder.
+    static let bundled =
+        Bundle.main.url(forResource: "icons", withExtension: "json").flatMap { try? Data(contentsOf: $0) }.flatMap(IconMap.init(json:))
+        ?? IconMap()
+}
 
 /// One node and its subtree.
 struct NodeView: View {

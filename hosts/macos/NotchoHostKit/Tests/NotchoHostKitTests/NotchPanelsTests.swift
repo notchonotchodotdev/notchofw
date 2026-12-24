@@ -14,13 +14,15 @@ private let external = Screen(
     scale: 1, safeAreaTop: 0, auxiliaryTopLeft: nil, auxiliaryTopRight: nil, isBuiltin: false)
 
 /// A state frame as the core writes it; `frame` is in the core's top-left global space.
-private func state(_ display: String, _ type: String = "idle", seq: UInt64 = 1, frame: CGRect) -> Frame {
+private func state(
+    _ display: String, _ type: String = "idle", seq: UInt64 = 1, frame: CGRect, visible: String = #"{"compact":null,"page":null}"#
+) -> Frame {
     let json = """
         {"seq":\(seq),"state":{"type":"\(type)"},"display":"\(display)",\
         "frame":{"x":\(frame.minX),"y":\(frame.minY),"width":\(frame.width),"height":\(frame.height)},\
         "animation":{"type":"none"},\
         "appearance":{"cornerRadius":{"compact":{"top":6,"bottom":14},"expanded":{"top":8,"bottom":32}}},\
-        "visible":{"compact":null,"expanded":null}}
+        "visible":\(visible)}
         """
     return Frame(state: json)!
 }
@@ -46,13 +48,19 @@ private final class FakeHost: PanelHosting {
         looks.append(look)
     }
     func hide(display: String) { calls.append(.hide(display)) }
+
+    /// What each display's notch was filled with, in order.
+    var fills: [(String, PanelContent)] = []
+
+    func fill(display: String, content: PanelContent) { fills.append((display, content)) }
 }
 
 @MainActor
 private func panels(_ screens: [Screen] = [builtIn, external]) -> (NotchPanels, FakeHost, (([Screen]) -> Void)) {
     let host = FakeHost()
     var current = screens
-    let panels = NotchPanels(screens: { current }, host: host, shapeChanged: { _, shape in host.targets.append(shape) })
+    let panels = NotchPanels(
+        screens: { current }, host: host, icons: generatedIcons, shapeChanged: { _, shape in host.targets.append(shape) })
     return (panels, host, { current = $0 })
 }
 
@@ -162,4 +170,56 @@ private func panels(_ screens: [Screen] = [builtIn, external]) -> (NotchPanels, 
     panels.present(state("B", frame: CGRect(x: 653, y: 0, width: 206, height: 32)))
     panels.present(state("B", "hidden", seq: 2, frame: CGRect(x: 653, y: 0, width: 206, height: 32)))
     #expect(host.targets == [NotchShape(frame: CGRect(x: 653, y: 0, width: 206, height: 32), top: 6, bottom: 14), nil])
+}
+
+/// A render frame of `plugin` with `slots` (JSON object members).
+private func render(_ plugin: String, seq: UInt64, _ slots: String) -> Frame {
+    Frame(render: #"{"seq":\#(seq),"plugin":"\#(plugin)","revision":\#(seq),"slots":{\#(slots)}}"#)!
+}
+
+private func text(_ value: String) -> String { #"{"type":"Text","props":{"value":"\#(value)"}}"# }
+
+private func texts(_ content: PanelContent) -> [String?] {
+    [content.compactLeading, content.compactTrailing, content.expanded].map { node in
+        if case .text(let text) = node?.component, case .value(let value) = text.content { value } else { nil }
+    }
+}
+
+/// The notch draws the trees the state frame names (spec §9.1, §9.5): the compact owner's compact
+/// slots, the page's expanded slot, never inferred from the phase.
+@MainActor @Test func theNotchDrawsTheTreesItsStateFrameNames() {
+    let (panels, host, _) = panels()
+    let compact = CGRect(x: 573, y: 0, width: 366, height: 32)
+    panels.present(render("a", seq: 1, "\"compactLeading\":\(text("L")),\"compactTrailing\":\(text("T")),\"expanded\":\(text("A"))"))
+    panels.present(render("b", seq: 2, "\"expanded\":\(text("B"))"))
+    #expect(host.fills.isEmpty, "no state frame names a plugin yet")
+    panels.present(state("B", seq: 3, frame: compact, visible: #"{"compact":"a","page":null}"#))
+    panels.present(state("B", "expanded", seq: 4, frame: compact, visible: #"{"compact":null,"page":"b"}"#))
+    panels.present(state("B", "hidden", seq: 5, frame: compact))
+    #expect(host.fills.map(\.0) == ["B", "B", "B"])
+    #expect(host.fills.map { texts($0.1) } == [["L", "T", nil], [nil, nil, "B"], [nil, nil, nil]])
+}
+
+@MainActor @Test func aRenderFrameRedrawsOnlyTheNotchesShowingItsTrees() {
+    let (panels, host, _) = panels()
+    panels.present(state("B", seq: 1, frame: CGRect(x: 573, y: 0, width: 366, height: 32), visible: #"{"compact":"a","page":null}"#))
+    panels.present(state("E", seq: 2, frame: CGRect(x: 2372, y: -98, width: 200, height: 32)))
+    panels.present(render("a", seq: 3, "\"compactLeading\":\(text("1"))"))
+    panels.present(render("b", seq: 4, "\"compactLeading\":\(text("other"))"))
+    panels.present(render("a", seq: 5, "\"compactTrailing\":\(text("2"))"))
+    panels.present(render("a", seq: 6, "\"compactLeading\":null"))
+    #expect(host.fills.map(\.0) == ["B", "B", "B"], "only changes are drawn")
+    #expect(
+        host.fills.map { texts($0.1) } == [["1", nil, nil], ["1", "2", nil], [nil, "2", nil]], "a left-out slot is kept, null empties it")
+}
+
+@MainActor @Test func aStateFrameWithoutVisiblePluginsShowsNone() {
+    let (panels, host, _) = panels()
+    panels.present(render("a", seq: 1, "\"compactLeading\":\(text("L"))"))
+    panels.present(
+        Frame(
+            state: #"{"seq":2,"display":"B","state":{"type":"idle"},"frame":{"x":0,"y":0,"width":200,"height":32},"#
+                + #""animation":{"type":"none"},"appearance":{"cornerRadius":{"compact":{"top":0,"bottom":14},"expanded":{"top":0,"bottom":32}}}}"#
+        )!)
+    #expect(host.fills.isEmpty)
 }

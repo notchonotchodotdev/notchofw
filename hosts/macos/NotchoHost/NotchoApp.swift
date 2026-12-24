@@ -44,7 +44,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let mouse = Mouse(panels: windows) { link.send($0) }
         mouse.screens = Screen.connected
         let panels = NotchPanels(
-            screens: { Screen.connected }, host: windows, shapeChanged: { mouse.shapeChanged(display: $0, to: $1) })
+            screens: { Screen.connected }, host: windows, icons: .bundled, shapeChanged: { mouse.shapeChanged(display: $0, to: $1) })
         let keyboard = Keyboard(panels: windows) { link.send($0) }
         windows.keyDown = { keyboard.pressed($1, modifiers: $2, display: $0) }
         windows.resignedKey = { keyboard.resignedKey(display: $0) }

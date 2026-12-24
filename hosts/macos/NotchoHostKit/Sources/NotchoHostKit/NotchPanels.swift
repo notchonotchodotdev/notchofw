@@ -7,6 +7,19 @@ public protocol PanelHosting: AnyObject {
     /// shape panel-local from the top-left corner.
     func show(display: String, frame: CGRect, look: NotchLook)
     func hide(display: String)
+    /// Draws `content` in `display`'s notch.
+    func fill(display: String, content: PanelContent)
+}
+
+/// The trees a notch draws (spec §9.5), each slot's `nil` when it shows none.
+public struct PanelContent: Sendable, Equatable {
+    public var compactLeading: RenderNode?
+    public var compactTrailing: RenderNode?
+    public var expanded: RenderNode?
+
+    public init(compactLeading: RenderNode? = nil, compactTrailing: RenderNode? = nil, expanded: RenderNode? = nil) {
+        (self.compactLeading, self.compactTrailing, self.expanded) = (compactLeading, compactTrailing, expanded)
+    }
 }
 
 /// Places a panel on each display the core sends state frames for (ADR 0002): a strip across the
@@ -22,23 +35,48 @@ public final class NotchPanels {
     private let host: any PanelHosting
     private let shapeChanged: @MainActor (String, NotchShape?) -> Void
     private var frames: [String: StateFrame] = [:]
+    private let icons: IconMap
+    /// Each plugin's latest tree per slot, its render frames folded (spec §10.1).
+    private var trees: [String: [Slot: RenderNode]] = [:]
+    private var drawn: [String: PanelContent] = [:]
 
-    /// `shapeChanged` gets each display's shape as it is drawn, `nil` once hidden, for `Mouse`.
+    /// `shapeChanged` gets each display's shape as it is drawn, `nil` once hidden, for `Mouse`;
+    /// `icons` maps the trees' icon names.
     public init(
-        screens: @escaping @MainActor () -> [Screen], host: any PanelHosting,
+        screens: @escaping @MainActor () -> [Screen], host: any PanelHosting, icons: IconMap,
         shapeChanged: @escaping @MainActor (String, NotchShape?) -> Void
     ) {
         self.screens = screens
         self.host = host
+        self.icons = icons
         self.shapeChanged = shapeChanged
     }
 
-    /// Takes the `FrameSequencer`'s frames: state frames move their display's panel, render frames
-    /// are the renderer's. A state frame that can't be read is dropped.
+    /// Takes the `FrameSequencer`'s frames: state frames move their display's panel and say whose
+    /// trees it shows, render frames change a plugin's trees. A frame that can't be read is dropped.
     public func present(_ frame: Frame) {
-        guard case .state = frame.stream, let state = StateFrame(json: frame.json) else { return }
-        frames[state.display] = state
-        place(state, on: screens())
+        switch frame.stream {
+        case .state:
+            guard let state = StateFrame(json: frame.json) else { return }
+            frames[state.display] = state
+            place(state, on: screens())
+            fill(state)
+        case .render:
+            guard let render = RenderFrame(json: frame.json, icons: icons) else { return }
+            for (slot, tree) in render.slots { trees[render.plugin, default: [:]][slot] = tree }
+            for display in frames.keys.sorted() { fill(frames[display]!) }
+        }
+    }
+
+    /// Draws the trees `state` names, when they changed.
+    private func fill(_ state: StateFrame) {
+        let compact = state.compactPlugin.flatMap { trees[$0] }
+        let content = PanelContent(
+            compactLeading: compact?[.compactLeading], compactTrailing: compact?[.compactTrailing],
+            expanded: state.pagePlugin.flatMap { trees[$0]?[.expanded] })
+        guard content != drawn[state.display, default: PanelContent()] else { return }
+        drawn[state.display] = content
+        host.fill(display: state.display, content: content)
     }
 
     /// Displays were added, removed, rearranged or resized. A display the core stops using gets a
