@@ -34,6 +34,8 @@ private final class FakeHost: PanelHosting {
     }
 
     var calls: [Call] = []
+    /// The shapes reported for click-through, in order; `nil` for none.
+    var targets: [NotchShape?] = []
 
     var shapes: [NotchShape] { calls.compactMap { if case .show(_, _, let shape) = $0 { shape } else { nil } } }
     var frames: [CGRect] { calls.compactMap { if case .show(_, let frame, _) = $0 { frame } else { nil } } }
@@ -46,7 +48,7 @@ private final class FakeHost: PanelHosting {
 private func panels(_ screens: [Screen] = [builtIn, external]) -> (NotchPanels, FakeHost, (([Screen]) -> Void)) {
     let host = FakeHost()
     var current = screens
-    let panels = NotchPanels(screens: { current }, host: host)
+    let panels = NotchPanels(screens: { current }, host: host, shapeChanged: { _, shape in host.targets.append(shape) })
     return (panels, host, { current = $0 })
 }
 
@@ -148,4 +150,12 @@ private func panels(_ screens: [Screen] = [builtIn, external]) -> (NotchPanels, 
     let (panels, host, _) = panels([short])
     panels.present(state("B", frame: CGRect(x: 656, y: 0, width: 200, height: 32)))
     #expect(host.frames == [CGRect(x: 0, y: 0, width: 1512, height: 300)])
+}
+
+/// Click-through follows the shape each panel draws, and none once it is hidden (ADR 0002).
+@MainActor @Test func eachShapeDrawnIsReportedForClickThrough() {
+    let (panels, host, _) = panels()
+    panels.present(state("B", frame: CGRect(x: 653, y: 0, width: 206, height: 32)))
+    panels.present(state("B", "hidden", seq: 2, frame: CGRect(x: 653, y: 0, width: 206, height: 32)))
+    #expect(host.targets == [NotchShape(frame: CGRect(x: 653, y: 0, width: 206, height: 32), top: 6, bottom: 14), nil])
 }

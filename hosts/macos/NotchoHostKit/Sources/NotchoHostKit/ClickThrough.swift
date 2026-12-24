@@ -29,6 +29,9 @@ public struct ClickThrough: Sendable {
 
     public init() {}
 
+    /// The displays something is drawn on, sorted.
+    public var drawn: [String] { shapes.keys.sorted() }
+
     public func isOver(display: String) -> Bool {
         over.contains(display)
     }

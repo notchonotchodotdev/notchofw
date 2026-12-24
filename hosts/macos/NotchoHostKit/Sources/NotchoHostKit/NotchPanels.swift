@@ -20,11 +20,17 @@ public final class NotchPanels {
 
     private let screens: @MainActor () -> [Screen]
     private let host: any PanelHosting
+    private let shapeChanged: @MainActor (String, NotchShape?) -> Void
     private var frames: [String: StateFrame] = [:]
 
-    public init(screens: @escaping @MainActor () -> [Screen], host: any PanelHosting) {
+    /// `shapeChanged` gets each display's shape as it is drawn, `nil` once hidden, for `Mouse`.
+    public init(
+        screens: @escaping @MainActor () -> [Screen], host: any PanelHosting,
+        shapeChanged: @escaping @MainActor (String, NotchShape?) -> Void
+    ) {
         self.screens = screens
         self.host = host
+        self.shapeChanged = shapeChanged
     }
 
     /// Takes the `FrameSequencer`'s frames: state frames move their display's panel, render frames
@@ -50,9 +56,13 @@ public final class NotchPanels {
         guard let display = Displays.report(screens).first(where: { $0.id == state.display }),
             let screen = screens.first(where: { $0.id == state.display }),
             let shape = state.shape(on: display.bounds)
-        else { return host.hide(display: state.display) }
+        else {
+            host.hide(display: state.display)
+            return shapeChanged(state.display, nil)
+        }
         let height = min(Self.height, screen.frame.height)
         let panel = CGRect(x: screen.frame.minX, y: screen.frame.maxY - height, width: screen.frame.width, height: height)
         host.show(display: state.display, frame: panel, shape: shape)
+        shapeChanged(state.display, shape)
     }
 }

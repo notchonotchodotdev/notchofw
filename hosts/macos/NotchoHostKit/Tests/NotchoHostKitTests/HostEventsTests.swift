@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 import Testing
 
@@ -30,4 +31,16 @@ private func decoded(_ json: String) -> NSDictionary? {
 
 @Test func theSameEventIsAlwaysTheSameText() {
     #expect(HostEvents.clipboardText(requestId: 7, text: "a") == #"{"type":"clipboardText","value":{"requestId":7,"text":"a"}}"#)
+}
+
+@Test func pointerEventsNameTheirDisplayAndKind() {
+    #expect(
+        decoded(HostEvents.pointer(display: "B", .move(CGPoint(x: 1.5, y: 2))))
+            == ["type": "pointer", "value": ["display": "B", "kind": ["type": "move", "value": ["x": 1.5, "y": 2]]]])
+    #expect(
+        decoded(HostEvents.pointer(display: "B", .click(CGPoint(x: 3, y: 4))))
+            == ["type": "pointer", "value": ["display": "B", "kind": ["type": "click", "value": ["x": 3, "y": 4]]]])
+    for (kind, type) in [(PointerKind.enter, "enter"), (.exit, "exit"), (.clickOutside, "clickOutside")] {
+        #expect(decoded(HostEvents.pointer(display: "B", kind)) == ["type": "pointer", "value": ["display": "B", "kind": ["type": type]]])
+    }
 }

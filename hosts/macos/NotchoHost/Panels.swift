@@ -6,7 +6,7 @@ import SwiftUI
 // what it draws is decided by NotchoHostKit's `NotchPanels`. Covered by the manual QA checklist.
 
 /// One borderless, non-activating panel per display, created the first time it is shown.
-final class Panels: PanelHosting {
+final class Panels: PanelHosting, MousePanels {
     private var panels: [String: (panel: NSPanel, notch: NotchModel)] = [:]
 
     /// The "hide from screen sharing" setting (spec §15.6): left out of screenshots, recordings and
@@ -28,6 +28,10 @@ final class Panels: PanelHosting {
         panels[display]?.panel.orderOut(nil)
     }
 
+    func takesMouse(display: String, _ takes: Bool) {
+        panels[display]?.panel.ignoresMouseEvents = !takes
+    }
+
     private func make(_ display: String) -> (panel: NSPanel, notch: NotchModel) {
         let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.level = .statusBar
@@ -40,6 +44,8 @@ final class Panels: PanelHosting {
         panel.hidesOnDeactivate = false
         // Clicks reach the menu bar and windows underneath until the pointer is on the shape (ADR 0002).
         panel.ignoresMouseEvents = true
+        // While it takes the mouse, moves over it reach the local monitor.
+        panel.acceptsMouseMovedEvents = true
         apply(to: panel)
         let notch = NotchModel()
         panel.contentView = NSHostingView(rootView: NotchView(notch: notch))

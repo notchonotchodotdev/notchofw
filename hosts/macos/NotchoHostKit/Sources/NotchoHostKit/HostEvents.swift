@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// The host events the host ports answer the core with, as the protocol JSON `Core.send` takes
@@ -16,6 +17,11 @@ public enum HostEvents {
     /// The connected displays (spec §15.3).
     public static func displaysChanged(_ displays: [Display]) -> String {
         json(type: "displaysChanged", value: displays)
+    }
+
+    /// Pointer input on `display`'s notch; points are display-local.
+    public static func pointer(display: String, _ kind: PointerKind) -> String {
+        json(type: "pointer", value: Pointing(display: display, kind: kind))
     }
 
     public static func system(_ event: SystemEvent) -> String {
@@ -50,6 +56,11 @@ public enum HostEvents {
         }
     }
 
+    private struct Pointing: Encodable {
+        let display: String
+        let kind: PointerKind
+    }
+
     private struct PermissionDecision: Encodable {
         let requestId: UInt64
         let granted: [String]
@@ -77,6 +88,39 @@ extension SystemEvent: Encodable {
         case .fullScreenChanged(let display, let on):
             try container.encode("fullScreenChanged", forKey: .type)
             try container.encode(FullScreen(display: display, on: on), forKey: .value)
+        }
+    }
+}
+
+/// The protocol's `PointerKind`.
+public enum PointerKind: Sendable, Equatable, Encodable {
+    case enter, exit
+    /// Moved on the shape.
+    case move(CGPoint)
+    case click(CGPoint)
+    case clickOutside
+
+    private enum CodingKeys: String, CodingKey {
+        case type, value
+    }
+
+    private struct Point: Encodable {
+        let x: CGFloat
+        let y: CGFloat
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .enter: try container.encode("enter", forKey: .type)
+        case .exit: try container.encode("exit", forKey: .type)
+        case .clickOutside: try container.encode("clickOutside", forKey: .type)
+        case .move(let point):
+            try container.encode("move", forKey: .type)
+            try container.encode(Point(x: point.x, y: point.y), forKey: .value)
+        case .click(let point):
+            try container.encode("click", forKey: .type)
+            try container.encode(Point(x: point.x, y: point.y), forKey: .value)
         }
     }
 }

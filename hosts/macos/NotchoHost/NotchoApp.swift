@@ -19,7 +19,6 @@ enum NotchoApp {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var core: Core?
     private var system: SystemMonitor?
-    private let panels = NotchPanels(screens: { Screen.connected }, host: Panels())
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -40,9 +39,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         guard let first = displays.first else { throw CoreError.InvalidConfig(message: "no display connected") }
         let link = CoreLink()
         let log = SystemLog()
+        let windows = Panels()
+        let mouse = Mouse(panels: windows) { link.send($0) }
+        mouse.screens = Screen.connected
+        let panels = NotchPanels(
+            screens: { Screen.connected }, host: windows, shapeChanged: { mouse.shapeChanged(display: $0, to: $1) })
         let core = try Core(
             config: CoreConfig(dataDir: try dataDir(), hostVersion: hostVersion, display: json(first)),
-            presenter: PresenterPort(log: log) { [panels] in panels.present($0) },
+            presenter: PresenterPort(log: log) { panels.present($0) },
             clipboard: ClipboardPort(core: link, pasteboard: SystemPasteboard()),
             urls: UrlOpenerPort(opener: Workspace()),
             prompter: PrompterPort(core: link, sheets: AlertSheets()),
@@ -50,7 +54,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             logger: log)
         link.connect(core)
         let system = SystemMonitor(readings: SystemReader(), ownPID: getpid()) { link.send($0) }
-        observeSystem(system, panels: panels)
+        observeSystem(system, panels: panels, mouse: mouse)
+        monitorMouse(mouse)
         system.start()
         self.system = system
         return core

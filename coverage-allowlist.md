@@ -19,3 +19,4 @@ Rules:
 | `hosts/macos/NotchoHost/Screens.swift`        | Reads NSScreen and CGDisplay values into NotchoHostKit's `Screen`: raw system calls only; manual QA.                                                                                      |
 | `hosts/macos/NotchoHost/SystemEvents.swift`   | Reads the window list and wires NSWorkspace, distributed and local notifications into NotchoHostKit's `SystemMonitor`: raw system calls only; manual QA.                                  |
 | `hosts/macos/NotchoHost/Panels.swift`         | The NSPanel per display and the SwiftUI view that fills the notch outline: raw AppKit and SwiftUI calls only, placement and shape decided by NotchoHostKit's `NotchPanels`; manual QA.    |
+| `hosts/macos/NotchoHost/MouseMonitors.swift`  | Wires the global and local NSEvent mouse monitors into NotchoHostKit's `Mouse`, which decides: raw system calls only; manual QA.                                                          |
