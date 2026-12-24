@@ -499,13 +499,16 @@ fn the_content_type_is_ignored_in_favour_of_the_bytes() {
 }
 
 #[test]
-fn a_failed_image_is_not_cached_so_the_next_load_tries_again() {
+fn a_failed_image_is_not_loaded_again_until_the_plugin_unloads() {
     let mut s = setup();
     s.load("https://img.example.com/a.png").unwrap();
     assert_eq!(
         s.serve(0, 200, "image/png", png_header(10_000, 10_000)),
         Err(ImageError::TooLarge)
     );
+    assert_eq!(s.load("https://img.example.com/a.png"), Ok(None));
+    assert_eq!(s.client.requests().len(), 1);
+    s.images.unload(PLUGIN);
     assert_eq!(s.load("https://img.example.com/a.png"), Ok(None));
     assert_eq!(s.client.requests().len(), 2);
 }
@@ -559,6 +562,8 @@ fn an_image_the_network_policy_refuses_is_never_fetched() {
         panic!("expected a refusal");
     };
     assert_eq!(error.name, HostErrorName::PermissionDeniedError);
+    // Refused once, not again at every load.
+    assert_eq!(s.load("https://evil.example/a.png"), Ok(None));
     assert!(s.client.requests().is_empty());
 }
 
@@ -648,7 +653,7 @@ fn a_status_error_never_reaches_the_decoder() {
     );
     assert!(decoder.0.lock().unwrap().is_empty());
     assert_eq!(s.load(url), Ok(None));
-    assert_eq!(s.client.requests().len(), 2);
+    assert_eq!(s.client.requests().len(), 1, "failed, so not fetched again");
 }
 
 #[test]
@@ -672,7 +677,7 @@ fn a_decode_nobody_waits_for_any_more_is_ignored() {
 }
 
 #[test]
-fn a_failed_decode_is_reported_and_not_cached() {
+fn a_failed_decode_is_reported_and_not_loaded_again() {
     let decoder = Arc::new(HeldDecoder::default());
     let mut s = setup_with(decoder.clone());
     let url = "https://img.example.com/a.png";
@@ -689,7 +694,7 @@ fn a_failed_decode_is_reported_and_not_cached() {
         Some(Err(ImageError::Unsupported))
     );
     assert_eq!(s.load(url), Ok(None));
-    assert_eq!(s.client.requests().len(), 2);
+    assert_eq!(s.client.requests().len(), 1);
 }
 
 /// A read that returns `bytes`, as for a fetched body.

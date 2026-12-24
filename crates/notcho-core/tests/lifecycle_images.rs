@@ -307,6 +307,7 @@ fn a_plugin_without_the_network_permission_gets_no_image_and_a_warning() {
     let mut rig = Rig::new(Arc::new(InlineDecoder));
     rig.permissions.set_grants(PLUGIN, Vec::new());
     rig.render(json!({ "expanded": image(A) }));
+    rig.render(json!({ "expanded": image(A) }));
     assert!(rig.requested().is_empty());
     assert!(rig.images().is_empty());
     let warnings = rig.warnings();
@@ -332,17 +333,32 @@ fn an_image_over_4096_pixels_a_side_is_not_sent() {
 }
 
 #[test]
-fn an_error_status_sends_nothing_and_the_next_frame_tries_again() {
+fn an_error_status_sends_nothing_warns_once_and_waits_for_a_restart_to_try_again() {
     let mut rig = Rig::new(Arc::new(InlineDecoder));
     rig.render(json!({ "expanded": image(A) }));
     rig.serve(0, 404, Vec::new());
     assert!(rig.images().is_empty());
+    rig.render(json!({ "expanded": image(A) }));
+    rig.render(json!({ "expanded": image(A) }));
+    assert_eq!(rig.requested(), [A]);
     assert_eq!(
         rig.warnings(),
         [format!("image `{A}` not shown: the server answered 404")]
     );
+    rig.stop();
+    rig.start(Some(rig.files.clone()));
     rig.render(json!({ "expanded": image(A) }));
     assert_eq!(rig.requested(), [A, A]);
+}
+
+#[test]
+fn an_undecodable_image_is_not_fetched_again() {
+    let mut rig = Rig::new(Arc::new(InlineDecoder));
+    rig.render(json!({ "expanded": image(A) }));
+    rig.serve(0, 200, b"junk".to_vec());
+    rig.render(json!({ "expanded": image(A) }));
+    assert_eq!(rig.requested(), [A]);
+    assert_eq!(rig.warnings().len(), 1);
 }
 
 #[test]
@@ -472,6 +488,35 @@ fn a_missing_asset_sends_nothing_and_warns() {
             "image `{COVER}` not shown: the package has no {COVER}"
         )]
     );
+}
+
+#[test]
+fn a_package_image_is_read_on_the_decoder_not_the_actor() {
+    let decoder = Arc::new(HeldDecoder::default());
+    let mut rig = Rig::new(decoder.clone());
+    install(&*rig.files, &[]);
+    rig.render(json!({ "expanded": image(COVER) }));
+    assert!(rig.warnings().is_empty(), "not read yet");
+    decoder.run_all();
+    rig.pump();
+    assert_eq!(rig.warnings().len(), 1);
+}
+
+#[test]
+fn a_corrupt_asset_is_read_and_decoded_once_until_a_reload() {
+    let decoder = Arc::new(HeldDecoder::default());
+    let mut rig = Rig::new(decoder.clone());
+    install(&*rig.files, &[(COVER, b"junk".to_vec())]);
+    rig.render(json!({ "expanded": image(COVER) }));
+    decoder.run_all();
+    rig.pump();
+    rig.render(json!({ "expanded": image(COVER) }));
+    assert!(lock(&decoder.0).is_empty(), "not decoded again");
+    assert_eq!(rig.warnings().len(), 1);
+    rig.stop();
+    rig.start(Some(rig.files.clone()));
+    rig.render(json!({ "expanded": image(COVER) }));
+    assert_eq!(lock(&decoder.0).len(), 1, "tried again after the reload");
 }
 
 #[test]

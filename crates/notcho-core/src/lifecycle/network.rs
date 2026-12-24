@@ -21,7 +21,7 @@ use crate::installer::PluginFiles;
 use crate::log::{Level, Logger, Record};
 use crate::network::{
     Caller, Decoder, Exchange, Fetcher, HttpClient, HttpError, HttpResponse, IMAGE_CACHE_BYTES,
-    Image, ImageError, Images, Purpose,
+    Image, ImageError, Images, Purpose, Read,
 };
 use crate::package::is_asset;
 use crate::permissions::Permissions;
@@ -163,8 +163,9 @@ impl Lifecycle {
                     let post = poster(&self.post, plugin, self.live[plugin].generation);
                     let decoded = path.clone();
                     let done = Box::new(move |result| post(Sent::Decoded(decoded, result)));
-                    let read = || read_asset(start.assets.as_deref(), plugin, path);
-                    self.images.decode(plugin, path, read, done)
+                    let read = asset(start.assets.clone(), plugin, path);
+                    self.images.decode(plugin, path, read, done);
+                    Ok(())
                 }
             };
             if let Err(error) = loaded {
@@ -214,26 +215,23 @@ fn images(node: &Node, srcs: &mut Vec<ImageSrc>) {
     }
 }
 
-/// The bytes of `plugin`'s package image `path` from its installed `files`.
-// shortcut: the file is read on the actor thread (an asset is at most the package's 50 MB); move
-// the read to the decoder's thread if large assets ever stall input.
-fn read_asset(
-    files: Option<&dyn PluginFiles>,
-    plugin: &str,
-    path: &str,
-) -> Result<Vec<u8>, ImageError> {
-    let refused = |why: String| Err(ImageError::Package(why));
-    let Some(files) = files else {
-        return refused("a side-loaded plugin's package images aren't loaded yet".into());
-    };
-    if !is_asset(path) {
-        return refused("only PNG, JPEG, GIF and WebP images under assets/ are shown".into());
-    }
-    match files.asset(plugin, path) {
-        Ok(Some(bytes)) => Ok(bytes),
-        Ok(None) => refused(format!("the package has no {path}")),
-        Err(error) => refused(format!("the package image couldn't be read: {error}")),
-    }
+/// Reads `plugin`'s package image `path` from its installed `files`, on the decoder's thread.
+fn asset(files: Option<Arc<dyn PluginFiles>>, plugin: &str, path: &str) -> Read {
+    let (plugin, path) = (plugin.to_owned(), path.to_owned());
+    Box::new(move || {
+        let refused = |why: String| Err(ImageError::Package(why));
+        let Some(files) = files else {
+            return refused("a side-loaded plugin's package images aren't loaded yet".into());
+        };
+        if !is_asset(&path) {
+            return refused("only PNG, JPEG, GIF and WebP images under assets/ are shown".into());
+        }
+        match files.asset(&plugin, &path) {
+            Ok(Some(bytes)) => Ok(bytes),
+            Ok(None) => refused(format!("the package has no {path}")),
+            Err(error) => refused(format!("the package image couldn't be read: {error}")),
+        }
+    })
 }
 
 fn not_shown(logger: &dyn Logger, plugin: &str, src: &str, error: &ImageError) {

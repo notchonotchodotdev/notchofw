@@ -283,6 +283,8 @@ pub struct Images {
     decoder: Arc<dyn Decoder>,
     /// Plugin and URL of every image being fetched or decoded.
     loading: Vec<(String, String)>,
+    /// Plugin and URL of every image that failed, not loaded again until the plugin unloads.
+    failed: Vec<(String, String)>,
 }
 
 impl Images {
@@ -292,12 +294,13 @@ impl Images {
             cache: ImageCache::new(cache_bytes),
             decoder,
             loading: Vec::new(),
+            failed: Vec::new(),
         }
     }
 
     /// The image at `url` for `caller`: `Some` from the cache, or `None` while it loads, which
-    /// [`Images::on_finished`] completes. It is fetched as the plugin's own `fetch` would be,
-    /// under the same permission, allowlist and limits.
+    /// [`Images::on_finished`] completes, or once it failed. It is fetched as the plugin's own
+    /// `fetch` would be, under the same permission, allowlist and limits.
     pub fn load(
         &mut self,
         fetcher: &mut Fetcher<Purpose>,
@@ -309,7 +312,7 @@ impl Images {
             return Ok(Some(image));
         }
         let key = (caller.plugin.to_owned(), url.to_owned());
-        if self.loading.contains(&key) {
+        if self.loading.contains(&key) || self.failed.contains(&key) {
             return Ok(None);
         }
         let request = FetchRequest {
@@ -318,36 +321,32 @@ impl Images {
             headers: vec![("accept".into(), ACCEPT.into())],
             body: Vec::new(),
         };
-        fetcher
-            .fetch(caller, grants, Purpose::Image(key.1.clone()), request)
-            .map_err(ImageError::Fetch)?;
+        if let Err(error) = fetcher.fetch(caller, grants, Purpose::Image(key.1.clone()), request) {
+            self.failed.push(key);
+            return Err(ImageError::Fetch(error));
+        }
         self.loading.push(key);
         Ok(None)
     }
 
-    /// Decodes `plugin`'s package image `path` from the bytes `read` returns, unless it is cached
-    /// or loading; `done` gets the outcome for [`Images::on_decoded`]. A failed read is returned
-    /// at once and isn't cached, so the next load tries again.
-    pub fn decode(
-        &mut self,
-        plugin: &str,
-        path: &str,
-        read: impl FnOnce() -> Result<Vec<u8>, ImageError>,
-        done: Decoded,
-    ) -> Result<(), ImageError> {
+    /// Reads and decodes `plugin`'s package image `path` on the decoder, unless it is cached,
+    /// loading or failed; `done` gets the outcome, a failed read included, for
+    /// [`Images::on_decoded`].
+    pub fn decode(&mut self, plugin: &str, path: &str, read: Read, done: Decoded) {
         let key = (plugin.to_owned(), path.to_owned());
-        if self.loading.contains(&key) || self.cache.get(plugin, path).is_some() {
-            return Ok(());
+        if self.loading.contains(&key)
+            || self.failed.contains(&key)
+            || self.cache.get(plugin, path).is_some()
+        {
+            return;
         }
-        let bytes = read()?;
         self.loading.push(key);
-        self.decoder.decode(Box::new(move || Ok(bytes)), done);
-        Ok(())
+        self.decoder.decode(read, done);
     }
 
     /// Takes the fetch of `plugin`'s image from `url` and hands its bytes to the decoder, whose
     /// `done` gets the outcome for [`Images::on_decoded`]. A failed fetch or an error status is
-    /// returned at once and isn't cached, so the next load tries again.
+    /// returned at once.
     pub fn on_finished(
         &mut self,
         plugin: &str,
@@ -358,7 +357,7 @@ impl Images {
         let body = match result {
             Ok(response) if (200..300).contains(&response.status) => response.body,
             failed => {
-                self.stop_loading(plugin, url);
+                self.stop_loading(plugin, url, true);
                 return Err(failed.map_or_else(ImageError::Fetch, |r| ImageError::Status(r.status)));
             }
         };
@@ -367,14 +366,14 @@ impl Images {
     }
 
     /// Takes the decode of `plugin`'s image from `url`, caching the image. `None` when nobody
-    /// waits for it any more (the plugin unloaded); a failure isn't cached.
+    /// waits for it any more (the plugin unloaded).
     pub fn on_decoded(
         &mut self,
         plugin: &str,
         url: &str,
         result: Result<Image, ImageError>,
     ) -> Option<Result<Image, ImageError>> {
-        if !self.stop_loading(plugin, url) {
+        if !self.stop_loading(plugin, url, result.is_err()) {
             return None;
         }
         if let Ok(image) = &result {
@@ -383,17 +382,25 @@ impl Images {
         Some(result)
     }
 
-    /// Stops waiting for `plugin`'s image from `url`; returns whether it was waited for.
-    fn stop_loading(&mut self, plugin: &str, url: &str) -> bool {
-        let before = self.loading.len();
-        self.loading
-            .retain(|(owner, at)| owner != plugin || at != url);
-        self.loading.len() < before
+    /// Stops waiting for `plugin`'s image from `url`, remembering it `failed`; returns whether it
+    /// was waited for.
+    fn stop_loading(&mut self, plugin: &str, url: &str, failed: bool) -> bool {
+        let key = (plugin.to_owned(), url.to_owned());
+        let Some(index) = self.loading.iter().position(|k| *k == key) else {
+            return false;
+        };
+        self.loading.swap_remove(index);
+        if failed {
+            self.failed.push(key);
+        }
+        true
     }
 
-    /// Forgets `plugin`'s images and loads; the fetcher's own `unload` aborts the fetches.
+    /// Forgets `plugin`'s images, loads and failures; the fetcher's own `unload` aborts the
+    /// fetches.
     pub fn unload(&mut self, plugin: &str) {
         self.cache.remove_plugin(plugin);
         self.loading.retain(|(owner, _)| owner != plugin);
+        self.failed.retain(|(owner, _)| owner != plugin);
     }
 }
