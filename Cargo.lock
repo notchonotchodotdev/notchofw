@@ -1184,8 +1184,6 @@ dependencies = [
 name = "notcho-cli"
 version = "0.0.0"
 dependencies = [
- "notcho-core",
- "notcho-sandbox",
  "notcho-test-host",
 ]
 

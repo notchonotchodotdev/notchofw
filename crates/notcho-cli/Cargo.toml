@@ -11,6 +11,4 @@ name = "notcho"
 path = "src/main.rs"
 
 [dependencies]
-notcho-core = { path = "../notcho-core" }
-notcho-sandbox = { path = "../notcho-sandbox" }
 notcho-test-host = { path = "../notcho-test-host" }

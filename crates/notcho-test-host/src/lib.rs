@@ -11,13 +11,15 @@ mod out;
 mod session;
 mod watch;
 
-use std::io::{BufRead, Write};
+use std::io::{self, BufRead, BufReader, Write};
+use std::process::ExitCode;
 use std::sync::Arc;
+use std::time::UNIX_EPOCH;
 
 use notcho_core::clock::{Clock, VirtualClock};
 use notcho_core::log::Logger;
 use notcho_protocol::wire::WireError;
-use notcho_sandbox::ScriptEngine;
+use notcho_sandbox::{QuickJsEngine, ScriptEngine, ThreadCpuClock};
 
 /// Serves one connection until `input` ends: `Ok` then, or the error that closed it.
 ///
@@ -32,4 +34,23 @@ pub fn serve(
     engine: impl FnOnce(Arc<dyn Logger>, Arc<dyn Clock>) -> Box<dyn ScriptEngine>,
 ) -> Result<(), WireError> {
     session::Session::run(input, output, log, clock, engine)
+}
+
+/// Serves stdin and stdout with the real sandbox, as `notcho-test-host` and `notcho test-host` run
+/// it: exits 0 when stdin closes, 1 when the connection closed with an error.
+pub fn serve_stdio() -> ExitCode {
+    // Virtual time starts at the epoch, so every run sees the same clock until a test moves it.
+    let clock = Arc::new(VirtualClock::new(UNIX_EPOCH));
+    let served = serve(
+        BufReader::new(io::stdin()),
+        io::stdout().lock(),
+        io::stderr().lock(),
+        clock,
+        |logger, clock| {
+            Box::new(
+                QuickJsEngine::with_clocks(Arc::new(ThreadCpuClock), clock).with_logger(logger),
+            )
+        },
+    );
+    ExitCode::from(u8::from(served.is_err()))
 }
