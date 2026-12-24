@@ -17,3 +17,4 @@ Rules:
 | `crates/notcho-ffi/src/foreign.rs`            | Only declarations of the host ports; UniFFI generates the Swift side's callback glue at each trait, which only the Swift tests in `hosts/macos/NotchoCoreFFI` call.                       |
 | `hosts/macos/NotchoHost/SystemServices.swift` | AppKit adapters behind the host ports (NSPasteboard, NSWorkspace, UNUserNotificationCenter, the NSAlert permission prompt): raw system calls only, decisions in NotchoHostKit; manual QA. |
 | `hosts/macos/NotchoHost/Screens.swift`        | Reads NSScreen and CGDisplay values into NotchoHostKit's `Screen`: raw system calls only; manual QA.                                                                                      |
+| `hosts/macos/NotchoHost/SystemEvents.swift`   | Reads the window list and wires NSWorkspace, distributed and local notifications into NotchoHostKit's `SystemMonitor`: raw system calls only; manual QA.                                  |

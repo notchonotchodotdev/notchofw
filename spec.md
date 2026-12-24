@@ -958,8 +958,8 @@ image.ready       { plugin, src, width, height, url }   url serves the pixels as
 
 ### 15.4 System integration
 
-- Sleep and wake, screen lock and unlock, clock and time-zone changes, and full-screen changes are all forwarded as `SystemEvent`s.
-- Full-screen detection: a display is in full screen when an on-screen, layer-0 window owned by neither Notcho nor the Window Server covers its whole frame (`CGWindowListCopyWindowInfo`, no extra permissions). It is re-checked on space changes, app activation and screen-parameter changes, without polling. The "hide in full screen" setting is on by default ([ADR 0003](docs/adr/0003-full-screen-detection-from-window-bounds.md)).
+- Sleep and wake, screen lock and unlock, clock and time-zone changes, and full-screen changes are all forwarded as `SystemEvent`s. `NotchoHostKit.SystemMonitor` decides what to send: sleep, wake, lock, unlock and clock changes at once; on a screen-parameter change, `displaysChanged` when the reported displays changed; and `fullScreenChanged` per reported display only when its state changes (a display that goes is forgotten). The app only observes the notifications (`NSWorkspace`'s sleep, wake, space and activation ones, the distributed `com.apple.screenIsLocked`/`screenIsUnlocked`, and the clock, time-zone and screen-parameter ones) and reads the screens and the window list.
+- Full-screen detection: a display is in full screen when an on-screen, layer-0 window owned by neither Notcho nor the Window Server covers its whole frame (`CGWindowListCopyWindowInfo`, no extra permissions); `NotchoHostKit.FullScreen` decides from the window list (CoreGraphics' top-left space) and the screens flipped into it, so a window 1 pt short or a zoomed one doesn't count. It is re-checked on space changes, app activation and screen-parameter changes, without polling. The "hide in full screen" setting is on by default ([ADR 0003](docs/adr/0003-full-screen-detection-from-window-bounds.md)).
 - App Nap is not prevented: spike S-3 saw no throttling, and overdue timers fire on wake anyway ([ADR 0004](docs/adr/0004-timers-across-sleep-and-app-nap.md)).
 
 ### 15.5 Shape and animation

@@ -13,6 +13,15 @@ public enum HostEvents {
         json(type: "permissionDecision", value: PermissionDecision(requestId: requestId, granted: granted))
     }
 
+    /// The connected displays (spec §15.3).
+    public static func displaysChanged(_ displays: [Display]) -> String {
+        json(type: "displaysChanged", value: displays)
+    }
+
+    public static func system(_ event: SystemEvent) -> String {
+        json(type: "system", value: event)
+    }
+
     static func json(type: String, value: some Encodable) -> String {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .sortedKeys  // the same event is always the same text
@@ -44,5 +53,30 @@ public enum HostEvents {
     private struct PermissionDecision: Encodable {
         let requestId: UInt64
         let granted: [String]
+    }
+}
+
+extension SystemEvent: Encodable {
+    private enum CodingKeys: String, CodingKey {
+        case type, value
+    }
+
+    private struct FullScreen: Encodable {
+        let display: String
+        let on: Bool
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .willSleep: try container.encode("willSleep", forKey: .type)
+        case .didWake: try container.encode("didWake", forKey: .type)
+        case .screenLocked: try container.encode("screenLocked", forKey: .type)
+        case .screenUnlocked: try container.encode("screenUnlocked", forKey: .type)
+        case .clockChanged: try container.encode("clockChanged", forKey: .type)
+        case .fullScreenChanged(let display, let on):
+            try container.encode("fullScreenChanged", forKey: .type)
+            try container.encode(FullScreen(display: display, on: on), forKey: .value)
+        }
     }
 }

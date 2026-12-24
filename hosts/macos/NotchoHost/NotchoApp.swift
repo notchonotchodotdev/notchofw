@@ -18,6 +18,7 @@ enum NotchoApp {
 /// The composition root: builds the core with the host ports over the system services.
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var core: Core?
+    private var system: SystemMonitor?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -48,7 +49,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             notifier: NotifierPort(center: UserNotices()),
             logger: log)
         link.connect(core)
-        try core.send(event: #"{"type":"displaysChanged","value":\#(json(displays))}"#)
+        let system = SystemMonitor(readings: SystemReader(), ownPID: getpid()) { link.send($0) }
+        observeSystem(system)
+        system.start()
+        self.system = system
         return core
     }
 

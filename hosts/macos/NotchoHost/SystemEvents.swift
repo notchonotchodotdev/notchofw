@@ -1,0 +1,38 @@
+import AppKit
+import NotchoHostKit
+
+// What the system says, for NotchoHostKit's SystemMonitor (spec §15.4): the raw reads and
+// notification wiring only. Covered by the manual QA checklist, not by tests.
+
+struct SystemReader: SystemReadings {
+    func readScreens() -> [Screen] { Screen.connected }
+
+    /// No extra permission: owners, layers and bounds come without Screen Recording (ADR 0003).
+    func readWindows() -> [WindowInfo] {
+        let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID) as? [[String: Any]]
+        return (list ?? []).compactMap(WindowInfo.init)
+    }
+}
+
+/// Forwards the notifications that matter to `monitor` for the app's lifetime; nothing polls.
+func observeSystem(_ monitor: SystemMonitor) {
+    let workspace = NSWorkspace.shared.notificationCenter
+    let distributed = DistributedNotificationCenter.default()
+    let local = NotificationCenter.default
+    let observed: [(NotificationCenter, Notification.Name, SystemChange)] = [
+        (workspace, NSWorkspace.willSleepNotification, .willSleep),
+        (workspace, NSWorkspace.didWakeNotification, .didWake),
+        (workspace, NSWorkspace.activeSpaceDidChangeNotification, .spaceOrAppChanged),
+        (workspace, NSWorkspace.didActivateApplicationNotification, .spaceOrAppChanged),
+        (distributed, Notification.Name("com.apple.screenIsLocked"), .screenLocked),
+        (distributed, Notification.Name("com.apple.screenIsUnlocked"), .screenUnlocked),
+        (local, .NSSystemClockDidChange, .clockChanged),
+        (local, .NSSystemTimeZoneDidChange, .clockChanged),
+        (local, NSApplication.didChangeScreenParametersNotification, .screenParametersChanged),
+    ]
+    for (center, name, change) in observed {
+        _ = center.addObserver(forName: name, object: nil, queue: .main) { _ in
+            MainActor.assumeIsolated { monitor.handle(change) }
+        }
+    }
+}

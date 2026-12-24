@@ -23,7 +23,7 @@ public final class CoreLink: @unchecked Sendable {
 
     /// Sends a host event. One the core can't take (it is gone, shut down or full) is dropped: the
     /// core times the request out, as it would a host that never answered.
-    func send(_ event: String) {
+    public func send(_ event: String) {
         let core = lock.withLock { self.core }
         try? core?.send(event: event)
     }
