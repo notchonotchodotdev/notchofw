@@ -392,9 +392,13 @@ impl Lifecycle {
             self.fetched(exchange, result);
             return Vec::new();
         }
-        // The images know whether they still wait for it, whichever start it came from.
+        // An earlier start's decode is dropped: its pixels may be from the old version's files.
         if let Sent::Decoded(src, result) = event.sent {
-            return self.decoded(&event.plugin, src, result);
+            let current = self.live.get(&event.plugin);
+            if current.is_some_and(|l| l.generation == event.generation) {
+                return self.decoded(&event.plugin, src, result);
+            }
+            return Vec::new();
         }
         let id = event.plugin.as_str();
         let Some(live) = self

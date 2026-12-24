@@ -368,6 +368,30 @@ fn a_decode_that_finishes_after_the_plugin_stopped_is_dropped() {
 }
 
 #[test]
+fn a_decode_from_before_an_update_is_not_the_new_versions_image() {
+    let decoder = Arc::new(HeldDecoder::default());
+    let mut rig = Rig::new(decoder.clone());
+    rig.render(json!({ "expanded": image(A) }));
+    rig.serve(0, 200, png(1, 1));
+    rig.stop();
+    rig.start(Some(rig.files.clone()));
+    rig.render(json!({ "expanded": image(A) }));
+    decoder.run_all();
+    rig.pump();
+    assert!(rig.images().is_empty(), "the old start's decode is dropped");
+
+    rig.serve(1, 200, png(2, 2));
+    decoder.run_all();
+    rig.pump();
+    let sizes: Vec<_> = rig
+        .images()
+        .iter()
+        .map(|(_, _, i)| (i.width, i.height))
+        .collect();
+    assert_eq!(sizes, [(2, 2)]);
+}
+
+#[test]
 fn a_restarted_plugin_loads_its_images_afresh() {
     let mut rig = Rig::new(Arc::new(InlineDecoder));
     rig.render(json!({ "expanded": image(A) }));

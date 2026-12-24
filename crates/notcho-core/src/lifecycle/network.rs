@@ -173,26 +173,26 @@ impl Lifecycle {
         }
     }
 
-    /// The decoder finished `plugin`'s image from `src`: hosts get its pixels, unless nobody
-    /// waits for it any more (the plugin stopped meanwhile).
+    /// The decoder finished the live `plugin`'s image from `src`: hosts get its pixels, unless
+    /// nobody waits for it any more.
     pub(super) fn decoded(
         &mut self,
         plugin: &str,
         src: String,
         result: Result<Image, ImageError>,
     ) -> Vec<Effect> {
-        match self.images.on_decoded(plugin, &src, result) {
-            Some(Ok(image)) => vec![Effect::Port(HostCall::Image {
+        let awaited = self.images.on_decoded(plugin, &src, result);
+        awaited.map_or_else(Vec::new, |result| match result {
+            Ok(image) => vec![Effect::Port(HostCall::Image {
                 plugin: plugin.to_owned(),
                 src,
                 image,
             })],
-            Some(Err(error)) => {
+            Err(error) => {
                 not_shown(&*self.logger, plugin, &src, &error);
                 Vec::new()
             }
-            None => Vec::new(),
-        }
+        })
     }
 
     /// Stops `plugin`'s fetches and forgets its images as it unloads.
