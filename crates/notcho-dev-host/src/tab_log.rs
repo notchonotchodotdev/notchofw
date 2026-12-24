@@ -47,6 +47,28 @@ impl TabLogger {
         _ = self.tab.set(link);
     }
 
+    /// Sends what `plugin`'s current second dropped now, as it unloads, so the tab hears of it
+    /// even if the plugin never logs again; its next run starts a fresh second.
+    pub fn unloaded(&self, plugin: &str) {
+        let window = self
+            .windows
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(plugin);
+        if let (Some(link), Some(window)) = (self.tab.get(), window) {
+            Self::summarise(link, plugin, window.dropped);
+        }
+    }
+
+    fn summarise(link: &Link, plugin: &str, dropped: usize) {
+        if dropped > 0 {
+            let summary = format!(
+                "dropped {dropped} log lines: at most {LINES_PER_SECOND} a second reach the simulator"
+            );
+            Self::send(link, plugin, Level::Warn, &summary);
+        }
+    }
+
     fn send(link: &Link, plugin: &str, level: Level, message: &str) {
         link.plugin_log(PluginLog {
             plugin: plugin.to_owned(),
@@ -70,13 +92,7 @@ impl Logger for TabLogger {
             dropped: 0,
         });
         if now.saturating_sub(window.started) >= SECOND {
-            if window.dropped > 0 {
-                let summary = format!(
-                    "dropped {} log lines: at most {LINES_PER_SECOND} a second reach the simulator",
-                    window.dropped
-                );
-                Self::send(link, plugin, Level::Warn, &summary);
-            }
+            Self::summarise(link, plugin, window.dropped);
             *window = Window {
                 started: now,
                 sent: 0,

@@ -166,6 +166,7 @@ impl DevHost {
             clock: Arc::clone(&clock),
             timers: timers.clone(),
             logger: Arc::clone(&logger),
+            tab_logger,
             link,
             announced: Arc::default(),
             codes: Arc::default(),
@@ -241,6 +242,7 @@ struct Build {
     clock: Arc<dyn Clock>,
     timers: Arc<ClockScheduler>,
     logger: Arc<dyn Logger>,
+    tab_logger: Arc<TabLogger>,
     link: Arc<notcho_devserver::link::Link>,
     /// The plugins the tab was told are loaded; outlives a rebuild, so the tab hears they left.
     announced: Arc<Mutex<BTreeSet<String>>>,
@@ -307,6 +309,7 @@ impl Build {
         DevLogic {
             driver,
             link: self.link.clone(),
+            tab_logger: Arc::clone(&self.tab_logger),
             announced: Arc::clone(&self.announced),
             replay: lock(&self.codes).values().cloned().collect(),
             codes: Arc::clone(&self.codes),
@@ -332,6 +335,8 @@ struct Dev {
 struct DevLogic {
     driver: Driver,
     link: Arc<notcho_devserver::link::Link>,
+    /// Flushes a plugin's dropped log lines when it leaves the stage.
+    tab_logger: Arc<TabLogger>,
     announced: Arc<Mutex<BTreeSet<String>>>,
     codes: Arc<Mutex<BTreeMap<String, Dev>>>,
     /// What a rebuilt logic loads again on its first input. The core hands it the displays it
@@ -373,6 +378,7 @@ impl DevLogic {
         let on_stage: BTreeSet<String> = stage.by_priority().into_iter().map(Into::into).collect();
         let mut announced = lock(&self.announced);
         for plugin in announced.difference(&on_stage) {
+            self.tab_logger.unloaded(plugin);
             let plugin = plugin.clone();
             self.link.plugin_unloaded(PluginUnloaded { plugin });
         }

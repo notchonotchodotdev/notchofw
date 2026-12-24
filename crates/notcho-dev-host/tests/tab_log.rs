@@ -158,3 +158,41 @@ fn a_second_with_nothing_dropped_sends_no_summary() {
     let messages: Vec<_> = s.tab.logs().iter().map(|l| l["message"].clone()).collect();
     assert_eq!(messages, [json!("a"), json!("b")]);
 }
+
+#[test]
+fn an_unload_sends_the_dropped_lines_summary_at_once_and_starts_afresh() {
+    let s = setup();
+    for n in 0..102 {
+        log(&s.logger, Level::Info, Some("p"), &n.to_string());
+    }
+    s.logger.unloaded("q");
+    assert_eq!(
+        s.tab.logs().len(),
+        100,
+        "nothing of another plugin's to flush"
+    );
+    s.logger.unloaded("p");
+    assert_eq!(
+        s.tab.logs()[100],
+        json!({
+            "plugin": "p", "level": "warn",
+            "message": "dropped 2 log lines: at most 100 a second reach the simulator",
+        })
+    );
+    s.logger.unloaded("p");
+    log(&s.logger, Level::Info, Some("p"), "reloaded");
+    let logs = s.tab.logs();
+    assert_eq!(
+        logs.len(),
+        102,
+        "flushed once; the new run gets a fresh second"
+    );
+    assert_eq!(logs[101]["message"], "reloaded");
+}
+
+#[test]
+fn an_unload_before_a_tab_attached_sends_nothing() {
+    let inner = Arc::new(CapturingLogger::new(Level::Debug));
+    let clock = Arc::new(VirtualClock::new(SystemTime::UNIX_EPOCH));
+    TabLogger::new(inner, clock).unloaded("p");
+}
