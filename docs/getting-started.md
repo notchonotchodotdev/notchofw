@@ -144,7 +144,7 @@ Run `bunx notcho doctor` in the plugin's folder first: it checks Bun, the packag
 
 ## Next
 
-- [`examples/hello-notch`](../examples/hello-notch/README.md): a small plugin with compact and expanded slots, a button and tests, walked through line by line.
+- [`examples/hello-notch`](https://github.com/notchonotchodotdev/notchofw/tree/main/examples/hello-notch): a small plugin with compact and expanded slots, a button and tests, walked through line by line.
 - [SDK](sdk.md): every export, hook, API and error.
 - [Components](components.md): every component and its props.
 - [Manifest](manifest.md) and [Permissions](permissions.md).
