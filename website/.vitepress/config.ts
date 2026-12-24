@@ -12,6 +12,10 @@ const guides = [
   { text: "Permissions", link: "/docs/permissions" },
 ];
 
+const tagline = "Little apps for the top of your screen.";
+/** Absolute, as Open Graph needs; the GitHub Pages address until the custom domain (NOT-384) is set. */
+const socialPreview = "https://notchonotchodotdev.github.io/notchofw/social-preview.png";
+
 const github = { theme: "alt", text: "View on GitHub", link: repo };
 
 /** The landing page's frontmatter. It lives here because Biome's Markdown formatter doesn't keep YAML frontmatter. */
@@ -66,7 +70,24 @@ export default defineConfig({
   transformPageData(pageData) {
     if (pageData.relativePath === "index.md") Object.assign(pageData.frontmatter, home);
   },
-  head: [["meta", { name: "theme-color", content: "#7c5cff" }]],
+  // The brand kit (assets/brand) is the site's public folder: favicon, apple-touch-icon and social preview.
+  vite: { publicDir: "../assets/brand" },
+  head: [
+    ["meta", { name: "theme-color", content: "#7c5cff" }],
+    ["link", { rel: "icon", type: "image/svg+xml", href: "/notchofw/favicon.svg" }],
+    ["link", { rel: "icon", href: "/notchofw/favicon.ico", sizes: "32x32" }],
+    ["link", { rel: "apple-touch-icon", href: "/notchofw/mark-180.png" }],
+    ["meta", { property: "og:type", content: "website" }],
+    ["meta", { property: "og:title", content: "notcho" }],
+    ["meta", { property: "og:description", content: tagline }],
+    ["meta", { property: "og:image", content: socialPreview }],
+    ["meta", { property: "og:image:width", content: "1280" }],
+    ["meta", { property: "og:image:height", content: "640" }],
+    ["meta", { name: "twitter:card", content: "summary_large_image" }],
+    ["meta", { name: "twitter:title", content: "notcho" }],
+    ["meta", { name: "twitter:description", content: tagline }],
+    ["meta", { name: "twitter:image", content: socialPreview }],
+  ],
   themeConfig: {
     outline: [2, 3],
     nav: [

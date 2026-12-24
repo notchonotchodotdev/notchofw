@@ -4,7 +4,7 @@ name: Pages
 on:
   push:
     branches: [main]
-    paths: [website/**, spec.md, docs/**, README.md, package.json, bun.lock, .github/workflows/pages.yml]
+    paths: [website/**, assets/brand/**, spec.md, docs/**, README.md, package.json, bun.lock, .github/workflows/pages.yml]
   workflow_dispatch:
 
 # Least privilege: only the deploy job can publish or mint an OIDC token.

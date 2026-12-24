@@ -1,6 +1,10 @@
 <div align="center">
 
-# notcho
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/brand/notcho-lockup.svg" />
+  <source media="(prefers-color-scheme: light)" srcset="assets/brand/notcho-lockup-light.svg" />
+  <img src="assets/brand/notcho-lockup-light.svg" alt="notcho" height="64" />
+</picture>
 
 **Little apps for the top of your screen. notcho runs them sandboxed and draws them natively.**
 
