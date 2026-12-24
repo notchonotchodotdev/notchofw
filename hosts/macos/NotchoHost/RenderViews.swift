@@ -105,6 +105,8 @@ struct NodeView: View {
         case .toggle(let toggle): ToggleView(toggle: toggle, node: node)
         case .slider(let slider): SliderView(slider: slider, node: node)
         case .textField(let field): TextFieldView(field: field, node: node)
+        case .text(let text): TextView(text: text)
+        case .dateText(let text): DateTextView(text: text)
         case .list:
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(node.children) { NodeView(node: $0) }
