@@ -1,6 +1,7 @@
 import AppKit
 import NotchoHostKit
 import UserNotifications
+import os
 
 // The system services behind the host ports: the raw AppKit calls only, each decision made in
 // NotchoHostKit (spec §3.3). Covered by the manual QA checklist, not by tests.
@@ -18,17 +19,40 @@ struct Workspace: URLOpening {
     func open(_ url: URL) { NSWorkspace.shared.open(url) }
 }
 
-/// Notices as user notifications; the system asks the user for permission the first time.
-struct UserNotices: NoticePosting {
-    func post(_ notice: NoticeText) {
-        Task {
-            let center = UNUserNotificationCenter.current()
-            guard (try? await center.requestAuthorization(options: [.alert])) == true else { return }
-            let content = UNMutableNotificationContent()
-            content.title = notice.title
-            content.subtitle = notice.subtitle ?? ""
-            content.body = notice.body
-            try? await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+/// Where notices go, which `Notices` decides: the system log, user notifications, an alert.
+struct NoticeSystem: NoticeOutlets {
+    func log(_ notice: NoticeText) {
+        // Public, under the plugin's category when it is about one, as `SystemLog` writes its logs.
+        Logger(subsystem: "dev.notchonotcho.notcho", category: notice.subtitle ?? "notices").log(
+            level: notice.level.logType, "\(notice.title, privacy: .public): \(notice.body, privacy: .public)")
+    }
+
+    func authorization(_ answer: @escaping @MainActor (UNAuthorizationStatus) -> Void) {
+        Task { answer(await UNUserNotificationCenter.current().notificationSettings().authorizationStatus) }
+    }
+
+    func requestAuthorization() {
+        Task { _ = try? await UNUserNotificationCenter.current().requestAuthorization(options: [.alert]) }
+    }
+
+    func notify(_ notice: NoticeText) {
+        let content = UNMutableNotificationContent()
+        content.title = notice.title
+        content.subtitle = notice.subtitle ?? ""
+        content.body = notice.body
+        let request = UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil)
+        Task { try? await UNUserNotificationCenter.current().add(request) }
+    }
+
+    func alert(_ notice: NoticeText, dismissed: @escaping @MainActor () -> Void) {
+        // Out of the caller's turn: the modal loop runs until the user closes the alert.
+        DispatchQueue.main.async {
+            let alert = NSAlert()
+            alert.messageText = notice.title
+            alert.informativeText = [notice.subtitle, notice.body].compactMap { $0 }.joined(separator: "\n\n")
+            NSApp.activate()
+            _ = alert.runModal()
+            dismissed()
         }
     }
 }

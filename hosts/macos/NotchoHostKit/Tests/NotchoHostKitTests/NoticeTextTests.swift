@@ -3,7 +3,8 @@ import Testing
 @testable import NotchoHostKit
 
 @Test func aNoticeIsTitledByItsSeverity() {
-    #expect(NoticeText(level: .info, plugin: nil, message: "m") == NoticeText(title: "Notcho", subtitle: nil, body: "m"))
+    let info = NoticeText(level: .info, plugin: nil, message: "m")
+    #expect((info.title, info.subtitle, info.body) == ("Notcho", nil, "m"))
     #expect(NoticeText(level: .warning, plugin: nil, message: "m").title == "Notcho warning")
     #expect(NoticeText(level: .error, plugin: nil, message: "m").title == "Notcho error")
 }

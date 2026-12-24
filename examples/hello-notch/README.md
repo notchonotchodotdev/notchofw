@@ -58,7 +58,7 @@ export default definePlugin({
 
 ## The manifest
 
-`notcho.json` names the plugin and asks for no permissions: `notch.setActive` needs none. `engines.notcho` is `0.0.0 || ^1.0.0`, so the plugin also installs in a development build of Notcho.app, which reports version 0.0.0. A plugin you publish should say `^1.0.0`.
+`notcho.json` names the plugin and asks for no permissions: `notch.setActive` needs none. `engines.notcho` is `^1.0.0`, the range a new project gets, which any Notcho 1.x runs.
 
 ## Make it yours
 

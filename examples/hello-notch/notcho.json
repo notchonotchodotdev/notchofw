@@ -7,6 +7,6 @@
   "description": "The smallest Notcho plugin: a greeting, a clock and a button",
   "category": "widget",
   "presentation": "on-demand",
-  "engines": { "notcho": "0.0.0 || ^1.0.0" },
+  "engines": { "notcho": "^1.0.0" },
   "permissions": []
 }

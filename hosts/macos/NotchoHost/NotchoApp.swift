@@ -23,8 +23,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menu: StatusMenu?
     private var settingsWindow: SettingsWindow?
     private var developerLink: DeveloperLink?
+    /// What the user is told; alerts wait until launch finishes.
+    private let notices = Notices(outlets: NoticeSystem())
     /// Packages opened, which wait for the core when opened at launch.
-    private let packages = PackageOpener(describe: userMessage, failed: { UserNotices().post($0) })
+    private lazy var packages = PackageOpener(describe: userMessage, failed: { [notices] in notices.post($0) })
     /// Runs the app shell's commands once the core is built.
     private var runCommand: (@MainActor (CoreCommand) -> Void)?
 
@@ -40,6 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             + "protocol \(versions.protocol), bridge ABI \(versions.bridgeAbi)\n"
         // The smoke test (hosts/macos/smoke.sh) waits for this line; stderr isn't buffered.
         FileHandle.standardError.write(Data(line.utf8))
+        notices.ready()
     }
 
     private func startCore() throws -> Core {
@@ -63,7 +66,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let hotkeys = makeHotkeys(mouse: mouse, link: link)
         self.hotkeys = hotkeys
         let settings = HostSettingsApplier(
-            hotkey: { Self.register($0, with: hotkeys) }, hidesFromSharing: { windows.hidesFromSharing = $0 })
+            hotkey: { [notices] in Self.register($0, with: hotkeys, notices: notices) }, hidesFromSharing: { windows.hidesFromSharing = $0 }
+        )
         windows.controls = { display in
             PanelControls(
                 events: ControlEvents(
@@ -88,7 +92,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             clipboard: ClipboardPort(core: link, pasteboard: SystemPasteboard()),
             urls: UrlOpenerPort(opener: Workspace()),
             prompter: PrompterPort(core: link, sheets: AlertSheets()),
-            notifier: NotifierPort(center: UserNotices()),
+            notifier: NotifierPort(center: notices),
             logger: log,
             settings: SettingsPort(log: log, applier: settings),
             plugins: PluginsPort(log: log, model: plugins))
@@ -107,8 +111,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// goes in `data`, the Application Support folder (spec §13.4); a command the core refuses is
     /// told to the user.
     private func makeShell(core: Core, data: String, settings: HostSettingsApplier, plugins: PluginsSettingsModel, hotkeys: Hotkeys) {
-        let failed: @MainActor (any Error) -> Void = { error in
-            UserNotices().post(NoticeText(level: .error, plugin: nil, message: userMessage(error)))
+        let failed: @MainActor (any Error) -> Void = { [notices] error in
+            notices.post(NoticeText(level: .error, plugin: nil, message: userMessage(error)))
         }
         // Weak: the core holds the settings models through its settings port, and they hold `run`.
         let run: @MainActor (CoreCommand) -> Void = { [weak core] command in
@@ -159,9 +163,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Registers `hotkey`, or none when it is cleared, telling the user when it is taken.
-    private static func register(_ hotkey: Hotkey?, with hotkeys: Hotkeys) {
+    private static func register(_ hotkey: Hotkey?, with hotkeys: Hotkeys, notices: Notices) {
         if case .conflict(let conflict) = hotkeys.set(hotkey), let hotkey {
-            UserNotices().post(NoticeText(level: .warning, plugin: nil, message: conflict.message(hotkey)))
+            notices.post(NoticeText(level: .warning, plugin: nil, message: conflict.message(hotkey)))
         }
     }
 
