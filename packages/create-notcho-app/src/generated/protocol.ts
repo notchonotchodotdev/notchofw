@@ -220,7 +220,12 @@ padding?: number, width?: number, height?: number, minWidth?: number, maxWidth?:
  */
 grow?: number, accessibilityHidden?: boolean, };
 
-export type ButtonProps = { label?: string, icon?: IconName, variant?: ButtonVariant, accessibilityLabel?: string, 
+export type ButtonProps = { label?: string, icon?: IconName, variant?: ButtonVariant, 
+/**
+ * Tints the control (a primary button's fill, another button's label, a slider's track);
+ * the variant's own colour when left out. Contrast against it is the plugin's to keep.
+ */
+color?: Color, accessibilityLabel?: string, 
 /**
  * Space between the edges and the content, in points.
  */
@@ -244,7 +249,12 @@ export type SliderProps = { value: number, min: number, max: number,
 /**
  * `None` for a continuous slider.
  */
-step?: number, accessibilityLabel?: string, 
+step?: number, 
+/**
+ * Tints the control (a primary button's fill, another button's label, a slider's track);
+ * the variant's own colour when left out. Contrast against it is the plugin's to keep.
+ */
+color?: Color, accessibilityLabel?: string, 
 /**
  * Space between the edges and the content, in points.
  */

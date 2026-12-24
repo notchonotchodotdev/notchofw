@@ -90,10 +90,13 @@ func aFrameThatDoesNotParseIsDropped(json: String) {
             .image(.init(src: "https://a.example/i.png", fit: .cover, radius: 6))
         ),
         (
-            "Button", #""label":"Go","icon":"play","variant":"destructive""#,
-            .button(.init(label: "Go", symbol: "play.fill", variant: .destructive))
+            "Button", #""label":"Go","icon":"play","variant":"destructive","color":"orange""#,
+            .button(.init(label: "Go", symbol: "play.fill", variant: .destructive, color: .named("orange")))
         ),
-        ("Slider", #""value":0.5,"min":0,"max":1,"step":0.1"#, .slider(.init(value: 0.5, min: 0, max: 1, step: 0.1))),
+        (
+            "Slider", ##""value":0.5,"min":0,"max":1,"step":0.1,"color":"#FFB547""##,
+            .slider(.init(value: 0.5, min: 0, max: 1, step: 0.1, color: .rgba(red: 1, green: 181.0 / 255, blue: 71.0 / 255, alpha: 1)))
+        ),
         ("ProgressBar", #""value":0.25,"color":"green""#, .progressBar(.init(value: 0.25, color: .named("green")))),
         (
             "ProgressRing", ##""value":1,"size":30,"lineWidth":4,"color":"#0F0""##,

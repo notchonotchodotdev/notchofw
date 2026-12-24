@@ -459,9 +459,11 @@ public enum Component: Sendable, Equatable {
         /// The SF Symbol its icon maps to.
         public var symbol: String?
         public var variant: Variant
+        /// The tint; `nil`: the variant's own colour.
+        public var color: NotchColor?
 
-        public init(label: String? = nil, symbol: String? = nil, variant: Variant = .secondary) {
-            (self.label, self.symbol, self.variant) = (label, symbol, variant)
+        public init(label: String? = nil, symbol: String? = nil, variant: Variant = .secondary, color: NotchColor? = nil) {
+            (self.label, self.symbol, self.variant, self.color) = (label, symbol, variant, color)
         }
 
         public init(from decoder: any Decoder) throws {
@@ -469,11 +471,12 @@ public enum Component: Sendable, Equatable {
             self.init(
                 label: try props.decodeIfPresent(String.self, forKey: .label),
                 symbol: try props.decodeIfPresent(String.self, forKey: .icon).map(IconMap.of(decoder).symbol),
-                variant: try props.decodeIfPresent(Variant.self, forKey: .variant) ?? .secondary)
+                variant: try props.decodeIfPresent(Variant.self, forKey: .variant) ?? .secondary,
+                color: try props.decodeIfPresent(String.self, forKey: .color).map(NotchColor.init))
         }
 
         private enum Keys: String, CodingKey {
-            case label, icon, variant
+            case label, icon, variant, color
         }
     }
 
@@ -492,9 +495,23 @@ public enum Component: Sendable, Equatable {
         public var max: Double
         /// `nil`: continuous.
         public var step: Double?
+        /// The tint; `nil`: the system accent.
+        public var color: NotchColor?
 
-        public init(value: Double, min: Double, max: Double, step: Double? = nil) {
-            (self.value, self.min, self.max, self.step) = (value, min, max, step)
+        public init(value: Double, min: Double, max: Double, step: Double? = nil, color: NotchColor? = nil) {
+            (self.value, self.min, self.max, self.step, self.color) = (value, min, max, step, color)
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let props = try decoder.container(keyedBy: Keys.self)
+            self.init(
+                value: try props.decode(Double.self, forKey: .value), min: try props.decode(Double.self, forKey: .min),
+                max: try props.decode(Double.self, forKey: .max), step: try props.decodeIfPresent(Double.self, forKey: .step),
+                color: try props.decodeIfPresent(String.self, forKey: .color).map(NotchColor.init))
+        }
+
+        private enum Keys: String, CodingKey {
+            case value, min, max, step, color
         }
     }
 

@@ -231,11 +231,21 @@ private struct ButtonView: View {
             }
         }
         .modifier(Labelled(node: node))
+        // The tint fills a primary button; the other variants draw no fill, so it colours their label.
+        .tint(button.color.map(Color.init))
+        .labelColor(button.variant == .primary ? nil : button.color.map(Color.init))
         switch button.variant {
         case .primary: base.buttonStyle(.borderedProminent)
         case .secondary, .destructive: base.buttonStyle(.bordered)
         case .plain: base.buttonStyle(.plain)
         }
+    }
+}
+
+extension View {
+    /// `color` for the label's text and symbols; the style's own when `nil`.
+    @ViewBuilder fileprivate func labelColor(_ color: Color?) -> some View {
+        if let color { foregroundStyle(color) } else { self }
     }
 }
 
@@ -292,6 +302,7 @@ private struct SliderView: View {
                 SwiftUI.Slider(value: value, in: slider.min...slider.max, onEditingChanged: editing)
             }
         }
+        .tint(slider.color.map(Color.init))
         .modifier(Labelled(node: node))
         .onChange(of: Drawn(value: slider.value, revision: revision, handlers: node.handlers), initial: true) {
             input.drawn($1.value, revision: $1.revision, handlers: $1.handlers)

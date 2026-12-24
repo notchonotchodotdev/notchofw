@@ -49,6 +49,7 @@ private let macOS: String = {
             .environment(\.locale, english)
             .environment(\.textFormatter, TextFormatter(locale: english, timeZone: .gmt))
             .environment(\.fixedNow, Date(timeIntervalSince1970: 45_296))
+            .environment(\.controlActiveState, .key)
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             .background(.black))
     view.appearance = NSAppearance(named: NSAppearance.Name(PanelAppearance.dark.rawValue))

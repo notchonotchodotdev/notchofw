@@ -293,6 +293,17 @@
             "null"
           ]
         },
+        "color": {
+          "description": "Tints the control (a primary button's fill, another button's label, a slider's track);\nthe variant's own colour when left out. Contrast against it is the plugin's to keep.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "grow": {
           "description": "This component's share of a `Stack`'s free space; no effect elsewhere.",
           "type": [
@@ -1088,6 +1099,17 @@
           "type": [
             "string",
             "null"
+          ]
+        },
+        "color": {
+          "description": "Tints the control (a primary button's fill, another button's label, a slider's track);\nthe variant's own colour when left out. Contrast against it is the plugin's to keep.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
           ]
         },
         "grow": {

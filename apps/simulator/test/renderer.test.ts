@@ -303,6 +303,26 @@ describe("Renderer: components", () => {
     expect(events()).toHaveLength(1);
   });
 
+  it("Button takes its tint: a primary button's fill, another's label, cleared when dropped", () => {
+    const { one, draw } = setup();
+    draw({ type: "Button", props: { label: "Skip", variant: "plain", color: "mint" }, handlers: { onPress: "1.9" } } as Node);
+    const button = one<HTMLButtonElement>("button");
+    expect([button.style.backgroundColor, button.style.color]).toEqual(["", "var(--notcho-mint)"]);
+    draw({ type: "Button", props: { label: "Start", variant: "primary", color: "#FFB547" }, handlers: { onPress: "1.9" } } as Node);
+    expect([button.style.backgroundColor, button.style.color]).toEqual(["#FFB547", ""]);
+    draw({ type: "Button", props: { label: "Skip" }, handlers: { onPress: "1.9" } } as Node);
+    expect([button.style.backgroundColor, button.style.color]).toEqual(["", ""]);
+  });
+
+  it("Slider takes its tint as its accent colour", () => {
+    const { one, draw } = setup();
+    draw(slider(2, { color: "orange" }));
+    const range = one<HTMLInputElement>('input[type="range"]');
+    expect(range.style.accentColor).toBe("var(--notcho-orange)");
+    draw(slider(2));
+    expect(range.style.accentColor).toBe("");
+  });
+
   it("ProgressBar shows its value, or none while indeterminate", () => {
     const { one, draw } = setup();
     draw({ type: "ProgressBar", props: { value: 0.4, color: "green" } } as Node);

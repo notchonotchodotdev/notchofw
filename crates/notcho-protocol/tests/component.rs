@@ -1087,3 +1087,68 @@ fn a_date_text_outside_javascripts_dates_is_refused() {
         assert!(e.starts_with("DateText.date"), "{e}");
     }
 }
+
+// ---- Tints (T-1712) -----------------------------------------------------------------------------
+
+#[test]
+fn button_and_slider_take_a_tint_colour() {
+    let Component::Button(b) = parse(
+        "Button",
+        json!({ "label": "Start", "variant": "primary", "color": "#FFB547" }),
+    ) else {
+        unreachable!()
+    };
+    assert_eq!(b.color, Some(Color::Hex("#FFB547".into())));
+    let Component::Slider(s) = parse(
+        "Slider",
+        json!({ "value": 1, "min": 0, "max": 2, "color": "mint" }),
+    ) else {
+        unreachable!()
+    };
+    assert_eq!(s.color, Some(Color::Named("mint".into())));
+    // Left out: the variant's own colour, the system accent for a primary button.
+    let Component::Button(b) = parse("Button", json!({ "label": "x" })) else {
+        unreachable!()
+    };
+    assert_eq!(b.color, None);
+    let Component::Slider(s) = parse("Slider", json!({ "value": 0, "min": 0, "max": 1 })) else {
+        unreachable!()
+    };
+    assert_eq!(s.color, None);
+}
+
+#[test]
+fn a_tint_is_checked_like_every_colour() {
+    for (kind, mut props) in [
+        ("Button", json!({ "label": "x" })),
+        ("Slider", json!({ "value": 0, "min": 0, "max": 1 })),
+    ] {
+        for bad in [
+            json!("fff"),
+            json!("transparent"),
+            json!("#12345"),
+            json!(3),
+        ] {
+            props["color"] = bad.clone();
+            let e = rejects(kind, props.clone());
+            assert!(e.starts_with(&format!("{kind}.color")), "{kind} {bad}: {e}");
+        }
+    }
+}
+
+#[test]
+fn a_tint_round_trips_and_is_left_out_when_absent() {
+    for (kind, props) in [
+        ("Button", json!({ "label": "x", "color": "orange" })),
+        (
+            "Slider",
+            json!({ "value": 0, "min": 0, "max": 1, "color": "#a1b2c3" }),
+        ),
+    ] {
+        let c = parse(kind, props.clone());
+        let wire = serde_json::to_value(&c).unwrap();
+        assert_eq!(wire["props"]["color"], props["color"], "{kind}");
+    }
+    let wire = serde_json::to_value(parse("Button", json!({ "label": "x" }))).unwrap();
+    assert!(wire["props"].get("color").is_none());
+}

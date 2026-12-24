@@ -172,6 +172,10 @@ export const components: Record<ComponentType, Entry> = {
       const name = props<"Button">(node).icon;
       el.replaceChildren(...(name ? [icon(ctx, name)] : []), label ?? "");
       el.className = `button-${variant ?? "secondary"}`;
+      // The tint fills a primary button and colours another's label, as SwiftUI's `tint` does.
+      const tint = color(props<"Button">(node).color);
+      el.style.backgroundColor = variant === "primary" ? tint : "";
+      el.style.color = variant === "primary" ? "" : tint;
       (el as HTMLButtonElement).disabled = !node.handlers?.onPress;
     },
   },
@@ -225,6 +229,7 @@ export const components: Record<ComponentType, Entry> = {
       range.max = String(max);
       range.step = step === undefined ? "any" : String(step);
       range.disabled = !node.handlers?.onChange && !node.handlers?.onCommit;
+      range.style.accentColor = color(props<"Slider">(node).color);
       control(el, ctx, () => {
         range.value = String(value);
       });

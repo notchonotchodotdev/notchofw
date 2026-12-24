@@ -224,10 +224,13 @@ Controls are expanded only. Their handlers run with a 1 s user-gesture window, s
 | `label`              | a string                                               |             |
 | `icon`               | an icon name                                           |             |
 | `variant`            | `"primary"`, `"secondary"`, `"plain"`, `"destructive"` | `secondary` |
+| `color`              | a colour: a primary button's fill, another's label     | variant's   |
 | `onPress`            | `() => void`                                           |             |
 | `accessibilityLabel` | **required** when the button has an icon and no label  |             |
 
 A button needs a `label`, an `icon`, or both. The types enforce both rules.
+
+A `color` tints the button with your plugin's colour; without one a primary button takes the system accent. Contrast is yours to keep: notcho checks only that it is a colour, so pick a fill the label stays readable on (the label is white on macOS) and a label colour that reads on black.
 
 ```tsx
 import { Button, Stack } from "@notcho/sdk";
@@ -258,6 +261,7 @@ The switch flips at once, then follows your next render.
 | `min`      | **required**: below `max`                                           |
 | `max`      | **required**                                                        |
 | `step`     | > 0; continuous when left out                                       |
+| `color`    | a colour for the track; the system accent when left out             |
 | `onChange` | `(value: number) => void`, at most 30 times a second while dragging |
 | `onCommit` | `(value: number) => void`, once at the end of a drag                |
 

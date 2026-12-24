@@ -471,5 +471,64 @@
       },
       "rightToLeft": true
     }
+  },
+  {
+    "name": "controls-tinted",
+    "slot": "expanded",
+    "tree": {
+      "type": "Stack",
+      "props": {
+        "direction": "row",
+        "spacing": 8,
+        "align": "center"
+      },
+      "children": [
+        {
+          "type": "Button",
+          "props": {
+            "label": "Start",
+            "icon": "play",
+            "variant": "primary",
+            "color": "#FFB547"
+          },
+          "handlers": {
+            "onPress": "4.1"
+          }
+        },
+        {
+          "type": "Button",
+          "props": {
+            "label": "Skip",
+            "variant": "plain",
+            "color": "mint"
+          },
+          "handlers": {
+            "onPress": "4.2"
+          }
+        },
+        {
+          "type": "Slider",
+          "props": {
+            "value": 0.6,
+            "min": 0,
+            "max": 1,
+            "color": "orange",
+            "width": 100
+          },
+          "handlers": {
+            "onChange": "4.3"
+          }
+        }
+      ]
+    },
+    "expect": {
+      "structure": "Stack(Button,Button,Slider)",
+      "stack": {
+        "direction": "row",
+        "spacing": 8,
+        "align": "center",
+        "justify": "start"
+      }
+    }
   }
 ]

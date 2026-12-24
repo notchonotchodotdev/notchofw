@@ -973,6 +973,11 @@ pub struct ButtonProps {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub variant: ButtonVariant,
+    /// Tints the control (a primary button's fill, another button's label, a slider's track);
+    /// the variant's own colour when left out. Contrast against it is the plugin's to keep.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub color: Option<Color>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub accessibility_label: Option<String>,
@@ -998,6 +1003,11 @@ pub struct SliderProps {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub step: Option<f64>,
+    /// Tints the control (a primary button's fill, another button's label, a slider's track);
+    /// the variant's own colour when left out. Contrast against it is the plugin's to keep.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub color: Option<Color>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub accessibility_label: Option<String>,
