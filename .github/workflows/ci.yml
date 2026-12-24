@@ -146,21 +146,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
-      - name: Benchmark the base branch
-        run: |
-          # A cached target/ may hold results of benchmarks that no longer exist.
-          rm -rf target/criterion
-          cargo bench --workspace --bench '*' -- --save-baseline main ||
-            echo "::warning::The base branch has no benchmarks that run; nothing to compare against."
-
-      # Keep target/ (and the baseline in it) when switching to the pull request.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          clean: false
-
-      - name: Benchmark this pull request against the base
-        run: cargo bench --workspace --bench '*' -- --baseline-lenient main
-
+      # The latency benchmark builds an example plugin with the SDK; the gates CLI needs Node.
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: 1.4.5
@@ -170,6 +156,24 @@ jobs:
           node-version: 26
 
       - run: bun install --frozen-lockfile
+
+      - name: Benchmark the base branch
+        run: |
+          # A cached target/ may hold results of benchmarks that no longer exist.
+          rm -rf target/criterion
+          cargo bench --workspace --no-fail-fast --bench '*' -- --save-baseline main ||
+            echo "::warning::The base branch has no benchmarks that run; nothing to compare against."
+
+      # Keep target/ (and the baseline in it) when switching to the pull request.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          clean: false
+
+      - run: bun install --frozen-lockfile
+
+      # Also fails if core event → host frame is over its p99 budget (spec §20).
+      - name: Benchmark this pull request against the base
+        run: cargo bench --workspace --no-fail-fast --bench '*' -- --baseline-lenient main
 
       - name: Fail on a regression over 10 % (95 % confidence interval)
         run: bun run bench-compare

@@ -41,3 +41,8 @@ zip = { version = "=9.10.1", default-features = false, features = [
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
+
+[[bench]]
+# Core event to host frame against the spec §20 budget; not criterion: it needs the p99.
+name = "latency"
+harness = false
