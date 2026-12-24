@@ -80,7 +80,7 @@ fn a_render_that_throws_in_a_deferred_flush_sends_no_frame_and_later_ones_still_
     assert_eq!(call(&*sandbox, "onLoad"), Ok(()));
     assert_eq!(
         next_sent(&sent),
-        Outbound::Render(json!({ "revision": 1, "slots": {} }))
+        Outbound::render(json!({ "revision": 1, "slots": {} }))
     );
     assert_eq!(call(&*sandbox, "breakIt"), Ok(()));
     assert_eq!(
@@ -90,7 +90,7 @@ fn a_render_that_throws_in_a_deferred_flush_sends_no_frame_and_later_ones_still_
     assert_eq!(call(&*sandbox, "fix"), Ok(()));
     assert_eq!(
         next_sent(&sent),
-        Outbound::Render(json!({ "revision": 2, "slots": {} }))
+        Outbound::render(json!({ "revision": 2, "slots": {} }))
     );
 }
 

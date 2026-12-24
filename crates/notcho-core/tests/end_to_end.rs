@@ -416,7 +416,7 @@ fn a_plugin_renders_expands_takes_a_press_and_collapses_through_the_actor() {
         api: HostApi::NotchSetActive,
         args: json!(true),
     });
-    engine.send(Outbound::Render(json!({ "revision": 1, "slots": {
+    engine.send(Outbound::render(json!({ "revision": 1, "slots": {
         "compactLeading": { "type": "Text", "props": { "value": "0 clicks" } },
         "expanded": { "type": "Text", "props": { "value": "hidden" } },
     }})));
@@ -441,7 +441,7 @@ fn a_plugin_renders_expands_takes_a_press_and_collapses_through_the_actor() {
     };
     core.send(pointer("enter")).unwrap();
     wait_until("onExpand", called("onExpand"));
-    engine.send(Outbound::Render(json!({ "revision": 2, "slots": {
+    engine.send(Outbound::render(json!({ "revision": 2, "slots": {
         "expanded": { "type": "Button", "props": { "label": "Count" },
                       "handlers": { "onPress": "1.1" } },
     }})));

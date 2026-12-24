@@ -622,7 +622,7 @@ impl<W: Write, L: Write> Session<W, L> {
             Sent::Loaded(Err(error)) | Sent::Answered(Job::OnLoad, Err(error)) => {
                 Some(error.clone())
             }
-            Sent::Outbound(Outbound::Render(frame)) => {
+            Sent::Outbound(Outbound::Render { frame, .. }) => {
                 self.render(&plugin, frame);
                 None
             }

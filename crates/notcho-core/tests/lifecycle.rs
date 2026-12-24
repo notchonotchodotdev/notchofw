@@ -620,7 +620,7 @@ fn refused_frames_share_the_error_notice_rate() {
     let mut rig = Rig::new([]);
     rig.start(plain());
     let refuse = |rig: &mut Rig| {
-        let effects = rig.send(Outbound::Render(json!({ "revision": "x" })));
+        let effects = rig.send(Outbound::render(json!({ "revision": "x" })));
         notices(&effects)
             .into_iter()
             .map(|n| n.message)
@@ -648,14 +648,14 @@ fn a_valid_frame_is_rendered_and_an_invalid_one_is_a_plugin_error() {
     let frame = json!({ "revision": 3, "slots": {
         "compactLeading": { "type": "Text", "props": { "value": "hi" } },
     }});
-    let effects = rig.send(Outbound::Render(frame));
+    let effects = rig.send(Outbound::render(frame));
     let [Effect::Rendered(rendered)] = effects.as_slice() else {
         panic!("one frame: {effects:?}")
     };
     assert_eq!((rendered.plugin.as_str(), rendered.revision), (PLUGIN, 3));
     assert_eq!(rendered.slots.len(), 1);
 
-    let effects = rig.send(Outbound::Render(json!({ "revision": "x" })));
+    let effects = rig.send(Outbound::render(json!({ "revision": "x" })));
     assert_eq!(notices(&effects).len(), 1, "{effects:?}");
     assert_eq!(effects.len(), 1);
 }
@@ -667,7 +667,7 @@ fn a_frame_with_an_unknown_field_drops_it_and_still_renders() {
     let frame = json!({ "revision": 1, "sparkle": true, "slots": {
         "compactLeading": { "type": "Text", "props": { "value": "hi" } },
     }});
-    let effects = rig.send(Outbound::Render(frame));
+    let effects = rig.send(Outbound::render(frame));
     assert!(
         matches!(effects.as_slice(), [Effect::Rendered(_)]),
         "{effects:?}"
@@ -1066,7 +1066,7 @@ impl Rig {
     }
 
     fn render(&mut self, revision: u64, slots: Json) {
-        let effects = self.send(Outbound::Render(
+        let effects = self.send(Outbound::render(
             json!({ "revision": revision, "slots": slots }),
         ));
         assert!(

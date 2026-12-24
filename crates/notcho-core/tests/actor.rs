@@ -550,7 +550,7 @@ fn event(plugin: &str, generation: u32, sent: Sent) -> PluginEvent {
 }
 
 fn render(plugin: &str, generation: u32, frame: serde_json::Value) -> PluginEvent {
-    event(plugin, generation, Sent::Outbound(Outbound::Render(frame)))
+    event(plugin, generation, Sent::Outbound(Outbound::render(frame)))
 }
 
 fn threw(plugin: &str, n: usize) -> PluginEvent {
@@ -598,10 +598,14 @@ fn a_plugins_queued_renders_merge_newest_slots_first() {
         handled(&core, &seen, &open),
         [
             loaded("a"),
-            render(
+            event(
                 "a",
                 1,
-                json!({ "revision": 3, "slots": { "x": 5, "y": 2, "z": null } })
+                Sent::Outbound(Outbound::Render {
+                    frame: json!({ "revision": 3, "slots": { "x": 5, "y": 2, "z": null } }),
+                    // Merged unmeasured: the sum of the three frames' lengths bounds it.
+                    bytes: 105,
+                })
             ),
             render("a", 2, json!({ "revision": 1, "slots": { "x": 3 } })),
             render("b", 1, json!({ "revision": 7, "slots": { "x": 4 } })),

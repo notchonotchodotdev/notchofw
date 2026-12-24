@@ -271,7 +271,7 @@ impl Rig {
 
     fn render(&mut self, plugin: &str, generation: u32, slots: Json) -> Vec<HostCall> {
         let frame = json!({ "revision": 1, "slots": slots });
-        let mut calls = self.from(plugin, generation, Outbound::Render(frame));
+        let mut calls = self.from(plugin, generation, Outbound::render(frame));
         calls.extend(self.advance(Duration::ZERO));
         calls
     }

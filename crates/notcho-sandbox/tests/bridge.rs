@@ -78,7 +78,7 @@ fn on_load_gets_the_load_info_with_the_bridge_added() {
     );
     assert_eq!(
         next_sent(&sent),
-        Outbound::Render(json!({ "revision": 1, "slots": { "expanded": null } }))
+        Outbound::render(json!({ "revision": 1, "slots": { "expanded": null } }))
     );
     // Without info, or with info that isn't an object, onLoad still gets the bridge.
     for args in [vec![], vec![json!(5)]] {
@@ -86,7 +86,7 @@ fn on_load_gets_the_load_info_with_the_bridge_added() {
             call_with(&*sandbox, "onLoad", args),
             Ok(json!(["function", null]))
         );
-        assert!(matches!(next_sent(&sent), Outbound::Render(_)));
+        assert!(matches!(next_sent(&sent), Outbound::Render { .. }));
     }
 }
 
@@ -456,7 +456,7 @@ fn the_fake_records_replies_and_sends_what_it_is_told() {
     );
     let reply = Ok(json!("value"));
     sandbox.reply(RequestId(4), reply.clone());
-    let frame = Outbound::Render(json!({ "revision": 1 }));
+    let frame = Outbound::render(json!({ "revision": 1 }));
     engine.send(frame.clone());
     assert_eq!(next_sent(&sent), frame);
     assert_eq!(
@@ -523,7 +523,7 @@ fn a_frame_over_256_kb_of_json_is_refused_before_it_leaves() {
         )
     };
     assert_eq!(at(262_144), Ok(json!("sent")));
-    let Outbound::Render(frame) = next_sent(&sent) else {
+    let Outbound::Render { frame, .. } = next_sent(&sent) else {
         panic!("want a frame")
     };
     assert_eq!(frame.to_string().len(), 262_144);

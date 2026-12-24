@@ -1288,7 +1288,7 @@ fn a_side_loaded_plugin_checks_its_frames_strictly() {
         "revision": 1,
         "slots": { "expanded": { "type": "Stack", "props": {}, "children": [twin, twin] } },
     });
-    rig.engine.send(Outbound::Render(frame.clone()));
+    rig.engine.send(Outbound::render(frame.clone()));
     let refused = rig.pump();
     assert!(
         matches!(&refused[..], [Effect::Port(HostCall::Notify(n))] if n.message.contains("duplicate key")),
@@ -1299,7 +1299,7 @@ fn a_side_loaded_plugin_checks_its_frames_strictly() {
         PluginEvent {
             plugin: ID.to_owned(),
             generation: 1,
-            sent: notcho_core::lifecycle::Sent::Outbound(Outbound::Render(frame)),
+            sent: notcho_core::lifecycle::Sent::Outbound(Outbound::render(frame)),
         },
         &mut rig.permissions,
         &*rig.timers,

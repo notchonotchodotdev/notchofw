@@ -97,7 +97,7 @@ impl Seen {
             .recv_timeout(WITHIN)
             .expect("the sandbox answers or sends")
         {
-            Event::Sent(Outbound::Render(frame)) => {
+            Event::Sent(Outbound::Render { frame, .. }) => {
                 self.last_frame = frame.clone();
                 Ok(json!({ "render": frame }))
             }

@@ -183,19 +183,23 @@ fn admit(queue: &mut VecDeque<Message>, mut event: PluginEvent) -> bool {
     let same_plugin =
         |queued: &PluginEvent| queued.plugin == *plugin && queued.generation == *generation;
     match sent {
-        Sent::Outbound(Outbound::Render(newer)) => {
-            let mut frames: Vec<&mut Json> = queue
+        Sent::Outbound(Outbound::Render {
+            frame: newer,
+            bytes: newer_bytes,
+        }) => {
+            let mut frames: Vec<(&mut Json, &mut usize)> = queue
                 .iter_mut()
                 .filter_map(|m| match m {
                     Message::Plugin(queued) if same_plugin(queued) => match &mut queued.sent {
-                        Sent::Outbound(Outbound::Render(frame)) => Some(frame),
+                        Sent::Outbound(Outbound::Render { frame, bytes }) => Some((frame, bytes)),
                         _ => None,
                     },
                     _ => None,
                 })
                 .collect();
-            if let Some(last) = frames.pop() {
-                if merge(last, newer) {
+            if let Some((last, last_bytes)) = frames.pop() {
+                if let Some(bytes) = merge(last, *last_bytes, newer, *newer_bytes) {
+                    *last_bytes = bytes;
                     return false;
                 }
                 // The merge would be over the core's limit: `newer` goes in on its own, and the
@@ -204,13 +208,14 @@ fn admit(queue: &mut VecDeque<Message>, mut event: PluginEvent) -> bool {
                 let newer = newer.get("slots").and_then(Json::as_object);
                 frames
                     .into_iter()
+                    .map(|(frame, _)| frame)
                     .chain([last])
                     .filter_map(|frame| frame.get_mut("slots").and_then(Json::as_object_mut))
                     .for_each(|slots| outdate(slots, newer));
                 queue.retain(|m| match m {
                     Message::Plugin(queued) if same_plugin(queued) => !matches!(
                         &queued.sent,
-                        Sent::Outbound(Outbound::Render(frame))
+                        Sent::Outbound(Outbound::Render { frame, .. })
                             if frame.get("slots").and_then(Json::as_object).is_some_and(Map::is_empty)
                     ),
                     _ => true,
@@ -236,25 +241,41 @@ fn admit(queue: &mut VecDeque<Message>, mut event: PluginEvent) -> bool {
 }
 
 /// Merges `newer` into the queued frame `older`, unless the merged frame's JSON would be over
-/// [`MAX_FRAME_BYTES`], which the core refuses. Returns whether it merged. A slot left out of a
-/// frame is unchanged (spec §10.1), so `newer`'s slots go over `older`'s. A frame that isn't an
-/// object with a `slots` object (which the core refuses anyway) replaces the other whole.
-fn merge(older: &mut Json, newer: &mut Json) -> bool {
+/// [`MAX_FRAME_BYTES`], which the core refuses. Returns the merged frame's length bound, or `None`
+/// when it didn't merge. A slot left out of a frame is unchanged (spec §10.1), so `newer`'s slots
+/// go over `older`'s. A frame that isn't an object with a `slots` object (which the core refuses
+/// anyway) replaces the other whole.
+fn merge(
+    older: &mut Json,
+    older_bytes: usize,
+    newer: &mut Json,
+    newer_bytes: usize,
+) -> Option<usize> {
     let (Some(Json::Object(slots)), Some(Json::Object(newer_slots))) =
-        (older.get("slots"), newer.get("slots"))
+        (older.get_mut("slots"), newer.get_mut("slots"))
     else {
         *older = newer.take();
-        return true;
+        return Some(newer_bytes);
     };
+    // The merged frame is never longer than both frames together, so only a merge that may be
+    // over the limit is measured; the rest merge without a copy.
+    let bound = older_bytes.saturating_add(newer_bytes);
+    if bound <= MAX_FRAME_BYTES {
+        slots.append(newer_slots);
+        *newer_slots = std::mem::take(slots);
+        *older = newer.take();
+        return Some(bound);
+    }
     let mut merged = slots.clone();
     merged.extend(newer_slots.clone());
     let mut frame = newer.clone();
     frame["slots"] = Json::Object(merged);
-    if frame.to_string().len() > MAX_FRAME_BYTES {
-        return false;
+    let bytes = frame.to_string().len();
+    if bytes > MAX_FRAME_BYTES {
+        return None;
     }
     *older = frame;
-    true
+    Some(bytes)
 }
 
 /// Drops from a queued frame's `slots` those `newer` sets, and slots the core doesn't know (it
@@ -284,7 +305,7 @@ mod tests {
         PluginEvent {
             plugin: plugin.to_owned(),
             generation: 1,
-            sent: Sent::Outbound(Outbound::Render(frame)),
+            sent: Sent::Outbound(Outbound::render(frame)),
         }
     }
 
@@ -312,7 +333,7 @@ mod tests {
     fn shape_of(message: Message) -> Option<Shape> {
         let Message::Plugin(PluginEvent {
             plugin,
-            sent: Sent::Outbound(Outbound::Render(frame)),
+            sent: Sent::Outbound(Outbound::Render { frame, .. }),
             ..
         }) = message
         else {
@@ -445,6 +466,52 @@ mod tests {
                 &[("compactTrailing", 200 * KB), ("junk29", 50 * KB)]
             ))
         );
+    }
+
+    #[test]
+    fn only_the_senders_emptied_frames_are_dropped() {
+        let got = queued(vec![
+            render("b", frame(1, &[])),
+            render("a", frame(1, &[("expanded", 200 * KB)])),
+            render("a", frame(2, &[("expanded", 200 * KB)])),
+        ]);
+        assert_eq!(
+            got,
+            [shape("b", 1, &[]), shape("a", 2, &[("expanded", 200 * KB)])]
+        );
+    }
+
+    /// A render of `frame` that claims its JSON is `bytes` long.
+    fn claimed(frame: Json, bytes: usize) -> PluginEvent {
+        PluginEvent {
+            sent: Sent::Outbound(Outbound::Render { frame, bytes }),
+            ..render("a", Json::Null)
+        }
+    }
+
+    #[test]
+    fn frames_whose_lengths_sum_to_at_most_256_kb_merge_unmeasured() {
+        let big = |revision| frame(revision, &[("expanded", 200 * KB)]);
+        let got = queued(vec![
+            claimed(big(1), 1),
+            claimed(frame(2, &[("compactLeading", 200 * KB)]), 1),
+            claimed(big(3), MAX_FRAME_BYTES - 2),
+        ]);
+        assert_eq!(
+            got,
+            [shape(
+                "a",
+                3,
+                &[("compactLeading", 200 * KB), ("expanded", 200 * KB)]
+            )],
+            "the lengths are trusted, and the merged one's is their sum"
+        );
+        let got = queued(vec![
+            claimed(big(1), 1),
+            claimed(frame(2, &[("compactLeading", 200 * KB)]), 1),
+            claimed(big(3), MAX_FRAME_BYTES - 1),
+        ]);
+        assert_eq!(got.len(), 2, "one byte over is measured, and doesn't fit");
     }
 
     #[test]

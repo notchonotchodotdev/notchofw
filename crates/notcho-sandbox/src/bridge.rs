@@ -68,8 +68,8 @@ impl Bridge {
         };
         let bridge = Rc::clone(self);
         let render = move |ctx: Ctx<'js>, frame: Value<'js>| -> rquickjs::Result<()> {
-            let (frame, _) = snapshot(&ctx, frame, "render", MAX_FRAME_BYTES)?;
-            bridge.send(Outbound::Render(frame));
+            let (frame, bytes) = snapshot(&ctx, frame, "render", MAX_FRAME_BYTES)?;
+            bridge.send(Outbound::Render { frame, bytes });
             Ok(())
         };
         host.set("render", Function::new(ctx.clone(), render)?)?;

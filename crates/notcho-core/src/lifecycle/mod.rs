@@ -416,7 +416,7 @@ impl Lifecycle {
             Sent::Answered(Job::Dispatch | Job::Hook, Ok(_)) | Sent::Fetched(..) => Vec::new(),
             Sent::Answered(Job::Dispatch | Job::Hook, Err(error))
             | Sent::Outbound(Outbound::Failed(error)) => self.failed(id, error, timers),
-            Sent::Outbound(Outbound::Render(frame)) => self.rendered(id, &frame),
+            Sent::Outbound(Outbound::Render { frame, .. }) => self.rendered(id, &frame),
             Sent::Outbound(Outbound::Call {
                 id: call,
                 api,

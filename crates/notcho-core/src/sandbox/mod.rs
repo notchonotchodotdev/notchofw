@@ -36,7 +36,9 @@ pub enum Outbound {
     /// like a failed call.
     Failed(JobError),
     /// The plugin sent a render frame, `{ revision, slots }` (spec §10.1). Not yet validated.
-    Render(Json),
+    /// `bytes` is the length of its JSON as the sandbox measured it, so the inbox can bound a
+    /// merge without serialising the frame again; once merged, an upper bound.
+    Render { frame: Json, bytes: usize },
     /// The plugin called a host API (spec §11.3). Its declared permission was checked; the core
     /// checks the grant, then answers with [`Sandbox::reply`] and the same id.
     Call {
@@ -44,6 +46,14 @@ pub enum Outbound {
         api: HostApi,
         args: Json,
     },
+}
+
+impl Outbound {
+    /// A render of `frame`, measured here, for engines that don't measure it as they snapshot it.
+    pub fn render(frame: Json) -> Self {
+        let bytes = frame.to_string().len();
+        Self::Render { frame, bytes }
+    }
 }
 
 /// What a sandbox loads.
