@@ -4,7 +4,7 @@ import { rustSuite, SUITES, swiftSuite, typescriptSuite } from "../src/suites.ts
 import { fakePorts } from "./fakes.ts";
 
 const root = "/r o";
-const config = { ...loadConfig(undefined), rustNightly: "nightly-2026-12-20", swiftPackages: ["hosts/macos/Kit"] };
+const config = { ...loadConfig(undefined), rustNightly: "nightly-2026-12-24", swiftPackages: ["hosts/macos/Kit"] };
 const ctx = (fake: ReturnType<typeof fakePorts>, overrides = {}) => ({ root, config, ports: fake.ports, ...overrides });
 
 describe("SUITES", () => {
@@ -93,7 +93,7 @@ describe("rustSuite", () => {
     expect(rustSuite.test(ctx(fake))).toBe(false);
   });
 
-  const N = "+nightly-2026-12-20";
+  const N = "+nightly-2026-12-24";
   // Stale profile data from an earlier run would leak into the report, so every run starts clean.
   // A full clean (no --workspace), so crates that left the workspace (e.g. after a rename) go too.
   const cleanStep = `cargo ${N} llvm-cov clean`;

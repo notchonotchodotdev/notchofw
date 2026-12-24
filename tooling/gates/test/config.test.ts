@@ -15,7 +15,7 @@ describe("loadConfig", () => {
   it("reads every field", () => {
     const config = loadConfig(
       JSON.stringify({
-        rustNightly: "nightly-2026-12-20",
+        rustNightly: "nightly-2026-12-24",
         swiftPackages: ["hosts/macos/NotchoHostKit"],
         swiftPrebuild: [["bash", "hosts/macos/NotchoCoreFFI/build.sh"]],
         excludes: ["x/**"],
@@ -23,7 +23,7 @@ describe("loadConfig", () => {
       }),
     );
     expect(config).toEqual({
-      rustNightly: "nightly-2026-12-20",
+      rustNightly: "nightly-2026-12-24",
       swiftPackages: ["hosts/macos/NotchoHostKit"],
       swiftPrebuild: [["bash", "hosts/macos/NotchoCoreFFI/build.sh"]],
       excludes: [...DEFAULT_EXCLUDES, "x/**"],
