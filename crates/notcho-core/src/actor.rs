@@ -1,7 +1,8 @@
 //! The core actor (spec §5.1) and composition root. One thread owns the [`Logic`] and handles one
 //! input at a time: host events from the inbox, in FIFO order, and timers as they fall due. The
 //! logic answers with host calls, which the actor performs with no lock held, so a host may call
-//! back into [`Core`] from inside a port call. Every `Core` method only enqueues.
+//! back into [`Core`] from inside a port call. Every `Core` method only enqueues. Hosts run their
+//! own commands (an install, a grant, a side-load, …) on the logic with [`Core::run`].
 //!
 //! The actor waits on a condition variable until the next deadline in [`Clock`] time or a new
 //! message, whichever is first, and recomputes the wait after every pass (ADR 0004). After a
@@ -15,6 +16,7 @@
 use std::any::Any;
 use std::cell::RefCell;
 use std::collections::VecDeque;
+use std::marker::PhantomData;
 use std::panic::{self, AssertUnwindSafe};
 use std::sync::{Arc, Mutex, Once, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
@@ -116,15 +118,27 @@ impl Mailbox {
     }
 }
 
-/// A handle to the running core; clones share it.
-#[derive(Clone)]
-pub struct Core(Arc<Shared>);
+/// Work a host runs on the logic; see [`Core::run`]. The inbox isn't generic, so it takes the
+/// logic as `Any`.
+pub(crate) struct Job(Box<Work>);
 
-impl Core {
+type Work = dyn FnOnce(&mut dyn Any, &dyn Scheduler) -> Vec<HostCall> + Send;
+
+/// A handle to the running core, whose logic is an `L`; clones share it.
+pub struct Core<L>(Arc<Shared>, PhantomData<fn(L)>);
+
+impl<L> Clone for Core<L> {
+    fn clone(&self) -> Self {
+        Self(Arc::clone(&self.0), PhantomData)
+    }
+}
+
+impl<L: Logic> Core<L> {
     /// Starts the actor thread. `make` builds the logic from persisted state, given the mailbox
     /// its sandboxes post to; it runs on the actor thread at start and again after every crash. `clock` must be the clock `timers` keeps its
-    /// deadlines in. `capacity` bounds the host events queued; plugins' events have their own bounds.
-    pub fn start<L: Logic>(
+    /// deadlines in. `capacity` bounds the host events queued; plugins' events have their own bounds,
+    /// and host commands have none.
+    pub fn start(
         make: impl FnMut(&Mailbox) -> L + Send + 'static,
         ports: Ports,
         timers: Arc<dyn Scheduler>,
@@ -144,9 +158,28 @@ impl Core {
             })
             .expect("the OS starts the core thread");
         *shared.actor.lock().unwrap_or_else(PoisonError::into_inner) = Some(actor);
-        Self(shared)
+        Self(shared, PhantomData)
     }
 
+    /// Queues `work`, a host's command, to run on the logic in turn with the host events, and
+    /// returns at once; the host calls it returns are made as an event's are. Commands are few,
+    /// so the inbox's bound never refuses one; only a core that has shut down does. A crash before
+    /// it runs leaves it to the rebuilt logic; a crash in it loses it, as any input.
+    pub fn run(
+        &self,
+        work: impl FnOnce(&mut L, &dyn Scheduler) -> Vec<HostCall> + Send + 'static,
+    ) -> Result<(), Rejected> {
+        let job = Job(Box::new(move |logic, timers| {
+            let logic = logic
+                .downcast_mut()
+                .expect("a core's logic is the type it started with");
+            work(logic, timers)
+        }));
+        self.0.inbox.send(Message::Run(job))
+    }
+}
+
+impl<L> Core<L> {
     /// Queues `event` and returns at once. A pointer move replaces a move for the same display
     /// at the back of the inbox, so moves never fill it.
     pub fn send(&self, event: HostEvent) -> Result<(), Rejected> {
@@ -208,11 +241,13 @@ fn run<L: Logic>(
         let running = core.guarded(|logic| {
             timers.fire_due(&mut |id| ports.perform(logic.handle(Input::Timer(id), timers)));
         }) && message.is_none_or(|message| {
-            let input = match message {
-                Message::Host(event) => Input::Host(event),
-                Message::Plugin(event) => Input::Plugin(event),
-            };
-            core.guarded(|logic| ports.perform(logic.handle(input, timers)))
+            core.guarded(|logic| {
+                ports.perform(match message {
+                    Message::Host(event) => logic.handle(Input::Host(event), timers),
+                    Message::Plugin(event) => logic.handle(Input::Plugin(event), timers),
+                    Message::Run(Job(work)) => work(logic, timers),
+                });
+            })
         });
         if !running || stopping {
             return;

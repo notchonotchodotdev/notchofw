@@ -6,7 +6,6 @@
 
 pub mod mirror;
 
-use std::collections::VecDeque;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU32;
@@ -20,7 +19,7 @@ use notcho_core::driver::Driver;
 use notcho_core::host::HostCall;
 use notcho_core::installer::{Code, Installer, MemoryPluginFiles};
 use notcho_core::kv::MemoryKvStore;
-use notcho_core::lifecycle::{Lifecycle, PluginEvent, Sent};
+use notcho_core::lifecycle::Lifecycle;
 use notcho_core::log::{Level, Logger, Record};
 use notcho_core::manager::{HostContext, Manager, SideLoadError};
 use notcho_core::network::HttpClient;
@@ -119,8 +118,7 @@ pub struct Network {
 
 /// The core and the devserver, running.
 pub struct DevHost {
-    core: Core,
-    requests: Arc<Requests>,
+    core: Core<DevLogic>,
     server: DevServer,
     token: String,
     answers: Answers,
@@ -138,9 +136,8 @@ impl DevHost {
     ) -> io::Result<Self> {
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let timers = Arc::new(ClockScheduler::new(Arc::clone(&clock)));
-        let requests = Arc::new(Requests::default());
         // Messages reach the core once it runs; the devserver starts first, for the tab's link.
-        let core_slot: Arc<OnceLock<Core>> = Arc::default();
+        let core_slot: Arc<OnceLock<Core<DevLogic>>> = Arc::default();
         let events = Arc::clone(&core_slot);
         let inbound = Inbound::new(
             // A full inbox drops the event, as the core's own hosts do.
@@ -173,8 +170,6 @@ impl DevHost {
             files: Arc::default(),
             registry: Arc::default(),
             settings: Arc::default(),
-            requests: Arc::clone(&requests),
-            answers: Arc::clone(&answers),
             frames: Sequence::default(),
             generations: Arc::default(),
         };
@@ -197,7 +192,6 @@ impl DevHost {
         });
         Ok(Self {
             core,
-            requests,
             server,
             token: options.token,
             answers,
@@ -218,12 +212,19 @@ impl DevHost {
     pub fn serve(self, input: impl BufRead) {
         for line in input.lines().map_while(Result::ok) {
             match read(&line) {
-                Ok(Some(load)) => self.requests.push(load),
+                Ok(Some(load)) => {
+                    let answers = Arc::clone(&self.answers);
+                    // Refused only once the core has shut down, which happens below.
+                    _ = self.core.run(move |dev, timers| {
+                        let calls = loaded(&mut dev.driver, load, &*answers, timers);
+                        dev.pruned(calls)
+                    });
+                }
                 Ok(None) => {}
                 Err(answer) => (self.answers)(answer),
             }
         }
-        // Every load's wake is queued by now, and the core handles what is queued before it stops.
+        // Every load is queued by now, and the core handles what is queued before it stops.
         self.core.shutdown();
         self.core.join();
     }
@@ -241,8 +242,6 @@ struct Build {
     files: Arc<MemoryPluginFiles>,
     registry: Arc<MemoryKvStore>,
     settings: Arc<MemorySettingsRepo>,
-    requests: Arc<Requests>,
-    answers: Answers,
     /// Outlive every rebuild, so frame numbers and plugin generations never go back.
     frames: Sequence,
     generations: Arc<AtomicU32>,
@@ -299,11 +298,8 @@ impl Build {
             &*self.timers,
             self.frames.clone(),
         );
-        self.requests.attach(mailbox.clone());
         DevLogic {
             driver,
-            requests: Arc::clone(&self.requests),
-            answers: Arc::clone(&self.answers),
             mirror: Arc::clone(&self.mirror),
         }
     }
@@ -315,100 +311,69 @@ struct Load {
     code: Code,
 }
 
-/// The loads queued for the core, and how to wake it for them.
-#[derive(Default)]
-struct Requests {
-    queue: Mutex<VecDeque<Load>>,
-    /// The core's mailbox: the same one for every logic it builds.
-    mailbox: OnceLock<Mailbox>,
-}
-
-impl Requests {
-    fn push(&self, load: Load) {
-        lock(&self.queue).push_back(load);
-        // The first logic is built moments after the core starts; until then, wait for its mailbox.
-        self.mailbox.wait().post(wake());
-    }
-
-    /// The core built its logic, which takes loads through `mailbox`.
-    fn attach(&self, mailbox: Mailbox) {
-        _ = self.mailbox.set(mailbox);
-    }
-
-    fn pop(&self) -> Option<Load> {
-        lock(&self.queue).pop_front()
+/// Runs a `dev.load` on the core and answers it.
+fn loaded(
+    driver: &mut Driver,
+    load: Load,
+    answers: &dyn Fn(String),
+    timers: &dyn Scheduler,
+) -> Vec<HostCall> {
+    match side_load(driver, load.code, timers) {
+        Ok(calls) => {
+            answers(envelope("dev.load", Some(&load.id), &Json::Null));
+            calls
+        }
+        Err(why) => {
+            let payload = json!({ "code": "load-refused", "message": why, "requestId": load.id });
+            answers(envelope("error", None, &payload));
+            Vec::new()
+        }
     }
 }
 
-/// Wakes the actor for the queued loads.
-// shortcut: the actor only takes host and plugin events, so loads ride on a plugin event no plugin
-// sends (an empty id); give `Core` a way to run work on the logic once a second host needs it.
-fn wake() -> PluginEvent {
-    PluginEvent {
-        plugin: String::new(),
-        generation: 0,
-        sent: Sent::Loaded(Ok(())),
-    }
-}
-
-/// The driver, plus the loads the CLI asked for.
+/// The driver, and the mirror that must forget plugins once they leave the stage.
 struct DevLogic {
     driver: Driver,
-    requests: Arc<Requests>,
-    answers: Answers,
     mirror: Arc<Mirror>,
 }
 
 impl DevLogic {
-    fn loads(&mut self, timers: &dyn Scheduler) -> Vec<HostCall> {
-        let mut calls = Vec::new();
-        while let Some(Load { id, code }) = self.requests.pop() {
-            match self.load(code, timers) {
-                Ok(done) => {
-                    calls.extend(done);
-                    (self.answers)(envelope("dev.load", Some(&id), &Json::Null));
-                }
-                Err(why) => {
-                    let payload =
-                        json!({ "code": "load-refused", "message": why, "requestId": id });
-                    (self.answers)(envelope("error", None, &payload));
-                }
-            }
-        }
-        calls
-    }
-
-    /// Grants what the manifest declares, then side-loads the plugin, or reloads it if it runs.
-    fn load(&mut self, code: Code, timers: &dyn Scheduler) -> Result<Vec<HostCall>, String> {
-        let mut calls = Vec::new();
-        // An invalid manifest grants nothing; the side-load says what is wrong with it.
-        if let Ok((manifest, _)) = Manifest::parse(&code.manifest) {
-            let granted = manifest.permissions().to_vec();
-            let granted = self.driver.grant(manifest.id(), granted, timers);
-            calls.extend(granted.expect("grants are kept in memory, which can't fail"));
-        }
-        let loaded = match self.driver.side_load(code.clone(), timers) {
-            Err(SideLoadError::AlreadyLoaded(_)) => self.driver.reload(code, timers),
-            other => other,
-        };
-        calls.extend(loaded.map_err(|e| e.to_string())?);
-        Ok(calls)
-    }
-}
-
-impl Logic for DevLogic {
-    fn handle(&mut self, input: Input, timers: &dyn Scheduler) -> Vec<HostCall> {
-        let calls = if input == Input::Plugin(wake()) {
-            self.loads(timers)
-        } else {
-            self.driver.handle(input, timers)
-        };
+    /// Prunes the mirror after an input or a command, then passes on its host calls.
+    fn pruned(&self, calls: Vec<HostCall>) -> Vec<HostCall> {
         // An unloaded plugin left the stage, and its frames sent from here on are of a new start.
         let stage = self.driver.stage().registry();
         self.mirror
             .keep_plugins(|plugin| stage.plugin(plugin).is_some());
         calls
     }
+}
+
+impl Logic for DevLogic {
+    fn handle(&mut self, input: Input, timers: &dyn Scheduler) -> Vec<HostCall> {
+        let calls = self.driver.handle(input, timers);
+        self.pruned(calls)
+    }
+}
+
+/// Grants what the manifest declares, then side-loads the plugin, or reloads it if it runs.
+fn side_load(
+    driver: &mut Driver,
+    code: Code,
+    timers: &dyn Scheduler,
+) -> Result<Vec<HostCall>, String> {
+    let mut calls = Vec::new();
+    // An invalid manifest grants nothing; the side-load says what is wrong with it.
+    if let Ok((manifest, _)) = Manifest::parse(&code.manifest) {
+        let granted = manifest.permissions().to_vec();
+        let granted = driver.grant(manifest.id(), granted, timers);
+        calls.extend(granted.expect("grants are kept in memory, which can't fail"));
+    }
+    let loaded = match driver.side_load(code.clone(), timers) {
+        Err(SideLoadError::AlreadyLoaded(_)) => driver.reload(code, timers),
+        other => other,
+    };
+    calls.extend(loaded.map_err(|e| e.to_string())?);
+    Ok(calls)
 }
 
 /// `dev.load`'s payload: the manifest (`notcho.json`) and the bundle, as the test host takes it.

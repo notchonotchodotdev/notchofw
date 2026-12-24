@@ -68,7 +68,7 @@ impl Logic for Keys {
 }
 
 struct Rig {
-    core: Core,
+    core: Core<Keys>,
     host: Arc<RecordingHost>,
     out: Receiver<String>,
     clock: Arc<VirtualClock>,
@@ -139,7 +139,7 @@ fn errors(host: &RecordingHost) -> Vec<String> {
         .collect()
 }
 
-fn stop(core: &Core) {
+fn stop<L>(core: &Core<L>) {
     core.shutdown();
     core.join();
 }
@@ -365,4 +365,35 @@ fn a_crash_exactly_a_minute_old_no_longer_counts() {
     assert_eq!(line(&r.out), "b: launches=7 seen=1", "still running");
     stop(&r.core);
     assert_eq!(errors(&r.host).len(), 4);
+}
+
+#[test]
+fn work_queued_behind_a_crash_runs_on_the_rebuilt_logic() {
+    let r = rig(0..0);
+    r.core.send(key('a')).unwrap();
+    r.core.send(key('p')).unwrap();
+    r.core
+        .run(|keys: &mut Keys, _: &dyn Scheduler| {
+            keys.out.send(format!("work: seen={}", keys.seen)).unwrap();
+            Vec::new()
+        })
+        .unwrap();
+    assert_eq!(line(&r.out), "a: launches=7 seen=1");
+    assert_eq!(line(&r.out), "work: seen=0", "a fresh logic");
+    stop(&r.core);
+}
+
+#[test]
+fn work_that_panics_is_a_crash_and_only_it_is_lost() {
+    let r = rig(0..0);
+    r.core
+        .run(|_: &mut Keys, _: &dyn Scheduler| panic!("boom in work"))
+        .unwrap();
+    r.core.send(key('a')).unwrap();
+    assert_eq!(line(&r.out), "a: launches=7 seen=1");
+    stop(&r.core);
+    assert_eq!(
+        errors(&r.host),
+        ["the core crashed and restarted: boom in work"]
+    );
 }

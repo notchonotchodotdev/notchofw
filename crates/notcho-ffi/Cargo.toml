@@ -33,6 +33,9 @@ uniffi = { version = "=0.33.0", default-features = false, features = [
 [dev-dependencies]
 notcho-protocol = { path = "../notcho-protocol" }
 tempfile = "=3.27.0"
+zip = { version = "=9.10.1", default-features = false, features = [
+  "deflate-flate2",
+] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }

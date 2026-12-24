@@ -85,7 +85,7 @@ impl Logic for Echo {
 }
 
 struct Rig {
-    core: Core,
+    core: Core<Echo>,
     host: Arc<RecordingHost>,
     seen: Receiver<Input>,
     clock: Arc<VirtualClock>,
@@ -122,7 +122,7 @@ fn next(seen: &Receiver<Input>) -> Input {
     seen.recv_timeout(WAIT).expect("the actor handled an input")
 }
 
-fn stop(core: &Core) {
+fn stop<L>(core: &Core<L>) {
     core.shutdown();
     core.join();
 }
@@ -170,7 +170,7 @@ fn sends_from_many_threads_are_all_handled() {
 fn a_host_callback_that_re_enters_the_core_does_not_deadlock() {
     // The host calls back into the core from inside a port call, while the actor is still
     // performing that effect.
-    let slot: Arc<OnceLock<Core>> = Arc::default();
+    let slot: Arc<OnceLock<Core<Echo>>> = Arc::default();
     let hook_slot = Arc::clone(&slot);
     let host = Arc::new(RecordingHost::replying(move |call| {
         if *call == notice("F7".to_owned()) {
@@ -512,7 +512,7 @@ fn a_plugin_event_posted_from_a_sandbox_thread_arrives_as_an_input() {
 // ---- Plugins' share of the inbox (spec §5.1) ------------------------------------------------------
 
 /// A core of `capacity` whose actor is blocked in an F3 until `open` sends, and its mailbox.
-fn blocked_with_mailbox(capacity: usize) -> (Core, Mailbox, Receiver<Input>, Sender<()>) {
+fn blocked_with_mailbox(capacity: usize) -> (Core<Echo>, Mailbox, Receiver<Input>, Sender<()>) {
     let (seen_tx, seen) = mpsc::channel();
     let (open, gate) = mpsc::channel();
     let mailbox = Arc::new(OnceLock::new());
@@ -559,7 +559,7 @@ fn threw(plugin: &str, n: usize) -> PluginEvent {
 }
 
 /// Unblocks the actor, stops the core and returns what it handled after the F3.
-fn handled(core: &Core, seen: &Receiver<Input>, open: &Sender<()>) -> Vec<Input> {
+fn handled(core: &Core<Echo>, seen: &Receiver<Input>, open: &Sender<()>) -> Vec<Input> {
     open.send(()).unwrap();
     stop(core);
     seen.try_iter().collect()
@@ -686,4 +686,82 @@ fn a_move_coalesces_into_the_last_host_event_behind_plugin_events() {
         handled(&core, &seen, &open),
         [Input::Host(moved("a", 2.0)), Input::Plugin(loaded("a"))]
     );
+}
+
+/// Work for [`Core::run`] that reports itself as a key, then answers with one notice.
+fn job(n: u8) -> impl FnOnce(&mut Echo, &dyn Scheduler) -> Vec<HostCall> + Send + 'static {
+    move |echo, _| {
+        echo.seen.send(Input::Host(key(n))).unwrap();
+        vec![notice(format!("job {n}"))]
+    }
+}
+
+#[test]
+fn work_runs_on_the_logic_in_turn_and_its_host_calls_reach_the_host() {
+    let Rig {
+        core, host, seen, ..
+    } = rig();
+    core.send(key(10)).unwrap();
+    core.run(job(70)).unwrap();
+    core.send(key(11)).unwrap();
+    stop(&core);
+    assert_eq!(
+        seen.try_iter().collect::<Vec<_>>(),
+        [key(10), key(70), key(11)].map(Input::Host)
+    );
+    assert_eq!(
+        host.calls(),
+        [
+            notice("F10".to_owned()),
+            notice("job 70".to_owned()),
+            notice("F11".to_owned())
+        ]
+    );
+}
+
+#[test]
+fn work_arms_timers_on_the_actors_scheduler() {
+    let Rig {
+        core, seen, clock, ..
+    } = rig();
+    core.run(|echo: &mut Echo, timers: &dyn Scheduler| {
+        timers.set_timeout(Duration::from_millis(10));
+        echo.seen.send(Input::Host(key(70))).unwrap();
+        Vec::new()
+    })
+    .unwrap();
+    assert_eq!(next(&seen), Input::Host(key(70)));
+    clock.advance(Duration::from_millis(10));
+    core.send(key(9)).unwrap();
+    assert!(
+        matches!(next(&seen), Input::Timer(_)),
+        "the work's timer fired"
+    );
+    stop(&core);
+}
+
+#[test]
+fn work_is_never_refused_for_a_full_inbox() {
+    let (open, gate) = mpsc::channel();
+    let Rig { core, seen, .. } = rig_with(Arc::new(RecordingHost::new()), 1, Some(gate));
+    core.send(key(3)).unwrap();
+    next(&seen);
+    core.send(key(40)).unwrap();
+    assert_eq!(core.send(key(41)), Err(Rejected::Full));
+    core.run(job(70)).unwrap();
+    core.run(job(71)).unwrap();
+    open.send(()).unwrap();
+    stop(&core);
+    assert_eq!(
+        seen.try_iter().collect::<Vec<_>>(),
+        [key(40), key(70), key(71)].map(Input::Host)
+    );
+}
+
+#[test]
+fn work_after_shutdown_is_refused_and_never_runs() {
+    let Rig { core, seen, .. } = rig();
+    stop(&core);
+    assert_eq!(core.run(job(70)).err(), Some(Rejected::ShutDown));
+    assert!(seen.try_iter().next().is_none());
 }

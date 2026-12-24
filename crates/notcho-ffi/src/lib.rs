@@ -4,7 +4,8 @@
 //!
 //! No panic may cross into Swift: the generated bindings `try!` any method that doesn't return a
 //! `Result`, killing the app. So every exported method only checks its input and enqueues, and
-//! whatever can fail returns a [`CoreError`].
+//! whatever can fail returns a [`CoreError`]. The host's commands (install, uninstall, grant) run
+//! on the core's logic in turn with its events; one that fails there is an error notice.
 #![cfg(not(loom))]
 
 uniffi::setup_scaffolding!();
@@ -15,12 +16,16 @@ mod root;
 
 use std::error::Error;
 use std::fmt;
+use std::fs::File;
 use std::path::PathBuf;
 use std::sync::Arc;
 
 use notcho_core::actor::{self, Rejected};
+use notcho_core::driver::Driver;
+use notcho_core::host::{HostCall, HostNotice};
 use notcho_network::PluginClients;
 use notcho_protocol::bridge::BRIDGE_ABI;
+use notcho_protocol::permission::Permission;
 use notcho_protocol::wire::{self, PROTOCOL_VERSIONS};
 
 pub use foreign::{
@@ -73,6 +78,11 @@ pub enum CoreError {
     InvalidEvent {
         message: String,
     },
+    /// A command whose argument is wrong (a file that can't be opened, an unknown permission);
+    /// the core never saw it.
+    InvalidCommand {
+        message: String,
+    },
     /// The inbox is at capacity; the event was dropped.
     Full,
     /// The core has shut down; the event was ignored.
@@ -85,6 +95,7 @@ impl fmt::Display for CoreError {
             Self::InvalidConfig { message } => write!(f, "invalid core config: {message}"),
             Self::Network { message } => write!(f, "the network clients: {message}"),
             Self::InvalidEvent { message } => write!(f, "invalid host event: {message}"),
+            Self::InvalidCommand { message } => write!(f, "invalid command: {message}"),
             Self::Full => f.write_str("the core's inbox is full"),
             Self::ShutDown => f.write_str("the core has shut down"),
         }
@@ -105,7 +116,7 @@ impl From<Rejected> for CoreError {
 /// The running core. The host holds it; the core stops when the last reference goes, then
 /// releases the ports. Ports must not hold it strongly, or neither is ever freed.
 #[derive(uniffi::Object)]
-pub struct Core(actor::Core);
+pub struct Core(actor::Core<Driver>);
 
 #[uniffi::export]
 impl Core {
@@ -145,10 +156,62 @@ impl Core {
         }
     }
 
+    /// Starts installing the `.notchoplugin` at `path`: the prompter asks the user for its
+    /// permissions and the install completes with their `permissionDecision` (spec §12.1).
+    pub fn install(&self, path: String) -> Result<(), CoreError> {
+        let mut file = File::open(&path).map_err(|e| CoreError::InvalidCommand {
+            message: format!("{path}: {e}"),
+        })?;
+        Ok(self.0.run(move |driver, timers| {
+            let installed = driver.install(&mut file, timers);
+            installed
+                .err()
+                .map_or_else(Vec::new, |e| failed(None, &format!("not installed: {e}")))
+        })?)
+    }
+
+    /// Uninstalls `plugin`: it stops, then its folder is deleted (spec §12.4).
+    pub fn uninstall(&self, plugin: String) -> Result<(), CoreError> {
+        Ok(self.0.run(move |driver, timers| {
+            driver
+                .uninstall(&plugin, timers)
+                .unwrap_or_else(|e| failed(Some(plugin.clone()), &format!("not uninstalled: {e}")))
+        })?)
+    }
+
+    /// Replaces what the user granted `plugin` with `permissions`, by their manifest names
+    /// (spec §13.1).
+    pub fn grant(&self, plugin: String, permissions: Vec<String>) -> Result<(), CoreError> {
+        let granted = permissions
+            .into_iter()
+            .map(|name| {
+                serde_json::from_value::<Permission>(name.clone().into()).map_err(|_| {
+                    CoreError::InvalidCommand {
+                        message: format!("unknown permission {name:?}"),
+                    }
+                })
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(self.0.run(move |driver, timers| {
+            driver.grant(&plugin, granted, timers).unwrap_or_else(|e| {
+                failed(Some(plugin.clone()), &format!("grants not stored: {e}"))
+            })
+        })?)
+    }
+
     /// Stops taking events; the core handles those queued, then stops. Returns at once.
     pub fn shutdown(&self) {
         self.0.shutdown();
     }
+}
+
+/// The error notice of a command that failed on the core.
+fn failed(plugin: Option<String>, message: &str) -> Vec<HostCall> {
+    vec![HostCall::Notify(HostNotice {
+        severity: notcho_core::host::Severity::Error,
+        plugin,
+        message: message.to_owned(),
+    })]
 }
 
 type Clients = Result<PluginClients, Box<dyn Error + Send + Sync>>;

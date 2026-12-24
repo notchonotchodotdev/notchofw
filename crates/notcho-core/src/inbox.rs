@@ -18,18 +18,37 @@ use notcho_protocol::frame::MAX_FRAME_BYTES;
 use notcho_protocol::tree::Slot;
 use serde_json::{Map, Value as Json};
 
-use crate::actor::Rejected;
+use crate::actor::{Job, Rejected};
 use crate::lifecycle::{PluginEvent, Sent};
 use crate::sandbox::{JobError, Outbound};
 
 /// At most this many of a plugin's throws wait in the inbox; more are dropped.
 const QUEUED_THROWS: usize = 16;
 
-/// What the actor's inbox carries: the host's events and what plugin sandboxes send.
-#[derive(Debug, Clone, PartialEq)]
+/// What the actor's inbox carries: the host's events and commands, and what plugin sandboxes
+/// send.
+#[cfg_attr(all(test, loom), derive(Debug, PartialEq))]
 pub(crate) enum Message {
     Host(HostEvent),
     Plugin(PluginEvent),
+    Run(Job),
+}
+
+// For the models' assertions; two attributes, as on `models` below.
+#[cfg(test)]
+#[cfg(loom)]
+impl std::fmt::Debug for Job {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Job")
+    }
+}
+
+#[cfg(test)]
+#[cfg(loom)]
+impl PartialEq for Job {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::eq(self, other)
+    }
 }
 
 struct State {
@@ -64,7 +83,8 @@ impl Inbox {
 
     /// Queues `event`. A pointer move replaces a move for the same display that is the last host
     /// event queued, so moves never fill the inbox; a host event past the capacity is refused. A
-    /// plugin's event never is (it may be merged or dropped, see the module docs).
+    /// plugin's event never is (it may be merged or dropped, see the module docs), nor a host's
+    /// command.
     pub(crate) fn send(&self, event: Message) -> Result<(), Rejected> {
         let mut state = self.state();
         if !state.open {
@@ -93,6 +113,7 @@ impl Inbox {
                     return Ok(());
                 }
             }
+            Message::Run(job) => state.queue.push_back(Message::Run(job)),
         }
         drop(state);
         self.ready.notify_one();

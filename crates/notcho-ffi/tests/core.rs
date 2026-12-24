@@ -5,6 +5,7 @@
 #![cfg(not(loom))]
 
 use std::collections::BTreeMap;
+use std::io::{Cursor, Write as _};
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -20,6 +21,8 @@ use notcho_ffi::{
 };
 use serde_json::{Value as Json, json};
 use tempfile::TempDir;
+use zip::ZipWriter;
+use zip::write::SimpleFileOptions;
 
 const DISPLAY: &str = r#"{"id": "37D8832A-2D66-02CA-B9F7-8F30A301B230",
     "bounds": {"x": 0, "y": 0, "width": 1512, "height": 982}, "scale": 2,
@@ -399,8 +402,182 @@ fn errors_read_as_what_went_wrong() {
         message: "bad".to_owned(),
     };
     assert_eq!(network.to_string(), "the network clients: bad");
+    let command = CoreError::InvalidCommand {
+        message: "bad".to_owned(),
+    };
+    assert_eq!(command.to_string(), "invalid command: bad");
     assert_eq!(CoreError::Full.to_string(), "the core's inbox is full");
     assert_eq!(CoreError::ShutDown.to_string(), "the core has shut down");
     let _: &dyn std::error::Error = &CoreError::Full;
     assert_eq!(Severity::Info, Severity::Info);
+}
+
+// ---- Host commands -----------------------------------------------------------------------------
+
+/// A `.notchoplugin` of a plugin that declares `storage`, in `dir`.
+fn package_file(dir: &Path) -> String {
+    let manifest = json!({
+        "schemaVersion": 1, "id": "com.example.packaged", "name": "Packaged", "version": "1.0.0",
+        "category": "widget", "presentation": "on-demand",
+        "engines": { "notcho": "^1.0.0" }, "permissions": ["storage"],
+        "build": { "sdk": "1.0.0", "abi": 1 }
+    });
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, data) in [
+        ("notcho.json", manifest.to_string()),
+        ("index.js", "export default {}".to_owned()),
+    ] {
+        writer
+            .start_file(name, SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(data.as_bytes()).unwrap();
+    }
+    let path = dir.join("packaged.notchoplugin");
+    std::fs::write(&path, writer.finish().unwrap().into_inner()).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+#[test]
+fn an_install_asks_the_user_for_the_permissions() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    core.install(package_file(dir.path())).unwrap();
+    let prompt = host.wait_for("the prompt", |c| c.starts_with("prompt "));
+    assert!(
+        prompt.contains("com.example.packaged") && prompt.contains(r#"["storage"]"#),
+        "{prompt}"
+    );
+}
+
+#[test]
+fn an_install_of_a_file_that_cannot_be_opened_is_refused_at_once() {
+    let dir = TempDir::new().unwrap();
+    let (core, _) = started(dir.path());
+    let missing = dir.path().join("missing.notchoplugin");
+    let refused = core.install(missing.to_string_lossy().into_owned());
+    assert!(
+        matches!(refused, Err(CoreError::InvalidCommand { .. })),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn an_install_that_fails_is_an_error_notice() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    let junk = dir.path().join("junk.notchoplugin");
+    std::fs::write(&junk, "not a zip").unwrap();
+    core.install(junk.to_string_lossy().into_owned()).unwrap();
+    let notice = host.wait_for("the notice", |c| c.starts_with("notice "));
+    assert!(
+        notice.contains("Error") && notice.contains("not installed"),
+        "{notice}"
+    );
+}
+
+#[test]
+fn an_uninstall_stops_the_plugin_and_deletes_it() {
+    let dir = TempDir::new().unwrap();
+    install_hello(dir.path());
+    let (core, host) = started(dir.path());
+    core.send(displays_changed()).unwrap();
+    host.wait_for("the plugin's log", |c| c.contains("hello from"));
+    core.uninstall(PLUGIN.to_owned()).unwrap();
+    let folder = dir.path().join("plugins").join(PLUGIN);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    while folder.exists() {
+        assert!(Instant::now() < deadline, "the plugin was never deleted");
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn an_uninstall_that_fails_is_an_error_notice() {
+    let dir = TempDir::new().unwrap();
+    install_hello(dir.path());
+    // Disabled, so nothing waits for it to stop; a file where the trash folder goes fails the
+    // removal on every platform.
+    FileKvStore::new(dir.path().join("registry.json"))
+        .flush(&BTreeMap::from([(
+            PLUGIN.to_owned(),
+            json!({ "enabled": false, "granted": [] }),
+        )]))
+        .unwrap();
+    std::fs::write(dir.path().join("plugins").join(".removed"), "").unwrap();
+    let (core, host) = started(dir.path());
+    core.uninstall(PLUGIN.to_owned()).unwrap();
+    let notice = host.wait_for("the notice", |c| c.starts_with("notice "));
+    assert!(
+        notice.contains("Error") && notice.contains("not uninstalled"),
+        "{notice}"
+    );
+}
+
+#[test]
+fn a_grant_is_stored_in_the_registry() {
+    let dir = TempDir::new().unwrap();
+    install_hello(dir.path());
+    let (core, _) = started(dir.path());
+    core.grant(
+        PLUGIN.to_owned(),
+        vec!["storage".to_owned(), "notch.alert".to_owned()],
+    )
+    .unwrap();
+    let registry = dir.path().join("registry.json");
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let stored = std::fs::read_to_string(&registry).unwrap_or_default();
+        if stored.contains("notch.alert") && stored.contains("storage") {
+            break;
+        }
+        assert!(Instant::now() < deadline, "never stored: {stored}");
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+#[test]
+fn a_grant_naming_an_unknown_permission_is_refused_at_once() {
+    let dir = TempDir::new().unwrap();
+    let (core, _) = started(dir.path());
+    let refused = core.grant(PLUGIN.to_owned(), vec!["camera".to_owned()]);
+    assert!(
+        matches!(refused, Err(CoreError::InvalidCommand { .. })),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn commands_after_shutdown_are_refused() {
+    let dir = TempDir::new().unwrap();
+    let (core, _) = started(dir.path());
+    core.shutdown();
+    assert_eq!(
+        core.install(package_file(dir.path())),
+        Err(CoreError::ShutDown)
+    );
+    assert_eq!(core.uninstall(PLUGIN.to_owned()), Err(CoreError::ShutDown));
+    assert_eq!(
+        core.grant(PLUGIN.to_owned(), Vec::new()),
+        Err(CoreError::ShutDown)
+    );
+}
+
+#[test]
+fn a_grant_that_cannot_be_stored_is_an_error_notice() {
+    let dir = TempDir::new().unwrap();
+    install_hello(dir.path());
+    let (core, host) = started(dir.path());
+    core.send(displays_changed()).unwrap();
+    host.wait_for("the plugin's log", |c| c.contains("hello from"));
+    // The registry is loaded; a folder in its place makes the next write fail on every platform.
+    let registry = dir.path().join("registry.json");
+    std::fs::remove_file(&registry).unwrap();
+    std::fs::create_dir(&registry).unwrap();
+    core.grant(PLUGIN.to_owned(), vec!["storage".to_owned()])
+        .unwrap();
+    let notice = host.wait_for("the notice", |c| c.starts_with("notice "));
+    assert!(
+        notice.contains("Error") && notice.contains("grants not stored"),
+        "{notice}"
+    );
 }

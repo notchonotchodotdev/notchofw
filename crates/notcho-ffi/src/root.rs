@@ -51,7 +51,7 @@ pub(crate) fn start(
     host: Host,
     logger: Arc<dyn Logger>,
     network: Network,
-) -> actor::Core {
+) -> actor::Core<Driver> {
     let host = Arc::new(host);
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let timers = Arc::new(ClockScheduler::new(clock.clone()));
