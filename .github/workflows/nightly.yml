@@ -74,5 +74,6 @@ jobs:
       - name: Rust advisories, bans and sources (deny.toml)
         run: cargo deny check advisories bans sources
 
-      - name: npm advisories in shipped packages
-        run: bun audit --prod
+      # Build-time tools too, so their advisories don't creep back (spec §22).
+      - name: npm advisories
+        run: bun audit

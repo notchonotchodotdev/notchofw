@@ -127,9 +127,9 @@ jobs:
       - name: Rust advisories, bans and sources (deny.toml)
         run: cargo deny check advisories bans sources
 
-      # Only what ships: build-time tools' advisories are not gated (spec §22).
-      - name: npm advisories in shipped packages
-        run: bun audit --prod
+      # Build-time tools too, so their advisories don't creep back (spec §22).
+      - name: npm advisories
+        run: bun audit
 
   # Criterion results of the base branch and this pull request, measured on the same runner (spec §3.5).
   bench:
