@@ -5,6 +5,7 @@ import type {
   Node,
   PermissionDismiss,
   PermissionRequest,
+  PluginError,
   PluginLoaded,
   PluginUnloaded,
   RenderFrame,
@@ -42,6 +43,8 @@ export interface SimulatorState {
   notices: HostNotice[];
   /** The latest URLs plugins opened, at most `KEPT`. */
   opened: string[];
+  /** Each plugin's latest error not yet dismissed: its message, a source-mapped stack on the lines after the first. */
+  errors: Record<string, string>;
 }
 
 /** A §14.2 envelope as the simulator reads it. */
@@ -75,6 +78,7 @@ const empty = (connection: Connection, clipboard: string | null = null): Simulat
   prompts: [],
   notices: [],
   opened: [],
+  errors: {},
 });
 
 /**
@@ -109,6 +113,11 @@ export class Store {
   reset() {
     this.renderSeqs = new Map();
     this.set(empty(this.state.connection, this.state.clipboard));
+  }
+
+  /** Hides the errors shown; the next one shows again. */
+  dismissErrors() {
+    this.set({ ...this.state, errors: {} });
   }
 
   apply(message: Envelope) {
@@ -155,8 +164,17 @@ export class Store {
         const { requestId } = payload as PermissionDismiss;
         return { ...state, prompts: state.prompts.filter((p) => p.id !== requestId) };
       }
-      case "host.notice":
-        return { ...state, notices: latest(state.notices, payload as HostNotice) };
+      case "host.notice": {
+        const notice = payload as HostNotice;
+        const notices = latest(state.notices, notice);
+        // A plugin's failures and crashes reach the host as error notices about it.
+        if (notice.severity !== "error" || notice.plugin === undefined) return { ...state, notices };
+        return { ...state, notices, errors: { ...state.errors, [notice.plugin]: notice.message } };
+      }
+      case "plugin.error": {
+        const { plugin, message } = payload as PluginError;
+        return { ...state, errors: { ...state.errors, [plugin]: message } };
+      }
       case "image.ready": {
         const { plugin: id, src, url } = payload as ImageReady;
         const before = state.plugins[id] ?? { id, revision: 0, trees: {} };

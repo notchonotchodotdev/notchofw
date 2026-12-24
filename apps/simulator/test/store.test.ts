@@ -13,6 +13,7 @@ describe("Store", () => {
       prompts: [],
       notices: [],
       opened: [],
+      errors: {},
     });
   });
 
@@ -146,8 +147,6 @@ describe("Store", () => {
     const before = store.state;
     store.apply(envelope("hello", { versions: [1] }));
     store.apply(envelope("party", null));
-    // Logs and errors reach the terminal through the dev host, so the page keeps none.
-    store.apply(envelope("plugin.error", { plugin: "p", message: "boom" }));
     store.apply(envelope("plugin.log", { plugin: "p", level: "info", message: "hi" }));
     expect(store.state).toBe(before);
   });
@@ -212,5 +211,20 @@ describe("Store", () => {
     for (let i = 1; i <= MOMENTS + 1; i++) store.apply(envelope("url.open", { url: `https://example.com/${i}` }));
     expect(store.moments).toHaveLength(MOMENTS);
     expect(store.moments[0]?.state.opened.at(-1)).toBe("https://example.com/2");
+  });
+  it("keeps each plugin's latest error, from error notices and plugin errors, until dismissed", () => {
+    const store = new Store(() => 0);
+    store.apply(envelope("host.notice", { severity: "error", plugin: "a", message: "a failed: Error: one\n    at f (a.ts:1:1)" }));
+    store.apply(envelope("host.notice", { severity: "error", plugin: "a", message: "a failed: Error: two" }));
+    store.apply(envelope("plugin.error", { plugin: "b", message: "b crashed" }));
+    store.apply(envelope("host.notice", { severity: "warning", plugin: "c", message: "slow" }));
+    store.apply(envelope("host.notice", { severity: "error", message: "bad package" }));
+    expect(store.state.errors).toEqual({ a: "a failed: Error: two", b: "b crashed" });
+    store.dismissErrors();
+    expect(store.state.errors).toEqual({});
+    store.apply(envelope("plugin.error", { plugin: "b", message: "b crashed again" }));
+    expect(store.state.errors).toEqual({ b: "b crashed again" });
+    store.reset();
+    expect(store.state.errors).toEqual({});
   });
 });

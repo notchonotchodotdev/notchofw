@@ -307,6 +307,41 @@ describe("Page", () => {
     expect(notch("external")?.style.transition).toBe("opacity 1500ms");
   });
 
+  it("shows plugin errors over the page, one per plugin with its stack, until dismissed and again on the next", () => {
+    const { apply, root, window } = setup();
+    const overlay = () => root.querySelector<HTMLElement>(".errors") as HTMLElement;
+    const cards = () =>
+      Array.from(overlay().querySelectorAll("article")).map((a) => [
+        a.querySelector("h2")?.textContent,
+        a.querySelector("p")?.textContent,
+        a.querySelector("pre")?.textContent,
+      ]);
+    expect(overlay().hidden).toBe(true);
+    expect(overlay().getAttribute("role")).toBe("alert");
+    apply("host.notice", {
+      severity: "error",
+      plugin: A,
+      message: `${A} failed: Error: boom\n    at render (src/index.tsx:3:9)\n    at App (src/index.tsx:9:1)`,
+    });
+    apply("plugin.error", { plugin: B, message: "crashed" });
+    expect(overlay().hidden).toBe(false);
+    expect(cards()).toEqual([
+      [A, `${A} failed: Error: boom`, "    at render (src/index.tsx:3:9)\n    at App (src/index.tsx:9:1)"],
+      [B, "crashed", ""],
+    ]);
+    const card = overlay().querySelector("article");
+    apply("url.open", { url: "https://example.com/" });
+    expect(overlay().querySelector("article")).toBe(card);
+    const dismiss = overlay().querySelector<HTMLButtonElement>('button[name="dismiss"]');
+    expect([dismiss?.textContent, dismiss?.getAttribute("type")]).toEqual(["Dismiss", "button"]);
+    dismiss?.dispatchEvent(new window.Event("click", { bubbles: true }) as unknown as Event);
+    expect(overlay().hidden).toBe(true);
+    expect(cards()).toEqual([]);
+    apply("plugin.error", { plugin: B, message: "crashed again" });
+    expect(overlay().hidden).toBe(false);
+    expect(cards()).toEqual([[B, "crashed again", ""]]);
+  });
+
   it("stops drawing once disposed", () => {
     const { apply, page, notch, timers, frames } = setup();
     apply("state.frame", state(1, "idle", "built-in", { compact: A, page: null }));

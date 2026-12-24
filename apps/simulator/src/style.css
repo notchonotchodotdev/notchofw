@@ -260,3 +260,26 @@ body {
 .notch[inert] {
   opacity: 0.85;
 }
+
+/* Plugin errors over everything, until dismissed (§16). */
+.errors {
+  position: fixed;
+  inset: 10vh 10vw auto;
+  max-height: 80vh;
+  overflow: auto;
+  padding: 16px 20px;
+  border-radius: 12px;
+  background: #3a1d1d;
+  color: var(--notcho-primary);
+}
+
+.errors h2 {
+  margin: 0;
+  font-size: 15px;
+  color: var(--notcho-red);
+}
+
+.errors pre {
+  white-space: pre-wrap;
+  font-size: 12px;
+}

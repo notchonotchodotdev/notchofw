@@ -47,6 +47,7 @@ export class Page {
   private readonly status: HTMLElement;
   private readonly prompts: HTMLElement;
   private readonly notices: HTMLElement;
+  private readonly errors: HTMLElement;
   private readonly screens: HTMLElement;
   private readonly controls: Controls;
   private screenOf = new Map<string, HTMLElement>();
@@ -56,7 +57,7 @@ export class Page {
   private readonly views = new Map<string, NotchView>();
   private readonly unsubscribe: () => void;
   /** What the prompts and notices were last drawn from; redrawn only when it changes, so buttons keep focus. */
-  private drawn: Pick<SimulatorState, "connection" | "prompts" | "notices" | "opened"> | undefined;
+  private drawn: Pick<SimulatorState, "connection" | "prompts" | "notices" | "opened" | "errors"> | undefined;
 
   constructor(root: HTMLElement, store: Store, ports: PagePorts) {
     this.root = root;
@@ -69,12 +70,15 @@ export class Page {
     this.prompts.className = "prompts";
     this.notices = document.createElement("ul");
     this.notices.className = "notices";
+    this.errors = document.createElement("section");
+    this.errors.className = "errors";
+    this.errors.setAttribute("role", "alert");
     this.screens = document.createElement("div");
     this.screens.className = "screens";
     this.screens.addEventListener("click", () => this.clickOutside());
     const form = document.createElement("form");
     this.controls = new Controls(form, { send: ports.send, locale: ports.locale.locale }, (view) => this.setUp(view));
-    root.append(this.screens, this.status, this.prompts, this.notices, form);
+    root.append(this.screens, this.status, this.prompts, this.notices, form, this.errors);
     this.panels = new Panels(root, ports.locale, (moment) => {
       this.travelling = moment;
       this.draw(this.store.state);
@@ -100,7 +104,8 @@ export class Page {
       const entries = [...notices.map((n) => this.notice(n)), ...opened.map((url) => this.openedUrl(url))];
       this.notices.replaceChildren(...entries);
     }
-    this.drawn = { connection: state.connection, prompts, notices, opened };
+    if (state.errors !== this.drawn?.errors) this.drawErrors(state.errors);
+    this.drawn = { connection: state.connection, prompts, notices, opened, errors: state.errors };
     const shown = this.travelling?.state ?? state;
     this.panels.draw(shown, this.store.moments, this.travelling);
     this.drawNotches(shown);
@@ -133,6 +138,30 @@ export class Page {
         renderer.render(plugin?.trees[slot] ?? null, plugin?.revision ?? 0, plugin?.images);
       }
     }
+  }
+
+  /** The error overlay (§16): each plugin's latest error, its first line over its source-mapped stack. */
+  private drawErrors(errors: SimulatorState["errors"]) {
+    const document = this.root.ownerDocument;
+    const cards = Object.entries(errors).map(([plugin, message]) => {
+      const card = document.createElement("article");
+      const name = document.createElement("h2");
+      name.textContent = plugin;
+      const [first, ...stack] = message.split("\n");
+      const summary = document.createElement("p");
+      summary.textContent = first as string;
+      const trace = document.createElement("pre");
+      trace.textContent = stack.join("\n");
+      card.append(name, summary, trace);
+      return card;
+    });
+    const dismiss = document.createElement("button");
+    dismiss.setAttribute("type", "button");
+    dismiss.setAttribute("name", "dismiss");
+    dismiss.textContent = "Dismiss";
+    dismiss.addEventListener("click", () => this.store.dismissErrors());
+    this.errors.replaceChildren(...cards, dismiss);
+    this.errors.hidden = cards.length === 0;
   }
 
   /** Draws the simulated displays, and applies the settings only the page uses to every notch. */
