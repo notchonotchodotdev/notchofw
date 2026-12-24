@@ -1,7 +1,6 @@
 //! The wire protocol over WebSocket or stdio (spec §14.2), used by the simulator, the test harness
 //! and the developer connection. This layer checks envelopes and reads their typed payloads.
 
-use std::collections::HashSet;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
@@ -26,9 +25,6 @@ pub enum WireError {
     UnsupportedVersion(u64),
     /// A request type sent without an `id`.
     MissingId(String),
-    /// A response or cancel for an id with no request in flight.
-    UnknownRequest(String),
-    DuplicateId(String),
     /// A known message type whose payload doesn't have its shape.
     InvalidPayload(String),
 }
@@ -48,8 +44,6 @@ impl WireError {
             Self::TooLarge(_) => "too-large",
             Self::UnsupportedVersion(_) => "unsupported-version",
             Self::MissingId(_) => "missing-id",
-            Self::UnknownRequest(_) => "unknown-request",
-            Self::DuplicateId(_) => "duplicate-id",
             Self::InvalidPayload(_) => "invalid-payload",
         }
     }
@@ -78,8 +72,6 @@ impl fmt::Display for WireError {
             ),
             Self::UnsupportedVersion(v) => write!(f, "envelope version {v} is not supported"),
             Self::MissingId(kind) => write!(f, "a `{kind}` request needs an `id`"),
-            Self::UnknownRequest(id) => write!(f, "no request in flight with id `{id}`"),
-            Self::DuplicateId(id) => write!(f, "a request with id `{id}` is already in flight"),
             Self::InvalidPayload(why) => write!(f, "invalid payload: {why}"),
         }
     }
@@ -369,38 +361,4 @@ pub struct ImageReady {
 
 fn malformed(why: &str) -> WireError {
     WireError::Malformed(why.into())
-}
-
-/// Requests sent and not yet answered, by id.
-#[derive(Debug, Default)]
-pub struct InFlight {
-    open: HashSet<String>,
-}
-
-impl InFlight {
-    pub fn start(&mut self, id: &str) -> Result<(), WireError> {
-        if self.open.insert(id.into()) {
-            Ok(())
-        } else {
-            Err(WireError::DuplicateId(id.into()))
-        }
-    }
-
-    /// A response arrived for `id`.
-    pub fn finish(&mut self, id: &str) -> Result<(), WireError> {
-        if self.open.remove(id) {
-            Ok(())
-        } else {
-            Err(WireError::UnknownRequest(id.into()))
-        }
-    }
-
-    /// Cancel `id`; false when it has already finished (or never started), which is not an error.
-    pub fn cancel(&mut self, id: &str) -> bool {
-        self.open.remove(id)
-    }
-
-    pub fn is_open(&self, id: &str) -> bool {
-        self.open.contains(id)
-    }
 }

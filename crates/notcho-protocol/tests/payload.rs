@@ -556,12 +556,12 @@ fn message_payloads_round_trip() {
 
 #[test]
 fn a_wire_error_becomes_an_error_payload() {
-    let e = WireError::DuplicateId("r1".into());
+    let e = WireError::MissingId("dev.load".into());
     assert_eq!(
         round_trip(&e.payload(Some("r1".into()))),
         json!({
-            "code": "duplicate-id",
-            "message": "a request with id `r1` is already in flight",
+            "code": "missing-id",
+            "message": "a `dev.load` request needs an `id`",
             "requestId": "r1",
         })
     );

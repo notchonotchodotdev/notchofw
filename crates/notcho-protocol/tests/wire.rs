@@ -2,7 +2,7 @@
 //! request ids.
 
 use notcho_protocol::wire::{
-    Envelope, InFlight, Incoming, MAX_MESSAGE_BYTES, MessageType, WireError, negotiate,
+    Envelope, Incoming, MAX_MESSAGE_BYTES, MessageType, WireError, negotiate,
 };
 use serde_json::json;
 
@@ -172,50 +172,4 @@ fn a_request_without_an_id_is_rejected() {
         assert_eq!(e.code(), "missing-id");
         assert!(e.to_string().contains(kind), "{e}");
     }
-}
-
-// ---- Request ids --------------------------------------------------------------------------------
-
-#[test]
-fn a_response_finishes_its_request() {
-    let mut in_flight = InFlight::default();
-    in_flight.start("r1").unwrap();
-    assert!(in_flight.is_open("r1"));
-    assert_eq!(in_flight.finish("r1"), Ok(()));
-    assert!(!in_flight.is_open("r1"));
-}
-
-#[test]
-fn a_response_to_an_unknown_id_is_an_error() {
-    let mut in_flight = InFlight::default();
-    let e = in_flight.finish("nope").unwrap_err();
-    assert_eq!(e, WireError::UnknownRequest("nope".into()));
-    assert!(!e.closes_connection());
-    assert_eq!(e.code(), "unknown-request");
-    assert!(e.to_string().contains("`nope`"), "{e}");
-}
-
-#[test]
-fn an_id_in_flight_cannot_be_reused() {
-    let mut in_flight = InFlight::default();
-    in_flight.start("r1").unwrap();
-    let e = in_flight.start("r1").unwrap_err();
-    assert_eq!(e, WireError::DuplicateId("r1".into()));
-    assert_eq!(e.code(), "duplicate-id");
-    assert!(e.to_string().contains("already in flight"), "{e}");
-    in_flight.finish("r1").unwrap();
-    assert!(in_flight.start("r1").is_ok(), "free again once finished");
-}
-
-#[test]
-fn cancel_for_a_finished_request_does_nothing() {
-    let mut in_flight = InFlight::default();
-    in_flight.start("r1").unwrap();
-    assert!(in_flight.cancel("r1"), "cancelled while in flight");
-    assert!(!in_flight.is_open("r1"));
-    assert!(
-        !in_flight.cancel("r1"),
-        "already finished: nothing to cancel"
-    );
-    assert!(!in_flight.cancel("never"));
 }
