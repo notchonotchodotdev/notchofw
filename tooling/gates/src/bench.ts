@@ -13,20 +13,24 @@ interface Change {
   upper: number;
 }
 
-/** The mean's relative change from criterion's change/estimates.json, or undefined if malformed. */
+/**
+ * The median's relative change from criterion's change/estimates.json, or undefined if malformed.
+ * Not the mean's: a few samples a busy runner stalled move the mean by tens of percent (NOT-375).
+ */
 function readChange(text: string): Change | undefined {
   const raw = parseJson(text);
-  if (!isObject(raw) || !isObject(raw.mean) || !isObject(raw.mean.confidence_interval)) return undefined;
-  const { point_estimate: point } = raw.mean;
-  const { lower_bound: lower, upper_bound: upper } = raw.mean.confidence_interval;
+  if (!isObject(raw) || !isObject(raw.median) || !isObject(raw.median.confidence_interval)) return undefined;
+  const { point_estimate: point } = raw.median;
+  const { lower_bound: lower, upper_bound: upper } = raw.median.confidence_interval;
   return typeof point === "number" && typeof lower === "number" && typeof upper === "number" ? { point, lower, upper } : undefined;
 }
 
 const signed = (n: number) => `${n < 0 ? "-" : "+"}${Math.abs(n * 100).toFixed(1)} %`;
 
 /**
- * Compare criterion's results against its saved baseline. A benchmark fails only when its whole
- * 95 % confidence interval sits above the limit, so run-to-run noise doesn't fail the build.
+ * Compare criterion's results against its saved baseline. A benchmark fails only when the whole
+ * 95 % confidence interval of its median's change sits above the limit, so run-to-run noise
+ * doesn't fail the build.
  */
 export function runBenchCompare(ctx: Context): number {
   const dir = `${ctx.root}/${CRITERION}`;

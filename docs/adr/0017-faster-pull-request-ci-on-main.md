@@ -53,3 +53,7 @@ changes ──> gates (xcode-27) [code], native-binaries-macos [native]   (own c
 - A docs-only pull request runs in a few minutes on one Linux runner.
 - Check names change: `gates (…)` now read `gates (…) / gates`, as the steps run in a called workflow.
 - Spec §17 (CI) changes.
+
+## Amendment: a bench that resists runner noise (NOT-375)
+
+`bench` blocked `ci-ok` three times on code that didn't change. Two causes: `session_press_to_frame` kept one session for the whole bench, and its plugin stopped running after about 180,000 presses, so later samples only dropped events at a third of the cost; and the session benches timed the wall clock across four threads, whose wake-ups on a shared runner moved the result by 25 % or more. The session benches now start a session per batch and time the process's CPU time, and `bench-compare` checks the median's change (lower bound of its 95 % confidence interval over 10 %), not the mean's, which a few stalled samples moved. Spec §20.

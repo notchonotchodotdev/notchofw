@@ -20,6 +20,10 @@ criterion = { version = "=0.8.2", default-features = false, features = [
   "cargo_bench_support",
 ] }
 
+# The session benches time the process's CPU time, not wall time (spec §20).
+[target.'cfg(unix)'.dev-dependencies]
+libc = "=0.2.192"
+
 [[bench]]
 name = "session"
 harness = false
