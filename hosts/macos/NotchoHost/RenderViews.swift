@@ -107,10 +107,9 @@ struct NodeView: View {
         case .textField(let field): TextFieldView(field: field, node: node)
         case .text(let text): TextView(text: text)
         case .dateText(let text): DateTextView(text: text)
-        case .list:
-            VStack(alignment: .leading, spacing: 0) {
-                ForEach(node.children) { NodeView(node: $0) }
-            }
+        case .progressBar(let bar): ProgressBarView(bar: bar)
+        case .progressRing(let ring): ProgressRingView(ring: ring)
+        case .list: ListView(rows: node.children)
         default: Placeholder(name: node.type)
         }
     }
