@@ -7,12 +7,21 @@ import { doctorCommand } from "./doctor.ts";
 import { createNodePorts } from "./node-ports.ts";
 import { packCommand } from "./pack.ts";
 import { testCommand } from "./test.ts";
+import { testHostCommand } from "./test-host.ts";
 import { validateCommand } from "./validate.ts";
 
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
 const ports = createNodePorts(version);
 process.exitCode = await main(
   process.argv.slice(2),
-  [buildCommand(ports), devCommand(ports), doctorCommand(ports), packCommand(ports), testCommand(ports), validateCommand(ports)],
+  [
+    buildCommand(ports),
+    devCommand(ports),
+    doctorCommand(ports),
+    packCommand(ports),
+    testCommand(ports),
+    testHostCommand(ports),
+    validateCommand(ports),
+  ],
   ports,
 );
