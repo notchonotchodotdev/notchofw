@@ -52,7 +52,8 @@ pub trait App: Send + Sync {
     fn asked(&self, session: &str, plugin: &str, name: &str);
     /// The session closed, by either side.
     fn ended(&self, session: &str);
-    /// Side-loads, or reloads, `dev`; an error is why it was refused.
+    /// Side-loads, or reloads, `dev`, returning once the core has run it; an error is why it was
+    /// refused, and leaves the plugin to whichever session loaded it before.
     fn load(&self, dev: Dev) -> Result<(), String>;
     /// Unloads `plugin`, if the core side-loaded it: its load may have been refused there.
     fn unload(&self, plugin: &str);

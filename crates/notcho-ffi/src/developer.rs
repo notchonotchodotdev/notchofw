@@ -71,12 +71,8 @@ impl App for InCore {
     }
 
     fn load(&self, dev: Dev) -> Result<(), String> {
-        let Dev { code, assets } = dev;
-        let assets = assets.into_iter().collect();
-        let core = self.core.upgrade().ok_or(CoreError::ShutDown);
-        let loaded = core
-            .and_then(|core| core.load_dev(code.manifest, code.bundle, code.source_map, assets));
-        loaded.map_err(|e| e.to_string())
+        let core = self.core.upgrade().ok_or(CoreError::ShutDown.to_string())?;
+        core.load_dev_waiting(dev.code, dev.assets)
     }
 
     fn unload(&self, plugin: &str) {

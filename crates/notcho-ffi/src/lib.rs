@@ -16,13 +16,13 @@ mod foreign;
 mod ports;
 mod root;
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::error::Error;
 use std::fmt;
 use std::fs;
 use std::io::{Cursor, Read};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, mpsc};
 
 use notcho_core::actor::{self, Rejected};
 use notcho_core::clock::SystemClock;
@@ -331,12 +331,7 @@ impl Core {
         assets: HashMap<String, Vec<u8>>,
     ) -> Result<(), CoreError> {
         let code = dev_code(manifest, bundle, source_map, &self.2)?;
-        let assets = assets.into_iter().collect();
-        self.command(move |driver, timers| {
-            driver
-                .load_dev(code, assets, timers)
-                .unwrap_or_else(|e| failed(None, &format!("not loaded: {e}")))
-        })
+        self.queue_dev(code, assets.into_iter().collect(), drop)
     }
 
     /// Stops a side-loaded plugin; an enabled install of its id starts again.
@@ -428,6 +423,45 @@ impl Core {
             observed.report();
             calls
         })?)
+    }
+}
+
+impl Core {
+    /// Side-loads `code` as `load_dev` does, telling `done` how it went once the core has run it.
+    fn queue_dev(
+        &self,
+        code: Code,
+        assets: BTreeMap<String, Vec<u8>>,
+        done: impl FnOnce(Result<(), String>) + Send + 'static,
+    ) -> Result<(), CoreError> {
+        self.command(
+            move |driver, timers| match driver.load_dev(code, assets, timers) {
+                Ok(calls) => {
+                    done(Ok(()));
+                    calls
+                }
+                Err(e) => {
+                    done(Err(e.to_string()));
+                    failed(None, &format!("not loaded: {e}"))
+                }
+            },
+        )
+    }
+
+    /// Side-loads `code`, whose manifest the developer connection has read as `load_dev` would,
+    /// then waits for the core's answer: `Err` is why it refused.
+    pub(crate) fn load_dev_waiting(
+        &self,
+        code: Code,
+        assets: BTreeMap<String, Vec<u8>>,
+    ) -> Result<(), String> {
+        let (sender, outcome) = mpsc::sync_channel(1);
+        self.queue_dev(code, assets, move |loaded| _ = sender.send(loaded))
+            .map_err(|e| e.to_string())?;
+        // A core that stops before running it drops the sender.
+        outcome
+            .recv()
+            .unwrap_or(Err(CoreError::ShutDown.to_string()))
     }
 }
 

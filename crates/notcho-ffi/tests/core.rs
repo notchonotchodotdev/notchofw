@@ -1362,12 +1362,48 @@ fn a_session_closing_after_a_load_the_core_refused_posts_no_unload_notice() {
     let mut socket = developer_send(dir.path(), payload);
     let session = heard(&heard_from).split(' ').nth(1).unwrap().to_owned();
     listener.answer(session.clone(), "com.example.dev".to_owned(), true);
-    // Queued, so answered; the core refuses it once it runs.
-    assert_eq!(answered(&mut socket)["type"], "dev.load");
+    // Answered once the core has run it, with why it refused.
+    let answer = answered(&mut socket);
+    assert_eq!(answer["payload"]["code"], "load-refused");
+    let why = answer["payload"]["message"].as_str().unwrap();
+    assert!(why.contains("notes.txt"), "{why}");
     host.wait_for("the refusal", |c| c.contains("not loaded"));
     listener.disconnect(session.clone());
     assert_eq!(heard(&heard_from), format!("ended {session}"));
     // Commands run in turn, so this one's notice comes after any the disconnect caused.
+    core.unload("com.example.other".to_owned()).unwrap();
+    host.wait_for("the later notice", |c| c.contains("com.example.other"));
+    let unloads: Vec<_> = host
+        .calls()
+        .into_iter()
+        .filter(|c| c.contains("not unloaded"))
+        .collect();
+    assert_eq!(unloads.len(), 1, "{unloads:?}");
+}
+
+#[test]
+fn a_session_whose_load_the_core_refused_leaves_another_session_s_build_running() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    let (events, heard_from) = sessions();
+    let path = dir.path().to_string_lossy().into_owned();
+    let listener = DeveloperListener::start(path, core.clone(), events).unwrap();
+    let mut first = developer_load(dir.path(), &dev_manifest(), &dev_bundle("a"));
+    let one = heard(&heard_from).split(' ').nth(1).unwrap().to_owned();
+    listener.answer(one, "com.example.dev".to_owned(), true);
+    assert_eq!(answered(&mut first)["type"], "dev.load");
+    host.wait_for("the first build", |c| c.contains("build a"));
+    let manifest: Json = serde_json::from_str(&dev_manifest()).unwrap();
+    let assets = json!({ "notes.txt": "aGk=" });
+    let payload = json!({ "manifest": manifest, "bundle": dev_bundle("b"), "assets": assets });
+    let mut second = developer_send(dir.path(), payload);
+    let two = heard(&heard_from).split(' ').nth(1).unwrap().to_owned();
+    listener.answer(two.clone(), "com.example.dev".to_owned(), true);
+    assert_eq!(answered(&mut second)["payload"]["code"], "load-refused");
+    listener.disconnect(two.clone());
+    assert_eq!(heard(&heard_from), format!("ended {two}"));
+    // The first session's build still runs, so this unload stops it without a notice.
+    core.unload("com.example.dev".to_owned()).unwrap();
     core.unload("com.example.other".to_owned()).unwrap();
     host.wait_for("the later notice", |c| c.contains("com.example.other"));
     let unloads: Vec<_> = host

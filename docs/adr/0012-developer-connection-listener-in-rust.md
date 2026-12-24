@@ -23,4 +23,4 @@ We will build the listener in Rust, as `notcho-devserver::developer`, and expose
 - Every rule is unit-tested in Rust on all three OSes, over real sockets with a fake app, and once through the bindings in Swift.
 - `notcho-ffi` (and so the app's static library) now links `notcho-devserver`, `tungstenite` and `image`'s PNG encoder; the linker drops what the app doesn't call.
 - NOT-111 (`notcho dev --app`) connects with the URL and messages spec §13.4 names.
-- Load failures that happen in the core after a `dev.load` is queued (a bundle that throws) reach the app as error notices, not the CLI; reporting them back is a follow-up.
+- A `dev.load` is answered once the core has run it (NOT-351): the session's thread waits for the core's answer, so a load the core refuses is answered `load-refused` with its reason and gives the session no ownership of the plugin. Failures after the plugin starts (a bundle that throws) still reach the app as error notices, not the CLI.
