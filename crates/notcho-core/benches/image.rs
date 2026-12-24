@@ -1,5 +1,5 @@
-//! Remote image decoding (spec §10.5, §20): what `Images` does with each fetched image, today on
-//! the caller's thread. A 1024 px square stands in for a large album cover or avatar.
+//! Remote image decoding (spec §10.5, §20): the work `Images` hands its decoder thread for each
+//! fetched image, off the actor. A 1024 px square stands in for a large album cover or avatar.
 
 use std::hint::black_box;
 use std::io::Cursor;
