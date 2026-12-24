@@ -122,3 +122,49 @@ fn each_display_keeps_its_own_state() {
     assert!(replayed.contains(&HostCall::ApplyState(state(1, "a", NotchState::Idle))));
     assert!(replayed.contains(&HostCall::ApplyState(state(2, "b", NotchState::Hidden))));
 }
+
+#[test]
+fn a_replay_after_an_unload_leaves_out_the_unloaded_plugins_trees() {
+    let (tab, mirror) = mirror();
+    let kept = render(2, "kept", vec![(Slot::Expanded, text(Slot::Expanded, "k"))]);
+    mirror.apply_state(state(1, "a", NotchState::Idle));
+    mirror.render(kept.clone());
+    mirror.render(render(
+        3,
+        "gone",
+        vec![(Slot::Expanded, text(Slot::Expanded, "g"))],
+    ));
+    mirror.keep_plugins(|plugin| plugin == "kept");
+    let before = tab.calls().len();
+    assert_eq!(before, 3, "forgetting sends nothing");
+
+    mirror.replay();
+
+    assert_eq!(
+        tab.calls()[before..],
+        [
+            HostCall::ApplyState(state(1, "a", NotchState::Idle)),
+            HostCall::Render(kept)
+        ]
+    );
+}
+
+#[test]
+fn a_plugin_loaded_again_after_its_unload_starts_from_its_new_frames() {
+    let (tab, mirror) = mirror();
+    mirror.render(render(
+        1,
+        "p",
+        vec![(Slot::Expanded, text(Slot::Expanded, "old"))],
+    ));
+    mirror.keep_plugins(|_| false);
+    let fresh = render(
+        2,
+        "p",
+        vec![(Slot::CompactLeading, text(Slot::CompactLeading, "new"))],
+    );
+    mirror.render(fresh.clone());
+    let before = tab.calls().len();
+    mirror.replay();
+    assert_eq!(tab.calls()[before..], [HostCall::Render(fresh)]);
+}

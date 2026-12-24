@@ -169,6 +169,7 @@ impl DevHost {
             timers: timers.clone(),
             logger: Arc::clone(&logger),
             link,
+            mirror: mirror.clone(),
             files: Arc::default(),
             registry: Arc::default(),
             settings: Arc::default(),
@@ -236,6 +237,7 @@ struct Build {
     timers: Arc<ClockScheduler>,
     logger: Arc<dyn Logger>,
     link: Arc<notcho_devserver::link::Link>,
+    mirror: Arc<Mirror>,
     files: Arc<MemoryPluginFiles>,
     registry: Arc<MemoryKvStore>,
     settings: Arc<MemorySettingsRepo>,
@@ -302,6 +304,7 @@ impl Build {
             driver,
             requests: Arc::clone(&self.requests),
             answers: Arc::clone(&self.answers),
+            mirror: Arc::clone(&self.mirror),
         }
     }
 }
@@ -353,6 +356,7 @@ struct DevLogic {
     driver: Driver,
     requests: Arc<Requests>,
     answers: Answers,
+    mirror: Arc<Mirror>,
 }
 
 impl DevLogic {
@@ -394,10 +398,16 @@ impl DevLogic {
 
 impl Logic for DevLogic {
     fn handle(&mut self, input: Input, timers: &dyn Scheduler) -> Vec<HostCall> {
-        if input == Input::Plugin(wake()) {
-            return self.loads(timers);
-        }
-        self.driver.handle(input, timers)
+        let calls = if input == Input::Plugin(wake()) {
+            self.loads(timers)
+        } else {
+            self.driver.handle(input, timers)
+        };
+        // An unloaded plugin left the stage, and its frames sent from here on are of a new start.
+        let stage = self.driver.stage().registry();
+        self.mirror
+            .keep_plugins(|plugin| stage.plugin(plugin).is_some());
+        calls
     }
 }
 

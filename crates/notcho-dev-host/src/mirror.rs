@@ -43,6 +43,12 @@ impl Mirror {
         }
     }
 
+    /// Forgets the trees of plugins that aren't `loaded` any more, so a replay doesn't bring back
+    /// the picture of a plugin that has since unloaded.
+    pub fn keep_plugins(&self, loaded: impl Fn(&str) -> bool) {
+        self.picture().trees.retain(|plugin, _| loaded(plugin));
+    }
+
     fn picture(&self) -> MutexGuard<'_, Picture> {
         self.picture.lock().unwrap_or_else(PoisonError::into_inner)
     }
