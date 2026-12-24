@@ -172,6 +172,7 @@ func aFrameThatDoesNotParseIsDropped(json: String) {
     #expect(node.accessibilityHidden)
     #expect(node.handlers == ["onPress": "1.2"])
     let plain = try #require(tree(#"{"type":"Divider","props":{}}"#))
+    #expect(plain.type == "Divider")
     #expect(plain.layout == Layout())
     #expect(plain.accessibilityLabel == nil)
     #expect(!plain.accessibilityHidden)

@@ -48,6 +48,8 @@ public struct RenderNode: Sendable, Equatable, Identifiable {
     }
 
     public private(set) var id: Identity
+    /// The component's name, as the protocol spells it.
+    public let type: String
     public let component: Component
     public let layout: Layout
     /// Interactive components' `accessibilityLabel`.
@@ -85,7 +87,8 @@ extension RenderNode: Decodable {
         let accessibility = try props.container(keyedBy: Accessibility.self)
         id = .position(0)
         key = try node.decodeIfPresent(String.self, forKey: .key)
-        component = try Component(type: node.decode(String.self, forKey: .type), props: props)
+        type = try node.decode(String.self, forKey: .type)
+        component = try Component(type: type, props: props)
         layout = try Layout(from: props)
         accessibilityLabel = try accessibility.decodeIfPresent(String.self, forKey: .accessibilityLabel)
         accessibilityHidden = try accessibility.decodeIfPresent(Bool.self, forKey: .accessibilityHidden) ?? false
