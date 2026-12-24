@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 use notcho_core::clock::{Clock, VirtualClock};
 use notcho_core::host::{HostCall, HostNotice, RecordingHost, Severity};
 use notcho_core::installer::{
-    Code, InstallError, Installer, MemoryPluginFiles, PROMPT_TIMEOUT, PluginFiles,
+    BRIDGE_ABI, Code, InstallError, Installer, MemoryPluginFiles, PROMPT_TIMEOUT, PluginFiles,
 };
 use notcho_core::kv::{Entries, KvError, KvStore, MemoryKvStore};
 use notcho_core::lifecycle::{BACKOFF, Effect, Lifecycle, PluginEvent, UNLOAD_TIMEOUT};
@@ -530,6 +530,70 @@ fn a_plugin_whose_code_cannot_be_read_is_disabled_with_why_and_the_rest_start() 
     }));
     assert_eq!(rig.loads().len(), 1);
     assert_eq!(rig.loads()[0].plugin, OTHER);
+}
+
+// ---- Load-time checks (T-808): the host may have been downgraded since the install ------------
+
+/// Replaces `ID`'s installed manifest with `change`d copy, as one a newer Notcho installed.
+fn installed_by_a_newer_host(rig: &Rig, change: impl FnOnce(&mut Json)) {
+    let mut manifest = manifest(ID, "1.0.0", &[]);
+    change(&mut manifest);
+    let package = Package {
+        manifest: manifest.to_string(),
+        ..package(ID, "1.0.0", &[])
+    };
+    rig.files.inner.replace(ID, &package).unwrap();
+}
+
+#[test]
+fn a_plugin_this_host_is_too_old_for_is_refused_at_load_with_why() {
+    let mut rig = rig(&[(ID, &[], true), (OTHER, &[], true)], []);
+    installed_by_a_newer_host(&rig, |m| m["engines"] = json!({ "notcho": "^1.3.0" }));
+    let effects = rig.launch();
+    let why = format!("{ID} needs Notcho ^1.3.0; this is Notcho {HOST}");
+    assert_eq!(rig.entry(ID), Some((false, Some(why.clone()))));
+    assert_eq!(
+        notices(&effects)[0].message,
+        format!("{ID} couldn't start and was disabled: {why}")
+    );
+    assert_eq!(rig.loads().len(), 1);
+    assert_eq!(rig.loads()[0].plugin, OTHER, "the rest start");
+}
+
+#[test]
+fn a_plugin_built_for_another_bridge_abi_is_refused_at_load() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    installed_by_a_newer_host(&rig, |m| m["build"]["abi"] = json!(BRIDGE_ABI + 1));
+    rig.launch();
+    let why = rig.entry(ID).unwrap().1.unwrap();
+    let abi = BRIDGE_ABI + 1;
+    assert_eq!(
+        why,
+        format!("{ID} was built for bridge ABI {abi}; this Notcho supports ABI {BRIDGE_ABI}")
+    );
+    assert!(rig.loads().is_empty());
+}
+
+#[test]
+fn a_plugin_without_a_build_section_is_refused_at_load() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    installed_by_a_newer_host(&rig, |m| {
+        m.as_object_mut().unwrap().remove("build");
+    });
+    rig.launch();
+    let why = rig.entry(ID).unwrap().1.unwrap();
+    assert!(why.contains("has no build section"), "{why}");
+    assert!(rig.loads().is_empty());
+}
+
+#[test]
+fn re_enabling_a_refused_plugin_checks_it_again() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    installed_by_a_newer_host(&rig, |m| m["engines"] = json!({ "notcho": "^1.3.0" }));
+    rig.launch();
+    let effects = rig.manager.enable(ID, &mut rig.permissions, &*rig.timers);
+    assert!(rig.loads().is_empty(), "{effects:?}");
+    assert!(rig.entry(ID).unwrap().1.unwrap().contains("^1.3.0"));
 }
 
 #[test]

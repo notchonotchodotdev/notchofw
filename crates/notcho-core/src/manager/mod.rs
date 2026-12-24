@@ -21,7 +21,8 @@ use notcho_protocol::tree::Mode;
 
 use crate::host::{HostCall, HostNotice, Severity};
 use crate::installer::{
-    Code, InstallError, Installed, Installer, PluginFiles, Uninstall, UninstallError, Uninstaller,
+    BRIDGE_ABI, Code, InstallError, Installed, Installer, PluginFiles, Uninstall, UninstallError,
+    Uninstaller,
 };
 use crate::lifecycle::{Effect, Lifecycle, PluginEvent, Start};
 use crate::log::{Level, Logger, Record};
@@ -346,14 +347,9 @@ impl Manager {
     ) -> Result<Vec<Effect>, SideLoadError> {
         let (manifest, warnings) = Manifest::parse(&code.manifest)
             .map_err(|e| SideLoadError::Invalid(InstallError::Manifest(e)))?;
+        self.check_engines(&manifest)
+            .map_err(SideLoadError::Invalid)?;
         let id = manifest.id().to_owned();
-        if !manifest.supports_host(&self.context.host_version) {
-            return Err(SideLoadError::Invalid(InstallError::Engines {
-                plugin: id,
-                engines: manifest.engines().to_owned(),
-                host: self.context.host_version.clone(),
-            }));
-        }
         // The uninstall's removal, not a restart, follows its stop.
         if self.uninstaller.is_uninstalling(&id) {
             return Err(SideLoadError::Invalid(InstallError::Uninstalling(id)));
@@ -501,7 +497,8 @@ impl Manager {
     }
 
     /// Starts `plugin` from its side-loaded or else its installed code. Installed code that can't
-    /// be read disables it like crashes do, so Settings shows why beside "Re-enable".
+    /// be read, or that this host no longer runs, disables it like crashes do, so Settings shows
+    /// why beside "Re-enable".
     fn start(&mut self, plugin: &str, timers: &dyn Scheduler) -> Vec<Effect> {
         let code = match self.side_loaded.get(plugin) {
             Some(side_loaded) => Ok(side_loaded.clone()),
@@ -512,8 +509,7 @@ impl Manager {
                 self.manifests.insert(plugin.to_owned(), manifest);
                 self.lifecycle.start(start, timers)
             }
-            Err(reason) => {
-                let error = format!("its installed code couldn't be read: {reason}");
+            Err(error) => {
                 let message = format!("{plugin} couldn't start and was disabled: {error}");
                 vec![
                     notice(plugin, message),
@@ -527,13 +523,23 @@ impl Manager {
         }
     }
 
+    /// `plugin`'s installed code, checked as an install checks it on every load: the host may
+    /// have been downgraded since (§11.7).
     fn read(&self, plugin: &str) -> Result<(Start, Manifest), String> {
+        let unreadable = |reason: String| format!("its installed code couldn't be read: {reason}");
         let code = self
             .files
             .code(plugin)
-            .map_err(|e| e.to_string())?
-            .ok_or("it is missing")?;
-        let (manifest, _) = Manifest::parse(&code.manifest).map_err(|e| e.to_string())?;
+            .map_err(|e| unreadable(e.to_string()))?
+            .ok_or_else(|| unreadable("it is missing".to_owned()))?;
+        let (manifest, _) =
+            Manifest::parse(&code.manifest).map_err(|e| unreadable(e.to_string()))?;
+        self.check_engines(&manifest).map_err(|e| e.to_string())?;
+        let abi = manifest.build().map(|build| build.abi);
+        if abi != Some(BRIDGE_ABI) {
+            let plugin = plugin.to_owned();
+            return Err(InstallError::Abi { plugin, abi }.to_string());
+        }
         let start = self.start_from(plugin, &manifest, code, false);
         Ok((start, manifest))
     }
@@ -581,6 +587,19 @@ impl Manager {
             },
             network,
         }
+    }
+
+    /// Whether `manifest`'s `engines.notcho` includes this host's version.
+    fn check_engines(&self, manifest: &Manifest) -> Result<(), InstallError> {
+        let host = &self.context.host_version;
+        if manifest.supports_host(host) {
+            return Ok(());
+        }
+        Err(InstallError::Engines {
+            plugin: manifest.id().to_owned(),
+            engines: manifest.engines().to_owned(),
+            host: host.clone(),
+        })
     }
 
     fn log(&self, level: Level, plugin: &str, message: &str) {
