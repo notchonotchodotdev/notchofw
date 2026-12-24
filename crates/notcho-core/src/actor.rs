@@ -5,7 +5,8 @@
 //! own commands (an install, a grant, a side-load, …) on the logic with [`Core::run`].
 //!
 //! The actor waits on a condition variable until the next deadline in [`Clock`] time or a new
-//! message, whichever is first, and recomputes the wait after every pass (ADR 0004). After a
+//! message, whichever is first, and recomputes the wait after every pass (ADR 0004). It waits in
+//! steps, so a timer the OS fires late can't carry a deadline past its time. After a
 //! sleep, the host's did-wake event wakes it, and overdue timers fire before that event.
 //!
 //! A panic while handling an input or performing its effects is caught (ADR 0006). The host gets
@@ -241,7 +242,7 @@ fn run<L: Logic>(
         let (message, stopping) = shared.inbox.next(|| {
             timers
                 .next_deadline()
-                .map(|at| at.saturating_sub(clock.monotonic()))
+                .map(|at| wait_step(at.saturating_sub(clock.monotonic())))
         });
         // Each input is guarded on its own, so a crash loses only the input that caused it.
         let running = core.guarded(|logic, _| {
@@ -267,6 +268,21 @@ fn run<L: Logic>(
         if !running || stopping {
             return;
         }
+    }
+}
+
+/// Below this much time left, the actor waits for all of it.
+const FINAL_WAIT: Duration = Duration::from_millis(1);
+
+/// How long to wait with `left` until the next deadline. The OS may fire a wait late by a share
+/// of its length (macOS coalesces timers by up to half the wait), so the actor waits two thirds
+/// of what is left and waits again, and only waits out the last [`FINAL_WAIT`] whole: deadlines,
+/// such as a frame's slot of the 60 a second (§10.2), are met within half a millisecond.
+fn wait_step(left: Duration) -> Duration {
+    if left <= FINAL_WAIT {
+        left
+    } else {
+        left * 2 / 3
     }
 }
 
@@ -471,4 +487,54 @@ fn install_panic_hook() {
             });
         }));
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::Duration;
+
+    use super::{FINAL_WAIT, wait_step};
+
+    /// The most an OS timer is seen to fire late, as a share of its wait: macOS coalesces a
+    /// latency tier 2 process's timers by up to half the wait.
+    fn latest(wait: Duration) -> Duration {
+        wait + wait / 2
+    }
+
+    #[test]
+    fn a_frame_interval_away_the_wait_wakes_by_the_deadline() {
+        let left = Duration::from_nanos(16_666_667);
+        let wait = wait_step(left);
+        assert!(wait < left);
+        assert!(latest(wait) <= left);
+    }
+
+    #[test]
+    fn waits_shorten_until_the_last_one_ends_close_to_the_deadline() {
+        let mut left = Duration::from_secs(60);
+        // A minute away takes at most a dozen wake-ups, none past the deadline.
+        for _ in 0..12 {
+            if left <= FINAL_WAIT {
+                break;
+            }
+            let wait = wait_step(left);
+            assert!(latest(wait) <= left, "{wait:?} of {left:?}");
+            left -= wait; // woken on time: the most wake-ups
+        }
+        assert!(left <= FINAL_WAIT, "{left:?} still left");
+        assert_eq!(wait_step(left), left);
+        assert!(latest(left) - left <= FINAL_WAIT / 2);
+    }
+
+    #[test]
+    fn the_final_wait_is_the_whole_time_left() {
+        assert_eq!(wait_step(FINAL_WAIT), FINAL_WAIT);
+        assert_eq!(
+            wait_step(Duration::from_micros(1)),
+            Duration::from_micros(1)
+        );
+        assert_eq!(wait_step(Duration::ZERO), Duration::ZERO);
+        let just_over = FINAL_WAIT + Duration::from_nanos(3);
+        assert_eq!(wait_step(just_over), just_over * 2 / 3);
+    }
 }

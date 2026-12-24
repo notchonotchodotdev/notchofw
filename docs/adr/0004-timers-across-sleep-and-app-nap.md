@@ -43,6 +43,7 @@ We will keep deadlines on a clock that counts sleep, and use tokio timers only t
 - The `Clock` port's monotonic time counts sleep: `mach_continuous_time` on macOS. Each other host picks its own sleep-counting clock in its adapter.
 - The `Scheduler` stores every deadline in that clock's time. On `did-wake` it fires every deadline that has passed, in deadline order, and re-arms the rest. A `setInterval` that missed several ticks fires once.
 - **Update (NOT-28):** the waker is the core actor's condition-variable wait with a timeout, not a tokio timer. It waits on the same uptime-based clock, so the rule is unchanged: it only wakes the core, deadlines stay in sleep-counting time, and the did-wake event wakes the actor after a sleep.
+- **Update (NOT-350):** a wait can end late by a share of its length: macOS coalesced a 16.5 ms wait to 24.75 ms in a latency tier 2 process, so render frames went every ~22.5 ms. The actor waits two thirds of the time left at a time and the last millisecond whole, which keeps deadlines within half a millisecond.
 - The core does not prevent App Nap. No App Nap was seen, even hidden for 10 minutes, and the wake check covers correctness anyway: a late timer can fire late, but never lost or out of order.
 
 ## Alternatives considered
