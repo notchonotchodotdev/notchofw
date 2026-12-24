@@ -7,10 +7,9 @@ on:
     paths: [website/**, spec.md, docs/**, README.md, package.json, bun.lock, .github/workflows/pages.yml]
   workflow_dispatch:
 
+# Least privilege: only the deploy job can publish or mint an OIDC token.
 permissions:
   contents: read
-  pages: write
-  id-token: write
 
 # One deployment at a time; a newer push waits rather than cancelling one mid-deploy.
 concurrency:
@@ -21,6 +20,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: read # configure-pages reads the site's settings.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -46,6 +48,9 @@ jobs:
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}

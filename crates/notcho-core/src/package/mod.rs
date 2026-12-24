@@ -102,6 +102,12 @@ pub trait PackageArchive {
     /// The archive's own size, in bytes.
     fn size(&self) -> u64;
 
+    /// At most how many entries [`Self::entries`] can list, known without listing them, so a
+    /// directory of a million records is refused before it is parsed; `None` if unknown.
+    fn most_entries(&self) -> Option<usize> {
+        None
+    }
+
     /// Every entry, in the archive's order.
     fn entries(&mut self) -> Result<Vec<Entry>, ArchiveError>;
 
@@ -184,6 +190,9 @@ impl From<ArchiveError> for PackageError {
 pub fn read_package(archive: &mut dyn PackageArchive) -> Result<Package, PackageError> {
     if archive.size() > MAX_COMPRESSED {
         return Err(PackageError::CompressedTooLarge);
+    }
+    if let Some(most) = archive.most_entries().filter(|&most| most > MAX_ENTRIES) {
+        return Err(PackageError::TooManyEntries(most));
     }
     let entries = archive.entries()?;
     if entries.len() > MAX_ENTRIES {

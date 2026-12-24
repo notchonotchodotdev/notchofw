@@ -27,7 +27,7 @@ function snapshot() {
 
 function checkKey(key: string) {
   if (key.length < 1 || key.length > MAX_KEY_LENGTH)
-    throw new RangeError(`A storage key must be 1 to ${MAX_KEY_LENGTH} characters; got ${key.length}.`);
+    throw new TypeError(`A storage key must be 1 to ${MAX_KEY_LENGTH} characters; got ${key.length}.`);
 }
 
 // The snapshot already has the write, so a later refusal from the core can only be reported.

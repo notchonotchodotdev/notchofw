@@ -6,6 +6,15 @@ import type { Context } from "./suites.ts";
 
 export const NOTICES_FILE = "THIRD_PARTY_NOTICES";
 
+/** The platforms the `notcho` binary and the app ship for (spec §18): a dependency only other platforms use isn't shipped. */
+export const SHIPPED_TARGETS = [
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+  "x86_64-pc-windows-msvc",
+  "x86_64-unknown-linux-gnu",
+  "aarch64-unknown-linux-gnu",
+];
+
 /** A third-party package that ships with Notcho. */
 export interface Package {
   name: string;
@@ -76,7 +85,10 @@ export function classifyLicence(expression: string): "ok" | "copyleft" | "invali
 
 // ---- Cargo -------------------------------------------------------------------
 
-/** Registry packages reached from the workspace through normal (shipped) dependencies, from `cargo metadata` output. */
+/**
+ * Registry packages reached from the workspace through normal (shipped) dependencies, from `cargo metadata` output.
+ * Proc macros, and what only they use, run at build time and aren't shipped.
+ */
 export function cargoPackages(metadataJson: string): Package[] {
   try {
     return walkCargo(parseJson(metadataJson) as CargoMetadata);
@@ -88,13 +100,22 @@ export function cargoPackages(metadataJson: string): Package[] {
 
 interface CargoMetadata {
   workspace_members: string[];
-  packages: { id: string; name: string; version: string; license: string | null; license_file: string | null; manifest_path: string }[];
+  packages: {
+    id: string;
+    name: string;
+    version: string;
+    license: string | null;
+    license_file: string | null;
+    manifest_path: string;
+    targets: { kind: string[] }[];
+  }[];
   resolve: { nodes: { id: string; deps: { pkg: string; dep_kinds: { kind: string | null }[] }[] }[] };
 }
 
 function walkCargo(meta: CargoMetadata): Package[] {
   const members = new Set(meta.workspace_members.values());
   const packages = new Map(meta.packages.map((p) => [p.id, p]));
+  const procMacros = new Set(meta.packages.filter((p) => p.targets.some((t) => t.kind.includes("proc-macro"))).map((p) => p.id));
   const deps = new Map(
     meta.resolve.nodes.map((node) => [node.id, node.deps.filter((d) => d.dep_kinds.some((k) => k.kind === null)).map((d) => d.pkg)]),
   );
@@ -102,7 +123,7 @@ function walkCargo(meta: CargoMetadata): Package[] {
   const queue = [...members];
   while (queue.length > 0) {
     for (const dep of deps.get(queue.pop() as string) as string[]) {
-      if (seen.has(dep) || members.has(dep)) continue;
+      if (seen.has(dep) || members.has(dep) || procMacros.has(dep)) continue;
       seen.add(dep);
       queue.push(dep);
     }
@@ -238,13 +259,18 @@ export function collectNotices(ctx: Context): { text: string; problems: string[]
   const problems: string[] = [];
   const packages: Package[] = [];
   if (ctx.ports.exists(`${ctx.root}/Cargo.toml`)) {
-    const result = ctx.ports.exec("cargo", ["metadata", "--format-version", "1", "--locked"], { cwd: ctx.root, capture: true });
-    if (result.code !== 0) problems.push(`cargo metadata failed (exit ${result.code})`);
-    else {
+    for (const target of SHIPPED_TARGETS) {
+      const args = ["metadata", "--format-version", "1", "--locked", "--filter-platform", target];
+      const result = ctx.ports.exec("cargo", args, { cwd: ctx.root, capture: true });
+      if (result.code !== 0) {
+        problems.push(`cargo metadata failed (exit ${result.code})`);
+        break;
+      }
       try {
         packages.push(...cargoPackages(result.stdout));
       } catch (error) {
         problems.push((error as NoticesError).message); // cargoPackages only throws NoticesError.
+        break;
       }
     }
   }
@@ -252,7 +278,8 @@ export function collectNotices(ctx: Context): { text: string; problems: string[]
   problems.push(...npm.problems);
   packages.push(...npm.packages);
 
-  for (const p of sortPackages(packages)) {
+  const unique = new Map(packages.map((p) => [`${p.source} ${p.name} ${p.version}`, p]));
+  for (const p of sortPackages([...unique.values()])) {
     const label = `${p.name} ${p.version} (${p.source})`;
     if (p.licence === undefined) {
       problems.push(`${label} has no licence field`);

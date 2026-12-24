@@ -162,6 +162,18 @@ describe("create-notcho-app (spec §18)", () => {
     expect(await create(["a".repeat(40)], fake().ports)).toBe(EXIT.ok);
   });
 
+  it("refuses a device name Windows reserves, which can't be a folder there", async () => {
+    for (const name of ["con", "prn", "aux", "nul", "com1", "com9", "lpt1", "lpt9"]) {
+      const { ports, err, files } = fake();
+      expect(await create([name], ports), name).toBe(EXIT.usage);
+      expect(err).toEqual([
+        `create-notcho-app: "${name}" can't name a plugin: Windows reserves it for a device; pick another, e.g. my-plugin.`,
+      ]);
+      expect(files.size).toBe(0);
+    }
+    for (const name of ["con-app", "com10", "lpt0", "console"]) expect(await create([name], fake().ports), name).toBe(EXIT.ok);
+  });
+
   it("creates the project in a path's last folder, with spaces in the path", async () => {
     const { ports, json, out } = fake();
     expect(await create([join("my work", "egg-2")], ports)).toBe(EXIT.ok);

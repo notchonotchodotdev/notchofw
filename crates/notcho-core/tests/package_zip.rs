@@ -333,3 +333,27 @@ fn a_file_that_fails_to_read_is_malformed() {
         ))
     );
 }
+
+// ---- the directory's size, bounded before it is parsed ------------------------------------------
+
+const RECORD: &[u8] = b"PK\x01\x02";
+
+#[test]
+fn the_zip_reader_bounds_its_entries_by_the_record_signatures_in_it() {
+    assert_eq!(ZipArchive::new(&package_with(&[])).most_entries(), Some(2));
+    assert_eq!(ZipArchive::new(b"").most_entries(), Some(0));
+    assert_eq!(MemoryArchive::default().most_entries(), None);
+}
+
+#[test]
+fn more_than_500_directory_records_are_refused_before_any_is_parsed() {
+    // Not even a zip: had its directory been parsed, this would read as malformed.
+    assert_eq!(
+        read(&RECORD.repeat(501)),
+        Err(PackageError::TooManyEntries(501))
+    );
+    assert!(matches!(
+        read(&RECORD.repeat(500)),
+        Err(PackageError::Malformed(_))
+    ));
+}

@@ -5,6 +5,9 @@ use std::io::{Cursor, Read};
 
 use super::{ArchiveError, Entry, EntryKind, PackageArchive};
 
+/// How a central directory record starts.
+const RECORD_SIGNATURE: &[u8] = b"PK\x01\x02";
+
 /// A zip archive in memory. Its directory is parsed only when first needed, after the caller
 /// could check [`PackageArchive::size`].
 pub struct ZipArchive<'a> {
@@ -29,6 +32,17 @@ impl<'a> ZipArchive<'a> {
 impl PackageArchive for ZipArchive<'_> {
     fn size(&self) -> u64 {
         self.bytes.len() as u64
+    }
+
+    /// How many central directory record signatures the bytes hold: each record the zip reader
+    /// parses must start with one, so no directory, whatever its end record claims, lists more.
+    fn most_entries(&self) -> Option<usize> {
+        Some(
+            self.bytes
+                .windows(RECORD_SIGNATURE.len())
+                .filter(|window| *window == RECORD_SIGNATURE)
+                .count(),
+        )
     }
 
     fn entries(&mut self) -> Result<Vec<Entry>, ArchiveError> {

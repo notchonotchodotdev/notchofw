@@ -35,7 +35,7 @@ const BODY_HEADERS: &[&str] = &[
     "content-location",
 ];
 
-/// Headers carrying credentials, dropped on a redirect to another host.
+/// Headers carrying credentials, dropped on a redirect to another origin.
 const CREDENTIAL_HEADERS: &[&str] = &["authorization", "cookie"];
 
 /// Which client carries a request.
@@ -138,12 +138,12 @@ pub(super) fn location(response: &HttpResponse) -> Option<&str> {
 
 /// The request a `status` redirect from `request` to `url` makes, as the Fetch standard has it:
 /// 301 and 302 turn a `POST` into a `GET`, 303 turns anything but `HEAD` into one, dropping the
-/// body; another host gets no credentials.
+/// body; another origin (scheme, host or port) gets no credentials.
 pub(super) fn redirected(request: &HttpRequest, status: u16, url: Url) -> HttpRequest {
     let method = &request.method;
     let is = |name: &str| method.eq_ignore_ascii_case(name);
     let to_get = (matches!(status, 301 | 302) && is("POST")) || (status == 303 && !is("HEAD"));
-    let cross_host = url.host_str() != request.url.host_str();
+    let cross_origin = url.origin() != request.url.origin();
     let mut next = request.clone();
     next.url = url;
     if to_get {
@@ -153,7 +153,7 @@ pub(super) fn redirected(request: &HttpRequest, status: u16, url: Url) -> HttpRe
     next.headers.retain(|(name, _)| {
         let name = name.to_ascii_lowercase();
         let body = to_get && BODY_HEADERS.contains(&name.as_str());
-        let credentials = cross_host && CREDENTIAL_HEADERS.contains(&name.as_str());
+        let credentials = cross_origin && CREDENTIAL_HEADERS.contains(&name.as_str());
         !(body || credentials)
     });
     next

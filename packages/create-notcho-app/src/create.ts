@@ -1,4 +1,5 @@
 import { basename, join, relative, resolve } from "node:path";
+import { WINDOWS_DEVICE_NAMES } from "../../../crates/notcho-protocol/generated/ts/protocol.ts";
 import type { Ports } from "./ports.ts";
 import { TEMPLATES, type TemplateName } from "./templates.ts";
 
@@ -35,6 +36,10 @@ export async function create(argv: readonly string[], ports: Ports): Promise<num
     ports.err(
       `${TITLE}: "${name}" can't name a plugin: use 1 to 40 lowercase letters, digits and single dashes, starting and ending with a letter or digit, e.g. my-plugin.`,
     );
+    return EXIT.usage;
+  }
+  if (WINDOWS_DEVICE_NAMES.includes(name)) {
+    ports.err(`${TITLE}: "${name}" can't name a plugin: Windows reserves it for a device; pick another, e.g. my-plugin.`);
     return EXIT.usage;
   }
   const folder = resolve(ports.cwd, args.path);

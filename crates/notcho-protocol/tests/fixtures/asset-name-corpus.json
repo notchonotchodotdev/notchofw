@@ -1,0 +1,48 @@
+{
+  "$comment": [
+    "The asset-name corpus (spec §12.1): one set of file names under assets/ that both the core's package reader (crates/notcho-core/tests/package.rs) and the CLI's notcho pack (packages/cli/test/asset-name-corpus.test.ts) must agree on.",
+    "`refuse`: names the core refuses as an unsafe path and pack leaves out. `accept`: image names both take."
+  ],
+  "refuse": [
+    "con.png",
+    "CON.png",
+    "Con.PNG",
+    "con",
+    "con .png",
+    "con\u3000.png",
+    "nul.tar.png",
+    "prn.png",
+    "aux.png",
+    "com1.png",
+    "COM9.gif",
+    "com¹.png",
+    "lpt1.jpeg",
+    "lpt³.webp",
+    "conin$.png",
+    "CONOUT$.png",
+    "a.png.",
+    "a.png ",
+    "a:b.png",
+    "a\\b.png",
+    "a\u0001.png",
+    "a\u007f.png",
+    ".",
+    ".."
+  ],
+  "accept": [
+    "a.png",
+    "console.png",
+    "com0.png",
+    "com10.png",
+    "lpt.png",
+    "conin.png",
+    "aux_.png",
+    "nul-1.gif",
+    "con\u200b.png",
+    "icon.webp",
+    "photo.JPG",
+    "a b.jpeg",
+    ".hidden.png",
+    "é.png"
+  ]
+}

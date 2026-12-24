@@ -80,6 +80,10 @@ fn refused_ipv6_ranges() {
         "fec0::1",
         "ff02::1",
         "ff0e::1",
+        // NAT64's local-use prefix (RFC 8215): a gateway on this network translates it.
+        "64:ff9b:1::1",
+        "64:ff9b:1:ffff:ffff:ffff:ffff:ffff",
+        "64:ff9b:1::101:101",
     ] {
         assert!(!is_public(ip(address)), "{address} should be refused");
     }
@@ -109,6 +113,9 @@ fn public_ipv6_is_allowed() {
         "::ffff:1.1.1.1",
         "64:ff9b::1.1.1.1",
         "64:ff9c::a00:1",
+        "64:ff9b:2::1",
+        "65:ff9b:1::1",
+        "64:ff9a:1::1",
     ] {
         assert!(is_public(ip(address)), "{address} should be allowed");
     }

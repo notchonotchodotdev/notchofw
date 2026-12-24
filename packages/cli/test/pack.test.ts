@@ -159,6 +159,24 @@ describe("notcho pack (spec §12.1, §18)", () => {
     expect(Object.keys(contents(fake))).toEqual(["notcho.json", "index.js", "index.js.map", "assets/ok.gif"]);
   });
 
+  it("leaves out assets/ whole when it is itself a symlink, which could reach anywhere", async () => {
+    const fake = project({ "assets/logo.png": PNG }, { assets: "symlink" });
+    const { code, out } = await pack(fake);
+    expect(code).toBe(EXIT.ok);
+    expect(out.slice(BUILT.length)).toEqual([
+      "assets: warning: not packed: a symlink",
+      "notcho pack: 0 errors, 1 warning",
+      `notcho pack: wrote ${PACKAGE} (3 files)`,
+    ]);
+    expect(Object.keys(contents(fake))).toEqual(["notcho.json", "index.js", "index.js.map"]);
+  });
+
+  it("packs assets/ when only something else in the project is a symlink", async () => {
+    const fake = project({ "assets/logo.png": PNG }, { shared: "symlink" });
+    expect((await pack(fake)).code).toBe(EXIT.ok);
+    expect(Object.keys(contents(fake))).toEqual(["notcho.json", "index.js", "index.js.map", "assets/logo.png"]);
+  });
+
   it.each([
     ["logo.png", undefined],
     ["logo.PNG", undefined],

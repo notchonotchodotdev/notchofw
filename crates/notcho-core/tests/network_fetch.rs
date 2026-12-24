@@ -1,5 +1,5 @@
 //! The `fetch` policy (spec §13.3): the permission check, `https:` and the manifest's hosts on the
-//! first request and every redirect, at most 5 redirects, credentials dropped across hosts, 30 s
+//! first request and every redirect, at most 5 redirects, credentials dropped across origins, 30 s
 //! in total, the forbidden headers, 4 requests per plugin at once, and aborts.
 
 use std::sync::{Arc, Mutex};
@@ -698,6 +698,28 @@ fn credentials_are_dropped_on_a_cross_host_redirect_only() {
         s.sent()[2].headers,
         [("x-other".to_owned(), "1".to_owned())]
     );
+}
+
+#[test]
+fn credentials_are_dropped_on_any_cross_origin_redirect_even_to_the_same_host() {
+    let mut request = get("https://api.example.com/");
+    request.headers = vec![("Authorization".into(), "Bearer t".into())];
+    let mut s = setup();
+    s.fetch(1, request).unwrap();
+    s.answer(
+        0,
+        Ok(redirect(302, "https://api.example.com:443/default-port")),
+    );
+    assert_eq!(
+        s.sent()[1].headers.len(),
+        1,
+        "the default port is the same origin"
+    );
+    s.answer(
+        1,
+        Ok(redirect(302, "https://api.example.com:8443/other-port")),
+    );
+    assert_eq!(s.sent()[2].headers, []);
 }
 
 #[test]

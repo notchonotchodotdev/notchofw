@@ -95,7 +95,9 @@ async function pack(project: string, ports: Ports): Promise<number> {
   for (const { name } of sorted(ports.list(inProject(project, OUT_DIR)))) {
     if (!FROM_DIST.includes(name)) warn(`${OUT_DIR}/${name}`, "a package holds only notcho.json, index.js and index.js.map from dist/");
   }
-  addAssets(project, ASSETS, ports, files, warn);
+  // Listing a symlinked assets/ would follow it out of the project.
+  if (ports.list(project).some(({ name, kind }) => name === ASSETS && kind === "symlink")) warn(ASSETS, "a symlink");
+  else addAssets(project, ASSETS, ports, files, warn);
 
   const errors = packageProblems(files, output);
   if (errors.length > 0) return report([...findings, ...errors], ports, TITLE);

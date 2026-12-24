@@ -45,8 +45,8 @@ describe("storage", () => {
     ["empty", ""],
     ["over 256 characters", "k".repeat(257)],
   ])("refuses a key that is %s", (_, key) => {
-    expect(() => storage.set(key, 1)).toThrow(new RangeError(`A storage key must be 1 to 256 characters; got ${key.length}.`));
-    expect(() => storage.delete(key)).toThrow(RangeError);
+    expect(() => storage.set(key, 1)).toThrow(new TypeError(`A storage key must be 1 to 256 characters; got ${key.length}.`));
+    expect(() => storage.delete(key)).toThrow(TypeError);
     expect(fake.calls).toEqual([]);
   });
 

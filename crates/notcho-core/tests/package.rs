@@ -520,3 +520,34 @@ fn every_error_says_what_is_wrong() {
     }
     assert_eq!(ArchiveError("why".to_owned()).to_string(), "why");
 }
+
+/// The asset-name corpus, shared with `notcho pack`: see its `$comment`.
+const ASSET_NAMES: &str =
+    include_str!("../../notcho-protocol/tests/fixtures/asset-name-corpus.json");
+
+#[test]
+fn asset_names_follow_the_corpus_shared_with_the_cli() {
+    let corpus: serde_json::Value = serde_json::from_str(ASSET_NAMES).expect("valid JSON");
+    let names = |list: &str| -> Vec<String> {
+        corpus[list]
+            .as_array()
+            .expect("a list")
+            .iter()
+            .map(|name| format!("assets/{}", name.as_str().expect("a name")))
+            .collect()
+    };
+    for name in names("refuse") {
+        assert_eq!(
+            read(archive_with(&[(&name, b"x")])),
+            unsafe_path(&name),
+            "{name:?}"
+        );
+    }
+    for name in names("accept") {
+        let package = read(archive_with(&[(&name, b"x")]));
+        assert!(
+            package.is_ok_and(|p| p.assets.contains_key(&name)),
+            "{name:?}"
+        );
+    }
+}

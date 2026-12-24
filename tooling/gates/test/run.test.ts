@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.ts";
 import type { Linter } from "../src/lint.ts";
-import { NOTICES_FILE, renderNotices } from "../src/notices.ts";
+import { NOTICES_FILE, renderNotices, SHIPPED_TARGETS } from "../src/notices.ts";
 import { runCheck, runCoverage, runFormat, runPreCommit, runTests } from "../src/run.ts";
 import type { Suite } from "../src/suites.ts";
 import { fakePorts } from "./fakes.ts";
@@ -196,7 +196,7 @@ describe("runCheck", () => {
     expect(fake.commandLines()).toEqual([
       "taplo fmt --check Cargo.toml",
       "taplo lint Cargo.toml",
-      "cargo metadata --format-version 1 --locked",
+      ...SHIPPED_TARGETS.map((target) => `cargo metadata --format-version 1 --locked --filter-platform ${target}`),
       "cargo fmt --all --check",
       "cargo clippy --workspace --all-targets --quiet -- -D warnings",
       "cargo clippy --workspace --all-targets --quiet --target-dir /repo/target/loom -- -D warnings",

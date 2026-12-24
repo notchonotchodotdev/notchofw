@@ -54,9 +54,12 @@ fn is_public_v4(address: Ipv4Addr) -> bool {
 
 fn is_public_v6(address: Ipv6Addr) -> bool {
     let site_local = address.segments()[0] & 0xffc0 == 0xfec0;
+    // NAT64's local-use prefix (RFC 8215), which a gateway on this network translates.
+    let local_nat64 = address.segments()[..3] == [0x64, 0xff9b, 1];
     !(address.is_unique_local()
         || address.is_unicast_link_local()
         || site_local
+        || local_nat64
         || address.is_multicast())
 }
 

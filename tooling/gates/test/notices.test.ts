@@ -9,6 +9,7 @@ import {
   npmPackages,
   type Package,
   renderNotices,
+  SHIPPED_TARGETS,
 } from "../src/notices.ts";
 import { fakePorts } from "./fakes.ts";
 
@@ -74,7 +75,7 @@ describe("classifyLicence", () => {
 /** cargo metadata output: `deps` maps a package to [dependency, kind] pairs, kind null for a normal dependency. */
 function metadata(
   members: string[],
-  packages: Record<string, { license?: string | null; license_file?: string | null }>,
+  packages: Record<string, { license?: string | null; license_file?: string | null; kinds?: string[][] }>,
   deps: Record<string, [string, string | null][]>,
 ) {
   const id = (name: string) => (members.includes(name) ? `path+file:///repo/crates/${name}#0.0.0` : `registry+x#${name}@1.0.0`);
@@ -87,6 +88,7 @@ function metadata(
       license: p.license ?? null,
       license_file: p.license_file ?? null,
       manifest_path: `/reg/${name}/Cargo.toml`,
+      targets: (p.kinds ?? [["lib"]]).map((kind) => ({ kind })),
       source: members.includes(name) ? null : "registry+https://github.com/rust-lang/crates.io-index",
     })),
     resolve: {
@@ -118,6 +120,31 @@ describe("cargoPackages", () => {
       { name: "itoa", version: "1.0.0", licence: "MIT", dir: "/reg/itoa", source: "crates.io" },
       { name: "serde", version: "1.0.0", licence: "MIT OR Apache-2.0", dir: "/reg/serde", source: "crates.io" },
     ]);
+  });
+
+  it("skips proc macros and what only they use: they run at build time and aren't shipped", () => {
+    const meta = metadata(
+      ["core"],
+      {
+        core: {},
+        derive: { kinds: [["proc-macro"], ["test"]] },
+        syn: { license: "MIT" },
+        shared: { license: "MIT" },
+        serde: { license: "MIT" },
+      },
+      {
+        core: [
+          ["derive", null],
+          ["serde", null],
+        ],
+        derive: [
+          ["syn", null],
+          ["shared", null],
+        ],
+        serde: [["shared", null]],
+      },
+    );
+    expect(cargoPackages(meta).map((p) => p.name)).toEqual(["serde", "shared"]);
   });
 
   it("keeps a dependency that is both normal and dev", () => {
@@ -355,10 +382,36 @@ describe("collectNotices", () => {
     return { fake, ctx: { root, config: { ...config, ...extra }, ports: fake.ports } };
   };
 
-  it("runs cargo metadata, captured, with the lockfile enforced", () => {
+  it("runs cargo metadata, captured, with the lockfile enforced, for each platform Notcho ships on", () => {
     const { fake, ctx: c } = ctx("MIT");
     expect(collectNotices(c).problems).toEqual([]);
-    expect(fake.calls).toEqual([{ command: "cargo", args: ["metadata", "--format-version", "1", "--locked"], cwd: root, capture: true }]);
+    expect(SHIPPED_TARGETS).toEqual([
+      "aarch64-apple-darwin",
+      "x86_64-apple-darwin",
+      "x86_64-pc-windows-msvc",
+      "x86_64-unknown-linux-gnu",
+      "aarch64-unknown-linux-gnu",
+    ]);
+    expect(fake.calls).toEqual(
+      SHIPPED_TARGETS.map((target) => ({
+        command: "cargo",
+        args: ["metadata", "--format-version", "1", "--locked", "--filter-platform", target],
+        cwd: root,
+        capture: true,
+      })),
+    );
+  });
+
+  it("lists a package once and checks it once, whichever platforms bring it in", () => {
+    const fake = fakePorts({ files: { [`${root}/Cargo.toml`]: "" } });
+    fake.on((call) => call.args.includes("x86_64-pc-windows-msvc"), {
+      code: 0,
+      stdout: metadata(["core"], { core: {}, win: {} }, { core: [["win", null]] }),
+    });
+    fake.on(() => true, { code: 0, stdout: metadata(["core"], { core: {}, dep: {} }, { core: [["dep", null]] }) });
+    const { text, problems } = collectNotices({ root, config, ports: fake.ports });
+    expect(problems).toEqual(["dep 1.0.0 (crates.io) has no licence field", "win 1.0.0 (crates.io) has no licence field"]);
+    expect(text.match(/^(dep|win) 1\.0\.0/gm)).toEqual(["dep 1.0.0", "win 1.0.0"]);
   });
 
   it("fails a dependency with no licence", () => {
@@ -380,9 +433,11 @@ describe("collectNotices", () => {
     const fake = fakePorts({ files: { [`${root}/Cargo.toml`]: "" } });
     fake.on(() => true, { code: 101, stdout: "" });
     expect(collectNotices({ root, config, ports: fake.ports }).problems).toEqual(["cargo metadata failed (exit 101)"]);
+    expect(fake.calls).toHaveLength(1);
     const garbage = fakePorts({ files: { [`${root}/Cargo.toml`]: "" } });
     garbage.on(() => true, { code: 0, stdout: "{" });
     expect(collectNotices({ root, config, ports: garbage.ports }).problems).toEqual(["cargo metadata output is malformed"]);
+    expect(garbage.calls).toHaveLength(1);
   });
 
   it("checks npm packages' licences too", () => {
