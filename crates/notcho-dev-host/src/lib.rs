@@ -43,6 +43,7 @@ use notcho_protocol::manifest::Manifest;
 use notcho_protocol::state::PublicState;
 use notcho_protocol::wire::{
     Envelope, Incoming, MessageType, PROTOCOL_VERSIONS, PluginLoaded, PluginUnloaded, WireError,
+    request_id,
 };
 use serde_json::{Value as Json, json};
 
@@ -434,7 +435,7 @@ fn read(line: &str) -> Result<Option<Load>, String> {
             let why = format!("the dev host takes only `dev.load`, not `{kind}`");
             return Err(refused(&WireError::InvalidPayload(why), None));
         }
-        Err(error) => return Err(refused(&error, None)),
+        Err(error) => return Err(refused(&error, request_id(line))),
     };
     // `dev.load` needs an id, so `Envelope::parse` has checked there is one.
     let id = envelope.id.unwrap_or_default();

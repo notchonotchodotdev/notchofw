@@ -215,6 +215,14 @@ fn unknown_message_types_are_logged_and_ignored() {
 }
 
 #[test]
+fn a_request_of_a_type_it_does_not_know_is_answered_with_an_error() {
+    let ran = run(&[json!({ "v": 1, "id": "8", "type": "from.the.future", "payload": {} })]);
+    assert_eq!(ran.types(), ["error"]);
+    assert_eq!(ran.out[0]["payload"]["code"], "unknown-type");
+    assert_eq!(ran.out[0]["payload"]["requestId"], "8");
+}
+
+#[test]
 fn messages_a_test_host_only_sends_are_refused() {
     let ran = run(&[json!({ "v": 1, "type": "render.frame", "payload": {} })]);
     assert_eq!(ran.out[0]["payload"]["code"], "invalid-payload");

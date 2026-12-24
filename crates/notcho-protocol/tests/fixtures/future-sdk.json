@@ -20,7 +20,7 @@
     {
       "name": "an unknown request type, with an id",
       "message": { "v": 1, "id": "r1", "type": "dev.profile", "payload": {} },
-      "expect": "ignored"
+      "expect": { "error": "unknown-type" }
     },
     {
       "name": "a host event from a newer host",

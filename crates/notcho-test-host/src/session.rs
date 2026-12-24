@@ -36,7 +36,7 @@ use notcho_protocol::state::PublicState;
 use notcho_protocol::tree::Mode;
 use notcho_protocol::wire::{
     Envelope, Hello, Incoming, MessageType, PROTOCOL_VERSIONS, PluginError, PluginLoaded,
-    PluginLog, WireError, host_event, negotiate,
+    PluginLog, WireError, host_event, negotiate, request_id,
 };
 use notcho_sandbox::{JobError, Outbound, ScriptEngine};
 use serde::Deserialize;
@@ -300,12 +300,13 @@ impl<W: Write, L: Write> Session<W, L> {
 
     /// Handles one line; an error that closes the connection is sent, then returned.
     fn line(&mut self, line: Result<String, String>) -> Result<(), WireError> {
-        let parsed =
-            line.map_err(WireError::Malformed)
-                .and_then(|line| match line.trim_end_matches('\r') {
-                    "" => Ok(None),
-                    text => Envelope::parse(text).map(Some),
-                });
+        let parsed = line
+            .as_deref()
+            .map_err(|why| WireError::Malformed(why.to_owned()))
+            .and_then(|line| match line.trim_end_matches('\r') {
+                "" => Ok(None),
+                text => Envelope::parse(text).map(Some),
+            });
         let envelope = match parsed {
             Ok(Some(Incoming::Message(envelope))) => envelope,
             Ok(Some(Incoming::Ignored(kind))) => {
@@ -314,7 +315,8 @@ impl<W: Write, L: Write> Session<W, L> {
             }
             Ok(None) => return Ok(()),
             Err(error) => {
-                self.out.error(&error, None);
+                let id = line.as_deref().ok().and_then(request_id);
+                self.out.error(&error, id.as_deref());
                 return if error.closes_connection() {
                     Err(error)
                 } else {

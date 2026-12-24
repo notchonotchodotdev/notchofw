@@ -111,6 +111,11 @@ fn unknown_and_unserved_messages_are_logged_and_ignored() {
         inbound.receive(r#"{"v":1,"id":"1","type":"test.grant","payload":null}"#),
         Answer::None
     );
+    // A request of a type it doesn't know is answered, so the sender doesn't wait for its timeout.
+    let answer = inbound.receive(r#"{"v":1,"id":"2","type":"party","payload":null}"#);
+    let answer = reply(answer);
+    assert_eq!(answer["payload"]["code"], "unknown-type");
+    assert_eq!(answer["payload"]["requestId"], "2");
     assert!(events.lock().unwrap().is_empty());
     let messages: Vec<_> = log.records().into_iter().map(|r| r.message).collect();
     assert_eq!(

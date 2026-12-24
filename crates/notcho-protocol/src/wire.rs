@@ -27,6 +27,9 @@ pub enum WireError {
     MissingId(String),
     /// A known message type whose payload doesn't have its shape.
     InvalidPayload(String),
+    /// A request (it has an `id`) of a type this version doesn't know: answered, so a newer peer
+    /// doesn't wait for its timeout.
+    UnknownType(String),
 }
 
 impl WireError {
@@ -45,6 +48,7 @@ impl WireError {
             Self::UnsupportedVersion(_) => "unsupported-version",
             Self::MissingId(_) => "missing-id",
             Self::InvalidPayload(_) => "invalid-payload",
+            Self::UnknownType(_) => "unknown-type",
         }
     }
 
@@ -73,6 +77,7 @@ impl fmt::Display for WireError {
             Self::UnsupportedVersion(v) => write!(f, "envelope version {v} is not supported"),
             Self::MissingId(kind) => write!(f, "a `{kind}` request needs an `id`"),
             Self::InvalidPayload(why) => write!(f, "invalid payload: {why}"),
+            Self::UnknownType(kind) => write!(f, "unknown message type `{kind}`"),
         }
     }
 }
@@ -186,7 +191,7 @@ pub struct Envelope {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Incoming {
     Message(Envelope),
-    /// A type this version doesn't know: log it and carry on.
+    /// A type this version doesn't know, sent without an `id`: log it and carry on.
     Ignored(String),
 }
 
@@ -216,7 +221,10 @@ impl Envelope {
             return Err(WireError::UnsupportedVersion(v));
         }
         let Some(kind) = MessageType::from_name(&name) else {
-            return Ok(Incoming::Ignored(name));
+            return match id {
+                Some(_) => Err(WireError::UnknownType(name)),
+                None => Ok(Incoming::Ignored(name)),
+            };
         };
         if kind.needs_id() && id.is_none() {
             return Err(WireError::MissingId(name));

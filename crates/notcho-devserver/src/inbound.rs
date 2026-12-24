@@ -7,6 +7,7 @@ use notcho_core::log::{Level, Logger, Record};
 use notcho_protocol::event::HostEvent;
 use notcho_protocol::wire::{
     Envelope, Hello, Incoming, MessageType, PROTOCOL_VERSIONS, WireError, host_event, negotiate,
+    request_id,
 };
 use serde_json::Value as Json;
 
@@ -57,7 +58,7 @@ impl Inbound {
                 self.ignore(&format!("ignored a `{kind}` message: unknown type"));
                 return Answer::None;
             }
-            Err(error) => return answer(&error, None),
+            Err(error) => return answer(&error, request_id(text).as_deref()),
         };
         let id = envelope.id.clone();
         match self.message(envelope) {

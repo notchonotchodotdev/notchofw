@@ -114,6 +114,16 @@ fn an_unknown_type_is_ignored() {
 }
 
 #[test]
+fn an_unknown_request_type_is_refused_so_it_can_be_answered() {
+    let e = parse(&json!({ "v": 1, "id": "r1", "type": "dev.profile", "payload": {} }).to_string())
+        .unwrap_err();
+    assert_eq!(e, WireError::UnknownType("dev.profile".into()));
+    assert!(!e.closes_connection());
+    assert_eq!(e.code(), "unknown-type");
+    assert_eq!(e.to_string(), "unknown message type `dev.profile`");
+}
+
+#[test]
 fn malformed_json_closes_the_connection() {
     for bad in ["", "{", "not json", r#"{"v":1,"type":"hello""#] {
         let e = parse(bad).unwrap_err();

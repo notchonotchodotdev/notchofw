@@ -583,7 +583,7 @@ fn a_load_a_newer_notcho_needs_names_the_engines_mismatch_before_an_unknown_valu
 }
 
 #[test]
-fn hello_is_answered_and_unknown_messages_are_ignored() {
+fn hello_is_answered_unknown_requests_too_and_other_unknowns_ignored() {
     let running = start();
     let mut socket = running.connect();
     socket
@@ -595,6 +595,14 @@ fn hello_is_answered_and_unknown_messages_are_ignored() {
         ))
         .unwrap();
     socket.send(Message::Ping(vec![].into())).unwrap();
+    socket
+        .send(send(
+            json!({ "v": 1, "id": "5", "type": "dev.profile", "payload": null }),
+        ))
+        .unwrap();
+    let unknown = read(&mut socket);
+    assert_eq!(unknown["payload"]["code"], "unknown-type");
+    assert_eq!(unknown["payload"]["requestId"], "5");
     socket
         .send(send(
             json!({ "v": 1, "type": "hello", "payload": { "versions": [1, 2] } }),
