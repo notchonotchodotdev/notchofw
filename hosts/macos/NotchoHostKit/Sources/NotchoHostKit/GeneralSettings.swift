@@ -1,0 +1,142 @@
+import Foundation
+import Observation
+
+/// The `display` setting (spec §15.6): where the notch is shown.
+public enum DisplayChoice: Sendable, Hashable, Decodable {
+    case builtIn
+    case main
+    case all
+    /// A display by its UUID.
+    case id(String)
+
+    public init(from decoder: any Decoder) throws {
+        let value = try decoder.singleValueContainer()
+        if let named = try? value.decode(String.self) {
+            switch named {
+            case "builtIn": self = .builtIn
+            case "main": self = .main
+            case "all": self = .all
+            default: throw DecodingError.dataCorruptedError(in: value, debugDescription: "unknown display \(named)")
+            }
+        } else {
+            self = .id(try value.decode(Named.self).id)
+        }
+    }
+
+    private struct Named: Decodable {
+        let id: String
+    }
+
+    /// As the settings file stores it.
+    public var json: String {
+        switch self {
+        case .builtIn: #""builtIn""#
+        case .main: #""main""#
+        case .all: #""all""#
+        // A string encodes: it can't fail.
+        case .id(let id): #"{"id":\#(String(decoding: try! JSONEncoder().encode(id), as: UTF8.self))}"#
+        }
+    }
+
+    /// What Settings offers: the named choices, each connected display, and the current choice
+    /// when it names a display that isn't connected, so it still shows.
+    public static func options(connected: [String], current: DisplayChoice) -> [DisplayChoice] {
+        let options = [.builtIn, .main, .all] + connected.map(DisplayChoice.id)
+        return options.contains(current) ? options : options + [current]
+    }
+}
+
+/// `SMAppService`'s status of the app as a login item.
+public enum LoginItemStatus: Sendable {
+    case enabled
+    case notRegistered
+    case requiresApproval
+    case notFound
+}
+
+/// The app as a login item (`SMAppService.mainApp`): an AppKit adapter.
+@MainActor
+public protocol LoginItem: AnyObject {
+    var status: LoginItemStatus { get }
+    func register() throws
+    func unregister() throws
+}
+
+/// Settings → General (spec §15.6): shows the settings the core reports and sends each change to
+/// the core, which applies it live; launch at login is the system's, shown as it actually is.
+@MainActor
+@Observable
+public final class GeneralSettingsModel {
+    /// The compact widths the core takes, in points.
+    public static let compactWidths = 24.0...120.0
+
+    /// The settings the core reported last.
+    public var settings = HostSettings.defaults
+    /// Why the hotkey recorded last wasn't used.
+    public private(set) var hotkeyProblem: String?
+    public private(set) var loginStatus: LoginItemStatus
+    private var loginError: String?
+
+    @ObservationIgnored private let login: any LoginItem
+    @ObservationIgnored private let conflict: @MainActor (Hotkey) -> HotkeyConflict?
+    @ObservationIgnored private let run: @MainActor (CoreCommand) -> Void
+
+    /// `conflict` checks a recorded hotkey (`Hotkeys.conflict`); `run` sends a change to the core.
+    public init(
+        login: any LoginItem, conflict: @escaping @MainActor (Hotkey) -> HotkeyConflict?,
+        run: @escaping @MainActor (CoreCommand) -> Void
+    ) {
+        (self.login, self.conflict, self.run) = (login, conflict, run)
+        loginStatus = login.status
+    }
+
+    public func setDisplay(_ choice: DisplayChoice) { set("display", choice.json) }
+
+    /// Out of range (`compactWidths`) is not sent: the core would refuse it.
+    public func setCompactWidth(_ width: Double) {
+        guard Self.compactWidths.contains(width) else { return }
+        set("compactWidth", "\(width)")
+    }
+
+    public func setHidesInFullScreen(_ on: Bool) { set("hideInFullScreen", "\(on)") }
+
+    public func setHidesFromSharing(_ on: Bool) { set("hideFromSharing", "\(on)") }
+
+    /// The hotkey recorder's key press: sent as the hotkey unless it can't be one or conflicts.
+    public func record(keyCode: UInt32, modifiers: KeyModifiers) {
+        guard let hotkey = Hotkey(keyCode: keyCode, modifiers: modifiers) else {
+            hotkeyProblem = "That key can't be a hotkey: use a letter, a digit or F1–F20."
+            return
+        }
+        hotkeyProblem = conflict(hotkey).map { $0.message(hotkey) }
+        if hotkeyProblem == nil { set("hotkey", hotkey.settingJSON) }
+    }
+
+    /// On only when the system will launch the app at login.
+    public var launchesAtLogin: Bool { loginStatus == .enabled }
+
+    /// Why launch at login isn't as the user set it, if it isn't.
+    public var loginNote: String? {
+        if let loginError { return loginError }
+        return switch loginStatus {
+        case .requiresApproval: "Allow Notcho in System Settings → General → Login Items to launch it at login."
+        case .notFound: "Launch at login needs Notcho in the Applications folder."
+        case .enabled, .notRegistered: nil
+        }
+    }
+
+    public func setLaunchAtLogin(_ on: Bool) {
+        do {
+            try on ? login.register() : login.unregister()
+            loginError = nil
+        } catch {
+            loginError = "Launch at login couldn't be changed: \(error.localizedDescription)"
+        }
+        refreshLogin()
+    }
+
+    /// Reads the status again: the user can change it in System Settings at any time.
+    public func refreshLogin() { loginStatus = login.status }
+
+    private func set(_ key: String, _ value: String) { run(.setSetting(key: key, value: value)) }
+}

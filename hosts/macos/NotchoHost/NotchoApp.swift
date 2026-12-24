@@ -21,6 +21,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var system: SystemMonitor?
     private var hotkeys: Hotkeys?
     private var menu: StatusMenu?
+    private var settingsWindow: SettingsWindow?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -84,7 +85,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             logger: log,
             settings: SettingsPort(log: log, applier: settings))
         link.connect(core)
-        menu = makeMenu(core: core, settings: settings)
+        makeShell(core: core, settings: settings, hotkeys: hotkeys)
         observeAppearance { link.send($0) }
         let system = SystemMonitor(readings: SystemReader(), ownPID: getpid()) { link.send($0) }
         observeSystem(system, panels: panels, mouse: mouse)
@@ -94,19 +95,27 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return core
     }
 
-    /// The menu bar item; a command the core refuses is told to the user.
-    private func makeMenu(core: Core, settings: HostSettingsApplier) -> StatusMenu {
-        let failed = { (error: any Error) in UserNotices().post(NoticeText(level: .error, plugin: nil, message: "\(error)")) }
+    /// The menu bar item and the Settings window; a command the core refuses is told to the user.
+    private func makeShell(core: Core, settings: HostSettingsApplier, hotkeys: Hotkeys) {
+        let failed: @MainActor (any Error) -> Void = { error in
+            UserNotices().post(NoticeText(level: .error, plugin: nil, message: "\(error)"))
+        }
+        let run: @MainActor (CoreCommand) -> Void = { command in
+            do { try core.run(command) } catch { failed(error) }
+        }
+        let general = GeneralSettingsModel(login: LoginItems(), conflict: { hotkeys.conflict($0) }, run: run)
+        let window = SettingsWindow(general: general)
         let menu = StatusMenu(
-            run: { command in
-                do { try core.run(command) } catch { failed(error) }
-            },
+            run: run,
             install: { url in
                 do { try core.install(path: url.path) } catch { failed(error) }
             },
-            openSettings: {})
-        settings.reported = { [weak menu] in menu?.settings = $0 }
-        return menu
+            openSettings: { window.show() })
+        settings.reported = { [weak menu] in
+            menu?.settings = $0
+            general.settings = $0
+        }
+        (self.menu, settingsWindow) = (menu, window)
     }
 
     func applicationWillTerminate(_ notification: Notification) {

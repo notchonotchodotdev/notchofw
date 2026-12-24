@@ -43,6 +43,12 @@ public struct Hotkey: Sendable, Equatable, CustomStringConvertible {
         self.init(key: wire.key.uppercased(), modifiers: modifiers)
     }
 
+    /// The key the user pressed in the hotkey recorder; `nil` for one that can't be a hotkey.
+    public init?(keyCode: UInt32, modifiers: KeyModifiers) {
+        guard let key = Self.keyCodes.first(where: { $0.value == keyCode })?.key else { return nil }
+        self.init(key: key, modifiers: modifiers)
+    }
+
     private init?(key: String, modifiers: KeyModifiers) {
         guard let keyCode = Self.keyCodes[key] else { return nil }
         (self.key, self.keyCode, self.modifiers) = (key, keyCode, modifiers)
@@ -59,6 +65,13 @@ public struct Hotkey: Sendable, Equatable, CustomStringConvertible {
     public var description: String {
         let symbols: [(KeyModifiers, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
         return symbols.filter { modifiers.contains($0.0) }.map(\.1).joined() + key
+    }
+
+    /// The `hotkey` setting's JSON, modifiers in the order macOS shows them.
+    public var settingJSON: String {
+        let names: [(KeyModifiers, String)] = [(.control, "control"), (.option, "option"), (.shift, "shift"), (.command, "command")]
+        let modifiers = names.filter { self.modifiers.contains($0.0) }.map { #""\#($0.1)""# }.joined(separator: ",")
+        return #"{"key":"\#(key)","modifiers":[\#(modifiers)]}"#
     }
 
     /// Positions on the ANSI keyboard (Carbon's `kVK_ANSI_*` and `kVK_F*`).
@@ -169,12 +182,18 @@ public final class Hotkeys {
         registrar.unregister()
         current = nil
         guard let hotkey else { return .cleared }
-        guard hotkey.isAllowed else { return .conflict(.notAllowed) }
-        guard !registrar.systemShortcuts().contains(where: { $0.takes(hotkey) }) else { return .conflict(.system) }
+        if let conflict = conflict(hotkey) { return .conflict(conflict) }
         let status = registrar.register(hotkey)
         guard status == 0 else { return .conflict(.registration(status: status)) }
         current = hotkey
         return .registered
+    }
+
+    /// Why `hotkey` can't be registered, as far as is known before registering it: settings'
+    /// rules, then the system's shortcuts.
+    public func conflict(_ hotkey: Hotkey) -> HotkeyConflict? {
+        guard hotkey.isAllowed else { return .notAllowed }
+        return registrar.systemShortcuts().contains(where: { $0.takes(hotkey) }) ? .system : nil
     }
 
     /// Carbon's `kEventHotKeyPressed`.

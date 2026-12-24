@@ -167,3 +167,24 @@ private func hotkeys(display: String? = "A") -> (Hotkeys, Registrar) {
         HotkeyConflict.registration(status: -9878).message(.standard)
             == "The hotkey ⌃⌥N couldn't be registered (error -9878). Choose another in Settings.")
 }
+
+@MainActor
+@Test func aHotkeysConflictIsCheckedWithoutRegisteringIt() throws {
+    let registrar = ConflictProbe()
+    let hotkeys = Hotkeys(registrar: registrar, display: { nil }, send: { _ in })
+    #expect(hotkeys.conflict(try #require(Hotkey(setting: #"{"key":"N","modifiers":["shift"]}"#))) == .notAllowed)
+    #expect(hotkeys.conflict(try #require(Hotkey(setting: #"{"key":"N","modifiers":["command"]}"#))) == .system)
+    #expect(hotkeys.conflict(.standard) == nil)
+    #expect(registrar.registered == 0)
+}
+
+@MainActor
+private final class ConflictProbe: HotkeyRegistering {
+    var registered = 0
+    func systemShortcuts() -> [SystemShortcut] { [SystemShortcut(keyCode: 0x2D, modifiers: KeyModifiers.command.rawValue, enabled: true)] }
+    func register(_ hotkey: Hotkey) -> Int32 {
+        registered += 1
+        return 0
+    }
+    func unregister() {}
+}

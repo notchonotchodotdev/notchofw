@@ -7,6 +7,12 @@ public struct HostSettings: Sendable, Equatable {
     public let hotkey: Hotkey?
     /// The `hideFromSharing` setting: off when missing.
     public let hidesFromSharing: Bool
+    /// The `display` setting: the built-in display when missing.
+    public let display: DisplayChoice
+    /// The `compactWidth` setting, in points: 120 when missing.
+    public let compactWidth: Double
+    /// The `hideInFullScreen` setting: on when missing (ADR 0003).
+    public let hidesInFullScreen: Bool
     /// The `developerConnection` setting (spec §13.4): off when missing.
     public let developerConnection: Bool
 
@@ -16,12 +22,21 @@ public struct HostSettings: Sendable, Equatable {
         hotkey = wire.hotkey.flatMap(Hotkey.init(wire:))
         hidesFromSharing = wire.hideFromSharing ?? false
         developerConnection = wire.developerConnection ?? false
+        display = wire.display ?? .builtIn
+        compactWidth = wire.compactWidth ?? 120
+        hidesInFullScreen = wire.hideInFullScreen ?? true
     }
+
+    /// Every setting at its default, until the core reports them.
+    public static let defaults = HostSettings(json: "{}")!
 
     private struct Wire: Decodable {
         let hotkey: Hotkey.Wire?
         let hideFromSharing: Bool?
         let developerConnection: Bool?
+        let display: DisplayChoice?
+        let compactWidth: Double?
+        let hideInFullScreen: Bool?
     }
 }
 
