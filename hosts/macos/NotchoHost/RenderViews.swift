@@ -37,7 +37,9 @@ struct SlotsView: View {
         if let tree {
             NodeView(node: tree)
                 .environment(\.revision, content.revisions[slot] ?? 0)
-                .environment(\.plugin, content.plugins[slot])
+                .environment(\.plugin, content.owners[slot]?.plugin)
+                // A plugin's new run draws its slot afresh: controls drop the old run's state.
+                .id(content.owners[slot])
                 .environment(\.layoutDirection, rightToLeft(language: Locale.preferredLanguages.first) ? .rightToLeft : .leftToRight)
         }
     }

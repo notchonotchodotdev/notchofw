@@ -227,8 +227,8 @@ private func texts(_ content: PanelContent) -> [String?] {
     #expect(host.fills.isEmpty)
 }
 
-/// Controls' events carry the revision of the frame their tree came from (spec §10.3), and the same
-/// tree in a newer frame redraws, so a control reconciles with it (§10.5).
+/// Controls' events carry their plugin's latest revision (spec §10.3), and the same tree in a newer
+/// frame redraws, so a control reconciles with it (§10.5) even when only another slot changed.
 @MainActor @Test func eachSlotCarriesTheRevisionOfItsTreesFrame() {
     let (panels, host, _) = panels()
     panels.present(render("a", seq: 1, "\"compactLeading\":\(text("L")),\"expanded\":\(text("A"))"))
@@ -236,7 +236,9 @@ private func texts(_ content: PanelContent) -> [String?] {
     panels.present(render("b", seq: 3, "\"expanded\":\(text("B"))"))
     panels.present(
         state("B", "expanded", seq: 4, frame: CGRect(x: 573, y: 0, width: 366, height: 32), visible: #"{"compact":"a","page":"b"}"#))
-    #expect(host.fills.last?.1.revisions == [.compactLeading: 1, .compactTrailing: 2, .expanded: 3])
+    #expect(
+        host.fills.last?.1.revisions == [.compactLeading: 2, .compactTrailing: 2, .expanded: 3],
+        "one revision per plugin, its latest, on all its slots, as the simulator stamps it")
     panels.present(render("b", seq: 5, "\"expanded\":\(text("B"))"))
     #expect(host.fills.count == 2, "the same tree in a newer frame is drawn again")
     #expect(host.fills.last?.1.revisions[.expanded] == 5)
@@ -249,7 +251,9 @@ private func texts(_ content: PanelContent) -> [String?] {
     panels.present(render("b", seq: 2, "\"expanded\":\(text("B"))"))
     panels.present(
         state("B", "expanded", seq: 3, frame: CGRect(x: 573, y: 0, width: 366, height: 32), visible: #"{"compact":"a","page":"b"}"#))
-    #expect(host.fills.last?.1.plugins == [.compactLeading: "a", .expanded: "b"], "a slot with no tree names none")
+    #expect(
+        host.fills.last?.1.owners == [.compactLeading: SlotOwner(plugin: "a", run: 0), .expanded: SlotOwner(plugin: "b", run: 0)],
+        "a slot with no tree names none")
 }
 
 /// Every render frame marks its images shown, as the core's cache does when it loads them, so the
@@ -264,4 +268,22 @@ private func texts(_ content: PanelContent) -> [String?] {
     images.put(pixel, plugin: "a", src: "z")
     #expect(images.image(plugin: "a", src: "x") != nil)
     #expect(images.image(plugin: "a", src: "y") == nil)
+}
+
+/// A plugin's revisions only grow within a run; one not above the last is a new run (a reload, a
+/// restart): its trees replace the old run's, its slots are drawn afresh (controls lose the old run's
+/// state) and the old run's images go.
+@MainActor @Test func aRevisionNotAboveTheLastStartsANewRun() {
+    let images = ImageStore()
+    images.put(ImageStore.pixels(width: 1, height: 1, rgba: Data([0, 0, 0, 0]))!, plugin: "a", src: "x")
+    let (panels, host, _) = panels(images: images)
+    panels.present(
+        state("B", "expanded", seq: 1, frame: CGRect(x: 573, y: 0, width: 366, height: 32), visible: #"{"compact":"a","page":"a"}"#))
+    panels.present(render("a", seq: 2, "\"compactLeading\":\(text("L")),\"expanded\":\(text("A"))"))
+    #expect(host.fills.last?.1.owners[.expanded] == SlotOwner(plugin: "a", run: 0))
+    panels.present(Frame(render: #"{"seq":3,"plugin":"a","revision":1,"slots":{"expanded":\#(text("A"))}}"#)!)
+    #expect(texts(host.fills.last!.1) == [nil, nil, "A"], "the old run's compact tree is gone")
+    #expect(host.fills.last?.1.owners == [.expanded: SlotOwner(plugin: "a", run: 1)])
+    #expect(host.fills.last?.1.revisions[.expanded] == 1)
+    #expect(images.image(plugin: "a", src: "x") == nil)
 }

@@ -16,18 +16,29 @@ public struct PanelContent: Sendable, Equatable {
     public var compactLeading: RenderNode?
     public var compactTrailing: RenderNode?
     public var expanded: RenderNode?
-    /// The revision of the render frame each tree came from, which its controls' events carry
+    /// The latest revision of the plugin each tree is of, which its controls' events carry
     /// (spec §10.3).
     public var revisions: [Slot: UInt64]
-    /// The plugin each slot's tree is of, for the slots that have one, whose images its `Image`s draw (spec §10.5).
-    public var plugins: [Slot: String]
+    /// Whose tree each slot draws, for the slots that have one: its images are the plugin's
+    /// (spec §10.5), and a new run draws the slot afresh.
+    public var owners: [Slot: SlotOwner]
 
     public init(
         compactLeading: RenderNode? = nil, compactTrailing: RenderNode? = nil, expanded: RenderNode? = nil, revisions: [Slot: UInt64] = [:],
-        plugins: [Slot: String] = [:]
+        owners: [Slot: SlotOwner] = [:]
     ) {
         (self.compactLeading, self.compactTrailing, self.expanded) = (compactLeading, compactTrailing, expanded)
-        (self.revisions, self.plugins) = (revisions, plugins)
+        (self.revisions, self.owners) = (revisions, owners)
+    }
+}
+
+/// The plugin a slot's tree is of, and which of its runs (each load counts one) drew it.
+public struct SlotOwner: Sendable, Hashable {
+    public let plugin: String
+    public let run: Int
+
+    public init(plugin: String, run: Int) {
+        (self.plugin, self.run) = (plugin, run)
     }
 }
 
@@ -48,8 +59,10 @@ public final class NotchPanels {
     private let images: ImageStore
     /// Each plugin's latest tree per slot, its render frames folded (spec §10.1).
     private var trees: [String: [Slot: RenderNode]] = [:]
-    /// The revision of the frame each of those trees came from.
-    private var revisions: [String: [Slot: UInt64]] = [:]
+    /// Each plugin's latest revision; one not above it starts a new run.
+    private var revisions: [String: UInt64] = [:]
+    /// How many runs each plugin started after its first.
+    private var runs: [String: Int] = [:]
     private var drawn: [String: PanelContent] = [:]
 
     /// `shapeChanged` gets each display's shape as it is drawn, `nil` once hidden, for `Mouse`;
@@ -76,9 +89,15 @@ public final class NotchPanels {
             fill(state)
         case .render:
             guard let render = RenderFrame(json: frame.json, icons: icons) else { return }
+            if let last = revisions[render.plugin], render.revision <= last {
+                // A reload or restart counts revisions again: the old run's trees and images go.
+                trees[render.plugin] = nil
+                runs[render.plugin, default: 0] += 1
+                images.forget(plugin: render.plugin)
+            }
+            revisions[render.plugin] = render.revision
             for (slot, tree) in render.slots {
                 trees[render.plugin, default: [:]][slot] = tree
-                revisions[render.plugin, default: [:]][slot] = render.revision
                 images.shown(plugin: render.plugin, srcs: tree?.imageSources ?? [])
             }
             for display in frames.keys.sorted() { fill(frames[display]!) }
@@ -89,16 +108,17 @@ public final class NotchPanels {
     private func fill(_ state: StateFrame) {
         let compact = state.compactPlugin.flatMap { trees[$0] }
         var shown: [Slot: UInt64] = [:]
-        var plugins: [Slot: String] = [:]
+        var owners: [Slot: SlotOwner] = [:]
         for (plugin, slots) in [(state.compactPlugin, [Slot.compactLeading, .compactTrailing]), (state.pagePlugin, [.expanded])] {
-            for slot in slots {
-                shown[slot] = plugin.flatMap { revisions[$0]?[slot] }
-                plugins[slot] = plugin.flatMap { trees[$0]?[slot] == nil ? nil : $0 }
+            guard let plugin else { continue }
+            for slot in slots where trees[plugin]?[slot] != nil {
+                shown[slot] = revisions[plugin]
+                owners[slot] = SlotOwner(plugin: plugin, run: runs[plugin, default: 0])
             }
         }
         let content = PanelContent(
             compactLeading: compact?[.compactLeading], compactTrailing: compact?[.compactTrailing],
-            expanded: state.pagePlugin.flatMap { trees[$0]?[.expanded] }, revisions: shown, plugins: plugins)
+            expanded: state.pagePlugin.flatMap { trees[$0]?[.expanded] }, revisions: shown, owners: owners)
         guard content != drawn[state.display, default: PanelContent()] else { return }
         drawn[state.display] = content
         host.fill(display: state.display, content: content)
