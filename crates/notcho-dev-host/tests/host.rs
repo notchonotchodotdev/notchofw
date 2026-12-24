@@ -3,12 +3,15 @@
 //! already, and answered. Runs on the fake engine; the binary's tests run the real sandbox.
 
 use std::io::{self, BufReader, Cursor, Write};
+use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use notcho_core::log::{CapturingLogger, Level};
-use notcho_core::sandbox::{FakeEngine, FakeJob, Outbound};
+use notcho_core::sandbox::{
+    Done, FakeEngine, FakeJob, Load, Outbound, Outbox, Sandbox, ScriptEngine,
+};
 use notcho_dev_host::{Answers, DevHost, Options};
 use notcho_protocol::bridge::{HostApi, HostErrorName};
 use notcho_protocol::event::RequestId;
@@ -33,14 +36,18 @@ fn load(id: &str, manifest: &Json) -> String {
     )
 }
 
-struct Started {
+struct Started<E = FakeEngine> {
     host: DevHost,
     answers: Arc<Mutex<Vec<Json>>>,
-    engine: FakeEngine,
+    engine: E,
     _ui: TempDir,
 }
 
 fn start() -> Started {
+    start_on(FakeEngine::default())
+}
+
+fn start_on<E: ScriptEngine + Clone + 'static>(engine: E) -> Started<E> {
     let ui = TempDir::new().unwrap();
     let answers = Arc::new(Mutex::new(Vec::new()));
     let sink = answers.clone();
@@ -49,7 +56,6 @@ fn start() -> Started {
             .unwrap()
             .push(serde_json::from_str(&line).unwrap());
     });
-    let engine = FakeEngine::default();
     let options = Options {
         ui: ui.path().to_owned(),
         port: 0,
@@ -89,9 +95,10 @@ fn loads(engine: &FakeEngine) -> Vec<notcho_core::sandbox::Load> {
 
 /// Serves `input` on a thread of its own; returns once it has ended.
 fn serve(host: DevHost, input: String) {
-    thread::spawn(move || host.serve(Cursor::new(input)))
+    let code = thread::spawn(move || host.serve(Cursor::new(input)))
         .join()
         .unwrap();
+    assert_eq!(code, ExitCode::SUCCESS);
 }
 
 #[test]
@@ -148,7 +155,7 @@ fn a_second_load_of_the_same_id_hot_reloads_it() {
         .unwrap();
     wait_until("the reload", || (loads(&engine).len() == 2).then_some(()));
     drop(writer);
-    serving.join().unwrap();
+    assert_eq!(serving.join().unwrap(), ExitCode::SUCCESS);
     let ids: Vec<_> = answers
         .lock()
         .unwrap()
@@ -200,7 +207,7 @@ fn every_declared_permission_is_granted() {
         "{refused:?}"
     );
     drop(writer);
-    serving.join().unwrap();
+    assert_eq!(serving.join().unwrap(), ExitCode::SUCCESS);
 }
 
 #[test]
@@ -344,4 +351,33 @@ fn a_wrong_command_line_says_what_is_wrong() {
     ] {
         assert_eq!(parse(args), Err(why.to_owned()), "{args:?}");
     }
+}
+
+/// Crashes the core's logic on every load.
+#[derive(Clone)]
+struct Crashing;
+
+impl ScriptEngine for Crashing {
+    fn start(&self, _: Load, _: Done, _: Outbox) -> Box<dyn Sandbox> {
+        panic!("boom in the engine");
+    }
+}
+
+#[test]
+fn once_the_core_stops_for_good_serving_ends_with_a_failure() {
+    let Started { host, .. } = start_on(Crashing);
+    let manifest = manifest(json!([]));
+    // The input stays open, as the CLI's pipe does: only the stopped core can end serving.
+    let (reader, mut writer) = io::pipe().unwrap();
+    let serving = thread::spawn(move || host.serve(BufReader::new(reader)));
+    // Each load crashes the core; the fourth within a minute stops it, and the next is refused.
+    let mut id = 0;
+    wait_until("serving to end", || {
+        id += 1;
+        // Fails once serving has ended and dropped the reader.
+        _ = writer.write_all(load(&id.to_string(), &manifest).as_bytes());
+        thread::sleep(Duration::from_millis(20));
+        serving.is_finished().then_some(())
+    });
+    assert_eq!(serving.join().unwrap(), ExitCode::FAILURE);
 }

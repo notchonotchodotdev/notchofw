@@ -1,6 +1,6 @@
 //! `notcho-dev-host`: what `notcho dev` runs (spec §16). Prints `dev.ready`, then serves `dev.load`
 //! lines from stdin until it closes; exits 2 on a wrong command line, 1 if the devserver can't
-//! start.
+//! start or the core stops for good.
 
 use std::io::{self, BufReader, Write};
 use std::process::ExitCode;
@@ -36,8 +36,7 @@ fn main() -> io::Result<ExitCode> {
         logger,
     )?;
     answers(host.ready());
-    host.serve(BufReader::new(io::stdin()));
-    Ok(ExitCode::SUCCESS)
+    Ok(host.serve(BufReader::new(io::stdin())))
 }
 
 /// The real network; without it (no TLS roots, say) `fetch` is refused and the rest runs.

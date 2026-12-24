@@ -8,6 +8,7 @@ pub mod mirror;
 
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
+use std::process::ExitCode;
 use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::thread;
@@ -209,16 +210,23 @@ impl DevHost {
     }
 
     /// Reads requests from `input` until it ends, then stops the core once it has handled them.
-    pub fn serve(self, input: impl BufRead) {
+    /// Fails, without waiting for the input to end, once the core has stopped for good (crashed
+    /// too often), so `notcho dev` can start the dev host again.
+    pub fn serve(self, input: impl BufRead) -> ExitCode {
+        let mut code = ExitCode::SUCCESS;
         for line in input.lines().map_while(Result::ok) {
             match read(&line) {
                 Ok(Some(load)) => {
                     let answers = Arc::clone(&self.answers);
-                    // Refused only once the core has shut down, which happens below.
-                    _ = self.core.run(move |dev, timers| {
+                    let queued = self.core.run(move |dev, timers| {
                         let calls = loaded(&mut dev.driver, load, &*answers, timers);
                         dev.pruned(calls)
                     });
+                    // Only a core that has stopped refuses work, and only a crash stops it here.
+                    if queued.is_err() {
+                        code = ExitCode::FAILURE;
+                        break;
+                    }
                 }
                 Ok(None) => {}
                 Err(answer) => (self.answers)(answer),
@@ -227,6 +235,7 @@ impl DevHost {
         // Every load is queued by now, and the core handles what is queued before it stops.
         self.core.shutdown();
         self.core.join();
+        code
     }
 }
 
