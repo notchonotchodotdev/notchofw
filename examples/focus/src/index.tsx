@@ -1,10 +1,41 @@
-import { Button, DateText, definePlugin, persistedStore, Stack, Text, useStore } from "@notcho/sdk";
+import {
+  Button,
+  type ComponentProps,
+  DateText,
+  definePlugin,
+  Icon,
+  notch,
+  Overlay,
+  ProgressRing,
+  persistedStore,
+  Slider,
+  Spacer,
+  Stack,
+  Text,
+  useEffect,
+  useNotchState,
+  useState,
+  useStore,
+} from "@notcho/sdk";
+import { countdown, fractionLeft, left } from "./display.ts";
 import { focusSession } from "./session.ts";
-import { initial, type Phase, status, type Timer } from "./timer.ts";
+import { DURATIONS, initial, LONG_BREAK_EVERY, type Phase, status, type Timer } from "./timer.ts";
 
-// A placeholder view: the real compact and expanded views come with the approved design (NOT-155, NOT-156).
-const LABELS: Record<Phase, string> = { work: "Work", shortBreak: "Short break", longBreak: "Long break" };
+// The views to the approved design (NOT-155). Colour is never the only signal: each phase has its own icon and title.
+const MINUTE = 60_000;
+const IDLE = "#8E8E93";
+const LOOK: Record<Phase, { title: string; icon: ComponentProps<"Icon">["name"]; color: string }> = {
+  work: { title: "Focus", icon: "timer", color: "#FFB547" },
+  shortBreak: { title: "Short break", icon: "coffee", color: "#6EE7A0" },
+  longBreak: { title: "Long break", icon: "coffee", color: "#7AB8FF" },
+};
 const ACTIONS = { idle: "Start", running: "Pause", paused: "Resume" } as const;
+// shortcut: the sliders only change the view's own state; NOT-158 wires them into the model and persists them.
+const SETTINGS: { phase: Phase; min: number; max: number }[] = [
+  { phase: "work", min: 5, max: 60 },
+  { phase: "shortBreak", min: 1, max: 30 },
+  { phase: "longBreak", min: 5, max: 45 },
+];
 
 // Persisted, so a reload or a restart resumes the session; onLoad's sync checks the stored value first.
 const timer = persistedStore<Timer>("timer", initial);
@@ -16,20 +47,139 @@ const session = focusSession(timer, {
   },
 });
 
-function Expanded() {
+const colorOf = (current: Timer) => (status(current) === "idle" ? IDLE : LOOK[current.phase].color);
+
+function Leading() {
   const current = useStore(timer);
+  const icon = status(current) === "paused" ? "pause" : LOOK[current.phase].icon;
+  return <Icon name={icon} color={colorOf(current)} />;
+}
+
+function Trailing() {
+  const current = useStore(timer);
+  if (current.endsAt !== null) return <DateText date={current.endsAt} style="timer" countsDown />;
+  return <Text weight="medium" color={colorOf(current)} value={countdown(current.remaining)} />;
+}
+
+/** Re-renders every second while `on`, so the ring follows the countdown the host draws. */
+function useEverySecond(on: boolean) {
+  const [, setTick] = useState(0);
+  useEffect(() => {
+    if (!on) return;
+    const id = setInterval(() => setTick((tick) => tick + 1), 1000);
+    return () => clearInterval(id);
+  }, [on]);
+}
+
+function Dial({ current }: { current: Timer }) {
   const state = status(current);
+  const subtitle = state === "idle" ? `${DURATIONS[current.phase] / MINUTE} min` : state === "paused" ? "paused" : "left";
   return (
-    <Stack spacing={8} padding={16}>
-      <Text style="headline">{LABELS[current.phase]}</Text>
-      {current.endsAt !== null && <DateText date={current.endsAt} style="timer" countsDown />}
-      <Stack direction="row" spacing={8}>
-        <Button label={ACTIONS[state]} onPress={state === "running" ? session.pause : session.start} />
-        <Button label="Skip" onPress={session.skip} />
-        <Button label="Reset" onPress={session.reset} />
+    <Overlay>
+      <ProgressRing value={fractionLeft(current, Date.now())} size={150} lineWidth={8} color={colorOf(current)} />
+      <Stack align="center" spacing={2}>
+        {current.endsAt !== null ? (
+          <DateText date={current.endsAt} style="timer" countsDown />
+        ) : (
+          <Text style="largeTitle" weight="semibold" value={countdown(left(current, Date.now()))} />
+        )}
+        <Text style="caption" color="secondary" value={subtitle} />
+      </Stack>
+    </Overlay>
+  );
+}
+
+function Cycle({ current }: { current: Timer }) {
+  const color = colorOf(current);
+  const line =
+    current.phase === "longBreak"
+      ? `${LONG_BREAK_EVERY} of ${LONG_BREAK_EVERY} done`
+      : `${current.cycle} of ${LONG_BREAK_EVERY} before the long break`;
+  return (
+    <Stack direction="row" spacing={6} align="center">
+      {Array.from({ length: LONG_BREAK_EVERY }, (_, i) => (
+        // A filled ring is a dot; the text next to it says the same for VoiceOver.
+        <ProgressRing key={String(i)} value={i < current.cycle ? 1 : 0} size={8} lineWidth={4} color={color} accessibilityHidden />
+      ))}
+      <Text style="footnote" color="secondary" value={line} />
+    </Stack>
+  );
+}
+
+function Main({ current, openSettings }: { current: Timer; openSettings: () => void }) {
+  const state = status(current);
+  const title = state === "idle" && current.phase === "work" ? "Ready to focus" : LOOK[current.phase].title;
+  return (
+    <Stack direction="row" spacing={24} align="center" padding={20}>
+      <Dial current={current} />
+      <Stack spacing={12} grow={1}>
+        <Stack direction="row" align="center">
+          <Text style="title" weight="semibold" color={colorOf(current)} value={title} />
+          <Spacer />
+          <Button icon="settings" variant="plain" accessibilityLabel="Settings" onPress={openSettings} />
+        </Stack>
+        <Cycle current={current} />
+        <Stack direction="row" spacing={8}>
+          <Button label={ACTIONS[state]} variant="primary" onPress={state === "running" ? session.pause : session.start} />
+          <Button label="Skip" variant="plain" onPress={session.skip} />
+          <Button label="Reset" variant="plain" onPress={session.reset} />
+        </Stack>
       </Stack>
     </Stack>
   );
 }
 
-export default definePlugin({ expanded: Expanded, onLoad: session.sync });
+function Settings({ close }: { close: () => void }) {
+  const [minutes, setMinutes] = useState<Record<Phase, number>>({
+    work: DURATIONS.work / MINUTE,
+    shortBreak: DURATIONS.shortBreak / MINUTE,
+    longBreak: DURATIONS.longBreak / MINUTE,
+  });
+  return (
+    <Stack spacing={10} padding={20}>
+      <Stack direction="row" align="center">
+        <Text style="headline" value="Settings" />
+        <Spacer />
+        <Button label="Done" variant="plain" onPress={close} />
+      </Stack>
+      {SETTINGS.map(({ phase, min, max }) => (
+        <Stack key={phase} direction="row" spacing={12} align="center">
+          <Text width={90} value={LOOK[phase].title} />
+          <Slider
+            value={minutes[phase]}
+            min={min}
+            max={max}
+            step={1}
+            grow={1}
+            accessibilityLabel={LOOK[phase].title}
+            onChange={(value) => setMinutes((all) => ({ ...all, [phase]: value }))}
+          />
+          <Text width={56} color="secondary" value={`${minutes[phase]} min`} />
+        </Stack>
+      ))}
+    </Stack>
+  );
+}
+
+function Expanded() {
+  const current = useStore(timer);
+  const [settings, setSettings] = useState(false);
+  const notchState = useNotchState();
+  // Only while the ring is on screen: a running session in a closed notch sends no frame a second.
+  useEverySecond(current.endsAt !== null && notchState === "expanded");
+  return settings ? <Settings close={() => setSettings(false)} /> : <Main current={current} openSettings={() => setSettings(true)} />;
+}
+
+export default definePlugin({
+  compact: { leading: Leading, trailing: Trailing },
+  expanded: Expanded,
+  compactSize: "medium",
+  expandedSize: "medium",
+  onLoad() {
+    // Beside the notch only while a session runs or is paused; idle, the plugin gives the compact slots up (§9.3).
+    const claim = (current: Timer) => void notch.setActive(status(current) !== "idle");
+    timer.subscribe(claim);
+    session.sync();
+    claim(timer.get());
+  },
+});

@@ -1,0 +1,189 @@
+import { expect, test } from "bun:test";
+import { fileURLToPath } from "node:url";
+import { type Rendered, render } from "@notcho/test";
+
+// The views to the approved design (NOT-155): each state of the compact slots, the panel and the settings.
+const plugin = fileURLToPath(new URL("..", import.meta.url));
+const ID = "dev.notcho.examples.focus";
+const MINUTE = 60_000;
+const RENDER_MS = 4;
+const COLOURS = { focus: "#FFB547", shortBreak: "#6EE7A0", longBreak: "#7AB8FF", idle: "#8E8E93" };
+
+type Node = { type: string; props: Record<string, unknown>; children?: Node[] };
+
+/** Every node of `type` in a slot's tree, depth first. */
+function all(rendered: Rendered, slot: "compactLeading" | "compactTrailing" | "expanded", type: string): Node[] {
+  const walk = (node: Node | null | undefined): Node[] =>
+    node ? [...(node.type === type ? [node] : []), ...(node.children ?? []).flatMap(walk)] : [];
+  return walk(rendered.getTree(slot) as Node | null);
+}
+
+const compact = (rendered: Rendered) => ({
+  leading: rendered.getTree("compactLeading")?.props,
+  trailing: rendered.getTree("compactTrailing") as Node | null,
+});
+
+/** The big ring, the panel's first `ProgressRing` (the dots are small ones). */
+const ring = (rendered: Rendered) => all(rendered, "expanded", "ProgressRing")[0]?.props;
+
+/** The dots' fill, from the small rings after the big one. */
+const dots = (rendered: Rendered) =>
+  all(rendered, "expanded", "ProgressRing")
+    .slice(1)
+    .map((node) => node.props.value);
+
+const text = (rendered: Rendered, value: string) => rendered.getByText(value).node.props;
+
+/** The panel's texts: a countdown's is also beside the notch, so `getByText` would find two. */
+const panelTexts = (rendered: Rendered) => all(rendered, "expanded", "Text").map((node) => node.props.value);
+
+const stored = (timer: object) => ({ storage: { [ID]: { timer } } });
+
+async function open(options: Parameters<typeof render>[1] = {}) {
+  const rendered = await render(plugin, options);
+  await rendered.expand();
+  return rendered;
+}
+
+async function done(rendered: Rendered) {
+  expect(rendered.errors).toEqual([]);
+  expect(rendered.accessibilityWarnings).toEqual([]);
+  await rendered.unmount();
+}
+
+test("compact while idle: a grey timer and the whole session", async () => {
+  const rendered = await render(plugin);
+  expect(compact(rendered).leading).toMatchObject({ name: "timer", color: COLOURS.idle });
+  expect(compact(rendered).trailing).toMatchObject({ type: "Text", props: { value: "25:00", color: COLOURS.idle } });
+  await done(rendered);
+});
+
+test("compact while focusing: an amber timer and a live countdown to the end", async () => {
+  const rendered = await open();
+  await rendered.press(rendered.getByText("Start"));
+  expect(compact(rendered).leading).toMatchObject({ name: "timer", color: COLOURS.focus });
+  expect(compact(rendered).trailing).toMatchObject({ type: "DateText", props: { style: "timer", date: 25 * MINUTE, countsDown: true } });
+  await done(rendered);
+});
+
+test("compact on a break: a cup in the break's colour", async () => {
+  const short = await render(plugin, stored({ phase: "shortBreak", cycle: 1, endsAt: 5 * MINUTE, remaining: 5 * MINUTE }));
+  expect(compact(short).leading).toMatchObject({ name: "coffee", color: COLOURS.shortBreak });
+  await done(short);
+  const long = await render(plugin, stored({ phase: "longBreak", cycle: 4, endsAt: 15 * MINUTE, remaining: 15 * MINUTE }));
+  expect(compact(long).leading).toMatchObject({ name: "coffee", color: COLOURS.longBreak });
+  await done(long);
+});
+
+test("compact while paused: a pause glyph and the time left, still", async () => {
+  const rendered = await render(plugin, stored({ phase: "work", cycle: 0, endsAt: null, remaining: 12 * MINUTE + 34_000 }));
+  expect(compact(rendered).leading).toMatchObject({ name: "pause", color: COLOURS.focus });
+  expect(compact(rendered).trailing).toMatchObject({ type: "Text", props: { value: "12:34" } });
+  await done(rendered);
+});
+
+test("expanded while idle: ready to focus, a full grey ring, Start", async () => {
+  const rendered = await open();
+  expect(text(rendered, "Ready to focus")).toMatchObject({ color: COLOURS.idle });
+  expect(panelTexts(rendered)).toContain("25:00");
+  expect(() => rendered.getByText("25 min")).not.toThrow();
+  expect(ring(rendered)).toMatchObject({ value: 1, color: COLOURS.idle });
+  expect(dots(rendered)).toEqual([0, 0, 0, 0]);
+  expect(() => rendered.getByText("0 of 4 before the long break")).not.toThrow();
+  expect(rendered.getByText("Start").node.props).toMatchObject({ variant: "primary" });
+  expect(rendered.getByText("Skip").node.props).toMatchObject({ variant: "plain" });
+  expect(rendered.getByText("Reset").node.props).toMatchObject({ variant: "plain" });
+  expect(rendered.getByLabel("Settings").node.props).toMatchObject({ icon: "settings" });
+  await done(rendered);
+});
+
+test("expanded while focusing: the ring empties as time passes", async () => {
+  const rendered = await open();
+  await rendered.press(rendered.getByText("Start"));
+  expect(text(rendered, "Focus")).toMatchObject({ color: COLOURS.focus });
+  expect(() => rendered.getByText("left")).not.toThrow();
+  expect(all(rendered, "expanded", "DateText")[0]?.props).toMatchObject({ date: 25 * MINUTE, countsDown: true });
+  expect(ring(rendered)).toMatchObject({ value: 1, color: COLOURS.focus });
+  await rendered.advanceTime(5 * MINUTE);
+  expect(ring(rendered)?.value).toBeCloseTo(0.8);
+  expect(() => rendered.getByText("Pause")).not.toThrow();
+  await done(rendered);
+});
+
+test("expanded while paused: the time left stands still, Resume", async () => {
+  const rendered = await open();
+  await rendered.press(rendered.getByText("Start"));
+  await rendered.advanceTime(10 * MINUTE);
+  await rendered.press(rendered.getByText("Pause"));
+  expect(panelTexts(rendered)).toContain("15:00");
+  expect(() => rendered.getByText("paused")).not.toThrow();
+  expect(ring(rendered)?.value).toBeCloseTo(0.6);
+  expect(all(rendered, "expanded", "DateText")).toEqual([]);
+  await rendered.advanceTime(5 * MINUTE);
+  expect(panelTexts(rendered)).toContain("15:00");
+  await rendered.press(rendered.getByText("Resume"));
+  expect(all(rendered, "expanded", "DateText")[0]?.props).toMatchObject({ date: 30 * MINUTE });
+  expect(() => rendered.getByText("Pause")).not.toThrow();
+  await done(rendered);
+});
+
+test("expanded on a short break: green, one dot filled", async () => {
+  const rendered = await open();
+  await rendered.press(rendered.getByText("Skip"));
+  expect(text(rendered, "Short break")).toMatchObject({ color: COLOURS.idle });
+  expect(() => rendered.getByText("5 min")).not.toThrow();
+  await rendered.press(rendered.getByText("Start"));
+  expect(text(rendered, "Short break")).toMatchObject({ color: COLOURS.shortBreak });
+  expect(ring(rendered)).toMatchObject({ color: COLOURS.shortBreak });
+  expect(dots(rendered)).toEqual([1, 0, 0, 0]);
+  expect(() => rendered.getByText("1 of 4 before the long break")).not.toThrow();
+  await done(rendered);
+});
+
+test("expanded on a long break: blue, every dot filled", async () => {
+  const rendered = await open(stored({ phase: "longBreak", cycle: 4, endsAt: 15 * MINUTE, remaining: 15 * MINUTE }));
+  expect(text(rendered, "Long break")).toMatchObject({ color: COLOURS.longBreak });
+  expect(ring(rendered)).toMatchObject({ color: COLOURS.longBreak });
+  expect(dots(rendered)).toEqual([1, 1, 1, 1]);
+  expect(() => rendered.getByText("4 of 4 done")).not.toThrow();
+  await done(rendered);
+});
+
+test("Skip and Reset from a running session", async () => {
+  const rendered = await open();
+  await rendered.press(rendered.getByText("Start"));
+  await rendered.press(rendered.getByText("Skip"));
+  expect(() => rendered.getByText("Short break")).not.toThrow();
+  expect(() => rendered.getByText("Start")).not.toThrow();
+  await rendered.press(rendered.getByText("Reset"));
+  expect(() => rendered.getByText("Ready to focus")).not.toThrow();
+  expect(dots(rendered)).toEqual([0, 0, 0, 0]);
+  await done(rendered);
+});
+
+test("a session that runs out moves the panel on by itself", async () => {
+  const rendered = await open();
+  await rendered.press(rendered.getByText("Start"));
+  await rendered.advanceTime(25 * MINUTE + RENDER_MS);
+  expect(() => rendered.getByText("Short break")).not.toThrow();
+  expect(ring(rendered)).toMatchObject({ value: 1, color: COLOURS.idle });
+  await done(rendered);
+});
+
+test("the gear opens the settings, with a slider for each length; Done goes back", async () => {
+  const rendered = await open();
+  await rendered.press(rendered.getByLabel("Settings"));
+  expect(() => rendered.getByText("Start")).toThrow();
+  const focus = rendered.getByLabel("Focus");
+  expect(focus.node.props).toMatchObject({ value: 25, min: 5, max: 60, step: 1 });
+  expect(rendered.getByLabel("Short break").node.props).toMatchObject({ value: 5, min: 1, max: 30 });
+  expect(rendered.getByLabel("Long break").node.props).toMatchObject({ value: 15, min: 5, max: 45 });
+  expect(() => rendered.getByText("25 min")).not.toThrow();
+  await rendered.slide(focus, 40);
+  expect(rendered.getByLabel("Focus").node.props).toMatchObject({ value: 40 });
+  expect(() => rendered.getByText("40 min")).not.toThrow();
+  await rendered.press(rendered.getByText("Done"));
+  expect(() => rendered.getByText("Ready to focus")).not.toThrow();
+  expect(() => rendered.getByText("Start")).not.toThrow();
+  await done(rendered);
+});

@@ -12,7 +12,9 @@ const RENDER_MS = 4;
 /** The phase the panel names, and the end its countdown shows (null when stopped). */
 function shown(rendered: Rendered) {
   const tree = JSON.stringify(rendered.getTree("expanded"));
-  const phase = ["Work", "Short break", "Long break"].find((label) => tree.includes(`"${label}"`));
+  // A work session's title is "Ready to focus" until it starts, then "Focus" (views.test.tsx checks which).
+  const title = ["Ready to focus", "Focus", "Short break", "Long break"].find((label) => tree.includes(`"${label}"`));
+  const phase = title === "Ready to focus" || title === "Focus" ? "Work" : title;
   const end = /"date":(-?\d+)/.exec(tree)?.[1];
   return { phase, endsAt: end === undefined ? null : Number(end) };
 }
@@ -66,6 +68,8 @@ test("a session asleep across its end completes on wake", async () => {
   await rendered.advanceTime(60 * MINUTE);
   await rendered.wake();
   await rendered.expand();
+  // The ring's once-a-second render fires on wake too, so the session's frame comes a render later.
+  await rendered.advanceTime(RENDER_MS);
   expect(shown(rendered)).toEqual({ phase: "Short break", endsAt: null });
   await done(rendered);
 });
@@ -112,7 +116,12 @@ test("every fourth break is a long one", async () => {
   for (let i = 0; i < 8; i++) {
     await rendered.press(rendered.getByText("Start"));
     const end = shown(rendered).endsAt ?? now;
-    await rendered.advanceTime(end - now + RENDER_MS);
+    // Closed, as the notch mostly is while a session runs, so the panel's ring doesn't render each second. The core
+    // sends the panel's frames only while it is open, so it is opened again to read the next phase.
+    await rendered.collapse();
+    await rendered.advanceTime(end - now);
+    await rendered.expand();
+    await rendered.advanceTime(RENDER_MS);
     now = end + RENDER_MS;
     phases.push(shown(rendered).phase);
   }
