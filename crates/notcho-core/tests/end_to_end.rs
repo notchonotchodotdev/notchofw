@@ -207,7 +207,7 @@ fn rendered_text(call: &HostCall) -> String {
 #[test]
 fn two_launches_keep_settings_and_storage_and_send_frames_in_order() {
     let dir = TempDir::new().unwrap();
-    let data = dir.path().join("Application Support").join("Notcho");
+    let data = dir.path().join("Application Support").join("notcho");
 
     let first = launch(&data, 2);
     assert!(matches!(first[0], HostCall::ApplyState(_)), "{first:?}");
@@ -405,7 +405,7 @@ fn wire_display() -> DisplayInfo {
 #[test]
 fn a_plugin_renders_expands_takes_a_press_and_collapses_through_the_actor() {
     let dir = TempDir::new().unwrap();
-    let data = dir.path().join("Application Support").join("Notcho");
+    let data = dir.path().join("Application Support").join("notcho");
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let host = Arc::new(RecordingHost::new());
     let engine = FakeEngine::default();
@@ -535,7 +535,7 @@ fn a_plugins_package_and_remote_images_reach_the_presenter_and_are_forgotten_whe
     const COVER: &str = "assets/cover.png";
     const PHOTO: &str = "https://img.example.com/photo.png";
     let dir = TempDir::new().unwrap();
-    let data = dir.path().join("Application Support").join("Notcho");
+    let data = dir.path().join("Application Support").join("notcho");
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let host = Arc::new(RecordingHost::new());
     let engine = FakeEngine::default();

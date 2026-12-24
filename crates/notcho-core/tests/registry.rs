@@ -516,7 +516,7 @@ fn a_grant_this_build_does_not_know_is_dropped_and_logged_and_the_entry_kept() {
     assert_eq!(
         s.stored(),
         stored,
-        "not rewritten: a newer Notcho reads the grant again"
+        "not rewritten: a newer notcho reads the grant again"
     );
 }
 

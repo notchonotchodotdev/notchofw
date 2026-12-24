@@ -22,7 +22,7 @@ pub type Entries = BTreeMap<String, Value>;
 #[derive(Debug)]
 pub enum KvError {
     Io(io::Error),
-    /// The file is from a newer Notcho. It is left untouched; don't flush over it.
+    /// The file is from a newer notcho. It is left untouched; don't flush over it.
     UnsupportedVersion(u64),
     /// The file wasn't a valid store. It was moved to `backup`, so the store is now empty.
     Corrupt {
@@ -37,7 +37,7 @@ impl fmt::Display for KvError {
             Self::Io(e) => write!(f, "store I/O failed: {e}"),
             Self::UnsupportedVersion(v) => write!(
                 f,
-                "store schema version {v} is newer than this Notcho supports ({SCHEMA_VERSION})"
+                "store schema version {v} is newer than this notcho supports ({SCHEMA_VERSION})"
             ),
             Self::Corrupt { backup, reason } => write!(
                 f,

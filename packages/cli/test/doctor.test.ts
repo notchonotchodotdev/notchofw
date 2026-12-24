@@ -14,7 +14,7 @@ const [containerFile, plainFile] = DEVELOPER_FILES.map((parts) => join(home, ...
 const ui = join("/", "opt", "notcho ui");
 const testHost = join("/", "opt", "notcho hosts", "notcho-test-host");
 const devHost = join("/", "opt", "notcho hosts", "notcho-dev-host");
-const plist = join("/", "Applications", "Notcho.app", "Contents", "Info.plist");
+const plist = join("/", "Applications", "notcho.app", "Contents", "Info.plist");
 const nativeFolder = join(root, "node_modules", "@notcho", "cli-darwin-arm64");
 const native = join(nativeFolder, "bin", "notcho");
 
@@ -31,7 +31,7 @@ function doctor(
     env?: Record<string, string | undefined>;
     /** The dev host's exit code when run with --help: 127 when it isn't found. */
     devHost?: number;
-    /** What plutil reads as Notcho.app's version. */
+    /** What plutil reads as notcho.app's version. */
     plutil?: { code?: number; stdout?: string };
     /** The manifest, `{}` without engines. */
     manifest?: string;
@@ -72,7 +72,7 @@ describe("notcho doctor (spec §13.4, §18)", () => {
   it("is described for --help", () => {
     const command = doctorCommand(doctor().ports);
     expect(command.name).toBe("doctor");
-    expect(command.summary).toBe("check Bun, the package versions, the dev and test hosts, the simulator UI and Notcho.app");
+    expect(command.summary).toBe("check Bun, the package versions, the dev and test hosts, the simulator UI and notcho.app");
     expect(command.flags).toEqual({});
     expect(command.operands).toBeUndefined();
   });
@@ -88,11 +88,11 @@ describe("notcho doctor (spec §13.4, §18)", () => {
     expect(fake.out).toEqual([
       "ok    Bun 1.2.20",
       "ok    @notcho/cli and @notcho/sdk 1.2.3",
-      `ok    Notcho.app's developer connection is on, and the token in ${containerFile} opens it`,
+      `ok    notcho.app's developer connection is on, and the token in ${containerFile} opens it`,
       `ok    the dev host is ${devHost}`,
       `ok    the test host is ${testHost}`,
       `ok    the simulator UI is built, in ${ui}`,
-      "ok    Notcho.app 1.0.0 meets notcho.json's engines.notcho ^1.0.0",
+      "ok    notcho.app 1.0.0 meets notcho.json's engines.notcho ^1.0.0",
     ]);
     expect(fake.err).toEqual([]);
     // It connected with the token, then closed at once, sending nothing, so the app asks nothing.
@@ -110,7 +110,7 @@ describe("notcho doctor (spec §13.4, §18)", () => {
   it.each([1, 65535])("finds the connection file of an app outside the App Sandbox (port %i)", async (port) => {
     const fake = doctor({ files: { [plainFile]: connection(port) } });
     expect(await run(fake)).toBe(EXIT.ok);
-    expect(fake.out[2]).toBe(`ok    Notcho.app's developer connection is on, and the token in ${plainFile} opens it`);
+    expect(fake.out[2]).toBe(`ok    notcho.app's developer connection is on, and the token in ${plainFile} opens it`);
   });
 
   it("fails without Bun, saying how to get it", async () => {
@@ -161,22 +161,22 @@ describe("notcho doctor (spec §13.4, §18)", () => {
   it("warns, without failing, when the app isn't running or its connection is off", async () => {
     const fake = doctor();
     expect(await run(fake)).toBe(EXIT.ok);
-    expect(fake.out[2]).toBe("warn  Notcho.app isn't running, or its developer connection is off (Settings → Developer)");
+    expect(fake.out[2]).toBe("warn  notcho.app isn't running, or its developer connection is off (Settings → Developer)");
   });
 
   it("warns as if it weren't running when HOME isn't set", async () => {
     const fake = doctor({ env: { HOME: undefined }, files: { [containerFile]: connection(4321) } });
     await run(fake);
-    expect(fake.out[2]).toBe("warn  Notcho.app isn't running, or its developer connection is off (Settings → Developer)");
+    expect(fake.out[2]).toBe("warn  notcho.app isn't running, or its developer connection is off (Settings → Developer)");
   });
 
   it.each([
-    [undefined, "Notcho.app isn't running, or its developer connection is off (Settings → Developer)"],
-    [401, `Notcho.app refused the token in ${containerFile}: it's stale; turn the developer connection off and on in Notcho.app`],
-    [404, `Notcho.app refused the token in ${containerFile}: it's stale; turn the developer connection off and on in Notcho.app`],
+    [undefined, "notcho.app isn't running, or its developer connection is off (Settings → Developer)"],
+    [401, `notcho.app refused the token in ${containerFile}: it's stale; turn the developer connection off and on in notcho.app`],
+    [404, `notcho.app refused the token in ${containerFile}: it's stale; turn the developer connection off and on in notcho.app`],
     [
       503,
-      "Notcho.app has too many developer sessions open (8 at most): quit another notcho dev --app, or disconnect one in Settings → Developer",
+      "notcho.app has too many developer sessions open (8 at most): quit another notcho dev --app, or disconnect one in Settings → Developer",
     ],
   ])(
     "warns as notcho dev --app says when the socket is turned away (status %s; offline is fine: only loopback is tried)",
@@ -202,7 +202,7 @@ describe("notcho doctor (spec §13.4, §18)", () => {
     const fake = doctor({ files: { [containerFile]: text } });
     expect(await run(fake)).toBe(EXIT.ok);
     expect(fake.out[2]).toBe(
-      `warn  ${containerFile} isn't a developer connection file: turn the developer connection off and on in Notcho.app`,
+      `warn  ${containerFile} isn't a developer connection file: turn the developer connection off and on in notcho.app`,
     );
     expect(fake.sockets).toEqual([]);
   });
@@ -210,7 +210,7 @@ describe("notcho doctor (spec §13.4, §18)", () => {
   it("skips the app check off macOS", async () => {
     const fake = doctor({ platform: "win32", files: { [containerFile]: connection(4321) } });
     expect(await run(fake)).toBe(EXIT.ok);
-    expect(fake.out[2]).toBe("warn  Notcho.app runs on macOS only: its developer connection isn't checked");
+    expect(fake.out[2]).toBe("warn  notcho.app runs on macOS only: its developer connection isn't checked");
     // Nor is its version.
     expect(fake.out).toHaveLength(6);
     expect(fake.runs.map((r) => r.command)).not.toContain("plutil");
@@ -233,7 +233,7 @@ describe("notcho doctor (spec §13.4, §18)", () => {
     const fake = doctor({ env: { NOTCHO_DEV_HOST: undefined }, devHost: 127 });
     expect(await run(fake)).toBe(EXIT.failure);
     expect(fake.out[3]).toBe(
-      "fail  notcho-dev-host wasn't found: put it on the PATH or set NOTCHO_DEV_HOST to it (in a checkout of the Notcho repository, build it with cargo build --release -p notcho-dev-host)",
+      "fail  notcho-dev-host wasn't found: put it on the PATH or set NOTCHO_DEV_HOST to it (in a checkout of the notcho repository, build it with cargo build --release -p notcho-dev-host)",
     );
   });
 
@@ -241,7 +241,7 @@ describe("notcho doctor (spec §13.4, §18)", () => {
     const fake = doctor({ devHost: 127 });
     expect(await run(fake)).toBe(EXIT.failure);
     expect(fake.out[3]).toBe(
-      `fail  NOTCHO_DEV_HOST is ${devHost}, which can't be run: fix the path (in a checkout of the Notcho repository, build it with cargo build --release -p notcho-dev-host)`,
+      `fail  NOTCHO_DEV_HOST is ${devHost}, which can't be run: fix the path (in a checkout of the notcho repository, build it with cargo build --release -p notcho-dev-host)`,
     );
   });
 
@@ -250,7 +250,7 @@ describe("notcho doctor (spec §13.4, §18)", () => {
     const fake = doctor({ env: { NOTCHO_TEST_HOST: missing } });
     expect(await run(fake)).toBe(EXIT.failure);
     expect(fake.out[4]).toBe(
-      `fail  NOTCHO_TEST_HOST is ${missing}, which doesn't exist: fix the path (in a checkout of the Notcho repository, build it with cargo build --release -p notcho-test-host)`,
+      `fail  NOTCHO_TEST_HOST is ${missing}, which doesn't exist: fix the path (in a checkout of the notcho repository, build it with cargo build --release -p notcho-test-host)`,
     );
   });
 
@@ -268,7 +268,7 @@ describe("notcho doctor (spec §13.4, §18)", () => {
     const fake = doctor({ env: { NOTCHO_TEST_HOST: undefined } });
     expect(await run(fake)).toBe(EXIT.failure);
     expect(fake.out[4]).toBe(
-      "fail  @notcho/cli-darwin-arm64 isn't installed: reinstall @notcho/cli with its optional dependencies (not --omit=optional or --no-optional). Or set NOTCHO_TEST_HOST to a test host (in a checkout of the Notcho repository, build it with cargo build --release -p notcho-test-host; it lands in target/release/).",
+      "fail  @notcho/cli-darwin-arm64 isn't installed: reinstall @notcho/cli with its optional dependencies (not --omit=optional or --no-optional). Or set NOTCHO_TEST_HOST to a test host (in a checkout of the notcho repository, build it with cargo build --release -p notcho-test-host; it lands in target/release/).",
     );
   });
 
@@ -288,29 +288,29 @@ describe("notcho doctor (spec §13.4, §18)", () => {
     expect(fake.out[5]).toBe(`ok    the simulator UI is built, in ${BUNDLED_UI}`);
   });
 
-  it("fails when Notcho.app's version is outside engines.notcho, saying what to set", async () => {
+  it("fails when notcho.app's version is outside engines.notcho, saying what to set", async () => {
     const fake = doctor({ manifest: JSON.stringify({ engines: { notcho: "^2.0.0" } }), plutil: { stdout: "1.4.0\n" } });
     expect(await run(fake)).toBe(EXIT.failure);
     expect(fake.out[6]).toBe(
-      "fail  Notcho.app 1.4.0 won't run this plugin: notcho.json's engines.notcho is ^2.0.0; set it to ^1.4.0, or install a Notcho.app it allows",
+      "fail  notcho.app 1.4.0 won't run this plugin: notcho.json's engines.notcho is ^2.0.0; set it to ^1.4.0, or install a notcho.app it allows",
     );
   });
 
-  it("warns, without failing, when Notcho.app isn't installed", async () => {
+  it("warns, without failing, when notcho.app isn't installed", async () => {
     const fake = doctor();
     fake.files.delete(plist);
     expect(await run(fake)).toBe(EXIT.ok);
-    expect(fake.out[6]).toBe("warn  Notcho.app isn't in /Applications: engines.notcho isn't checked against it");
+    expect(fake.out[6]).toBe("warn  notcho.app isn't in /Applications: engines.notcho isn't checked against it");
     expect(fake.runs.map((r) => r.command)).not.toContain("plutil");
   });
 
   it.each([
     ["plutil fails", { code: 1, stdout: "1.0.0" }],
     ["not a version", { stdout: "dev\n" }],
-  ])("warns when Notcho.app's version can't be read (%s)", async (_, plutil) => {
+  ])("warns when notcho.app's version can't be read (%s)", async (_, plutil) => {
     const fake = doctor({ plutil });
     expect(await run(fake)).toBe(EXIT.ok);
-    expect(fake.out[6]).toBe(`warn  Notcho.app's version can't be read from ${plist}: engines.notcho isn't checked against it`);
+    expect(fake.out[6]).toBe(`warn  notcho.app's version can't be read from ${plist}: engines.notcho isn't checked against it`);
   });
 
   it.each([

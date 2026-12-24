@@ -27,7 +27,7 @@ export const BUILD_UI = "bun run --cwd apps/simulator build (or set NOTCHO_SIMUL
 
 /** Why the dev host can't be run, named by `NOTCHO_DEV_HOST` or found on the PATH, and how to get it. */
 export function devHostMissing(named: string | undefined): string {
-  const build = "in a checkout of the Notcho repository, build it with cargo build --release -p notcho-dev-host";
+  const build = "in a checkout of the notcho repository, build it with cargo build --release -p notcho-dev-host";
   return named === undefined
     ? `notcho-dev-host wasn't found: put it on the PATH or set NOTCHO_DEV_HOST to it (${build})`
     : `NOTCHO_DEV_HOST is ${named}, which can't be run: fix the path (${build})`;
@@ -40,7 +40,7 @@ export function devCommand(ports: Ports): Command {
     summary: "run plugins in the simulator, rebuilding and reloading them on save",
     flags: {
       "--fixtures": "also load the built-in fixture plugins: an active compact one, an alert and a persistent one",
-      "--app": "also side-load the plugins into the running Notcho.app, through its developer connection (macOS)",
+      "--app": "also side-load the plugins into the running notcho.app, through its developer connection (macOS)",
     },
     operands: { usage: "[paths...]", summary: "the plugin projects to load (default: the current one)", projects: true },
     run: ({ projects, flags }) =>
@@ -120,7 +120,7 @@ class Session {
 
   private readonly ui: string;
   private readonly ports: Ports;
-  /** Notcho.app's session, with `--app`. */
+  /** notcho.app's session, with `--app`. */
   private readonly app: AppLink | undefined;
 
   /** `temp`: where the fixtures build; set whenever one loads. */

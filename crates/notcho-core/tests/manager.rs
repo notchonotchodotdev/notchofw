@@ -538,7 +538,7 @@ fn a_plugin_whose_code_cannot_be_read_is_disabled_with_why_and_the_rest_start() 
 
 // ---- Load-time checks (T-808): the host may have been downgraded since the install ------------
 
-/// Replaces `ID`'s installed manifest with `change`d copy, as one a newer Notcho installed.
+/// Replaces `ID`'s installed manifest with `change`d copy, as one a newer notcho installed.
 fn installed_by_a_newer_host(rig: &Rig, change: impl FnOnce(&mut Json)) {
     let mut manifest = manifest(ID, "1.0.0", &[]);
     change(&mut manifest);
@@ -554,7 +554,7 @@ fn a_plugin_this_host_is_too_old_for_is_refused_at_load_with_why() {
     let mut rig = rig(&[(ID, &[], true), (OTHER, &[], true)], []);
     installed_by_a_newer_host(&rig, |m| m["engines"] = json!({ "notcho": "^1.3.0" }));
     let effects = rig.launch();
-    let why = format!("{ID} needs Notcho ^1.3.0; this is Notcho {HOST}");
+    let why = format!("{ID} needs notcho ^1.3.0; this is notcho {HOST}");
     assert_eq!(rig.entry(ID), Some((false, Some(why.clone()))));
     assert_eq!(
         notices(&effects)[0].message,
@@ -572,7 +572,7 @@ fn a_newer_plugin_with_a_value_this_host_lacks_is_refused_at_load_for_its_engine
         m["engines"] = json!({ "notcho": "^1.3.0" });
     });
     rig.launch();
-    let why = format!("{ID} needs Notcho ^1.3.0; this is Notcho {HOST}");
+    let why = format!("{ID} needs notcho ^1.3.0; this is notcho {HOST}");
     assert_eq!(rig.entry(ID), Some((false, Some(why))));
 }
 
@@ -585,7 +585,7 @@ fn a_plugin_built_for_another_bridge_abi_is_refused_at_load() {
     let abi = BRIDGE_ABI + 1;
     assert_eq!(
         why,
-        format!("{ID} was built for bridge ABI {abi}; this Notcho supports ABI {BRIDGE_ABI}")
+        format!("{ID} was built for bridge ABI {abi}; this notcho supports ABI {BRIDGE_ABI}")
     );
     assert!(rig.loads().is_empty());
 }
@@ -1456,7 +1456,7 @@ fn a_side_load_names_an_engines_mismatch_before_a_value_this_version_lacks() {
     let refused = rig.side_load(code).unwrap_err();
     assert_eq!(
         refused.to_string(),
-        format!("{DEV} needs Notcho ^2.0.0; this is Notcho {HOST}")
+        format!("{DEV} needs notcho ^2.0.0; this is notcho {HOST}")
     );
 }
 

@@ -20,7 +20,7 @@ use tokio::runtime::Runtime;
 use tokio::task::AbortHandle;
 
 /// Sent with every request; plugins can't change it (spec §13.3).
-pub const USER_AGENT: &str = concat!("Notcho/", env!("CARGO_PKG_VERSION"));
+pub const USER_AGENT: &str = concat!("notcho/", env!("CARGO_PKG_VERSION"));
 
 /// How long a connection, TLS handshake included, may take (spec §13.3).
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);

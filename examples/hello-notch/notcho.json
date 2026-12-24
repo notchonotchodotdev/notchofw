@@ -4,7 +4,7 @@
   "id": "dev.notcho.examples.hello-notch",
   "name": "Hello Notch",
   "version": "1.0.0",
-  "description": "The smallest Notcho plugin: a greeting, a clock and a button",
+  "description": "The smallest notcho plugin: a greeting, a clock and a button",
   "category": "widget",
   "presentation": "on-demand",
   "engines": { "notcho": "^1.0.0" },

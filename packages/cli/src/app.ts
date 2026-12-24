@@ -4,12 +4,12 @@ import type { Ports, Socket } from "./ports.ts";
 const TITLE = "notcho dev";
 const BUNDLE_ID = "dev.notchonotcho.notcho";
 const SUPPORT = ["Library", "Application Support", BUNDLE_ID, "developer.json"];
-/** Where Notcho.app writes its developer connection file (§13.4), under the user's home: sandboxed, then not. */
+/** Where notcho.app writes its developer connection file (§13.4), under the user's home: sandboxed, then not. */
 export const DEVELOPER_FILES: readonly (readonly string[])[] = [["Library", "Containers", BUNDLE_ID, "Data", ...SUPPORT], SUPPORT];
-export const RESTART = "turn the developer connection off and on in Notcho.app";
-export const NOT_RUNNING = "Notcho.app isn't running, or its developer connection is off (Settings → Developer)";
+export const RESTART = "turn the developer connection off and on in notcho.app";
+export const NOT_RUNNING = "notcho.app isn't running, or its developer connection is off (Settings → Developer)";
 const BUSY =
-  "Notcho.app has too many developer sessions open (8 at most): quit another notcho dev --app, or disconnect one in Settings → Developer";
+  "notcho.app has too many developer sessions open (8 at most): quit another notcho dev --app, or disconnect one in Settings → Developer";
 /** How long a load may wait for its answer: the session's first waits for the user to allow it (§13.4), unlike §14.2's 5 s. */
 export const ANSWER_MS = 5 * 60_000;
 /** The most bytes of JSON a message to the app may be (§14.2); checked before sending, so the user hears the size rather than the app's `too-large`. */
@@ -34,11 +34,11 @@ export function readConnection(text: string | undefined): { port: number; token:
   return valid ? { port: port as number, token: token as string } : undefined;
 }
 
-/** Connects to Notcho.app's developer connection, or says why it can't. */
+/** Connects to notcho.app's developer connection, or says why it can't. */
 export async function connectApp(ports: Ports): Promise<AppLink | undefined> {
   const fail = (why: string) => void ports.err(`${TITLE}: ${why}`);
   if (ports.platform !== "darwin")
-    return fail(`--app needs Notcho.app, which runs on macOS only: there is no app for ${ports.platform} yet`);
+    return fail(`--app needs notcho.app, which runs on macOS only: there is no app for ${ports.platform} yet`);
   const file = developerFile(ports);
   if (file === undefined) return fail(NOT_RUNNING);
   const opened = await openApp(ports, file);
@@ -57,10 +57,10 @@ export async function openApp(ports: Ports, file: string): Promise<Socket | stri
 function turnedAway(status: number | undefined, file: string): string {
   if (status === undefined) return NOT_RUNNING;
   if (status === 503) return BUSY;
-  return `Notcho.app refused the token in ${file}: it's stale; ${RESTART}`;
+  return `notcho.app refused the token in ${file}: it's stale; ${RESTART}`;
 }
 
-/** One session with Notcho.app: `dev.load`s out, their answers and the session's close in (§13.4, §14.2). */
+/** One session with notcho.app: `dev.load`s out, their answers and the session's close in (§13.4, §14.2). */
 export class AppLink {
   private readonly socket: Socket;
   private readonly ports: Ports;
@@ -76,7 +76,7 @@ export class AppLink {
     this.ports = ports;
     socket.listen(
       (text) => this.heard(text),
-      (reason) => this.ended(`Notcho.app closed the connection (${reason || "it quit, or the connection dropped"})`),
+      (reason) => this.ended(`notcho.app closed the connection (${reason || "it quit, or the connection dropped"})`),
     );
     socket.send(JSON.stringify({ v: 1, type: "hello", payload: { versions: [1] } }));
   }
@@ -89,14 +89,14 @@ export class AppLink {
     const bytes = Buffer.byteLength(text);
     if (bytes > MAX_MESSAGE_BYTES)
       return void this.ports.err(
-        `${TITLE}: ${project} is too big to load into Notcho.app: ${bytes} bytes, over the ${MAX_MESSAGE_BYTES} a message may be`,
+        `${TITLE}: ${project} is too big to load into notcho.app: ${bytes} bytes, over the ${MAX_MESSAGE_BYTES} a message may be`,
       );
     this.requests++;
     const plugin = String(payload.manifest.id);
-    if (!this.asked.has(plugin)) this.ports.out(`${TITLE}: allow ${plugin} in Notcho.app (Settings → Developer) to load it there`);
+    if (!this.asked.has(plugin)) this.ports.out(`${TITLE}: allow ${plugin} in notcho.app (Settings → Developer) to load it there`);
     this.asked.add(plugin);
     const cancel = this.ports.after(ANSWER_MS, () => {
-      this.ended("Notcho.app didn't answer in 5 minutes");
+      this.ended("notcho.app didn't answer in 5 minutes");
       this.socket.close();
     });
     this.loads.set(id, { project, plugin, cancel });
@@ -120,11 +120,11 @@ export class AppLink {
     const { type, id, payload = {} } = message;
     if (type === "dev.load") {
       const load = this.answered(String(id));
-      if (load !== undefined) this.ports.out(`${TITLE}: loaded ${load.plugin} into Notcho.app from ${load.project}`);
+      if (load !== undefined) this.ports.out(`${TITLE}: loaded ${load.plugin} into notcho.app from ${load.project}`);
     } else if (type === "error") {
       const load = this.answered(String(payload.requestId));
-      if (load === undefined) this.ports.err(`${TITLE}: Notcho.app refused a message: ${payload.message}`);
-      else this.ports.err(`${TITLE}: ${load.project} didn't load in Notcho.app: ${payload.message}`);
+      if (load === undefined) this.ports.err(`${TITLE}: notcho.app refused a message: ${payload.message}`);
+      else this.ports.err(`${TITLE}: ${load.project} didn't load in notcho.app: ${payload.message}`);
     }
   }
 

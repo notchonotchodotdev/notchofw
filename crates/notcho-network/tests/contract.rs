@@ -156,7 +156,7 @@ fn a_cookie_a_response_sets_is_never_sent_back() {
 
 #[test]
 fn the_user_agent_is_notcho_and_its_version() {
-    assert_eq!(USER_AGENT, concat!("Notcho/", env!("CARGO_PKG_VERSION")));
+    assert_eq!(USER_AGENT, concat!("notcho/", env!("CARGO_PKG_VERSION")));
 }
 
 #[test]

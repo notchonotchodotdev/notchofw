@@ -1,6 +1,6 @@
 //! The settings service (spec §9.1, §9.3, §13.4, §15, §21): typed settings with defaults over the
 //! `SettingsRepo` document, every change checked, applied live and saved, warnings shown through
-//! the `Notifier`, and nothing saved over a file from a newer Notcho.
+//! the `Notifier`, and nothing saved over a file from a newer notcho.
 
 use std::io;
 use std::path::PathBuf;

@@ -229,7 +229,7 @@ fn a_file_from_a_newer_version_is_reported_and_left_alone() {
     assert!(matches!(err, KvError::UnsupportedVersion(2)), "{err:?}");
     assert_eq!(
         err.to_string(),
-        "store schema version 2 is newer than this Notcho supports (1)"
+        "store schema version 2 is newer than this notcho supports (1)"
     );
     assert!(matches!(store.load(), Err(KvError::UnsupportedVersion(2))));
     assert_eq!(

@@ -83,7 +83,7 @@ describe("notcho (spec §18)", () => {
     expect(await main(["build"], [build], ports)).toBe(EXIT.failure);
     expect(build.run).not.toHaveBeenCalled();
     expect(err.join("\n")).toContain(
-      `not inside a Notcho plugin project: no notcho.json in ${resolve("/", "home", "me")} or any folder above it`,
+      `not inside a notcho plugin project: no notcho.json in ${resolve("/", "home", "me")} or any folder above it`,
     );
     expect(err.join("\n")).toContain("bunx create-notcho-app");
   });
@@ -186,7 +186,7 @@ describe("notcho (spec §18)", () => {
     const outside = fakePorts({ cwd: resolve("/", "home"), files: { [resolve("/", "home", "notes", "a.txt")]: "" } });
     expect(await main(["dev", "notes"], [dev], outside.ports)).toBe(EXIT.failure);
     expect(outside.err.join("\n")).toContain(
-      `not inside a Notcho plugin project: no notcho.json in ${resolve("/", "home", "notes")} or any folder above it`,
+      `not inside a notcho plugin project: no notcho.json in ${resolve("/", "home", "notes")} or any folder above it`,
     );
     expect(dev.run).not.toHaveBeenCalled();
   });

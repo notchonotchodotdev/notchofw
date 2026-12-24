@@ -82,7 +82,7 @@ export async function main(argv: readonly string[], commands: readonly Command[]
     }
     const project = findProject(start, ports);
     if (project === undefined) {
-      ports.err(`${prefix}: not inside a Notcho plugin project: no ${MANIFEST} in ${start} or any folder above it.`);
+      ports.err(`${prefix}: not inside a notcho plugin project: no ${MANIFEST} in ${start} or any folder above it.`);
       ports.err("Run it in a plugin's folder, or create a plugin with: bunx create-notcho-app my-plugin");
       return EXIT.failure;
     }

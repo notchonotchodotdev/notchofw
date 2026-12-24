@@ -384,7 +384,7 @@ fn a_duplicate_or_unknown_permission_is_rejected() {
 
 #[test]
 fn a_value_this_version_lacks_may_need_a_newer_notcho_naming_its_range_when_readable() {
-    let hint = "it may need a newer Notcho";
+    let hint = "it may need a newer notcho";
     let e = rejects(&with("category", json!("game")), "category");
     assert!(
         e.ends_with(&format!("{hint} (engines.notcho is `^1.0.0`)")),

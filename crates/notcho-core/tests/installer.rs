@@ -512,7 +512,7 @@ fn every_error_says_what_is_wrong() {
                 engines: "^2.0.0".into(),
                 host: HOST.into(),
             },
-            "com.example.focus needs Notcho ^2.0.0; this is Notcho 1.2.0",
+            "com.example.focus needs notcho ^2.0.0; this is notcho 1.2.0",
         ),
         (
             InstallError::Installed {
@@ -527,7 +527,7 @@ fn every_error_says_what_is_wrong() {
                 plugin: ID.into(),
                 abi: Some(2),
             },
-            "com.example.focus was built for bridge ABI 2; this Notcho supports ABI 1",
+            "com.example.focus was built for bridge ABI 2; this notcho supports ABI 1",
         ),
         (
             InstallError::Abi {

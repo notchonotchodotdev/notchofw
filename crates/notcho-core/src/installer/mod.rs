@@ -83,13 +83,13 @@ impl fmt::Display for InstallError {
                 plugin,
                 engines,
                 host,
-            } => write!(f, "{plugin} needs Notcho {engines}; this is Notcho {host}"),
+            } => write!(f, "{plugin} needs notcho {engines}; this is notcho {host}"),
             Self::Abi {
                 plugin,
                 abi: Some(abi),
             } => write!(
                 f,
-                "{plugin} was built for bridge ABI {abi}; this Notcho supports ABI {BRIDGE_ABI}"
+                "{plugin} was built for bridge ABI {abi}; this notcho supports ABI {BRIDGE_ABI}"
             ),
             Self::Abi { plugin, abi: None } => write!(
                 f,
@@ -171,7 +171,7 @@ pub struct Installer {
 }
 
 impl Installer {
-    /// `host_version` is this Notcho's version, checked against each manifest's `engines.notcho`.
+    /// `host_version` is this notcho's version, checked against each manifest's `engines.notcho`.
     pub fn new(
         host_version: impl Into<String>,
         prompter: Arc<dyn PermissionPrompter>,
@@ -195,7 +195,7 @@ impl Installer {
         self
     }
 
-    /// This Notcho's version, which every manifest's `engines.notcho` must include.
+    /// This notcho's version, which every manifest's `engines.notcho` must include.
     pub fn host_version(&self) -> &str {
         &self.host_version
     }

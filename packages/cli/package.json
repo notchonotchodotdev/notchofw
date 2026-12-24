@@ -4,7 +4,7 @@
   "private": true,
   "license": "MIT OR Apache-2.0",
   "type": "module",
-  "description": "The notcho command: build, validate and develop Notcho plugins",
+  "description": "The notcho command: build, validate and develop notcho plugins",
   "files": [
     "src",
     "preload.js",

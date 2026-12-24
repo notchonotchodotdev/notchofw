@@ -1,6 +1,6 @@
 # hello-notch
 
-The smallest Notcho plugin worth copying. It says hello, shows the time, and has one button that pins the clock beside the notch.
+The smallest notcho plugin worth copying. It says hello, shows the time, and has one button that pins the clock beside the notch.
 
 It shows the three things every plugin does:
 
@@ -20,7 +20,7 @@ bun run build     # type-check, bundle to dist/ and validate
 bun run pack      # dev.notcho.examples.hello-notch-1.0.0.notchoplugin
 ```
 
-Open the `.notchoplugin` with Notcho.app to install it.
+Open the `.notchoplugin` with notcho.app to install it.
 
 ## Walk through `src/index.tsx`
 
@@ -58,7 +58,7 @@ export default definePlugin({
 
 ## The manifest
 
-`notcho.json` names the plugin and asks for no permissions: `notch.setActive` needs none. `engines.notcho` is `^1.0.0`, the range a new project gets, which any Notcho 1.x runs.
+`notcho.json` names the plugin and asks for no permissions: `notch.setActive` needs none. `engines.notcho` is `^1.0.0`, the range a new project gets, which any notcho 1.x runs.
 
 ## Make it yours
 

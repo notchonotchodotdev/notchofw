@@ -51,7 +51,7 @@ describe("manifest checks (spec §12.2)", () => {
   it("refuses a missing or unsupported schemaVersion and checks nothing else", () => {
     expect(messages({ schemaVersion: undefined, id: "BAD" })).toEqual(["error: schemaVersion: schemaVersion is required"]);
     expect(messages({ schemaVersion: 2, id: "BAD" })).toEqual([
-      "error: schemaVersion: schemaVersion 2 is not supported; this version of Notcho reads schema version 1",
+      "error: schemaVersion: schemaVersion 2 is not supported; this version of notcho reads schema version 1",
     ]);
     expect(check({ schemaVersion: "1" }).permissions).toBeUndefined();
   });
@@ -143,8 +143,8 @@ describe("manifest checks (spec §12.2)", () => {
 
   it("needs a known category and presentation", () => {
     expect(errors({ category: "game", presentation: "always" })).toEqual([
-      "error: category: `game` is not one of alert, media, progress, widget, ambient; it may need a newer Notcho (engines.notcho is `^1.0.0`)",
-      "error: presentation: `always` is not one of persistent, on-demand; it may need a newer Notcho (engines.notcho is `^1.0.0`)",
+      "error: category: `game` is not one of alert, media, progress, widget, ambient; it may need a newer notcho (engines.notcho is `^1.0.0`)",
+      "error: presentation: `always` is not one of persistent, on-demand; it may need a newer notcho (engines.notcho is `^1.0.0`)",
     ]);
     expect(errors({ category: 1 })).toEqual(["error: category: must be a string"]);
   });
@@ -153,14 +153,14 @@ describe("manifest checks (spec §12.2)", () => {
     expect(errors({ permissions: "storage" })).toEqual(["error: permissions: must be a list of permissions"]);
     expect(check({ permissions: "storage" }).permissions).toBeUndefined();
     expect(errors({ permissions: ["notch.alert", "camera", 3] })).toEqual([
-      "error: permissions: `camera` is not one of notch.alert, storage, network, clipboard.read, clipboard.write, openUrl; it may need a newer Notcho (engines.notcho is `^1.0.0`)",
+      "error: permissions: `camera` is not one of notch.alert, storage, network, clipboard.read, clipboard.write, openUrl; it may need a newer notcho (engines.notcho is `^1.0.0`)",
       "error: permissions: `3`: must be a string",
     ]);
     expect(check({ permissions: ["notch.alert", "camera"] }).permissions).toEqual(["notch.alert"]);
   });
 
-  it("says a value it lacks may need a newer Notcho, naming engines.notcho when it is a string", () => {
-    const hint = "it may need a newer Notcho";
+  it("says a value it lacks may need a newer notcho, naming engines.notcho when it is a string", () => {
+    const hint = "it may need a newer notcho";
     expect(errors({ category: "game", engines: { notcho: ">=1.4.0" } })).toEqual([
       `error: category: \`game\` is not one of alert, media, progress, widget, ambient; ${hint} (engines.notcho is \`>=1.4.0\`)`,
     ]);

@@ -58,7 +58,7 @@ export function checkManifest(text: string): ManifestCheck {
   if (schemaVersion === undefined) return refuse("schemaVersion: schemaVersion is required");
   if (schemaVersion !== SCHEMA_VERSION) {
     return refuse(
-      `schemaVersion: schemaVersion ${JSON.stringify(schemaVersion)} is not supported; this version of Notcho reads schema version ${SCHEMA_VERSION}`,
+      `schemaVersion: schemaVersion ${JSON.stringify(schemaVersion)} is not supported; this version of notcho reads schema version ${SCHEMA_VERSION}`,
     );
   }
 
@@ -76,9 +76,9 @@ export function checkManifest(text: string): ManifestCheck {
   const optional = (field: string) => void stringField(field, manifest[field], false);
   const engines = isObject(manifest.engines) ? manifest.engines.notcho : undefined;
   const range = typeof engines === "string" ? ` (engines.notcho is \`${engines}\`)` : "";
-  /** A value this version lacks, which a newer Notcho may know (§21). */
+  /** A value this version lacks, which a newer notcho may know (§21). */
   const unknown = (value: string, allowed: readonly string[]) =>
-    `\`${value}\` is not one of ${allowed.join(", ")}; it may need a newer Notcho${range}`;
+    `\`${value}\` is not one of ${allowed.join(", ")}; it may need a newer notcho${range}`;
   const oneOf = (field: string, allowed: readonly string[]) => {
     const value = required(field);
     if (value !== undefined && !allowed.includes(value)) error(field, unknown(value, allowed));

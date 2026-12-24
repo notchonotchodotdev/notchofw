@@ -117,7 +117,7 @@ pub(super) fn check_request(method: &str, headers: &[(String, String)]) -> Resul
         let name = name.to_ascii_lowercase();
         if OWNED_HEADERS.contains(&name.as_str()) || name.starts_with("proxy-") {
             return Err(type_error(format!(
-                "the `{name}` header is set by Notcho and can't be changed"
+                "the `{name}` header is set by notcho and can't be changed"
             )));
         }
     }

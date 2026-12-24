@@ -238,7 +238,7 @@ impl Registry {
 }
 
 /// Takes out of a stored entry's grants what this build doesn't know as a permission (one a newer
-/// Notcho added, say), so the rest of the entry still reads; returns what it took. The store keeps
+/// notcho added, say), so the rest of the entry still reads; returns what it took. The store keeps
 /// them until the entry is next saved.
 fn drop_unknown_grants(entry: &mut Value) -> Vec<Value> {
     let Some(granted) = entry.get_mut("granted").and_then(Value::as_array_mut) else {

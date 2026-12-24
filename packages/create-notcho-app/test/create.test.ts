@@ -33,12 +33,12 @@ describe("create-notcho-app (spec §18)", () => {
       expect(out).toEqual([
         "Usage: create-notcho-app <name> [--template minimal|timer|network-widget] [--local <repo>]",
         "",
-        "Creates a Notcho plugin project in the folder <name>. Templates:",
+        "Creates a notcho plugin project in the folder <name>. Templates:",
         "  minimal         a plugin that says hello (the default)",
         "  timer           a countdown with Start, Pause and Reset",
         "  network-widget  a widget that fetches from a server",
         "",
-        "--local <repo> takes @notcho/sdk, @notcho/cli and @notcho/test from a checkout of the Notcho repository",
+        "--local <repo> takes @notcho/sdk, @notcho/cli and @notcho/test from a checkout of the notcho repository",
         "(one you have run `bun install` in) instead of npm.",
       ]);
     }
@@ -76,7 +76,7 @@ describe("create-notcho-app (spec §18)", () => {
       id: "com.example.focus-timer",
       name: "Focus Timer",
       version: "0.1.0",
-      description: "A Notcho plugin",
+      description: "A notcho plugin",
       category: "widget",
       presentation: "on-demand",
       engines: { notcho: "^1.0.0" },
@@ -187,7 +187,7 @@ describe("create-notcho-app (spec §18)", () => {
       [["egg", "--template"], "--template needs a template name"],
       [["egg", "--force"], 'unknown option "--force"'],
       [["egg", "more"], 'unexpected argument "more"'],
-      [["egg", "--local"], "--local needs the path of a Notcho checkout"],
+      [["egg", "--local"], "--local needs the path of a notcho checkout"],
     ] as const) {
       const { ports, err } = fake();
       expect(await create(argv, ports), argv.join(" ")).toBe(EXIT.usage);
@@ -266,13 +266,13 @@ describe("create-notcho-app (spec §18)", () => {
     }
   });
 
-  it("refuses a --local folder that isn't a Notcho checkout, writing nothing", async () => {
+  it("refuses a --local folder that isn't a notcho checkout, writing nothing", async () => {
     const repo = join(cwd, "elsewhere");
     for (const folders of [{}, { [join(repo, "packages")]: ["sdk", "cli"] }]) {
       const { ports, err, files, made } = fake(folders);
       expect(await create(["egg", "--local", repo], ports)).toBe(EXIT.failure);
       expect(err).toEqual([
-        `create-notcho-app: ${repo} isn't a checkout of the Notcho repository: it needs packages/sdk, packages/cli and packages/testing.`,
+        `create-notcho-app: ${repo} isn't a checkout of the notcho repository: it needs packages/sdk, packages/cli and packages/testing.`,
       ]);
       expect(files.size).toBe(0);
       expect(made).toEqual([]);

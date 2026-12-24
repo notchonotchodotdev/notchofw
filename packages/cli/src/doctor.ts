@@ -15,14 +15,14 @@ type Check = [Level, string];
 
 const NOT_FOUND = 127;
 // shortcut: only the usual install location is read; look the app up by its bundle id if users install it elsewhere.
-const APP_PLIST = join("/", "Applications", "Notcho.app", "Contents", "Info.plist");
+const APP_PLIST = join("/", "Applications", "notcho.app", "Contents", "Info.plist");
 const UNCHECKED = "engines.notcho isn't checked against it";
 
-/** `notcho doctor`: Bun, the CLI and SDK versions, Notcho.app, the hosts and the simulator UI (§18). Only failures exit 1. */
+/** `notcho doctor`: Bun, the CLI and SDK versions, notcho.app, the hosts and the simulator UI (§18). Only failures exit 1. */
 export function doctorCommand(ports: Ports): Command {
   return {
     name: "doctor",
-    summary: "check Bun, the package versions, the dev and test hosts, the simulator UI and Notcho.app",
+    summary: "check Bun, the package versions, the dev and test hosts, the simulator UI and notcho.app",
     flags: {},
     async run({ project }) {
       const checks = [
@@ -68,13 +68,13 @@ function versions(project: string, ports: Ports): Check {
 
 /** Opens the app's developer connection with the file's token, as `notcho dev --app` does, and closes it at once: with no `dev.load` sent, the app asks nothing. Only loopback is tried, so being offline changes nothing. */
 async function app(ports: Ports): Promise<Check> {
-  if (ports.platform !== "darwin") return ["warn", "Notcho.app runs on macOS only: its developer connection isn't checked"];
+  if (ports.platform !== "darwin") return ["warn", "notcho.app runs on macOS only: its developer connection isn't checked"];
   const file = developerFile(ports);
   if (file === undefined) return ["warn", NOT_RUNNING];
   const opened = await openApp(ports, file);
   if (typeof opened === "string") return ["warn", opened];
   opened.close();
-  return ["ok", `Notcho.app's developer connection is on, and the token in ${file} opens it`];
+  return ["ok", `notcho.app's developer connection is on, and the token in ${file} opens it`];
 }
 
 /** The dev host `notcho dev` starts, run with `--help` (which it refuses at once) to see that it starts at all. */
@@ -90,7 +90,7 @@ function testHost(ports: Ports): Check {
   const named = ports.env.NOTCHO_TEST_HOST;
   if (named !== undefined) {
     if (ports.exists(named)) return ["ok", `the test host is ${named}`];
-    const build = "in a checkout of the Notcho repository, build it with cargo build --release -p notcho-test-host";
+    const build = "in a checkout of the notcho repository, build it with cargo build --release -p notcho-test-host";
     return ["fail", `NOTCHO_TEST_HOST is ${named}, which doesn't exist: fix the path (${build})`];
   }
   const native = nativeBinary(ports);
@@ -104,20 +104,20 @@ function ui(ports: Ports): Check {
     : ["fail", `the simulator UI isn't built: no index.html in ${folder}; build it with: ${BUILD_UI}`];
 }
 
-/** Whether the installed Notcho.app runs this plugin: its version against the manifest's `engines.notcho` (§12.2). */
+/** Whether the installed notcho.app runs this plugin: its version against the manifest's `engines.notcho` (§12.2). */
 async function engines(project: string, ports: Ports): Promise<Check> {
   const range = (parseObject(ports.readText(inProject(project, MANIFEST)))?.engines as { notcho?: unknown } | undefined)?.notcho;
   // validRange refuses what isn't a range string, a missing one or a number included.
   const valid = semver.validRange(range as string);
   if (valid === null) return ["warn", `${MANIFEST} has no valid engines.notcho: run notcho validate`];
-  if (!ports.exists(APP_PLIST)) return ["warn", `Notcho.app isn't in /Applications: ${UNCHECKED}`];
+  if (!ports.exists(APP_PLIST)) return ["warn", `notcho.app isn't in /Applications: ${UNCHECKED}`];
   const read = await ports.run("plutil", ["-extract", "CFBundleShortVersionString", "raw", "-o", "-", APP_PLIST], project);
   const version = read.stdout.trim();
-  if (read.code !== 0 || !semver.valid(version)) return ["warn", `Notcho.app's version can't be read from ${APP_PLIST}: ${UNCHECKED}`];
+  if (read.code !== 0 || !semver.valid(version)) return ["warn", `notcho.app's version can't be read from ${APP_PLIST}: ${UNCHECKED}`];
   return semver.satisfies(version, valid)
-    ? ["ok", `Notcho.app ${version} meets ${MANIFEST}'s engines.notcho ${range}`]
+    ? ["ok", `notcho.app ${version} meets ${MANIFEST}'s engines.notcho ${range}`]
     : [
         "fail",
-        `Notcho.app ${version} won't run this plugin: ${MANIFEST}'s engines.notcho is ${range}; set it to ^${version}, or install a Notcho.app it allows`,
+        `notcho.app ${version} won't run this plugin: ${MANIFEST}'s engines.notcho is ${range}; set it to ^${version}, or install a notcho.app it allows`,
       ];
 }

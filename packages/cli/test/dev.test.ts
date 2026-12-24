@@ -134,7 +134,7 @@ describe("notcho dev (spec §16, §18)", () => {
     expect(command.summary).toBe("run plugins in the simulator, rebuilding and reloading them on save");
     expect(command.flags).toEqual({
       "--fixtures": "also load the built-in fixture plugins: an active compact one, an alert and a persistent one",
-      "--app": "also side-load the plugins into the running Notcho.app, through its developer connection (macOS)",
+      "--app": "also side-load the plugins into the running notcho.app, through its developer connection (macOS)",
     });
     expect(command.operands).toEqual({
       usage: "[paths...]",
@@ -465,11 +465,11 @@ describe("notcho dev (spec §16, §18)", () => {
     child.write(JSON.stringify({ v: 1, type: "plugin.log", payload: {} }));
     ready(child);
     await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(1));
-    const payload = { code: "load-refused", message: "needs Notcho ^9.0.0", requestId: "1" };
+    const payload = { code: "load-refused", message: "needs notcho ^9.0.0", requestId: "1" };
     child.write(JSON.stringify({ v: 1, type: "error", payload }));
     child.write(JSON.stringify({ v: 1, type: "error", payload: { code: "malformed", message: "bad line" } }));
     expect(fake.err).toEqual([
-      `notcho dev: ${focus} didn't load: needs Notcho ^9.0.0`,
+      `notcho dev: ${focus} didn't load: needs notcho ^9.0.0`,
       "notcho dev: the dev host refused a message: bad line",
     ]);
     expect(await stop(fake, running, child)).toBe(EXIT.ok);
@@ -541,7 +541,7 @@ describe("notcho dev (spec §16, §18)", () => {
     (await host(fake)).exit(127);
     expect(await running).toBe(EXIT.failure);
     expect(fake.err).toEqual([
-      "notcho dev: notcho-dev-host wasn't found: put it on the PATH or set NOTCHO_DEV_HOST to it (in a checkout of the Notcho repository, build it with cargo build --release -p notcho-dev-host)",
+      "notcho dev: notcho-dev-host wasn't found: put it on the PATH or set NOTCHO_DEV_HOST to it (in a checkout of the notcho repository, build it with cargo build --release -p notcho-dev-host)",
     ]);
     expect(fake.processes).toHaveLength(1);
   });
@@ -553,7 +553,7 @@ describe("notcho dev (spec §16, §18)", () => {
     (await host(fake)).exit(127);
     expect(await running).toBe(EXIT.failure);
     expect(fake.err).toEqual([
-      `notcho dev: NOTCHO_DEV_HOST is ${named}, which can't be run: fix the path (in a checkout of the Notcho repository, build it with cargo build --release -p notcho-dev-host)`,
+      `notcho dev: NOTCHO_DEV_HOST is ${named}, which can't be run: fix the path (in a checkout of the notcho repository, build it with cargo build --release -p notcho-dev-host)`,
     ]);
   });
 
@@ -634,7 +634,7 @@ describe("notcho dev (spec §16, §18)", () => {
     expect(await stop(fake, running, restarted)).toBe(EXIT.ok);
   });
 
-  it("--app also streams each built plugin to Notcho.app, again on save on the same session, and closes it on Ctrl-C", async () => {
+  it("--app also streams each built plugin to notcho.app, again on save on the same session, and closes it on Ctrl-C", async () => {
     let broken = true;
     const fake = setup({ env: { HOME: home }, tsc: (project) => (project === timer && broken ? 2 : 0) });
     fake.files.set(appFile, JSON.stringify({ port: 4321, token: TOKEN }));
@@ -644,12 +644,12 @@ describe("notcho dev (spec §16, §18)", () => {
     expect(socket.url).toBe(`ws://127.0.0.1:4321/developer?token=${TOKEN}`);
     // The timer's build failed, so only the focus plugin goes, before the simulator is even ready.
     expect(appLoads(socket).map((m) => m.payload.bundle)).toEqual([`export default {}; // ${focus}`]);
-    expect(fake.out).toContain("notcho dev: allow com.example.focus in Notcho.app (Settings → Developer) to load it there");
+    expect(fake.out).toContain("notcho dev: allow com.example.focus in notcho.app (Settings → Developer) to load it there");
     ready(child);
     await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(1));
     expect(appLoads(socket)[0]?.payload).toEqual(loadsOf(child)[0]?.payload);
     socket.write(JSON.stringify({ v: 1, id: "1", type: "dev.load", payload: null }));
-    expect(fake.out).toContain(`notcho dev: loaded com.example.focus into Notcho.app from ${focus}`);
+    expect(fake.out).toContain(`notcho dev: loaded com.example.focus into notcho.app from ${focus}`);
 
     broken = false;
     fake.watchers.get(timer)?.("src/index.tsx");
@@ -661,7 +661,7 @@ describe("notcho dev (spec §16, §18)", () => {
 
     // The app going away leaves the simulator running.
     socket.end("disconnected");
-    expect(fake.err).toContain("notcho dev: Notcho.app closed the connection (disconnected); the simulator keeps running");
+    expect(fake.err).toContain("notcho dev: notcho.app closed the connection (disconnected); the simulator keeps running");
     expect(socket.closed).toBe(false);
     expect(await stop(fake, running, child)).toBe(EXIT.ok);
   });
@@ -679,7 +679,7 @@ describe("notcho dev (spec §16, §18)", () => {
     expect(socket.closed).toBe(true);
   });
 
-  it("--app fails before building anything when it can't reach Notcho.app", async () => {
+  it("--app fails before building anything when it can't reach notcho.app", async () => {
     for (const fake of [setup({ env: { HOME: home } }), setup({ env: { HOME: home }, platform: "linux" })]) {
       expect(await start(fake, [focus], ["--app"])).toBe(EXIT.failure);
       expect(fake.err).toHaveLength(1);

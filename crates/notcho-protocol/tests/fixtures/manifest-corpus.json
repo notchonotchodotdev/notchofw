@@ -146,14 +146,14 @@
     {
       "name": "schemaVersion 2",
       "with": { "schemaVersion": 2 },
-      "refuse": { "field": "schemaVersion", "message": "schemaVersion 2 is not supported; this version of Notcho reads schema version 1" }
+      "refuse": { "field": "schemaVersion", "message": "schemaVersion 2 is not supported; this version of notcho reads schema version 1" }
     },
     {
       "name": "schemaVersion as a string",
       "with": { "schemaVersion": "1" },
       "refuse": {
         "field": "schemaVersion",
-        "message": "schemaVersion \"1\" is not supported; this version of Notcho reads schema version 1"
+        "message": "schemaVersion \"1\" is not supported; this version of notcho reads schema version 1"
       }
     },
     {
@@ -161,18 +161,18 @@
       "with": { "schemaVersion": null },
       "refuse": {
         "field": "schemaVersion",
-        "message": "schemaVersion null is not supported; this version of Notcho reads schema version 1"
+        "message": "schemaVersion null is not supported; this version of notcho reads schema version 1"
       }
     },
     {
       "name": "schemaVersion -1",
       "with": { "schemaVersion": -1 },
-      "refuse": { "field": "schemaVersion", "message": "schemaVersion -1 is not supported; this version of Notcho reads schema version 1" }
+      "refuse": { "field": "schemaVersion", "message": "schemaVersion -1 is not supported; this version of notcho reads schema version 1" }
     },
     {
       "name": "schemaVersion written as a float",
       "text": "{ \"schemaVersion\": 1.0, \"id\": \"com.example.focus\", \"name\": \"Focus\", \"version\": \"1.0.0\", \"category\": \"widget\", \"presentation\": \"on-demand\", \"engines\": { \"notcho\": \"^1.0.0\" } }",
-      "refuse": { "field": "schemaVersion", "message": "schemaVersion 1.0 is not supported; this version of Notcho reads schema version 1" }
+      "refuse": { "field": "schemaVersion", "message": "schemaVersion 1.0 is not supported; this version of notcho reads schema version 1" }
     },
     { "name": "no id", "without": ["id"], "refuse": { "field": "id" } },
     { "name": "no name", "without": ["name"], "refuse": { "field": "name" } },
@@ -263,7 +263,7 @@
       "refuse": { "field": "id", "message": "an id is reverse-DNS with at least 3 segments, e.g. com.example.focus" }
     },
     {
-      "name": "a reserved Notcho id",
+      "name": "a reserved notcho id",
       "with": { "id": "dev.notchonotcho.focus" },
       "refuse": { "field": "id", "message": "ids starting with `dev.notchonotcho.` or `com.apple.` are reserved" }
     },
@@ -461,7 +461,7 @@
       "with": { "category": "game" },
       "refuse": {
         "field": "category",
-        "message": "`game` is not one of alert, media, progress, widget, ambient; it may need a newer Notcho (engines.notcho is `^1.0.0`)"
+        "message": "`game` is not one of alert, media, progress, widget, ambient; it may need a newer notcho (engines.notcho is `^1.0.0`)"
       }
     },
     { "name": "a capitalised category", "with": { "category": "Alert" }, "refuse": { "field": "category" } },
@@ -470,7 +470,7 @@
       "with": { "presentation": "always" },
       "refuse": {
         "field": "presentation",
-        "message": "`always` is not one of persistent, on-demand; it may need a newer Notcho (engines.notcho is `^1.0.0`)"
+        "message": "`always` is not one of persistent, on-demand; it may need a newer notcho (engines.notcho is `^1.0.0`)"
       }
     },
     {
@@ -478,23 +478,23 @@
       "with": { "permissions": ["camera"] },
       "refuse": {
         "field": "permissions[0]",
-        "message": "`camera` is not one of notch.alert, storage, network, clipboard.read, clipboard.write, openUrl; it may need a newer Notcho (engines.notcho is `^1.0.0`)"
+        "message": "`camera` is not one of notch.alert, storage, network, clipboard.read, clipboard.write, openUrl; it may need a newer notcho (engines.notcho is `^1.0.0`)"
       }
     },
     {
-      "name": "a category from a newer Notcho names the range the plugin asks for",
+      "name": "a category from a newer notcho names the range the plugin asks for",
       "with": { "category": "game", "engines": { "notcho": "^1.4.0" } },
       "refuse": {
         "field": "category",
-        "message": "`game` is not one of alert, media, progress, widget, ambient; it may need a newer Notcho (engines.notcho is `^1.4.0`)"
+        "message": "`game` is not one of alert, media, progress, widget, ambient; it may need a newer notcho (engines.notcho is `^1.4.0`)"
       }
     },
     {
-      "name": "a permission from a newer Notcho, after known ones",
+      "name": "a permission from a newer notcho, after known ones",
       "with": { "permissions": ["storage", "haptics"], "engines": { "notcho": ">=1.4.0 <2.0.0" } },
       "refuse": {
         "field": "permissions[1]",
-        "message": "`haptics` is not one of notch.alert, storage, network, clipboard.read, clipboard.write, openUrl; it may need a newer Notcho (engines.notcho is `>=1.4.0 <2.0.0`)"
+        "message": "`haptics` is not one of notch.alert, storage, network, clipboard.read, clipboard.write, openUrl; it may need a newer notcho (engines.notcho is `>=1.4.0 <2.0.0`)"
       }
     },
     {

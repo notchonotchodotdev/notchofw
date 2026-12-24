@@ -126,7 +126,7 @@ pub enum JobError {
     Refused,
     /// The heap ran out (64 MB). The sandbox has stopped and its memory is freed.
     OutOfMemory,
-    /// The sandbox's own code panicked: a bug in Notcho, not in the plugin. The sandbox has stopped
+    /// The sandbox's own code panicked: a bug in notcho, not in the plugin. The sandbox has stopped
     /// (spec §3 rule 5). Sent once, as [`Outbound::Failed`] or a load's outcome.
     Panicked,
     /// The sandbox stopped earlier (its load failed, or it ran out of memory) and runs nothing
@@ -147,7 +147,7 @@ impl fmt::Display for JobError {
                 "it used more than its share of CPU time and must rest before it runs again"
             ),
             Self::OutOfMemory => write!(f, "it ran out of memory"),
-            Self::Panicked => write!(f, "its sandbox failed (a bug in Notcho)"),
+            Self::Panicked => write!(f, "its sandbox failed (a bug in notcho)"),
             Self::Crashed => write!(f, "its sandbox had stopped"),
         }
     }

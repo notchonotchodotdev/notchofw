@@ -512,7 +512,7 @@ fn every_job_error_reads_as_a_plugin_error() {
         (JobError::Unsettled, "didn't settle"),
         (JobError::Interrupted, "50 ms"),
         (JobError::OutOfMemory, "out of memory"),
-        (JobError::Panicked, "a bug in Notcho"),
+        (JobError::Panicked, "a bug in notcho"),
         (JobError::Crashed, "had stopped"),
     ];
     for (error, text) in cases {

@@ -572,7 +572,7 @@ fn a_load_a_newer_notcho_needs_names_the_engines_mismatch_before_an_unknown_valu
     };
     assert_eq!(
         refused(&mut socket, json!("^99.0.0")),
-        "the manifest: com.example.hello needs Notcho ^99.0.0; this is Notcho 1.0.0"
+        "the manifest: com.example.hello needs notcho ^99.0.0; this is notcho 1.0.0"
     );
     // A range that includes this version, or one that can't be read, keeps the value's error.
     for engines in [json!("^1.0.0"), json!("not a range")] {

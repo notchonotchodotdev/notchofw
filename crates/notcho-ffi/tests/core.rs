@@ -868,7 +868,7 @@ fn a_dev_load_a_newer_notcho_needs_names_the_engines_mismatch_before_an_unknown_
     };
     assert_eq!(
         refused("^99.0.0"),
-        "the manifest: com.example.dev needs Notcho ^99.0.0; this is Notcho 1.0.0"
+        "the manifest: com.example.dev needs notcho ^99.0.0; this is notcho 1.0.0"
     );
     assert!(refused("^1.0.0").contains("hologram"));
 }

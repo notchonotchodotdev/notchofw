@@ -222,14 +222,14 @@ fn a_newer_file_is_used_read_only_and_never_overwritten() {
     assert!(loaded.read_only());
     assert_eq!(
         Warning::NewerVersion(2).to_string(),
-        "settings schema version 2 is newer than this Notcho supports (1); changes won't be saved"
+        "settings schema version 2 is newer than this notcho supports (1); changes won't be saved"
     );
 
     let err = repo.save(&loaded.settings).unwrap_err();
     assert!(matches!(err, SettingsError::ReadOnly(2)), "{err:?}");
     assert_eq!(
         err.to_string(),
-        "settings schema version 2 is newer than this Notcho supports (1); not saved"
+        "settings schema version 2 is newer than this notcho supports (1); not saved"
     );
     let err = FileSettingsRepo::new(&path)
         .save(&Settings::new())

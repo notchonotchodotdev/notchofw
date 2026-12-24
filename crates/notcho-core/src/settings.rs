@@ -35,7 +35,7 @@ pub struct Loaded {
 }
 
 impl Loaded {
-    /// The file is from a newer Notcho: use these settings but don't save over them.
+    /// The file is from a newer notcho: use these settings but don't save over them.
     pub fn read_only(&self) -> bool {
         matches!(self.warning, Some(Warning::NewerVersion(_)))
     }
@@ -44,7 +44,7 @@ impl Loaded {
 /// Something the user should be told about; the settings still loaded.
 #[derive(Debug, PartialEq)]
 pub enum Warning {
-    /// The settings are used as they are, and saves are refused until a newer Notcho runs.
+    /// The settings are used as they are, and saves are refused until a newer notcho runs.
     NewerVersion(u64),
     /// The file wasn't valid settings. It was moved to `backup`, and the defaults apply.
     Corrupt { backup: PathBuf, reason: String },
@@ -55,7 +55,7 @@ impl fmt::Display for Warning {
         match self {
             Self::NewerVersion(v) => write!(
                 f,
-                "settings schema version {v} is newer than this Notcho supports \
+                "settings schema version {v} is newer than this notcho supports \
                  ({SCHEMA_VERSION}); changes won't be saved"
             ),
             Self::Corrupt { backup, reason } => write!(
@@ -70,7 +70,7 @@ impl fmt::Display for Warning {
 #[derive(Debug)]
 pub enum SettingsError {
     Io(io::Error),
-    /// The file on disk is from a newer Notcho; it was left untouched.
+    /// The file on disk is from a newer notcho; it was left untouched.
     ReadOnly(u64),
 }
 
@@ -80,7 +80,7 @@ impl fmt::Display for SettingsError {
             Self::Io(e) => write!(f, "settings I/O failed: {e}"),
             Self::ReadOnly(v) => write!(
                 f,
-                "settings schema version {v} is newer than this Notcho supports \
+                "settings schema version {v} is newer than this notcho supports \
                  ({SCHEMA_VERSION}); not saved"
             ),
         }
@@ -97,7 +97,7 @@ impl From<io::Error> for SettingsError {
 
 pub trait SettingsRepo: Send + Sync {
     fn load(&self) -> Result<Loaded, SettingsError>;
-    /// Replaces the stored settings, unless the stored file is from a newer Notcho.
+    /// Replaces the stored settings, unless the stored file is from a newer notcho.
     fn save(&self, settings: &Settings) -> Result<(), SettingsError>;
 }
 

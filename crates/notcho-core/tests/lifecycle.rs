@@ -1020,7 +1020,7 @@ fn job_errors_read_as_text_in_notices() {
         ),
         (JobError::Interrupted, "it ran over its 50 ms of CPU time"),
         (JobError::OutOfMemory, "it ran out of memory"),
-        (JobError::Panicked, "its sandbox failed (a bug in Notcho)"),
+        (JobError::Panicked, "its sandbox failed (a bug in notcho)"),
         (JobError::Crashed, "its sandbox had stopped"),
     ];
     for (error, text) in texts {

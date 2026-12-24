@@ -20,12 +20,12 @@ export async function create(argv: readonly string[], ports: Ports): Promise<num
   if (argv.some((arg) => arg === "--help" || arg === "-h")) {
     ports.out(USAGE);
     ports.out("");
-    ports.out("Creates a Notcho plugin project in the folder <name>. Templates:");
+    ports.out("Creates a notcho plugin project in the folder <name>. Templates:");
     ports.out("  minimal         a plugin that says hello (the default)");
     ports.out("  timer           a countdown with Start, Pause and Reset");
     ports.out("  network-widget  a widget that fetches from a server");
     ports.out("");
-    ports.out("--local <repo> takes @notcho/sdk, @notcho/cli and @notcho/test from a checkout of the Notcho repository");
+    ports.out("--local <repo> takes @notcho/sdk, @notcho/cli and @notcho/test from a checkout of the notcho repository");
     ports.out("(one you have run `bun install` in) instead of npm.");
     return EXIT.ok;
   }
@@ -55,7 +55,7 @@ export async function create(argv: readonly string[], ports: Ports): Promise<num
   const repo = args.local === undefined ? undefined : resolve(ports.cwd, args.local);
   const packages = repo === undefined ? undefined : join(repo, "packages");
   if (packages !== undefined && !LOCAL_PACKAGES.every((folder) => ports.entries(packages)?.includes(folder))) {
-    ports.err(`${TITLE}: ${repo} isn't a checkout of the Notcho repository: it needs packages/sdk, packages/cli and packages/testing.`);
+    ports.err(`${TITLE}: ${repo} isn't a checkout of the notcho repository: it needs packages/sdk, packages/cli and packages/testing.`);
     return EXIT.failure;
   }
   // `link:` makes bun symlink the checkout's package without installing its dependencies (their `workspace:*`
@@ -91,7 +91,7 @@ function parse(argv: readonly string[]): Args {
       template = value;
     } else if (arg === "--local") {
       local = argv[++i];
-      if (local === undefined) return { error: "--local needs the path of a Notcho checkout.", usage: true };
+      if (local === undefined) return { error: "--local needs the path of a notcho checkout.", usage: true };
     } else if (arg.startsWith("-")) return { error: `unknown option "${arg}".`, usage: true };
     else if (path === undefined) path = arg;
     else return { error: `unexpected argument "${arg}".`, usage: true };
@@ -135,7 +135,7 @@ function files(name: string, id: string, title: string, template: TemplateName, 
       id,
       name: title,
       version: "0.1.0",
-      description: "A Notcho plugin",
+      description: "A notcho plugin",
       category: "widget",
       presentation: "on-demand",
       engines: { notcho: "^1.0.0" },
@@ -214,7 +214,7 @@ function files(name: string, id: string, title: string, template: TemplateName, 
     ".gitignore": "node_modules/\ndist/\n.notcho/\n*.notchoplugin\n",
     "README.md": `# ${title}
 
-A [Notcho](https://notchonotcho.dev) plugin.
+A [notcho](https://notchonotcho.dev) plugin.
 
 - \`bun run dev\` runs it in the simulator and reloads it when you save.
 - \`bun run test\` type-checks and runs \`src/index.test.tsx\` against the real core.

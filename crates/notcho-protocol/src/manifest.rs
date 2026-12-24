@@ -165,7 +165,7 @@ impl Manifest {
                 return Err(error(
                     "schemaVersion",
                     format!(
-                        "schemaVersion {v} is not supported; this version of Notcho reads schema version {SCHEMA_VERSION}"
+                        "schemaVersion {v} is not supported; this version of notcho reads schema version {SCHEMA_VERSION}"
                     ),
                 ));
             }
@@ -362,7 +362,7 @@ pub fn excluded_by_engines(json: &str, host: &str) -> Option<(String, String)> {
 }
 
 /// serde's `unknown variant` message, worded as `notcho validate` words it: a category,
-/// presentation or permission this version lacks may come from a newer Notcho (§21).
+/// presentation or permission this version lacks may come from a newer notcho (§21).
 fn newer_value(message: &str, engines: Option<&str>) -> Option<String> {
     // `expected one of `a`, `b`, `c``, or `expected `a` or `b`` for two.
     let (value, expected) = message
@@ -371,7 +371,7 @@ fn newer_value(message: &str, engines: Option<&str>) -> Option<String> {
     let expected = expected.strip_prefix("one of ").unwrap_or(expected);
     let range = engines.map_or(String::new(), |r| format!(" (engines.notcho is `{r}`)"));
     Some(format!(
-        "`{value}` is not one of {}; it may need a newer Notcho{range}",
+        "`{value}` is not one of {}; it may need a newer notcho{range}",
         expected.replace("` or `", ", ").replace('`', "")
     ))
 }

@@ -197,7 +197,7 @@ fn a_restart_appends_and_counts_what_is_there() {
 #[test]
 fn a_missing_folder_is_created() {
     let dir = tempfile::tempdir().unwrap();
-    let folder = dir.path().join("Logs with spaces").join("Notcho");
+    let folder = dir.path().join("Logs with spaces").join("notcho");
     let logger = FileLogger::new(&folder, Level::Debug, clock(0));
     log(&logger, Level::Info, None, "x");
     assert!(read(&folder.join("notcho.log")).ends_with("x\n"));

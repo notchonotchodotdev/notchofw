@@ -25,7 +25,7 @@ const STATUS: Record<Connection, string> = {
   connecting: "Connecting to the devserver…",
   open: "",
   closed: "The connection is closed.",
-  incompatible: "This simulator and the devserver share no protocol version: update the Notcho CLI.",
+  incompatible: "This simulator and the devserver share no protocol version: update the notcho CLI.",
   unreachable: "Can't reach the devserver. Open the address `notcho dev` printed, with its token.",
 };
 

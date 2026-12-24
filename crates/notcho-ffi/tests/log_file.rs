@@ -9,7 +9,7 @@ use notcho_ffi::{LogFile, LogLevel};
 #[test]
 fn the_host_logs_from_info_up_to_the_file_in_its_folder() {
     let dir = tempfile::tempdir().unwrap();
-    let folder = dir.path().join("Logs").join("Notcho");
+    let folder = dir.path().join("Logs").join("notcho");
     let file = LogFile::new(folder.to_string_lossy().into_owned());
     file.log(LogLevel::Debug, None, "dropped".to_owned());
     file.log(LogLevel::Info, None, "core".to_owned());

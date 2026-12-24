@@ -352,7 +352,7 @@ fn headers_the_service_owns_are_type_errors() {
         assert_eq!(
             error.message,
             format!(
-                "the `{}` header is set by Notcho and can't be changed",
+                "the `{}` header is set by notcho and can't be changed",
                 name.to_ascii_lowercase()
             )
         );

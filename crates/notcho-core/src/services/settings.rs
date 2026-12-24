@@ -2,7 +2,7 @@
 //! [`SettingsRepo`] document. A stored value of the wrong type or out of range falls back to its
 //! default with a warning; a change is checked, applied live (the caller gets it back to pass on)
 //! and saved, keeping fields this build doesn't know. Nothing is saved over a file from a newer
-//! Notcho, or over one that couldn't be read.
+//! notcho, or over one that couldn't be read.
 
 use std::ops::RangeInclusive;
 use std::sync::Arc;

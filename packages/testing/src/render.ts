@@ -22,7 +22,7 @@ export interface RenderOptions {
   display?: DisplayInfo;
   /** What the user granted each plugin, by id. A plugin left out is granted everything its manifest declares. */
   permissions?: Partial<Record<string, Permission[]>>;
-  /** The user's settings, as in Notcho's settings file (spec §15.6); the rest keep their defaults. */
+  /** The user's settings, as in notcho's settings file (spec §15.6); the rest keep their defaults. */
   settings?: Settings;
   /** The responses `fetch` gets; a request none matches fails the action it happened in. */
   fetch?: FetchMock[];
