@@ -11,7 +11,7 @@ use notcho_core::clock::VirtualClock;
 use notcho_core::network::{
     Caller, Decoded, Decoder, Exchange, FetchResponse, Fetcher, HttpError, HttpResponse,
     IMAGE_CACHE_BYTES, Image, ImageCache, ImageError, Images, InlineDecoder, MAX_IMAGE_SIDE,
-    MemoryHttpClient, Purpose, Scope, ThreadDecoder, decode_image,
+    MAX_SHOWN_SIDE, MemoryHttpClient, Purpose, Scope, ThreadDecoder, decode_image,
 };
 use notcho_core::permissions::Permissions;
 use notcho_protocol::bridge::{HostError, HostErrorName};
@@ -127,10 +127,38 @@ fn other_formats_and_garbage_are_refused() {
 #[test]
 fn each_side_is_capped_at_4096_pixels() {
     assert_eq!(MAX_IMAGE_SIDE, 4096);
-    assert_eq!(decode_image(&png(4096, 1)).unwrap().width, 4096);
-    assert_eq!(decode_image(&png(1, 4096)).unwrap().height, 4096);
+    assert!(decode_image(&png(4096, 1)).is_ok());
+    assert!(decode_image(&png(1, 4096)).is_ok());
     assert_eq!(decode_image(&png(4097, 1)), Err(ImageError::TooLarge));
     assert_eq!(decode_image(&png(1, 4097)), Err(ImageError::TooLarge));
+}
+
+#[test]
+fn an_image_larger_than_the_panel_shows_is_scaled_down_keeping_its_aspect_ratio() {
+    // The widest panel, 640 pt, at 2×.
+    assert_eq!(MAX_SHOWN_SIDE, 1280);
+    for ((width, height), shown) in [
+        ((2560, 1280), (1280, 640)),
+        ((1280, 2560), (640, 1280)),
+        ((1281, 3), (1280, 2)),
+        ((4096, 1), (1280, 1)),
+        ((1, 4096), (1, 1280)),
+        ((1280, 1280), (1280, 1280)),
+        ((1280, 7), (1280, 7)),
+    ] {
+        let image = decode_image(&png(width, height)).unwrap();
+        assert_eq!((image.width, image.height), shown, "{width} × {height}");
+        assert_eq!(
+            image.rgba.len(),
+            (shown.0 * shown.1 * 4) as usize,
+            "{width} × {height}"
+        );
+        assert_eq!(
+            &image.rgba[..4],
+            &RED.0,
+            "{width} × {height} keeps its pixels"
+        );
+    }
 }
 
 #[test]
@@ -199,8 +227,30 @@ fn image(width: u32) -> Image {
 }
 
 #[test]
-fn the_default_cache_holds_two_of_the_largest_images() {
-    assert_eq!(IMAGE_CACHE_BYTES, 2 * 4096 * 4096 * 4);
+fn the_default_cache_fits_the_host_memory_budget_and_three_of_the_largest_kept_images() {
+    assert_eq!(IMAGE_CACHE_BYTES, 24 * 1024 * 1024);
+    let largest = (MAX_SHOWN_SIDE * MAX_SHOWN_SIDE * 4) as usize;
+    assert!(IMAGE_CACHE_BYTES >= 3 * largest);
+}
+
+#[test]
+fn the_default_cache_evicts_the_least_recently_used_of_the_largest_kept_images() {
+    let side = MAX_SHOWN_SIDE as usize;
+    let largest = || Image {
+        width: MAX_SHOWN_SIDE,
+        height: MAX_SHOWN_SIDE,
+        rgba: vec![0; side * side * 4].into(),
+    };
+    let mut cache = ImageCache::new(IMAGE_CACHE_BYTES);
+    for url in ["a", "b", "c"] {
+        cache.insert(PLUGIN, url, largest());
+    }
+    assert!(cache.get(PLUGIN, "a").is_some());
+    cache.insert(PLUGIN, "d", largest());
+    assert!(cache.get(PLUGIN, "b").is_none());
+    for url in ["a", "c", "d"] {
+        assert!(cache.get(PLUGIN, url).is_some(), "{url}");
+    }
 }
 
 #[test]
@@ -410,6 +460,17 @@ fn a_remote_image_is_fetched_once_then_served_from_the_cache() {
     assert_eq!((image.width, image.height), (3, 2));
     assert_eq!(s.load("https://img.example.com/a.png"), Ok(Some(image)));
     assert_eq!(s.client.requests().len(), 1);
+}
+
+#[test]
+fn a_4096_pixel_image_is_cached_at_the_size_the_panel_shows() {
+    let mut s = setup();
+    s.load("https://img.example.com/a.png").unwrap();
+    let image = s.serve(0, 200, "image/png", png(4096, 64)).unwrap();
+    assert_eq!((image.width, image.height), (1280, 20));
+    assert_eq!(image.rgba.len(), 1280 * 20 * 4);
+    let cached = s.load("https://img.example.com/a.png").unwrap().unwrap();
+    assert_eq!(cached.rgba.len(), 1280 * 20 * 4);
 }
 
 #[test]

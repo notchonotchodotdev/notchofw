@@ -10,7 +10,7 @@
 
 ## Decision
 
-We will fetch remote images through the core's `Fetcher`, as the plugin's own `fetch`, and decode them in the core with `image` 0.25, pinned, with default features off and only `png`, `jpeg`, `gif` and `webp` (pure Rust: `png`, `zune-jpeg`, `gif`, `image-webp`). The format is guessed from the bytes and must be one of the four; `Content-Type` is ignored. The reader's limits cap each side at 4096 px, which it checks against the header before allocating. Anything that fails to decode, a truncated file included, is malformed. The result is 8-bit RGBA, which is what the renderer gets. Decoded images are kept in an LRU cache per plugin and URL with a 128 MB budget (two images of the largest size).
+We will fetch remote images through the core's `Fetcher`, as the plugin's own `fetch`, and decode them in the core with `image` 0.25, pinned, with default features off and only `png`, `jpeg`, `gif` and `webp` (pure Rust: `png`, `zune-jpeg`, `gif`, `image-webp`). The format is guessed from the bytes and must be one of the four; `Content-Type` is ignored. The reader's limits cap each side at 4096 px, which it checks against the header before allocating. Anything that fails to decode, a truncated file included, is malformed. The result is 8-bit RGBA, which is what the renderer gets. Decoded images are kept in an LRU cache per plugin and URL with a 128 MB budget (two images of the largest size). (Amended below: scaled down to 1280 px and a 24 MiB budget.)
 
 ## Alternatives considered
 
@@ -33,3 +33,7 @@ The simulator's browser needs the decoded pixels too, over §14.2. Sending raw R
 ## Amendment: decoding off the actor thread (NOT-282, T-1807a)
 
 Profiling (NOT-261) measured 7.2 ms to decode a 1024 px PNG and about 115 ms for a 4096 px one, against a 4 ms budget from core event to host frame (§20). `Images::on_finished` now hands the fetched bytes to a `Decoder` port and returns at once; the outcome comes back to `Images::on_decoded`, which caches it. The real adapter, `ThreadDecoder`, decodes each image on a thread of its own (a plugin fetches at most 4 at once, which bounds them); `InlineDecoder` decodes on the caller's thread for tests and benches. An image stays loading while it decodes, so it is never fetched twice, and a decode that finishes after its plugin unloaded is dropped.
+
+## Amendment: a cache within the memory budget (NOT-283, T-1807b)
+
+A 128 MB cache alone was more than twice the host's 60 MB budget (§20). The panel is at most 640 pt wide, 1280 px at 2×, so a decoded image is now scaled down (`image::imageops::thumbnail`, on the decoder's thread) until its longer side is at most 1280 px, keeping its aspect ratio; that caps one image at 6.25 MiB of pixels. The cache's budget is 24 MiB, three such images and change, still least recently used first. The 4096 px limit on what may be decoded is unchanged.

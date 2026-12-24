@@ -8,7 +8,7 @@ use std::io::Cursor;
 use std::sync::Arc;
 use std::thread;
 
-use image::{ImageFormat, ImageReader, Limits};
+use image::{ImageFormat, ImageReader, Limits, RgbaImage};
 use notcho_protocol::bridge::HostError;
 use notcho_protocol::event::RequestId;
 
@@ -17,8 +17,12 @@ use crate::permissions::Permissions;
 
 /// The most pixels an image may have a side.
 pub const MAX_IMAGE_SIDE: u32 = 4096;
-/// The cache's budget in decoded bytes: two images of the largest size.
-pub const IMAGE_CACHE_BYTES: usize = 2 * 4096 * 4096 * 4;
+/// The most pixels a decoded image keeps a side: the widest panel (640 pt, spec §9.1) at 2×. A
+/// larger image is scaled down to it, keeping its aspect ratio.
+pub const MAX_SHOWN_SIDE: u32 = 1280;
+/// The cache's budget in decoded bytes, a small share of the host's 60 MB (spec §20): three
+/// images of the largest kept size, and change.
+pub const IMAGE_CACHE_BYTES: usize = 24 * 1024 * 1024;
 
 const FORMATS: [ImageFormat; 4] = [
     ImageFormat::Png,
@@ -69,8 +73,9 @@ impl fmt::Display for ImageError {
 
 impl std::error::Error for ImageError {}
 
-/// Decodes `bytes` by what they are, a GIF to its first frame. A header claiming a side over
-/// [`MAX_IMAGE_SIDE`] is refused before any pixel is decoded.
+/// Decodes `bytes` by what they are, a GIF to its first frame, scaled down to at most
+/// [`MAX_SHOWN_SIDE`] a side. A header claiming a side over [`MAX_IMAGE_SIDE`] is refused before
+/// any pixel is decoded.
 pub fn decode_image(bytes: &[u8]) -> Result<Image, ImageError> {
     let format = image::guess_format(bytes)
         .ok()
@@ -85,12 +90,23 @@ pub fn decode_image(bytes: &[u8]) -> Result<Image, ImageError> {
         image::ImageError::Limits(_) => ImageError::TooLarge,
         other => ImageError::Malformed(other.to_string()),
     })?;
-    let rgba = decoded.into_rgba8();
+    let rgba = shown(decoded.into_rgba8());
     Ok(Image {
         width: rgba.width(),
         height: rgba.height(),
         rgba: rgba.into_raw().into(),
     })
+}
+
+/// `rgba` scaled down so its longer side is at most [`MAX_SHOWN_SIDE`]; each side at least 1 px.
+fn shown(rgba: RgbaImage) -> RgbaImage {
+    let longest = rgba.width().max(rgba.height());
+    if longest <= MAX_SHOWN_SIDE {
+        return rgba;
+    }
+    // Sides are at most MAX_IMAGE_SIDE, so the product fits in a u32.
+    let scale = |side: u32| (side * MAX_SHOWN_SIDE / longest).max(1);
+    image::imageops::thumbnail(&rgba, scale(rgba.width()), scale(rgba.height()))
 }
 
 /// Receives a decode's outcome, once, on any thread.
