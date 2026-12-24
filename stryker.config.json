@@ -11,7 +11,8 @@
     "!tooling/gates/src/bin.ts",
     "!packages/cli/src/bin.ts",
     "!packages/create-notcho-app/src/bin.ts",
-    "!apps/simulator/src/main.ts"
+    "!apps/simulator/src/main.ts",
+    "!examples/*/src/index.tsx"
   ],
   "reporters": ["clear-text", "progress", "json"],
   "jsonReporter": {

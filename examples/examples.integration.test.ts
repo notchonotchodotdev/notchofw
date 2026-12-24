@@ -27,7 +27,7 @@ function run(args: string[], cwd: string) {
 }
 
 describe("the example plugins (spec §17)", () => {
-  it("has hello-notch", () => expect(plugins).toContain("hello-notch"));
+  it("has hello-notch and Focus", () => expect(plugins).toEqual(expect.arrayContaining(["hello-notch", "focus"])));
 
   for (const name of plugins) {
     it(`${name} builds, lints, passes its tests, validates and packs`, () => {

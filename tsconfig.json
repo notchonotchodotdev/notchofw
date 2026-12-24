@@ -20,6 +20,7 @@
     "packages/**/*",
     "apps/**/*",
     "examples/*.ts",
+    "examples/*/test/**/*.ts",
     "website/**/*.ts",
     "website/.vitepress/**/*.ts",
     "vitest*.config.ts",

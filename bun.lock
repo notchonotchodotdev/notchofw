@@ -24,6 +24,17 @@
         "happy-dom": "21.0.4",
       },
     },
+    "examples/focus": {
+      "name": "focus",
+      "version": "1.0.0",
+      "dependencies": {
+        "@notcho/sdk": "workspace:*",
+      },
+      "devDependencies": {
+        "@notcho/cli": "workspace:*",
+        "@notcho/test": "workspace:*",
+      },
+    },
     "examples/hello-notch": {
       "name": "hello-notch",
       "version": "1.0.0",
@@ -580,6 +591,8 @@
     "figures": ["figures@6.1.0", "", { "dependencies": { "is-unicode-supported": "^2.0.0" } }, "sha512-d+l3qxjSesT4V7v2fh+QnmFnUWv9lSpjarhShNTgBOfA0ttejbQUAlHLitbjkoRiDulW0OPoQPYIGhIC8ohejg=="],
 
     "flru": ["flru@1.0.2", "", {}, "sha512-kWyh8ADvHBFz6ua5xYOPnUroZTT/bwWfrCeL0Wj1dzG4/YOmOcfJ99W8dOVyyynJN35rZ9aCOtHChqQovV7yog=="],
+
+    "focus": ["focus@workspace:examples/focus"],
 
     "focus-trap": ["focus-trap@8.2.6", "", { "dependencies": { "tabbable": "^6.5.2" } }, "sha512-4V7uTf/7Ax3ynfbey6K3o8NOfIz+go9atKNtFU+KCP5NWhyvn2M/Qk4HY+9kOi8NWujpglRGe0y6G3r/L5M/Pw=="],
 
