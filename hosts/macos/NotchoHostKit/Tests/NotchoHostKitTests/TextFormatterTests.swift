@@ -243,3 +243,16 @@ extension Double {
         return (self * scale).rounded() / scale
     }
 }
+
+/// Every `DateText` ticks each second: formatters are built once per locale, time zone and style,
+/// not per draw (200 rows would build 200 a second).
+@Test func formattersAreBuiltOncePerLocaleTimeZoneAndStyle() {
+    let again = TextFormatter(locale: Locale(identifier: "en_US"), timeZone: utc)
+    #expect(english.dateFormatter(date: nil, time: .short) === again.dateFormatter(date: nil, time: .short))
+    #expect(english.dateFormatter(date: nil, time: .short) !== english.dateFormatter(date: .short, time: .short))
+    let tokyo = TextFormatter(locale: Locale(identifier: "en_US"), timeZone: TimeZone(identifier: "Asia/Tokyo")!)
+    #expect(english.dateFormatter(date: nil, time: .short) !== tokyo.dateFormatter(date: nil, time: .short))
+    #expect(english.relativeFormatter === again.relativeFormatter)
+    let german = TextFormatter(locale: Locale(identifier: "de_DE"), timeZone: utc)
+    #expect(english.relativeFormatter !== german.relativeFormatter)
+}

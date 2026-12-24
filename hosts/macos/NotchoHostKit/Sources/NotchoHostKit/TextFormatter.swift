@@ -81,24 +81,49 @@ public struct TextFormatter: Sendable {
         }
     }
 
-    private func dateFormatter(date: Component.TextFormat.Date.Length?, time: Component.TextFormat.Date.Length?) -> DateFormatter {
-        let formatter = DateFormatter()
-        (formatter.locale, formatter.timeZone) = (locale, timeZone)
-        (formatter.dateStyle, formatter.timeStyle) = (date?.style ?? .none, time?.style ?? .none)
-        return formatter
+    func dateFormatter(date: Component.TextFormat.Date.Length?, time: Component.TextFormat.Date.Length?) -> DateFormatter {
+        let (dateStyle, timeStyle) = (date?.style ?? .none, time?.style ?? .none)
+        let key = "\(locale.identifier)|\(timeZone.identifier)|\(dateStyle.rawValue)|\(timeStyle.rawValue)"
+        return Self.dateFormatters.formatter(key) {
+            let formatter = DateFormatter()
+            (formatter.locale, formatter.timeZone) = (locale, timeZone)
+            (formatter.dateStyle, formatter.timeStyle) = (dateStyle, timeStyle)
+            return formatter
+        }
     }
 
-    private var relativeFormatter: RelativeDateTimeFormatter {
-        let formatter = RelativeDateTimeFormatter()
-        (formatter.locale, formatter.dateTimeStyle, formatter.unitsStyle) = (locale, .numeric, .full)
-        return formatter
+    var relativeFormatter: RelativeDateTimeFormatter {
+        Self.relativeFormatters.formatter(locale.identifier) {
+            let formatter = RelativeDateTimeFormatter()
+            (formatter.locale, formatter.dateTimeStyle, formatter.unitsStyle) = (locale, .numeric, .full)
+            return formatter
+        }
     }
+
+    private static let dateFormatters = Formatters<DateFormatter>()
+    private static let relativeFormatters = Formatters<RelativeDateTimeFormatter>()
 
     /// `M:SS`, or `H:MM:SS` from an hour.
     private static func timer(_ total: Int) -> String {
         let (hours, minutes, seconds) = (total / 3_600, total / 60 % 60, total % 60)
         let pad = { (n: Int) in n < 10 ? "0\(n)" : "\(n)" }
         return hours > 0 ? "\(hours):\(pad(minutes)):\(pad(seconds))" : "\(minutes):\(pad(seconds))"
+    }
+}
+
+/// Formatters built once per key and kept for the app's lifetime: there are a few locales, time
+/// zones and styles. Formatting with them is thread-safe; the lock guards building them.
+private final class Formatters<Formatter: AnyObject>: @unchecked Sendable {
+    private let lock = NSLock()
+    private var built: [String: Formatter] = [:]
+
+    func formatter(_ key: String, build: () -> Formatter) -> Formatter {
+        lock.withLock {
+            if let formatter = built[key] { return formatter }
+            let formatter = build()
+            built[key] = formatter
+            return formatter
+        }
     }
 }
 

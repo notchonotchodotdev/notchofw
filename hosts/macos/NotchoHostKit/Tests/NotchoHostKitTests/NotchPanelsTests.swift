@@ -113,7 +113,7 @@ private func panels(
     #expect(host.calls == [.hide("B")])
 }
 
-@MainActor @Test func renderFramesAndFramesItCantReadAreIgnored() {
+@MainActor @Test func framesItCantReadAreIgnored() {
     let (panels, host, _) = panels()
     panels.present(Frame(render: #"{"seq":1,"plugin":"p","slots":{}}"#)!)
     panels.present(Frame(state: #"{"seq":2,"display":"B","state":{"type":"sideways"}}"#)!)

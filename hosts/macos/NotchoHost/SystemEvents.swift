@@ -55,7 +55,8 @@ func observeAppearance(send: @escaping @MainActor (String) -> Void) {
             HostEvents.appearanceChanged(
                 reduceMotion: workspace.accessibilityDisplayShouldReduceMotion,
                 increaseContrast: workspace.accessibilityDisplayShouldIncreaseContrast, locale: locale.identifier(.bcp47),
-                rightToLeft: locale.language.characterDirection == .rightToLeft))
+                // The renderer's rule, so the core and the trees agree on the direction.
+                rightToLeft: rightToLeft(language: Locale.preferredLanguages.first)))
     }
     report()
     let changes: [(NotificationCenter, Notification.Name)] = [
