@@ -9,12 +9,14 @@ use std::time::SystemTime;
 use image::{Delay, Frame, ImageFormat, Rgba, RgbaImage};
 use notcho_core::clock::VirtualClock;
 use notcho_core::network::{
-    Caller, Decoded, Decoder, Exchange, FetchResponse, Fetcher, HttpError, HttpResponse,
-    IMAGE_CACHE_BYTES, Image, ImageCache, ImageError, Images, InlineDecoder, MAX_IMAGE_SIDE,
-    MAX_SHOWN_SIDE, MemoryHttpClient, Purpose, Read, Scope, ThreadDecoder, decode_image,
+    Caller, Decoded, Decoder, Exchange, FetchRequest, FetchResponse, Fetcher, HttpError,
+    HttpResponse, IMAGE_CACHE_BYTES, Image, ImageCache, ImageError, Images, InlineDecoder,
+    MAX_CONCURRENT, MAX_IMAGE_FETCHES, MAX_IMAGE_SIDE, MAX_SHOWN_SIDE, MemoryHttpClient, Purpose,
+    Read, Scope, ThreadDecoder, decode_image,
 };
 use notcho_core::permissions::Permissions;
 use notcho_protocol::bridge::{HostError, HostErrorName};
+use notcho_protocol::event::RequestId;
 use notcho_protocol::manifest::Manifest;
 use notcho_protocol::permission::Permission;
 use serde_json::json;
@@ -386,11 +388,15 @@ fn setup_with(decoder: Arc<dyn Decoder>) -> Setup {
 }
 
 impl Setup {
-    fn load(&mut self, url: &str) -> Result<Option<Image>, ImageError> {
-        let scope = Scope {
+    fn scope(&self) -> Scope {
+        Scope {
             hosts: self.manifest.network_hosts().to_vec(),
             developer: false,
-        };
+        }
+    }
+
+    fn load(&mut self, url: &str) -> Result<Option<Image>, ImageError> {
+        let scope = self.scope();
         let caller = Caller {
             plugin: PLUGIN,
             declared: self.manifest.permissions(),
@@ -398,6 +404,36 @@ impl Setup {
         };
         self.images
             .load(&mut self.fetcher, &caller, &self.grants, url)
+    }
+
+    /// Starts the images waiting for a fetch slot.
+    fn load_queued(&mut self) -> Vec<(String, ImageError)> {
+        let scope = self.scope();
+        let caller = Caller {
+            plugin: PLUGIN,
+            declared: self.manifest.permissions(),
+            scope: &scope,
+        };
+        self.images
+            .load_queued(&mut self.fetcher, &caller, &self.grants)
+    }
+
+    /// The plugin's own `fetch`.
+    fn own_fetch(&mut self, id: u64) -> Result<(), HostError> {
+        let scope = self.scope();
+        let caller = Caller {
+            plugin: PLUGIN,
+            declared: self.manifest.permissions(),
+            scope: &scope,
+        };
+        let request = FetchRequest {
+            method: "GET".into(),
+            url: "https://img.example.com/data.json".into(),
+            headers: Vec::new(),
+            body: Vec::new(),
+        };
+        let tag = Purpose::Call(RequestId(id));
+        self.fetcher.fetch(&caller, &self.grants, tag, request)
     }
 
     /// Hands a finished fetch to the images; a decode it started comes back into them.
@@ -599,6 +635,132 @@ fn another_plugins_image_finishing_leaves_this_ones_loading() {
     assert_eq!(other, Err(ImageError::Status(500)));
     assert_eq!(s.load(url), Ok(None));
     assert_eq!(s.client.requests().len(), 1);
+}
+
+// ---- images' own limit (T-1828) -----------------------------------------------------------------
+
+fn numbered(i: usize) -> String {
+    format!("https://img.example.com/{i}.png")
+}
+
+#[test]
+fn at_most_8_images_fetch_at_once_so_the_plugins_own_fetches_keep_their_queue() {
+    let mut s = setup();
+    for i in 0..70 {
+        assert_eq!(s.load(&numbered(i)), Ok(None));
+    }
+    assert!(s.load_queued().is_empty(), "no slot freed");
+    // 4 images run and 4 wait, so the plugin's own fetches still have 60 waiting places.
+    assert_eq!(s.client.requests().len(), MAX_CONCURRENT);
+    for id in 0..60 {
+        s.own_fetch(id).unwrap();
+    }
+    assert!(s.own_fetch(60).is_err());
+}
+
+#[test]
+fn queued_images_start_as_image_fetches_finish() {
+    let mut s = setup();
+    for i in 0..10 {
+        s.load(&numbered(i)).unwrap();
+    }
+    assert_eq!(MAX_IMAGE_FETCHES, 8);
+    for i in 0..10 {
+        s.serve(i, 200, "image/png", png(1, 1)).unwrap();
+        assert!(s.load_queued().is_empty());
+    }
+    let requested: Vec<String> = s
+        .client
+        .requests()
+        .iter()
+        .map(|r| r.url.to_string())
+        .collect();
+    assert_eq!(requested, (0..10).map(numbered).collect::<Vec<_>>());
+    assert!(s.load(&numbered(9)).unwrap().is_some());
+}
+
+#[test]
+fn a_queued_image_refused_at_its_start_is_reported_and_the_next_one_starts() {
+    let mut s = setup();
+    for i in 0..8 {
+        s.load(&numbered(i)).unwrap();
+    }
+    s.load("https://evil.example/a.png").unwrap();
+    s.load(&numbered(8)).unwrap();
+    s.serve(0, 200, "image/png", png(1, 1)).unwrap();
+    let refused = s.load_queued();
+    assert_eq!(refused.len(), 1);
+    assert_eq!(refused[0].0, "https://evil.example/a.png");
+    // The refused one took no slot, so the next queued one started in its place.
+    s.serve(1, 200, "image/png", png(1, 1)).unwrap();
+    s.serve(2, 200, "image/png", png(1, 1)).unwrap();
+    s.serve(3, 200, "image/png", png(1, 1)).unwrap();
+    s.serve(4, 200, "image/png", png(1, 1)).unwrap();
+    let last = s.client.requests().last().unwrap().url.to_string();
+    assert_eq!(last, numbered(8));
+}
+
+#[test]
+fn a_finished_image_frees_only_its_own_slot() {
+    let mut s = setup();
+    for i in 0..10 {
+        s.load(&numbered(i)).unwrap();
+    }
+    s.serve(0, 200, "image/png", png(1, 1)).unwrap();
+    s.load_queued();
+    for i in 1..9 {
+        s.serve(i, 200, "image/png", png(1, 1)).unwrap();
+    }
+    // Only image 8 took the freed slot; 9 waits for the next `load_queued`.
+    assert_eq!(s.client.requests().len(), 9);
+}
+
+#[test]
+fn an_image_queued_twice_is_fetched_once() {
+    let mut s = setup();
+    for i in 0..9 {
+        s.load(&numbered(i)).unwrap();
+    }
+    s.load(&numbered(8)).unwrap();
+    for i in 0..9 {
+        s.serve(i, 200, "image/png", png(1, 1)).unwrap();
+        s.load_queued();
+    }
+    assert_eq!(s.client.requests().len(), 9);
+}
+
+#[test]
+fn a_new_frame_replaces_the_queue() {
+    let mut s = setup();
+    for i in 0..10 {
+        s.load(&numbered(i)).unwrap();
+    }
+    s.images.clear_queue(PLUGIN);
+    s.load(&numbered(8)).unwrap();
+    for i in 0..9 {
+        s.serve(i, 200, "image/png", png(1, 1)).unwrap();
+        s.load_queued();
+    }
+    let requested = s.client.requests();
+    assert_eq!(requested.len(), 9);
+    assert!(requested.iter().all(|r| r.url.as_str() != numbered(9)));
+}
+
+#[test]
+fn unloading_forgets_the_queue() {
+    let mut s = setup();
+    for i in 0..9 {
+        s.load(&numbered(i)).unwrap();
+    }
+    s.images.unload(PLUGIN);
+    s.fetcher.unload(PLUGIN);
+    assert!(s.load_queued().is_empty());
+    assert!(
+        s.client
+            .requests()
+            .iter()
+            .all(|r| r.url.as_str() != numbered(8))
+    );
 }
 
 // ---- decoding off the caller's thread (NOT-282) ---------------------------------------------------

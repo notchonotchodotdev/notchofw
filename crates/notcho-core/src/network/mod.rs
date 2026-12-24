@@ -24,7 +24,8 @@ pub use fetch::{
 };
 pub use image::{
     DECODE_WORKERS, Decoded, Decoder, IMAGE_CACHE_BYTES, Image, ImageCache, ImageError, Images,
-    InlineDecoder, MAX_IMAGE_SIDE, MAX_SHOWN_SIDE, Purpose, Read, ThreadDecoder, decode_image,
+    InlineDecoder, MAX_IMAGE_FETCHES, MAX_IMAGE_SIDE, MAX_SHOWN_SIDE, Purpose, Read, ThreadDecoder,
+    decode_image,
 };
 pub use memory::{MemoryHttpClient, MemoryResolver};
 pub use policy::Scope;

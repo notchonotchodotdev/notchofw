@@ -389,7 +389,7 @@ impl Lifecycle {
         timers: &dyn Scheduler,
     ) -> Vec<Effect> {
         if let Sent::Fetched(exchange, result) = event.sent {
-            self.fetched(exchange, result);
+            self.fetched(exchange, result, permissions);
             return Vec::new();
         }
         // An earlier start's decode is dropped: its pixels may be from the old version's files.

@@ -22,6 +22,9 @@ pub const MAX_IMAGE_SIDE: u32 = 4096;
 /// The most pixels a decoded image keeps a side: the widest panel (640 pt, spec §9.1) at 2×. A
 /// larger image is scaled down to it, keeping its aspect ratio.
 pub const MAX_SHOWN_SIDE: u32 = 1280;
+/// Remote images one plugin may have in the [`Fetcher`] at once; more wait in the images' own
+/// queue, so they never fill the queue the plugin's own fetches use.
+pub const MAX_IMAGE_FETCHES: usize = 8;
 /// The cache's budget in decoded bytes, a small share of the host's 60 MB (spec §20): three
 /// images of the largest kept size, and change.
 pub const IMAGE_CACHE_BYTES: usize = 24 * 1024 * 1024;
@@ -283,6 +286,11 @@ pub struct Images {
     decoder: Arc<dyn Decoder>,
     /// Plugin and URL of every image being fetched or decoded.
     loading: Vec<(String, String)>,
+    /// Plugin and URL of every image in the fetcher.
+    fetching: Vec<(String, String)>,
+    /// Plugin and URL of every remote image waiting for one of its plugin's image fetches to
+    /// finish, in the order they were asked for.
+    queued: Vec<(String, String)>,
     /// Plugin and URL of every image that failed, not loaded again until the plugin unloads.
     failed: Vec<(String, String)>,
 }
@@ -294,13 +302,16 @@ impl Images {
             cache: ImageCache::new(cache_bytes),
             decoder,
             loading: Vec::new(),
+            fetching: Vec::new(),
+            queued: Vec::new(),
             failed: Vec::new(),
         }
     }
 
     /// The image at `url` for `caller`: `Some` from the cache, or `None` while it loads, which
     /// [`Images::on_finished`] completes, or once it failed. It is fetched as the plugin's own
-    /// `fetch` would be, under the same permission, allowlist and limits.
+    /// `fetch` would be, under the same permission, allowlist and limits; past
+    /// [`MAX_IMAGE_FETCHES`] it is queued for [`Images::load_queued`].
     pub fn load(
         &mut self,
         fetcher: &mut Fetcher<Purpose>,
@@ -315,6 +326,12 @@ impl Images {
         if self.loading.contains(&key) || self.failed.contains(&key) {
             return Ok(None);
         }
+        if self.fetches(caller.plugin) == MAX_IMAGE_FETCHES {
+            if !self.queued.contains(&key) {
+                self.queued.push(key);
+            }
+            return Ok(None);
+        }
         let request = FetchRequest {
             method: "GET".into(),
             url: url.to_owned(),
@@ -325,8 +342,39 @@ impl Images {
             self.failed.push(key);
             return Err(ImageError::Fetch(error));
         }
-        self.loading.push(key);
+        self.loading.push(key.clone());
+        self.fetching.push(key);
         Ok(None)
+    }
+
+    /// Loads `caller`'s queued images while it has image fetches to spare; returns each that
+    /// failed to start, with why.
+    pub fn load_queued(
+        &mut self,
+        fetcher: &mut Fetcher<Purpose>,
+        caller: &Caller<'_>,
+        grants: &Permissions,
+    ) -> Vec<(String, ImageError)> {
+        let mut refused = Vec::new();
+        while self.fetches(caller.plugin) < MAX_IMAGE_FETCHES {
+            let Some(index) = self.queued.iter().position(|(o, _)| o == caller.plugin) else {
+                break;
+            };
+            let (_, url) = self.queued.remove(index);
+            if let Err(error) = self.load(fetcher, caller, grants, &url) {
+                refused.push((url, error));
+            }
+        }
+        refused
+    }
+
+    /// Forgets `plugin`'s queued images, as a new frame lists the ones it shows.
+    pub fn clear_queue(&mut self, plugin: &str) {
+        self.queued.retain(|(owner, _)| owner != plugin);
+    }
+
+    fn fetches(&self, plugin: &str) -> usize {
+        self.fetching.iter().filter(|(o, _)| o == plugin).count()
     }
 
     /// Reads and decodes `plugin`'s package image `path` on the decoder, unless it is cached,
@@ -354,6 +402,8 @@ impl Images {
         result: Result<FetchResponse, HostError>,
         done: Decoded,
     ) -> Result<(), ImageError> {
+        self.fetching
+            .retain(|(owner, at)| owner != plugin || at != url);
         let body = match result {
             Ok(response) if (200..300).contains(&response.status) => response.body,
             failed => {
@@ -396,11 +446,17 @@ impl Images {
         true
     }
 
-    /// Forgets `plugin`'s images, loads and failures; the fetcher's own `unload` aborts the
+    /// Forgets `plugin`'s images, loads, queue and failures; the fetcher's own `unload` aborts the
     /// fetches.
     pub fn unload(&mut self, plugin: &str) {
         self.cache.remove_plugin(plugin);
-        self.loading.retain(|(owner, _)| owner != plugin);
-        self.failed.retain(|(owner, _)| owner != plugin);
+        for keys in [
+            &mut self.loading,
+            &mut self.fetching,
+            &mut self.queued,
+            &mut self.failed,
+        ] {
+            keys.retain(|(owner, _)| owner != plugin);
+        }
     }
 }

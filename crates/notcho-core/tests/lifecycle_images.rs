@@ -422,6 +422,34 @@ fn a_restarted_plugin_loads_its_images_afresh() {
     assert_eq!(rig.images().len(), 2);
 }
 
+#[test]
+fn a_gallery_loads_8_images_at_once_and_the_rest_as_those_finish() {
+    let mut rig = Rig::new(Arc::new(InlineDecoder));
+    let urls: Vec<String> = (0..10)
+        .map(|i| format!("https://img.example.com/{i}.png"))
+        .collect();
+    rig.render(json!({ "expanded": stack(urls.iter().map(|u| image(u)).collect()) }));
+    for i in 0..10 {
+        rig.serve(i, 200, png(1, 1));
+    }
+    assert_eq!(rig.requested(), urls);
+    assert_eq!(rig.images().len(), 10);
+    assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
+}
+
+#[test]
+fn a_queued_image_refused_when_it_starts_is_warned_about() {
+    let mut rig = Rig::new(Arc::new(InlineDecoder));
+    let mut nodes: Vec<Json> = (0..8)
+        .map(|i| image(&format!("https://img.example.com/{i}.png")))
+        .collect();
+    nodes.push(image("https://evil.example/a.png"));
+    rig.render(json!({ "expanded": stack(nodes) }));
+    assert!(rig.warnings().is_empty());
+    rig.serve(0, 200, png(1, 1));
+    assert_eq!(rig.warnings().len(), 1, "{:?}", rig.warnings());
+}
+
 // ---- package images (NOT-288) ------------------------------------------------------------------
 
 /// Installs the plugin with `assets` into `files`.

@@ -99,8 +99,13 @@ impl Lifecycle {
     }
 
     /// An exchange answered: the fetch it finished, if any, answers its call, or goes to the
-    /// decoder if it fetched an image.
-    pub(super) fn fetched(&mut self, exchange: Exchange, result: Result<HttpResponse, HttpError>) {
+    /// decoder if it fetched an image, whose slot goes to the plugin's next queued image.
+    pub(super) fn fetched(
+        &mut self,
+        exchange: Exchange,
+        result: Result<HttpResponse, HttpError>,
+        permissions: &Permissions,
+    ) {
         let fetcher = self
             .fetcher
             .as_mut()
@@ -126,6 +131,15 @@ impl Lifecycle {
                 if let Err(error) = self.images.on_finished(plugin, &src, finished.result, done) {
                     not_shown(&*self.logger, plugin, &src, &error);
                 }
+                let start = &self.plugins[plugin].start;
+                let caller = Caller {
+                    plugin,
+                    declared: &start.load.declared,
+                    scope: &start.network,
+                };
+                for (url, error) in self.images.load_queued(fetcher, &caller, permissions) {
+                    not_shown(&*self.logger, plugin, &url, &error);
+                }
             }
         }
     }
@@ -144,6 +158,7 @@ impl Lifecycle {
             images(tree, &mut srcs);
         }
         let start = &self.plugins[plugin].start;
+        self.images.clear_queue(plugin);
         for src in srcs {
             let loaded = match &src {
                 ImageSrc::Remote(url) => {
