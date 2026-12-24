@@ -27,6 +27,7 @@ use notcho_core::actor::{self, Rejected};
 use notcho_core::driver::Driver;
 use notcho_core::host::{HostCall, HostNotice};
 use notcho_core::installer::Code;
+use notcho_core::scheduler::Scheduler;
 use notcho_core::services::settings::Setting;
 use notcho_network::PluginClients;
 use notcho_protocol::bridge::BRIDGE_ABI;
@@ -36,7 +37,7 @@ use notcho_protocol::wire::{self, PROTOCOL_VERSIONS};
 
 pub use foreign::{
     Clipboard, LogLevel, LogPort, Notice, Notifier, PermissionPrompt, PermissionPrompter,
-    Presenter, Replaces, SettingsObserver, Severity, UrlOpener,
+    PluginsObserver, Presenter, Replaces, SettingsObserver, Severity, UrlOpener,
 };
 
 /// What this core speaks, for the host to check against what it was built for.
@@ -122,7 +123,7 @@ impl From<Rejected> for CoreError {
 /// The running core. The host holds it; the core stops when the last reference goes, then
 /// releases the ports. Ports must not hold it strongly, or neither is ever freed.
 #[derive(uniffi::Object)]
-pub struct Core(actor::Core<Driver>, Arc<dyn SettingsObserver>);
+pub struct Core(actor::Core<root::Observed>, Arc<dyn SettingsObserver>);
 
 #[uniffi::export]
 impl Core {
@@ -141,6 +142,7 @@ impl Core {
         notifier: Arc<dyn Notifier>,
         logger: Arc<dyn LogPort>,
         settings: Arc<dyn SettingsObserver>,
+        plugins: Arc<dyn PluginsObserver>,
     ) -> Result<Arc<Self>, CoreError> {
         let (setup, network) = checked(config, PluginClients::new)?;
         let host = ports::Host {
@@ -151,7 +153,7 @@ impl Core {
             notifier,
         };
         let logger = Arc::new(ports::Log(logger));
-        let core = root::start(setup, host, logger, network, settings.clone());
+        let core = root::start(setup, host, logger, network, settings.clone(), plugins);
         Ok(Arc::new(Self(core, settings)))
     }
 
@@ -175,21 +177,21 @@ impl Core {
         let package = fs::read(&path).map_err(|e| CoreError::InvalidCommand {
             message: format!("{path}: {e}"),
         })?;
-        Ok(self.0.run(move |driver, timers| {
+        self.command(move |driver, timers| {
             let installed = driver.install(&mut Cursor::new(package), timers);
             installed
                 .err()
                 .map_or_else(Vec::new, |e| failed(None, &format!("not installed: {e}")))
-        })?)
+        })
     }
 
     /// Uninstalls `plugin`: it stops, then its folder is deleted (spec §12.4).
     pub fn uninstall(&self, plugin: String) -> Result<(), CoreError> {
-        Ok(self.0.run(move |driver, timers| {
+        self.command(move |driver, timers| {
             driver
                 .uninstall(&plugin, timers)
                 .unwrap_or_else(|e| failed(Some(plugin.clone()), &format!("not uninstalled: {e}")))
-        })?)
+        })
     }
 
     /// Replaces what the user granted `plugin` with `permissions`, by their manifest names
@@ -205,29 +207,29 @@ impl Core {
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
-        Ok(self.0.run(move |driver, timers| {
+        self.command(move |driver, timers| {
             driver.grant(&plugin, granted, timers).unwrap_or_else(|e| {
                 failed(Some(plugin.clone()), &format!("grants not stored: {e}"))
             })
-        })?)
+        })
     }
 
     /// Enables `plugin` and starts it, or re-enables it after crashes (spec §12.3, §15.6).
     pub fn enable(&self, plugin: String) -> Result<(), CoreError> {
-        Ok(self.0.run(move |driver, timers| {
+        self.command(move |driver, timers| {
             driver
                 .enable(&plugin, timers)
                 .unwrap_or_else(|e| failed(Some(plugin.clone()), &format!("not enabled: {e}")))
-        })?)
+        })
     }
 
     /// Disables `plugin` and stops it.
     pub fn disable(&self, plugin: String) -> Result<(), CoreError> {
-        Ok(self.0.run(move |driver, timers| {
+        self.command(move |driver, timers| {
             driver
                 .disable(&plugin, timers)
                 .unwrap_or_else(|e| failed(Some(plugin.clone()), &format!("not disabled: {e}")))
-        })?)
+        })
     }
 
     /// Changes the setting `key` to `value`, JSON as the settings file stores it (spec §15.6);
@@ -241,14 +243,14 @@ impl Core {
         let setting = Setting::parse(&key, &value).map_err(|e| invalid(&e))?;
         let observer = self.1.clone();
         // `parse` ran the checks `set` would refuse it for.
-        Ok(self.0.run(move |driver, timers| {
+        self.command(move |driver, timers| {
             let before = driver.settings().clone();
             let calls = driver.set(setting, timers).unwrap_or_default();
             if *driver.settings() != before {
                 observer.settings_changed(driver.settings().to_json().to_string());
             }
             calls
-        })?)
+        })
     }
 
     /// Runs a plugin in developer mode without installing it, or hot-reloads it when its id is
@@ -264,20 +266,20 @@ impl Core {
     ) -> Result<(), CoreError> {
         let code = dev_code(manifest, bundle, source_map)?;
         let assets = assets.into_iter().collect();
-        Ok(self.0.run(move |driver, timers| {
+        self.command(move |driver, timers| {
             driver
                 .load_dev(code, assets, timers)
                 .unwrap_or_else(|e| failed(None, &format!("not loaded: {e}")))
-        })?)
+        })
     }
 
     /// Stops a side-loaded plugin; an enabled install of its id starts again.
     pub fn unload(&self, plugin: String) -> Result<(), CoreError> {
-        Ok(self.0.run(move |driver, timers| {
+        self.command(move |driver, timers| {
             driver
                 .unload(&plugin, timers)
                 .unwrap_or_else(|e| failed(Some(plugin.clone()), &format!("not unloaded: {e}")))
-        })?)
+        })
     }
 
     /// Stops taking events; the core handles those queued, then stops. Returns at once.
@@ -338,6 +340,20 @@ fn checked(
     };
     let network: root::Network = (Arc::new(clients.public), Arc::new(clients.localhost));
     Ok((setup, network))
+}
+
+impl Core {
+    /// Queues a host's command; the plugins observer hears what it changed.
+    fn command(
+        &self,
+        work: impl FnOnce(&mut Driver, &dyn Scheduler) -> Vec<HostCall> + Send + 'static,
+    ) -> Result<(), CoreError> {
+        Ok(self.0.run(move |observed, timers| {
+            let calls = work(&mut observed.driver, timers);
+            observed.report();
+            calls
+        })?)
+    }
 }
 
 impl Drop for Core {

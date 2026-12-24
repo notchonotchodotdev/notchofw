@@ -83,7 +83,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             prompter: PrompterPort(core: link, sheets: AlertSheets()),
             notifier: NotifierPort(center: UserNotices()),
             logger: log,
-            settings: SettingsPort(log: log, applier: settings))
+            settings: SettingsPort(log: log, applier: settings),
+            plugins: PluginsPort())
         link.connect(core)
         makeShell(core: core, settings: settings, hotkeys: hotkeys)
         observeAppearance { link.send($0) }

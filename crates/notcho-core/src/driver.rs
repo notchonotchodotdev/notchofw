@@ -22,7 +22,7 @@ use crate::host::HostCall;
 use crate::installer::{Code, InstallError};
 use crate::lifecycle::Effect;
 use crate::log::{Level, Logger, Record};
-use crate::manager::{Manager, ManagerError, SideLoadError};
+use crate::manager::{InstalledPlugin, Manager, ManagerError, SideLoadError};
 use crate::permissions::Permissions;
 use crate::presentation::{self, Lifecycle as Call, Sequence, Stage, Staged, Visible};
 use crate::registry::RegistryError;
@@ -117,6 +117,12 @@ impl Driver {
     #[must_use]
     pub fn stage(&self) -> &Stage {
         &self.stage
+    }
+
+    /// Every installed plugin, in the user's priority order (spec §15.6).
+    #[must_use]
+    pub fn plugins(&self) -> Vec<InstalledPlugin> {
+        self.manager.plugins(&self.settings().priority_order)
     }
 
     /// The user's settings as they apply now.

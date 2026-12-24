@@ -17,7 +17,8 @@ use notcho_core::kv::{FileKvStore, KvStore};
 use notcho_core::package::Package;
 use notcho_ffi::{
     Clipboard, Core, CoreConfig, CoreError, LogLevel, LogPort, Notice, Notifier, PermissionPrompt,
-    PermissionPrompter, Presenter, SettingsObserver, Severity, UrlOpener, versions,
+    PermissionPrompter, PluginsObserver, Presenter, SettingsObserver, Severity, UrlOpener,
+    versions,
 };
 use serde_json::{Value as Json, json};
 use tempfile::TempDir;
@@ -148,6 +149,12 @@ impl SettingsObserver for Fake {
     }
 }
 
+impl PluginsObserver for Fake {
+    fn plugins_changed(&self, plugins: String) {
+        self.record(format!("plugins {plugins}"));
+    }
+}
+
 impl LogPort for Fake {
     fn log(&self, level: LogLevel, plugin: Option<String>, message: String) {
         self.record(format!("log {level:?} {plugin:?} {message}"));
@@ -165,6 +172,7 @@ fn config(data: &Path) -> CoreConfig {
 fn start(config: CoreConfig, host: &Arc<Fake>) -> Result<Arc<Core>, CoreError> {
     Core::new(
         config,
+        host.clone(),
         host.clone(),
         host.clone(),
         host.clone(),
@@ -1089,4 +1097,54 @@ fn a_prompt_open_when_the_core_stops_for_good_is_dismissed() {
     host.wait_for("the open prompt dismissed", |c| {
         c == format!("dismiss {open}")
     });
+}
+
+/// The installed plugins the host was told about, oldest first.
+fn reported_plugins(host: &Fake) -> Vec<Json> {
+    let calls = host.calls();
+    calls
+        .iter()
+        .filter_map(|c| c.strip_prefix("plugins "))
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect()
+}
+
+#[test]
+fn the_host_hears_the_installed_plugins_at_start_and_each_change() {
+    let dir = TempDir::new().unwrap();
+    install_hello(dir.path());
+    let (core, host) = started(dir.path());
+    core.send(displays_changed()).unwrap();
+    host.wait_for("the plugins at start", |c| c.starts_with("plugins "));
+    assert_eq!(
+        reported_plugins(&host),
+        [json!([{
+            "id": PLUGIN, "name": "Hello", "version": "1.0.0", "enabled": true,
+            "requested": [], "granted": [], "error": null
+        }])]
+    );
+    // Neither changes the plugins, so the host isn't told again.
+    core.send(displays_changed()).unwrap();
+    core.set_setting("compactWidth".to_owned(), "60".to_owned())
+        .unwrap();
+    core.disable(PLUGIN.to_owned()).unwrap();
+    host.wait_for("the disabled plugin", |_| {
+        reported_plugins(&host).last().unwrap()[0]["enabled"] == json!(false)
+    });
+    // An event's change too: the install the user's decision completes.
+    core.install(package_file(dir.path())).unwrap();
+    let prompt = host.wait_for("the prompt", |c| c.starts_with("prompt "));
+    let decision = json!({ "type": "permissionDecision",
+        "value": { "requestId": prompt_id(&prompt), "granted": [] } });
+    core.send(decision.to_string()).unwrap();
+    host.wait_for("the installed plugin", |_| {
+        reported_plugins(&host)
+            .last()
+            .unwrap()
+            .as_array()
+            .unwrap()
+            .len()
+            == 2
+    });
+    assert_eq!(reported_plugins(&host).len(), 3, "{:?}", host.calls());
 }

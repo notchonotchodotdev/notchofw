@@ -15,7 +15,7 @@ use notcho_core::installer::{
 use notcho_core::kv::{Entries, KvError, KvStore, MemoryKvStore};
 use notcho_core::lifecycle::{BACKOFF, Effect, Lifecycle, PluginEvent, UNLOAD_TIMEOUT};
 use notcho_core::log::{CapturingLogger, Level};
-use notcho_core::manager::{HostContext, Manager, ManagerError, SideLoadError};
+use notcho_core::manager::{HostContext, InstalledPlugin, Manager, ManagerError, SideLoadError};
 use notcho_core::network::{InlineDecoder, MemoryHttpClient};
 use notcho_core::package::{Package, PackageError};
 use notcho_core::permissions::Permissions;
@@ -1801,4 +1801,148 @@ fn an_installed_plugin_shows_its_package_images_and_its_side_load_does_not() {
     rig.engine.send(Outbound::render(frame));
     let side_loaded = rig.pump();
     assert!(!shows(&side_loaded), "{side_loaded:?}");
+}
+
+// ---- The installed plugins, for Settings and the menu bar (T-1600a) ---------------------------
+
+fn listed(rig: &Rig, order: &[&str]) -> Vec<String> {
+    let order: Vec<String> = order.iter().map(|id| (*id).to_owned()).collect();
+    let plugins = rig.manager.plugins(&order);
+    plugins.into_iter().map(|plugin| plugin.id).collect()
+}
+
+#[test]
+fn the_installed_plugins_say_what_settings_shows() {
+    let mut rig = rig(
+        &[
+            (ID, &["storage", "clipboard.read"], true),
+            (OTHER, &[], false),
+        ],
+        [],
+    );
+    rig.manager
+        .grant(ID, vec![Storage], &mut rig.permissions)
+        .unwrap();
+    assert_eq!(
+        rig.manager.plugins(&[]),
+        [
+            InstalledPlugin {
+                id: ID.to_owned(),
+                name: "Focus".to_owned(),
+                version: "1.0.0".to_owned(),
+                enabled: true,
+                requested: vec![Storage, ClipboardRead],
+                granted: vec![Storage],
+                error: None,
+            },
+            InstalledPlugin {
+                id: OTHER.to_owned(),
+                name: "Focus".to_owned(),
+                version: "1.0.0".to_owned(),
+                enabled: false,
+                requested: vec![],
+                granted: vec![],
+                error: None,
+            },
+        ]
+    );
+}
+
+#[test]
+fn the_installed_plugins_serialize_as_the_host_reads_them() {
+    let rig = rig(&[(ID, &["clipboard.read"], true)], []);
+    assert_eq!(
+        serde_json::to_value(rig.manager.plugins(&[])).unwrap(),
+        json!([{
+            "id": ID, "name": "Focus", "version": "1.0.0", "enabled": true,
+            "requested": ["clipboard.read"], "granted": ["clipboard.read"], "error": null
+        }])
+    );
+}
+
+#[test]
+fn the_installed_plugins_follow_the_user_s_order_then_category_then_id() {
+    let mut rig = rig(&[(OTHER, &[], false), (ID, &[], false)], []);
+    for (id, category) in [
+        ("com.example.a.media", "media"),
+        ("com.example.a.ambient", "ambient"),
+    ] {
+        let mut categorized = manifest(id, "1.0.0", &[]);
+        categorized["category"] = json!(category);
+        rig.install(&categorized, &[]);
+    }
+    rig.install(&manifest("com.example.a.widget", "1.0.0", &[]), &[]);
+    assert_eq!(
+        listed(&rig, &[]),
+        [
+            "com.example.a.media",
+            "com.example.a.widget",
+            ID,
+            OTHER,
+            "com.example.a.ambient"
+        ],
+        "by category, then by id"
+    );
+    assert_eq!(
+        listed(&rig, &[OTHER, "com.example.gone", ID]),
+        [
+            OTHER,
+            ID,
+            "com.example.a.media",
+            "com.example.a.widget",
+            "com.example.a.ambient"
+        ],
+        "the user's order first, ignoring what isn't installed"
+    );
+}
+
+#[test]
+fn a_plugin_whose_code_cannot_be_read_is_listed_by_its_id_with_why() {
+    let mut broken = package(ID, "1.0.0", &["storage"]);
+    broken.manifest = "{".to_owned();
+    let mut rig = rig(&[(ID, &["storage"], true)], []);
+    rig.files.inner.replace(ID, &broken).unwrap();
+    let rebuilt = Manager::new(
+        rig.files.clone(),
+        Registry::load(
+            rig.registry_store.clone(),
+            &*rig.files,
+            &*rig.logger,
+            &mut rig.permissions,
+        )
+        .unwrap(),
+        Installer::new(HOST, rig.host.clone(), rig.files.clone()),
+        Lifecycle::new(
+            Arc::new(rig.engine.clone()),
+            Arc::new(|_| {}),
+            rig.clock.clone(),
+            rig.logger.clone(),
+        ),
+        context(),
+        rig.logger.clone(),
+    );
+    rig.manager = rebuilt;
+    rig.launch();
+    let [plugin] = rig.manager.plugins(&[]).try_into().unwrap();
+    assert_eq!((plugin.name.as_str(), plugin.version.as_str()), (ID, ""));
+    assert_eq!(plugin.requested, []);
+    assert_eq!(plugin.granted, [Storage]);
+    assert!(!plugin.enabled);
+    let why = plugin.error.expect("Settings shows why");
+    assert!(
+        why.starts_with("its installed code couldn't be read"),
+        "{why}"
+    );
+}
+
+#[test]
+fn an_update_lists_the_new_version_and_an_uninstall_drops_it() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    rig.launch();
+    rig.install(&manifest(ID, "2.0.0", &["storage"]), &[Storage]);
+    let [plugin] = rig.manager.plugins(&[]).try_into().unwrap();
+    assert_eq!(plugin.version, "2.0.0");
+    assert_eq!(plugin.requested, [Storage]);
+    rig.uninstall(ID).unwrap();
+    assert_eq!(rig.manager.plugins(&[]), []);
 }

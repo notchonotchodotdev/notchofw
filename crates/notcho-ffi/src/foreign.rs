@@ -54,6 +54,16 @@ pub trait SettingsObserver: Send + Sync {
     fn settings_changed(&self, settings: String);
 }
 
+/// Hears the installed plugins, for the menu bar's toggles and Settings → Plugins (spec §15.6).
+#[uniffi::export(with_foreign)]
+pub trait PluginsObserver: Send + Sync {
+    /// Every installed plugin, highest priority first, as a JSON array of `{ id, name, version,
+    /// enabled, requested, granted, error }` (permissions by their manifest names; `error` is
+    /// why it was disabled, or `null`): when the core is built, and after each input or command
+    /// that changed any of it.
+    fn plugins_changed(&self, plugins: String);
+}
+
 /// Where the core's and plugins' logs go: the host writes them to the system log.
 #[uniffi::export(with_foreign)]
 pub trait LogPort: Send + Sync {

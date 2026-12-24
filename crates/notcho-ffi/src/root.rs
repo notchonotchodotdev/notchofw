@@ -6,20 +6,20 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
-use notcho_core::actor::{self, Mailbox, Ports};
+use notcho_core::actor::{self, Input, Logic, Mailbox, Ports};
 use notcho_core::clock::{Clock, SystemClock};
 use notcho_core::driver::Driver;
-use notcho_core::host::{HostNotice, Notifier as _, PermissionPrompter as _, Severity};
+use notcho_core::host::{HostCall, HostNotice, Notifier as _, PermissionPrompter as _, Severity};
 use notcho_core::installer::{DirPluginFiles, Installer, MemoryPluginFiles};
 use notcho_core::kv::{FileKvStore, MemoryKvStore};
 use notcho_core::lifecycle::Lifecycle;
 use notcho_core::log::Logger;
-use notcho_core::manager::{HostContext, Manager};
+use notcho_core::manager::{HostContext, InstalledPlugin, Manager};
 use notcho_core::network::HttpClient;
 use notcho_core::permissions::Permissions;
 use notcho_core::presentation::Sequence;
 use notcho_core::registry::Registry;
-use notcho_core::scheduler::ClockScheduler;
+use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::services::settings::SettingsService;
 use notcho_core::settings::FileSettingsRepo;
 use notcho_protocol::bridge::Platform;
@@ -28,7 +28,7 @@ use notcho_protocol::geometry::DisplayInfo;
 use notcho_protocol::state::PublicState;
 use notcho_sandbox::QuickJsEngine;
 
-use crate::foreign::SettingsObserver;
+use crate::foreign::{PluginsObserver, SettingsObserver};
 use crate::ports::Host;
 
 /// Host events the inbox holds before it refuses more. Pointer moves replace each other, so only
@@ -54,7 +54,8 @@ pub(crate) fn start(
     logger: Arc<dyn Logger>,
     network: Network,
     observer: Arc<dyn SettingsObserver>,
-) -> actor::Core<Driver> {
+    plugins: Arc<dyn PluginsObserver>,
+) -> actor::Core<Observed> {
     let host = Arc::new(host);
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
     let timers = Arc::new(ClockScheduler::new(clock.clone()));
@@ -65,7 +66,7 @@ pub(crate) fn start(
         network,
         clock.clone(),
         timers.clone(),
-        observer,
+        (observer, plugins),
     );
     actor::Core::start(
         make,
@@ -85,8 +86,8 @@ fn driver(
     (public, localhost): Network,
     clock: Arc<dyn Clock>,
     timers: Arc<ClockScheduler>,
-    observer: Arc<dyn SettingsObserver>,
-) -> impl FnMut(&Mailbox) -> Driver + Send + 'static {
+    (observer, plugins): (Arc<dyn SettingsObserver>, Arc<dyn PluginsObserver>),
+) -> impl FnMut(&Mailbox) -> Observed + Send + 'static {
     let files = Arc::new(DirPluginFiles::new(setup.data.join("plugins")));
     let registry = Arc::new(FileKvStore::new(setup.data.join("registry.json")));
     let settings = Arc::new(FileSettingsRepo::new(setup.data.join("settings.json")));
@@ -150,7 +151,7 @@ fn driver(
         // At every build, so a rebuilt core tells the host again what it loaded.
         observer.settings_changed(settings.current().to_json().to_string());
         // The launch's deadlines go on the actor's own scheduler, which fires them.
-        Driver::new(
+        let driver = Driver::new(
             manager,
             permissions,
             settings,
@@ -158,7 +159,46 @@ fn driver(
             logger.clone(),
             &*timers,
             frames.clone(),
-        )
+        );
+        Observed::new(driver, plugins.clone())
+    }
+}
+
+/// The driver, with the plugins observer told of every change to the installed plugins: at build
+/// (so a rebuilt core tells the host again), then after each input and command.
+pub(crate) struct Observed {
+    pub driver: Driver,
+    observer: Arc<dyn PluginsObserver>,
+    reported: Option<Vec<InstalledPlugin>>,
+}
+
+impl Observed {
+    fn new(driver: Driver, observer: Arc<dyn PluginsObserver>) -> Self {
+        let mut observed = Self {
+            driver,
+            observer,
+            reported: None,
+        };
+        observed.report();
+        observed
+    }
+
+    /// Tells the observer the installed plugins if they changed since it was last told.
+    pub fn report(&mut self) {
+        let plugins = self.driver.plugins();
+        if self.reported.as_ref() != Some(&plugins) {
+            let json = serde_json::to_string(&plugins).expect("strings and lists serialize");
+            self.observer.plugins_changed(json);
+            self.reported = Some(plugins);
+        }
+    }
+}
+
+impl Logic for Observed {
+    fn handle(&mut self, input: Input, timers: &dyn Scheduler) -> Vec<HostCall> {
+        let calls = self.driver.handle(input, timers);
+        self.report();
+        calls
     }
 }
 

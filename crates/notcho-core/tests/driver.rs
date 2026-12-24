@@ -428,6 +428,23 @@ fn the_user_s_priority_order_picks_the_compact_owner() {
     );
 }
 
+#[test]
+fn the_installed_plugins_are_listed_in_the_user_s_priority_order() {
+    let rig = rig_with(
+        &[(widget(A), true, &[]), (widget(B), false, &[])],
+        json!({ "priorityOrder": [B, A] }),
+        MemoryPluginFiles::default(),
+        [],
+    );
+    let listed: Vec<(String, bool)> = rig
+        .driver
+        .plugins()
+        .into_iter()
+        .map(|plugin| (plugin.id, plugin.enabled))
+        .collect();
+    assert_eq!(listed, [(B.to_owned(), false), (A.to_owned(), true)]);
+}
+
 // ---- Settings changed at run time (T-807i) -----------------------------------------------------
 
 #[test]

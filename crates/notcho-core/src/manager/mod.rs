@@ -6,6 +6,7 @@
 //! code it is handed (spec §13.4, §16), which are never installed. Every lifecycle effect passes
 //! through it on its way to the rest of the core.
 
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::Read;
@@ -30,9 +31,19 @@ use crate::log::{Level, Logger, Record};
 use crate::network::Scope;
 use crate::package::{MemoryArchive, PackageError, is_asset, read_package};
 use crate::permissions::Permissions;
+use crate::presentation::default_priority;
 use crate::registry::{Registry, RegistryError};
 use crate::sandbox::Load;
 use crate::scheduler::{Scheduler, TimerId};
+use serde::Serialize;
+
+/// The manifest of `plugin`'s installed code, if it can be read.
+fn installed_manifest(files: &dyn PluginFiles, plugin: &str) -> Option<Manifest> {
+    let code = files.code(plugin).ok()??;
+    Manifest::parse(&code.manifest)
+        .ok()
+        .map(|(manifest, _)| manifest)
+}
 
 /// What every plugin's load info says about the host (its version is the installer's), and the
 /// notch state and display its next launch starts from.
@@ -102,6 +113,22 @@ impl From<RegistryError> for ManagerError {
     }
 }
 
+/// An installed plugin as Settings → Plugins and the menu bar list it (spec §15.6).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct InstalledPlugin {
+    pub id: String,
+    /// Its manifest's; the id when its installed code can't be read.
+    pub name: String,
+    /// Empty when its installed code can't be read.
+    pub version: String,
+    pub enabled: bool,
+    /// The permissions its manifest asks for.
+    pub requested: Vec<Permission>,
+    pub granted: Vec<Permission>,
+    /// Why crashes, or code that couldn't start, disabled it: shown beside "Re-enable".
+    pub error: Option<String>,
+}
+
 pub struct Manager {
     files: Arc<dyn PluginFiles>,
     registry: Registry,
@@ -114,6 +141,9 @@ pub struct Manager {
     restarting: BTreeSet<String>,
     /// The manifest each plugin last started from.
     manifests: BTreeMap<String, Manifest>,
+    /// The manifest of each installed plugin's code, read at load and at each install, so
+    /// listing them never reads the disk.
+    installed: BTreeMap<String, Manifest>,
     /// Side-loaded plugins: started from this in place of any installed code, until unloaded.
     side_loaded: BTreeMap<String, (Start, Manifest)>,
     /// Armed for the earliest unanswered install prompt's deadline.
@@ -130,8 +160,14 @@ impl Manager {
         context: HostContext,
         logger: Arc<dyn Logger>,
     ) -> Self {
+        let installed = registry
+            .entries()
+            .keys()
+            .filter_map(|id| Some((id.clone(), installed_manifest(&*files, id)?)))
+            .collect();
         Self {
             uninstaller: Uninstaller::new(Arc::clone(&files)),
+            installed,
             files,
             registry,
             installer,
@@ -162,6 +198,39 @@ impl Manager {
 
     pub fn registry(&self) -> &Registry {
         &self.registry
+    }
+
+    /// Every installed plugin, highest priority first: those in the user's `order`, in it, then
+    /// the rest by category, then by id (spec §9.3).
+    #[must_use]
+    pub fn plugins(&self, order: &[String]) -> Vec<InstalledPlugin> {
+        let mut plugins: Vec<_> = self
+            .registry
+            .entries()
+            .iter()
+            .map(|(id, entry)| {
+                let manifest = self.installed.get(id);
+                let ordered = order.iter().position(|ordered| ordered == id);
+                let category = manifest.map(|manifest| default_priority(manifest.category()));
+                let plugin = InstalledPlugin {
+                    id: id.clone(),
+                    name: manifest.map_or(id.as_str(), Manifest::name).to_owned(),
+                    version: manifest
+                        .map(|m| m.version().to_string())
+                        .unwrap_or_default(),
+                    enabled: entry.enabled,
+                    requested: manifest
+                        .map(|m| m.permissions().to_vec())
+                        .unwrap_or_default(),
+                    granted: entry.granted.clone(),
+                    error: entry.crashed.clone(),
+                };
+                // The entries come by id, and the sort is stable.
+                ((ordered.unwrap_or(usize::MAX), Reverse(category)), plugin)
+            })
+            .collect();
+        plugins.sort_by_key(|(rank, _)| *rank);
+        plugins.into_iter().map(|(_, plugin)| plugin).collect()
     }
 
     /// Asks to install the package in `file` (see [`Installer::install`]); refused while its
@@ -270,6 +339,9 @@ impl Manager {
             }
         };
         let id = installed.plugin.as_str();
+        // The code was just written and checked, so only a failing disk leaves the old manifest.
+        let manifest = installed_manifest(&*self.files, id).map(|m| (id.to_owned(), m));
+        self.installed.extend(manifest);
         let enabled = self.registry.get(id).is_some_and(|entry| entry.enabled);
         let effects = if enabled {
             self.restart(id, timers)
@@ -520,6 +592,7 @@ impl Manager {
     /// it, as its code is gone.
     fn forget(&mut self, plugin: &str) {
         self.manifests.remove(plugin);
+        self.installed.remove(plugin);
         if let Err(e) = self.registry.remove(plugin) {
             self.log(
                 Level::Error,

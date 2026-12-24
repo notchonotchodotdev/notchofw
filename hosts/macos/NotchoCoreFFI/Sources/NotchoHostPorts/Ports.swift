@@ -143,3 +143,11 @@ public final class SettingsPort: SettingsObserver, Sendable {
         onMain { [applier] in applier.apply(parsed) }
     }
 }
+
+/// The installed plugins, for the menu bar's toggles and Settings → Plugins.
+/// shortcut: ignores them until the app shell lists them, NOT-146.
+public final class PluginsPort: PluginsObserver, Sendable {
+    public init() {}
+
+    public func pluginsChanged(plugins _: String) {}
+}

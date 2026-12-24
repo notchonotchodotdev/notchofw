@@ -349,7 +349,8 @@ private func display() -> String {
             clipboard: ClipboardPort(core: link, pasteboard: system),
             urls: UrlOpenerPort(opener: system), prompter: PrompterPort(core: link, sheets: system),
             notifier: NotifierPort(center: system), logger: SystemLog(),
-            settings: SettingsPort(log: FakeLog(), applier: HostSettingsApplier(hotkey: { _ in }, hidesFromSharing: { hidden = $0 })))
+            settings: SettingsPort(log: FakeLog(), applier: HostSettingsApplier(hotkey: { _ in }, hidesFromSharing: { hidden = $0 })),
+            plugins: PluginsPort())
         held = core
         link.connect(core)
         try core.send(event: #"{"type":"displaysChanged","value":[\#(display())]}"#)
