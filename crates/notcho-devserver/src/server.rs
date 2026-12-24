@@ -8,7 +8,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use notcho_protocol::wire::MAX_MESSAGE_BYTES;
 use tungstenite::protocol::frame::CloseFrame;
@@ -26,8 +26,8 @@ use crate::link::{Link, Peer};
 // across threads if 5 ms ever shows in the simulator.
 const POLL: Duration = Duration::from_millis(5);
 
-/// How long a connection may take to send its request head, so a silent one doesn't hold a
-/// thread forever.
+/// How long a connection may take to send its whole request head, so a silent or dripping one
+/// doesn't hold a thread for long.
 pub const HEAD_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// What the devserver needs.
@@ -97,8 +97,7 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>) {
 
 /// Serves one connection; any I/O failure just drops it.
 fn serve(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
-    stream.set_read_timeout(Some(HEAD_TIMEOUT))?;
-    let Some(head) = read_head(&mut stream)? else {
+    let Some(head) = read_head(&mut stream, HEAD_TIMEOUT)? else {
         return Ok(());
     };
     match head.and_then(|head| shared.gate.route(&head)) {
@@ -115,11 +114,21 @@ fn serve(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
     }
 }
 
-/// Reads the request head; `None` when the connection ends first.
-fn read_head(stream: &mut TcpStream) -> io::Result<Option<Result<Head, Refusal>>> {
+/// Reads the request head; `None` when the connection ends first, an error when `timeout` runs
+/// out first.
+fn read_head(
+    stream: &mut TcpStream,
+    timeout: Duration,
+) -> io::Result<Option<Result<Head, Refusal>>> {
+    let deadline = Instant::now() + timeout;
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 4096];
     loop {
+        // Each read gets only what is left, so the head as a whole must come within `timeout`.
+        // Past the deadline the wait is the shortest the OS takes (0 is refused): bytes already
+        // received still read, bounded by MAX_HEAD_BYTES, but nothing more is waited for.
+        let left = deadline.saturating_duration_since(Instant::now());
+        stream.set_read_timeout(Some(left.max(Duration::from_nanos(1))))?;
         let read = stream.read(&mut chunk)?;
         if read == 0 {
             return Ok(None);
@@ -229,4 +238,37 @@ fn close(socket: &mut WebSocket<TcpStream>, reason: &str) -> tungstenite::Result
         code: CloseCode::Policy,
         reason: reason.into(),
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Write;
+    use std::net::{TcpListener, TcpStream};
+    use std::thread;
+    use std::time::{Duration, Instant};
+
+    use super::read_head;
+
+    #[test]
+    fn a_head_dripping_in_slower_than_the_timeout_allows_is_cut_off_at_the_deadline() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (mut server, _) = listener.accept().unwrap();
+        // One byte every 20 ms: each read is well within the timeout, the whole head isn't.
+        let drip = thread::spawn(move || {
+            for byte in b"GET / HTTP/1.1\r\nHost: x" {
+                if client.write_all(&[*byte]).is_err() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(20));
+            }
+        });
+        let started = Instant::now();
+        let read = read_head(&mut server, Duration::from_millis(100));
+        let took = started.elapsed();
+        assert!(read.is_err(), "{read:?}");
+        assert!(took < Duration::from_millis(300), "took {took:?}");
+        drop(server);
+        drip.join().unwrap();
+    }
 }
