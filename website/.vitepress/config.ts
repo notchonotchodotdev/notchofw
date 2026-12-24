@@ -8,6 +8,8 @@ const guides = [
   { text: "Getting started", link: "/docs/getting-started" },
   { text: "SDK", link: "/docs/sdk" },
   { text: "Components", link: "/docs/components" },
+  { text: "Manifest", link: "/docs/manifest" },
+  { text: "Permissions", link: "/docs/permissions" },
 ];
 
 const github = { theme: "alt", text: "View on GitHub", link: repo };

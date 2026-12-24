@@ -1,0 +1,100 @@
+# The manifest: `notcho.json`
+
+Every plugin has a `notcho.json` at the root of its project. It says who the plugin is, what it needs, and which Notcho versions it runs on. The code says what the plugin draws; the manifest says what it may do. The design is in the [specification](../spec.md), §12.
+
+## Example
+
+```json
+{
+  "$schema": "https://notchonotcho.dev/schema/manifest-v1.json",
+  "schemaVersion": 1,
+  "id": "com.example.focus",
+  "name": "Focus",
+  "version": "1.0.0",
+  "description": "A Pomodoro timer in your notch",
+  "author": "Example",
+  "category": "alert",
+  "presentation": "on-demand",
+  "engines": { "notcho": "^1.0.0" },
+  "permissions": ["notch.alert", "storage"]
+}
+```
+
+`$schema` gives your editor autocomplete and inline errors. The JSON Schema is generated from the Rust types the host validates with, so the two can't drift apart: [`manifest.schema.json`](https://github.com/notchonotchodotdev/notchofw/blob/main/crates/notcho-protocol/generated/schema/manifest.schema.json).
+
+## Fields
+
+| Field           | Required | Rule                                                                                       |
+| --------------- | -------- | ------------------------------------------------------------------------------------------ |
+| `schemaVersion` | yes      | `1`. Any other value is refused, naming the supported version.                             |
+| `id`            | yes      | Lowercase reverse-DNS, at least 3 segments, at most 128 characters. See [below](#id).      |
+| `name`          | yes      | 1–40 characters. Shown in the install prompt and Settings.                                 |
+| `version`       | yes      | [Semver](https://semver.org), e.g. `1.2.0`. Pre-releases (`1.2.0-beta.1`) are allowed.     |
+| `category`      | yes      | `alert`, `media`, `progress`, `widget` or `ambient`. See [below](#category).               |
+| `presentation`  | yes      | `persistent` or `on-demand`. See [below](#presentation).                                   |
+| `engines`       | yes      | `{ "notcho": "<range>" }`: the Notcho versions the plugin runs on, in npm range syntax.    |
+| `description`   | no       | A short description.                                                                       |
+| `author`        | no       | Who made it. Shown in the install prompt.                                                  |
+| `permissions`   | no       | What the plugin may do. Default: nothing. See [Permissions](permissions.md).               |
+| `network`       | no       | `{ "hosts": [...] }`: the hosts `fetch` may reach. Required with the `network` permission. |
+| `build`         | no       | Written by `notcho build` (`sdk`, `abi`). Don't write it yourself.                         |
+| `$schema`       | no       | The schema URL, for editors.                                                               |
+
+An unknown top-level field is a warning, not an error.
+
+### `id`
+
+- Matches `^[a-z0-9-]+(\.[a-z0-9-]+){2,}$`: lowercase letters, digits and dashes, in at least three dot-separated segments, such as `com.example.focus`.
+- At most 128 characters.
+- `dev.notchonotcho.` and `com.apple.` are reserved.
+- The first segment can't be a name Windows reserves (`con`, `nul`, `com1`, …).
+
+The id is the plugin's identity. A package with the same id as an installed plugin is an update of it.
+
+### `category`
+
+The category sets the plugin's default priority for the compact slots, when several plugins want them. The user's order in Settings comes first.
+
+| Category   | Priority | For                                                     |
+| ---------- | -------- | ------------------------------------------------------- |
+| `alert`    | 90       | Things that need attention now. Requires `notch.alert`. |
+| `media`    | 50       | Now playing, calls.                                     |
+| `progress` | 40       | Timers, downloads, builds.                              |
+| `widget`   | 20       | Glanceable information.                                 |
+| `ambient`  | 10       | Background decoration.                                  |
+
+### `presentation`
+
+- `on-demand`: the plugin owns the compact slots only while it has called `notch.setActive(true)`. Most plugins want this.
+- `persistent`: the plugin is always active.
+
+### `engines.notcho`
+
+An npm range: `^1.0.0`, `>=1.0.0 <2.0.0`, `1.x`. It is checked when the plugin is installed **and** each time it loads, since the app may have been downgraded since. A pre-release Notcho matches ranges that include pre-releases.
+
+### `network.hosts`
+
+Required, and not empty, when `permissions` has `network`. Each host is:
+
+- A lowercase hostname with at least two labels: `api.example.com`.
+- Or `*.` and a hostname: `*.example.com` matches `a.example.com` and `a.b.example.com`, but not `example.com`. List both if you need both.
+- No IP addresses, ports, schemes or paths. International names in punycode (`xn--…`).
+
+`network.hosts` without the `network` permission is a warning.
+
+## Where it's checked
+
+`notcho validate`, `notcho build` and `notcho pack` check the manifest and report every problem at once. The Notcho app checks it again when the plugin is installed; it never trusts a package checked elsewhere.
+
+## The package
+
+`notcho pack` writes `<id>-<version>.notchoplugin`, a zip holding:
+
+```text
+notcho.json      the manifest, with the build section
+index.js         the plugin, one ES module
+index.js.map     optional; used only in developer mode
+assets/          optional PNG, JPEG, GIF and WebP images, in subfolders if you like
+```
+
+Anything else rejects the package. It must be at most 20 MB compressed, 50 MB uncompressed and 500 entries.

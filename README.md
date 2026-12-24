@@ -164,7 +164,8 @@ written and passing, 100 % coverage, checks and mutation passing, then a review 
 - [Architecture decisions](docs/adr/)
 - [Contributing](CONTRIBUTING.md)
 
-Guides for plugin authors (getting started, SDK, components, manifest, testing) are written as part
+Guides for plugin authors: [Getting started](docs/getting-started.md), [SDK](docs/sdk.md),
+[Components](docs/components.md), [Manifest](docs/manifest.md) and [Permissions](docs/permissions.md). A testing guide is written as part
 of 1.0.0.
 
 ## License
