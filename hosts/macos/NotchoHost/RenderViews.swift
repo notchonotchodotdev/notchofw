@@ -82,6 +82,11 @@ struct NodeView: View {
             }
         case .spacer(let spacer): Spacer(minLength: spacer.minLength)
         case .divider: Divider()
+        case .icon(let icon):
+            SwiftUI.Image(systemName: icon.symbol)
+                .font(.system(size: icon.size))
+                .foregroundStyle(icon.color.map(Color.init) ?? .primary)
+        case .image(let image): ImageView(image: image)
         case .list:
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(node.children) { NodeView(node: $0) }
@@ -128,6 +133,18 @@ private struct StackView: View {
                 }
             }
         }
+    }
+}
+
+/// An `Image` (spec §10.5): the core decodes its pixels and hands them to `Presenter::image`; until
+/// they arrive, or when they never do (refused, failed, too large), its box is a placeholder.
+// shortcut: always the placeholder, as the FFI's `Presenter` doesn't carry `image` yet (NOT-289);
+// draw the pixels with `fit` once it does.
+private struct ImageView: View {
+    let image: Component.Image
+
+    var body: some View {
+        RoundedRectangle(cornerRadius: image.radius).fill(.quaternary)
     }
 }
 
