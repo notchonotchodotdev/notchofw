@@ -29,6 +29,11 @@ public enum HostEvents {
         json(type: "pointer", value: Pointing(display: display, kind: kind))
     }
 
+    /// The global hotkey, pressed with the pointer on `display`.
+    public static func hotkey(display: String) -> String {
+        json(type: "hotkey", value: ["display": display])
+    }
+
     public static func system(_ event: SystemEvent) -> String {
         json(type: "system", value: event)
     }

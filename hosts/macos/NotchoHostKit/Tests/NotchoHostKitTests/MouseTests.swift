@@ -112,3 +112,10 @@ private func mouse() -> (Mouse, Recorder) {
     mouse.pressed(at: onA(100, 10))
     #expect(recorder.log == ["A clickOutside", "B clickOutside"])
 }
+
+@MainActor @Test func theDisplayThePointerIsOnIsTheScreenUnderIt() {
+    let (mouse, _) = mouse()
+    #expect(mouse.display(at: onA(100, 0)) == "A", "pushed against A's menu bar")
+    #expect(mouse.display(at: onB(0, 500)) == "B")
+    #expect(mouse.display(at: CGPoint(x: -1, y: 10)) == nil)
+}

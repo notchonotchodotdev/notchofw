@@ -19,6 +19,7 @@ enum NotchoApp {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var core: Core?
     private var system: SystemMonitor?
+    private var hotkeys: Hotkeys?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -58,7 +59,26 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         monitorMouse(mouse)
         system.start()
         self.system = system
+        hotkeys = registerHotkey(mouse: mouse, link: link)
         return core
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        _ = hotkeys?.set(nil)
+    }
+
+    /// Registers the global hotkey, telling the user when it is taken (ADR 0007).
+    private func registerHotkey(mouse: Mouse, link: CoreLink) -> Hotkeys {
+        let carbon = CarbonHotkeys()
+        let hotkeys = Hotkeys(registrar: carbon, display: { mouse.display(at: NSEvent.mouseLocation) }, send: { link.send($0) })
+        carbon.pressed = { hotkeys.pressed() }
+        // shortcut: always the default, as the FFI hands the host no stored settings yet; read the
+        // `hotkey` setting, and set it again on each change, once it does.
+        let hotkey = Hotkey.standard
+        if case .conflict(let conflict) = hotkeys.set(hotkey) {
+            UserNotices().post(NoticeText(level: .warning, plugin: nil, message: conflict.message(hotkey)))
+        }
+        return hotkeys
     }
 
     /// The app container's Application Support folder, or the user's outside the App Sandbox.

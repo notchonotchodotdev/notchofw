@@ -43,6 +43,11 @@ public final class Mouse {
         apply(tracker.shapeChanged(display: display, to: shape))
     }
 
+    /// The display the pointer at `location` is on, if any.
+    public func display(at location: CGPoint) -> String? {
+        screens.first { contains($0.frame, location) }?.id
+    }
+
     /// Where `location` is, and the pointer when it is on a shape.
     private func track(_ location: CGPoint) -> Pointer? {
         let pointer = screens.first { contains($0.frame, location) }.map {
