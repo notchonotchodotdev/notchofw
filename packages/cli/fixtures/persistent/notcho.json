@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "dev.notcho.fixture.persistent",
+  "name": "Fixture: persistent",
+  "version": "1.0.0",
+  "category": "ambient",
+  "presentation": "persistent",
+  "engines": { "notcho": "^1.0.0" }
+}

@@ -73,7 +73,7 @@ my-plugin/
 bun run dev
 ```
 
-`notcho dev` builds the plugin, starts the simulator and prints its address. Open it in a browser. Hover the notch or click it to expand it. Edit `src/index.tsx` and save: the plugin reloads and keeps its stores.
+`notcho dev` builds the plugin, starts the simulator and prints its address. Open it in a browser. Hover the notch or click it to expand it. To see it beside other plugins, add `--fixtures`: it also loads a few built-in ones (an active compact one, an alert and a persistent one). Edit `src/index.tsx` and save: the plugin reloads and keeps its stores.
 
 ## 5. Change something
 

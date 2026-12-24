@@ -1,7 +1,8 @@
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { EXIT } from "../src/cli.ts";
-import { BUNDLED_UI, devCommand } from "../src/dev.ts";
+import { BUNDLED_UI, devCommand, FIXTURES } from "../src/dev.ts";
 import { type FakeProcess, fakePorts } from "./fakes.ts";
 
 const work = join("/", "Users", "me", "my plugins");
@@ -66,8 +67,17 @@ function setup(
 
 type Fake = ReturnType<typeof setup>;
 
-function start(fake: Fake, projects = [focus, timer]) {
-  return devCommand(fake.ports).run({ project: projects[0] as string, projects, flags: new Set(), operands: [] });
+function start(fake: Fake, projects = [focus, timer], flags: string[] = []) {
+  return devCommand(fake.ports).run({ project: projects[0] as string, projects, flags: new Set(flags), operands: [] });
+}
+
+/** The fixture plugins as bundled with the CLI, with their real manifests and an installed SDK. */
+function addFixtures(fake: Fake) {
+  for (const fixture of FIXTURES) {
+    fake.files.set(join(fixture, "notcho.json"), readFileSync(join(fixture, "notcho.json"), "utf8"));
+    fake.files.set(join(fixture, "src", "index.tsx"), "export default {};");
+    fake.files.set(join(fixture, "node_modules", "@notcho", "sdk", "package.json"), JSON.stringify({ version: "0.4.2" }));
+  }
 }
 
 /** The dev host started `n`th (from 0), once it has. */
@@ -87,6 +97,7 @@ function answer(child: FakeProcess) {
 }
 
 const loadsOf = (child: FakeProcess) => child.messages().filter((m) => m.type === "dev.load");
+const manifests = (child: FakeProcess) => loadsOf(child).map((m) => m.payload.manifest as Record<string, unknown>);
 const bundles = (child: FakeProcess) => loadsOf(child).map((m) => m.payload.bundle);
 
 async function stop(fake: Fake, running: Promise<number>, child: FakeProcess) {
@@ -101,7 +112,9 @@ describe("notcho dev (spec §16, §18)", () => {
     const command = devCommand(setup().ports);
     expect(command.name).toBe("dev");
     expect(command.summary).toBe("run plugins in the simulator, rebuilding and reloading them on save");
-    expect(command.flags).toEqual({});
+    expect(command.flags).toEqual({
+      "--fixtures": "also load the built-in fixture plugins: an active compact one, an alert and a persistent one",
+    });
     expect(command.operands).toEqual({
       usage: "[paths...]",
       summary: "the plugin projects to load (default: the current one)",
@@ -138,7 +151,46 @@ describe("notcho dev (spec §16, §18)", () => {
     answer(child);
     expect(fake.out).toContain(`notcho dev: loaded com.example.focus from ${focus}`);
     expect(fake.out).toContain(`notcho dev: loaded com.example.timer from ${timer}`);
+    // Without --fixtures only the projects named load.
+    expect(loadsOf(child)).toHaveLength(2);
+    expect(fake.err).toEqual([]);
     expect(await stop(fake, running, child)).toBe(EXIT.ok);
+  });
+
+  it("adds the built-in fixture plugins with --fixtures, and loads them again after a dev host restart", async () => {
+    const fake = setup();
+    addFixtures(fake);
+    const running = start(fake, [focus], ["--fixtures"]);
+    const first = await host(fake);
+    for (const fixture of FIXTURES) expect(fake.files.has(join(fixture, "dist", "index.js"))).toBe(true);
+    ready(first);
+    await vi.waitFor(() => expect(loadsOf(first)).toHaveLength(4));
+    const ids = ["com.example.focus", "dev.notcho.fixture.compact", "dev.notcho.fixture.alert", "dev.notcho.fixture.persistent"];
+    expect(manifests(first).map((m) => m.id)).toEqual(ids);
+    expect(manifests(first).map((m) => m.presentation)).toEqual(["on-demand", "on-demand", "on-demand", "persistent"]);
+    expect(manifests(first)[2]?.permissions).toEqual(["notch.alert"]);
+
+    first.exit(101);
+    const second = await host(fake, 1);
+    ready(second);
+    await vi.waitFor(() => expect(manifests(second).map((m) => m.id)).toEqual(ids));
+    expect(await stop(fake, running, second)).toBe(EXIT.ok);
+  });
+
+  it("refuses a project whose id is a fixture's, and loads a fixture named as a path once", async () => {
+    const fake = setup({ ids: ["dev.notcho.fixture.alert", "com.example.timer"] });
+    addFixtures(fake);
+    expect(await start(fake, [focus], ["--fixtures"])).toBe(EXIT.failure);
+    expect(fake.err).toEqual([`notcho dev: ${focus} and ${FIXTURES[1]} are both dev.notcho.fixture.alert; a plugin can be loaded once.`]);
+    expect(fake.processes).toEqual([]);
+
+    const named = setup();
+    addFixtures(named);
+    const running = start(named, [FIXTURES[0] as string], ["--fixtures"]);
+    const child = await host(named);
+    ready(child);
+    await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(3));
+    await stop(named, running, child);
   });
 
   it("finds the simulator UI and the dev host from the environment, else the bundled UI and the PATH", async () => {

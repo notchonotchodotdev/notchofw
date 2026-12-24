@@ -10,6 +10,8 @@ import { BUNDLE, inProject, MANIFEST, PACKAGED_MANIFEST } from "./project.ts";
 const TITLE = "notcho dev";
 // shortcut: the simulator UI is found in this repository's apps/simulator/dist; ship it with the CLI (NOT-115).
 export const BUNDLED_UI = fileURLToPath(new URL("../../../apps/simulator/dist", import.meta.url));
+/** The plugins `--fixtures` adds, bundled with the CLI, to try priority and alerts against (§16). */
+export const FIXTURES = ["compact", "alert", "persistent"].map((name) => fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url)));
 /** How long a burst of file changes may go quiet before the plugin is rebuilt. */
 const QUIET_MS = 100;
 /** Dev host stops in a row (without becoming ready in between) that are restarted. */
@@ -23,9 +25,9 @@ export function devCommand(ports: Ports): Command {
   return {
     name: "dev",
     summary: "run plugins in the simulator, rebuilding and reloading them on save",
-    flags: {},
+    flags: { "--fixtures": "also load the built-in fixture plugins: an active compact one, an alert and a persistent one" },
     operands: { usage: "[paths...]", summary: "the plugin projects to load (default: the current one)", projects: true },
-    run: ({ projects }) => dev([...new Set(projects)], ports),
+    run: ({ projects, flags }) => dev([...new Set(flags.has("--fixtures") ? [...projects, ...FIXTURES] : projects)], ports),
   };
 }
 

@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "dev.notcho.fixture.compact",
+  "name": "Fixture: compact",
+  "version": "1.0.0",
+  "category": "progress",
+  "presentation": "on-demand",
+  "engines": { "notcho": "^1.0.0" }
+}
