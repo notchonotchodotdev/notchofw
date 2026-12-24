@@ -1,0 +1,167 @@
+import Testing
+
+@testable import NotchoHostKit
+
+private func request(
+    id: UInt64 = 1, permissions: [String] = ["storage", "network"], replacing: String? = nil, downgrade: Bool = false,
+    preselected: [String] = [], author: String? = "Ada"
+) -> PermissionRequest {
+    PermissionRequest(
+        id: id, name: "Weather", author: author, version: "2.0.0", permissions: permissions, replacing: replacing,
+        downgrade: downgrade, preselected: preselected)
+}
+
+@Test func anInstallAsksForEachPermissionUnticked() {
+    let sheet = PermissionSheet(request())
+    #expect(sheet.title == "Install “Weather” 2.0.0?")
+    #expect(sheet.message == "By Ada. It asks to:")
+    #expect(sheet.confirm == "Install")
+    #expect(
+        sheet.choices == [
+            .init(permission: "storage", label: "Keep its own data", checked: false),
+            .init(permission: "network", label: "Use the network", checked: false),
+        ])
+}
+
+@Test func anUpdateWarnsAndPreselectsThePreviousGrants() {
+    let sheet = PermissionSheet(request(replacing: "1.0.0", preselected: ["network"]))
+    #expect(sheet.title == "Update “Weather” 1.0.0 to 2.0.0?")
+    #expect(sheet.message == "By Ada. This replaces the installed plugin and keeps its data. It asks to:")
+    #expect(sheet.confirm == "Update")
+    #expect(sheet.choices.map(\.checked) == [false, true])
+}
+
+@Test func aDowngradeMustBeConfirmedExplicitly() {
+    let sheet = PermissionSheet(request(replacing: "3.0.0", downgrade: true))
+    #expect(sheet.title == "Downgrade “Weather” 3.0.0 to 2.0.0?")
+    #expect(sheet.message.contains("older than the installed one"))
+    #expect(sheet.confirm == "Downgrade")
+}
+
+@Test func noAuthorAndNoPermissions() {
+    let sheet = PermissionSheet(request(permissions: [], author: nil))
+    #expect(sheet.message == "It asks for no permissions.")
+    #expect(sheet.choices.isEmpty)
+}
+
+@Test(arguments: [
+    ("notch.alert", "Show alerts in the notch"), ("storage", "Keep its own data"), ("network", "Use the network"),
+    ("clipboard.read", "Read the clipboard"), ("clipboard.write", "Write to the clipboard"), ("openUrl", "Open links"),
+    ("fromTheFuture", "fromTheFuture"),
+])
+func everyPermissionHasALabel(permission: String, label: String) {
+    #expect(PermissionSheet.label(permission) == label)
+}
+
+/// A fake of the prompt UI: records what is shown and closed, and answers on demand.
+@MainActor
+private final class FakeSheets: PermissionSheets {
+    var shown: [String] = []
+    var closed = 0
+    var answer: ((Set<String>?) -> Void)?
+
+    func show(_ sheet: PermissionSheet, answer: @escaping @MainActor (Set<String>?) -> Void) {
+        shown.append(sheet.title)
+        self.answer = answer
+    }
+
+    func close() { closed += 1 }
+}
+
+@MainActor
+private final class Harness {
+    let sheets = FakeSheets()
+    var decisions: [String] = []
+    lazy var prompts = PermissionPrompts(sheets: sheets) { [unowned self] in
+        decisions.append(HostEvents.permissionDecision(requestId: $0, granted: $1))
+    }
+}
+
+private func titled(_ id: UInt64) -> PermissionRequest {
+    PermissionRequest(
+        id: id, name: "P\(id)", author: nil, version: "1", permissions: ["storage", "network"], replacing: nil, downgrade: false,
+        preselected: [])
+}
+
+@MainActor
+@Test func theAnswerGrantsWhatWasTickedInTheAskedOrder() {
+    let h = Harness()
+    h.prompts.ask(titled(1))
+    h.sheets.answer?(["network", "storage"])
+    #expect(h.decisions == [HostEvents.permissionDecision(requestId: 1, granted: ["storage", "network"])])
+}
+
+@MainActor
+@Test func aTickedPermissionNotAskedForIsNeverGranted() {
+    let h = Harness()
+    h.prompts.ask(titled(1))
+    h.sheets.answer?(["clipboard.read", "storage"])
+    #expect(h.decisions == [HostEvents.permissionDecision(requestId: 1, granted: ["storage"])])
+}
+
+@MainActor
+@Test func promptsAreShownOneAtATimeInOrder() {
+    let h = Harness()
+    h.prompts.ask(titled(1))
+    h.prompts.ask(titled(2))
+    #expect(h.sheets.shown == ["Install “P1” 1?"])
+    h.sheets.answer?([])
+    #expect(h.sheets.shown == ["Install “P1” 1?", "Install “P2” 1?"])
+}
+
+/// Cancelling sends nothing: the core cancels the install when the prompt's deadline passes.
+@MainActor
+@Test func cancellingAnswersNothingAndShowsTheNext() {
+    let h = Harness()
+    h.prompts.ask(titled(1))
+    h.prompts.ask(titled(2))
+    h.sheets.answer?(nil)
+    #expect(h.decisions.isEmpty)
+    #expect(h.sheets.shown.count == 2)
+}
+
+@MainActor
+@Test func dismissingTheShownPromptClosesItAndShowsTheNext() {
+    let h = Harness()
+    h.prompts.ask(titled(1))
+    h.prompts.ask(titled(2))
+    let first = h.sheets.answer
+    h.prompts.dismiss(1)
+    #expect(h.sheets.closed == 1)
+    #expect(h.sheets.shown.count == 2)
+    first?(["storage"])
+    #expect(h.decisions.isEmpty, "an answer to a dismissed prompt is ignored")
+}
+
+@MainActor
+@Test func dismissingAQueuedPromptDropsIt() {
+    let h = Harness()
+    h.prompts.ask(titled(1))
+    h.prompts.ask(titled(2))
+    h.prompts.ask(titled(3))
+    h.prompts.dismiss(2)
+    #expect(h.sheets.closed == 0)
+    h.sheets.answer?([])
+    #expect(h.sheets.shown == ["Install “P1” 1?", "Install “P3” 1?"])
+}
+
+@MainActor
+@Test func dismissingAnAnsweredOrUnknownPromptDoesNothing() {
+    let h = Harness()
+    h.prompts.ask(titled(1))
+    h.sheets.answer?([])
+    h.prompts.dismiss(1)
+    h.prompts.dismiss(9)
+    #expect(h.sheets.closed == 0)
+    #expect(h.decisions.count == 1)
+}
+
+@MainActor
+@Test func aSecondAnswerToTheSamePromptIsIgnored() {
+    let h = Harness()
+    h.prompts.ask(titled(1))
+    let answer = h.sheets.answer
+    answer?([])
+    answer?(["storage"])
+    #expect(h.decisions.count == 1)
+}

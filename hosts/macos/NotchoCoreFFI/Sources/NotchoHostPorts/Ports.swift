@@ -1,0 +1,113 @@
+import Foundation
+import NotchoCoreFFI
+import NotchoHostKit
+
+// The host ports the core calls (spec §6, §14.1), over `NotchoHostKit`'s system services. The core
+// calls them on its own thread; each returns at once and does its work on the main actor.
+
+/// Runs `body` on the main actor, after everything sent there before it. Separate
+/// `Task { @MainActor in … }`s aren't guaranteed to run in order; a write then a read of the
+/// clipboard, or a prompt then its dismissal, must.
+private func onMain(_ body: @escaping @MainActor @Sendable () -> Void) {
+    DispatchQueue.main.async { MainActor.assumeIsolated(body) }
+}
+
+/// Frames go through the `FrameSequencer`, which hops to the main actor once per burst. A frame
+/// without its header is logged and dropped.
+public final class PresenterPort: Presenter, Sendable {
+    private let frames: FrameSequencer
+    private let log: any LogPort
+
+    public init(log: any LogPort, deliver: @escaping @MainActor @Sendable (Frame) -> Void) {
+        frames = FrameSequencer(deliver: deliver)
+        self.log = log
+    }
+
+    public func applyState(frame: String) {
+        guard let parsed = Frame(state: frame) else { return dropped("state", "display", frame) }
+        frames.submit(parsed)
+    }
+
+    public func render(frame: String) {
+        guard let parsed = Frame(render: frame) else { return dropped("render", "plugin", frame) }
+        frames.submit(parsed)
+    }
+
+    private func dropped(_ kind: String, _ key: String, _ frame: String) {
+        log.log(level: .error, plugin: nil, message: "a \(kind) frame without seq and \(key) dropped: \(frame)")
+    }
+}
+
+public final class ClipboardPort: Clipboard, Sendable {
+    private let core: CoreLink
+    private let pasteboard: any TextPasteboard
+
+    public init(core: CoreLink, pasteboard: any TextPasteboard) {
+        self.core = core
+        self.pasteboard = pasteboard
+    }
+
+    public func readText(requestId: UInt64) {
+        onMain { [core, pasteboard] in core.send(HostEvents.clipboardText(requestId: requestId, text: pasteboard.readText())) }
+    }
+
+    public func writeText(text: String) {
+        onMain { [pasteboard] in pasteboard.writeText(text) }
+    }
+}
+
+public final class UrlOpenerPort: UrlOpener, Sendable {
+    private let opener: any URLOpening
+
+    public init(opener: any URLOpening) {
+        self.opener = opener
+    }
+
+    public func openUrl(url: String) {
+        guard let url = OpenableURL.parse(url) else { return }
+        onMain { [opener] in opener.open(url) }
+    }
+}
+
+public final class NotifierPort: Notifier, Sendable {
+    private let center: any NoticePosting
+
+    public init(center: any NoticePosting) {
+        self.center = center
+    }
+
+    public func notify(notice: Notice) {
+        let level: NoticeLevel =
+            switch notice.severity {
+            case .info: .info
+            case .warning: .warning
+            case .error: .error
+            }
+        let text = NoticeText(level: level, plugin: notice.plugin, message: notice.message)
+        onMain { [center] in center.post(text) }
+    }
+}
+
+/// Prompts are queued and shown one at a time by `PermissionPrompts`.
+public final class PrompterPort: PermissionPrompter, Sendable {
+    private let prompts: PermissionPrompts
+
+    @MainActor
+    public init(core: CoreLink, sheets: any PermissionSheets) {
+        prompts = PermissionPrompts(sheets: sheets) { id, granted in
+            core.send(HostEvents.permissionDecision(requestId: id, granted: granted))
+        }
+    }
+
+    public func prompt(request: PermissionPrompt) {
+        let asked = PermissionRequest(
+            id: request.id, name: request.name, author: request.author, version: request.version,
+            permissions: request.permissions, replacing: request.replaces?.version, downgrade: request.replaces?.downgrade ?? false,
+            preselected: request.preselected)
+        onMain { [prompts] in prompts.ask(asked) }
+    }
+
+    public func dismiss(requestId: UInt64) {
+        onMain { [prompts] in prompts.dismiss(requestId) }
+    }
+}

@@ -28,6 +28,7 @@ targets:
     dependencies:
       - package: NotchoHostKit
       - package: NotchoCoreFFI
+        products: [NotchoCoreFFI, NotchoHostPorts]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.notchonotcho.notcho

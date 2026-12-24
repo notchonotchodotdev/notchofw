@@ -8,10 +8,12 @@ Rules:
 - Entries must be relative to the repository root and must match at least one file.
 - The gate warns when an entry is no longer needed because the file is fully covered.
 
-| Path                                    | Reason                                                                                                                                                                       |
-| --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `tooling/gates/src/bin.ts`              | Process entry point (composition root): it only wires real ports into `main`, and runs in child processes, which V8 coverage can't see. Exercised by `bun run verify-gates`. |
-| `packages/cli/src/bin.ts`               | Process entry point (composition root) of the `notcho` command: it only wires real ports and the commands into `main`.                                                       |
-| `packages/create-notcho-app/src/bin.ts` | Process entry point (composition root) of `create-notcho-app`: it only wires real ports into `create`.                                                                       |
-| `apps/simulator/src/main.ts`            | Browser entry point (composition root) of the simulator page: it only wires the browser's socket, timers, frames, clock and locale into the tested client, store and page.   |
-| `crates/notcho-ffi/src/foreign.rs`      | Only declarations of the host ports; UniFFI generates the Swift side's callback glue at each trait, which only the Swift tests in `hosts/macos/NotchoCoreFFI` call.          |
+| Path                                          | Reason                                                                                                                                                                                    |
+| --------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tooling/gates/src/bin.ts`                    | Process entry point (composition root): it only wires real ports into `main`, and runs in child processes, which V8 coverage can't see. Exercised by `bun run verify-gates`.              |
+| `packages/cli/src/bin.ts`                     | Process entry point (composition root) of the `notcho` command: it only wires real ports and the commands into `main`.                                                                    |
+| `packages/create-notcho-app/src/bin.ts`       | Process entry point (composition root) of `create-notcho-app`: it only wires real ports into `create`.                                                                                    |
+| `apps/simulator/src/main.ts`                  | Browser entry point (composition root) of the simulator page: it only wires the browser's socket, timers, frames, clock and locale into the tested client, store and page.                |
+| `crates/notcho-ffi/src/foreign.rs`            | Only declarations of the host ports; UniFFI generates the Swift side's callback glue at each trait, which only the Swift tests in `hosts/macos/NotchoCoreFFI` call.                       |
+| `hosts/macos/NotchoHost/SystemServices.swift` | AppKit adapters behind the host ports (NSPasteboard, NSWorkspace, UNUserNotificationCenter, the NSAlert permission prompt): raw system calls only, decisions in NotchoHostKit; manual QA. |
+| `hosts/macos/NotchoHost/Screens.swift`        | Reads NSScreen and CGDisplay values into NotchoHostKit's `Screen`: raw system calls only; manual QA.                                                                                      |

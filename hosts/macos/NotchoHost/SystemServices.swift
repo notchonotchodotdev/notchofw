@@ -1,0 +1,66 @@
+import AppKit
+import NotchoHostKit
+import UserNotifications
+
+// The system services behind the host ports: the raw AppKit calls only, each decision made in
+// NotchoHostKit (spec §3.3). Covered by the manual QA checklist, not by tests.
+
+struct SystemPasteboard: TextPasteboard {
+    func readText() -> String? { NSPasteboard.general.string(forType: .string) }
+
+    func writeText(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
+}
+
+struct Workspace: URLOpening {
+    func open(_ url: URL) { NSWorkspace.shared.open(url) }
+}
+
+/// Notices as user notifications; the system asks the user for permission the first time.
+struct UserNotices: NoticePosting {
+    func post(_ notice: NoticeText) {
+        Task {
+            let center = UNUserNotificationCenter.current()
+            guard (try? await center.requestAuthorization(options: [.alert])) == true else { return }
+            let content = UNMutableNotificationContent()
+            content.title = notice.title
+            content.subtitle = notice.subtitle ?? ""
+            content.body = notice.body
+            try? await center.add(UNNotificationRequest(identifier: UUID().uuidString, content: content, trigger: nil))
+        }
+    }
+}
+
+/// The permission prompt as an alert with one checkbox per permission.
+final class AlertSheets: PermissionSheets {
+    func show(_ sheet: PermissionSheet, answer: @escaping @MainActor (Set<String>?) -> Void) {
+        let alert = NSAlert()
+        alert.messageText = sheet.title
+        alert.informativeText = sheet.message
+        alert.addButton(withTitle: sheet.confirm)
+        alert.addButton(withTitle: "Cancel")
+        let boxes = sheet.choices.map { choice in
+            let box = NSButton(checkboxWithTitle: choice.label, target: nil, action: nil)
+            box.state = choice.checked ? .on : .off
+            box.identifier = NSUserInterfaceItemIdentifier(choice.permission)
+            return box
+        }
+        if !boxes.isEmpty {
+            let stack = NSStackView(views: boxes)
+            stack.orientation = .vertical
+            stack.alignment = .leading
+            stack.frame.size = stack.fittingSize
+            alert.accessoryView = stack
+        }
+        // Out of the caller's turn: the modal loop runs until the user answers or `close` stops it.
+        DispatchQueue.main.async {
+            NSApp.activate()
+            guard alert.runModal() == .alertFirstButtonReturn else { return answer(nil) }
+            answer(Set(boxes.filter { $0.state == .on }.compactMap { $0.identifier?.rawValue }))
+        }
+    }
+
+    func close() { NSApp.stopModal(withCode: .abort) }
+}
