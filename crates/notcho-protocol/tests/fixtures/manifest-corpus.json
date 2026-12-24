@@ -456,10 +456,47 @@
       "with": { "engines": { "notcho": "99999999999999999999.0.0" } },
       "refuse": { "field": "engines.notcho", "message": "`99999999999999999999.0.0` is not a semver range such as ^1.0.0" }
     },
-    { "name": "an unknown category", "with": { "category": "game" }, "refuse": { "field": "category" } },
+    {
+      "name": "an unknown category",
+      "with": { "category": "game" },
+      "refuse": {
+        "field": "category",
+        "message": "`game` is not one of alert, media, progress, widget, ambient; it may need a newer Notcho (engines.notcho is `^1.0.0`)"
+      }
+    },
     { "name": "a capitalised category", "with": { "category": "Alert" }, "refuse": { "field": "category" } },
-    { "name": "an unknown presentation", "with": { "presentation": "always" }, "refuse": { "field": "presentation" } },
-    { "name": "an unknown permission", "with": { "permissions": ["camera"] }, "refuse": { "field": "permissions[0]" } },
+    {
+      "name": "an unknown presentation",
+      "with": { "presentation": "always" },
+      "refuse": {
+        "field": "presentation",
+        "message": "`always` is not one of persistent, on-demand; it may need a newer Notcho (engines.notcho is `^1.0.0`)"
+      }
+    },
+    {
+      "name": "an unknown permission",
+      "with": { "permissions": ["camera"] },
+      "refuse": {
+        "field": "permissions[0]",
+        "message": "`camera` is not one of notch.alert, storage, network, clipboard.read, clipboard.write, openUrl; it may need a newer Notcho (engines.notcho is `^1.0.0`)"
+      }
+    },
+    {
+      "name": "a category from a newer Notcho names the range the plugin asks for",
+      "with": { "category": "game", "engines": { "notcho": "^1.4.0" } },
+      "refuse": {
+        "field": "category",
+        "message": "`game` is not one of alert, media, progress, widget, ambient; it may need a newer Notcho (engines.notcho is `^1.4.0`)"
+      }
+    },
+    {
+      "name": "a permission from a newer Notcho, after known ones",
+      "with": { "permissions": ["storage", "haptics"], "engines": { "notcho": ">=1.4.0 <2.0.0" } },
+      "refuse": {
+        "field": "permissions[1]",
+        "message": "`haptics` is not one of notch.alert, storage, network, clipboard.read, clipboard.write, openUrl; it may need a newer Notcho (engines.notcho is `>=1.4.0 <2.0.0`)"
+      }
+    },
     {
       "name": "a permission listed twice",
       "with": { "permissions": ["storage", "storage"] },

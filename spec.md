@@ -782,7 +782,7 @@ Archive rules, checked by the core on install:
 | `network.hosts`  | Required and non-empty if `network` is requested. Lowercase hostnames, optional single leading `*.` (matches subdomains, not the apex). No IPs, ports, schemes or paths. IDNs in punycode.                      |
 | `build`          | Written by `notcho build` (`sdk`, `abi`); authors do not write it                                                                                                                                               |
 
-`description` and `author` are optional; `permissions` defaults to none. `engines.notcho` uses npm range syntax (`^1.0.0`, `>=1.0.0 <2.0.0`). Hostnames have at least two labels of 1–63 characters. An unknown top-level field, and `network.hosts` listed without the `network` permission, are warnings. Any `schemaVersion` other than 1 is rejected with a message naming the supported version.
+`description` and `author` are optional; `permissions` defaults to none. `engines.notcho` uses npm range syntax (`^1.0.0`, `>=1.0.0 <2.0.0`). Hostnames have at least two labels of 1–63 characters. An unknown top-level field, and `network.hosts` listed without the `network` permission, are warnings. Any `schemaVersion` other than 1 is rejected with a message naming the supported version. A `category`, `presentation` or permission this version doesn't know is rejected with a message naming it and the values it knows, and saying it may need a newer Notcho (quoting `engines.notcho` when it is a string), as `notcho validate` words it too.
 
 Validation runs in `notcho validate`, `notcho pack`, and in the host at install. The host never trusts a pre-validated package.
 

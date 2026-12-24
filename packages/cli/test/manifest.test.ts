@@ -143,8 +143,8 @@ describe("manifest checks (spec §12.2)", () => {
 
   it("needs a known category and presentation", () => {
     expect(errors({ category: "game", presentation: "always" })).toEqual([
-      "error: category: `game` is not one of alert, media, progress, widget, ambient",
-      "error: presentation: `always` is not one of persistent, on-demand",
+      "error: category: `game` is not one of alert, media, progress, widget, ambient; it may need a newer Notcho (engines.notcho is `^1.0.0`)",
+      "error: presentation: `always` is not one of persistent, on-demand; it may need a newer Notcho (engines.notcho is `^1.0.0`)",
     ]);
     expect(errors({ category: 1 })).toEqual(["error: category: must be a string"]);
   });
@@ -153,10 +153,21 @@ describe("manifest checks (spec §12.2)", () => {
     expect(errors({ permissions: "storage" })).toEqual(["error: permissions: must be a list of permissions"]);
     expect(check({ permissions: "storage" }).permissions).toBeUndefined();
     expect(errors({ permissions: ["notch.alert", "camera", 3] })).toEqual([
-      "error: permissions: `camera` is not one of notch.alert, storage, network, clipboard.read, clipboard.write, openUrl",
-      "error: permissions: `3` is not one of notch.alert, storage, network, clipboard.read, clipboard.write, openUrl",
+      "error: permissions: `camera` is not one of notch.alert, storage, network, clipboard.read, clipboard.write, openUrl; it may need a newer Notcho (engines.notcho is `^1.0.0`)",
+      "error: permissions: `3`: must be a string",
     ]);
     expect(check({ permissions: ["notch.alert", "camera"] }).permissions).toEqual(["notch.alert"]);
+  });
+
+  it("says a value it lacks may need a newer Notcho, naming engines.notcho when it is a string", () => {
+    const hint = "it may need a newer Notcho";
+    expect(errors({ category: "game", engines: { notcho: ">=1.4.0" } })).toEqual([
+      `error: category: \`game\` is not one of alert, media, progress, widget, ambient; ${hint} (engines.notcho is \`>=1.4.0\`)`,
+    ]);
+    for (const engines of [undefined, { notcho: 1 }, "^1.4.0"])
+      expect(errors({ category: "game", engines })).toContain(
+        `error: category: \`game\` is not one of alert, media, progress, widget, ambient; ${hint}`,
+      );
     expect(errors({ permissions: ["notch.alert", "storage", "storage"] })).toEqual(["error: permissions: `storage` is listed twice"]);
   });
 

@@ -170,6 +170,10 @@ impl Manifest {
                 ));
             }
         }
+        let engines_text = value
+            .pointer("/engines/notcho")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
         let mut warnings = Vec::new();
         let raw: Raw = serde_path_to_error::deserialize(serde_ignored::Deserializer::new(
             value,
@@ -188,7 +192,11 @@ impl Manifest {
             } else {
                 path
             };
-            error(&field, e.into_inner().to_string())
+            let message = e.into_inner().to_string();
+            error(
+                &field,
+                newer_value(&message, engines_text.as_deref()).unwrap_or(message),
+            )
         })?;
 
         check_id(&raw.id)?;
@@ -330,6 +338,21 @@ impl Manifest {
             ..self
         }
     }
+}
+
+/// serde's `unknown variant` message, worded as `notcho validate` words it: a category,
+/// presentation or permission this version lacks may come from a newer Notcho (§21).
+fn newer_value(message: &str, engines: Option<&str>) -> Option<String> {
+    // `expected one of `a`, `b`, `c``, or `expected `a` or `b`` for two.
+    let (value, expected) = message
+        .strip_prefix("unknown variant `")?
+        .split_once("`, expected ")?;
+    let expected = expected.strip_prefix("one of ").unwrap_or(expected);
+    let range = engines.map_or(String::new(), |r| format!(" (engines.notcho is `{r}`)"));
+    Some(format!(
+        "`{value}` is not one of {}; it may need a newer Notcho{range}",
+        expected.replace("` or `", ", ").replace('`', "")
+    ))
 }
 
 const RANGE_OPERATORS: [&str; 8] = ["<=", ">=", "~>", "<", ">", "=", "~", "^"];

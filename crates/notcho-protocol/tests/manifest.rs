@@ -382,6 +382,28 @@ fn a_duplicate_or_unknown_permission_is_rejected() {
     rejects(&with("permissions", json!(["camera"])), "permissions[0]");
 }
 
+#[test]
+fn a_value_this_version_lacks_may_need_a_newer_notcho_naming_its_range_when_readable() {
+    let hint = "it may need a newer Notcho";
+    let e = rejects(&with("category", json!("game")), "category");
+    assert!(
+        e.ends_with(&format!("{hint} (engines.notcho is `^1.0.0`)")),
+        "{e}"
+    );
+    // Read before the missing `engines` is: the value's message just lacks the range.
+    let mut m = with("permissions", json!(["camera"]));
+    m.as_object_mut().unwrap().remove("engines");
+    let e = rejects(&m, "permissions[0]");
+    assert!(e.ends_with(hint), "{e}");
+    // Read before `engines` (fields are read in name order), so its wrong type isn't reached.
+    let mut m = with("category", json!("game"));
+    m["engines"] = json!({ "notcho": 1 });
+    assert!(rejects(&m, "category").ends_with(hint));
+    // A value of the wrong type is not a newer one.
+    let e = rejects(&with("category", json!(1)), "category");
+    assert!(!e.contains(hint), "{e}");
+}
+
 // ---- network.hosts ------------------------------------------------------------------------------
 
 fn network(hosts: Value) -> Value {

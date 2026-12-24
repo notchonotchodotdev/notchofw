@@ -42,6 +42,6 @@ describe("notcho validate agrees with Manifest::parse on the shared corpus (spec
     const [error] = errors as [string];
     expect(fieldOf(error)).toBe(withoutIndex(refusal.field));
     const message = c.refuse?.message;
-    if (message !== undefined) expect(error).toBe(refusal.field === "notcho.json" ? message : `${refusal.field}: ${message}`);
+    if (message !== undefined) expect(error).toBe(refusal.field === "notcho.json" ? message : `${withoutIndex(refusal.field)}: ${message}`);
   });
 });

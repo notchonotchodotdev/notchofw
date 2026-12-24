@@ -74,9 +74,14 @@ export function checkManifest(text: string): ManifestCheck {
   };
   const required = (field: string) => stringField(field, manifest[field], true);
   const optional = (field: string) => void stringField(field, manifest[field], false);
+  const engines = isObject(manifest.engines) ? manifest.engines.notcho : undefined;
+  const range = typeof engines === "string" ? ` (engines.notcho is \`${engines}\`)` : "";
+  /** A value this version lacks, which a newer Notcho may know (§21). */
+  const unknown = (value: string, allowed: readonly string[]) =>
+    `\`${value}\` is not one of ${allowed.join(", ")}; it may need a newer Notcho${range}`;
   const oneOf = (field: string, allowed: readonly string[]) => {
     const value = required(field);
-    if (value !== undefined && !allowed.includes(value)) error(field, `\`${value}\` is not one of ${allowed.join(", ")}`);
+    if (value !== undefined && !allowed.includes(value)) error(field, unknown(value, allowed));
     return value;
   };
   /** The nested object, after warning about its unknown fields; undefined if absent or not an object. */
@@ -109,12 +114,12 @@ export function checkManifest(text: string): ManifestCheck {
   oneOf("presentation", schema.$defs.Presentation.enum);
 
   if (manifest.engines === undefined || manifest.engines === null) error("engines", "engines is required");
-  const engines = nested("engines", "a `notcho` range");
-  const range = engines && stringField("engines.notcho", engines.notcho, true);
-  if (range !== undefined && semver.validRange(range) === null)
-    error("engines.notcho", `\`${range}\` is not a semver range such as ^1.0.0`);
+  const enginesSection = nested("engines", "a `notcho` range");
+  const enginesRange = enginesSection && stringField("engines.notcho", enginesSection.notcho, true);
+  if (enginesRange !== undefined && semver.validRange(enginesRange) === null)
+    error("engines.notcho", `\`${enginesRange}\` is not a semver range such as ^1.0.0`);
 
-  const permissions = checkPermissions(manifest.permissions, error);
+  const permissions = checkPermissions(manifest.permissions, error, unknown);
   if (category === "alert" && permissions && !permissions.includes("notch.alert")) {
     error("category", "category `alert` needs the `notch.alert` permission");
   }
@@ -148,20 +153,27 @@ export function checkManifest(text: string): ManifestCheck {
 }
 
 /** The valid declared permissions, after reporting the invalid and repeated ones; undefined if not a list. */
-function checkPermissions(value: unknown, error: (field: string, message: string) => void): Permission[] | undefined {
+function checkPermissions(
+  value: unknown,
+  error: (field: string, message: string) => void,
+  unknown: (value: string, allowed: readonly string[]) => string,
+): Permission[] | undefined {
   if (value === undefined) return [];
   if (!Array.isArray(value)) {
     error("permissions", "must be a list of permissions");
     return undefined;
   }
   const permissions: Permission[] = [];
-  for (const p of value) {
-    if (!PERMISSIONS.includes(p)) error("permissions", `\`${String(p)}\` is not one of ${PERMISSIONS.join(", ")}`);
+  for (const p of value as unknown[]) {
+    if (typeof p !== "string") error("permissions", `\`${String(p)}\`: must be a string`);
+    else if (!isPermission(p)) error("permissions", unknown(p, PERMISSIONS));
     else if (permissions.includes(p)) error("permissions", `\`${p}\` is listed twice`);
     else permissions.push(p);
   }
   return permissions;
 }
+
+const isPermission = (name: string): name is Permission => (PERMISSIONS as string[]).includes(name);
 
 /** JSON.parse's reviver: an integer field written as `1.0` or `1e0` stays as written, so it isn't read as 1. */
 const keepWrittenFloats = ((key: string, value: unknown, { source }: { source: string }) =>
