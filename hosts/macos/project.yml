@@ -30,7 +30,8 @@ targets:
       - path: ../../crates/notcho-protocol/generated/icons.json
         buildPhase: resources
     # The `.notchoplugin` file type, which the app declares and opens (spec §15.6); merged into the
-    # generated Info.plist.
+    # generated Info.plist. Its text, and the display name's, is localized in NotchoHost/InfoPlist.xcstrings
+    # (spec §15.6): a type's name keyed by its English text.
     info:
       path: build/Info.plist
       properties:

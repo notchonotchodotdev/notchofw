@@ -1,12 +1,14 @@
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.ts";
-import { catalogKeys, checkStrings, scanSwift, stringsLinter } from "../src/strings.ts";
+import { catalogKeys, checkStrings, infoPlistKeys, scanSwift, stringsLinter } from "../src/strings.ts";
 import { fakePorts } from "./fakes.ts";
 
 const root = "/repo";
 const config = loadConfig(undefined);
 const APP = "hosts/macos/NotchoHost";
 const KIT = "hosts/macos/NotchoHostKit/Sources/NotchoHostKit";
+const PROJECT = "hosts/macos/project.yml";
+const INFO = `${APP}/InfoPlist.xcstrings`;
 
 const catalog = (keys: Record<string, string>, sourceLanguage = "en") =>
   JSON.stringify({
@@ -127,6 +129,29 @@ describe("catalogKeys", () => {
   });
 });
 
+describe("infoPlistKeys", () => {
+  it("keys the app's Info.plist text as InfoPlist.xcstrings does: a bundle key by name, a type's name by its text", () => {
+    const yml = [
+      "        UTExportedTypeDeclarations:",
+      "          - UTTypeDescription: Notcho Plugin",
+      "          - CFBundleTypeName:  Notcho Plugin ",
+      "        INFOPLIST_KEY_LSUIElement: true",
+      "        INFOPLIST_KEY_CFBundleDisplayName: Notcho",
+      "        INFOPLIST_KEY_NSHumanReadableCopyright: © Notcho",
+      "        INFOPLIST_KEY_NSCameraUsageDescription: To scan",
+      "        INFOPLIST_KEY_CFBundleName: Notcho",
+      "        PRODUCT_NAME: Notcho",
+    ].join("\n");
+    expect(infoPlistKeys(yml)).toEqual([
+      "Notcho Plugin",
+      "CFBundleDisplayName",
+      "NSHumanReadableCopyright",
+      "NSCameraUsageDescription",
+      "CFBundleName",
+    ]);
+  });
+});
+
 describe("checkStrings", () => {
   it("passes when every user-facing literal is localized and every key is in its catalog", () => {
     const { ctx } = setup({
@@ -185,6 +210,31 @@ describe("checkStrings", () => {
     ]);
   });
 
+  it("passes when InfoPlist.xcstrings has exactly the Info.plist text of project.yml", () => {
+    const { ctx } = setup({
+      [PROJECT]: "INFOPLIST_KEY_CFBundleDisplayName: Notcho\nUTTypeDescription: Notcho Plugin",
+      [INFO]: catalog({ CFBundleDisplayName: "Notcho", "Notcho Plugin": "Notcho Plugin" }),
+    });
+    expect(checkStrings(ctx)).toEqual([]);
+  });
+
+  it("names Info.plist text InfoPlist.xcstrings lacks, a key project.yml doesn't use, and a key without English", () => {
+    const { ctx } = setup({
+      [PROJECT]: "INFOPLIST_KEY_CFBundleDisplayName: Notcho\nCFBundleTypeName: Notcho Plugin",
+      [INFO]: catalog({ CFBundleDisplayName: "", Stale: "Stale" }),
+    });
+    expect(checkStrings(ctx)).toEqual([
+      `${INFO}: “CFBundleDisplayName” has no English value`,
+      `${INFO} lacks “Notcho Plugin”, which ${PROJECT} puts in the Info.plist`,
+      `${INFO} has “Stale”, which ${PROJECT} doesn't put in the Info.plist`,
+    ]);
+  });
+
+  it("names a missing InfoPlist.xcstrings, and needs none without project.yml", () => {
+    expect(checkStrings(setup({ [PROJECT]: "INFOPLIST_KEY_CFBundleDisplayName: Notcho" }).ctx)).toEqual([`${INFO}: could not be read`]);
+    expect(checkStrings(setup({ [INFO]: english() }).ctx)).toEqual([]);
+  });
+
   it("reports an unreadable source", () => {
     const { ctx, fake } = setup({});
     fake.ports.listFiles = () => [`${APP}/A.swift`];
@@ -194,14 +244,15 @@ describe("checkStrings", () => {
 
 describe("stringsLinter", () => {
   it("matches the host's Swift sources and its catalogs", () => {
-    for (const path of [`${APP}/A.swift`, `${APP}/Localizable.xcstrings`, `${KIT}/Resources/Localizable.xcstrings`]) {
+    for (const path of [`${APP}/A.swift`, `${APP}/Localizable.xcstrings`, `${KIT}/Resources/Localizable.xcstrings`, INFO, PROJECT]) {
       expect(stringsLinter.matches(path)).toBe(true);
     }
     for (const path of [
       `${KIT}/../../Tests/T/ATests.swift`,
       "hosts/macos/NotchoHostKit/Package.swift",
       "packages/a/A.swift",
-      `${APP}/InfoPlist.xcstrings`,
+      `${KIT}/InfoPlist.xcstrings`,
+      "hosts/project.yml",
       "a.swift",
     ]) {
       expect(stringsLinter.matches(path)).toBe(false);

@@ -15,6 +15,10 @@ xcodebuild -quiet -project "$macos/Notcho.xcodeproj" -scheme Notcho -configurati
 
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$app/Contents/Info.plist")" == "true" ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDocumentTypes:0:LSItemContentTypes:0' "$app/Contents/Info.plist")" == "dev.notchonotcho.notchoplugin" ]]
+# The Info.plist text from InfoPlist.xcstrings (spec §15.6).
+strings="$app/Contents/Resources/en.lproj/InfoPlist.strings"
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$strings")" == "Notcho" ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :Notcho\ Plugin' "$strings")" == "Notcho Plugin" ]]
 
 log="$(mktemp)"
 "$app/Contents/MacOS/Notcho" >"$log" 2>&1 &

@@ -6,7 +6,8 @@ import type { Context } from "./suites.ts";
  * Keeps the macOS host's user-facing text in String Catalogs (spec §15.6). A static scan of the host's Swift
  * sources, cheap enough for every commit: a literal that reads as prose must be one that SwiftUI or
  * `String(localized:)` localizes, and each localized literal and each `Localizable.xcstrings` key match one to
- * one, every key with an English value. Text that is not UI (logs, ids) is marked `// not localized: <why>`, on
+ * one, every key with an English value; and the app's Info.plist text in project.yml and the keys of
+ * `InfoPlist.xcstrings` match one to one too. Text that is not UI (logs, ids) is marked `// not localized: <why>`, on
  * its line or the one above.
  */
 
@@ -132,6 +133,39 @@ const isCatalog = (path: string) => /^hosts\/macos\/(?:.+\/)?Localizable\.xcstri
 /** The folder whose sources a catalog serves: its own, or its parent for a package's `Resources`. */
 const servedFolder = (catalog: string) => catalog.replace(/(?:Resources\/)?Localizable\.xcstrings$/, "");
 
+const PROJECT = "hosts/macos/project.yml";
+const INFO_PLIST_CATALOG = "hosts/macos/NotchoHost/InfoPlist.xcstrings";
+/** Info.plist keys whose text the user reads (`INFOPLIST_KEY_` build settings), as Xcode extracts them. */
+const PLIST_TEXT =
+  /^\s*(?:-\s*)?(?:INFOPLIST_KEY_(CFBundleDisplayName|CFBundleName|NSHumanReadableCopyright|NS\w+UsageDescription)|UTTypeDescription|CFBundleTypeName):(.+)$/gm;
+
+/**
+ * The app's Info.plist text in project.yml, as `InfoPlist.xcstrings` keys it: a bundle key by its name, a
+ * document or file type's name by its English text.
+ */
+export function infoPlistKeys(yml: string): string[] {
+  return [...new Set([...yml.matchAll(PLIST_TEXT)].map(([, key, text]) => key ?? (text as string).trim()))];
+}
+
+/** What keeps the app's Info.plist text out of `InfoPlist.xcstrings`, one line each. */
+function checkInfoPlist(ctx: Context): string[] {
+  const yml = ctx.ports.readText(`${ctx.root}/${PROJECT}`);
+  if (yml === undefined) return [];
+  const text = ctx.ports.readText(`${ctx.root}/${INFO_PLIST_CATALOG}`);
+  if (text === undefined) return [`${INFO_PLIST_CATALOG}: could not be read`];
+  const wanted = infoPlistKeys(yml);
+  const { keys, problems } = catalogKeys(text);
+  return [
+    ...problems.map((problem) => `${INFO_PLIST_CATALOG}: ${problem}`),
+    ...wanted
+      .filter((key) => !keys.includes(key))
+      .map((key) => `${INFO_PLIST_CATALOG} lacks “${key}”, which ${PROJECT} puts in the Info.plist`),
+    ...keys
+      .filter((key) => !wanted.includes(key))
+      .map((key) => `${INFO_PLIST_CATALOG} has “${key}”, which ${PROJECT} doesn't put in the Info.plist`),
+  ];
+}
+
 /** What keeps the host's text out of its catalogs, one line each. */
 export function checkStrings(ctx: Context): string[] {
   const files = ctx.ports.listFiles(ctx.root);
@@ -162,12 +196,12 @@ export function checkStrings(ctx: Context): string[] {
   for (const { path, keys, used } of catalogs) {
     for (const key of keys) if (!used.has(key)) problems.push(`${path} has “${key}”, which no source uses`);
   }
-  return problems;
+  return [...problems, ...checkInfoPlist(ctx)];
 }
 
 export const stringsLinter: Linter = {
   name: "strings",
-  matches: (path) => isHostSource(path) || isCatalog(path),
+  matches: (path) => isHostSource(path) || isCatalog(path) || path === PROJECT || path === INFO_PLIST_CATALOG,
   skipReason: (ctx) => (ctx.ports.listFiles(ctx.root).some(isHostSource) ? null : "no macOS host sources"),
   // A key's use and its catalog entry can be in different files, so staged files only decide whether this runs.
   check: () => [
