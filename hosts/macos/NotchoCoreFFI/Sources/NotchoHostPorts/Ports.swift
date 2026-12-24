@@ -109,3 +109,22 @@ public final class PrompterPort: PermissionPrompter, Sendable {
         onMain { [prompts] in prompts.dismiss(requestId) }
     }
 }
+
+/// Settings are read on the core's thread and applied on the main actor by `HostSettingsApplier`.
+/// Settings that don't parse are logged and dropped.
+public final class SettingsPort: SettingsObserver, Sendable {
+    private let applier: HostSettingsApplier
+    private let log: any LogPort
+
+    public init(log: any LogPort, applier: HostSettingsApplier) {
+        self.applier = applier
+        self.log = log
+    }
+
+    public func settingsChanged(settings: String) {
+        guard let parsed = HostSettings(json: settings) else {
+            return log.log(level: .error, plugin: nil, message: "settings that don't parse dropped: \(settings)")
+        }
+        onMain { [applier] in applier.apply(parsed) }
+    }
+}

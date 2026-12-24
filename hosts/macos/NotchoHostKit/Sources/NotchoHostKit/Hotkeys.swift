@@ -29,8 +29,12 @@ public struct Hotkey: Sendable, Equatable, CustomStringConvertible {
     /// The `hotkey` setting's JSON, `{ "key", "modifiers" }` (spec §15.6); `nil` for a key that
     /// is not a letter, a digit or F1–F20, or a modifier the setting doesn't name.
     public init?(setting json: String) {
-        let names: [String: KeyModifiers] = ["control": .control, "option": .option, "shift": .shift, "command": .command]
         guard let wire = try? JSONDecoder().decode(Wire.self, from: Data(json.utf8)) else { return nil }
+        self.init(wire: wire)
+    }
+
+    init?(wire: Wire) {
+        let names: [String: KeyModifiers] = ["control": .control, "option": .option, "shift": .shift, "command": .command]
         var modifiers: KeyModifiers = []
         for name in wire.modifiers {
             guard let modifier = names[name] else { return nil }
@@ -77,7 +81,7 @@ public struct Hotkey: Sendable, Equatable, CustomStringConvertible {
         0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D, 0x67, 0x6F, 0x69, 0x6B, 0x71, 0x6A, 0x40, 0x4F, 0x50, 0x5A,
     ]
 
-    private struct Wire: Decodable {
+    struct Wire: Decodable {
         let key: String
         let modifiers: [String]
     }

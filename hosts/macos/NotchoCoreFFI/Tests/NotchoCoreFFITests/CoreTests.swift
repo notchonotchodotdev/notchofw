@@ -13,7 +13,9 @@ private let display = """
 private let displaysChanged = #"{"type": "displaysChanged", "value": [\#(display)]}"#
 
 /// Records every port call as text; ports run on the core's thread.
-private final class FakeHost: Presenter, Clipboard, UrlOpener, PermissionPrompter, Notifier, LogPort, @unchecked Sendable {
+private final class FakeHost: Presenter, Clipboard, UrlOpener, PermissionPrompter, Notifier, LogPort, SettingsObserver,
+    @unchecked Sendable
+{
     private let lock = NSLock()
     private var recorded: [String] = []
 
@@ -30,6 +32,7 @@ private final class FakeHost: Presenter, Clipboard, UrlOpener, PermissionPrompte
     func dismiss(requestId: UInt64) { record("dismiss \(requestId)") }
     func notify(notice: Notice) { record("notice \(notice.message)") }
     func log(level: LogLevel, plugin: String?, message: String) { record("log \(message)") }
+    func settingsChanged(settings: String) { record("settings \(settings)") }
 
     /// Waits up to 30 s (CI under coverage is slow) for a call starting with `prefix`.
     func waitFor(_ prefix: String) async throws -> String {
@@ -49,7 +52,8 @@ private func dataDir() -> String {
 
 private func start(_ host: FakeHost, dataDir: String = dataDir(), display: String = display) throws -> Core {
     let config = CoreConfig(dataDir: dataDir, hostVersion: "1.0.0", display: display)
-    return try Core(config: config, presenter: host, clipboard: host, urls: host, prompter: host, notifier: host, logger: host)
+    return try Core(
+        config: config, presenter: host, clipboard: host, urls: host, prompter: host, notifier: host, logger: host, settings: host)
 }
 
 @Test func versionsNameProtocolOneAndBridgeAbiOne() {
@@ -134,4 +138,15 @@ private func dataDir(registry: String) throws -> String {
     let core = try start(host, dataDir: try dataDir(registry: registry))
     try core.send(event: displaysChanged)
     _ = try await host.waitFor("log registry entry without installed code removed")
+}
+
+@Test func theSettingsReachTheObserverAtStartAndOnAChange() async throws {
+    let host = FakeHost()
+    let core = try start(host)
+    try core.send(event: displaysChanged)
+    let start = try await host.waitFor("settings ")
+    #expect(start.contains(#""hideFromSharing":false"#))
+    try core.setSetting(key: "hideFromSharing", value: "true")
+    let changed = #"settings {"appearance":{},"compactWidth":120.0,"developerConnection":false,"display":"builtIn","hideFromSharing":true"#
+    _ = try await host.waitFor(changed)
 }

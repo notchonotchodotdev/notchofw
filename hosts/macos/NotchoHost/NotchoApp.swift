@@ -48,6 +48,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let keyboard = Keyboard(panels: windows) { link.send($0) }
         windows.keyDown = { keyboard.pressed($1, modifiers: $2, display: $0) }
         windows.resignedKey = { keyboard.resignedKey(display: $0) }
+        let hotkeys = makeHotkeys(mouse: mouse, link: link)
+        self.hotkeys = hotkeys
+        let settings = HostSettingsApplier(
+            hotkey: { Self.register($0, with: hotkeys) }, hidesFromSharing: { windows.hidesFromSharing = $0 })
         let core = try Core(
             config: CoreConfig(dataDir: try dataDir(), hostVersion: hostVersion, display: json(first)),
             presenter: PresenterPort(log: log) {
@@ -58,7 +62,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             urls: UrlOpenerPort(opener: Workspace()),
             prompter: PrompterPort(core: link, sheets: AlertSheets()),
             notifier: NotifierPort(center: UserNotices()),
-            logger: log)
+            logger: log,
+            settings: SettingsPort(log: log, applier: settings))
         link.connect(core)
         observeAppearance { link.send($0) }
         let system = SystemMonitor(readings: SystemReader(), ownPID: getpid()) { link.send($0) }
@@ -66,7 +71,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         monitorMouse(mouse)
         system.start()
         self.system = system
-        hotkeys = registerHotkey(mouse: mouse, link: link)
         return core
     }
 
@@ -74,18 +78,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = hotkeys?.set(nil)
     }
 
-    /// Registers the global hotkey, telling the user when it is taken (ADR 0007).
-    private func registerHotkey(mouse: Mouse, link: CoreLink) -> Hotkeys {
+    /// The global hotkey, registered once the core reports the `hotkey` setting (ADR 0007).
+    private func makeHotkeys(mouse: Mouse, link: CoreLink) -> Hotkeys {
         let carbon = CarbonHotkeys()
         let hotkeys = Hotkeys(registrar: carbon, display: { mouse.display(at: NSEvent.mouseLocation) }, send: { link.send($0) })
         carbon.pressed = { hotkeys.pressed() }
-        // shortcut: always the default, as the FFI hands the host no stored settings yet; read the
-        // `hotkey` setting, and set it again on each change, once it does.
-        let hotkey = Hotkey.standard
-        if case .conflict(let conflict) = hotkeys.set(hotkey) {
+        return hotkeys
+    }
+
+    /// Registers `hotkey`, or none when it is cleared, telling the user when it is taken.
+    private static func register(_ hotkey: Hotkey?, with hotkeys: Hotkeys) {
+        if case .conflict(let conflict) = hotkeys.set(hotkey), let hotkey {
             UserNotices().post(NoticeText(level: .warning, plugin: nil, message: conflict.message(hotkey)))
         }
-        return hotkeys
     }
 
     /// The app container's Application Support folder, or the user's outside the App Sandbox.

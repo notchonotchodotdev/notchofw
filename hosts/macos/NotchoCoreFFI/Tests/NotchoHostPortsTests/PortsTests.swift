@@ -256,6 +256,23 @@ private let update = PermissionPrompt(
     }
 }
 
+@MainActor
+@Test func theSettingsPortAppliesSettingsOnTheMainActorAndLogsMalformedOnes() async throws {
+    var applied: [String] = []
+    let log = FakeLog()
+    let applier = HostSettingsApplier(
+        hotkey: { applied.append("hotkey \($0.map(String.init(describing:)) ?? "none") \(Thread.isMainThread)") },
+        hidesFromSharing: { applied.append("sharing \($0) \(Thread.isMainThread)") })
+    let port = SettingsPort(log: log, applier: applier)
+    await fromTheCore {
+        port.settingsChanged(settings: "{")
+        port.settingsChanged(settings: #"{"hotkey":{"key":"N","modifiers":["control"]},"hideFromSharing":true}"#)
+    }
+    try await eventually { applied.count == 2 }
+    #expect(applied == ["hotkey ⌃N true", "sharing true true"])
+    #expect(log.lines == ["error settings that don't parse dropped: {"])
+}
+
 @Test(arguments: [
     (LogLevel.debug, OSLogType.debug), (.info, .info), (.warn, .default), (.error, .error),
 ])
@@ -281,6 +298,7 @@ private func display() -> String {
     let system = FakeSystem()
     let link = CoreLink()
     var frames: [Frame] = []
+    var hidden: Bool?
     weak var held: Core?
     do {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("notcho ports \(UUID().uuidString)").path
@@ -288,11 +306,12 @@ private func display() -> String {
             config: CoreConfig(dataDir: dir, hostVersion: "1.0.0", display: display()),
             presenter: PresenterPort(log: FakeLog()) { frames.append($0) }, clipboard: ClipboardPort(core: link, pasteboard: system),
             urls: UrlOpenerPort(opener: system), prompter: PrompterPort(core: link, sheets: system),
-            notifier: NotifierPort(center: system), logger: SystemLog())
+            notifier: NotifierPort(center: system), logger: SystemLog(),
+            settings: SettingsPort(log: FakeLog(), applier: HostSettingsApplier(hotkey: { _ in }, hidesFromSharing: { hidden = $0 })))
         held = core
         link.connect(core)
         try core.send(event: #"{"type":"displaysChanged","value":[\#(display())]}"#)
-        try await eventually { !frames.isEmpty }
+        try await eventually { !frames.isEmpty && hidden == false }
     }
     try await eventually { held == nil }
 }

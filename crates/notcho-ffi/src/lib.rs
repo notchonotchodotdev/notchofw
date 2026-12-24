@@ -35,7 +35,7 @@ use notcho_protocol::wire::{self, PROTOCOL_VERSIONS};
 
 pub use foreign::{
     Clipboard, LogLevel, LogPort, Notice, Notifier, PermissionPrompt, PermissionPrompter,
-    Presenter, Replaces, Severity, UrlOpener,
+    Presenter, Replaces, SettingsObserver, Severity, UrlOpener,
 };
 
 /// What this core speaks, for the host to check against what it was built for.
@@ -121,12 +121,16 @@ impl From<Rejected> for CoreError {
 /// The running core. The host holds it; the core stops when the last reference goes, then
 /// releases the ports. Ports must not hold it strongly, or neither is ever freed.
 #[derive(uniffi::Object)]
-pub struct Core(actor::Core<Driver>);
+pub struct Core(actor::Core<Driver>, Arc<dyn SettingsObserver>);
 
 #[uniffi::export]
 impl Core {
     /// Starts the core on its own thread. Every port is called on that thread.
     #[uniffi::constructor]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one per host port: UniFFI records can't carry foreign traits"
+    )]
     pub fn new(
         config: CoreConfig,
         presenter: Arc<dyn Presenter>,
@@ -135,6 +139,7 @@ impl Core {
         prompter: Arc<dyn PermissionPrompter>,
         notifier: Arc<dyn Notifier>,
         logger: Arc<dyn LogPort>,
+        settings: Arc<dyn SettingsObserver>,
     ) -> Result<Arc<Self>, CoreError> {
         let (setup, network) = checked(config, PluginClients::new)?;
         let host = ports::Host {
@@ -145,7 +150,8 @@ impl Core {
             notifier,
         };
         let logger = Arc::new(ports::Log(logger));
-        Ok(Arc::new(Self(root::start(setup, host, logger, network))))
+        let core = root::start(setup, host, logger, network, settings.clone());
+        Ok(Arc::new(Self(core, settings)))
     }
 
     /// Queues a host event, protocol JSON of a `host.event` payload, and returns at once. An
@@ -224,17 +230,24 @@ impl Core {
     }
 
     /// Changes the setting `key` to `value`, JSON as the settings file stores it (spec §15.6);
-    /// it is saved and applied at once. Reordering plugins sets `priorityOrder`.
+    /// it is saved and applied at once, and the settings observer hears it if it changed anything.
+    /// Reordering plugins sets `priorityOrder`.
     pub fn set_setting(&self, key: String, value: String) -> Result<(), CoreError> {
         let invalid = |e: &dyn fmt::Display| CoreError::InvalidCommand {
             message: format!("{key}: {e}"),
         };
         let value = serde_json::from_str(&value).map_err(|e| invalid(&e))?;
         let setting = Setting::parse(&key, &value).map_err(|e| invalid(&e))?;
+        let observer = self.1.clone();
         // `parse` ran the checks `set` would refuse it for.
-        Ok(self
-            .0
-            .run(move |driver, timers| driver.set(setting, timers).unwrap_or_default())?)
+        Ok(self.0.run(move |driver, timers| {
+            let before = driver.settings().clone();
+            let calls = driver.set(setting, timers).unwrap_or_default();
+            if *driver.settings() != before {
+                observer.settings_changed(driver.settings().to_json().to_string());
+            }
+            calls
+        })?)
     }
 
     /// Runs a plugin in developer mode without installing it (spec §13.4): `manifest` is its

@@ -17,7 +17,7 @@ use notcho_core::kv::{FileKvStore, KvStore};
 use notcho_core::package::Package;
 use notcho_ffi::{
     Clipboard, Core, CoreConfig, CoreError, LogLevel, LogPort, Notice, Notifier, PermissionPrompt,
-    PermissionPrompter, Presenter, Severity, UrlOpener, versions,
+    PermissionPrompter, Presenter, SettingsObserver, Severity, UrlOpener, versions,
 };
 use serde_json::{Value as Json, json};
 use tempfile::TempDir;
@@ -134,6 +134,12 @@ impl Notifier for Fake {
     }
 }
 
+impl SettingsObserver for Fake {
+    fn settings_changed(&self, settings: String) {
+        self.record(format!("settings {settings}"));
+    }
+}
+
 impl LogPort for Fake {
     fn log(&self, level: LogLevel, plugin: Option<String>, message: String) {
         self.record(format!("log {level:?} {plugin:?} {message}"));
@@ -151,6 +157,7 @@ fn config(data: &Path) -> CoreConfig {
 fn start(config: CoreConfig, host: &Arc<Fake>) -> Result<Arc<Core>, CoreError> {
     Core::new(
         config,
+        host.clone(),
         host.clone(),
         host.clone(),
         host.clone(),
@@ -952,4 +959,45 @@ fn a_prompt_open_when_the_core_crashes_is_dismissed_and_the_rebuilt_cores_are_no
         .filter(|c| c.starts_with("dismiss "))
         .count();
     assert_eq!(dismissed, 2, "{:?}", host.calls());
+}
+
+/// The settings the host was told about, oldest first.
+fn reported_settings(host: &Fake) -> Vec<Json> {
+    let calls = host.calls();
+    calls
+        .iter()
+        .filter_map(|c| c.strip_prefix("settings "))
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect()
+}
+
+#[test]
+fn the_host_hears_the_stored_settings_at_start_and_each_change() {
+    let dir = TempDir::new().unwrap();
+    let stored = json!({ "hotkey": { "key": "K", "modifiers": ["command"] } });
+    std::fs::write(dir.path().join("settings.json"), stored.to_string()).unwrap();
+    let (core, host) = started(dir.path());
+    // The core is built for its first input.
+    core.send(displays_changed()).unwrap();
+    host.wait_for("the settings at start", |c| c.starts_with("settings "));
+    let [start] = reported_settings(&host).try_into().unwrap();
+    assert_eq!(
+        start["hotkey"],
+        json!({ "key": "K", "modifiers": ["command"] })
+    );
+    assert_eq!(start["hideFromSharing"], json!(false));
+    core.set_setting("hideFromSharing".to_owned(), "true".to_owned())
+        .unwrap();
+    // Unchanged, so the host isn't told again.
+    core.set_setting("hideFromSharing".to_owned(), "true".to_owned())
+        .unwrap();
+    core.set_setting("compactWidth".to_owned(), "60".to_owned())
+        .unwrap();
+    host.wait_for("the last change", |_| {
+        reported_settings(&host).last().unwrap()["compactWidth"] == json!(60.0)
+    });
+    let reported = reported_settings(&host);
+    assert_eq!(reported.len(), 3, "{reported:?}");
+    assert_eq!(reported[1]["hideFromSharing"], json!(true));
+    assert_eq!(reported[2]["hideFromSharing"], json!(true));
 }

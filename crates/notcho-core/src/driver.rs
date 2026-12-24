@@ -119,6 +119,12 @@ impl Driver {
         &self.stage
     }
 
+    /// The user's settings as they apply now.
+    #[must_use]
+    pub fn settings(&self) -> &UserSettings {
+        self.settings.current()
+    }
+
     fn host_event(&mut self, event: HostEvent, timers: &dyn Scheduler) -> Vec<Effect> {
         match event {
             HostEvent::DisplaysChanged(displays) => {

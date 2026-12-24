@@ -123,6 +123,21 @@ impl Default for UserSettings {
 }
 
 impl UserSettings {
+    /// Every setting under its key, as the settings file stores it and [`Setting::parse`] reads
+    /// it: what hosts are told so they can apply the settings they own (spec §15.6).
+    pub fn to_json(&self) -> Value {
+        json!({
+            "display": Setting::Display(self.display.clone()).to_json(),
+            "hotkey": Setting::Hotkey(self.hotkey.clone()).to_json(),
+            "compactWidth": self.compact_width,
+            "hideInFullScreen": self.hide_in_full_screen,
+            "hideFromSharing": self.hide_from_sharing,
+            "priorityOrder": self.priority_order,
+            "appearance": self.appearance,
+            "developerConnection": self.developer_connection,
+        })
+    }
+
     /// Sets one field; returns whether its value changed.
     fn apply(&mut self, setting: &Setting) -> bool {
         fn replace<T: PartialEq + Clone>(field: &mut T, value: &T) -> bool {

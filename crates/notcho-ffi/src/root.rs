@@ -28,6 +28,7 @@ use notcho_protocol::geometry::DisplayInfo;
 use notcho_protocol::state::PublicState;
 use notcho_sandbox::QuickJsEngine;
 
+use crate::foreign::SettingsObserver;
 use crate::ports::Host;
 
 /// Host events the inbox holds before it refuses more. Pointer moves replace each other, so only
@@ -52,6 +53,7 @@ pub(crate) fn start(
     host: Host,
     logger: Arc<dyn Logger>,
     network: Network,
+    observer: Arc<dyn SettingsObserver>,
 ) -> actor::Core<Driver> {
     let host = Arc::new(host);
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
@@ -63,6 +65,7 @@ pub(crate) fn start(
         network,
         clock.clone(),
         timers.clone(),
+        observer,
     );
     actor::Core::start(
         make,
@@ -82,6 +85,7 @@ fn driver(
     (public, localhost): Network,
     clock: Arc<dyn Clock>,
     timers: Arc<ClockScheduler>,
+    observer: Arc<dyn SettingsObserver>,
 ) -> impl FnMut(&Mailbox) -> Driver + Send + 'static {
     let files = Arc::new(DirPluginFiles::new(setup.data.join("plugins")));
     let registry = Arc::new(FileKvStore::new(setup.data.join("registry.json")));
@@ -143,6 +147,8 @@ fn driver(
             logger.clone(),
         );
         let settings = SettingsService::load(settings.clone(), host.clone());
+        // At every build, so a rebuilt core tells the host again what it loaded.
+        observer.settings_changed(settings.current().to_json().to_string());
         // The launch's deadlines go on the actor's own scheduler, which fires them.
         Driver::new(
             manager,

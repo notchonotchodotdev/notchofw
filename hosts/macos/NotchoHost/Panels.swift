@@ -14,9 +14,7 @@ final class Panels: PanelHosting, MousePanels, KeyPanels {
     private var panels: [String: (panel: NotchPanel, notch: NotchModel)] = [:]
 
     /// The "hide from screen sharing" setting (spec §15.6): left out of screenshots, recordings and
-    /// screen sharing.
-    // shortcut: never set, as the FFI hands the host no stored settings yet (NOT-297); set it from
-    // the `hideFromSharing` setting, and again on each change, once it does.
+    /// screen sharing. Set from the `hideFromSharing` setting at start and on each change.
     var hidesFromSharing = false {
         didSet {
             for (panel, _) in panels.values { apply(to: panel) }

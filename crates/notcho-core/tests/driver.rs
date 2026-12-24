@@ -471,6 +471,7 @@ fn a_new_compact_width_redraws_the_notch_and_an_unchanged_or_invalid_one_does_no
         206.0 + 100.0,
         "capped at the user's width"
     );
+    assert_eq!(rig.driver.settings().compact_width, 50.0);
     let same = rig.driver.set(Setting::CompactWidth(50.0), &*timers);
     assert_eq!(same, Ok(Vec::new()));
     assert!(

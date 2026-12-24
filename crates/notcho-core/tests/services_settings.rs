@@ -560,3 +560,38 @@ fn an_unknown_key_or_a_wrong_or_out_of_range_value_is_refused() {
     let unknown = Setting::parse("launchAtLogin", &json!(true)).unwrap_err();
     assert!(unknown.contains("launchAtLogin"), "{unknown}");
 }
+
+// ---- Reporting the settings to hosts (NOT-297) ---------------------------------------------------
+
+#[test]
+fn every_setting_is_reported_as_the_json_it_parses_from() {
+    let settings = UserSettings {
+        display: display("D"),
+        hotkey: hotkey("F5", &[]),
+        compact_width: 60.0,
+        hide_in_full_screen: false,
+        hide_from_sharing: true,
+        priority_order: ids(&["b", "a"]),
+        appearance: appearance(json!({ "position": "left" })),
+        developer_connection: true,
+    };
+    let reported = settings.to_json();
+    assert_eq!(
+        reported,
+        json!({
+            "display": { "id": "D" },
+            "hotkey": { "key": "F5", "modifiers": [] },
+            "compactWidth": 60.0,
+            "hideInFullScreen": false,
+            "hideFromSharing": true,
+            "priorityOrder": ["b", "a"],
+            "appearance": { "position": "left" },
+            "developerConnection": true,
+        })
+    );
+    let (mut service, _, _) = start(empty);
+    for (key, value) in reported.as_object().unwrap() {
+        service.set(Setting::parse(key, value).unwrap()).unwrap();
+    }
+    assert_eq!(*service.current(), settings);
+}

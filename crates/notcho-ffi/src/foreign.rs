@@ -39,6 +39,15 @@ pub trait Notifier: Send + Sync {
     fn notify(&self, notice: Notice);
 }
 
+/// Hears the user's settings, so the host can apply those it owns: the hotkey and hiding the notch
+/// from screen sharing (spec §15.6).
+#[uniffi::export(with_foreign)]
+pub trait SettingsObserver: Send + Sync {
+    /// Every setting under its key, as JSON the settings file stores: when the core is built (for
+    /// its first input, and again after a crash), and after each change.
+    fn settings_changed(&self, settings: String);
+}
+
 /// Where the core's and plugins' logs go: the host writes them to the system log.
 #[uniffi::export(with_foreign)]
 pub trait LogPort: Send + Sync {
