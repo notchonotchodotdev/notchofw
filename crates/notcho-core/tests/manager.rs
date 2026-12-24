@@ -1364,6 +1364,30 @@ fn a_side_loaded_plugin_may_fetch_localhost() {
 }
 
 #[test]
+fn a_side_loaded_plugin_is_granted_nothing_it_declares_until_the_user_grants_it() {
+    let mut rig = rig(&[], []);
+    rig.side_load(dev_code(DEV, "a", &["network"])).unwrap();
+    assert_eq!(rig.on_loads()[0].granted, [], "a side-load grants nothing");
+    let args =
+        json!({ "method": "GET", "url": "http://localhost:8080/x", "headers": [], "body": "" });
+    rig.engine.send(Outbound::Call {
+        id: RequestId(1),
+        api: notcho_protocol::bridge::HostApi::Fetch,
+        args,
+    });
+    rig.pump();
+    assert!(rig.localhost.requests().is_empty(), "nothing is sent");
+    assert!(
+        rig.engine.jobs().iter().any(|job| matches!(
+            job,
+            FakeJob::Reply(RequestId(1), Err(e))
+                if e.name == notcho_protocol::bridge::HostErrorName::PermissionDeniedError
+        )),
+        "the call is denied"
+    );
+}
+
+#[test]
 fn a_side_loaded_plugin_declaring_storage_gets_its_store() {
     let mut rig = rig(&[], []);
     rig.files

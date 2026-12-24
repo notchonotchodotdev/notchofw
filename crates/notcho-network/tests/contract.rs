@@ -140,6 +140,21 @@ fn a_get_returns_status_headers_and_body() {
 }
 
 #[test]
+fn a_cookie_a_response_sets_is_never_sent_back() {
+    let client = client();
+    let (port, _) = serve(
+        b"HTTP/1.1 200 OK\r\nSet-Cookie: session=secret; Path=/\r\nContent-Length: 0\r\n\r\n"
+            .to_vec(),
+        false,
+    );
+    exchange(&client, request(port, "/")).unwrap();
+    let (port, seen) = serve(b"HTTP/1.1 204 No Content\r\n\r\n".to_vec(), false);
+    exchange(&client, request(port, "/")).unwrap();
+    let seen = seen.recv_timeout(PATIENCE).unwrap();
+    assert_eq!(seen.header("cookie"), None, "there is no cookie jar");
+}
+
+#[test]
 fn the_user_agent_is_notcho_and_its_version() {
     assert_eq!(USER_AGENT, concat!("Notcho/", env!("CARGO_PKG_VERSION")));
 }

@@ -55,3 +55,14 @@ fn a_taken_loopback_port_is_swapped_for_a_free_one() {
     assert!(address.ip().is_loopback());
     assert_ne!(address.port(), port);
 }
+
+#[test]
+fn the_server_listens_on_the_loopback_address_only() {
+    let listener = bind_loopback(0).unwrap();
+    let address = listener.local_addr().unwrap();
+    assert_eq!(
+        address.ip(),
+        std::net::Ipv4Addr::LOCALHOST,
+        "not 0.0.0.0 or another interface"
+    );
+}

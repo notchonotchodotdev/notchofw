@@ -175,6 +175,25 @@ fn id_rules() {
     }
 }
 
+/// The id names the plugin's folder (spec §13.5), so no id can reach outside it.
+#[test]
+fn an_id_that_could_name_a_path_outside_its_folder_is_rejected() {
+    for id in [
+        "../com.example.focus",
+        "com.example/../../x",
+        "com.example.focus/..",
+        "/com.example.focus",
+        "com\\example\\focus",
+        "com.example.foc:us",
+        "com.example.foc\0us",
+        ".com.example.focus",
+        "~/com.example.focus",
+        "com.example.%2e%2e",
+    ] {
+        rejects(&with("id", json!(id)), "id");
+    }
+}
+
 // ---- name ---------------------------------------------------------------------------------------
 
 #[test]
