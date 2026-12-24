@@ -23,7 +23,8 @@ pub use fetch::{
     MAX_REDIRECTS, MAX_WAITING, TOTAL_TIMEOUT,
 };
 pub use image::{
-    IMAGE_CACHE_BYTES, Image, ImageCache, ImageError, Images, MAX_IMAGE_SIDE, Purpose, decode_image,
+    Decoded, Decoder, IMAGE_CACHE_BYTES, Image, ImageCache, ImageError, Images, InlineDecoder,
+    MAX_IMAGE_SIDE, Purpose, ThreadDecoder, decode_image,
 };
 pub use memory::{MemoryHttpClient, MemoryResolver};
 pub use policy::Scope;

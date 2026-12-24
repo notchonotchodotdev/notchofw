@@ -9,8 +9,9 @@ use std::time::SystemTime;
 use image::{Delay, Frame, ImageFormat, Rgba, RgbaImage};
 use notcho_core::clock::VirtualClock;
 use notcho_core::network::{
-    Caller, Exchange, FetchResponse, Fetcher, HttpError, HttpResponse, IMAGE_CACHE_BYTES, Image,
-    ImageCache, ImageError, Images, MAX_IMAGE_SIDE, MemoryHttpClient, Purpose, Scope, decode_image,
+    Caller, Decoded, Decoder, Exchange, FetchResponse, Fetcher, HttpError, HttpResponse,
+    IMAGE_CACHE_BYTES, Image, ImageCache, ImageError, Images, InlineDecoder, MAX_IMAGE_SIDE,
+    MemoryHttpClient, Purpose, Scope, ThreadDecoder, decode_image,
 };
 use notcho_core::permissions::Permissions;
 use notcho_protocol::bridge::{HostError, HostErrorName};
@@ -264,10 +265,32 @@ fn plugins_never_share_cached_images() {
 // ---- loading through the network service ----------------------------------------------------------
 
 type Delivered = Arc<Mutex<Vec<(Exchange, Result<HttpResponse, HttpError>)>>>;
+type Outcomes = Arc<Mutex<Vec<Result<Image, ImageError>>>>;
+
+/// A decoder that keeps each job until the test decodes it, so nothing decodes on the caller's
+/// thread.
+#[derive(Default)]
+struct HeldDecoder(Mutex<Vec<(Vec<u8>, Decoded)>>);
+
+impl Decoder for HeldDecoder {
+    fn decode(&self, bytes: Vec<u8>, done: Decoded) {
+        self.0.lock().unwrap().push((bytes, done));
+    }
+}
+
+impl HeldDecoder {
+    fn run_all(&self) {
+        let jobs = std::mem::take(&mut *self.0.lock().unwrap());
+        for (bytes, done) in jobs {
+            done(decode_image(&bytes));
+        }
+    }
+}
 
 struct Setup {
     client: Arc<MemoryHttpClient>,
     delivered: Delivered,
+    decoded: Outcomes,
     fetcher: Fetcher<Purpose>,
     images: Images,
     grants: Permissions,
@@ -275,6 +298,10 @@ struct Setup {
 }
 
 fn setup() -> Setup {
+    setup_with(Arc::new(InlineDecoder))
+}
+
+fn setup_with(decoder: Arc<dyn Decoder>) -> Setup {
     let client = Arc::new(MemoryHttpClient::default());
     let delivered = Delivered::default();
     let sink = Arc::clone(&delivered);
@@ -300,8 +327,9 @@ fn setup() -> Setup {
     Setup {
         client,
         delivered,
+        decoded: Outcomes::default(),
         fetcher,
-        images: Images::new(IMAGE_CACHE_BYTES),
+        images: Images::new(IMAGE_CACHE_BYTES, decoder),
         grants,
         manifest: Manifest::parse(&manifest.to_string()).unwrap().0,
     }
@@ -320,6 +348,22 @@ impl Setup {
         };
         self.images
             .load(&mut self.fetcher, &caller, &self.grants, url)
+    }
+
+    /// Hands a finished fetch to the images; a decode it started comes back into them.
+    fn finish(
+        &mut self,
+        plugin: &str,
+        url: String,
+        result: Result<FetchResponse, HostError>,
+    ) -> Result<Image, ImageError> {
+        let sink = Arc::clone(&self.decoded);
+        let done: Decoded = Box::new(move |outcome| sink.lock().unwrap().push(outcome));
+        self.images.on_finished(plugin, &url, result, done)?;
+        let outcome = self.decoded.lock().unwrap().pop().expect("decoded inline");
+        self.images
+            .on_decoded(plugin, &url, outcome)
+            .expect("awaited")
     }
 
     /// Serves request `index` with `status`, `content_type` and `body`, and hands the finished
@@ -342,8 +386,7 @@ impl Setup {
         let Purpose::Image(url) = finished.tag else {
             panic!("not an image fetch");
         };
-        self.images
-            .on_finished(&finished.plugin, url, finished.result)
+        self.finish(&finished.plugin.clone(), url, finished.result)
     }
 }
 
@@ -433,7 +476,7 @@ fn a_failed_fetch_is_an_error() {
     let Purpose::Image(url) = finished.tag else {
         panic!("not an image fetch");
     };
-    let Err(ImageError::Fetch(error)) = s.images.on_finished(PLUGIN, url, finished.result) else {
+    let Err(ImageError::Fetch(error)) = s.finish(PLUGIN, url, finished.result) else {
         panic!("expected a fetch error");
     };
     assert_eq!(error.name, HostErrorName::TypeError);
@@ -476,7 +519,7 @@ fn another_plugins_image_finishing_leaves_this_ones_loading() {
     let mut s = setup();
     let url = "https://img.example.com/a.png";
     s.load(url).unwrap();
-    let other = s.images.on_finished(
+    let other = s.finish(
         "com.example.other",
         url.into(),
         Ok(FetchResponse {
@@ -490,4 +533,129 @@ fn another_plugins_image_finishing_leaves_this_ones_loading() {
     assert_eq!(other, Err(ImageError::Status(500)));
     assert_eq!(s.load(url), Ok(None));
     assert_eq!(s.client.requests().len(), 1);
+}
+
+// ---- decoding off the caller's thread (NOT-282) ---------------------------------------------------
+
+fn ok(body: Vec<u8>) -> Result<FetchResponse, HostError> {
+    Ok(FetchResponse {
+        url: "https://img.example.com/a.png".into(),
+        redirected: false,
+        status: 200,
+        headers: Vec::new(),
+        body,
+    })
+}
+
+#[test]
+fn a_finished_fetch_is_decoded_by_the_decoder_not_inline() {
+    let decoder = Arc::new(HeldDecoder::default());
+    let mut s = setup_with(decoder.clone());
+    let url = "https://img.example.com/a.png";
+    s.load(url).unwrap();
+    let sink = Arc::clone(&s.decoded);
+    let done: Decoded = Box::new(move |outcome| sink.lock().unwrap().push(outcome));
+    assert_eq!(
+        s.images.on_finished(PLUGIN, url, ok(png(3, 2)), done),
+        Ok(())
+    );
+    assert!(s.decoded.lock().unwrap().is_empty(), "nothing decoded yet");
+    assert_eq!(decoder.0.lock().unwrap().len(), 1);
+    // Still loading while it decodes: no second fetch.
+    assert_eq!(s.load(url), Ok(None));
+    assert_eq!(s.client.requests().len(), 1);
+
+    decoder.run_all();
+    let outcome = s.decoded.lock().unwrap().pop().unwrap();
+    let image = s.images.on_decoded(PLUGIN, url, outcome).unwrap().unwrap();
+    assert_eq!((image.width, image.height), (3, 2));
+    assert_eq!(s.load(url), Ok(Some(image)));
+}
+
+#[test]
+fn a_status_error_never_reaches_the_decoder() {
+    let decoder = Arc::new(HeldDecoder::default());
+    let mut s = setup_with(decoder.clone());
+    let url = "https://img.example.com/a.png";
+    s.load(url).unwrap();
+    let mut response = ok(png(1, 1)).unwrap();
+    response.status = 404;
+    let done: Decoded = Box::new(|_| panic!("not decoded"));
+    assert_eq!(
+        s.images.on_finished(PLUGIN, url, Ok(response), done),
+        Err(ImageError::Status(404))
+    );
+    assert!(decoder.0.lock().unwrap().is_empty());
+    assert_eq!(s.load(url), Ok(None));
+    assert_eq!(s.client.requests().len(), 2);
+}
+
+#[test]
+fn a_decode_nobody_waits_for_any_more_is_ignored() {
+    let decoder = Arc::new(HeldDecoder::default());
+    let mut s = setup_with(decoder.clone());
+    let url = "https://img.example.com/a.png";
+    s.load(url).unwrap();
+    let sink = Arc::clone(&s.decoded);
+    let done: Decoded = Box::new(move |outcome| sink.lock().unwrap().push(outcome));
+    s.images
+        .on_finished(PLUGIN, url, ok(png(1, 1)), done)
+        .unwrap();
+    s.images.unload(PLUGIN);
+    decoder.run_all();
+    let outcome = s.decoded.lock().unwrap().pop().unwrap();
+    assert_eq!(s.images.on_decoded(PLUGIN, url, outcome), None);
+    // Not cached: the next load fetches again.
+    assert_eq!(s.load(url), Ok(None));
+    assert_eq!(s.client.requests().len(), 2);
+}
+
+#[test]
+fn a_failed_decode_is_reported_and_not_cached() {
+    let decoder = Arc::new(HeldDecoder::default());
+    let mut s = setup_with(decoder.clone());
+    let url = "https://img.example.com/a.png";
+    s.load(url).unwrap();
+    let sink = Arc::clone(&s.decoded);
+    let done: Decoded = Box::new(move |outcome| sink.lock().unwrap().push(outcome));
+    s.images
+        .on_finished(PLUGIN, url, ok(b"junk".to_vec()), done)
+        .unwrap();
+    decoder.run_all();
+    let outcome = s.decoded.lock().unwrap().pop().unwrap();
+    assert_eq!(
+        s.images.on_decoded(PLUGIN, url, outcome),
+        Some(Err(ImageError::Unsupported))
+    );
+    assert_eq!(s.load(url), Ok(None));
+    assert_eq!(s.client.requests().len(), 2);
+}
+
+#[test]
+fn the_thread_decoder_decodes_on_another_thread() {
+    let (send, receive) = std::sync::mpsc::channel();
+    ThreadDecoder.decode(
+        png(3, 2),
+        Box::new(move |outcome| {
+            send.send((std::thread::current().id(), outcome)).unwrap();
+        }),
+    );
+    let (thread, outcome) = receive.recv().unwrap();
+    assert_ne!(thread, std::thread::current().id());
+    let image = outcome.unwrap();
+    assert_eq!((image.width, image.height), (3, 2));
+}
+
+#[test]
+fn the_inline_decoder_decodes_on_the_callers_thread() {
+    let (send, receive) = std::sync::mpsc::channel();
+    InlineDecoder.decode(
+        b"junk".to_vec(),
+        Box::new(move |outcome| {
+            send.send((std::thread::current().id(), outcome)).unwrap();
+        }),
+    );
+    let (thread, outcome) = receive.try_recv().unwrap();
+    assert_eq!(thread, std::thread::current().id());
+    assert_eq!(outcome, Err(ImageError::Unsupported));
 }

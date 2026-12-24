@@ -1,10 +1,12 @@
 //! Remote images (spec §10.5): fetched through the [`Fetcher`] like a plugin's own `fetch`,
 //! recognised by their bytes, never their `Content-Type`, decoded to RGBA with each side capped,
-//! and cached per plugin. The renderer only ever gets decoded pixels.
+//! and cached per plugin. The renderer only ever gets decoded pixels. Decoding runs through the
+//! [`Decoder`] port, off the core's actor thread.
 
 use std::fmt;
 use std::io::Cursor;
 use std::sync::Arc;
+use std::thread;
 
 use image::{ImageFormat, ImageReader, Limits};
 use notcho_protocol::bridge::HostError;
@@ -91,6 +93,36 @@ pub fn decode_image(bytes: &[u8]) -> Result<Image, ImageError> {
     })
 }
 
+/// Receives a decode's outcome, once, on any thread.
+pub type Decoded = Box<dyn FnOnce(Result<Image, ImageError>) + Send>;
+
+/// Decodes fetched image bytes with [`decode_image`], away from the caller when it can.
+pub trait Decoder: Send + Sync {
+    /// Starts decoding `bytes`; `done` gets the outcome.
+    fn decode(&self, bytes: Vec<u8>, done: Decoded);
+}
+
+/// Decodes each image on a thread of its own, so a large one never stalls the actor. A plugin
+/// fetches at most 4 images at once, which bounds the threads.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct ThreadDecoder;
+
+impl Decoder for ThreadDecoder {
+    fn decode(&self, bytes: Vec<u8>, done: Decoded) {
+        thread::spawn(move || done(decode_image(&bytes)));
+    }
+}
+
+/// Decodes on the caller's thread before returning: the fake for tests and benches.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct InlineDecoder;
+
+impl Decoder for InlineDecoder {
+    fn decode(&self, bytes: Vec<u8>, done: Decoded) {
+        done(decode_image(&bytes));
+    }
+}
+
 /// Decoded images by plugin and URL, within a budget of decoded bytes; the least recently used
 /// go first. Plugins never see each other's entries.
 #[derive(Debug)]
@@ -164,19 +196,21 @@ pub enum Purpose {
     Image(String),
 }
 
-/// Loads remote images through the network service and caches them.
-#[derive(Debug)]
+/// Loads remote images through the network service, decodes them through a [`Decoder`] and
+/// caches them.
 pub struct Images {
     cache: ImageCache,
-    /// Plugin and URL of every image being fetched.
+    decoder: Arc<dyn Decoder>,
+    /// Plugin and URL of every image being fetched or decoded.
     loading: Vec<(String, String)>,
 }
 
 impl Images {
     #[must_use]
-    pub const fn new(cache_bytes: usize) -> Self {
+    pub fn new(cache_bytes: usize, decoder: Arc<dyn Decoder>) -> Self {
         Self {
             cache: ImageCache::new(cache_bytes),
+            decoder,
             loading: Vec::new(),
         }
     }
@@ -211,25 +245,50 @@ impl Images {
         Ok(None)
     }
 
-    /// Takes the fetch of `plugin`'s image from `url`, decodes it and caches it. A failure isn't
-    /// cached, so the next load tries again.
-    // shortcut: decodes on the caller's thread (tens of ms for a large image); move it to a
-    // worker when the fetcher is wired into the actor (NOT-231).
+    /// Takes the fetch of `plugin`'s image from `url` and hands its bytes to the decoder, whose
+    /// `done` gets the outcome for [`Images::on_decoded`]. A failed fetch or an error status is
+    /// returned at once and isn't cached, so the next load tries again.
     pub fn on_finished(
         &mut self,
         plugin: &str,
-        url: String,
+        url: &str,
         result: Result<FetchResponse, HostError>,
-    ) -> Result<Image, ImageError> {
-        self.loading
-            .retain(|(owner, at)| owner != plugin || *at != url);
-        let response = result.map_err(ImageError::Fetch)?;
-        if !(200..300).contains(&response.status) {
-            return Err(ImageError::Status(response.status));
+        done: Decoded,
+    ) -> Result<(), ImageError> {
+        let body = match result {
+            Ok(response) if (200..300).contains(&response.status) => response.body,
+            failed => {
+                self.stop_loading(plugin, url);
+                return Err(failed.map_or_else(ImageError::Fetch, |r| ImageError::Status(r.status)));
+            }
+        };
+        self.decoder.decode(body, done);
+        Ok(())
+    }
+
+    /// Takes the decode of `plugin`'s image from `url`, caching the image. `None` when nobody
+    /// waits for it any more (the plugin unloaded); a failure isn't cached.
+    pub fn on_decoded(
+        &mut self,
+        plugin: &str,
+        url: &str,
+        result: Result<Image, ImageError>,
+    ) -> Option<Result<Image, ImageError>> {
+        if !self.stop_loading(plugin, url) {
+            return None;
         }
-        let image = decode_image(&response.body)?;
-        self.cache.insert(plugin, &url, image.clone());
-        Ok(image)
+        if let Ok(image) = &result {
+            self.cache.insert(plugin, url, image.clone());
+        }
+        Some(result)
+    }
+
+    /// Stops waiting for `plugin`'s image from `url`; returns whether it was waited for.
+    fn stop_loading(&mut self, plugin: &str, url: &str) -> bool {
+        let before = self.loading.len();
+        self.loading
+            .retain(|(owner, at)| owner != plugin || at != url);
+        self.loading.len() < before
     }
 
     /// Forgets `plugin`'s images and loads; the fetcher's own `unload` aborts the fetches.

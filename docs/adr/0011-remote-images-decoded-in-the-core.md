@@ -22,10 +22,14 @@ We will fetch remote images through the core's `Fetcher`, as the plugin's own `f
 ## Consequences
 
 - The renderer never sees image files; the host draws pixels.
-- Decoding runs where `Images::on_finished` is called; until the fetcher is wired into the actor (NOT-231) that is the caller's thread, and a large image takes tens of milliseconds.
+- Decoding runs through the `Decoder` port, off the actor thread (see the amendment below).
 - `THIRD_PARTY_NOTICES` lists `image` and its decoders.
 - Spec §10.5 describes the rules.
 
 ## Amendment: pixels to the simulator (NOT-245, T-1112)
 
 The simulator's browser needs the decoded pixels too, over §14.2. Sending raw RGBA inside a JSON message would not fit: a 4096 × 4096 image is 64 MB of pixels, 16 times the 4 MB message limit, and a third more again as base64. Instead the devserver re-encodes the core's RGBA as a PNG (the `image` crate's `png` encoder, the same pinned version) and serves it at `/images/<n>.png?token=<token>`; an `image.ready { plugin, src, width, height, url }` message tells the tab, whose renderer sets the URL on an `<img>`. The core still fetches and decodes; the browser only ever decodes a PNG we wrote from validated pixels, never the plugin's file. The token keeps other web pages from embedding a plugin's images.
+
+## Amendment: decoding off the actor thread (NOT-282, T-1807a)
+
+Profiling (NOT-261) measured 7.2 ms to decode a 1024 px PNG and about 115 ms for a 4096 px one, against a 4 ms budget from core event to host frame (§20). `Images::on_finished` now hands the fetched bytes to a `Decoder` port and returns at once; the outcome comes back to `Images::on_decoded`, which caches it. The real adapter, `ThreadDecoder`, decodes each image on a thread of its own (a plugin fetches at most 4 at once, which bounds them); `InlineDecoder` decodes on the caller's thread for tests and benches. An image stays loading while it decodes, so it is never fetched twice, and a decode that finishes after its plugin unloaded is dropped.
