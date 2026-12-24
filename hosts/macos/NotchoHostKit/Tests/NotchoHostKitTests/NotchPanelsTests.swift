@@ -223,3 +223,18 @@ private func texts(_ content: PanelContent) -> [String?] {
         )!)
     #expect(host.fills.isEmpty)
 }
+
+/// Controls' events carry the revision of the frame their tree came from (spec §10.3), and the same
+/// tree in a newer frame redraws, so a control reconciles with it (§10.5).
+@MainActor @Test func eachSlotCarriesTheRevisionOfItsTreesFrame() {
+    let (panels, host, _) = panels()
+    panels.present(render("a", seq: 1, "\"compactLeading\":\(text("L")),\"expanded\":\(text("A"))"))
+    panels.present(render("a", seq: 2, "\"compactTrailing\":\(text("T"))"))
+    panels.present(render("b", seq: 3, "\"expanded\":\(text("B"))"))
+    panels.present(
+        state("B", "expanded", seq: 4, frame: CGRect(x: 573, y: 0, width: 366, height: 32), visible: #"{"compact":"a","page":"b"}"#))
+    #expect(host.fills.last?.1.revisions == [.compactLeading: 1, .compactTrailing: 2, .expanded: 3])
+    panels.present(render("b", seq: 5, "\"expanded\":\(text("B"))"))
+    #expect(host.fills.count == 2, "the same tree in a newer frame is drawn again")
+    #expect(host.fills.last?.1.revisions[.expanded] == 5)
+}

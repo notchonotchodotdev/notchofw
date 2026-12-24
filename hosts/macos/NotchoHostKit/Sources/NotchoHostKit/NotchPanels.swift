@@ -16,9 +16,14 @@ public struct PanelContent: Sendable, Equatable {
     public var compactLeading: RenderNode?
     public var compactTrailing: RenderNode?
     public var expanded: RenderNode?
+    /// The revision of the render frame each tree came from, which its controls' events carry
+    /// (spec §10.3).
+    public var revisions: [Slot: UInt64]
 
-    public init(compactLeading: RenderNode? = nil, compactTrailing: RenderNode? = nil, expanded: RenderNode? = nil) {
-        (self.compactLeading, self.compactTrailing, self.expanded) = (compactLeading, compactTrailing, expanded)
+    public init(
+        compactLeading: RenderNode? = nil, compactTrailing: RenderNode? = nil, expanded: RenderNode? = nil, revisions: [Slot: UInt64] = [:]
+    ) {
+        (self.compactLeading, self.compactTrailing, self.expanded, self.revisions) = (compactLeading, compactTrailing, expanded, revisions)
     }
 }
 
@@ -38,6 +43,8 @@ public final class NotchPanels {
     private let icons: IconMap
     /// Each plugin's latest tree per slot, its render frames folded (spec §10.1).
     private var trees: [String: [Slot: RenderNode]] = [:]
+    /// The revision of the frame each of those trees came from.
+    private var revisions: [String: [Slot: UInt64]] = [:]
     private var drawn: [String: PanelContent] = [:]
 
     /// `shapeChanged` gets each display's shape as it is drawn, `nil` once hidden, for `Mouse`;
@@ -63,7 +70,10 @@ public final class NotchPanels {
             fill(state)
         case .render:
             guard let render = RenderFrame(json: frame.json, icons: icons) else { return }
-            for (slot, tree) in render.slots { trees[render.plugin, default: [:]][slot] = tree }
+            for (slot, tree) in render.slots {
+                trees[render.plugin, default: [:]][slot] = tree
+                revisions[render.plugin, default: [:]][slot] = render.revision
+            }
             for display in frames.keys.sorted() { fill(frames[display]!) }
         }
     }
@@ -71,9 +81,13 @@ public final class NotchPanels {
     /// Draws the trees `state` names, when they changed.
     private func fill(_ state: StateFrame) {
         let compact = state.compactPlugin.flatMap { trees[$0] }
+        var shown: [Slot: UInt64] = [:]
+        for (plugin, slots) in [(state.compactPlugin, [Slot.compactLeading, .compactTrailing]), (state.pagePlugin, [.expanded])] {
+            for slot in slots { shown[slot] = plugin.flatMap { revisions[$0]?[slot] } }
+        }
         let content = PanelContent(
             compactLeading: compact?[.compactLeading], compactTrailing: compact?[.compactTrailing],
-            expanded: state.pagePlugin.flatMap { trees[$0]?[.expanded] })
+            expanded: state.pagePlugin.flatMap { trees[$0]?[.expanded] }, revisions: shown)
         guard content != drawn[state.display, default: PanelContent()] else { return }
         drawn[state.display] = content
         host.fill(display: state.display, content: content)

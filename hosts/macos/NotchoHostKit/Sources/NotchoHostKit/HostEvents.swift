@@ -51,6 +51,11 @@ public enum HostEvents {
             value: Appearance(reduceMotion: reduceMotion, increaseContrast: increaseContrast, locale: locale, rightToLeft: rightToLeft))
     }
 
+    /// A control's handler fired, from the tree at `revision` (spec §10.3).
+    public static func uiEvent(revision: UInt64, handler: String, value: UiValue) -> String {
+        json(type: "uiEvent", value: Firing(revision: revision, handler: handler, value: value))
+    }
+
     public static func system(_ event: SystemEvent) -> String {
         json(type: "system", value: event)
     }
@@ -81,6 +86,12 @@ public enum HostEvents {
             try container.encode(requestId, forKey: .requestId)
             try container.encode(text, forKey: .text)
         }
+    }
+
+    private struct Firing: Encodable {
+        let revision: UInt64
+        let handler: String
+        let value: UiValue
     }
 
     private struct Pointing: Encodable {

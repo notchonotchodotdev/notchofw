@@ -140,3 +140,15 @@ private func keyboard() -> (Keyboard, Recorder) {
         #expect(!closed.isOpen && !closed.focused, "\(type)")
     }
 }
+
+/// A focused `TextField` makes the panel key and is reported as `Focus(true)` (spec §15.2); it then
+/// keeps every key but Esc.
+@MainActor @Test func aFocusedTextFieldTakesTheKeyboardAndItsKeys() {
+    let (keyboard, recorder) = keyboard()
+    keyboard.textField(focused: true, display: "A")
+    #expect(recorder.log == ["A key", HostEvents.focus(true)])
+    #expect(!keyboard.pressed(.character("a"), modifiers: [], display: "A"), "typed into the field")
+    #expect(keyboard.pressed(.escape, modifiers: [], display: "A"))
+    keyboard.textField(focused: false, display: "A")
+    #expect(keyboard.pressed(.character("a"), modifiers: [], display: "A"), "the field let go: keys go to the core again")
+}

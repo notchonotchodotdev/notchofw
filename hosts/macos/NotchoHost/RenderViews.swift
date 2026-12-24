@@ -15,12 +15,12 @@ struct SlotsView: View {
     var body: some View {
         ZStack {
             HStack(spacing: 0) {
-                slot(content.compactLeading).padding(.leading, 12)
+                slot(content.compactLeading, .compactLeading).padding(.leading, 12)
                 Spacer(minLength: 0)
-                slot(content.compactTrailing).padding(.trailing, 12)
+                slot(content.compactTrailing, .compactTrailing).padding(.trailing, 12)
             }
             if let expanded = content.expanded {
-                slot(expanded)
+                slot(expanded, .expanded)
                     .padding(.vertical, 16)
                     .padding(.horizontal, 24)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -33,12 +33,26 @@ struct SlotsView: View {
         .offset(x: shape.frame.minX, y: shape.frame.minY)
     }
 
-    @ViewBuilder private func slot(_ tree: RenderNode?) -> some View {
+    @ViewBuilder private func slot(_ tree: RenderNode?, _ slot: Slot) -> some View {
         if let tree {
             NodeView(node: tree)
+                .environment(\.revision, content.revisions[slot] ?? 0)
                 .environment(\.layoutDirection, rightToLeft(language: Locale.preferredLanguages.first) ? .rightToLeft : .leftToRight)
         }
     }
+}
+
+/// What a panel's controls reach: the core for their events, and the keyboard for a text field's
+/// focus (spec §15.2).
+struct PanelControls {
+    var events: ControlEvents
+    var textFieldFocused: @MainActor (Bool) -> Void
+}
+
+extension EnvironmentValues {
+    /// The revision of the render frame the tree being drawn came from (spec §10.3).
+    @Entry var revision: UInt64 = 0
+    @Entry var controls = PanelControls(events: ControlEvents(send: { _ in }, after: { _, _ in }), textFieldFocused: { _ in })
 }
 
 extension NSAppearance {
@@ -87,6 +101,10 @@ struct NodeView: View {
                 .font(.system(size: icon.size))
                 .foregroundStyle(icon.color.map(Color.init) ?? .primary)
         case .image(let image): ImageView(image: image)
+        case .button(let button): ButtonView(button: button, node: node)
+        case .toggle(let toggle): ToggleView(toggle: toggle, node: node)
+        case .slider(let slider): SliderView(slider: slider, node: node)
+        case .textField(let field): TextFieldView(field: field, node: node)
         case .list:
             VStack(alignment: .leading, spacing: 0) {
                 ForEach(node.children) { NodeView(node: $0) }
@@ -145,6 +163,193 @@ private struct ImageView: View {
 
     var body: some View {
         RoundedRectangle(cornerRadius: image.radius).fill(.quaternary)
+    }
+}
+
+/// A `Button` (spec §10.5): its icon, its label or both, styled by its variant; `onPress` with no
+/// value.
+private struct ButtonView: View {
+    let button: Component.Button
+    let node: RenderNode
+    @Environment(\.revision) private var revision
+    @Environment(\.controls) private var controls
+
+    var body: some View {
+        let base = SwiftUI.Button(role: button.variant == .destructive ? .destructive : nil) {
+            guard let handler = node.handlers["onPress"] else { return }
+            controls.events.send(HostEvents.uiEvent(revision: revision, handler: handler, value: .none))
+        } label: {
+            switch (button.symbol, button.label) {
+            case (let symbol?, let label?): Label(label, systemImage: symbol)
+            case (let symbol?, nil): SwiftUI.Image(systemName: symbol)
+            case (nil, let label): SwiftUI.Text(label ?? "")
+            }
+        }
+        .labelled(node.accessibilityLabel, enabled: node.isEnabled)
+        switch button.variant {
+        case .primary: base.buttonStyle(.borderedProminent)
+        case .secondary, .destructive: base.buttonStyle(.bordered)
+        case .plain: base.buttonStyle(.plain)
+        }
+    }
+}
+
+/// The plugin's value as drawn in one tree: a change of any part draws it again (spec §10.5).
+private struct Drawn<Value: Equatable>: Equatable {
+    let value: Value
+    let revision: UInt64
+    let handlers: [String: String]
+}
+
+/// A `Toggle`: flips at once, then reconciles with the plugin's next render (`ControlInput`).
+private struct ToggleView: View {
+    let toggle: Component.Toggle
+    let node: RenderNode
+    @Environment(\.revision) private var revision
+    @Environment(\.controls) private var controls
+    @State private var input: ControlInput<Bool>
+
+    init(toggle: Component.Toggle, node: RenderNode) {
+        (self.toggle, self.node) = (toggle, node)
+        _input = State(initialValue: ControlInput(toggle.value, revision: 0, handlers: node.handlers))
+    }
+
+    var body: some View {
+        SwiftUI.Toggle(toggle.label, isOn: Binding(get: { input.value }, set: { input.change($0, controls.events) }))
+            .toggleStyle(.switch)
+            .labelled(node.accessibilityLabel, enabled: node.isEnabled)
+            .onChange(of: Drawn(value: toggle.value, revision: revision, handlers: node.handlers), initial: true) {
+                input.drawn($1.value, revision: $1.revision, handlers: $1.handlers)
+            }
+    }
+}
+
+/// A `Slider`: held while dragged, `onChange` throttled, `onCommit` at the end (`ControlInput`).
+private struct SliderView: View {
+    let slider: Component.Slider
+    let node: RenderNode
+    @Environment(\.revision) private var revision
+    @Environment(\.controls) private var controls
+    @State private var input: ControlInput<Double>
+
+    init(slider: Component.Slider, node: RenderNode) {
+        (self.slider, self.node) = (slider, node)
+        _input = State(initialValue: ControlInput(slider.value, revision: 0, handlers: node.handlers))
+    }
+
+    var body: some View {
+        let value = Binding(get: { input.value }, set: { input.drag($0, controls.events) })
+        let editing = { (editing: Bool) in if !editing { input.commit(controls.events) } }
+        Group {
+            if let step = slider.step {
+                SwiftUI.Slider(value: value, in: slider.min...slider.max, step: step, onEditingChanged: editing)
+            } else {
+                SwiftUI.Slider(value: value, in: slider.min...slider.max, onEditingChanged: editing)
+            }
+        }
+        .labelled(node.accessibilityLabel, enabled: node.isEnabled)
+        .onChange(of: Drawn(value: slider.value, revision: revision, handlers: node.handlers), initial: true) {
+            input.drawn($1.value, revision: $1.revision, handlers: $1.handlers)
+        }
+    }
+}
+
+/// A `TextField`: an AppKit field, which tells an IME composition (marked text) from typing.
+private struct TextFieldView: View {
+    let field: Component.TextField
+    let node: RenderNode
+    @Environment(\.revision) private var revision
+    @Environment(\.controls) private var controls
+    @State private var input: ControlInput<String>
+
+    init(field: Component.TextField, node: RenderNode) {
+        (self.field, self.node) = (field, node)
+        _input = State(initialValue: ControlInput(field.value, revision: 0, handlers: node.handlers))
+    }
+
+    var body: some View {
+        EditableText(text: input.value, placeholder: field.placeholder, input: input, controls: controls)
+            .labelled(node.accessibilityLabel, enabled: node.isEnabled)
+            .onChange(of: Drawn(value: field.value, revision: revision, handlers: node.handlers), initial: true) {
+                input.drawn($1.value, revision: $1.revision, handlers: $1.handlers)
+            }
+    }
+}
+
+private struct EditableText: NSViewRepresentable {
+    let text: String
+    let placeholder: String?
+    let input: ControlInput<String>
+    let controls: PanelControls
+
+    func makeNSView(context: Context) -> FocusingField {
+        let view = FocusingField()
+        view.delegate = context.coordinator
+        view.focused = { context.coordinator.controls.textFieldFocused(true) }
+        return view
+    }
+
+    func updateNSView(_ view: FocusingField, context: Context) {
+        context.coordinator.controls = controls
+        view.placeholderString = placeholder
+        view.isEnabled = context.environment.isEnabled
+        // Never under a composition: replacing the text would cancel it.
+        let composing = (view.currentEditor() as? NSTextView)?.hasMarkedText() ?? false
+        if view.stringValue != text, !composing { view.stringValue = text }
+    }
+
+    func makeCoordinator() -> Coordinator { Coordinator(input: input, controls: controls) }
+
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        let input: ControlInput<String>
+        var controls: PanelControls
+
+        init(input: ControlInput<String>, controls: PanelControls) {
+            (self.input, self.controls) = (input, controls)
+        }
+
+        func controlTextDidChange(_ note: Notification) {
+            guard let field = note.object as? NSTextField else { return }
+            if (field.currentEditor() as? NSTextView)?.hasMarkedText() == true {
+                input.compose(field.stringValue)
+            } else {
+                input.change(field.stringValue, controls.events)
+            }
+        }
+
+        func controlTextDidEndEditing(_ note: Notification) {
+            controls.textFieldFocused(false)
+        }
+
+        /// Return outside a composition submits; during one it commits the composition instead.
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard selector == #selector(NSResponder.insertNewline(_:)) else { return false }
+            input.submit(controls.events)
+            return true
+        }
+    }
+}
+
+/// A text field that says when it takes focus: the panel then holds the keyboard (spec §15.2).
+final class FocusingField: NSTextField {
+    var focused: () -> Void = {}
+
+    override func becomeFirstResponder() -> Bool {
+        let took = super.becomeFirstResponder()
+        if took { focused() }
+        return took
+    }
+}
+
+extension View {
+    /// A control's `accessibilityLabel`, when it has one, and whether it takes input. (Not
+    /// `.disabled`, which the gates' skipped-test lint reads as a test trait.)
+    @ViewBuilder fileprivate func labelled(_ label: String?, enabled: Bool) -> some View {
+        if let label {
+            accessibilityLabel(SwiftUI.Text(label)).environment(\.isEnabled, enabled)
+        } else {
+            environment(\.isEnabled, enabled)
+        }
     }
 }
 

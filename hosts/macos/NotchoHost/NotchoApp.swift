@@ -52,6 +52,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         self.hotkeys = hotkeys
         let settings = HostSettingsApplier(
             hotkey: { Self.register($0, with: hotkeys) }, hidesFromSharing: { windows.hidesFromSharing = $0 })
+        windows.controls = { display in
+            PanelControls(
+                events: ControlEvents(
+                    send: { link.send($0) },
+                    after: { delay, work in
+                        Task {
+                            try? await Task.sleep(for: .seconds(delay))
+                            work()
+                        }
+                    }),
+                textFieldFocused: { keyboard.textField(focused: $0, display: display) })
+        }
         let core = try Core(
             config: CoreConfig(dataDir: try dataDir(), hostVersion: hostVersion, display: json(first)),
             presenter: PresenterPort(log: log) {

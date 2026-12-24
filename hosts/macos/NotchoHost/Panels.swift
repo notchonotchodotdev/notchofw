@@ -11,6 +11,10 @@ final class Panels: PanelHosting, MousePanels, KeyPanels {
     var keyDown: (String, HostKey, KeyModifiers) -> Bool = { _, _, _ in false }
     /// The system took key status from a display's panel.
     var resignedKey: (String) -> Void = { _ in }
+    /// Where each display's controls send their events, and say a text field took or left focus.
+    var controls: (String) -> PanelControls = { _ in
+        PanelControls(events: ControlEvents(send: { _ in }, after: { _, _ in }), textFieldFocused: { _ in })
+    }
     private var panels: [String: (panel: NotchPanel, notch: NotchModel)] = [:]
 
     /// The "hide from screen sharing" setting (spec §15.6): left out of screenshots, recordings and
@@ -92,7 +96,7 @@ final class Panels: PanelHosting, MousePanels, KeyPanels {
         panel.resignedKey = { [unowned self] in resignedKey(display) }
         apply(to: panel)
         let notch = NotchModel()
-        let content = NSHostingView(rootView: NotchView(notch: notch))
+        let content = NSHostingView(rootView: NotchView(notch: notch).environment(\.controls, controls(display)))
         // The panel's frame is the layout's; the view never resizes it.
         content.sizingOptions = []
         panel.contentView = content

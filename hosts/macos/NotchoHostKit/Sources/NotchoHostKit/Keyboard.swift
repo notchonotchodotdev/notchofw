@@ -26,6 +26,11 @@ public final class Keyboard {
         apply(focus[state.display, default: KeyFocus()].panel(open: state.isOpen, focused: state.focused), state.display)
     }
 
+    /// A `TextField` in `display`'s panel took focus, or let it go.
+    public func textField(focused: Bool, display: String) {
+        apply(focus[display, default: KeyFocus()].textField(focused: focused), display)
+    }
+
     /// The system took key status from `display`'s panel.
     public func resignedKey(display: String) {
         apply(focus[display, default: KeyFocus()].resignedKey(), display)
