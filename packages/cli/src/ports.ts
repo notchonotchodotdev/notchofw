@@ -35,6 +35,10 @@ export interface Ports {
   /** File contents as bytes, or undefined if the file does not exist. */
   readBytes(path: string): Uint8Array | undefined;
   writeBytes(path: string, data: Uint8Array): void;
+  /** Makes a new, empty folder in the OS's temporary folder, named `prefix` and something unique; returns its path. */
+  makeTempDir(prefix: string): string;
+  /** Deletes a file or a folder with everything in it; nothing happens if it isn't there. */
+  remove(path: string): void;
   /** A folder's entries (names only), or none if the folder does not exist. */
   list(dir: string): { name: string; kind: EntryKind }[];
   /** Runs a program (no shell, so arguments with spaces pass as they are) and captures its output. */

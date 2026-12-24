@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { buildCommand } from "../src/build.ts";
+import { buildCommand, build as buildIn } from "../src/build.ts";
 import { EXIT } from "../src/cli.ts";
 import type { RunResult } from "../src/ports.ts";
 import { fakePorts, type Run } from "./fakes.ts";
@@ -86,6 +86,23 @@ describe("notcho build (spec §18)", () => {
     ]);
     expect(JSON.parse(fake.files.get(at("dist/notcho.json")) as string)).toEqual({ ...manifest, build: { sdk: "0.4.2", abi: 1 } });
     expect(fake.files.get(at("dist/notcho.json"))).toMatch(/^\{\n {2}"schemaVersion": 1,[\s\S]*\}\n$/);
+  });
+
+  it("bundles into another folder when given one, leaving the project's dist/ alone", async () => {
+    const out = join("/", "var", "my temp", "notcho-fixtures-1", "compact");
+    const fake = project({}, (call) => {
+      if (call.args[0] !== "build") return undefined;
+      fake.files.set(join(call.args[call.args.indexOf("--outdir") + 1] as string, "index.js"), BUNDLE);
+      return {};
+    });
+    expect(await buildIn(root, fake.ports, out)).toBe(EXIT.ok);
+    expect(fake.runs.at(-1)?.args.slice(0, 4)).toEqual(["build", "src/index.tsx", "--outdir", out]);
+    expect(JSON.parse(fake.files.get(join(out, "notcho.json")) as string)).toEqual({ ...manifest, build: { sdk: "0.4.2", abi: 1 } });
+    expect([...fake.files.keys()].filter((file) => file.startsWith(at("dist")))).toEqual([]);
+    expect(fake.out).toEqual([
+      `notcho build: wrote ${join(out, "index.js")}, ${join(out, "index.js.map")} and ${join(out, "notcho.json")}`,
+      "notcho build: no problems found",
+    ]);
   });
 
   it("writes the sandbox's ES2023 library from the project's TypeScript before type-checking", async () => {

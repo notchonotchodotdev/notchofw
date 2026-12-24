@@ -42,6 +42,24 @@ describe("node ports", () => {
     }
   });
 
+  it("makes a new temporary folder on each call, with spaces in its name, and removes folders whole", () => {
+    const ports = createNodePorts("1.0.0");
+    const one = ports.makeTempDir("notcho fixtures ");
+    const two = ports.makeTempDir("notcho fixtures ");
+    try {
+      expect(one).not.toBe(two);
+      expect(one.startsWith(join(tmpdir(), "notcho fixtures "))).toBe(true);
+      ports.writeText(join(one, "compact", "index.js"), "x");
+      ports.remove(one);
+      expect(ports.exists(one)).toBe(false);
+      expect(ports.exists(two)).toBe(true);
+      // Removing what is already gone is fine.
+      ports.remove(one);
+    } finally {
+      rmSync(two, { recursive: true, force: true });
+    }
+  });
+
   it("reads and writes bytes and lists folders, in a folder with spaces", () => {
     const dir = mkdtempSync(join(tmpdir(), "notcho cli "));
     try {

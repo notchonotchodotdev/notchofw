@@ -27,8 +27,8 @@ export function buildCommand(ports: Ports): Command {
   };
 }
 
-/** Runs `notcho build` in `project` and returns its exit code. */
-export async function build(project: string, ports: Ports): Promise<number> {
+/** Runs `notcho build` in `project`, writing to `out` (default: its dist/), and returns its exit code. */
+export async function build(project: string, ports: Ports, out?: string): Promise<number> {
   const bun = await ports.run("bun", ["--version"], project);
   if (bun.code === NOT_FOUND) return fail(ports, "Bun is needed to build plugins: install it from https://bun.sh");
   const version = bun.stdout.trim();
@@ -55,7 +55,7 @@ export async function build(project: string, ports: Ports): Promise<number> {
 
   const bundled = await ports.run(
     "bun",
-    ["build", entry, "--outdir", OUT_DIR, "--entry-naming", "index.js", ...BUNDLE_FLAGS, "--sourcemap=external"],
+    ["build", entry, "--outdir", out ?? OUT_DIR, "--entry-naming", "index.js", ...BUNDLE_FLAGS, "--sourcemap=external"],
     project,
   );
   if (bundled.code !== 0) {
@@ -68,14 +68,13 @@ export async function build(project: string, ports: Ports): Promise<number> {
     const message = "@notcho/sdk is not installed: add it to dependencies and run bun install";
     return report([{ level: "error", file: "package.json", message }], ports, TITLE);
   }
+  const dir = out ?? inProject(project, OUT_DIR);
+  // What the messages call the outputs: project-relative in dist/, else where they are.
+  const [bundle, packaged] = out === undefined ? [BUNDLE, PACKAGED_MANIFEST] : [join(out, "index.js"), join(out, MANIFEST)];
   const manifest = parseObject(ports.readText(inProject(project, MANIFEST)));
-  if (manifest)
-    ports.writeText(
-      inProject(project, PACKAGED_MANIFEST),
-      `${JSON.stringify({ ...manifest, build: { sdk, abi: BRIDGE_ABI } }, null, 2)}\n`,
-    );
-  ports.out(`${TITLE}: wrote ${BUNDLE}${manifest ? `, ${BUNDLE}.map and ${PACKAGED_MANIFEST}` : ` and ${BUNDLE}.map`}`);
-  return report(validate(project, ports), ports, TITLE);
+  if (manifest) ports.writeText(join(dir, MANIFEST), `${JSON.stringify({ ...manifest, build: { sdk, abi: BRIDGE_ABI } }, null, 2)}\n`);
+  ports.out(`${TITLE}: wrote ${bundle}${manifest ? `, ${bundle}.map and ${packaged}` : ` and ${bundle}.map`}`);
+  return report(validate(project, ports, dir), ports, TITLE);
 }
 
 function fail(ports: Ports, message: string): number {

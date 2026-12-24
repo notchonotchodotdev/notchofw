@@ -1,11 +1,11 @@
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { build } from "./build.ts";
 import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
 import { readAssets } from "./pack.ts";
 import type { Ports, Process } from "./ports.ts";
-import { BUNDLE, inProject, MANIFEST, PACKAGED_MANIFEST } from "./project.ts";
+import { inProject, MANIFEST, OUT_DIR } from "./project.ts";
 
 const TITLE = "notcho dev";
 // shortcut: the simulator UI is found in this repository's apps/simulator/dist; ship it with the CLI (NOT-115).
@@ -49,7 +49,13 @@ async function dev(projects: readonly string[], ports: Ports): Promise<number> {
     // A missing id is the build's to report.
     if (id !== undefined) seen.set(id, project);
   }
-  return new Session(projects, ui, ports).run();
+  // The fixtures ship in the CLI's install folder, which may be read-only, so each run builds them in a folder of its own.
+  const temp = projects.some((project) => FIXTURES.includes(project)) ? ports.makeTempDir("notcho-fixtures-") : undefined;
+  try {
+    return await new Session(projects, ui, ports, temp).run();
+  } finally {
+    if (temp !== undefined) ports.remove(temp);
+  }
 }
 
 /** The manifest's `id`, if it has one. */
@@ -65,6 +71,8 @@ function idOf(manifest: string | undefined): string | undefined {
 /** One plugin's build state. */
 interface Plugin {
   project: string;
+  /** The folder its build goes in, when not its dist/. */
+  out: string | undefined;
   /** Whether its last build succeeded, so it can be loaded. */
   built: boolean;
   building: boolean;
@@ -92,10 +100,18 @@ class Session {
   private readonly ui: string;
   private readonly ports: Ports;
 
-  constructor(projects: readonly string[], ui: string, ports: Ports) {
+  /** `temp`: where the fixtures build; set whenever one loads. */
+  constructor(projects: readonly string[], ui: string, ports: Ports, temp: string | undefined) {
     this.ui = ui;
     this.ports = ports;
-    this.plugins = projects.map((project) => ({ project, built: false, building: false, again: false, cancelQuiet: () => {} }));
+    this.plugins = projects.map((project) => ({
+      project,
+      out: FIXTURES.includes(project) ? join(temp as string, basename(project)) : undefined,
+      built: false,
+      building: false,
+      again: false,
+      cancelQuiet: () => {},
+    }));
   }
 
   async run(): Promise<number> {
@@ -184,15 +200,15 @@ class Session {
   }
 
   private load(plugin: Plugin) {
-    const read = (path: string) => this.ports.readText(inProject(plugin.project, path));
     const id = String(++this.requests);
     this.loads.set(id, plugin.project);
     const images = readAssets(plugin.project, this.ports, (file, reason) => this.ports.err(`${TITLE}: ${file}: not loaded: ${reason}`));
     const assets = Object.fromEntries([...images].map(([path, data]) => [path, Buffer.from(data).toString("base64")]));
+    const read = (file: string) => this.ports.readText(join(plugin.out ?? inProject(plugin.project, OUT_DIR), file));
     const payload = {
-      manifest: JSON.parse(read(PACKAGED_MANIFEST) as string),
-      bundle: read(BUNDLE),
-      sourceMap: read(`${BUNDLE}.map`),
+      manifest: JSON.parse(read(MANIFEST) as string),
+      bundle: read("index.js"),
+      sourceMap: read("index.js.map"),
       assets,
     };
     this.host.send(JSON.stringify({ v: 1, id, type: "dev.load", payload }));
@@ -220,7 +236,7 @@ class Session {
 
   private async build(plugin: Plugin) {
     plugin.building = true;
-    plugin.built = (await build(plugin.project, this.ports)) === EXIT.ok;
+    plugin.built = (await build(plugin.project, this.ports, plugin.out)) === EXIT.ok;
     plugin.building = false;
   }
 

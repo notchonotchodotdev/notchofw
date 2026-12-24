@@ -18,6 +18,3 @@ hosts/macos/NotchoCoreFFI/Sources/NotchoCoreFFI/generated/
 hosts/macos/Notcho.xcodeproj/
 hosts/macos/build/
 packaging/npm/*/bin/
-# What notcho dev --fixtures builds in its bundled fixture plugins.
-packages/cli/fixtures/*/dist/
-packages/cli/fixtures/*/.notcho/

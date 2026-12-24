@@ -1,9 +1,9 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, isAbsolute, join, sep } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { EXIT } from "../src/cli.ts";
 import { BUNDLED_UI, devCommand, FIXTURES } from "../src/dev.ts";
-import { type FakeProcess, fakePorts } from "./fakes.ts";
+import { type FakeProcess, fakePorts, TEMP } from "./fakes.ts";
 
 const work = join("/", "Users", "me", "my plugins");
 const focus = join(work, "focus plugin");
@@ -32,6 +32,8 @@ function setup(
     tsc?: (project: string) => number;
     /** Files of the focus project, by project-relative path. */
     focusFiles?: Record<string, string>;
+    /** A folder nothing may be written in, as a global install can be. */
+    readOnly?: string;
   } = {},
 ) {
   const [focusId, timerId] = init.ids ?? ["com.example.focus", "com.example.timer"];
@@ -55,15 +57,29 @@ function setup(
       if (call.args[0] === "--version") return { stdout: "1.4.5\n" };
       if (call.args[0] === "x") return { code: init.tsc?.(call.cwd) ?? 0, stdout: `src/index.tsx(1,1): error TS1: broken in ${call.cwd}` };
       if (call.args[0] === "build") {
-        fake.files.set(join(call.cwd, "dist", "index.js"), `export default {}; // ${call.cwd}`);
-        fake.files.set(join(call.cwd, "dist", "index.js.map"), "{}");
+        const given = call.args[call.args.indexOf("--outdir") + 1] as string;
+        const out = isAbsolute(given) ? given : join(call.cwd, given);
+        if (readOnly(out)) return { code: 1, stderr: `EACCES: permission denied, mkdir '${out}'` };
+        fake.files.set(join(out, "index.js"), `export default {}; // ${call.cwd}`);
+        fake.files.set(join(out, "index.js.map"), "{}");
       }
       if (["open", "xdg-open", "cmd"].includes(call.command)) return { code: init.open ?? 0 };
       return undefined;
     },
   });
+  const readOnly = (path: string) => init.readOnly !== undefined && `${path}${sep}`.startsWith(`${init.readOnly}${sep}`);
+  const write = fake.ports.writeText;
+  fake.ports.writeText = (path, text) => {
+    if (readOnly(path)) throw new Error(`EACCES: permission denied, open '${path}'`);
+    write(path, text);
+  };
   return fake;
 }
+
+/** The CLI's own fixtures folder, inside its install folder. */
+const installed = dirname(FIXTURES[0] as string);
+/** Where a run's fixture is built: the run's temporary folder, then the fixture's name. */
+const builtIn = (temp: string, fixture: string) => join(temp, fixture.slice(installed.length + 1));
 
 type Fake = ReturnType<typeof setup>;
 
@@ -151,10 +167,12 @@ describe("notcho dev (spec §16, §18)", () => {
     answer(child);
     expect(fake.out).toContain(`notcho dev: loaded com.example.focus from ${focus}`);
     expect(fake.out).toContain(`notcho dev: loaded com.example.timer from ${timer}`);
-    // Without --fixtures only the projects named load.
+    // Without --fixtures only the projects named load, and no temporary folder is made.
     expect(loadsOf(child)).toHaveLength(2);
+    expect(fake.temps).toEqual([]);
     expect(fake.err).toEqual([]);
     expect(await stop(fake, running, child)).toBe(EXIT.ok);
+    expect(fake.removed).toEqual([]);
   });
 
   it("adds the built-in fixture plugins with --fixtures, and loads them again after a dev host restart", async () => {
@@ -162,7 +180,8 @@ describe("notcho dev (spec §16, §18)", () => {
     addFixtures(fake);
     const running = start(fake, [focus], ["--fixtures"]);
     const first = await host(fake);
-    for (const fixture of FIXTURES) expect(fake.files.has(join(fixture, "dist", "index.js"))).toBe(true);
+    const [temp] = fake.temps as [string];
+    for (const fixture of FIXTURES) expect(fake.files.has(join(builtIn(temp, fixture), "index.js"))).toBe(true);
     ready(first);
     await vi.waitFor(() => expect(loadsOf(first)).toHaveLength(4));
     const ids = ["com.example.focus", "dev.notcho.fixture.compact", "dev.notcho.fixture.alert", "dev.notcho.fixture.persistent"];
@@ -183,6 +202,7 @@ describe("notcho dev (spec §16, §18)", () => {
     expect(await start(fake, [focus], ["--fixtures"])).toBe(EXIT.failure);
     expect(fake.err).toEqual([`notcho dev: ${focus} and ${FIXTURES[1]} are both dev.notcho.fixture.alert; a plugin can be loaded once.`]);
     expect(fake.processes).toEqual([]);
+    expect(fake.temps).toEqual([]);
 
     const named = setup();
     addFixtures(named);
@@ -191,6 +211,49 @@ describe("notcho dev (spec §16, §18)", () => {
     ready(child);
     await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(3));
     await stop(named, running, child);
+  });
+
+  it("builds the fixtures in a temporary folder of the run's own, never in the read-only install folder, and removes it after", async () => {
+    const fake = setup({ readOnly: installed });
+    addFixtures(fake);
+    const running = start(fake, [focus], ["--fixtures"]);
+    const child = await host(fake);
+    expect(fake.temps).toEqual([join(TEMP, "notcho-fixtures-1")]);
+    const [temp] = fake.temps as [string];
+    ready(child);
+    await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(4));
+    expect(fake.err).toEqual([]);
+    expect([...fake.files.keys()].filter((file) => file.startsWith(`${installed}${sep}`) && file.includes(`${sep}dist${sep}`))).toEqual([]);
+    expect(fake.files.has(join(focus, "dist", "index.js"))).toBe(true);
+    const alert = FIXTURES[1] as string;
+    expect(JSON.parse(fake.files.get(join(builtIn(temp, alert), "notcho.json")) as string).id).toBe("dev.notcho.fixture.alert");
+    expect(bundles(child)).toEqual([focus, ...FIXTURES].map((project) => `export default {}; // ${project}`));
+    expect(fake.removed).toEqual([]);
+
+    expect(await stop(fake, running, child)).toBe(EXIT.ok);
+    expect(fake.removed).toEqual([temp]);
+    expect([...fake.files.keys()].filter((file) => file.startsWith(`${temp}${sep}`))).toEqual([]);
+  });
+
+  it("gives two runs at once their own fixture folders, so one ending leaves the other's alone", async () => {
+    const fake = setup({ readOnly: installed });
+    addFixtures(fake);
+    const one = start(fake, [], ["--fixtures"]);
+    const first = await host(fake);
+    const two = start(fake, [], ["--fixtures"]);
+    const second = await host(fake, 1);
+    const [mine, theirs] = fake.temps as [string, string];
+    expect(mine).not.toBe(theirs);
+
+    // The first run ends on its own (its dev host isn't found); the second keeps its builds.
+    first.exit(127);
+    expect(await one).toBe(EXIT.failure);
+    expect(fake.removed).toEqual([mine]);
+    for (const fixture of FIXTURES) expect(fake.files.has(join(builtIn(theirs, fixture), "index.js"))).toBe(true);
+    ready(second);
+    await vi.waitFor(() => expect(loadsOf(second)).toHaveLength(3));
+    expect(await stop(fake, two, second)).toBe(EXIT.ok);
+    expect(fake.removed).toEqual([mine, theirs]);
   });
 
   it("finds the simulator UI and the dev host from the environment, else the bundled UI and the PATH", async () => {

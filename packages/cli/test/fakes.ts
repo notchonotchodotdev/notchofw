@@ -1,4 +1,4 @@
-import { relative, sep } from "node:path";
+import { join, relative, sep } from "node:path";
 import type { EntryKind, Ports, Process, RunResult } from "../src/ports.ts";
 
 export type Run = { command: string; args: string[]; cwd: string; env?: Record<string, string> };
@@ -36,6 +36,9 @@ export class FakeProcess implements Process {
   }
 }
 
+/** The fake temporary folder `makeTempDir` makes folders in; it has a space, as Windows user folders may. */
+export const TEMP = join("/", "var", "my temp");
+
 /**
  * In-memory Ports for tests: files (text or bytes; folders are implied by the paths), scripted
  * programs and captured output. A path in `kinds` is listed as that kind instead of a file.
@@ -68,6 +71,8 @@ export function fakePorts(
   const out: string[] = [];
   const err: string[] = [];
   const runs: Run[] = [];
+  const temps: string[] = [];
+  const removed: string[] = [];
   const ports: Ports = {
     cwd: init.cwd ?? "/work/plugin",
     version: init.version ?? "1.2.3",
@@ -83,6 +88,15 @@ export function fakePorts(
       return typeof data === "string" ? new TextEncoder().encode(data) : data;
     },
     writeBytes: (path, data) => void files.set(path, data),
+    makeTempDir(prefix) {
+      const dir = join(TEMP, `${prefix}${temps.length + 1}`);
+      temps.push(dir);
+      return dir;
+    },
+    remove(path) {
+      removed.push(path);
+      for (const file of [...files.keys()]) if (file === path || file.startsWith(`${path}${sep}`)) files.delete(file);
+    },
     list(dir) {
       const entries = new Map<string, EntryKind>();
       for (const path of [...files.keys(), ...Object.keys(init.kinds ?? {})]) {
@@ -134,5 +148,5 @@ export function fakePorts(
       timer.fire();
     }
   };
-  return { ports, files, out, err, runs, execs, processes, watchers, timers, tick, interrupt };
+  return { ports, files, out, err, runs, execs, processes, watchers, timers, tick, interrupt, temps, removed };
 }
