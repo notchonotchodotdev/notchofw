@@ -914,7 +914,15 @@ pub struct TextProps {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub weight: TextWeight,
+    /// Digits of one width, so a number that changes doesn't shift the text around it.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub tabular_digits: bool,
 }
+}
+
+const fn yes() -> bool {
+    true
 }
 
 props! {
@@ -931,6 +939,20 @@ pub struct DateTextProps {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub counts_down: bool,
+    /// `Text`'s `style`; named apart from `style`, which says what the date shows.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub text_style: TextStyle,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub weight: TextWeight,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub color: Option<Color>,
+    /// Digits of one width, so a ticking time doesn't jitter; on unless set to `false`.
+    #[serde(default = "yes")]
+    #[ts(optional = nullable)]
+    pub tabular_digits: bool,
 }
 }
 

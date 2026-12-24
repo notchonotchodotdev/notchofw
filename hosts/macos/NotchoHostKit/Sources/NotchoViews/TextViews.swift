@@ -17,8 +17,7 @@ struct TextView: View {
 
     var body: some View {
         Text(string)
-            .font(text.style.font.weight(text.weight.font))
-            .foregroundStyle(text.color.map(Color.init) ?? .primary)
+            .textStyle(text.style, text.weight, text.color, tabularDigits: text.tabularDigits)
             .lineLimit(text.lines)
     }
 
@@ -40,7 +39,7 @@ struct DateTextView: View {
 
     var body: some View {
         Text(formatter.string(text, now: fixedNow ?? now))
-            .monospacedDigit()
+            .textStyle(text.textStyle, text.weight, text.color, tabularDigits: text.tabularDigits)
             .task(id: text) {
                 now = Date()
                 while let wait = text.untilNextTick(at: now) {
@@ -50,6 +49,16 @@ struct DateTextView: View {
             }
             .onReceive(NotificationCenter.default.publisher(for: .NSSystemClockDidChange)) { _ in now = Date() }
             .onReceive(NotificationCenter.default.publisher(for: .NSSystemTimeZoneDidChange)) { _ in now = Date() }
+    }
+}
+
+extension Text {
+    /// The text props `Text` and `DateText` share (spec §10.5).
+    fileprivate func textStyle(
+        _ style: Component.Text.Style, _ weight: Component.Text.Weight, _ color: NotchColor?, tabularDigits: Bool
+    ) -> Text {
+        let text = font(style.font.weight(weight.font)).foregroundStyle(color.map(Color.init) ?? .primary)
+        return tabularDigits ? text.monospacedDigit() : text
     }
 }
 

@@ -1,5 +1,5 @@
 import type { TimerPort } from "../client.ts";
-import type { Node, OverlayAlign, UiValue } from "../protocol.ts";
+import type { Color, Node, OverlayAlign, TextStyle, TextWeight, UiValue } from "../protocol.ts";
 import { dateText, formatText, type Locale } from "./format.ts";
 import { glyph } from "./icons.ts";
 import { applyLayout, attribute, color, px } from "./layout.ts";
@@ -72,6 +72,20 @@ function sent(el: HTMLElement, ctx: Context, name: string, value: UiValue) {
   if (ctx.emit(el, name, value)) lastEvent.set(el, ctx.revision);
 }
 
+/** The text props `Text` and `DateText` share (§10.5). */
+function textStyle(
+  el: HTMLElement,
+  style: TextStyle | undefined,
+  weight: TextWeight | undefined,
+  tint: Color | undefined,
+  tabular: boolean,
+) {
+  el.className = `text-${style ?? "body"}`;
+  el.style.fontWeight = WEIGHT[weight ?? "regular"];
+  el.style.color = color(tint);
+  el.style.fontVariantNumeric = tabular ? "tabular-nums" : "";
+}
+
 function icon(ctx: Context, name: string) {
   const span = ctx.document.createElement("span");
   span.dataset.icon = name;
@@ -123,11 +137,9 @@ export const components: Record<ComponentType, Entry> = {
   Text: {
     create: element("span"),
     update(el, node, ctx) {
-      const { value, format, style, weight, lines } = props<"Text">(node);
+      const { value, format, style, weight, lines, tabularDigits } = props<"Text">(node);
       el.textContent = format ? formatText(format, ctx.locale) : (value ?? "");
-      el.className = `text-${style ?? "body"}`;
-      el.style.fontWeight = WEIGHT[weight ?? "regular"];
-      el.style.color = color(props<"Text">(node).color);
+      textStyle(el, style, weight, props<"Text">(node).color, tabularDigits ?? false);
       // The stylesheet clamps `[data-lines]` to `--lines` lines.
       attribute(el, "data-lines", lines === undefined ? undefined : "");
       el.style.setProperty("--lines", lines === undefined ? "" : String(lines));
@@ -136,7 +148,9 @@ export const components: Record<ComponentType, Entry> = {
   DateText: {
     create: element("span"),
     update(el, node, ctx) {
-      el.textContent = dateText(props<"DateText">(node), ctx.now(), ctx.locale);
+      const date = props<"DateText">(node);
+      el.textContent = dateText(date, ctx.now(), ctx.locale);
+      textStyle(el, date.textStyle, date.weight, date.color, date.tabularDigits ?? true);
     },
   },
   Icon: {

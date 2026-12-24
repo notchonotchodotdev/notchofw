@@ -172,6 +172,37 @@ describe("Renderer: components", () => {
     expect(el.hasAttribute("data-lines")).toBe(false);
   });
 
+  it("Text may ask for tabular digits, proportional by default", () => {
+    const { one, draw } = setup();
+    draw(text("12:00", { tabularDigits: true }));
+    const el = one('[data-type="Text"]');
+    expect(el.style.fontVariantNumeric).toBe("tabular-nums");
+    draw(text("12:00"));
+    expect(el.style.fontVariantNumeric).toBe("");
+  });
+
+  it("DateText takes Text's style, weight and colour, with tabular digits unless turned off", () => {
+    const { one, draw } = setup();
+    draw({ type: "DateText", props: { style: "clock" } } as Node);
+    const el = one('[data-type="DateText"]');
+    expect([el.className, el.style.fontWeight, el.style.color, el.style.fontVariantNumeric]).toEqual([
+      "text-body",
+      "400",
+      "",
+      "tabular-nums",
+    ]);
+    draw({
+      type: "DateText",
+      props: { style: "timer", date: 0, textStyle: "largeTitle", weight: "semibold", color: "#6EE7A0", tabularDigits: false },
+    } as Node);
+    expect([el.className, el.style.fontWeight, el.style.color, el.style.fontVariantNumeric]).toEqual([
+      "text-largeTitle",
+      "600",
+      "#6EE7A0",
+      "",
+    ]);
+  });
+
   it("a Text with neither value nor format shows nothing", () => {
     const { one, draw } = setup();
     draw({ type: "Text", props: {} } as Node);

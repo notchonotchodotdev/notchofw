@@ -530,5 +530,55 @@
         "justify": "start"
       }
     }
+  },
+  {
+    "name": "text-styled-digits",
+    "slot": "expanded",
+    "tree": {
+      "type": "Stack",
+      "props": {
+        "spacing": 4
+      },
+      "children": [
+        {
+          "type": "DateText",
+          "props": {
+            "style": "timer",
+            "date": 46796000,
+            "countsDown": true,
+            "textStyle": "largeTitle",
+            "weight": "semibold",
+            "color": "#6EE7A0"
+          }
+        },
+        {
+          "type": "Text",
+          "props": {
+            "value": "11:11",
+            "style": "title",
+            "color": "#FFB547",
+            "tabularDigits": true
+          }
+        },
+        {
+          "type": "DateText",
+          "props": {
+            "style": "clock",
+            "textStyle": "caption",
+            "color": "secondary",
+            "tabularDigits": false
+          }
+        }
+      ]
+    },
+    "expect": {
+      "structure": "Stack(DateText,Text,DateText)",
+      "stack": {
+        "direction": "column",
+        "spacing": 4,
+        "align": "start",
+        "justify": "start"
+      }
+    }
   }
 ]

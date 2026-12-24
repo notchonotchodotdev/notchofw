@@ -1152,3 +1152,93 @@ fn a_tint_round_trips_and_is_left_out_when_absent() {
     let wire = serde_json::to_value(parse("Button", json!({ "label": "x" }))).unwrap();
     assert!(wire["props"].get("color").is_none());
 }
+
+// ---- Text styling for DateText, tabular digits (T-1713) -----------------------------------------
+
+#[test]
+fn date_text_takes_texts_style_weight_and_colour() {
+    let Component::DateText(d) = parse(
+        "DateText",
+        json!({ "style": "timer", "date": 0, "textStyle": "largeTitle", "weight": "semibold", "color": "#6EE7A0", "tabularDigits": false }),
+    ) else {
+        unreachable!()
+    };
+    assert_eq!(
+        (d.text_style, d.weight, d.color, d.tabular_digits),
+        (
+            TextStyle::LargeTitle,
+            TextWeight::Semibold,
+            Some(Color::Hex("#6EE7A0".into())),
+            false
+        )
+    );
+}
+
+#[test]
+fn date_text_defaults_to_body_regular_primary_and_tabular_digits() {
+    let Component::DateText(d) = parse("DateText", json!({ "style": "clock" })) else {
+        unreachable!()
+    };
+    // Tabular by default: a ticking time shouldn't jitter as its digits change.
+    assert_eq!(
+        (d.text_style, d.weight, d.color, d.tabular_digits),
+        (TextStyle::Body, TextWeight::Regular, None, true)
+    );
+}
+
+#[test]
+fn text_may_ask_for_tabular_digits() {
+    let Component::Text(t) = parse("Text", json!({ "value": "12:00" })) else {
+        unreachable!()
+    };
+    assert!(!t.tabular_digits, "proportional by default");
+    let Component::Text(t) = parse("Text", json!({ "value": "12:00", "tabularDigits": true }))
+    else {
+        unreachable!()
+    };
+    assert!(t.tabular_digits);
+}
+
+#[test]
+fn date_text_styling_is_checked() {
+    let date = |extra: Value| {
+        let mut props = json!({ "style": "clock" });
+        props
+            .as_object_mut()
+            .unwrap()
+            .extend(extra.as_object().unwrap().clone());
+        props
+    };
+    for (extra, prop) in [
+        (json!({ "textStyle": "display" }), "textStyle"),
+        (json!({ "weight": "black" }), "weight"),
+        (json!({ "color": "fff" }), "color"),
+        (json!({ "tabularDigits": "yes" }), "tabularDigits"),
+    ] {
+        let e = rejects("DateText", date(extra.clone()));
+        assert!(e.starts_with(&format!("DateText.{prop}")), "{extra}: {e}");
+    }
+    let e = rejects("Text", json!({ "value": "x", "tabularDigits": 1 }));
+    assert!(e.starts_with("Text.tabularDigits"), "{e}");
+}
+
+#[test]
+fn date_text_styling_round_trips() {
+    for (kind, props) in [
+        (
+            "DateText",
+            json!({ "style": "timer", "date": 9, "textStyle": "title", "weight": "bold", "color": "red", "tabularDigits": false }),
+        ),
+        ("Text", json!({ "value": "1", "tabularDigits": true })),
+    ] {
+        let c = parse(kind, props);
+        let wire = serde_json::to_value(&c).unwrap();
+        assert_eq!(
+            Component::parse(kind, wire["props"].clone())
+                .unwrap()
+                .component,
+            c,
+            "{kind}"
+        );
+    }
+}

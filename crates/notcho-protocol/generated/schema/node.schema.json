@@ -408,6 +408,16 @@
           "type": "boolean",
           "default": false
         },
+        "color": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "countsDown": {
           "type": "boolean",
           "default": false
@@ -459,6 +469,20 @@
         },
         "style": {
           "$ref": "#/$defs/DateStyle"
+        },
+        "tabularDigits": {
+          "description": "Digits of one width, so a ticking time doesn't jitter; on unless set to `false`.",
+          "type": "boolean",
+          "default": true
+        },
+        "textStyle": {
+          "description": "`Text`'s `style`; named apart from `style`, which says what the date shows.",
+          "$ref": "#/$defs/TextStyle",
+          "default": "body"
+        },
+        "weight": {
+          "$ref": "#/$defs/TextWeight",
+          "default": "regular"
         },
         "width": {
           "type": [
@@ -1588,6 +1612,11 @@
         "style": {
           "$ref": "#/$defs/TextStyle",
           "default": "body"
+        },
+        "tabularDigits": {
+          "description": "Digits of one width, so a number that changes doesn't shift the text around it.",
+          "type": "boolean",
+          "default": false
         },
         "value": {
           "description": "The text; a `Text` has a `value` or a `format`, not both.",

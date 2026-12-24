@@ -116,14 +116,15 @@ Give each child of a list a `key`, so it keeps its state when the list changes.
 
 Shows text. Give it exactly one of: string children, a `value`, or a `format`.
 
-| Prop     | Values                                                                                                     | Default   |
-| -------- | ---------------------------------------------------------------------------------------------------------- | --------- |
-| `value`  | a string                                                                                                   |           |
-| `format` | from `format.number`, `format.date` or `format.relative` ([SDK](sdk.md#format))                            |           |
-| `style`  | `"largeTitle"`, `"title"`, `"headline"`, `"body"`, `"callout"`, `"subheadline"`, `"footnote"`, `"caption"` | `body`    |
-| `weight` | `"regular"`, `"medium"`, `"semibold"`, `"bold"`                                                            | `regular` |
-| `color`  | a colour                                                                                                   |           |
-| `lines`  | a whole number ≥ 1                                                                                         | no limit  |
+| Prop            | Values                                                                                                     | Default   |
+| --------------- | ---------------------------------------------------------------------------------------------------------- | --------- |
+| `value`         | a string                                                                                                   |           |
+| `format`        | from `format.number`, `format.date` or `format.relative` ([SDK](sdk.md#format))                            |           |
+| `style`         | `"largeTitle"`, `"title"`, `"headline"`, `"body"`, `"callout"`, `"subheadline"`, `"footnote"`, `"caption"` | `body`    |
+| `weight`        | `"regular"`, `"medium"`, `"semibold"`, `"bold"`                                                            | `regular` |
+| `color`         | a colour                                                                                                   |           |
+| `lines`         | a whole number ≥ 1                                                                                         | no limit  |
+| `tabularDigits` | `true` draws every digit the same width, so a changing number doesn't shift                                | `false`   |
 
 Numbers aren't text: `<Text>{count}</Text>` is an error. Write `{String(count)}`, or use a `format` to show it in the user's locale.
 
@@ -139,21 +140,29 @@ export const Battery = ({ level }: { level: number }) => (
 
 A date or time the host keeps up to date, with no re-render from the plugin.
 
-| Prop         | Values                                                     | Default |
-| ------------ | ---------------------------------------------------------- | ------- |
-| `style`      | **required**: `"clock"`, `"time"`, `"timer"`, `"relative"` |         |
-| `date`       | epoch ms; not needed for `clock`                           |         |
-| `countsDown` | `true` stops a `timer` at zero                             | `false` |
+| Prop            | Values                                                     | Default   |
+| --------------- | ---------------------------------------------------------- | --------- |
+| `style`         | **required**: `"clock"`, `"time"`, `"timer"`, `"relative"` |           |
+| `date`          | epoch ms; not needed for `clock`                           |           |
+| `countsDown`    | `true` stops a `timer` at zero                             | `false`   |
+| `textStyle`     | `Text`'s `style` values                                    | `body`    |
+| `weight`        | `Text`'s `weight` values                                   | `regular` |
+| `color`         | a colour                                                   |           |
+| `tabularDigits` | `false` lets digits take their own widths                  | `true`    |
 
 - `clock` shows the current time.
 - `time` shows `date`'s time of day.
 - `timer` counts to or from `date`.
 - `relative` shows "in 5 min" or "3 min ago".
 
+It is styled as `Text` is, with `textStyle` in place of `style` (which says what the date shows). Its digits are tabular unless `tabularDigits` is `false`, so a ticking time doesn't jitter.
+
 ```tsx
 import { DateText } from "@notcho/sdk";
 
-export const Countdown = ({ endsAt }: { endsAt: number }) => <DateText date={endsAt} style="timer" countsDown />;
+export const Countdown = ({ endsAt }: { endsAt: number }) => (
+  <DateText date={endsAt} style="timer" countsDown textStyle="largeTitle" weight="semibold" color="orange" />
+);
 ```
 
 ### `Icon`

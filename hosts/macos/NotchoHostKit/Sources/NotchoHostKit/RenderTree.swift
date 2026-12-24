@@ -259,9 +259,16 @@ public enum Component: Sendable, Equatable {
         /// `nil`: no limit.
         public var lines: Int?
         public var weight = Weight.regular
+        /// Digits of one width.
+        public var tabularDigits = false
 
-        public init(content: Content, style: Style = .body, color: NotchColor? = nil, lines: Int? = nil, weight: Weight = .regular) {
-            (self.content, self.style, self.color, self.lines, self.weight) = (content, style, color, lines, weight)
+        public init(
+            content: Content, style: Style = .body, color: NotchColor? = nil, lines: Int? = nil, weight: Weight = .regular,
+            tabularDigits: Bool = false
+        ) {
+            (self.content, self.style, self.color, self.lines, self.weight, self.tabularDigits) = (
+                content, style, color, lines, weight, tabularDigits
+            )
         }
 
         public init(from decoder: any Decoder) throws {
@@ -275,10 +282,11 @@ public enum Component: Sendable, Equatable {
             color = try props.decodeIfPresent(String.self, forKey: .color).map(NotchColor.init)
             lines = try props.decodeIfPresent(Int.self, forKey: .lines)
             weight = try props.decodeIfPresent(Weight.self, forKey: .weight) ?? weight
+            tabularDigits = try props.decodeIfPresent(Bool.self, forKey: .tabularDigits) ?? tabularDigits
         }
 
         private enum Keys: String, CodingKey {
-            case value, format, style, color, lines, weight
+            case value, format, style, color, lines, weight, tabularDigits
         }
     }
 
@@ -382,20 +390,34 @@ public enum Component: Sendable, Equatable {
         public var date: Double?
         public var style: Style
         public var countsDown: Bool
+        /// `Text`'s style, weight and colour (`nil`: the primary colour).
+        public var textStyle: Text.Style
+        public var weight: Text.Weight
+        public var color: NotchColor?
+        /// Digits of one width, so a ticking time doesn't jitter.
+        public var tabularDigits: Bool
 
-        public init(date: Double? = nil, style: Style, countsDown: Bool = false) {
+        public init(
+            date: Double? = nil, style: Style, countsDown: Bool = false, textStyle: Text.Style = .body, weight: Text.Weight = .regular,
+            color: NotchColor? = nil, tabularDigits: Bool = true
+        ) {
             (self.date, self.style, self.countsDown) = (date, style, countsDown)
+            (self.textStyle, self.weight, self.color, self.tabularDigits) = (textStyle, weight, color, tabularDigits)
         }
 
         public init(from decoder: any Decoder) throws {
             let props = try decoder.container(keyedBy: Keys.self)
             self.init(
                 date: try props.decodeIfPresent(Double.self, forKey: .date), style: try props.decode(Style.self, forKey: .style),
-                countsDown: try props.decodeIfPresent(Bool.self, forKey: .countsDown) ?? false)
+                countsDown: try props.decodeIfPresent(Bool.self, forKey: .countsDown) ?? false,
+                textStyle: try props.decodeIfPresent(Text.Style.self, forKey: .textStyle) ?? .body,
+                weight: try props.decodeIfPresent(Text.Weight.self, forKey: .weight) ?? .regular,
+                color: try props.decodeIfPresent(String.self, forKey: .color).map(NotchColor.init),
+                tabularDigits: try props.decodeIfPresent(Bool.self, forKey: .tabularDigits) ?? true)
         }
 
         private enum Keys: String, CodingKey {
-            case date, style, countsDown
+            case date, style, countsDown, textStyle, weight, color, tabularDigits
         }
     }
 

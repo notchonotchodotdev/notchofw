@@ -178,6 +178,10 @@ export type TextProps = {
  */
 value?: string, format?: TextFormat, style?: TextStyle, color?: Color, lines?: number, weight?: TextWeight, 
 /**
+ * Digits of one width, so a number that changes doesn't shift the text around it.
+ */
+tabularDigits?: boolean, 
+/**
  * Space between the edges and the content, in points.
  */
 padding?: number, width?: number, height?: number, minWidth?: number, maxWidth?: number, 
@@ -191,6 +195,14 @@ export type DateTextProps = {
  * Epoch milliseconds within ±8.64e15; required by every style except `clock`.
  */
 date?: number, style: DateStyle, countsDown?: boolean, 
+/**
+ * `Text`'s `style`; named apart from `style`, which says what the date shows.
+ */
+textStyle?: TextStyle, weight?: TextWeight, color?: Color, 
+/**
+ * Digits of one width, so a ticking time doesn't jitter; on unless set to `false`.
+ */
+tabularDigits?: boolean, 
 /**
  * Space between the edges and the content, in points.
  */

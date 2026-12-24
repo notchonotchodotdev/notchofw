@@ -463,7 +463,7 @@ fn a_tab_that_attaches_gets_each_displays_latest_state_and_each_plugins_folded_t
     link.render(slots(render(4), &[(leading, Some("hi")), (expanded, None)]));
     link.render(slots(render(5), &[(expanded, Some("hi"))]));
     link.render(of("q", slots(render(6), &[(leading, None)])));
-    let props = json!({ "value": "hi", "style": "body", "weight": "regular", "accessibilityHidden": false });
+    let props = json!({ "value": "hi", "style": "body", "weight": "regular", "tabularDigits": false, "accessibilityHidden": false });
     let text = json!({ "type": "Text", "props": props });
     assert_eq!(
         picture(&link),

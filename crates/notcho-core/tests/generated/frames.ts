@@ -34,6 +34,7 @@ export const render: RenderFrame = {
           "props": {
             "accessibilityHidden": false,
             "style": "body",
+            "tabularDigits": false,
             "value": "2 clicks",
             "weight": "regular"
           },

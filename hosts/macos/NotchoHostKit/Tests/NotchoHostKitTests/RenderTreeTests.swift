@@ -50,8 +50,8 @@ func aFrameThatDoesNotParseIsDropped(json: String) {
     let defaults: [(String, String, Component)] = [
         ("Stack", "", .stack(.init())), ("Overlay", "", .overlay(.init())), ("Spacer", "", .spacer(.init())),
         ("Divider", "", .divider), ("List", "", .list),
-        ("Text", #""value":"Hi""#, .text(.init(content: .value("Hi")))),
-        ("DateText", #""style":"clock""#, .dateText(.init(style: .clock))),
+        ("Text", #""value":"Hi""#, .text(.init(content: .value("Hi"), tabularDigits: false))),
+        ("DateText", #""style":"clock""#, .dateText(.init(style: .clock, textStyle: .body, weight: .regular, tabularDigits: true))),
         ("Icon", #""name":"play""#, .icon(.init(symbol: "play.fill"))),
         ("Image", #""src":"assets/a.png""#, .image(.init(src: "assets/a.png"))),
         ("Button", "", .button(.init())),
@@ -74,15 +74,19 @@ func aFrameThatDoesNotParseIsDropped(json: String) {
         ("Overlay", #""align":"bottomEnd""#, .overlay(.init(align: .bottomEnd))),
         ("Spacer", #""minLength":8"#, .spacer(.init(minLength: 8))),
         (
-            "Text", ##""value":"Hi","style":"caption","color":"#FF000080","lines":2,"weight":"bold""##,
+            "Text", ##""value":"Hi","style":"caption","color":"#FF000080","lines":2,"weight":"bold","tabularDigits":true"##,
             .text(
                 .init(
                     content: .value("Hi"), style: .caption, color: .rgba(red: 1, green: 0, blue: 0, alpha: 128.0 / 255), lines: 2,
-                    weight: .bold))
+                    weight: .bold, tabularDigits: true))
         ),
         (
-            "DateText", #""date":1000,"style":"timer","countsDown":true"#,
-            .dateText(.init(date: 1000, style: .timer, countsDown: true))
+            "DateText",
+            #""date":1000,"style":"timer","countsDown":true,"textStyle":"largeTitle","weight":"semibold","color":"mint","tabularDigits":false"#,
+            .dateText(
+                .init(
+                    date: 1000, style: .timer, countsDown: true, textStyle: .largeTitle, weight: .semibold, color: .named("mint"),
+                    tabularDigits: false))
         ),
         ("Icon", #""name":"pause","size":24,"color":"accent""#, .icon(.init(symbol: "pause.fill", size: 24, color: .named("accent")))),
         (
