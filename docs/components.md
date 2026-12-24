@@ -1,0 +1,301 @@
+# Components
+
+A plugin draws with 15 built-in components. Import them from `@notcho/sdk` and use them in JSX. The host draws each one with native controls. The design is in the [specification](../spec.md), §10.4–§10.6.
+
+Every prop is optional unless it says **required**. Defaults are listed. Units are points.
+
+## Which slot takes what
+
+The notch has three slots: `compact.leading` and `compact.trailing` beside the notch, and `expanded`, the panel it opens into. Interactive components and a few others are for `expanded` only:
+
+| Component                                                                                        | Slots    |
+| ------------------------------------------------------------------------------------------------ | -------- |
+| `Stack`, `Overlay`, `Spacer`, `Text`, `DateText`, `Icon`, `Image`, `ProgressBar`, `ProgressRing` | all      |
+| `Divider`, `Button`, `Toggle`, `Slider`, `TextField`, `List`                                     | expanded |
+
+A component in the wrong slot rejects the frame. The compact slots are at most the notch's height; anything taller is clipped.
+
+## Props every component takes
+
+| Prop                   | Value                                                                                |
+| ---------------------- | ------------------------------------------------------------------------------------ |
+| `padding`              | ≥ 0                                                                                  |
+| `width`, `height`      | ≥ 0 (above 0 on `Image`)                                                             |
+| `minWidth`, `maxWidth` | ≥ 0, with `minWidth` at most `maxWidth`                                              |
+| `grow`                 | ≥ 0. The component's share of its `Stack`'s free space. No effect outside a `Stack`. |
+| `accessibilityHidden`  | `true` hides it from VoiceOver.                                                      |
+
+Interactive components (`Button`, `Toggle`, `Slider`, `TextField`) also take `accessibilityLabel`.
+
+Only `Stack`, `Overlay` and `List` take children. There is no absolute positioning.
+
+## Colours
+
+A `color` is a name or a hex value. Names: `primary`, `secondary`, `tertiary`, `accent`, `red`, `orange`, `yellow`, `green`, `mint`, `teal`, `cyan`, `blue`, `indigo`, `purple`, `pink`, `brown`, `gray`, `white`, `black`. Hex: `#RGB`, `#RRGGBB` or `#RRGGBBAA`. The notch is always black and always dark.
+
+## Layout
+
+### `Stack`
+
+Lays its children out in a row or a column.
+
+| Prop        | Values                                                   | Default  |
+| ----------- | -------------------------------------------------------- | -------- |
+| `direction` | `"row"`, `"column"`                                      | `column` |
+| `spacing`   | ≥ 0                                                      | `0`      |
+| `align`     | `"start"`, `"center"`, `"end"`, `"stretch"` (cross axis) | `start`  |
+| `justify`   | `"start"`, `"center"`, `"end"`, `"between"` (main axis)  | `start`  |
+
+A `row` follows the system's layout direction, so it is mirrored in right-to-left languages.
+
+```tsx
+import { Icon, Stack, Text } from "@notcho/sdk";
+
+export const Row = () => (
+  <Stack direction="row" spacing={8} align="center">
+    <Icon name="music" />
+    <Text>Now playing</Text>
+  </Stack>
+);
+```
+
+### `Overlay`
+
+Stacks its children on top of each other, the first at the back.
+
+| Prop    | Values                                                                                                        | Default  |
+| ------- | ------------------------------------------------------------------------------------------------------------- | -------- |
+| `align` | `"topStart"`, `"top"`, `"topEnd"`, `"start"`, `"center"`, `"end"`, `"bottomStart"`, `"bottom"`, `"bottomEnd"` | `center` |
+
+Start and end follow the layout direction.
+
+```tsx
+import { Overlay, ProgressRing, Text } from "@notcho/sdk";
+
+export const Ring = () => (
+  <Overlay>
+    <ProgressRing value={0.6} size={40} />
+    <Text style="caption">60%</Text>
+  </Overlay>
+);
+```
+
+### `Spacer`
+
+Fills the free space in a `Stack`. `minLength` (≥ 0) is the least space it takes.
+
+### `Divider`
+
+A thin line between sections. Expanded only. No props of its own.
+
+### `List`
+
+A scrolling list of its children. Expanded only. No props of its own.
+
+```tsx
+import { Divider, List, Text } from "@notcho/sdk";
+
+const tasks = ["Write docs", "Ship 1.0"];
+
+export const Tasks = () => (
+  <List>
+    {tasks.map((task) => (
+      <Text key={task}>{task}</Text>
+    ))}
+    <Divider />
+    <Text color="secondary">{`${tasks.length} tasks`}</Text>
+  </List>
+);
+```
+
+Give each child of a list a `key`, so it keeps its state when the list changes.
+
+## Content
+
+### `Text`
+
+Shows text. Give it exactly one of: string children, a `value`, or a `format`.
+
+| Prop     | Values                                                                                                     | Default   |
+| -------- | ---------------------------------------------------------------------------------------------------------- | --------- |
+| `value`  | a string                                                                                                   |           |
+| `format` | from `format.number`, `format.date` or `format.relative` ([SDK](sdk.md#format))                            |           |
+| `style`  | `"largeTitle"`, `"title"`, `"headline"`, `"body"`, `"callout"`, `"subheadline"`, `"footnote"`, `"caption"` | `body`    |
+| `weight` | `"regular"`, `"medium"`, `"semibold"`, `"bold"`                                                            | `regular` |
+| `color`  | a colour                                                                                                   |           |
+| `lines`  | a whole number ≥ 1                                                                                         | no limit  |
+
+Numbers aren't text: `<Text>{count}</Text>` is an error. Write `{String(count)}`, or use a `format` to show it in the user's locale.
+
+```tsx
+import { format, Text } from "@notcho/sdk";
+
+export const Battery = ({ level }: { level: number }) => (
+  <Text style="headline" color={level < 0.2 ? "red" : "green"} format={format.number(level, { style: "percent" })} />
+);
+```
+
+### `DateText`
+
+A date or time the host keeps up to date, with no re-render from the plugin.
+
+| Prop         | Values                                                     | Default |
+| ------------ | ---------------------------------------------------------- | ------- |
+| `style`      | **required**: `"clock"`, `"time"`, `"timer"`, `"relative"` |         |
+| `date`       | epoch ms; not needed for `clock`                           |         |
+| `countsDown` | `true` stops a `timer` at zero                             | `false` |
+
+- `clock` shows the current time.
+- `time` shows `date`'s time of day.
+- `timer` counts to or from `date`.
+- `relative` shows "in 5 min" or "3 min ago".
+
+```tsx
+import { DateText } from "@notcho/sdk";
+
+export const Countdown = ({ endsAt }: { endsAt: number }) => <DateText date={endsAt} style="timer" countsDown />;
+```
+
+### `Icon`
+
+| Prop    | Values                     | Default |
+| ------- | -------------------------- | ------- |
+| `name`  | **required**: an icon name |         |
+| `size`  | > 0                        | `16`    |
+| `color` | a colour                   |         |
+
+About 100 kebab-case names, such as `play`, `pause`, `timer`, `bell`, `sun`, `cloud-rain`, `battery-charging` and `check`. The `IconName` type lists them all, so an unknown name fails to compile. Each is an SF Symbol on macOS and a [Lucide](https://lucide.dev) icon in the simulator; the mapping is in [`icons.json`](https://github.com/notchonotchodotdev/notchofw/blob/main/crates/notcho-protocol/generated/icons.json).
+
+### `Image`
+
+| Prop              | Values                                          | Default        |
+| ----------------- | ----------------------------------------------- | -------------- |
+| `src`             | **required**: a package path or an `https:` URL |                |
+| `width`, `height` | > 0                                             | intrinsic size |
+| `fit`             | `"contain"`, `"cover"`                          | `contain`      |
+| `radius`          | ≥ 0                                             | `0`            |
+
+- A package path points into your project's `assets/` folder, such as `assets/logo.png`. No `..` and no absolute paths. It needs no permission.
+- An `https:` URL needs the `network` permission and its host in `network.hosts`. The host fetches it, not the renderer.
+- PNG, JPEG, GIF (first frame) and WebP. No SVG. At most 4096 × 4096 px.
+- While an image loads, or if it fails, a placeholder shows.
+
+```tsx
+import { Image } from "@notcho/sdk";
+
+export const Cover = () => <Image src="assets/cover.png" width={48} height={48} fit="cover" radius={8} />;
+```
+
+### `ProgressBar`
+
+| Prop    | Values                              | Default       |
+| ------- | ----------------------------------- | ------------- |
+| `value` | 0–1; leave it out for indeterminate | indeterminate |
+| `color` | a colour                            |               |
+
+### `ProgressRing`
+
+| Prop        | Values                              | Default       |
+| ----------- | ----------------------------------- | ------------- |
+| `value`     | 0–1; leave it out for indeterminate | indeterminate |
+| `size`      | > 0                                 | `20`          |
+| `lineWidth` | > 0                                 | `3`           |
+| `color`     | a colour                            |               |
+
+```tsx
+import { ProgressBar, ProgressRing, Stack } from "@notcho/sdk";
+
+export const Download = ({ done }: { done: number }) => (
+  <Stack direction="row" spacing={8} align="center">
+    <ProgressRing value={done} color="blue" />
+    <ProgressBar value={done} grow={1} />
+  </Stack>
+);
+```
+
+## Controls
+
+Controls are expanded only. Their handlers run with a 1 s user-gesture window, so a press can read the clipboard or open a link. Inputs are controlled: pass the current `value` and update it in `onChange`. While the user is dragging or typing, the host keeps its own value, so a slow render doesn't fight the user.
+
+### `Button`
+
+| Prop                 | Values                                                 | Default     |
+| -------------------- | ------------------------------------------------------ | ----------- |
+| `label`              | a string                                               |             |
+| `icon`               | an icon name                                           |             |
+| `variant`            | `"primary"`, `"secondary"`, `"plain"`, `"destructive"` | `secondary` |
+| `onPress`            | `() => void`                                           |             |
+| `accessibilityLabel` | **required** when the button has an icon and no label  |             |
+
+A button needs a `label`, an `icon`, or both. The types enforce both rules.
+
+```tsx
+import { Button, Stack } from "@notcho/sdk";
+
+export const Player = ({ playing, toggle }: { playing: boolean; toggle: () => void }) => (
+  <Stack direction="row" spacing={8}>
+    <Button icon={playing ? "pause" : "play"} accessibilityLabel={playing ? "Pause" : "Play"} onPress={toggle} />
+    <Button label="Skip" variant="plain" onPress={() => {}} />
+  </Stack>
+);
+```
+
+### `Toggle`
+
+| Prop       | Values                        |
+| ---------- | ----------------------------- |
+| `value`    | **required**: `true`, `false` |
+| `label`    | **required**: a string        |
+| `onChange` | `(value: boolean) => void`    |
+
+The switch flips at once, then follows your next render.
+
+### `Slider`
+
+| Prop       | Values                                                              |
+| ---------- | ------------------------------------------------------------------- |
+| `value`    | **required**: within `min`…`max`                                    |
+| `min`      | **required**: below `max`                                           |
+| `max`      | **required**                                                        |
+| `step`     | > 0; continuous when left out                                       |
+| `onChange` | `(value: number) => void`, at most 30 times a second while dragging |
+| `onCommit` | `(value: number) => void`, once at the end of a drag                |
+
+```tsx
+import { Slider, Stack, Toggle, useState } from "@notcho/sdk";
+
+export function Volume() {
+  const [volume, setVolume] = useState(0.5);
+  const [muted, setMuted] = useState(false);
+  return (
+    <Stack spacing={8}>
+      <Slider value={volume} min={0} max={1} step={0.05} accessibilityLabel="Volume" onChange={setVolume} />
+      <Toggle value={muted} label="Mute" onChange={setMuted} />
+    </Stack>
+  );
+}
+```
+
+### `TextField`
+
+| Prop          | Values                               |
+| ------------- | ------------------------------------ |
+| `value`       | **required**: a string               |
+| `placeholder` | a string                             |
+| `onChange`    | `(value: string) => void`            |
+| `onSubmit`    | `(value: string) => void`, on Return |
+
+`onChange` doesn't fire while an input method is composing (Japanese, Chinese, …), only once the text is entered.
+
+```tsx
+import { TextField, useState } from "@notcho/sdk";
+
+export function Note() {
+  const [text, setText] = useState("");
+  return <TextField value={text} placeholder="Quick note" accessibilityLabel="Note" onChange={setText} onSubmit={() => setText("")} />;
+}
+```
+
+## When a tree is refused
+
+The core checks every frame before drawing it. An invalid value (wrong type, out of range, `NaN`), a component in the wrong slot, children on a component that takes none, or a frame over the [limits](sdk.md#limits) rejects the frame: the plugin's log gets the error with the node's path (`expanded > Stack[0] > Button[2].label`), and the last good frame stays. An unknown component or prop, from a newer SDK, is dropped with a warning.

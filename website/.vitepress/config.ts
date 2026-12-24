@@ -7,6 +7,7 @@ const repo = "https://github.com/notchonotchodotdev/notchofw";
 const guides = [
   { text: "Getting started", link: "/docs/getting-started" },
   { text: "SDK", link: "/docs/sdk" },
+  { text: "Components", link: "/docs/components" },
 ];
 
 const github = { theme: "alt", text: "View on GitHub", link: repo };
