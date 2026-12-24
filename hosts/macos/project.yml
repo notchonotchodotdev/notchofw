@@ -60,6 +60,8 @@ targets:
         # A menu bar app: no Dock icon, no main menu (spec §15.6).
         INFOPLIST_KEY_LSUIElement: true
         INFOPLIST_KEY_CFBundleDisplayName: notcho
+        # The app icon (assets/brand/app-icon-1024.png at every macOS size), in NotchoHost/Assets.xcassets.
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         # UI text is in NotchoHost/Localizable.xcstrings (spec §15.6): the compiler lists what SwiftUI and
         # `String(localized:)` look up, so Xcode keeps the catalog in step.
         SWIFT_EMIT_LOC_STRINGS: true
