@@ -94,9 +94,7 @@ public final class PrompterPort: PermissionPrompter, Sendable {
 
     @MainActor
     public init(core: CoreLink, sheets: any PermissionSheets) {
-        prompts = PermissionPrompts(sheets: sheets) { id, granted in
-            core.send(HostEvents.permissionDecision(requestId: id, granted: granted))
-        }
+        prompts = PermissionPrompts(sheets: sheets) { core.send($0) }
     }
 
     public func prompt(request: PermissionPrompt) {

@@ -172,7 +172,7 @@ describe("Page", () => {
     click(dialogs()[0]?.querySelector('[data-answer="deny"]'));
     expect(sent).toEqual([
       { type: "permissionDecision", value: { requestId: 3, granted: ["network", "storage"] } },
-      { type: "permissionDecision", value: { requestId: 4, granted: [] } },
+      { type: "permissionCancelled", value: { requestId: 4 } },
     ]);
     expect(dialogs()).toHaveLength(0);
     expect(store.state.prompts).toEqual([]);

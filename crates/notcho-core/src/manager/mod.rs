@@ -13,6 +13,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use notcho_protocol::bridge::{LoadInfo, Platform, PluginIdentity};
+use notcho_protocol::event::RequestId;
 use notcho_protocol::geometry::DisplayInfo;
 use notcho_protocol::manifest::Manifest;
 use notcho_protocol::permission::{Permission, PermissionDecision};
@@ -276,6 +277,19 @@ impl Manager {
         };
         let effects = self.settle(effects, permissions, timers);
         Ok((installed, effects))
+    }
+
+    /// Cancels the install whose prompt the user declined (see [`Installer::decline`]).
+    pub fn decline(
+        &mut self,
+        request_id: RequestId,
+        now: Duration,
+        timers: &dyn Scheduler,
+    ) -> Result<(), InstallError> {
+        self.installer.decline(request_id, now)?;
+        // Declining asks the next install of the same plugin that waited, if any.
+        self.arm_prompt_timer(now, timers);
+        Ok(())
     }
 
     /// Replaces what the user granted `plugin`: stored for an installed one, kept in memory for

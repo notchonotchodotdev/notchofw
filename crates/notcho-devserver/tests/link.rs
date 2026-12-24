@@ -216,7 +216,8 @@ fn a_tab_taking_over_gets_the_prompts_still_open() {
     link.attach(Box::new(first.clone()));
     link.prompt(request(1));
     link.prompt(request(2));
-    // The first tab answers prompt 1: the decision passes through the inbound side.
+    link.prompt(request(3));
+    // The first tab answers prompt 1 and declines 3: both pass through the inbound side.
     let events = Arc::new(Mutex::new(Vec::new()));
     let sink = Arc::clone(&events);
     let link = Arc::new(link);
@@ -228,7 +229,10 @@ fn a_tab_taking_over_gets_the_prompts_still_open() {
     let decision = json!({ "v": 1, "type": "host.event", "payload": {
         "type": "permissionDecision", "value": { "requestId": 1, "granted": ["network"] } } });
     inbound.receive(&decision.to_string());
-    assert_eq!(events.lock().unwrap().len(), 1, "the core still gets it");
+    let declined = json!({ "v": 1, "type": "host.event", "payload": {
+        "type": "permissionCancelled", "value": { "requestId": 3 } } });
+    inbound.receive(&declined.to_string());
+    assert_eq!(events.lock().unwrap().len(), 2, "the core still gets them");
     let second = Tab::default();
     link.attach(Box::new(second.clone()));
     let prompts: Vec<_> = types(&second)

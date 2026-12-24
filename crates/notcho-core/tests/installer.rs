@@ -256,6 +256,64 @@ fn a_prompt_never_answered_is_cancelled_after_10_minutes() {
 }
 
 #[test]
+fn a_declined_prompt_installs_nothing_and_asks_the_next_install() {
+    let mut s = setup();
+    s.install(&manifest(), min(0)).unwrap();
+    s.install(&with(json!({ "version": "2.0.0" })), min(1))
+        .unwrap();
+    let first = s.last_prompt();
+    assert_eq!(s.installer.decline(first, min(2)), Ok(ID.to_owned()));
+    assert!(s.dismissed().is_empty(), "the host closed it itself");
+    assert_eq!(s.files.get(ID), None, "nothing installed");
+    assert!(s.permissions.granted(ID).is_empty());
+    let second = s.prompts().last().unwrap().clone();
+    assert_eq!(second.version, "2.0.0", "the waiting install is asked next");
+    assert_eq!(second.replaces, None, "nothing was installed to replace");
+    assert_eq!(s.installer.deadline(), Some(min(12)), "its own 10 minutes");
+    assert_eq!(
+        s.decide(first, &[Storage], min(3)),
+        Err(InstallError::UnknownRequest(first)),
+        "a late answer is refused"
+    );
+    assert_eq!(
+        s.installer.decline(first, min(3)),
+        Err(InstallError::UnknownRequest(first)),
+        "declined once"
+    );
+    s.decide(second.id, &[], min(3)).unwrap();
+    assert_eq!(s.installed_version().as_deref(), Some("\"2.0.0\""));
+}
+
+#[test]
+fn a_declined_update_keeps_the_installed_version_and_its_grants() {
+    let mut s = setup();
+    s.installed(&manifest(), &[Storage]);
+    s.install(&with(json!({ "version": "2.0.0" })), min(1))
+        .unwrap();
+    s.installer.decline(s.last_prompt(), min(1)).unwrap();
+    assert_eq!(s.installed_version().as_deref(), Some("\"1.0.0\""));
+    assert_eq!(s.permissions.granted(ID), [Storage]);
+    assert_eq!(s.installer.deadline(), None);
+}
+
+#[test]
+fn declining_a_prompt_that_expired_or_never_was_is_refused() {
+    let mut s = setup();
+    let never = RequestId(99);
+    assert_eq!(
+        s.installer.decline(never, min(0)),
+        Err(InstallError::UnknownRequest(never))
+    );
+    s.install(&manifest(), min(0)).unwrap();
+    let request = s.last_prompt();
+    s.installer.expire(min(10));
+    assert_eq!(
+        s.installer.decline(request, min(10)),
+        Err(InstallError::UnknownRequest(request))
+    );
+}
+
+#[test]
 fn the_deadline_is_the_earliest_open_prompt() {
     let mut s = setup();
     s.install(&manifest(), min(3)).unwrap();

@@ -14,6 +14,11 @@ public enum HostEvents {
         json(type: "permissionDecision", value: PermissionDecision(requestId: requestId, granted: granted))
     }
 
+    /// The user cancelled the permission prompt: the install is declined (spec §12.3).
+    public static func permissionCancelled(requestId: UInt64) -> String {
+        json(type: "permissionCancelled", value: ["requestId": requestId])
+    }
+
     /// The connected displays (spec §15.3).
     public static func displaysChanged(_ displays: [Display]) -> String {
         json(type: "displaysChanged", value: displays)

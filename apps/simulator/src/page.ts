@@ -107,7 +107,7 @@ export class Page {
     }
   }
 
-  /** Asks the user for a plugin's permissions (§12.3); the answer goes to the core and closes the prompt. */
+  /** Asks the user for a plugin's permissions (§12.3): Allow grants them all, Deny declines the install; either closes the prompt. */
   private prompt(request: PermissionRequest): HTMLElement {
     const document = this.root.ownerDocument;
     const dialog = document.createElement("div");
@@ -115,15 +115,16 @@ export class Page {
     const question = document.createElement("p");
     question.textContent = `${request.name} wants ${request.permissions.join(", ")}`;
     dialog.append(question);
-    for (const [answer, granted] of [
-      ["allow", request.permissions],
-      ["deny", []],
-    ] as const) {
+    for (const [answer, label, event] of [
+      ["allow", "Allow", { type: "permissionDecision", value: { requestId: request.id, granted: request.permissions } }],
+      // Deny declines the install, as Cancel does in the Mac prompt (§12.3).
+      ["deny", "Deny", { type: "permissionCancelled", value: { requestId: request.id } }],
+    ] satisfies [string, string, HostEvent][]) {
       const button = document.createElement("button");
       button.dataset.answer = answer;
-      button.textContent = answer === "allow" ? "Allow" : "Deny";
+      button.textContent = label;
       button.addEventListener("click", () => {
-        this.ports.send({ type: "permissionDecision", value: { requestId: request.id, granted: [...granted] } });
+        this.ports.send(event);
         this.store.apply({ type: "permission.dismiss", payload: { requestId: request.id } });
       });
       dialog.append(button);

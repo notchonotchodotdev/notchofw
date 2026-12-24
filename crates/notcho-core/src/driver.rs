@@ -161,6 +161,12 @@ impl Driver {
                     Err(e) => log(&*self.logger, None, &format!("install not completed: {e}")),
                 }
             }
+            HostEvent::PermissionCancelled { request_id } => {
+                let now = self.clock.monotonic();
+                if let Err(e) = self.manager.decline(request_id, now, timers) {
+                    log(&*self.logger, None, &format!("install not cancelled: {e}"));
+                }
+            }
             HostEvent::AppearanceChanged(appearance) => {
                 self.reduce_motion = appearance.reduce_motion;
             }

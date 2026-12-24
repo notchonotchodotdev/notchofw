@@ -227,6 +227,9 @@ fn every_host_event() -> Vec<HostEvent> {
             request_id: RequestId(2),
             granted: vec![Permission::NotchAlert, Permission::OpenUrl],
         }),
+        HostEvent::PermissionCancelled {
+            request_id: RequestId(3),
+        },
     ]
 }
 
@@ -297,6 +300,13 @@ fn host_events_are_tagged_with_camel_case_names() {
         }))
         .unwrap(),
         json!({ "type": "permissionDecision", "value": { "requestId": 2, "granted": ["clipboard.read"] } })
+    );
+    assert_eq!(
+        to_value(HostEvent::PermissionCancelled {
+            request_id: RequestId(2)
+        })
+        .unwrap(),
+        json!({ "type": "permissionCancelled", "value": { "requestId": 2 } })
     );
 }
 

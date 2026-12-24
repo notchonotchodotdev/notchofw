@@ -1189,6 +1189,33 @@ fn each_prompt_times_out_at_its_own_deadline_and_an_answered_one_never() {
 }
 
 #[test]
+fn a_declined_install_records_nothing_and_the_next_one_times_out_on_its_own() {
+    let mut rig = rig(&[], []);
+    let half = PROMPT_TIMEOUT / 2;
+    let declined = rig.ask(&manifest(ID, "1.0.0", &[]));
+    rig.ask(&manifest(ID, "2.0.0", &[]));
+    rig.advance(half);
+    let now = rig.clock.monotonic();
+    rig.manager.decline(declined, now, &*rig.timers).unwrap();
+    assert!(rig.manager.registry().get(ID).is_none(), "nothing recorded");
+    let next = *rig.prompts().last().unwrap();
+    assert_ne!(next, declined, "the waiting install is asked");
+    rig.advance(half);
+    assert_eq!(
+        rig.dismissed(),
+        [],
+        "the next prompt has its own 10 minutes"
+    );
+    rig.advance(half);
+    assert_eq!(rig.dismissed(), [next]);
+    assert_eq!(
+        rig.manager
+            .decline(declined, rig.clock.monotonic(), &*rig.timers),
+        Err(InstallError::UnknownRequest(declined))
+    );
+}
+
+#[test]
 fn unknown_timers_are_not_the_managers() {
     let mut rig = rig(&[], []);
     let timer = rig.timers.set_timeout(Duration::from_secs(1));

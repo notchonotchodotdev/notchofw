@@ -891,3 +891,28 @@ fn a_prompt_left_open_across_a_crash_cannot_answer_the_rebuilt_cores_prompt() {
         ))
     });
 }
+
+#[test]
+fn a_declined_install_prompt_asks_the_next_install_of_the_same_plugin_at_once() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    core.install(package_file(dir.path())).unwrap();
+    core.install(package_file(dir.path())).unwrap();
+    let first = prompt_id(&host.wait_for("the first prompt", |c| c.starts_with("prompt ")));
+    let declined = json!({ "type": "permissionCancelled", "value": { "requestId": first } });
+    core.send(declined.to_string()).unwrap();
+    host.wait_for("the waiting install's prompt", |_| {
+        host.calls()
+            .iter()
+            .filter(|c| c.starts_with("prompt "))
+            .count()
+            == 2
+    });
+    assert!(
+        !dir.path()
+            .join("plugins")
+            .join("com.example.packaged")
+            .exists(),
+        "nothing was installed"
+    );
+}

@@ -72,9 +72,7 @@ private final class FakeSheets: PermissionSheets {
 private final class Harness {
     let sheets = FakeSheets()
     var decisions: [String] = []
-    lazy var prompts = PermissionPrompts(sheets: sheets) { [unowned self] in
-        decisions.append(HostEvents.permissionDecision(requestId: $0, granted: $1))
-    }
+    lazy var prompts = PermissionPrompts(sheets: sheets) { [unowned self] in decisions.append($0) }
 }
 
 private func titled(_ id: UInt64) -> PermissionRequest {
@@ -109,15 +107,25 @@ private func titled(_ id: UInt64) -> PermissionRequest {
     #expect(h.sheets.shown == ["Install “P1” 1?", "Install “P2” 1?"])
 }
 
-/// Cancelling sends nothing: the core cancels the install when the prompt's deadline passes.
+/// Cancelling declines the install, so the core asks the next install of the plugin at once.
 @MainActor
-@Test func cancellingAnswersNothingAndShowsTheNext() {
+@Test func cancellingDeclinesTheInstallAndShowsTheNext() {
     let h = Harness()
     h.prompts.ask(titled(1))
     h.prompts.ask(titled(2))
     h.sheets.answer?(nil)
-    #expect(h.decisions.isEmpty)
+    #expect(h.decisions == [HostEvents.permissionCancelled(requestId: 1)])
     #expect(h.sheets.shown.count == 2)
+}
+
+@MainActor
+@Test func aCancelAfterTheCoreDismissedThePromptSendsNothing() {
+    let h = Harness()
+    h.prompts.ask(titled(1))
+    let first = h.sheets.answer
+    h.prompts.dismiss(1)
+    first?(nil)
+    #expect(h.decisions.isEmpty)
 }
 
 @MainActor

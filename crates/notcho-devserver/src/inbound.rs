@@ -33,14 +33,16 @@ impl Inbound {
         Self { events, log }
     }
 
-    /// Lets `link` see the tab's permission decisions, so it stops offering answered prompts.
+    /// Lets `link` see the tab's permission answers (granted or declined), so it stops offering answered prompts.
     #[must_use]
     pub fn observing(self, link: Arc<Link>) -> Self {
         let events = self.events;
         Self {
             events: Arc::new(move |event| {
-                if let HostEvent::PermissionDecision(decision) = &event {
-                    link.answered(decision.request_id);
+                match &event {
+                    HostEvent::PermissionDecision(decision) => link.answered(decision.request_id),
+                    HostEvent::PermissionCancelled { request_id } => link.answered(*request_id),
+                    _ => {}
                 }
                 events(event);
             }),

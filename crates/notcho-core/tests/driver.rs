@@ -1197,6 +1197,41 @@ fn an_install_completes_with_the_user_s_decision_and_starts_the_plugin() {
 }
 
 #[test]
+fn a_declined_install_prompt_installs_nothing() {
+    let mut rig = rig(&[], &[]);
+    let timers = Arc::clone(&rig.timers);
+    rig.driver
+        .install(&mut Cursor::new(zip(&widget(A))), &*timers)
+        .unwrap();
+    let asked = rig.host.calls().into_iter().find_map(|c| match c {
+        HostCall::Prompt(request) => Some(request.id),
+        _ => None,
+    });
+    let cancelled = HostEvent::PermissionCancelled {
+        request_id: asked.unwrap(),
+    };
+    rig.send(cancelled.clone());
+    assert!(
+        rig.driver.stage().registry().plugin(A).is_none(),
+        "not loaded"
+    );
+    assert!(
+        rig.logger.records().is_empty(),
+        "{:?}",
+        rig.logger.records()
+    );
+
+    rig.send(cancelled);
+    let logged = rig.logger.records();
+    assert!(
+        logged
+            .iter()
+            .any(|r| r.message.contains("install not cancelled")),
+        "{logged:?}"
+    );
+}
+
+#[test]
 fn an_install_prompt_nobody_answers_is_dismissed_at_its_deadline() {
     let mut rig = rig(&[], &[]);
     let timers = Arc::clone(&rig.timers);

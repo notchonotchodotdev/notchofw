@@ -220,6 +220,19 @@ private let update = PermissionPrompt(
 }
 
 @MainActor
+@Test func thePrompterSendsACancelAsADecline() async throws {
+    let core = FakeCore()
+    let link = CoreLink()
+    link.connect(core)
+    let system = FakeSystem()
+    let prompter = PrompterPort(core: link, sheets: system)
+    await fromTheCore { prompter.prompt(request: update) }
+    try await eventually { system.answer != nil }
+    system.answer?(nil)
+    #expect(core.events == [HostEvents.permissionCancelled(requestId: 9)])
+}
+
+@MainActor
 @Test func aNewInstallReplacesNothing() async throws {
     let system = FakeSystem()
     let prompter = PrompterPort(core: CoreLink(), sheets: system)

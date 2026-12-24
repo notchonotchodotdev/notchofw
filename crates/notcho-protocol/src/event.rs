@@ -39,6 +39,10 @@ pub enum HostEvent {
         text: Option<String>,
     },
     PermissionDecision(PermissionDecision),
+    /// The user declined the install the prompt `request_id` asked about: nothing is installed.
+    PermissionCancelled {
+        request_id: RequestId,
+    },
 }
 
 impl HostEvent {
@@ -54,6 +58,7 @@ impl HostEvent {
         "system",
         "clipboardText",
         "permissionDecision",
+        "permissionCancelled",
     ];
 }
 

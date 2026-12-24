@@ -283,17 +283,21 @@ impl Installer {
             .collect();
         due.into_iter()
             .map(|id| {
-                self.requests.cancel(RequestId(id));
                 self.prompter.dismiss(RequestId(id));
-                let plugin = self
-                    .asked
-                    .remove(&id)
-                    .map(|a| a.install.manifest.id().to_owned());
-                let plugin = plugin.expect("due ids are asked");
-                self.ask_next(&plugin, now);
-                plugin
+                self.close(RequestId(id), now).expect("due ids are asked")
             })
             .collect()
+    }
+
+    /// Cancels the install whose prompt the user declined, and returns its plugin id: nothing is
+    /// installed, and the next install of the same plugin that waited is asked.
+    pub fn decline(
+        &mut self,
+        request_id: RequestId,
+        now: Duration,
+    ) -> Result<String, InstallError> {
+        self.close(request_id, now)
+            .ok_or(InstallError::UnknownRequest(request_id))
     }
 
     /// Cancels every install of `plugin`, shown or waiting: it is being uninstalled.
@@ -379,6 +383,15 @@ impl Installer {
             },
         );
         self.prompter.prompt(request);
+    }
+
+    /// Closes the open request `id` unanswered and asks the next install of its plugin.
+    fn close(&mut self, id: RequestId, now: Duration) -> Option<String> {
+        let asked = self.asked.remove(&id.0)?;
+        self.requests.cancel(id);
+        let plugin = asked.install.manifest.id().to_owned();
+        self.ask_next(&plugin, now);
+        Some(plugin)
     }
 
     /// Asks for the first install of `plugin` that waited, if any.

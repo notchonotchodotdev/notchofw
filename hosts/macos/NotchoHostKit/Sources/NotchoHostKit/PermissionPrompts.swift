@@ -88,20 +88,19 @@ public protocol PermissionSheets: Sendable {
 }
 
 /// The permission prompts the core asks for, shown one at a time in the order asked. An answer
-/// grants what was ticked of what was asked, in the asked order; cancelling answers nothing, so
-/// the core cancels the install when its deadline passes. A prompt the core dismisses closes, or
-/// leaves the queue, and a late answer to it is ignored.
+/// grants what was ticked of what was asked, in the asked order; cancelling declines the install.
+/// A prompt the core dismisses closes, or leaves the queue, and a late answer to it is ignored.
 @MainActor
 public final class PermissionPrompts {
     private let sheets: any PermissionSheets
-    private let decide: @MainActor (UInt64, [String]) -> Void
+    private let send: @MainActor (String) -> Void
     private var queued: [PermissionRequest] = []
     private var shown: UInt64?
 
-    /// `decide` gets the request's id and what was granted.
-    public init(sheets: any PermissionSheets, decide: @escaping @MainActor (UInt64, [String]) -> Void) {
+    /// `send` gets each answer as the host event JSON `Core.send` takes.
+    public init(sheets: any PermissionSheets, send: @escaping @MainActor (String) -> Void) {
         self.sheets = sheets
-        self.decide = decide
+        self.send = send
     }
 
     public func ask(_ request: PermissionRequest) {
@@ -126,7 +125,9 @@ public final class PermissionPrompts {
         sheets.show(PermissionSheet(request)) { [weak self] ticked in
             guard let self, shown == request.id else { return }
             shown = nil
-            if let ticked { decide(request.id, request.permissions.filter(ticked.contains)) }
+            send(
+                ticked.map { HostEvents.permissionDecision(requestId: request.id, granted: request.permissions.filter($0.contains)) }
+                    ?? HostEvents.permissionCancelled(requestId: request.id))
             showNext()
         }
     }
