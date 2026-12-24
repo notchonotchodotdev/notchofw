@@ -93,7 +93,7 @@ To run it in the real notch too, on macOS, open Notcho.app, turn on Settings →
 bun run dev --app
 ```
 
-It also streams the plugin to the app. The first time, Notcho.app asks whether to allow the connection: approve it in Settings → Developer. Each save then reloads the plugin in the app as well, without asking again. Ctrl-C unloads it. If `notcho dev` says the app isn't running or its connection is off, or that the token is stale, turn the developer connection off and on and run it again. There is no Notcho app for Windows or Linux yet, so `--app` works on macOS only.
+It also streams the plugin to the app. The first time, Notcho.app asks whether to allow it, naming its id: approve it in Settings → Developer. Each plugin is asked about on its own, since its id picks the storage and permissions it gets. Each save then reloads the plugin in the app as well, without asking again. Ctrl-C unloads it. If `notcho dev` says the app isn't running or its connection is off, or that the token is stale, turn the developer connection off and on and run it again. There is no Notcho app for Windows or Linux yet, so `--app` works on macOS only.
 
 ## 5. Change something
 

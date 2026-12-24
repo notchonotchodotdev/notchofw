@@ -10,6 +10,8 @@ export const RESTART = "turn the developer connection off and on in Notcho.app";
 export const NOT_RUNNING = "Notcho.app isn't running, or its developer connection is off (Settings → Developer)";
 /** How long a load may wait for its answer: the session's first waits for the user to allow it (§13.4), unlike §14.2's 5 s. */
 export const ANSWER_MS = 5 * 60_000;
+/** The most bytes of JSON a message to the app may be (§14.2); it refuses a longer one with no request id to answer. */
+export const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
 
 /** The app's connection file, if it has written one. */
 export function developerFile(ports: Ports): string | undefined {
@@ -53,6 +55,8 @@ export class AppLink {
   private readonly ports: Ports;
   /** The project, plugin id and timeout of each unanswered load, by request id. */
   private readonly loads = new Map<string, { project: string; plugin: string; cancel: () => void }>();
+  /** The plugin ids sent, each of which the user allows on its own. */
+  private readonly asked = new Set<string>();
   private requests = 0;
   private open = true;
 
@@ -69,15 +73,23 @@ export class AppLink {
   /** Sends a built plugin, as the dev host gets it (§16). */
   load(project: string, payload: { manifest: { id?: unknown } }): void {
     if (!this.open) return;
-    if (this.requests === 0)
-      this.ports.out(`${TITLE}: allow the connection in Notcho.app (Settings → Developer) to load the plugins there`);
-    const id = String(++this.requests);
+    const id = String(this.requests + 1);
+    const text = JSON.stringify({ v: 1, id, type: "dev.load", payload });
+    const bytes = Buffer.byteLength(text);
+    if (bytes > MAX_MESSAGE_BYTES)
+      return void this.ports.err(
+        `${TITLE}: ${project} is too big to load into Notcho.app: ${bytes} bytes, over the ${MAX_MESSAGE_BYTES} a message may be`,
+      );
+    this.requests++;
+    const plugin = String(payload.manifest.id);
+    if (!this.asked.has(plugin)) this.ports.out(`${TITLE}: allow ${plugin} in Notcho.app (Settings → Developer) to load it there`);
+    this.asked.add(plugin);
     const cancel = this.ports.after(ANSWER_MS, () => {
       this.ended("Notcho.app didn't answer in 5 minutes");
       this.socket.close();
     });
-    this.loads.set(id, { project, plugin: String(payload.manifest.id), cancel });
-    this.socket.send(JSON.stringify({ v: 1, id, type: "dev.load", payload }));
+    this.loads.set(id, { project, plugin, cancel });
+    this.socket.send(text);
   }
 
   /** Ends the session from this side, which unloads what it loaded. */

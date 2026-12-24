@@ -1,6 +1,6 @@
 //! The app's developer connection (T-1604a, spec §13.4) over real loopback sockets: the
-//! `developer.json` it writes, who it lets in, the approval of a session's first load, and what a
-//! session's end, a disconnect and turning the connection off unload.
+//! `developer.json` it writes, who it lets in, the approval of each plugin a session loads, and
+//! what a session's end, a disconnect and turning the connection off unload.
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -12,7 +12,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use notcho_devserver::developer::{App, Dev, FILE, Listener, dev_load};
+use notcho_devserver::developer::{App, Dev, FILE, Listener, MAX_CONNECTIONS, dev_load};
 use serde_json::{Value as Json, json};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::protocol::frame::coding::CloseCode;
@@ -26,8 +26,8 @@ const WAIT: Duration = Duration::from_secs(10);
 struct Fake(Mutex<Sender<String>>);
 
 impl App for Fake {
-    fn asked(&self, session: &str, name: &str) {
-        self.record(format!("asked {session} {name}"));
+    fn asked(&self, session: &str, plugin: &str, name: &str) {
+        self.record(format!("asked {session} {plugin} {name}"));
     }
     fn ended(&self, session: &str) {
         self.record(format!("ended {session}"));
@@ -245,26 +245,38 @@ fn a_connection_that_ends_before_its_head_is_dropped() {
 }
 
 #[test]
-fn the_first_load_asks_and_waits_for_approval_then_later_loads_go_straight_in() {
+fn each_plugin_a_session_loads_asks_naming_its_id_and_waits_then_later_loads_go_straight_in() {
     let running = start();
     let mut socket = running.connect();
     socket.send(load("1", "com.example.hello", "a")).unwrap();
     let session = asked(&running);
     running.none();
-    // A second load while asking waits too, without asking again.
+    // Another plugin in the same session asks again: allowing one allows only that one.
     socket.send(load("2", "com.example.other", "b")).unwrap();
-    running.none();
-    running.listener.answer(&session, true);
+    assert_eq!(
+        running.next(),
+        format!("asked {session} com.example.other Hello")
+    );
+    running.listener.answer(&session, "com.example.hello", true);
     assert_eq!(running.next(), "load a");
-    assert_eq!(running.next(), "load b");
     assert_eq!(
         read(&mut socket),
         json!({ "v": 1, "id": "1", "type": "dev.load", "payload": null })
     );
-    assert_eq!(read(&mut socket)["id"], "2");
+    running.none();
     socket.send(load("3", "com.example.hello", "c")).unwrap();
     assert_eq!(running.next(), "load c");
     assert_eq!(read(&mut socket)["id"], "3");
+    // An answer for a plugin that isn't waiting allows nothing.
+    running.listener.answer(&session, "com.example.third", true);
+    running.listener.answer(&session, "com.example.other", true);
+    assert_eq!(running.next(), "load b");
+    assert_eq!(read(&mut socket)["id"], "2");
+    socket.send(load("4", "com.example.third", "d")).unwrap();
+    assert_eq!(
+        running.next(),
+        format!("asked {session} com.example.third Hello")
+    );
     drop(socket);
     let mut unloads = [running.next(), running.next()];
     unloads.sort();
@@ -276,12 +288,109 @@ fn the_first_load_asks_and_waits_for_approval_then_later_loads_go_straight_in() 
 }
 
 #[test]
+fn only_the_latest_load_of_a_plugin_waits_for_approval() {
+    let running = start();
+    let mut socket = running.connect();
+    socket.send(load("1", "com.example.hello", "a")).unwrap();
+    let session = asked(&running);
+    socket.send(load("2", "com.example.hello", "b")).unwrap();
+    let replaced = read(&mut socket);
+    assert_eq!(replaced["payload"]["code"], "load-refused");
+    assert_eq!(replaced["payload"]["requestId"], "1");
+    assert_eq!(
+        replaced["payload"]["message"],
+        "replaced by a later load of com.example.hello"
+    );
+    running.none();
+    running.listener.answer(&session, "com.example.hello", true);
+    assert_eq!(running.next(), "load b");
+    assert_eq!(read(&mut socket)["id"], "2");
+    running.none();
+}
+
+#[test]
+fn closing_a_session_unloads_only_the_plugins_it_loaded_last() {
+    let running = start();
+    let (mut one, mut two) = (running.connect(), running.connect());
+    one.send(load("1", "com.example.hello", "a")).unwrap();
+    let first = asked(&running);
+    running.listener.answer(&first, "com.example.hello", true);
+    assert_eq!(running.next(), "load a");
+    assert_eq!(read(&mut one)["type"], "dev.load");
+    two.send(load("1", "com.example.hello", "b")).unwrap();
+    let second = asked(&running);
+    running.listener.answer(&second, "com.example.hello", true);
+    assert_eq!(running.next(), "load b");
+    assert_eq!(read(&mut two)["type"], "dev.load");
+    // The second session's build runs now, so closing the first leaves it.
+    drop(one);
+    assert_eq!(running.next(), format!("ended {first}"));
+    running.none();
+    drop(two);
+    assert_eq!(running.next(), "unload com.example.hello");
+    assert_eq!(running.next(), format!("ended {second}"));
+}
+
+#[test]
+fn a_developer_socket_over_the_frame_limit_is_closed_with_a_reason() {
+    let running = start();
+    let mut socket = running.connect();
+    let huge = "x".repeat(2 * 4 * 1024 * 1024 + 1);
+    socket.send(Message::text(huge)).unwrap();
+    assert_eq!(closed(&mut socket), "message too large");
+    assert!(running.next().starts_with("ended "));
+}
+
+#[test]
+fn a_developer_socket_past_the_connection_limit_is_turned_away() {
+    let running = start();
+    let mut open: Vec<Socket> = (0..MAX_CONNECTIONS).map(|_| running.connect()).collect();
+    let url = format!(
+        "ws://127.0.0.1:{}/developer?token={}",
+        running.port(),
+        running.token()
+    );
+    // Answered 503 without reading the request, so the answer may come as a reset instead.
+    match tungstenite::connect(url.as_str()) {
+        Err(tungstenite::Error::Http(response)) => assert_eq!(response.status(), 503),
+        Err(tungstenite::Error::Io(_)) => {}
+        other => panic!("let in: {other:?}"),
+    }
+    running.none();
+    open.pop();
+    let deadline = Instant::now() + WAIT;
+    while tungstenite::connect(url.as_str()).is_err() {
+        assert!(Instant::now() < deadline, "still turned away");
+        std::thread::sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn stopping_leaves_a_developer_json_another_listener_wrote() {
+    let folder = tempfile::tempdir().unwrap();
+    let app = || {
+        let (sender, _calls) = mpsc::channel();
+        Arc::new(Fake(Mutex::new(sender)))
+    };
+    let first = Listener::start(folder.path(), app()).unwrap();
+    let second = Listener::start(folder.path(), app()).unwrap();
+    first.stop();
+    let file = folder.path().join(FILE);
+    let written: Json = serde_json::from_str(&fs::read_to_string(&file).unwrap()).unwrap();
+    assert_eq!(written["port"], second.address().port());
+    second.stop();
+    assert!(!file.exists());
+}
+
+#[test]
 fn a_denied_session_is_closed_and_loads_nothing() {
     let running = start();
     let mut socket = running.connect();
     socket.send(load("1", "com.example.hello", "a")).unwrap();
     let session = asked(&running);
-    running.listener.answer(&session, false);
+    running
+        .listener
+        .answer(&session, "com.example.hello", false);
     assert_eq!(closed(&mut socket), "denied");
     assert_eq!(running.next(), format!("ended {session}"));
     running.none();
@@ -296,7 +405,7 @@ fn a_session_that_disconnects_while_asking_ends_and_loads_nothing() {
     drop(socket);
     assert_eq!(running.next(), format!("ended {session}"));
     // Answering it afterwards does nothing.
-    running.listener.answer(&session, true);
+    running.listener.answer(&session, "com.example.hello", true);
     running.none();
 }
 
@@ -309,14 +418,14 @@ fn sessions_are_told_apart() {
     two.send(load("1", "com.example.two", "b")).unwrap();
     let second = asked(&running);
     assert_ne!(first, second);
-    running.listener.answer(&second, true);
+    running.listener.answer(&second, "com.example.two", true);
     assert_eq!(running.next(), "load b");
     assert_eq!(read(&mut two)["type"], "dev.load");
     running.listener.disconnect(&second);
     assert_eq!(closed(&mut two), "disconnected");
     assert_eq!(running.next(), "unload com.example.two");
     assert_eq!(running.next(), format!("ended {second}"));
-    running.listener.answer(&first, true);
+    running.listener.answer(&first, "com.example.one", true);
     assert_eq!(running.next(), "load a");
     assert_eq!(read(&mut one)["type"], "dev.load");
 }
@@ -327,7 +436,7 @@ fn turning_the_connection_off_mid_load_closes_every_session_unloads_and_deletes_
     let (mut loaded, mut asking) = (running.connect(), running.connect());
     loaded.send(load("1", "com.example.hello", "a")).unwrap();
     let session = asked(&running);
-    running.listener.answer(&session, true);
+    running.listener.answer(&session, "com.example.hello", true);
     assert_eq!(running.next(), "load a");
     asking.send(load("1", "com.example.other", "b")).unwrap();
     let other = asked(&running);
@@ -393,7 +502,7 @@ fn a_bad_load_is_answered_and_the_session_stays_open() {
         .send(load("3", "com.example.hello", "refuse"))
         .unwrap();
     let session = asked(&running);
-    running.listener.answer(&session, true);
+    running.listener.answer(&session, "com.example.hello", true);
     let answer = read(&mut socket);
     assert_eq!(answer["payload"]["code"], "load-refused");
     assert_eq!(answer["payload"]["message"], "the bundle threw");

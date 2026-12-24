@@ -644,7 +644,7 @@ describe("notcho dev (spec §16, §18)", () => {
     expect(socket.url).toBe(`ws://127.0.0.1:4321/developer?token=${TOKEN}`);
     // The timer's build failed, so only the focus plugin goes, before the simulator is even ready.
     expect(appLoads(socket).map((m) => m.payload.bundle)).toEqual([`export default {}; // ${focus}`]);
-    expect(fake.out).toContain("notcho dev: allow the connection in Notcho.app (Settings → Developer) to load the plugins there");
+    expect(fake.out).toContain("notcho dev: allow com.example.focus in Notcho.app (Settings → Developer) to load it there");
     ready(child);
     await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(1));
     expect(appLoads(socket)[0]?.payload).toEqual(loadsOf(child)[0]?.payload);

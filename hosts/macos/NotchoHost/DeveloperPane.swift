@@ -23,9 +23,9 @@ struct DeveloperSettingsView: View {
                 .foregroundStyle(.secondary).font(.caption)
             Section("Approved sessions") {
                 if model.approved.isEmpty { Text("None").foregroundStyle(.secondary) }
-                ForEach(model.approved) { session in
+                ForEach(model.approved, id: \.self) { session in
                     HStack {
-                        Text(session.name)
+                        Text("\(session.name) (\(session.plugin))")
                         Spacer()
                         Button("Disconnect") { model.disconnect(session) }
                     }
@@ -36,7 +36,7 @@ struct DeveloperSettingsView: View {
         .formStyle(.grouped)
         .frame(width: 460)
         .alert(
-            "Allow \(model.asking?.name ?? "") to connect?",
+            "Allow \(model.asking?.name ?? "") (\(model.asking?.plugin ?? "")) to load?",
             isPresented: Binding(get: { model.asking != nil }, set: { _ in })
         ) {
             if let session = model.asking {
@@ -44,7 +44,7 @@ struct DeveloperSettingsView: View {
                 Button("Deny", role: .cancel) { model.answer(session, approved: false) }
             }
         } message: {
-            Text("`notcho dev --app` wants to side-load it into Notcho.")
+            Text("`notcho dev --app` wants to side-load it into Notcho. It gets the storage and permissions of its id.")
         }
     }
 }

@@ -18,11 +18,14 @@ public protocol NoticeOutlets: Sendable {
 
 /// Every notice the user is told, so that none is lost (an install refusal least of all): each is
 /// logged, then posted as a notification when the user allows them, or else shown in an alert
-/// (asking for notifications while the user hasn't answered). Alerts show one at a time in order,
-/// and wait for `ready`, since a notice may come before the app is up.
+/// (asking for notifications while the user hasn't answered). Notices go out in the order posted,
+/// one authorization asked at a time, since the system may answer out of order. Alerts show one at
+/// a time, and wait for `ready`, since a notice may come before the app is up.
 @MainActor
 public final class Notices: NoticePosting {
     private let outlets: any NoticeOutlets
+    /// Posted, waiting for the authorization: the first is asked about.
+    private var posted: [NoticeText] = []
     private var alerts: [NoticeText] = []
     private var isReady = false
     private var showing = false
@@ -33,11 +36,22 @@ public final class Notices: NoticePosting {
 
     public func post(_ notice: NoticeText) {
         outlets.log(notice)
+        posted.append(notice)
+        if posted.count == 1 { route() }
+    }
+
+    private func route() {
+        guard let notice = posted.first else { return }
         outlets.authorization { [self] status in
-            if status == .authorized || status == .provisional { return outlets.notify(notice) }
-            if status == .notDetermined { outlets.requestAuthorization() }
-            alerts.append(notice)
-            showNext()
+            posted.removeFirst()
+            if status == .authorized || status == .provisional {
+                outlets.notify(notice)
+            } else {
+                if status == .notDetermined { outlets.requestAuthorization() }
+                alerts.append(notice)
+                showNext()
+            }
+            route()
         }
     }
 

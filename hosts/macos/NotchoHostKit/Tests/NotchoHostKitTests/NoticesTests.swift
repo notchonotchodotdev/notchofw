@@ -35,6 +35,11 @@ private final class FakeOutlets: NoticeOutlets {
         pending = []
         for answer in answers { answer(status) }
     }
+
+    /// Answers the latest question first, as the system may.
+    func answerNewestFirst() {
+        while let answer = pending.popLast() { answer(status) }
+    }
 }
 
 private let refused = NoticeText(level: .error, plugin: nil, message: "“a.notchoplugin” couldn't be installed")
@@ -136,6 +141,21 @@ private func notices(_ status: UNAuthorizationStatus, ready: Bool = true) -> (No
     #expect(outlets.alerts.isEmpty)
     outlets.answer()
     #expect(outlets.alerts == [refused])
+}
+
+@Test @MainActor func noticesReachTheUserInTheOrderPostedWhateverOrderTheSystemAnswersIn() {
+    let outlets = FakeOutlets()
+    outlets.held = true
+    outlets.status = .denied
+    let notices = Notices(outlets: outlets)
+    notices.ready()
+    notices.post(refused)
+    notices.post(other)
+    outlets.answerNewestFirst()
+    outlets.answerNewestFirst()
+    #expect(outlets.alerts == [refused])
+    outlets.dismiss[0]()
+    #expect(outlets.alerts == [refused, other])
 }
 
 @Test func aNoticeIsLoggedAtItsSeverity() {

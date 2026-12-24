@@ -56,7 +56,8 @@ private let load = """
 @MainActor
 @Test func aSessionAsksIsAllowedLoadsAndEndsWhenDisconnected() async throws {
     let support = folder()
-    let link = DeveloperLink(core: try core(), folder: support.path) { Issue.record("failed: \($0)") }
+    let core = try core()
+    let link = DeveloperLink(core: core, folder: support.path) { Issue.record("failed: \($0)") }
     var asked: [DevSession] = []
     var ended: [String] = []
     link.asked = { asked.append($0) }
@@ -73,7 +74,8 @@ private let load = """
     try await eventually { !asked.isEmpty }
     let session = try #require(asked.first)
     #expect(session.name == "Dev")
-    link.answer(session: session.id, approved: true)
+    #expect(session.plugin == "com.example.dev")
+    link.answer(session: session.id, plugin: session.plugin, approved: true)
     let answer = try await socket.receive()
     guard case .string(let text) = answer else {
         Issue.record("not text: \(answer)")
@@ -85,9 +87,23 @@ private let load = """
     link.stop()
     #expect(!FileManager.default.fileExists(atPath: file.path))
     // Stopped: nothing is left to answer, disconnect or stop.
-    link.answer(session: session.id, approved: true)
+    link.answer(session: session.id, plugin: session.plugin, approved: true)
     link.disconnect(session: session.id)
     link.stop()
+    withExtendedLifetime(core) {}
+}
+
+@MainActor
+@Test func theLinkDoesNotKeepTheCoreAlive() throws {
+    let support = folder()
+    var core: Core? = try core()
+    weak var held = core
+    let link = DeveloperLink(core: try #require(core), folder: support.path) { Issue.record("failed: \($0)") }
+    core = nil
+    #expect(held == nil)
+    // With the core gone there is nothing to side-load into, so it doesn't listen.
+    link.start()
+    #expect(!FileManager.default.fileExists(atPath: support.appendingPathComponent("developer.json").path))
 }
 
 @MainActor
@@ -95,10 +111,12 @@ private let load = """
     let blocker = folder()
     try Data().write(to: blocker)
     var failures: [String] = []
-    let link = DeveloperLink(core: try core(), folder: blocker.appendingPathComponent("inside").path) {
+    let core = try core()
+    let link = DeveloperLink(core: core, folder: blocker.appendingPathComponent("inside").path) {
         failures.append("\($0)")
     }
     link.start()
     #expect(failures.count == 1)
     #expect(failures.first?.contains("Developer") == true)
+    withExtendedLifetime(core) {}
 }

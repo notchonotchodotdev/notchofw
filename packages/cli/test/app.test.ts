@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ANSWER_MS, connectApp, DEVELOPER_FILES } from "../src/app.ts";
+import { ANSWER_MS, connectApp, DEVELOPER_FILES, MAX_MESSAGE_BYTES } from "../src/app.ts";
 import { type FakeSocket, fakePorts } from "./fakes.ts";
 
 const home = join("/", "Users", "me with space");
@@ -97,11 +97,14 @@ describe("notcho dev --app's link to Notcho.app (spec §13.4)", () => {
     expect(gone.err).toEqual([NOT_RUNNING]);
   });
 
-  it("streams each load, asks once for approval, and reports what the app answers", async () => {
+  it("streams each load, asks for approval once per plugin, and reports what the app answers", async () => {
     const { link, socket, fake } = await linked();
     link.load("/p/focus", payload("com.example.focus"));
     link.load("/p/timer", payload("com.example.timer"));
-    expect(fake.out).toEqual(["notcho dev: allow the connection in Notcho.app (Settings → Developer) to load the plugins there"]);
+    expect(fake.out).toEqual([
+      "notcho dev: allow com.example.focus in Notcho.app (Settings → Developer) to load it there",
+      "notcho dev: allow com.example.timer in Notcho.app (Settings → Developer) to load it there",
+    ]);
     expect(socket.messages().slice(1)).toEqual([
       { v: 1, id: "1", type: "dev.load", payload: payload("com.example.focus") },
       { v: 1, id: "2", type: "dev.load", payload: payload("com.example.timer") },
@@ -112,6 +115,7 @@ describe("notcho dev --app's link to Notcho.app (spec §13.4)", () => {
     answer(socket, "1");
     socket.write(JSON.stringify({ v: 1, type: "error", payload: { code: "load-refused", message: "bad engines", requestId: "2" } }));
     expect(fake.out).toContain("notcho dev: loaded com.example.focus into Notcho.app from /p/focus");
+    expect(fake.out).toHaveLength(3);
     expect(fake.err).toEqual(["notcho dev: /p/timer didn't load in Notcho.app: bad engines"]);
     expect(fake.timers.size).toBe(0);
 
@@ -121,7 +125,7 @@ describe("notcho dev --app's link to Notcho.app (spec §13.4)", () => {
     socket.write(JSON.stringify({ v: 1, type: "hello", payload: { versions: [1] } }));
     socket.write(JSON.stringify({ v: 1, type: "error", payload: { code: "x", message: "late", requestId: "2" } }));
     socket.write("{");
-    expect(fake.out).toHaveLength(2);
+    expect(fake.out).toHaveLength(3);
     expect(fake.err).toEqual([
       "notcho dev: /p/timer didn't load in Notcho.app: bad engines",
       "notcho dev: Notcho.app refused a message: late",
@@ -130,7 +134,25 @@ describe("notcho dev --app's link to Notcho.app (spec §13.4)", () => {
     // Saving again reloads on the same session without asking again.
     link.load("/p/focus", payload("com.example.focus"));
     expect(socket.messages().at(-1)).toMatchObject({ id: "3", type: "dev.load" });
-    expect(fake.out).toHaveLength(2);
+    expect(fake.out).toHaveLength(3);
+  });
+
+  it("doesn't send a load over the app's message limit, and says how big it is", async () => {
+    const { link, socket, fake } = await linked();
+    expect(MAX_MESSAGE_BYTES).toBe(4 * 1024 * 1024);
+    const envelope = (bundle: string) =>
+      JSON.stringify({ v: 1, id: "1", type: "dev.load", payload: { manifest: { id: "com.example.big" }, bundle } });
+    // Exactly at the limit is sent; one byte more (a two-byte character for a one-byte one) isn't.
+    const fits = "x".repeat(MAX_MESSAGE_BYTES - envelope("").length);
+    const big = (bundle: string) => ({ manifest: { id: "com.example.big" }, bundle });
+    link.load("/p/big", big(fits));
+    expect(socket.sent).toHaveLength(2);
+    link.load("/p/big", big(`é${fits.slice(1)}`));
+    expect(socket.sent).toHaveLength(2);
+    expect(fake.err).toEqual([
+      `notcho dev: /p/big is too big to load into Notcho.app: ${MAX_MESSAGE_BYTES + 1} bytes, over the ${MAX_MESSAGE_BYTES} a message may be`,
+    ]);
+    expect(fake.timers.size).toBe(1);
   });
 
   it("reports an error that answers no load", async () => {

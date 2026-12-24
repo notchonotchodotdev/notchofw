@@ -2,25 +2,28 @@
 //! into the running app over a WebSocket on loopback. The listener writes `developer.json` with its
 //! port and a fresh token, lets in only `GET /developer?token=<token>` with a loopback `Host` and
 //! no `Origin` (the gate), and speaks §14.2: `hello` is answered, and `dev.load` side-loads. A
-//! session is one connection; its first `dev.load` asks the user, and every load waits until they
-//! allow it. Closing the session, by either side, unloads what it loaded.
+//! session is one connection; its first `dev.load` of each plugin id asks the user, and the
+//! plugin's loads wait until they allow it. Closing the session, by either side, unloads what it
+//! loaded last.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, OpenOptions};
-use std::io::{self, ErrorKind, Write};
+use std::io::{self, ErrorKind, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
+use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use notcho_core::installer::Code;
 use notcho_protocol::manifest::Manifest;
 use notcho_protocol::wire::{
-    Envelope, Hello, Incoming, MessageType, PROTOCOL_VERSIONS, WireError, negotiate,
+    Envelope, Hello, Incoming, MAX_MESSAGE_BYTES, MessageType, PROTOCOL_VERSIONS, WireError,
+    negotiate,
 };
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
@@ -36,14 +39,23 @@ use crate::server::{HEAD_TIMEOUT, POLL, close, read_head, respond, upgrade};
 /// `notcho doctor` read: `{ "port", "token" }`.
 pub const FILE: &str = "developer.json";
 
+/// The connections served at once, each on its own thread; more are answered 503.
+pub const MAX_CONNECTIONS: usize = 8;
+
+/// How long a socket closed for an oversized message is read and dropped for, so the peer gets the
+/// close frame rather than a reset.
+const DRAIN: Duration = Duration::from_secs(1);
+
 /// What the listener drives in the app: the user's approval, and the core.
 pub trait App: Send + Sync {
-    /// A session's first `dev.load`: ask the user, then `Listener::answer`. `name` is the plugin's.
-    fn asked(&self, session: &str, name: &str);
+    /// A session's first `dev.load` of `plugin` (its id): ask the user, then `Listener::answer`.
+    /// `name` is the one its manifest gives.
+    fn asked(&self, session: &str, plugin: &str, name: &str);
     /// The session closed, by either side.
     fn ended(&self, session: &str);
     /// Side-loads, or reloads, `dev`; an error is why it was refused.
     fn load(&self, dev: Dev) -> Result<(), String>;
+    /// Unloads `plugin`, if the core side-loaded it: its load may have been refused there.
     fn unload(&self, plugin: &str);
 }
 
@@ -87,7 +99,8 @@ pub fn dev_load(payload: Json) -> Result<Dev, String> {
 
 /// What the app tells a session.
 enum Control {
-    Answer(bool),
+    /// The user's answer for a plugin id.
+    Answer(String, bool),
     Disconnect,
 }
 
@@ -99,9 +112,16 @@ struct Shared {
     app: Arc<dyn App>,
     stopped: AtomicBool,
     sessions: Mutex<HashMap<String, Sender<Control>>>,
+    connections: AtomicUsize,
+    /// The session that side-loaded each plugin last, which alone unloads it when it closes.
+    owners: Mutex<BTreeMap<String, String>>,
 }
 
 impl Shared {
+    fn owners(&self) -> MutexGuard<'_, BTreeMap<String, String>> {
+        self.owners.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn tell(&self, session: &str, control: Control) {
         let sessions = self.sessions.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(session) = sessions.get(session) {
@@ -116,6 +136,7 @@ pub struct Listener {
     shared: Arc<Shared>,
     address: SocketAddr,
     file: PathBuf,
+    token: String,
 }
 
 impl Listener {
@@ -128,10 +149,12 @@ impl Listener {
         let file = write(folder, address.port(), &token)?;
         listener.set_nonblocking(true)?;
         let shared = Arc::new(Shared {
-            gate: Gate::new(address.port(), token),
+            gate: Gate::new(address.port(), token.clone()),
             app,
             stopped: AtomicBool::new(false),
             sessions: Mutex::new(HashMap::new()),
+            connections: AtomicUsize::new(0),
+            owners: Mutex::new(BTreeMap::new()),
         });
         let accepting = Arc::clone(&shared);
         thread::spawn(move || accept(&listener, &accepting));
@@ -139,6 +162,7 @@ impl Listener {
             shared,
             address,
             file,
+            token,
         })
     }
 
@@ -146,9 +170,11 @@ impl Listener {
         self.address
     }
 
-    /// The user's answer for `session`; a session that already ended ignores it.
-    pub fn answer(&self, session: &str, approved: bool) {
-        self.shared.tell(session, Control::Answer(approved));
+    /// The user's answer for `plugin` in `session`; a session that already ended, or a plugin not
+    /// waiting, ignores it.
+    pub fn answer(&self, session: &str, plugin: &str, approved: bool) {
+        self.shared
+            .tell(session, Control::Answer(plugin.to_owned(), approved));
     }
 
     /// Closes `session`, unloading what it loaded.
@@ -157,9 +183,11 @@ impl Listener {
     }
 
     /// Stops listening, closes every session and deletes `developer.json`. Only the first stop
-    /// deletes it, so a later listener's file survives this one being dropped.
+    /// deletes it, and only while it holds this listener's token, so a later listener's file
+    /// survives this one stopping.
     pub fn stop(&self) {
-        if !self.shared.stopped.swap(true, Ordering::SeqCst) {
+        let first = !self.shared.stopped.swap(true, Ordering::SeqCst);
+        if first && fs::read_to_string(&self.file).is_ok_and(|text| text.contains(&self.token)) {
             _ = fs::remove_file(&self.file);
         }
     }
@@ -187,17 +215,26 @@ fn write(folder: &Path, port: u16, token: &str) -> io::Result<PathBuf> {
             .to_string()
             .as_bytes(),
     )?;
+    out.sync_all()?;
     fs::rename(&fresh, &file)?;
     Ok(file)
 }
 
-/// Accepts until stopped, polling so a stop is noticed; dropping the socket frees the port.
+/// Accepts until stopped, polling so a stop is noticed; dropping the socket frees the port. Past
+/// `MAX_CONNECTIONS` a connection is answered 503 without a thread.
 fn accept(listener: &TcpListener, shared: &Arc<Shared>) {
     while !shared.stopped.load(Ordering::SeqCst) {
         match listener.accept() {
+            Ok((mut stream, _)) if shared.connections.load(Ordering::SeqCst) >= MAX_CONNECTIONS => {
+                _ = respond(&mut stream, "503 Service Unavailable", "text/plain", &[]);
+            }
             Ok((stream, _)) => {
+                shared.connections.fetch_add(1, Ordering::SeqCst);
                 let shared = Arc::clone(shared);
-                thread::spawn(move || serve(stream, &shared));
+                thread::spawn(move || {
+                    _ = serve(stream, &shared);
+                    shared.connections.fetch_sub(1, Ordering::SeqCst);
+                });
             }
             Err(_) => thread::sleep(POLL),
         }
@@ -228,51 +265,49 @@ fn serve(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
     let mut session = Session {
         id,
         socket,
-        app: Arc::clone(&shared.app),
-        asked: false,
-        approved: false,
-        waiting: Vec::new(),
-        loaded: BTreeSet::new(),
+        shared,
+        approved: BTreeSet::new(),
+        waiting: BTreeMap::new(),
     };
-    let ended = session.run(&control, &shared.stopped);
+    let ended = session.run(&control);
     sessions().remove(&session.id);
-    for plugin in &session.loaded {
-        shared.app.unload(plugin);
-    }
+    shared.owners().retain(|plugin, owner| {
+        let mine = *owner == session.id;
+        if mine {
+            shared.app.unload(plugin);
+        }
+        !mine
+    });
     shared.app.ended(&session.id);
     ended
 }
 
-/// A `dev.load` read, waiting for the user's approval: its request id, the plugin's id, the code.
-type Waiting = (String, String, Dev);
-
-struct Session {
+struct Session<'a> {
     id: String,
     socket: WebSocket<TcpStream>,
-    app: Arc<dyn App>,
-    asked: bool,
-    approved: bool,
-    waiting: Vec<Waiting>,
-    /// The plugins it side-loaded, unloaded when it closes.
-    loaded: BTreeSet<String>,
+    shared: &'a Shared,
+    /// The plugin ids the user allowed.
+    approved: BTreeSet<String>,
+    /// The latest `dev.load` of each plugin id the user is asked about: its request id and code.
+    waiting: BTreeMap<String, (String, Dev)>,
 }
 
-impl Session {
+impl Session<'_> {
     /// Serves the session until either side closes it.
-    fn run(&mut self, control: &Receiver<Control>, stopped: &AtomicBool) -> io::Result<()> {
+    fn run(&mut self, control: &Receiver<Control>) -> io::Result<()> {
         loop {
-            if stopped.load(Ordering::SeqCst) {
+            if self.shared.stopped.load(Ordering::SeqCst) {
                 return self.close("the developer connection turned off");
             }
             for control in control.try_iter() {
                 match control {
-                    Control::Answer(true) => {
-                        self.approved = true;
-                        for (id, plugin, dev) in std::mem::take(&mut self.waiting) {
+                    Control::Answer(plugin, true) => {
+                        if let Some((id, dev)) = self.waiting.remove(&plugin) {
+                            self.approved.insert(plugin.clone());
                             self.load(&id, plugin, dev)?;
                         }
                     }
-                    Control::Answer(false) => return self.close("denied"),
+                    Control::Answer(_, false) => return self.close("denied"),
                     Control::Disconnect => return self.close("disconnected"),
                 }
             }
@@ -287,6 +322,7 @@ impl Session {
                 {
                     Answer::None
                 }
+                Err(tungstenite::Error::Capacity(_)) => return self.drop_oversized(),
                 Err(error) => return Err(io::Error::other(error)),
             };
             match answer {
@@ -316,7 +352,8 @@ impl Session {
         }
     }
 
-    /// Loads at once once the user allowed the session; the first asks them, and every load waits.
+    /// Loads at once once the user allowed the plugin; its first load asks them, and the latest
+    /// waits, answering the one it replaces.
     fn dev_load(&mut self, id: String, payload: Json) -> Answer {
         let dev = match dev_load(payload) {
             Ok(dev) => dev,
@@ -327,15 +364,18 @@ impl Session {
             Err(why) => return refused(&id, &format!("the manifest: {why}")),
         };
         let plugin = manifest.id().to_owned();
-        if self.approved {
+        if self.approved.contains(&plugin) {
             return Answer::Reply(self.loaded(&id, plugin, dev));
         }
-        if !self.asked {
-            self.asked = true;
-            self.app.asked(&self.id, manifest.name());
+        match self.waiting.insert(plugin.clone(), (id, dev)) {
+            Some((replaced, _)) => {
+                refused(&replaced, &format!("replaced by a later load of {plugin}"))
+            }
+            None => {
+                self.shared.app.asked(&self.id, &plugin, manifest.name());
+                Answer::None
+            }
         }
-        self.waiting.push((id, plugin, dev));
-        Answer::None
     }
 
     fn load(&mut self, id: &str, plugin: String, dev: Dev) -> io::Result<()> {
@@ -344,10 +384,12 @@ impl Session {
     }
 
     /// Side-loads `dev`: the answer, a `dev.load` of the same id or an `error` `load-refused`.
-    fn loaded(&mut self, id: &str, plugin: String, dev: Dev) -> String {
-        match self.app.load(dev) {
+    fn loaded(&self, id: &str, plugin: String, dev: Dev) -> String {
+        // Under the lock, so a session closing meanwhile sees who loaded the plugin last.
+        let mut owners = self.shared.owners();
+        match self.shared.app.load(dev) {
             Ok(()) => {
-                self.loaded.insert(plugin);
+                owners.insert(plugin, self.id.clone());
                 envelope("dev.load", Some(id), Json::Null)
             }
             Err(why) => refused_text(id, &why),
@@ -362,6 +404,16 @@ impl Session {
 
     fn close(&mut self, reason: &str) -> io::Result<()> {
         close(&mut self.socket, reason).map_err(io::Error::other)
+    }
+
+    /// Closes for a message over the socket's limit, then reads and drops what the peer still
+    /// sends of it, so it reads the close frame: a socket closed with unread bytes is reset.
+    fn drop_oversized(&mut self) -> io::Result<()> {
+        self.close("message too large")?;
+        let stream = self.socket.get_mut();
+        stream.set_read_timeout(Some(DRAIN))?;
+        let most = 2 * MAX_MESSAGE_BYTES as u64;
+        io::copy(&mut stream.take(most), &mut io::sink()).map(drop)
     }
 }
 

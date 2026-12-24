@@ -1227,12 +1227,12 @@ fn the_host_hears_the_installed_plugins_at_start_and_each_change() {
 struct Sessions(Mutex<Sender<String>>);
 
 impl DeveloperEvents for Sessions {
-    fn asked(&self, session: String, name: String) {
+    fn asked(&self, session: String, plugin: String, name: String) {
         _ = self
             .0
             .lock()
             .unwrap()
-            .send(format!("asked {session} {name}"));
+            .send(format!("asked {session} {plugin} {name}"));
     }
     fn ended(&self, session: String) {
         _ = self.0.lock().unwrap().send(format!("ended {session}"));
@@ -1251,7 +1251,7 @@ fn heard(sessions: &Receiver<String>) -> String {
 /// Connects as `notcho dev --app` does, through `developer.json`, and sends a `dev.load`.
 type DevSocket = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
 
-fn developer_load(folder: &Path, bundle: &str) -> DevSocket {
+fn developer_load(folder: &Path, manifest: &str, bundle: &str) -> DevSocket {
     let file: Json =
         serde_json::from_str(&std::fs::read_to_string(folder.join("developer.json")).unwrap())
             .unwrap();
@@ -1261,7 +1261,7 @@ fn developer_load(folder: &Path, bundle: &str) -> DevSocket {
         file["token"].as_str().unwrap()
     );
     let (mut socket, _) = tungstenite::connect(url).unwrap();
-    let manifest: Json = serde_json::from_str(&dev_manifest()).unwrap();
+    let manifest: Json = serde_json::from_str(manifest).unwrap();
     let load = json!({ "v": 1, "id": "1", "type": "dev.load", "payload": { "manifest": manifest, "bundle": bundle } });
     socket
         .send(tungstenite::Message::text(load.to_string()))
@@ -1286,15 +1286,15 @@ fn the_developer_connection_side_loads_into_the_core_once_allowed_and_unloads_on
     let listener =
         DeveloperListener::start(folder.to_string_lossy().into_owned(), core.clone(), events)
             .unwrap();
-    let mut socket = developer_load(&folder, &dev_bundle("a"));
+    let mut socket = developer_load(&folder, &dev_manifest(), &dev_bundle("a"));
     let asked = heard(&heard_from);
     let session = asked
         .strip_prefix("asked ")
         .unwrap()
-        .strip_suffix(" Dev")
+        .strip_suffix(" com.example.dev Dev")
         .unwrap()
         .to_owned();
-    listener.answer(session.clone(), true);
+    listener.answer(session.clone(), "com.example.dev".to_owned(), true);
     host.wait_for("the build", |c| c.contains("build a"));
     assert_eq!(answered(&mut socket)["type"], "dev.load");
     listener.disconnect(session.clone());
@@ -1315,9 +1315,63 @@ fn a_load_the_core_refuses_is_answered_load_refused() {
     let path = dir.path().to_string_lossy().into_owned();
     let listener = DeveloperListener::start(path, core.clone(), events).unwrap();
     core.shutdown();
-    let mut socket = developer_load(dir.path(), &dev_bundle("a"));
+    let mut socket = developer_load(dir.path(), &dev_manifest(), &dev_bundle("a"));
     let session = heard(&heard_from).split(' ').nth(1).unwrap().to_owned();
-    listener.answer(session, true);
+    listener.answer(session, "com.example.dev".to_owned(), true);
+    let answer = answered(&mut socket);
+    assert_eq!(answer["payload"]["code"], "load-refused");
+    assert_eq!(answer["payload"]["message"], "the core has shut down");
+}
+
+#[test]
+fn a_session_closing_after_a_load_the_core_refused_posts_no_unload_notice() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    let (events, heard_from) = sessions();
+    let path = dir.path().to_string_lossy().into_owned();
+    let listener = DeveloperListener::start(path, core.clone(), events).unwrap();
+    let mut manifest: Json = serde_json::from_str(&dev_manifest()).unwrap();
+    manifest["engines"]["notcho"] = json!("^99.0.0");
+    let mut socket = developer_load(dir.path(), &manifest.to_string(), &dev_bundle("a"));
+    let session = heard(&heard_from).split(' ').nth(1).unwrap().to_owned();
+    listener.answer(session.clone(), "com.example.dev".to_owned(), true);
+    // Queued, so answered; the core refuses it once it runs.
+    assert_eq!(answered(&mut socket)["type"], "dev.load");
+    host.wait_for("the refusal", |c| c.contains("not loaded"));
+    listener.disconnect(session.clone());
+    assert_eq!(heard(&heard_from), format!("ended {session}"));
+    // Commands run in turn, so this one's notice comes after any the disconnect caused.
+    core.unload("com.example.other".to_owned()).unwrap();
+    host.wait_for("the later notice", |c| c.contains("com.example.other"));
+    let unloads: Vec<_> = host
+        .calls()
+        .into_iter()
+        .filter(|c| c.contains("not unloaded"))
+        .collect();
+    assert_eq!(unloads.len(), 1, "{unloads:?}");
+}
+
+#[test]
+fn the_developer_connection_does_not_keep_the_core_alive() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    let (events, heard_from) = sessions();
+    let path = dir.path().to_string_lossy().into_owned();
+    let listener = DeveloperListener::start(path, core.clone(), events).unwrap();
+    let mut socket = developer_load(dir.path(), &dev_manifest(), &dev_bundle("a"));
+    let session = heard(&heard_from).split(' ').nth(1).unwrap().to_owned();
+    listener.answer(session.clone(), "com.example.dev".to_owned(), true);
+    host.wait_for("the build", |c| c.contains("build a"));
+    assert_eq!(answered(&mut socket)["type"], "dev.load");
+    let weak = Arc::downgrade(&core);
+    drop(core);
+    assert!(weak.upgrade().is_none(), "the listener holds the core");
+    // Its session closing has nothing left to unload from.
+    listener.disconnect(session.clone());
+    assert_eq!(heard(&heard_from), format!("ended {session}"));
+    let mut socket = developer_load(dir.path(), &dev_manifest(), &dev_bundle("b"));
+    let session = heard(&heard_from).split(' ').nth(1).unwrap().to_owned();
+    listener.answer(session, "com.example.dev".to_owned(), true);
     let answer = answered(&mut socket);
     assert_eq!(answer["payload"]["code"], "load-refused");
     assert_eq!(answer["payload"]["message"], "the core has shut down");

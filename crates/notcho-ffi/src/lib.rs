@@ -404,6 +404,13 @@ fn checked(
 }
 
 impl Core {
+    /// Stops a side-loaded plugin if it is one: the developer connection's unload when a session
+    /// closes, whose last load the core may have refused, so nothing to unload is no error.
+    pub(crate) fn unload_dev(&self, plugin: String) -> Result<(), CoreError> {
+        // `Driver::unload` fails only when the plugin isn't side-loaded.
+        self.command(move |driver, timers| driver.unload(&plugin, timers).unwrap_or_default())
+    }
+
     /// Queues a host's command; the plugins observer hears what it changed.
     fn command(
         &self,

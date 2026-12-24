@@ -120,9 +120,9 @@ pub struct PermissionPrompt {
 /// the session's thread.
 #[uniffi::export(with_foreign)]
 pub trait DeveloperEvents: Send + Sync {
-    /// A session's first `dev.load`: ask the user, then `DeveloperListener::answer`. `name` is
-    /// the plugin's.
-    fn asked(&self, session: String, name: String);
+    /// A session's first `dev.load` of `plugin` (its id): ask the user, then
+    /// `DeveloperListener::answer`. `name` is the one its manifest gives.
+    fn asked(&self, session: String, plugin: String, name: String);
     /// The session closed, by either side.
     fn ended(&self, session: String);
 }

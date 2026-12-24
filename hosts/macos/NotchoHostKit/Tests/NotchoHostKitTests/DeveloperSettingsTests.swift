@@ -7,12 +7,16 @@ private final class FakeConnection: DeveloperConnection {
     var calls: [String] = []
     func start() { calls.append("start") }
     func stop() { calls.append("stop") }
-    func answer(session: String, approved: Bool) { calls.append("\(approved ? "approve" : "deny") \(session)") }
+    func answer(session: String, plugin: String, approved: Bool) {
+        calls.append("\(approved ? "approve" : "deny") \(session) \(plugin)")
+    }
     func disconnect(session: String) { calls.append("disconnect \(session)") }
 }
 
-private let cli = DevSession(id: "s1", name: "dev.weather")
-private let other = DevSession(id: "s2", name: "dev.timer")
+private let cli = DevSession(id: "s1", plugin: "dev.weather", name: "Weather")
+private let other = DevSession(id: "s2", plugin: "dev.timer", name: "Timer")
+/// A second plugin in `cli`'s session, which needs its own approval.
+private let second = DevSession(id: "s1", plugin: "com.example.installed", name: "Weather")
 
 @MainActor
 private func model() -> (DeveloperSettingsModel, FakeConnection, () -> [CoreCommand], () -> Int) {
@@ -72,7 +76,22 @@ private func connected() -> (DeveloperSettingsModel, FakeConnection) {
     model.answer(other, approved: false)
     #expect(model.approved == [cli])
     #expect(model.asking == nil)
-    #expect(connection.calls == ["start", "approve s1", "deny s2"])
+    #expect(connection.calls == ["start", "approve s1 dev.weather", "deny s2 dev.timer"])
+}
+
+@MainActor
+@Test func eachPluginASessionLoadsIsApprovedOnItsOwn() {
+    let (model, connection) = connected()
+    model.asked(second)
+    #expect(model.asking == other)
+    model.answer(other, approved: true)
+    #expect(model.asking == second)
+    model.answer(second, approved: true)
+    #expect(model.approved == [cli, other, second])
+    #expect(connection.calls == ["approve s2 dev.timer", "approve s1 com.example.installed"])
+    model.disconnect(cli)
+    #expect(model.approved == [other])
+    #expect(connection.calls.last == "disconnect s1")
 }
 
 @MainActor
@@ -80,7 +99,7 @@ private func connected() -> (DeveloperSettingsModel, FakeConnection) {
     let (model, connection, _, _) = model()
     model.asked(cli)
     #expect(model.asking == nil)
-    #expect(connection.calls == ["deny s1"])
+    #expect(connection.calls == ["deny s1 dev.weather"])
 }
 
 @MainActor

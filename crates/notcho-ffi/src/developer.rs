@@ -2,7 +2,7 @@
 //! devserver crate's listener, driving this core, with the host told of each session.
 
 use std::path::Path;
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 use notcho_devserver::developer::{App, Dev, Listener};
 
@@ -15,13 +15,15 @@ pub struct DeveloperListener(Listener);
 #[uniffi::export]
 impl DeveloperListener {
     /// Listens on `127.0.0.1` and writes `developer.json` in `folder` (made if missing). Approved
-    /// sessions side-load into `core`.
+    /// sessions side-load into `core`, which it doesn't keep alive: the host's settings models,
+    /// which hold this listener, are held by the core.
     #[uniffi::constructor]
     pub fn start(
         folder: String,
         core: Arc<Core>,
         events: Arc<dyn DeveloperEvents>,
     ) -> Result<Arc<Self>, CoreError> {
+        let core = Arc::downgrade(&core);
         let listener = Listener::start(Path::new(&folder), Arc::new(InCore { core, events }));
         let listener = listener.map_err(|e| CoreError::Developer {
             message: format!("{folder}: {e}"),
@@ -29,9 +31,10 @@ impl DeveloperListener {
         Ok(Arc::new(Self(listener)))
     }
 
-    /// The user's answer for `session`; one that already ended ignores it.
-    pub fn answer(&self, session: String, approved: bool) {
-        self.0.answer(&session, approved);
+    /// The user's answer for `plugin` (its id) in `session`; one that already ended, or a plugin
+    /// not waiting, ignores it.
+    pub fn answer(&self, session: String, plugin: String, approved: bool) {
+        self.0.answer(&session, &plugin, approved);
     }
 
     /// Closes `session`, unloading what it side-loaded.
@@ -46,13 +49,14 @@ impl DeveloperListener {
 }
 
 struct InCore {
-    core: Arc<Core>,
+    core: Weak<Core>,
     events: Arc<dyn DeveloperEvents>,
 }
 
 impl App for InCore {
-    fn asked(&self, session: &str, name: &str) {
-        self.events.asked(session.to_owned(), name.to_owned());
+    fn asked(&self, session: &str, plugin: &str, name: &str) {
+        self.events
+            .asked(session.to_owned(), plugin.to_owned(), name.to_owned());
     }
 
     fn ended(&self, session: &str) {
@@ -62,14 +66,16 @@ impl App for InCore {
     fn load(&self, dev: Dev) -> Result<(), String> {
         let Dev { code, assets } = dev;
         let assets = assets.into_iter().collect();
-        let loaded = self
-            .core
-            .load_dev(code.manifest, code.bundle, code.source_map, assets);
+        let core = self.core.upgrade().ok_or(CoreError::ShutDown);
+        let loaded = core
+            .and_then(|core| core.load_dev(code.manifest, code.bundle, code.source_map, assets));
         loaded.map_err(|e| e.to_string())
     }
 
     fn unload(&self, plugin: &str) {
         // Only refused once the core has shut down, when nothing runs anyway.
-        _ = self.core.unload(plugin.to_owned());
+        if let Some(core) = self.core.upgrade() {
+            _ = core.unload_dev(plugin.to_owned());
+        }
     }
 }
