@@ -5,32 +5,42 @@ import SwiftUI
 // The native renderer (spec §10.4–§10.6): one view per component over NotchoHostKit's view model,
 // whose `StackPlan` and `Layout` decide the layout. Raw SwiftUI calls only; manual QA.
 
-/// The slots' trees inside the notch's shape, panel-local (spec §9.1): the compact slots either
-/// side of it, inset 12 pt, and the expanded slot filling the panel, inset 16 × 24 pt, as the
-/// simulator places them. Rows inside follow the user's language direction (spec §10.6).
+/// The slots' trees inside the notch's shape, panel-local (spec §9.1): the compact slots in the
+/// boxes `CompactSlots` places beside the notch, each clipped to its box and keeping its outer edge,
+/// and the expanded slot filling the panel, inset 16 × 24 pt, as the simulator places them. The
+/// expanded slot fades and scales in from the notch when it shows another owner (`PanelContent.
+/// expandedTransitions`), only fading under Reduce Motion. Rows inside follow the user's language
+/// direction (spec §10.6).
 struct SlotsView: View {
     let content: PanelContent
-    let shape: NotchShape
+    let look: NotchLook
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
-        ZStack {
-            HStack(spacing: 0) {
-                slot(content.compactLeading, .compactLeading).padding(.leading, 12)
-                Spacer(minLength: 0)
-                slot(content.compactTrailing, .compactTrailing).padding(.trailing, 12)
-            }
+        let slots = look.compactSlots
+        ZStack(alignment: .topLeading) {
+            compact(content.compactLeading, .compactLeading, in: slots.leading, alignment: .leading)
+            compact(content.compactTrailing, .compactTrailing, in: slots.trailing, alignment: .trailing)
             if let expanded = content.expanded {
                 slot(expanded, .expanded)
                     .padding(.vertical, 16)
                     .padding(.horizontal, 24)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                    .transition(.opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
+                    .id(content.owners[.expanded])
+                    .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
             }
         }
         // The compact slots sit left and right of the notch whatever the language.
         .environment(\.layoutDirection, .leftToRight)
-        .frame(width: shape.frame.width, height: shape.frame.height)
-        .offset(x: shape.frame.minX, y: shape.frame.minY)
+        .frame(width: look.shape.frame.width, height: look.shape.frame.height, alignment: .topLeading)
+        .offset(x: look.shape.frame.minX, y: look.shape.frame.minY)
+    }
+
+    private func compact(_ tree: RenderNode?, _ slot: Slot, in box: CGRect, alignment: Alignment) -> some View {
+        self.slot(tree, slot)
+            .frame(width: box.width, height: box.height, alignment: alignment)
+            .clipped()
+            .offset(x: box.minX, y: box.minY)
     }
 
     @ViewBuilder private func slot(_ tree: RenderNode?, _ slot: Slot) -> some View {

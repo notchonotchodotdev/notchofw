@@ -137,7 +137,7 @@ public final class NotchPanels {
         // Reported displays only: never Sidecar, nor a screen mirroring another (spec §15.3).
         guard let display = Displays.report(screens).first(where: { $0.id == state.display }),
             let screen = screens.first(where: { $0.id == state.display }),
-            let look = state.look(on: display.bounds)
+            let look = state.look(on: display.bounds, notch: display.notch)
         else {
             host.hide(display: state.display)
             return shapeChanged(state.display, nil)

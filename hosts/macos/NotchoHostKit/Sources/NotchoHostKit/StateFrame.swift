@@ -57,15 +57,16 @@ public struct StateFrame: Sendable, Equatable {
     }
 
     /// What to draw on the display whose bounds (in the core's global space) are `bounds`, its
-    /// shape display-local; `nil` while hidden. Opening and open, the panel takes the expanded
-    /// radii and casts the shadow.
-    public func look(on bounds: CGRect) -> NotchLook? {
+    /// shape display-local, the compact slots beside its `notch` (display-local; `nil` for the
+    /// island); `nil` while hidden. Opening and open, the panel takes the expanded radii and casts
+    /// the shadow.
+    public func look(on bounds: CGRect, notch: CGRect? = nil) -> NotchLook? {
         guard phase != .hidden else { return nil }
         let corners = isOpen ? expanded : compact
         let local = frame.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
         return NotchLook(
             shape: NotchShape(frame: local, top: corners.top, bottom: corners.bottom), background: background, border: border,
-            shadow: isOpen ? shadow : nil, motion: motion)
+            shadow: isOpen ? shadow : nil, motion: motion, compactSlots: CompactSlots(shape: local, notch: notch))
     }
 
     private struct Wire: Decodable {
@@ -132,6 +133,8 @@ public struct NotchLook: Sendable, Equatable {
     public let border: Border?
     public let shadow: Shadow?
     public let motion: Motion
+    /// Where the compact slots' trees go, shape-local.
+    public let compactSlots: CompactSlots
 }
 
 /// A protocol `Color`: `#RGB`, `#RRGGBB` or `#RRGGBBAA` as components 0–1, or a semantic name for

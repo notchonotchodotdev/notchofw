@@ -48,6 +48,18 @@ func eachStateDrawsItsFrameWithItsRadii(display: (name: String, compact: CGRect,
     #expect(look?.shape.frame == CGRect(x: 573, y: 0, width: 360, height: 32))
 }
 
+/// The compact slots are placed beside the display's notch, or the island where it has none.
+@Test func theCompactSlotsAreBesideTheDisplaysNotch() {
+    let state = frame("idle", CGRect(x: 533, y: 0, width: 446, height: 32))
+    let notched = state?.look(on: CGRect(x: 0, y: 0, width: 1512, height: 982), notch: CGRect(x: 653, y: 0, width: 206, height: 32))
+    #expect(
+        notched?.compactSlots
+            == CompactSlots(shape: CGRect(x: 533, y: 0, width: 446, height: 32), notch: CGRect(x: 653, y: 0, width: 206, height: 32)))
+    #expect(notched?.compactSlots.leading.width == 108)
+    let island = state?.look(on: CGRect(x: 0, y: 0, width: 1512, height: 982))
+    #expect(island?.compactSlots.leading.width == 111, "the island is centred in the shape")
+}
+
 @Test func aHiddenNotchDrawsNothing() {
     #expect(frame("hidden", CGRect(x: 0, y: 0, width: 200, height: 32))?.look(on: .zero) == nil)
 }

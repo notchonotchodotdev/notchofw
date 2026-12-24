@@ -49,7 +49,11 @@ final class Panels: PanelHosting, MousePanels, KeyPanels {
     func fill(display: String, content: PanelContent) {
         let (panel, notch) = panels[display] ?? make(display)
         panel.appearance = .notch
-        // Trees change with no animation of their own; the slots move with the shape.
+        // Trees change with no animation of their own, the slots moving with the shape, except
+        // the expanded slot showing another owner, which fades and scales in from the notch.
+        guard !content.expandedTransitions(from: notch.content) else {
+            return withAnimation(.easeOut(duration: 0.25)) { notch.content = content }
+        }
         var still = Transaction()
         still.disablesAnimations = true
         withTransaction(still) { notch.content = content }
@@ -156,7 +160,7 @@ struct NotchView: View {
         ZStack(alignment: .topLeading) {
             if let look = notch.look {
                 NotchFill(look: look).id(notch.fade).transition(.opacity)
-                SlotsView(content: notch.content, shape: look.shape)
+                SlotsView(content: notch.content, look: look)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)

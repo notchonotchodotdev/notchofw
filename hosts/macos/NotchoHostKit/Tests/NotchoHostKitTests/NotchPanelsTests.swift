@@ -287,3 +287,11 @@ private func texts(_ content: PanelContent) -> [String?] {
     #expect(host.fills.last?.1.revisions[.expanded] == 1)
     #expect(images.image(plugin: "a", src: "x") == nil)
 }
+
+/// The compact slots sit beside the display's own notch, not one inferred from the shape.
+@MainActor @Test func theCompactSlotsAreBesideTheReportedNotch() {
+    let (panels, host, _) = panels()
+    panels.present(state("B", seq: 1, frame: CGRect(x: 533, y: 0, width: 446, height: 32)))
+    #expect(host.looks.last?.compactSlots.leading == CGRect(x: 12, y: 0, width: 108, height: 32))
+    #expect(host.looks.last?.compactSlots.trailing == CGRect(x: 326, y: 0, width: 108, height: 32))
+}
