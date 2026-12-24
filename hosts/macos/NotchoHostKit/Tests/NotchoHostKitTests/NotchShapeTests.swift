@@ -70,3 +70,38 @@ func pointsExactlyOnAnArcAreIn(point: CGPoint) {
     #expect(flat.top == 4)
     #expect(flat.bottom == 4)
 }
+
+/// The outline the panel fills: the body with its rounded bottom, and an ear outside each top
+/// corner reaching to the screen edge.
+@Test func theOutlineSpansTheBodyAndItsEars() {
+    let shape = NotchShape(frame: CGRect(x: 100, y: 0, width: 200, height: 40), top: 10, bottom: 14)
+    #expect(roughly(shape.outline.boundingBoxOfPath, CGRect(x: 90, y: 0, width: 220, height: 40)))
+}
+
+/// The outline and hit testing agree away from the arcs (the drawn arcs are Bézier curves).
+@Test(arguments: [
+    (CGPoint(x: 200, y: 20), true),  // the body
+    (CGPoint(x: 99, y: 0.5), true),  // the left ear, at the screen edge
+    (CGPoint(x: 301, y: 0.5), true),  // the right ear
+    (CGPoint(x: 95, y: 8), false),  // cut out of the left ear
+    (CGPoint(x: 305, y: 8), false),  // cut out of the right ear
+    (CGPoint(x: 101, y: 39), false),  // the rounded-off bottom-left corner
+    (CGPoint(x: 299, y: 39), false),  // the rounded-off bottom-right corner
+    (CGPoint(x: 200, y: 39.5), true),  // the bottom edge between the corners
+])
+func theOutlineMatchesHitTesting(point: CGPoint, inside: Bool) {
+    let shape = NotchShape(frame: CGRect(x: 100, y: 0, width: 200, height: 40), top: 10, bottom: 14)
+    #expect(shape.outline.contains(point) == inside)
+    #expect(shape.contains(point) == inside)
+}
+
+@Test func withoutRadiiTheOutlineIsTheFrame() {
+    let plain = NotchShape(frame: CGRect(x: 10, y: 0, width: 50, height: 30), top: 0, bottom: 0)
+    #expect(roughly(plain.outline.boundingBoxOfPath, plain.frame))
+    #expect(plain.outline.contains(CGPoint(x: 10.5, y: 29.5)))
+}
+
+/// Equal but for the arcs' rounding errors.
+func roughly(_ a: CGRect, _ b: CGRect) -> Bool {
+    [a.minX - b.minX, a.minY - b.minY, a.width - b.width, a.height - b.height].allSatisfy { abs($0) < 1e-9 }
+}

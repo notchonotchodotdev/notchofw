@@ -14,8 +14,9 @@ struct SystemReader: SystemReadings {
     }
 }
 
-/// Forwards the notifications that matter to `monitor` for the app's lifetime; nothing polls.
-func observeSystem(_ monitor: SystemMonitor) {
+/// Forwards the notifications that matter to `monitor` and `panels` for the app's lifetime; nothing
+/// polls.
+func observeSystem(_ monitor: SystemMonitor, panels: NotchPanels) {
     let workspace = NSWorkspace.shared.notificationCenter
     let distributed = DistributedNotificationCenter.default()
     let local = NotificationCenter.default
@@ -34,5 +35,9 @@ func observeSystem(_ monitor: SystemMonitor) {
         _ = center.addObserver(forName: name, object: nil, queue: .main) { _ in
             MainActor.assumeIsolated { monitor.handle(change) }
         }
+    }
+    // S-1: a panel keeps its frame across a display change unless it is placed again.
+    _ = local.addObserver(forName: NSApplication.didChangeScreenParametersNotification, object: nil, queue: .main) { _ in
+        MainActor.assumeIsolated { panels.screensChanged() }
     }
 }

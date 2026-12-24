@@ -19,6 +19,7 @@ enum NotchoApp {
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var core: Core?
     private var system: SystemMonitor?
+    private let panels = NotchPanels(screens: { Screen.connected }, host: Panels())
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -41,8 +42,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let log = SystemLog()
         let core = try Core(
             config: CoreConfig(dataDir: try dataDir(), hostVersion: hostVersion, display: json(first)),
-            // shortcut: frames go nowhere until the panel adapter draws them (NOT-127).
-            presenter: PresenterPort(log: log) { _ in },
+            presenter: PresenterPort(log: log) { [panels] in panels.present($0) },
             clipboard: ClipboardPort(core: link, pasteboard: SystemPasteboard()),
             urls: UrlOpenerPort(opener: Workspace()),
             prompter: PrompterPort(core: link, sheets: AlertSheets()),
@@ -50,7 +50,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             logger: log)
         link.connect(core)
         let system = SystemMonitor(readings: SystemReader(), ownPID: getpid()) { link.send($0) }
-        observeSystem(system)
+        observeSystem(system, panels: panels)
         system.start()
         self.system = system
         return core

@@ -40,6 +40,21 @@ public struct NotchShape: Sendable, Equatable {
         return false
     }
 
+    /// The outline to fill, in the same top-left, y-down space: clockwise from the left ear's tip
+    /// along the screen edge, each corner a fillet of its radius.
+    public var outline: CGPath {
+        let (minX, minY, maxX, maxY) = (frame.minX, frame.minY, frame.maxX, frame.maxY)
+        let path = CGMutablePath()
+        path.move(to: CGPoint(x: minX - top, y: minY))
+        path.addLine(to: CGPoint(x: maxX + top, y: minY))
+        path.addArc(tangent1End: CGPoint(x: maxX, y: minY), tangent2End: CGPoint(x: maxX, y: maxY), radius: top)
+        path.addArc(tangent1End: CGPoint(x: maxX, y: maxY), tangent2End: CGPoint(x: minX, y: maxY), radius: bottom)
+        path.addArc(tangent1End: CGPoint(x: minX, y: maxY), tangent2End: CGPoint(x: minX, y: minY), radius: bottom)
+        path.addArc(tangent1End: CGPoint(x: minX, y: minY), tangent2End: CGPoint(x: minX - top, y: minY), radius: top)
+        path.closeSubpath()
+        return path
+    }
+
     private func distance(_ a: CGPoint, _ b: CGPoint) -> CGFloat {
         hypot(a.x - b.x, a.y - b.y)
     }
