@@ -918,6 +918,69 @@ fn an_uninstalled_plugin_s_alert_cooldown_is_forgotten() {
 }
 
 #[test]
+fn an_alert_from_on_unload_is_forgotten_with_the_uninstall_too() {
+    let mut rig = rig(&[(alerter(), true, &["notch.alert"])], &[]);
+    rig.render(B, 1, json!({ "expanded": null }));
+    let timers = Arc::clone(&rig.timers);
+    rig.driver.uninstall(B, &*timers).unwrap();
+    // Still unloading: its `onUnload` alerts, which starts the cooldown.
+    rig.call(B, 1, HostApi::NotchExpand, json!({ "duration": 1000 }));
+    assert!(replied(&rig, true));
+    rig.pump();
+    rig.advance(SETTLE);
+    rig.advance(SETTLE);
+    rig.advance(SETTLE);
+    let code = Code {
+        manifest: alerter().to_string(),
+        bundle: "export default {}".to_owned(),
+        source_map: None,
+    };
+    rig.driver.side_load(code, &*timers).unwrap();
+    rig.pump();
+    rig.driver
+        .grant(B, vec![Permission::NotchAlert], &*timers)
+        .unwrap();
+    let from = rig.engine.jobs().len();
+    rig.render(B, 2, json!({ "expanded": null }));
+    rig.call(B, 2, HostApi::NotchExpand, json!({}));
+    let jobs = rig.engine.jobs();
+    let again = FakeJob::Reply(RequestId(7), Ok(json!(true)));
+    assert!(jobs[from..].contains(&again), "within 30 s: {jobs:?}");
+}
+
+#[test]
+fn an_alert_of_a_plugin_uninstalled_in_its_crash_backoff_is_forgotten() {
+    let mut rig = rig(&[(alerter(), true, &["notch.alert"])], &[]);
+    rig.render(B, 1, json!({ "expanded": null }));
+    rig.call(B, 1, HostApi::NotchExpand, json!({ "duration": 1000 }));
+    assert!(replied(&rig, true));
+    rig.from(B, 1, Outbound::Failed(JobError::OutOfMemory));
+    let timers = Arc::clone(&rig.timers);
+    // Not running, so it is gone at once.
+    rig.driver.uninstall(B, &*timers).unwrap();
+    rig.pump();
+    rig.advance(SETTLE);
+    rig.advance(SETTLE);
+    rig.advance(SETTLE);
+    let code = Code {
+        manifest: alerter().to_string(),
+        bundle: "export default {}".to_owned(),
+        source_map: None,
+    };
+    rig.driver.side_load(code, &*timers).unwrap();
+    rig.pump();
+    rig.driver
+        .grant(B, vec![Permission::NotchAlert], &*timers)
+        .unwrap();
+    let from = rig.engine.jobs().len();
+    rig.render(B, 2, json!({ "expanded": null }));
+    rig.call(B, 2, HostApi::NotchExpand, json!({}));
+    let jobs = rig.engine.jobs();
+    let again = FakeJob::Reply(RequestId(7), Ok(json!(true)));
+    assert!(jobs[from..].contains(&again), "within 30 s: {jobs:?}");
+}
+
+#[test]
 fn an_alert_without_the_grant_is_refused() {
     let alerting = manifest(B, "alert", "on-demand", &["notch.alert"]);
     let mut rig = rig(&[(alerting, true, &[])], &[]);

@@ -5,7 +5,7 @@
 //! state, hosts get a state frame for every notch that changed, and the stage learns what the
 //! notch shows.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::sync::Arc;
 
@@ -49,6 +49,8 @@ pub struct Driver {
     told: (PublicState, Option<DisplayInfo>),
     /// The host's Reduce Motion setting: cross-fades instead of springs.
     reduce_motion: bool,
+    /// Plugins being uninstalled that haven't stopped yet: the stage forgets them once gone.
+    uninstalling: HashSet<String>,
     /// What the current input asks of hosts so far.
     calls: Vec<HostCall>,
     /// The animations the machines presented during the current input, by display.
@@ -97,6 +99,7 @@ impl Driver {
             drawn: HashMap::new(),
             told: (PublicState::Compact, None),
             reduce_motion: false,
+            uninstalling: HashSet::new(),
             calls: Vec::new(),
             presented: Vec::new(),
         };
@@ -224,6 +227,9 @@ impl Driver {
         let next = page_after(&self.stage.registry().pages(), plugin);
         let staged = self.stage.gone(plugin);
         self.staged(staged, timers);
+        if self.uninstalling.remove(plugin) {
+            self.stage.forget(plugin);
+        }
         if self.page.as_deref() == Some(plugin) {
             self.page = next.filter(|_| self.primary().is_some_and(|n| is_open(n.state)));
             self.show();
@@ -368,7 +374,7 @@ impl Driver {
     }
 
     /// Uninstalls `plugin`; see [`Manager::uninstall`]. An install of it later starts afresh on
-    /// the stage, with no frame or alert rate carried over.
+    /// the stage, with no frame or alert rate carried over, not even those of its `onUnload`.
     pub fn uninstall(
         &mut self,
         plugin: &str,
@@ -377,8 +383,15 @@ impl Driver {
         let effects = self
             .manager
             .uninstall(plugin, &mut self.permissions, timers)?;
+        // Forgotten once gone: `onUnload` may still render or alert until then.
+        let running = self.manager.lifecycle().is_running(plugin);
+        if running {
+            self.uninstalling.insert(plugin.to_owned());
+        }
         let calls = self.carry_out(effects, timers);
-        self.stage.forget(plugin);
+        if !running {
+            self.stage.forget(plugin);
+        }
         Ok(calls)
     }
 
