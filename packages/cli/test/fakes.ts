@@ -1,5 +1,5 @@
 import { join, relative, sep } from "node:path";
-import type { EntryKind, Ports, Process, RunResult } from "../src/ports.ts";
+import type { EntryKind, Ports, Process, RunResult, Socket } from "../src/ports.ts";
 
 export type Run = { command: string; args: string[]; cwd: string; env?: Record<string, string> };
 
@@ -36,6 +36,40 @@ export class FakeProcess implements Process {
   }
 }
 
+/** A scripted WebSocket opened with `connect`: what it was sent, and hooks to make the other side write or close. */
+export class FakeSocket implements Socket {
+  readonly sent: string[] = [];
+  closed = false;
+  private onMessage: (text: string) => void = () => {};
+  private onClose: (reason: string) => void = () => {};
+  readonly url: string;
+  constructor(url: string) {
+    this.url = url;
+  }
+  send(text: string) {
+    this.sent.push(text);
+  }
+  listen(onMessage: (text: string) => void, onClose: (reason: string) => void) {
+    this.onMessage = onMessage;
+    this.onClose = onClose;
+  }
+  close() {
+    this.closed = true;
+  }
+  /** The other side sends a message. */
+  write(text: string) {
+    this.onMessage(text);
+  }
+  /** The other side closes the socket, with a reason (empty when it just dropped). */
+  end(reason = "") {
+    this.onClose(reason);
+  }
+  /** What it was sent, parsed. */
+  messages(): { v: number; id?: string; type: string; payload: Record<string, unknown> }[] {
+    return this.sent.map((line) => JSON.parse(line));
+  }
+}
+
 /** The fake temporary folder `makeTempDir` makes folders in; it has a space, as Windows user folders may. */
 export const TEMP = join("/", "var", "my temp");
 
@@ -59,10 +93,13 @@ export function fakePorts(
     spawn?: (process: FakeProcess) => void;
     /** The ports something listens on, on 127.0.0.1. */
     listening?: number[];
+    /** Whether a WebSocket to `url` opens; the default opens every one. */
+    connect?: (url: string) => boolean;
   } = {},
 ) {
   const execs: Run[] = [];
   const processes: FakeProcess[] = [];
+  const sockets: FakeSocket[] = [];
   const watchers = new Map<string, (path: string) => void>();
   const timers = new Set<{ ms: number; fire: () => void }>();
   let interrupt = () => {};
@@ -127,6 +164,12 @@ export function fakePorts(
       return () => void watchers.delete(dir);
     },
     listening: async (port) => (init.listening ?? []).includes(port),
+    async connect(url) {
+      if (init.connect?.(url) === false) return undefined;
+      const socket = new FakeSocket(url);
+      sockets.push(socket);
+      return socket;
+    },
     after(ms, fire) {
       const timer = { ms, fire };
       timers.add(timer);
@@ -148,5 +191,5 @@ export function fakePorts(
       timer.fire();
     }
   };
-  return { ports, files, out, err, runs, execs, processes, watchers, timers, tick, interrupt, temps, removed };
+  return { ports, files, out, err, runs, execs, processes, sockets, watchers, timers, tick, interrupt, temps, removed };
 }

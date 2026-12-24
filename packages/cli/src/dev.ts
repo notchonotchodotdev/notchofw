@@ -1,5 +1,6 @@
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { type AppLink, connectApp } from "./app.ts";
 import { build } from "./build.ts";
 import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
@@ -25,13 +26,17 @@ export function devCommand(ports: Ports): Command {
   return {
     name: "dev",
     summary: "run plugins in the simulator, rebuilding and reloading them on save",
-    flags: { "--fixtures": "also load the built-in fixture plugins: an active compact one, an alert and a persistent one" },
+    flags: {
+      "--fixtures": "also load the built-in fixture plugins: an active compact one, an alert and a persistent one",
+      "--app": "also side-load the plugins into the running Notcho.app, through its developer connection (macOS)",
+    },
     operands: { usage: "[paths...]", summary: "the plugin projects to load (default: the current one)", projects: true },
-    run: ({ projects, flags }) => dev([...new Set(flags.has("--fixtures") ? [...projects, ...FIXTURES] : projects)], ports),
+    run: ({ projects, flags }) =>
+      dev([...new Set(flags.has("--fixtures") ? [...projects, ...FIXTURES] : projects)], ports, flags.has("--app")),
   };
 }
 
-async function dev(projects: readonly string[], ports: Ports): Promise<number> {
+async function dev(projects: readonly string[], ports: Ports, toApp: boolean): Promise<number> {
   const ui = ports.env.NOTCHO_SIMULATOR_UI ?? BUNDLED_UI;
   if (!ports.exists(join(ui, "index.html"))) {
     ports.err(`${TITLE}: the simulator UI isn't built: no index.html in ${ui}.`);
@@ -49,10 +54,12 @@ async function dev(projects: readonly string[], ports: Ports): Promise<number> {
     // A missing id is the build's to report.
     if (id !== undefined) seen.set(id, project);
   }
+  const app = toApp ? await connectApp(ports) : undefined;
+  if (toApp && app === undefined) return EXIT.failure;
   // The fixtures ship in the CLI's install folder, which may be read-only, so each run builds them in a folder of its own.
   const temp = projects.some((project) => FIXTURES.includes(project)) ? ports.makeTempDir("notcho-fixtures-") : undefined;
   try {
-    return await new Session(projects, ui, ports, temp).run();
+    return await new Session(projects, ui, ports, temp, app).run();
   } finally {
     if (temp !== undefined) ports.remove(temp);
   }
@@ -101,11 +108,14 @@ class Session {
 
   private readonly ui: string;
   private readonly ports: Ports;
+  /** Notcho.app's session, with `--app`. */
+  private readonly app: AppLink | undefined;
 
   /** `temp`: where the fixtures build; set whenever one loads. */
-  constructor(projects: readonly string[], ui: string, ports: Ports, temp: string | undefined) {
+  constructor(projects: readonly string[], ui: string, ports: Ports, temp: string | undefined, app: AppLink | undefined) {
     this.ui = ui;
     this.ports = ports;
+    this.app = app;
     this.plugins = projects.map((project) => ({
       project,
       out: FIXTURES.includes(project) ? join(temp as string, basename(project)) : undefined,
@@ -118,6 +128,7 @@ class Session {
 
   async run(): Promise<number> {
     for (const plugin of this.plugins) await this.build(plugin);
+    for (const plugin of this.plugins) if (plugin.built) this.app?.load(plugin.project, this.payload(plugin));
     const finished = new Promise<number>((resolve) => (this.finish = resolve));
     this.startHost();
     for (const plugin of this.plugins) this.unwatch.push(this.ports.watch(plugin.project, (path) => this.changed(plugin, path)));
@@ -203,19 +214,18 @@ class Session {
     this.startHost();
   }
 
-  private load(plugin: Plugin) {
+  private load(plugin: Plugin, payload = this.payload(plugin)) {
     const id = String(++this.requests);
     this.loads.set(id, plugin.project);
+    this.host.send(JSON.stringify({ v: 1, id, type: "dev.load", payload }));
+  }
+
+  /** What `dev.load` sends for a built plugin (§16). */
+  private payload(plugin: Plugin) {
     const images = readAssets(plugin.project, this.ports, (file, reason) => this.ports.err(`${TITLE}: ${file}: not loaded: ${reason}`));
     const assets = Object.fromEntries([...images].map(([path, data]) => [path, Buffer.from(data).toString("base64")]));
     const read = (file: string) => this.ports.readText(join(plugin.out ?? inProject(plugin.project, OUT_DIR), file));
-    const payload = {
-      manifest: JSON.parse(read(MANIFEST) as string),
-      bundle: read("index.js"),
-      sourceMap: read("index.js.map"),
-      assets,
-    };
-    this.host.send(JSON.stringify({ v: 1, id, type: "dev.load", payload }));
+    return { manifest: JSON.parse(read(MANIFEST) as string), bundle: read("index.js"), sourceMap: read("index.js.map"), assets };
   }
 
   private changed(plugin: Plugin, path: string) {
@@ -231,7 +241,11 @@ class Session {
     }
     await this.build(plugin);
     if (this.stopping) return;
-    if (plugin.built && this.address) this.load(plugin);
+    if (plugin.built) {
+      const payload = this.payload(plugin);
+      if (this.address) this.load(plugin, payload);
+      this.app?.load(plugin.project, payload);
+    }
     if (plugin.again) {
       plugin.again = false;
       await this.rebuild(plugin);
@@ -253,6 +267,7 @@ class Session {
   private stop() {
     this.stopping = true;
     this.unwatchAll();
+    this.app?.close();
     this.host.close();
   }
 

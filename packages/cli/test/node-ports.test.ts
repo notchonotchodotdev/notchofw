@@ -1,5 +1,7 @@
+import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
+import { createServer as createHttpServer, type IncomingMessage } from "node:http";
+import { createServer, type Socket as NetSocket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -213,6 +215,45 @@ describe("node ports", () => {
     expect(await ports.listening(port)).toBe(false);
   });
 
+  it("opens a WebSocket without an Origin, carries text both ways and hears the close reason", async () => {
+    const server = await webSocketServer();
+    const ports = createNodePorts("1.0.0");
+    const socket = await ports.connect(`ws://127.0.0.1:${server.port}/developer?token=a%2Bb`);
+    if (socket === undefined) throw new Error("didn't open");
+    const request = await server.request;
+    expect(request.url).toBe("/developer?token=a%2Bb");
+    expect(request.headers.origin).toBeUndefined();
+    const heard: string[] = [];
+    const closed = new Promise<string>((resolve) => socket.listen((text) => heard.push(text), resolve));
+    socket.send("ping");
+    expect(await server.received).toBe("ping");
+    server.reply("pong");
+    server.end("denied");
+    expect(await closed).toBe("denied");
+    expect(heard).toEqual(["pong"]);
+    server.close();
+  });
+
+  it("closes a WebSocket it opened", async () => {
+    const server = await webSocketServer();
+    const socket = await createNodePorts("1.0.0").connect(`ws://127.0.0.1:${server.port}/`);
+    socket?.close();
+    // The client's close frame: opcode 8.
+    expect(await server.opcode).toBe(8);
+    server.close();
+  });
+
+  it("opens no WebSocket where the server rejects it or nothing listens", async () => {
+    const server = createHttpServer();
+    server.on("upgrade", (_, socket: NetSocket) => socket.end("HTTP/1.1 401 Unauthorized\r\ncontent-length: 0\r\n\r\n"));
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as { port: number };
+    const ports = createNodePorts("1.0.0");
+    expect(await ports.connect(`ws://127.0.0.1:${port}/developer?token=stale`)).toBeUndefined();
+    await new Promise((resolve) => server.close(resolve));
+    expect(await ports.connect(`ws://127.0.0.1:${port}/developer?token=stale`)).toBeUndefined();
+  });
+
   it("fires a timer once unless it is cancelled", () => {
     vi.useFakeTimers();
     try {
@@ -267,3 +308,42 @@ describe("node ports", () => {
     }
   });
 });
+
+/** A one-connection WebSocket server on loopback, for short unmasked frames out and short masked frames in. */
+async function webSocketServer() {
+  let accepted: (request: IncomingMessage) => void = () => {};
+  let frame: (data: Buffer) => void = () => {};
+  const request = new Promise<IncomingMessage>((resolve) => (accepted = resolve));
+  const first = new Promise<Buffer>((resolve) => (frame = resolve));
+  let client: NetSocket | undefined;
+  const server = createHttpServer();
+  server.on("upgrade", (req: IncomingMessage, socket: NetSocket) => {
+    client = socket;
+    const accept = createHash("sha1").update(`${req.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
+    socket.write(
+      `HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`,
+    );
+    socket.once("data", frame);
+    accepted(req);
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const send = (opcode: number, data: Buffer) => client?.write(Buffer.concat([Buffer.from([0x80 | opcode, data.length]), data]));
+  return {
+    port: (server.address() as { port: number }).port,
+    request,
+    opcode: first.then((data) => (data[0] as number) & 0x0f),
+    received: first.then((data) => {
+      const mask = data.subarray(2, 6);
+      return Buffer.from(data.subarray(6, 6 + ((data[1] as number) & 0x7f)).map((byte, i) => byte ^ (mask[i % 4] as number))).toString();
+    }),
+    reply: (text: string) => send(1, Buffer.from(text)),
+    end(reason: string) {
+      send(8, Buffer.concat([Buffer.from([0x03, 0xe8]), Buffer.from(reason)]));
+      client?.end();
+    },
+    close: () => {
+      client?.destroy();
+      server.close();
+    },
+  };
+}

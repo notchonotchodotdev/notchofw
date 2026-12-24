@@ -47,6 +47,21 @@ export function createNodePorts(version: string): Ports {
         });
         socket.once("error", () => resolve(false));
       }),
+    connect: (url) =>
+      new Promise((resolve) => {
+        const socket = new WebSocket(url);
+        socket.onopen = () =>
+          resolve({
+            send: (text) => socket.send(text),
+            listen(onMessage, onClose) {
+              socket.onmessage = (event) => onMessage(String(event.data));
+              socket.onclose = (event) => onClose(event.reason);
+            },
+            close: () => socket.close(),
+          });
+        // Before it opens, a close is a refusal: nothing listens, or the server turned the request down.
+        socket.onclose = () => resolve(undefined);
+      }),
     run: (command, args, cwd) =>
       new Promise<RunResult>((resolve) => {
         const child = spawn(command, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });

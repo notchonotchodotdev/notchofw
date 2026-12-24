@@ -1,7 +1,8 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { DEVELOPER_FILES } from "../src/app.ts";
 import { EXIT } from "../src/cli.ts";
-import { DEVELOPER_FILES, doctorCommand } from "../src/doctor.ts";
+import { doctorCommand } from "../src/doctor.ts";
 import { fakePorts } from "./fakes.ts";
 
 const home = join("/", "Users", "me with space");

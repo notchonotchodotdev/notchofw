@@ -1,0 +1,125 @@
+import { join } from "node:path";
+import type { Ports, Socket } from "./ports.ts";
+
+const TITLE = "notcho dev";
+const BUNDLE_ID = "dev.notchonotcho.notcho";
+const SUPPORT = ["Library", "Application Support", BUNDLE_ID, "developer.json"];
+/** Where Notcho.app writes its developer connection file (§13.4), under the user's home: sandboxed, then not. */
+export const DEVELOPER_FILES: readonly (readonly string[])[] = [["Library", "Containers", BUNDLE_ID, "Data", ...SUPPORT], SUPPORT];
+export const RESTART = "turn the developer connection off and on in Notcho.app";
+export const NOT_RUNNING = "Notcho.app isn't running, or its developer connection is off (Settings → Developer)";
+/** How long a load may wait for its answer: the session's first waits for the user to allow it (§13.4), unlike §14.2's 5 s. */
+export const ANSWER_MS = 5 * 60_000;
+
+/** The app's connection file, if it has written one. */
+export function developerFile(ports: Ports): string | undefined {
+  const home = ports.env.HOME;
+  return home === undefined ? undefined : DEVELOPER_FILES.map((parts) => join(home, ...parts)).find((path) => ports.exists(path));
+}
+
+/** A connection file's `{ port, token }`, or undefined when it isn't one. */
+export function readConnection(text: string | undefined): { port: number; token: string } | undefined {
+  let value: unknown;
+  try {
+    value = JSON.parse(text as string);
+  } catch {
+    return undefined;
+  }
+  const { port, token } = (typeof value === "object" && value !== null ? value : {}) as { port?: unknown; token?: unknown };
+  const valid = Number.isInteger(port) && (port as number) >= 1 && (port as number) <= 65535 && typeof token === "string" && token !== "";
+  return valid ? { port: port as number, token: token as string } : undefined;
+}
+
+/** Connects to Notcho.app's developer connection, or says why it can't. */
+export async function connectApp(ports: Ports): Promise<AppLink | undefined> {
+  const fail = (why: string) => void ports.err(`${TITLE}: ${why}`);
+  if (ports.platform !== "darwin")
+    return fail(`--app needs Notcho.app, which runs on macOS only: there is no app for ${ports.platform} yet`);
+  const file = developerFile(ports);
+  if (file === undefined) return fail(NOT_RUNNING);
+  const connection = readConnection(ports.readText(file));
+  if (connection === undefined) return fail(`${file} isn't a developer connection file: ${RESTART}`);
+  const { port, token } = connection;
+  const socket = await ports.connect(`ws://127.0.0.1:${port}/developer?token=${encodeURIComponent(token)}`);
+  // The socket API hides the status, so a listening port means the app answered 401: the token is stale.
+  if (socket === undefined)
+    return fail((await ports.listening(port)) ? `Notcho.app refused the token in ${file}: it's stale; ${RESTART}` : NOT_RUNNING);
+  return new AppLink(socket, ports);
+}
+
+/** One session with Notcho.app: `dev.load`s out, their answers and the session's close in (§13.4, §14.2). */
+export class AppLink {
+  private readonly socket: Socket;
+  private readonly ports: Ports;
+  /** The project, plugin id and timeout of each unanswered load, by request id. */
+  private readonly loads = new Map<string, { project: string; plugin: string; cancel: () => void }>();
+  private requests = 0;
+  private open = true;
+
+  constructor(socket: Socket, ports: Ports) {
+    this.socket = socket;
+    this.ports = ports;
+    socket.listen(
+      (text) => this.heard(text),
+      (reason) => this.ended(`Notcho.app closed the connection (${reason || "it quit, or the connection dropped"})`),
+    );
+    socket.send(JSON.stringify({ v: 1, type: "hello", payload: { versions: [1] } }));
+  }
+
+  /** Sends a built plugin, as the dev host gets it (§16). */
+  load(project: string, payload: { manifest: { id?: unknown } }): void {
+    if (!this.open) return;
+    if (this.requests === 0)
+      this.ports.out(`${TITLE}: allow the connection in Notcho.app (Settings → Developer) to load the plugins there`);
+    const id = String(++this.requests);
+    const cancel = this.ports.after(ANSWER_MS, () => {
+      this.ended("Notcho.app didn't answer in 5 minutes");
+      this.socket.close();
+    });
+    this.loads.set(id, { project, plugin: String(payload.manifest.id), cancel });
+    this.socket.send(JSON.stringify({ v: 1, id, type: "dev.load", payload }));
+  }
+
+  /** Ends the session from this side, which unloads what it loaded. */
+  close(): void {
+    if (!this.open) return;
+    this.forget();
+    this.socket.close();
+  }
+
+  private heard(text: string) {
+    let message: { type?: unknown; id?: unknown; payload?: { message?: unknown; requestId?: unknown } };
+    try {
+      message = JSON.parse(text);
+    } catch {
+      return;
+    }
+    const { type, id, payload = {} } = message;
+    if (type === "dev.load") {
+      const load = this.answered(String(id));
+      if (load !== undefined) this.ports.out(`${TITLE}: loaded ${load.plugin} into Notcho.app from ${load.project}`);
+    } else if (type === "error") {
+      const load = this.answered(String(payload.requestId));
+      if (load === undefined) this.ports.err(`${TITLE}: Notcho.app refused a message: ${payload.message}`);
+      else this.ports.err(`${TITLE}: ${load.project} didn't load in Notcho.app: ${payload.message}`);
+    }
+  }
+
+  private answered(id: string) {
+    const load = this.loads.get(id);
+    load?.cancel();
+    this.loads.delete(id);
+    return load;
+  }
+
+  private ended(why: string) {
+    if (!this.open) return;
+    this.forget();
+    this.ports.err(`${TITLE}: ${why}; the simulator keeps running`);
+  }
+
+  private forget() {
+    this.open = false;
+    for (const { cancel } of this.loads.values()) cancel();
+  }
+}

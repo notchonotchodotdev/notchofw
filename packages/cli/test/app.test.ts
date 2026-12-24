@@ -1,0 +1,182 @@
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import { ANSWER_MS, connectApp, DEVELOPER_FILES } from "../src/app.ts";
+import { type FakeSocket, fakePorts } from "./fakes.ts";
+
+const home = join("/", "Users", "me with space");
+const [containerFile, plainFile] = DEVELOPER_FILES.map((parts) => join(home, ...parts)) as [string, string];
+const TOKEN = "00112233445566778899aabbccddeeff";
+const connection = (port: unknown, token: unknown = TOKEN) => JSON.stringify({ port, token });
+const NOT_RUNNING = "notcho dev: Notcho.app isn't running, or its developer connection is off (Settings → Developer)";
+
+function app(
+  init: {
+    files?: Record<string, string>;
+    listening?: number[];
+    platform?: NodeJS.Platform;
+    opens?: boolean;
+    home?: string | undefined;
+  } = {},
+) {
+  return fakePorts({
+    env: { HOME: "home" in init ? init.home : home },
+    platform: init.platform ?? "darwin",
+    files: init.files ?? { [containerFile]: connection(4321) },
+    listening: init.listening ?? [],
+    connect: () => init.opens ?? true,
+  });
+}
+
+/** A link to the fake app, opened. */
+async function linked(fake = app()) {
+  const link = await connectApp(fake.ports);
+  if (link === undefined) throw new Error(`no link: ${fake.err.join("\n")}`);
+  return { link, socket: fake.sockets[0] as FakeSocket, fake };
+}
+
+const payload = (id: string) => ({ manifest: { id }, bundle: "export default {};", assets: {} });
+const answer = (socket: FakeSocket, id: string) => socket.write(JSON.stringify({ v: 1, id, type: "dev.load", payload: null }));
+
+describe("notcho dev --app's link to Notcho.app (spec §13.4)", () => {
+  it("reads the sandboxed app's connection file and connects to its loopback port with the token, without an Origin", async () => {
+    const { socket, fake } = await linked(app({ files: { [containerFile]: connection(4321, "a+b"), [plainFile]: connection(1) } }));
+    expect(socket.url).toBe("ws://127.0.0.1:4321/developer?token=a%2Bb");
+    expect(socket.messages()).toEqual([{ v: 1, type: "hello", payload: { versions: [1] } }]);
+    expect(fake.err).toEqual([]);
+  });
+
+  it.each([1, 65535])("finds the connection file of an app outside the App Sandbox (port %i)", async (port) => {
+    const { socket } = await linked(app({ files: { [plainFile]: connection(port) } }));
+    expect(socket.url).toBe(`ws://127.0.0.1:${port}/developer?token=${TOKEN}`);
+  });
+
+  it("says the app is macOS only elsewhere, without connecting", async () => {
+    for (const platform of ["win32", "linux"] as const) {
+      const fake = app({ platform });
+      expect(await connectApp(fake.ports)).toBeUndefined();
+      expect(fake.err).toEqual([`notcho dev: --app needs Notcho.app, which runs on macOS only: there is no app for ${platform} yet`]);
+      expect(fake.sockets).toEqual([]);
+    }
+  });
+
+  it("says the app isn't running or its connection is off when there is no connection file", async () => {
+    for (const fake of [app({ files: {} }), app({ home: undefined })]) {
+      expect(await connectApp(fake.ports)).toBeUndefined();
+      expect(fake.err).toEqual([NOT_RUNNING]);
+    }
+  });
+
+  it.each([
+    ["not JSON", "{"],
+    ["not an object", "null"],
+    ["no port", JSON.stringify({ token: TOKEN })],
+    ["port 0", connection(0)],
+    ["port 65536", connection(65536)],
+    ["a fractional port", connection(1.5)],
+    ["no token", JSON.stringify({ port: 4321 })],
+    ["an empty token", connection(4321, "")],
+    ["a numeric token", connection(4321, 7)],
+  ])("refuses a connection file with %s", async (_, text) => {
+    const fake = app({ files: { [containerFile]: text } });
+    expect(await connectApp(fake.ports)).toBeUndefined();
+    expect(fake.err).toEqual([
+      `notcho dev: ${containerFile} isn't a developer connection file: turn the developer connection off and on in Notcho.app`,
+    ]);
+    expect(fake.sockets).toEqual([]);
+  });
+
+  it("calls a token the app rejects stale, and a port nothing listens on the app not running", async () => {
+    const stale = app({ opens: false, listening: [4321] });
+    expect(await connectApp(stale.ports)).toBeUndefined();
+    expect(stale.err).toEqual([
+      `notcho dev: Notcho.app refused the token in ${containerFile}: it's stale; turn the developer connection off and on in Notcho.app`,
+    ]);
+
+    const gone = app({ opens: false });
+    expect(await connectApp(gone.ports)).toBeUndefined();
+    expect(gone.err).toEqual([NOT_RUNNING]);
+  });
+
+  it("streams each load, asks once for approval, and reports what the app answers", async () => {
+    const { link, socket, fake } = await linked();
+    link.load("/p/focus", payload("com.example.focus"));
+    link.load("/p/timer", payload("com.example.timer"));
+    expect(fake.out).toEqual(["notcho dev: allow the connection in Notcho.app (Settings → Developer) to load the plugins there"]);
+    expect(socket.messages().slice(1)).toEqual([
+      { v: 1, id: "1", type: "dev.load", payload: payload("com.example.focus") },
+      { v: 1, id: "2", type: "dev.load", payload: payload("com.example.timer") },
+    ]);
+    expect([...fake.timers].map((timer) => timer.ms)).toEqual([ANSWER_MS, ANSWER_MS]);
+    expect(ANSWER_MS).toBe(5 * 60_000);
+
+    answer(socket, "1");
+    socket.write(JSON.stringify({ v: 1, type: "error", payload: { code: "load-refused", message: "bad engines", requestId: "2" } }));
+    expect(fake.out).toContain("notcho dev: loaded com.example.focus into Notcho.app from /p/focus");
+    expect(fake.err).toEqual(["notcho dev: /p/timer didn't load in Notcho.app: bad engines"]);
+    expect(fake.timers.size).toBe(0);
+
+    // Answered once: a repeat, an unknown id, other messages and broken JSON change nothing.
+    answer(socket, "1");
+    answer(socket, "9");
+    socket.write(JSON.stringify({ v: 1, type: "hello", payload: { versions: [1] } }));
+    socket.write(JSON.stringify({ v: 1, type: "error", payload: { code: "x", message: "late", requestId: "2" } }));
+    socket.write("{");
+    expect(fake.out).toHaveLength(2);
+    expect(fake.err).toEqual([
+      "notcho dev: /p/timer didn't load in Notcho.app: bad engines",
+      "notcho dev: Notcho.app refused a message: late",
+    ]);
+
+    // Saving again reloads on the same session without asking again.
+    link.load("/p/focus", payload("com.example.focus"));
+    expect(socket.messages().at(-1)).toMatchObject({ id: "3", type: "dev.load" });
+    expect(fake.out).toHaveLength(2);
+  });
+
+  it("reports an error that answers no load", async () => {
+    const { socket, fake } = await linked();
+    socket.write(JSON.stringify({ v: 1, type: "error", payload: { code: "no-common-version", message: "no common version" } }));
+    expect(fake.err).toEqual(["notcho dev: Notcho.app refused a message: no common version"]);
+  });
+
+  it.each([
+    ["denied", "Notcho.app closed the connection (denied)"],
+    ["disconnected", "Notcho.app closed the connection (disconnected)"],
+    ["the developer connection turned off", "Notcho.app closed the connection (the developer connection turned off)"],
+    ["", "Notcho.app closed the connection (it quit, or the connection dropped)"],
+  ])("says why the app closed the session (%j) and stops sending to it", async (reason, message) => {
+    const { link, socket, fake } = await linked();
+    link.load("/p/focus", payload("com.example.focus"));
+    socket.end(reason);
+    expect(fake.err).toEqual([`notcho dev: ${message}; the simulator keeps running`]);
+    expect(fake.timers.size).toBe(0);
+    link.load("/p/focus", payload("com.example.focus"));
+    expect(socket.sent).toHaveLength(2);
+    link.close();
+    expect(socket.closed).toBe(false);
+  });
+
+  it("gives up on an app that doesn't answer in time, closing the session", async () => {
+    const { link, socket, fake } = await linked();
+    link.load("/p/focus", payload("com.example.focus"));
+    link.load("/p/timer", payload("com.example.timer"));
+    fake.tick();
+    expect(fake.err).toEqual(["notcho dev: Notcho.app didn't answer in 5 minutes; the simulator keeps running"]);
+    expect(socket.closed).toBe(true);
+    expect(fake.timers.size).toBe(0);
+    socket.end();
+    link.load("/p/focus", payload("com.example.focus"));
+    expect(socket.sent).toHaveLength(3);
+    expect(fake.err).toHaveLength(1);
+  });
+
+  it("closes the session quietly when the CLI ends it", async () => {
+    const { link, socket, fake } = await linked();
+    link.load("/p/focus", payload("com.example.focus"));
+    link.close();
+    expect(socket.closed).toBe(true);
+    expect(fake.timers.size).toBe(0);
+    socket.end();
+    expect(fake.err).toEqual([]);
+  });
+});

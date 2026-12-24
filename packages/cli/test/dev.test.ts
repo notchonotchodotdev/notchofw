@@ -1,9 +1,10 @@
 import { readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, sep } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { DEVELOPER_FILES } from "../src/app.ts";
 import { EXIT } from "../src/cli.ts";
 import { BUNDLED_UI, devCommand, FIXTURES } from "../src/dev.ts";
-import { type FakeProcess, fakePorts, TEMP } from "./fakes.ts";
+import { type FakeProcess, type FakeSocket, fakePorts, TEMP } from "./fakes.ts";
 
 const work = join("/", "Users", "me", "my plugins");
 const focus = join(work, "focus plugin");
@@ -11,6 +12,9 @@ const timer = join(work, "timer");
 const ui = join("/", "opt", "notcho ui");
 const TOKEN = "00112233445566778899aabbccddeeff";
 const URL = `http://127.0.0.1:5173/?token=${TOKEN}`;
+const home = join("/", "Users", "me");
+const appFile = join(home, ...(DEVELOPER_FILES[1] as string[]));
+const appLoads = (socket: FakeSocket) => socket.messages().filter((m) => m.type === "dev.load");
 
 const manifest = (id: string) => ({
   schemaVersion: 1,
@@ -130,6 +134,7 @@ describe("notcho dev (spec §16, §18)", () => {
     expect(command.summary).toBe("run plugins in the simulator, rebuilding and reloading them on save");
     expect(command.flags).toEqual({
       "--fixtures": "also load the built-in fixture plugins: an active compact one, an alert and a persistent one",
+      "--app": "also side-load the plugins into the running Notcho.app, through its developer connection (macOS)",
     });
     expect(command.operands).toEqual({
       usage: "[paths...]",
@@ -441,6 +446,13 @@ describe("notcho dev (spec §16, §18)", () => {
     fake.tick();
     await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(2));
     expect(bundles(child)[1]).toBe(`export default {}; // ${focus}`);
+
+    // A save that breaks it again loads nothing; the running build stays.
+    broken = true;
+    fake.watchers.get(focus)?.("src/index.tsx");
+    fake.tick();
+    await vi.waitFor(() => expect(fake.runs.filter((r) => r.args[0] === "x" && r.cwd === focus)).toHaveLength(3));
+    expect(loadsOf(child)).toHaveLength(2);
     expect(await stop(fake, running, child)).toBe(EXIT.ok);
   });
 
@@ -588,5 +600,59 @@ describe("notcho dev (spec §16, §18)", () => {
     expect(await stopped).toBe(EXIT.ok);
     await vi.waitFor(() => expect(fake.runs.filter((r) => r.args[0] === "build")).toHaveLength(2));
     expect(loadsOf(child)).toHaveLength(1);
+  });
+
+  it("--app also streams each built plugin to Notcho.app, again on save on the same session, and closes it on Ctrl-C", async () => {
+    let broken = true;
+    const fake = setup({ env: { HOME: home }, tsc: (project) => (project === timer && broken ? 2 : 0) });
+    fake.files.set(appFile, JSON.stringify({ port: 4321, token: TOKEN }));
+    const running = start(fake, [focus, timer], ["--app"]);
+    const child = await host(fake);
+    const socket = fake.sockets[0] as FakeSocket;
+    expect(socket.url).toBe(`ws://127.0.0.1:4321/developer?token=${TOKEN}`);
+    // The timer's build failed, so only the focus plugin goes, before the simulator is even ready.
+    expect(appLoads(socket).map((m) => m.payload.bundle)).toEqual([`export default {}; // ${focus}`]);
+    expect(fake.out).toContain("notcho dev: allow the connection in Notcho.app (Settings → Developer) to load the plugins there");
+    ready(child);
+    await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(1));
+    expect(appLoads(socket)[0]?.payload).toEqual(loadsOf(child)[0]?.payload);
+    socket.write(JSON.stringify({ v: 1, id: "1", type: "dev.load", payload: null }));
+    expect(fake.out).toContain(`notcho dev: loaded com.example.focus into Notcho.app from ${focus}`);
+
+    broken = false;
+    fake.watchers.get(timer)?.("src/index.tsx");
+    fake.tick();
+    await vi.waitFor(() => expect(appLoads(socket)).toHaveLength(2));
+    expect(appLoads(socket)[1]?.payload.bundle).toBe(`export default {}; // ${timer}`);
+    expect(loadsOf(child)).toHaveLength(2);
+    expect(fake.sockets).toHaveLength(1);
+
+    // The app going away leaves the simulator running.
+    socket.end("disconnected");
+    expect(fake.err).toContain("notcho dev: Notcho.app closed the connection (disconnected); the simulator keeps running");
+    expect(socket.closed).toBe(false);
+    expect(await stop(fake, running, child)).toBe(EXIT.ok);
+  });
+
+  it("--app closes the app's session on Ctrl-C, and a host restart doesn't load into the app again", async () => {
+    const fake = setup({ env: { HOME: home } });
+    fake.files.set(appFile, JSON.stringify({ port: 4321, token: TOKEN }));
+    const running = start(fake, [focus], ["--app"]);
+    const first = await host(fake);
+    const socket = fake.sockets[0] as FakeSocket;
+    first.exit(101);
+    ready(await host(fake, 1));
+    expect(appLoads(socket)).toHaveLength(1);
+    expect(await stop(fake, running, fake.processes[1] as FakeProcess)).toBe(EXIT.ok);
+    expect(socket.closed).toBe(true);
+  });
+
+  it("--app fails before building anything when it can't reach Notcho.app", async () => {
+    for (const fake of [setup({ env: { HOME: home } }), setup({ env: { HOME: home }, platform: "linux" })]) {
+      expect(await start(fake, [focus], ["--app"])).toBe(EXIT.failure);
+      expect(fake.err).toHaveLength(1);
+      expect(fake.runs).toEqual([]);
+      expect(fake.processes).toEqual([]);
+    }
   });
 });

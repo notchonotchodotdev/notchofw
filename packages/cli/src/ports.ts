@@ -18,6 +18,14 @@ export interface Process {
   close(): void;
 }
 
+/** A WebSocket client connection carrying text messages. */
+export interface Socket {
+  send(text: string): void;
+  /** Registers for each message and, once, its close with the reason the other side gave (empty when it just dropped). */
+  listen(onMessage: (text: string) => void, onClose: (reason: string) => void): void;
+  close(): void;
+}
+
 /** Everything the CLI needs from the outside world (spec §3.2: dependencies come through ports). */
 export interface Ports {
   cwd: string;
@@ -51,6 +59,8 @@ export interface Ports {
   watch(dir: string, onChange: (path: string) => void): () => void;
   /** Whether something on this machine accepts a TCP connection on `127.0.0.1:port` (the connection is closed at once). */
   listening(port: number): Promise<boolean>;
+  /** Opens a WebSocket to `url` (no `Origin` header); undefined when it couldn't, whether refused or rejected. */
+  connect(url: string): Promise<Socket | undefined>;
   /** Calls `fire` once after `ms` milliseconds; returns a function that cancels it. */
   after(ms: number, fire: () => void): () => void;
   /** Reads the lib files (`lib.es5.d.ts`, …) of the TypeScript installed for `project`; undefined when there is none. */

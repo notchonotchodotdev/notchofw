@@ -86,6 +86,14 @@ bun run dev
 
 `notcho dev` builds the plugin, starts the simulator and prints its address. Open it in a browser. Hover the notch or click it to expand it. To see it beside other plugins, add `--fixtures`: it also loads a few built-in ones (an active compact one, an alert and a persistent one). Edit `src/index.tsx` and save: the plugin reloads and keeps its stores.
 
+To run it in the real notch too, on macOS, open Notcho.app, turn on Settings → Developer → Developer connection, and run:
+
+```bash
+bun run dev --app
+```
+
+It also streams the plugin to the app. The first time, Notcho.app asks whether to allow the connection: approve it in Settings → Developer. Each save then reloads the plugin in the app as well, without asking again. Ctrl-C unloads it. If `notcho dev` says the app isn't running or its connection is off, or that the token is stale, turn the developer connection off and on and run it again. There is no Notcho app for Windows or Linux yet, so `--app` works on macOS only.
+
 ## 5. Change something
 
 Open `src/index.tsx`. A plugin is a set of components, one per slot of the notch, passed to `definePlugin`:
