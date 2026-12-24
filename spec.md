@@ -1113,7 +1113,7 @@ my-plugin/
 | Core turn, plugin JS excluded      | < 8.3 ms (a 120 Hz frame) at the §10.2 limits  |
 | Plugin load: bundle → first frame  | < 50 ms                                        |
 
-Benchmarks run in CI on every pull request, against `main` on the same runner: tree validation and frame parsing (`notcho-protocol`), the actor inbox under four producers and image decoding (`notcho-core`), and the core with the real sandbox through the test host's session — plugin load, a UI event to its frame, a pointer move, and an hour of virtual time with a ticking plugin (`notcho-test-host`). A regression of more than 10 % fails. To keep noise from failing the build, the check uses the lower bound of criterion's 95 % confidence interval, not a single run (`bun run bench-compare`).
+Benchmarks run in CI on every pull request, against `main` on the same runner: tree validation and frame parsing (`notcho-protocol`), image decoding (`notcho-core`), and the core with the real sandbox through the test host's session — plugin load, a UI event to its frame, a pointer move, and an hour of virtual time with a ticking plugin (`notcho-test-host`). A regression of more than 10 % fails. Benchmarks that mostly time the OS's thread scheduling (several producers into the inbox) are measured once by hand, not in CI, since a shared runner's neighbours would fail them at random. To keep noise from failing the build, the check uses the lower bound of criterion's 95 % confidence interval, not a single run (`bun run bench-compare`).
 
 ---
 
