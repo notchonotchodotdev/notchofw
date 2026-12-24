@@ -462,6 +462,35 @@ fn an_install_of_a_file_that_cannot_be_opened_is_refused_at_once() {
 }
 
 #[test]
+fn an_install_of_a_folder_is_refused_at_once() {
+    let dir = TempDir::new().unwrap();
+    let (core, _) = started(dir.path());
+    let refused = core.install(dir.path().to_string_lossy().into_owned());
+    assert!(
+        matches!(refused, Err(CoreError::InvalidCommand { .. })),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn an_install_reads_the_package_before_it_returns() {
+    let dir = TempDir::new().unwrap();
+    let host = Arc::new(Fake::default());
+    let (open, gate): (Sender<()>, Receiver<()>) = mpsc::channel();
+    *host.gate.lock().unwrap() = Some(gate);
+    let core = start(config(dir.path()), &host).unwrap();
+    // The actor blocks in the presenter, so the install waits in the inbox.
+    core.send(displays_changed()).unwrap();
+    let package = package_file(dir.path());
+    core.install(package.clone()).unwrap();
+    // What the file holds once install has returned doesn't reach the install.
+    std::fs::write(&package, "not a zip").unwrap();
+    drop(open);
+    let prompt = host.wait_for("the prompt", |c| c.starts_with("prompt "));
+    assert!(prompt.contains("com.example.packaged"), "{prompt}");
+}
+
+#[test]
 fn an_install_that_fails_is_an_error_notice() {
     let dir = TempDir::new().unwrap();
     let (core, host) = started(dir.path());

@@ -16,7 +16,8 @@ mod root;
 
 use std::error::Error;
 use std::fmt;
-use std::fs::File;
+use std::fs;
+use std::io::Cursor;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -157,13 +158,14 @@ impl Core {
     }
 
     /// Starts installing the `.notchoplugin` at `path`: the prompter asks the user for its
-    /// permissions and the install completes with their `permissionDecision` (spec §12.1).
+    /// permissions and the install completes with their `permissionDecision` (spec §12.1). The
+    /// file is read here, on the caller's thread, so the actor never waits on the disk for it.
     pub fn install(&self, path: String) -> Result<(), CoreError> {
-        let mut file = File::open(&path).map_err(|e| CoreError::InvalidCommand {
+        let package = fs::read(&path).map_err(|e| CoreError::InvalidCommand {
             message: format!("{path}: {e}"),
         })?;
         Ok(self.0.run(move |driver, timers| {
-            let installed = driver.install(&mut file, timers);
+            let installed = driver.install(&mut Cursor::new(package), timers);
             installed
                 .err()
                 .map_or_else(Vec::new, |e| failed(None, &format!("not installed: {e}")))
