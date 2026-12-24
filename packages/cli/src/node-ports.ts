@@ -3,6 +3,7 @@ import * as fs from "node:fs";
 import { existsSync, mkdirSync, readdirSync, readFileSync, watch, writeFileSync } from "node:fs";
 import * as module from "node:module";
 import { createRequire } from "node:module";
+import { createConnection } from "node:net";
 import * as nodePath from "node:path";
 import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
@@ -26,6 +27,15 @@ export function createNodePorts(version: string): Ports {
     readBytes: (path) => unlessMissing(() => new Uint8Array(readFileSync(path))),
     writeBytes: (path, data) => writeFileSync(path, data),
     list: (dir) => unlessMissing(() => readdirSync(dir, { withFileTypes: true }).map((e) => ({ name: e.name, kind: entryKind(e) }))) ?? [],
+    listening: (port) =>
+      new Promise<boolean>((resolve) => {
+        const socket = createConnection({ host: "127.0.0.1", port });
+        socket.once("connect", () => {
+          socket.destroy();
+          resolve(true);
+        });
+        socket.once("error", () => resolve(false));
+      }),
     run: (command, args, cwd) =>
       new Promise<RunResult>((resolve) => {
         const child = spawn(command, args, { cwd, stdio: ["ignore", "pipe", "pipe"] });

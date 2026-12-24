@@ -3,6 +3,7 @@ import { readFileSync } from "node:fs";
 import { buildCommand } from "./build.ts";
 import { main } from "./cli.ts";
 import { devCommand } from "./dev.ts";
+import { doctorCommand } from "./doctor.ts";
 import { createNodePorts } from "./node-ports.ts";
 import { packCommand } from "./pack.ts";
 import { testCommand } from "./test.ts";
@@ -12,6 +13,6 @@ const { version } = JSON.parse(readFileSync(new URL("../package.json", import.me
 const ports = createNodePorts(version);
 process.exitCode = await main(
   process.argv.slice(2),
-  [buildCommand(ports), devCommand(ports), packCommand(ports), testCommand(ports), validateCommand(ports)],
+  [buildCommand(ports), devCommand(ports), doctorCommand(ports), packCommand(ports), testCommand(ports), validateCommand(ports)],
   ports,
 );

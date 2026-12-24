@@ -51,6 +51,8 @@ export function fakePorts(
     run?: (call: Run) => Partial<RunResult> | undefined;
     exec?: (call: Run) => number;
     spawn?: (process: FakeProcess) => void;
+    /** The ports something listens on, on 127.0.0.1. */
+    listening?: number[];
   } = {},
 ) {
   const execs: Run[] = [];
@@ -107,6 +109,7 @@ export function fakePorts(
       watchers.set(dir, onChange);
       return () => void watchers.delete(dir);
     },
+    listening: async (port) => (init.listening ?? []).includes(port),
     after(ms, fire) {
       const timer = { ms, fire };
       timers.add(timer);

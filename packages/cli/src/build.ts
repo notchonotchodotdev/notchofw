@@ -12,7 +12,7 @@ import { report, validate } from "./validate.ts";
 
 const TITLE = "notcho build";
 /** The oldest Bun whose bundler `notcho build` is tested with. */
-const MIN_BUN = "1.2.0";
+export const MIN_BUN = "1.2.0";
 const NOT_FOUND = 127;
 /** The ES2023 library without what the sandbox lacks, which the project's tsconfig lists. */
 export const SANDBOX_LIB = ".notcho/es2023.d.ts";
@@ -94,7 +94,7 @@ function parseObject(text: string | undefined): Record<string, unknown> | undefi
 }
 
 /** The version of the `@notcho/sdk` the bundle includes, from the nearest node_modules up from the project. */
-function sdkVersion(project: string, ports: Ports): string | undefined {
+export function sdkVersion(project: string, ports: Ports): string | undefined {
   for (let dir = project; ; dir = dirname(dir)) {
     const version = parseObject(ports.readText(join(dir, "node_modules", "@notcho", "sdk", "package.json")))?.version;
     if (typeof version === "string") return version;

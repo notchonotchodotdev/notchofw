@@ -1,4 +1,5 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -170,6 +171,16 @@ describe("node ports", () => {
     expect(changedPath(join("src", "a.ts"))).toBe("src/a.ts");
     expect(changedPath("src\\ui\\b.ts")).toBe("src/ui/b.ts");
     expect(changedPath(null)).toBe("");
+  });
+
+  it("tells whether something listens on a loopback port", async () => {
+    const server = createServer((socket) => socket.end());
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as { port: number };
+    const ports = createNodePorts("1.0.0");
+    expect(await ports.listening(port)).toBe(true);
+    await new Promise((resolve) => server.close(resolve));
+    expect(await ports.listening(port)).toBe(false);
   });
 
   it("fires a timer once unless it is cancelled", () => {
