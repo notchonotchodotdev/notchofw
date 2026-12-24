@@ -1,0 +1,128 @@
+# Getting started
+
+This guide takes you from nothing to a plugin running in the simulator. It works the same on macOS, Windows and Linux.
+
+> Notcho is pre-alpha. The packages aren't on npm yet, so for now you build a plugin inside a checkout of this repository. Once they are published, `bunx create-notcho-app` works from any folder and the checkout steps go away.
+
+## 1. Install the tools
+
+You need:
+
+- [Git](https://git-scm.com/downloads).
+- [Bun](https://bun.sh) 1.2.0 or later. Check with `bun --version`.
+- [Rust](https://rustup.rs). The repository pins the version in `rust-toolchain.toml`; `rustup` picks it up by itself.
+
+## 2. Get the repository
+
+```bash
+git clone https://github.com/notchonotchodotdev/notchofw.git
+cd notchofw
+bun install
+```
+
+Then build the three programs the tools start: the simulator's page, the developer host behind `notcho dev` and the test host behind `notcho test`.
+
+```bash
+bun run --cwd apps/simulator build
+cargo build --release -p notcho-dev-host -p notcho-test-host
+```
+
+The two hosts land in `target/release/`. Tell the tools where they are, or put that folder on your `PATH`:
+
+```bash
+# macOS and Linux
+export NOTCHO_DEV_HOST="$PWD/target/release/notcho-dev-host"
+export NOTCHO_TEST_HOST="$PWD/target/release/notcho-test-host"
+```
+
+```powershell
+# Windows (PowerShell)
+$env:NOTCHO_DEV_HOST = "$PWD\target\release\notcho-dev-host.exe"
+$env:NOTCHO_TEST_HOST = "$PWD\target\release\notcho-test-host.exe"
+```
+
+## 3. Create a plugin
+
+Create the project in the `examples/` folder. That folder is part of the repository's Bun workspace, so `@notcho/sdk`, `@notcho/cli` and `@notcho/test` come from your checkout.
+
+```bash
+bun packages/create-notcho-app/src/bin.ts examples/my-plugin --template timer
+bun install
+cd examples/my-plugin
+```
+
+There are three templates: `minimal` (one line of text), `timer` (state, an effect and buttons) and `network-widget` (a `fetch` from an allowed host). The name is the last folder of the path: 1–40 lowercase letters, digits and single dashes, starting and ending with a letter or digit.
+
+You get:
+
+```text
+my-plugin/
+├── src/index.tsx        the plugin
+├── src/index.test.tsx   its test
+├── assets/              images the plugin shows
+├── notcho.json          the manifest: id, name, permissions
+├── biome.json           lint and format, rules of hooks on
+├── package.json
+├── tsconfig.json        the sandbox's library: no DOM, no Node
+└── README.md
+```
+
+## 4. Run it
+
+```bash
+bun run dev
+```
+
+`notcho dev` builds the plugin, starts the simulator and prints its address. Open it in a browser. Hover the notch or click it to expand it. Edit `src/index.tsx` and save: the plugin reloads and keeps its stores.
+
+## 5. Change something
+
+Open `src/index.tsx`. A plugin is a set of components, one per slot of the notch, passed to `definePlugin`:
+
+```tsx
+import { definePlugin, Icon, Stack, Text } from "@notcho/sdk";
+
+function Expanded() {
+  return (
+    <Stack direction="row" spacing={8} align="center" padding={16}>
+      <Icon name="sun" color="yellow" />
+      <Text style="headline">Good morning</Text>
+    </Stack>
+  );
+}
+
+export default definePlugin({ expanded: Expanded });
+```
+
+Save, and the simulator shows the new text. [Components](components.md) lists everything you can draw, and [the SDK guide](sdk.md) covers state, storage and the host APIs.
+
+## 6. Test it
+
+```bash
+bun run test
+```
+
+`notcho test` runs `bun test` against the real core, in the test host. The template's test renders the plugin, presses a button and checks the text.
+
+## 7. Build and pack it
+
+```bash
+bun run build   # type-checks, bundles to dist/ and validates
+bun run pack    # writes <id>-<version>.notchoplugin
+```
+
+`notcho build` stops on a type error, a global the sandbox doesn't have, an icon-only button without an `accessibilityLabel`, or an API used without its permission in `notcho.json`. The `.notchoplugin` file is what users install.
+
+## Something went wrong?
+
+- **`notcho-dev-host wasn't found`** or **`The test host exited with code 127`**: step 2's environment variables aren't set in this terminal.
+- **`the simulator UI isn't built`**: run `bun run --cwd apps/simulator build` in the repository.
+- **`PermissionNotDeclaredError`**: add the permission to `permissions` in `notcho.json`. See [Permissions](permissions.md).
+- **`Cannot find name 'Intl'`** (or `document`, `process`, …): the sandbox doesn't have it. See [what the sandbox provides](sdk.md#sandbox-globals).
+
+## Next
+
+- [SDK](sdk.md): every export, hook, API and error.
+- [Components](components.md): every component and its props.
+- [Manifest](manifest.md) and [Permissions](permissions.md).
+- The [specification](../spec.md) has the full design.

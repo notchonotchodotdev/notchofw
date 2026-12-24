@@ -3,6 +3,9 @@ import { adrs } from "./adrs.ts";
 
 const repo = "https://github.com/notchonotchodotdev/notchofw";
 
+/** The plugin author guides in docs/, each included by a page under website/docs/. */
+const guides = [{ text: "Getting started", link: "/docs/getting-started" }];
+
 const github = { theme: "alt", text: "View on GitHub", link: repo };
 
 /** The landing page's frontmatter. It lives here because Biome's Markdown formatter doesn't keep YAML frontmatter. */
@@ -60,6 +63,7 @@ export default defineConfig({
   themeConfig: {
     outline: [2, 3],
     nav: [
+      { text: "Guides", link: "/docs/getting-started" },
       { text: "Specification", link: "/spec" },
       { text: "Decisions", link: "/docs/adr/0001-record-architecture-decisions" },
       { text: "Contributing", link: `${repo}/blob/main/CONTRIBUTING.md` },
@@ -67,6 +71,7 @@ export default defineConfig({
     sidebar: {
       "/spec": [{ text: "Design", items: [{ text: "Specification", link: "/spec" }] }],
       "/docs/": [
+        { text: "Guides", items: guides },
         { text: "Design", items: [{ text: "Specification", link: "/spec" }] },
         { text: "Architecture decisions", items: adrs().map(({ name, title }) => ({ text: title, link: `/docs/adr/${name}` })) },
       ],
