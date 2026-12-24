@@ -92,8 +92,8 @@ interface Plugin {
   project: string;
   /** The folder its build goes in, when not its dist/. */
   out: string | undefined;
-  /** Whether its last build succeeded, so it can be loaded. */
-  built: boolean;
+  /** What `dev.load` sends for its last build, if it succeeded: made once, for the dev host, the app and each restart. */
+  payload: ReturnType<Session["payload"]> | undefined;
   building: boolean;
   /** Files changed during the running build, so it builds again after. */
   again: boolean;
@@ -131,7 +131,7 @@ class Session {
     this.plugins = projects.map((project) => ({
       project,
       out: FIXTURES.includes(project) ? join(temp as string, basename(project)) : undefined,
-      built: false,
+      payload: undefined,
       building: false,
       again: false,
       cancelQuiet: () => {},
@@ -140,7 +140,7 @@ class Session {
 
   async run(): Promise<number> {
     for (const plugin of this.plugins) await this.build(plugin);
-    for (const plugin of this.plugins) if (plugin.built) this.app?.load(plugin.project, this.payload(plugin));
+    for (const plugin of this.plugins) if (plugin.payload) this.app?.load(plugin.project, plugin.payload);
     const finished = new Promise<number>((resolve) => (this.finish = resolve));
     this.startHost();
     for (const plugin of this.plugins) this.unwatch.push(this.ports.watch(plugin.project, (path) => this.changed(plugin, path)));
@@ -192,7 +192,7 @@ class Session {
       this.address = { port: Number(payload.port), token: String(payload.token) };
       void this.open(String(payload.url));
     }
-    for (const plugin of this.plugins) if (plugin.built) this.load(plugin);
+    for (const plugin of this.plugins) if (plugin.payload) this.load(plugin, plugin.payload);
   }
 
   private async open(url: string) {
@@ -226,7 +226,7 @@ class Session {
     this.startHost();
   }
 
-  private load(plugin: Plugin, payload = this.payload(plugin)) {
+  private load(plugin: Plugin, payload: ReturnType<Session["payload"]>) {
     const id = String(++this.requests);
     this.loads.set(id, plugin.project);
     this.host.send(JSON.stringify({ v: 1, id, type: "dev.load", payload }));
@@ -253,10 +253,9 @@ class Session {
     }
     await this.build(plugin);
     if (this.stopping) return;
-    if (plugin.built) {
-      const payload = this.payload(plugin);
-      if (this.address) this.load(plugin, payload);
-      this.app?.load(plugin.project, payload);
+    if (plugin.payload) {
+      if (this.address) this.load(plugin, plugin.payload);
+      this.app?.load(plugin.project, plugin.payload);
     }
     if (plugin.again) {
       plugin.again = false;
@@ -267,7 +266,7 @@ class Session {
   private async build(plugin: Plugin) {
     plugin.building = true;
     const running = build(plugin.project, this.ports, plugin.out).then((code) => {
-      plugin.built = code === EXIT.ok;
+      plugin.payload = code === EXIT.ok ? this.payload(plugin) : undefined;
       plugin.building = false;
     });
     this.builds.add(running);

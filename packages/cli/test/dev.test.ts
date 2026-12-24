@@ -616,6 +616,24 @@ describe("notcho dev (spec §16, §18)", () => {
     expect(loadsOf(child)).toHaveLength(1);
   });
 
+  it("--app builds each plugin's payload once for the app and the dev host, so an image warning prints once (NOT-349 8)", async () => {
+    const fake = setup({ env: { HOME: home }, focusFiles: { "assets/notes.txt": "x" } });
+    fake.files.set(appFile, JSON.stringify({ port: 4321, token: TOKEN }));
+    const running = start(fake, [focus], ["--app"]);
+    const child = await host(fake);
+    ready(child);
+    await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(1));
+    expect(appLoads(fake.sockets[0] as FakeSocket)[0]?.payload).toEqual(loadsOf(child)[0]?.payload);
+    // A restarted dev host gets the same payload again, without reading the assets anew.
+    child.exit(1);
+    const restarted = await host(fake, 1);
+    ready(restarted);
+    await vi.waitFor(() => expect(loadsOf(restarted)).toHaveLength(1));
+    const warning = "notcho dev: assets/notes.txt: not loaded: assets/ holds PNG, JPEG, GIF and WebP images only";
+    expect(fake.err.filter((line) => line === warning)).toHaveLength(1);
+    expect(await stop(fake, running, restarted)).toBe(EXIT.ok);
+  });
+
   it("--app also streams each built plugin to Notcho.app, again on save on the same session, and closes it on Ctrl-C", async () => {
     let broken = true;
     const fake = setup({ env: { HOME: home }, tsc: (project) => (project === timer && broken ? 2 : 0) });
