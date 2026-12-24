@@ -48,6 +48,9 @@ export function fakePorts(
     version?: string;
     env?: Record<string, string | undefined>;
     platform?: NodeJS.Platform;
+    arch?: NodeJS.Architecture;
+    /** Installed packages and their folders. */
+    packages?: Record<string, string>;
     run?: (call: Run) => Partial<RunResult> | undefined;
     exec?: (call: Run) => number;
     spawn?: (process: FakeProcess) => void;
@@ -119,6 +122,8 @@ export function fakePorts(
     typescriptLib: async () => undefined,
     env: init.env ?? {},
     platform: init.platform ?? "darwin",
+    arch: init.arch ?? "arm64",
+    resolvePackage: (name) => init.packages?.[name],
     out: (line) => void out.push(line),
     err: (line) => void err.push(line),
   };

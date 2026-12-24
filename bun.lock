@@ -42,6 +42,13 @@
       "devDependencies": {
         "@types/semver": "7.7.1",
       },
+      "optionalDependencies": {
+        "@notcho/cli-darwin-arm64": "workspace:*",
+        "@notcho/cli-darwin-x64": "workspace:*",
+        "@notcho/cli-linux-arm64": "workspace:*",
+        "@notcho/cli-linux-x64": "workspace:*",
+        "@notcho/cli-win32-x64": "workspace:*",
+      },
     },
     "packages/create-notcho-app": {
       "name": "create-notcho-app",
@@ -60,6 +67,26 @@
       "devDependencies": {
         "@notcho/sdk": "workspace:*",
       },
+    },
+    "packaging/npm/darwin-arm64": {
+      "name": "@notcho/cli-darwin-arm64",
+      "version": "0.0.0",
+    },
+    "packaging/npm/darwin-x64": {
+      "name": "@notcho/cli-darwin-x64",
+      "version": "0.0.0",
+    },
+    "packaging/npm/linux-arm64": {
+      "name": "@notcho/cli-linux-arm64",
+      "version": "0.0.0",
+    },
+    "packaging/npm/linux-x64": {
+      "name": "@notcho/cli-linux-x64",
+      "version": "0.0.0",
+    },
+    "packaging/npm/win32-x64": {
+      "name": "@notcho/cli-win32-x64",
+      "version": "0.0.0",
     },
     "tooling/gates": {
       "name": "@notcho/gates",
@@ -228,6 +255,16 @@
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
     "@notcho/cli": ["@notcho/cli@workspace:packages/cli"],
+
+    "@notcho/cli-darwin-arm64": ["@notcho/cli-darwin-arm64@workspace:packaging/npm/darwin-arm64"],
+
+    "@notcho/cli-darwin-x64": ["@notcho/cli-darwin-x64@workspace:packaging/npm/darwin-x64"],
+
+    "@notcho/cli-linux-arm64": ["@notcho/cli-linux-arm64@workspace:packaging/npm/linux-arm64"],
+
+    "@notcho/cli-linux-x64": ["@notcho/cli-linux-x64@workspace:packaging/npm/linux-x64"],
+
+    "@notcho/cli-win32-x64": ["@notcho/cli-win32-x64@workspace:packaging/npm/win32-x64"],
 
     "@notcho/gates": ["@notcho/gates@workspace:tooling/gates"],
 

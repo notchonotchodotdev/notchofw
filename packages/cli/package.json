@@ -17,6 +17,13 @@
     "fflate": "0.8.4",
     "semver": "7.8.6"
   },
+  "optionalDependencies": {
+    "@notcho/cli-darwin-arm64": "workspace:*",
+    "@notcho/cli-darwin-x64": "workspace:*",
+    "@notcho/cli-linux-arm64": "workspace:*",
+    "@notcho/cli-linux-x64": "workspace:*",
+    "@notcho/cli-win32-x64": "workspace:*"
+  },
   "devDependencies": {
     "@types/semver": "7.7.1"
   }

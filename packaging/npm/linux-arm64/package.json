@@ -1,0 +1,15 @@
+{
+  "name": "@notcho/cli-linux-arm64",
+  "version": "0.0.0",
+  "license": "MIT OR Apache-2.0",
+  "description": "The prebuilt native notcho for linux arm64, installed by @notcho/cli",
+  "os": [
+    "linux"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "files": [
+    "bin"
+  ]
+}

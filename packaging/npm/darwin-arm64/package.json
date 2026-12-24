@@ -1,0 +1,15 @@
+{
+  "name": "@notcho/cli-darwin-arm64",
+  "version": "0.0.0",
+  "license": "MIT OR Apache-2.0",
+  "description": "The prebuilt native notcho for darwin arm64, installed by @notcho/cli",
+  "os": [
+    "darwin"
+  ],
+  "cpu": [
+    "arm64"
+  ],
+  "files": [
+    "bin"
+  ]
+}

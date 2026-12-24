@@ -173,6 +173,13 @@ describe("node ports", () => {
     expect(changedPath(null)).toBe("");
   });
 
+  it("finds installed packages from the CLI's own location", () => {
+    const ports = createNodePorts("1.0.0");
+    expect(ports.resolvePackage("semver")).toMatch(/semver$/);
+    expect(ports.resolvePackage("@notcho/cli-not-a-platform")).toBeUndefined();
+    expect(ports.arch).toBe(process.arch);
+  });
+
   it("tells whether something listens on a loopback port", async () => {
     const server = createServer((socket) => socket.end());
     await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));

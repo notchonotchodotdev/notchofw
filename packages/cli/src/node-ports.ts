@@ -18,6 +18,14 @@ export function createNodePorts(version: string): Ports {
     version,
     env: process.env,
     platform: process.platform,
+    arch: process.arch,
+    resolvePackage: (name) => {
+      try {
+        return dirname(createRequire(import.meta.url).resolve(`${name}/package.json`));
+      } catch {
+        return undefined;
+      }
+    },
     exists: existsSync,
     readText: (path) => unlessMissing(() => readFileSync(path, "utf8")),
     writeText: (file, text) => {

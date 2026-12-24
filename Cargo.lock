@@ -1181,6 +1181,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "notcho-cli"
+version = "0.0.0"
+
+[[package]]
 name = "notcho-core"
 version = "0.0.0"
 dependencies = [

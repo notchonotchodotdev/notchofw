@@ -1,0 +1,11 @@
+[package]
+name = "notcho-cli"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# The native `notcho` that @notcho/cli's platform packages ship (spec §18).
+[[bin]]
+name = "notcho"
+path = "src/main.rs"

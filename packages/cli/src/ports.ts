@@ -25,6 +25,9 @@ export interface Ports {
   version: string;
   env: Readonly<Record<string, string | undefined>>;
   platform: NodeJS.Platform;
+  arch: NodeJS.Architecture;
+  /** The folder of an installed package, resolved from the CLI's own location (so bunx and local installs agree); undefined when it isn't installed. */
+  resolvePackage(name: string): string | undefined;
   exists(path: string): boolean;
   /** File contents, or undefined if the file does not exist. */
   readText(path: string): string | undefined;

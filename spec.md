@@ -1090,7 +1090,7 @@ my-plugin/
 
 `notcho doctor` runs in the plugin project and prints one line per check, `ok`, `warn` or `fail`; it exits 1 when one fails, else 0. Bun: missing, or older than 1.2.0, fails. Versions: `@notcho/sdk` (found as `notcho build` finds it) equal to the CLI passes, within the CLI's `^` range warns, otherwise or missing fails. Notcho.app (macOS only; elsewhere a warning): no `developer.json` (§13.4) warns that the app isn't running or its developer connection is off; a file that isn't `{ port, token }` warns; a port nothing listens on, on `127.0.0.1`, warns that the file is stale; otherwise it passes. Only loopback is tried, so being offline changes nothing.
 
-`@notcho/cli` is an npm package with a TypeScript front end. It installs a prebuilt `notcho` binary for each platform through optional dependencies: macOS arm64/x64, Windows x64, and Linux x64/arm64.
+`@notcho/cli` is an npm package with a TypeScript front end. It installs a prebuilt `notcho` binary for each platform through optional dependencies: macOS arm64/x64, Windows x64, and Linux x64/arm64. The binary is the `notcho-cli` crate's `notcho`; its platform packages, `@notcho/cli-<platform>-<arch>` (`darwin-arm64`, `darwin-x64`, `win32-x64`, `linux-x64`, `linux-arm64`), live in `packaging/npm/`, each limited by `os` and `cpu` and holding `bin/notcho` (`bin/notcho.exe` on Windows), which CI builds for each. The front end finds the one for its platform from its own location, so `bunx` and a local install agree; on another platform it says which ones are supported, and when the package or its binary is missing it says to reinstall `@notcho/cli` with its optional dependencies.
 
 ---
 

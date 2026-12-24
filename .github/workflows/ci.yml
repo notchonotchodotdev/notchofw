@@ -209,3 +209,46 @@ jobs:
             echo "::endgroup::"
           done
           exit "$status"
+
+  # The native notcho for each platform package of @notcho/cli (spec §18). Built, not published:
+  # the release job publishes the artifacts.
+  native-binaries:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { package: darwin-arm64, os: macos-15, target: aarch64-apple-darwin }
+          - { package: darwin-x64, os: macos-15, target: x86_64-apple-darwin }
+          - { package: win32-x64, os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { package: linux-x64, os: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { package: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust (from rust-toolchain.toml) with the target
+        shell: bash
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add "${{ matrix.target }}"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: ${{ matrix.target }}
+      - name: Build notcho into its platform package
+        shell: bash
+        run: |
+          cargo build --release --locked -p notcho-cli --bin notcho --target "${{ matrix.target }}"
+          exe=""
+          if [ "${{ matrix.package }}" = win32-x64 ]; then exe=.exe; fi
+          bin="packaging/npm/${{ matrix.package }}/bin"
+          mkdir -p "$bin"
+          cp "target/${{ matrix.target }}/release/notcho$exe" "$bin/"
+          # The x64 macOS build is cross-compiled on an arm64 runner, which may lack Rosetta.
+          if [ "${{ matrix.package }}" != darwin-x64 ]; then "$bin/notcho$exe" --version; fi
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notcho-${{ matrix.package }}
+          path: packaging/npm/${{ matrix.package }}
+          if-no-files-found: error
