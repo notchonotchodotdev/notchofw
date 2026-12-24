@@ -94,8 +94,9 @@ describe("createNodePorts", () => {
   });
 
   it("ignores dependency, build and VCS folders", () => {
+    // build: the macOS smoke test's DerivedData (hosts/macos/build), full of third-party sources.
     expect(IGNORED_DIRS).toEqual(
-      expect.arrayContaining(["node_modules", "target", ".build", ".git", "coverage", ".fixtures-tmp", ".stryker-tmp"]),
+      expect.arrayContaining(["node_modules", "target", ".build", "build", ".git", "coverage", ".fixtures-tmp", ".stryker-tmp"]),
     );
   });
 

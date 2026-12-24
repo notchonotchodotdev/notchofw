@@ -5,7 +5,7 @@ import { dirname, join } from "node:path";
 import type { Ports } from "./ports.ts";
 
 /** Folders never scanned: dependencies, build output, VCS data and throwaway fixtures. */
-export const IGNORED_DIRS = ["node_modules", "target", ".build", ".git", "coverage", ".fixtures-tmp", ".swiftpm", ".stryker-tmp"];
+export const IGNORED_DIRS = ["node_modules", "target", ".build", "build", ".git", "coverage", ".fixtures-tmp", ".swiftpm", ".stryker-tmp"];
 
 const require = createRequire(import.meta.url);
 const binOf = (pkg: string, bin: string) => {
