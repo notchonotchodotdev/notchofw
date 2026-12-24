@@ -42,6 +42,9 @@ impl App for Fake {
     fn unload(&self, plugin: &str) {
         self.record(format!("unload {plugin}"));
     }
+    fn host_version(&self) -> &str {
+        "1.0.0"
+    }
 }
 
 impl Fake {
@@ -509,6 +512,36 @@ fn a_bad_load_is_answered_and_the_session_stays_open() {
     drop(socket);
     // A refused load left nothing to unload.
     assert_eq!(running.next(), format!("ended {session}"));
+}
+
+#[test]
+fn a_load_a_newer_notcho_needs_names_the_engines_mismatch_before_an_unknown_value() {
+    let running = start();
+    let mut socket = running.connect();
+    let refused = |socket: &mut Socket, engines: Json| {
+        let mut manifest = manifest("com.example.hello", "Hello");
+        manifest["category"] = json!("hologram");
+        manifest["engines"]["notcho"] = engines;
+        let payload = json!({ "manifest": manifest, "bundle": "a" });
+        socket
+            .send(send(
+                json!({ "v": 1, "id": "1", "type": "dev.load", "payload": payload }),
+            ))
+            .unwrap();
+        let answer = read(socket);
+        assert_eq!(answer["payload"]["code"], "load-refused");
+        answer["payload"]["message"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(
+        refused(&mut socket, json!("^99.0.0")),
+        "the manifest: com.example.hello needs Notcho ^99.0.0; this is Notcho 1.0.0"
+    );
+    // A range that includes this version, or one that can't be read, keeps the value's error.
+    for engines in [json!("^1.0.0"), json!("not a range")] {
+        let why = refused(&mut socket, engines);
+        assert!(why.contains("hologram"), "{why}");
+    }
+    running.none();
 }
 
 #[test]

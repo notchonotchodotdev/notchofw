@@ -853,6 +853,26 @@ fn a_dev_load_with_an_invalid_manifest_is_refused_at_once() {
     }
 }
 
+#[test]
+fn a_dev_load_a_newer_notcho_needs_names_the_engines_mismatch_before_an_unknown_value() {
+    let dir = TempDir::new().unwrap();
+    let (core, _) = started(dir.path());
+    let refused = |engines: &str| {
+        let mut manifest: Json = serde_json::from_str(&dev_manifest()).unwrap();
+        manifest["category"] = json!("hologram");
+        manifest["engines"]["notcho"] = json!(engines);
+        match core.load_dev(manifest.to_string(), dev_bundle("a"), None, no_assets()) {
+            Err(CoreError::InvalidCommand { message }) => message,
+            other => panic!("{other:?}"),
+        }
+    };
+    assert_eq!(
+        refused("^99.0.0"),
+        "the manifest: com.example.dev needs Notcho ^99.0.0; this is Notcho 1.0.0"
+    );
+    assert!(refused("^1.0.0").contains("hologram"));
+}
+
 /// A 1 × 1 and a 2 × 1 PNG.
 const ONE_PIXEL: &[u8] = &[
     137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0,
@@ -1252,6 +1272,12 @@ fn heard(sessions: &Receiver<String>) -> String {
 type DevSocket = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
 
 fn developer_load(folder: &Path, manifest: &str, bundle: &str) -> DevSocket {
+    let manifest: Json = serde_json::from_str(manifest).unwrap();
+    developer_send(folder, json!({ "manifest": manifest, "bundle": bundle }))
+}
+
+/// Connects as `developer_load` does and sends a `dev.load` of `payload`.
+fn developer_send(folder: &Path, payload: Json) -> DevSocket {
     let file: Json =
         serde_json::from_str(&std::fs::read_to_string(folder.join("developer.json")).unwrap())
             .unwrap();
@@ -1261,8 +1287,7 @@ fn developer_load(folder: &Path, manifest: &str, bundle: &str) -> DevSocket {
         file["token"].as_str().unwrap()
     );
     let (mut socket, _) = tungstenite::connect(url).unwrap();
-    let manifest: Json = serde_json::from_str(manifest).unwrap();
-    let load = json!({ "v": 1, "id": "1", "type": "dev.load", "payload": { "manifest": manifest, "bundle": bundle } });
+    let load = json!({ "v": 1, "id": "1", "type": "dev.load", "payload": payload });
     socket
         .send(tungstenite::Message::text(load.to_string()))
         .unwrap();
@@ -1330,9 +1355,11 @@ fn a_session_closing_after_a_load_the_core_refused_posts_no_unload_notice() {
     let (events, heard_from) = sessions();
     let path = dir.path().to_string_lossy().into_owned();
     let listener = DeveloperListener::start(path, core.clone(), events).unwrap();
-    let mut manifest: Json = serde_json::from_str(&dev_manifest()).unwrap();
-    manifest["engines"]["notcho"] = json!("^99.0.0");
-    let mut socket = developer_load(dir.path(), &manifest.to_string(), &dev_bundle("a"));
+    let manifest: Json = serde_json::from_str(&dev_manifest()).unwrap();
+    // A package holds images under `assets/` only, which the core checks once the load runs.
+    let assets = json!({ "notes.txt": "aGk=" });
+    let payload = json!({ "manifest": manifest, "bundle": dev_bundle("a"), "assets": assets });
+    let mut socket = developer_send(dir.path(), payload);
     let session = heard(&heard_from).split(' ').nth(1).unwrap().to_owned();
     listener.answer(session.clone(), "com.example.dev".to_owned(), true);
     // Queued, so answered; the core refuses it once it runs.

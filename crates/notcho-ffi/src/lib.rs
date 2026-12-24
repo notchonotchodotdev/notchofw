@@ -28,14 +28,13 @@ use notcho_core::actor::{self, Rejected};
 use notcho_core::clock::SystemClock;
 use notcho_core::driver::Driver;
 use notcho_core::host::{HostCall, HostNotice};
-use notcho_core::installer::Code;
+use notcho_core::installer::{Code, parse_for_host};
 use notcho_core::log::{self, FileLogger, Logger, Record};
 use notcho_core::package::MAX_COMPRESSED;
 use notcho_core::scheduler::Scheduler;
 use notcho_core::services::settings::Setting;
 use notcho_network::PluginClients;
 use notcho_protocol::bridge::BRIDGE_ABI;
-use notcho_protocol::manifest::Manifest;
 use notcho_protocol::permission::Permission;
 use notcho_protocol::wire::{self, PROTOCOL_VERSIONS};
 
@@ -184,7 +183,12 @@ fn read_package_file(path: &str) -> Result<Vec<u8>, String> {
 /// The running core. The host holds it; the core stops when the last reference goes, then
 /// releases the ports. Ports must not hold it strongly, or neither is ever freed.
 #[derive(uniffi::Object)]
-pub struct Core(actor::Core<root::Observed>, Arc<dyn SettingsObserver>);
+pub struct Core(
+    actor::Core<root::Observed>,
+    Arc<dyn SettingsObserver>,
+    /// The host version, which side-loads read their manifest against.
+    String,
+);
 
 #[uniffi::export]
 impl Core {
@@ -214,8 +218,9 @@ impl Core {
             notifier,
         };
         let logger = Arc::new(ports::Log(logger));
+        let version = setup.host_version.clone();
         let core = root::start(setup, host, logger, network, settings.clone(), plugins);
-        Ok(Arc::new(Self(core, settings)))
+        Ok(Arc::new(Self(core, settings, version)))
     }
 
     /// Queues a host event, protocol JSON of a `host.event` payload, and returns at once. An
@@ -325,7 +330,7 @@ impl Core {
         source_map: Option<String>,
         assets: HashMap<String, Vec<u8>>,
     ) -> Result<(), CoreError> {
-        let code = dev_code(manifest, bundle, source_map)?;
+        let code = dev_code(manifest, bundle, source_map, &self.2)?;
         let assets = assets.into_iter().collect();
         self.command(move |driver, timers| {
             driver
@@ -349,13 +354,15 @@ impl Core {
     }
 }
 
-/// A side-load's code, its manifest checked here so a bad one is refused at once.
+/// A side-load's code, its manifest checked here as the core will (`engines.notcho` first), so a
+/// bad one is refused at once.
 fn dev_code(
     manifest: String,
     bundle: String,
     source_map: Option<String>,
+    host_version: &str,
 ) -> Result<Code, CoreError> {
-    Manifest::parse(&manifest).map_err(|e| CoreError::InvalidCommand {
+    parse_for_host(&manifest, host_version).map_err(|e| CoreError::InvalidCommand {
         message: format!("the manifest: {e}"),
     })?;
     Ok(Code {

@@ -23,8 +23,14 @@ impl DeveloperListener {
         core: Arc<Core>,
         events: Arc<dyn DeveloperEvents>,
     ) -> Result<Arc<Self>, CoreError> {
+        let version = core.2.clone();
         let core = Arc::downgrade(&core);
-        let listener = Listener::start(Path::new(&folder), Arc::new(InCore { core, events }));
+        let app = InCore {
+            core,
+            events,
+            version,
+        };
+        let listener = Listener::start(Path::new(&folder), Arc::new(app));
         let listener = listener.map_err(|e| CoreError::Developer {
             message: format!("{folder}: {e}"),
         })?;
@@ -51,6 +57,7 @@ impl DeveloperListener {
 struct InCore {
     core: Weak<Core>,
     events: Arc<dyn DeveloperEvents>,
+    version: String,
 }
 
 impl App for InCore {
@@ -77,5 +84,9 @@ impl App for InCore {
         if let Some(core) = self.core.upgrade() {
             _ = core.unload_dev(plugin.to_owned());
         }
+    }
+
+    fn host_version(&self) -> &str {
+        &self.version
     }
 }

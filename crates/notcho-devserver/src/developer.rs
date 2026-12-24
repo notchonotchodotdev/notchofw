@@ -19,8 +19,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use notcho_core::installer::Code;
-use notcho_protocol::manifest::Manifest;
+use notcho_core::installer::{Code, parse_for_host};
 use notcho_protocol::wire::{
     Envelope, Hello, Incoming, MAX_MESSAGE_BYTES, MessageType, PROTOCOL_VERSIONS, WireError,
     negotiate,
@@ -57,6 +56,8 @@ pub trait App: Send + Sync {
     fn load(&self, dev: Dev) -> Result<(), String>;
     /// Unloads `plugin`, if the core side-loaded it: its load may have been refused there.
     fn unload(&self, plugin: &str);
+    /// The app's version, which a manifest's `engines.notcho` is read against first (§11.7).
+    fn host_version(&self) -> &str;
 }
 
 /// A plugin's code and its package images by their paths in the package, as `dev.load` brings them.
@@ -359,7 +360,7 @@ impl Session<'_> {
             Ok(dev) => dev,
             Err(why) => return answer(&WireError::InvalidPayload(why), Some(&id)),
         };
-        let manifest = match Manifest::parse(&dev.code.manifest) {
+        let manifest = match parse_for_host(&dev.code.manifest, self.shared.app.host_version()) {
             Ok((manifest, _)) => manifest,
             Err(why) => return refused(&id, &format!("the manifest: {why}")),
         };
