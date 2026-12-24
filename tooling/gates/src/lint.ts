@@ -44,18 +44,23 @@ const CLIPPY_LOOM: Step = (ctx) =>
     { cwd: ctx.root, env: { RUSTFLAGS: "--cfg loom" } },
   ).code === 0;
 
+/** The fuzz targets (spec §17) need nightly to build, so they are a workspace of their own; formatting still covers them. */
+const FUZZ_MANIFEST = "fuzz/Cargo.toml";
+const fuzzFmt = (ctx: Context, flags: readonly string[]): CommandLine[] =>
+  ctx.ports.exists(`${ctx.root}/${FUZZ_MANIFEST}`) ? [["cargo", "fmt", ...flags, "--manifest-path", FUZZ_MANIFEST]] : [];
+
 export const rustLinter: Linter = {
   name: "rust",
   matches: (path) => RUST_SOURCE.test(path) || /(?:^|\/)Cargo\.(?:toml|lock)$/.test(path),
   skipReason: (ctx) => (ctx.ports.exists(`${ctx.root}/Cargo.toml`) ? null : "no Cargo.toml"),
-  check: (_ctx, files) => {
-    if (files === undefined) return [["cargo", "fmt", "--all", "--check"], CLIPPY, CLIPPY_LOOM];
+  check: (ctx, files) => {
+    if (files === undefined) return [["cargo", "fmt", "--all", "--check"], ...fuzzFmt(ctx, ["--check"]), CLIPPY, CLIPPY_LOOM];
     const sources = files.filter((path) => RUST_SOURCE.test(path));
     // Clippy works on whole crates, so any Rust change re-lints the workspace. The edition matches Cargo.toml's workspace.package.
     const clippy = [CLIPPY, CLIPPY_LOOM];
     return sources.length > 0 ? [["rustfmt", "--check", "--edition", "2024", ...sources], ...clippy] : clippy;
   },
-  fix: () => [["cargo", "fmt", "--all"]],
+  fix: (ctx) => [["cargo", "fmt", "--all"], ...fuzzFmt(ctx, [])],
 };
 
 const CODEGEN_TEST: CommandLine = ["cargo", "test", "--quiet", "-p", "notcho-protocol", "--test", "generated"];

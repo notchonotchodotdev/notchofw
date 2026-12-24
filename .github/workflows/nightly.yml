@@ -1,5 +1,6 @@
 # Mutation testing (spec §17): Stryker on TypeScript, cargo-mutants on Rust; a score under 90 % fails.
-# Too slow for every push, so it runs nightly and on demand. The dependency advisory check (spec §22)
+# Fuzzing (spec §17): each cargo-fuzz target runs 10 minutes; a crash fails.
+# Too slow for every push, so they run nightly and on demand. The dependency advisory check (spec §22)
 # also runs here, so an advisory published against unchanged code shows up the next morning.
 name: Nightly
 
@@ -52,6 +53,56 @@ jobs:
           path: |
             coverage/mutation
             coverage/mutants/mutants.out
+          if-no-files-found: ignore
+
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [tree, manifest, package, envelope]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install Rust (stable from rust-toolchain.toml, nightly from gates.config.json)
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          nightly=$(node -p "require('./gates.config.json').rustNightly")
+          rustup toolchain install "$nightly" --profile minimal
+          echo "NIGHTLY=$nightly" >> "$GITHUB_ENV"
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked --version 0.13.2
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          workspaces: fuzz
+
+      # The corpus grows from run to run; each run starts from the last one's and the fixtures.
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: fuzz/corpus/${{ matrix.target }}
+          key: fuzz-corpus-${{ matrix.target }}-${{ github.run_id }}
+          restore-keys: fuzz-corpus-${{ matrix.target }}-
+
+      # The fuzz crate is its own workspace, so the main check doesn't lint it.
+      - name: Lint the fuzz crate
+        run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
+
+      - name: Seed the corpus from the conformance fixtures
+        run: cargo run --manifest-path fuzz/Cargo.toml --bin seed
+
+      # The package reader must stay within ~50 MB however the archive lies (spec §12.1).
+      - name: Fuzz ${{ matrix.target }} for 10 minutes
+        run: cargo "+$NIGHTLY" fuzz run "${{ matrix.target }}" -- -max_total_time=600 -malloc_limit_mb=64
+
+      - name: Keep the crashing input
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: fuzz-artifacts-${{ matrix.target }}
+          path: fuzz/artifacts
           if-no-files-found: ignore
 
   dependencies:

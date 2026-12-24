@@ -125,6 +125,20 @@ describe("rustLinter", () => {
     expect(fake.calls[0]?.env).toEqual({ RUSTFLAGS: "--cfg loom" });
   });
 
+  it("also checks the formatting of the fuzz crate, its own workspace, when there is one", () => {
+    const withFuzz = ctx(fakePorts({ files: { "/repo/fuzz/Cargo.toml": "" } }));
+    expect(resolve(rustLinter.check(withFuzz)).shown).toEqual([
+      ["cargo", "fmt", "--all", "--check"],
+      ["cargo", "fmt", "--check", "--manifest-path", "fuzz/Cargo.toml"],
+      clippy,
+      true,
+    ]);
+    expect(rustLinter.fix(withFuzz)).toEqual([
+      ["cargo", "fmt", "--all"],
+      ["cargo", "fmt", "--manifest-path", "fuzz/Cargo.toml"],
+    ]);
+  });
+
   it("checks formatting of the given Rust files and runs clippy on the workspace and the loom build", () => {
     expect(resolve(rustLinter.check(ctx(fakePorts()), ["a.rs", "Cargo.toml", "b c/d.rs"])).shown).toEqual([
       ["rustfmt", "--check", "--edition", "2024", "a.rs", "b c/d.rs"],
