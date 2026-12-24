@@ -4,7 +4,7 @@
 
 #![cfg(not(loom))]
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::io::{Cursor, Write as _};
 use std::path::Path;
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -724,15 +724,25 @@ fn dev_bundle(build: &str) -> String {
     format!("export default {{ onLoad() {{ console.log('build {build}'); }} }};")
 }
 
+fn no_assets() -> HashMap<String, Vec<u8>> {
+    HashMap::new()
+}
+
 #[test]
-fn a_side_load_runs_reloads_and_unloads() {
+fn a_dev_load_runs_reloads_and_unloads() {
     let dir = TempDir::new().unwrap();
     let (core, host) = started(dir.path());
-    core.side_load(dev_manifest(), dev_bundle("a"), None)
+    core.load_dev(dev_manifest(), dev_bundle("a"), None, no_assets())
         .unwrap();
     host.wait_for("the first build", |c| c.contains("build a"));
-    core.reload(dev_manifest(), dev_bundle("b"), Some("{}".to_owned()))
-        .unwrap();
+    // Loaded already, so this reloads it.
+    core.load_dev(
+        dev_manifest(),
+        dev_bundle("b"),
+        Some("{}".to_owned()),
+        no_assets(),
+    )
+    .unwrap();
     host.wait_for("the second build", |c| c.contains("build b"));
     core.unload("com.example.dev".to_owned()).unwrap();
     // Unloaded, so a second unload has nothing to stop.
@@ -749,16 +759,11 @@ fn a_side_load_runs_reloads_and_unloads() {
 }
 
 #[test]
-fn a_side_load_with_an_invalid_manifest_is_refused_at_once() {
+fn a_dev_load_with_an_invalid_manifest_is_refused_at_once() {
     let dir = TempDir::new().unwrap();
     let (core, _) = started(dir.path());
     for manifest in ["not json", "{}"] {
-        let refused = core.side_load(manifest.to_owned(), dev_bundle("a"), None);
-        assert!(
-            matches!(refused, Err(CoreError::InvalidCommand { .. })),
-            "{refused:?}"
-        );
-        let refused = core.reload(manifest.to_owned(), dev_bundle("a"), None);
+        let refused = core.load_dev(manifest.to_owned(), dev_bundle("a"), None, no_assets());
         assert!(
             matches!(refused, Err(CoreError::InvalidCommand { .. })),
             "{refused:?}"
@@ -766,18 +771,65 @@ fn a_side_load_with_an_invalid_manifest_is_refused_at_once() {
     }
 }
 
+/// A 1 × 1 and a 2 × 1 PNG.
+const ONE_PIXEL: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0,
+    0, 0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 240, 31, 0,
+    5, 0, 1, 255, 137, 153, 61, 29, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+];
+const TWO_PIXELS: &[u8] = &[
+    137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 1, 8, 6, 0,
+    0, 0, 244, 34, 127, 138, 0, 0, 0, 14, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 240, 31,
+    132, 1, 17, 247, 3, 253, 227, 197, 245, 239, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+];
+
+/// A bundle that draws `assets/a.png` in its expanded slot.
+const IMAGE_BUNDLE: &str = "export default { onLoad(host) { host.render({ revision: 1, slots: \
+    { expanded: { type: 'Image', props: { src: 'assets/a.png', width: 8, height: 8 } } } }); } };";
+
+fn image_assets(png: &[u8]) -> HashMap<String, Vec<u8>> {
+    HashMap::from([("assets/a.png".to_owned(), png.to_vec())])
+}
+
 #[test]
-fn a_side_load_the_core_refuses_is_an_error_notice() {
+fn a_dev_loads_images_reach_the_presenter_and_a_reload_replaces_them() {
     let dir = TempDir::new().unwrap();
     let (core, host) = started(dir.path());
-    // Not loaded, so there is nothing to reload.
-    core.reload(dev_manifest(), dev_bundle("a"), None).unwrap();
-    host.wait_for("the reload notice", |c| c.contains("not reloaded"));
-    core.side_load(dev_manifest(), dev_bundle("a"), None)
+    core.send(displays_changed()).unwrap();
+    let load = |png| {
+        core.load_dev(
+            dev_manifest(),
+            IMAGE_BUNDLE.to_owned(),
+            None,
+            image_assets(png),
+        )
+    };
+    load(ONE_PIXEL).unwrap();
+    host.wait_for("the first image", |c| {
+        c == "image com.example.dev assets/a.png 1x1"
+    });
+    load(TWO_PIXELS).unwrap();
+    let second = "image com.example.dev assets/a.png 2x1";
+    host.wait_for("the reloaded image", |c| c == second);
+    let calls = host.calls();
+    let forget = calls.iter().position(|c| c == "forget com.example.dev");
+    let image = calls.iter().position(|c| c == second);
+    assert!(forget.is_some() && forget < image, "{calls:?}");
+}
+
+#[test]
+fn a_dev_load_with_assets_a_package_cant_hold_is_an_error_notice() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    let assets = HashMap::from([("notes.txt".to_owned(), b"hi".to_vec())]);
+    core.load_dev(dev_manifest(), dev_bundle("a"), None, assets)
         .unwrap();
-    core.side_load(dev_manifest(), dev_bundle("a"), None)
-        .unwrap();
-    host.wait_for("the side-load notice", |c| c.contains("not side-loaded"));
+    let notice = host.wait_for("the notice", |c| c.contains("not loaded"));
+    assert!(notice.contains("notes.txt"), "{notice}");
+    assert!(
+        !host.calls().iter().any(|c| c.contains("build a")),
+        "the plugin never ran"
+    );
 }
 
 #[test]
@@ -790,8 +842,7 @@ fn every_command_after_shutdown_is_refused() {
         core.enable(plugin()),
         core.disable(plugin()),
         core.set_setting("compactWidth".to_owned(), "60".to_owned()),
-        core.side_load(dev_manifest(), dev_bundle("a"), None),
-        core.reload(dev_manifest(), dev_bundle("a"), None),
+        core.load_dev(dev_manifest(), dev_bundle("a"), None, no_assets()),
         core.unload(plugin()),
     ] {
         assert_eq!(refused, Err(CoreError::ShutDown));

@@ -15,6 +15,7 @@ mod foreign;
 mod ports;
 mod root;
 
+use std::collections::HashMap;
 use std::error::Error;
 use std::fmt;
 use std::fs;
@@ -250,34 +251,23 @@ impl Core {
         })?)
     }
 
-    /// Runs a plugin in developer mode without installing it (spec §13.4): `manifest` is its
-    /// `notcho.json` text, `bundle` its code, as `notcho dev --app` streams them.
-    pub fn side_load(
+    /// Runs a plugin in developer mode without installing it, or hot-reloads it when its id is
+    /// side-loaded already (spec §13.4): `manifest` is its `notcho.json` text, `bundle` its code
+    /// and `assets` its package images by their paths in the package, as `notcho dev --app`
+    /// streams them.
+    pub fn load_dev(
         &self,
         manifest: String,
         bundle: String,
         source_map: Option<String>,
+        assets: HashMap<String, Vec<u8>>,
     ) -> Result<(), CoreError> {
         let code = dev_code(manifest, bundle, source_map)?;
+        let assets = assets.into_iter().collect();
         Ok(self.0.run(move |driver, timers| {
             driver
-                .side_load(code, timers)
-                .unwrap_or_else(|e| failed(None, &format!("not side-loaded: {e}")))
-        })?)
-    }
-
-    /// Hot-reloads a side-loaded plugin with new code; see [`Self::side_load`].
-    pub fn reload(
-        &self,
-        manifest: String,
-        bundle: String,
-        source_map: Option<String>,
-    ) -> Result<(), CoreError> {
-        let code = dev_code(manifest, bundle, source_map)?;
-        Ok(self.0.run(move |driver, timers| {
-            driver
-                .reload(code, timers)
-                .unwrap_or_else(|e| failed(None, &format!("not reloaded: {e}")))
+                .load_dev(code, assets, timers)
+                .unwrap_or_else(|e| failed(None, &format!("not loaded: {e}")))
         })?)
     }
 
