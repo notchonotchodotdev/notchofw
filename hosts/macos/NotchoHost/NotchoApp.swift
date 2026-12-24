@@ -22,6 +22,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotkeys: Hotkeys?
     private var menu: StatusMenu?
     private var settingsWindow: SettingsWindow?
+    private var developerLink: DeveloperLink?
     /// Packages opened, which wait for the core when opened at launch.
     private let packages = PackageOpener { UserNotices().post($0) }
     /// Runs the app shell's commands once the core is built.
@@ -76,8 +77,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 textFieldFocused: { keyboard.textField(focused: $0, display: display) })
         }
         let plugins = PluginsSettingsModel { [weak self] in self?.runCommand?($0) }
+        let data = try dataDir()
         let core = try Core(
-            config: CoreConfig(dataDir: try dataDir(), hostVersion: hostVersion, display: json(first)),
+            config: CoreConfig(dataDir: data, hostVersion: hostVersion, display: json(first)),
             presenter: PresenterPort(log: log, images: images) {
                 panels.present($0)
                 keyboard.present($0)
@@ -91,7 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             settings: SettingsPort(log: log, applier: settings),
             plugins: PluginsPort(log: log, model: plugins))
         link.connect(core)
-        makeShell(core: core, settings: settings, plugins: plugins, hotkeys: hotkeys)
+        makeShell(core: core, data: data, settings: settings, plugins: plugins, hotkeys: hotkeys)
         observeAppearance { link.send($0) }
         let system = SystemMonitor(readings: SystemReader(), ownPID: getpid()) { link.send($0) }
         observeSystem(system, panels: panels, mouse: mouse)
@@ -101,8 +103,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return core
     }
 
-    /// The menu bar item and the Settings window; a command the core refuses is told to the user.
-    private func makeShell(core: Core, settings: HostSettingsApplier, plugins: PluginsSettingsModel, hotkeys: Hotkeys) {
+    /// The menu bar item, the Settings window and the developer connection, whose `developer.json`
+    /// goes in `data`, the Application Support folder (spec §13.4); a command the core refuses is
+    /// told to the user.
+    private func makeShell(core: Core, data: String, settings: HostSettingsApplier, plugins: PluginsSettingsModel, hotkeys: Hotkeys) {
         let failed: @MainActor (any Error) -> Void = { error in
             UserNotices().post(NoticeText(level: .error, plugin: nil, message: "\(error)"))
         }
@@ -111,8 +115,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let general = GeneralSettingsModel(login: LoginItems(), conflict: { hotkeys.conflict($0) }, run: run)
         runCommand = run
-        let developer = DeveloperSettingsModel(connection: NoDeveloperListener(), run: run, revealLogs: openConsole)
+        let link = DeveloperLink(core: core, folder: data, failed: failed)
+        let developer = DeveloperSettingsModel(connection: link, run: run, revealLogs: openConsole)
         let window = SettingsWindow(general: general, plugins: plugins, developer: developer)
+        link.asked = { session in
+            developer.asked(session)
+            // The approval alert is in Settings → Developer, so bring it to the front.
+            if developer.asking != nil { window.show(.developer) }
+        }
+        link.ended = { developer.ended($0) }
+        developerLink = link
         let menu = StatusMenu(
             run: run,
             open: { [packages] in packages.open($0) },
@@ -133,6 +145,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationWillTerminate(_ notification: Notification) {
         _ = hotkeys?.set(nil)
+        // Deletes `developer.json`, so `notcho dev --app` doesn't find a stale port.
+        developerLink?.stop()
     }
 
     /// The global hotkey, registered once the core reports the `hotkey` setting (ADR 0007).

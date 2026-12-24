@@ -8,7 +8,7 @@ import NotchoHostKit
 /// Runs `body` on the main actor, after everything sent there before it. Separate
 /// `Task { @MainActor in … }`s aren't guaranteed to run in order; a write then a read of the
 /// clipboard, or a prompt then its dismissal, must.
-private func onMain(_ body: @escaping @MainActor @Sendable () -> Void) {
+func onMain(_ body: @escaping @MainActor @Sendable () -> Void) {
     DispatchQueue.main.async { MainActor.assumeIsolated(body) }
 }
 

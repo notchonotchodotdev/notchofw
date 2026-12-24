@@ -2,15 +2,6 @@ import AppKit
 import NotchoHostKit
 import SwiftUI
 
-/// The developer connection's listener.
-/// shortcut: listens nowhere, so no session ever asks; the listener and `developer.json` are NOT-321.
-final class NoDeveloperListener: DeveloperConnection {
-    func start() {}
-    func stop() {}
-    func answer(session _: String, approved _: Bool) {}
-    func disconnect(session _: String) {}
-}
-
 /// Reveal Logs: the logs are in the system log, under the app's subsystem, so Console shows them.
 @MainActor func openConsole() {
     NSWorkspace.shared.openApplication(

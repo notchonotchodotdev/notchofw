@@ -8,8 +8,6 @@ mod tab_log;
 
 pub use tab_log::TabLogger;
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
@@ -21,7 +19,7 @@ use notcho_core::actor::{Core, Input, Logic, Mailbox, Ports};
 use notcho_core::clock::{Clock, SystemClock};
 use notcho_core::driver::Driver;
 use notcho_core::host::HostCall;
-use notcho_core::installer::{Code, Installer, MemoryPluginFiles};
+use notcho_core::installer::{Installer, MemoryPluginFiles};
 use notcho_core::kv::MemoryKvStore;
 use notcho_core::lifecycle::Lifecycle;
 use notcho_core::log::{Level, Logger, Record};
@@ -34,6 +32,7 @@ use notcho_core::sandbox::ScriptEngine;
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::services::settings::SettingsService;
 use notcho_core::settings::MemorySettingsRepo;
+use notcho_devserver::developer::{Dev, dev_load};
 use notcho_devserver::gate::random_token;
 use notcho_devserver::inbound::Inbound;
 use notcho_devserver::server::{Config, DevServer};
@@ -45,7 +44,6 @@ use notcho_protocol::state::PublicState;
 use notcho_protocol::wire::{
     Envelope, Incoming, MessageType, PROTOCOL_VERSIONS, PluginLoaded, PluginUnloaded, WireError,
 };
-use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
 /// The host version plugins see, as in the test host. `engines` ranges are checked against it.
@@ -323,14 +321,6 @@ struct Load {
     dev: Dev,
 }
 
-/// A plugin's code and its package images by their paths in the package, as `dev.load` brings
-/// them.
-#[derive(Clone)]
-struct Dev {
-    code: Code,
-    assets: BTreeMap<String, Vec<u8>>,
-}
-
 /// The driver, and the tab that hears when plugins join or leave the stage.
 struct DevLogic {
     driver: Driver,
@@ -426,19 +416,6 @@ fn side_load(
     Ok(calls)
 }
 
-/// `dev.load`'s payload: the manifest (`notcho.json`), the bundle, and the package images in
-/// base64 by their paths in the package (spec §13.4).
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct DevLoad {
-    manifest: Json,
-    bundle: String,
-    #[serde(default)]
-    source_map: Option<String>,
-    #[serde(default)]
-    assets: BTreeMap<String, String>,
-}
-
 /// One input line: a load, nothing (a blank line), or the `error` to answer it with.
 fn read(line: &str) -> Result<Option<Load>, String> {
     let line = line.trim_end_matches('\r');
@@ -461,25 +438,10 @@ fn read(line: &str) -> Result<Option<Load>, String> {
     };
     // `dev.load` needs an id, so `Envelope::parse` has checked there is one.
     let id = envelope.id.unwrap_or_default();
-    let invalid = |why: String| refused(&WireError::InvalidPayload(why), Some(id.clone()));
-    let load: DevLoad =
-        serde_json::from_value(envelope.payload).map_err(|e| invalid(e.to_string()))?;
-    let mut assets = BTreeMap::new();
-    for (path, base64) in load.assets {
-        let bytes = STANDARD
-            .decode(base64)
-            .map_err(|e| invalid(format!("assets: {path} is not base64: {e}")))?;
-        assets.insert(path, bytes);
+    match dev_load(envelope.payload) {
+        Ok(dev) => Ok(Some(Load { id, dev })),
+        Err(why) => Err(refused(&WireError::InvalidPayload(why), Some(id))),
     }
-    let code = Code {
-        manifest: load.manifest.to_string(),
-        bundle: load.bundle,
-        source_map: load.source_map,
-    };
-    Ok(Some(Load {
-        id,
-        dev: Dev { code, assets },
-    }))
 }
 
 /// A §14.2 envelope, as one line of text.

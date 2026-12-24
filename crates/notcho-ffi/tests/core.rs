@@ -16,9 +16,9 @@ use notcho_core::installer::{DirPluginFiles, PluginFiles};
 use notcho_core::kv::{FileKvStore, KvStore};
 use notcho_core::package::Package;
 use notcho_ffi::{
-    Clipboard, Core, CoreConfig, CoreError, LogLevel, LogPort, Notice, Notifier, PermissionPrompt,
-    PermissionPrompter, PluginsObserver, Presenter, SettingsObserver, Severity, UrlOpener,
-    versions,
+    Clipboard, Core, CoreConfig, CoreError, DeveloperEvents, DeveloperListener, LogLevel, LogPort,
+    Notice, Notifier, PermissionPrompt, PermissionPrompter, PluginsObserver, Presenter,
+    SettingsObserver, Severity, UrlOpener, versions,
 };
 use serde_json::{Value as Json, json};
 use tempfile::TempDir;
@@ -431,6 +431,10 @@ fn errors_read_as_what_went_wrong() {
     assert_eq!(command.to_string(), "invalid command: bad");
     assert_eq!(CoreError::Full.to_string(), "the core's inbox is full");
     assert_eq!(CoreError::ShutDown.to_string(), "the core has shut down");
+    let developer = CoreError::Developer {
+        message: "bad".to_owned(),
+    };
+    assert_eq!(developer.to_string(), "the developer connection: bad");
     let _: &dyn std::error::Error = &CoreError::Full;
     assert_eq!(Severity::Info, Severity::Info);
 }
@@ -1147,4 +1151,116 @@ fn the_host_hears_the_installed_plugins_at_start_and_each_change() {
             == 2
     });
     assert_eq!(reported_plugins(&host).len(), 3, "{:?}", host.calls());
+}
+
+/// Hears the developer connection's sessions.
+struct Sessions(Mutex<Sender<String>>);
+
+impl DeveloperEvents for Sessions {
+    fn asked(&self, session: String, name: String) {
+        _ = self
+            .0
+            .lock()
+            .unwrap()
+            .send(format!("asked {session} {name}"));
+    }
+    fn ended(&self, session: String) {
+        _ = self.0.lock().unwrap().send(format!("ended {session}"));
+    }
+}
+
+fn sessions() -> (Arc<Sessions>, Receiver<String>) {
+    let (sender, heard) = mpsc::channel();
+    (Arc::new(Sessions(Mutex::new(sender))), heard)
+}
+
+fn heard(sessions: &Receiver<String>) -> String {
+    sessions.recv_timeout(Duration::from_secs(30)).unwrap()
+}
+
+/// Connects as `notcho dev --app` does, through `developer.json`, and sends a `dev.load`.
+type DevSocket = tungstenite::WebSocket<tungstenite::stream::MaybeTlsStream<std::net::TcpStream>>;
+
+fn developer_load(folder: &Path, bundle: &str) -> DevSocket {
+    let file: Json =
+        serde_json::from_str(&std::fs::read_to_string(folder.join("developer.json")).unwrap())
+            .unwrap();
+    let url = format!(
+        "ws://127.0.0.1:{}/developer?token={}",
+        file["port"],
+        file["token"].as_str().unwrap()
+    );
+    let (mut socket, _) = tungstenite::connect(url).unwrap();
+    let manifest: Json = serde_json::from_str(&dev_manifest()).unwrap();
+    let load = json!({ "v": 1, "id": "1", "type": "dev.load", "payload": { "manifest": manifest, "bundle": bundle } });
+    socket
+        .send(tungstenite::Message::text(load.to_string()))
+        .unwrap();
+    socket
+}
+
+fn answered(socket: &mut DevSocket) -> Json {
+    loop {
+        if let tungstenite::Message::Text(text) = socket.read().unwrap() {
+            return serde_json::from_str(&text).unwrap();
+        }
+    }
+}
+
+#[test]
+fn the_developer_connection_side_loads_into_the_core_once_allowed_and_unloads_on_disconnect() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    let folder = dir.path().join("Application Support");
+    let (events, heard_from) = sessions();
+    let listener =
+        DeveloperListener::start(folder.to_string_lossy().into_owned(), core.clone(), events)
+            .unwrap();
+    let mut socket = developer_load(&folder, &dev_bundle("a"));
+    let asked = heard(&heard_from);
+    let session = asked
+        .strip_prefix("asked ")
+        .unwrap()
+        .strip_suffix(" Dev")
+        .unwrap()
+        .to_owned();
+    listener.answer(session.clone(), true);
+    host.wait_for("the build", |c| c.contains("build a"));
+    assert_eq!(answered(&mut socket)["type"], "dev.load");
+    listener.disconnect(session.clone());
+    assert_eq!(heard(&heard_from), format!("ended {session}"));
+    // The disconnect unloaded it, so this has nothing to stop.
+    core.unload("com.example.dev".to_owned()).unwrap();
+    let notice = host.wait_for("the notice", |c| c.starts_with("notice "));
+    assert!(notice.contains("not unloaded"), "{notice}");
+    listener.stop();
+    assert!(!folder.join("developer.json").exists());
+}
+
+#[test]
+fn a_load_the_core_refuses_is_answered_load_refused() {
+    let dir = TempDir::new().unwrap();
+    let (core, _host) = started(dir.path());
+    let (events, heard_from) = sessions();
+    let path = dir.path().to_string_lossy().into_owned();
+    let listener = DeveloperListener::start(path, core.clone(), events).unwrap();
+    core.shutdown();
+    let mut socket = developer_load(dir.path(), &dev_bundle("a"));
+    let session = heard(&heard_from).split(' ').nth(1).unwrap().to_owned();
+    listener.answer(session, true);
+    let answer = answered(&mut socket);
+    assert_eq!(answer["payload"]["code"], "load-refused");
+    assert_eq!(answer["payload"]["message"], "the core has shut down");
+}
+
+#[test]
+fn a_developer_connection_that_cannot_write_its_file_fails_to_start() {
+    let dir = TempDir::new().unwrap();
+    let (core, _host) = started(dir.path());
+    let blocker = dir.path().join("a file");
+    std::fs::write(&blocker, "").unwrap();
+    let (events, _heard) = sessions();
+    let inside = blocker.join("inside").to_string_lossy().into_owned();
+    let started = DeveloperListener::start(inside, core, events);
+    assert!(matches!(started.err(), Some(CoreError::Developer { .. })));
 }

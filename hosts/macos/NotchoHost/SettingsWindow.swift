@@ -18,17 +18,26 @@ final class LoginItems: LoginItem {
     func unregister() throws { try SMAppService.mainApp.unregister() }
 }
 
+/// The Settings window's panes.
+enum SettingsTab: Hashable {
+    case general, plugins, developer
+}
+
+/// The pane shown, which `SettingsWindow.show` can pick.
+@Observable
+final class SettingsSelection {
+    var tab = SettingsTab.general
+}
+
 /// The Settings window (spec §15.6).
 final class SettingsWindow {
     private let general: GeneralSettingsModel
     private let plugins: PluginsSettingsModel
     private let developer: DeveloperSettingsModel
+    private let selection = SettingsSelection()
     private lazy var window: NSWindow = {
-        let tabs = TabView {
-            GeneralSettingsView(model: general).tabItem { Label("General", systemImage: "gearshape") }
-            PluginsSettingsView(model: plugins).tabItem { Label("Plugins", systemImage: "puzzlepiece.extension") }
-            DeveloperSettingsView(model: developer).tabItem { Label("Developer", systemImage: "hammer") }
-        }
+        let tabs = SettingsTabs(
+            selection: selection, general: general, plugins: plugins, developer: developer)
         let window = NSWindow(contentViewController: NSHostingController(rootView: tabs))
         window.title = "Notcho Settings"
         window.styleMask = [.titled, .closable]
@@ -40,11 +49,31 @@ final class SettingsWindow {
         (self.general, self.plugins, self.developer) = (general, plugins, developer)
     }
 
-    func show() {
+    /// Shows the window, on `tab` when given, else on the pane shown last.
+    func show(_ tab: SettingsTab? = nil) {
+        if let tab { selection.tab = tab }
         general.refreshLogin()
         NSApp.activate()
         window.center()
         window.makeKeyAndOrderFront(nil)
+    }
+}
+
+/// The panes, as tabs.
+struct SettingsTabs: View {
+    @Bindable var selection: SettingsSelection
+    let general: GeneralSettingsModel
+    let plugins: PluginsSettingsModel
+    let developer: DeveloperSettingsModel
+
+    var body: some View {
+        TabView(selection: $selection.tab) {
+            GeneralSettingsView(model: general).tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsTab.general)
+            PluginsSettingsView(model: plugins).tabItem { Label("Plugins", systemImage: "puzzlepiece.extension") }
+                .tag(SettingsTab.plugins)
+            DeveloperSettingsView(model: developer).tabItem { Label("Developer", systemImage: "hammer") }
+                .tag(SettingsTab.developer)
+        }
     }
 }
 

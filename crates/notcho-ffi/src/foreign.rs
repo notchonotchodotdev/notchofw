@@ -115,3 +115,14 @@ pub struct PermissionPrompt {
     /// Shown already granted: on an update, the previous grants still asked for.
     pub preselected: Vec<String>,
 }
+
+/// Hears the developer connection's sessions (spec §13.4), for Settings → Developer. Called on
+/// the session's thread.
+#[uniffi::export(with_foreign)]
+pub trait DeveloperEvents: Send + Sync {
+    /// A session's first `dev.load`: ask the user, then `DeveloperListener::answer`. `name` is
+    /// the plugin's.
+    fn asked(&self, session: String, name: String);
+    /// The session closed, by either side.
+    fn ended(&self, session: String);
+}

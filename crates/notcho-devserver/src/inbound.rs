@@ -113,7 +113,7 @@ impl Inbound {
 }
 
 /// The `error` for `error`, closing the connection when the protocol says so.
-fn answer(error: &WireError, id: Option<&str>) -> Answer {
+pub(crate) fn answer(error: &WireError, id: Option<&str>) -> Answer {
     let text = envelope("error", None, error.payload(id.map(str::to_owned)));
     if error.closes_connection() {
         Answer::Close(text)

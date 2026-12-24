@@ -1211,13 +1211,11 @@ dependencies = [
 name = "notcho-dev-host"
 version = "0.0.0"
 dependencies = [
- "base64",
  "notcho-core",
  "notcho-devserver",
  "notcho-network",
  "notcho-protocol",
  "notcho-sandbox",
- "serde",
  "serde_json",
  "tempfile",
  "tungstenite",
@@ -1227,6 +1225,7 @@ dependencies = [
 name = "notcho-devserver"
 version = "0.0.0"
 dependencies = [
+ "base64",
  "getrandom 0.4.4",
  "httparse",
  "image",
@@ -1243,12 +1242,14 @@ name = "notcho-ffi"
 version = "0.0.0"
 dependencies = [
  "notcho-core",
+ "notcho-devserver",
  "notcho-network",
  "notcho-protocol",
  "notcho-sandbox",
  "serde",
  "serde_json",
  "tempfile",
+ "tungstenite",
  "uniffi",
  "zip",
 ]

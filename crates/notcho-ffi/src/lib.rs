@@ -11,6 +11,7 @@
 
 uniffi::setup_scaffolding!();
 
+mod developer;
 mod foreign;
 mod ports;
 mod root;
@@ -35,9 +36,11 @@ use notcho_protocol::manifest::Manifest;
 use notcho_protocol::permission::Permission;
 use notcho_protocol::wire::{self, PROTOCOL_VERSIONS};
 
+pub use developer::DeveloperListener;
 pub use foreign::{
-    Clipboard, LogLevel, LogPort, Notice, Notifier, PermissionPrompt, PermissionPrompter,
-    PluginsObserver, Presenter, Replaces, SettingsObserver, Severity, UrlOpener,
+    Clipboard, DeveloperEvents, LogLevel, LogPort, Notice, Notifier, PermissionPrompt,
+    PermissionPrompter, PluginsObserver, Presenter, Replaces, SettingsObserver, Severity,
+    UrlOpener,
 };
 
 /// What this core speaks, for the host to check against what it was built for.
@@ -94,6 +97,10 @@ pub enum CoreError {
     Full,
     /// The core has shut down; the event was ignored.
     ShutDown,
+    /// The developer connection couldn't listen or write `developer.json` (spec §13.4).
+    Developer {
+        message: String,
+    },
 }
 
 impl fmt::Display for CoreError {
@@ -105,6 +112,7 @@ impl fmt::Display for CoreError {
             Self::InvalidCommand { message } => write!(f, "invalid command: {message}"),
             Self::Full => f.write_str("the core's inbox is full"),
             Self::ShutDown => f.write_str("the core has shut down"),
+            Self::Developer { message } => write!(f, "the developer connection: {message}"),
         }
     }
 }

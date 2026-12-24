@@ -21,6 +21,7 @@ bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
 # The network crate doesn't build under `--cfg loom` (the core's loom models), so neither does this.
 [target.'cfg(not(loom))'.dependencies]
 notcho-core = { path = "../notcho-core" }
+notcho-devserver = { path = "../notcho-devserver" }
 notcho-network = { path = "../notcho-network" }
 notcho-protocol = { path = "../notcho-protocol" }
 notcho-sandbox = { path = "../notcho-sandbox" }
@@ -33,6 +34,7 @@ uniffi = { version = "=0.33.0", default-features = false, features = [
 [dev-dependencies]
 notcho-protocol = { path = "../notcho-protocol" }
 tempfile = "=3.27.0"
+tungstenite = "=0.30.0"
 zip = { version = "=9.10.1", default-features = false, features = [
   "deflate-flate2",
 ] }

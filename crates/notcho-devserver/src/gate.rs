@@ -13,6 +13,8 @@ const MAX_HEADERS: usize = 64;
 pub const SOCKET_PATH: &str = "/ws";
 /// Where image pixels are served: `/images/<n>.png?token=<token>`.
 pub const IMAGES_PATH: &str = "/images/";
+/// Where `notcho dev --app` opens the app's developer connection (spec §13.4).
+pub const DEVELOPER_PATH: &str = "/developer";
 
 /// Why a request is turned away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -110,19 +112,7 @@ impl Gate {
     }
 
     pub fn route(&self, head: &Head) -> Result<Route, Refusal> {
-        if !head
-            .header("host")
-            .is_some_and(|host| self.is_loopback(host))
-        {
-            return Err(Refusal::ForeignHost);
-        }
-        if head.method != "GET" {
-            return Err(Refusal::MethodNotAllowed);
-        }
-        let (path, query) = head
-            .target
-            .split_once('?')
-            .unwrap_or((head.target.as_str(), ""));
+        let (path, query) = self.get(head)?;
         if path == SOCKET_PATH {
             return self.socket(head, query);
         }
@@ -138,6 +128,36 @@ impl Gate {
         page(path).ok_or(Refusal::NotFound)
     }
 
+    /// The app's developer connection (spec §13.4), with the `Sec-WebSocket-Accept` value to
+    /// answer. `notcho dev --app` isn't a browser, so a request with any `Origin` is from one.
+    pub fn developer(&self, head: &Head) -> Result<String, Refusal> {
+        let (path, query) = self.get(head)?;
+        if path != DEVELOPER_PATH {
+            return Err(Refusal::NotFound);
+        }
+        if head.headers.iter().any(|(name, _)| name == "origin") {
+            return Err(Refusal::ForeignOrigin);
+        }
+        self.upgrade(head, query)
+    }
+
+    /// A `GET` naming this server by a loopback `Host`: its path and query.
+    fn get<'a>(&self, head: &'a Head) -> Result<(&'a str, &'a str), Refusal> {
+        if !head
+            .header("host")
+            .is_some_and(|host| self.is_loopback(host))
+        {
+            return Err(Refusal::ForeignHost);
+        }
+        if head.method != "GET" {
+            return Err(Refusal::MethodNotAllowed);
+        }
+        Ok(head
+            .target
+            .split_once('?')
+            .unwrap_or((head.target.as_str(), "")))
+    }
+
     fn socket(&self, head: &Head, query: &str) -> Result<Route, Refusal> {
         let origin = head
             .header("origin")
@@ -145,6 +165,12 @@ impl Gate {
         if !origin.is_some_and(|host| self.is_loopback(host)) {
             return Err(Refusal::ForeignOrigin);
         }
+        let accept = self.upgrade(head, query)?;
+        Ok(Route::Socket { accept })
+    }
+
+    /// A WebSocket upgrade with the token: the `Sec-WebSocket-Accept` value to answer.
+    fn upgrade(&self, head: &Head, query: &str) -> Result<String, Refusal> {
         if !self.has_token(query) {
             return Err(Refusal::BadToken);
         }
@@ -152,9 +178,7 @@ impl Gate {
             .header("upgrade")
             .is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
         match head.header("sec-websocket-key") {
-            Some(key) if upgrade => Ok(Route::Socket {
-                accept: derive_accept_key(key.as_bytes()),
-            }),
+            Some(key) if upgrade => Ok(derive_accept_key(key.as_bytes())),
             _ => Err(Refusal::BadRequest),
         }
     }

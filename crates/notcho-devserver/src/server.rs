@@ -24,7 +24,7 @@ use crate::link::{Link, Peer};
 /// How long a connection's thread waits for the tab before sending what the core queued.
 // shortcut: polling adds up to this much latency to frames; split the socket's reads and writes
 // across threads if 5 ms ever shows in the simulator.
-const POLL: Duration = Duration::from_millis(5);
+pub(crate) const POLL: Duration = Duration::from_millis(5);
 
 /// How long a connection may take to send its whole request head, so a silent or dripping one
 /// doesn't hold a thread for long.
@@ -116,7 +116,7 @@ fn serve(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
 
 /// Reads the request head; `None` when the connection ends first, an error when `timeout` runs
 /// out first.
-fn read_head(
+pub(crate) fn read_head(
     stream: &mut TcpStream,
     timeout: Duration,
 ) -> io::Result<Option<Result<Head, Refusal>>> {
@@ -142,7 +142,12 @@ fn read_head(
     }
 }
 
-fn respond(stream: &mut TcpStream, status: &str, kind: &str, body: &[u8]) -> io::Result<()> {
+pub(crate) fn respond(
+    stream: &mut TcpStream,
+    status: &str,
+    kind: &str,
+    body: &[u8],
+) -> io::Result<()> {
     let head = format!(
         "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
         body.len()
@@ -178,7 +183,17 @@ impl Peer for Queued {
     }
 }
 
-fn socket(mut stream: TcpStream, accept: &str, shared: &Shared) -> io::Result<()> {
+fn socket(stream: TcpStream, accept: &str, shared: &Shared) -> io::Result<()> {
+    let mut socket = upgrade(stream, accept)?;
+    let (sender, queued) = mpsc::channel();
+    let ticket = shared.link.attach(Box::new(Queued(sender)));
+    let ended = talk(&mut socket, &queued, &shared.inbound);
+    shared.link.detach(ticket);
+    ended
+}
+
+/// Answers the upgrade and opens the socket, whose reads time out after `POLL`.
+pub(crate) fn upgrade(mut stream: TcpStream, accept: &str) -> io::Result<WebSocket<TcpStream>> {
     let head = format!(
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
     );
@@ -189,12 +204,11 @@ fn socket(mut stream: TcpStream, accept: &str, shared: &Shared) -> io::Result<()
     let config = WebSocketConfig::default()
         .max_message_size(limit)
         .max_frame_size(limit);
-    let mut socket = WebSocket::from_raw_socket(stream, Role::Server, Some(config));
-    let (sender, queued) = mpsc::channel();
-    let ticket = shared.link.attach(Box::new(Queued(sender)));
-    let ended = talk(&mut socket, &queued, &shared.inbound);
-    shared.link.detach(ticket);
-    ended
+    Ok(WebSocket::from_raw_socket(
+        stream,
+        Role::Server,
+        Some(config),
+    ))
 }
 
 /// Relays between the tab and the core until the connection ends.
@@ -233,7 +247,7 @@ fn talk(
     }
 }
 
-fn close(socket: &mut WebSocket<TcpStream>, reason: &str) -> tungstenite::Result<()> {
+pub(crate) fn close(socket: &mut WebSocket<TcpStream>, reason: &str) -> tungstenite::Result<()> {
     socket.close(Some(CloseFrame {
         code: CloseCode::Policy,
         reason: reason.into(),

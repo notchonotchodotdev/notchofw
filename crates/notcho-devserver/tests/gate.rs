@@ -262,3 +262,77 @@ fn image_pixels_need_the_token_and_a_number() {
         );
     }
 }
+
+/// The app's developer connection (spec §13.4): `notcho dev --app` isn't a browser, so it sends
+/// no `Origin`.
+fn developer(target: &str, headers: &[(&str, &str)]) -> Result<String, Refusal> {
+    gate().developer(&head(target, headers))
+}
+
+#[test]
+fn the_developer_socket_opens_with_the_token_a_loopback_host_and_no_origin() {
+    assert_eq!(
+        developer("/developer?token=s3cret", &[HOST, UPGRADE, KEY]),
+        Ok("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=".into())
+    );
+    let localhost = [("Host", "localhost:5173"), UPGRADE, KEY];
+    assert!(developer("/developer?token=s3cret", &localhost).is_ok());
+}
+
+#[test]
+fn a_developer_socket_from_a_browser_is_refused_whatever_its_origin() {
+    for origin in ["http://127.0.0.1:5173", "https://evil.example", "null", ""] {
+        let headers = [HOST, ("Origin", origin), UPGRADE, KEY];
+        assert_eq!(
+            developer("/developer?token=s3cret", &headers),
+            Err(Refusal::ForeignOrigin),
+            "{origin}"
+        );
+    }
+}
+
+#[test]
+fn a_developer_socket_with_a_dns_rebinding_host_is_refused() {
+    for host in ["evil.example:5173", "127.0.0.1:80", "127.0.0.1"] {
+        let headers = [("Host", host), UPGRADE, KEY];
+        assert_eq!(
+            developer("/developer?token=s3cret", &headers),
+            Err(Refusal::ForeignHost),
+            "{host}"
+        );
+    }
+    assert_eq!(
+        developer("/developer?token=s3cret", &[UPGRADE, KEY]),
+        Err(Refusal::ForeignHost)
+    );
+}
+
+#[test]
+fn a_developer_socket_with_a_wrong_or_missing_token_is_refused() {
+    for target in ["/developer?token=s3creT", "/developer?token=", "/developer"] {
+        assert_eq!(
+            developer(target, &[HOST, UPGRADE, KEY]),
+            Err(Refusal::BadToken),
+            "{target}"
+        );
+    }
+}
+
+#[test]
+fn the_developer_socket_is_only_at_its_path_and_needs_get_an_upgrade_and_a_key() {
+    let all = [HOST, UPGRADE, KEY];
+    assert_eq!(developer("/ws?token=s3cret", &all), Err(Refusal::NotFound));
+    assert_eq!(
+        developer("/developer?token=s3cret", &[HOST, KEY]),
+        Err(Refusal::BadRequest)
+    );
+    assert_eq!(
+        developer("/developer?token=s3cret", &[HOST, UPGRADE]),
+        Err(Refusal::BadRequest)
+    );
+    let post =
+        Head::parse(b"POST /developer?token=s3cret HTTP/1.1\r\nHost: 127.0.0.1:5173\r\n\r\n")
+            .unwrap()
+            .unwrap();
+    assert_eq!(gate().developer(&post), Err(Refusal::MethodNotAllowed));
+}
