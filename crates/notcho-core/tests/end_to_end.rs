@@ -336,7 +336,6 @@ fn driver(
             logger.clone(),
         );
         let context = HostContext {
-            host_version: "1.0.0".to_owned(),
             platform: Platform::Test,
             features: Vec::new(),
             state: PublicState::Compact,

@@ -21,8 +21,8 @@ use notcho_protocol::tree::Mode;
 
 use crate::host::{HostCall, HostNotice, Severity};
 use crate::installer::{
-    BRIDGE_ABI, Code, InstallError, Installed, Installer, PluginFiles, Uninstall, UninstallError,
-    Uninstaller,
+    Code, InstallError, Installed, Installer, PluginFiles, Uninstall, UninstallError, Uninstaller,
+    check_engines, check_runs,
 };
 use crate::lifecycle::{Effect, Lifecycle, PluginEvent, Start};
 use crate::log::{Level, Logger, Record};
@@ -32,11 +32,10 @@ use crate::registry::{Registry, RegistryError};
 use crate::sandbox::Load;
 use crate::scheduler::{Scheduler, TimerId};
 
-/// What every plugin's load info says about the host, and the notch state and display its next
-/// launch starts from.
+/// What every plugin's load info says about the host (its version is the installer's), and the
+/// notch state and display its next launch starts from.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HostContext {
-    pub host_version: String,
     pub platform: Platform,
     pub features: Vec<String>,
     pub state: PublicState,
@@ -347,8 +346,8 @@ impl Manager {
     ) -> Result<Vec<Effect>, SideLoadError> {
         let (manifest, warnings) = Manifest::parse(&code.manifest)
             .map_err(|e| SideLoadError::Invalid(InstallError::Manifest(e)))?;
-        self.check_engines(&manifest)
-            .map_err(SideLoadError::Invalid)?;
+        // A side-load isn't a package, so its `build.abi` isn't checked (§13.4).
+        check_engines(&manifest, self.installer.host_version()).map_err(SideLoadError::Invalid)?;
         let id = manifest.id().to_owned();
         // The uninstall's removal, not a restart, follows its stop.
         if self.uninstaller.is_uninstalling(&id) {
@@ -534,12 +533,7 @@ impl Manager {
             .ok_or_else(|| unreadable("it is missing".to_owned()))?;
         let (manifest, _) =
             Manifest::parse(&code.manifest).map_err(|e| unreadable(e.to_string()))?;
-        self.check_engines(&manifest).map_err(|e| e.to_string())?;
-        let abi = manifest.build().map(|build| build.abi);
-        if abi != Some(BRIDGE_ABI) {
-            let plugin = plugin.to_owned();
-            return Err(InstallError::Abi { plugin, abi }.to_string());
-        }
+        check_runs(&manifest, self.installer.host_version()).map_err(|e| e.to_string())?;
         let start = self.start_from(plugin, &manifest, code, false);
         Ok((start, manifest))
     }
@@ -557,7 +551,7 @@ impl Manager {
                 id: plugin.to_owned(),
                 version: manifest.version().to_string(),
             },
-            host_version: context.host_version.clone(),
+            host_version: self.installer.host_version().to_owned(),
             platform: context.platform,
             features: context.features.clone(),
             generation: 0,
@@ -587,19 +581,6 @@ impl Manager {
             },
             network,
         }
-    }
-
-    /// Whether `manifest`'s `engines.notcho` includes this host's version.
-    fn check_engines(&self, manifest: &Manifest) -> Result<(), InstallError> {
-        let host = &self.context.host_version;
-        if manifest.supports_host(host) {
-            return Ok(());
-        }
-        Err(InstallError::Engines {
-            plugin: manifest.id().to_owned(),
-            engines: manifest.engines().to_owned(),
-            host: host.clone(),
-        })
     }
 
     fn log(&self, level: Level, plugin: &str, message: &str) {

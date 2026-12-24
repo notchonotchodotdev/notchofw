@@ -126,7 +126,6 @@ fn core(
     let nobody = Arc::new(RecordingHost::new());
     let installer = Installer::new(HOST_VERSION, nobody.clone(), files.clone());
     let context = HostContext {
-        host_version: HOST_VERSION.to_owned(),
         platform: Platform::Test,
         features: Vec::new(),
         state: PublicState::Compact,

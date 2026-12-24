@@ -282,7 +282,6 @@ impl Build {
             lifecycle = lifecycle.with_network(network.public.clone(), network.localhost.clone());
         }
         let context = HostContext {
-            host_version: HOST_VERSION.to_owned(),
             platform: Platform::Simulator,
             features: Vec::new(),
             state: PublicState::Compact,

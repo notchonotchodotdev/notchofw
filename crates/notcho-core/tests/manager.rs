@@ -93,7 +93,6 @@ fn display(width: f64) -> DisplayInfo {
 
 fn context() -> HostContext {
     HostContext {
-        host_version: HOST.to_owned(),
         platform: Platform::Test,
         features: vec!["haptics".to_owned()],
         state: PublicState::Compact,
@@ -1371,6 +1370,19 @@ fn an_invalid_side_load_is_refused_as_an_install_would_be() {
     );
     assert!(refused.to_string().contains("^2.0.0"), "{refused}");
     assert!(rig.loads().is_empty());
+}
+
+#[test]
+fn a_side_load_skips_the_bridge_abi_check() {
+    let mut rig = rig(&[], []);
+    let mut unbuilt = manifest(DEV, "0.1.0", &[]);
+    unbuilt.as_object_mut().unwrap().remove("build");
+    let code = Code {
+        manifest: unbuilt.to_string(),
+        ..dev_code(DEV, "a", &[])
+    };
+    rig.side_load(code).unwrap();
+    assert_eq!(rig.loads().len(), 1);
 }
 
 #[test]

@@ -118,7 +118,6 @@ fn driver(
         .with_network(public.clone(), localhost.clone())
         .with_generations(generations.clone());
         let context = HostContext {
-            host_version: setup.host_version.clone(),
             platform: Platform::Macos,
             features: Vec::new(),
             state: PublicState::Compact,

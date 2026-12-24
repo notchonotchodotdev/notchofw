@@ -124,6 +124,30 @@ struct Checked {
     previous: Option<Previous>,
 }
 
+/// Whether `manifest`'s `engines.notcho` includes `host_version`.
+pub fn check_engines(manifest: &Manifest, host_version: &str) -> Result<(), InstallError> {
+    if manifest.supports_host(host_version) {
+        return Ok(());
+    }
+    Err(InstallError::Engines {
+        plugin: manifest.id().to_owned(),
+        engines: manifest.engines().to_owned(),
+        host: host_version.to_owned(),
+    })
+}
+
+/// Whether this host runs `manifest` (§11.7): its engines include `host_version` and it was built
+/// for [`BRIDGE_ABI`]. Install and every load of installed code check this.
+pub fn check_runs(manifest: &Manifest, host_version: &str) -> Result<(), InstallError> {
+    check_engines(manifest, host_version)?;
+    let abi = manifest.build().map(|build| build.abi);
+    if abi != Some(BRIDGE_ABI) {
+        let plugin = manifest.id().to_owned();
+        return Err(InstallError::Abi { plugin, abi });
+    }
+    Ok(())
+}
+
 /// An install waiting for the user's answer.
 struct Asked {
     install: Checked,
@@ -155,6 +179,11 @@ impl Installer {
             asked: BTreeMap::new(),
             waiting: VecDeque::new(),
         }
+    }
+
+    /// This Notcho's version, which every manifest's `engines.notcho` must include.
+    pub fn host_version(&self) -> &str {
+        &self.host_version
     }
 
     /// Checks the package in `file` and asks the user for its permissions, or, while another
@@ -287,18 +316,8 @@ impl Installer {
         let package = read_package_file(file).map_err(InstallError::Package)?;
         let (manifest, warnings) =
             Manifest::parse(&package.manifest).map_err(InstallError::Manifest)?;
+        check_runs(&manifest, &self.host_version)?;
         let plugin = manifest.id().to_owned();
-        if !manifest.supports_host(&self.host_version) {
-            return Err(InstallError::Engines {
-                plugin,
-                engines: manifest.engines().to_owned(),
-                host: self.host_version.clone(),
-            });
-        }
-        let abi = manifest.build().map(|build| build.abi);
-        if abi != Some(BRIDGE_ABI) {
-            return Err(InstallError::Abi { plugin, abi });
-        }
         let previous = self
             .installed_version(&plugin)
             .map_err(|reason| InstallError::Installed {
