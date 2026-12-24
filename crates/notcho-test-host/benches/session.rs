@@ -6,6 +6,7 @@
 //! between four threads (this one, the session's reader, the session and the sandbox) and back,
 //! and on a shared runner how soon each wakes swings the wall time by tens of percent from run to
 //! run, which no change to the code explains. CPU time still counts every instruction run.
+//! They're named `session_cpu/…`, so no wall-time result from before is compared with them.
 
 use std::io::{self, BufRead, Read, Write};
 use std::sync::Arc;
@@ -205,7 +206,7 @@ impl Drop for Session {
 }
 
 fn load(c: &mut Criterion) {
-    c.bench_function("session_plugin_load", |b| {
+    c.bench_function("session_cpu/plugin_load", |b| {
         b.iter_custom(|iterations| {
             (0..iterations)
                 .map(|_| Session::start().load("dev.bench.counter", COUNTER))
@@ -218,7 +219,7 @@ fn load(c: &mut Criterion) {
 /// through (after about 180,000 presses), and the batches after that time only dropping the
 /// events, at a third of the cost, so where that falls moved the mean by up to 90 % (NOT-375).
 fn press(c: &mut Criterion) {
-    c.bench_function("session_press_to_frame", |b| {
+    c.bench_function("session_cpu/press_to_frame", |b| {
         b.iter_custom(|iterations| {
             let session = Session::start();
             session.load("dev.bench.counter", COUNTER);
@@ -240,7 +241,7 @@ fn pointer_move(c: &mut Criterion) {
     let point = json!({ "type": "move", "value": { "x": 10.0, "y": 5.0 } });
     let event = json!({ "type": "pointer", "value": { "display": "built-in", "kind": point } });
     let message = json!({ "v": 1, "id": "m", "type": "host.event", "payload": event });
-    c.bench_function("session_pointer_move", |b| {
+    c.bench_function("session_cpu/pointer_move", |b| {
         b.iter_custom(|iterations| {
             let session = Session::start();
             session.load("dev.bench.counter", COUNTER);
@@ -252,7 +253,7 @@ fn pointer_move(c: &mut Criterion) {
 fn advance(c: &mut Criterion) {
     let session = Session::start();
     session.load("dev.bench.ticker", TICKER);
-    let mut group = c.benchmark_group("session");
+    let mut group = c.benchmark_group("session_cpu");
     group.sample_size(10);
     group.bench_function("advance_time_hour_ticking", |b| {
         b.iter_custom(|iterations| {
