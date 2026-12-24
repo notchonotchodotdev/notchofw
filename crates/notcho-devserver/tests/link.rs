@@ -17,7 +17,7 @@ use notcho_protocol::frame::{Animation, RenderFrame, Seq, StateFrame};
 use notcho_protocol::geometry::{DisplayId, Rect};
 use notcho_protocol::permission::{Permission, PermissionRequest};
 use notcho_protocol::state::NotchState;
-use notcho_protocol::wire::{PluginLoaded, PluginUnloaded};
+use notcho_protocol::wire::{LogLevel, PluginLoaded, PluginLog, PluginUnloaded};
 use serde_json::{Value as Json, json};
 
 /// A tab: what it was sent, and whether it was told to close.
@@ -114,7 +114,7 @@ fn a_tab_that_leaves_stops_getting_frames() {
 }
 
 #[test]
-fn plugin_loads_and_unloads_go_to_the_tab_as_envelopes() {
+fn plugin_loads_logs_and_unloads_go_to_the_tab_as_envelopes() {
     let link = Link::default();
     // With no tab open they go nowhere.
     link.plugin_unloaded(PluginUnloaded {
@@ -126,6 +126,11 @@ fn plugin_loads_and_unloads_go_to_the_tab_as_envelopes() {
         plugin: "dev.notcho.demo".into(),
         version: "1.2.0".into(),
     });
+    link.plugin_log(PluginLog {
+        plugin: "dev.notcho.demo".into(),
+        level: LogLevel::Warn,
+        message: "careful".into(),
+    });
     link.plugin_unloaded(PluginUnloaded {
         plugin: "dev.notcho.demo".into(),
     });
@@ -133,6 +138,7 @@ fn plugin_loads_and_unloads_go_to_the_tab_as_envelopes() {
         tab.sent(),
         [
             json!({ "v": 1, "type": "plugin.loaded", "payload": { "plugin": "dev.notcho.demo", "version": "1.2.0" } }),
+            json!({ "v": 1, "type": "plugin.log", "payload": { "plugin": "dev.notcho.demo", "level": "warn", "message": "careful" } }),
             json!({ "v": 1, "type": "plugin.unloaded", "payload": { "plugin": "dev.notcho.demo" } }),
         ]
     );

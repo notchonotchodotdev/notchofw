@@ -16,7 +16,7 @@ use notcho_protocol::frame::{RenderFrame, StateFrame};
 use notcho_protocol::permission::PermissionRequest;
 use notcho_protocol::wire::{
     ClipboardRead, ClipboardWrite, ImageReady, PROTOCOL_VERSIONS, PermissionDismiss, PluginLoaded,
-    PluginUnloaded, UrlOpen,
+    PluginLog, PluginUnloaded, UrlOpen,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -170,6 +170,11 @@ impl Link {
     /// Tells the tab a plugin stopped, so it drops its trees (§14.2).
     pub fn plugin_unloaded(&self, unloaded: PluginUnloaded) {
         self.send("plugin.unloaded", unloaded);
+    }
+
+    /// Sends the tab a plugin's log line, for its console (§14.2).
+    pub fn plugin_log(&self, log: PluginLog) {
+        self.send("plugin.log", log);
     }
 
     fn send(&self, kind: &str, payload: impl Serialize) {

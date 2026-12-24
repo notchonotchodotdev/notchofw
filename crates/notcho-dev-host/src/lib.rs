@@ -2,9 +2,12 @@
 //! simulator's devserver. The CLI sends `dev.load` envelopes (§14.2), one per line on stdin, each
 //! side-loading a plugin with every permission its manifest declares granted (the simulator may
 //! auto-grant, §13.4), or hot-reloading it when its id is loaded already. Each is answered on
-//! stdout with a `dev.load` of the same id, or an `error` naming it. Logs go to stderr.
+//! stdout with a `dev.load` of the same id, or an `error` naming it. Logs go to stderr, and those about a plugin to the tab too.
 
 pub mod mirror;
+mod tab_log;
+
+pub use tab_log::TabLogger;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -138,8 +141,9 @@ impl DevHost {
         engine: Arc<dyn ScriptEngine>,
         network: Option<Network>,
         answers: Answers,
-        logger: Arc<dyn Logger>,
+        tab_logger: Arc<TabLogger>,
     ) -> io::Result<Self> {
+        let logger: Arc<dyn Logger> = tab_logger.clone();
         let clock: Arc<dyn Clock> = Arc::new(SystemClock);
         let timers = Arc::new(ClockScheduler::new(Arc::clone(&clock)));
         // Messages reach the core once it runs; the devserver starts first, for the tab's link.
@@ -157,6 +161,7 @@ impl DevHost {
         };
         let server = DevServer::start(config, inbound)?;
         let link = server.link();
+        tab_logger.attach(link.clone());
         let mirror = Arc::new(Mirror::new(link.clone()));
         let ports = Ports {
             presenter: mirror.clone(),

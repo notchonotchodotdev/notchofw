@@ -10,11 +10,12 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use notcho_core::clock::SystemClock;
 use notcho_core::log::{CapturingLogger, Level};
 use notcho_core::sandbox::{
     Done, FakeEngine, FakeJob, JobError, Load, Outbound, Outbox, Sandbox, ScriptEngine,
 };
-use notcho_dev_host::{Answers, DevHost, Options};
+use notcho_dev_host::{Answers, DevHost, Options, TabLogger};
 use notcho_protocol::bridge::{HostApi, HostErrorName};
 use notcho_protocol::event::RequestId;
 use serde_json::{Value as Json, json};
@@ -66,7 +67,10 @@ fn start_on<E: ScriptEngine + Clone + 'static>(engine: E) -> Started<E> {
         port: 0,
         token: "0123456789abcdef0123456789abcdef".to_owned(),
     };
-    let logger = Arc::new(CapturingLogger::new(Level::Debug));
+    let logger = Arc::new(TabLogger::new(
+        Arc::new(CapturingLogger::new(Level::Debug)),
+        Arc::new(SystemClock),
+    ));
     let host = DevHost::start(options, Arc::new(engine.clone()), None, answer, logger).unwrap();
     Started {
         host,

@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use notcho_core::clock::SystemClock;
-use notcho_dev_host::{Answers, DevHost, LineLogger, Network, Options, TOKEN_VAR};
+use notcho_dev_host::{Answers, DevHost, LineLogger, Network, Options, TOKEN_VAR, TabLogger};
 use notcho_sandbox::{QuickJsEngine, ThreadCpuClock};
 
 fn main() -> io::Result<ExitCode> {
@@ -18,7 +18,10 @@ fn main() -> io::Result<ExitCode> {
             return Ok(ExitCode::from(2));
         }
     };
-    let logger = Arc::new(LineLogger::new(io::stderr()));
+    let logger = Arc::new(TabLogger::new(
+        Arc::new(LineLogger::new(io::stderr())),
+        Arc::new(SystemClock),
+    ));
     let engine = QuickJsEngine::with_clocks(Arc::new(ThreadCpuClock), Arc::new(SystemClock))
         .with_logger(logger.clone());
     let stdout = Arc::new(Mutex::new(io::stdout()));
