@@ -531,6 +531,16 @@ fn an_interrupted_handler_is_a_strike_too() {
 }
 
 #[test]
+fn a_job_refused_by_the_cpu_bank_is_a_strike_too() {
+    let mut rig = Rig::new([Ok(Json::Null), Ok(Json::Null), Err(JobError::Refused)]);
+    rig.start(plain());
+    assert!(rig.dispatch().is_empty(), "a strike, not a notice");
+    assert!(rig.send(Outbound::Failed(JobError::Refused)).is_empty());
+    let effects = rig.send(Outbound::Failed(JobError::Interrupted));
+    assert!(effects.contains(&Effect::Suspended(PLUGIN.to_owned())));
+}
+
+#[test]
 fn running_out_of_memory_or_panicking_is_a_crash_reported_once() {
     for fatal in [JobError::OutOfMemory, JobError::Panicked] {
         let mut rig = Rig::new([Ok(Json::Null), Ok(Json::Null), Err(fatal.clone())]);

@@ -3,6 +3,7 @@
 
 mod fake;
 
+use std::borrow::Cow;
 use std::collections::VecDeque;
 use std::fmt;
 use std::time::Duration;
@@ -110,6 +111,9 @@ pub enum JobError {
     Unsettled,
     /// The job used more than its 50 ms of CPU time and was stopped. The sandbox keeps running.
     Interrupted,
+    /// The job never ran: the plugin owes more CPU time than its 1 s bank and must earn it back
+    /// first (spec §13.2). Counts as an interrupt. The sandbox keeps running.
+    Refused,
     /// The heap ran out (64 MB). The sandbox has stopped and its memory is freed.
     OutOfMemory,
     /// The sandbox's own code panicked: a bug in Notcho, not in the plugin. The sandbox has stopped
@@ -128,6 +132,10 @@ impl fmt::Display for JobError {
             Self::NotAPluginDefinition => write!(f, "the default export isn't a plugin definition"),
             Self::Unsettled => write!(f, "the bundle's top-level await didn't settle"),
             Self::Interrupted => write!(f, "it ran over its 50 ms of CPU time"),
+            Self::Refused => write!(
+                f,
+                "it used more than its share of CPU time and must rest before it runs again"
+            ),
             Self::OutOfMemory => write!(f, "it ran out of memory"),
             Self::Panicked => write!(f, "its sandbox failed (a bug in Notcho)"),
             Self::Crashed => write!(f, "its sandbox had stopped"),
@@ -163,4 +171,22 @@ impl Strikes {
         self.0.push_back(now);
         self.0.len() >= STRIKES_TO_SUSPEND
     }
+}
+
+/// The longest text a plugin gets into a log line or a notice, in bytes of UTF-8 (spec §13.2).
+pub const MAX_TEXT: usize = 8 * 1024;
+
+/// `text`, cut to [`MAX_TEXT`] bytes at a character boundary, saying how much was cut. The
+/// sandbox's console lines and the core's error notices both go through it.
+#[must_use]
+pub fn cut(text: &str) -> Cow<'_, str> {
+    if text.len() <= MAX_TEXT {
+        return Cow::Borrowed(text);
+    }
+    let end = text.floor_char_boundary(MAX_TEXT);
+    Cow::Owned(format!(
+        "{}… ({} more bytes)",
+        &text[..end],
+        text.len() - end
+    ))
 }

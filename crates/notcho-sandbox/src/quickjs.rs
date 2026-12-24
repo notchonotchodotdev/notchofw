@@ -27,7 +27,7 @@ use crate::sourcemap::SourceMap;
 use crate::timers::{Callback, Timers};
 use crate::web;
 use notcho_core::sandbox::{
-    Answered, Done, JobError, Load, NextDeadline, Outbound, Outbox, Sandbox, ScriptEngine,
+    Answered, Done, JobError, Load, NextDeadline, Outbound, Outbox, Sandbox, ScriptEngine, cut,
 };
 
 /// Every intrinsic except `Eval` (no compiler, so no `eval` or `new Function`), `Performance` and
@@ -640,10 +640,12 @@ impl Plugin {
 /// QuickJS polls only every 10,000 instructions, so a job of costly builtins can run far past its
 /// budget before a poll, or end first. So each job is also charged the CPU it used when it ends,
 /// against the plugin's bank: [`CPU_BANK`], earned back at half a second a second. While the
-/// plugin owes more than the bank, its jobs are refused as interrupted without running.
+/// plugin owes more than the bank, its jobs are refused without running ([`JobError::Refused`],
+/// which the core counts as an interrupt).
 ///
-/// shortcut: a job still runs up to 10,000 of its costliest builtin calls before a poll stops it;
-/// lowering QuickJS's interrupt counter needs a patched QuickJS, if that proves too long.
+/// shortcut: a job still runs up to 10,000 of its costliest builtin calls before a poll stops it.
+/// rquickjs has no setting for that: QuickJS-NG hard-codes `JS_INTERRUPT_COUNTER_INIT` (no
+/// `#ifndef`) in a private struct, so lowering it needs a patched rquickjs-sys, if that proves too long.
 struct Budget {
     cpu: Arc<dyn CpuClock>,
     clock: Arc<dyn Clock>,
@@ -663,7 +665,7 @@ impl Budget {
         let earned = now.saturating_sub(self.settled.replace(now)) / 2;
         self.debt.set(self.debt.get().saturating_sub(earned));
         if self.debt.get() > CPU_BANK {
-            return Err(JobError::Interrupted);
+            return Err(JobError::Refused);
         }
         self.spent.set(false);
         let started = self.cpu.thread_time();
@@ -794,9 +796,15 @@ fn text_of(value: &Value<'_>) -> String {
     )
 }
 
+/// `text`, then the stack of `value` on the lines after it, cut to 8 KB as console lines are, so
+/// a plugin throwing megabytes sends the core no more (spec §13.2).
+fn with_stack(text: String, value: &Value<'_>) -> String {
+    cut(&stacked(text, value)).into_owned()
+}
+
 /// `text`, then the stack of `value` on the lines after it, if it has one as text. The stack shows
 /// the plugin's own sources when it has a source map (T-610).
-fn with_stack(text: String, value: &Value<'_>) -> String {
+fn stacked(text: String, value: &Value<'_>) -> String {
     let ctx = value.ctx();
     let Some(error) = value.as_object() else {
         return text;

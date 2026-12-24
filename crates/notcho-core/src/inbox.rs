@@ -14,7 +14,9 @@ use loom::sync::{Condvar, Mutex, MutexGuard};
 use std::sync::{Condvar, Mutex, MutexGuard};
 
 use notcho_protocol::event::{HostEvent, PointerEvent, PointerKind};
-use serde_json::Value as Json;
+use notcho_protocol::frame::MAX_FRAME_BYTES;
+use notcho_protocol::tree::Slot;
+use serde_json::{Map, Value as Json};
 
 use crate::actor::Rejected;
 use crate::lifecycle::{PluginEvent, Sent};
@@ -161,16 +163,37 @@ fn admit(queue: &mut VecDeque<Message>, mut event: PluginEvent) -> bool {
         |queued: &PluginEvent| queued.plugin == *plugin && queued.generation == *generation;
     match sent {
         Sent::Outbound(Outbound::Render(newer)) => {
-            let queued = queue.iter_mut().find_map(|m| match m {
-                Message::Plugin(queued) if same_plugin(queued) => match &mut queued.sent {
-                    Sent::Outbound(Outbound::Render(frame)) => Some(frame),
+            let mut frames: Vec<&mut Json> = queue
+                .iter_mut()
+                .filter_map(|m| match m {
+                    Message::Plugin(queued) if same_plugin(queued) => match &mut queued.sent {
+                        Sent::Outbound(Outbound::Render(frame)) => Some(frame),
+                        _ => None,
+                    },
                     _ => None,
-                },
-                _ => None,
-            });
-            if let Some(queued) = queued {
-                merge(queued, newer.take());
-                return false;
+                })
+                .collect();
+            if let Some(last) = frames.pop() {
+                if merge(last, newer) {
+                    return false;
+                }
+                // The merge would be over the core's limit: `newer` goes in on its own, and the
+                // queued frames keep only what nothing newer replaces. Each has a `slots` object:
+                // a frame without one is replaced by the next, never left behind it.
+                let newer = newer.get("slots").and_then(Json::as_object);
+                frames
+                    .into_iter()
+                    .chain([last])
+                    .filter_map(|frame| frame.get_mut("slots").and_then(Json::as_object_mut))
+                    .for_each(|slots| outdate(slots, newer));
+                queue.retain(|m| match m {
+                    Message::Plugin(queued) if same_plugin(queued) => !matches!(
+                        &queued.sent,
+                        Sent::Outbound(Outbound::Render(frame))
+                            if frame.get("slots").and_then(Json::as_object).is_some_and(Map::is_empty)
+                    ),
+                    _ => true,
+                });
             }
         }
         Sent::Outbound(Outbound::Failed(JobError::Threw(_))) => {
@@ -191,21 +214,233 @@ fn admit(queue: &mut VecDeque<Message>, mut event: PluginEvent) -> bool {
     true
 }
 
-/// Merges `newer` into the queued frame `older`: a slot left out of a frame is unchanged (spec
-/// §10.1), so `newer`'s slots go over `older`'s. A frame that isn't an object with a `slots`
-/// object (which the core refuses anyway) replaces the other whole.
-// shortcut: two partial frames under 256 KB each can merge into one over it, which the core then
-// refuses; only while the inbox is backed up. Cap the merge by size if that shows up in practice.
-fn merge(older: &mut Json, mut newer: Json) {
-    if let (Some(Json::Object(slots)), Some(Json::Object(newer_slots))) = (
-        older.get_mut("slots").map(Json::take),
-        newer.get_mut("slots"),
-    ) {
-        let mut merged = slots;
-        merged.append(newer_slots);
-        *newer_slots = merged;
+/// Merges `newer` into the queued frame `older`, unless the merged frame's JSON would be over
+/// [`MAX_FRAME_BYTES`], which the core refuses. Returns whether it merged. A slot left out of a
+/// frame is unchanged (spec §10.1), so `newer`'s slots go over `older`'s. A frame that isn't an
+/// object with a `slots` object (which the core refuses anyway) replaces the other whole.
+fn merge(older: &mut Json, newer: &mut Json) -> bool {
+    let (Some(Json::Object(slots)), Some(Json::Object(newer_slots))) =
+        (older.get("slots"), newer.get("slots"))
+    else {
+        *older = newer.take();
+        return true;
+    };
+    let mut merged = slots.clone();
+    merged.extend(newer_slots.clone());
+    let mut frame = newer.clone();
+    frame["slots"] = Json::Object(merged);
+    if frame.to_string().len() > MAX_FRAME_BYTES {
+        return false;
     }
-    *older = newer;
+    *older = frame;
+    true
+}
+
+/// Drops from a queued frame's `slots` those `newer` sets, and slots the core doesn't know (it
+/// would drop them anyway), so a plugin's queued frames hold at most one copy of each of its few
+/// slots, however many frames it sends while the inbox is backed up.
+fn outdate(slots: &mut Map<String, Json>, newer: Option<&Map<String, Json>>) {
+    slots.retain(|name, _| {
+        Slot::ALL.iter().any(|slot| slot.name() == name)
+            && !newer.is_some_and(|newer| newer.contains_key(name))
+    });
+}
+
+/// The size bound on merged frames. The rest of the inbox is tested through the actor
+/// (`tests/actor.rs`) and by the loom models below.
+#[cfg(test)]
+mod tests {
+    use super::{Message, admit};
+    use crate::lifecycle::{PluginEvent, Sent};
+    use crate::sandbox::Outbound;
+    use notcho_protocol::frame::MAX_FRAME_BYTES;
+    use serde_json::{Value as Json, json};
+    use std::collections::VecDeque;
+
+    const KB: usize = 1024;
+
+    fn render(plugin: &str, frame: Json) -> PluginEvent {
+        PluginEvent {
+            plugin: plugin.to_owned(),
+            generation: 1,
+            sent: Sent::Outbound(Outbound::Render(frame)),
+        }
+    }
+
+    /// A frame of `revision` with `slots`, each slot's value a string of the given length.
+    fn frame(revision: u64, slots: &[(&str, usize)]) -> Json {
+        let slots: serde_json::Map<String, Json> = slots
+            .iter()
+            .map(|&(name, len)| (name.to_owned(), json!("x".repeat(len))))
+            .collect();
+        json!({ "revision": revision, "slots": slots })
+    }
+
+    /// Each frame queued, as its plugin, revision, and slots with their lengths.
+    type Shape = (String, u64, Vec<(String, usize)>);
+
+    /// What the queue holds after `sent`: each render's shape, and `None` for anything else.
+    fn queued(sent: Vec<PluginEvent>) -> Vec<Option<Shape>> {
+        let mut queue = VecDeque::new();
+        for event in sent {
+            admit(&mut queue, event);
+        }
+        queue.into_iter().map(shape_of).collect()
+    }
+
+    fn shape_of(message: Message) -> Option<Shape> {
+        let Message::Plugin(PluginEvent {
+            plugin,
+            sent: Sent::Outbound(Outbound::Render(frame)),
+            ..
+        }) = message
+        else {
+            return None;
+        };
+        let slots = frame["slots"].as_object().map_or_else(Vec::new, |slots| {
+            slots
+                .iter()
+                .map(|(name, value)| (name.clone(), value.as_str().map_or(0, str::len)))
+                .collect()
+        });
+        Some((
+            plugin,
+            frame["revision"].as_u64().unwrap_or_default(),
+            slots,
+        ))
+    }
+
+    fn shape(plugin: &str, revision: u64, slots: &[(&str, usize)]) -> Option<Shape> {
+        let slots = slots.iter().map(|&(n, len)| (n.to_owned(), len)).collect();
+        Some((plugin.to_owned(), revision, slots))
+    }
+
+    #[test]
+    fn frames_merge_only_while_the_merged_frame_fits_in_256_kb() {
+        let loaded = PluginEvent {
+            sent: Sent::Loaded(Ok(())),
+            ..render("a", Json::Null)
+        };
+        let got = queued(vec![
+            render("a", frame(1, &[("expanded", 200 * KB), ("junk", 1)])),
+            render("a", frame(2, &[("compactLeading", 200 * KB)])),
+            loaded,
+            render("a", frame(3, &[("compactTrailing", 10 * KB)])),
+        ]);
+        assert_eq!(
+            got,
+            [
+                shape("a", 1, &[("expanded", 200 * KB)]),
+                shape(
+                    "a",
+                    3,
+                    &[("compactLeading", 200 * KB), ("compactTrailing", 10 * KB)]
+                ),
+                None,
+            ]
+        );
+    }
+
+    #[test]
+    fn a_frame_merges_only_into_its_own_plugins_frames() {
+        let got = queued(vec![
+            render("a", frame(1, &[("expanded", 1)])),
+            render("b", frame(1, &[("expanded", 2)])),
+        ]);
+        assert_eq!(
+            got,
+            [
+                shape("a", 1, &[("expanded", 1)]),
+                shape("b", 1, &[("expanded", 2)])
+            ]
+        );
+    }
+
+    #[test]
+    fn a_merged_frame_of_exactly_256_kb_merges() {
+        let empty = frame(2, &[("compactLeading", 0), ("expanded", 0)])
+            .to_string()
+            .len();
+        let left = MAX_FRAME_BYTES - empty - 100 * KB;
+        let sent = |extra| {
+            queued(vec![
+                render("a", frame(1, &[("expanded", left + extra)])),
+                render("a", frame(2, &[("compactLeading", 100 * KB)])),
+            ])
+        };
+        assert_eq!(
+            sent(0),
+            [shape(
+                "a",
+                2,
+                &[("compactLeading", 100 * KB), ("expanded", left)]
+            )]
+        );
+        assert_eq!(sent(1).len(), 2, "one byte over doesn't merge");
+    }
+
+    #[test]
+    fn a_queued_frame_left_with_no_slots_is_dropped() {
+        let got = queued(vec![
+            render("a", frame(1, &[("expanded", 200 * KB), ("junk", 1)])),
+            render("b", frame(1, &[("expanded", 200 * KB)])),
+            render(
+                "a",
+                frame(2, &[("compactLeading", 100 * KB), ("expanded", 200 * KB)]),
+            ),
+        ]);
+        assert_eq!(
+            got,
+            [
+                shape("b", 1, &[("expanded", 200 * KB)]),
+                shape(
+                    "a",
+                    2,
+                    &[("compactLeading", 100 * KB), ("expanded", 200 * KB)]
+                ),
+            ]
+        );
+    }
+
+    #[test]
+    fn queued_frames_of_a_plugin_stay_few_however_many_it_sends() {
+        let slots = ["expanded", "compactLeading", "compactTrailing"];
+        let sent = (0..30)
+            .map(|n: u64| {
+                let slot = slots[usize::try_from(n % 3).unwrap()];
+                render(
+                    "a",
+                    frame(n, &[(slot, 200 * KB), (&format!("junk{n}"), 50 * KB)]),
+                )
+            })
+            .collect();
+        let got = queued(sent);
+        assert!(got.len() <= 4, "{} frames queued", got.len());
+        assert_eq!(
+            got.last(),
+            Some(&shape(
+                "a",
+                29,
+                &[("compactTrailing", 200 * KB), ("junk29", 50 * KB)]
+            ))
+        );
+    }
+
+    #[test]
+    fn a_frame_that_cannot_merge_still_replaces_the_queued_one_whole() {
+        let got = queued(vec![
+            render("a", json!({ "revision": 1, "slots": [] })),
+            render("a", frame(2, &[("expanded", 300 * KB)])),
+            render("a", frame(3, &[("compactLeading", 10 * KB)])),
+        ]);
+        assert_eq!(
+            got,
+            [
+                shape("a", 2, &[("expanded", 300 * KB)]),
+                shape("a", 3, &[("compactLeading", 10 * KB)]),
+            ]
+        );
+    }
 }
 
 /// Every interleaving of two producers and one consumer (spec §5.1). Run by `bun run test`, or

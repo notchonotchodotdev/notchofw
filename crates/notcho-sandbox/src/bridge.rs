@@ -20,11 +20,17 @@ use notcho_core::sandbox::{Outbound, Outbox};
 struct Waiting {
     resolve: Persistent<Function<'static>>,
     reject: Persistent<Function<'static>>,
+    /// The length of the call's arguments as JSON.
+    bytes: usize,
 }
 
 /// At most this many host calls can wait for their replies per plugin, which bounds what a plugin
 /// can queue in the core's inbox (spec §13.2).
 const MAX_WAITING: usize = 256;
+
+/// The waiting host calls' arguments together take at most this many bytes of JSON, so a plugin
+/// can't hold 256 calls of 4 MB each in the core at once (spec §13.2).
+const MAX_WAITING_BYTES: usize = 4 * MAX_MESSAGE_BYTES;
 
 /// One plugin's side of the bridge.
 pub struct Bridge {
@@ -62,7 +68,7 @@ impl Bridge {
         };
         let bridge = Rc::clone(self);
         let render = move |ctx: Ctx<'js>, frame: Value<'js>| -> rquickjs::Result<()> {
-            let frame = snapshot(&ctx, frame, "render", MAX_FRAME_BYTES)?;
+            let (frame, _) = snapshot(&ctx, frame, "render", MAX_FRAME_BYTES)?;
             bridge.send(Outbound::Render(frame));
             Ok(())
         };
@@ -125,7 +131,16 @@ impl Bridge {
                 "at most 256 host calls can wait at once",
             ));
         }
-        let args = snapshot(ctx, args, &name, MAX_MESSAGE_BYTES)?;
+        let (args, bytes) = snapshot(ctx, args, &name, MAX_MESSAGE_BYTES)?;
+        let waiting_bytes: usize = self.waiting.borrow().values().map(|w| w.bytes).sum();
+        if waiting_bytes + bytes > MAX_WAITING_BYTES {
+            return Err(Exception::throw_range(
+                ctx,
+                &format!(
+                    "host calls waiting at once take at most {MAX_WAITING_BYTES} bytes of JSON"
+                ),
+            ));
+        }
         let (promise, resolve, reject) = ctx.promise()?;
         let id = RequestId(self.last_id.get() + 1);
         self.last_id.set(id.0);
@@ -134,6 +149,7 @@ impl Bridge {
             Waiting {
                 resolve: Persistent::save(ctx, resolve),
                 reject: Persistent::save(ctx, reject),
+                bytes,
             },
         );
         self.send(Outbound::Call { id, api, args });
@@ -183,16 +199,16 @@ impl Bridge {
     }
 }
 
-/// `value` as JSON, read once. Throws a `TypeError` for what JSON can't hold (`undefined`, a
-/// function, a symbol, more than 128 levels of nesting) and for JSON over `limit` bytes, which
-/// the core would refuse anyway, before it leaves the plugin's heap; `JSON.stringify` itself
-/// throws for a cycle or a BigInt.
+/// `value` as JSON, read once, and the JSON's length. Throws a `TypeError` for what JSON can't
+/// hold (`undefined`, a function, a symbol, more than 128 levels of nesting) and for JSON over
+/// `limit` bytes, which the core would refuse anyway, before it leaves the plugin's heap;
+/// `JSON.stringify` itself throws for a cycle or a BigInt.
 pub fn snapshot<'js>(
     ctx: &Ctx<'js>,
     value: Value<'js>,
     what: &str,
     limit: usize,
-) -> rquickjs::Result<Json> {
+) -> rquickjs::Result<(Json, usize)> {
     let not_json = || {
         Exception::throw_type(
             ctx,
@@ -200,24 +216,37 @@ pub fn snapshot<'js>(
         )
     };
     let text = ctx.json_stringify(value)?.ok_or_else(not_json)?;
-    let text = text.to_cstring()?; // In the heap still: nothing is copied out yet.
-    if text.len() > limit {
-        let bytes = text.len();
+    let text = bounded(ctx, text, what, limit)?;
+    let json = serde_json::from_slice(text.as_bytes()).map_err(|_| not_json())?;
+    Ok((json, text.as_bytes().len()))
+}
+
+/// The JSON of what a call returned. `undefined` and other values JSON can't hold read as `null`;
+/// JSON over the core's 4 MB message limit throws a `TypeError`.
+pub fn returned<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<Json> {
+    let Some(text) = ctx.json_stringify(value)? else {
+        return Ok(Json::Null);
+    };
+    let text = bounded(ctx, text, "a call's answer", MAX_MESSAGE_BYTES)?;
+    Ok(serde_json::from_slice(text.as_bytes()).unwrap_or_default())
+}
+
+/// `text`'s bytes, still in the heap, or a `TypeError` when there are more than `limit`.
+fn bounded<'js>(
+    ctx: &Ctx<'js>,
+    text: rquickjs::String<'js>,
+    what: &str,
+    limit: usize,
+) -> rquickjs::Result<rquickjs::CString<'js>> {
+    let text = text.to_cstring()?;
+    let bytes = text.as_bytes().len();
+    if bytes > limit {
         return Err(Exception::throw_type(
             ctx,
             &format!("{what} takes at most {limit} bytes of JSON, not {bytes}"),
         ));
     }
-    serde_json::from_slice(text.as_bytes()).map_err(|_| not_json())
-}
-
-/// The JSON of what a call returned. `undefined` and other values JSON can't hold read as `null`.
-pub fn returned<'js>(ctx: &Ctx<'js>, value: Value<'js>) -> rquickjs::Result<Json> {
-    let text = ctx.json_stringify(value)?;
-    Ok(match text {
-        Some(text) => serde_json::from_str(&text.to_string()?).unwrap_or_default(),
-        None => Json::Null,
-    })
+    Ok(text)
 }
 
 /// An `Error` with `name`, as the web platform's named errors read.

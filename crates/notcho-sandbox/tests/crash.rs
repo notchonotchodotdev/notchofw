@@ -115,6 +115,29 @@ fn other_plugins_carry_on_when_one_throws_or_runs_out_of_memory() {
 
 /// Calls `run` in a sandbox whose plugin is `bundle`, and returns its answer and what the sandbox
 /// sent until it stopped.
+#[test]
+fn a_huge_thrown_text_is_cut_to_8_kb_in_the_sandbox() {
+    let (sandbox, loaded, sent) = start(
+        &QuickJsEngine::new(),
+        "export default {
+           call() { throw 'x'.repeat(1 << 20); },
+           timer() { setTimeout(() => { throw new Error('y'.repeat(1 << 20)); }, 0); },
+         };",
+    );
+    assert_eq!(loaded, Ok(()));
+    let message = threw(call(&*sandbox, "call"));
+    assert_eq!(
+        message,
+        format!("{}… ({} more bytes)", "x".repeat(8192), (1 << 20) - 8192)
+    );
+    assert_eq!(call(&*sandbox, "timer"), Ok(()));
+    let JobError::Threw(message) = next_failure(&sent) else {
+        panic!("want a throw")
+    };
+    assert!(message.len() < 8300, "{} bytes", message.len());
+    assert!(message.starts_with("Error: yyy"), "{}", &message[..20]);
+}
+
 fn run(bundle: &str) -> (Result<Json, JobError>, Vec<Outbound>) {
     let engine = QuickJsEngine::new();
     let (sandbox, loaded, sent) = start(&engine, bundle);

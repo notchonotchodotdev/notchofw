@@ -605,6 +605,96 @@ fn at_most_256_host_calls_wait_at_once() {
     );
 }
 
+#[test]
+fn host_calls_waiting_at_once_take_at_most_16_mb_of_arguments_together() {
+    let (sandbox, loaded, sent) = start_declaring(
+        &without_cpu_limit(),
+        &sizing_plugin(),
+        &[Permission::Storage],
+    );
+    assert_eq!(loaded, Ok(()));
+    assert_eq!(call(&*sandbox, "onLoad"), Ok(()));
+    let at = |bytes: usize| {
+        call_with(
+            &*sandbox,
+            "run",
+            vec![json!("sized"), json!("storage.set"), json!(bytes)],
+        )
+    };
+    let message = 4 * 1024 * 1024;
+    for _ in 0..3 {
+        assert_eq!(at(message), Ok(json!("sent")));
+    }
+    // `[""]`, the smallest argument here, is 4 bytes.
+    assert_eq!(at(message - 4), Ok(json!("sent")), "4 bytes left");
+    let refused = "RangeError: host calls waiting at once take at most 16777216 bytes of JSON";
+    assert_eq!(at(5), Ok(json!(refused)));
+    let ids: Vec<RequestId> = (0..4)
+        .map(|_| match next_sent(&sent) {
+            Outbound::Call { id, .. } => id,
+            other => panic!("want a host call, not {other:?}"),
+        })
+        .collect();
+    assert_eq!(at(4), Ok(json!("sent")), "the last 4 bytes");
+    let _ = next_sent(&sent);
+    sandbox.reply(ids[0], Ok(Json::Null));
+    assert_eq!(at(message), Ok(json!("sent")), "a reply frees its bytes");
+    assert_eq!(at(4), Ok(json!(refused)));
+}
+
+#[test]
+fn an_aborted_fetch_frees_its_bytes() {
+    let (sandbox, loaded, _sent) = start_declaring(
+        &without_cpu_limit(),
+        &plugin(
+            "aborted: (n) => {
+               const body = 'x'.repeat(3 * 1024 * 1024 - 1000); // About 4 MB of base64.
+               try {
+                 for (let i = 0; i < n; i++) {
+                   const c = new AbortController();
+                   fetch('https://a.example/', { method: 'POST', body, signal: c.signal }).catch(() => {});
+                   c.abort();
+                 }
+                 return 'sent';
+               } catch (e) { return e.name + ': ' + e.message; }
+             }",
+        ),
+        &[Permission::Network],
+    );
+    assert_eq!(loaded, Ok(()));
+    assert_eq!(call(&*sandbox, "onLoad"), Ok(()));
+    assert_eq!(
+        call_with(&*sandbox, "run", vec![json!("aborted"), json!(8)]),
+        Ok(json!("sent")),
+        "32 MB sent, never more than 4 MB waiting"
+    );
+}
+
+#[test]
+fn a_call_answer_over_4_mb_of_json_is_a_throw() {
+    let (sandbox, loaded, _sent) = start(
+        &without_cpu_limit(),
+        "export default {
+           sized(bytes) { return 'x'.repeat(bytes - 2); },
+           async later(bytes) { return 'x'.repeat(bytes - 2); },
+         };",
+    );
+    assert_eq!(loaded, Ok(()));
+    let limit = 4 * 1024 * 1024;
+    for method in ["sized", "later"] {
+        let answer = call_with(&*sandbox, method, vec![json!(limit)]).expect("fits");
+        assert_eq!(answer.to_string().len(), limit, "{method}");
+        let message = threw(call_with(&*sandbox, method, vec![json!(limit + 1)]));
+        assert!(
+            message.starts_with(&format!(
+                "TypeError: a call's answer takes at most {limit} bytes of JSON, not {}",
+                limit + 1
+            )),
+            "{method}: {message}"
+        );
+    }
+}
+
 /// A string too big for the plugin's 64 MB heap.
 fn huge() -> Json {
     Json::String("x".repeat(70 * 1024 * 1024))

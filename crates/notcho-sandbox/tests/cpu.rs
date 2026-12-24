@@ -153,11 +153,11 @@ fn a_plugin_may_bank_one_second_of_cpu_then_jobs_are_refused() {
     // Refused without running: a strike, and `count` doesn't move.
     assert_eq!(
         count(&*plugin, &cpu, &mut now, Duration::ZERO),
-        Err(JobError::Interrupted)
+        Err(JobError::Refused)
     );
     assert_eq!(
         count(&*plugin, &cpu, &mut now, Duration::ZERO),
-        Err(JobError::Interrupted)
+        Err(JobError::Refused)
     );
 }
 
@@ -172,7 +172,7 @@ fn the_budget_is_earned_back_at_500_ms_a_second() {
     clock.advance(99 * MS); // Earns 49.5 ms: still 0.5 ms over.
     assert_eq!(
         count(&*plugin, &cpu, &mut now, Duration::ZERO),
-        Err(JobError::Interrupted)
+        Err(JobError::Refused)
     );
     clock.advance(MS); // Earns the rest.
     assert_eq!(
@@ -192,7 +192,7 @@ fn an_idle_plugin_banks_at_most_one_second() {
     }
     assert_eq!(
         count(&*plugin, &cpu, &mut now, Duration::ZERO),
-        Err(JobError::Interrupted)
+        Err(JobError::Refused)
     );
 }
 
@@ -209,7 +209,7 @@ fn a_job_far_over_budget_keeps_the_plugin_refused_for_longer() {
     clock.advance(Duration::from_secs(117));
     assert_eq!(
         count(&*plugin, &cpu, &mut now, Duration::ZERO),
-        Err(JobError::Interrupted)
+        Err(JobError::Refused)
     );
     clock.advance(Duration::from_secs(1));
     assert_eq!(
@@ -305,14 +305,14 @@ impl CpuClock for WatchedCpuClock {
 }
 
 #[test]
-fn a_loop_of_costly_builtins_is_interrupted_then_refused() {
+fn a_loop_of_costly_builtins_is_interrupted() {
     // Each stringify is long and polls the interrupt handler once, so the job runs far past its
-    // 50 ms (110 s for an 8 MB string); what it used then keeps the plugin refused.
+    // 50 ms (110 s for an 8 MB string).
     let cpu = Arc::new(WatchedCpuClock::default());
     let (plugin, _) = load(
         &QuickJsEngine::with_cpu_clock(cpu.clone()),
         "const big = 'x'.repeat(1 << 18);
-         export default { run() { for (;;) JSON.stringify(big); }, ping() {} };",
+         export default { run() { for (;;) JSON.stringify(big); } };",
     );
     let before = *cpu.0.lock().expect("not poisoned");
     assert_eq!(call(&*plugin, "run"), Err(JobError::Interrupted));
@@ -321,14 +321,8 @@ fn a_loop_of_costly_builtins_is_interrupted_then_refused() {
         used > 20 * CPU_BUDGET,
         "the job ran past its budget: {used:?}"
     );
-    // Over the 1 s bank, with room for what the wall clock earned back meanwhile.
-    if used > Duration::from_millis(1200) {
-        assert_eq!(
-            call(&*plugin, "ping"),
-            Err(JobError::Interrupted),
-            "{used:?}"
-        );
-    }
+    // What it used is charged to the bank; the scripted tests above cover the refusals that
+    // follow, which here would depend on how much wall time a loaded runner earned back.
 }
 
 #[test]

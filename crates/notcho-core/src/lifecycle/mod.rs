@@ -30,7 +30,7 @@ use crate::kv::KvStore;
 use crate::log::{Level, Logger, Record};
 use crate::network::{Exchange, Fetcher, HttpError, HttpResponse, Scope};
 use crate::permissions::Permissions;
-use crate::sandbox::{Answered, JobError, Load, Outbound, Sandbox, ScriptEngine, Strikes};
+use crate::sandbox::{Answered, JobError, Load, Outbound, Sandbox, ScriptEngine, Strikes, cut};
 use crate::scheduler::{Scheduler, TimerId};
 use crate::services::clipboard::{Answer, Clipboard};
 use crate::services::storage::Storage;
@@ -465,7 +465,7 @@ impl Lifecycle {
     /// A job failed while the plugin runs.
     fn failed(&mut self, id: &str, error: JobError, timers: &dyn Scheduler) -> Vec<Effect> {
         match error {
-            JobError::Interrupted => {
+            JobError::Interrupted | JobError::Refused => {
                 let now = self.clock.monotonic();
                 let plugin = self.plugins.get_mut(id).expect("a live plugin is started");
                 if plugin.strikes.record(now) {
@@ -713,8 +713,6 @@ fn type_error(message: String) -> HostError {
 
 /// At most one error notice per plugin in this window; the rest are counted into the next.
 const NOTICE_INTERVAL: Duration = Duration::from_secs(1);
-/// The longest error text a notice carries, as the sandbox's console cuts lines.
-const MAX_ERROR: usize = 8 * 1024;
 
 /// A plugin's error notices (failed jobs and refused frames), kept few and short: a plugin
 /// throwing 20 MB 20 times a second mustn't flood the host.
@@ -728,8 +726,8 @@ struct Errors {
 }
 
 impl Errors {
-    /// The text to tell the user of an error at `now`, cut to [`MAX_ERROR`] bytes at a character
-    /// boundary; `None` while the last notice is under [`NOTICE_INTERVAL`] old.
+    /// The text to tell the user of an error at `now`, cut as the sandbox's console cuts lines;
+    /// `None` while the last notice is under [`NOTICE_INTERVAL`] old.
     fn notice(&mut self, now: Duration, error: &str) -> Option<String> {
         if self
             .last
@@ -739,11 +737,7 @@ impl Errors {
             return None;
         }
         self.last = Some(now);
-        let end = error.floor_char_boundary(MAX_ERROR);
-        let mut text = error[..end].to_owned();
-        if end < error.len() {
-            text += &format!("… ({} more bytes)", error.len() - end);
-        }
+        let mut text = cut(error).into_owned();
         let held = std::mem::take(&mut self.held);
         if held > 0 {
             text += &format!(" (and {held} more errors since the last notice)");

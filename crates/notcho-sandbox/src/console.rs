@@ -1,7 +1,6 @@
 //! `console` (spec §11.3, §13.2, T-608): `web.js` formats each line; this sends it to the `Logger`
 //! port with the plugin's id, cutting long lines and dropping lines over the rate limit.
 
-use std::borrow::Cow;
 use std::cell::Cell;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -9,6 +8,7 @@ use std::time::Duration;
 
 use notcho_core::clock::Clock;
 use notcho_core::log::{Level, Logger, Record};
+use notcho_core::sandbox::cut;
 use rquickjs::{Ctx, Function, Object};
 
 use crate::quickjs::BUNDLE;
@@ -16,9 +16,6 @@ use crate::sourcemap::SourceMap;
 
 /// Lines kept per plugin per second; the rest are counted and summarised.
 const LINES_PER_SECOND: usize = 100;
-
-/// The longest line kept, in bytes of UTF-8.
-const MAX_LINE: usize = 8 * 1024;
 
 const SECOND: Duration = Duration::from_secs(1);
 
@@ -122,17 +119,4 @@ impl Console {
             fields: &[],
         });
     }
-}
-
-/// `line`, cut to [`MAX_LINE`] bytes at a character boundary, saying how much was cut.
-fn cut(line: &str) -> Cow<'_, str> {
-    if line.len() <= MAX_LINE {
-        return Cow::Borrowed(line);
-    }
-    let end = line.floor_char_boundary(MAX_LINE);
-    Cow::Owned(format!(
-        "{}… ({} more bytes)",
-        &line[..end],
-        line.len() - end
-    ))
 }
