@@ -15,7 +15,7 @@ export const SHIPPED_TARGETS = [
   "aarch64-unknown-linux-gnu",
 ];
 
-/** A third-party package that ships with Notcho. */
+/** A third-party package that ships with notcho. */
 export interface Package {
   name: string;
   version: string;
@@ -34,7 +34,7 @@ class NoticesError extends Error {}
 const COPYLEFT = /^[AL]?GPL/i;
 
 /**
- * Whether an SPDX expression lets Notcho use the package without copyleft terms: "ok" when some choice
+ * Whether an SPDX expression lets notcho use the package without copyleft terms: "ok" when some choice
  * of alternatives avoids every copyleft licence. Legacy "MIT/Apache-2.0" and lowercase "or" read as OR.
  */
 export function classifyLicence(expression: string): "ok" | "copyleft" | "invalid" {
@@ -226,7 +226,7 @@ const RULE = "=".repeat(80);
 const HEADER = [
   "THIRD-PARTY SOFTWARE NOTICES",
   "",
-  "Notcho distributes the third-party software below, each under the licence shown.",
+  "notcho distributes the third-party software below, each under the licence shown.",
   "Generated from the Cargo and npm dependency trees by `bun run format`; don't edit it by hand.",
   "Development-only tools (test runners, linters, benchmarks) are not distributed and are not listed.",
   "",

@@ -309,7 +309,7 @@ describe("renderNotices", () => {
       [
         "THIRD-PARTY SOFTWARE NOTICES",
         "",
-        "Notcho distributes the third-party software below, each under the licence shown.",
+        "notcho distributes the third-party software below, each under the licence shown.",
         "Generated from the Cargo and npm dependency trees by `bun run format`; don't edit it by hand.",
         "Development-only tools (test runners, linters, benchmarks) are not distributed and are not listed.",
         "",
@@ -382,7 +382,7 @@ describe("collectNotices", () => {
     return { fake, ctx: { root, config: { ...config, ...extra }, ports: fake.ports } };
   };
 
-  it("runs cargo metadata, captured, with the lockfile enforced, for each platform Notcho ships on", () => {
+  it("runs cargo metadata, captured, with the lockfile enforced, for each platform notcho ships on", () => {
     const { fake, ctx: c } = ctx("MIT");
     expect(collectNotices(c).problems).toEqual([]);
     expect(SHIPPED_TARGETS).toEqual([

@@ -1,3 +1,4 @@
+import { brandLinter } from "./brand.ts";
 import { noticesLinter } from "./notices.ts";
 import type { CommandLine } from "./ports.ts";
 import { stringsLinter } from "./strings.ts";
@@ -185,4 +186,5 @@ export const LINTERS: readonly Linter[] = [
   codegenLinter,
   swiftLinter,
   stringsLinter,
+  brandLinter,
 ];

@@ -29,6 +29,7 @@ describe("LINTERS", () => {
       "codegen",
       "swift",
       "strings",
+      "brand",
     ]);
   });
 });

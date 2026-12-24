@@ -3,5 +3,5 @@
   "private": true,
   "license": "MIT OR Apache-2.0",
   "type": "module",
-  "description": "Test, coverage and quality gates for the Notcho repository"
+  "description": "Test, coverage and quality gates for the notcho repository"
 }

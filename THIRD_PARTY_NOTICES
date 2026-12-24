@@ -1,6 +1,6 @@
 THIRD-PARTY SOFTWARE NOTICES
 
-Notcho distributes the third-party software below, each under the licence shown.
+notcho distributes the third-party software below, each under the licence shown.
 Generated from the Cargo and npm dependency trees by `bun run format`; don't edit it by hand.
 Development-only tools (test runners, linters, benchmarks) are not distributed and are not listed.
 

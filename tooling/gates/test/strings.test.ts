@@ -133,17 +133,17 @@ describe("infoPlistKeys", () => {
   it("keys the app's Info.plist text as InfoPlist.xcstrings does: a bundle key by name, a type's name by its text", () => {
     const yml = [
       "        UTExportedTypeDeclarations:",
-      "          - UTTypeDescription: Notcho Plugin",
-      "          - CFBundleTypeName:  Notcho Plugin ",
+      "          - UTTypeDescription: notcho plugin",
+      "          - CFBundleTypeName:  notcho plugin ",
       "        INFOPLIST_KEY_LSUIElement: true",
-      "        INFOPLIST_KEY_CFBundleDisplayName: Notcho",
-      "        INFOPLIST_KEY_NSHumanReadableCopyright: © Notcho",
+      "        INFOPLIST_KEY_CFBundleDisplayName: notcho",
+      "        INFOPLIST_KEY_NSHumanReadableCopyright: © notcho",
       "        INFOPLIST_KEY_NSCameraUsageDescription: To scan",
-      "        INFOPLIST_KEY_CFBundleName: Notcho",
-      "        PRODUCT_NAME: Notcho",
+      "        INFOPLIST_KEY_CFBundleName: notcho",
+      "        PRODUCT_NAME: notcho",
     ].join("\n");
     expect(infoPlistKeys(yml)).toEqual([
-      "Notcho Plugin",
+      "notcho plugin",
       "CFBundleDisplayName",
       "NSHumanReadableCopyright",
       "NSCameraUsageDescription",
@@ -178,7 +178,7 @@ describe("checkStrings", () => {
 
   it("only reads the host's sources: not its tests, manifests, generated code or build output", () => {
     const { ctx } = setup({
-      "hosts/macos/NotchoHostKit/Package.swift": 'let p = Package(name: "Notcho Kit")',
+      "hosts/macos/NotchoHostKit/Package.swift": 'let p = Package(name: "notcho Kit")',
       [`${KIT}/../../Tests/NotchoHostKitTests/ATests.swift`]: 'let a = "Hard coded"',
       "hosts/macos/NotchoCoreFFI/Sources/NotchoCoreFFI/generated/core.swift": 'let a = "Hard coded"',
       "hosts/macos/build/Derived.swift": 'let a = "Hard coded"',
@@ -212,26 +212,26 @@ describe("checkStrings", () => {
 
   it("passes when InfoPlist.xcstrings has exactly the Info.plist text of project.yml", () => {
     const { ctx } = setup({
-      [PROJECT]: "INFOPLIST_KEY_CFBundleDisplayName: Notcho\nUTTypeDescription: Notcho Plugin",
-      [INFO]: catalog({ CFBundleDisplayName: "Notcho", "Notcho Plugin": "Notcho Plugin" }),
+      [PROJECT]: "INFOPLIST_KEY_CFBundleDisplayName: notcho\nUTTypeDescription: notcho plugin",
+      [INFO]: catalog({ CFBundleDisplayName: "notcho", "notcho plugin": "notcho plugin" }),
     });
     expect(checkStrings(ctx)).toEqual([]);
   });
 
   it("names Info.plist text InfoPlist.xcstrings lacks, a key project.yml doesn't use, and a key without English", () => {
     const { ctx } = setup({
-      [PROJECT]: "INFOPLIST_KEY_CFBundleDisplayName: Notcho\nCFBundleTypeName: Notcho Plugin",
+      [PROJECT]: "INFOPLIST_KEY_CFBundleDisplayName: notcho\nCFBundleTypeName: notcho plugin",
       [INFO]: catalog({ CFBundleDisplayName: "", Stale: "Stale" }),
     });
     expect(checkStrings(ctx)).toEqual([
       `${INFO}: “CFBundleDisplayName” has no English value`,
-      `${INFO} lacks “Notcho Plugin”, which ${PROJECT} puts in the Info.plist`,
+      `${INFO} lacks “notcho plugin”, which ${PROJECT} puts in the Info.plist`,
       `${INFO} has “Stale”, which ${PROJECT} doesn't put in the Info.plist`,
     ]);
   });
 
   it("names a missing InfoPlist.xcstrings, and needs none without project.yml", () => {
-    expect(checkStrings(setup({ [PROJECT]: "INFOPLIST_KEY_CFBundleDisplayName: Notcho" }).ctx)).toEqual([`${INFO}: could not be read`]);
+    expect(checkStrings(setup({ [PROJECT]: "INFOPLIST_KEY_CFBundleDisplayName: notcho" }).ctx)).toEqual([`${INFO}: could not be read`]);
     expect(checkStrings(setup({ [INFO]: english() }).ctx)).toEqual([]);
   });
 
