@@ -48,7 +48,10 @@ loom = "=0.7.3"
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }
 
-# Placeholder so the CI benchmark comparison has something to measure; replaced by the spec §20 benches.
 [[bench]]
-name = "placeholder"
+name = "inbox"
+harness = false
+
+[[bench]]
+name = "image"
 harness = false

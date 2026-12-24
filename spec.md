@@ -1109,8 +1109,11 @@ my-plugin/
 | Hover dwell end → animation start  | < 16 ms                                        |
 | Animation                          | No dropped frames at 120 Hz on M1 Pro or newer |
 | App launch → notch visible         | < 500 ms                                       |
+| Idle CPU, plugins loaded, no timer | ≈ 0: no wake-up from the core or a sandbox     |
+| Core turn, plugin JS excluded      | < 8.3 ms (a 120 Hz frame) at the §10.2 limits  |
+| Plugin load: bundle → first frame  | < 50 ms                                        |
 
-Benchmarks for tree validation and frame throughput run in CI on every pull request, against `main` on the same runner. A regression of more than 10 % fails. To keep noise from failing the build, the check uses the lower bound of criterion's 95 % confidence interval, not a single run (`bun run bench-compare`).
+Benchmarks run in CI on every pull request, against `main` on the same runner: tree validation and frame parsing (`notcho-protocol`), the actor inbox under four producers and image decoding (`notcho-core`), and the core with the real sandbox through the test host's session — plugin load, a UI event to its frame, a pointer move, and an hour of virtual time with a ticking plugin (`notcho-test-host`). A regression of more than 10 % fails. To keep noise from failing the build, the check uses the lower bound of criterion's 95 % confidence interval, not a single run (`bun run bench-compare`).
 
 ---
 

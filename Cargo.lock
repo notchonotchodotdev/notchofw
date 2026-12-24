@@ -1263,6 +1263,7 @@ name = "notcho-protocol"
 version = "0.0.0"
 dependencies = [
  "base64",
+ "criterion",
  "nodejs-semver",
  "schemars",
  "serde",
@@ -1292,6 +1293,7 @@ name = "notcho-test-host"
 version = "0.0.0"
 dependencies = [
  "base64",
+ "criterion",
  "notcho-core",
  "notcho-protocol",
  "notcho-sandbox",
