@@ -110,7 +110,6 @@ struct NodeView: View {
         case .progressBar(let bar): ProgressBarView(bar: bar)
         case .progressRing(let ring): ProgressRingView(ring: ring)
         case .list: ListView(rows: node.children)
-        default: Placeholder(name: node.type)
         }
     }
 }
@@ -351,19 +350,6 @@ extension View {
         } else {
             environment(\.isEnabled, enabled)
         }
-    }
-}
-
-/// A component a later ticket draws (NOT-136 to NOT-139): its name in a dashed box.
-private struct Placeholder: View {
-    let name: String
-
-    var body: some View {
-        Text(name)
-            .font(.caption2)
-            .foregroundStyle(.secondary)
-            .padding(.horizontal, 4)
-            .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(.secondary, style: StrokeStyle(lineWidth: 1, dash: [2])))
     }
 }
 
