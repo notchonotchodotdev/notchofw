@@ -118,6 +118,18 @@ func relativeTextIsValueUnitsFromNow(value: Double, unit: Component.TextFormat.R
     #expect(english.string(.relative(value: value, unit: unit)) == text)
 }
 
+@Test(arguments: [1e300, -1e300, Double.greatestFiniteMagnitude])
+func aRelativeValueTooBigForAnIntDoesNotCrash(value: Double) {
+    // A plugin can send any finite number; the host must draw something, not trap.
+    #expect(!english.string(.relative(value: value, unit: .day)).isEmpty)
+}
+
+@Test(arguments: [true, false])
+func aTimerTooFarAwayForAnIntDoesNotCrash(countsDown: Bool) {
+    let far = Component.DateText(date: countsDown ? 1e300 : -1e300, style: .timer, countsDown: countsDown)
+    #expect(!english.string(far, now: Date(timeIntervalSince1970: 0)).isEmpty)
+}
+
 @Test func relativeTextFollowsTheLocale() {
     let arabic = TextFormatter(locale: Locale(identifier: "ar"), timeZone: utc)
     #expect(arabic.string(.relative(value: -3, unit: .day)) == "قبل 3 أيام")

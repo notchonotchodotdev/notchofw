@@ -32,7 +32,8 @@ public struct TextFormatter: Sendable {
         case .timer:
             // A countdown rounds up, so it shows 0:00 only once it has ended.
             let elapsed = text.countsDown ? (date.timeIntervalSince(now)).rounded(.up) : now.timeIntervalSince(date).rounded(.down)
-            return Self.timer(Int(max(0, elapsed)))
+            // Held inside Int: a plugin's date can be any finite number of milliseconds.
+            return Self.timer(Int(min(max(0, elapsed), 1e15)))
         case .relative:
             let distance = date.timeIntervalSince(now)
             let unit = Component.TextFormat.RelativeUnit(distance: abs(distance))
@@ -143,7 +144,8 @@ extension Component.TextFormat.RelativeUnit {
     /// shortcut: a fractional `value` is rounded to whole units (`Intl` shows "in 1.5 days"); format
     /// the number ourselves if a plugin needs fractions.
     fileprivate func components(_ value: Double) -> DateComponents {
-        let whole = Int(value.rounded())
+        // Held well inside Int: a plugin may send any finite number, and Int(_:) traps outside it.
+        let whole = Int(min(max(value.rounded(), -1e15), 1e15))
         return switch self {
         case .second: DateComponents(second: whole)
         case .minute: DateComponents(minute: whole)
