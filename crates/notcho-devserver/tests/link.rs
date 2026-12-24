@@ -17,6 +17,7 @@ use notcho_protocol::frame::{Animation, RenderFrame, Seq, StateFrame};
 use notcho_protocol::geometry::{DisplayId, Rect};
 use notcho_protocol::permission::{Permission, PermissionRequest};
 use notcho_protocol::state::NotchState;
+use notcho_protocol::tree::{self, Mode, Slot};
 use notcho_protocol::wire::{LogLevel, PluginLoaded, PluginLog, PluginUnloaded};
 use serde_json::{Value as Json, json};
 
@@ -390,4 +391,119 @@ fn a_plugins_forgotten_images_are_no_longer_offered() {
         .map(|(_, p)| p["plugin"].clone())
         .collect();
     assert_eq!(srcs, [json!("q")]);
+}
+
+// ---- the current picture for a tab that attaches (T-1114) ----------------------------------------
+
+fn state(seq: u64, display: &str) -> StateFrame {
+    StateFrame {
+        seq: Seq::new(seq),
+        state: NotchState::Idle,
+        display: DisplayId::new(display).unwrap(),
+        frame: Rect::new(10.0, 0.0, 200.0, 32.0).unwrap(),
+        animation: Animation::None,
+        appearance: NotchAppearance::default(),
+        visible: Default::default(),
+    }
+}
+
+/// `frame` drawing `value` as a `Text` in each slot given one, and nothing in the others.
+fn slots(frame: RenderFrame, slots: &[(Slot, Option<&str>)]) -> RenderFrame {
+    let node = |slot, value: &str| {
+        let json = format!(r#"{{ "type": "Text", "props": {{ "value": "{value}" }} }}"#);
+        tree::validate(slot, &json, Mode::Production).unwrap().root
+    };
+    let slots = slots
+        .iter()
+        .map(|&(slot, value)| (slot, value.and_then(|v| node(slot, v))));
+    RenderFrame {
+        slots: slots.collect(),
+        ..frame
+    }
+}
+
+fn of(plugin: &str, frame: RenderFrame) -> RenderFrame {
+    RenderFrame {
+        plugin: plugin.into(),
+        ..frame
+    }
+}
+
+/// What a tab that attaches now is sent, as (type, seq, display or plugin, slots).
+fn picture(link: &Link) -> Vec<(String, Json, Json, Json)> {
+    let tab = Tab::default();
+    link.attach(Box::new(tab.clone()));
+    tab.sent()
+        .into_iter()
+        .map(|m| {
+            let p = &m["payload"];
+            let who = if p["display"].is_null() {
+                p["plugin"].clone()
+            } else {
+                p["display"].clone()
+            };
+            (
+                m["type"].as_str().unwrap().to_owned(),
+                p["seq"].clone(),
+                who,
+                p["slots"].clone(),
+            )
+        })
+        .collect()
+}
+
+#[test]
+fn a_tab_that_attaches_gets_each_displays_latest_state_and_each_plugins_folded_trees() {
+    let link = Link::default();
+    assert!(picture(&link).is_empty(), "nothing before a frame");
+    link.apply_state(state(1, "A"));
+    link.apply_state(state(2, "B"));
+    link.apply_state(state(3, "A"));
+    let (leading, expanded) = (Slot::CompactLeading, Slot::Expanded);
+    link.render(slots(render(4), &[(leading, Some("hi")), (expanded, None)]));
+    link.render(slots(render(5), &[(expanded, Some("hi"))]));
+    link.render(of("q", slots(render(6), &[(leading, None)])));
+    let props = json!({ "value": "hi", "style": "body", "weight": "regular", "accessibilityHidden": false });
+    let text = json!({ "type": "Text", "props": props });
+    assert_eq!(
+        picture(&link),
+        [
+            ("state.frame".to_owned(), json!(3), json!("A"), Json::Null),
+            ("state.frame".to_owned(), json!(2), json!("B"), Json::Null),
+            (
+                "render.frame".to_owned(),
+                json!(5),
+                json!("dev.notcho.demo"),
+                json!({ "compactLeading": text, "expanded": text }),
+            ),
+            (
+                "render.frame".to_owned(),
+                json!(6),
+                json!("q"),
+                json!({ "compactLeading": null })
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_plugin_unloaded_or_loaded_again_since_starts_from_its_new_frames() {
+    let link = Link::default();
+    link.render(render(1));
+    link.render(of("q", render(2)));
+    link.plugin_unloaded(PluginUnloaded { plugin: "q".into() });
+    let plugins: Vec<_> = picture(&link)
+        .into_iter()
+        .map(|(_, _, who, _)| who)
+        .collect();
+    assert_eq!(plugins, [json!("dev.notcho.demo")]);
+
+    link.render(slots(render(3), &[(Slot::Expanded, Some("old"))]));
+    link.plugin_loaded(PluginLoaded {
+        plugin: "dev.notcho.demo".into(),
+        version: "2.0.0".into(),
+    });
+    assert!(picture(&link).is_empty(), "a new start drops the old trees");
+    link.render(slots(render(4), &[(Slot::CompactLeading, None)]));
+    assert_eq!(picture(&link)[0].3, json!({ "compactLeading": null }));
 }

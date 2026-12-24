@@ -54,6 +54,10 @@ struct Current {
     /// [`MAX_OFFERED_PER_PLUGIN`] of a plugin's, the newest, until the core forgets them.
     images: BTreeMap<u64, Offered>,
     offered: u64,
+    /// The picture a tab that attaches is sent: each display's latest state frame, by display,
+    /// and each running plugin's render frames folded into one, as the tab folds them (§10.1).
+    states: BTreeMap<String, StateFrame>,
+    trees: BTreeMap<String, RenderFrame>,
 }
 
 struct Offered {
@@ -73,12 +77,19 @@ impl Link {
         }
     }
 
-    /// Makes `peer` the tab drawn into, closing the one before, and offers it the open prompts
-    /// and the images. The ticket detaches it.
+    /// Makes `peer` the tab drawn into, closing the one before, and sends it the current
+    /// picture (the simulator empties its own when a tab connects, §16), the open prompts and the
+    /// images. The ticket detaches it.
     pub fn attach(&self, peer: Box<dyn Peer>) -> u64 {
         let mut current = self.current();
         current.attached += 1;
         let ticket = current.attached;
+        for frame in current.states.values() {
+            peer.send(envelope("state.frame", None, frame));
+        }
+        for frame in current.trees.values() {
+            peer.send(envelope("render.frame", None, frame));
+        }
         let images = current.images.values().map(|image| &image.ready);
         for message in current.prompts.values().chain(images) {
             peer.send(message.clone());
@@ -162,13 +173,16 @@ impl Link {
             .map(|image| Arc::clone(&image.png))
     }
 
-    /// Tells the tab a plugin started, so it drops the trees of any copy before (§14.2).
+    /// Tells the tab a plugin started, so it drops the trees of any copy before (§14.2), as the
+    /// picture does.
     pub fn plugin_loaded(&self, loaded: PluginLoaded) {
+        self.current().trees.remove(&loaded.plugin);
         self.send("plugin.loaded", loaded);
     }
 
-    /// Tells the tab a plugin stopped, so it drops its trees (§14.2).
+    /// Tells the tab a plugin stopped, so it drops its trees (§14.2), as the picture does.
     pub fn plugin_unloaded(&self, unloaded: PluginUnloaded) {
+        self.current().trees.remove(&unloaded.plugin);
         self.send("plugin.unloaded", unloaded);
     }
 
@@ -178,7 +192,12 @@ impl Link {
     }
 
     fn send(&self, kind: &str, payload: impl Serialize) {
-        if let Some((_, peer)) = &self.current().peer {
+        Self::send_to(&self.current(), kind, payload);
+    }
+
+    /// Sends while `current` is held, so a tab that attaches meanwhile gets the frame once.
+    fn send_to(current: &Current, kind: &str, payload: impl Serialize) {
+        if let Some((_, peer)) = &current.peer {
             peer.send(envelope(kind, None, payload));
         }
     }
@@ -190,11 +209,22 @@ impl Link {
 
 impl Presenter for Link {
     fn apply_state(&self, frame: StateFrame) {
-        self.send("state.frame", frame);
+        let mut current = self.current();
+        let display = frame.display.as_str().to_owned();
+        current.states.insert(display, frame.clone());
+        Self::send_to(&current, "state.frame", frame);
     }
 
     fn render(&self, frame: RenderFrame) {
-        self.send("render.frame", frame);
+        let mut current = self.current();
+        let folded = current
+            .trees
+            .entry(frame.plugin.clone())
+            .or_insert_with(|| frame.clone());
+        folded.seq = frame.seq;
+        folded.revision = frame.revision;
+        folded.slots.extend(frame.slots.clone());
+        Self::send_to(&current, "render.frame", frame);
     }
 
     fn image(&self, plugin: String, src: String, image: Image) {

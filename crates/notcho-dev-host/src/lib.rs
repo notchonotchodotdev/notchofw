@@ -4,7 +4,6 @@
 //! auto-grant, §13.4), or hot-reloading it when its id is loaded already. Each is answered on
 //! stdout with a `dev.load` of the same id, or an `error` naming it. Logs go to stderr, and those about a plugin to the tab too.
 
-pub mod mirror;
 mod tab_log;
 
 pub use tab_log::TabLogger;
@@ -17,8 +16,6 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 use std::sync::atomic::AtomicU32;
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::thread;
-use std::time::Duration;
 
 use notcho_core::actor::{Core, Input, Logic, Mailbox, Ports};
 use notcho_core::clock::{Clock, SystemClock};
@@ -51,14 +48,8 @@ use notcho_protocol::wire::{
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
-use crate::mirror::Mirror;
-
 /// The host version plugins see, as in the test host. `engines` ranges are checked against it.
 const HOST_VERSION: &str = "1.0.0";
-/// How often the current picture is sent again, for a tab that has just connected.
-// shortcut: a new tab waits up to this long for its picture; replay on attach instead once the
-// devserver tells its host when a tab attaches (NOT-110 gap review).
-const REPLAY_EVERY: Duration = Duration::from_secs(1);
 /// The core's inbox capacity.
 const INBOX: usize = 256;
 
@@ -162,9 +153,8 @@ impl DevHost {
         let server = DevServer::start(config, inbound)?;
         let link = server.link();
         tab_logger.attach(link.clone());
-        let mirror = Arc::new(Mirror::new(link.clone()));
         let ports = Ports {
-            presenter: mirror.clone(),
+            presenter: link.clone(),
             clipboard: link.clone(),
             urls: link.clone(),
             prompter: link.clone(),
@@ -177,7 +167,6 @@ impl DevHost {
             timers: timers.clone(),
             logger: Arc::clone(&logger),
             link,
-            mirror: mirror.clone(),
             announced: Arc::default(),
             codes: Arc::default(),
             files: Arc::default(),
@@ -197,12 +186,6 @@ impl DevHost {
         // The simulator has no display controls yet, so the core is told of one display.
         _ = core.send(HostEvent::DisplaysChanged(vec![default_display()]));
         _ = core_slot.set(core.clone());
-        thread::spawn(move || {
-            loop {
-                thread::sleep(REPLAY_EVERY);
-                mirror.replay();
-            }
-        });
         Ok(Self {
             core,
             server,
@@ -259,7 +242,6 @@ struct Build {
     timers: Arc<ClockScheduler>,
     logger: Arc<dyn Logger>,
     link: Arc<notcho_devserver::link::Link>,
-    mirror: Arc<Mirror>,
     /// The plugins the tab was told are loaded; outlives a rebuild, so the tab hears they left.
     announced: Arc<Mutex<BTreeSet<String>>>,
     /// The latest code side-loaded for each id, loaded again after a crash.
@@ -324,7 +306,6 @@ impl Build {
         );
         DevLogic {
             driver,
-            mirror: Arc::clone(&self.mirror),
             link: self.link.clone(),
             announced: Arc::clone(&self.announced),
             replay: lock(&self.codes).values().cloned().collect(),
@@ -347,10 +328,9 @@ struct Dev {
     assets: BTreeMap<String, Vec<u8>>,
 }
 
-/// The driver, and the mirror and the tab that hear when plugins join or leave the stage.
+/// The driver, and the tab that hears when plugins join or leave the stage.
 struct DevLogic {
     driver: Driver,
-    mirror: Arc<Mirror>,
     link: Arc<notcho_devserver::link::Link>,
     announced: Arc<Mutex<BTreeSet<String>>>,
     codes: Arc<Mutex<BTreeMap<String, Dev>>>,
@@ -385,14 +365,11 @@ impl DevLogic {
         }
     }
 
-    /// After an input or a command, tells the mirror and the tab which plugins left the stage and
+    /// After an input or a command, tells the tab which plugins left the stage and
     /// which joined it, then passes on its host calls. Told before those calls are made, so the
     /// tab hears of a load before the plugin's first frame.
     fn pruned(&self, calls: Vec<HostCall>) -> Vec<HostCall> {
-        // An unloaded plugin left the stage, and its frames sent from here on are of a new start.
         let stage = self.driver.stage().registry();
-        self.mirror
-            .keep_plugins(|plugin| stage.plugin(plugin).is_some());
         let on_stage: BTreeSet<String> = stage.by_priority().into_iter().map(Into::into).collect();
         let mut announced = lock(&self.announced);
         for plugin in announced.difference(&on_stage) {

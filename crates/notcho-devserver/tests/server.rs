@@ -327,9 +327,11 @@ fn a_tab_that_vanishes_is_let_go() {
     let running = start();
     let tab = open(&running.server);
     drop(tab);
-    // Frames sent after it vanished go nowhere, and a new tab still connects.
+    // A frame sent after it vanished goes nowhere, and a new tab still connects and gets the
+    // current picture as it attaches, before its hello is answered.
     running.server.link().render(render(1));
     let mut next = open(&running.server);
+    assert_eq!(next_json(&mut next)["payload"]["seq"], 1);
     greet(&mut next);
     running.server.link().render(render(2));
     assert_eq!(next_json(&mut next)["payload"]["seq"], 2);
