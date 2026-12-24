@@ -411,6 +411,15 @@ fn every_call() -> Vec<HostCall> {
             revision: 0,
             slots: Default::default(),
         }),
+        Image {
+            plugin: "p".to_owned(),
+            src: "https://img.example.com/a.png".to_owned(),
+            image: notcho_core::network::Image {
+                width: 1,
+                height: 1,
+                rgba: vec![255; 4].into(),
+            },
+        },
         ReadText(RequestId(1)),
         WriteText("t".to_owned()),
         Open(Url::parse("https://notchonotcho.dev").unwrap()),

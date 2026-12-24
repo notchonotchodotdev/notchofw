@@ -28,7 +28,10 @@ use crate::clock::Clock;
 use crate::host::{HostCall, HostNotice, Severity};
 use crate::kv::KvStore;
 use crate::log::{Level, Logger, Record};
-use crate::network::{Exchange, Fetcher, HttpError, HttpResponse, Scope};
+use crate::network::{
+    Exchange, Fetcher, HttpError, HttpResponse, IMAGE_CACHE_BYTES, Image, ImageError, Images,
+    Purpose, Scope, ThreadDecoder,
+};
 use crate::permissions::Permissions;
 use crate::sandbox::{Answered, JobError, Load, Outbound, Sandbox, ScriptEngine, Strikes, cut};
 use crate::scheduler::{Scheduler, TimerId};
@@ -59,6 +62,8 @@ pub enum Sent {
     /// One of the network's exchanges answered. It finds its fetch itself, so the event's plugin
     /// and generation are left empty.
     Fetched(Exchange, Result<HttpResponse, HttpError>),
+    /// The decoder finished the plugin's image from this src, off the actor thread.
+    Decoded(String, Result<Image, ImageError>),
 }
 
 /// The calls into a plugin's definition the lifecycle waits on.
@@ -163,8 +168,10 @@ pub struct Lifecycle {
     clock: Arc<dyn Clock>,
     logger: Arc<dyn Logger>,
     clipboard: Clipboard,
-    /// Serves `fetch`, once [`Lifecycle::with_network`] wires it; tagged by the call's id.
-    fetcher: Option<Fetcher<RequestId>>,
+    /// Serves `fetch`, once [`Lifecycle::with_network`] wires it, and the images in frames.
+    fetcher: Option<Fetcher<Purpose>>,
+    /// The images in plugins' frames, loaded through the fetcher.
+    images: Images,
     /// The last start's generation, shared with [`Lifecycle::with_generations`]'s owner.
     generations: Arc<AtomicU32>,
     plugins: BTreeMap<String, Plugin>,
@@ -185,6 +192,7 @@ impl Lifecycle {
             logger,
             clipboard: Clipboard::default(),
             fetcher: None,
+            images: Images::new(IMAGE_CACHE_BYTES, Arc::new(ThreadDecoder)),
             generations: Arc::default(),
             plugins: BTreeMap::new(),
             live: BTreeMap::new(),
@@ -380,6 +388,10 @@ impl Lifecycle {
             self.fetched(exchange, result);
             return Vec::new();
         }
+        // The images know whether they still wait for it, whichever start it came from.
+        if let Sent::Decoded(src, result) = event.sent {
+            return self.decoded(&event.plugin, src, result);
+        }
         let id = event.plugin.as_str();
         let Some(live) = self
             .live
@@ -412,11 +424,15 @@ impl Lifecycle {
                 Vec::new()
             }
             Sent::Answered(Job::OnUnload, _) => self.finish_stop(id, timers),
-            // `Fetched` was handled before the plugin was looked up.
-            Sent::Answered(Job::Dispatch | Job::Hook, Ok(_)) | Sent::Fetched(..) => Vec::new(),
+            // `Fetched` and `Decoded` were handled before the plugin was looked up.
+            Sent::Answered(Job::Dispatch | Job::Hook, Ok(_))
+            | Sent::Fetched(..)
+            | Sent::Decoded(..) => Vec::new(),
             Sent::Answered(Job::Dispatch | Job::Hook, Err(error))
             | Sent::Outbound(Outbound::Failed(error)) => self.failed(id, error, timers),
-            Sent::Outbound(Outbound::Render { frame, .. }) => self.rendered(id, &frame),
+            Sent::Outbound(Outbound::Render { frame, .. }) => {
+                self.rendered(id, &frame, permissions)
+            }
             Sent::Outbound(Outbound::Call {
                 id: call,
                 api,
@@ -572,7 +588,7 @@ impl Lifecycle {
         ]
     }
 
-    fn rendered(&mut self, id: &str, frame: &Json) -> Vec<Effect> {
+    fn rendered(&mut self, id: &str, frame: &Json, permissions: &Permissions) -> Vec<Effect> {
         let mode = self.plugins[id].start.mode;
         // The sequencer numbers the frame when presentation sends it.
         match RenderFrame::parse(Seq::new(0), id, &frame.to_string(), mode) {
@@ -593,6 +609,7 @@ impl Lifecycle {
                     }
                     live.handlers.insert(slot, ids);
                 }
+                self.load_images(id, &frame, permissions);
                 vec![Effect::Rendered(frame)]
             }
             Err(error) => {

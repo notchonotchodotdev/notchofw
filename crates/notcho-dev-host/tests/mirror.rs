@@ -168,3 +168,27 @@ fn a_plugin_loaded_again_after_its_unload_starts_from_its_new_frames() {
     mirror.replay();
     assert_eq!(tab.calls()[before..], [HostCall::Render(fresh)]);
 }
+
+#[test]
+fn images_pass_through_and_are_not_replayed() {
+    let (tab, mirror) = mirror();
+    let image = notcho_core::host::Image {
+        width: 1,
+        height: 1,
+        rgba: vec![0; 4].into(),
+    };
+    mirror.image(
+        "p".to_owned(),
+        "https://a.example/x.png".to_owned(),
+        image.clone(),
+    );
+    mirror.replay();
+    assert_eq!(
+        tab.calls(),
+        [HostCall::Image {
+            plugin: "p".to_owned(),
+            src: "https://a.example/x.png".to_owned(),
+            image,
+        }]
+    );
+}

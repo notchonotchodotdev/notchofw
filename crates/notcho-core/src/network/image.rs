@@ -33,11 +33,22 @@ const FORMATS: [ImageFormat; 4] = [
 const ACCEPT: &str = "image/png,image/jpeg,image/gif,image/webp";
 
 /// Decoded pixels: 8-bit RGBA, row by row. Clones share the pixels.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Image {
     pub width: u32,
     pub height: u32,
     pub rgba: Arc<[u8]>,
+}
+
+/// Its size, not its megabytes of pixels, so logged host calls stay short.
+impl fmt::Debug for Image {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Image")
+            .field("width", &self.width)
+            .field("height", &self.height)
+            .field("bytes", &self.rgba.len())
+            .finish()
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]

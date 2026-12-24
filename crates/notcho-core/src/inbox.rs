@@ -1,8 +1,8 @@
 //! The core's inbox: a bounded queue that host threads send to and the actor thread waits on.
 //! Host events are bounded by the capacity; plugins' events have bounds of their own (spec
 //! §5.1), so a plugin can't crowd host events out: a plugin's queued renders merge, its queued
-//! throws are capped, and what answers the core (loads, call answers, fetch exchanges, strikes,
-//! crashes, host calls the sandbox already bounds) always gets in.
+//! throws are capped, and what answers the core (loads, call answers, fetch exchanges, decoded
+//! images, strikes, crashes, host calls the sandbox already bounds) always gets in.
 
 use std::collections::VecDeque;
 use std::sync::PoisonError;
@@ -294,6 +294,7 @@ fn outdate(slots: &mut Map<String, Json>, newer: Option<&Map<String, Json>>) {
 mod tests {
     use super::{Message, admit};
     use crate::lifecycle::{PluginEvent, Sent};
+    use crate::network::ImageError;
     use crate::sandbox::Outbound;
     use notcho_protocol::frame::MAX_FRAME_BYTES;
     use serde_json::{Value as Json, json};
@@ -528,6 +529,19 @@ mod tests {
                 shape("a", 3, &[("compactLeading", 10 * KB)]),
             ]
         );
+    }
+
+    #[test]
+    fn decoded_images_always_get_in() {
+        let decoded = |n: usize| PluginEvent {
+            sent: Sent::Decoded(
+                format!("https://a.example/{n}.png"),
+                Err(ImageError::TooLarge),
+            ),
+            ..render("a", Json::Null)
+        };
+        let sent: Vec<_> = (0..2 * super::QUEUED_THROWS).map(decoded).collect();
+        assert_eq!(queued(sent).len(), 2 * super::QUEUED_THROWS);
     }
 }
 

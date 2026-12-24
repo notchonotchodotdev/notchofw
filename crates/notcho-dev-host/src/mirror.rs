@@ -6,7 +6,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use notcho_core::host::Presenter;
+use notcho_core::host::{Image, Presenter};
 use notcho_protocol::frame::{RenderFrame, StateFrame};
 use notcho_protocol::geometry::DisplayId;
 
@@ -71,5 +71,10 @@ impl Presenter for Mirror {
         folded.revision = frame.revision;
         folded.slots.extend(frame.slots.clone());
         self.tab.render(frame);
+    }
+
+    /// Passed on; the tab's link keeps the images itself for a tab that connects later.
+    fn image(&self, plugin: String, src: String, image: Image) {
+        self.tab.image(plugin, src, image);
     }
 }

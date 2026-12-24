@@ -296,3 +296,20 @@ fn pixels_that_don_t_fill_their_size_and_empty_images_are_not_offered() {
     assert!(tab.sent().is_empty());
     assert!(link.png(1).is_none());
 }
+
+#[test]
+fn the_presenter_port_offers_the_cores_images() {
+    let link = Link::new("t");
+    let tab = Tab::default();
+    link.attach(Box::new(tab.clone()));
+    let presenter: &dyn Presenter = &link;
+    presenter.image(
+        "p".to_owned(),
+        "https://example.com/a.png".to_owned(),
+        pixels(1, 1, [0; 4]),
+    );
+    let [(kind, ready)] = types(&tab).try_into().unwrap();
+    assert_eq!(kind, "image.ready");
+    assert_eq!(ready["src"], "https://example.com/a.png");
+    assert!(link.png(1).is_some());
+}

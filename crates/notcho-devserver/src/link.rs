@@ -170,6 +170,10 @@ impl Presenter for Link {
     fn render(&self, frame: RenderFrame) {
         self.send("render.frame", frame);
     }
+
+    fn image(&self, plugin: String, src: String, image: Image) {
+        Self::image(self, &plugin, &src, &image);
+    }
 }
 
 impl ClipboardPort for Link {

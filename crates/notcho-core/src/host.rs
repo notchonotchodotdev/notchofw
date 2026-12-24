@@ -9,11 +9,15 @@ use notcho_protocol::permission::PermissionRequest;
 
 pub use notcho_protocol::wire::{HostNotice, Severity};
 
+pub use crate::network::Image;
 pub use crate::services::open_url::Url;
 
 pub trait Presenter: Send + Sync {
     fn apply_state(&self, frame: StateFrame);
     fn render(&self, frame: RenderFrame);
+    /// The decoded pixels of `plugin`'s `Image` with `src` (spec §10.5), to draw in its place. A
+    /// host that doesn't draw remote images ignores them.
+    fn image(&self, _plugin: String, _src: String, _image: Image) {}
 }
 
 pub trait ClipboardPort: Send + Sync {
@@ -44,6 +48,11 @@ pub trait Notifier: Send + Sync {
 pub enum HostCall {
     ApplyState(StateFrame),
     Render(RenderFrame),
+    Image {
+        plugin: String,
+        src: String,
+        image: Image,
+    },
     ReadText(RequestId),
     WriteText(String),
     Open(Url),
@@ -98,6 +107,10 @@ impl Presenter for RecordingHost {
 
     fn render(&self, frame: RenderFrame) {
         self.record(HostCall::Render(frame));
+    }
+
+    fn image(&self, plugin: String, src: String, image: Image) {
+        self.record(HostCall::Image { plugin, src, image });
     }
 }
 

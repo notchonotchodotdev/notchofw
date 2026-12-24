@@ -1,16 +1,26 @@
 //! `fetch` over the bridge (spec §11.3, §13.3): a plugin's `fetch` and `fetch.abort` calls go to
 //! the [`Fetcher`], whose exchanges answer through the actor's inbox as [`Sent::Fetched`]; the
-//! finished fetch answers its call. Unloading a plugin stops its fetches.
+//! finished fetch answers its call. The remote images in a plugin's frames (§10.5) are fetched
+//! the same way and decoded off the actor; the decode comes back as [`Sent::Decoded`] and its
+//! pixels go to hosts. Unloading a plugin stops its fetches and forgets its images.
 
 use std::sync::Arc;
 
 use notcho_protocol::bridge::{HostApi, HostCall as PluginCall, HostError, HostErrorName};
+use notcho_protocol::component::{Component, ImageProps, ImageSrc};
 use notcho_protocol::event::RequestId;
+use notcho_protocol::frame::RenderFrame;
+use notcho_protocol::tree::Node;
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
-use super::{Lifecycle, PluginEvent, Sent};
-use crate::network::{Caller, Exchange, Fetcher, HttpClient, HttpError, HttpResponse};
+use super::{Effect, Lifecycle, PluginEvent, Sent, poster};
+use crate::host::HostCall;
+use crate::log::{Level, Logger, Record};
+use crate::network::{
+    Caller, Decoder, Exchange, Fetcher, HttpClient, HttpError, HttpResponse, IMAGE_CACHE_BYTES,
+    Image, ImageError, Images, Purpose,
+};
 use crate::permissions::Permissions;
 
 impl Lifecycle {
@@ -37,6 +47,13 @@ impl Lifecycle {
         self
     }
 
+    /// Decodes images with `decoder`; without it, each decodes on a thread of its own.
+    #[must_use]
+    pub fn with_decoder(mut self, decoder: Arc<dyn Decoder>) -> Self {
+        self.images = Images::new(IMAGE_CACHE_BYTES, decoder);
+        self
+    }
+
     /// Serves `call` if it is `fetch` or `fetch.abort` and the network is wired; returns whether
     /// it did. A fetch the policy lets through is answered when it finishes.
     pub(super) fn serve_fetch(
@@ -59,8 +76,9 @@ impl Lifecycle {
                 declared: &start.load.declared,
                 scope: &start.network,
             };
-            let started = parse(&call.args)
-                .and_then(|request| fetcher.fetch(&caller, permissions, call.id, request));
+            let started = parse(&call.args).and_then(|request| {
+                fetcher.fetch(&caller, permissions, Purpose::Call(call.id), request)
+            });
             match started {
                 Ok(()) => return true,
                 Err(error) => Err(error),
@@ -68,7 +86,7 @@ impl Lifecycle {
         } else {
             // `fetch.abort`'s argument is the id of the `fetch` call to stop.
             parse::<RequestId>(&call.args).map(|fetch| {
-                fetcher.abort(plugin, &fetch);
+                fetcher.abort(plugin, &Purpose::Call(fetch));
                 Json::Null
             })
         };
@@ -77,7 +95,8 @@ impl Lifecycle {
         true
     }
 
-    /// An exchange answered: the fetch it finished, if any, answers its call.
+    /// An exchange answered: the fetch it finished, if any, answers its call, or goes to the
+    /// decoder if it fetched an image.
     pub(super) fn fetched(&mut self, exchange: Exchange, result: Result<HttpResponse, HttpError>) {
         let fetcher = self
             .fetcher
@@ -86,21 +105,110 @@ impl Lifecycle {
         let Some(finished) = fetcher.on_response(exchange, result) else {
             return;
         };
+        let plugin = finished.plugin.as_str();
         // A plugin's fetches stop when it unloads, so a finished one's plugin is live.
-        let live = &self.live[&finished.plugin];
-        // A response is plain data, so it is always JSON.
-        let outcome = finished
-            .result
-            .map(|r| serde_json::to_value(r).unwrap_or_default());
-        live.sandbox.reply(finished.tag, outcome);
+        let live = &self.live[plugin];
+        match finished.tag {
+            Purpose::Call(id) => {
+                // A response is plain data, so it is always JSON.
+                let outcome = finished
+                    .result
+                    .map(|r| serde_json::to_value(r).unwrap_or_default());
+                live.sandbox.reply(id, outcome);
+            }
+            Purpose::Image(src) => {
+                let post = poster(&self.post, plugin, live.generation);
+                let decoded = src.clone();
+                let done = Box::new(move |result| post(Sent::Decoded(decoded, result)));
+                if let Err(error) = self.images.on_finished(plugin, &src, finished.result, done) {
+                    not_shown(&*self.logger, plugin, &src, &error);
+                }
+            }
+        }
     }
 
-    /// Stops `plugin`'s fetches as it unloads.
+    /// Loads the remote images in `plugin`'s `frame` that aren't cached or loading, as its own
+    /// fetches. One the policy refuses is logged and not shown.
+    // shortcut: a package image (a relative src) isn't loaded: the core can't read an installed
+    // plugin's assets yet; load it when `PluginFiles` reads them (NOT-288).
+    pub(super) fn load_images(
+        &mut self,
+        plugin: &str,
+        frame: &RenderFrame,
+        permissions: &Permissions,
+    ) {
+        let Some(fetcher) = self.fetcher.as_mut() else {
+            return;
+        };
+        let start = &self.plugins[plugin].start;
+        let caller = Caller {
+            plugin,
+            declared: &start.load.declared,
+            scope: &start.network,
+        };
+        let mut srcs = Vec::new();
+        for tree in frame.slots.values().flatten() {
+            remote_images(tree, &mut srcs);
+        }
+        for src in srcs {
+            if let Err(error) = self.images.load(fetcher, &caller, permissions, &src) {
+                not_shown(&*self.logger, plugin, &src, &error);
+            }
+        }
+    }
+
+    /// The decoder finished `plugin`'s image from `src`: hosts get its pixels, unless nobody
+    /// waits for it any more (the plugin stopped meanwhile).
+    pub(super) fn decoded(
+        &mut self,
+        plugin: &str,
+        src: String,
+        result: Result<Image, ImageError>,
+    ) -> Vec<Effect> {
+        match self.images.on_decoded(plugin, &src, result) {
+            Some(Ok(image)) => vec![Effect::Port(HostCall::Image {
+                plugin: plugin.to_owned(),
+                src,
+                image,
+            })],
+            Some(Err(error)) => {
+                not_shown(&*self.logger, plugin, &src, &error);
+                Vec::new()
+            }
+            None => Vec::new(),
+        }
+    }
+
+    /// Stops `plugin`'s fetches and forgets its images as it unloads.
     pub(super) fn unload_fetches(&mut self, plugin: &str) {
+        self.images.unload(plugin);
         if let Some(fetcher) = &mut self.fetcher {
             fetcher.unload(plugin);
         }
     }
+}
+
+/// Adds the src of every remote `Image` in `node`'s tree to `srcs`.
+fn remote_images(node: &Node, srcs: &mut Vec<String>) {
+    if let Component::Image(ImageProps {
+        src: ImageSrc::Remote(src),
+        ..
+    }) = &node.component
+    {
+        srcs.push(src.clone());
+    }
+    for child in &node.children {
+        remote_images(child, srcs);
+    }
+}
+
+fn not_shown(logger: &dyn Logger, plugin: &str, src: &str, error: &ImageError) {
+    logger.log(&Record {
+        level: Level::Warn,
+        plugin: Some(plugin),
+        message: &format!("image `{src}` not shown: {error}"),
+        fields: &[],
+    });
 }
 
 fn parse<T: DeserializeOwned>(args: &Json) -> Result<T, HostError> {

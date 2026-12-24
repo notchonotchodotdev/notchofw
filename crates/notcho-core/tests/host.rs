@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
 use notcho_core::host::{
-    ClipboardPort, HostCall, HostNotice, Notifier, PermissionPrompter, Presenter, RecordingHost,
-    Severity, Url, UrlOpener,
+    ClipboardPort, HostCall, HostNotice, Image, Notifier, PermissionPrompter, Presenter,
+    RecordingHost, Severity, Url, UrlOpener,
 };
 use notcho_protocol::event::{HostEvent, RequestId};
 use notcho_protocol::frame::{Animation, RenderFrame, Seq, StateFrame};
@@ -187,4 +187,52 @@ fn ports_are_usable_from_other_threads() {
         thread.join().unwrap();
     }
     assert_eq!(host.calls().len(), 100);
+}
+
+fn pixels() -> Image {
+    Image {
+        width: 1,
+        height: 1,
+        rgba: vec![255; 4].into(),
+    }
+}
+
+#[test]
+fn the_fake_records_an_images_pixels() {
+    let host = RecordingHost::new();
+    host.image(
+        "com.example.focus".to_owned(),
+        "https://a.example/x.png".to_owned(),
+        pixels(),
+    );
+    assert_eq!(
+        host.calls(),
+        [HostCall::Image {
+            plugin: "com.example.focus".to_owned(),
+            src: "https://a.example/x.png".to_owned(),
+            image: pixels(),
+        }]
+    );
+}
+
+#[test]
+fn a_presenter_that_draws_no_images_ignores_them() {
+    struct Frames(Mutex<usize>);
+    impl Presenter for Frames {
+        fn apply_state(&self, _: StateFrame) {
+            *self.0.lock().unwrap() += 1;
+        }
+        fn render(&self, _: RenderFrame) {
+            *self.0.lock().unwrap() += 1;
+        }
+    }
+    let frames = Frames(Mutex::new(0));
+    frames.image(
+        "p".to_owned(),
+        "https://a.example/x.png".to_owned(),
+        pixels(),
+    );
+    frames.apply_state(state_frame());
+    frames.render(render_frame());
+    assert_eq!(*frames.0.lock().unwrap(), 2);
 }

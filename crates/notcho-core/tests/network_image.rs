@@ -720,3 +720,11 @@ fn the_inline_decoder_decodes_on_the_callers_thread() {
     assert_eq!(thread, std::thread::current().id());
     assert_eq!(outcome, Err(ImageError::Unsupported));
 }
+
+#[test]
+fn an_image_debugs_as_its_size_not_its_pixels() {
+    assert_eq!(
+        format!("{:?}", image(3)),
+        "Image { width: 3, height: 1, bytes: 12 }"
+    );
+}
