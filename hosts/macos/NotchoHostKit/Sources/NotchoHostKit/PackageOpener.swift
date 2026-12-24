@@ -8,6 +8,7 @@ import Foundation
 public final class PackageOpener {
     public nonisolated static let fileExtension = "notchoplugin"
 
+    private let describe: @MainActor (any Error) -> String
     private let failed: @MainActor (NoticeText) -> Void
     private var waiting: [URL] = []
 
@@ -17,8 +18,9 @@ public final class PackageOpener {
         didSet { installWaiting() }
     }
 
-    public init(failed: @escaping @MainActor (NoticeText) -> Void) {
-        self.failed = failed
+    /// `describe` says why `install` refused a package, for the user.
+    public init(describe: @escaping @MainActor (any Error) -> String, failed: @escaping @MainActor (NoticeText) -> Void) {
+        (self.describe, self.failed) = (describe, failed)
     }
 
     public nonisolated static func isPackage(_ url: URL) -> Bool {
@@ -43,7 +45,7 @@ public final class PackageOpener {
         guard let install else { return }
         while !waiting.isEmpty {
             let url = waiting.removeFirst()
-            do { try install(url.path) } catch { failed(Self.notice(url, "\(error)")) }
+            do { try install(url.path) } catch { failed(Self.notice(url, describe(error))) }
         }
     }
 

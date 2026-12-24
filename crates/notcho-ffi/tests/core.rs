@@ -499,6 +499,76 @@ fn an_install_of_a_folder_is_refused_at_once() {
     );
 }
 
+#[cfg(unix)]
+#[test]
+fn an_install_of_a_pipe_is_refused_at_once_without_waiting_for_a_writer() {
+    let dir = TempDir::new().unwrap();
+    let (core, _) = started(dir.path());
+    let pipe = dir.path().join("pipe.notchoplugin");
+    let made = std::process::Command::new("mkfifo")
+        .arg(&pipe)
+        .status()
+        .unwrap();
+    assert!(made.success());
+    let refused = core.install(pipe.to_string_lossy().into_owned());
+    assert!(
+        matches!(&refused, Err(CoreError::InvalidCommand { message }) if message.contains("not a file")),
+        "{refused:?}"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn an_install_of_a_file_that_cannot_be_read_is_refused_at_once() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = TempDir::new().unwrap();
+    let (core, _) = started(dir.path());
+    let locked = std::path::PathBuf::from(package_file(dir.path()));
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).unwrap();
+    let refused = core.install(locked.to_string_lossy().into_owned());
+    assert!(
+        matches!(refused, Err(CoreError::InvalidCommand { .. })),
+        "{refused:?}"
+    );
+}
+
+#[cfg(windows)]
+#[test]
+fn an_install_of_a_file_another_program_holds_exclusively_is_refused_at_once() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = TempDir::new().unwrap();
+    let (core, _) = started(dir.path());
+    let held = std::path::PathBuf::from(package_file(dir.path()));
+    // Share mode 0: nobody else may open the file while this handle lives.
+    let _handle = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&held)
+        .unwrap();
+    let refused = core.install(held.to_string_lossy().into_owned());
+    assert!(
+        matches!(refused, Err(CoreError::InvalidCommand { .. })),
+        "{refused:?}"
+    );
+}
+
+#[test]
+fn an_install_of_a_file_larger_than_a_package_is_refused_at_once() {
+    let dir = TempDir::new().unwrap();
+    let (core, _) = started(dir.path());
+    let large = dir.path().join("large.notchoplugin");
+    // One byte over the limit; set_len leaves it unwritten, and nothing of it is read.
+    std::fs::File::create(&large)
+        .unwrap()
+        .set_len(notcho_core::package::MAX_COMPRESSED + 1)
+        .unwrap();
+    let refused = core.install(large.to_string_lossy().into_owned());
+    assert!(
+        matches!(&refused, Err(CoreError::InvalidCommand { message }) if message.contains("larger than")),
+        "{refused:?}"
+    );
+}
+
 #[test]
 fn an_install_reads_the_package_before_it_returns() {
     let dir = TempDir::new().unwrap();

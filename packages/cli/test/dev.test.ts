@@ -235,6 +235,38 @@ describe("notcho dev (spec §16, §18)", () => {
     expect([...fake.files.keys()].filter((file) => file.startsWith(`${temp}${sep}`))).toEqual([]);
   });
 
+  it("removes the fixtures' folder only once a build running at Ctrl-C has finished", async () => {
+    const fake = setup({ readOnly: installed });
+    addFixtures(fake);
+    const running = start(fake, [], ["--fixtures"]);
+    const child = await host(fake);
+    ready(child);
+    const [temp] = fake.temps as [string];
+    let started = false;
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const run = fake.ports.run;
+    fake.ports.run = async (command, args, cwd) => {
+      if (args[0] === "build") {
+        started = true;
+        await gate;
+      }
+      return run(command, args, cwd);
+    };
+    fake.watchers.get(FIXTURES[0] as string)?.("src/index.tsx");
+    fake.tick();
+    await vi.waitFor(() => expect(started).toBe(true));
+    fake.interrupt();
+    await vi.waitFor(() => expect(child.closed).toBe(true));
+    child.exit(0);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(fake.removed).toEqual([]);
+    release();
+    expect(await running).toBe(EXIT.ok);
+    expect(fake.removed).toEqual([temp]);
+    expect([...fake.files.keys()].filter((file) => file.startsWith(`${temp}${sep}`))).toEqual([]);
+  });
+
   it("gives two runs at once their own fixture folders, so one ending leaves the other's alone", async () => {
     const fake = setup({ readOnly: installed });
     addFixtures(fake);

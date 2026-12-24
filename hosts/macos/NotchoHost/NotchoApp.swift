@@ -24,7 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindow: SettingsWindow?
     private var developerLink: DeveloperLink?
     /// Packages opened, which wait for the core when opened at launch.
-    private let packages = PackageOpener { UserNotices().post($0) }
+    private let packages = PackageOpener(describe: userMessage, failed: { UserNotices().post($0) })
     /// Runs the app shell's commands once the core is built.
     private var runCommand: (@MainActor (CoreCommand) -> Void)?
 
@@ -32,7 +32,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             core = try startCore()
         } catch {
-            fail("Notcho couldn't start its core: \(error)")
+            fail("Notcho couldn't start: \(userMessage(error))")
         }
         let versions = versions()
         let line =
@@ -108,10 +108,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// told to the user.
     private func makeShell(core: Core, data: String, settings: HostSettingsApplier, plugins: PluginsSettingsModel, hotkeys: Hotkeys) {
         let failed: @MainActor (any Error) -> Void = { error in
-            UserNotices().post(NoticeText(level: .error, plugin: nil, message: "\(error)"))
+            UserNotices().post(NoticeText(level: .error, plugin: nil, message: userMessage(error)))
         }
-        let run: @MainActor (CoreCommand) -> Void = { command in
-            do { try core.run(command) } catch { failed(error) }
+        // Weak: the core holds the settings models through its settings port, and they hold `run`.
+        let run: @MainActor (CoreCommand) -> Void = { [weak core] command in
+            do { try core?.run(command) } catch { failed(error) }
         }
         let general = GeneralSettingsModel(login: LoginItems(), conflict: { hotkeys.conflict($0) }, run: run)
         runCommand = run

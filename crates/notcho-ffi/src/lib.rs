@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use std::error::Error;
 use std::fmt;
 use std::fs;
-use std::io::Cursor;
+use std::io::{Cursor, Read};
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -28,6 +28,7 @@ use notcho_core::actor::{self, Rejected};
 use notcho_core::driver::Driver;
 use notcho_core::host::{HostCall, HostNotice};
 use notcho_core::installer::Code;
+use notcho_core::package::MAX_COMPRESSED;
 use notcho_core::scheduler::Scheduler;
 use notcho_core::services::settings::Setting;
 use notcho_network::PluginClients;
@@ -128,6 +129,23 @@ impl From<Rejected> for CoreError {
     }
 }
 
+/// The bytes of the package file at `path`. Only a regular file is opened, so a pipe or a
+/// device can't block the caller, and at most one byte more than a package may hold is read.
+fn read_package_file(path: &str) -> Result<Vec<u8>, String> {
+    let metadata = fs::metadata(path).map_err(|e| e.to_string())?;
+    if !metadata.is_file() {
+        return Err("not a file".to_owned());
+    }
+    if metadata.len() > MAX_COMPRESSED {
+        return Err(format!("larger than {} MB", MAX_COMPRESSED / 1024 / 1024));
+    }
+    let mut package = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| file.take(MAX_COMPRESSED + 1).read_to_end(&mut package))
+        .map_err(|e| e.to_string())?;
+    Ok(package)
+}
+
 /// The running core. The host holds it; the core stops when the last reference goes, then
 /// releases the ports. Ports must not hold it strongly, or neither is ever freed.
 #[derive(uniffi::Object)]
@@ -182,8 +200,8 @@ impl Core {
     /// permissions and the install completes with their `permissionDecision` (spec §12.1). The
     /// file is read here, on the caller's thread, so the actor never waits on the disk for it.
     pub fn install(&self, path: String) -> Result<(), CoreError> {
-        let package = fs::read(&path).map_err(|e| CoreError::InvalidCommand {
-            message: format!("{path}: {e}"),
+        let package = read_package_file(&path).map_err(|message| CoreError::InvalidCommand {
+            message: format!("{path}: {message}"),
         })?;
         self.command(move |driver, timers| {
             let installed = driver.install(&mut Cursor::new(package), timers);

@@ -7,6 +7,16 @@ public enum CoreCommand: Sendable, Equatable {
     case grant(plugin: String, permissions: [String])
     /// `Core.setSetting`: `value` is JSON as the settings file stores it.
     case setSetting(key: String, value: String)
+
+    /// Enables or disables `plugin`.
+    public static func setEnabled(_ on: Bool, plugin: String) -> CoreCommand {
+        on ? .enable(plugin: plugin) : .disable(plugin: plugin)
+    }
+
+    /// Turns the `developerConnection` setting on or off.
+    public static func developerConnection(_ on: Bool) -> CoreCommand {
+        .setSetting(key: "developerConnection", value: on ? "true" : "false")
+    }
 }
 
 /// One installed plugin as the menu bar item lists it.
@@ -61,11 +71,14 @@ public enum AppMenuItem: Sendable, Equatable {
         }
     }
 
+    /// Can be chosen: "No Plugins Installed" only says so.
+    public var isEnabled: Bool { self != .noPlugins }
+
     /// What choosing it asks the core; `nil` for the items the app shell handles itself.
     public var command: CoreCommand? {
         switch self {
-        case .plugin(let plugin): plugin.enabled ? .disable(plugin: plugin.id) : .enable(plugin: plugin.id)
-        case .developerMode(let on): .setSetting(key: "developerConnection", value: on ? "false" : "true")
+        case .plugin(let plugin): .setEnabled(!plugin.enabled, plugin: plugin.id)
+        case .developerMode(let on): .developerConnection(!on)
         default: nil
         }
     }

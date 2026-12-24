@@ -254,6 +254,20 @@ describe("notcho build (spec §18)", () => {
     });
   });
 
+  it("names the bundle where it is when validation fails a build in another folder", async () => {
+    const out = join("/", "var", "my temp", "notcho-fixtures-1", "compact");
+    const fake = project({}, (call) => {
+      if (call.args[0] !== "build") return undefined;
+      fake.files.set(join(out, "index.js"), 'import x from "y";\nexport default x;');
+      return {};
+    });
+    expect(await buildIn(root, fake.ports, out)).toBe(EXIT.failure);
+    expect(fake.out.slice(1)).toEqual([
+      `${join(out, "index.js")}:1:1: error: import of "y": a bundle is one file with no imports, since the sandbox has no module loader`,
+      "notcho build: 1 error, 0 warnings",
+    ]);
+  });
+
   it("leaves a manifest it can't read to validation, without writing the build section", async () => {
     const fake = project({ "notcho.json": "[]" });
     expect((await build(fake)).out).toEqual([

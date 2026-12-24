@@ -191,6 +191,8 @@ struct HotkeyRecorder: View {
         Button(monitor == nil ? current.map(String.init(describing:)) ?? "None" : "Press keys…") {
             monitor == nil ? start() : stop()
         }
+        // A monitor left behind would swallow every key press after Settings closes.
+        .onDisappear(perform: stop)
     }
 
     private func start() {

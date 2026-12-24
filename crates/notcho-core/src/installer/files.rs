@@ -39,6 +39,10 @@ pub trait PluginFiles: Send + Sync {
     fn installed(&self) -> io::Result<BTreeSet<String>>;
     /// Plugin `id`'s installed code; `None` if none is installed.
     fn code(&self, id: &str) -> io::Result<Option<Code>>;
+    /// Plugin `id`'s installed manifest alone; `None` if none is installed.
+    fn manifest(&self, id: &str) -> io::Result<Option<String>> {
+        Ok(self.code(id)?.map(|code| code.manifest))
+    }
     /// The bytes of the installed plugin `id`'s asset at `path`, its path in the package, which
     /// the caller has checked with [`crate::package::is_asset`]; `None` if there is none.
     fn asset(&self, id: &str, path: &str) -> io::Result<Option<Vec<u8>>>;
@@ -180,6 +184,12 @@ impl PluginFiles for DirPluginFiles {
             bundle: fs::read_to_string(dir.join("index.js"))?,
             source_map: unless_missing(fs::read_to_string(dir.join("index.js.map")))?,
         }))
+    }
+
+    fn manifest(&self, id: &str) -> io::Result<Option<String>> {
+        committed(&self.root.join(id))
+            .map(|dir| fs::read_to_string(dir.join("notcho.json")))
+            .transpose()
     }
 
     fn asset(&self, id: &str, path: &str) -> io::Result<Option<Vec<u8>>> {

@@ -1,5 +1,4 @@
 import AppKit
-import NotchoCoreFFI
 import NotchoHostKit
 import UniformTypeIdentifiers
 
@@ -47,11 +46,12 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSWindowDelegate, NSDraggingDe
 
     private func menuItem(_ entry: AppMenuItem) -> NSMenuItem {
         if entry == .separator { return .separator() }
-        let menuItem = NSMenuItem(title: entry.title, action: #selector(chose(_:)), keyEquivalent: entry.keyEquivalent)
+        // No action: the menu disables it.
+        let menuItem = NSMenuItem(
+            title: entry.title, action: entry.isEnabled ? #selector(chose(_:)) : nil, keyEquivalent: entry.keyEquivalent)
         menuItem.target = self
         menuItem.state = entry.isOn ? .on : .off
         menuItem.representedObject = Box(entry)
-        menuItem.isEnabled = entry != .noPlugins
         return menuItem
     }
 
@@ -78,18 +78,5 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSWindowDelegate, NSDraggingDe
     private final class Box {
         let entry: AppMenuItem
         init(_ entry: AppMenuItem) { self.entry = entry }
-    }
-}
-
-extension Core {
-    /// Runs a command the app shell asks for.
-    func run(_ command: CoreCommand) throws {
-        switch command {
-        case .enable(let plugin): try enable(plugin: plugin)
-        case .disable(let plugin): try disable(plugin: plugin)
-        case .uninstall(let plugin): try uninstall(plugin: plugin)
-        case .grant(let plugin, let permissions): try grant(plugin: plugin, permissions: permissions)
-        case .setSetting(let key, let value): try setSetting(key: key, value: value)
-        }
     }
 }

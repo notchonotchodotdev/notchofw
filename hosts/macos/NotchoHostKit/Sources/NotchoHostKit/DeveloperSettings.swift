@@ -47,7 +47,7 @@ public final class DeveloperSettingsModel {
     /// The session whose approval the user is asked for, the earliest first.
     public var asking: DevSession? { waiting.first }
 
-    public func setOn(_ on: Bool) { run(.setSetting(key: "developerConnection", value: on ? "true" : "false")) }
+    public func setOn(_ on: Bool) { run(.developerConnection(on)) }
 
     /// The core reported the setting: turning off disconnects every session.
     public func connectionReported(_ on: Bool) {

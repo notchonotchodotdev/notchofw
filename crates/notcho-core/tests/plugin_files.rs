@@ -168,6 +168,8 @@ fn list_contract(files: &dyn PluginFiles) {
     no_map.source_map = None;
     files.replace(ID, &no_map).unwrap();
     assert_eq!(files.code(ID).unwrap(), Some(code_of(&no_map)));
+    assert_eq!(files.manifest(ID).unwrap(), Some(no_map.manifest));
+    assert_eq!(files.manifest("com.example.none").unwrap(), None);
 }
 
 fn code_of(package: &Package) -> Code {
@@ -598,6 +600,12 @@ fn committed_code_missing_a_file_reads_as_an_error() {
     let installed = code(&root).join(current(&root));
     fs::remove_file(installed.join("index.js")).unwrap();
     assert_eq!(files.code(ID).unwrap_err().kind(), io::ErrorKind::NotFound);
+    // The manifest alone is read without the code.
+    assert_eq!(files.manifest(ID).unwrap(), Some(package("1.0.0").manifest));
     fs::remove_file(installed.join("notcho.json")).unwrap();
     assert_eq!(files.code(ID).unwrap_err().kind(), io::ErrorKind::NotFound);
+    assert_eq!(
+        files.manifest(ID).unwrap_err().kind(),
+        io::ErrorKind::NotFound
+    );
 }

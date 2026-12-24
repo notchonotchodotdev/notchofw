@@ -94,6 +94,8 @@ class Session {
   private readonly loads = new Map<string, string>();
   private requests = 0;
   private readonly unwatch: (() => void)[] = [];
+  /** The builds running, which the run waits for before the fixtures' folder is removed. */
+  private readonly builds = new Set<Promise<void>>();
   // Set by `run` before the host can end the session.
   private finish!: (code: number) => void;
 
@@ -120,7 +122,9 @@ class Session {
     this.startHost();
     for (const plugin of this.plugins) this.unwatch.push(this.ports.watch(plugin.project, (path) => this.changed(plugin, path)));
     void this.ports.interrupted().then(() => this.stop());
-    return finished;
+    const code = await finished;
+    while (this.builds.size > 0) await Promise.all(this.builds);
+    return code;
   }
 
   private startHost() {
@@ -236,8 +240,13 @@ class Session {
 
   private async build(plugin: Plugin) {
     plugin.building = true;
-    plugin.built = (await build(plugin.project, this.ports, plugin.out)) === EXIT.ok;
-    plugin.building = false;
+    const running = build(plugin.project, this.ports, plugin.out).then((code) => {
+      plugin.built = code === EXIT.ok;
+      plugin.building = false;
+    });
+    this.builds.add(running);
+    await running;
+    this.builds.delete(running);
   }
 
   /** Ctrl-C: stop watching, then let the dev host finish. */

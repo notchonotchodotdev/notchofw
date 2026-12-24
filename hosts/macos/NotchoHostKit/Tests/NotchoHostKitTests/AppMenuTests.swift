@@ -54,3 +54,16 @@ private func plugins(_ count: Int) -> [MenuPlugin] {
     #expect(AppMenuItem.developerMode(on: true).command == .setSetting(key: "developerConnection", value: "false"))
     for item in [AppMenuItem.noPlugins, .separator, .settings, .installPlugin, .quit] { #expect(item.command == nil) }
 }
+
+@Test func onlyNoPluginsInstalledIsDisabled() {
+    #expect(!AppMenuItem.noPlugins.isEnabled)
+    let plugin = AppMenuItem.plugin(MenuPlugin(id: "dev.a", name: "A", enabled: false))
+    for item in [plugin, .separator, .settings, .installPlugin, .developerMode(on: true), .quit] { #expect(item.isEnabled) }
+}
+
+@Test func theCommandHelpersNameTheCoreCommand() {
+    #expect(CoreCommand.setEnabled(true, plugin: "dev.a") == .enable(plugin: "dev.a"))
+    #expect(CoreCommand.setEnabled(false, plugin: "dev.a") == .disable(plugin: "dev.a"))
+    #expect(CoreCommand.developerConnection(true) == .setSetting(key: "developerConnection", value: "true"))
+    #expect(CoreCommand.developerConnection(false) == .setSetting(key: "developerConnection", value: "false"))
+}

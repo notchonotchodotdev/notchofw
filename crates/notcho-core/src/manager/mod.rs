@@ -39,8 +39,8 @@ use serde::Serialize;
 
 /// The manifest of `plugin`'s installed code, if it can be read.
 fn installed_manifest(files: &dyn PluginFiles, plugin: &str) -> Option<Manifest> {
-    let code = files.code(plugin).ok()??;
-    Manifest::parse(&code.manifest)
+    let manifest = files.manifest(plugin).ok()??;
+    Manifest::parse(&manifest)
         .ok()
         .map(|(manifest, _)| manifest)
 }

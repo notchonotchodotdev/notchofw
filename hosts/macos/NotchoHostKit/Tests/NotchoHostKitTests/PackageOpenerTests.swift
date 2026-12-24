@@ -12,7 +12,7 @@ private final class Harness {
     var installed: [String] = []
     var notices: [NoticeText] = []
     var refuse: Set<String> = []
-    lazy var opener = PackageOpener { [unowned self] in notices.append($0) }
+    lazy var opener = PackageOpener(describe: { "described: \($0)" }, failed: { [unowned self] in notices.append($0) })
 
     func ready() {
         opener.install = { [unowned self] path in
@@ -86,6 +86,6 @@ private func file(_ name: String) -> URL { URL(fileURLWithPath: "/tmp/My Plugins
         h.notices == [
             NoticeText(
                 level: .error, plugin: nil,
-                message: "“a.notchoplugin” couldn't be installed: invalid command: no such file")
+                message: "“a.notchoplugin” couldn't be installed: described: invalid command: no such file")
         ])
 }

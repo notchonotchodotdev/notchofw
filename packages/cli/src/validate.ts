@@ -7,18 +7,20 @@ import { checkManifest } from "./manifest.ts";
 import { assetProblem } from "./pack.ts";
 import { checkPermissionUsage } from "./permissions.ts";
 import type { Ports } from "./ports.ts";
-import { BUNDLE, ENTRIES, findEntry, inProject, MANIFEST, OUT_DIR } from "./project.ts";
+import { BUNDLE, ENTRIES, findEntry, inProject, MANIFEST } from "./project.ts";
 import { analyseSources } from "./sources.ts";
 
 /** Every check of `notcho validate` on a project whose build is in `out` (default: its dist/), in report order (§18). */
-export function validate(project: string, ports: Ports, out = inProject(project, OUT_DIR)): Finding[] {
+export function validate(project: string, ports: Ports, out?: string): Finding[] {
   const read = (path: string) => ports.readText(inProject(project, path));
   const manifest = checkManifest(read(MANIFEST) ?? "");
   const findings = [...manifest.findings];
 
-  const bundle = ports.readText(join(out, "index.js"));
-  if (bundle === undefined) findings.push({ level: "error", file: BUNDLE, message: "no bundle: run notcho build first" });
-  else findings.push(...checkBundle(bundle, BUNDLE));
+  // Findings name the bundle project-relative in dist/, else where it is.
+  const name = out === undefined ? BUNDLE : join(out, "index.js");
+  const bundle = ports.readText(out === undefined ? inProject(project, BUNDLE) : name);
+  if (bundle === undefined) findings.push({ level: "error", file: name, message: "no bundle: run notcho build first" });
+  else findings.push(...checkBundle(bundle, name));
 
   const entry = findEntry(project, ports);
   if (entry === undefined) {

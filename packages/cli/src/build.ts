@@ -74,7 +74,7 @@ export async function build(project: string, ports: Ports, out?: string): Promis
   const manifest = parseObject(ports.readText(inProject(project, MANIFEST)));
   if (manifest) ports.writeText(join(dir, MANIFEST), `${JSON.stringify({ ...manifest, build: { sdk, abi: BRIDGE_ABI } }, null, 2)}\n`);
   ports.out(`${TITLE}: wrote ${bundle}${manifest ? `, ${bundle}.map and ${packaged}` : ` and ${bundle}.map`}`);
-  return report(validate(project, ports, dir), ports, TITLE);
+  return report(validate(project, ports, out), ports, TITLE);
 }
 
 function fail(ports: Ports, message: string): number {

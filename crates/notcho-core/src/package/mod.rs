@@ -16,7 +16,8 @@ use unicode_normalization::UnicodeNormalization;
 pub use memory::MemoryArchive;
 pub use zip::ZipArchive;
 
-const MAX_COMPRESSED: u64 = 20 * 1024 * 1024;
+/// The largest package file, in bytes.
+pub const MAX_COMPRESSED: u64 = 20 * 1024 * 1024;
 const MAX_UNCOMPRESSED: u64 = 50 * 1024 * 1024;
 const MAX_ENTRIES: usize = 500;
 const MAX_RATIO: u64 = 100;

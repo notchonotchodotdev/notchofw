@@ -53,7 +53,7 @@ public final class PluginsSettingsModel {
     }
 
     /// Re-enable after an error is enabling too.
-    public func setEnabled(_ on: Bool, plugin: String) { run(on ? .enable(plugin: plugin) : .disable(plugin: plugin)) }
+    public func setEnabled(_ on: Bool, plugin: String) { run(.setEnabled(on, plugin: plugin)) }
 
     /// A drag in the list: shown at once and sent as the whole `priorityOrder`.
     public func move(from source: IndexSet, to destination: Int) {
