@@ -75,7 +75,7 @@ final class Panels: PanelHosting, MousePanels, KeyPanels {
     }
 
     func resignKey(display: String) {
-        // The panel never activates Notcho, so the app that had the keyboard is still the active
+        // The panel never activates notcho, so the app that had the keyboard is still the active
         // one: ordering the panel out and back in hands the keyboard back to that app's key window.
         guard let panel = panels[display]?.panel, panel.isKeyWindow else { return }
         panel.orderOut(nil)

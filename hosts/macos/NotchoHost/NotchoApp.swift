@@ -28,7 +28,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// rotating log file goes (spec §14.1).
     private static let logsFolder = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("Logs", isDirectory: true)  // not localized: a folder name
-        .appendingPathComponent(Bundle.main.bundleIdentifier ?? "Notcho", isDirectory: true)  // not localized: a folder name
+        .appendingPathComponent(Bundle.main.bundleIdentifier ?? "notcho", isDirectory: true)  // not localized: a folder name
     private static let systemLog = SystemLog(file: LogFile(folder: logsFolder.path))
     /// What the user is told; alerts wait until launch finishes.
     private let notices = Notices(outlets: NoticeSystem(systemLog: AppDelegate.systemLog))
@@ -42,11 +42,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             core = try startCore()
         } catch {
             // not localized: written to stderr, as the app quits
-            fail("Notcho couldn't start: \(userMessage(error))")
+            fail("notcho couldn't start: \(userMessage(error))")
         }
         let versions = versions()
         let line =
-            "Notcho launched: host kit \(NotchoHostKit.version), core \(versions.core), "  // not localized: stderr
+            "notcho launched: host kit \(NotchoHostKit.version), core \(versions.core), "  // not localized: stderr
             + "protocol \(versions.protocol), bridge ABI \(versions.bridgeAbi)\n"  // not localized: stderr
         // The smoke test (hosts/macos/smoke.sh) waits for this line; stderr isn't buffered.
         FileHandle.standardError.write(Data(line.utf8))
@@ -182,7 +182,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private func dataDir() throws -> String {
         let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
         // not localized: a folder name
-        return support.appendingPathComponent(Bundle.main.bundleIdentifier ?? "Notcho", isDirectory: true).path
+        return support.appendingPathComponent(Bundle.main.bundleIdentifier ?? "notcho", isDirectory: true).path
     }
 
     private var hostVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0" }

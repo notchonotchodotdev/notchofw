@@ -1,34 +1,36 @@
 #!/usr/bin/env bash
-# The app's smoke test (T-1302): builds Notcho.app with Xcode from project.yml, then checks that it
+# The app's smoke test (T-1302): builds notcho.app with Xcode from project.yml, then checks that it
 # is a menu-bar-only app that launches, reaches the core and keeps running.
 set -euo pipefail
 
 macos="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 derived="$macos/build/DerivedData"
-app="$derived/Build/Products/Debug/Notcho.app"
+app="$derived/Build/Products/Debug/notcho.app"
 
 bash "$macos/NotchoCoreFFI/build.sh"
 xcodegen generate --quiet --spec "$macos/project.yml"
 # The debug core is built for this Mac's architecture only.
-xcodebuild -quiet -project "$macos/Notcho.xcodeproj" -scheme Notcho -configuration Debug \
+xcodebuild -quiet -project "$macos/notcho.xcodeproj" -scheme notcho -configuration Debug \
   -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$derived" build
 
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$app/Contents/Info.plist")" == "notcho" ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" == "dev.notchonotcho.notcho" ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$app/Contents/Info.plist")" == "true" ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDocumentTypes:0:LSItemContentTypes:0' "$app/Contents/Info.plist")" == "dev.notchonotcho.notchoplugin" ]]
 # The Info.plist text from InfoPlist.xcstrings (spec §15.6).
 strings="$app/Contents/Resources/en.lproj/InfoPlist.strings"
-[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$strings")" == "Notcho" ]]
-[[ "$(/usr/libexec/PlistBuddy -c 'Print :Notcho\ Plugin' "$strings")" == "Notcho Plugin" ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$strings")" == "notcho" ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :notcho\ plugin' "$strings")" == "notcho plugin" ]]
 
 log="$(mktemp)"
-"$app/Contents/MacOS/Notcho" >"$log" 2>&1 &
+"$app/Contents/MacOS/notcho" >"$log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; rm -f "$log"' EXIT
 for _ in $(seq 300); do
-  grep -q '^Notcho launched' "$log" && break
+  grep -q '^notcho launched' "$log" && break
   sleep 0.1
 done
-grep '^Notcho launched' "$log" || {
+grep '^notcho launched' "$log" || {
   cat "$log"
   exit 1
 }

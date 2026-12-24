@@ -1,22 +1,22 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "Notcho is busy. Try again in a moment." : {
+    "notcho is busy. Try again in a moment." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Notcho is busy. Try again in a moment."
+            "value" : "notcho is busy. Try again in a moment."
           }
         }
       }
     },
-    "Notcho's core has stopped. Quit and reopen Notcho." : {
+    "notcho's core has stopped. Quit and reopen notcho." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Notcho's core has stopped. Quit and reopen Notcho."
+            "value" : "notcho's core has stopped. Quit and reopen notcho."
           }
         }
       }

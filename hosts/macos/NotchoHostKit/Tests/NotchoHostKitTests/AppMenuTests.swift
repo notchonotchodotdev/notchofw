@@ -40,7 +40,7 @@ private func plugins(_ count: Int) -> [MenuPlugin] {
     #expect(AppMenuItem.developerMode(on: true).title == "Developer Mode")
     #expect(AppMenuItem.developerMode(on: true).isOn)
     #expect(!AppMenuItem.developerMode(on: false).isOn)
-    #expect(AppMenuItem.quit.title == "Quit Notcho")
+    #expect(AppMenuItem.quit.title == "Quit notcho")
     #expect(AppMenuItem.quit.keyEquivalent == "q")
     #expect(AppMenuItem.separator.title.isEmpty)
     #expect(AppMenuItem.installPlugin.keyEquivalent.isEmpty)

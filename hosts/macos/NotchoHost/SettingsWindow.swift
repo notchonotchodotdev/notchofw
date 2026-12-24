@@ -39,7 +39,7 @@ final class SettingsWindow {
         let tabs = SettingsTabs(
             selection: selection, general: general, plugins: plugins, developer: developer)
         let window = NSWindow(contentViewController: NSHostingController(rootView: tabs))
-        window.title = String(localized: "Notcho Settings")
+        window.title = String(localized: "notcho Settings")
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
         return window

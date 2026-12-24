@@ -7,18 +7,18 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Notcho"
+            "value" : "notcho"
           }
         }
       }
     },
-    "Notcho Plugin" : {
+    "notcho plugin" : {
       "comment" : "The .notchoplugin file type's name, in Finder's Kind column.",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Notcho Plugin"
+            "value" : "notcho plugin"
           }
         }
       }

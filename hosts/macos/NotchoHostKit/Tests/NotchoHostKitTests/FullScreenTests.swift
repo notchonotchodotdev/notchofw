@@ -46,7 +46,7 @@ func aWindowShortOfTheDisplayIsNot(bounds: CGRect) {
 /// panels cover the display too; only layer 0 holds app windows.
 @Test func windowsOfTheWindowServerOursOrAnotherLayerDontCount() {
     let windows = [
-        window(primaryCG, pid: 99, owner: "Window Server"), window(primaryCG, pid: ownPID, owner: "Notcho"), window(primaryCG, layer: 25),
+        window(primaryCG, pid: 99, owner: "Window Server"), window(primaryCG, pid: ownPID, owner: "notcho"), window(primaryCG, layer: 25),
         window(primaryCG, layer: -1),
     ]
     #expect(FullScreen.displays(windows, screens: [primary], ownPID: ownPID).isEmpty)

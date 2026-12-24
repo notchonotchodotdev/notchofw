@@ -35,7 +35,7 @@ public final class PackageOpener {
             if Self.isPackage(url) {
                 waiting.append(url)
             } else {
-                failed(Self.notice(url, String(localized: "it isn't a Notcho plugin (.\(Self.fileExtension)).", bundle: .module)))
+                failed(Self.notice(url, String(localized: "it isn't a notcho plugin (.\(Self.fileExtension)).", bundle: .module)))
             }
         }
         installWaiting()

@@ -1,12 +1,12 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
-    "Allow Notcho in System Settings → General → Login Items to launch it at login." : {
+    "Allow notcho in System Settings → General → Login Items to launch it at login." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Allow Notcho in System Settings → General → Login Items to launch it at login."
+            "value" : "Allow notcho in System Settings → General → Login Items to launch it at login."
           }
         }
       }
@@ -131,12 +131,12 @@
         }
       }
     },
-    "Launch at login needs Notcho in the Applications folder." : {
+    "Launch at login needs notcho in the Applications folder." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Launch at login needs Notcho in the Applications folder."
+            "value" : "Launch at login needs notcho in the Applications folder."
           }
         }
       }
@@ -151,32 +151,32 @@
         }
       }
     },
-    "Notcho" : {
+    "notcho" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Notcho"
+            "value" : "notcho"
           }
         }
       }
     },
-    "Notcho error" : {
+    "notcho error" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Notcho error"
+            "value" : "notcho error"
           }
         }
       }
     },
-    "Notcho warning" : {
+    "notcho warning" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Notcho warning"
+            "value" : "notcho warning"
           }
         }
       }
@@ -191,12 +191,12 @@
         }
       }
     },
-    "Quit Notcho" : {
+    "Quit notcho" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Quit Notcho"
+            "value" : "Quit notcho"
           }
         }
       }
@@ -331,12 +331,12 @@
         }
       }
     },
-    "it isn't a Notcho plugin (.%@)." : {
+    "it isn't a notcho plugin (.%@)." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "it isn't a Notcho plugin (.%@)."
+            "value" : "it isn't a notcho plugin (.%@)."
           }
         }
       }

@@ -49,7 +49,7 @@ public enum AppMenuItem: Sendable, Equatable {
         case .settings: String(localized: "Settings…", bundle: .module)
         case .installPlugin: String(localized: "Install Plugin…", bundle: .module)
         case .developerMode: String(localized: "Developer Mode", bundle: .module)
-        case .quit: String(localized: "Quit Notcho", bundle: .module)
+        case .quit: String(localized: "Quit notcho", bundle: .module)
         }
     }
 

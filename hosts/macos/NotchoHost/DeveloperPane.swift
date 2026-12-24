@@ -19,7 +19,7 @@ struct DeveloperSettingsView: View {
     var body: some View {
         Form {
             Toggle("Developer connection", isOn: Binding(get: { model.on }, set: model.setOn))
-            Text("Lets `notcho dev --app` side-load plugins from this Mac. It turns off when Notcho quits.")
+            Text("Lets `notcho dev --app` side-load plugins from this Mac. It turns off when notcho quits.")
                 .foregroundStyle(.secondary).font(.caption)
             Section("Approved sessions") {
                 if model.approved.isEmpty { Text("None").foregroundStyle(.secondary) }
@@ -44,7 +44,7 @@ struct DeveloperSettingsView: View {
                 Button("Deny", role: .cancel) { model.answer(session, approved: false) }
             }
         } message: {
-            Text("`notcho dev --app` wants to side-load it into Notcho. It gets the storage and permissions of its id.")
+            Text("`notcho dev --app` wants to side-load it into notcho. It gets the storage and permissions of its id.")
         }
     }
 }

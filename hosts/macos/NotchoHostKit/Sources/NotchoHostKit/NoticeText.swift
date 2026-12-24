@@ -15,9 +15,9 @@ public struct NoticeText: Sendable, Equatable {
         self.level = level
         title =
             switch level {
-            case .info: String(localized: "Notcho", bundle: .module)
-            case .warning: String(localized: "Notcho warning", bundle: .module)
-            case .error: String(localized: "Notcho error", bundle: .module)
+            case .info: String(localized: "notcho", bundle: .module)
+            case .warning: String(localized: "notcho warning", bundle: .module)
+            case .error: String(localized: "notcho error", bundle: .module)
             }
         subtitle = plugin
         body = message

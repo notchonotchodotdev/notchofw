@@ -121,8 +121,8 @@ public final class GeneralSettingsModel {
         if let loginError { return loginError }
         return switch loginStatus {
         case .requiresApproval:
-            String(localized: "Allow Notcho in System Settings → General → Login Items to launch it at login.", bundle: .module)
-        case .notFound: String(localized: "Launch at login needs Notcho in the Applications folder.", bundle: .module)
+            String(localized: "Allow notcho in System Settings → General → Login Items to launch it at login.", bundle: .module)
+        case .notFound: String(localized: "Launch at login needs notcho in the Applications folder.", bundle: .module)
         case .enabled, .notRegistered: nil
         }
     }

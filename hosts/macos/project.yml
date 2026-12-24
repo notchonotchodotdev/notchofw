@@ -1,7 +1,7 @@
-# The Notcho app (spec §15.1), as an XcodeGen spec: `xcodegen generate` writes Notcho.xcodeproj,
+# The notcho app (spec §15.1), as an XcodeGen spec: `xcodegen generate` writes notcho.xcodeproj,
 # which git ignores. The app target is thin; logic lives in NotchoHostKit and in the core, which
 # NotchoCoreFFI wraps (`NotchoCoreFFI/build.sh` builds it first).
-name: Notcho
+name: notcho
 options:
   deploymentTarget:
     macOS: "14.0"
@@ -21,7 +21,7 @@ settings:
     CODE_SIGN_STYLE: Manual
     ENABLE_HARDENED_RUNTIME: true
 targets:
-  Notcho:
+  notcho:
     type: application
     platform: macOS
     sources:
@@ -37,12 +37,12 @@ targets:
       properties:
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: dev.notchonotcho.notchoplugin
-            UTTypeDescription: Notcho Plugin
+            UTTypeDescription: notcho plugin
             UTTypeConformsTo: [public.data, public.archive]
             UTTypeTagSpecification:
               public.filename-extension: [notchoplugin]
         CFBundleDocumentTypes:
-          - CFBundleTypeName: Notcho Plugin
+          - CFBundleTypeName: notcho plugin
             CFBundleTypeRole: Viewer
             LSHandlerRank: Owner
             LSItemContentTypes: [dev.notchonotcho.notchoplugin]
@@ -59,7 +59,7 @@ targets:
         GENERATE_INFOPLIST_FILE: true
         # A menu bar app: no Dock icon, no main menu (spec §15.6).
         INFOPLIST_KEY_LSUIElement: true
-        INFOPLIST_KEY_CFBundleDisplayName: Notcho
+        INFOPLIST_KEY_CFBundleDisplayName: notcho
         # UI text is in NotchoHost/Localizable.xcstrings (spec §15.6): the compiler lists what SwiftUI and
         # `String(localized:)` look up, so Xcode keeps the catalog in step.
         SWIFT_EMIT_LOC_STRINGS: true
@@ -68,7 +68,7 @@ targets:
         # in their own module.
         SWIFT_DEFAULT_ACTOR_ISOLATION: MainActor
 schemes:
-  Notcho:
+  notcho:
     build:
       targets:
-        Notcho: all
+        notcho: all

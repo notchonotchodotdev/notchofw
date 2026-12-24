@@ -191,12 +191,12 @@
         }
       }
     },
-    "Lets `notcho dev --app` side-load plugins from this Mac. It turns off when Notcho quits." : {
+    "Lets `notcho dev --app` side-load plugins from this Mac. It turns off when notcho quits." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Lets `notcho dev --app` side-load plugins from this Mac. It turns off when Notcho quits."
+            "value" : "Lets `notcho dev --app` side-load plugins from this Mac. It turns off when notcho quits."
           }
         }
       }
@@ -241,22 +241,22 @@
         }
       }
     },
-    "Notcho" : {
+    "notcho" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Notcho"
+            "value" : "notcho"
           }
         }
       }
     },
-    "Notcho Settings" : {
+    "notcho Settings" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Notcho Settings"
+            "value" : "notcho Settings"
           }
         }
       }
@@ -331,12 +331,12 @@
         }
       }
     },
-    "`notcho dev --app` wants to side-load it into Notcho. It gets the storage and permissions of its id." : {
+    "`notcho dev --app` wants to side-load it into notcho. It gets the storage and permissions of its id." : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "`notcho dev --app` wants to side-load it into Notcho. It gets the storage and permissions of its id."
+            "value" : "`notcho dev --app` wants to side-load it into notcho. It gets the storage and permissions of its id."
           }
         }
       }

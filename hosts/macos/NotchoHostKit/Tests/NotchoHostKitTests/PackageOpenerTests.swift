@@ -69,7 +69,7 @@ private func file(_ name: String) -> URL { URL(fileURLWithPath: "/tmp/My Plugins
         h.notices == [
             NoticeText(
                 level: .error, plugin: nil,
-                message: "“photo.png” couldn't be installed: it isn't a Notcho plugin (.notchoplugin).")
+                message: "“photo.png” couldn't be installed: it isn't a notcho plugin (.notchoplugin).")
         ])
 }
 

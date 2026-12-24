@@ -27,7 +27,7 @@ public struct WindowInfo: Sendable, Equatable {
 }
 
 /// Which displays show a full-screen app (spec §15.4, ADR 0003): one an on-screen, layer-0 window
-/// covers whole, owned by neither Notcho nor the Window Server (which shows one for a few ms when a
+/// covers whole, owned by neither notcho nor the Window Server (which shows one for a few ms when a
 /// full-screen app quits). A zoomed window leaves the menu bar, so it doesn't count.
 public enum FullScreen {
     public static func displays(_ windows: [WindowInfo], screens: [Screen], ownPID: Int32) -> Set<String> {

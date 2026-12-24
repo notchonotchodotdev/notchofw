@@ -49,8 +49,8 @@ private struct Other: Error, LocalizedError {
     #expect(userMessage(CoreError.InvalidConfig(message: "no display")) == "the core couldn't start: no display")
     #expect(userMessage(CoreError.Network(message: "no trust store")) == "the network couldn't be set up: no trust store")
     #expect(userMessage(CoreError.InvalidEvent(message: "bad json")) == "the core refused an event: bad json")
-    #expect(userMessage(CoreError.Full) == "Notcho is busy. Try again in a moment.")
-    #expect(userMessage(CoreError.ShutDown) == "Notcho's core has stopped. Quit and reopen Notcho.")
+    #expect(userMessage(CoreError.Full) == "notcho is busy. Try again in a moment.")
+    #expect(userMessage(CoreError.ShutDown) == "notcho's core has stopped. Quit and reopen notcho.")
     #expect(userMessage(CoreError.Developer(message: "port in use")) == "the developer connection couldn't start: port in use")
     #expect(userMessage(Other()) == "something else")
 }

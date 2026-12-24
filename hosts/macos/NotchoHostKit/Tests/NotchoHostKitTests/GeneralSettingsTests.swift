@@ -149,10 +149,10 @@ func aCompactWidthOutOfRangeIsNotSent(width: Double) {
     login.status = .requiresApproval
     model.refreshLogin()
     #expect(!model.launchesAtLogin)
-    #expect(model.loginNote == "Allow Notcho in System Settings → General → Login Items to launch it at login.")
+    #expect(model.loginNote == "Allow notcho in System Settings → General → Login Items to launch it at login.")
     login.status = .notFound
     model.refreshLogin()
-    #expect(model.loginNote == "Launch at login needs Notcho in the Applications folder.")
+    #expect(model.loginNote == "Launch at login needs notcho in the Applications folder.")
 }
 
 @MainActor

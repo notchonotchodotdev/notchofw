@@ -34,8 +34,8 @@ public func userMessage(_ error: any Error) -> String {
     case .InvalidConfig(let message): String(localized: "the core couldn't start: \(message)", bundle: .module)
     case .Network(let message): String(localized: "the network couldn't be set up: \(message)", bundle: .module)
     case .InvalidEvent(let message): String(localized: "the core refused an event: \(message)", bundle: .module)
-    case .Full: String(localized: "Notcho is busy. Try again in a moment.", bundle: .module)
-    case .ShutDown: String(localized: "Notcho's core has stopped. Quit and reopen Notcho.", bundle: .module)
+    case .Full: String(localized: "notcho is busy. Try again in a moment.", bundle: .module)
+    case .ShutDown: String(localized: "notcho's core has stopped. Quit and reopen notcho.", bundle: .module)
     case .Developer(let message): String(localized: "the developer connection couldn't start: \(message)", bundle: .module)
     }
 }
