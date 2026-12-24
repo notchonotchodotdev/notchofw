@@ -7,13 +7,14 @@ public struct NotchShape: Sendable, Equatable {
     public let frame: CGRect
     /// The ears' radius, at most the frame's height.
     public let top: CGFloat
-    /// The bottom corners' radius, at most half the width and the whole height.
+    /// The bottom corners' radius, at most half the width and the height the ears' curves leave of
+    /// the sides.
     public let bottom: CGFloat
 
     public init(frame: CGRect, top: CGFloat, bottom: CGFloat) {
         self.frame = frame
         self.top = min(max(top, 0), frame.height)
-        self.bottom = min(max(bottom, 0), frame.width / 2, frame.height)
+        self.bottom = min(max(bottom, 0), frame.width / 2, frame.height - self.top)
     }
 
     /// Half-open like the core's `Rect.contains` (spec §6.1): the left and top edges are in, the

@@ -2,7 +2,7 @@ import AppKit
 import NotchoHostKit
 import SwiftUI
 
-// The notch panels (spec §15.2): the raw NSPanel and SwiftUI calls only; where each panel goes and
+// The notch panels (spec §15.2, §15.5): the raw NSPanel and SwiftUI calls only; where each panel goes and
 // what it draws is decided by NotchoHostKit's `NotchPanels`. Covered by the manual QA checklist.
 
 /// One borderless, non-activating panel per display, created the first time it is shown.
@@ -17,10 +17,22 @@ final class Panels: PanelHosting, MousePanels {
         }
     }
 
-    func show(display: String, frame: CGRect, shape: NotchShape) {
+    func show(display: String, frame: CGRect, look: NotchLook) {
         let (panel, notch) = panels[display] ?? make(display)
         panel.setFrame(frame, display: false)
-        notch.shape = shape
+        switch look.motion {
+        case .jump:
+            var jump = Transaction()
+            jump.disablesAnimations = true
+            withTransaction(jump) { notch.look = look }
+        case .spring(let response, let dampingFraction):
+            withAnimation(.spring(response: response, dampingFraction: dampingFraction)) { notch.look = look }
+        case .crossFade:
+            withAnimation(.linear(duration: 0.15)) {
+                notch.look = look
+                notch.fade += 1
+            }
+        }
         panel.orderFrontRegardless()
     }
 
@@ -48,7 +60,10 @@ final class Panels: PanelHosting, MousePanels {
         panel.acceptsMouseMovedEvents = true
         apply(to: panel)
         let notch = NotchModel()
-        panel.contentView = NSHostingView(rootView: NotchView(notch: notch))
+        let content = NSHostingView(rootView: NotchView(notch: notch))
+        // The panel's frame is the layout's; the view never resizes it.
+        content.sizingOptions = []
+        panel.contentView = content
         panels[display] = (panel, notch)
         return (panel, notch)
     }
@@ -60,16 +75,75 @@ final class Panels: PanelHosting, MousePanels {
 
 /// What a panel draws; the view redraws when it changes.
 @Observable final class NotchModel {
-    var shape: NotchShape?
+    var look: NotchLook?
+    /// Bumped to cross-fade to the new look rather than move to it.
+    var fade = 0
 }
 
-/// The notch shape, panel-local from the top-left corner like SwiftUI's own space.
+/// The notch, panel-local from the top-left corner like SwiftUI's own space.
 struct NotchView: View {
     let notch: NotchModel
 
     var body: some View {
-        if let shape = notch.shape {
-            Path(shape.outline).fill(.black)
+        ZStack(alignment: .topLeading) {
+            if let look = notch.look {
+                NotchFill(look: look).id(notch.fade).transition(.opacity)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    }
+}
+
+/// The shape filled with the background, stroked with the border, and casting the shadow.
+struct NotchFill: View {
+    let look: NotchLook
+
+    var body: some View {
+        let outline = NotchOutline(look.shape)
+        outline.fill(Color(look.background))
+            .overlay {
+                if let border = look.border { outline.stroke(Color(border.color), lineWidth: border.width) }
+            }
+            .shadow(color: .black.opacity(Double(look.shadow?.opacity ?? 0)), radius: look.shadow?.radius ?? 0)
+    }
+}
+
+/// `NotchShape.outline` as a SwiftUI shape whose frame and radii animate together.
+nonisolated struct NotchOutline: Shape {
+    var frame: CGRect
+    var top: CGFloat
+    var bottom: CGFloat
+
+    init(_ shape: NotchShape) {
+        (frame, top, bottom) = (shape.frame, shape.top, shape.bottom)
+    }
+
+    var animatableData: AnimatablePair<CGRect.AnimatableData, AnimatablePair<CGFloat, CGFloat>> {
+        get { AnimatablePair(frame.animatableData, AnimatablePair(top, bottom)) }
+        set {
+            frame.animatableData = newValue.first
+            (top, bottom) = (newValue.second.first, newValue.second.second)
         }
     }
+
+    func path(in _: CGRect) -> Path {
+        Path(NotchShape(frame: frame, top: top, bottom: bottom).outline)
+    }
+}
+
+extension Color {
+    /// A protocol colour: hex as is, a semantic name as the system colour; an unknown name black.
+    init(_ colour: NotchColor) {
+        switch colour {
+        case .rgba(let red, let green, let blue, let alpha): self.init(.sRGB, red: red, green: green, blue: blue, opacity: alpha)
+        case .named(let name): self = Self.named[name] ?? .black
+        }
+    }
+
+    private static let named: [String: Color] = [
+        "primary": .primary, "secondary": .secondary, "tertiary": Color(nsColor: .tertiaryLabelColor), "accent": .accentColor,
+        "red": .red, "orange": .orange, "yellow": .yellow, "green": .green, "mint": .mint, "teal": .teal, "cyan": .cyan,
+        "blue": .blue, "indigo": .indigo, "purple": .purple, "pink": .pink, "brown": .brown, "gray": .gray, "white": .white,
+        "black": .black,
+    ]
 }

@@ -3,9 +3,9 @@ import CoreGraphics
 /// The panels the notches are drawn in, one per display (spec §15.2): an AppKit adapter.
 @MainActor
 public protocol PanelHosting: AnyObject {
-    /// Shows `display`'s panel at `frame`, in AppKit's global space, with `shape` drawn in it,
-    /// panel-local from its top-left corner.
-    func show(display: String, frame: CGRect, shape: NotchShape)
+    /// Shows `display`'s panel at `frame`, in AppKit's global space, drawing `look` in it, its
+    /// shape panel-local from the top-left corner.
+    func show(display: String, frame: CGRect, look: NotchLook)
     func hide(display: String)
 }
 
@@ -41,9 +41,8 @@ public final class NotchPanels {
         place(state, on: screens())
     }
 
-    /// Displays were added, removed, rearranged or resized.
-    // shortcut: a display the core stops using while still connected keeps its last frame, as no
-    // frame says so; upgrade when the core sends a hidden frame for a display it drops (NOT-296).
+    /// Displays were added, removed, rearranged or resized. A display the core stops using gets a
+    /// hidden frame from it (spec §8.3).
     public func screensChanged() {
         let screens = screens()
         for display in frames.keys.sorted() {
@@ -55,14 +54,14 @@ public final class NotchPanels {
         // Reported displays only: never Sidecar, nor a screen mirroring another (spec §15.3).
         guard let display = Displays.report(screens).first(where: { $0.id == state.display }),
             let screen = screens.first(where: { $0.id == state.display }),
-            let shape = state.shape(on: display.bounds)
+            let look = state.look(on: display.bounds)
         else {
             host.hide(display: state.display)
             return shapeChanged(state.display, nil)
         }
         let height = min(Self.height, screen.frame.height)
         let panel = CGRect(x: screen.frame.minX, y: screen.frame.maxY - height, width: screen.frame.width, height: height)
-        host.show(display: state.display, frame: panel, shape: shape)
-        shapeChanged(state.display, shape)
+        host.show(display: state.display, frame: panel, look: look)
+        shapeChanged(state.display, look.shape)
     }
 }

@@ -34,13 +34,17 @@ private final class FakeHost: PanelHosting {
     }
 
     var calls: [Call] = []
+    var looks: [NotchLook] = []
     /// The shapes reported for click-through, in order; `nil` for none.
     var targets: [NotchShape?] = []
 
     var shapes: [NotchShape] { calls.compactMap { if case .show(_, _, let shape) = $0 { shape } else { nil } } }
     var frames: [CGRect] { calls.compactMap { if case .show(_, let frame, _) = $0 { frame } else { nil } } }
 
-    func show(display: String, frame: CGRect, shape: NotchShape) { calls.append(.show(display, frame, shape)) }
+    func show(display: String, frame: CGRect, look: NotchLook) {
+        calls.append(.show(display, frame, look.shape))
+        looks.append(look)
+    }
     func hide(display: String) { calls.append(.hide(display)) }
 }
 

@@ -68,7 +68,9 @@ func pointsExactlyOnAnArcAreIn(point: CGPoint) {
     #expect(pill.bottom == 10)
     let flat = NotchShape(frame: CGRect(x: 0, y: 0, width: 100, height: 4), top: 50, bottom: 50)
     #expect(flat.top == 4)
-    #expect(flat.bottom == 4)
+    #expect(flat.bottom == 0, "the ears' curves take the whole height")
+    let shared = NotchShape(frame: CGRect(x: 0, y: 0, width: 100, height: 32), top: 20, bottom: 14)
+    #expect(shared.bottom == 12, "the bottom corners get what the ears leave of the sides")
 }
 
 /// The outline the panel fills: the body with its rounded bottom, and an ear outside each top
