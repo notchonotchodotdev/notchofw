@@ -12,6 +12,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
 use std::io::Read;
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
 use notcho_protocol::event::RequestId;
@@ -179,6 +180,14 @@ impl Installer {
             asked: BTreeMap::new(),
             waiting: VecDeque::new(),
         }
+    }
+
+    /// Numbers permission requests on `ids`, which the composition root keeps, so an installer
+    /// rebuilt after a core crash never reuses the id of a prompt still open from before it.
+    #[must_use]
+    pub fn with_request_ids(mut self, ids: Arc<AtomicU64>) -> Self {
+        self.requests = PendingRequests::numbered_by(ids);
+        self
     }
 
     /// This Notcho's version, which every manifest's `engines.notcho` must include.

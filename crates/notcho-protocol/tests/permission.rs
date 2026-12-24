@@ -1,5 +1,8 @@
 //! Permission prompts (spec §13.1, §6): the core asks, the host answers per permission.
 
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+
 use notcho_protocol::event::RequestId;
 use notcho_protocol::manifest::{Manifest, Version};
 use notcho_protocol::permission::{
@@ -255,4 +258,16 @@ fn cancelling_an_answered_or_unknown_request_does_nothing() {
     assert!(!pending.cancel(req.id), "already answered");
     assert!(!pending.cancel(RequestId(99)), "never asked");
     assert!(pending.cancel(other.id), "the other request is still open");
+}
+
+#[test]
+fn requests_numbered_on_shared_ids_never_repeat_one() {
+    let ids = Arc::new(AtomicU64::new(7));
+    let first = ask(
+        &mut PendingRequests::numbered_by(ids.clone()),
+        "a",
+        vec![Storage],
+    );
+    let second = ask(&mut PendingRequests::numbered_by(ids), "a", vec![Storage]);
+    assert_eq!((first.id, second.id), (RequestId(7), RequestId(8)));
 }

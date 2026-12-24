@@ -852,3 +852,42 @@ fn an_install_prompt_answered_after_a_crash_installs_nothing() {
         "nothing was installed"
     );
 }
+
+/// The request id in a recorded `prompt` call.
+fn prompt_id(prompt: &str) -> u64 {
+    let id = prompt
+        .split("id: ")
+        .nth(1)
+        .and_then(|rest| rest.split(',').next());
+    id.and_then(|id| id.parse().ok()).expect(prompt)
+}
+
+#[test]
+fn a_prompt_left_open_across_a_crash_cannot_answer_the_rebuilt_cores_prompt() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    core.install(package_file(dir.path())).unwrap();
+    let stale = prompt_id(&host.wait_for("the first prompt", |c| c.starts_with("prompt ")));
+    *host.panics.lock().unwrap() = 1;
+    core.send(displays_changed()).unwrap();
+    host.wait_for("the crash notice", |c| c.contains("crashed and restarted"));
+    core.install(package_file(dir.path())).unwrap();
+    let prompts = || -> Vec<u64> {
+        let calls = host.calls();
+        calls
+            .iter()
+            .filter(|c| c.starts_with("prompt "))
+            .map(|c| prompt_id(c))
+            .collect()
+    };
+    host.wait_for("the rebuilt core's prompt", |_| prompts().len() == 2);
+    assert_ne!(prompts()[1], stale, "request ids restarted after the crash");
+    let answer = json!({ "type": "permissionDecision",
+        "value": { "requestId": stale, "granted": ["storage"] } });
+    core.send(answer.to_string()).unwrap();
+    host.wait_for("the stale answer refused", |c| {
+        c.contains(&format!(
+            "no install is waiting for permission request {stale}"
+        ))
+    });
+}

@@ -2,6 +2,7 @@
 
 use std::io::{Cursor, Write};
 use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
 use std::time::Duration;
 
 use notcho_core::host::{HostCall, RecordingHost};
@@ -720,4 +721,23 @@ fn an_install_of_a_plugin_being_uninstalled_is_refused_without_a_prompt() {
     );
     assert_eq!(s.prompts(), []);
     assert_eq!(s.installer.deadline(), None);
+}
+
+#[test]
+fn an_installer_rebuilt_on_the_same_request_ids_never_reuses_an_id() {
+    let ids = Arc::new(AtomicU64::default());
+    let mut crashed = setup();
+    crashed.installer = Installer::new(HOST, crashed.host.clone(), crashed.files.clone())
+        .with_request_ids(ids.clone());
+    crashed.install(&manifest(), min(0)).unwrap();
+    let stale = crashed.last_prompt();
+    let mut rebuilt = setup();
+    rebuilt.installer =
+        Installer::new(HOST, rebuilt.host.clone(), rebuilt.files.clone()).with_request_ids(ids);
+    rebuilt.install(&manifest(), min(0)).unwrap();
+    assert_ne!(rebuilt.last_prompt(), stale);
+    assert!(matches!(
+        rebuilt.decide(stale, &[Storage], min(0)),
+        Err(InstallError::UnknownRequest(id)) if id == stale
+    ));
 }

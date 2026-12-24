@@ -4,7 +4,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU32;
+use std::sync::atomic::{AtomicU32, AtomicU64};
 
 use notcho_core::actor::{self, Mailbox, Ports};
 use notcho_core::clock::{Clock, SystemClock};
@@ -86,9 +86,11 @@ fn driver(
     let registry = Arc::new(FileKvStore::new(setup.data.join("registry.json")));
     let settings = Arc::new(FileSettingsRepo::new(setup.data.join("settings.json")));
     let engine = Arc::new(QuickJsEngine::new().with_logger(logger.clone()));
-    // Outlive every rebuild, so frame numbers and plugin generations never go back (§3.1 rule 5).
+    // Outlive every rebuild, so frame numbers, plugin generations and permission request ids
+    // never go back (§3.1 rule 5).
     let frames = Sequence::default();
     let generations = Arc::new(AtomicU32::default());
+    let request_ids = Arc::new(AtomicU64::default());
     move |mailbox: &Mailbox| {
         let mut permissions = Permissions::default();
         let registry = Registry::load(registry.clone(), &*files, &*logger, &mut permissions)
@@ -123,7 +125,8 @@ fn driver(
             state: PublicState::Compact,
             display: setup.display.clone(),
         };
-        let installer = Installer::new(setup.host_version.clone(), host.clone(), files.clone());
+        let installer = Installer::new(setup.host_version.clone(), host.clone(), files.clone())
+            .with_request_ids(request_ids.clone());
         let manager = Manager::new(
             files.clone(),
             registry,

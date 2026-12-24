@@ -3,6 +3,8 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde::{Deserialize, Serialize};
 
@@ -114,11 +116,20 @@ impl std::error::Error for PermissionError {}
 /// Open permission requests, by id.
 #[derive(Debug, Default)]
 pub struct PendingRequests {
-    next_id: u64,
+    next_id: Arc<AtomicU64>,
     open: BTreeMap<u64, PermissionRequest>,
 }
 
 impl PendingRequests {
+    /// Numbers requests on `ids`, which the composition root keeps: requests a rebuilt core opens
+    /// never reuse an id a prompt from before the crash may still answer.
+    pub fn numbered_by(ids: Arc<AtomicU64>) -> Self {
+        Self {
+            next_id: ids,
+            open: BTreeMap::new(),
+        }
+    }
+
     /// Open a request for every permission `manifest` declares, as an update of `previous` if
     /// that is installed; pass it to the host's prompter.
     pub fn ask(&mut self, manifest: &Manifest, previous: Option<&Previous>) -> PermissionRequest {
@@ -129,7 +140,7 @@ impl PendingRequests {
             kept
         });
         let request = PermissionRequest {
-            id: RequestId(self.next_id),
+            id: RequestId(self.next_id.fetch_add(1, Ordering::Relaxed)),
             plugin: manifest.id().into(),
             name: manifest.name().into(),
             author: manifest.author().map(Into::into),
@@ -141,7 +152,6 @@ impl PendingRequests {
             }),
             preselected,
         };
-        self.next_id += 1;
         self.open.insert(request.id.0, request.clone());
         request
     }
