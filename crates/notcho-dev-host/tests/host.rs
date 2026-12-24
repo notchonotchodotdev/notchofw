@@ -3,6 +3,7 @@
 //! already, and answered. Runs on the fake engine; the binary's tests run the real sandbox.
 
 use std::io::{self, BufReader, Cursor, Write};
+use std::net::TcpStream;
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
 use std::thread;
@@ -10,13 +11,16 @@ use std::time::{Duration, Instant};
 
 use notcho_core::log::{CapturingLogger, Level};
 use notcho_core::sandbox::{
-    Done, FakeEngine, FakeJob, Load, Outbound, Outbox, Sandbox, ScriptEngine,
+    Done, FakeEngine, FakeJob, JobError, Load, Outbound, Outbox, Sandbox, ScriptEngine,
 };
 use notcho_dev_host::{Answers, DevHost, Options};
 use notcho_protocol::bridge::{HostApi, HostErrorName};
 use notcho_protocol::event::RequestId;
 use serde_json::{Value as Json, json};
 use tempfile::TempDir;
+use tungstenite::client::IntoClientRequest;
+use tungstenite::stream::MaybeTlsStream;
+use tungstenite::{Message, WebSocket};
 
 const PLUGIN: &str = "com.example.focus";
 
@@ -380,4 +384,99 @@ fn once_the_core_stops_for_good_serving_ends_with_a_failure() {
         serving.is_finished().then_some(())
     });
     assert_eq!(serving.join().unwrap(), ExitCode::FAILURE);
+}
+
+// ---- the tab hears of loads and unloads (T-1821c) ----------------------------------------------
+
+type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
+
+/// Opens a tab on the host's devserver, once it is drawn into: its first frame has come.
+fn tab(host: &DevHost) -> Socket {
+    let ready: Json = serde_json::from_str(&host.ready()).unwrap();
+    let url = ready["payload"]["url"].as_str().unwrap();
+    let port = ready["payload"]["port"].as_u64().unwrap();
+    let mut request = url
+        .replace("http://", "ws://")
+        .replace("/?", "/ws?")
+        .into_client_request()
+        .unwrap();
+    let origin = format!("http://127.0.0.1:{port}").parse().unwrap();
+    request.headers_mut().insert("Origin", origin);
+    let (mut socket, _) = tungstenite::connect(request).unwrap();
+    if let MaybeTlsStream::Plain(stream) = socket.get_ref() {
+        // Only so a missing message fails the test rather than hanging it.
+        stream
+            .set_read_timeout(Some(Duration::from_secs(20)))
+            .unwrap();
+    }
+    while next(&mut socket)["type"] != "state.frame" {}
+    socket
+}
+
+fn next(socket: &mut Socket) -> Json {
+    loop {
+        if let Message::Text(text) = socket.read().unwrap() {
+            return serde_json::from_str(&text).unwrap();
+        }
+    }
+}
+
+/// The next `plugin.loaded` or `plugin.unloaded`, as its type and payload.
+fn next_plugin_message(socket: &mut Socket) -> (String, Json) {
+    // The picture is sent again every second, so a missing message would never time a read out.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        let message = next(socket);
+        let kind = message["type"].as_str().unwrap();
+        if kind == "plugin.loaded" || kind == "plugin.unloaded" {
+            return (kind.to_owned(), message["payload"].clone());
+        }
+    }
+    panic!("no plugin.loaded or plugin.unloaded came");
+}
+
+fn loaded(plugin: &str) -> (String, Json) {
+    let payload = json!({ "plugin": plugin, "version": "1.0.0" });
+    ("plugin.loaded".to_owned(), payload)
+}
+
+fn unloaded(plugin: &str) -> (String, Json) {
+    ("plugin.unloaded".to_owned(), json!({ "plugin": plugin }))
+}
+
+fn manifest_of(id: &str) -> Json {
+    let mut manifest = manifest(json!([]));
+    manifest["id"] = json!(id);
+    manifest
+}
+
+#[test]
+fn the_tab_hears_when_a_plugin_loads_and_when_a_reload_starts_it_afresh() {
+    let Started { host, .. } = start();
+    let mut tab = tab(&host);
+    let (reader, mut writer) = io::pipe().unwrap();
+    let serving = thread::spawn(move || host.serve(BufReader::new(reader)));
+    let manifest = manifest(json!([]));
+    writer.write_all(load("1", &manifest).as_bytes()).unwrap();
+    assert_eq!(next_plugin_message(&mut tab), loaded(PLUGIN));
+    writer.write_all(load("2", &manifest).as_bytes()).unwrap();
+    let (unloaded_now, reloaded) = (next_plugin_message(&mut tab), next_plugin_message(&mut tab));
+    assert_eq!((unloaded_now, reloaded), (unloaded(PLUGIN), loaded(PLUGIN)));
+    drop(writer);
+    assert_eq!(serving.join().unwrap(), ExitCode::SUCCESS);
+}
+
+#[test]
+fn a_plugin_whose_load_fails_is_never_announced() {
+    let failing = FakeEngine::new([Err(JobError::Threw("boom".into()))]);
+    let Started { host, .. } = start_on(failing);
+    let mut tab = tab(&host);
+    let (reader, mut writer) = io::pipe().unwrap();
+    let serving = thread::spawn(move || host.serve(BufReader::new(reader)));
+    let input = load("1", &manifest_of("com.example.broken")) + &load("2", &manifest_of(PLUGIN));
+    writer.write_all(input.as_bytes()).unwrap();
+    // The broken plugin's failure is handled before the next load, which comes first.
+    assert_eq!(next_plugin_message(&mut tab), loaded(PLUGIN));
+    drop(writer);
+    assert_eq!(serving.join().unwrap(), ExitCode::SUCCESS);
 }

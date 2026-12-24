@@ -15,7 +15,8 @@ use notcho_protocol::event::RequestId;
 use notcho_protocol::frame::{RenderFrame, StateFrame};
 use notcho_protocol::permission::PermissionRequest;
 use notcho_protocol::wire::{
-    ClipboardRead, ClipboardWrite, ImageReady, PROTOCOL_VERSIONS, PermissionDismiss, UrlOpen,
+    ClipboardRead, ClipboardWrite, ImageReady, PROTOCOL_VERSIONS, PermissionDismiss, PluginLoaded,
+    PluginUnloaded, UrlOpen,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -149,6 +150,16 @@ impl Link {
             .images
             .get(&n)
             .map(|image| Arc::clone(&image.png))
+    }
+
+    /// Tells the tab a plugin started, so it drops the trees of any copy before (§14.2).
+    pub fn plugin_loaded(&self, loaded: PluginLoaded) {
+        self.send("plugin.loaded", loaded);
+    }
+
+    /// Tells the tab a plugin stopped, so it drops its trees (§14.2).
+    pub fn plugin_unloaded(&self, unloaded: PluginUnloaded) {
+        self.send("plugin.unloaded", unloaded);
     }
 
     fn send(&self, kind: &str, payload: impl Serialize) {

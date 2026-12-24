@@ -17,6 +17,7 @@ use notcho_protocol::frame::{Animation, RenderFrame, Seq, StateFrame};
 use notcho_protocol::geometry::{DisplayId, Rect};
 use notcho_protocol::permission::{Permission, PermissionRequest};
 use notcho_protocol::state::NotchState;
+use notcho_protocol::wire::{PluginLoaded, PluginUnloaded};
 use serde_json::{Value as Json, json};
 
 /// A tab: what it was sent, and whether it was told to close.
@@ -110,6 +111,31 @@ fn a_tab_that_leaves_stops_getting_frames() {
     link.render(render(1));
     assert!(tab.sent().is_empty());
     assert_eq!(tab.closed(), None);
+}
+
+#[test]
+fn plugin_loads_and_unloads_go_to_the_tab_as_envelopes() {
+    let link = Link::default();
+    // With no tab open they go nowhere.
+    link.plugin_unloaded(PluginUnloaded {
+        plugin: "gone".into(),
+    });
+    let tab = Tab::default();
+    link.attach(Box::new(tab.clone()));
+    link.plugin_loaded(PluginLoaded {
+        plugin: "dev.notcho.demo".into(),
+        version: "1.2.0".into(),
+    });
+    link.plugin_unloaded(PluginUnloaded {
+        plugin: "dev.notcho.demo".into(),
+    });
+    assert_eq!(
+        tab.sent(),
+        [
+            json!({ "v": 1, "type": "plugin.loaded", "payload": { "plugin": "dev.notcho.demo", "version": "1.2.0" } }),
+            json!({ "v": 1, "type": "plugin.unloaded", "payload": { "plugin": "dev.notcho.demo" } }),
+        ]
+    );
 }
 
 // ---- host ports beyond the presenter (T-1111) --------------------------------------------------

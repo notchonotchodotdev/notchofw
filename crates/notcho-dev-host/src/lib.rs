@@ -6,6 +6,7 @@
 
 pub mod mirror;
 
+use std::collections::BTreeSet;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -39,7 +40,9 @@ use notcho_protocol::event::HostEvent;
 use notcho_protocol::geometry::DisplayInfo;
 use notcho_protocol::manifest::Manifest;
 use notcho_protocol::state::PublicState;
-use notcho_protocol::wire::{Envelope, Incoming, MessageType, PROTOCOL_VERSIONS, WireError};
+use notcho_protocol::wire::{
+    Envelope, Incoming, MessageType, PROTOCOL_VERSIONS, PluginLoaded, PluginUnloaded, WireError,
+};
 use serde::Deserialize;
 use serde_json::{Value as Json, json};
 
@@ -168,6 +171,7 @@ impl DevHost {
             logger: Arc::clone(&logger),
             link,
             mirror: mirror.clone(),
+            announced: Arc::default(),
             files: Arc::default(),
             registry: Arc::default(),
             settings: Arc::default(),
@@ -248,6 +252,8 @@ struct Build {
     logger: Arc<dyn Logger>,
     link: Arc<notcho_devserver::link::Link>,
     mirror: Arc<Mirror>,
+    /// The plugins the tab was told are loaded; outlives a rebuild, so the tab hears they left.
+    announced: Arc<Mutex<BTreeSet<String>>>,
     files: Arc<MemoryPluginFiles>,
     registry: Arc<MemoryKvStore>,
     settings: Arc<MemorySettingsRepo>,
@@ -309,6 +315,8 @@ impl Build {
         DevLogic {
             driver,
             mirror: Arc::clone(&self.mirror),
+            link: self.link.clone(),
+            announced: Arc::clone(&self.announced),
         }
     }
 }
@@ -339,19 +347,39 @@ fn loaded(
     }
 }
 
-/// The driver, and the mirror that must forget plugins once they leave the stage.
+/// The driver, and the mirror and the tab that hear when plugins join or leave the stage.
 struct DevLogic {
     driver: Driver,
     mirror: Arc<Mirror>,
+    link: Arc<notcho_devserver::link::Link>,
+    announced: Arc<Mutex<BTreeSet<String>>>,
 }
 
 impl DevLogic {
-    /// Prunes the mirror after an input or a command, then passes on its host calls.
+    /// After an input or a command, tells the mirror and the tab which plugins left the stage and
+    /// which joined it, then passes on its host calls. Told before those calls are made, so the
+    /// tab hears of a load before the plugin's first frame.
     fn pruned(&self, calls: Vec<HostCall>) -> Vec<HostCall> {
         // An unloaded plugin left the stage, and its frames sent from here on are of a new start.
         let stage = self.driver.stage().registry();
         self.mirror
             .keep_plugins(|plugin| stage.plugin(plugin).is_some());
+        let on_stage: BTreeSet<String> = stage.by_priority().into_iter().map(Into::into).collect();
+        let mut announced = lock(&self.announced);
+        for plugin in announced.difference(&on_stage) {
+            let plugin = plugin.clone();
+            self.link.plugin_unloaded(PluginUnloaded { plugin });
+        }
+        // A reload stops the old copy, which leaves the stage, before the new one joins it.
+        for plugin in on_stage.difference(&announced) {
+            let manifest = self.driver.manager().manifest(plugin);
+            let version = manifest
+                .expect("a plugin on the stage has a manifest")
+                .version();
+            let (plugin, version) = (plugin.clone(), version.to_string());
+            self.link.plugin_loaded(PluginLoaded { plugin, version });
+        }
+        *announced = on_stage;
         calls
     }
 }
