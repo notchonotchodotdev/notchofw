@@ -8,6 +8,8 @@ const guides = [
   { text: "Getting started", link: "/docs/getting-started" },
   { text: "SDK", link: "/docs/sdk" },
   { text: "Components", link: "/docs/components" },
+  { text: "Testing plugins", link: "/docs/testing" },
+  { text: "Run the app", link: "/docs/developing" },
   { text: "Manifest", link: "/docs/manifest" },
   { text: "Permissions", link: "/docs/permissions" },
 ];

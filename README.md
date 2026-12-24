@@ -150,7 +150,7 @@ crates/notcho-core       the core: ports and adapters today, the actor next
 crates/notcho-sandbox    plugin sandbox (QuickJS), in M6
 crates/notcho-ffi        Swift bindings, with the macOS host
 crates/notcho-devserver  simulator server, in M11
-hosts/macos              NotchoHostKit (pure Swift logic); notcho.app arrives in M13
+hosts/macos              NotchoHostKit (pure Swift logic) and notcho.app; see docs/developing.md
 tooling/gates            the gates behind bun run test, coverage, check and mutation
 docs/adr                 architecture decisions
 ```

@@ -70,7 +70,6 @@ You get:
 my-plugin/
 ├── src/index.tsx        the plugin
 ├── src/index.test.tsx   its test
-├── assets/              images the plugin shows
 ├── notcho.json          the manifest: id, name, permissions
 ├── biome.json           lint and format, rules of hooks on
 ├── package.json
@@ -87,7 +86,7 @@ bun run dev
 
 `notcho dev` builds the plugin, starts the simulator and prints its address. Open it in a browser. Hover the notch or click it to expand it. To see it beside other plugins, add `--fixtures`: it also loads a few built-in ones (an active compact one, an alert and a persistent one). Edit `src/index.tsx` and save: the plugin reloads and keeps its stores.
 
-To run it in the real notch too, on macOS, open notcho.app, turn on Settings → Developer → Developer connection, and run:
+To run it in the real notch too, on macOS, [build and open notcho.app](developing.md#build-and-run-the-macos-app), turn on Settings → Developer → Developer connection, and run:
 
 ```bash
 bun run dev --app
@@ -122,7 +121,7 @@ Save, and the simulator shows the new text. [Components](components.md) lists ev
 bun run test
 ```
 
-`notcho test` runs `bun test` against the real core, in the test host. The template's test renders the plugin, presses a button and checks the text.
+`notcho test` runs `bun test` against the real core, in the test host. The template's test renders the plugin, presses a button and checks the text. [Testing plugins](testing.md) covers the whole API: time, sleep and wake, mocks and matchers.
 
 ## 7. Build and pack it
 
@@ -137,7 +136,7 @@ bun run pack    # writes <id>-<version>.notchoplugin
 
 Run `bunx notcho doctor` in the plugin's folder first: it checks Bun, the package versions, both hosts, the simulator page and, on macOS, notcho.app, and prints the command that fixes each problem.
 
-- **`notcho-dev-host wasn't found`** or **`The test host exited with code 127`**: step 2's environment variables aren't set in this terminal.
+- **`notcho-dev-host wasn't found`**, or a test failing with **`The test host exited with code 1`** and **`…/bin/notcho is missing`**: step 2's environment variables aren't set in this terminal. [Run the app and develop outside the repo](developing.md#point-the-tools-at-the-hosts) has the details.
 - **`the simulator UI isn't built`**: run `bun run --cwd apps/simulator build` in the repository.
 - **`PermissionNotDeclaredError`**: add the permission to `permissions` in `notcho.json`. See [Permissions](permissions.md).
 - **`Cannot find name 'Intl'`** (or `document`, `process`, …): the sandbox doesn't have it. See [what the sandbox provides](sdk.md#sandbox-globals).
@@ -145,6 +144,8 @@ Run `bunx notcho doctor` in the plugin's folder first: it checks Bun, the packag
 ## Next
 
 - [`examples/hello-notch`](https://github.com/notchonotchodotdev/notchofw/tree/main/examples/hello-notch): a small plugin with compact and expanded slots, a button and tests, walked through line by line.
+- [Testing plugins](testing.md): every action, mock and matcher of `@notcho/test`.
+- [Run the app and develop outside the repo](developing.md): build notcho.app and link a plugin to a checkout.
 - [SDK](sdk.md): every export, hook, API and error.
 - [Components](components.md): every component and its props.
 - [Manifest](manifest.md) and [Permissions](permissions.md).
