@@ -2,7 +2,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
-import { exitStatus, nodePorts } from "../src/node-ports.ts";
+import { exitStatus, ignoreClosedInput, nodePorts } from "../src/node-ports.ts";
 
 const dir = mkdtempSync(join(tmpdir(), "notcho test ports "));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -12,6 +12,11 @@ const ports = nodePorts();
 const node = (script: string) => ports.spawn(process.execPath, ["-e", script]);
 
 describe("nodePorts", () => {
+  it("ignores a write error on the host's closed stdin; the host's exit reports why", () => {
+    // Whether the real pipe raises EPIPE depends on timing, so the handler is tested directly.
+    expect(() => ignoreClosedInput()).not.toThrow();
+  });
+
   it("reads files and tells missing ones apart", () => {
     const file = join(dir, "a file.txt");
     writeFileSync(file, "hi");

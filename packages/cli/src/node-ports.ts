@@ -62,8 +62,7 @@ export function createNodePorts(version: string): Ports {
       }),
     spawn(command, args, cwd, env): Process {
       const child = spawn(command, args, { cwd, env: { ...process.env, ...env }, stdio: ["pipe", "pipe", "inherit"] });
-      // A program that failed to start or has exited takes no more input; its exit says why.
-      child.stdin.on("error", () => {});
+      child.stdin.on("error", ignoreClosedInput);
       return {
         send: (line) => void child.stdin.write(`${line}\n`),
         listen(onLine, onExit) {
@@ -113,6 +112,9 @@ export async function typescriptLibDir(project: string): Promise<string | undefi
 export function changedPath(filename: string | null): string {
   return (filename ?? "").replaceAll("\\", "/");
 }
+
+/** A program that failed to start or has exited takes no more input; its exit says why, so the write error is dropped. */
+export function ignoreClosedInput(): void {}
 
 /** A process killed by a signal has no exit status; count it as a failure. */
 export function exitStatus(code: number | null): number {

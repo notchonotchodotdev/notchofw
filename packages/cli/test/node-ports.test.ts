@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { changedPath, createNodePorts, entryKind, exitStatus, typescriptLibDir } from "../src/node-ports.ts";
+import { changedPath, createNodePorts, entryKind, exitStatus, ignoreClosedInput, typescriptLibDir } from "../src/node-ports.ts";
 
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
 
@@ -84,6 +84,11 @@ describe("node ports", () => {
     expect(exitStatus(null)).toBe(1);
     expect(exitStatus(0)).toBe(0);
     expect(exitStatus(3)).toBe(3);
+  });
+
+  it("ignores a write error on a child's closed stdin; the child's exit reports why", () => {
+    // Whether the real pipe raises EPIPE depends on timing, so the handler is tested directly.
+    expect(() => ignoreClosedInput()).not.toThrow();
   });
 
   it("writes lines to stdout and stderr", () => {

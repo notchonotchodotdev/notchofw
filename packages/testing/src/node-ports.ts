@@ -28,8 +28,7 @@ export function nodePorts(): Ports {
       }),
     spawn(command, args): HostProcess {
       const child = spawn(command, args, { stdio: ["pipe", "pipe", "pipe"] });
-      // A host that failed to start or has exited takes no more input; its exit says why.
-      child.stdin.on("error", () => {});
+      child.stdin.on("error", ignoreClosedInput);
       let stderr = "";
       child.stderr.on("data", (chunk) => (stderr += chunk));
       return {
@@ -44,6 +43,9 @@ export function nodePorts(): Ports {
     },
   };
 }
+
+/** A host that failed to start or has exited takes no more input; its exit says why, so the write error is dropped. */
+export function ignoreClosedInput(): void {}
 
 /** A process killed by a signal has no exit status; count it as failed. */
 export function exitStatus(code: number | null): number {
