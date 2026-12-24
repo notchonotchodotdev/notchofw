@@ -15,7 +15,8 @@ use notcho_core::installer::{DirPluginFiles, MemoryPluginFiles, PluginFiles};
 use notcho_core::lifecycle::{Effect, Lifecycle, PluginEvent, Sent, Start};
 use notcho_core::log::{CapturingLogger, Level};
 use notcho_core::network::{
-    Decoded, Decoder, HttpResponse, Image, InlineDecoder, MemoryHttpClient, Scope, decode_image,
+    Decoded, Decoder, HttpResponse, Image, InlineDecoder, MemoryHttpClient, Read, Scope,
+    decode_image,
 };
 use notcho_core::package::Package;
 use notcho_core::permissions::Permissions;
@@ -79,19 +80,19 @@ fn stack(children: Vec<Json>) -> Json {
 
 /// A decoder that keeps each job until the test runs it, as a worker thread would later.
 #[derive(Default)]
-struct HeldDecoder(Mutex<Vec<(Vec<u8>, Decoded)>>);
+struct HeldDecoder(Mutex<Vec<(Read, Decoded)>>);
 
 impl Decoder for HeldDecoder {
-    fn decode(&self, bytes: Vec<u8>, done: Decoded) {
-        lock(&self.0).push((bytes, done));
+    fn decode(&self, read: Read, done: Decoded) {
+        lock(&self.0).push((read, done));
     }
 }
 
 impl HeldDecoder {
     fn run_all(&self) {
         let jobs = std::mem::take(&mut *lock(&self.0));
-        for (bytes, done) in jobs {
-            done(decode_image(&bytes));
+        for (read, done) in jobs {
+            done(read().and_then(|bytes| decode_image(&bytes)));
         }
     }
 }

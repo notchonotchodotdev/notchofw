@@ -32,7 +32,7 @@ The simulator's browser needs the decoded pixels too, over §14.2. Sending raw R
 
 ## Amendment: decoding off the actor thread (NOT-282, T-1807a)
 
-Profiling (NOT-261) measured 7.2 ms to decode a 1024 px PNG and about 115 ms for a 4096 px one, against a 4 ms budget from core event to host frame (§20). `Images::on_finished` now hands the fetched bytes to a `Decoder` port and returns at once; the outcome comes back to `Images::on_decoded`, which caches it. The real adapter, `ThreadDecoder`, decodes each image on a thread of its own (a plugin fetches at most 4 at once, which bounds them); `InlineDecoder` decodes on the caller's thread for tests and benches. An image stays loading while it decodes, so it is never fetched twice, and a decode that finishes after its plugin unloaded is dropped.
+Profiling (NOT-261) measured 7.2 ms to decode a 1024 px PNG and about 115 ms for a 4096 px one, against a 4 ms budget from core event to host frame (§20). `Images::on_finished` now hands the fetched bytes to a `Decoder` port and returns at once; the outcome comes back to `Images::on_decoded`, which caches it. The real adapter, `ThreadDecoder`, is a fixed pool of 2 worker threads fed in order and shared by every plugin, so however many images wait (a fetch slot frees before its decode, and package images never use one), at most 2 are decoded at once (T-1828; a thread per image let 60 large images take about 4 GiB); `InlineDecoder` decodes on the caller's thread for tests and benches. An image stays loading while it decodes, so it is never fetched twice, and a decode that finishes after its plugin unloaded is dropped.
 
 ## Amendment: a cache within the memory budget (NOT-283, T-1807b)
 

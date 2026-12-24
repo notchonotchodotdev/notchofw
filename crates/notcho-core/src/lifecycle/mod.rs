@@ -196,7 +196,7 @@ impl Lifecycle {
             logger,
             clipboard: Clipboard::default(),
             fetcher: None,
-            images: Images::new(IMAGE_CACHE_BYTES, Arc::new(ThreadDecoder)),
+            images: Images::new(IMAGE_CACHE_BYTES, ThreadDecoder::shared()),
             generations: Arc::default(),
             plugins: BTreeMap::new(),
             live: BTreeMap::new(),

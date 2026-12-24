@@ -11,7 +11,7 @@ use notcho_core::clock::VirtualClock;
 use notcho_core::network::{
     Caller, Decoded, Decoder, Exchange, FetchResponse, Fetcher, HttpError, HttpResponse,
     IMAGE_CACHE_BYTES, Image, ImageCache, ImageError, Images, InlineDecoder, MAX_IMAGE_SIDE,
-    MAX_SHOWN_SIDE, MemoryHttpClient, Purpose, Scope, ThreadDecoder, decode_image,
+    MAX_SHOWN_SIDE, MemoryHttpClient, Purpose, Read, Scope, ThreadDecoder, decode_image,
 };
 use notcho_core::permissions::Permissions;
 use notcho_protocol::bridge::{HostError, HostErrorName};
@@ -320,19 +320,19 @@ type Outcomes = Arc<Mutex<Vec<Result<Image, ImageError>>>>;
 /// A decoder that keeps each job until the test decodes it, so nothing decodes on the caller's
 /// thread.
 #[derive(Default)]
-struct HeldDecoder(Mutex<Vec<(Vec<u8>, Decoded)>>);
+struct HeldDecoder(Mutex<Vec<(Read, Decoded)>>);
 
 impl Decoder for HeldDecoder {
-    fn decode(&self, bytes: Vec<u8>, done: Decoded) {
-        self.0.lock().unwrap().push((bytes, done));
+    fn decode(&self, read: Read, done: Decoded) {
+        self.0.lock().unwrap().push((read, done));
     }
 }
 
 impl HeldDecoder {
     fn run_all(&self) {
         let jobs = std::mem::take(&mut *self.0.lock().unwrap());
-        for (bytes, done) in jobs {
-            done(decode_image(&bytes));
+        for (read, done) in jobs {
+            done(read().and_then(|bytes| decode_image(&bytes)));
         }
     }
 }
@@ -692,11 +692,16 @@ fn a_failed_decode_is_reported_and_not_cached() {
     assert_eq!(s.client.requests().len(), 2);
 }
 
+/// A read that returns `bytes`, as for a fetched body.
+fn bytes(bytes: Vec<u8>) -> Read {
+    Box::new(move || Ok(bytes))
+}
+
 #[test]
 fn the_thread_decoder_decodes_on_another_thread() {
     let (send, receive) = std::sync::mpsc::channel();
-    ThreadDecoder.decode(
-        png(3, 2),
+    ThreadDecoder::new(2).decode(
+        bytes(png(3, 2)),
         Box::new(move |outcome| {
             send.send((std::thread::current().id(), outcome)).unwrap();
         }),
@@ -708,10 +713,86 @@ fn the_thread_decoder_decodes_on_another_thread() {
 }
 
 #[test]
+fn the_thread_decoder_runs_at_most_its_workers_at_once_and_queues_the_rest() {
+    use std::sync::mpsc::channel;
+    let pool = ThreadDecoder::new(2);
+    let (started, starts) = channel();
+    let (release, released) = channel::<()>();
+    let released = Arc::new(Mutex::new(released));
+    let (finished, finishes) = channel();
+    for _ in 0..6 {
+        let started = started.clone();
+        let released = Arc::clone(&released);
+        let finished = finished.clone();
+        pool.decode(
+            Box::new(move || {
+                started.send(std::thread::current().id()).unwrap();
+                released.lock().unwrap().recv().unwrap();
+                Ok(png(1, 1))
+            }),
+            Box::new(move |outcome| finished.send(outcome).unwrap()),
+        );
+    }
+    // Two block at once, each waiting for its release: both workers are busy.
+    let mut threads = vec![starts.recv().unwrap(), starts.recv().unwrap()];
+    for _ in 0..6 {
+        release.send(()).unwrap();
+    }
+    for _ in 0..6 {
+        assert!(finishes.recv().unwrap().is_ok());
+    }
+    threads.extend(starts.try_iter());
+    assert_eq!(threads.len(), 6);
+    // Thread ids are never reused, so a thread per image would show six.
+    threads.sort_by_key(|id| format!("{id:?}"));
+    threads.dedup();
+    assert_eq!(threads.len(), 2);
+}
+
+#[test]
+fn a_dropped_thread_decoder_still_finishes_its_queue() {
+    let (send, receive) = std::sync::mpsc::channel();
+    let pool = ThreadDecoder::new(1);
+    for _ in 0..3 {
+        let send = send.clone();
+        pool.decode(bytes(png(1, 1)), Box::new(move |o| send.send(o).unwrap()));
+    }
+    drop(pool);
+    drop(send);
+    assert_eq!(receive.iter().filter(Result::is_ok).count(), 3);
+}
+
+#[test]
+fn a_decode_that_panics_fails_its_image_and_the_worker_goes_on() {
+    let (send, receive) = std::sync::mpsc::channel();
+    let pool = ThreadDecoder::new(1);
+    let first = send.clone();
+    pool.decode(
+        Box::new(|| panic!("a broken decoder")),
+        Box::new(move |o| first.send(o).unwrap()),
+    );
+    pool.decode(bytes(png(1, 1)), Box::new(move |o| send.send(o).unwrap()));
+    assert_eq!(
+        receive.recv().unwrap(),
+        Err(ImageError::Malformed("the decoder crashed".into()))
+    );
+    assert!(receive.recv().unwrap().is_ok());
+}
+
+#[test]
+fn every_lifecycle_shares_one_thread_decoder() {
+    assert!(Arc::ptr_eq(
+        &ThreadDecoder::shared(),
+        &ThreadDecoder::shared()
+    ));
+    assert_eq!(notcho_core::network::DECODE_WORKERS, 2);
+}
+
+#[test]
 fn the_inline_decoder_decodes_on_the_callers_thread() {
     let (send, receive) = std::sync::mpsc::channel();
     InlineDecoder.decode(
-        b"junk".to_vec(),
+        bytes(b"junk".to_vec()),
         Box::new(move |outcome| {
             send.send((std::thread::current().id(), outcome)).unwrap();
         }),
@@ -719,6 +800,19 @@ fn the_inline_decoder_decodes_on_the_callers_thread() {
     let (thread, outcome) = receive.try_recv().unwrap();
     assert_eq!(thread, std::thread::current().id());
     assert_eq!(outcome, Err(ImageError::Unsupported));
+}
+
+#[test]
+fn a_failed_read_is_the_images_outcome() {
+    let (send, receive) = std::sync::mpsc::channel();
+    InlineDecoder.decode(
+        Box::new(|| Err(ImageError::Package("gone".into()))),
+        Box::new(move |outcome| send.send(outcome).unwrap()),
+    );
+    assert_eq!(
+        receive.recv().unwrap(),
+        Err(ImageError::Package("gone".into()))
+    );
 }
 
 #[test]

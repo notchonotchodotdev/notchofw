@@ -5,7 +5,9 @@
 
 use std::fmt;
 use std::io::Cursor;
-use std::sync::Arc;
+use std::panic::{self, AssertUnwindSafe};
+use std::sync::mpsc::{self, Receiver};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::thread;
 
 use image::{ImageFormat, ImageReader, Limits, RgbaImage};
@@ -125,22 +127,70 @@ fn shown(rgba: RgbaImage) -> RgbaImage {
 
 /// Receives a decode's outcome, once, on any thread.
 pub type Decoded = Box<dyn FnOnce(Result<Image, ImageError>) + Send>;
+/// Gives an image's bytes, on the decoder's thread: a fetched body, or a package file read.
+pub type Read = Box<dyn FnOnce() -> Result<Vec<u8>, ImageError> + Send>;
 
-/// Decodes fetched image bytes with [`decode_image`], away from the caller when it can.
+/// Reads images' bytes and decodes them with [`decode_image`], away from the caller when it can.
 pub trait Decoder: Send + Sync {
-    /// Starts decoding `bytes`; `done` gets the outcome.
-    fn decode(&self, bytes: Vec<u8>, done: Decoded);
+    /// Starts reading and decoding an image; `done` gets the outcome.
+    fn decode(&self, read: Read, done: Decoded);
 }
 
-/// Decodes each image on a thread of its own, so a large one never stalls the actor. A plugin
-/// fetches at most 4 images at once, which bounds the threads.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct ThreadDecoder;
+/// The worker threads of the [`ThreadDecoder`] every plugin shares.
+pub const DECODE_WORKERS: usize = 2;
+
+/// Decodes on a fixed pool of worker threads, taking images in the order they come. A large image
+/// never stalls the actor, and however many wait, at most `workers` are decoded at once (each up
+/// to 64 MiB of pixels before it is scaled down).
+#[derive(Debug)]
+pub struct ThreadDecoder {
+    jobs: mpsc::Sender<(Read, Decoded)>,
+}
+
+impl ThreadDecoder {
+    /// A pool of `workers` threads, which end once the pool is dropped and its queue is done.
+    #[must_use]
+    pub fn new(workers: usize) -> Self {
+        let (jobs, queue) = mpsc::channel();
+        let queue = Arc::new(Mutex::new(queue));
+        for _ in 0..workers {
+            let queue = Arc::clone(&queue);
+            thread::spawn(move || work(&queue));
+        }
+        Self { jobs }
+    }
+
+    /// The pool of [`DECODE_WORKERS`] threads every plugin and every rebuilt core shares, started
+    /// on first use.
+    #[must_use]
+    pub fn shared() -> Arc<Self> {
+        static SHARED: OnceLock<Arc<ThreadDecoder>> = OnceLock::new();
+        Arc::clone(SHARED.get_or_init(|| Arc::new(Self::new(DECODE_WORKERS))))
+    }
+}
 
 impl Decoder for ThreadDecoder {
-    fn decode(&self, bytes: Vec<u8>, done: Decoded) {
-        thread::spawn(move || done(decode_image(&bytes)));
+    fn decode(&self, read: Read, done: Decoded) {
+        // The workers end only when `self` drops, so the queue is always open here.
+        let _sent = self.jobs.send((read, done));
     }
+}
+
+/// A worker: takes jobs from `queue` until the pool drops. The lock is held only to take a job.
+fn work(queue: &Mutex<Receiver<(Read, Decoded)>>) {
+    loop {
+        let job = queue.lock().unwrap_or_else(PoisonError::into_inner).recv();
+        let Ok((read, done)) = job else {
+            return;
+        };
+        done(read_and_decode(read));
+    }
+}
+
+/// Reads and decodes an image. A read or decode that panics fails the image, not the worker.
+fn read_and_decode(read: Read) -> Result<Image, ImageError> {
+    panic::catch_unwind(AssertUnwindSafe(|| decode_image(&read()?)))
+        .unwrap_or_else(|_| Err(ImageError::Malformed("the decoder crashed".into())))
 }
 
 /// Decodes on the caller's thread before returning: the fake for tests and benches.
@@ -148,8 +198,8 @@ impl Decoder for ThreadDecoder {
 pub struct InlineDecoder;
 
 impl Decoder for InlineDecoder {
-    fn decode(&self, bytes: Vec<u8>, done: Decoded) {
-        done(decode_image(&bytes));
+    fn decode(&self, read: Read, done: Decoded) {
+        done(read_and_decode(read));
     }
 }
 
@@ -291,7 +341,7 @@ impl Images {
         }
         let bytes = read()?;
         self.loading.push(key);
-        self.decoder.decode(bytes, done);
+        self.decoder.decode(Box::new(move || Ok(bytes)), done);
         Ok(())
     }
 
@@ -312,7 +362,7 @@ impl Images {
                 return Err(failed.map_or_else(ImageError::Fetch, |r| ImageError::Status(r.status)));
             }
         };
-        self.decoder.decode(body, done);
+        self.decoder.decode(Box::new(move || Ok(body)), done);
         Ok(())
     }
 

@@ -50,7 +50,7 @@ impl Lifecycle {
         self
     }
 
-    /// Decodes images with `decoder`; without it, each decodes on a thread of its own.
+    /// Decodes images with `decoder`; without it, on the pool every plugin shares.
     #[must_use]
     pub fn with_decoder(mut self, decoder: Arc<dyn Decoder>) -> Self {
         self.images = Images::new(IMAGE_CACHE_BYTES, decoder);
