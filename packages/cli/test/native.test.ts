@@ -74,6 +74,8 @@ describe("the platform packages (packaging/npm)", () => {
       const [os, cpu] = key.split("-");
       const manifest = read(`packaging/npm/${key}/package.json`);
       expect(manifest).toMatchObject({ name, version: cli.version, os: [os], cpu: [cpu], files: ["bin"], license: cli.license });
+      // The Linux binaries link glibc; a musl system (Alpine) must not pick them.
+      expect(manifest.libc).toEqual(os === "linux" ? ["glibc"] : undefined);
       expect(cli.optionalDependencies[name]).toBe("workspace:*");
     },
   );
