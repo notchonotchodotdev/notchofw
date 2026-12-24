@@ -14,6 +14,7 @@ xcodebuild -quiet -project "$macos/Notcho.xcodeproj" -scheme Notcho -configurati
   -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$derived" build
 
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$app/Contents/Info.plist")" == "true" ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDocumentTypes:0:LSItemContentTypes:0' "$app/Contents/Info.plist")" == "dev.notchonotcho.notchoplugin" ]]
 
 log="$(mktemp)"
 "$app/Contents/MacOS/Notcho" >"$log" 2>&1 &

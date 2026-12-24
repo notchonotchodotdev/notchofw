@@ -42,12 +42,15 @@ public struct PermissionSheet: Sendable, Equatable {
     /// The confirming button's title.
     public let confirm: String
     public let choices: [Choice]
+    /// What the user ticks before a downgrade can be confirmed; `nil` for anything else.
+    public let acknowledgement: String?
 
     public init(_ request: PermissionRequest) {
         let name = "“\(request.name)”"
         var message = request.author.map { "By \($0). " } ?? ""
         if let replacing = request.replacing {
             confirm = request.downgrade ? "Downgrade" : "Update"
+            acknowledgement = request.downgrade ? "Install the older version anyway" : nil
             title = "\(confirm) \(name) \(replacing) to \(request.version)?"
             message +=
                 request.downgrade
@@ -55,6 +58,7 @@ public struct PermissionSheet: Sendable, Equatable {
                 : "This replaces the installed plugin and keeps its data. "
         } else {
             confirm = "Install"
+            acknowledgement = nil
             title = "Install \(name) \(request.version)?"
         }
         message += request.permissions.isEmpty ? "It asks for no permissions." : "It asks to:"
@@ -63,6 +67,9 @@ public struct PermissionSheet: Sendable, Equatable {
             Choice(permission: $0, label: Self.label($0), checked: request.preselected.contains($0))
         }
     }
+
+    /// Whether the confirming button is enabled: a downgrade only once acknowledged (spec §12.3).
+    public func mayConfirm(acknowledged: Bool) -> Bool { acknowledgement == nil || acknowledged }
 
     /// What a permission lets the plugin do; a name from a newer core is shown as it is.
     static func label(_ permission: String) -> String {

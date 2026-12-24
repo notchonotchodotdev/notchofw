@@ -36,6 +36,16 @@ private func request(
     #expect(sheet.title == "Downgrade “Weather” 3.0.0 to 2.0.0?")
     #expect(sheet.message.contains("older than the installed one"))
     #expect(sheet.confirm == "Downgrade")
+    #expect(sheet.acknowledgement == "Install the older version anyway")
+    #expect(!sheet.mayConfirm(acknowledged: false), "the user must tick the acknowledgement first")
+    #expect(sheet.mayConfirm(acknowledged: true))
+}
+
+@Test(arguments: [nil, "1.0.0"])
+func onlyADowngradeAsksForTheAcknowledgement(replacing: String?) {
+    let sheet = PermissionSheet(request(replacing: replacing))
+    #expect(sheet.acknowledgement == nil)
+    #expect(sheet.mayConfirm(acknowledged: false))
 }
 
 @Test func noAuthorAndNoPermissions() {

@@ -29,6 +29,22 @@ targets:
       # The icon names' SF Symbols (spec §10.5), read by `IconMap.bundled`.
       - path: ../../crates/notcho-protocol/generated/icons.json
         buildPhase: resources
+    # The `.notchoplugin` file type, which the app declares and opens (spec §15.6); merged into the
+    # generated Info.plist.
+    info:
+      path: build/Info.plist
+      properties:
+        UTExportedTypeDeclarations:
+          - UTTypeIdentifier: dev.notchonotcho.notchoplugin
+            UTTypeDescription: Notcho Plugin
+            UTTypeConformsTo: [public.data, public.archive]
+            UTTypeTagSpecification:
+              public.filename-extension: [notchoplugin]
+        CFBundleDocumentTypes:
+          - CFBundleTypeName: Notcho Plugin
+            CFBundleTypeRole: Viewer
+            LSHandlerRank: Owner
+            LSItemContentTypes: [dev.notchonotcho.notchoplugin]
     dependencies:
       - package: NotchoHostKit
       - package: NotchoCoreFFI

@@ -33,10 +33,12 @@ struct UserNotices: NoticePosting {
     }
 }
 
-/// The permission prompt as an alert with one checkbox per permission.
+/// The permission prompt as an alert with one checkbox per permission; a downgrade's confirming
+/// button is enabled only while its acknowledgement is ticked.
 @MainActor
 final class AlertSheets: PermissionSheets {
     private var turns = ModalTurns()
+    private var shown: NSAlert?
 
     func show(_ sheet: PermissionSheet, answer: @escaping @MainActor (Set<String>?) -> Void) {
         let alert = NSAlert()
@@ -50,8 +52,20 @@ final class AlertSheets: PermissionSheets {
             box.identifier = NSUserInterfaceItemIdentifier(choice.permission)
             return box
         }
-        if !boxes.isEmpty {
-            let stack = NSStackView(views: boxes)
+        let acknowledgement = sheet.acknowledgement.map {
+            NSButton(checkboxWithTitle: $0, target: nil, action: #selector(Toggle.toggled))
+        }
+        // The checkbox holds its target weakly; the show below holds `toggle`.
+        let toggle = acknowledgement.map { box in
+            let confirm = alert.buttons[0]
+            confirm.isEnabled = sheet.mayConfirm(acknowledged: false)
+            let toggle = Toggle { confirm.isEnabled = sheet.mayConfirm(acknowledged: box.state == .on) }
+            box.target = toggle
+            return toggle
+        }
+        let views = boxes + (acknowledgement.map { [$0] } ?? [])
+        if !views.isEmpty {
+            let stack = NSStackView(views: views)
             stack.orientation = .vertical
             stack.alignment = .leading
             stack.frame.size = stack.fittingSize
@@ -62,13 +76,25 @@ final class AlertSheets: PermissionSheets {
         DispatchQueue.main.async { [self] in
             guard turns.mayRun(ticket) else { return }
             NSApp.activate()
-            guard alert.runModal() == .alertFirstButtonReturn else { return answer(nil) }
+            shown = alert
+            let response = withExtendedLifetime(toggle) { alert.runModal() }
+            shown = nil
+            guard response == .alertFirstButtonReturn else { return answer(nil) }
             answer(Set(boxes.filter { $0.state == .on }.compactMap { $0.identifier?.rawValue }))
         }
     }
 
     func close() {
         turns.close()
-        NSApp.stopModal(withCode: .abort)
+        // Only this prompt's alert: an Open panel may be the modal window. `abortModal` stops the
+        // loop without waiting for an event, as a call from outside the alert needs.
+        if let shown, NSApp.modalWindow === shown.window { NSApp.abortModal() }
+    }
+
+    /// The acknowledgement checkbox's action.
+    private final class Toggle: NSObject {
+        let changed: () -> Void
+        init(_ changed: @escaping () -> Void) { self.changed = changed }
+        @objc func toggled() { changed() }
     }
 }

@@ -22,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotkeys: Hotkeys?
     private var menu: StatusMenu?
     private var settingsWindow: SettingsWindow?
+    /// Packages opened, which wait for the core when opened at launch.
+    private let packages = PackageOpener { UserNotices().post($0) }
     /// Runs the app shell's commands once the core is built.
     private var runCommand: (@MainActor (CoreCommand) -> Void)?
 
@@ -112,15 +114,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let window = SettingsWindow(general: general, plugins: plugins)
         let menu = StatusMenu(
             run: run,
-            install: { url in
-                do { try core.install(path: url.path) } catch { failed(error) }
-            },
+            open: { [packages] in packages.open($0) },
             openSettings: { window.show() }, plugins: plugins)
         settings.reported = { [weak menu] in
             menu?.settings = $0
             general.settings = $0
         }
         (self.menu, settingsWindow) = (menu, window)
+        packages.install = { try core.install(path: $0) }
+    }
+
+    /// A `.notchoplugin` double-clicked in the Finder (the app owns the file type, project.yml).
+    func application(_ application: NSApplication, open urls: [URL]) {
+        packages.open(urls)
     }
 
     func applicationWillTerminate(_ notification: Notification) {

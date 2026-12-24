@@ -3,26 +3,42 @@ import NotchoCoreFFI
 import NotchoHostKit
 import UniformTypeIdentifiers
 
-/// The menu bar item and its menu (spec §15.6), rebuilt from `AppMenu` each time it opens.
-final class StatusMenu: NSObject, NSMenuDelegate {
+/// The menu bar item and its menu (spec §15.6), rebuilt from `AppMenu` each time it opens. Plugin
+/// packages dropped on it are opened: its window, the item's, forwards the drag to its delegate.
+final class StatusMenu: NSObject, NSMenuDelegate, NSWindowDelegate, NSDraggingDestination {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let run: (CoreCommand) -> Void
-    private let install: (URL) -> Void
+    private let open: ([URL]) -> Void
     private let openSettings: () -> Void
     private let plugins: PluginsSettingsModel
     /// The latest settings the core reported.
     var settings: HostSettings?
 
     init(
-        run: @escaping (CoreCommand) -> Void, install: @escaping (URL) -> Void, openSettings: @escaping () -> Void,
+        run: @escaping (CoreCommand) -> Void, open: @escaping ([URL]) -> Void, openSettings: @escaping () -> Void,
         plugins: PluginsSettingsModel
     ) {
-        (self.run, self.install, self.openSettings, self.plugins) = (run, install, openSettings, plugins)
+        (self.run, self.open, self.openSettings, self.plugins) = (run, open, openSettings, plugins)
         super.init()
         item.button?.image = NSImage(systemSymbolName: "capsule.fill", accessibilityDescription: "Notcho")
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
+        item.button?.window?.registerForDraggedTypes([.fileURL])
+        item.button?.window?.delegate = self
+    }
+
+    func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+        PackageOpener.accepts(files(sender)) ? .copy : []
+    }
+
+    func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+        open(files(sender))
+        return true
+    }
+
+    private func files(_ drag: any NSDraggingInfo) -> [URL] {
+        drag.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -52,10 +68,11 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     private func choosePackage() {
         let panel = NSOpenPanel()
-        panel.allowedContentTypes = [UTType(filenameExtension: "notchoplugin") ?? .data]
+        panel.allowedContentTypes = [UTType(filenameExtension: PackageOpener.fileExtension) ?? .data]
+        panel.allowsMultipleSelection = true
         NSApp.activate()
-        guard panel.runModal() == .OK, let url = panel.url else { return }
-        install(url)
+        guard panel.runModal() == .OK else { return }
+        open(panel.urls)
     }
 
     private final class Box {
