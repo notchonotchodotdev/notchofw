@@ -227,6 +227,7 @@ fn the_sdk_runs_in_quickjs_as_it_does_under_node() {
     let status = |frame: &Json| expanded(frame)["children"][0]["props"]["value"].clone();
     // The first frame, the timer's, one per event (both states set together make one), one per
     // reply, the notch state's and the deeper tree's; then, remounted, a fresh one and its timer's.
+    // A newer core's load info fields, state and call (future-host.json) add none.
     assert_eq!(frames.len(), 10);
     assert_eq!(
         status(frames[6]),

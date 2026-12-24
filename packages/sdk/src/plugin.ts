@@ -158,9 +158,7 @@ export function createPlugin(definition: PluginDefinition, timers: Timers): Plug
       if (compactSize !== undefined) notch.setCompactSize(compactSize).catch(ignore);
       if (expandedSize !== undefined) notch.setExpandedSize(expandedSize).catch(ignore);
       if (appearance !== undefined) notch.setAppearance(appearance).catch(ignore);
-      hostChanged.state(host.state);
-      hostChanged.display(host.display);
-      hostChanged.permissions(host.granted);
+      hostChanged.loaded(host);
       send = (frame) => host.render(frame);
       table = new HandlerTable(host.generation);
       const { features, plugin, hostVersion, platform } = host;

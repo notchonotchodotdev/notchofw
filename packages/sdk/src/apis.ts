@@ -4,6 +4,7 @@ import type {
   DisplayInfo,
   ExpandedSize,
   ExpandOptions,
+  LoadInfo,
   NotchAppearance,
   Permission,
   PublicState,
@@ -73,14 +74,26 @@ const toDisplay = ({ bounds, scale, notch }: DisplayInfo): Display => ({
   hasNotch: notch !== null,
 });
 
+// A record, so a state added to the protocol fails to compile until it is listed.
+const states: Record<PublicState, true> = { hidden: true, compact: true, peek: true, expanded: true };
+/** Whether this SDK knows `state`: a newer core's new state reads as `compact` at load and is ignored after (§21). */
+const known = (state: PublicState) => (states as Record<string, boolean | undefined>)[state] === true;
+
 const noSave = () => {};
 const notchState = createStore<PublicState>(() => loaded("useNotchState").state, noSave);
 const display = createStore<Display>(() => toDisplay(loaded("useDisplay").display), noSave);
 const granted = createStore<Permission[]>(() => loaded("usePermissions").granted, noSave);
 
-/** What the runtime calls when the core reports a change, and once at load. */
+/** What the runtime calls when the core reports a change, and once at load (`loaded`). */
 export const hostChanged = {
-  state: (state: PublicState) => notchState.set(state),
+  loaded(info: LoadInfo) {
+    notchState.set(known(info.state) ? info.state : "compact");
+    hostChanged.display(info.display);
+    hostChanged.permissions(info.granted);
+  },
+  state(state: PublicState) {
+    if (known(state)) notchState.set(state);
+  },
   display: (info: DisplayInfo) => display.set(toDisplay(info)),
   permissions: (permissions: Permission[]) => granted.set(permissions),
 };

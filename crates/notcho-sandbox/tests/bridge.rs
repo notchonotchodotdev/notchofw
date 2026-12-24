@@ -60,6 +60,26 @@ fn calls_pass_json_arguments_and_answer_with_the_return_value() {
 }
 
 #[test]
+fn a_newer_cores_call_the_bundle_does_not_export_answers_null() {
+    let corpus: Json = serde_json::from_str(include_str!(
+        "../../notcho-protocol/tests/fixtures/future-host.json"
+    ))
+    .expect("the corpus is JSON");
+    let (sandbox, loaded, sent) = start(&QuickJsEngine::new(), "export default { onExpand() {} };");
+    assert_eq!(loaded, Ok(()));
+    for call in corpus["calls"].as_array().expect("calls") {
+        let method = call["method"].as_str().expect("a method");
+        let args = call["args"].as_array().expect("args").clone();
+        assert_eq!(
+            call_with(&*sandbox, method, args),
+            Ok(Json::Null),
+            "{method}"
+        );
+    }
+    assert!(sent.try_recv().is_err(), "nothing is sent");
+}
+
+#[test]
 fn on_load_gets_the_load_info_with_the_bridge_added() {
     let (sandbox, loaded, sent) = start(
         &QuickJsEngine::new(),

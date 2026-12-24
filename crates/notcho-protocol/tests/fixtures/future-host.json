@@ -1,0 +1,50 @@
+{
+  "$comment": [
+    "The backward-compatibility corpus (spec §21): what a newer 1.x core gives a bundle built with this SDK, the opposite direction of future-sdk.json. @notcho/sdk runs all of it (packages/sdk/test/future-host.test.tsx); tests/future_host.rs checks that `loadInfo` is a load info this version reads and that the new values are new; the sandbox answers `calls` (crates/notcho-sandbox/tests/bridge.rs).",
+    "`loadInfo`: a newer core's load info, with fields, features and display fields this version doesn't know. The plugin's context is `context`, `supports` answers as `supports` says, and `useDisplay` gives `display`.",
+    "`calls`: lifecycle methods a newer core calls that this version's bundle doesn't export: each answers null and runs nothing.",
+    "`slots`: slots a newer core mounts and unmounts that this version doesn't know: nothing is mounted or sent.",
+    "`event`: a UI event with fields this version doesn't know: its handler runs.",
+    "`states`: public states a newer core reports in turn through `onStateChange`, and what `useNotchState` reads after each: a state this version doesn't know is ignored. `loadState`: a load info whose state this version doesn't know, read as `compact`."
+  ],
+  "loadInfo": {
+    "plugin": { "id": "com.example.past", "version": "1.0.0", "channel": "beta" },
+    "hostVersion": "1.6.0",
+    "platform": "macos",
+    "features": ["haptics", "notch.gaze"],
+    "generation": 4,
+    "storage": null,
+    "granted": [],
+    "state": "peek",
+    "display": {
+      "id": "built-in",
+      "bounds": { "x": 0, "y": 0, "width": 1512, "height": 982 },
+      "scale": 2,
+      "notch": { "x": 656, "y": 0, "width": 200, "height": 32 },
+      "menuBarHeight": 32,
+      "isBuiltin": true,
+      "refreshRate": 120
+    },
+    "theme": "dark",
+    "locale": { "language": "en" }
+  },
+  "context": { "plugin": { "id": "com.example.past", "version": "1.0.0" }, "hostVersion": "1.6.0", "platform": "macos" },
+  "supports": { "haptics": true, "notch.gaze": true, "notch.hologram": false },
+  "display": { "width": 1512, "height": 982, "scale": 2, "hasNotch": true },
+  "calls": [
+    { "method": "onThemeChange", "args": ["dark"] },
+    { "method": "onGaze", "args": [{ "x": 0.5, "y": 0.25 }] },
+    { "method": "onSuspend", "args": [] }
+  ],
+  "slots": ["minimalTrailing", "ambient"],
+  "event": { "revision": 1, "handler": "4.1", "value": null, "source": "keyboard", "modifiers": ["shift"] },
+  "states": [
+    { "state": "hidden", "reads": "hidden" },
+    { "state": "peek", "reads": "peek" },
+    { "state": "minimized", "reads": "peek" },
+    { "state": "expanded", "reads": "expanded" },
+    { "state": "compact", "reads": "compact" },
+    { "state": "dimmed", "reads": "compact" }
+  ],
+  "loadState": { "state": "minimized", "reads": "compact" }
+}
