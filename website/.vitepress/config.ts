@@ -18,10 +18,10 @@ const github = { theme: "alt", text: "View on GitHub", link: repo };
 const home = {
   layout: "home",
   hero: {
-    name: "Notcho",
+    name: "notcho",
     text: "A notch for every screen. Build live apps for it in TypeScript",
     tagline:
-      "On a MacBook with a notch, Notcho lives in the notch. On older MacBooks, external monitors, Windows and Linux, it draws a faux notch at the top of the screen. You write the plugin in JSX once; it runs on all of them.",
+      "On a MacBook with a notch, notcho lives in the notch. On older MacBooks, external monitors, Windows and Linux, it draws a faux notch at the top of the screen. You write the plugin in JSX once; it runs on all of them.",
     actions: [
       { theme: "brand", text: "Try the demo", link: "#try-it" },
       { theme: "alt", text: "Read the specification", link: "/spec" },
@@ -55,7 +55,7 @@ const home = {
 };
 
 export default defineConfig({
-  title: "Notcho",
+  title: "notcho",
   description: "A notch for every screen: live, glanceable apps in a real or faux notch on macOS, Windows and Linux, built in TypeScript.",
   base: "/notchofw/",
   cleanUrls: true,
@@ -84,6 +84,6 @@ export default defineConfig({
     },
     socialLinks: [{ icon: "github", link: repo }],
     search: { provider: "local" },
-    footer: { message: "Pre-alpha. Licensed under MIT or Apache-2.0.", copyright: "© Notcho contributors" },
+    footer: { message: "Pre-alpha. Licensed under MIT or Apache-2.0.", copyright: "© notcho contributors" },
   },
 });

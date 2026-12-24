@@ -67,8 +67,8 @@ A `SlotComponent` is a function with no props that returns JSX. A slot renders o
 | ------------------- | --------------------------------------------------------------------------------------------------------------- |
 | `plugin`            | `{ id, version }` from the manifest.                                                                            |
 | `sdkVersion`        | The SDK bundled into the plugin.                                                                                |
-| `hostVersion`       | The Notcho app (or simulator) running it.                                                                       |
-| `platform`          | `"macos"`, `"windows"`, `"linux"`, `"simulator"`, `"test"`, or one a newer Notcho added: handle the others too. |
+| `hostVersion`       | The notcho app (or simulator) running it.                                                                       |
+| `platform`          | `"macos"`, `"windows"`, `"linux"`, `"simulator"`, `"test"`, or one a newer notcho added: handle the others too. |
 | `supports(feature)` | Feature detection. Ask for a feature rather than compare versions.                                              |
 
 ```tsx

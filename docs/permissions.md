@@ -1,6 +1,6 @@
 # Permissions
 
-A plugin can draw in the notch and run timers with no permissions. Anything else, it has to ask for. The manifest declares a permission, the user grants it, and the Notcho core checks every call. Nothing in a plugin's code can change a grant. The design is in the [specification](../spec.md), §13.
+A plugin can draw in the notch and run timers with no permissions. Anything else, it has to ask for. The manifest declares a permission, the user grants it, and the notcho core checks every call. Nothing in a plugin's code can change a grant. The design is in the [specification](../spec.md), §13.
 
 ## The permissions
 
@@ -47,7 +47,7 @@ Calling `openUrl` from a timer or an effect fails with `GestureRequiredError`, e
 
 ### Installing
 
-When the user installs a plugin, Notcho shows its name, author, version and every permission it asks for. The user grants or denies each one. A denied permission isn't an error at install: the plugin installs, and calls that need it fail with `PermissionDeniedError`. Design the plugin to work, or say what's missing, without its optional permissions.
+When the user installs a plugin, notcho shows its name, author, version and every permission it asks for. The user grants or denies each one. A denied permission isn't an error at install: the plugin installs, and calls that need it fail with `PermissionDeniedError`. Design the plugin to work, or say what's missing, without its optional permissions.
 
 Cancelling the prompt declines the install. Nothing is installed, and nothing changes. A prompt left unanswered for 10 minutes is cancelled the same way.
 
@@ -87,7 +87,7 @@ The `network` permission reaches only the hosts in `network.hosts` (see [the man
 - `https:` only. In developer mode, a side-loaded plugin may also use `http://localhost` and `http://127.0.0.1`.
 - Every redirect is checked against the list too. At most 5 redirects are followed. `Authorization` and `Cookie` headers are dropped when a redirect goes to another origin.
 - A host whose address is private, loopback, link-local or a cloud metadata address is refused, even if it is listed. This stops DNS rebinding.
-- No cookies. A fixed `User-Agent`. You can't set `Host`, `User-Agent`, `Content-Length` and the other headers Notcho sets; trying is a `TypeError`.
+- No cookies. A fixed `User-Agent`. You can't set `Host`, `User-Agent`, `Content-Length` and the other headers notcho sets; trying is a `TypeError`.
 - 10 s to connect, 30 s in all. Response bodies are capped at 10 MB.
 - A blocked host fails with `NetworkBlockedError`, which names the host and says how to allow it.
 

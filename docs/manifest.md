@@ -1,6 +1,6 @@
 # The manifest: `notcho.json`
 
-Every plugin has a `notcho.json` at the root of its project. It says who the plugin is, what it needs, and which Notcho versions it runs on. The code says what the plugin draws; the manifest says what it may do. The design is in the [specification](../spec.md), §12.
+Every plugin has a `notcho.json` at the root of its project. It says who the plugin is, what it needs, and which notcho versions it runs on. The code says what the plugin draws; the manifest says what it may do. The design is in the [specification](../spec.md), §12.
 
 ## Example
 
@@ -32,7 +32,7 @@ Every plugin has a `notcho.json` at the root of its project. It says who the plu
 | `version`       | yes      | [Semver](https://semver.org), e.g. `1.2.0`. Pre-releases (`1.2.0-beta.1`) are allowed.     |
 | `category`      | yes      | `alert`, `media`, `progress`, `widget` or `ambient`. See [below](#category).               |
 | `presentation`  | yes      | `persistent` or `on-demand`. See [below](#presentation).                                   |
-| `engines`       | yes      | `{ "notcho": "<range>" }`: the Notcho versions the plugin runs on, in npm range syntax.    |
+| `engines`       | yes      | `{ "notcho": "<range>" }`: the notcho versions the plugin runs on, in npm range syntax.    |
 | `description`   | no       | A short description.                                                                       |
 | `author`        | no       | Who made it. Shown in the install prompt.                                                  |
 | `permissions`   | no       | What the plugin may do. Default: nothing. See [Permissions](permissions.md).               |
@@ -70,7 +70,7 @@ The category sets the plugin's default priority for the compact slots, when seve
 
 ### `engines.notcho`
 
-An npm range: `^1.0.0`, `>=1.0.0 <2.0.0`, `1.x`. It is checked when the plugin is installed **and** each time it loads, since the app may have been downgraded since. A pre-release Notcho matches ranges that include pre-releases. It is read before the rest of the manifest: a plugin whose range leaves out this Notcho is refused for that (`needs Notcho ^1.4.0; this is Notcho 1.0.0`) even when it also uses a category or permission this version doesn't know.
+An npm range: `^1.0.0`, `>=1.0.0 <2.0.0`, `1.x`. It is checked when the plugin is installed **and** each time it loads, since the app may have been downgraded since. A pre-release notcho matches ranges that include pre-releases. It is read before the rest of the manifest: a plugin whose range leaves out this notcho is refused for that (`needs notcho ^1.4.0; this is notcho 1.0.0`) even when it also uses a category or permission this version doesn't know.
 
 ### `network.hosts`
 
@@ -84,7 +84,7 @@ Required, and not empty, when `permissions` has `network`. Each host is:
 
 ## Where it's checked
 
-`notcho validate`, `notcho build` and `notcho pack` check the manifest and report every problem at once. The Notcho app checks it again when the plugin is installed; it never trusts a package checked elsewhere.
+`notcho validate`, `notcho build` and `notcho pack` check the manifest and report every problem at once. The notcho app checks it again when the plugin is installed; it never trusts a package checked elsewhere.
 
 ## The package
 

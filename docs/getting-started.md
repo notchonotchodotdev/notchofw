@@ -2,7 +2,7 @@
 
 This guide takes you from nothing to a plugin running in the simulator. It works the same on macOS, Windows and Linux.
 
-> Notcho is pre-alpha. The packages aren't on npm yet, so for now a plugin takes them from a checkout of this repository: either it lives inside the checkout, or `--local` links it to one from any folder. Once they are published, `bunx create-notcho-app` works from any folder and the checkout steps go away.
+> notcho is pre-alpha. The packages aren't on npm yet, so for now a plugin takes them from a checkout of this repository: either it lives inside the checkout, or `--local` links it to one from any folder. Once they are published, `bunx create-notcho-app` works from any folder and the checkout steps go away.
 
 ## 1. Install the tools
 
@@ -87,13 +87,13 @@ bun run dev
 
 `notcho dev` builds the plugin, starts the simulator and prints its address. Open it in a browser. Hover the notch or click it to expand it. To see it beside other plugins, add `--fixtures`: it also loads a few built-in ones (an active compact one, an alert and a persistent one). Edit `src/index.tsx` and save: the plugin reloads and keeps its stores.
 
-To run it in the real notch too, on macOS, open Notcho.app, turn on Settings → Developer → Developer connection, and run:
+To run it in the real notch too, on macOS, open notcho.app, turn on Settings → Developer → Developer connection, and run:
 
 ```bash
 bun run dev --app
 ```
 
-It also streams the plugin to the app. The first time, Notcho.app asks whether to allow it, naming its id: approve it in Settings → Developer. Each plugin is asked about on its own, since its id picks the storage and permissions it gets. Each save then reloads the plugin in the app as well, without asking again. Ctrl-C unloads it. If `notcho dev` says the app isn't running or its connection is off, or that the token is stale, turn the developer connection off and on and run it again. There is no Notcho app for Windows or Linux yet, so `--app` works on macOS only.
+It also streams the plugin to the app. The first time, notcho.app asks whether to allow it, naming its id: approve it in Settings → Developer. Each plugin is asked about on its own, since its id picks the storage and permissions it gets. Each save then reloads the plugin in the app as well, without asking again. Ctrl-C unloads it. If `notcho dev` says the app isn't running or its connection is off, or that the token is stale, turn the developer connection off and on and run it again. There is no notcho app for Windows or Linux yet, so `--app` works on macOS only.
 
 ## 5. Change something
 
@@ -135,7 +135,7 @@ bun run pack    # writes <id>-<version>.notchoplugin
 
 ## Something went wrong?
 
-Run `bunx notcho doctor` in the plugin's folder first: it checks Bun, the package versions, both hosts, the simulator page and, on macOS, Notcho.app, and prints the command that fixes each problem.
+Run `bunx notcho doctor` in the plugin's folder first: it checks Bun, the package versions, both hosts, the simulator page and, on macOS, notcho.app, and prints the command that fixes each problem.
 
 - **`notcho-dev-host wasn't found`** or **`The test host exited with code 127`**: step 2's environment variables aren't set in this terminal.
 - **`the simulator UI isn't built`**: run `bun run --cwd apps/simulator build` in the repository.

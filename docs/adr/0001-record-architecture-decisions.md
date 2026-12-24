@@ -6,7 +6,7 @@
 
 ## Context
 
-`spec.md` describes what Notcho is and how it is built, but not why a choice was made or what was given up for it. Spikes (spec §24) answer open questions, and their answers must outlive the throwaway code. Later contributors, people and agents alike, need that reasoning so they don't reopen settled questions or break assumptions without knowing.
+`spec.md` describes what notcho is and how it is built, but not why a choice was made or what was given up for it. Spikes (spec §24) answer open questions, and their answers must outlive the throwaway code. Later contributors, people and agents alike, need that reasoning so they don't reopen settled questions or break assumptions without knowing.
 
 ## Decision
 

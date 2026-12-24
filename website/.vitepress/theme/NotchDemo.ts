@@ -1,4 +1,4 @@
-// A browser preview of how Notcho behaves on each kind of screen (spec §15.3). It mimics the planned
+// A browser preview of how notcho behaves on each kind of screen (spec §15.3). It mimics the planned
 // hosts with a few sample plugins; the real simulator (M11) will run actual plugins.
 import { computed, defineComponent, h, onMounted, onUnmounted, ref, type VNode } from "vue";
 
@@ -8,31 +8,31 @@ interface Screen {
   id: string;
   label: string;
   note: string;
-  /** A hardware notch: the shape sits on it. Otherwise Notcho draws an island at the top centre. */
+  /** A hardware notch: the shape sits on it. Otherwise notcho draws an island at the top centre. */
   notch: boolean;
   bar: Bar;
 }
 
 const SCREENS: readonly Screen[] = [
-  { id: "notch", label: "MacBook with a notch", note: "Notcho sits on the hardware notch. Notcho 1.0.", notch: true, bar: "mac" },
+  { id: "notch", label: "MacBook with a notch", note: "notcho sits on the hardware notch. notcho 1.0.", notch: true, bar: "mac" },
   {
     id: "mac",
     label: "Older MacBook or external display",
-    note: "No notch? Notcho draws a faux notch, an island at the top centre, on any Mac display. Notcho 1.0.",
+    note: "No notch? notcho draws a faux notch, an island at the top centre, on any Mac display. notcho 1.0.",
     notch: false,
     bar: "mac",
   },
   {
     id: "windows",
     label: "Windows",
-    note: "The same island floats at the top of the screen. Planned for Notcho 1.1.",
+    note: "The same island floats at the top of the screen. Planned for notcho 1.1.",
     notch: false,
     bar: "windows",
   },
   {
     id: "linux",
     label: "Linux",
-    note: "The same island, on Wayland (layer-shell) or X11 with GTK 4. Planned for Notcho 1.2.",
+    note: "The same island, on Wayland (layer-shell) or X11 with GTK 4. Planned for notcho 1.2.",
     notch: false,
     bar: "linux",
   },

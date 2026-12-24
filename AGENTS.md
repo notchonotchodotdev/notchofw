@@ -1,4 +1,4 @@
-# Agent instructions — Notcho
+# Agent instructions — notcho
 
 Read [spec.md](spec.md) §3 (engineering principles) before changing code. The design lives in `spec.md`. The working rules are in [todo.md](todo.md).
 

@@ -37,7 +37,7 @@ Findings:
 
 ## Decision
 
-We will treat a display as being in full screen when an on-screen, layer-0 window covers its whole frame, owned neither by Notcho nor by the Window Server. The decision is per display: the notch on that display hides, and notches on other displays stay.
+We will treat a display as being in full screen when an on-screen, layer-0 window covers its whole frame, owned neither by notcho nor by the Window Server. The decision is per display: the notch on that display hides, and notches on other displays stay.
 
 - The adapter reads `CGWindowListCopyWindowInfo` on `activeSpaceDidChangeNotification`, `didActivateApplicationNotification` and `didChangeScreenParametersNotification`. It doesn't poll.
 - A pure function in `NotchoHostKit` takes the window list (bounds, layer, owner) and the displays, and returns the set of displays in full screen. Coordinate conversion from AppKit to the window list's top-left origin lives there too.

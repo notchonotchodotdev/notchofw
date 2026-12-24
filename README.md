@@ -1,13 +1,13 @@
 <div align="center">
 
-# Notcho
+# notcho
 
 **A notch for every screen. Build live apps for it in TypeScript.**
 
 Small, live, glanceable apps that sit at the top of your screen: timers, now playing, build status,
 downloads. On a MacBook with a notch they live in the notch. On older MacBooks, external monitors,
-Windows and Linux, Notcho draws a faux notch at the top centre. You write the plugin in JSX once;
-Notcho draws it with real native UI, runs it in a sandbox, and handles the window, the notch, hover,
+Windows and Linux, notcho draws a faux notch at the top centre. You write the plugin in JSX once;
+notcho draws it with real native UI, runs it in a sandbox, and handles the window, the notch, hover,
 animation and accessibility.
 
 **[Try the interactive demo →](https://notchonotchodotdev.github.io/notchofw/#try-it)**
@@ -21,22 +21,22 @@ animation and accessibility.
 </div>
 
 > [!IMPORTANT]
-> **Notcho is pre-alpha and not usable yet.** The foundations are being built test-first, one
+> **notcho is pre-alpha and not usable yet.** The foundations are being built test-first, one
 > ticket at a time. There is no app, SDK or CLI to install today; watch the repo to follow along.
 > Screenshots and a quick start arrive with the first runnable host.
 
 ## Not just for MacBooks with a notch
 
-You don't need a notch. Where there is a hardware notch, Notcho uses it; everywhere else it draws a
+You don't need a notch. Where there is a hardware notch, notcho uses it; everywhere else it draws a
 faux notch, a black island at the top centre that behaves the same way.
 
 | Screen                                        | What you get                                      | When       |
 | --------------------------------------------- | ------------------------------------------------- | ---------- |
-| MacBook with a notch (2021 and later)         | Plugins live in the hardware notch                | Notcho 1.0 |
-| MacBook without a notch, any external display | A faux notch at the top centre                    | Notcho 1.0 |
-| Several displays                              | One notch per display, or just the one you choose | Notcho 1.0 |
-| Windows                                       | The same floating island                          | Notcho 1.1 |
-| Linux (GTK 4, Wayland or X11)                 | The same floating island                          | Notcho 1.2 |
+| MacBook with a notch (2021 and later)         | Plugins live in the hardware notch                | notcho 1.0 |
+| MacBook without a notch, any external display | A faux notch at the top centre                    | notcho 1.0 |
+| Several displays                              | One notch per display, or just the one you choose | notcho 1.0 |
+| Windows                                       | The same floating island                          | notcho 1.1 |
+| Linux (GTK 4, Wayland or X11)                 | The same floating island                          | notcho 1.2 |
 
 A plugin is one package that runs unchanged on every one of them.
 
@@ -100,7 +100,7 @@ flowchart LR
 
 ### Platforms (planned)
 
-|             | Run Notcho.app            | Develop plugins |
+|             | Run notcho.app            | Develop plugins |
 | ----------- | ------------------------- | --------------- |
 | macOS 14+   | 1.0 (notch or faux notch) | 1.0             |
 | Windows 10+ | 1.1 (floating island)     | 1.0, simulator  |
@@ -146,7 +146,7 @@ crates/notcho-core       the core: ports and adapters today, the actor next
 crates/notcho-sandbox    plugin sandbox (QuickJS), in M6
 crates/notcho-ffi        Swift bindings, with the macOS host
 crates/notcho-devserver  simulator server, in M11
-hosts/macos              NotchoHostKit (pure Swift logic); Notcho.app arrives in M13
+hosts/macos              NotchoHostKit (pure Swift logic); notcho.app arrives in M13
 tooling/gates            the gates behind bun run test, coverage, check and mutation
 docs/adr                 architecture decisions
 ```
@@ -178,9 +178,9 @@ Licensed under either of
 at your option.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in
-Notcho by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any
+notcho by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any
 additional terms or conditions.
 
-Third-party software that ships with Notcho is listed, with its licences, in
+Third-party software that ships with notcho is listed, with its licences, in
 [THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES). `bun run format` regenerates it, and `bun run check`
 fails when it is stale or a shipped dependency has no licence or a copyleft one.

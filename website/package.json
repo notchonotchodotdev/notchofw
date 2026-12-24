@@ -3,7 +3,7 @@
   "private": true,
   "license": "MIT OR Apache-2.0",
   "type": "module",
-  "description": "The Notcho GitHub Pages site: landing page, spec and ADRs",
+  "description": "The notcho GitHub Pages site: landing page, spec and ADRs",
   "scripts": {
     "dev": "vitepress dev",
     "build": "vitepress build",
