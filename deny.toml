@@ -1,0 +1,20 @@
+# Dependency checks for `cargo deny check advisories bans sources` (spec §22), run by the
+# `dependencies` CI job. Licences are not checked here: the notices gate in `bun run check` owns them.
+
+[advisories]
+# Every RustSec advisory that affects a dependency fails, as do unmaintained and yanked crates.
+# An exception goes in `ignore` as { id = "RUSTSEC-…", reason = "…" }.
+unmaintained = "all"
+yanked = "deny"
+ignore = []
+
+[bans]
+# Two versions of a crate only cost build time and size, so they are reported, not refused.
+multiple-versions = "warn"
+wildcards = "deny"
+# The workspace's own crates depend on each other by path.
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
