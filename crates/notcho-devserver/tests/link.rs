@@ -10,7 +10,7 @@ use notcho_core::host::{
 use notcho_core::log::{CapturingLogger, Level};
 use notcho_core::network::Image;
 use notcho_devserver::inbound::Inbound;
-use notcho_devserver::link::{Link, Peer};
+use notcho_devserver::link::{Link, MAX_OFFERED_PER_PLUGIN, Peer};
 use notcho_protocol::bridge::NotchAppearance;
 use notcho_protocol::event::RequestId;
 use notcho_protocol::frame::{Animation, RenderFrame, Seq, StateFrame};
@@ -284,6 +284,21 @@ fn a_new_image_for_the_same_source_replaces_the_old_one() {
     assert!(link.png(2).is_some(), "another plugin's");
     assert!(link.png(3).is_some());
     assert!(link.png(4).is_none(), "never offered");
+}
+
+#[test]
+fn only_a_plugins_newest_32_images_are_kept() {
+    let link = Link::new("t");
+    for minute in 1..=40 {
+        link.image("p", &format!("a.png?t={minute}"), &pixels(1, 1, [0; 4]));
+    }
+    link.image("q", "a.png", &pixels(1, 1, [0; 4]));
+    assert_eq!(MAX_OFFERED_PER_PLUGIN, 32);
+    assert!((1..=8).all(|n| link.png(n).is_none()), "the oldest went");
+    assert!((9..=41).all(|n| link.png(n).is_some()));
+    let tab = Tab::default();
+    link.attach(Box::new(tab.clone()));
+    assert_eq!(types(&tab).len(), 33);
 }
 
 #[test]

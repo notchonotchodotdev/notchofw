@@ -32,6 +32,10 @@ pub trait Peer: Send {
     fn close(&self, reason: &str);
 }
 
+/// Images kept per plugin: a src that changes over time (`?t=<minute>`) would otherwise grow the
+/// offered images for as long as the plugin runs.
+pub const MAX_OFFERED_PER_PLUGIN: usize = 32;
+
 /// The tab drawn into, if one is open.
 #[derive(Default)]
 pub struct Link {
@@ -46,7 +50,8 @@ struct Current {
     attached: u64,
     /// The `permission.prompt` envelopes neither answered nor dismissed, by request id.
     prompts: BTreeMap<u64, String>,
-    /// The images offered, by number: the latest of each plugin and source.
+    /// The images offered, by number: the latest of each plugin and source, at most
+    /// [`MAX_OFFERED_PER_PLUGIN`] of a plugin's, the newest.
     // shortcut: an unloaded plugin's images stay until replaced; forget them when the core
     // tells hosts of unloads through a port.
     images: BTreeMap<u64, Offered>,
@@ -100,7 +105,8 @@ impl Link {
     }
 
     /// Offers `image`, the pixels the core decoded for `plugin`'s `Image` with `src`, to the tab
-    /// as a PNG at a URL of its own (ADR 0011), replacing that plugin and source's last one.
+    /// as a PNG at a URL of its own (ADR 0011), replacing that plugin and source's last one and,
+    /// past [`MAX_OFFERED_PER_PLUGIN`], the plugin's oldest.
     /// Pixels that don't fill their size, or an empty image, are not offered, so the tab keeps
     /// its placeholder.
     pub fn image(&self, plugin: &str, src: &str, image: &Image) {
@@ -121,6 +127,12 @@ impl Link {
         current
             .images
             .retain(|_, offered| (offered.plugin.as_str(), offered.src.as_str()) != (plugin, src));
+        // Numbers rise, so the plugin's first is its oldest.
+        let mut mine = current.images.iter().filter(|(_, o)| o.plugin == plugin);
+        let oldest = mine.next().map(|(n, _)| *n);
+        if mine.count() + 1 == MAX_OFFERED_PER_PLUGIN {
+            current.images.remove(&oldest.unwrap_or_default());
+        }
         current.offered += 1;
         let n = current.offered;
         let ready = ImageReady {
