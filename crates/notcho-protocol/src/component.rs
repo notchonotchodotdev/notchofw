@@ -229,6 +229,9 @@ impl IconName {
         ("help", "questionmark.circle", "circle-question-mark"),
         ("bell", "bell.fill", "bell"),
         ("bell-off", "bell.slash.fill", "bell-off"),
+        // Dots and status: Lucide has no solid circle, so the simulator fills its outline.
+        ("circle", "circle", "circle"),
+        ("circle-filled", "circle.fill", "circle"),
         ("star", "star.fill", "star"),
         ("heart", "heart.fill", "heart"),
         ("flag", "flag.fill", "flag"),

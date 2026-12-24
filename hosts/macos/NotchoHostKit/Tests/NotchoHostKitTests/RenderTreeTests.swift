@@ -234,3 +234,9 @@ func rowsRunRightToLeftInRightToLeftLanguages(language: String, expected: Bool) 
     #expect(root.imageSources == ["a", "b", "a"])
     #expect(try #require(tree(#"{"type":"Divider","props":{}}"#)).imageSources.isEmpty)
 }
+
+/// Dots and status (T-1714): the outlined and the filled circle.
+@Test func circlesMapToTheirSFSymbols() {
+    #expect(component("Icon", #""name":"circle","size":8"#) == .icon(.init(symbol: "circle", size: 8)))
+    #expect(component("Icon", #""name":"circle-filled","size":8"#) == .icon(.init(symbol: "circle.fill", size: 8)))
+}

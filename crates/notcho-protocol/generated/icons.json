@@ -103,6 +103,14 @@
     "lucide": "chevron-up",
     "sfSymbol": "chevron.up"
   },
+  "circle": {
+    "lucide": "circle",
+    "sfSymbol": "circle"
+  },
+  "circle-filled": {
+    "lucide": "circle",
+    "sfSymbol": "circle.fill"
+  },
   "clipboard": {
     "lucide": "clipboard",
     "sfSymbol": "doc.on.clipboard"

@@ -173,7 +173,7 @@ export const Countdown = ({ endsAt }: { endsAt: number }) => (
 | `size`  | > 0                        | `16`    |
 | `color` | a colour                   |         |
 
-About 100 kebab-case names, such as `play`, `pause`, `timer`, `bell`, `sun`, `cloud-rain`, `battery-charging` and `check`. The `IconName` type lists them all, so an unknown name fails to compile. Each is an SF Symbol on macOS and a [Lucide](https://lucide.dev) icon in the simulator; the mapping is in [`icons.json`](https://github.com/notchonotchodotdev/notchofw/blob/main/crates/notcho-protocol/generated/icons.json).
+About 100 kebab-case names, such as `play`, `pause`, `timer`, `bell`, `sun`, `cloud-rain`, `battery-charging` and `check`, and `circle` and `circle-filled` for dots and status (an 8 pt `circle-filled` is a dot). The `IconName` type lists them all, so an unknown name fails to compile. Each is an SF Symbol on macOS and a [Lucide](https://lucide.dev) icon in the simulator; the mapping is in [`icons.json`](https://github.com/notchonotchodotdev/notchofw/blob/main/crates/notcho-protocol/generated/icons.json).
 
 ### `Image`
 

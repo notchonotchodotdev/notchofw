@@ -1242,3 +1242,22 @@ fn date_text_styling_round_trips() {
         );
     }
 }
+
+// ---- Circles (T-1714) ---------------------------------------------------------------------------
+
+#[test]
+fn the_icon_set_has_an_outlined_and_a_filled_circle() {
+    let symbols = |name: &str| {
+        IconName::SYMBOLS
+            .iter()
+            .find(|(n, _, _)| *n == name)
+            .map(|(_, sf, lucide)| (*sf, *lucide))
+    };
+    assert_eq!(symbols("circle"), Some(("circle", "circle")));
+    assert_eq!(symbols("circle-filled"), Some(("circle.fill", "circle")));
+    parse("Icon", json!({ "name": "circle-filled", "size": 8 }));
+    parse(
+        "Button",
+        json!({ "icon": "circle", "accessibilityLabel": "Dot" }),
+    );
+}

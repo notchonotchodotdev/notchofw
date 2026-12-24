@@ -580,5 +580,60 @@
         "justify": "start"
       }
     }
+  },
+  {
+    "name": "icon-circles",
+    "slot": "compactTrailing",
+    "tree": {
+      "type": "Stack",
+      "props": {
+        "direction": "row",
+        "spacing": 4,
+        "align": "center"
+      },
+      "children": [
+        {
+          "type": "Icon",
+          "props": {
+            "name": "circle-filled",
+            "size": 8,
+            "color": "#FFB547"
+          }
+        },
+        {
+          "type": "Icon",
+          "props": {
+            "name": "circle-filled",
+            "size": 8,
+            "color": "#FFB547"
+          }
+        },
+        {
+          "type": "Icon",
+          "props": {
+            "name": "circle",
+            "size": 8,
+            "color": "#FFB547"
+          }
+        },
+        {
+          "type": "Icon",
+          "props": {
+            "name": "circle",
+            "size": 8,
+            "color": "#FFB547"
+          }
+        }
+      ]
+    },
+    "expect": {
+      "structure": "Stack(Icon,Icon,Icon,Icon)",
+      "stack": {
+        "direction": "row",
+        "spacing": 4,
+        "align": "center",
+        "justify": "start"
+      }
+    }
   }
 ]

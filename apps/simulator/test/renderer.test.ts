@@ -224,6 +224,15 @@ describe("Renderer: components", () => {
     expect(one('[data-type="Text"]').textContent).toBe("50%");
   });
 
+  it("Icon draws circle as Lucide's outline and circle-filled as it filled in the current colour (§10.5)", () => {
+    const { one, draw } = setup();
+    draw({ type: "Icon", props: { name: "circle", size: 8 } } as Node);
+    const svg = () => one('[data-type="Icon"] svg');
+    expect([svg().getAttribute("data-lucide"), svg().getAttribute("fill")]).toEqual(["circle", "none"]);
+    draw({ type: "Icon", props: { name: "circle-filled", size: 8 } } as Node);
+    expect([svg().getAttribute("data-lucide"), svg().getAttribute("fill")]).toEqual(["circle", "currentColor"]);
+  });
+
   it("Icon names its icon, sized", () => {
     const { one, draw } = setup();
     draw({ type: "Icon", props: { name: "play", size: 20, color: "red" } } as Node);

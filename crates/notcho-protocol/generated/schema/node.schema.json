@@ -547,6 +547,8 @@
         "help",
         "bell",
         "bell-off",
+        "circle",
+        "circle-filled",
         "star",
         "heart",
         "flag",
