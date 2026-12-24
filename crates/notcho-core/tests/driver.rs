@@ -1383,3 +1383,37 @@ fn a_driver_rebuilt_after_a_core_crash_carries_on_the_frame_sequence() {
     let after = states(&rebuilt.calls)[0].seq;
     assert!(after.is_newer_than(before), "{after:?} after {before:?}");
 }
+
+// ---- Enable and disable (NOT-253) --------------------------------------------------------------
+
+#[test]
+fn enabling_a_plugin_starts_it_and_disabling_takes_it_off_the_stage() {
+    let mut rig = rig(&[(widget(A), false, &[])], &[]);
+    assert!(rig.driver.stage().registry().plugin(A).is_none());
+    rig.driver.enable(A, &*rig.timers).unwrap();
+    rig.pump();
+    assert!(rig.driver.manager().registry().get(A).unwrap().enabled);
+    assert!(rig.driver.stage().registry().plugin(A).is_some(), "loaded");
+
+    rig.driver.disable(A, &*rig.timers).unwrap();
+    rig.pump();
+    assert!(!rig.driver.manager().registry().get(A).unwrap().enabled);
+    assert!(rig.driver.stage().registry().plugin(A).is_none(), "gone");
+}
+
+#[test]
+fn disabling_the_visible_page_s_plugin_moves_the_panel_on() {
+    let mut rig = two_pages();
+    rig.expand();
+    let mut calls = rig.driver.disable(A, &*rig.timers).unwrap();
+    calls.extend(rig.pump());
+    let frame = states(&calls).pop().unwrap();
+    assert_eq!(frame.visible.page.as_deref(), Some(B), "{calls:?}");
+}
+
+#[test]
+fn enabling_or_disabling_a_plugin_that_is_not_installed_is_refused() {
+    let mut rig = rig(&[], &[]);
+    assert!(rig.driver.enable(A, &*rig.timers).is_err());
+    assert!(rig.driver.disable(A, &*rig.timers).is_err());
+}

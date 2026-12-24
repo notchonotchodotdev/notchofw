@@ -610,3 +610,245 @@ fn a_grant_that_cannot_be_stored_is_an_error_notice() {
         "{notice}"
     );
 }
+
+/// Waits until `path` holds text `found` accepts, and returns it.
+fn wait_for_file(path: &Path, found: impl Fn(&str) -> bool) -> String {
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let stored = std::fs::read_to_string(path).unwrap_or_default();
+        if found(&stored) {
+            return stored;
+        }
+        assert!(Instant::now() < deadline, "never stored: {stored}");
+        thread::sleep(Duration::from_millis(2));
+    }
+}
+
+/// Stores `PLUGIN` as installed and `enabled` or not.
+fn set_enabled(data: &Path, enabled: bool) {
+    FileKvStore::new(data.join("registry.json"))
+        .flush(&BTreeMap::from([(
+            PLUGIN.to_owned(),
+            json!({ "enabled": enabled, "granted": [] }),
+        )]))
+        .unwrap();
+}
+
+#[test]
+fn enabling_a_plugin_starts_it_and_disabling_stores_it_off() {
+    let dir = TempDir::new().unwrap();
+    install_hello(dir.path());
+    set_enabled(dir.path(), false);
+    let (core, host) = started(dir.path());
+    core.enable(PLUGIN.to_owned()).unwrap();
+    host.wait_for("the plugin's log", |c| c.contains("hello from"));
+    core.disable(PLUGIN.to_owned()).unwrap();
+    wait_for_file(&dir.path().join("registry.json"), |s| {
+        s.contains(r#""enabled":false"#)
+    });
+}
+
+#[test]
+fn enabling_a_plugin_that_is_not_installed_is_an_error_notice() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    core.enable(PLUGIN.to_owned()).unwrap();
+    let notice = host.wait_for("the notice", |c| c.starts_with("notice "));
+    assert!(
+        notice.contains("Error") && notice.contains("not enabled"),
+        "{notice}"
+    );
+    core.disable(PLUGIN.to_owned()).unwrap();
+    host.wait_for("the second notice", |c| c.contains("not disabled"));
+}
+
+#[test]
+fn a_setting_is_saved_and_reordering_is_the_priority_order_setting() {
+    let dir = TempDir::new().unwrap();
+    let (core, _) = started(dir.path());
+    core.set_setting("compactWidth".to_owned(), "60".to_owned())
+        .unwrap();
+    core.set_setting("priorityOrder".to_owned(), r#"["b", "a"]"#.to_owned())
+        .unwrap();
+    let stored = wait_for_file(&dir.path().join("settings.json"), |s| {
+        s.contains("priorityOrder")
+    });
+    let stored: Json = serde_json::from_str(&stored).unwrap();
+    assert_eq!(stored["compactWidth"], json!(60.0));
+    assert_eq!(stored["priorityOrder"], json!(["b", "a"]));
+}
+
+#[test]
+fn a_bad_setting_key_or_value_is_refused_at_once() {
+    let dir = TempDir::new().unwrap();
+    let (core, _) = started(dir.path());
+    for (key, value) in [
+        ("launchAtLogin", "true"),
+        ("compactWidth", "500"),
+        ("compactWidth", "not json"),
+    ] {
+        let refused = core.set_setting(key.to_owned(), value.to_owned());
+        assert!(
+            matches!(refused, Err(CoreError::InvalidCommand { .. })),
+            "{key} {value}: {refused:?}"
+        );
+    }
+}
+
+/// The manifest of a side-loaded plugin whose `onLoad` logs `build`.
+fn dev_manifest() -> String {
+    json!({
+        "schemaVersion": 1, "id": "com.example.dev", "name": "Dev", "version": "1.0.0",
+        "category": "widget", "presentation": "on-demand",
+        "engines": { "notcho": "^1.0.0" }, "permissions": []
+    })
+    .to_string()
+}
+
+fn dev_bundle(build: &str) -> String {
+    format!("export default {{ onLoad() {{ console.log('build {build}'); }} }};")
+}
+
+#[test]
+fn a_side_load_runs_reloads_and_unloads() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    core.side_load(dev_manifest(), dev_bundle("a"), None)
+        .unwrap();
+    host.wait_for("the first build", |c| c.contains("build a"));
+    core.reload(dev_manifest(), dev_bundle("b"), Some("{}".to_owned()))
+        .unwrap();
+    host.wait_for("the second build", |c| c.contains("build b"));
+    core.unload("com.example.dev".to_owned()).unwrap();
+    // Unloaded, so a second unload has nothing to stop.
+    core.unload("com.example.dev".to_owned()).unwrap();
+    let notice = host.wait_for("the notice", |c| c.starts_with("notice "));
+    assert!(
+        notice.contains("Error") && notice.contains("not unloaded"),
+        "{notice}"
+    );
+    assert!(
+        !dir.path().join("plugins").join("com.example.dev").exists(),
+        "nothing is installed"
+    );
+}
+
+#[test]
+fn a_side_load_with_an_invalid_manifest_is_refused_at_once() {
+    let dir = TempDir::new().unwrap();
+    let (core, _) = started(dir.path());
+    for manifest in ["not json", "{}"] {
+        let refused = core.side_load(manifest.to_owned(), dev_bundle("a"), None);
+        assert!(
+            matches!(refused, Err(CoreError::InvalidCommand { .. })),
+            "{refused:?}"
+        );
+        let refused = core.reload(manifest.to_owned(), dev_bundle("a"), None);
+        assert!(
+            matches!(refused, Err(CoreError::InvalidCommand { .. })),
+            "{refused:?}"
+        );
+    }
+}
+
+#[test]
+fn a_side_load_the_core_refuses_is_an_error_notice() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    // Not loaded, so there is nothing to reload.
+    core.reload(dev_manifest(), dev_bundle("a"), None).unwrap();
+    host.wait_for("the reload notice", |c| c.contains("not reloaded"));
+    core.side_load(dev_manifest(), dev_bundle("a"), None)
+        .unwrap();
+    core.side_load(dev_manifest(), dev_bundle("a"), None)
+        .unwrap();
+    host.wait_for("the side-load notice", |c| c.contains("not side-loaded"));
+}
+
+#[test]
+fn every_command_after_shutdown_is_refused() {
+    let dir = TempDir::new().unwrap();
+    let (core, _) = started(dir.path());
+    core.shutdown();
+    let plugin = || PLUGIN.to_owned();
+    for refused in [
+        core.enable(plugin()),
+        core.disable(plugin()),
+        core.set_setting("compactWidth".to_owned(), "60".to_owned()),
+        core.side_load(dev_manifest(), dev_bundle("a"), None),
+        core.reload(dev_manifest(), dev_bundle("a"), None),
+        core.unload(plugin()),
+    ] {
+        assert_eq!(refused, Err(CoreError::ShutDown));
+    }
+}
+
+#[test]
+fn a_full_inbox_never_refuses_a_command() {
+    let dir = TempDir::new().unwrap();
+    install_hello(dir.path());
+    set_enabled(dir.path(), false);
+    let host = Arc::new(Fake::default());
+    let (open, gate): (Sender<()>, Receiver<()>) = mpsc::channel();
+    *host.gate.lock().unwrap() = Some(gate);
+    let core = start(config(dir.path()), &host).unwrap();
+    core.send(displays_changed()).unwrap();
+    let focus = json!({ "type": "focus", "value": true }).to_string();
+    let full = (0..100_000).find(|_| core.send(focus.clone()).is_err());
+    assert!(full.is_some(), "the inbox filled up");
+    core.enable(PLUGIN.to_owned()).unwrap();
+    core.set_setting("compactWidth".to_owned(), "60".to_owned())
+        .unwrap();
+    drop(open);
+    host.wait_for("the plugin's log", |c| c.contains("hello from"));
+}
+
+#[test]
+fn a_command_queued_behind_a_crash_runs_on_the_rebuilt_core() {
+    let dir = TempDir::new().unwrap();
+    install_hello(dir.path());
+    set_enabled(dir.path(), false);
+    let host = Arc::new(Fake::default());
+    let (open, gate): (Sender<()>, Receiver<()>) = mpsc::channel();
+    *host.gate.lock().unwrap() = Some(gate);
+    *host.panics.lock().unwrap() = 1;
+    let core = start(config(dir.path()), &host).unwrap();
+    // The actor waits in the presenter, which then panics: the enable is queued behind the crash.
+    core.send(displays_changed()).unwrap();
+    core.enable(PLUGIN.to_owned()).unwrap();
+    drop(open);
+    host.wait_for("the crash notice", |c| c.contains("crashed and restarted"));
+    host.wait_for("the plugin's log", |c| c.contains("hello from"));
+}
+
+#[test]
+fn an_install_prompt_answered_after_a_crash_installs_nothing() {
+    let dir = TempDir::new().unwrap();
+    let host = Arc::new(Fake::default());
+    let core = start(config(dir.path()), &host).unwrap();
+    core.install(package_file(dir.path())).unwrap();
+    let prompt = host.wait_for("the prompt", |c| c.starts_with("prompt "));
+    let request = prompt
+        .split("id: ")
+        .nth(1)
+        .and_then(|rest| rest.split([',', ' ']).next())
+        .unwrap()
+        .to_owned();
+    // The core crashes with the prompt open; the rebuilt core has no install waiting.
+    *host.panics.lock().unwrap() = 1;
+    core.send(displays_changed()).unwrap();
+    host.wait_for("the crash notice", |c| c.contains("crashed and restarted"));
+    let decision = json!({ "type": "permissionDecision", "value": {
+        "requestId": request.parse::<u64>().unwrap(), "granted": ["storage"] } });
+    core.send(decision.to_string()).unwrap();
+    host.wait_for("the refusal in the log", |c| {
+        c.contains("install not completed")
+    });
+    assert!(
+        !dir.path()
+            .join("plugins")
+            .join("com.example.packaged")
+            .exists(),
+        "nothing was installed"
+    );
+}

@@ -218,8 +218,8 @@ impl Setting {
         }
     }
 
-    /// The stored setting `key` holding `value`, checked.
-    fn from_json(key: &str, value: &Value) -> Result<Self, String> {
+    /// The setting `key` holding `value`, checked: as stored, or as a host sends a change.
+    pub fn parse(key: &str, value: &Value) -> Result<Self, String> {
         let setting = match key {
             "display" => Self::Display(display(value)?),
             "hotkey" => Self::Hotkey(hotkey(value)?),
@@ -227,9 +227,13 @@ impl Setting {
             "hideInFullScreen" => Self::HideInFullScreen(value.as_bool().ok_or("not a boolean")?),
             "hideFromSharing" => Self::HideFromSharing(value.as_bool().ok_or("not a boolean")?),
             "priorityOrder" => Self::PriorityOrder(strings(value)?),
-            _ => {
+            "appearance" => {
                 Self::Appearance(serde_json::from_value(value.clone()).map_err(|e| e.to_string())?)
             }
+            "developerConnection" => {
+                Self::DeveloperConnection(value.as_bool().ok_or("not a boolean")?)
+            }
+            _ => return Err(format!("no setting is called {key:?}")),
         };
         setting.check()?;
         Ok(setting)
@@ -333,7 +337,7 @@ impl SettingsService {
             let Some(value) = document.get(key) else {
                 continue;
             };
-            match Setting::from_json(key, value) {
+            match Setting::parse(key, value) {
                 Ok(setting) => {
                     current.apply(&setting);
                 }

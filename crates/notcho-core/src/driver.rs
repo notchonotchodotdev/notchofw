@@ -320,6 +320,28 @@ impl Driver {
         self.manager.install(file, &self.permissions, now, timers)
     }
 
+    /// Enables `plugin` and starts it, or re-enables it after crashes; see [`Manager::enable`].
+    pub fn enable(
+        &mut self,
+        plugin: &str,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<HostCall>, ManagerError> {
+        let effects = self.manager.enable(plugin, &mut self.permissions, timers)?;
+        Ok(self.carry_out(effects, timers))
+    }
+
+    /// Disables `plugin` and stops it; it leaves the stage once stopped.
+    pub fn disable(
+        &mut self,
+        plugin: &str,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<HostCall>, ManagerError> {
+        let effects = self
+            .manager
+            .disable(plugin, &mut self.permissions, timers)?;
+        Ok(self.carry_out(effects, timers))
+    }
+
     /// Applies a setting the user changed (NOT-145): it is checked and saved, and what the
     /// notch shows follows at once. The compact width, appearance and full-screen hiding are read
     /// as they are used; the priority order and display choice are kept, so they are applied here.

@@ -491,3 +491,72 @@ fn a_failed_save_is_shown_and_the_change_still_applies() {
     assert_eq!(notices[0].severity, Severity::Error);
     assert!(notices[0].message.contains("disk full"), "{notices:?}");
 }
+
+// ---- Parsing a change, as hosts send it (NOT-253) ----------------------------------------------
+
+#[test]
+fn every_setting_parses_from_its_key_and_json() {
+    let parsed = [
+        (
+            "display",
+            json!("all"),
+            Setting::Display(DisplayChoice::All),
+        ),
+        (
+            "hotkey",
+            json!({ "key": "k", "modifiers": ["command"] }),
+            Setting::Hotkey(hotkey("K", &[Modifier::Command])),
+        ),
+        ("compactWidth", json!(60), Setting::CompactWidth(60.0)),
+        (
+            "hideInFullScreen",
+            json!(false),
+            Setting::HideInFullScreen(false),
+        ),
+        (
+            "hideFromSharing",
+            json!(true),
+            Setting::HideFromSharing(true),
+        ),
+        (
+            "priorityOrder",
+            json!(["b", "a"]),
+            Setting::PriorityOrder(ids(&["b", "a"])),
+        ),
+        (
+            "appearance",
+            json!({ "position": "left" }),
+            Setting::Appearance(appearance(json!({ "position": "left" }))),
+        ),
+        (
+            "developerConnection",
+            json!(true),
+            Setting::DeveloperConnection(true),
+        ),
+    ];
+    for (key, value, setting) in parsed {
+        assert_eq!(Setting::parse(key, &value), Ok(setting), "{key}");
+    }
+}
+
+#[test]
+fn an_unknown_key_or_a_wrong_or_out_of_range_value_is_refused() {
+    for (key, value) in [
+        ("launchAtLogin", json!(true)),
+        ("display", json!(3)),
+        ("hotkey", json!({ "key": "K", "modifiers": [] })),
+        ("compactWidth", json!(200)),
+        ("compactWidth", json!("wide")),
+        ("hideInFullScreen", json!(1)),
+        ("hideFromSharing", json!(null)),
+        ("priorityOrder", json!(["a", "a"])),
+        ("priorityOrder", json!([1])),
+        ("appearance", json!(7)),
+        ("developerConnection", json!("on")),
+    ] {
+        let refused = Setting::parse(key, &value);
+        assert!(refused.is_err(), "{key} {value}: {refused:?}");
+    }
+    let unknown = Setting::parse("launchAtLogin", &json!(true)).unwrap_err();
+    assert!(unknown.contains("launchAtLogin"), "{unknown}");
+}

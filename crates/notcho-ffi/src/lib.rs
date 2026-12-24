@@ -4,8 +4,9 @@
 //!
 //! No panic may cross into Swift: the generated bindings `try!` any method that doesn't return a
 //! `Result`, killing the app. So every exported method only checks its input and enqueues, and
-//! whatever can fail returns a [`CoreError`]. The host's commands (install, uninstall, grant) run
-//! on the core's logic in turn with its events; one that fails there is an error notice.
+//! whatever can fail returns a [`CoreError`]. The host's commands (install, uninstall, enable,
+//! disable, grant, settings, dev side-loads) run on the core's logic in turn with its events; one
+//! that fails there is an error notice.
 #![cfg(not(loom))]
 
 uniffi::setup_scaffolding!();
@@ -24,8 +25,11 @@ use std::sync::Arc;
 use notcho_core::actor::{self, Rejected};
 use notcho_core::driver::Driver;
 use notcho_core::host::{HostCall, HostNotice};
+use notcho_core::installer::Code;
+use notcho_core::services::settings::Setting;
 use notcho_network::PluginClients;
 use notcho_protocol::bridge::BRIDGE_ABI;
+use notcho_protocol::manifest::Manifest;
 use notcho_protocol::permission::Permission;
 use notcho_protocol::wire::{self, PROTOCOL_VERSIONS};
 
@@ -201,10 +205,98 @@ impl Core {
         })?)
     }
 
+    /// Enables `plugin` and starts it, or re-enables it after crashes (spec §12.3, §15.6).
+    pub fn enable(&self, plugin: String) -> Result<(), CoreError> {
+        Ok(self.0.run(move |driver, timers| {
+            driver
+                .enable(&plugin, timers)
+                .unwrap_or_else(|e| failed(Some(plugin.clone()), &format!("not enabled: {e}")))
+        })?)
+    }
+
+    /// Disables `plugin` and stops it.
+    pub fn disable(&self, plugin: String) -> Result<(), CoreError> {
+        Ok(self.0.run(move |driver, timers| {
+            driver
+                .disable(&plugin, timers)
+                .unwrap_or_else(|e| failed(Some(plugin.clone()), &format!("not disabled: {e}")))
+        })?)
+    }
+
+    /// Changes the setting `key` to `value`, JSON as the settings file stores it (spec §15.6);
+    /// it is saved and applied at once. Reordering plugins sets `priorityOrder`.
+    pub fn set_setting(&self, key: String, value: String) -> Result<(), CoreError> {
+        let invalid = |e: &dyn fmt::Display| CoreError::InvalidCommand {
+            message: format!("{key}: {e}"),
+        };
+        let value = serde_json::from_str(&value).map_err(|e| invalid(&e))?;
+        let setting = Setting::parse(&key, &value).map_err(|e| invalid(&e))?;
+        // `parse` ran the checks `set` would refuse it for.
+        Ok(self
+            .0
+            .run(move |driver, timers| driver.set(setting, timers).unwrap_or_default())?)
+    }
+
+    /// Runs a plugin in developer mode without installing it (spec §13.4): `manifest` is its
+    /// `notcho.json` text, `bundle` its code, as `notcho dev --app` streams them.
+    pub fn side_load(
+        &self,
+        manifest: String,
+        bundle: String,
+        source_map: Option<String>,
+    ) -> Result<(), CoreError> {
+        let code = dev_code(manifest, bundle, source_map)?;
+        Ok(self.0.run(move |driver, timers| {
+            driver
+                .side_load(code, timers)
+                .unwrap_or_else(|e| failed(None, &format!("not side-loaded: {e}")))
+        })?)
+    }
+
+    /// Hot-reloads a side-loaded plugin with new code; see [`Self::side_load`].
+    pub fn reload(
+        &self,
+        manifest: String,
+        bundle: String,
+        source_map: Option<String>,
+    ) -> Result<(), CoreError> {
+        let code = dev_code(manifest, bundle, source_map)?;
+        Ok(self.0.run(move |driver, timers| {
+            driver
+                .reload(code, timers)
+                .unwrap_or_else(|e| failed(None, &format!("not reloaded: {e}")))
+        })?)
+    }
+
+    /// Stops a side-loaded plugin; an enabled install of its id starts again.
+    pub fn unload(&self, plugin: String) -> Result<(), CoreError> {
+        Ok(self.0.run(move |driver, timers| {
+            driver
+                .unload(&plugin, timers)
+                .unwrap_or_else(|e| failed(Some(plugin.clone()), &format!("not unloaded: {e}")))
+        })?)
+    }
+
     /// Stops taking events; the core handles those queued, then stops. Returns at once.
     pub fn shutdown(&self) {
         self.0.shutdown();
     }
+}
+
+/// A side-load's code, its manifest checked here so a bad one is refused at once.
+fn dev_code(
+    manifest: String,
+    bundle: String,
+    source_map: Option<String>,
+) -> Result<Code, CoreError> {
+    Manifest::parse(&manifest).map_err(|e| CoreError::InvalidCommand {
+        message: format!("the manifest: {e}"),
+    })?;
+    Ok(Code {
+        manifest,
+        bundle,
+        source_map,
+    })
 }
 
 /// The error notice of a command that failed on the core.
