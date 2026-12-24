@@ -8,6 +8,8 @@ const SUPPORT = ["Library", "Application Support", BUNDLE_ID, "developer.json"];
 export const DEVELOPER_FILES: readonly (readonly string[])[] = [["Library", "Containers", BUNDLE_ID, "Data", ...SUPPORT], SUPPORT];
 export const RESTART = "turn the developer connection off and on in Notcho.app";
 export const NOT_RUNNING = "Notcho.app isn't running, or its developer connection is off (Settings → Developer)";
+export const BUSY =
+  "Notcho.app has too many developer sessions open (8 at most): quit another notcho dev --app, or disconnect one in Settings → Developer";
 /** How long a load may wait for its answer: the session's first waits for the user to allow it (§13.4), unlike §14.2's 5 s. */
 export const ANSWER_MS = 5 * 60_000;
 /** The most bytes of JSON a message to the app may be (§14.2); checked before sending, so the user hears the size rather than the app's `too-large`. */
@@ -41,12 +43,17 @@ export async function connectApp(ports: Ports): Promise<AppLink | undefined> {
   if (file === undefined) return fail(NOT_RUNNING);
   const connection = readConnection(ports.readText(file));
   if (connection === undefined) return fail(`${file} isn't a developer connection file: ${RESTART}`);
-  const { port, token } = connection;
-  const socket = await ports.connect(`ws://127.0.0.1:${port}/developer?token=${encodeURIComponent(token)}`);
-  // The socket API hides the status, so a listening port means the app answered 401: the token is stale.
-  if (socket === undefined)
-    return fail((await ports.listening(port)) ? `Notcho.app refused the token in ${file}: it's stale; ${RESTART}` : NOT_RUNNING);
+  const url = `ws://127.0.0.1:${connection.port}/developer?token=${encodeURIComponent(connection.token)}`;
+  const socket = await ports.connect(url);
+  if (socket === undefined) return fail(turnedAway(await ports.upgradeStatus(url), file));
   return new AppLink(socket, ports);
+}
+
+/** Why the app turned a socket away, by the status it answers the same request with (§13.4): 503 past its 8 sessions, else the token. */
+function turnedAway(status: number | undefined, file: string): string {
+  if (status === undefined) return NOT_RUNNING;
+  if (status === 503) return BUSY;
+  return `Notcho.app refused the token in ${file}: it's stale; ${RESTART}`;
 }
 
 /** One session with Notcho.app: `dev.load`s out, their answers and the session's close in (§13.4, §14.2). */

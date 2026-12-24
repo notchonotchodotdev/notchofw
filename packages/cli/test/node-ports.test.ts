@@ -262,6 +262,40 @@ describe("node ports", () => {
     expect(await ports.connect(`ws://127.0.0.1:${port}/developer?token=stale`)).toBeUndefined();
   });
 
+  it("reads the status a WebSocket upgrade is answered with, or none when nothing answers in time", async () => {
+    const requests: string[] = [];
+    const sockets: NetSocket[] = [];
+    const serve = async (answer: (socket: NetSocket) => void) => {
+      const server = createServer((socket) => {
+        sockets.push(socket);
+        socket.once("data", (head) => {
+          requests.push(String(head));
+          answer(socket);
+        });
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      return { server, port: (server.address() as { port: number }).port };
+    };
+    const ports = createNodePorts("1.0.0");
+    const busy = await serve((socket) => socket.end("HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\n\r\n"));
+    expect(await ports.upgradeStatus(`ws://127.0.0.1:${busy.port}/developer?token=a%2Bb`)).toBe(503);
+    expect(requests[0]).toMatch(new RegExp(`^GET /developer\\?token=a%2Bb HTTP/1.1\r\nHost: 127.0.0.1:${busy.port}\r\n`));
+    expect(requests[0]).toMatch(
+      /\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: [A-Za-z0-9+/]{22}==\r\n\r\n$/,
+    );
+    const open = await serve((socket) => socket.write("HTTP/1.1 101 Switching Protocols\r\n\r\n"));
+    expect(await ports.upgradeStatus(`ws://127.0.0.1:${open.port}/`)).toBe(101);
+    // Not HTTP, even with a status line further on.
+    const other = await serve((socket) => socket.end("SSH-2.0-OpenSSH HTTP/1.1 200 OK\r\n"));
+    expect(await ports.upgradeStatus(`ws://127.0.0.1:${other.port}/`)).toBeUndefined();
+    const silent = await serve(() => {});
+    expect(await ports.upgradeStatus(`ws://127.0.0.1:${silent.port}/`)).toBeUndefined();
+    // Drops the sockets left open, the 101 one and the silent one.
+    for (const socket of sockets) socket.destroy();
+    await Promise.all([busy, open, other, silent].map(({ server }) => new Promise((resolve) => server.close(resolve))));
+    expect(await ports.upgradeStatus(`ws://127.0.0.1:${busy.port}/`)).toBeUndefined();
+  }, 30_000);
+
   it("fires a timer once unless it is cancelled", () => {
     vi.useFakeTimers();
     try {

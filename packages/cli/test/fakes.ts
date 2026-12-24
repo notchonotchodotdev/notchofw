@@ -95,6 +95,8 @@ export function fakePorts(
     listening?: number[];
     /** Whether a WebSocket to `url` opens; the default opens every one. */
     connect?: (url: string) => boolean;
+    /** The status an upgrade to `url` is answered with; the default answers none. */
+    upgradeStatus?: (url: string) => number | undefined;
   } = {},
 ) {
   const execs: Run[] = [];
@@ -164,6 +166,7 @@ export function fakePorts(
       return () => void watchers.delete(dir);
     },
     listening: async (port) => (init.listening ?? []).includes(port),
+    upgradeStatus: async (url) => init.upgradeStatus?.(url),
     async connect(url) {
       if (init.connect?.(url) === false) return undefined;
       const socket = new FakeSocket(url);

@@ -1,4 +1,5 @@
 import { spawn } from "node:child_process";
+import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
 import * as module from "node:module";
@@ -11,6 +12,9 @@ import { createInterface } from "node:readline";
 import * as url from "node:url";
 import { pathToFileURL } from "node:url";
 import type { EntryKind, Ports, Process, RunResult } from "./ports.ts";
+
+/** How long `upgradeStatus` waits for an answer, so a program that never answers doesn't hang the CLI. */
+const UPGRADE_STATUS_MS = 2000;
 
 /** Real Ports backed by the process, Node's fs and child_process (Bun implements all three). */
 export function createNodePorts(version: string): Ports {
@@ -46,6 +50,26 @@ export function createNodePorts(version: string): Ports {
           resolve(true);
         });
         socket.once("error", () => resolve(false));
+      }),
+    upgradeStatus: (url) =>
+      new Promise((resolve) => {
+        const { hostname, port, pathname, search } = new URL(url);
+        const socket = createConnection({ host: hostname, port: Number(port) });
+        socket.setTimeout(UPGRADE_STATUS_MS, () => socket.destroy());
+        socket.once("connect", () =>
+          socket.write(
+            `GET ${pathname}${search} HTTP/1.1\r\nHost: ${hostname}:${port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n` +
+              `Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: ${randomBytes(16).toString("base64")}\r\n\r\n`,
+          ),
+        );
+        // The status line comes first; whatever follows isn't needed.
+        socket.once("data", (chunk) => {
+          const status = /^HTTP\/1\.[01] (\d{3}) /.exec(chunk.toString("latin1"))?.[1];
+          resolve(status === undefined ? undefined : Number(status));
+          socket.destroy();
+        });
+        socket.on("error", () => {});
+        socket.once("close", () => resolve(undefined));
       }),
     connect: (url) =>
       new Promise((resolve) => {

@@ -13,6 +13,8 @@ function app(
   init: {
     files?: Record<string, string>;
     listening?: number[];
+    /** The status the app answers an upgrade with when it turns the socket away. */
+    status?: number;
     platform?: NodeJS.Platform;
     opens?: boolean;
     home?: string | undefined;
@@ -24,6 +26,7 @@ function app(
     files: init.files ?? { [containerFile]: connection(4321) },
     listening: init.listening ?? [],
     connect: () => init.opens ?? true,
+    ...("status" in init && { upgradeStatus: () => init.status }),
   });
 }
 
@@ -85,11 +88,19 @@ describe("notcho dev --app's link to Notcho.app (spec §13.4)", () => {
     expect(fake.sockets).toEqual([]);
   });
 
-  it("calls a token the app rejects stale, and a port nothing listens on the app not running", async () => {
-    const stale = app({ opens: false, listening: [4321] });
-    expect(await connectApp(stale.ports)).toBeUndefined();
-    expect(stale.err).toEqual([
-      `notcho dev: Notcho.app refused the token in ${containerFile}: it's stale; turn the developer connection off and on in Notcho.app`,
+  it("calls a token the app rejects stale, a full app busy, and a port nothing listens on the app not running", async () => {
+    for (const status of [401, 404]) {
+      const stale = app({ opens: false, status });
+      expect(await connectApp(stale.ports)).toBeUndefined();
+      expect(stale.err).toEqual([
+        `notcho dev: Notcho.app refused the token in ${containerFile}: it's stale; turn the developer connection off and on in Notcho.app`,
+      ]);
+    }
+
+    const busy = app({ opens: false, status: 503 });
+    expect(await connectApp(busy.ports)).toBeUndefined();
+    expect(busy.err).toEqual([
+      "notcho dev: Notcho.app has too many developer sessions open (8 at most): quit another notcho dev --app, or disconnect one in Settings → Developer",
     ]);
 
     const gone = app({ opens: false });

@@ -41,6 +41,10 @@ pub const FILE: &str = "developer.json";
 /// The connections served at once, each on its own thread; more are answered 503.
 pub const MAX_CONNECTIONS: usize = 8;
 
+/// How long the accept thread waits for the head of a connection past `MAX_CONNECTIONS` before
+/// answering it 503: a client sends it at once, and nothing else is accepted meanwhile.
+const BUSY_HEAD: Duration = Duration::from_millis(250);
+
 /// How long a socket closed for an oversized message is read and dropped for, so the peer gets the
 /// close frame rather than a reset.
 const DRAIN: Duration = Duration::from_secs(1);
@@ -228,7 +232,7 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>) {
     while !shared.stopped.load(Ordering::SeqCst) {
         match listener.accept() {
             Ok((mut stream, _)) if shared.connections.load(Ordering::SeqCst) >= MAX_CONNECTIONS => {
-                _ = respond(&mut stream, "503 Service Unavailable", "text/plain", &[]);
+                _ = busy(&mut stream);
             }
             Ok((stream, _)) => {
                 shared.connections.fetch_add(1, Ordering::SeqCst);
@@ -241,6 +245,14 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>) {
             Err(_) => thread::sleep(POLL),
         }
     }
+}
+
+/// Answers 503 once the request head is read, or `BUSY_HEAD` runs out: a socket closed with
+/// unread bytes is reset, and a client reads a reset as a refusal of its token.
+fn busy(stream: &mut TcpStream) -> io::Result<()> {
+    stream.set_nonblocking(false)?;
+    _ = read_head(stream, BUSY_HEAD);
+    respond(stream, "503 Service Unavailable", "text/plain", &[])
 }
 
 /// Serves one connection; any I/O failure just drops it.

@@ -61,6 +61,8 @@ export interface Ports {
   listening(port: number): Promise<boolean>;
   /** Opens a WebSocket to `url` (no `Origin` header); undefined when it couldn't, whether refused or rejected. */
   connect(url: string): Promise<Socket | undefined>;
+  /** The HTTP status a WebSocket upgrade request to `url` is answered with (101 when it would open; the socket is closed at once), which `connect` hides; undefined when nothing answers HTTP within 2 s. */
+  upgradeStatus(url: string): Promise<number | undefined>;
   /** Calls `fire` once after `ms` milliseconds; returns a function that cancels it. */
   after(ms: number, fire: () => void): () => void;
   /** Reads the lib files (`lib.es5.d.ts`, …) of the TypeScript installed for `project`; undefined when there is none. */

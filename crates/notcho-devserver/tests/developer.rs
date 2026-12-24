@@ -367,12 +367,36 @@ fn a_developer_socket_past_the_connection_limit_is_turned_away() {
         running.port(),
         running.token()
     );
-    // Answered 503 without reading the request, so the answer may come as a reset instead.
-    match tungstenite::connect(url.as_str()) {
-        Err(tungstenite::Error::Http(response)) => assert_eq!(response.status(), 503),
-        Err(tungstenite::Error::Io(_)) => {}
-        other => panic!("let in: {other:?}"),
+    // The request is read before the 503, so the client reads the answer rather than a reset.
+    for _ in 0..5 {
+        match tungstenite::connect(url.as_str()) {
+            Err(tungstenite::Error::Http(response)) => assert_eq!(response.status(), 503),
+            other => panic!("not answered 503: {other:?}"),
+        }
     }
+    // Nothing is answered before the request comes, so none of it is left unread.
+    let mut slow = TcpStream::connect(running.listener.address()).unwrap();
+    slow.set_read_timeout(Some(Duration::from_millis(20)))
+        .unwrap();
+    assert!(
+        slow.read(&mut [0u8; 64]).is_err(),
+        "answered before the request"
+    );
+    let host = format!("Host: 127.0.0.1:{}\r\n", running.port());
+    let request = format!(
+        "GET /developer?token={} HTTP/1.1\r\n{host}Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n\r\n",
+        running.token()
+    );
+    slow.write_all(request.as_bytes()).unwrap();
+    slow.set_read_timeout(Some(WAIT)).unwrap();
+    let mut answer = String::new();
+    slow.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+    // One that sends nothing is answered once the short wait for its head runs out.
+    let mut silent = TcpStream::connect(running.listener.address()).unwrap();
+    let mut answer = String::new();
+    silent.read_to_string(&mut answer).unwrap();
+    assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
     running.none();
     open.pop();
     let deadline = Instant::now() + WAIT;
