@@ -563,8 +563,8 @@ fn with_nothing_set_every_field_takes_the_built_in_default() {
         appearance(&none, &none, 200.0),
         NotchAppearance {
             corner_radius: Some(CornerRadius {
-                compact: Some(corners(Some(0.0), Some(14.0))),
-                expanded: Some(corners(Some(0.0), Some(32.0))),
+                compact: Some(corners(Some(8.0), Some(14.0))),
+                expanded: Some(corners(Some(14.0), Some(32.0))),
             }),
             position: Some(NotchPosition::Center),
             offset: Some(Offset { x: 0.0 }),
@@ -606,7 +606,7 @@ fn the_plugin_beats_the_user_who_beats_the_default_field_by_field() {
         spring: Some(Spring::new(0.5, 0.9)),
     };
     let look = appearance(&plugin, &user, 200.0);
-    assert_eq!(resolved_radii(&look), ((4.0, 10.0), (0.0, 20.0)));
+    assert_eq!(resolved_radii(&look), ((4.0, 10.0), (14.0, 20.0)));
     assert_eq!(look.position, Some(NotchPosition::Left));
     assert_eq!(look.offset, Some(Offset { x: 12.0 }));
     assert_eq!(look.background, Some(Color::parse("blue").unwrap()));
@@ -650,7 +650,7 @@ fn compact_radii_are_clamped_to_0_to_40() {
     }
     let nan = radii(Some(corners(Some(f64::NAN), Some(f64::NAN))), None);
     let (compact, _) = resolved_radii(&appearance(&nan, &none, 200.0));
-    assert_eq!(compact, (0.0, 14.0), "not a number takes the default");
+    assert_eq!(compact, (8.0, 14.0), "not a number takes the default");
 }
 
 #[test]
@@ -671,9 +671,11 @@ fn expanded_radii_are_clamped_to_0_to_60_and_half_the_panel_height() {
     );
     assert_eq!(expanded(51.0, 100.0), (50.0, 50.0));
     assert_eq!(expanded(60.0, 60.0), (30.0, 30.0));
-    assert_eq!(expanded(f64::NAN, 200.0), (0.0, 32.0));
+    assert_eq!(expanded(f64::NAN, 200.0), (14.0, 32.0));
     let default = resolved_radii(&appearance(&none, &none, 60.0)).1;
-    assert_eq!(default, (0.0, 30.0), "the default bottom 32 is cut too");
+    assert_eq!(default, (14.0, 30.0), "the default bottom 32 is cut too");
+    let default = resolved_radii(&appearance(&none, &none, 20.0)).1;
+    assert_eq!(default, (10.0, 10.0), "the default top 14 is cut too");
     assert_eq!(
         expanded(60.0, f64::NAN),
         (60.0, 60.0),
@@ -721,5 +723,5 @@ fn an_offset_that_is_not_a_number_resolves_to_none() {
 fn an_expanded_radius_that_is_not_a_number_takes_the_default_cut_to_half_the_height() {
     let set = radii(None, Some(corners(None, Some(f64::NAN))));
     let look = appearance(&set, &NotchAppearance::default(), 60.0);
-    assert_eq!(resolved_radii(&look).1, (0.0, 30.0));
+    assert_eq!(resolved_radii(&look).1, (14.0, 30.0));
 }

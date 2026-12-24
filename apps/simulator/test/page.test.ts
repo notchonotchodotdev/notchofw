@@ -73,7 +73,7 @@ describe("Page", () => {
     const svg = notch()?.querySelector("svg");
     expect(svg?.namespaceURI).toBe("http://www.w3.org/2000/svg");
     expect([svg?.getAttribute("width"), svg?.getAttribute("height")]).toEqual(["188", "32"]);
-    expect(svg?.querySelector("path")?.getAttribute("d")).toMatch(/^M 0 0 Q 0 0 0 0 L 0 18/);
+    expect(svg?.querySelector("path")?.getAttribute("d")).toMatch(/^M -8 0 Q 0 0 0 8 L 0 18/);
   });
 
   it("springs to a new shape over animation frames", () => {

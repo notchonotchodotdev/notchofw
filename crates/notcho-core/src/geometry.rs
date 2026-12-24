@@ -23,9 +23,9 @@ const MAX_COMPACT: f64 = 120.0;
 const MIN_EXPANDED: (f64, f64) = (200.0, 60.0);
 const MAX_EXPANDED: (f64, f64) = (640.0, 360.0);
 
-/// The default `(top, bottom)` corner radii.
-const COMPACT_RADII: (f64, f64) = (0.0, 14.0);
-const EXPANDED_RADII: (f64, f64) = (0.0, 32.0);
+/// The default `(top, bottom)` corner radii: concave shoulders at the top (spec §9.1).
+const COMPACT_RADII: (f64, f64) = (8.0, 14.0);
+const EXPANDED_RADII: (f64, f64) = (14.0, 32.0);
 const MAX_COMPACT_RADIUS: f64 = 40.0;
 const MAX_EXPANDED_RADIUS: f64 = 60.0;
 const MAX_BORDER: f64 = 4.0;

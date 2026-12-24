@@ -22,13 +22,13 @@ describe("shapeOf", () => {
     }
   });
 
-  it("falls back to the host defaults: top 0, bottom 14 compact and 32 expanded", () => {
-    expect(shapeOf(state(1))).toMatchObject({ top: 0, bottom: 14 });
+  it("falls back to the host defaults: concave tops 8 and 14, bottoms 14 and 32", () => {
+    expect(shapeOf(state(1))).toMatchObject({ top: 8, bottom: 14 });
     const expanded = {
       ...state(1),
       state: { type: "expanded", value: { openedBy: { type: "click" }, focused: false } },
     } as unknown as Parameters<typeof shapeOf>[0];
-    expect(shapeOf(expanded)).toMatchObject({ top: 0, bottom: 32 });
+    expect(shapeOf(expanded)).toMatchObject({ top: 14, bottom: 32 });
   });
 });
 

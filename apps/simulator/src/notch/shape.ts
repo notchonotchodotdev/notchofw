@@ -11,8 +11,8 @@ export interface Shape {
   bottom: number;
 }
 
-/** The host defaults (§9.1), for an appearance that leaves a radius out. */
-const DEFAULTS = { compact: { top: 0, bottom: 14 }, expanded: { top: 0, bottom: 32 } };
+/** The host defaults (§9.1), for an appearance that leaves a radius out: concave shoulders at the top. */
+const DEFAULTS = { compact: { top: 8, bottom: 14 }, expanded: { top: 14, bottom: 32 } };
 
 /** The shape a state frame asks for: the expanded corners from expanding to expanded, else the compact ones. */
 export function shapeOf({ frame, state, appearance }: StateFrame): Shape {
