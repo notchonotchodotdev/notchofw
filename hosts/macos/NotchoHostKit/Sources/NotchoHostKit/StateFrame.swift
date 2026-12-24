@@ -16,6 +16,10 @@ public struct StateFrame: Sendable, Equatable {
 
     public let display: String
     public let phase: Phase
+    /// Opening or open: the panel then takes the expanded radii and casts the shadow.
+    public var isOpen: Bool { phase == .expanding || phase == .expanded }
+    /// Open with the keyboard: opened by the hotkey or a click (spec §15.2).
+    public let focused: Bool
     /// The shape's body in the core's top-left global space.
     public let frame: CGRect
     public let compact: Corners
@@ -32,6 +36,7 @@ public struct StateFrame: Sendable, Equatable {
         let look = wire.appearance
         display = wire.display
         phase = wire.state.type
+        focused = wire.state.value?.focused ?? false
         frame = CGRect(x: wire.frame.x, y: wire.frame.y, width: wire.frame.width, height: wire.frame.height)
         compact = look.cornerRadius.compact
         expanded = look.cornerRadius.expanded
@@ -50,21 +55,20 @@ public struct StateFrame: Sendable, Equatable {
     /// shape display-local; `nil` while hidden. Opening and open, the panel takes the expanded
     /// radii and casts the shadow.
     public func look(on bounds: CGRect) -> NotchLook? {
-        let open: Bool
-        switch phase {
-        case .hidden: return nil
-        case .idle, .peek, .collapsing: open = false
-        case .expanding, .expanded: open = true
-        }
-        let corners = open ? expanded : compact
+        guard phase != .hidden else { return nil }
+        let corners = isOpen ? expanded : compact
         let local = frame.offsetBy(dx: -bounds.minX, dy: -bounds.minY)
         return NotchLook(
             shape: NotchShape(frame: local, top: corners.top, bottom: corners.bottom), background: background, border: border,
-            shadow: open ? shadow : nil, motion: motion)
+            shadow: isOpen ? shadow : nil, motion: motion)
     }
 
     private struct Wire: Decodable {
-        struct State: Decodable { let type: Phase }
+        struct State: Decodable {
+            struct Opened: Decodable { let focused: Bool }
+            let type: Phase
+            let value: Opened?
+        }
         struct Rect: Decodable { let x, y, width, height: CGFloat }
         struct Spring: Decodable { let response, dampingFraction: Double }
         struct Animation: Decodable {

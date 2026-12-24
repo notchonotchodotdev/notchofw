@@ -6,6 +6,34 @@ public enum HostKey: Sendable, Equatable {
     case function(UInt8)
 }
 
+extension HostKey {
+    /// A key press, by its virtual key code and the characters it typed; `nil` for a key the core
+    /// doesn't know (up and down, delete, a dead key), which stays with the view.
+    public init?(keyCode: UInt16, characters: String?) {
+        switch Int(keyCode) {
+        case 0x35: self = .escape
+        case 0x24, 0x4C: self = .return  // Return, and Enter on the keypad
+        case 0x30: self = .tab
+        case 0x7B: self = .left
+        case 0x7C: self = .right
+        default:
+            if let n = Hotkey.functionKeyCodes.firstIndex(of: UInt32(keyCode)) {
+                self = .function(UInt8(n + 1))
+                return
+            }
+            // AppKit types function keys as private-use characters, and some keys as control ones.
+            guard let typed = characters?.first, let scalar = typed.unicodeScalars.first,
+                !scalar.properties.generalCategory.isControlOrPrivate
+            else { return nil }
+            self = .character(typed)
+        }
+    }
+}
+
+extension Unicode.GeneralCategory {
+    fileprivate var isControlOrPrivate: Bool { self == .control || self == .privateUse }
+}
+
 /// What the panel adapter does about key status.
 public enum KeyAction: Sendable, Equatable {
     case becomeKey

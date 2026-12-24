@@ -45,15 +45,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         mouse.screens = Screen.connected
         let panels = NotchPanels(
             screens: { Screen.connected }, host: windows, shapeChanged: { mouse.shapeChanged(display: $0, to: $1) })
+        let keyboard = Keyboard(panels: windows) { link.send($0) }
+        windows.keyDown = { keyboard.pressed($1, modifiers: $2, display: $0) }
+        windows.resignedKey = { keyboard.resignedKey(display: $0) }
         let core = try Core(
             config: CoreConfig(dataDir: try dataDir(), hostVersion: hostVersion, display: json(first)),
-            presenter: PresenterPort(log: log) { panels.present($0) },
+            presenter: PresenterPort(log: log) {
+                panels.present($0)
+                keyboard.present($0)
+            },
             clipboard: ClipboardPort(core: link, pasteboard: SystemPasteboard()),
             urls: UrlOpenerPort(opener: Workspace()),
             prompter: PrompterPort(core: link, sheets: AlertSheets()),
             notifier: NotifierPort(center: UserNotices()),
             logger: log)
         link.connect(core)
+        observeAppearance { link.send($0) }
         let system = SystemMonitor(readings: SystemReader(), ownPID: getpid()) { link.send($0) }
         observeSystem(system, panels: panels, mouse: mouse)
         monitorMouse(mouse)

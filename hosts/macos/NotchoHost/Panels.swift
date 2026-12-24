@@ -3,11 +3,15 @@ import NotchoHostKit
 import SwiftUI
 
 // The notch panels (spec §15.2, §15.5): the raw NSPanel and SwiftUI calls only; where each panel goes and
-// what it draws is decided by NotchoHostKit's `NotchPanels`. Covered by the manual QA checklist.
+// what it draws is decided by NotchoHostKit's `NotchPanels`, its key status and keys by `Keyboard`. Covered by the manual QA checklist.
 
 /// One borderless, non-activating panel per display, created the first time it is shown.
-final class Panels: PanelHosting, MousePanels {
-    private var panels: [String: (panel: NSPanel, notch: NotchModel)] = [:]
+final class Panels: PanelHosting, MousePanels, KeyPanels {
+    /// A key the key panel of a display got: `true` when it was taken (by `Keyboard`).
+    var keyDown: (String, HostKey, KeyModifiers) -> Bool = { _, _, _ in false }
+    /// The system took key status from a display's panel.
+    var resignedKey: (String) -> Void = { _ in }
+    private var panels: [String: (panel: NotchPanel, notch: NotchModel)] = [:]
 
     /// The "hide from screen sharing" setting (spec §15.6): left out of screenshots, recordings and
     /// screen sharing.
@@ -44,8 +48,20 @@ final class Panels: PanelHosting, MousePanels {
         panels[display]?.panel.ignoresMouseEvents = !takes
     }
 
-    private func make(_ display: String) -> (panel: NSPanel, notch: NotchModel) {
-        let panel = NSPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+    func makeKey(display: String) {
+        panels[display]?.panel.makeKey()
+    }
+
+    func resignKey(display: String) {
+        // The panel never activates Notcho, so the app that had the keyboard is still the active
+        // one: ordering the panel out and back in hands the keyboard back to that app's key window.
+        guard let panel = panels[display]?.panel, panel.isKeyWindow else { return }
+        panel.orderOut(nil)
+        panel.orderFrontRegardless()
+    }
+
+    private func make(_ display: String) -> (panel: NotchPanel, notch: NotchModel) {
+        let panel = NotchPanel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
         panel.level = .statusBar
         panel.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .ignoresCycle, .stationary]
         panel.isOpaque = false
@@ -58,6 +74,13 @@ final class Panels: PanelHosting, MousePanels {
         panel.ignoresMouseEvents = true
         // While it takes the mouse, moves over it reach the local monitor.
         panel.acceptsMouseMovedEvents = true
+        // A click makes it key only for a control that types; otherwise the core decides (spec §15.2).
+        panel.becomesKeyOnlyIfNeeded = true
+        panel.keyDown = { [unowned self] event in
+            guard let key = HostKey(keyCode: event.keyCode, characters: event.characters) else { return false }
+            return keyDown(display, key, KeyModifiers(event.modifierFlags))
+        }
+        panel.resignedKey = { [unowned self] in resignedKey(display) }
         apply(to: panel)
         let notch = NotchModel()
         let content = NSHostingView(rootView: NotchView(notch: notch))
@@ -70,6 +93,34 @@ final class Panels: PanelHosting, MousePanels {
 
     private func apply(to panel: NSPanel) {
         panel.sharingType = hidesFromSharing ? .none : .readOnly
+    }
+}
+
+/// A borderless panel that can become key, and that offers each key to `Keyboard` before its views.
+final class NotchPanel: NSPanel {
+    var keyDown: (NSEvent) -> Bool = { _ in false }
+    var resignedKey: () -> Void = {}
+
+    override var canBecomeKey: Bool { true }
+
+    override func sendEvent(_ event: NSEvent) {
+        if event.type == .keyDown, keyDown(event) { return }
+        super.sendEvent(event)
+    }
+
+    override func resignKey() {
+        super.resignKey()
+        resignedKey()
+    }
+}
+
+extension KeyModifiers {
+    init(_ flags: NSEvent.ModifierFlags) {
+        self = []
+        if flags.contains(.control) { insert(.control) }
+        if flags.contains(.option) { insert(.option) }
+        if flags.contains(.shift) { insert(.shift) }
+        if flags.contains(.command) { insert(.command) }
     }
 }
 

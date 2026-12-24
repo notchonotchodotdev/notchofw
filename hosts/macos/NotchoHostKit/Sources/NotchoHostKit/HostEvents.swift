@@ -34,6 +34,23 @@ public enum HostEvents {
         json(type: "hotkey", value: ["display": display])
     }
 
+    /// A key the key panel got, for the core (spec §15.2).
+    public static func key(_ key: HostKey, modifiers: KeyModifiers) -> String {
+        json(type: "key", value: Keying(key: key, modifiers: Held(modifiers)))
+    }
+
+    /// The panel took the keyboard for a text field (`true`), or another app took it (`false`).
+    public static func focus(_ focused: Bool) -> String {
+        json(type: "focus", value: focused)
+    }
+
+    /// The system settings that change how the notch is drawn; `locale` is BCP 47.
+    public static func appearanceChanged(reduceMotion: Bool, increaseContrast: Bool, locale: String, rightToLeft: Bool) -> String {
+        json(
+            type: "appearanceChanged",
+            value: Appearance(reduceMotion: reduceMotion, increaseContrast: increaseContrast, locale: locale, rightToLeft: rightToLeft))
+    }
+
     public static func system(_ event: SystemEvent) -> String {
         json(type: "system", value: event)
     }
@@ -69,6 +86,27 @@ public enum HostEvents {
     private struct Pointing: Encodable {
         let display: String
         let kind: PointerKind
+    }
+
+    private struct Keying: Encodable {
+        let key: HostKey
+        let modifiers: Held
+    }
+
+    private struct Held: Encodable {
+        let control, option, shift, command: Bool
+
+        init(_ modifiers: KeyModifiers) {
+            (control, option, shift, command) = (
+                modifiers.contains(.control), modifiers.contains(.option), modifiers.contains(.shift), modifiers.contains(.command)
+            )
+        }
+    }
+
+    private struct Appearance: Encodable {
+        let reduceMotion, increaseContrast: Bool
+        let locale: String
+        let rightToLeft: Bool
     }
 
     private struct PermissionDecision: Encodable {
@@ -131,6 +169,29 @@ public enum PointerKind: Sendable, Equatable, Encodable {
         case .click(let point):
             try container.encode("click", forKey: .type)
             try container.encode(Point(x: point.x, y: point.y), forKey: .value)
+        }
+    }
+}
+
+extension HostKey: Encodable {
+    private enum CodingKeys: String, CodingKey {
+        case type, value
+    }
+
+    public func encode(to encoder: any Encoder) throws {
+        var container = encoder.container(keyedBy: CodingKeys.self)
+        switch self {
+        case .escape: try container.encode("escape", forKey: .type)
+        case .return: try container.encode("return", forKey: .type)
+        case .tab: try container.encode("tab", forKey: .type)
+        case .left: try container.encode("left", forKey: .type)
+        case .right: try container.encode("right", forKey: .type)
+        case .character(let character):
+            try container.encode("character", forKey: .type)
+            try container.encode(String(character), forKey: .value)
+        case .function(let n):
+            try container.encode("function", forKey: .type)
+            try container.encode(n, forKey: .value)
         }
     }
 }

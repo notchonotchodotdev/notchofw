@@ -2,7 +2,7 @@ import Foundation
 
 /// Carbon's modifier flags (`cmdKey`, `shiftKey`, `optionKey`, `controlKey`), as `RegisterEventHotKey`
 /// takes them and `CopySymbolicHotKeys` reports them.
-public struct HotkeyModifiers: OptionSet, Sendable, Hashable {
+public struct KeyModifiers: OptionSet, Sendable, Hashable {
     public let rawValue: UInt32
 
     public init(rawValue: UInt32) { self.rawValue = rawValue }
@@ -22,16 +22,16 @@ public struct Hotkey: Sendable, Equatable, CustomStringConvertible {
 
     /// Carbon's virtual key code.
     public let keyCode: UInt32
-    public let modifiers: HotkeyModifiers
+    public let modifiers: KeyModifiers
     /// `N`, `7` or `F13`.
     private let key: String
 
     /// The `hotkey` setting's JSON, `{ "key", "modifiers" }` (spec §15.6); `nil` for a key that
     /// is not a letter, a digit or F1–F20, or a modifier the setting doesn't name.
     public init?(setting json: String) {
-        let names: [String: HotkeyModifiers] = ["control": .control, "option": .option, "shift": .shift, "command": .command]
+        let names: [String: KeyModifiers] = ["control": .control, "option": .option, "shift": .shift, "command": .command]
         guard let wire = try? JSONDecoder().decode(Wire.self, from: Data(json.utf8)) else { return nil }
-        var modifiers: HotkeyModifiers = []
+        var modifiers: KeyModifiers = []
         for name in wire.modifiers {
             guard let modifier = names[name] else { return nil }
             modifiers.insert(modifier)
@@ -39,7 +39,7 @@ public struct Hotkey: Sendable, Equatable, CustomStringConvertible {
         self.init(key: wire.key.uppercased(), modifiers: modifiers)
     }
 
-    private init?(key: String, modifiers: HotkeyModifiers) {
+    private init?(key: String, modifiers: KeyModifiers) {
         guard let keyCode = Self.keyCodes[key] else { return nil }
         (self.key, self.keyCode, self.modifiers) = (key, keyCode, modifiers)
     }
@@ -53,7 +53,7 @@ public struct Hotkey: Sendable, Equatable, CustomStringConvertible {
 
     /// The way macOS shows a shortcut: `⌃⌥⇧⌘`, then the key.
     public var description: String {
-        let symbols: [(HotkeyModifiers, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
+        let symbols: [(KeyModifiers, String)] = [(.control, "⌃"), (.option, "⌥"), (.shift, "⇧"), (.command, "⌘")]
         return symbols.filter { modifiers.contains($0.0) }.map(\.1).joined() + key
     }
 
@@ -67,13 +67,15 @@ public struct Hotkey: Sendable, Equatable, CustomStringConvertible {
             "4": 0x15, "6": 0x16, "5": 0x17, "9": 0x19, "7": 0x1A, "8": 0x1C, "0": 0x1D, "O": 0x1F, "U": 0x20, "I": 0x22,
             "P": 0x23, "L": 0x25, "J": 0x26, "K": 0x28, "N": 0x2D, "M": 0x2E,
         ]
-        let functions: [UInt32] = [
-            0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D, 0x67, 0x6F, 0x69, 0x6B, 0x71, 0x6A, 0x40, 0x4F, 0x50, 0x5A,
-        ]
         var codes = Dictionary(uniqueKeysWithValues: letters.map { (String($0.key), $0.value) })
-        for (n, code) in functions.enumerated() { codes["F\(n + 1)"] = code }
+        for (n, code) in functionKeyCodes.enumerated() { codes["F\(n + 1)"] = code }
         return codes
     }()
+
+    /// F1 to F20 (`kVK_F1` …).
+    static let functionKeyCodes: [UInt32] = [
+        0x7A, 0x78, 0x63, 0x76, 0x60, 0x61, 0x62, 0x64, 0x65, 0x6D, 0x67, 0x6F, 0x69, 0x6B, 0x71, 0x6A, 0x40, 0x4F, 0x50, 0x5A,
+    ]
 
     private struct Wire: Decodable {
         let key: String
@@ -93,7 +95,7 @@ public struct SystemShortcut: Sendable, Equatable {
     }
 
     func takes(_ hotkey: Hotkey) -> Bool {
-        enabled && keyCode == hotkey.keyCode && HotkeyModifiers(rawValue: modifiers).intersection(.all) == hotkey.modifiers
+        enabled && keyCode == hotkey.keyCode && KeyModifiers(rawValue: modifiers).intersection(.all) == hotkey.modifiers
     }
 }
 

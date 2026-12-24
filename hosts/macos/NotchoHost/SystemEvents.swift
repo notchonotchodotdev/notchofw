@@ -44,3 +44,25 @@ func observeSystem(_ monitor: SystemMonitor, panels: NotchPanels, mouse: Mouse) 
         }
     }
 }
+
+/// Sends the system's appearance (spec §15.5) now, and again whenever Reduce Motion, Increase
+/// Contrast or the locale changes, for the app's lifetime.
+func observeAppearance(send: @escaping @MainActor (String) -> Void) {
+    let report: @MainActor @Sendable () -> Void = {
+        let workspace = NSWorkspace.shared
+        let locale = Locale.autoupdatingCurrent
+        send(
+            HostEvents.appearanceChanged(
+                reduceMotion: workspace.accessibilityDisplayShouldReduceMotion,
+                increaseContrast: workspace.accessibilityDisplayShouldIncreaseContrast, locale: locale.identifier(.bcp47),
+                rightToLeft: locale.language.characterDirection == .rightToLeft))
+    }
+    report()
+    let changes: [(NotificationCenter, Notification.Name)] = [
+        (NSWorkspace.shared.notificationCenter, NSWorkspace.accessibilityDisplayOptionsDidChangeNotification),
+        (NotificationCenter.default, NSLocale.currentLocaleDidChangeNotification),
+    ]
+    for (center, name) in changes {
+        _ = center.addObserver(forName: name, object: nil, queue: .main) { _ in MainActor.assumeIsolated { report() } }
+    }
+}
