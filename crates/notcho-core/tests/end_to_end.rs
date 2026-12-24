@@ -22,6 +22,7 @@ use notcho_core::kv::{FileKvStore, KvStore};
 use notcho_core::lifecycle::Lifecycle;
 use notcho_core::log::{CapturingLogger, Level};
 use notcho_core::manager::{HostContext, Manager};
+use notcho_core::network::{HttpResponse, MemoryHttpClient};
 use notcho_core::package::Package;
 use notcho_core::permissions::Permissions;
 use notcho_core::presentation::Sequence;
@@ -297,25 +298,53 @@ fn driver(
     clock: &Arc<dyn Clock>,
     timers: &Arc<ClockScheduler>,
 ) -> impl FnMut(&Mailbox) -> Driver + Send + 'static {
+    driver_with(data, engine, clock, timers, Installed::default(), None)
+}
+
+/// What `PLUGIN` is installed with: the permissions it declares and is granted, and its package
+/// images.
+#[derive(Default)]
+struct Installed {
+    network: Option<Json>,
+    assets: BTreeMap<String, Vec<u8>>,
+}
+
+/// [`driver`] with `PLUGIN` installed as `installed` says, and its `fetch` going to `public`.
+fn driver_with(
+    data: &Path,
+    engine: &FakeEngine,
+    clock: &Arc<dyn Clock>,
+    timers: &Arc<ClockScheduler>,
+    installed: Installed,
+    public: Option<Arc<MemoryHttpClient>>,
+) -> impl FnMut(&Mailbox) -> Driver + Send + 'static {
     let files = Arc::new(DirPluginFiles::new(data.join("plugins")));
-    let manifest = json!({
+    let permissions = if installed.network.is_some() {
+        json!(["network"])
+    } else {
+        json!([])
+    };
+    let mut manifest = json!({
         "schemaVersion": 1, "id": PLUGIN, "name": "Counter", "version": "1.0.0",
         "category": "widget", "presentation": "on-demand",
-        "engines": { "notcho": "^1.0.0" }, "permissions": [],
+        "engines": { "notcho": "^1.0.0" }, "permissions": permissions,
         "build": { "sdk": "1.0.0", "abi": 1 }
     });
+    if let Some(network) = &installed.network {
+        manifest["network"] = network.clone();
+    }
     let package = Package {
         manifest: manifest.to_string(),
         code: "export default {}".to_owned(),
         source_map: None,
-        assets: BTreeMap::new(),
+        assets: installed.assets,
     };
     files.replace(PLUGIN, &package).unwrap();
     let registry = Arc::new(FileKvStore::new(data.join("registry.json")));
     registry
         .flush(&BTreeMap::from([(
             PLUGIN.to_owned(),
-            json!({ "enabled": true, "granted": [] }),
+            json!({ "enabled": true, "granted": permissions }),
         )]))
         .unwrap();
     let settings: Arc<dyn SettingsRepo> =
@@ -329,12 +358,16 @@ fn driver(
         let registry =
             Registry::load(registry.clone(), &*files, &*logger, &mut permissions).unwrap();
         let mailbox = mailbox.clone();
-        let lifecycle = Lifecycle::new(
+        let mut lifecycle = Lifecycle::new(
             Arc::new(engine.clone()),
             Arc::new(move |event| mailbox.post(event)),
             clock.clone(),
             logger.clone(),
         );
+        if let Some(public) = &public {
+            let localhost = Arc::new(MemoryHttpClient::default());
+            lifecycle = lifecycle.with_network(public.clone(), localhost);
+        }
         let context = HostContext {
             platform: Platform::Test,
             features: Vec::new(),
@@ -484,6 +517,104 @@ fn a_plugin_renders_expands_takes_a_press_and_collapses_through_the_actor() {
     core.send(HostEvent::System(SystemEvent::DidWake)).unwrap();
     wait_until("the wake", || {
         engine.jobs().contains(&FakeJob::Wake).then_some(())
+    });
+    core.shutdown();
+    core.join();
+}
+
+fn png(width: u32, height: u32) -> Vec<u8> {
+    let mut bytes = std::io::Cursor::new(Vec::new());
+    image::RgbaImage::from_pixel(width, height, image::Rgba([255, 0, 0, 255]))
+        .write_to(&mut bytes, image::ImageFormat::Png)
+        .unwrap();
+    bytes.into_inner()
+}
+
+#[test]
+fn a_plugins_package_and_remote_images_reach_the_presenter_and_are_forgotten_when_it_stops() {
+    const COVER: &str = "assets/cover.png";
+    const PHOTO: &str = "https://img.example.com/photo.png";
+    let dir = TempDir::new().unwrap();
+    let data = dir.path().join("Application Support").join("Notcho");
+    let clock: Arc<dyn Clock> = Arc::new(SystemClock);
+    let host = Arc::new(RecordingHost::new());
+    let engine = FakeEngine::default();
+    let public = Arc::new(MemoryHttpClient::default());
+    let timers = Arc::new(ClockScheduler::new(clock.clone()));
+    let installed = Installed {
+        network: Some(json!({ "hosts": ["img.example.com"] })),
+        assets: BTreeMap::from([(COVER.to_owned(), png(3, 2))]),
+    };
+    let make = driver_with(
+        &data,
+        &engine,
+        &clock,
+        &timers,
+        installed,
+        Some(public.clone()),
+    );
+    let core = Core::start(
+        make,
+        Ports::all(host.clone()),
+        timers,
+        clock,
+        Arc::new(CapturingLogger::new(Level::Debug)),
+        64,
+    );
+    core.send(from_wire(DISPLAYS)).unwrap();
+    wait_until("onLoad", || {
+        let jobs = engine.jobs();
+        jobs.iter()
+            .any(|j| matches!(j, FakeJob::Call(m, _) if m == "onLoad"))
+            .then_some(())
+    });
+
+    // The package image is read and decoded off the actor; the remote one is fetched first.
+    engine.send(Outbound::render(json!({ "revision": 1, "slots": {
+        "expanded": { "type": "Stack", "props": {}, "children": [
+            { "type": "Image", "props": { "src": COVER } },
+            { "type": "Image", "props": { "src": PHOTO } },
+        ] },
+    }})));
+    wait_until("the photo's fetch", || {
+        (public.requests().first().map(|r| r.url.to_string()) == Some(PHOTO.to_owned()))
+            .then_some(())
+    });
+    let photo = HttpResponse {
+        status: 200,
+        headers: Vec::new(),
+        body: png(4, 5),
+    };
+    assert!(public.respond(0, Ok(photo)));
+    let images = wait_until("both images", || {
+        let images: Vec<(String, String, u32, u32)> = host
+            .calls()
+            .into_iter()
+            .filter_map(|c| match c {
+                HostCall::Image { plugin, src, image } => {
+                    Some((plugin, src, image.width, image.height))
+                }
+                _ => None,
+            })
+            .collect();
+        (images.len() == 2).then_some(images)
+    });
+    let mut images = images;
+    images.sort();
+    assert_eq!(
+        images,
+        [
+            (PLUGIN.to_owned(), COVER.to_owned(), 3, 2),
+            (PLUGIN.to_owned(), PHOTO.to_owned(), 4, 5),
+        ]
+    );
+
+    // Disabling stops it; the presenter is told to forget its images.
+    core.run(|driver: &mut Driver, timers| driver.disable(PLUGIN, timers).unwrap())
+        .unwrap();
+    wait_until("the forgotten images", || {
+        let forget = HostCall::ForgetImages(PLUGIN.to_owned());
+        host.calls().contains(&forget).then_some(())
     });
     core.shutdown();
     core.join();

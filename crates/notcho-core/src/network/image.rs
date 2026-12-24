@@ -21,7 +21,8 @@ use crate::permissions::Permissions;
 /// The most pixels an image may have a side.
 pub const MAX_IMAGE_SIDE: u32 = 4096;
 /// The most pixels a decoded image keeps a side: the widest panel (640 pt, spec §9.1) at 2×. A
-/// larger image is scaled down to it, keeping its aspect ratio.
+/// larger image is scaled down to it, keeping its aspect ratio. Not 1920 for 3× displays: a
+/// square image would then take 14.1 MiB, and the cache could keep one (spec §10.5, NOT-291).
 pub const MAX_SHOWN_SIDE: u32 = 1280;
 /// Remote images one plugin may have in the [`Fetcher`] at once; more wait in the images' own
 /// queue, so they never fill the queue the plugin's own fetches use.
