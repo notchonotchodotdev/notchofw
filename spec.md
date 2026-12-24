@@ -12,7 +12,7 @@ Changes from the v1.0 draft are listed in Appendix A.
 
 ## 1. Product vision
 
-notcho is an open framework for building experiences that live in the MacBook notch and, later, in a floating island on displays and operating systems without one.
+notcho is an open framework for little apps at the top of the screen: in the notch where a display has one, and in a floating island where it doesn't. 1.0 ships the macOS host; the Windows and Linux hosts follow.
 
 It gives developers:
 

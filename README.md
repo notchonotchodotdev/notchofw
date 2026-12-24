@@ -2,13 +2,13 @@
 
 # notcho
 
-**A notch for every screen. Build live apps for it in TypeScript.**
+**Little apps for the top of your screen. notcho runs them sandboxed and draws them natively.**
 
 Small, live, glanceable apps that sit at the top of your screen: timers, now playing, build status,
-downloads. On a MacBook with a notch they live in the notch. On older MacBooks, external monitors,
-Windows and Linux, notcho draws a faux notch at the top centre. You write the plugin in JSX once;
-notcho draws it with real native UI, runs it in a sandbox, and handles the window, the notch, hover,
-animation and accessibility.
+downloads. Where the screen has a notch they live in it; everywhere else notcho draws a faux notch, an
+island at the top centre. You write the plugin in JSX once; notcho draws it with real native UI, runs it
+in a sandbox, and handles the window, the notch, hover, animation and accessibility. 1.0 ships the
+macOS app; the Windows and Linux hosts follow.
 
 **[Try the interactive demo →](https://notchonotchodotdev.github.io/notchofw/#try-it)**
 
@@ -25,7 +25,7 @@ animation and accessibility.
 > ticket at a time. There is no app, SDK or CLI to install today; watch the repo to follow along.
 > Screenshots and a quick start arrive with the first runnable host.
 
-## Not just for MacBooks with a notch
+## Every screen
 
 You don't need a notch. Where there is a hardware notch, notcho uses it; everywhere else it draws a
 faux notch, a black island at the top centre that behaves the same way.

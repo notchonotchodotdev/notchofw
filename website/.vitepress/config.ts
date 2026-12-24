@@ -19,9 +19,9 @@ const home = {
   layout: "home",
   hero: {
     name: "notcho",
-    text: "A notch for every screen. Build live apps for it in TypeScript",
+    text: "Little apps for the top of your screen",
     tagline:
-      "On a MacBook with a notch, notcho lives in the notch. On older MacBooks, external monitors, Windows and Linux, it draws a faux notch at the top of the screen. You write the plugin in JSX once; it runs on all of them.",
+      "notcho runs them sandboxed and draws them natively: in the notch where the screen has one, in a faux notch at the top centre everywhere else. You write the plugin in JSX once. 1.0 ships the macOS app; the Windows and Linux hosts follow.",
     actions: [
       { theme: "brand", text: "Try the demo", link: "#try-it" },
       { theme: "alt", text: "Read the specification", link: "/spec" },
@@ -31,9 +31,9 @@ const home = {
   features: [
     {
       icon: "🖥️",
-      title: "Not just MacBooks",
+      title: "Every screen",
       details:
-        "No notch? No problem. Older MacBooks and external displays get a faux notch from 1.0; Windows and Linux get the same island in 1.1 and 1.2.",
+        "No notch? No problem. Mac displays without one get a faux notch from 1.0; Windows and Linux get the same island in 1.1 and 1.2.",
     },
     {
       icon: "⚛️",
@@ -56,7 +56,8 @@ const home = {
 
 export default defineConfig({
   title: "notcho",
-  description: "A notch for every screen: live, glanceable apps in a real or faux notch on macOS, Windows and Linux, built in TypeScript.",
+  description:
+    "Little apps for the top of your screen, built in TypeScript: notcho runs them sandboxed and draws them natively, in a real or faux notch. macOS first; Windows and Linux follow.",
   base: "/notchofw/",
   cleanUrls: true,
   lastUpdated: false,

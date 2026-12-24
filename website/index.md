@@ -16,7 +16,7 @@ Pick a screen and a plugin, then hover or click the notch.
 notcho is a framework for small, live apps that sit at the top of your screen: timers, now playing, build status, downloads. You write the
 plugin; notcho handles the window, the notch, hover, animation and accessibility.
 
-**You don't need a MacBook with a notch.** Where there is a hardware notch, notcho uses it. Everywhere else it draws a faux notch, a black
+**You don't need a notch.** Where there is a hardware notch, notcho uses it. Everywhere else it draws a faux notch, a black
 island at the top centre that behaves the same way:
 
 | Screen                                        | What you get                                      | When       |
