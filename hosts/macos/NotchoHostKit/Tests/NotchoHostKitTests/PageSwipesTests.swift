@@ -29,22 +29,37 @@ private func swipes(open display: String? = "A") -> (PageSwipes, () -> [String])
 /// one page, or a swipe past the last, changes nothing there.
 @MainActor @Test func aHorizontalSwipeTurnsOnePageAsAnArrowKeyDoes() {
     let (swipes, sent) = swipes()
-    #expect(swipes.scrolled(display: "A", .began, dx: -5, dy: 0))
-    #expect(swipes.scrolled(display: "A", .changed, dx: -30, dy: 2))
+    #expect(swipes.scrolled(display: "A", .changed, dx: -5, dy: 0) == false, "no gesture began")
+    _ = swipes.scrolled(display: "A", .began, dx: -5, dy: 0)
+    _ = swipes.scrolled(display: "A", .changed, dx: -30, dy: 2)
     #expect(sent().isEmpty, "not far enough yet")
     #expect(swipes.scrolled(display: "A", .changed, dx: -10, dy: 0))
     #expect(swipes.scrolled(display: "A", .changed, dx: -200, dy: 0))
-    #expect(swipes.scrolled(display: "A", .ended, dx: 0, dy: 0))
+    _ = swipes.scrolled(display: "A", .ended, dx: 0, dy: 0)
     #expect(sent() == [right], "one page per swipe, however far")
     _ = swipes.scrolled(display: "A", .began, dx: 45, dy: 0)
     _ = swipes.scrolled(display: "A", .ended, dx: 0, dy: 0)
     #expect(sent() == [right, left])
 }
 
-/// A mostly vertical scroll is a list's, never a page turn.
+/// The content sees every gesture begin and end, and its moves until the swipe turns a page, so a
+/// gesture that turns out vertical (a `List` scroll) is whole; only the moves from the turn on are
+/// the swipe's.
+@MainActor @Test func onlyTheMovesFromTheTurnOnAreConsumed() {
+    let (swipes, _) = swipes()
+    #expect(swipes.scrolled(display: "A", .began, dx: -2, dy: 0) == false)
+    #expect(swipes.scrolled(display: "A", .changed, dx: -20, dy: 0) == false, "sideways, not far enough")
+    #expect(swipes.scrolled(display: "A", .changed, dx: -20, dy: 0))
+    #expect(swipes.scrolled(display: "A", .changed, dx: 0, dy: 90), "the swipe keeps its gesture")
+    #expect(swipes.scrolled(display: "A", .ended, dx: 0, dy: 0) == false)
+    #expect(swipes.scrolled(display: "A", .changed, dx: -80, dy: 0) == false, "the gesture is over")
+}
+
+/// A mostly vertical scroll is a list's, never a page turn, even if it starts a little sideways.
 @MainActor @Test func aVerticalScrollStaysWithTheContent() {
     let (swipes, sent) = swipes()
-    #expect(swipes.scrolled(display: "A", .began, dx: 3, dy: 12) == false)
+    #expect(swipes.scrolled(display: "A", .began, dx: -3, dy: 0) == false)
+    #expect(swipes.scrolled(display: "A", .changed, dx: -3, dy: 12) == false)
     #expect(swipes.scrolled(display: "A", .changed, dx: 60, dy: 0) == false, "the gesture stays vertical")
     #expect(swipes.scrolled(display: "A", .ended, dx: 0, dy: 0) == false)
     #expect(sent().isEmpty)
@@ -54,19 +69,31 @@ private func swipes(open display: String? = "A") -> (PageSwipes, () -> [String])
 /// phases and the momentum after a swipe do nothing.
 @MainActor @Test func onlyASwipeInAnOpenPanelTurnsAPage() {
     let (swipes, sent) = swipes()
-    #expect(swipes.scrolled(display: "B", .began, dx: -80, dy: 0) == false)
+    _ = swipes.scrolled(display: "B", .began, dx: 0, dy: 0)
+    #expect(swipes.scrolled(display: "B", .changed, dx: -80, dy: 0) == false)
     #expect(swipes.scrolled(display: "A", .none, dx: -80, dy: 0) == false)
     #expect(swipes.scrolled(display: "A", .momentum, dx: -80, dy: 0) == false)
-    #expect(swipes.scrolled(display: "A", .changed, dx: -80, dy: 0) == false, "no gesture began")
     swipes.present(state("A", "collapsing", seq: 2))
-    #expect(swipes.scrolled(display: "A", .began, dx: -80, dy: 0) == false)
+    _ = swipes.scrolled(display: "A", .began, dx: -80, dy: 0)
     swipes.present(Frame(render: #"{"seq":3,"plugin":"p","revision":1,"slots":{}}"#)!)
     #expect(sent().isEmpty)
 }
 
-@MainActor @Test func aSwipeThatTurnedConsumesItsEndOnly() {
-    let (swipes, _) = swipes()
-    _ = swipes.scrolled(display: "A", .began, dx: -80, dy: 0)
-    #expect(swipes.scrolled(display: "A", .ended, dx: 0, dy: 0))
-    #expect(swipes.scrolled(display: "A", .ended, dx: 0, dy: 0) == false, "the gesture is over")
+/// AppKit's phase flags as a `SwipePhase`: momentum first, then began, changed, ended (or cancelled).
+@Test func aScrollsPhaseFlagsMapToASwipePhase() {
+    let phase = { (momentum: Bool, began: Bool, changed: Bool, ended: Bool) in
+        SwipePhase(momentum: momentum, began: began, changed: changed, ended: ended)
+    }
+    #expect(phase(true, true, true, true) == .momentum)
+    #expect(phase(false, true, true, true) == .began)
+    #expect(phase(false, false, true, true) == .changed)
+    #expect(phase(false, false, false, true) == .ended)
+    #expect(phase(false, false, false, false) == .none)
+}
+
+/// Deltas follow the fingers whatever the scrolling direction setting: natural scrolling reports
+/// them as they are, the other setting reversed.
+@Test func deltasFollowTheFingers() {
+    #expect(PageSwipes.fingers(dx: 3, dy: -4, invertedFromDevice: true) == (3, -4))
+    #expect(PageSwipes.fingers(dx: 3, dy: -4, invertedFromDevice: false) == (-3, 4))
 }

@@ -103,9 +103,9 @@ final class Panels: PanelHosting, MousePanels, KeyPanels {
         }
         panel.resignedKey = { [unowned self] in resignedKey(display) }
         panel.scrolled = { [unowned self] event in
-            // As the fingers move, whatever the scrolling direction setting.
-            let sign: CGFloat = event.isDirectionInvertedFromDevice ? 1 : -1
-            return scrolled(display, SwipePhase(event), event.scrollingDeltaX * sign, event.scrollingDeltaY * sign)
+            let (dx, dy) = PageSwipes.fingers(
+                dx: event.scrollingDeltaX, dy: event.scrollingDeltaY, invertedFromDevice: event.isDirectionInvertedFromDevice)
+            return scrolled(display, SwipePhase(event), dx, dy)
         }
         apply(to: panel)
         let notch = NotchModel()
@@ -145,17 +145,10 @@ final class NotchPanel: NSPanel {
 
 extension SwipePhase {
     init(_ event: NSEvent) {
-        if !event.momentumPhase.isEmpty {
-            self = .momentum
-        } else if event.phase.contains(.began) {
-            self = .began
-        } else if event.phase.contains(.changed) {
-            self = .changed
-        } else if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
-            self = .ended
-        } else {
-            self = .none
-        }
+        self.init(
+            momentum: !event.momentumPhase.isEmpty, began: event.phase.contains(.began),
+            changed: event.phase.contains(.changed),
+            ended: event.phase.contains(.ended) || event.phase.contains(.cancelled))
     }
 }
 
