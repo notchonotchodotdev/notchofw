@@ -18,6 +18,7 @@ pub mod package;
 pub mod permissions;
 pub mod presentation;
 pub mod registry;
+mod resolution;
 pub mod sandbox;
 pub mod scheduler;
 pub mod services;

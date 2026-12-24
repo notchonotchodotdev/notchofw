@@ -36,6 +36,7 @@ use crate::host::{
 use crate::inbox::{Inbox, Message};
 use crate::lifecycle::PluginEvent;
 use crate::log::{Level, Logger, Record};
+use crate::resolution::{Resolution, System};
 use crate::scheduler::{Scheduler, TimerId};
 
 /// What the logic is asked to handle.
@@ -238,11 +239,14 @@ fn run<L: Logic>(
         crashes: VecDeque::new(),
         held: Held::default(),
     };
+    let resolution = Resolution::new(System);
     loop {
         let (message, stopping) = shared.inbox.next(|| {
-            timers
+            let left = timers
                 .next_deadline()
-                .map(|at| wait_step(at.saturating_sub(clock.monotonic())))
+                .map(|at| at.saturating_sub(clock.monotonic()));
+            resolution.before_wait(left);
+            left.map(wait_step)
         });
         // Each input is guarded on its own, so a crash loses only the input that caused it.
         let running = core.guarded(|logic, _| {
