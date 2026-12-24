@@ -42,15 +42,6 @@ export function createNodePorts(version: string): Ports {
     makeTempDir: (prefix) => mkdtempSync(join(tmpdir(), prefix)),
     remove: (path) => rmSync(path, { recursive: true, force: true }),
     list: (dir) => unlessMissing(() => readdirSync(dir, { withFileTypes: true }).map((e) => ({ name: e.name, kind: entryKind(e) }))) ?? [],
-    listening: (port) =>
-      new Promise<boolean>((resolve) => {
-        const socket = createConnection({ host: "127.0.0.1", port });
-        socket.once("connect", () => {
-          socket.destroy();
-          resolve(true);
-        });
-        socket.once("error", () => resolve(false));
-      }),
     upgradeStatus: (url) =>
       new Promise((resolve) => {
         const { hostname, port, pathname, search } = new URL(url);

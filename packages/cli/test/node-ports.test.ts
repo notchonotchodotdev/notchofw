@@ -213,16 +213,6 @@ describe("node ports", () => {
     expect(ports.arch).toBe(process.arch);
   });
 
-  it("tells whether something listens on a loopback port", async () => {
-    const server = createServer((socket) => socket.end());
-    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
-    const { port } = server.address() as { port: number };
-    const ports = createNodePorts("1.0.0");
-    expect(await ports.listening(port)).toBe(true);
-    await new Promise((resolve) => server.close(resolve));
-    expect(await ports.listening(port)).toBe(false);
-  });
-
   it("opens a WebSocket without an Origin, carries text both ways and hears the close reason", async () => {
     const server = await webSocketServer();
     const ports = createNodePorts("1.0.0");

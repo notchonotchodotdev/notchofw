@@ -8,7 +8,7 @@ const SUPPORT = ["Library", "Application Support", BUNDLE_ID, "developer.json"];
 export const DEVELOPER_FILES: readonly (readonly string[])[] = [["Library", "Containers", BUNDLE_ID, "Data", ...SUPPORT], SUPPORT];
 export const RESTART = "turn the developer connection off and on in Notcho.app";
 export const NOT_RUNNING = "Notcho.app isn't running, or its developer connection is off (Settings → Developer)";
-export const BUSY =
+const BUSY =
   "Notcho.app has too many developer sessions open (8 at most): quit another notcho dev --app, or disconnect one in Settings → Developer";
 /** How long a load may wait for its answer: the session's first waits for the user to allow it (§13.4), unlike §14.2's 5 s. */
 export const ANSWER_MS = 5 * 60_000;
@@ -41,12 +41,16 @@ export async function connectApp(ports: Ports): Promise<AppLink | undefined> {
     return fail(`--app needs Notcho.app, which runs on macOS only: there is no app for ${ports.platform} yet`);
   const file = developerFile(ports);
   if (file === undefined) return fail(NOT_RUNNING);
+  const opened = await openApp(ports, file);
+  return typeof opened === "string" ? fail(opened) : new AppLink(opened, ports);
+}
+
+/** Opens a socket to the app with the port and token in its connection `file`, or says why it can't; `notcho doctor` uses it too. */
+export async function openApp(ports: Ports, file: string): Promise<Socket | string> {
   const connection = readConnection(ports.readText(file));
-  if (connection === undefined) return fail(`${file} isn't a developer connection file: ${RESTART}`);
+  if (connection === undefined) return `${file} isn't a developer connection file: ${RESTART}`;
   const url = `ws://127.0.0.1:${connection.port}/developer?token=${encodeURIComponent(connection.token)}`;
-  const socket = await ports.connect(url);
-  if (socket === undefined) return fail(turnedAway(await ports.upgradeStatus(url), file));
-  return new AppLink(socket, ports);
+  return (await ports.connect(url)) ?? turnedAway(await ports.upgradeStatus(url), file);
 }
 
 /** Why the app turned a socket away, by the status it answers the same request with (§13.4): 503 past its 8 sessions, else the token. */

@@ -91,8 +91,6 @@ export function fakePorts(
     run?: (call: Run) => Partial<RunResult> | undefined;
     exec?: (call: Run) => number;
     spawn?: (process: FakeProcess) => void;
-    /** The ports something listens on, on 127.0.0.1. */
-    listening?: number[];
     /** Whether a WebSocket to `url` opens; the default opens every one. */
     connect?: (url: string) => boolean;
     /** The status an upgrade to `url` is answered with; the default answers none. */
@@ -165,7 +163,6 @@ export function fakePorts(
       watchers.set(dir, onChange);
       return () => void watchers.delete(dir);
     },
-    listening: async (port) => (init.listening ?? []).includes(port),
     upgradeStatus: async (url) => init.upgradeStatus?.(url),
     async connect(url) {
       if (init.connect?.(url) === false) return undefined;

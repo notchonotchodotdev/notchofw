@@ -57,8 +57,6 @@ export interface Ports {
   spawn(command: string, args: readonly string[], cwd: string, env?: Record<string, string>): Process;
   /** Calls `onChange` with the changed path (relative to `dir`, `/`-separated) for every change under `dir`; returns a function that stops watching. */
   watch(dir: string, onChange: (path: string) => void): () => void;
-  /** Whether something on this machine accepts a TCP connection on `127.0.0.1:port` (the connection is closed at once). */
-  listening(port: number): Promise<boolean>;
   /** Opens a WebSocket to `url` (no `Origin` header); undefined when it couldn't, whether refused or rejected. */
   connect(url: string): Promise<Socket | undefined>;
   /** The HTTP status a WebSocket upgrade request to `url` is answered with (101 when it would open; the socket is closed at once), which `connect` hides; undefined when nothing answers HTTP within 2 s. */

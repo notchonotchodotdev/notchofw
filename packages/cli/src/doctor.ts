@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import semver from "semver";
-import { developerFile, NOT_RUNNING, RESTART, readConnection } from "./app.ts";
+import { developerFile, NOT_RUNNING, openApp } from "./app.ts";
 import { MIN_BUN, parseObject, sdkVersion } from "./build.ts";
 import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
@@ -66,16 +66,15 @@ function versions(project: string, ports: Ports): Check {
     : ["fail", `${pair} don't match: install the same version of both`];
 }
 
-/** Reads the connection file and knocks on its loopback port. Nothing leaves the machine, so being offline changes nothing. */
+/** Opens the app's developer connection with the file's token, as `notcho dev --app` does, and closes it at once: with no `dev.load` sent, the app asks nothing. Only loopback is tried, so being offline changes nothing. */
 async function app(ports: Ports): Promise<Check> {
   if (ports.platform !== "darwin") return ["warn", "Notcho.app runs on macOS only: its developer connection isn't checked"];
   const file = developerFile(ports);
   if (file === undefined) return ["warn", NOT_RUNNING];
-  const port = readConnection(ports.readText(file))?.port;
-  if (port === undefined) return ["warn", `${file} isn't a developer connection file: ${RESTART}`];
-  // shortcut: reachability only, so a stale token on a reused port passes; connect with the token (NOT-344).
-  if (!(await ports.listening(port))) return ["warn", `${file} is stale: nothing listens on 127.0.0.1:${port}; ${RESTART}`];
-  return ["ok", `Notcho.app's developer connection is on (127.0.0.1:${port})`];
+  const opened = await openApp(ports, file);
+  if (typeof opened === "string") return ["warn", opened];
+  opened.close();
+  return ["ok", `Notcho.app's developer connection is on, and the token in ${file} opens it`];
 }
 
 /** The dev host `notcho dev` starts, run with `--help` (which it refuses at once) to see that it starts at all. */

@@ -12,7 +12,6 @@ const NOT_RUNNING = "notcho dev: Notcho.app isn't running, or its developer conn
 function app(
   init: {
     files?: Record<string, string>;
-    listening?: number[];
     /** The status the app answers an upgrade with when it turns the socket away. */
     status?: number;
     platform?: NodeJS.Platform;
@@ -24,7 +23,6 @@ function app(
     env: { HOME: "home" in init ? init.home : home },
     platform: init.platform ?? "darwin",
     files: init.files ?? { [containerFile]: connection(4321) },
-    listening: init.listening ?? [],
     connect: () => init.opens ?? true,
     ...("status" in init && { upgradeStatus: () => init.status }),
   });

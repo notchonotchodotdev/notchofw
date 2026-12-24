@@ -23,7 +23,10 @@ function doctor(
     bun?: { code?: number; stdout?: string; stderr?: string };
     sdk?: string | undefined;
     files?: Record<string, string>;
-    listening?: number[];
+    /** Whether the app's socket opens with the file's token (the default). */
+    opens?: boolean;
+    /** The status the app answers an upgrade with when it turns the socket away. */
+    status?: number;
     platform?: NodeJS.Platform;
     env?: Record<string, string | undefined>;
     /** The dev host's exit code when run with --help: 127 when it isn't found. */
@@ -41,7 +44,8 @@ function doctor(
     version: "1.2.3",
     env: { HOME: home, NOTCHO_SIMULATOR_UI: ui, NOTCHO_TEST_HOST: testHost, NOTCHO_DEV_HOST: devHost, ...init.env },
     platform: init.platform ?? "darwin",
-    listening: init.listening ?? [],
+    connect: () => init.opens ?? true,
+    upgradeStatus: () => init.status,
     packages: init.packages ?? {},
     files: {
       [join(root, "notcho.json")]: init.manifest ?? JSON.stringify({ engines: { notcho: "^1.0.0" } }),
@@ -74,7 +78,7 @@ describe("notcho doctor (spec §13.4, §18)", () => {
   });
 
   it("passes every check when all is well, finding the sandboxed app's connection file", async () => {
-    const fake = doctor({ files: { [containerFile]: connection(4321) }, listening: [4321] });
+    const fake = doctor({ files: { [containerFile]: connection(4321) } });
     expect(await run(fake)).toBe(EXIT.ok);
     expect(fake.runs).toEqual([
       { command: "bun", args: ["--version"], cwd: root },
@@ -84,13 +88,18 @@ describe("notcho doctor (spec §13.4, §18)", () => {
     expect(fake.out).toEqual([
       "ok    Bun 1.2.20",
       "ok    @notcho/cli and @notcho/sdk 1.2.3",
-      "ok    Notcho.app's developer connection is on (127.0.0.1:4321)",
+      `ok    Notcho.app's developer connection is on, and the token in ${containerFile} opens it`,
       `ok    the dev host is ${devHost}`,
       `ok    the test host is ${testHost}`,
       `ok    the simulator UI is built, in ${ui}`,
       "ok    Notcho.app 1.0.0 meets notcho.json's engines.notcho ^1.0.0",
     ]);
     expect(fake.err).toEqual([]);
+    // It connected with the token, then closed at once, sending nothing, so the app asks nothing.
+    const [socket] = fake.sockets;
+    expect(socket?.url).toBe("ws://127.0.0.1:4321/developer?token=secret");
+    expect(socket?.closed).toBe(true);
+    expect(socket?.sent).toEqual([]);
   });
 
   it("looks where the app writes it, sandboxed then not (§13.4)", () => {
@@ -99,9 +108,9 @@ describe("notcho doctor (spec §13.4, §18)", () => {
   });
 
   it.each([1, 65535])("finds the connection file of an app outside the App Sandbox (port %i)", async (port) => {
-    const fake = doctor({ files: { [plainFile]: connection(port) }, listening: [port] });
+    const fake = doctor({ files: { [plainFile]: connection(port) } });
     expect(await run(fake)).toBe(EXIT.ok);
-    expect(fake.out[2]).toBe(`ok    Notcho.app's developer connection is on (127.0.0.1:${port})`);
+    expect(fake.out[2]).toBe(`ok    Notcho.app's developer connection is on, and the token in ${plainFile} opens it`);
   });
 
   it("fails without Bun, saying how to get it", async () => {
@@ -132,7 +141,7 @@ describe("notcho doctor (spec §13.4, §18)", () => {
   });
 
   it("warns when the SDK differs from the CLI within the same ^ range", async () => {
-    const fake = doctor({ sdk: "1.4.0", files: { [containerFile]: connection(1) }, listening: [1] });
+    const fake = doctor({ sdk: "1.4.0", files: { [containerFile]: connection(1) } });
     expect(await run(fake)).toBe(EXIT.ok);
     expect(fake.out[1]).toBe("warn  @notcho/cli 1.2.3 and @notcho/sdk 1.4.0 differ: install the same version of both");
   });
@@ -156,18 +165,27 @@ describe("notcho doctor (spec §13.4, §18)", () => {
   });
 
   it("warns as if it weren't running when HOME isn't set", async () => {
-    const fake = doctor({ env: { HOME: undefined }, files: { [containerFile]: connection(4321) }, listening: [4321] });
+    const fake = doctor({ env: { HOME: undefined }, files: { [containerFile]: connection(4321) } });
     await run(fake);
     expect(fake.out[2]).toBe("warn  Notcho.app isn't running, or its developer connection is off (Settings → Developer)");
   });
 
-  it("warns about a stale connection file when nothing listens on its port (offline is fine: only loopback is tried)", async () => {
-    const fake = doctor({ files: { [containerFile]: connection(4321) }, listening: [4322] });
-    expect(await run(fake)).toBe(EXIT.ok);
-    expect(fake.out[2]).toBe(
-      `warn  ${containerFile} is stale: nothing listens on 127.0.0.1:4321; turn the developer connection off and on in Notcho.app`,
-    );
-  });
+  it.each([
+    [undefined, "Notcho.app isn't running, or its developer connection is off (Settings → Developer)"],
+    [401, `Notcho.app refused the token in ${containerFile}: it's stale; turn the developer connection off and on in Notcho.app`],
+    [404, `Notcho.app refused the token in ${containerFile}: it's stale; turn the developer connection off and on in Notcho.app`],
+    [
+      503,
+      "Notcho.app has too many developer sessions open (8 at most): quit another notcho dev --app, or disconnect one in Settings → Developer",
+    ],
+  ])(
+    "warns as notcho dev --app says when the socket is turned away (status %s; offline is fine: only loopback is tried)",
+    async (status, why) => {
+      const fake = doctor({ files: { [containerFile]: connection(4321) }, opens: false, ...(status === undefined ? {} : { status }) });
+      expect(await run(fake)).toBe(EXIT.ok);
+      expect(fake.out[2]).toBe(`warn  ${why}`);
+    },
+  );
 
   it.each([
     ["not JSON", "{"],
@@ -181,15 +199,16 @@ describe("notcho doctor (spec §13.4, §18)", () => {
     ["no token", JSON.stringify({ port: 4321 })],
     ["empty token", connection(4321, "")],
   ])("warns about an unreadable connection file (%s)", async (_, text) => {
-    const fake = doctor({ files: { [containerFile]: text }, listening: [4321] });
+    const fake = doctor({ files: { [containerFile]: text } });
     expect(await run(fake)).toBe(EXIT.ok);
     expect(fake.out[2]).toBe(
       `warn  ${containerFile} isn't a developer connection file: turn the developer connection off and on in Notcho.app`,
     );
+    expect(fake.sockets).toEqual([]);
   });
 
   it("skips the app check off macOS", async () => {
-    const fake = doctor({ platform: "win32", files: { [containerFile]: connection(4321) }, listening: [4321] });
+    const fake = doctor({ platform: "win32", files: { [containerFile]: connection(4321) } });
     expect(await run(fake)).toBe(EXIT.ok);
     expect(fake.out[2]).toBe("warn  Notcho.app runs on macOS only: its developer connection isn't checked");
     // Nor is its version.
