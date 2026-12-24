@@ -96,3 +96,24 @@ func aFocusedTextFieldKeepsItsKeysButEscape(key: HostKey, route: KeyRoute) {
     _ = focus.panel(open: true, focused: true)
     #expect(focus.route(.left) == .core)
 }
+
+@Test func aFocusedFrameStillInFlightDoesNotTakeTheKeyboardBack() {
+    // The user clicks another app while the hotkey panel opens; the core's next frame, sent before it
+    // handled Focus(false), still says focused. It must not take the keyboard from that app.
+    var focus = KeyFocus()
+    _ = focus.panel(open: true, focused: true)
+    #expect(focus.resignedKey() == [.reportFocus(false)])
+    #expect(focus.panel(open: true, focused: true).isEmpty)
+    #expect(!focus.isKey)
+    // Once the core has caught up (unfocused), a click inside focuses the panel again.
+    #expect(focus.panel(open: true, focused: false).isEmpty)
+    #expect(focus.panel(open: true, focused: true) == [.becomeKey])
+}
+
+@Test func collapsingClearsAFocusTheSystemTookAway() {
+    var focus = KeyFocus()
+    _ = focus.panel(open: true, focused: true)
+    _ = focus.resignedKey()
+    _ = focus.panel(open: false, focused: false)
+    #expect(focus.panel(open: true, focused: true) == [.becomeKey])
+}

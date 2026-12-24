@@ -58,12 +58,16 @@ public enum KeyRoute: Sendable, Equatable {
 public struct KeyFocus: Sendable {
     public private(set) var isKey = false
     private var editing = false
+    /// The system took the keyboard; focused frames the core sent before it heard are stale until
+    /// one says unfocused or closed.
+    private var yielded = false
 
     public init() {}
 
     /// From each state frame of the notch's display: whether the panel is open, and focused.
     public mutating func panel(open: Bool, focused: Bool) -> [KeyAction] {
-        if open, focused, !isKey {
+        if !open || !focused { yielded = false }
+        if open, focused, !isKey, !yielded {
             isKey = true
             return [.becomeKey]
         }
@@ -85,6 +89,7 @@ public struct KeyFocus: Sendable {
         guard isKey else { return [] }
         isKey = false
         editing = false
+        yielded = true
         return [.reportFocus(false)]
     }
 
