@@ -164,7 +164,7 @@ struct PluginRow: View {
             }
             ForEach(plugin.requested, id: \.self) { permission in
                 Toggle(
-                    permission,
+                    PermissionSheet.label(permission),
                     isOn: Binding(
                         get: { plugin.isGranted(permission) }, set: { model.setPermission(permission, granted: $0, plugin: plugin) })
                 )

@@ -76,7 +76,8 @@ public struct PermissionSheet: Sendable, Equatable {
     public func mayConfirm(acknowledged: Bool) -> Bool { acknowledgement == nil || acknowledged }
 
     /// What a permission lets the plugin do; a name from a newer core is shown as it is.
-    static func label(_ permission: String) -> String {
+    /// Settings → Plugins labels its checkboxes with it too.
+    public static func label(_ permission: String) -> String {
         switch permission {
         case "notch.alert": String(localized: "Show alerts in the notch", bundle: .module)
         case "storage": String(localized: "Keep its own data", bundle: .module)
