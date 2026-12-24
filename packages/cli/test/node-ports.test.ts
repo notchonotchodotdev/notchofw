@@ -161,9 +161,17 @@ describe("node ports", () => {
       await new Promise<number>((resolve) => env.listen((line) => said.push(line), resolve));
       expect(said).toEqual(["given string"]);
 
+      // A program that can't start reports one exit, 127, though Node then also closes it (T-1215 F7).
       const missing = ports.spawn("notcho-no-such-program", [], dir);
       missing.send("ignored");
-      expect(await new Promise<number>((resolve) => missing.listen(() => {}, resolve))).toBe(127);
+      const exits: number[] = [];
+      missing.listen(
+        () => {},
+        (code) => exits.push(code),
+      );
+      await vi.waitFor(() => expect(exits).toEqual([127]), { timeout: 10_000 });
+      await new Promise((resolve) => setTimeout(resolve, 200));
+      expect(exits).toEqual([127]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

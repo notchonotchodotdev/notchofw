@@ -310,6 +310,7 @@ describe("notcho dev (spec §16, §18)", () => {
 
   it("says how to build the simulator UI when it is missing", async () => {
     const fake = setup({ env: { NOTCHO_SIMULATOR_UI: join("/", "nowhere") } });
+    fake.files.set(join("/", "nowhere", "src", "main.ts"), "");
     expect(await start(fake)).toBe(EXIT.failure);
     expect(fake.err).toEqual([
       `notcho dev: the simulator UI isn't built: no index.html in ${join("/", "nowhere")}.`,
@@ -539,8 +540,21 @@ describe("notcho dev (spec §16, §18)", () => {
     const running = start(fake, [focus]);
     (await host(fake)).exit(127);
     expect(await running).toBe(EXIT.failure);
-    expect(fake.err).toEqual(["notcho dev: notcho-dev-host wasn't found: put it on the PATH or set NOTCHO_DEV_HOST to it"]);
+    expect(fake.err).toEqual([
+      "notcho dev: notcho-dev-host wasn't found: put it on the PATH or set NOTCHO_DEV_HOST to it (in a checkout of the Notcho repository, build it with cargo build --release -p notcho-dev-host)",
+    ]);
     expect(fake.processes).toHaveLength(1);
+  });
+
+  it("names NOTCHO_DEV_HOST when the program it names can't be run", async () => {
+    const named = join("/", "no such", "notcho-dev-host");
+    const fake = setup({ env: { NOTCHO_DEV_HOST: named } });
+    const running = start(fake, [focus]);
+    (await host(fake)).exit(127);
+    expect(await running).toBe(EXIT.failure);
+    expect(fake.err).toEqual([
+      `notcho dev: NOTCHO_DEV_HOST is ${named}, which can't be run: fix the path (in a checkout of the Notcho repository, build it with cargo build --release -p notcho-dev-host)`,
+    ]);
   });
 
   it("stops watching and building on Ctrl-C", async () => {

@@ -21,6 +21,18 @@ const NOT_FOUND = 127;
 /** Folders whose changes don't touch the plugin's sources: the build's output, dependencies, and hidden ones. */
 const IGNORED = /^(?:dist|node_modules|\.[^/]*)(?:\/|$)/;
 
+/** The simulator UI's folder: `NOTCHO_SIMULATOR_UI`, else the bundled one. */
+export const simulatorUi = (ports: Ports) => ports.env.NOTCHO_SIMULATOR_UI ?? BUNDLED_UI;
+export const BUILD_UI = "bun run --cwd apps/simulator build (or set NOTCHO_SIMULATOR_UI to its folder)";
+
+/** Why the dev host can't be run, named by `NOTCHO_DEV_HOST` or found on the PATH, and how to get it. */
+export function devHostMissing(named: string | undefined): string {
+  const build = "in a checkout of the Notcho repository, build it with cargo build --release -p notcho-dev-host";
+  return named === undefined
+    ? `notcho-dev-host wasn't found: put it on the PATH or set NOTCHO_DEV_HOST to it (${build})`
+    : `NOTCHO_DEV_HOST is ${named}, which can't be run: fix the path (${build})`;
+}
+
 /** `notcho dev [paths...]`: the plugins in the simulator, rebuilt and hot-reloaded on save (§16, §18). */
 export function devCommand(ports: Ports): Command {
   return {
@@ -37,10 +49,10 @@ export function devCommand(ports: Ports): Command {
 }
 
 async function dev(projects: readonly string[], ports: Ports, toApp: boolean): Promise<number> {
-  const ui = ports.env.NOTCHO_SIMULATOR_UI ?? BUNDLED_UI;
+  const ui = simulatorUi(ports);
   if (!ports.exists(join(ui, "index.html"))) {
     ports.err(`${TITLE}: the simulator UI isn't built: no index.html in ${ui}.`);
-    ports.err("Build it with: bun run --cwd apps/simulator build (or set NOTCHO_SIMULATOR_UI to its folder)");
+    ports.err(`Build it with: ${BUILD_UI}`);
     return EXIT.failure;
   }
   const seen = new Map<unknown, string>();
@@ -200,7 +212,7 @@ class Session {
   private exited(code: number) {
     if (this.stopping) return this.finish(EXIT.ok);
     if (code === NOT_FOUND) {
-      this.ports.err(`${TITLE}: notcho-dev-host wasn't found: put it on the PATH or set NOTCHO_DEV_HOST to it`);
+      this.ports.err(`${TITLE}: ${devHostMissing(this.ports.env.NOTCHO_DEV_HOST)}`);
       return this.end(EXIT.failure);
     }
     if (this.restarts === RESTARTS) {

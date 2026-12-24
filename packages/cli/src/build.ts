@@ -46,9 +46,7 @@ export async function build(project: string, ports: Ports, out?: string): Promis
   }
 
   if (ports.exists(inProject(project, "tsconfig.json"))) {
-    // Plugins compile with `noLib` against this (§11.6); it is built from the project's own TypeScript, so it matches tsc.
-    const lib = await ports.typescriptLib(project);
-    if (lib) ports.writeText(inProject(project, SANDBOX_LIB), sandboxLib(lib));
+    await writeSandboxLib(project, ports);
     const tsc = await ports.run("bun", ["x", "tsc", "--noEmit", "--pretty", "false", "-p", "."], project);
     if (tsc.code !== 0) return report(typeErrors(tsc.stdout, tsc.stderr), ports, TITLE);
   }
@@ -77,13 +75,23 @@ export async function build(project: string, ports: Ports, out?: string): Promis
   return report(validate(project, ports, out), ports, TITLE);
 }
 
+/**
+ * Writes the library plugins compile against with `noLib` (§11.6), built from the project's own TypeScript so it
+ * matches tsc; false when the project has no TypeScript.
+ */
+export async function writeSandboxLib(project: string, ports: Ports): Promise<boolean> {
+  const lib = await ports.typescriptLib(project);
+  if (lib) ports.writeText(inProject(project, SANDBOX_LIB), sandboxLib(lib));
+  return lib !== undefined;
+}
+
 function fail(ports: Ports, message: string): number {
   ports.err(`${TITLE}: ${message}`);
   return EXIT.failure;
 }
 
 /** The manifest as an object, or undefined for validation to explain. */
-function parseObject(text: string | undefined): Record<string, unknown> | undefined {
+export function parseObject(text: string | undefined): Record<string, unknown> | undefined {
   try {
     const value: unknown = JSON.parse(text ?? "");
     return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;

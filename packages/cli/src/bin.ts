@@ -8,6 +8,7 @@ import { createNodePorts } from "./node-ports.ts";
 import { packCommand } from "./pack.ts";
 import { testCommand } from "./test.ts";
 import { testHostCommand } from "./test-host.ts";
+import { typesCommand } from "./types.ts";
 import { validateCommand } from "./validate.ts";
 
 const { version } = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string };
@@ -21,6 +22,7 @@ process.exitCode = await main(
     packCommand(ports),
     testCommand(ports),
     testHostCommand(ports),
+    typesCommand(ports),
     validateCommand(ports),
   ],
   ports,

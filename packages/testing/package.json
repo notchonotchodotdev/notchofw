@@ -6,7 +6,8 @@
   "type": "module",
   "description": "Test Notcho plugins against the real core and sandbox, through the test host",
   "files": [
-    "src"
+    "src",
+    "bun.d.ts"
   ],
   "exports": {
     ".": "./src/index.ts",

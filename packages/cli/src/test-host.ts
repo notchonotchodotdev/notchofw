@@ -3,6 +3,10 @@ import { EXIT } from "./cli.ts";
 import { nativeBinary } from "./native.ts";
 import type { Ports } from "./ports.ts";
 
+/** The other way to a test host, which a checkout of the repository (without the platform packages) needs. */
+export const TEST_HOST_HINT =
+  "Or set NOTCHO_TEST_HOST to a test host (in a checkout of the Notcho repository, build it with cargo build --release -p notcho-test-host; it lands in target/release/).";
+
 /** `notcho test-host`: the native notcho's test host on the CLI's own stdio (§17, §18). */
 export function testHostCommand(ports: Ports): Command {
   return {
@@ -13,6 +17,7 @@ export function testHostCommand(ports: Ports): Command {
       const native = nativeBinary(ports);
       if ("error" in native) {
         ports.err(`notcho test-host: ${native.error}`);
+        ports.err(TEST_HOST_HINT);
         return EXIT.failure;
       }
       return (await ports.exec(native.path, ["test-host"], project)) === EXIT.ok ? EXIT.ok : EXIT.failure;

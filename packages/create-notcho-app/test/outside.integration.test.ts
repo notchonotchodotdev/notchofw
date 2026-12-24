@@ -21,9 +21,9 @@ beforeAll(() => {
 
 const testHost = join(repo, "target", "debug", process.platform === "win32" ? "notcho-test-host.exe" : "notcho-test-host");
 
-function run(args: string[], cwd: string) {
+function run(args: string[], cwd: string, status = 0) {
   const result = spawnSync("bun", args, { cwd, encoding: "utf8", env: { ...process.env, NOTCHO_TEST_HOST: testHost } });
-  expect(result.status, `bun ${args.join(" ")}\n${result.stdout}${result.stderr}`).toBe(0);
+  expect(result.status, `bun ${args.join(" ")}\n${result.stdout}${result.stderr}`).toBe(status);
 }
 
 async function scaffold(name: string, argv: string[] = []): Promise<string> {
@@ -31,10 +31,21 @@ async function scaffold(name: string, argv: string[] = []): Promise<string> {
   return join(work, name);
 }
 
-/** Installs the project, then builds, tests, validates and packs it with the installed `notcho`. */
+/**
+ * Installs the project, which then type-checks before any build (T-1215 F4), type-checks its tests with
+ * @notcho/test's matchers on Bun's `expect` (F9), then builds, tests, validates and packs it with the installed `notcho`.
+ */
 function develop(project: string) {
   run(["install"], project);
-  for (const command of ["build", "test", "validate", "pack"]) run(["run", "notcho", command], project);
+  run(["x", "tsc", "-p", "."], project);
+  const matchers = join(project, "src", "matchers.test.tsx");
+  const uses = (text: string) =>
+    `import { expect, test } from "bun:test";\ntest("types the matchers", () => void (() => expect({}).toContainText(${text})));\n`;
+  writeFileSync(matchers, uses("1"));
+  run(["x", "tsc", "-p", "tsconfig.test.json"], project, 2);
+  writeFileSync(matchers, uses('"25:00"'));
+  run(["run", "test"], project);
+  for (const command of ["build", "validate", "pack"]) run(["run", "notcho", command], project);
   expect(existsSync(join(project, `com.example.${basename(project)}-0.1.0.notchoplugin`))).toBe(true);
 }
 

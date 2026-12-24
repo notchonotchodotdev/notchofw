@@ -75,6 +75,7 @@ my-plugin/
 ├── biome.json           lint and format, rules of hooks on
 ├── package.json
 ├── tsconfig.json        the sandbox's library: no DOM, no Node
+├── tsconfig.test.json   the tests: Bun's types and @notcho/test's matchers
 └── README.md
 ```
 
@@ -133,6 +134,8 @@ bun run pack    # writes <id>-<version>.notchoplugin
 `notcho build` stops on a type error, a global the sandbox doesn't have, an icon-only button without an `accessibilityLabel`, or an API used without its permission in `notcho.json`. The `.notchoplugin` file is what users install.
 
 ## Something went wrong?
+
+Run `bunx notcho doctor` in the plugin's folder first: it checks Bun, the package versions, both hosts, the simulator page and, on macOS, Notcho.app, and prints the command that fixes each problem.
 
 - **`notcho-dev-host wasn't found`** or **`The test host exited with code 127`**: step 2's environment variables aren't set in this terminal.
 - **`the simulator UI isn't built`**: run `bun run --cwd apps/simulator build` in the repository.

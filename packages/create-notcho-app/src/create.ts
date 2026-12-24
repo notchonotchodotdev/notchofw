@@ -13,6 +13,7 @@ const NAME = /^(?=.{1,40}$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // Pinned, as the repository pins them: the Biome whose rules biome.json names and the TypeScript the sandbox lib is tested with.
 const BIOME = "2.6.11";
 const TYPESCRIPT = "7.1.2";
+const BUN_TYPES = "1.5.0";
 
 /** Runs `create-notcho-app` and returns its exit code. */
 export async function create(argv: readonly string[], ports: Ports): Promise<number> {
@@ -145,12 +146,27 @@ function files(name: string, id: string, title: string, template: TemplateName, 
       version: "0.1.0",
       private: true,
       type: "module",
-      scripts: { dev: "notcho dev", build: "notcho build", test: "notcho test", pack: "notcho pack", lint: "biome check ." },
+      scripts: {
+        // tsconfig.json lists .notcho/es2023.d.ts, so the project type-checks before its first build.
+        postinstall: "notcho types",
+        dev: "notcho dev",
+        build: "notcho build",
+        test: "tsc -p tsconfig.test.json && notcho test",
+        pack: "notcho pack",
+        lint: "biome check .",
+      },
       dependencies: { "@notcho/sdk": spec("sdk") },
-      devDependencies: { "@biomejs/biome": BIOME, "@notcho/cli": spec("cli"), "@notcho/test": spec("testing"), typescript: TYPESCRIPT },
+      devDependencies: {
+        "@biomejs/biome": BIOME,
+        "@notcho/cli": spec("cli"),
+        "@notcho/test": spec("testing"),
+        "@types/bun": BUN_TYPES,
+        typescript: TYPESCRIPT,
+      },
     }),
-    // The sandbox has only ES2023 and the globals of §11.6, so plugins compile against exactly those (`notcho build`
-    // writes .notcho/es2023.d.ts from the project's TypeScript). Tests run in Bun, so they aren't compiled with them.
+    // The sandbox has only ES2023 and the globals of §11.6, so plugins compile against exactly those (`notcho types`,
+    // on install, and `notcho build` write .notcho/es2023.d.ts from the project's TypeScript). Tests run in Bun, so
+    // they aren't compiled with them.
     "tsconfig.json": json({
       compilerOptions: {
         target: "ES2023",
@@ -167,6 +183,22 @@ function files(name: string, id: string, title: string, template: TemplateName, 
       files: [".notcho/es2023.d.ts", "node_modules/@notcho/sdk/sandbox.d.ts"],
       include: ["src"],
       exclude: ["src/**/*.test.tsx"],
+    }),
+    // Tests run in Bun: they compile against its types, with @notcho/test's matchers on `expect` (`notcho test` preloads them).
+    "tsconfig.test.json": json({
+      compilerOptions: {
+        target: "ES2023",
+        module: "ESNext",
+        moduleResolution: "bundler",
+        strict: true,
+        noEmit: true,
+        allowImportingTsExtensions: true,
+        types: ["bun"],
+        jsx: "react-jsx",
+        jsxImportSource: "@notcho/sdk",
+      },
+      files: ["node_modules/@notcho/test/bun.d.ts"],
+      include: ["src/**/*.test.tsx"],
     }),
     "biome.json": json({
       $schema: `https://biomejs.dev/schemas/${BIOME}/schema.json`,
@@ -185,7 +217,7 @@ function files(name: string, id: string, title: string, template: TemplateName, 
 A [Notcho](https://notchonotcho.dev) plugin.
 
 - \`bun run dev\` runs it in the simulator and reloads it when you save.
-- \`bun run test\` runs \`src/index.test.tsx\` against the real core.
+- \`bun run test\` type-checks and runs \`src/index.test.tsx\` against the real core.
 - \`bun run build\` type-checks, bundles and validates it; \`bun run pack\` makes \`${id}-0.1.0.notchoplugin\`.
 
 Its id, \`${id}\`, is in \`notcho.json\`: change \`com.example\` to a domain of yours before you publish it.

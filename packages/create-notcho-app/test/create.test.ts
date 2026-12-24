@@ -55,7 +55,17 @@ describe("create-notcho-app (spec §18)", () => {
     expect(await create(["focus-timer"], ports)).toBe(EXIT.ok);
     const at = (path: string) => join(cwd, "focus-timer", ...path.split("/"));
     expect([...files.keys()].sort()).toEqual(
-      [".gitignore", "README.md", "biome.json", "notcho.json", "package.json", "src/index.test.tsx", "src/index.tsx", "tsconfig.json"]
+      [
+        ".gitignore",
+        "README.md",
+        "biome.json",
+        "notcho.json",
+        "package.json",
+        "src/index.test.tsx",
+        "src/index.tsx",
+        "tsconfig.json",
+        "tsconfig.test.json",
+      ]
         .map(at)
         .sort(),
     );
@@ -77,10 +87,41 @@ describe("create-notcho-app (spec §18)", () => {
       version: "0.1.0",
       private: true,
       type: "module",
-      scripts: { dev: "notcho dev", build: "notcho build", test: "notcho test", pack: "notcho pack", lint: "biome check ." },
+      scripts: {
+        // Writes .notcho/es2023.d.ts, which tsconfig.json lists, so the project type-checks before its first build.
+        postinstall: "notcho types",
+        dev: "notcho dev",
+        build: "notcho build",
+        test: "tsc -p tsconfig.test.json && notcho test",
+        pack: "notcho pack",
+        lint: "biome check .",
+      },
       dependencies: { "@notcho/sdk": "0.7.0" },
-      devDependencies: { "@biomejs/biome": "2.6.11", "@notcho/cli": "0.7.0", "@notcho/test": "0.7.0", typescript: "7.1.2" },
+      devDependencies: {
+        "@biomejs/biome": "2.6.11",
+        "@notcho/cli": "0.7.0",
+        "@notcho/test": "0.7.0",
+        "@types/bun": "1.5.0",
+        typescript: "7.1.2",
+      },
     });
+    // The tests run in Bun, so they compile against Bun's types, with @notcho/test's matchers on its expect.
+    expect(files.get(at("tsconfig.test.json"))).toBe(`{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "strict": true,
+    "noEmit": true,
+    "allowImportingTsExtensions": true,
+    "types": ["bun"],
+    "jsx": "react-jsx",
+    "jsxImportSource": "@notcho/sdk"
+  },
+  "files": ["node_modules/@notcho/test/bun.d.ts"],
+  "include": ["src/**/*.test.tsx"]
+}
+`);
     // Written as Biome formats JSON, so the project passes its own lint.
     expect(files.get(at("tsconfig.json"))).toBe(`{
   "compilerOptions": {
@@ -216,6 +257,7 @@ describe("create-notcho-app (spec §18)", () => {
         "@biomejs/biome": "2.6.11",
         "@notcho/cli": link("cli"),
         "@notcho/test": link("testing"),
+        "@types/bun": "1.5.0",
         typescript: "7.1.2",
       });
       expect(out[0]).toBe(

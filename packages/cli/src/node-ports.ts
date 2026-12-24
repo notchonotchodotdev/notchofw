@@ -85,8 +85,14 @@ export function createNodePorts(version: string): Ports {
         send: (line) => void child.stdin.write(`${line}\n`),
         listen(onLine, onExit) {
           createInterface({ input: child.stdout, crlfDelay: Number.POSITIVE_INFINITY }).on("line", onLine);
-          child.on("error", () => onExit(127));
-          child.on("close", (code) => onExit(exitStatus(code)));
+          // A program that can't start emits `error`, then `close` too; its exit is reported once (T-1215 F7).
+          let exited = false;
+          const exit = (code: number) => {
+            if (!exited) onExit(code);
+            exited = true;
+          };
+          child.on("error", () => exit(127));
+          child.on("close", (code) => exit(exitStatus(code)));
         },
         close: () => void child.stdin.end(),
       };

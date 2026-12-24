@@ -47,6 +47,7 @@ describe("notcho test-host (spec §17, §18)", () => {
     expect(fake.execs).toEqual([]);
     expect(fake.err).toEqual([
       `notcho test-host: ${binary} is missing: reinstall @notcho/cli with its optional dependencies (not --omit=optional or --no-optional)`,
+      "Or set NOTCHO_TEST_HOST to a test host (in a checkout of the Notcho repository, build it with cargo build --release -p notcho-test-host; it lands in target/release/).",
     ]);
   });
 });
