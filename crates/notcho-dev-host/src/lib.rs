@@ -248,8 +248,8 @@ struct Build {
 }
 
 impl Build {
-    // shortcut: after a core crash the logic starts afresh, without the side-loaded plugins or the
-    // display; `notcho dev` reloads a plugin on its next save. Replay them here if crashes show.
+    // shortcut: after a core crash the logic starts afresh, without the side-loaded plugins;
+    // `notcho dev` reloads a plugin on its next save. Replay them here if crashes show.
     fn logic(&self, mailbox: &Mailbox) -> DevLogic {
         let logger = Arc::clone(&self.logger);
         let mut permissions = Permissions::default();

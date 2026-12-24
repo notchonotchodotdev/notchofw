@@ -10,7 +10,8 @@
 //!
 //! A panic while handling an input or performing its effects is caught (ADR 0006). The host gets
 //! an error notice, every timer is cleared, and the logic is built again from scratch, as on a
-//! fresh start. A fourth crash within a minute stops the core instead. On the actor thread, the
+//! fresh start, then handed the host's latest appearance and displays again, which hosts send
+//! only when they change. A fourth crash within a minute stops the core instead. On the actor thread, the
 //! panic hook writes panics to the core log rather than stderr.
 
 use std::any::Any;
@@ -230,6 +231,7 @@ fn run<L: Logic>(
         },
         logic: None,
         crashes: VecDeque::new(),
+        held: [None, None],
     };
     loop {
         let (message, stopping) = shared.inbox.next(|| {
@@ -238,12 +240,21 @@ fn run<L: Logic>(
                 .map(|at| at.saturating_sub(clock.monotonic()))
         });
         // Each input is guarded on its own, so a crash loses only the input that caused it.
-        let running = core.guarded(|logic| {
+        let running = core.guarded(|logic, _| {
             timers.fire_due(&mut |id| ports.perform(logic.handle(Input::Timer(id), timers)));
         }) && message.is_none_or(|message| {
-            core.guarded(|logic| {
+            core.guarded(|logic, held| {
                 ports.perform(match message {
-                    Message::Host(event) => logic.handle(Input::Host(event), timers),
+                    Message::Host(event) => {
+                        let kept = held_slot(&event).map(|slot| (slot, event.clone()));
+                        let calls = logic.handle(Input::Host(event), timers);
+                        // Kept once the logic took it without a panic, so a rebuild can't crash
+                        // on it again.
+                        if let Some((slot, event)) = kept {
+                            held[slot] = Some(event);
+                        }
+                        calls
+                    }
                     Message::Plugin(event) => logic.handle(Input::Plugin(event), timers),
                     Message::Run(Job(work)) => work(logic, timers),
                 });
@@ -264,12 +275,25 @@ struct Supervisor<'a, L, F> {
     make: F,
     logic: Option<L>,
     crashes: VecDeque<Duration>,
+    held: Held,
+}
+
+/// The host's latest appearance and displays, in that order, for a rebuilt logic.
+type Held = [Option<HostEvent>; 2];
+
+/// Where [`Supervisor::held`] keeps `event`, if it is state hosts send only when it changes.
+fn held_slot(event: &HostEvent) -> Option<usize> {
+    match event {
+        HostEvent::AppearanceChanged(_) => Some(0),
+        HostEvent::DisplaysChanged(_) => Some(1),
+        _ => None,
+    }
 }
 
 impl<L: Logic, F: FnMut() -> L> Supervisor<'_, L, F> {
-    /// Runs `work` on the logic, building it first if a crash dropped it. Returns `false` once
-    /// the core has stopped for good.
-    fn guarded(&mut self, work: impl FnOnce(&mut L)) -> bool {
+    /// Runs `work` on the logic, building it first if a crash dropped it; `work` may keep host
+    /// state for a rebuild. Returns `false` once the core has stopped for good.
+    fn guarded(&mut self, work: impl FnOnce(&mut L, &mut Held)) -> bool {
         let mut work = Some(work);
         loop {
             let panic = match &mut self.logic {
@@ -278,12 +302,12 @@ impl<L: Logic, F: FnMut() -> L> Supervisor<'_, L, F> {
                     let Some(work) = work.take() else {
                         return true;
                     };
-                    match panic::catch_unwind(AssertUnwindSafe(|| work(logic))) {
+                    match panic::catch_unwind(AssertUnwindSafe(|| work(logic, &mut self.held))) {
                         Ok(()) => return true,
                         Err(panic) => panic,
                     }
                 }
-                None => match panic::catch_unwind(AssertUnwindSafe(&mut self.make)) {
+                None => match panic::catch_unwind(AssertUnwindSafe(|| self.build())) {
                     Ok(built) => {
                         self.logic = Some(built);
                         continue;
@@ -295,6 +319,16 @@ impl<L: Logic, F: FnMut() -> L> Supervisor<'_, L, F> {
                 return false;
             }
         }
+    }
+
+    /// Builds the logic and hands it the host state it would otherwise wait for (spec §5.1).
+    fn build(&mut self) -> L {
+        let mut logic = (self.make)();
+        for event in self.held.iter().flatten() {
+            let calls = logic.handle(Input::Host(event.clone()), self.timers);
+            self.ports.perform(calls);
+        }
+        logic
     }
 
     /// Records a crash, drops the logic, clears the timers and tells the host. Returns whether

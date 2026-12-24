@@ -326,7 +326,7 @@ fn a_panic_in_a_port_is_contained_and_the_host_is_told() {
     host.wait_for("the panic in the log", |c| {
         c.starts_with("log Error None core panicked")
     });
-    core.send(displays_changed()).unwrap();
+    // The rebuilt core is handed the displays again, so the notch comes back by itself.
     let after = host.wait_for("a state frame after the crash", |c| c.starts_with("state "));
     let frame: Json = serde_json::from_str(&after["state ".len()..]).unwrap();
     // The frame the presenter broke on was 1; the rebuilt core carries on, so hosts' gates

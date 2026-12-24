@@ -14,7 +14,8 @@ use notcho_core::host::{HostCall, HostNotice, RecordingHost, Severity};
 use notcho_core::log::{CapturingLogger, Level};
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::settings::{MemorySettingsRepo, SettingsRepo};
-use notcho_protocol::event::{HostEvent, Key, KeyEvent, Modifiers};
+use notcho_protocol::event::{Appearance, HostEvent, Key, KeyEvent, Modifiers};
+use notcho_protocol::geometry::DisplayInfo;
 use serde_json::json;
 
 const WAIT: Duration = Duration::from_secs(5);
@@ -34,7 +35,27 @@ fn info(message: &str) -> HostCall {
     })
 }
 
-/// Reports, for every key, the persisted launch count and how many keys this instance has seen.
+fn displays(ids: &[&str]) -> HostEvent {
+    let displays = ids.iter().map(|id| {
+        serde_json::from_value::<DisplayInfo>(json!({
+            "id": id, "bounds": { "x": 0, "y": 0, "width": 100, "height": 100 },
+            "scale": 1, "menuBarHeight": 0, "isBuiltin": false,
+        }))
+        .unwrap()
+    });
+    HostEvent::DisplaysChanged(displays.collect())
+}
+
+fn appearance(reduce_motion: bool) -> HostEvent {
+    HostEvent::AppearanceChanged(Appearance {
+        reduce_motion,
+        increase_contrast: false,
+        locale: "en-CA".to_owned(),
+        right_to_left: false,
+    })
+}
+
+/// Reports displays (an empty list panics) and appearances, and, for every key, the persisted launch count and how many keys this instance has seen.
 /// `p` panics, `t` arms a 1 s timer that panics when it fires, `w` asks the host to write the
 /// clipboard (the test host panics on it).
 struct Keys {
@@ -45,6 +66,23 @@ struct Keys {
 
 impl Logic for Keys {
     fn handle(&mut self, input: Input, timers: &dyn Scheduler) -> Vec<HostCall> {
+        let held = match &input {
+            Input::Host(HostEvent::DisplaysChanged(displays)) => {
+                let first = displays.first().expect("boom in displays");
+                Some(format!("displays {}", first.id().as_str()))
+            }
+            Input::Host(HostEvent::AppearanceChanged(a)) => {
+                Some(format!("reduce motion {}", a.reduce_motion))
+            }
+            _ => None,
+        };
+        if let Some(held) = held {
+            self.seen += 1;
+            self.out
+                .send(format!("{held}: seen={}", self.seen))
+                .unwrap();
+            return Vec::new();
+        }
         let Input::Host(HostEvent::Key(KeyEvent {
             key: Key::Character(c),
             ..
@@ -395,5 +433,71 @@ fn work_that_panics_is_a_crash_and_only_it_is_lost() {
     assert_eq!(
         errors(&r.host),
         ["the core crashed and restarted: boom in work"]
+    );
+}
+
+fn lines(out: &Receiver<String>, n: usize) -> Vec<String> {
+    (0..n).map(|_| line(out)).collect()
+}
+
+#[test]
+fn the_rebuilt_logic_gets_the_hosts_latest_appearance_and_displays_again() {
+    let r = rig(0..0);
+    r.core.send(displays(&["A"])).unwrap();
+    r.core.send(appearance(true)).unwrap();
+    r.core.send(displays(&["B"])).unwrap();
+    for c in ['p', 'a'] {
+        r.core.send(key(c)).unwrap();
+    }
+    assert_eq!(
+        lines(&r.out, 6),
+        [
+            "displays A: seen=1",
+            "reduce motion true: seen=2",
+            "displays B: seen=3",
+            // Rebuilt: the appearance first, so the notches are laid out with it.
+            "reduce motion true: seen=1",
+            "displays B: seen=2",
+            "a: launches=7 seen=3",
+        ]
+    );
+    stop(&r.core);
+}
+
+#[test]
+fn displays_sent_during_the_rebuild_follow_the_replayed_ones() {
+    let r = rig(0..0);
+    r.core.send(displays(&["A"])).unwrap();
+    r.core.send(key('p')).unwrap();
+    r.core.send(displays(&["B"])).unwrap();
+    assert_eq!(
+        lines(&r.out, 3),
+        [
+            "displays A: seen=1",
+            "displays A: seen=1",
+            "displays B: seen=2"
+        ]
+    );
+    stop(&r.core);
+}
+
+#[test]
+fn displays_that_crash_the_logic_are_not_handed_to_the_rebuilt_one() {
+    let r = rig(0..0);
+    r.core.send(displays(&["A"])).unwrap();
+    r.core.send(displays(&[])).unwrap();
+    r.core.send(key('a')).unwrap();
+    assert_eq!(
+        lines(&r.out, 3),
+        [
+            "displays A: seen=1",
+            "displays A: seen=1",
+            "a: launches=7 seen=2"
+        ]
+    );
+    stop(&r.core);
+    assert_eq!(
+        errors(&r.host),
+        ["the core crashed and restarted: boom in displays"]
     );
 }
