@@ -1,7 +1,7 @@
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { render } from "../src/render.ts";
-import { answerAll, FakeProcess, fakePorts } from "./fakes.ts";
+import { answerAll, CLI, FakeProcess, fakePorts } from "./fakes.ts";
 
 const manifest = (id: string, permissions: string[] = []) =>
   JSON.stringify({
@@ -30,11 +30,13 @@ describe("render", () => {
   it("builds the plugin, starts the test host and loads it", async () => {
     const host = new FakeProcess();
     const { ports, runs, spawned } = fakePorts(files, host);
+    const resolve = vi.spyOn(ports, "resolvePackage");
     const rendered = await render(project, {}, ports);
+    expect(resolve).toHaveBeenCalledWith("@notcho/cli", project);
     expect(runs).toEqual([
       { command: "bun", args: ["build", join(project, "src", "index.tsx"), "--target", "browser", "--format", "esm"], cwd: project },
     ]);
-    expect(spawned).toEqual([{ command: "notcho-test-host", args: [] }]);
+    expect(spawned).toEqual([{ command: "/opt/bun dir/bun", args: [join(CLI, "src", "bin.ts"), "test-host"] }]);
     expect(types(host)).toEqual(["hello", "test.grant", "dev.load"]);
     expect(host.sent[0]?.payload).toEqual({ versions: [1] });
     expect(host.sent[1]?.payload).toEqual({ plugin: "dev.example.one", permissions: ["storage"] });
@@ -53,6 +55,28 @@ describe("render", () => {
     ports.env.NOTCHO_TEST_HOST = "/opt/my tools/notcho-test-host";
     await render(project, {}, ports);
     expect(spawned[0]?.command).toBe("/opt/my tools/notcho-test-host");
+  });
+
+  it("says to install @notcho/cli when the project can't find it, before building anything", async () => {
+    const { ports, runs, spawned } = fakePorts(files, new FakeProcess());
+    ports.resolvePackage = () => undefined;
+    await expect(render(project, {}, ports)).rejects.toThrow(
+      "@notcho/cli isn't installed in /work/my plugin: add it to devDependencies (it runs the test host), or set NOTCHO_TEST_HOST to a test host.",
+    );
+    expect(runs).toEqual([]);
+    expect(spawned).toEqual([]);
+  });
+
+  it("says when the installed @notcho/cli has no notcho command", async () => {
+    const { ports, spawned } = fakePorts({ ...files, [join(CLI, "package.json")]: "{}" }, new FakeProcess());
+    await expect(render(project, {}, ports)).rejects.toThrow(`${join(CLI, "package.json")} has no notcho command: reinstall @notcho/cli.`);
+    expect(spawned).toEqual([]);
+  });
+
+  it("says the same when the installed @notcho/cli has no package.json", async () => {
+    const { ports } = fakePorts(files, new FakeProcess());
+    ports.resolvePackage = () => "/work/broken cli";
+    await expect(render(project, {}, ports)).rejects.toThrow(`${join("/work/broken cli", "package.json")} has no notcho command`);
   });
 
   it("loads several plugins in order", async () => {

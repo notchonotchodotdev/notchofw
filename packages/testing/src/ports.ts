@@ -18,6 +18,10 @@ export interface HostProcess {
 /** Everything `@notcho/test` needs from the outside world (spec §3.2). */
 export interface Ports {
   env: Record<string, string | undefined>;
+  /** The program running the tests (Bun under `bun test`), which runs the `notcho` command. */
+  runtime: string;
+  /** The folder of package `name` as `from` would import it, if installed. */
+  resolvePackage(name: string, from: string): string | undefined;
   exists(path: string): boolean;
   /** File contents, or undefined when the file doesn't exist. */
   readText(path: string): string | undefined;

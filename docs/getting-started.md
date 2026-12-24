@@ -27,7 +27,7 @@ bun run --cwd apps/simulator build
 cargo build --release -p notcho-dev-host -p notcho-test-host
 ```
 
-The two hosts land in `target/release/`. Tell the tools where they are, or put that folder on your `PATH`:
+The two hosts land in `target/release/`. Tell the tools where they are (the dev host may instead be on your `PATH`; without `NOTCHO_TEST_HOST`, `notcho test` runs the test host of the installed `notcho`):
 
 ```bash
 # macOS and Linux

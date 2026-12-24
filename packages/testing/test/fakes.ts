@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import type { HostProcess, Ports, RunResult } from "../src/ports.ts";
 
 /** A test host played by the test: it records what it is sent and answers through `reply`. */
@@ -46,12 +47,18 @@ export function answerAll(message: Record<string, unknown>, host: FakeProcess): 
 }
 
 /** Ports over in-memory files, a scripted `run` and a fake host process. */
+/** Where `fakePorts` finds @notcho/cli, with a `notcho` command at `src/bin.ts` unless `files` say otherwise. */
+export const CLI = "/work/my plugin/node_modules/@notcho/cli";
+
 export function fakePorts(files: Record<string, string>, host: FakeProcess, run?: Ports["run"]) {
   const runs: { command: string; args: readonly string[]; cwd: string }[] = [];
   const spawned: { command: string; args: readonly string[] }[] = [];
   const ports: Ports = {
     env: {},
-    readText: (path) => files[path],
+    runtime: "/opt/bun dir/bun",
+    resolvePackage: (name) => (name === "@notcho/cli" ? CLI : undefined),
+    readText: (path) =>
+      files[path] ?? (path === join(CLI, "package.json") ? JSON.stringify({ bin: { notcho: "./src/bin.ts" } }) : undefined),
     exists: (path) => path in files,
     run: (command, args, cwd) => {
       runs.push({ command, args, cwd });

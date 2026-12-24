@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -15,6 +15,17 @@ describe("nodePorts", () => {
   it("ignores a write error on the host's closed stdin; the host's exit reports why", () => {
     // Whether the real pipe raises EPIPE depends on timing, so the handler is tested directly.
     expect(() => ignoreClosedInput()).not.toThrow();
+  });
+
+  it("finds a package as a project imports it, and runs the notcho command with the current runtime", () => {
+    const project = mkdtempSync(join(tmpdir(), "notcho plugin "));
+    const cli = join(project, "node_modules", "@notcho", "cli");
+    mkdirSync(cli, { recursive: true });
+    writeFileSync(join(cli, "package.json"), "{}");
+    expect(realpathSync(nodePorts().resolvePackage("@notcho/cli", project) as string)).toBe(realpathSync(cli));
+    expect(nodePorts().resolvePackage("@notcho/no-such-package", project)).toBeUndefined();
+    rmSync(project, { recursive: true });
+    expect(nodePorts().runtime).toBe(process.execPath);
   });
 
   it("reads files and tells missing ones apart", () => {

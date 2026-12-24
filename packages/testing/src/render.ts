@@ -121,11 +121,30 @@ interface Built {
   bundle: string;
 }
 
+/** How to start the test host: `NOTCHO_TEST_HOST`, else `notcho test-host` from the @notcho/cli `project` has installed. */
+function testHost(project: string, ports: Ports): string[] {
+  const named = ports.env.NOTCHO_TEST_HOST;
+  if (named !== undefined) return [named];
+  const cli = ports.resolvePackage("@notcho/cli", project);
+  if (cli === undefined) {
+    throw new Error(
+      `@notcho/cli isn't installed in ${project}: add it to devDependencies (it runs the test host), or set NOTCHO_TEST_HOST to a test host.`,
+    );
+  }
+  const manifest = join(cli, "package.json");
+  const bin = (JSON.parse(ports.readText(manifest) ?? "{}") as { bin?: { notcho?: unknown } }).bin?.notcho;
+  if (typeof bin !== "string") throw new Error(`${manifest} has no notcho command: reinstall @notcho/cli.`);
+  // The CLI finds the native binary for this platform (notcho.exe on Windows); no shell, so spaces pass as they are.
+  return [ports.runtime, join(cli, bin), "test-host"];
+}
+
 /** Builds each plugin project (a folder with a `notcho.json`), starts a test host and loads them in order. */
 export async function render(plugin: string | string[], options: RenderOptions = {}, ports: Ports = nodePorts()): Promise<Rendered> {
+  const projects = [plugin].flat();
+  const [command, ...args] = testHost(projects[0] as string, ports);
   const built: Built[] = [];
-  for (const project of [plugin].flat()) built.push(await build(project, ports));
-  const connection = new Connection(ports.spawn(ports.env.NOTCHO_TEST_HOST ?? "notcho-test-host", []));
+  for (const project of projects) built.push(await build(project, ports));
+  const connection = new Connection(ports.spawn(command as string, args));
   const grants = new Map<string, Permission[]>();
   const grant = (plugin: string, permissions: Permission[]) => {
     grants.set(plugin, permissions);

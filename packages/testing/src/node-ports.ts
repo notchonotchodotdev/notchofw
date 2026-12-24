@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
+import { createRequire } from "node:module";
+import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import type { HostProcess, Ports, RunResult } from "./ports.ts";
 
@@ -7,6 +9,14 @@ import type { HostProcess, Ports, RunResult } from "./ports.ts";
 export function nodePorts(): Ports {
   return {
     env: process.env,
+    runtime: process.execPath,
+    resolvePackage: (name, from) => {
+      try {
+        return dirname(createRequire(join(from, "package.json")).resolve(`${name}/package.json`));
+      } catch {
+        return undefined;
+      }
+    },
     exists: existsSync,
     readText(path) {
       try {
