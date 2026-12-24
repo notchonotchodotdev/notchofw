@@ -100,6 +100,10 @@ impl Presenter for Fake {
     fn render(&self, frame: String) {
         self.record(format!("render {frame}"));
     }
+
+    fn image(&self, plugin: String, src: String, width: u32, height: u32, _rgba: Vec<u8>) {
+        self.record(format!("image {plugin} {src} {width}x{height}"));
+    }
 }
 
 impl Clipboard for Fake {

@@ -88,7 +88,7 @@ private final class FakeLog: LogPort, @unchecked Sendable {
 @Test func thePresenterDeliversFramesOnTheMainActorInOrderAndLogsMalformedOnes() async throws {
     var frames: [Frame] = []
     let log = FakeLog()
-    let presenter = PresenterPort(log: log) { frames.append($0) }
+    let presenter = PresenterPort(log: log, images: ImageStore()) { frames.append($0) }
     let state = #"{"seq":2,"display":"A","state":{"type":"idle"}}"#
     let render = #"{"seq":1,"plugin":"p","revision":1,"slots":{}}"#
     await fromTheCore {
@@ -101,6 +101,28 @@ private final class FakeLog: LogPort, @unchecked Sendable {
     #expect(frames.map(\.json) == [state, render])
     #expect(
         log.lines == ["error a state frame without seq and display dropped: {", "error a render frame without seq and plugin dropped: ["])
+}
+
+/// Waits for everything the ports queued on the main queue so far.
+private func mainQueueDrained() async {
+    await withCheckedContinuation { done in DispatchQueue.main.async { done.resume() } }
+}
+
+/// An image's pixels reach the store on the main actor; pixels of the wrong size are logged and
+/// dropped, so the placeholder stays.
+@MainActor
+@Test func thePresenterStoresImagesOnTheMainActorAndLogsMalformedOnes() async throws {
+    let log = FakeLog()
+    let images = ImageStore()
+    let presenter = PresenterPort(log: log, images: images) { _ in }
+    await fromTheCore {
+        presenter.image(plugin: "p", src: "assets/a.png", width: 1, height: 1, rgba: Data([1, 2, 3, 4]))
+        presenter.image(plugin: "p", src: "assets/b.png", width: 2, height: 1, rgba: Data([1, 2, 3, 4]))
+    }
+    await mainQueueDrained()
+    #expect(images.image(plugin: "p", src: "assets/a.png")?.width == 1)
+    #expect(images.image(plugin: "p", src: "assets/b.png") == nil)
+    #expect(log.lines == ["error p's image assets/b.png dropped: 2 × 1 px but 4 bytes"])
 }
 
 @MainActor
@@ -304,7 +326,8 @@ private func display() -> String {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("notcho ports \(UUID().uuidString)").path
         let core = try Core(
             config: CoreConfig(dataDir: dir, hostVersion: "1.0.0", display: display()),
-            presenter: PresenterPort(log: FakeLog()) { frames.append($0) }, clipboard: ClipboardPort(core: link, pasteboard: system),
+            presenter: PresenterPort(log: FakeLog(), images: ImageStore()) { frames.append($0) },
+            clipboard: ClipboardPort(core: link, pasteboard: system),
             urls: UrlOpenerPort(opener: system), prompter: PrompterPort(core: link, sheets: system),
             notifier: NotifierPort(center: system), logger: SystemLog(),
             settings: SettingsPort(log: FakeLog(), applier: HostSettingsApplier(hotkey: { _ in }, hidesFromSharing: { hidden = $0 })))

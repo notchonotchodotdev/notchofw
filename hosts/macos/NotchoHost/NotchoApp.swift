@@ -43,8 +43,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let windows = Panels()
         let mouse = Mouse(panels: windows) { link.send($0) }
         mouse.screens = Screen.connected
+        let images = ImageStore()
+        windows.images = images
         let panels = NotchPanels(
-            screens: { Screen.connected }, host: windows, icons: .bundled, shapeChanged: { mouse.shapeChanged(display: $0, to: $1) })
+            screens: { Screen.connected }, host: windows, icons: .bundled, images: images,
+            shapeChanged: { mouse.shapeChanged(display: $0, to: $1) })
         let keyboard = Keyboard(panels: windows) { link.send($0) }
         windows.keyDown = { keyboard.pressed($1, modifiers: $2, display: $0) }
         windows.resignedKey = { keyboard.resignedKey(display: $0) }
@@ -66,7 +69,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let core = try Core(
             config: CoreConfig(dataDir: try dataDir(), hostVersion: hostVersion, display: json(first)),
-            presenter: PresenterPort(log: log) {
+            presenter: PresenterPort(log: log, images: images) {
                 panels.present($0)
                 keyboard.present($0)
             },

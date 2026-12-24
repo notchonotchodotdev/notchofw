@@ -37,6 +37,7 @@ struct SlotsView: View {
         if let tree {
             NodeView(node: tree)
                 .environment(\.revision, content.revisions[slot] ?? 0)
+                .environment(\.plugin, content.plugins[slot])
                 .environment(\.layoutDirection, rightToLeft(language: Locale.preferredLanguages.first) ? .rightToLeft : .leftToRight)
         }
     }
@@ -52,6 +53,9 @@ struct PanelControls {
 extension EnvironmentValues {
     /// The revision of the render frame the tree being drawn came from (spec §10.3).
     @Entry var revision: UInt64 = 0
+    /// The plugin whose tree is being drawn, and where its images are (spec §10.5).
+    @Entry var plugin: String?
+    @Entry var images: ImageStore?
     @Entry var controls = PanelControls(events: ControlEvents(send: { _ in }, after: { _, _ in }), textFieldFocused: { _ in })
 }
 
@@ -154,15 +158,26 @@ private struct StackView: View {
     }
 }
 
-/// An `Image` (spec §10.5): the core decodes its pixels and hands them to `Presenter::image`; until
-/// they arrive, or when they never do (refused, failed, too large), its box is a placeholder.
-// shortcut: always the placeholder, as the FFI's `Presenter` doesn't carry `image` yet (NOT-289);
-// draw the pixels with `fit` once it does.
+/// An `Image` (spec §10.5): the pixels the core decoded for its plugin and `src`, fitted into its box
+/// (`contain` letterboxes, `cover` crops), the box's corners rounded by `radius`, as the simulator's
+/// `object-fit` does. Until they arrive, or when they never do (refused, failed, too large), its box
+/// is a placeholder.
 private struct ImageView: View {
     let image: Component.Image
+    @Environment(\.plugin) private var plugin
+    @Environment(\.images) private var images
 
     var body: some View {
-        RoundedRectangle(cornerRadius: image.radius).fill(.quaternary)
+        let box = RoundedRectangle(cornerRadius: image.radius)
+        if let plugin, let pixels = images?.image(plugin: plugin, src: image.src) {
+            SwiftUI.Image(decorative: pixels, scale: 1)
+                .resizable()
+                .aspectRatio(contentMode: image.fit == .cover ? .fill : .fit)
+                .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
+                .clipShape(box)
+        } else {
+            box.fill(.quaternary)
+        }
     }
 }
 

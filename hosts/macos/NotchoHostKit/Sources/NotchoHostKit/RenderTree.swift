@@ -72,6 +72,14 @@ public struct RenderNode: Sendable, Equatable, Identifiable {
     }
 }
 
+extension RenderNode {
+    /// The `src` of every `Image` in the tree, depth first.
+    public var imageSources: [String] {
+        let own: [String] = if case .image(let image) = component { [image.src] } else { [] }
+        return own + children.flatMap(\.imageSources)
+    }
+}
+
 extension RenderNode: Decodable {
     private enum Keys: String, CodingKey {
         case type, key, props, handlers, children

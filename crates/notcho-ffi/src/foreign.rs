@@ -10,6 +10,9 @@ pub trait Presenter: Send + Sync {
     fn apply_state(&self, frame: String);
     /// A `RenderFrame` as protocol JSON.
     fn render(&self, frame: String);
+    /// The decoded pixels of `plugin`'s `Image` with `src` (spec §10.5): `width` × `height`, 8-bit
+    /// RGBA row by row. A newer image for the same `src` replaces it.
+    fn image(&self, plugin: String, src: String, width: u32, height: u32, rgba: Vec<u8>);
 }
 
 #[uniffi::export(with_foreign)]

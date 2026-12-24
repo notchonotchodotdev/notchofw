@@ -19,11 +19,15 @@ public struct PanelContent: Sendable, Equatable {
     /// The revision of the render frame each tree came from, which its controls' events carry
     /// (spec §10.3).
     public var revisions: [Slot: UInt64]
+    /// The plugin each slot's tree is of, for the slots that have one, whose images its `Image`s draw (spec §10.5).
+    public var plugins: [Slot: String]
 
     public init(
-        compactLeading: RenderNode? = nil, compactTrailing: RenderNode? = nil, expanded: RenderNode? = nil, revisions: [Slot: UInt64] = [:]
+        compactLeading: RenderNode? = nil, compactTrailing: RenderNode? = nil, expanded: RenderNode? = nil, revisions: [Slot: UInt64] = [:],
+        plugins: [Slot: String] = [:]
     ) {
-        (self.compactLeading, self.compactTrailing, self.expanded, self.revisions) = (compactLeading, compactTrailing, expanded, revisions)
+        (self.compactLeading, self.compactTrailing, self.expanded) = (compactLeading, compactTrailing, expanded)
+        (self.revisions, self.plugins) = (revisions, plugins)
     }
 }
 
@@ -41,6 +45,7 @@ public final class NotchPanels {
     private let shapeChanged: @MainActor (String, NotchShape?) -> Void
     private var frames: [String: StateFrame] = [:]
     private let icons: IconMap
+    private let images: ImageStore
     /// Each plugin's latest tree per slot, its render frames folded (spec §10.1).
     private var trees: [String: [Slot: RenderNode]] = [:]
     /// The revision of the frame each of those trees came from.
@@ -48,14 +53,15 @@ public final class NotchPanels {
     private var drawn: [String: PanelContent] = [:]
 
     /// `shapeChanged` gets each display's shape as it is drawn, `nil` once hidden, for `Mouse`;
-    /// `icons` maps the trees' icon names.
+    /// `icons` maps the trees' icon names; `images` hears which images each render frame shows.
     public init(
-        screens: @escaping @MainActor () -> [Screen], host: any PanelHosting, icons: IconMap,
+        screens: @escaping @MainActor () -> [Screen], host: any PanelHosting, icons: IconMap, images: ImageStore,
         shapeChanged: @escaping @MainActor (String, NotchShape?) -> Void
     ) {
         self.screens = screens
         self.host = host
         self.icons = icons
+        self.images = images
         self.shapeChanged = shapeChanged
     }
 
@@ -73,6 +79,7 @@ public final class NotchPanels {
             for (slot, tree) in render.slots {
                 trees[render.plugin, default: [:]][slot] = tree
                 revisions[render.plugin, default: [:]][slot] = render.revision
+                images.shown(plugin: render.plugin, srcs: tree?.imageSources ?? [])
             }
             for display in frames.keys.sorted() { fill(frames[display]!) }
         }
@@ -82,12 +89,16 @@ public final class NotchPanels {
     private func fill(_ state: StateFrame) {
         let compact = state.compactPlugin.flatMap { trees[$0] }
         var shown: [Slot: UInt64] = [:]
+        var plugins: [Slot: String] = [:]
         for (plugin, slots) in [(state.compactPlugin, [Slot.compactLeading, .compactTrailing]), (state.pagePlugin, [.expanded])] {
-            for slot in slots { shown[slot] = plugin.flatMap { revisions[$0]?[slot] } }
+            for slot in slots {
+                shown[slot] = plugin.flatMap { revisions[$0]?[slot] }
+                plugins[slot] = plugin.flatMap { trees[$0]?[slot] == nil ? nil : $0 }
+            }
         }
         let content = PanelContent(
             compactLeading: compact?[.compactLeading], compactTrailing: compact?[.compactTrailing],
-            expanded: state.pagePlugin.flatMap { trees[$0]?[.expanded] }, revisions: shown)
+            expanded: state.pagePlugin.flatMap { trees[$0]?[.expanded] }, revisions: shown, plugins: plugins)
         guard content != drawn[state.display, default: PanelContent()] else { return }
         drawn[state.display] = content
         host.fill(display: state.display, content: content)

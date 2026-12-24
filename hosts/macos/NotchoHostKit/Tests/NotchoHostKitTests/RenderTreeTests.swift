@@ -216,3 +216,14 @@ func rowsRunRightToLeftInRightToLeftLanguages(language: String, expected: Bool) 
 @Test func noLanguageRunsLeftToRight() {
     #expect(!rightToLeft(language: nil))
 }
+
+/// The core loads each `Image` the frame shows (spec §10.5); the host marks the same ones shown.
+@Test func aTreeListsItsImageSourcesDepthFirst() throws {
+    let image = { (src: String) in #"{"type":"Image","props":{"src":"\#(src)"}}"# }
+    let root = try #require(
+        tree(
+            #"{"type":"Stack","props":{},"children":[\#(image("a")),{"type":"Overlay","props":{},"children":[\#(image("b"))]},\#(image("a"))]}"#
+        ))
+    #expect(root.imageSources == ["a", "b", "a"])
+    #expect(try #require(tree(#"{"type":"Divider","props":{}}"#)).imageSources.isEmpty)
+}

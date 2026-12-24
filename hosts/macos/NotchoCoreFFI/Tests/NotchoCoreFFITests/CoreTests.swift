@@ -25,6 +25,7 @@ private final class FakeHost: Presenter, Clipboard, UrlOpener, PermissionPrompte
 
     func applyState(frame: String) { record("state \(frame)") }
     func render(frame: String) { record("render \(frame)") }
+    func image(plugin: String, src: String, width: UInt32, height: UInt32, rgba: Data) { record("image \(plugin) \(src)") }
     func readText(requestId: UInt64) { record("read \(requestId)") }
     func writeText(text: String) { record("write \(text)") }
     func openUrl(url: String) { record("open \(url)") }

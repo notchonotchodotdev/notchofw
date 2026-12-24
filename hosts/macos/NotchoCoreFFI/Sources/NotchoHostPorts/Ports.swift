@@ -13,13 +13,16 @@ private func onMain(_ body: @escaping @MainActor @Sendable () -> Void) {
 }
 
 /// Frames go through the `FrameSequencer`, which hops to the main actor once per burst. A frame
-/// without its header is logged and dropped.
+/// without its header is logged and dropped. Images are made on the core's thread and kept in
+/// `images`; pixels of the wrong size are logged and dropped.
 public final class PresenterPort: Presenter, Sendable {
     private let frames: FrameSequencer
+    private let images: ImageStore
     private let log: any LogPort
 
-    public init(log: any LogPort, deliver: @escaping @MainActor @Sendable (Frame) -> Void) {
+    public init(log: any LogPort, images: ImageStore, deliver: @escaping @MainActor @Sendable (Frame) -> Void) {
         frames = FrameSequencer(deliver: deliver)
+        self.images = images
         self.log = log
     }
 
@@ -31,6 +34,14 @@ public final class PresenterPort: Presenter, Sendable {
     public func render(frame: String) {
         guard let parsed = Frame(render: frame) else { return dropped("render", "plugin", frame) }
         frames.submit(parsed)
+    }
+
+    public func image(plugin: String, src: String, width: UInt32, height: UInt32, rgba: Data) {
+        guard let image = ImageStore.pixels(width: Int(width), height: Int(height), rgba: rgba) else {
+            return log.log(
+                level: .error, plugin: nil, message: "\(plugin)'s image \(src) dropped: \(width) × \(height) px but \(rgba.count) bytes")
+        }
+        onMain { [images] in images.put(image, plugin: plugin, src: src) }
     }
 
     private func dropped(_ kind: String, _ key: String, _ frame: String) {

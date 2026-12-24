@@ -56,11 +56,14 @@ private final class FakeHost: PanelHosting {
 }
 
 @MainActor
-private func panels(_ screens: [Screen] = [builtIn, external]) -> (NotchPanels, FakeHost, (([Screen]) -> Void)) {
+private func panels(
+    _ screens: [Screen] = [builtIn, external], images: ImageStore = ImageStore()
+) -> (NotchPanels, FakeHost, (([Screen]) -> Void)) {
     let host = FakeHost()
     var current = screens
     let panels = NotchPanels(
-        screens: { current }, host: host, icons: generatedIcons, shapeChanged: { _, shape in host.targets.append(shape) })
+        screens: { current }, host: host, icons: generatedIcons, images: images,
+        shapeChanged: { _, shape in host.targets.append(shape) })
     return (panels, host, { current = $0 })
 }
 
@@ -237,4 +240,28 @@ private func texts(_ content: PanelContent) -> [String?] {
     panels.present(render("b", seq: 5, "\"expanded\":\(text("B"))"))
     #expect(host.fills.count == 2, "the same tree in a newer frame is drawn again")
     #expect(host.fills.last?.1.revisions[.expanded] == 5)
+}
+
+/// Each slot names the plugin it draws, whose images its `Image`s show (spec §10.5).
+@MainActor @Test func eachSlotNamesThePluginItsTreeCameFrom() {
+    let (panels, host, _) = panels()
+    panels.present(render("a", seq: 1, "\"compactLeading\":\(text("L"))"))
+    panels.present(render("b", seq: 2, "\"expanded\":\(text("B"))"))
+    panels.present(
+        state("B", "expanded", seq: 3, frame: CGRect(x: 573, y: 0, width: 366, height: 32), visible: #"{"compact":"a","page":"b"}"#))
+    #expect(host.fills.last?.1.plugins == [.compactLeading: "a", .expanded: "b"], "a slot with no tree names none")
+}
+
+/// Every render frame marks its images shown, as the core's cache does when it loads them, so the
+/// host evicts what the core evicts.
+@MainActor @Test func aRenderFrameMarksItsImagesShown() {
+    let images = ImageStore(budget: 8)
+    let pixel = ImageStore.pixels(width: 1, height: 1, rgba: Data([0, 0, 0, 0]))!
+    images.put(pixel, plugin: "a", src: "x")
+    images.put(pixel, plugin: "a", src: "y")
+    let (panels, _, _) = panels(images: images)
+    panels.present(render("a", seq: 1, #""expanded":{"type":"Image","props":{"src":"x"}},"compactLeading":null"#))
+    images.put(pixel, plugin: "a", src: "z")
+    #expect(images.image(plugin: "a", src: "x") != nil)
+    #expect(images.image(plugin: "a", src: "y") == nil)
 }

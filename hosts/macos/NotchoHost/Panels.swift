@@ -15,6 +15,8 @@ final class Panels: PanelHosting, MousePanels, KeyPanels {
     var controls: (String) -> PanelControls = { _ in
         PanelControls(events: ControlEvents(send: { _ in }, after: { _, _ in }), textFieldFocused: { _ in })
     }
+    /// The plugins' images the trees' `Image`s draw.
+    var images: ImageStore?
     private var panels: [String: (panel: NotchPanel, notch: NotchModel)] = [:]
 
     /// The "hide from screen sharing" setting (spec §15.6): left out of screenshots, recordings and
@@ -96,7 +98,8 @@ final class Panels: PanelHosting, MousePanels, KeyPanels {
         panel.resignedKey = { [unowned self] in resignedKey(display) }
         apply(to: panel)
         let notch = NotchModel()
-        let content = NSHostingView(rootView: NotchView(notch: notch).environment(\.controls, controls(display)))
+        let content = NSHostingView(
+            rootView: NotchView(notch: notch).environment(\.controls, controls(display)).environment(\.images, images))
         // The panel's frame is the layout's; the view never resizes it.
         content.sizingOptions = []
         panel.contentView = content

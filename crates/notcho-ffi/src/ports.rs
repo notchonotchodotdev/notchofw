@@ -38,6 +38,16 @@ impl host::Presenter for Host {
     fn render(&self, frame: RenderFrame) {
         self.presenter.render(json(&frame));
     }
+
+    fn image(&self, plugin: String, src: String, image: host::Image) {
+        let host::Image {
+            width,
+            height,
+            rgba,
+        } = image;
+        self.presenter
+            .image(plugin, src, width, height, rgba.to_vec());
+    }
 }
 
 impl host::ClipboardPort for Host {
@@ -144,6 +154,9 @@ mod tests {
         fn render(&self, frame: String) {
             self.push(format!("render {frame}"));
         }
+        fn image(&self, plugin: String, src: String, width: u32, height: u32, rgba: Vec<u8>) {
+            self.push(format!("image {plugin} {src} {width}x{height} {rgba:?}"));
+        }
     }
     impl Clipboard for Recorder {
         fn read_text(&self, request_id: u64) {
@@ -215,6 +228,25 @@ mod tests {
         );
         let render = r#"render {"seq":3,"plugin":"p","revision":2,"slots":{}}"#;
         assert_eq!(r.take(), [state, render]);
+    }
+
+    #[test]
+    fn an_image_crosses_as_its_size_and_rgba_bytes() {
+        let (host, r) = host();
+        let rgba: Vec<u8> = (1..=8).collect();
+        host.image(
+            "p".to_owned(),
+            "assets/a.png".to_owned(),
+            host::Image {
+                width: 2,
+                height: 1,
+                rgba: rgba.into(),
+            },
+        );
+        assert_eq!(
+            r.take(),
+            ["image p assets/a.png 2x1 [1, 2, 3, 4, 5, 6, 7, 8]"]
+        );
     }
 
     #[test]
