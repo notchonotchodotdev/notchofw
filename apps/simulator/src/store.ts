@@ -50,9 +50,22 @@ export interface Envelope {
   payload: unknown;
 }
 
+/** A message that changed the picture, for the event log and time travel (spec §16). */
+export interface Moment {
+  /** When it arrived, epoch ms. */
+  at: number;
+  type: string;
+  /** The plugin or display it is about, if any. */
+  subject?: string | undefined;
+  /** The picture right after it. */
+  state: SimulatorState;
+}
+
 /** How many notices and opened URLs the page keeps, so a plugin sending them for hours can't grow it without bound. */
 const KEPT = 200;
 const latest = <T>(list: T[], item: T) => [...list.slice(1 - KEPT), item];
+/** How many moments the event log keeps. */
+export const MOMENTS = KEPT;
 
 const empty = (connection: Connection, clipboard: string | null = null): SimulatorState => ({
   connection,
@@ -71,9 +84,17 @@ const empty = (connection: Connection, clipboard: string | null = null): Simulat
  */
 export class Store {
   state: SimulatorState = empty("connecting");
+  /** The latest messages that changed the picture, oldest first; kept across a re-sync. */
+  moments: Moment[] = [];
+  private readonly now: () => number;
   private readonly listeners = new Set<(state: SimulatorState) => void>();
   /** The last applied render frame's seq per plugin; kept apart from the view, which a reload empties. */
   private renderSeqs = new Map<string, number>();
+
+  /** `now` is wall-clock time, epoch ms, to stamp each moment. */
+  constructor(now: () => number) {
+    this.now = now;
+  }
 
   subscribe(listener: (state: SimulatorState) => void): () => void {
     this.listeners.add(listener);
@@ -92,7 +113,11 @@ export class Store {
 
   apply(message: Envelope) {
     const next = this.next(message);
-    if (next) this.set(next);
+    if (!next) return;
+    const { plugin, display } = message.payload as { plugin?: string; display?: string };
+    const moment = { at: this.now(), type: message.type, subject: plugin ?? display, state: next };
+    this.moments = latest(this.moments, moment);
+    this.set(next);
   }
 
   private next({ type, payload }: Envelope): SimulatorState | undefined {

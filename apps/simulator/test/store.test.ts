@@ -1,10 +1,10 @@
 import { describe, expect, it, vi } from "vitest";
-import { Store } from "../src/store.ts";
+import { MOMENTS, Store } from "../src/store.ts";
 import { envelope, render, state, text } from "./frames.ts";
 
 describe("Store", () => {
   it("starts empty and connecting", () => {
-    const store = new Store();
+    const store = new Store(() => 0);
     expect(store.state).toEqual({
       connection: "connecting",
       notches: {},
@@ -17,7 +17,7 @@ describe("Store", () => {
   });
 
   it("keeps what the host ports ask: the clipboard, prompts until dismissed, notices and opened URLs", () => {
-    const store = new Store();
+    const store = new Store(() => 0);
     const prompt = (id: number) => ({
       id,
       plugin: "com.example.a",
@@ -43,7 +43,7 @@ describe("Store", () => {
   });
 
   it("keeps the simulated clipboard across a re-sync, which the devserver re-sends prompts for", () => {
-    const store = new Store();
+    const store = new Store(() => 0);
     store.apply(envelope("clipboard.write", { text: "copied" }));
     store.apply(envelope("permission.prompt", { id: 1 }));
     store.reset();
@@ -52,7 +52,7 @@ describe("Store", () => {
   });
 
   it("keeps the latest state frame of each display", () => {
-    const store = new Store();
+    const store = new Store(() => 0);
     store.apply(envelope("state.frame", state(1, "idle")));
     store.apply(envelope("state.frame", state(2, "peek")));
     store.apply(envelope("state.frame", state(3, "hidden", "external")));
@@ -61,7 +61,7 @@ describe("Store", () => {
   });
 
   it("drops a state frame that arrives after a newer one of its display", () => {
-    const store = new Store();
+    const store = new Store(() => 0);
     store.apply(envelope("state.frame", state(5, "peek")));
     store.apply(envelope("state.frame", state(4, "idle")));
     store.apply(envelope("state.frame", state(5, "idle")));
@@ -72,7 +72,7 @@ describe("Store", () => {
   });
 
   it("folds render frames: a slot left out is kept and null empties it", () => {
-    const store = new Store();
+    const store = new Store(() => 0);
     store.apply(envelope("render.frame", render(1, { expanded: text("a"), compactLeading: text("b") })));
     store.apply(envelope("render.frame", render(2, { expanded: text("c"), compactLeading: null })));
     expect(store.state.plugins["dev.notcho.demo"]).toEqual({
@@ -83,7 +83,7 @@ describe("Store", () => {
   });
 
   it("drops a render frame that arrives after a newer one of its plugin", () => {
-    const store = new Store();
+    const store = new Store(() => 0);
     store.apply(envelope("render.frame", render(3, { expanded: text("new") })));
     store.apply(envelope("render.frame", render(2, { expanded: text("old") })));
     store.apply(envelope("render.frame", render(3, { expanded: text("same seq") })));
@@ -93,7 +93,7 @@ describe("Store", () => {
   });
 
   it("tracks plugins loaded and unloaded", () => {
-    const store = new Store();
+    const store = new Store(() => 0);
     store.apply(envelope("plugin.loaded", { plugin: "dev.notcho.demo", version: "1.2.0" }));
     expect(store.state.plugins["dev.notcho.demo"]).toEqual({ id: "dev.notcho.demo", version: "1.2.0", revision: 0, trees: {} });
     store.apply(envelope("render.frame", render(1, { expanded: text("a") })));
@@ -103,7 +103,7 @@ describe("Store", () => {
   });
 
   it("keeps each plugin's ready images by source until it unloads", () => {
-    const store = new Store();
+    const store = new Store(() => 0);
     const ready = (plugin: string, src: string, n: number) =>
       envelope("image.ready", { plugin, src, width: 1, height: 1, url: `/images/${n}.png` });
     store.apply(ready("dev.notcho.demo", "a.png", 1));
@@ -119,7 +119,7 @@ describe("Store", () => {
   });
 
   it("a plugin loaded again starts with no trees", () => {
-    const store = new Store();
+    const store = new Store(() => 0);
     store.apply(envelope("render.frame", render(1, { expanded: text("a") })));
     store.apply(envelope("plugin.loaded", { plugin: "dev.notcho.demo", version: "2.0.0" }));
     expect(store.state.plugins["dev.notcho.demo"]?.trees).toEqual({});
@@ -129,7 +129,7 @@ describe("Store", () => {
   });
 
   it("keeps the latest 200 notices and opened URLs", () => {
-    const store = new Store();
+    const store = new Store(() => 0);
     for (let i = 0; i < 205; i++) {
       store.apply(envelope("host.notice", { severity: "info", message: `n${i}` }));
       store.apply(envelope("url.open", { url: `https://example.com/${i}` }));
@@ -142,7 +142,7 @@ describe("Store", () => {
   });
 
   it("ignores message types it doesn't draw", () => {
-    const store = new Store();
+    const store = new Store(() => 0);
     const before = store.state;
     store.apply(envelope("hello", { versions: [1] }));
     store.apply(envelope("party", null));
@@ -153,7 +153,7 @@ describe("Store", () => {
   });
 
   it("resets to empty for a re-sync, keeping the connection status", () => {
-    const store = new Store();
+    const store = new Store(() => 0);
     store.setConnection("open");
     store.apply(envelope("state.frame", state(9)));
     store.apply(envelope("render.frame", render(9, { expanded: text("a") })));
@@ -166,7 +166,7 @@ describe("Store", () => {
   });
 
   it("tells subscribers about each change until they unsubscribe", () => {
-    const store = new Store();
+    const store = new Store(() => 0);
     const listener = vi.fn();
     const unsubscribe = store.subscribe(listener);
     store.apply(envelope("state.frame", state(1)));
@@ -181,10 +181,36 @@ describe("Store", () => {
   });
 
   it("each change is a new state object, so views can compare by identity", () => {
-    const store = new Store();
+    const store = new Store(() => 0);
     const before = store.state;
     store.apply(envelope("state.frame", state(1)));
     expect(store.state).not.toBe(before);
     expect(before.notches).toEqual({});
+  });
+  it("logs each message that changed the picture, with when it came and the picture after it", () => {
+    const clock = { now: 1000 };
+    const store = new Store(() => clock.now);
+    store.apply(envelope("plugin.loaded", { plugin: "com.example.a", version: "1.0.0" }));
+    const loaded = store.state;
+    clock.now = 1250;
+    store.apply(envelope("state.frame", state(1, "peek", "display-1")));
+    store.apply(envelope("state.frame", state(1, "idle", "display-1")));
+    store.apply(envelope("clipboard.write", { text: "x" }));
+    store.setConnection("open");
+    expect(store.moments).toEqual([
+      { at: 1000, type: "plugin.loaded", subject: "com.example.a", state: loaded },
+      { at: 1250, type: "state.frame", subject: "display-1", state: expect.objectContaining({ connection: "connecting" }) },
+      { at: 1250, type: "clipboard.write", subject: undefined, state: expect.objectContaining({ clipboard: "x" }) },
+    ]);
+  });
+
+  it("keeps the log across a re-sync, and only its latest moments", () => {
+    const store = new Store(() => 0);
+    store.apply(envelope("url.open", { url: "https://example.com/0" }));
+    store.reset();
+    expect(store.moments).toHaveLength(1);
+    for (let i = 1; i <= MOMENTS + 1; i++) store.apply(envelope("url.open", { url: `https://example.com/${i}` }));
+    expect(store.moments).toHaveLength(MOMENTS);
+    expect(store.moments[0]?.state.opened.at(-1)).toBe("https://example.com/2");
   });
 });

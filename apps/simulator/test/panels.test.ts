@@ -1,0 +1,116 @@
+import { Window } from "happy-dom";
+import { describe, expect, it } from "vitest";
+import { Page } from "../src/page.ts";
+import type { HostEvent } from "../src/protocol.ts";
+import { Store } from "../src/store.ts";
+import { FakeFrames, FakeTimers } from "./fakes.ts";
+import { envelope, render, state, text } from "./frames.ts";
+
+const A = "com.example.a";
+
+function setup() {
+  const window = new Window();
+  const document = window.document as unknown as Document;
+  const root = document.createElement("main");
+  document.body.appendChild(root);
+  const clock = { now: Date.UTC(2026, 0, 2, 3, 4, 5, 250) };
+  const store = new Store(() => clock.now);
+  const sent: HostEvent[] = [];
+  const page = new Page(root, store, {
+    send: (event) => sent.push(event),
+    timers: new FakeTimers(),
+    frames: new FakeFrames(),
+    now: () => clock.now,
+    locale: { locale: "en-US", timeZone: "UTC" },
+  });
+  const apply = (type: string, payload: unknown) => store.apply(envelope(type, payload));
+  const fire = (target: Element | null | undefined, type: string) =>
+    target?.dispatchEvent(new window.Event(type, { bubbles: true }) as unknown as Event);
+  const panel = () => root.querySelector<HTMLDetailsElement>("details.panels") as HTMLDetailsElement;
+  const openPanel = () => {
+    panel().open = true;
+    fire(panel(), "toggle");
+  };
+  const events = () => Array.from(root.querySelectorAll<HTMLButtonElement>(".events button"));
+  const shown = () => JSON.parse(root.querySelector(".state")?.textContent ?? "null");
+  const slot = (name: string) => root.querySelector<HTMLElement>(`.notch[data-display="built-in"] [data-slot="${name}"]`);
+  const travel = () => root.querySelector<HTMLElement>(".travel") as HTMLElement;
+  return { root, store, page, clock, sent, apply, fire, panel, openPanel, events, shown, slot, travel };
+}
+
+describe("Panels", () => {
+  it("draws nothing while closed, then the state and the event log once opened", () => {
+    const { apply, panel, openPanel, events, root, clock } = setup();
+    expect(panel().querySelector("summary")?.textContent).toBe("State and events");
+    apply("plugin.loaded", { plugin: A, version: "1.0.0" });
+    clock.now += 1500;
+    apply("state.frame", state(1, "idle", "built-in", { compact: A, page: null }));
+    apply("clipboard.write", { text: "x" });
+    expect(events()).toEqual([]);
+    expect(root.querySelector(".state")?.textContent).toBe("");
+    openPanel();
+    expect(events().map((e) => e.textContent)).toEqual([
+      `03:04:05.250 plugin.loaded ${A}`,
+      "03:04:06.750 state.frame built-in",
+      "03:04:06.750 clipboard.write",
+    ]);
+    apply("url.open", { url: "https://example.com/" });
+    expect(events()).toHaveLength(4);
+  });
+
+  it("shows each display's state and each plugin's trees", () => {
+    const { apply, openPanel, shown } = setup();
+    openPanel();
+    expect(shown()).toEqual({ notches: {}, plugins: {} });
+    apply("state.frame", state(1, "peek", "built-in", { compact: A, page: null }));
+    apply("render.frame", render(2, { compactLeading: text("hi") }, A));
+    expect(shown()).toEqual({
+      notches: {
+        "built-in": {
+          state: { type: "peek" },
+          frame: { x: 662, y: 0, width: 188, height: 32 },
+          visible: { compact: A, page: null },
+        },
+      },
+      plugins: { [A]: { id: A, revision: 2, trees: { compactLeading: { type: "Text", props: { value: "hi" } } } } },
+    });
+  });
+
+  it("travels back to before a plugin loaded, holds that picture while messages arrive, and returns to live", () => {
+    const { apply, openPanel, events, shown, slot, travel, fire, root } = setup();
+    openPanel();
+    apply("state.frame", state(1, "idle", "built-in", { compact: A, page: null }));
+    apply("plugin.loaded", { plugin: A, version: "1.0.0" });
+    apply("render.frame", render(2, { compactLeading: text("hi") }, A));
+    expect(travel().hidden).toBe(true);
+    expect(slot("compactLeading")?.textContent).toBe("hi");
+    fire(events()[0], "click");
+    expect(slot("compactLeading")?.textContent).toBe("");
+    expect(shown().plugins).toEqual({});
+    expect(travel().hidden).toBe(false);
+    expect(travel().textContent).toBe("Showing 03:04:05.250 Live");
+    expect(events()[0]?.getAttribute("aria-current")).toBe("true");
+    const buttons = Array.from(root.querySelectorAll(".panels button"));
+    expect(buttons.every((b) => b.getAttribute("type") === "button")).toBe(true);
+    expect(events()[1]?.hasAttribute("aria-current")).toBe(false);
+    expect(root.querySelector<HTMLElement>(".notch")?.hasAttribute("inert")).toBe(true);
+    apply("render.frame", render(3, { compactLeading: text("later") }, A));
+    expect(events()).toHaveLength(4);
+    expect(slot("compactLeading")?.textContent).toBe("");
+    fire(travel().querySelector("button"), "click");
+    expect(travel().hidden).toBe(true);
+    expect(slot("compactLeading")?.textContent).toBe("later");
+    expect(root.querySelector<HTMLElement>(".notch")?.hasAttribute("inert")).toBe(false);
+    expect(events().some((e) => e.hasAttribute("aria-current"))).toBe(false);
+  });
+
+  it("stops redrawing the panel once it is closed again", () => {
+    const { apply, panel, openPanel, events, fire } = setup();
+    openPanel();
+    apply("clipboard.write", { text: "x" });
+    panel().open = false;
+    fire(panel(), "toggle");
+    apply("clipboard.write", { text: "y" });
+    expect(events()).toHaveLength(1);
+  });
+});

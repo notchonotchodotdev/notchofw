@@ -9,7 +9,7 @@ const URL = "ws://127.0.0.1:5173/ws?token=t";
 function setup() {
   const sockets = new FakeSockets();
   const timers = new FakeTimers();
-  const store = new Store();
+  const store = new Store(() => 0);
   const client = new Client(URL, { sockets, timers }, store);
   return { sockets, timers, store, client };
 }

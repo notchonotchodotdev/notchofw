@@ -14,7 +14,7 @@ function setup() {
   const document = window.document as unknown as Document;
   const root = document.createElement("main");
   document.body.appendChild(root);
-  const store = new Store();
+  const store = new Store(() => 0);
   const frames = new FakeFrames();
   const timers = new FakeTimers();
   const sent: HostEvent[] = [];
@@ -235,7 +235,7 @@ describe("Page", () => {
   it("tells the core the setup when the page starts on an open connection", () => {
     const window = new Window();
     const root = window.document.createElement("main") as unknown as HTMLElement;
-    const store = new Store();
+    const store = new Store(() => 0);
     store.setConnection("open");
     const sent: HostEvent[] = [];
     const ports = { send: (e: HostEvent) => sent.push(e), timers: new FakeTimers(), frames: new FakeFrames(), now: () => 0 };

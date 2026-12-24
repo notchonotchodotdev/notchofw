@@ -27,7 +27,7 @@ const frames: FramePort = {
   },
 };
 
-const store = new Store();
+const store = new Store(Date.now);
 const token = new URLSearchParams(location.search).get("token");
 const url = `ws://${location.host}/ws?token=${encodeURIComponent(token ?? "")}`;
 const client = new Client(url, { sockets, timers }, store);

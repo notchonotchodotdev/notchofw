@@ -233,3 +233,30 @@ body {
 .notices [data-severity="error"] {
   color: var(--notcho-red);
 }
+
+/* The state panel and the event log (§16). */
+.panels {
+  position: fixed;
+  top: 16px;
+  left: 16px;
+  max-width: 420px;
+  max-height: 60vh;
+  overflow: auto;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #2c2c2e;
+  color: var(--notcho-primary);
+  font-size: 12px;
+}
+
+.panels .state {
+  white-space: pre-wrap;
+}
+
+.events button[aria-current="true"] {
+  outline: 2px solid var(--notcho-accent);
+}
+
+.notch[inert] {
+  opacity: 0.85;
+}

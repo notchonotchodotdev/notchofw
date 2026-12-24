@@ -2,10 +2,11 @@ import type { TimerPort } from "./client.ts";
 import { Controls, type ControlsView } from "./controls.ts";
 import { Animator, type FramePort } from "./notch/animator.ts";
 import { pathOf, type Shape, shapeOf } from "./notch/shape.ts";
+import { Panels } from "./panels.ts";
 import type { HostEvent, HostNotice, PermissionRequest, PointerKind, Slot } from "./protocol.ts";
 import type { Locale } from "./render/format.ts";
 import { Renderer } from "./render/renderer.ts";
-import type { Connection, SimulatorState, Store } from "./store.ts";
+import type { Connection, Moment, SimulatorState, Store } from "./store.ts";
 
 /** What the page needs from the browser. */
 export interface PagePorts {
@@ -49,6 +50,9 @@ export class Page {
   private readonly screens: HTMLElement;
   private readonly controls: Controls;
   private screenOf = new Map<string, HTMLElement>();
+  private readonly panels: Panels;
+  /** The logged moment shown instead of the live picture, if any. */
+  private travelling: Moment | undefined;
   private readonly views = new Map<string, NotchView>();
   private readonly unsubscribe: () => void;
   /** What the prompts and notices were last drawn from; redrawn only when it changes, so buttons keep focus. */
@@ -71,6 +75,10 @@ export class Page {
     const form = document.createElement("form");
     this.controls = new Controls(form, { send: ports.send, locale: ports.locale.locale }, (view) => this.setUp(view));
     root.append(this.screens, this.status, this.prompts, this.notices, form);
+    this.panels = new Panels(root, ports.locale, (moment) => {
+      this.travelling = moment;
+      this.draw(this.store.state);
+    });
     this.setUp(this.controls.view);
     this.unsubscribe = store.subscribe((state) => this.draw(state));
     this.draw(store.state);
@@ -93,6 +101,13 @@ export class Page {
       this.notices.replaceChildren(...entries);
     }
     this.drawn = { connection: state.connection, prompts, notices, opened };
+    const shown = this.travelling?.state ?? state;
+    this.panels.draw(shown, this.store.moments, this.travelling);
+    this.drawNotches(shown);
+  }
+
+  /** Draws `state`'s notches; while travelling they take no input, since the core has moved on. */
+  private drawNotches(state: SimulatorState) {
     for (const [display, view] of this.views) {
       if (state.notches[display]) continue;
       dispose(view);
@@ -102,6 +117,7 @@ export class Page {
     for (const [display, frame] of Object.entries(state.notches)) {
       const view = this.views.get(display) ?? this.create(display);
       view.element.dataset.state = frame.state.type;
+      view.element.toggleAttribute("inert", this.travelling !== undefined);
       // The same frame again is the same target, so the animator carries on unchanged.
       view.animator.show(shapeOf(frame), frame.animation);
       for (const slot of SLOTS) {
