@@ -104,6 +104,12 @@ body {
   align-items: center;
 }
 
+/* A compact tree is clipped to its slot's box (§10.5). */
+[data-slot="compactLeading"],
+[data-slot="compactTrailing"] {
+  overflow: hidden;
+}
+
 [data-slot="compactLeading"] {
   inset: 0 auto 0 12px;
 }
