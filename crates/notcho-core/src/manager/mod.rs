@@ -573,6 +573,7 @@ impl Manager {
         Start {
             load,
             store,
+            assets: (!developer).then(|| Arc::clone(&self.files)),
             info,
             mode: if developer {
                 Mode::Dev

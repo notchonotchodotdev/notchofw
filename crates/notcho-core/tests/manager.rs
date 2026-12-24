@@ -16,7 +16,7 @@ use notcho_core::kv::{Entries, KvError, KvStore, MemoryKvStore};
 use notcho_core::lifecycle::{BACKOFF, Effect, Lifecycle, PluginEvent, UNLOAD_TIMEOUT};
 use notcho_core::log::{CapturingLogger, Level};
 use notcho_core::manager::{HostContext, Manager, ManagerError, SideLoadError};
-use notcho_core::network::MemoryHttpClient;
+use notcho_core::network::{InlineDecoder, MemoryHttpClient};
 use notcho_core::package::Package;
 use notcho_core::permissions::Permissions;
 use notcho_core::registry::{MAX_ENABLED, Registry, RegistryError};
@@ -172,6 +172,10 @@ impl PluginFiles for Files {
         self.inner.code(id)
     }
 
+    fn asset(&self, id: &str, path: &str) -> std::io::Result<Option<Vec<u8>>> {
+        self.inner.asset(id, path)
+    }
+
     fn store(&self, id: &str) -> Arc<dyn KvStore> {
         self.flaky(id)
     }
@@ -228,8 +232,9 @@ fn rig(
         logger.clone(),
     );
     let localhost = Arc::new(MemoryHttpClient::default());
-    let lifecycle =
-        lifecycle.with_network(Arc::new(MemoryHttpClient::default()), localhost.clone());
+    let lifecycle = lifecycle
+        .with_network(Arc::new(MemoryHttpClient::default()), localhost.clone())
+        .with_decoder(Arc::new(InlineDecoder));
     let installer = Installer::new(HOST, host.clone(), files.clone());
     let manager = Manager::new(
         files.clone(),
@@ -621,6 +626,9 @@ fn code_whose_files_fail_to_read_reads_as_such() {
         }
         fn code(&self, _: &str) -> std::io::Result<Option<Code>> {
             Err(std::io::ErrorKind::PermissionDenied.into())
+        }
+        fn asset(&self, id: &str, path: &str) -> std::io::Result<Option<Vec<u8>>> {
+            self.0.asset(id, path)
         }
         fn store(&self, id: &str) -> Arc<dyn KvStore> {
             self.0.store(id)
@@ -1625,4 +1633,34 @@ fn a_side_load_of_a_plugin_being_uninstalled_is_refused() {
     assert!(!rig.running(ID));
     rig.side_load(dev_code(ID, "dev", &[])).unwrap();
     assert!(rig.running(ID), "once it is gone");
+}
+
+#[test]
+fn an_installed_plugin_shows_its_package_images_and_its_side_load_does_not() {
+    const COVER: &str = "assets/cover.png";
+    let mut rig = rig(&[(ID, &[], true)], []);
+    let mut installed = package(ID, "1.0.0", &[]);
+    let mut png = Cursor::new(Vec::new());
+    image::RgbaImage::new(1, 1)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    installed.assets.insert(COVER.into(), png.into_inner());
+    rig.files.inner.replace(ID, &installed).unwrap();
+    rig.launch();
+    let frame = json!({
+        "revision": 1,
+        "slots": { "expanded": { "type": "Image", "props": { "src": COVER } } },
+    });
+    let shows = |effects: &[Effect]| {
+        effects.iter().any(
+            |effect| matches!(effect, Effect::Port(HostCall::Image { src, .. }) if src == COVER),
+        )
+    };
+    rig.engine.send(Outbound::render(frame.clone()));
+    let installed = rig.pump();
+    assert!(shows(&installed), "{installed:?}");
+    rig.side_load(dev_code(ID, "a", &[])).unwrap();
+    rig.engine.send(Outbound::render(frame));
+    let side_loaded = rig.pump();
+    assert!(!shows(&side_loaded), "{side_loaded:?}");
 }

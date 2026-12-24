@@ -39,6 +39,9 @@ pub trait PluginFiles: Send + Sync {
     fn installed(&self) -> io::Result<BTreeSet<String>>;
     /// Plugin `id`'s installed code; `None` if none is installed.
     fn code(&self, id: &str) -> io::Result<Option<Code>>;
+    /// The bytes of the installed plugin `id`'s asset at `path`, its path in the package, which
+    /// the caller has checked with [`crate::package::is_asset`]; `None` if there is none.
+    fn asset(&self, id: &str, path: &str) -> io::Result<Option<Vec<u8>>>;
     /// Plugin `id`'s store, which an update keeps and a remove deletes.
     fn store(&self, id: &str) -> Arc<dyn KvStore>;
 }
@@ -179,6 +182,13 @@ impl PluginFiles for DirPluginFiles {
         }))
     }
 
+    fn asset(&self, id: &str, path: &str) -> io::Result<Option<Vec<u8>>> {
+        let Some(dir) = committed(&self.root.join(id)) else {
+            return Ok(None);
+        };
+        unless_missing(fs::read(dir.join(path)))
+    }
+
     fn store(&self, id: &str) -> Arc<dyn KvStore> {
         Arc::new(FileKvStore::new(self.root.join(id).join(STORAGE)))
     }
@@ -254,6 +264,12 @@ impl PluginFiles for MemoryPluginFiles {
             bundle: package.code,
             source_map: package.source_map,
         }))
+    }
+
+    fn asset(&self, id: &str, path: &str) -> io::Result<Option<Vec<u8>>> {
+        Ok(self
+            .get(id)
+            .and_then(|mut package| package.assets.remove(path)))
     }
 
     fn store(&self, id: &str) -> Arc<dyn KvStore> {

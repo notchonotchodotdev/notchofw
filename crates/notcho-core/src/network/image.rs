@@ -63,6 +63,8 @@ pub enum ImageError {
     TooLarge,
     /// Truncated or corrupt; the text says how.
     Malformed(String),
+    /// A package image that can't be read; the text says why.
+    Package(String),
 }
 
 impl fmt::Display for ImageError {
@@ -78,6 +80,7 @@ impl fmt::Display for ImageError {
                 "the image is larger than {MAX_IMAGE_SIDE} × {MAX_IMAGE_SIDE} px"
             ),
             Self::Malformed(why) => write!(f, "the image is damaged: {why}"),
+            Self::Package(why) => f.write_str(why),
         }
     }
 }
@@ -270,6 +273,26 @@ impl Images {
             .map_err(ImageError::Fetch)?;
         self.loading.push(key);
         Ok(None)
+    }
+
+    /// Decodes `plugin`'s package image `path` from the bytes `read` returns, unless it is cached
+    /// or loading; `done` gets the outcome for [`Images::on_decoded`]. A failed read is returned
+    /// at once and isn't cached, so the next load tries again.
+    pub fn decode(
+        &mut self,
+        plugin: &str,
+        path: &str,
+        read: impl FnOnce() -> Result<Vec<u8>, ImageError>,
+        done: Decoded,
+    ) -> Result<(), ImageError> {
+        let key = (plugin.to_owned(), path.to_owned());
+        if self.loading.contains(&key) || self.cache.get(plugin, path).is_some() {
+            return Ok(());
+        }
+        let bytes = read()?;
+        self.loading.push(key);
+        self.decoder.decode(bytes, done);
+        Ok(())
     }
 
     /// Takes the fetch of `plugin`'s image from `url` and hands its bytes to the decoder, whose

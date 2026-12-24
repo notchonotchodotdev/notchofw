@@ -1,8 +1,9 @@
 //! `fetch` over the bridge (spec §11.3, §13.3): a plugin's `fetch` and `fetch.abort` calls go to
 //! the [`Fetcher`], whose exchanges answer through the actor's inbox as [`Sent::Fetched`]; the
 //! finished fetch answers its call. The remote images in a plugin's frames (§10.5) are fetched
-//! the same way and decoded off the actor; the decode comes back as [`Sent::Decoded`] and its
-//! pixels go to hosts. Unloading a plugin stops its fetches and forgets its images.
+//! the same way, its package images read from its installed files; both are decoded off the
+//! actor, the decode comes back as [`Sent::Decoded`] and its pixels go to hosts. Unloading a
+//! plugin stops its fetches and forgets its images.
 
 use std::sync::Arc;
 
@@ -16,11 +17,13 @@ use serde_json::Value as Json;
 
 use super::{Effect, Lifecycle, PluginEvent, Sent, poster};
 use crate::host::HostCall;
+use crate::installer::PluginFiles;
 use crate::log::{Level, Logger, Record};
 use crate::network::{
     Caller, Decoder, Exchange, Fetcher, HttpClient, HttpError, HttpResponse, IMAGE_CACHE_BYTES,
     Image, ImageError, Images, Purpose,
 };
+use crate::package::is_asset;
 use crate::permissions::Permissions;
 
 impl Lifecycle {
@@ -127,32 +130,45 @@ impl Lifecycle {
         }
     }
 
-    /// Loads the remote images in `plugin`'s `frame` that aren't cached or loading, as its own
-    /// fetches. One the policy refuses is logged and not shown.
-    // shortcut: a package image (a relative src) isn't loaded: the core can't read an installed
-    // plugin's assets yet; load it when `PluginFiles` reads them (NOT-288).
+    /// Loads the images in `plugin`'s `frame` that aren't cached or loading: remote ones as its
+    /// own fetches (none without the network), package ones from its installed files. One that
+    /// can't be loaded is logged and not shown.
     pub(super) fn load_images(
         &mut self,
         plugin: &str,
         frame: &RenderFrame,
         permissions: &Permissions,
     ) {
-        let Some(fetcher) = self.fetcher.as_mut() else {
-            return;
-        };
-        let start = &self.plugins[plugin].start;
-        let caller = Caller {
-            plugin,
-            declared: &start.load.declared,
-            scope: &start.network,
-        };
         let mut srcs = Vec::new();
         for tree in frame.slots.values().flatten() {
-            remote_images(tree, &mut srcs);
+            images(tree, &mut srcs);
         }
+        let start = &self.plugins[plugin].start;
         for src in srcs {
-            if let Err(error) = self.images.load(fetcher, &caller, permissions, &src) {
-                not_shown(&*self.logger, plugin, &src, &error);
+            let loaded = match &src {
+                ImageSrc::Remote(url) => {
+                    let Some(fetcher) = self.fetcher.as_mut() else {
+                        continue;
+                    };
+                    let caller = Caller {
+                        plugin,
+                        declared: &start.load.declared,
+                        scope: &start.network,
+                    };
+                    self.images
+                        .load(fetcher, &caller, permissions, url)
+                        .map(drop)
+                }
+                ImageSrc::Package(path) => {
+                    let post = poster(&self.post, plugin, self.live[plugin].generation);
+                    let decoded = path.clone();
+                    let done = Box::new(move |result| post(Sent::Decoded(decoded, result)));
+                    let read = || read_asset(start.assets.as_deref(), plugin, path);
+                    self.images.decode(plugin, path, read, done)
+                }
+            };
+            if let Err(error) = loaded {
+                not_shown(&*self.logger, plugin, &String::from(src), &error);
             }
         }
     }
@@ -188,17 +204,35 @@ impl Lifecycle {
     }
 }
 
-/// Adds the src of every remote `Image` in `node`'s tree to `srcs`.
-fn remote_images(node: &Node, srcs: &mut Vec<String>) {
-    if let Component::Image(ImageProps {
-        src: ImageSrc::Remote(src),
-        ..
-    }) = &node.component
-    {
+/// Adds the src of every `Image` in `node`'s tree to `srcs`.
+fn images(node: &Node, srcs: &mut Vec<ImageSrc>) {
+    if let Component::Image(ImageProps { src, .. }) = &node.component {
         srcs.push(src.clone());
     }
     for child in &node.children {
-        remote_images(child, srcs);
+        images(child, srcs);
+    }
+}
+
+/// The bytes of `plugin`'s package image `path` from its installed `files`.
+// shortcut: the file is read on the actor thread (an asset is at most the package's 50 MB); move
+// the read to the decoder's thread if large assets ever stall input.
+fn read_asset(
+    files: Option<&dyn PluginFiles>,
+    plugin: &str,
+    path: &str,
+) -> Result<Vec<u8>, ImageError> {
+    let refused = |why: String| Err(ImageError::Package(why));
+    let Some(files) = files else {
+        return refused("a side-loaded plugin's package images aren't loaded yet".into());
+    };
+    if !is_asset(path) {
+        return refused("only PNG, JPEG, GIF and WebP images under assets/ are shown".into());
+    }
+    match files.asset(plugin, path) {
+        Ok(Some(bytes)) => Ok(bytes),
+        Ok(None) => refused(format!("the package has no {path}")),
+        Err(error) => refused(format!("the package image couldn't be read: {error}")),
     }
 }
 

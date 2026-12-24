@@ -26,6 +26,7 @@ pub use crashes::{BACKOFF, CRASH_WINDOW, Crashes};
 
 use crate::clock::Clock;
 use crate::host::{HostCall, HostNotice, Severity};
+use crate::installer::PluginFiles;
 use crate::kv::KvStore;
 use crate::log::{Level, Logger, Record};
 use crate::network::{
@@ -85,6 +86,9 @@ pub struct Start {
     pub load: Load,
     /// Its store; `None` when the manifest doesn't declare `storage`.
     pub store: Option<Arc<dyn KvStore>>,
+    /// Where its package images (`Image` srcs under `assets/`) are read: the installed files.
+    /// `None` for a side-load, which carries no assets yet (NOT-294).
+    pub assets: Option<Arc<dyn PluginFiles>>,
     /// Its load info; the lifecycle sets `generation` and `storage`.
     pub info: LoadInfo,
     /// How strictly its frames are checked.

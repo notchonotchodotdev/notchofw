@@ -1,7 +1,9 @@
-//! Images in a plugin's tree (spec §10.5, NOT-250): each remote `Image` src of a rendered frame is
-//! fetched as the plugin's own `fetch`, decoded off the actor through the decoder port, and its
-//! pixels handed to hosts as a host call; a failure sends nothing.
+//! Images in a plugin's tree (spec §10.5, NOT-250, NOT-288): each remote `Image` src of a
+//! rendered frame is fetched as the plugin's own `fetch`, each package src read from the installed
+//! plugin's files; both are decoded off the actor through the decoder port, and their pixels
+//! handed to hosts as a host call; a failure sends nothing.
 
+use std::collections::BTreeMap;
 use std::io::Cursor;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
@@ -9,11 +11,13 @@ use std::time::SystemTime;
 use image::{ImageFormat, Rgba, RgbaImage};
 use notcho_core::clock::VirtualClock;
 use notcho_core::host::HostCall;
+use notcho_core::installer::{DirPluginFiles, MemoryPluginFiles, PluginFiles};
 use notcho_core::lifecycle::{Effect, Lifecycle, PluginEvent, Sent, Start};
 use notcho_core::log::{CapturingLogger, Level};
 use notcho_core::network::{
     Decoded, Decoder, HttpResponse, Image, InlineDecoder, MemoryHttpClient, Scope, decode_image,
 };
+use notcho_core::package::Package;
 use notcho_core::permissions::Permissions;
 use notcho_core::sandbox::{FakeEngine, Load, Outbound};
 use notcho_core::scheduler::ClockScheduler;
@@ -25,8 +29,10 @@ use serde_json::{Value as Json, json};
 const PLUGIN: &str = "com.example.album";
 const A: &str = "https://img.example.com/a.png";
 const B: &str = "https://img.example.com/b.png";
+const COVER: &str = "assets/cover.png";
 
-fn start() -> Start {
+/// An installed plugin's start, reading its package images from `assets`.
+fn start(assets: Option<Arc<dyn PluginFiles>>) -> Start {
     let info: LoadInfo = serde_json::from_value(json!({
         "plugin": { "id": PLUGIN, "version": "1.0.0" },
         "hostVersion": "1.0.0", "platform": "test", "features": [], "generation": 0,
@@ -45,6 +51,7 @@ fn start() -> Start {
             source_map: None,
         },
         store: None,
+        assets,
         info,
         mode: Mode::Production,
         network: Scope {
@@ -93,6 +100,8 @@ type Posted = Arc<Mutex<Vec<PluginEvent>>>;
 
 struct Rig {
     life: Lifecycle,
+    /// The installed files the plugin's package images are read from.
+    files: Arc<MemoryPluginFiles>,
     engine: FakeEngine,
     posted: Posted,
     public: Arc<MemoryHttpClient>,
@@ -132,8 +141,10 @@ impl Rig {
         let life = wire(life, &public);
         let mut permissions = Permissions::default();
         permissions.set_grants(PLUGIN, vec![Permission::Network]);
+        let files = Arc::new(MemoryPluginFiles::default());
         let mut rig = Self {
             life,
+            files,
             engine,
             posted,
             public,
@@ -142,9 +153,20 @@ impl Rig {
             permissions,
             effects: Vec::new(),
         };
-        rig.life.start(start(), &*rig.timers);
-        rig.pump();
+        rig.start(Some(rig.files.clone()));
         rig
+    }
+
+    fn start(&mut self, assets: Option<Arc<dyn PluginFiles>>) {
+        let started = self.life.start(start(assets), &*self.timers);
+        self.effects.extend(started);
+        self.pump();
+    }
+
+    fn stop(&mut self) {
+        let stopped = self.life.stop(PLUGIN, &*self.timers);
+        self.effects.extend(stopped);
+        self.pump();
     }
 
     fn pump(&mut self) {
@@ -323,14 +345,6 @@ fn an_error_status_sends_nothing_and_the_next_frame_tries_again() {
 }
 
 #[test]
-fn a_package_image_is_not_fetched() {
-    let mut rig = Rig::new(Arc::new(InlineDecoder));
-    rig.render(json!({ "expanded": image("assets/cover.png") }));
-    assert!(rig.requested().is_empty());
-    assert!(rig.warnings().is_empty());
-}
-
-#[test]
 fn without_the_network_images_are_not_loaded() {
     let mut rig = Rig::built(|life, _| life);
     rig.render(json!({ "expanded": image(A) }));
@@ -360,11 +374,161 @@ fn a_restarted_plugin_loads_its_images_afresh() {
     let stopped = rig.life.stop(PLUGIN, &*rig.timers);
     rig.effects.extend(stopped);
     rig.pump();
-    let started = rig.life.start(start(), &*rig.timers);
-    rig.effects.extend(started);
-    rig.pump();
+    rig.start(Some(rig.files.clone()));
     rig.render(json!({ "expanded": image(A) }));
     assert_eq!(rig.requested(), [A, A]);
     rig.serve(1, 200, png(1, 1));
     assert_eq!(rig.images().len(), 2);
+}
+
+// ---- package images (NOT-288) ------------------------------------------------------------------
+
+/// Installs the plugin with `assets` into `files`.
+fn install(files: &dyn PluginFiles, assets: &[(&str, Vec<u8>)]) {
+    let package = Package {
+        manifest: "{}".to_owned(),
+        code: "export default {}".to_owned(),
+        source_map: None,
+        assets: assets
+            .iter()
+            .map(|(name, bytes)| ((*name).to_owned(), bytes.clone()))
+            .collect::<BTreeMap<_, _>>(),
+    };
+    files.replace(PLUGIN, &package).unwrap();
+}
+
+fn sizes(rig: &Rig) -> Vec<(String, u32, u32)> {
+    let images = rig.images().into_iter();
+    images.map(|(_, src, i)| (src, i.width, i.height)).collect()
+}
+
+#[test]
+fn a_package_image_is_read_from_the_installed_files_not_fetched() {
+    let mut rig = Rig::new(Arc::new(InlineDecoder));
+    install(&*rig.files, &[(COVER, png(3, 2))]);
+    rig.render(json!({ "expanded": image(COVER) }));
+    assert!(rig.requested().is_empty());
+    assert_eq!(sizes(&rig), [(COVER.to_owned(), 3, 2)]);
+    assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
+}
+
+#[test]
+fn a_package_image_loads_without_the_network() {
+    let mut rig = Rig::built(|life, _| life.with_decoder(Arc::new(InlineDecoder)));
+    install(&*rig.files, &[(COVER, png(1, 1))]);
+    rig.render(json!({ "expanded": image(COVER) }));
+    assert_eq!(sizes(&rig), [(COVER.to_owned(), 1, 1)]);
+}
+
+#[test]
+fn the_same_asset_in_two_nodes_is_decoded_once_and_then_cached() {
+    let decoder = Arc::new(HeldDecoder::default());
+    let mut rig = Rig::new(decoder.clone());
+    install(&*rig.files, &[(COVER, png(1, 1))]);
+    rig.render(json!({ "expanded": stack(vec![image(COVER), image(COVER)]) }));
+    rig.render(json!({ "expanded": image(COVER) }));
+    assert_eq!(lock(&decoder.0).len(), 1, "one decode while it loads");
+    decoder.run_all();
+    rig.pump();
+    rig.render(json!({ "expanded": image(COVER) }));
+    assert!(lock(&decoder.0).is_empty(), "cached, not decoded again");
+    assert_eq!(rig.images().len(), 1);
+}
+
+#[test]
+fn a_missing_asset_sends_nothing_and_warns() {
+    let mut rig = Rig::new(Arc::new(InlineDecoder));
+    install(&*rig.files, &[]);
+    rig.render(json!({ "expanded": image(COVER) }));
+    assert!(rig.images().is_empty());
+    assert_eq!(
+        rig.warnings(),
+        [format!(
+            "image `{COVER}` not shown: the package has no {COVER}"
+        )]
+    );
+}
+
+#[test]
+fn an_asset_over_4096_pixels_a_side_is_not_sent() {
+    let mut rig = Rig::new(Arc::new(InlineDecoder));
+    install(&*rig.files, &[(COVER, png(1, 4097))]);
+    rig.render(json!({ "expanded": image(COVER) }));
+    assert!(rig.images().is_empty());
+    assert_eq!(
+        rig.warnings(),
+        [format!(
+            "image `{COVER}` not shown: the image is larger than 4096 × 4096 px"
+        )]
+    );
+}
+
+#[test]
+fn a_name_the_core_refuses_is_never_read() {
+    let mut rig = Rig::new(Arc::new(InlineDecoder));
+    let refused = ["index.js", "assets/cover.txt", "assets/con.png", "assets"];
+    let files: Vec<_> = refused.iter().map(|name| (*name, png(1, 1))).collect();
+    install(&*rig.files, &files);
+    for name in refused {
+        rig.render(json!({ "expanded": image(name) }));
+    }
+    assert!(rig.images().is_empty());
+    let expected: Vec<String> = refused
+        .iter()
+        .map(|name| {
+            format!(
+                "image `{name}` not shown: only PNG, JPEG, GIF and WebP images under assets/ are shown"
+            )
+        })
+        .collect();
+    assert_eq!(rig.warnings(), expected);
+}
+
+#[test]
+fn an_asset_that_cannot_be_read_sends_nothing_and_warns() {
+    let dir = tempfile::TempDir::new().unwrap();
+    let files = Arc::new(DirPluginFiles::new(dir.path()));
+    install(&*files, &[(COVER, png(1, 1))]);
+    // A folder where the file was fails the read on every platform.
+    let code = dir.path().join(PLUGIN).join("code").join("1");
+    std::fs::remove_file(code.join(COVER)).unwrap();
+    std::fs::create_dir(code.join(COVER)).unwrap();
+    let mut rig = Rig::new(Arc::new(InlineDecoder));
+    rig.stop();
+    rig.start(Some(files));
+    rig.render(json!({ "expanded": image(COVER) }));
+    assert!(rig.images().is_empty());
+    let warnings = rig.warnings();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    let prefix = format!("image `{COVER}` not shown: the package image couldn't be read: ");
+    assert!(warnings[0].starts_with(&prefix), "{warnings:?}");
+}
+
+#[test]
+fn a_side_loaded_plugins_package_images_are_not_loaded() {
+    let mut rig = Rig::new(Arc::new(InlineDecoder));
+    install(&*rig.files, &[(COVER, png(1, 1))]);
+    rig.stop();
+    rig.start(None);
+    rig.render(json!({ "expanded": image(COVER) }));
+    assert!(rig.images().is_empty());
+    assert_eq!(
+        rig.warnings(),
+        [format!(
+            "image `{COVER}` not shown: a side-loaded plugin's package images aren't loaded yet"
+        )]
+    );
+}
+
+#[test]
+fn a_reload_shows_the_changed_asset() {
+    let mut rig = Rig::new(Arc::new(InlineDecoder));
+    install(&*rig.files, &[(COVER, png(1, 1))]);
+    rig.render(json!({ "expanded": image(COVER) }));
+    rig.stop();
+    install(&*rig.files, &[(COVER, png(2, 2))]);
+    rig.start(Some(rig.files.clone()));
+    rig.render(json!({ "expanded": image(COVER) }));
+    let cover = || COVER.to_owned();
+    assert_eq!(sizes(&rig), [(cover(), 1, 1), (cover(), 2, 2)]);
 }

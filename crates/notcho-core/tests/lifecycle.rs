@@ -64,6 +64,7 @@ fn plain() -> Start {
     Start {
         load: load(vec![]),
         store: None,
+        assets: None,
         info: info(),
         mode: Mode::Production,
         network: Scope::default(),
@@ -75,6 +76,7 @@ fn with_store(store: Arc<dyn KvStore>, mut declared: Vec<Permission>) -> Start {
     Start {
         load: load(declared),
         store: Some(store),
+        assets: None,
         ..plain()
     }
 }

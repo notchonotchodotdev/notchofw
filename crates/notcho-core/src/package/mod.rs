@@ -301,6 +301,12 @@ fn is_windows_reserved(part: &str) -> bool {
     part.ends_with(['.', ' ']) || WINDOWS_DEVICE_NAMES.contains(&stem.to_lowercase().as_str())
 }
 
+/// Whether `path` names an image a package may hold under `assets/` (spec §12.1), the only
+/// files an `Image` src may read.
+pub fn is_asset(path: &str) -> bool {
+    path.starts_with("assets/") && is_safe(path) && is_allowed(path, EntryKind::File)
+}
+
 /// Whether a package may hold an entry of `kind` at `path` (spec §12.1).
 fn is_allowed(path: &str, kind: EntryKind) -> bool {
     let in_assets = path

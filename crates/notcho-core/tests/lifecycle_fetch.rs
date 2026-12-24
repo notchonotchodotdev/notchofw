@@ -39,6 +39,7 @@ fn start(scope: Scope) -> Start {
             source_map: None,
         },
         store: None,
+        assets: None,
         info,
         mode: Mode::Production,
         network: scope,

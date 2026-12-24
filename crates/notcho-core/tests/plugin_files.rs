@@ -225,6 +225,40 @@ fn the_store_is_a_file_beside_the_code() {
     assert_eq!(names(&root(&dir).join(ID)), ["code", "storage.json"]);
 }
 
+/// A plugin's assets are read by their package path from the installed version only.
+fn asset_contract(files: &dyn PluginFiles) {
+    let icon = "assets/icon.png";
+    let deep = "assets/deep er/photo.jpg";
+    assert_eq!(files.asset(ID, icon).unwrap(), None, "nothing installed");
+    files.replace(ID, &package("1.0.0")).unwrap();
+    assert_eq!(files.asset(ID, icon).unwrap(), Some(b"\x89PNG".to_vec()));
+    assert_eq!(files.asset(ID, deep).unwrap(), Some(b"\xff\xd8".to_vec()));
+    assert_eq!(files.asset(ID, "assets/none.png").unwrap(), None);
+    assert_eq!(files.asset("com.example.a", icon).unwrap(), None);
+    let mut update = package("2.0.0");
+    update.assets = BTreeMap::from([(icon.into(), b"GIF89a".to_vec())]);
+    files.replace(ID, &update).unwrap();
+    assert_eq!(files.asset(ID, icon).unwrap(), Some(b"GIF89a".to_vec()));
+    assert_eq!(
+        files.asset(ID, deep).unwrap(),
+        None,
+        "the update dropped it"
+    );
+    files.remove(ID).unwrap();
+    assert_eq!(files.asset(ID, icon).unwrap(), None);
+}
+
+#[test]
+fn the_fake_passes_the_asset_contract() {
+    asset_contract(&MemoryPluginFiles::default());
+}
+
+#[test]
+fn the_directory_adapter_passes_the_asset_contract() {
+    let dir = TempDir::new().unwrap();
+    asset_contract(&DirPluginFiles::new(root(&dir)));
+}
+
 #[test]
 fn the_fake_passes_the_list_contract() {
     list_contract(&MemoryPluginFiles::default());
@@ -312,6 +346,10 @@ impl PluginFiles for FailingWhenTooBig<'_> {
 
     fn code(&self, id: &str) -> io::Result<Option<Code>> {
         self.0.code(id)
+    }
+
+    fn asset(&self, id: &str, path: &str) -> io::Result<Option<Vec<u8>>> {
+        self.0.asset(id, path)
     }
 
     fn store(&self, id: &str) -> std::sync::Arc<dyn KvStore> {
