@@ -111,10 +111,6 @@ fn other_plugins_carry_on_when_one_throws_or_runs_out_of_memory() {
     assert_eq!(call_with(&*healthy, "ok", vec![]), Ok(json!("fine")));
 }
 
-// ---- Unhandled rejections -----------------------------------------------------------------------
-
-/// Calls `run` in a sandbox whose plugin is `bundle`, and returns its answer and what the sandbox
-/// sent until it stopped.
 #[test]
 fn a_huge_thrown_text_is_cut_to_8_kb_in_the_sandbox() {
     let (sandbox, loaded, sent) = start(
@@ -138,6 +134,10 @@ fn a_huge_thrown_text_is_cut_to_8_kb_in_the_sandbox() {
     assert!(message.starts_with("Error: yyy"), "{}", &message[..20]);
 }
 
+// ---- Unhandled rejections -----------------------------------------------------------------------
+
+/// Calls `run` in a sandbox whose plugin is `bundle`, and returns its answer and what the sandbox
+/// sent until it stopped.
 fn run(bundle: &str) -> (Result<Json, JobError>, Vec<Outbound>) {
     let engine = QuickJsEngine::new();
     let (sandbox, loaded, sent) = start(&engine, bundle);
