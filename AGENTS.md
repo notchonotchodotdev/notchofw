@@ -47,6 +47,12 @@ Do every step. Don't mark a ticket Done or start the next one until all pass.
    Fix in-scope gaps now. File out-of-scope gaps as new OpenBoard tasks. Append a "Gap review:" note to the ticket.
 6. Commit with a conventional commit message. Mark the ticket `done` and attach the commit id. Only then move to the next ticket.
 
+## Pull requests
+
+- Branch from `main`, open the pull request into `main`, merge by fast-forward once `ci-ok` is green. Never push to `main` otherwise; CI doesn't run on `main` pushes (nightly covers it).
+- `ci-ok` is the one required check. It doesn't wait for macOS: check `gates (xcode-27)` (and `native-binaries-macos` when it ran) and the local Mac check before merging. See [ADR 0017](docs/adr/0017-faster-pull-request-ci-on-main.md).
+- Commit messages carry no `Co-Authored-By:`, `Claude-Session:` or "Generated with" line; the hook and CI reject them.
+
 ## Repository conventions
 
 - Bun for TS packages and scripts; Vitest (on Node) for TS tests and coverage; Cargo for Rust; SwiftPM for `NotchoHostKit`.

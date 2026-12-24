@@ -9,6 +9,8 @@ export const MAX_HEADER = 72;
 const HEADER = /^(?<type>[A-Za-z]+)(?:\([a-z0-9][a-z0-9-]*\))?!?:(?: (?<subject>.*))?$/;
 /** Messages git writes itself. */
 const GENERATED = /^(?:Merge |Revert "|fixup! |squash! |amend! )/;
+/** Co-author trailers and tool footers: every commit is authored by the maintainer alone (CONTRIBUTING.md). */
+const ATTRIBUTION = /^\s*(?:co-authored-by|claude-session):|^(?:\s|\p{Extended_Pictographic}|\uFE0F)*generated with\b/iu;
 
 /** Problems with a commit message, or [] if it follows Conventional Commits. Git's comment lines are ignored. */
 export function lintCommitMessage(message: string): string[] {
@@ -16,9 +18,11 @@ export function lintCommitMessage(message: string): string[] {
   while (lines[0]?.trim() === "") lines.shift();
   const [header, second] = lines;
   if (header === undefined) return ["the message is empty"];
-  if (GENERATED.test(header)) return [];
-
   const errors: string[] = [];
+  if (lines.some((line) => ATTRIBUTION.test(line)))
+    errors.push("the message carries an attribution line (Co-Authored-By, Claude-Session or Generated with); remove it");
+  if (GENERATED.test(header)) return errors;
+
   const match = HEADER.exec(header);
   if (match === null) errors.push('the first line must be "type(scope)!: subject", e.g. "feat(core): add x"');
   else {

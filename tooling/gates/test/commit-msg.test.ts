@@ -101,6 +101,45 @@ describe("lintCommitMessage", () => {
   it("handles CRLF line endings", () => {
     expect(lintCommitMessage("feat: x\r\n\r\nbody\r\n")).toEqual([]);
   });
+
+  const attribution = "the message carries an attribution line (Co-Authored-By, Claude-Session or Generated with); remove it";
+
+  it.each([
+    "Co-Authored-By: Someone <a@b.c>",
+    "co-authored-by: someone",
+    "  CO-AUTHORED-BY: x",
+    "Claude-Session: https://claude.ai/code/x",
+    "claude-session: x",
+    "🤖 Generated with [Claude Code](https://claude.com/claude-code)",
+    "Generated with a tool",
+    "generated WITH x",
+    "🤖️ Generated with x",
+    "Co-Authored-By: x\r",
+  ])("rejects the attribution line %j", (line) => {
+    expect(lintCommitMessage(`feat: x\n\nbody\n\n${line}\n`)).toEqual([attribution]);
+  });
+
+  it("reports an attribution once, however many lines carry one", () => {
+    expect(lintCommitMessage("feat: x\n\nCo-Authored-By: a\nClaude-Session: b\n")).toEqual([attribution]);
+  });
+
+  it("rejects an attribution in a git-generated message too", () => {
+    expect(lintCommitMessage('Revert "feat: x"\n\nCo-Authored-By: a\n')).toEqual([attribution]);
+  });
+
+  it("ignores an attribution in git's comment lines", () => {
+    expect(lintCommitMessage("feat: x\n# Co-Authored-By: a\n")).toEqual([]);
+  });
+
+  it.each([
+    "Mentions Co-Authored-By: in the middle",
+    "The file is generated with care",
+    "Claude-Sessions: x",
+    "Co-Authored: x",
+    '  "Generated with" lines are rejected.',
+  ])("accepts %j, which is not an attribution line", (line) => {
+    expect(lintCommitMessage(`feat: x\n\n${line}\n`)).toEqual([]);
+  });
 });
 
 describe("runCommitMsg", () => {

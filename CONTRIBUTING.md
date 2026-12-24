@@ -32,7 +32,13 @@ A ticket is Done only when every step of the completion check passes (spec §3.5
 5. A gap review (untested behaviour, missing edge cases, SOLID problems, spec drift) is appended to the ticket as a "Gap review:" note. In-scope gaps are fixed; the rest become new tickets.
 6. The work is committed with a conventional message, the ticket is marked `done`, and the commit id is attached.
 
-CI runs the same gates on Linux, Windows and macOS, and compares benchmarks against `main` on every pull request. A benchmark more than 10 % slower fails.
+## Pull requests and CI
+
+Branch from `main` and open a pull request into `main`; it merges by fast-forward once green, so CI doesn't run again on `main` (nightly covers it). CI runs the same gates on Linux, Windows and macOS, and compares benchmarks against the base branch. A benchmark more than 10 % slower fails. Jobs a change can't affect are skipped: a change limited to `docs/` and top-level Markdown runs only the check on Linux, and the native binaries build only when `crates/`, `packaging/`, the Cargo files, `rust-toolchain.toml` or a workflow change.
+
+The one required check is **`ci-ok`**: it passes when every Linux and Windows job passed or was skipped. The macOS jobs (`gates (xcode-27)` and `native-binaries-macos`) report on their own, so a macOS runner that never arrives doesn't block it; read them, and run the Mac checks locally, before merging. See [ADR 0017](docs/adr/0017-faster-pull-request-ci-on-main.md).
+
+**sccache** (optional): if you have [sccache](https://github.com/mozilla/sccache) installed, `export RUSTC_WRAPPER=sccache` shares compiled crates between worktrees, each of which otherwise builds its own `target/`. Nothing requires it.
 
 ## SOLID and ports
 
@@ -68,7 +74,9 @@ Optional body: why the change was made.
 - The first line is at most 72 characters. A body is separated by a blank line.
 - Put the ticket's planning id in the subject or body, e.g. `(T-005)`.
 
-Messages git writes itself (merges, reverts, `fixup!` and `squash!`) are accepted as they are.
+- No attribution lines: a `Co-Authored-By:` or `Claude-Session:` trailer, or a "Generated with …" footer, is rejected (by the hook and by CI's `commits` job). Every commit is the maintainer's own.
+
+Messages git writes itself (merges, reverts, `fixup!` and `squash!`) are accepted as they are, attribution lines aside.
 
 ## Licences and dependencies
 

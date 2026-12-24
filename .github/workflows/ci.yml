@@ -1,10 +1,10 @@
-# Runs every gate (spec §3.1, §17) on Linux, Windows and macOS.
-# Uses no secrets, so pull requests from forks run the same way.
+# Runs every gate (spec §3.1, §17) on pull requests: Linux and Windows, plus macOS reported on its own.
+# Uses no secrets, so pull requests from forks run the same way. There is no run on push to main: main
+# only fast-forwards to a pull request's head, whose SHA this workflow already tested; nightly.yml
+# covers main. ADR 0017 has the job graph.
 name: CI
 
 on:
-  push:
-    branches: [main]
   pull_request:
 
 permissions:
@@ -12,7 +12,7 @@ permissions:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
@@ -20,105 +20,61 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
+  # What the pull request touches, so jobs it can't affect are skipped. Conservative: only a change
+  # limited to docs/ and top-level Markdown (not coverage-allowlist.md, which the check reads) is docs.
+  changes:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      code: ${{ steps.diff.outputs.code }}
+      native: ${{ steps.diff.outputs.native }}
+    steps:
+      # The pull request's merge commit and its first parent, the base it merges into.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+
+      - id: diff
+        run: |
+          files=$(git diff --name-only HEAD^1 HEAD)
+          echo "$files"
+          not_docs=$(grep -Ev '^(docs/.*|[^/]+\.md)$' <<<"$files" || true)
+          code=false
+          if [ -n "$not_docs" ] || grep -qx coverage-allowlist.md <<<"$files"; then code=true; fi
+          native=false
+          if grep -Eq '^(crates/|packaging/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/)' <<<"$files"; then native=true; fi
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          echo "native=$native" >> "$GITHUB_OUTPUT"
+
   gates:
     name: gates (${{ matrix.os }})
+    needs: changes
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, xcode-27]
-    runs-on: ${{ matrix.os }}
-    # A hung step must not hold a runner for GitHub's 6-hour default.
-    timeout-minutes: 60
-    defaults:
-      run:
-        shell: bash
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        # A docs-only change runs the check (lint and format) on Linux only.
+        os: ${{ fromJSON(needs.changes.outputs.code == 'true' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest"]') }}
+    uses: ./.github/workflows/gates.yml
+    with:
+      os: ${{ matrix.os }}
+      code: ${{ needs.changes.outputs.code == 'true' }}
 
-      # The image's default Xcode is older; the Swift gates need the toolchain they are verified with locally.
-      - name: Select Xcode 27.3
-        if: runner.os == 'macOS'
-        run: sudo xcode-select -s /Applications/Xcode_27.3.app
-
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
-        with:
-          bun-version: 1.5.0
-
-      # Vitest coverage needs Node (Bun has no branch coverage).
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 26
-
-      - name: Install Rust (stable from rust-toolchain.toml, nightly from gates.config.json)
-        run: |
-          rustup show active-toolchain || rustup toolchain install
-          nightly=$(node -p "require('./gates.config.json').rustNightly")
-          rustup toolchain install "$nightly" --profile minimal --component llvm-tools-preview
-
-      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
-        with:
-          # Same versions the gates are verified with locally.
-          tool: cargo-llvm-cov@0.9.4,taplo@0.10.0,shellcheck@0.12.0,shfmt@3.15.0
-
-      # actionlint has no install-action manifest; go install verifies module checksums.
-      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
-        with:
-          go-version: stable
-          cache: false
-
-      - name: Install actionlint
-        run: |
-          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
-          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ~/.bun/install/cache
-          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
-
-      - run: bun install --frozen-lockfile
-
-      - name: Check (skipped tests, allowlist, types, lint and format)
-        run: bun run check
-
-      - name: Test
-        run: bun run test
-        env:
-          # swift-snapshot-testing writes each failing SwiftUI snapshot here (it never records in CI).
-          SNAPSHOT_ARTIFACTS: ${{ runner.temp }}/snapshots
-
-      - name: Upload failing SwiftUI snapshots
-        if: failure() && runner.os == 'macOS'
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: swiftui-snapshot-failures
-          path: ${{ runner.temp }}/snapshots
-          if-no-files-found: ignore
-
-      - name: Coverage (100 % line and branch)
-        run: bun run coverage
-
-      - name: Verify the gates themselves
-        run: bun run verify-gates
-
-      # XcodeGen writes the Xcode project from hosts/macos/project.yml; pinned by checksum.
-      - name: Install XcodeGen
-        if: runner.os == 'macOS'
-        run: |
-          curl -sSfL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
-          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
-          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
-          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
-
-      - name: App smoke test (builds with Xcode, launches)
-        if: runner.os == 'macOS'
-        run: bash hosts/macos/smoke.sh
+  # Not needed by ci-ok: hosted macOS runners can queue for 15-20 minutes or never be acquired (ADR 0017).
+  gates-macos:
+    name: gates (xcode-27)
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
+    uses: ./.github/workflows/gates.yml
+    with:
+      os: xcode-27
+      code: true
 
   # Known vulnerabilities in dependencies (spec §22). Needs the network (RustSec advisory database,
   # npm registry), so it isn't part of `bun run check`; one OS is enough.
   dependencies:
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
@@ -144,7 +100,8 @@ jobs:
 
   # Criterion results of the base branch and this pull request, measured on the same runner (spec §3.5).
   bench:
-    if: github.event_name == 'pull_request'
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -189,9 +146,9 @@ jobs:
       - name: Fail on a regression over 10 % (95 % confidence interval)
         run: bun run bench-compare
 
-  # Every commit of a pull request must pass the commit-msg hook's check (Conventional Commits).
+  # Every commit of a pull request must pass the commit-msg hook's check (Conventional Commits, and no
+  # Co-Authored-By, Claude-Session or "Generated with" line).
   commits:
-    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -226,14 +183,14 @@ jobs:
           exit "$status"
 
   # The native notcho for each platform package of @notcho/cli (spec §18). Built, not published:
-  # the release job publishes the artifacts.
+  # the release job publishes the artifacts. Only when the pull request touches what goes into them.
   native-binaries:
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
     strategy:
       fail-fast: false
       matrix:
         include:
-          - { package: darwin-arm64, os: macos-15, target: aarch64-apple-darwin }
-          - { package: darwin-x64, os: macos-15, target: x86_64-apple-darwin }
           - { package: win32-x64, os: windows-latest, target: x86_64-pc-windows-msvc }
           - { package: linux-x64, os: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
           - { package: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
@@ -260,10 +217,62 @@ jobs:
           bin="packaging/npm/${{ matrix.package }}/bin"
           mkdir -p "$bin"
           cp "target/${{ matrix.target }}/release/notcho$exe" "$bin/"
-          # The x64 macOS build is cross-compiled on an arm64 runner, which may lack Rosetta.
-          if [ "${{ matrix.package }}" != darwin-x64 ]; then "$bin/notcho$exe" --version; fi
+          "$bin/notcho$exe" --version
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: notcho-${{ matrix.package }}
           path: packaging/npm/${{ matrix.package }}
           if-no-files-found: error
+
+  # Both macOS packages from one runner (x64 cross-compiled), so a pull request asks for one Mac, not
+  # two. Not needed by ci-ok, like gates (xcode-27).
+  native-binaries-macos:
+    needs: changes
+    if: needs.changes.outputs.native == 'true'
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust (from rust-toolchain.toml) with both targets
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          key: apple-darwin
+      - name: Build notcho into both platform packages
+        run: |
+          cargo build --release --locked -p notcho-cli --bin notcho --target aarch64-apple-darwin --target x86_64-apple-darwin
+          for pair in aarch64-apple-darwin:darwin-arm64 x86_64-apple-darwin:darwin-x64; do
+            bin="packaging/npm/${pair#*:}/bin"
+            mkdir -p "$bin"
+            cp "target/${pair%%:*}/release/notcho" "$bin/"
+          done
+          # The x64 build may not run: the arm64 runner may lack Rosetta.
+          packaging/npm/darwin-arm64/bin/notcho --version
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notcho-darwin-arm64
+          path: packaging/npm/darwin-arm64
+          if-no-files-found: error
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notcho-darwin-x64
+          path: packaging/npm/darwin-x64
+          if-no-files-found: error
+
+  # The one required check. Passes when every job above except the macOS ones passed or was skipped
+  # because the change can't affect it; fails when one failed or was cancelled, or when `changes` didn't
+  # succeed (its dependents would then be skipped). macOS results show as their own checks.
+  ci-ok:
+    if: always()
+    needs: [changes, gates, dependencies, bench, commits, native-binaries]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - env:
+          NEEDS: ${{ toJSON(needs) }}
+        run: |
+          echo "$NEEDS" | jq -e '.changes.result == "success" and all(.[]; .result == "success" or .result == "skipped")'

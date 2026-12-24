@@ -1,0 +1,119 @@
+# The gates (spec §3.1, §17) on one OS. CI calls it once for Linux and Windows and once for macOS, so the
+# aggregate `ci-ok` can wait for the first two without waiting for a macOS runner.
+name: Gates
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: Runner label.
+        type: string
+        required: true
+      code:
+        description: The change touches more than docs; false runs only the check.
+        type: boolean
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # A compiler warning fails the build.
+  RUSTFLAGS: -D warnings
+
+jobs:
+  gates:
+    name: gates
+    runs-on: ${{ inputs.os }}
+    # A hung step must not hold a runner for GitHub's 6-hour default.
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The image's default Xcode is older; the Swift gates need the toolchain they are verified with locally.
+      - name: Select Xcode 27.3
+        if: runner.os == 'macOS'
+        run: sudo xcode-select -s /Applications/Xcode_27.3.app
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+
+      # Vitest coverage needs Node (Bun has no branch coverage).
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      - name: Install Rust (stable from rust-toolchain.toml, nightly from gates.config.json)
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          nightly=$(node -p "require('./gates.config.json').rustNightly")
+          rustup toolchain install "$nightly" --profile minimal --component llvm-tools-preview
+
+      - uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          # Same versions the gates are verified with locally.
+          tool: cargo-llvm-cov@0.9.4,taplo@0.10.0,shellcheck@0.12.0,shfmt@3.15.0
+
+      # actionlint has no install-action manifest; go install verifies module checksums.
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: stable
+          cache: false
+
+      - name: Install actionlint
+        run: |
+          go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+
+      - run: bun install --frozen-lockfile
+
+      - name: Check (skipped tests, allowlist, types, lint and format)
+        run: bun run check
+
+      - name: Test
+        if: inputs.code
+        run: bun run test
+        env:
+          # swift-snapshot-testing writes each failing SwiftUI snapshot here (it never records in CI).
+          SNAPSHOT_ARTIFACTS: ${{ runner.temp }}/snapshots
+
+      - name: Upload failing SwiftUI snapshots
+        if: failure() && runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: swiftui-snapshot-failures
+          path: ${{ runner.temp }}/snapshots
+          if-no-files-found: ignore
+
+      - name: Coverage (100 % line and branch)
+        if: inputs.code
+        run: bun run coverage
+
+      - name: Verify the gates themselves
+        if: inputs.code
+        run: bun run verify-gates
+
+      # XcodeGen writes the Xcode project from hosts/macos/project.yml; pinned by checksum.
+      - name: Install XcodeGen
+        if: runner.os == 'macOS'
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+
+      - name: App smoke test (builds with Xcode, launches)
+        if: runner.os == 'macOS'
+        run: bash hosts/macos/smoke.sh
