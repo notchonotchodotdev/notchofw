@@ -111,7 +111,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
         let general = GeneralSettingsModel(login: LoginItems(), conflict: { hotkeys.conflict($0) }, run: run)
         runCommand = run
-        let window = SettingsWindow(general: general, plugins: plugins)
+        let developer = DeveloperSettingsModel(connection: NoDeveloperListener(), run: run, revealLogs: openConsole)
+        let window = SettingsWindow(general: general, plugins: plugins, developer: developer)
         let menu = StatusMenu(
             run: run,
             open: { [packages] in packages.open($0) },
@@ -119,6 +120,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         settings.reported = { [weak menu] in
             menu?.settings = $0
             general.settings = $0
+            developer.connectionReported($0.developerConnection)
         }
         (self.menu, settingsWindow) = (menu, window)
         packages.install = { try core.install(path: $0) }

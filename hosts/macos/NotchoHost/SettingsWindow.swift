@@ -22,10 +22,12 @@ final class LoginItems: LoginItem {
 final class SettingsWindow {
     private let general: GeneralSettingsModel
     private let plugins: PluginsSettingsModel
+    private let developer: DeveloperSettingsModel
     private lazy var window: NSWindow = {
         let tabs = TabView {
             GeneralSettingsView(model: general).tabItem { Label("General", systemImage: "gearshape") }
             PluginsSettingsView(model: plugins).tabItem { Label("Plugins", systemImage: "puzzlepiece.extension") }
+            DeveloperSettingsView(model: developer).tabItem { Label("Developer", systemImage: "hammer") }
         }
         let window = NSWindow(contentViewController: NSHostingController(rootView: tabs))
         window.title = "Notcho Settings"
@@ -34,7 +36,9 @@ final class SettingsWindow {
         return window
     }()
 
-    init(general: GeneralSettingsModel, plugins: PluginsSettingsModel) { (self.general, self.plugins) = (general, plugins) }
+    init(general: GeneralSettingsModel, plugins: PluginsSettingsModel, developer: DeveloperSettingsModel) {
+        (self.general, self.plugins, self.developer) = (general, plugins, developer)
+    }
 
     func show() {
         general.refreshLogin()
