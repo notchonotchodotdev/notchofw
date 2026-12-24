@@ -639,7 +639,8 @@ fn an_answer_waits_for_what_replies_to_host_calls_set_off() {
     // settle call was sent; the answer must still come after the frame the reply causes.
     let bundle = r#"
 let host;
-const frame = (label) => ({ revision: 1, slots: { expanded: { type: "Button", props: { label }, handlers: { onPress: `${host.generation}.1` } } } });
+let revision = 0;
+const frame = (label) => ({ revision: ++revision, slots: { expanded: { type: "Button", props: { label }, handlers: { onPress: `${host.generation}.1` } } } });
 export default {
   onLoad(h) { host = h; host.render(frame("idle")); },
   dispatch() {

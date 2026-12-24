@@ -146,6 +146,8 @@ struct Live {
     handlers: BTreeMap<Slot, Vec<String>>,
     /// The grants it was last told of, at load or by `onPermissionsChange`.
     granted: Vec<Permission>,
+    /// The revision of the last frame it rendered in this run; each must be above it.
+    revision: Option<u64>,
 }
 
 impl Live {
@@ -481,6 +483,7 @@ impl Lifecycle {
             storage,
             handlers: BTreeMap::new(),
             granted: Vec::new(),
+            revision: None,
         };
         self.live.insert(id.to_owned(), live);
         Vec::new()
@@ -608,7 +611,18 @@ impl Lifecycle {
     fn rendered(&mut self, id: &str, frame: &Json, permissions: &Permissions) -> Vec<Effect> {
         let mode = self.plugins[id].start.mode;
         // The sequencer numbers the frame when presentation sends it.
-        match RenderFrame::parse(Seq::new(0), id, &frame.to_string(), mode) {
+        let last = self.live[id].revision;
+        let parsed = RenderFrame::parse(Seq::new(0), id, &frame.to_string(), mode)
+            .map_err(|error| error.to_string())
+            .and_then(|(frame, warnings)| match last {
+                // A repeated revision would read as a new run to a host, wiping its controls.
+                Some(last) if frame.revision <= last => Err(format!(
+                    "revision {} is not above the last, {last}",
+                    frame.revision
+                )),
+                _ => Ok((frame, warnings)),
+            });
+        match parsed {
             Ok((frame, warnings)) => {
                 for warning in warnings {
                     self.logger.log(&Record {
@@ -619,6 +633,7 @@ impl Lifecycle {
                     });
                 }
                 let live = self.live.get_mut(id).expect("only a live plugin renders");
+                live.revision = Some(frame.revision);
                 for (&slot, tree) in &frame.slots {
                     let mut ids = Vec::new();
                     if let Some(tree) = tree {
@@ -635,7 +650,7 @@ impl Lifecycle {
                     .plugins
                     .get_mut(id)
                     .expect("only a started plugin renders");
-                let text = plugin.errors.notice(now, &error.to_string());
+                let text = plugin.errors.notice(now, &error);
                 text.map_or_else(Vec::new, |text| {
                     let message = format!("{id} rendered a frame that was refused: {text}");
                     vec![notice(Severity::Error, id, message)]

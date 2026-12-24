@@ -471,7 +471,7 @@ type Node = {
 type RenderFrame = { seq: number; plugin: string; revision: number; slots: Partial<Record<Slot, Node | null>> };
 ```
 
-A plugin sends `{ revision, slots }`; the core stamps `seq` and `plugin`. A slot left out is unchanged, `null` empties it, and an unknown slot is dropped with a dev warning. Sequence numbers never wrap (a u64 at a billion frames a second lasts 584 years); they saturate at the top.
+A plugin sends `{ revision, slots }`; the core stamps `seq` and `plugin`. Within a run (one load) each frame's `revision` must be above the last one's; the core refuses one that isn't, reported as any refused frame is (a rate-limited error notice), so a host can read a revision not above the last as a new run. A slot left out is unchanged, `null` empties it, and an unknown slot is dropped with a dev warning. Sequence numbers never wrap (a u64 at a billion frames a second lasts 584 years); they saturate at the top.
 
 ### 10.2 Validation
 

@@ -111,6 +111,8 @@ struct Rig {
     permissions: Permissions,
     /// Every effect the lifecycle returned so far.
     effects: Vec<Effect>,
+    /// The last frame revision `render` sent; each frame's must be above it.
+    revision: u64,
 }
 
 impl Rig {
@@ -153,6 +155,7 @@ impl Rig {
             timers: Arc::new(ClockScheduler::new(clock)),
             permissions,
             effects: Vec::new(),
+            revision: 0,
         };
         rig.start(Some(rig.files.clone()));
         rig
@@ -184,7 +187,8 @@ impl Rig {
     }
 
     fn render(&mut self, slots: Json) {
-        let frame = json!({ "revision": 1, "slots": slots });
+        self.revision += 1;
+        let frame = json!({ "revision": self.revision, "slots": slots });
         self.engine.send(Outbound::render(frame));
         self.pump();
     }

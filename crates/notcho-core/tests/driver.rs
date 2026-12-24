@@ -86,6 +86,8 @@ struct Rig {
     host: Arc<RecordingHost>,
     /// What the driver asked of hosts at its first input, which carries its start's calls.
     calls: Vec<HostCall>,
+    /// The last frame revision `render` sent; each frame's must be above it.
+    revision: u64,
 }
 
 /// `(manifest, enabled, granted)` for each installed plugin.
@@ -209,6 +211,7 @@ fn bare(
         logger,
         host,
         calls: Vec::new(),
+        revision: 0,
     };
     rig.calls = rig.pump();
     rig
@@ -270,7 +273,8 @@ impl Rig {
     }
 
     fn render(&mut self, plugin: &str, generation: u32, slots: Json) -> Vec<HostCall> {
-        let frame = json!({ "revision": 1, "slots": slots });
+        self.revision += 1;
+        let frame = json!({ "revision": self.revision, "slots": slots });
         let mut calls = self.from(plugin, generation, Outbound::render(frame));
         calls.extend(self.advance(Duration::ZERO));
         calls

@@ -663,6 +663,51 @@ fn a_valid_frame_is_rendered_and_an_invalid_one_is_a_plugin_error() {
 }
 
 #[test]
+fn a_frame_whose_revision_is_not_above_the_runs_last_is_refused() {
+    let mut rig = Rig::new([]);
+    rig.start(plain());
+    let render = |rig: &mut Rig, revision: u64| {
+        let frame = json!({ "revision": revision, "slots": {} });
+        rig.send(Outbound::render(frame))
+    };
+    assert!(matches!(
+        render(&mut rig, 0).as_slice(),
+        [Effect::Rendered(_)]
+    ));
+    let effects = render(&mut rig, 0);
+    assert_eq!(
+        notices(&effects)[0].message,
+        format!("{PLUGIN} rendered a frame that was refused: revision 0 is not above the last, 0")
+    );
+    assert_eq!(effects.len(), 1, "a repeated revision 0 is not rendered");
+    rig.clock.advance(Duration::from_secs(1));
+    assert_eq!(
+        notices(&render(&mut rig, 0)).len(),
+        1,
+        "an older one is refused too"
+    );
+    assert!(matches!(
+        render(&mut rig, 2).as_slice(),
+        [Effect::Rendered(_)]
+    ));
+    assert!(
+        render(&mut rig, 1).is_empty(),
+        "held back by the notice rate"
+    );
+    assert!(matches!(
+        render(&mut rig, 3).as_slice(),
+        [Effect::Rendered(_)]
+    ));
+
+    rig.stop();
+    rig.start(plain());
+    assert!(
+        matches!(render(&mut rig, 0).as_slice(), [Effect::Rendered(_)]),
+        "a new run counts again"
+    );
+}
+
+#[test]
 fn a_frame_with_an_unknown_field_drops_it_and_still_renders() {
     let mut rig = Rig::new([]);
     rig.start(plain());
