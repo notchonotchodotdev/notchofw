@@ -5,6 +5,7 @@
 use std::io::{self, BufReader, Cursor, Write};
 use std::net::TcpStream;
 use std::process::ExitCode;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -479,4 +480,127 @@ fn a_plugin_whose_load_fails_is_never_announced() {
     assert_eq!(next_plugin_message(&mut tab), loaded(PLUGIN));
     drop(writer);
     assert_eq!(serving.join().unwrap(), ExitCode::SUCCESS);
+}
+
+// ---- side-loaded plugins come back after a core crash (T-821a) ---------------------------------
+
+const CRASHER: &str = "com.example.crash";
+
+/// Crashes the core's logic on loading [`CRASHER`], and on every start after the first `ok`;
+/// other starts go to the fake.
+#[derive(Clone)]
+struct CrashOn {
+    fake: FakeEngine,
+    started: Arc<AtomicUsize>,
+    ok: usize,
+}
+
+impl CrashOn {
+    fn crasher() -> Self {
+        Self::after(usize::MAX)
+    }
+
+    fn after(ok: usize) -> Self {
+        let (fake, started) = (FakeEngine::default(), Arc::default());
+        Self { fake, started, ok }
+    }
+}
+
+impl ScriptEngine for CrashOn {
+    fn start(&self, load: Load, loaded: Done, outbox: Outbox) -> Box<dyn Sandbox> {
+        let started = self.started.fetch_add(1, Ordering::Relaxed);
+        if load.plugin == CRASHER || started >= self.ok {
+            panic!("boom in the engine");
+        }
+        self.fake.start(load, loaded, outbox)
+    }
+}
+
+fn load_bundle(id: &str, manifest: &Json, bundle: &str) -> String {
+    let payload = json!({ "manifest": manifest, "bundle": bundle });
+    format!(
+        "{}\n",
+        json!({ "v": 1, "id": id, "type": "dev.load", "payload": payload })
+    )
+}
+
+fn bundles(engine: &FakeEngine) -> Vec<(String, String)> {
+    loads(engine)
+        .into_iter()
+        .map(|load| (load.plugin, load.bundle))
+        .collect()
+}
+
+#[test]
+fn after_a_core_crash_the_side_loaded_plugins_load_again_and_the_tab_hears_it() {
+    let Started { host, engine, .. } = start_on(CrashOn::crasher());
+    let mut tab = tab(&host);
+    let (reader, mut writer) = io::pipe().unwrap();
+    let serving = thread::spawn(move || host.serve(BufReader::new(reader)));
+    writer
+        .write_all(load("1", &manifest(json!([]))).as_bytes())
+        .unwrap();
+    assert_eq!(next_plugin_message(&mut tab), loaded(PLUGIN));
+    writer
+        .write_all(load("2", &manifest_of(CRASHER)).as_bytes())
+        .unwrap();
+    // The rebuilt core starts empty, then loads the plugin again; the one that crashed it, never.
+    assert_eq!(next_plugin_message(&mut tab), unloaded(PLUGIN));
+    assert_eq!(next_plugin_message(&mut tab), loaded(PLUGIN));
+    let fake = &engine.fake;
+    assert_eq!(loads(fake).iter().filter(|l| l.plugin == PLUGIN).count(), 2);
+    drop(writer);
+    assert_eq!(serving.join().unwrap(), ExitCode::SUCCESS);
+    assert!(loads(fake).iter().all(|l| l.plugin == PLUGIN));
+}
+
+#[test]
+fn a_load_racing_the_rebuild_replaces_the_replayed_copy_and_is_what_comes_back_next_time() {
+    let Started { host, engine, .. } = start_on(CrashOn::crasher());
+    let manifest = manifest(json!([]));
+    let (reader, mut writer) = io::pipe().unwrap();
+    let serving = thread::spawn(move || host.serve(BufReader::new(reader)));
+    // Queued together: the second copy's load waits behind the crash and the rebuild.
+    let input = load_bundle("1", &manifest, "v1")
+        + &load("2", &manifest_of(CRASHER))
+        + &load_bundle("3", &manifest, "v2");
+    writer.write_all(input.as_bytes()).unwrap();
+    let fake = &engine.fake;
+    let copy = |bundle: &str| (PLUGIN.to_owned(), bundle.to_owned());
+    wait_until("the reload", || (loads(fake).len() == 3).then_some(()));
+    assert_eq!(bundles(fake), [copy("v1"), copy("v1"), copy("v2")]);
+    writer
+        .write_all(load("4", &manifest_of(CRASHER)).as_bytes())
+        .unwrap();
+    wait_until("the replay", || (loads(fake).len() == 4).then_some(()));
+    assert_eq!(bundles(fake)[3], copy("v2"));
+    drop(writer);
+    assert_eq!(serving.join().unwrap(), ExitCode::SUCCESS);
+}
+
+#[test]
+fn a_replayed_plugin_that_crashes_the_core_each_time_stops_it_and_serving_fails() {
+    // The first start runs; the reload's crashes the core, and so does every replay after it.
+    let Started { host, engine, .. } = start_on(CrashOn::after(1));
+    let manifest = manifest(json!([]));
+    let (reader, mut writer) = io::pipe().unwrap();
+    let serving = thread::spawn(move || host.serve(BufReader::new(reader)));
+    writer.write_all(load("1", &manifest).as_bytes()).unwrap();
+    wait_until("the load", || {
+        (!loads(&engine.fake).is_empty()).then_some(())
+    });
+    writer.write_all(load("2", &manifest).as_bytes()).unwrap();
+    // The fourth crash within a minute stops the core, and the next load ends serving.
+    wait_until("the core to stop", || {
+        (engine.started.load(Ordering::Relaxed) >= 5).then_some(())
+    });
+    let mut id = 2;
+    wait_until("serving to end", || {
+        id += 1;
+        // Fails once serving has ended and dropped the reader.
+        _ = writer.write_all(load(&id.to_string(), &manifest_of("com.example.other")).as_bytes());
+        thread::sleep(Duration::from_millis(20));
+        serving.is_finished().then_some(())
+    });
+    assert_eq!(serving.join().unwrap(), ExitCode::FAILURE);
 }

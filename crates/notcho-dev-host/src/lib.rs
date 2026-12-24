@@ -6,7 +6,7 @@
 
 pub mod mirror;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -172,6 +172,7 @@ impl DevHost {
             link,
             mirror: mirror.clone(),
             announced: Arc::default(),
+            codes: Arc::default(),
             files: Arc::default(),
             registry: Arc::default(),
             settings: Arc::default(),
@@ -223,7 +224,7 @@ impl DevHost {
                 Ok(Some(load)) => {
                     let answers = Arc::clone(&self.answers);
                     let queued = self.core.run(move |dev, timers| {
-                        let calls = loaded(&mut dev.driver, load, &*answers, timers);
+                        let calls = dev.loaded(load, &*answers, timers);
                         dev.pruned(calls)
                     });
                     // Only a core that has stopped refuses work, and only a crash stops it here.
@@ -254,6 +255,8 @@ struct Build {
     mirror: Arc<Mirror>,
     /// The plugins the tab was told are loaded; outlives a rebuild, so the tab hears they left.
     announced: Arc<Mutex<BTreeSet<String>>>,
+    /// The latest code side-loaded for each id, loaded again after a crash.
+    codes: Arc<Mutex<BTreeMap<String, Code>>>,
     files: Arc<MemoryPluginFiles>,
     registry: Arc<MemoryKvStore>,
     settings: Arc<MemorySettingsRepo>,
@@ -263,8 +266,8 @@ struct Build {
 }
 
 impl Build {
-    // shortcut: after a core crash the logic starts afresh, without the side-loaded plugins;
-    // `notcho dev` reloads a plugin on its next save. Replay them here if crashes show.
+    /// The logic, with the plugins side-loaded so far to load again: after a crash it starts
+    /// afresh, and `notcho dev` sends a plugin again only on its next save.
     fn logic(&self, mailbox: &Mailbox) -> DevLogic {
         let logger = Arc::clone(&self.logger);
         let mut permissions = Permissions::default();
@@ -317,6 +320,8 @@ impl Build {
             mirror: Arc::clone(&self.mirror),
             link: self.link.clone(),
             announced: Arc::clone(&self.announced),
+            replay: lock(&self.codes).values().cloned().collect(),
+            codes: Arc::clone(&self.codes),
         }
     }
 }
@@ -327,35 +332,44 @@ struct Load {
     code: Code,
 }
 
-/// Runs a `dev.load` on the core and answers it.
-fn loaded(
-    driver: &mut Driver,
-    load: Load,
-    answers: &dyn Fn(String),
-    timers: &dyn Scheduler,
-) -> Vec<HostCall> {
-    match side_load(driver, load.code, timers) {
-        Ok(calls) => {
-            answers(envelope("dev.load", Some(&load.id), &Json::Null));
-            calls
-        }
-        Err(why) => {
-            let payload = json!({ "code": "load-refused", "message": why, "requestId": load.id });
-            answers(envelope("error", None, &payload));
-            Vec::new()
-        }
-    }
-}
-
 /// The driver, and the mirror and the tab that hear when plugins join or leave the stage.
 struct DevLogic {
     driver: Driver,
     mirror: Arc<Mirror>,
     link: Arc<notcho_devserver::link::Link>,
     announced: Arc<Mutex<BTreeSet<String>>>,
+    codes: Arc<Mutex<BTreeMap<String, Code>>>,
+    /// What a rebuilt logic loads again on its first input. The core hands it the displays it
+    /// was told of first, so that input comes before any `dev.load`.
+    replay: Vec<Code>,
 }
 
 impl DevLogic {
+    /// Runs a `dev.load` and answers it; the code is kept for a rebuild once it side-loads, so
+    /// one that crashes the core while loading isn't loaded again.
+    fn loaded(
+        &mut self,
+        load: Load,
+        answers: &dyn Fn(String),
+        timers: &dyn Scheduler,
+    ) -> Vec<HostCall> {
+        match side_load(&mut self.driver, load.code.clone(), timers) {
+            Ok(calls) => {
+                let (manifest, _) = Manifest::parse(&load.code.manifest)
+                    .expect("a side-loaded plugin's manifest is valid");
+                lock(&self.codes).insert(manifest.id().to_owned(), load.code);
+                answers(envelope("dev.load", Some(&load.id), &Json::Null));
+                calls
+            }
+            Err(why) => {
+                let payload =
+                    json!({ "code": "load-refused", "message": why, "requestId": load.id });
+                answers(envelope("error", None, &payload));
+                Vec::new()
+            }
+        }
+    }
+
     /// After an input or a command, tells the mirror and the tab which plugins left the stage and
     /// which joined it, then passes on its host calls. Told before those calls are made, so the
     /// tab hears of a load before the plugin's first frame.
@@ -386,7 +400,11 @@ impl DevLogic {
 
 impl Logic for DevLogic {
     fn handle(&mut self, input: Input, timers: &dyn Scheduler) -> Vec<HostCall> {
-        let calls = self.driver.handle(input, timers);
+        let mut calls = self.driver.handle(input, timers);
+        for code in std::mem::take(&mut self.replay) {
+            // It side-loaded before, so only its bundle can fail now, which the core reports.
+            calls.extend(side_load(&mut self.driver, code, timers).unwrap_or_default());
+        }
         self.pruned(calls)
     }
 }
