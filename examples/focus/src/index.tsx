@@ -57,8 +57,9 @@ function Leading() {
 
 function Trailing() {
   const current = useStore(timer);
-  if (current.endsAt !== null) return <DateText date={current.endsAt} style="timer" countsDown />;
-  return <Text weight="medium" color={colorOf(current)} value={countdown(current.remaining)} />;
+  const color = colorOf(current);
+  if (current.endsAt !== null) return <DateText date={current.endsAt} style="timer" countsDown weight="medium" color={color} />;
+  return <Text weight="medium" color={color} tabularDigits value={countdown(current.remaining)} />;
 }
 
 /** Re-renders every second while `on`, so the ring follows the countdown the host draws. */
@@ -78,10 +79,11 @@ function Dial({ current }: { current: Timer }) {
     <Overlay>
       <ProgressRing value={fractionLeft(current, Date.now())} size={150} lineWidth={8} color={colorOf(current)} />
       <Stack align="center" spacing={2}>
+        {/* Running or stopped, the countdown looks the same; a DateText's digits are tabular by default. */}
         {current.endsAt !== null ? (
-          <DateText date={current.endsAt} style="timer" countsDown />
+          <DateText date={current.endsAt} style="timer" countsDown textStyle="largeTitle" weight="semibold" color={colorOf(current)} />
         ) : (
-          <Text style="largeTitle" weight="semibold" value={countdown(left(current, Date.now()))} />
+          <Text style="largeTitle" weight="semibold" color={colorOf(current)} tabularDigits value={countdown(left(current, Date.now()))} />
         )}
         <Text style="caption" color="secondary" value={subtitle} />
       </Stack>
@@ -98,8 +100,8 @@ function Cycle({ current }: { current: Timer }) {
   return (
     <Stack direction="row" spacing={6} align="center">
       {Array.from({ length: LONG_BREAK_EVERY }, (_, i) => (
-        // A filled ring is a dot; the text next to it says the same for VoiceOver.
-        <ProgressRing key={String(i)} value={i < current.cycle ? 1 : 0} size={8} lineWidth={4} color={color} accessibilityHidden />
+        // The text next to the dots says the same for VoiceOver.
+        <Icon key={String(i)} name={i < current.cycle ? "circle-filled" : "circle"} size={8} color={color} accessibilityHidden />
       ))}
       <Text style="footnote" color="secondary" value={line} />
     </Stack>
@@ -120,7 +122,12 @@ function Main({ current, openSettings }: { current: Timer; openSettings: () => v
         </Stack>
         <Cycle current={current} />
         <Stack direction="row" spacing={8}>
-          <Button label={ACTIONS[state]} variant="primary" onPress={state === "running" ? session.pause : session.start} />
+          <Button
+            label={ACTIONS[state]}
+            variant="primary"
+            color={LOOK[current.phase].color}
+            onPress={state === "running" ? session.pause : session.start}
+          />
           <Button label="Skip" variant="plain" onPress={session.skip} />
           <Button label="Reset" variant="plain" onPress={session.reset} />
         </Stack>

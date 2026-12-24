@@ -23,14 +23,24 @@ const compact = (rendered: Rendered) => ({
   trailing: rendered.getTree("compactTrailing") as Node | null,
 });
 
-/** The big ring, the panel's first `ProgressRing` (the dots are small ones). */
-const ring = (rendered: Rendered) => all(rendered, "expanded", "ProgressRing")[0]?.props;
+/** The ring, the panel's only `ProgressRing`. */
+function ring(rendered: Rendered) {
+  const rings = all(rendered, "expanded", "ProgressRing");
+  expect(rings).toHaveLength(1);
+  return rings[0]?.props;
+}
 
-/** The dots' fill, from the small rings after the big one. */
+/** The dots, circle icons: 1 filled (a session done), 0 not. */
 const dots = (rendered: Rendered) =>
-  all(rendered, "expanded", "ProgressRing")
-    .slice(1)
-    .map((node) => node.props.value);
+  all(rendered, "expanded", "Icon")
+    .filter((node) => String(node.props.name).startsWith("circle"))
+    .map((node) => (node.props.name === "circle-filled" ? 1 : 0));
+
+/** The dots' colour, one per dot. */
+const dotColours = (rendered: Rendered) =>
+  all(rendered, "expanded", "Icon")
+    .filter((node) => String(node.props.name).startsWith("circle"))
+    .map((node) => node.props.color);
 
 const text = (rendered: Rendered, value: string) => rendered.getByText(value).node.props;
 
@@ -54,7 +64,7 @@ async function done(rendered: Rendered) {
 test("compact while idle: a grey timer and the whole session", async () => {
   const rendered = await render(plugin);
   expect(compact(rendered).leading).toMatchObject({ name: "timer", color: COLOURS.idle });
-  expect(compact(rendered).trailing).toMatchObject({ type: "Text", props: { value: "25:00", color: COLOURS.idle } });
+  expect(compact(rendered).trailing).toMatchObject({ type: "Text", props: { value: "25:00", color: COLOURS.idle, tabularDigits: true } });
   await done(rendered);
 });
 
@@ -62,7 +72,10 @@ test("compact while focusing: an amber timer and a live countdown to the end", a
   const rendered = await open();
   await rendered.press(rendered.getByText("Start"));
   expect(compact(rendered).leading).toMatchObject({ name: "timer", color: COLOURS.focus });
-  expect(compact(rendered).trailing).toMatchObject({ type: "DateText", props: { style: "timer", date: 25 * MINUTE, countsDown: true } });
+  expect(compact(rendered).trailing).toMatchObject({
+    type: "DateText",
+    props: { style: "timer", date: 25 * MINUTE, countsDown: true, weight: "medium", color: COLOURS.focus },
+  });
   await done(rendered);
 });
 
@@ -89,8 +102,16 @@ test("expanded while idle: ready to focus, a full grey ring, Start", async () =>
   expect(() => rendered.getByText("25 min")).not.toThrow();
   expect(ring(rendered)).toMatchObject({ value: 1, color: COLOURS.idle });
   expect(dots(rendered)).toEqual([0, 0, 0, 0]);
+  expect(dotColours(rendered)).toEqual(Array(4).fill(COLOURS.idle));
   expect(() => rendered.getByText("0 of 4 before the long break")).not.toThrow();
-  expect(rendered.getByText("Start").node.props).toMatchObject({ variant: "primary" });
+  expect(all(rendered, "expanded", "Text").find((node) => node.props.value === "25:00")?.props).toMatchObject({
+    style: "largeTitle",
+    weight: "semibold",
+    color: COLOURS.idle,
+    tabularDigits: true,
+  });
+  // The primary action takes the phase's colour, even before the phase starts.
+  expect(rendered.getByText("Start").node.props).toMatchObject({ variant: "primary", color: COLOURS.focus });
   expect(rendered.getByText("Skip").node.props).toMatchObject({ variant: "plain" });
   expect(rendered.getByText("Reset").node.props).toMatchObject({ variant: "plain" });
   expect(rendered.getByLabel("Settings").node.props).toMatchObject({ icon: "settings" });
@@ -102,7 +123,16 @@ test("expanded while focusing: the ring empties as time passes", async () => {
   await rendered.press(rendered.getByText("Start"));
   expect(text(rendered, "Focus")).toMatchObject({ color: COLOURS.focus });
   expect(() => rendered.getByText("left")).not.toThrow();
-  expect(all(rendered, "expanded", "DateText")[0]?.props).toMatchObject({ date: 25 * MINUTE, countsDown: true });
+  // Styled as the stopped countdown is, its digits tabular (DateText's default).
+  expect(all(rendered, "expanded", "DateText")[0]?.props).toMatchObject({
+    date: 25 * MINUTE,
+    countsDown: true,
+    textStyle: "largeTitle",
+    weight: "semibold",
+    color: COLOURS.focus,
+  });
+  expect(all(rendered, "expanded", "DateText")[0]?.props).not.toHaveProperty("tabularDigits", false);
+  expect(rendered.getByText("Pause").node.props).toMatchObject({ variant: "primary", color: COLOURS.focus });
   expect(ring(rendered)).toMatchObject({ value: 1, color: COLOURS.focus });
   await rendered.advanceTime(5 * MINUTE);
   expect(ring(rendered)?.value).toBeCloseTo(0.8);
@@ -132,10 +162,12 @@ test("expanded on a short break: green, one dot filled", async () => {
   await rendered.press(rendered.getByText("Skip"));
   expect(text(rendered, "Short break")).toMatchObject({ color: COLOURS.idle });
   expect(() => rendered.getByText("5 min")).not.toThrow();
+  expect(rendered.getByText("Start").node.props).toMatchObject({ color: COLOURS.shortBreak });
   await rendered.press(rendered.getByText("Start"));
   expect(text(rendered, "Short break")).toMatchObject({ color: COLOURS.shortBreak });
   expect(ring(rendered)).toMatchObject({ color: COLOURS.shortBreak });
   expect(dots(rendered)).toEqual([1, 0, 0, 0]);
+  expect(dotColours(rendered)).toEqual(Array(4).fill(COLOURS.shortBreak));
   expect(() => rendered.getByText("1 of 4 before the long break")).not.toThrow();
   await done(rendered);
 });
