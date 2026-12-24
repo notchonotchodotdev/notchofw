@@ -1,5 +1,6 @@
 import AppKit
 import NotchoHostKit
+import NotchoViews
 import SwiftUI
 
 // The notch panels (spec §15.2, §15.5): the raw NSPanel and SwiftUI calls only; where each panel goes and
@@ -222,19 +223,11 @@ nonisolated struct NotchOutline: Shape {
     }
 }
 
-extension Color {
-    /// A protocol colour: hex as is, a semantic name as the system colour; an unknown name black.
-    init(_ colour: NotchColor) {
-        switch colour {
-        case .rgba(let red, let green, let blue, let alpha): self.init(.sRGB, red: red, green: green, blue: blue, opacity: alpha)
-        case .named(let name): self = Self.named[name] ?? .black
-        }
+extension NSAppearance {
+    /// The notch's appearance: dark, high-contrast under Increase Contrast (`PanelAppearance`).
+    static var notch: NSAppearance? {
+        NSAppearance(
+            named: NSAppearance.Name(
+                PanelAppearance(increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast).rawValue))
     }
-
-    private static let named: [String: Color] = [
-        "primary": .primary, "secondary": .secondary, "tertiary": Color(nsColor: .tertiaryLabelColor), "accent": .accentColor,
-        "red": .red, "orange": .orange, "yellow": .yellow, "green": .green, "mint": .mint, "teal": .teal, "cyan": .cyan,
-        "blue": .blue, "indigo": .indigo, "purple": .purple, "pink": .pink, "brown": .brown, "gray": .gray, "white": .white,
-        "black": .black,
-    ]
 }

@@ -47,6 +47,7 @@ targets:
             LSItemContentTypes: [dev.notchonotcho.notchoplugin]
     dependencies:
       - package: NotchoHostKit
+        products: [NotchoHostKit, NotchoViews]
       - package: NotchoCoreFFI
         products: [NotchoCoreFFI, NotchoHostPorts]
     settings:

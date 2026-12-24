@@ -2,7 +2,7 @@ import NotchoHostKit
 import SwiftUI
 
 // `ProgressBar`, `ProgressRing` and `List` (spec §10.5): how full and the indeterminate arc from
-// NotchoHostKit's `fraction` and `arc`. Raw SwiftUI calls only; manual QA.
+// NotchoHostKit's `fraction` and `arc`. Raw SwiftUI calls only; drawn by the snapshot tests.
 
 /// The system's linear progress bar; an indeterminate one animates on its own.
 struct ProgressBarView: View {

@@ -3,7 +3,8 @@ import NotchoHostKit
 import SwiftUI
 
 // The native renderer (spec §10.4–§10.6): one view per component over NotchoHostKit's view model,
-// whose `StackPlan` and `Layout` decide the layout. Raw SwiftUI calls only; manual QA.
+// whose `StackPlan` and `Layout` decide the layout. Raw SwiftUI calls only, in their own module so
+// the snapshot tests draw them (spec §17); controls' input, focus and VoiceOver by manual QA.
 
 /// The slots' trees inside the notch's shape, panel-local (spec §9.1): the compact slots in the
 /// boxes `CompactSlots` places beside the notch, each clipped to its box and keeping its outer edge,
@@ -12,13 +13,17 @@ import SwiftUI
 /// expandedTransitions`), only fading under Reduce Motion. Rows inside follow the user's language
 /// direction (spec §10.6). VoiceOver reads the compact slots as one element and the expanded slot
 /// element by element; Tab and Shift-Tab move focus between its controls in tree order (spec §19).
-struct SlotsView: View {
+public struct SlotsView: View {
     let content: PanelContent
     let look: NotchLook
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @FocusState private var focus: [RenderNode.Identity]?
 
-    var body: some View {
+    public init(content: PanelContent, look: NotchLook) {
+        (self.content, self.look) = (content, look)
+    }
+
+    public var body: some View {
         let slots = look.compactSlots
         // shortcut: the summary is read as last drawn, so a ticking `DateText` in it can be a tick
         // behind; redraw it on its ticks if VoiceOver users notice.
@@ -72,47 +77,41 @@ struct SlotsView: View {
 
 /// What a panel's controls reach: the core for their events, and the keyboard for a text field's
 /// focus (spec §15.2).
-struct PanelControls {
-    var events: ControlEvents
-    var textFieldFocused: @MainActor (Bool) -> Void
+public struct PanelControls {
+    public var events: ControlEvents
+    public var textFieldFocused: @MainActor (Bool) -> Void
+
+    public init(events: ControlEvents, textFieldFocused: @escaping @MainActor (Bool) -> Void) {
+        (self.events, self.textFieldFocused) = (events, textFieldFocused)
+    }
 }
 
 extension EnvironmentValues {
     /// The revision of the render frame the tree being drawn came from (spec §10.3).
-    @Entry var revision: UInt64 = 0
+    @Entry public var revision: UInt64 = 0
     /// The plugin whose tree is being drawn, and where its images are (spec §10.5).
-    @Entry var plugin: String?
-    @Entry var images: ImageStore?
+    @Entry public var plugin: String?
+    @Entry public var images: ImageStore?
     /// The node being drawn, as the identities from its slot's root down (`RenderNode.focusOrder`);
     /// nil above the root.
-    @Entry var nodePath: [RenderNode.Identity]?
+    @Entry public var nodePath: [RenderNode.Identity]?
     /// The expanded slot's focused control.
-    @Entry var focus: FocusState<[RenderNode.Identity]?>.Binding?
-    @Entry var controls = PanelControls(events: ControlEvents(send: { _ in }, after: { _, _ in }), textFieldFocused: { _ in })
-}
-
-extension NSAppearance {
-    /// The notch's appearance: dark, high-contrast under Increase Contrast (`PanelAppearance`).
-    static var notch: NSAppearance? {
-        NSAppearance(
-            named: NSAppearance.Name(
-                PanelAppearance(increaseContrast: NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast).rawValue))
-    }
-}
-
-extension IconMap {
-    /// The generated `icons.json` the app bundles; without it every icon is the placeholder.
-    static let bundled =
-        Bundle.main.url(forResource: "icons", withExtension: "json").flatMap { try? Data(contentsOf: $0) }.flatMap(IconMap.init(json:))
-        ?? IconMap()
+    @Entry public var focus: FocusState<[RenderNode.Identity]?>.Binding?
+    @Entry public var controls = PanelControls(events: ControlEvents(send: { _ in }, after: { _, _ in }), textFieldFocused: { _ in })
+    /// The locale and time zone `Text` formats and `DateText` reads in: the system's, fixed in tests.
+    @Entry public var textFormatter: TextFormatter = .system
+    /// The time every `DateText` draws in place of the wall clock's, in tests; nil in the app.
+    @Entry public var fixedNow: Date?
 }
 
 /// One node and its subtree.
-struct NodeView: View {
+public struct NodeView: View {
     let node: RenderNode
     @Environment(\.nodePath) private var parent
 
-    var body: some View {
+    public init(node: RenderNode) { self.node = node }
+
+    public var body: some View {
         let alignment = Alignment(node.placement)
         content
             .environment(\.nodePath, parent.map { $0 + [node.id] } ?? [])
@@ -455,4 +454,21 @@ extension Alignment {
         case .bottomEnd: self = .bottomTrailing
         }
     }
+}
+
+extension Color {
+    /// A protocol colour: hex as is, a semantic name as the system colour; an unknown name black.
+    public init(_ colour: NotchColor) {
+        switch colour {
+        case .rgba(let red, let green, let blue, let alpha): self.init(.sRGB, red: red, green: green, blue: blue, opacity: alpha)
+        case .named(let name): self = Self.named[name] ?? .black
+        }
+    }
+
+    private static let named: [String: Color] = [
+        "primary": .primary, "secondary": .secondary, "tertiary": Color(nsColor: .tertiaryLabelColor), "accent": .accentColor,
+        "red": .red, "orange": .orange, "yellow": .yellow, "green": .green, "mint": .mint, "teal": .teal, "cyan": .cyan,
+        "blue": .blue, "indigo": .indigo, "purple": .purple, "pink": .pink, "brown": .brown, "gray": .gray, "white": .white,
+        "black": .black,
+    ]
 }

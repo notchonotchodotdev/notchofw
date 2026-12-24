@@ -2,6 +2,7 @@ import AppKit
 import NotchoCoreFFI
 import NotchoHostKit
 import NotchoHostPorts
+import NotchoViews
 
 /// The app's entry point: a menu bar app (`LSUIElement`).
 @main
@@ -192,4 +193,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         FileHandle.standardError.write(Data("\(message)\n".utf8))
         exit(1)
     }
+}
+
+extension IconMap {
+    /// The generated `icons.json` the app bundles; without it every icon is the placeholder.
+    static let bundled =
+        Bundle.main.url(forResource: "icons", withExtension: "json").flatMap { try? Data(contentsOf: $0) }.flatMap(IconMap.init(json:))
+        ?? IconMap()
 }

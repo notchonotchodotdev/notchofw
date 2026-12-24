@@ -3,16 +3,17 @@ import NotchoHostKit
 import SwiftUI
 
 // `Text` and `DateText` (spec §10.5): the text from NotchoHostKit's `TextFormatter`, the ticks from
-// `DateText.untilNextTick`. Raw SwiftUI calls only; manual QA.
+// `DateText.untilNextTick`. Raw SwiftUI calls only; drawn by the snapshot tests.
 
 extension TextFormatter {
     /// The system's locale and time zone, which follow the user's settings as they change.
     static var system: TextFormatter { TextFormatter(locale: .autoupdatingCurrent, timeZone: .autoupdatingCurrent) }
 }
 
-/// A `Text`: its value, or its format in the system locale, drawn as it is drawn and not redrawn.
+/// A `Text`: its value, or its format in the `textFormatter` locale, drawn as it is drawn and not redrawn.
 struct TextView: View {
     let text: Component.Text
+    @Environment(\.textFormatter) private var formatter
 
     var body: some View {
         Text(string)
@@ -24,7 +25,7 @@ struct TextView: View {
     private var string: String {
         switch text.content {
         case .value(let value): value
-        case .format(let format): TextFormatter.system.string(format)
+        case .format(let format): formatter.string(format)
         }
     }
 }
@@ -33,10 +34,12 @@ struct TextView: View {
 /// clock or time zone does.
 struct DateTextView: View {
     let text: Component.DateText
+    @Environment(\.textFormatter) private var formatter
+    @Environment(\.fixedNow) private var fixedNow
     @State private var now = Date()
 
     var body: some View {
-        Text(TextFormatter.system.string(text, now: now))
+        Text(formatter.string(text, now: fixedNow ?? now))
             .monospacedDigit()
             .task(id: text) {
                 now = Date()

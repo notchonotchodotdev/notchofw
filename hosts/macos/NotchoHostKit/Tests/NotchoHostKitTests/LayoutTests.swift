@@ -5,7 +5,7 @@ import Testing
 
 /// One tree of the shared render corpus (spec §17), with the slot it is drawn in, for a
 /// right-to-left case the locale, and what every renderer must draw it as.
-private struct Fixture: Decodable {
+struct CorpusFixture: Decodable {
     let name: String
     let slot: String
     let locale: String?
@@ -83,10 +83,10 @@ private indirect enum JSONValue: Codable {
     }
 }
 
-private let corpus: [String: Fixture] = {
+let corpus: [String: CorpusFixture] = {
     let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
         .appendingPathComponent("../../../../../crates/notcho-protocol/tests/fixtures/render-corpus.json").standardized
-    let fixtures = try! JSONDecoder().decode([Fixture].self, from: Data(contentsOf: url))
+    let fixtures = try! JSONDecoder().decode([CorpusFixture].self, from: Data(contentsOf: url))
     return Dictionary(uniqueKeysWithValues: fixtures.map { ($0.name, $0) })
 }()
 
@@ -126,7 +126,7 @@ private func structure(_ node: RenderNode) -> String {
         var stack: Component.Stack?
         if case .stack(let props) = root.component { stack = props }
         #expect(stack == fixture.expect.stack, "\(fixture.name)")
-        let box = Fixture.Expect.Box(padding: root.layout.padding, width: root.layout.clampedWidth, height: root.layout.height)
+        let box = CorpusFixture.Expect.Box(padding: root.layout.padding, width: root.layout.clampedWidth, height: root.layout.height)
         #expect(box == (fixture.expect.box ?? .init(padding: nil, width: nil, height: nil)), "\(fixture.name)")
         #expect(rightToLeft(language: fixture.locale) == (fixture.expect.rightToLeft ?? false), "\(fixture.name)")
     }

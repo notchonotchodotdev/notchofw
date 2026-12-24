@@ -85,6 +85,17 @@ jobs:
 
       - name: Test
         run: bun run test
+        env:
+          # swift-snapshot-testing writes each failing SwiftUI snapshot here (it never records in CI).
+          SNAPSHOT_ARTIFACTS: ${{ runner.temp }}/snapshots
+
+      - name: Upload failing SwiftUI snapshots
+        if: failure() && runner.os == 'macOS'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: swiftui-snapshot-failures
+          path: ${{ runner.temp }}/snapshots
+          if-no-files-found: ignore
 
       - name: Coverage (100 % line and branch)
         run: bun run coverage
