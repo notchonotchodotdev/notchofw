@@ -88,7 +88,10 @@ private enum Missing: Error {
     case stack(String)
 }
 
-private let edge = StackPlan.Item.gap(0, flexible: true)
+private typealias Gap = StackPlan.Gap
+
+/// The gap before each child, `nil` for none.
+private func gapsOf(_ plan: StackPlan) -> [Gap?] { plan.entries.map(\.gap) }
 
 @Test func everyCorpusTreeParses() throws {
     #expect(corpus.count == 12)
@@ -98,26 +101,79 @@ private let edge = StackPlan.Item.gap(0, flexible: true)
 }
 
 /// What each corpus tree lays out as (spec §10.6), in place of snapshot images: the views draw
-/// these plans with SwiftUI stacks, which mirror rows for right-to-left.
+/// these plans with SwiftUI stacks, which mirror rows for right-to-left. A stack is as large as
+/// its children, as a flex box is; only `between` spreads them, so only it fills its axis.
 @Test func eachCorpusStackLaysOutAsTheFlexBoxDoes() throws {
-    let plans: [(String, [StackPlan.Item], StackPlan.Cross, Bool)] = [
-        ("column-defaults", [.child(0), .child(1), edge], .start, false),
-        ("row-centred", [edge, .child(0), .gap(6, flexible: false), .child(1), edge], .center, false),
-        ("row-between", [.child(0), .gap(4, flexible: true), .child(1), .gap(4, flexible: true), .child(2)], .start, false),
-        ("row-end", [edge, .child(0)], .end, false),
-        ("column-stretch", [.child(0), .gap(8, flexible: false), .child(1), .gap(8, flexible: false), .child(2), edge], .center, true),
-        ("row-grow", [.child(0), .gap(2, flexible: false), .child(1)], .start, false),
-        ("row-spacer", [.child(0), .child(1), .child(2)], .start, false),
-        ("sizes-and-padding", [.child(0), edge], .start, false),
-        ("nested-keyed", [.child(0), .gap(10, flexible: false), .child(1), .gap(10, flexible: false), .child(2), edge], .start, false),
-        ("row-right-to-left", [.child(0), .gap(8, flexible: false), .child(1), edge], .start, false),
+    let fixed = { (length: CGFloat, row: Bool) in Gap(length: length, flexible: false, row: row) }
+    let plans: [(String, [Gap?], StackPlan.Cross, Bool, Placement)] = [
+        ("column-defaults", [nil, nil], .start, false, Placement(.start, .start)),
+        ("row-centred", [nil, fixed(6, true)], .center, false, Placement(.center, .center)),
+        (
+            "row-between", [nil, Gap(length: 4, flexible: true, row: true), Gap(length: 4, flexible: true, row: true)], .start, false,
+            Placement(.start, .start)
+        ),
+        ("row-end", [nil], .end, false, Placement(.end, .end)),
+        ("column-stretch", [nil, fixed(8, false), fixed(8, false)], .center, true, Placement(.start, .start)),
+        ("row-grow", [nil, fixed(2, true)], .start, false, Placement(.center, .start)),
+        ("row-spacer", [nil, nil, nil], .start, false, Placement(.end, .start)),
+        ("sizes-and-padding", [nil], .start, false, Placement(.start, .start)),
+        ("nested-keyed", [nil, fixed(10, false), fixed(10, false)], .start, false, Placement(.start, .start)),
+        ("row-right-to-left", [nil, fixed(8, true)], .start, false, Placement(.start, .start)),
     ]
-    for (name, items, cross, stretches) in plans {
+    for (name, gaps, cross, stretches, placement) in plans {
         let plan = try plan(name)
-        #expect(plan.items == items, "\(name)")
+        #expect(gapsOf(plan) == gaps, "\(name)")
         #expect(plan.cross == cross, "\(name)")
         #expect(plan.stretches == stretches, "\(name)")
+        #expect(try node(name).placement == placement, "\(name)")
     }
+}
+
+/// Justify places the children inside a box larger than they need (a `width`, a stretch, a grow),
+/// along the stack; align places them across it.
+@Test(arguments: [
+    (Component.Stack(direction: .row, align: .end, justify: .center), Placement(.center, .end)),
+    (Component.Stack(direction: .column, align: .center, justify: .end), Placement(.center, .end)),
+    (Component.Stack(direction: .column, align: .stretch, justify: .between), Placement(.start, .start)),
+    (Component.Stack(direction: .row, align: .start, justify: .start), Placement(.start, .start)),
+])
+func aStackPlacesItsChildrenByJustifyAndAlign(stack: Component.Stack, placement: Placement) {
+    #expect(StackPlan.placement(of: stack) == placement)
+}
+
+@Test func aNodeThatIsNotAStackSitsAtTheStart() throws {
+    #expect(try node("list-with-dividers").placement == Placement(.start, .start))
+    #expect(try node("overlay-bottom-end").placement == Placement(.start, .start))
+}
+
+/// Children are drawn by their identity, so a change of spacing, justify or grow keeps each one's
+/// state (a focused field, a dragged slider).
+@Test func entriesAreIdentifiedByTheirChildren() throws {
+    let nested = try plan("nested-keyed")
+    #expect(nested.entries.map(\.id) == [.key("header"), .position(1), .position(2)])
+    #expect(nested.entries.map(\.index) == [0, 1, 2])
+}
+
+/// Which children fill the stack's width or height: a growing one along it, every one across it
+/// under `align: stretch`.
+@Test func growingChildrenFillAlongAndStretchedOnesAcross() throws {
+    let row = try plan("row-grow")
+    #expect(row.entries.map(\.fillsWidth) == [true, true])
+    #expect(row.entries.map(\.fillsHeight) == [false, false])
+    let spacer = try plan("row-spacer")
+    #expect(spacer.entries.map(\.fillsWidth) == [false, true, false], "a Spacer grows")
+    let column = try plan("column-stretch")
+    #expect(column.entries.map(\.fillsWidth) == [true, true, true])
+    #expect(column.entries.map(\.fillsHeight) == [false, false, false])
+    let grownColumn = StackPlan(.init(direction: .column), children: try node("row-grow").children)
+    #expect(grownColumn.entries.map(\.fillsHeight) == [true, true])
+    #expect(grownColumn.entries.map(\.fillsWidth) == [false, false])
+}
+
+/// A fixed gap is `spacing` long along the stack and nothing across it.
+@Test func aFixedGapIsSpacingAlongTheStack() {
+    #expect(Gap(length: 6, flexible: false, row: true).size == CGSize(width: 6, height: 0))
+    #expect(Gap(length: 6, flexible: false, row: false).size == CGSize(width: 0, height: 6))
 }
 
 @Test func corpusDirectionsSizesAndPadding() throws {
@@ -155,24 +211,32 @@ private let edge = StackPlan.Item.gap(0, flexible: true)
     #expect(!rightToLeft(language: corpus["row-centred"]?.locale))
 }
 
-@Test func justifyPlacesOneChildOrNone() {
+@Test func betweenSpreadsTwoOrMoreChildrenOnly() {
     let one = [RenderNode]((try? node("row-end").children) ?? [])
-    #expect(StackPlan(.init(justify: .between), children: one).items == [.child(0), edge], "between with one child is start")
-    #expect(StackPlan(.init(justify: .between), children: []).items == [edge])
-    #expect(StackPlan(.init(justify: .center), children: []).items == [edge, edge])
-    #expect(StackPlan(.init(spacing: 3, justify: .start), children: one).items == [.child(0), edge], "no gap before the first child")
+    #expect(StackPlan(.init(justify: .between), children: one).entries.map(\.gap) == [nil], "between with one child is start")
+    #expect(StackPlan(.init(justify: .between), children: []).entries.isEmpty)
+    #expect(StackPlan(.init(spacing: 3, justify: .start), children: one).entries.map(\.gap) == [nil], "no gap before the first child")
 }
 
 @Test func aZeroGrowDoesNotGrow() throws {
     let still = try #require(
         RenderFrame(
             json:
-                #"{"plugin":"p","revision":1,"slots":{"expanded":{"type":"Stack","props":{},"children":[{"type":"Divider","props":{"grow":0}}]}}}"#,
+                #"{"plugin":"p","revision":1,"slots":{"expanded":{"type":"Stack","props":{},"children":[{"type":"Divider","props":{"grow":0}},{"type":"Divider","props":{}}]}}}"#,
             icons: IconMap())?.slots[.expanded] ?? nil)
-    #expect(StackPlan(.init(justify: .end), children: still.children).items == [edge, .child(0)])
     #expect(
-        StackPlan(.init(justify: .end), children: try node("row-grow").children).items == [.child(0), .child(1)],
-        "growing children take the free space")
+        StackPlan(.init(justify: .between), children: still.children).entries.map(\.gap) == [
+            nil, Gap(length: 0, flexible: true, row: false),
+        ])
+    #expect(
+        StackPlan(.init(justify: .between), children: try node("row-grow").children).entries.map(\.gap) == [nil, nil],
+        "growing children take the free space, so between spreads nothing")
+}
+
+/// `minWidth` and `maxWidth` bound the width only when there is no `width`, which they hold already.
+@Test func widthBoundsApplyWithoutAWidth() {
+    #expect(Layout(minWidth: 10, maxWidth: 20).widthBounds == WidthBounds(min: 10, max: 20))
+    #expect(Layout(width: 15, minWidth: 10, maxWidth: 20).widthBounds == WidthBounds(min: nil, max: nil))
 }
 
 @Test func widthIsHeldBetweenItsBounds() {
@@ -180,4 +244,10 @@ private let edge = StackPlan.Item.gap(0, flexible: true)
     #expect(Layout(width: 30, minWidth: 20, maxWidth: 40).clampedWidth == 30)
     #expect(Layout(width: 50, maxWidth: 40).clampedWidth == 40)
     #expect(Layout(width: 50).clampedWidth == 50)
+}
+
+@Test func aNodeIsSizedByAWidthOrAHeight() {
+    #expect(!Layout(padding: 4, minWidth: 10, maxWidth: 20).isSized)
+    #expect(Layout(width: 1).isSized)
+    #expect(Layout(height: 1).isSized)
 }

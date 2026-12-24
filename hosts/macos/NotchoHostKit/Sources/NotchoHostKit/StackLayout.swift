@@ -1,13 +1,34 @@
 import CoreGraphics
 
 /// How a `Stack` lays out its children along its direction (spec §10.5, §10.6), as the flex box the
-/// simulator draws it with: its children in order with the gaps between and around them.
+/// simulator draws it with: its children in order with the gaps between them. A stack is as large
+/// as its children; `justify` places them in a box larger than that (`placement`), except
+/// `between`, whose flexible gaps spread them, so such a stack fills its axis.
 public struct StackPlan: Sendable, Equatable {
-    public enum Item: Sendable, Equatable {
-        /// The child at this index.
-        case child(Int)
-        /// Space of at least this length, which takes a share of the free space when `flexible`.
-        case gap(CGFloat, flexible: Bool)
+    /// One child, drawn by its identity, so it keeps its state while the plan around it changes.
+    public struct Entry: Sendable, Equatable, Identifiable {
+        public let index: Int
+        public let id: RenderNode.Identity
+        /// The gap before it: `nil` for none.
+        public let gap: Gap?
+        /// It fills the stack's width or height: a growing child along the stack, every child
+        /// across it under `align: stretch`.
+        public let fillsWidth: Bool
+        public let fillsHeight: Bool
+    }
+
+    /// Space of at least `length` between two children, which takes a share of the free space
+    /// when `flexible`.
+    public struct Gap: Sendable, Equatable {
+        public let length: CGFloat
+        public let flexible: Bool
+        /// A fixed gap's size: `length` along the stack, nothing across it.
+        public let size: CGSize
+
+        public init(length: CGFloat, flexible: Bool, row: Bool) {
+            (self.length, self.flexible) = (length, flexible)
+            size = row ? CGSize(width: length, height: 0) : CGSize(width: 0, height: length)
+        }
     }
 
     /// Where children sit across the stack.
@@ -15,35 +36,18 @@ public struct StackPlan: Sendable, Equatable {
         case start, center, end
     }
 
-    public let items: [Item]
+    public let entries: [Entry]
     public let cross: Cross
     /// `align: stretch`: each child fills the stack across.
     public let stretches: Bool
 
     /// `children` are the stack's; a child grows when it has a `grow` above 0 or is a `Spacer`. The
-    /// free space goes to growing children when there are any, so `justify` places the children
+    /// free space goes to growing children when there are any, so `between` spreads the children
     /// only when none grows; otherwise `spacing` alone separates them.
     public init(_ stack: Component.Stack, children: [RenderNode]) {
-        let grows = children.contains { node in
-            if case .spacer = node.component { return true }
-            return (node.layout.grow ?? 0) > 0
-        }
-        let between = !grows && stack.justify == .between && children.count > 1
-        var items: [Item] = []
-        for index in children.indices {
-            if index > 0 && (stack.spacing > 0 || between) { items.append(.gap(stack.spacing, flexible: between)) }
-            items.append(.child(index))
-        }
-        let edge = Item.gap(0, flexible: true)
-        if !grows {
-            switch stack.justify {
-            case .center: items = [edge] + items + [edge]
-            case .end: items.insert(edge, at: 0)
-            // One child, or none, sits at the start, as CSS puts it.
-            case .start, .between: if !between { items.append(edge) }
-            }
-        }
-        self.items = items
+        let grows = children.map(\.grows)
+        let between = !grows.contains(true) && stack.justify == .between && children.count > 1
+        let row = stack.direction == .row
         (cross, stretches) =
             switch stack.align {
             case .start: (.start, false)
@@ -51,12 +55,75 @@ public struct StackPlan: Sendable, Equatable {
             case .end: (.end, false)
             case .stretch: (.center, true)
             }
+        entries = children.indices.map { [stretches] index in
+            let gap = index > 0 && (stack.spacing > 0 || between) ? Gap(length: stack.spacing, flexible: between, row: row) : nil
+            return Entry(
+                index: index, id: children[index].id, gap: gap, fillsWidth: row ? grows[index] : stretches,
+                fillsHeight: row ? stretches : grows[index])
+        }
     }
+
+    /// Where `stack`'s children sit in a box larger than they need: `justify` along the stack,
+    /// `align` across it (`between` and `stretch` at the start, as they fill it).
+    public static func placement(of stack: Component.Stack) -> Placement {
+        let along: Cross =
+            switch stack.justify {
+            case .start, .between: .start
+            case .center: .center
+            case .end: .end
+            }
+        let across: Cross =
+            switch stack.align {
+            case .start, .stretch: .start
+            case .center: .center
+            case .end: .end
+            }
+        return stack.direction == .row ? Placement(along, across) : Placement(across, along)
+    }
+}
+
+/// Where a node's content sits in a box larger than it needs, horizontally then vertically; start
+/// is leading, so it follows the layout direction.
+public struct Placement: Sendable, Equatable {
+    public let horizontal: StackPlan.Cross
+    public let vertical: StackPlan.Cross
+
+    public init(_ horizontal: StackPlan.Cross, _ vertical: StackPlan.Cross) {
+        (self.horizontal, self.vertical) = (horizontal, vertical)
+    }
+}
+
+extension RenderNode {
+    /// A stack's children by its `justify` and `align`; anything else at the top start, as CSS
+    /// puts a box's content.
+    public var placement: Placement {
+        if case .stack(let stack) = component { StackPlan.placement(of: stack) } else { Placement(.start, .start) }
+    }
+
+    /// It takes a share of its stack's free space.
+    var grows: Bool {
+        if case .spacer = component { return true }
+        return (layout.grow ?? 0) > 0
+    }
+}
+
+/// `minWidth` and `maxWidth` as a frame applies them.
+public struct WidthBounds: Sendable, Equatable {
+    public let min: CGFloat?
+    public let max: CGFloat?
 }
 
 extension Layout {
     /// The `width` held between `minWidth` and `maxWidth`, as CSS holds it; `nil` when there is none.
     public var clampedWidth: CGFloat? {
         width.map { Swift.min(Swift.max($0, minWidth ?? 0), maxWidth ?? .infinity) }
+    }
+
+    /// It has a `width` or a `height`; an unsized `Image` takes its pixels' size, as an `<img>` does.
+    public var isSized: Bool { width != nil || height != nil }
+
+    /// The bounds a node without a `width` keeps; one with a `width` has them in `clampedWidth`.
+    public var widthBounds: WidthBounds {
+        clampedWidth == nil ? WidthBounds(min: minWidth, max: maxWidth) : WidthBounds(min: nil, max: nil)
     }
 }

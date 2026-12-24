@@ -80,12 +80,10 @@ struct NodeView: View {
     let node: RenderNode
 
     var body: some View {
+        let alignment = Alignment(node.placement)
         content
-            .frame(width: node.layout.clampedWidth, height: node.layout.height)
-            .frame(
-                minWidth: node.layout.clampedWidth == nil ? node.layout.minWidth : nil,
-                maxWidth: node.layout.clampedWidth == nil ? node.layout.maxWidth : nil
-            )
+            .frame(width: node.layout.clampedWidth, height: node.layout.height, alignment: alignment)
+            .frame(minWidth: node.layout.widthBounds.min, maxWidth: node.layout.widthBounds.max, alignment: alignment)
             // CSS's content box: the padding is outside `width` and `height`.
             .padding(node.layout.padding ?? 0)
             .accessibilityHidden(node.accessibilityHidden)
@@ -104,7 +102,7 @@ struct NodeView: View {
             SwiftUI.Image(systemName: icon.symbol)
                 .font(.system(size: icon.size))
                 .foregroundStyle(icon.color.map(Color.init) ?? .primary)
-        case .image(let image): ImageView(image: image)
+        case .image(let image): ImageView(image: image, sized: node.layout.isSized)
         case .button(let button): ButtonView(button: button, node: node)
         case .toggle(let toggle): ToggleView(toggle: toggle, node: node)
         case .slider(let slider): SliderView(slider: slider, node: node)
@@ -133,27 +131,21 @@ private struct StackView: View {
     }
 
     private func items(_ plan: StackPlan) -> some View {
-        let row = stack.direction == .row
-        return ForEach(Array(plan.items.enumerated()), id: \.offset) { _, item in
-            switch item {
-            case .child(let index):
-                let child = children[index]
-                // shortcut: growing children share the free space equally, not by their `grow` ratio;
-                // lay the stack out with a custom `Layout` if a plugin needs proportional shares.
-                let grows = (child.layout.grow ?? 0) > 0
-                NodeView(node: child)
-                    .frame(
-                        maxWidth: (row ? grows : plan.stretches) ? .infinity : nil,
-                        maxHeight: (row ? plan.stretches : grows) ? .infinity : nil, alignment: .topLeading
-                    )
-                    .id(child.id)
-            case .gap(let length, let flexible):
-                if flexible {
-                    Spacer(minLength: length)
+        ForEach(plan.entries) { entry in
+            if let gap = entry.gap {
+                if gap.flexible {
+                    Spacer(minLength: gap.length)
                 } else {
-                    Spacer(minLength: length).frame(width: row ? length : 0, height: row ? 0 : length)
+                    Spacer(minLength: gap.length).frame(width: gap.size.width, height: gap.size.height)
                 }
             }
+            let child = children[entry.index]
+            // shortcut: growing children share the free space equally, not by their `grow` ratio;
+            // lay the stack out with a custom `Layout` if a plugin needs proportional shares.
+            NodeView(node: child)
+                .frame(
+                    maxWidth: entry.fillsWidth ? .infinity : nil, maxHeight: entry.fillsHeight ? .infinity : nil,
+                    alignment: Alignment(child.placement))
         }
     }
 }
@@ -161,21 +153,26 @@ private struct StackView: View {
 /// An `Image` (spec §10.5): the pixels the core decoded for its plugin and `src`, fitted into its box
 /// (`contain` letterboxes, `cover` crops), the box's corners rounded by `radius`, as the simulator's
 /// `object-fit` does. Until they arrive, or when they never do (refused, failed, too large), its box
-/// is a placeholder.
+/// is a placeholder. Unsized, it takes its pixels' size, and has none before they arrive, as an
+/// `<img>` does.
 private struct ImageView: View {
     let image: Component.Image
+    let sized: Bool
     @Environment(\.plugin) private var plugin
     @Environment(\.images) private var images
 
     var body: some View {
         let box = RoundedRectangle(cornerRadius: image.radius)
-        if let plugin, let pixels = images?.image(plugin: plugin, src: image.src) {
+        let pixels = plugin.flatMap { images?.image(plugin: $0, src: image.src) }
+        if let pixels, !sized {
+            SwiftUI.Image(decorative: pixels, scale: 1).fixedSize().clipShape(box)
+        } else if let pixels {
             SwiftUI.Image(decorative: pixels, scale: 1)
                 .resizable()
                 .aspectRatio(contentMode: image.fit == .cover ? .fill : .fit)
                 .frame(minWidth: 0, maxWidth: .infinity, minHeight: 0, maxHeight: .infinity)
                 .clipShape(box)
-        } else {
+        } else if sized {
             box.fill(.quaternary)
         }
     }
@@ -387,6 +384,11 @@ extension StackPlan.Cross {
 }
 
 extension Alignment {
+    /// Start is leading, so it follows the layout direction.
+    fileprivate init(_ placement: Placement) {
+        self.init(horizontal: placement.horizontal.horizontal, vertical: placement.vertical.vertical)
+    }
+
     /// Leading and trailing follow the layout direction, as `start` and `end` do.
     fileprivate init(_ align: Component.Overlay.Align) {
         switch align {
