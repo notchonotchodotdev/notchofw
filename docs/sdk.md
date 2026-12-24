@@ -1,0 +1,287 @@
+# The SDK: `@notcho/sdk`
+
+Everything a plugin imports comes from `@notcho/sdk`. JSX compiles against `@notcho/sdk/jsx-runtime`, which the template's `tsconfig.json` sets up (`"jsxImportSource": "@notcho/sdk"`). This page lists every export. The design behind it is in the [specification](../spec.md), §10–§13.
+
+## A whole plugin
+
+```tsx
+import { Button, DateText, definePlugin, Icon, notch, Spacer, Stack, store, Text, useStore } from "@notcho/sdk";
+
+const endsAt = store<number | null>(null, { key: "endsAt" });
+
+function Leading() {
+  return <Icon name="timer" color="orange" />;
+}
+
+function Trailing() {
+  const end = useStore(endsAt);
+  return end ? <DateText date={end} style="timer" countsDown /> : null;
+}
+
+function Expanded() {
+  const end = useStore(endsAt);
+  const toggle = () => {
+    endsAt.set(end ? null : Date.now() + 25 * 60_000);
+    void notch.setActive(!end);
+  };
+  return (
+    <Stack direction="row" spacing={16} align="center" padding={16}>
+      <Text style="headline">Focus</Text>
+      <Spacer />
+      <Button icon={end ? "stop" : "play"} accessibilityLabel={end ? "Stop" : "Start"} onPress={toggle} />
+    </Stack>
+  );
+}
+
+export default definePlugin({
+  compact: { leading: Leading, trailing: Trailing },
+  expanded: Expanded,
+  compactSize: "small",
+  expandedSize: { width: 360, height: 96 },
+});
+```
+
+## `definePlugin(definition)`
+
+Defines the plugin. Export what it returns as the bundle's default export. A bundle defines one plugin: calling `definePlugin` twice throws.
+
+`PluginDefinition` fields, all optional:
+
+| Field          | Type                                                    | Notes                                                                                     |
+| -------------- | ------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `compact`      | `{ leading?: SlotComponent; trailing?: SlotComponent }` | The two small slots beside the notch. They are clipped to the notch's height.             |
+| `expanded`     | `SlotComponent`                                         | The panel the notch opens into.                                                           |
+| `compactSize`  | `"small" \| "medium" \| "large" \| { width }`           | Default `"medium"`.                                                                       |
+| `expandedSize` | `"small" \| "medium" \| "large" \| { width, height }`   | Default `"medium"`. In points.                                                            |
+| `appearance`   | `NotchAppearance`                                       | Corner radii, position, offset, background, border, shadow, spring. Left out: the user's. |
+| `onLoad`       | `(ctx: PluginContext) => void \| Promise<void>`         | Must finish within 5 s, or the load fails.                                                |
+| `onUnload`     | `() => void \| Promise<void>`                           | Must finish within 1 s.                                                                   |
+| `onExpand`     | `() => void`                                            | The notch opened on this plugin's page.                                                   |
+| `onCollapse`   | `() => void`                                            | It closed.                                                                                |
+
+A `SlotComponent` is a function with no props that returns JSX. A slot renders one root node or nothing; several roots are an error, so wrap them in a `Stack`.
+
+`PluginContext`, passed to `onLoad`:
+
+| Field               | Meaning                                                            |
+| ------------------- | ------------------------------------------------------------------ |
+| `plugin`            | `{ id, version }` from the manifest.                               |
+| `sdkVersion`        | The SDK bundled into the plugin.                                   |
+| `hostVersion`       | The Notcho app (or simulator) running it.                          |
+| `platform`          | `"macos"`, `"windows"`, `"linux"`, `"simulator"` or `"test"`.      |
+| `supports(feature)` | Feature detection. Ask for a feature rather than compare versions. |
+
+```tsx
+import { definePlugin, Text } from "@notcho/sdk";
+
+export default definePlugin({
+  expanded: () => <Text>Ready</Text>,
+  onLoad(ctx) {
+    console.log(`${ctx.plugin.id} ${ctx.plugin.version} on ${ctx.platform}`);
+  },
+});
+```
+
+Also exported: the types `Plugin` (what `definePlugin` returns), `PluginContext` and `PluginDefinition`, and `ABI_VERSION`, the bridge ABI this SDK speaks. `notcho build` writes it into the manifest's `build.abi`; the host refuses a plugin whose ABI it doesn't support.
+
+## JSX and elements
+
+- Built-in components (`Stack`, `Text`, …) are exported as names to use in JSX. [Components](components.md) lists them and their props.
+- Your own components are functions that take props and return JSX. `FunctionComponent<P>` is their type.
+- `Fragment` (`<>…</>`) groups children without adding a node.
+- `null`, `undefined` and booleans render nothing, so `{done && <Icon name="check" />}` works. Nested arrays are flattened.
+- `Text` takes strings only. A number child is an error: write `{String(n)}`, or use a [`format`](#format).
+- Text outside a `Text` is an error naming the component it was in.
+- A function prop (`onPress`, `onChange`, …) becomes a handler. Handlers run with a 1 s user-gesture window, which unlocks the clipboard and `openUrl`.
+
+Types: `Element`, `Child` (anything a component may return), `FunctionComponent`, `ComponentProps<"Button">` and `ComponentPropsMap` (the JSX props of each built-in), `TextChild` (what `Text` takes as children).
+
+## Hooks
+
+The same rules as React: call hooks at the top of a component, in the same order every render. The template's Biome config checks this.
+
+| Hook                          | What it does                                                                                       |
+| ----------------------------- | -------------------------------------------------------------------------------------------------- |
+| `useState(initial)`           | State that survives re-renders. Setting the same value (`Object.is`) does nothing.                 |
+| `useEffect(effect, deps?)`    | Runs after the render when `deps` change (every render without `deps`). Return a cleanup.          |
+| `useRef(initial)`             | A `{ current }` box that survives re-renders without causing them.                                 |
+| `useMemo(compute, deps)`      | The value `compute` returns, recomputed when `deps` change.                                        |
+| `useCallback(callback, deps)` | The same function until `deps` change.                                                             |
+| `useStore(store)`             | A store's value; re-renders when it changes.                                                       |
+| `useNotchState()`             | `"hidden"`, `"compact"`, `"peek"` or `"expanded"`.                                                 |
+| `useDisplay()`                | `Display`: `{ width, height, scale, hasNotch }` of the plugin's screen.                            |
+| `usePermissions()`            | The permissions the manifest declares that the user granted. Changes when the user edits Settings. |
+
+`Deps` is the type of a dependency list.
+
+```tsx
+import { Stack, Text, useEffect, useState } from "@notcho/sdk";
+
+export function Seconds() {
+  const [seconds, setSeconds] = useState(0);
+  useEffect(() => {
+    const tick = setInterval(() => setSeconds((s) => s + 1), 1000);
+    return () => clearInterval(tick);
+  }, []);
+  return (
+    <Stack padding={16}>
+      <Text>{`${seconds} s`}</Text>
+    </Stack>
+  );
+}
+```
+
+State updates are batched: every slot asked to re-render in one task renders once, in one frame. Setting state while a component renders is an error. An effect may set state, but more than 50 re-renders in a row is an error.
+
+## Stores
+
+A store holds state outside components, so slots can share it.
+
+- `store(initial, { key? })` returns a `Store<T>`: `get()`, `set(value | (current) => next)` and `subscribe(listener)`, which returns the unsubscribe function. A `key` lets hot reload keep the value; two stores with the same key throw.
+- `persistedStore(key, initial)` is a store saved in the plugin's storage. It needs the `storage` permission. It starts from the stored value, else `initial`. A value storage refuses (not JSON, over quota) throws on `set` and leaves the store unchanged. You can create it at the top of a module, but don't read it before the plugin loads.
+
+```tsx
+import { Button, persistedStore, useStore } from "@notcho/sdk";
+
+const count = persistedStore("count", 0);
+
+export function Counter() {
+  const value = useStore(count);
+  return <Button label={`Pressed ${value} times`} onPress={() => count.set((n) => n + 1)} />;
+}
+```
+
+## Host APIs
+
+All durations are milliseconds and all dates are epoch milliseconds. Every call returns a promise. Sizes and appearance are clamped by the host, not refused.
+
+| API                             | Permission        | Notes                                                                              |
+| ------------------------------- | ----------------- | ---------------------------------------------------------------------------------- |
+| `notch.setActive(active)`       | —                 | Ask to own the notch, or give it up.                                               |
+| `notch.expand({ duration? })`   | `notch.alert`     | Expands without user action. Resolves `true` when it was shown.                    |
+| `notch.collapse()`              | —                 | Only when this plugin's page is visible.                                           |
+| `notch.setExpandedSize(size)`   | —                 | A preset or `{ width, height }`. Anything else throws a `TypeError`.               |
+| `notch.setCompactSize(size)`    | —                 | A preset or `{ width }`.                                                           |
+| `notch.setAppearance(partial)`  | —                 | Merged over the current appearance, animated.                                      |
+| `storage.get(key)`              | `storage`         | Synchronous. `undefined` when there is no value.                                   |
+| `storage.set(key, value)`       | `storage`         | Synchronous. Stores a JSON copy.                                                   |
+| `storage.delete(key)`, `keys()` | `storage`         | Synchronous.                                                                       |
+| `fetch(input, init)`            | `network`         | Only hosts listed in `network.hosts`. See [Permissions](permissions.md).           |
+| `clipboard.readText()`          | `clipboard.read`  | Needs a user gesture. `""` when the clipboard has no text.                         |
+| `clipboard.writeText(text)`     | `clipboard.write` | Needs a user gesture.                                                              |
+| `openUrl(url)`                  | `openUrl`         | Needs a user gesture. `https:` URLs, and `mailto:` with only `subject` and `body`. |
+
+"Needs a user gesture" means the call must start within 1 s of a handler (`onPress`, `onChange`, …) running.
+
+```tsx
+import { Button, clipboard, openUrl, Stack } from "@notcho/sdk";
+
+export function Links() {
+  return (
+    <Stack direction="row" spacing={8}>
+      <Button label="Docs" onPress={() => void openUrl("https://notchonotcho.dev")} />
+      <Button label="Copy" onPress={() => void clipboard.writeText("Hello")} />
+    </Stack>
+  );
+}
+```
+
+Before it sends a call, the SDK throws a `TypeError` for arguments JSON would change (`NaN`, infinities, functions, symbols, `undefined`).
+
+### Storage
+
+- The whole store is loaded before `onLoad`, so reads are synchronous. Writes update it at once; the host saves them to disk shortly after and always on unload.
+- Keys are 1–256 characters. Another key throws a `TypeError`.
+- Values must be JSON: no functions, cycles, `BigInt`, `NaN` or top-level `undefined`.
+- The quota is 5 MiB (5,242,880 bytes). An entry counts the UTF-8 bytes of its key plus its value as JSON. Going over throws `StorageQuotaError` and stores nothing.
+- One value is also limited by the 4 MB call size below, so a single value over about 4 MB is refused even under the quota.
+
+### `format`
+
+The sandbox has no `Intl`. To show a formatted number or date, give `Text` a `format`; the host formats it in the user's locale when it draws.
+
+- `format.number(value, options?)`: `options` is `NumberOptions`: `style` (`"decimal"`, `"percent"`, `"currency"`), `currency` (an ISO 4217 code, with the `currency` style), `minimumFractionDigits`, `maximumFractionDigits` (0–20), `notation` (`"standard"`, `"compact"`).
+- `format.date(date, options?)`: a `Date` or epoch ms. `options` is `DateOptions`: `dateStyle` and `timeStyle`, each `"full"`, `"long"`, `"medium"` or `"short"`.
+- `format.relative(value, unit)`: `value` units from now, e.g. `-3, "day"` is "3 days ago". It doesn't update; `DateText` does.
+
+A non-finite number or an invalid date throws a `RangeError`.
+
+```tsx
+import { format, Stack, Text } from "@notcho/sdk";
+
+export function Stats() {
+  return (
+    <Stack>
+      <Text format={format.number(0.42, { style: "percent" })} />
+      <Text format={format.number(9.99, { style: "currency", currency: "EUR" })} />
+      <Text format={format.date(Date.now(), { timeStyle: "short" })} />
+      <Text format={format.relative(-3, "day")} />
+    </Stack>
+  );
+}
+```
+
+## Errors
+
+Host APIs throw or reject with these classes, all exported, so you can test with `instanceof`:
+
+| Error                        | When                                                                                          |
+| ---------------------------- | --------------------------------------------------------------------------------------------- |
+| `PermissionNotDeclaredError` | The manifest doesn't list the permission. Thrown **synchronously** (`fetch` rejects instead). |
+| `PermissionDeniedError`      | The user didn't grant it, or took it back in Settings.                                        |
+| `GestureRequiredError`       | A gesture-gated API was called more than 1 s after a handler started.                         |
+| `NetworkBlockedError`        | The host isn't in `network.hosts`, or resolves to a private or local address.                 |
+| `StorageQuotaError`          | The write would put storage over its quota.                                                   |
+
+An invalid call (a bad storage key, a URL `openUrl` won't open) is a `TypeError`. Going over a limit below is a `RangeError` or a `TypeError`.
+
+```tsx
+import { Button, clipboard, PermissionDeniedError, useState } from "@notcho/sdk";
+
+export function Paste() {
+  const [text, setText] = useState("Paste");
+  const paste = async () => {
+    try {
+      setText(await clipboard.readText());
+    } catch (error) {
+      setText(error instanceof PermissionDeniedError ? "Allow clipboard in Settings" : "Couldn't paste");
+    }
+  };
+  return <Button label={text} onPress={paste} />;
+}
+```
+
+## Sandbox globals
+
+A plugin runs in its own QuickJS sandbox. It has exactly: the ES2023 built-ins, the SDK, `console` (`debug`, `log`, `info`, `warn`, `error`), `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask`, `fetch`, `Headers`, `Request`, `Response`, `AbortController`, `AbortSignal`, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `atob`, `btoa`, `structuredClone`, `crypto.getRandomValues` and `crypto.randomUUID`.
+
+It doesn't have `Intl`, the DOM, Node or Bun APIs, `eval`, `new Function` or dynamic `import`. The template's `tsconfig.json` leaves them out, so using one fails to compile.
+
+Differences from the web:
+
+- `fetch`, `Request` and `Response` read bodies whole: a body is a string, an `ArrayBuffer`, a view of one or `URLSearchParams`. No streams, `Blob` or `FormData`. `fetch` always rejects rather than throws.
+- Where the web throws a `DOMException`, the sandbox throws an `Error` with the same `name` (`AbortError`, `TimeoutError`, …).
+- `TextDecoder` decodes UTF-8 only. `crypto.getRandomValues` fills at most 65,536 bytes.
+
+## Limits
+
+A plugin meets these limits. Going over most of them fails only the call or frame that did; the CPU limit can suspend the plugin.
+
+| Limit                        | Value                                                                                                                         |
+| ---------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| CPU per job                  | 50 ms, including the microtasks it triggers. Over it, the job is interrupted.                                                 |
+| CPU on average               | 500 ms a second, from a 1 s bank. A plugin in debt has its jobs refused.                                                      |
+| Interrupts                   | 3 within a minute suspend the plugin.                                                                                         |
+| Memory                       | 64 MB heap. Running out is a crash.                                                                                           |
+| Frame                        | 256 KB of JSON, 2,000 nodes, 32 levels deep, 4 KB per string prop. Over it, the frame is refused and the last good one stays. |
+| Frames a second              | 60. Extra frames are merged into the latest.                                                                                  |
+| A call's arguments or answer | 4 MB of JSON each.                                                                                                            |
+| Calls waiting for a reply    | 256 at once, with 16 MB of arguments together. One more throws a `RangeError`.                                                |
+| Fetches                      | 4 in flight and 64 waiting.                                                                                                   |
+| Images                       | 8 of a plugin's images fetched at once; they use at most 4 of the 64 waiting places.                                          |
+| Timers                       | 100 live. The 101st throws a `RangeError`. Intervals are at least 16 ms.                                                      |
+| Storage                      | 5 MiB quota; keys 1–256 characters.                                                                                           |
+| Console                      | 100 lines a second; each line cut at 8 KB.                                                                                    |
+| `onLoad` / `onUnload`        | 5 s / 1 s.                                                                                                                    |
+
+A plugin that crashes restarts after 1 s, 5 s, then 30 s. After 3 crashes in 5 minutes it is disabled until the user re-enables it. Other plugins carry on.

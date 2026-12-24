@@ -4,7 +4,10 @@ import { adrs } from "./adrs.ts";
 const repo = "https://github.com/notchonotchodotdev/notchofw";
 
 /** The plugin author guides in docs/, each included by a page under website/docs/. */
-const guides = [{ text: "Getting started", link: "/docs/getting-started" }];
+const guides = [
+  { text: "Getting started", link: "/docs/getting-started" },
+  { text: "SDK", link: "/docs/sdk" },
+];
 
 const github = { theme: "alt", text: "View on GitHub", link: repo };
 
