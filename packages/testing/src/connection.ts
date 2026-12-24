@@ -71,6 +71,7 @@ export class Connection {
     } catch {
       return; // not a message: the host only writes envelopes on stdout
     }
+    if (message?.v !== 1) return; // a protocol version this package doesn't speak
     switch (message.type) {
       case "render.frame":
         this.frames.push(message.payload as RenderFrame);

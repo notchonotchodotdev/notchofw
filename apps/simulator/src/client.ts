@@ -131,11 +131,11 @@ export class Client {
   }
 }
 
-/** The envelope in `text`, or undefined when it isn't one. */
+/** The envelope in `text`, or undefined when it isn't one of a version the simulator speaks. */
 function parse(text: string): Envelope | undefined {
   try {
-    const value = JSON.parse(text) as Partial<Envelope> | null;
-    return typeof value?.type === "string" ? (value as Envelope) : undefined;
+    const value = JSON.parse(text) as (Partial<Envelope> & { v?: unknown }) | null;
+    return typeof value?.type === "string" && VERSIONS.includes(value.v as number) ? (value as Envelope) : undefined;
   } catch {
     return undefined;
   }

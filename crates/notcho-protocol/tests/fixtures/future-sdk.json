@@ -1,0 +1,164 @@
+{
+  "$comment": [
+    "The forward-compatibility corpus (spec §10.2, §14.2, §21): what a peer or plugin built against a newer 1.x protocol sends to this version. tests/future_sdk.rs runs all of it against notcho-protocol; the simulator (apps/simulator/test/future-sdk.test.ts) and @notcho/test (packages/testing/test/future-sdk.test.ts) run `hello` and `toClient`.",
+    "`hello`: the versions a newer peer lists; `agreed` is the version both then speak, or `refuse` the error code that closes the connection.",
+    "`toCore`: messages a newer peer sends the core; `toClient`: messages a newer core sends a client. `expect` is `accepted` (read as this version reads it, unknown fields ignored), `ignored` (an unknown type or host event, logged and dropped) or `{ error }`, the error code the core answers with; a client, which answers nothing, drops it.",
+    "`frame`: a newer SDK's render frame. `rendered` reduces to `expect.frame`, the frame without what this version doesn't know, with exactly `expect.warnings`, in development and in production. Each of `refused` is a frame whose known prop has a value this version doesn't know: the frame is rejected, naming `path` and `prop`.",
+    "`manifest`: a newer SDK's notcho.json; accepted with `warnings`, and loadable only on a host its `engines.notcho` admits."
+  ],
+  "hello": [
+    { "name": "a newer peer that still speaks 1", "versions": [1, 2], "agreed": 1 },
+    { "name": "versions listed out of order", "versions": [3, 1, 2], "agreed": 1 },
+    { "name": "a peer that only speaks newer versions", "versions": [2, 3], "refuse": "no-common-version" }
+  ],
+  "toCore": [
+    {
+      "name": "an unknown message type",
+      "message": { "v": 1, "type": "plugin.teleport", "payload": { "plugin": "com.example.future" } },
+      "expect": "ignored"
+    },
+    {
+      "name": "an unknown request type, with an id",
+      "message": { "v": 1, "id": "r1", "type": "dev.profile", "payload": {} },
+      "expect": "ignored"
+    },
+    {
+      "name": "a host event from a newer host",
+      "message": { "v": 1, "type": "host.event", "payload": { "type": "gazeChanged", "value": { "x": 1 } } },
+      "expect": "ignored"
+    },
+    {
+      "name": "a known host event with an unknown envelope field",
+      "message": { "v": 1, "type": "host.event", "trace": "t1", "payload": { "type": "focus", "value": true } },
+      "expect": "accepted"
+    },
+    {
+      "name": "a hello with an unknown payload field",
+      "message": { "v": 1, "type": "hello", "payload": { "versions": [1, 2], "features": ["compression"] } },
+      "expect": "accepted"
+    },
+    {
+      "name": "a newer envelope version",
+      "message": { "v": 2, "type": "host.event", "payload": { "type": "focus", "value": true } },
+      "expect": { "error": "unsupported-version" }
+    }
+  ],
+  "toClient": [
+    {
+      "name": "an unknown message type",
+      "message": { "v": 1, "type": "plugin.teleport", "payload": { "plugin": "com.example.future" } },
+      "expect": "ignored"
+    },
+    {
+      "name": "a known message with unknown envelope and payload fields",
+      "message": {
+        "v": 1,
+        "type": "plugin.log",
+        "trace": "t1",
+        "payload": { "plugin": "com.example.future", "level": "info", "message": "hello from 1.4", "source": "a.ts:3" }
+      },
+      "expect": "accepted"
+    },
+    {
+      "name": "a newer envelope version",
+      "message": {
+        "v": 2,
+        "type": "plugin.log",
+        "payload": { "plugin": "com.example.future", "level": "info", "message": "from protocol 2" }
+      },
+      "expect": { "error": "unsupported-version" }
+    }
+  ],
+  "frame": {
+    "rendered": {
+      "revision": 7,
+      "priority": "high",
+      "slots": {
+        "expanded": {
+          "type": "Stack",
+          "props": { "direction": "column", "blur": 12 },
+          "transition": "slide",
+          "children": [
+            { "type": "Text", "props": { "value": "Now playing", "marquee": true } },
+            {
+              "type": "Waveform",
+              "props": { "samples": [0.2, 0.8] },
+              "children": [{ "type": "Text", "props": { "value": "dropped with its parent" } }]
+            },
+            { "type": "Button", "props": { "label": "Skip" }, "handlers": { "onPress": "h1", "onLongPress": "h2" } }
+          ]
+        },
+        "compactLeading": { "type": "Hologram", "props": {} },
+        "compactTrailing": { "type": "Text", "props": { "value": "3:12" } },
+        "minimalTrailing": { "type": "Text", "props": { "value": "3" } }
+      }
+    },
+    "expect": {
+      "frame": {
+        "revision": 7,
+        "slots": {
+          "expanded": {
+            "type": "Stack",
+            "props": { "direction": "column" },
+            "children": [
+              { "type": "Text", "props": { "value": "Now playing" } },
+              { "type": "Button", "props": { "label": "Skip" }, "handlers": { "onPress": "h1" } }
+            ]
+          },
+          "compactLeading": null,
+          "compactTrailing": { "type": "Text", "props": { "value": "3:12" } }
+        }
+      },
+      "warnings": [
+        "frame: unknown field `priority` dropped",
+        "frame: unknown slot `minimalTrailing` dropped",
+        "expanded > Stack[0].blur: unknown prop dropped",
+        "expanded > Stack[0]: unknown field `transition` dropped",
+        "expanded > Stack[0] > Text[0].marquee: unknown prop dropped",
+        "expanded > Stack[0] > Waveform[1]: unknown component `Waveform` dropped",
+        "expanded > Stack[0] > Button[2]: unknown handler `onLongPress` dropped",
+        "compactLeading > Hologram[0]: unknown component `Hologram` dropped"
+      ]
+    },
+    "refused": [
+      {
+        "name": "a new value for a known enum prop",
+        "rendered": { "revision": 1, "slots": { "expanded": { "type": "Stack", "props": { "direction": "diagonal" } } } },
+        "path": "expanded > Stack[0]",
+        "prop": "direction"
+      },
+      {
+        "name": "a new value for a known prop, inside a known component",
+        "rendered": {
+          "revision": 1,
+          "slots": {
+            "expanded": {
+              "type": "Stack",
+              "props": {},
+              "children": [{ "type": "Text", "props": { "value": "x", "style": "display" } }]
+            }
+          }
+        },
+        "path": "expanded > Stack[0] > Text[0]",
+        "prop": "style"
+      }
+    ]
+  },
+  "manifest": {
+    "text": {
+      "$schema": "https://notchonotcho.dev/schema/manifest-v1.json",
+      "schemaVersion": 1,
+      "id": "com.example.future",
+      "name": "Future",
+      "version": "1.4.0",
+      "category": "widget",
+      "presentation": "on-demand",
+      "engines": { "notcho": "^1.4.0" },
+      "widgets": ["clock"],
+      "build": { "sdk": "1.4.0", "abi": 1, "minify": true }
+    },
+    "warnings": ["unknown field `widgets` ignored", "unknown field `build.minify` ignored"],
+    "loadsOn": ["1.4.0", "1.9.2"],
+    "refusedBy": ["1.0.0", "1.3.9", "2.0.0"]
+  }
+}

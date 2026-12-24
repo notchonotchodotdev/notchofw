@@ -191,7 +191,7 @@ fn a_call_to_an_unknown_api_throws_a_type_error_and_nothing_is_sent() {
     assert_eq!(loaded, Ok(()));
     assert_eq!(call(&*sandbox, "onLoad"), Ok(()));
     // Storage reads come from the snapshot, so `storage.get` is no host API either.
-    for api in ["nope", "storage.get", "", "Fetch"] {
+    for api in ["nope", "storage.get", "", "Fetch", "notch.setBadge"] {
         assert_eq!(
             call_with(&*sandbox, "run", vec![json!("try"), json!(api)]),
             Ok(json!([true, format!("{api} is not a host API")])),

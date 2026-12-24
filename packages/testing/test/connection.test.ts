@@ -48,6 +48,7 @@ describe("Connection", () => {
     host.write({ v: 1, type: "plugin.loaded", payload: { plugin: "a.b.c", version: "1.0.0" } });
     host.write({ v: 1, type: "test.alert", payload: { plugin: "a.b.c", duration: 1000 } });
     host.write("not json");
+    host.write("null");
     expect(connection.frames).toEqual([frame]);
     expect(connection.alerts).toEqual([{ plugin: "a.b.c", duration: 1000 }]);
     expect(connection.errors).toEqual([{ plugin: "a.b.c", message: "x" }]);
