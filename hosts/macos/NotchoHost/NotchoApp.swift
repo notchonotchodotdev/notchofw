@@ -51,6 +51,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let keyboard = Keyboard(panels: windows) { link.send($0) }
         windows.keyDown = { keyboard.pressed($1, modifiers: $2, display: $0) }
         windows.resignedKey = { keyboard.resignedKey(display: $0) }
+        let swipes = PageSwipes { link.send($0) }
+        windows.scrolled = { swipes.scrolled(display: $0, $1, dx: $2, dy: $3) }
         let hotkeys = makeHotkeys(mouse: mouse, link: link)
         self.hotkeys = hotkeys
         let settings = HostSettingsApplier(
@@ -72,6 +74,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             presenter: PresenterPort(log: log, images: images) {
                 panels.present($0)
                 keyboard.present($0)
+                swipes.present($0)
             },
             clipboard: ClipboardPort(core: link, pasteboard: SystemPasteboard()),
             urls: UrlOpenerPort(opener: Workspace()),

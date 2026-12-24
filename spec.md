@@ -413,7 +413,7 @@ The expanded panel holds **pages**: one per enabled plugin that has an `expanded
 
 - Order: active plugins by priority, then inactive ones in the user's order (plugins the user hasn't ordered follow by category, as in §9.3). A page is named by its plugin, so when the order changes the visible page stays on screen and only its position moves.
 - The panel opens on the compact owner's page, or the first page.
-- The user switches pages with page dots, arrow keys (when focused) or a horizontal swipe.
+- The user switches pages with page dots, arrow keys (when focused) or a horizontal swipe. The macOS host sends a horizontal two-finger swipe in the open panel as the arrow key it stands for (`NotchoHostKit.PageSwipes`: fingers moving left are `right`, the next page; one page per swipe, once the fingers moved 40 pt sideways; a mostly vertical gesture, a wheel without phases and momentum stay with the content), so the core keeps the order and stops at the ends. Page dots need the page list in the state frame and a host event naming a page, which the protocol doesn't carry yet (NOT-306).
 - With no pages, hover and click do nothing beyond `Peek`.
 
 ### 9.3 Ownership and priority

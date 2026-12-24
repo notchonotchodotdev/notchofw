@@ -11,6 +11,8 @@ final class Panels: PanelHosting, MousePanels, KeyPanels {
     var keyDown: (String, HostKey, KeyModifiers) -> Bool = { _, _, _ in false }
     /// The system took key status from a display's panel.
     var resignedKey: (String) -> Void = { _ in }
+    /// A scroll in a display's panel: `true` when it was a page swipe's (by `PageSwipes`).
+    var scrolled: (String, SwipePhase, CGFloat, CGFloat) -> Bool = { _, _, _, _ in false }
     /// Where each display's controls send their events, and say a text field took or left focus.
     var controls: (String) -> PanelControls = { _ in
         PanelControls(events: ControlEvents(send: { _ in }, after: { _, _ in }), textFieldFocused: { _ in })
@@ -100,6 +102,11 @@ final class Panels: PanelHosting, MousePanels, KeyPanels {
             return keyDown(display, key, KeyModifiers(event.modifierFlags))
         }
         panel.resignedKey = { [unowned self] in resignedKey(display) }
+        panel.scrolled = { [unowned self] event in
+            // As the fingers move, whatever the scrolling direction setting.
+            let sign: CGFloat = event.isDirectionInvertedFromDevice ? 1 : -1
+            return scrolled(display, SwipePhase(event), event.scrollingDeltaX * sign, event.scrollingDeltaY * sign)
+        }
         apply(to: panel)
         let notch = NotchModel()
         let content = NSHostingView(
@@ -120,17 +127,35 @@ final class Panels: PanelHosting, MousePanels, KeyPanels {
 final class NotchPanel: NSPanel {
     var keyDown: (NSEvent) -> Bool = { _ in false }
     var resignedKey: () -> Void = {}
+    var scrolled: (NSEvent) -> Bool = { _ in false }
 
     override var canBecomeKey: Bool { true }
 
     override func sendEvent(_ event: NSEvent) {
         if event.type == .keyDown, keyDown(event) { return }
+        if event.type == .scrollWheel, scrolled(event) { return }
         super.sendEvent(event)
     }
 
     override func resignKey() {
         super.resignKey()
         resignedKey()
+    }
+}
+
+extension SwipePhase {
+    init(_ event: NSEvent) {
+        if !event.momentumPhase.isEmpty {
+            self = .momentum
+        } else if event.phase.contains(.began) {
+            self = .began
+        } else if event.phase.contains(.changed) {
+            self = .changed
+        } else if event.phase.contains(.ended) || event.phase.contains(.cancelled) {
+            self = .ended
+        } else {
+            self = .none
+        }
     }
 }
 
