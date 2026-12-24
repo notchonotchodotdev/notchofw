@@ -96,13 +96,13 @@ fn driver(
     let frames = Sequence::default();
     let generations = Arc::new(AtomicU32::default());
     let request_ids = Arc::new(AtomicU64::default());
-    let mut asked_before = 0;
+    let mut prompts = Prompts {
+        host: host.clone(),
+        ids: request_ids.clone(),
+        asked_before: 0,
+    };
     move |mailbox: &Mailbox| {
-        // A crashed core's prompts can't be answered any more, so every one it asked closes; the
-        // host ignores those already answered or dismissed.
-        let asked = request_ids.load(Ordering::Relaxed);
-        (asked_before..asked).for_each(|id| host.dismiss(RequestId(id)));
-        asked_before = asked;
+        prompts.close();
         let mut permissions = Permissions::default();
         let registry = Registry::load(registry.clone(), &*files, &*logger, &mut permissions)
             .unwrap_or_else(|e| {
@@ -159,5 +159,30 @@ fn driver(
             &*timers,
             frames.clone(),
         )
+    }
+}
+
+/// The permission prompts the current core asked. A core that crashed or stopped can't answer
+/// them any more, so every one closes; the host ignores those already answered or dismissed.
+struct Prompts {
+    host: Arc<Host>,
+    ids: Arc<AtomicU64>,
+    asked_before: u64,
+}
+
+impl Prompts {
+    /// Closes the prompts asked since the last call.
+    fn close(&mut self) {
+        let asked = self.ids.load(Ordering::Relaxed);
+        (self.asked_before..asked).for_each(|id| self.host.dismiss(RequestId(id)));
+        self.asked_before = asked;
+    }
+}
+
+impl Drop for Prompts {
+    /// The actor drops the builder, and so this, when it stops: for good after crashes, or on
+    /// shutdown.
+    fn drop(&mut self) {
+        self.close();
     }
 }

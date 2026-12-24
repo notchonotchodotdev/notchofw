@@ -1001,3 +1001,33 @@ fn the_host_hears_the_stored_settings_at_start_and_each_change() {
     assert_eq!(reported[1]["hideFromSharing"], json!(true));
     assert_eq!(reported[2]["hideFromSharing"], json!(true));
 }
+
+#[test]
+fn a_prompt_open_when_the_core_stops_for_good_is_dismissed() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    core.send(displays_changed()).unwrap();
+    host.wait_for("the first frame", |c| c.starts_with("state "));
+    // Three crashes in a row: each rebuilt core is handed the displays again, and breaks on them.
+    *host.panics.lock().unwrap() = 3;
+    let mut display: Json = serde_json::from_str(DISPLAY).unwrap();
+    display["notch"]["width"] = json!(200);
+    let moved = json!({ "type": "displaysChanged", "value": [display] });
+    core.send(moved.to_string()).unwrap();
+    host.wait_for("the third crash", |_| {
+        host.calls()
+            .iter()
+            .filter(|c| c.contains("crashed and restarted"))
+            .count()
+            == 3
+    });
+    // The fourth core asks, then crashes too, and the core stops for good.
+    core.install(package_file(dir.path())).unwrap();
+    let open = prompt_id(&host.wait_for("the prompt", |c| c.starts_with("prompt ")));
+    *host.panics.lock().unwrap() = 1;
+    core.send(displays_changed()).unwrap();
+    host.wait_for("the stop notice", |c| c.contains("and stopped"));
+    host.wait_for("the open prompt dismissed", |c| {
+        c == format!("dismiss {open}")
+    });
+}
