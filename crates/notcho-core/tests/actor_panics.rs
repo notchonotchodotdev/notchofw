@@ -383,7 +383,10 @@ fn a_final_crash_in_a_timer_drops_the_waiting_message() {
     r.core.send(key('t')).unwrap();
     assert_eq!(line(&r.out), "t: launches=7 seen=1");
     r.clock.advance(Duration::from_secs(1));
-    r.core.send(key('a')).unwrap(); // handled after the due timer, which crashes a 4th time
+    // The due timer crashes a 4th time and stops the core; this message either waits and is
+    // dropped, or arrives after the stop and is refused. Both are right; which one is a race.
+    let sent = r.core.send(key('a'));
+    assert!(matches!(sent, Ok(()) | Err(Rejected::ShutDown)), "{sent:?}");
     r.core.join();
     assert!(
         r.out.try_recv().is_err(),
