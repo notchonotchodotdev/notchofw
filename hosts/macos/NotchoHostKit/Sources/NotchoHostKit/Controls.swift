@@ -73,6 +73,7 @@ public final class ControlInput<Value: UiValueConvertible> {
     /// The drag's `onChange` waiting for its flush; a flush scheduled by an earlier one is stale.
     @ObservationIgnored private var pending = false
     @ObservationIgnored private var drags = 0
+    @ObservationIgnored private var dragging = false
 
     public init(_ value: Value, revision: UInt64, handlers: [String: String]) {
         (self.value, self.revision, self.handlers) = (value, revision, handlers)
@@ -109,6 +110,20 @@ public final class ControlInput<Value: UiValueConvertible> {
             guard let self, drag == drags else { return }
             flush(events)
         }
+    }
+
+    /// The slider's drag began or ended (`onEditingChanged`); its end commits.
+    public func editing(_ editing: Bool, _ events: ControlEvents) {
+        dragging = editing
+        if !editing { commit(events) }
+    }
+
+    /// The slider moved: by a drag (held, `drag`), or by the keyboard or VoiceOver, which never
+    /// begin one: then `onChange` and `onCommit` go out at once and nothing is held.
+    public func slide(_ value: Value, _ events: ControlEvents) {
+        if dragging { return drag(value, events) }
+        change(value, events)
+        emit("onCommit", value.uiValue, events)
     }
 
     /// The drag ended: the change still waiting goes out, then `onCommit`, always.

@@ -182,3 +182,25 @@ private let fieldHandlers = ["onChange": "1.4", "onSubmit": "1.5"]
     let buttons = try #require(frame.slots[.expanded] ?? nil).children
     #expect(buttons.map(\.isEnabled) == [true, false])
 }
+
+@MainActor @Test func aSliderMovedByKeyboardOrVoiceOverSendsChangeAndCommitAndIsNotHeld() {
+    let (slider, outlet) = (ControlInput(0.2, revision: 3, handlers: sliderHandlers), Outlet())
+    slider.slide(0.3, outlet.events)
+    #expect(outlet.sent == [uiEvent(3, "1.2", .number(0.3)), uiEvent(3, "1.3", .number(0.3))])
+    #expect(outlet.delays.isEmpty, "not throttled")
+    slider.drawn(0.4, revision: 4, handlers: sliderHandlers)
+    #expect(slider.value == 0.4, "not held: the plugin's newer value is drawn")
+}
+
+@MainActor @Test func aSliderDraggedBetweenEditingEventsIsHeldThenCommitted() {
+    let (slider, outlet) = (ControlInput(0.2, revision: 3, handlers: sliderHandlers), Outlet())
+    slider.editing(true, outlet.events)
+    slider.slide(0.3, outlet.events)
+    slider.drawn(0.9, revision: 4, handlers: sliderHandlers)
+    #expect(slider.value == 0.3, "held while dragged")
+    #expect(outlet.sent.isEmpty, "throttled")
+    slider.editing(false, outlet.events)
+    #expect(outlet.sent == [uiEvent(4, "1.2", .number(0.3)), uiEvent(4, "1.3", .number(0.3))])
+    slider.slide(0.5, outlet.events)
+    #expect(outlet.sent.count == 4, "a key press after the drag is not held")
+}

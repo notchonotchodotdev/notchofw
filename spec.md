@@ -1097,11 +1097,12 @@ my-plugin/
 ## 19. Accessibility
 
 - Every component maps to its native accessibility role.
-- VoiceOver reads compact content as one element ("Focus, 12 minutes remaining") and expanded content element by element.
+- VoiceOver reads compact content as one element ("Focus, 12 minutes remaining") and expanded content element by element. A node is read as its `accessibilityLabel`, else its text content (a `Text`, a `DateText`, a `Button`'s or `Toggle`'s label, a `TextField`'s placeholder), else its children's in tree order; an `accessibilityHidden` subtree isn't read (`NotchoHostKit.RenderNode.spokenText`, `compactSummary`).
 - **Alerts are announced** (an `NSAccessibility` announcement).
 - **Keyboard:**
   - The hotkey expands the panel and focuses it.
-  - `Tab` moves between controls.
+  - `Tab` moves between controls: each enabled `Button`, `Toggle`, `Slider` and `TextField` outside an `accessibilityHidden` subtree, in tree order, wrapping around; `Shift-Tab` goes back (`RenderNode.focusOrder`, `nextFocus`).
+  - A `Slider` moved by the keyboard or VoiceOver sends `onChange` and then `onCommit` at once; only a drag holds its value (`ControlInput.slide`).
   - Arrow keys switch pages.
   - `Esc` collapses.
 - Reduce Motion, Increase Contrast and the text size setting are respected.

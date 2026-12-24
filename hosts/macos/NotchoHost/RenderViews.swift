@@ -10,19 +10,34 @@ import SwiftUI
 /// and the expanded slot filling the panel, inset 16 × 24 pt, as the simulator places them. The
 /// expanded slot fades and scales in from the notch when it shows another owner (`PanelContent.
 /// expandedTransitions`), only fading under Reduce Motion. Rows inside follow the user's language
-/// direction (spec §10.6).
+/// direction (spec §10.6). VoiceOver reads the compact slots as one element and the expanded slot
+/// element by element; Tab and Shift-Tab move focus between its controls in tree order (spec §19).
 struct SlotsView: View {
     let content: PanelContent
     let look: NotchLook
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @FocusState private var focus: [RenderNode.Identity]?
 
     var body: some View {
         let slots = look.compactSlots
+        // shortcut: the summary is read as last drawn, so a ticking `DateText` in it can be a tick
+        // behind; redraw it on its ticks if VoiceOver users notice.
+        let summary = RenderNode.compactSummary(content.compactLeading, content.compactTrailing, .system, now: Date())
         ZStack(alignment: .topLeading) {
-            compact(content.compactLeading, .compactLeading, in: slots.leading, alignment: .leading)
-            compact(content.compactTrailing, .compactTrailing, in: slots.trailing, alignment: .trailing)
+            ZStack(alignment: .topLeading) {
+                compact(content.compactLeading, .compactLeading, in: slots.leading, alignment: .leading)
+                compact(content.compactTrailing, .compactTrailing, in: slots.trailing, alignment: .trailing)
+            }
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel(summary ?? "")
+            .accessibilityHidden(summary == nil)
             if let expanded = content.expanded {
                 slot(expanded, .expanded)
+                    .environment(\.focus, $focus)
+                    .onKeyPress(keys: [.tab, KeyEquivalent("\u{19}")]) { press in
+                        focus = expanded.nextFocus(after: focus, backward: press.modifiers.contains(.shift))
+                        return .handled
+                    }
                     .padding(.vertical, 16)
                     .padding(.horizontal, 24)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
@@ -68,6 +83,11 @@ extension EnvironmentValues {
     /// The plugin whose tree is being drawn, and where its images are (spec §10.5).
     @Entry var plugin: String?
     @Entry var images: ImageStore?
+    /// The node being drawn, as the identities from its slot's root down (`RenderNode.focusOrder`);
+    /// nil above the root.
+    @Entry var nodePath: [RenderNode.Identity]?
+    /// The expanded slot's focused control.
+    @Entry var focus: FocusState<[RenderNode.Identity]?>.Binding?
     @Entry var controls = PanelControls(events: ControlEvents(send: { _ in }, after: { _, _ in }), textFieldFocused: { _ in })
 }
 
@@ -90,10 +110,12 @@ extension IconMap {
 /// One node and its subtree.
 struct NodeView: View {
     let node: RenderNode
+    @Environment(\.nodePath) private var parent
 
     var body: some View {
         let alignment = Alignment(node.placement)
         content
+            .environment(\.nodePath, parent.map { $0 + [node.id] } ?? [])
             .frame(width: node.layout.clampedWidth, height: node.layout.height, alignment: alignment)
             .frame(minWidth: node.layout.widthBounds.min, maxWidth: node.layout.widthBounds.max, alignment: alignment)
             // CSS's content box: the padding is outside `width` and `height`.
@@ -209,7 +231,7 @@ private struct ButtonView: View {
             case (nil, let label): SwiftUI.Text(label ?? "")
             }
         }
-        .labelled(node.accessibilityLabel, enabled: node.isEnabled)
+        .modifier(Labelled(node: node))
         switch button.variant {
         case .primary: base.buttonStyle(.borderedProminent)
         case .secondary, .destructive: base.buttonStyle(.bordered)
@@ -241,7 +263,7 @@ private struct ToggleView: View {
     var body: some View {
         SwiftUI.Toggle(toggle.label, isOn: Binding(get: { input.value }, set: { input.change($0, controls.events) }))
             .toggleStyle(.switch)
-            .labelled(node.accessibilityLabel, enabled: node.isEnabled)
+            .modifier(Labelled(node: node))
             .onChange(of: Drawn(value: toggle.value, revision: revision, handlers: node.handlers), initial: true) {
                 input.drawn($1.value, revision: $1.revision, handlers: $1.handlers)
             }
@@ -262,8 +284,8 @@ private struct SliderView: View {
     }
 
     var body: some View {
-        let value = Binding(get: { input.value }, set: { input.drag($0, controls.events) })
-        let editing = { (editing: Bool) in if !editing { input.commit(controls.events) } }
+        let value = Binding(get: { input.value }, set: { input.slide($0, controls.events) })
+        let editing = { (editing: Bool) in input.editing(editing, controls.events) }
         Group {
             if let step = slider.step {
                 SwiftUI.Slider(value: value, in: slider.min...slider.max, step: step, onEditingChanged: editing)
@@ -271,7 +293,7 @@ private struct SliderView: View {
                 SwiftUI.Slider(value: value, in: slider.min...slider.max, onEditingChanged: editing)
             }
         }
-        .labelled(node.accessibilityLabel, enabled: node.isEnabled)
+        .modifier(Labelled(node: node))
         .onChange(of: Drawn(value: slider.value, revision: revision, handlers: node.handlers), initial: true) {
             input.drawn($1.value, revision: $1.revision, handlers: $1.handlers)
         }
@@ -293,7 +315,7 @@ private struct TextFieldView: View {
 
     var body: some View {
         EditableText(text: input.value, placeholder: field.placeholder, input: input, controls: controls)
-            .labelled(node.accessibilityLabel, enabled: node.isEnabled)
+            .modifier(Labelled(node: node, focusable: false))
             .onChange(of: Drawn(value: field.value, revision: revision, handlers: node.handlers), initial: true) {
                 input.drawn($1.value, revision: $1.revision, handlers: $1.handlers)
             }
@@ -365,15 +387,33 @@ final class FocusingField: NSTextField {
     }
 }
 
-extension View {
-    /// A control's `accessibilityLabel`, when it has one, and whether it takes input. (Not
-    /// `.disabled`, which the gates' skipped-test lint reads as a test trait.)
-    @ViewBuilder fileprivate func labelled(_ label: String?, enabled: Bool) -> some View {
-        if let label {
-            accessibilityLabel(SwiftUI.Text(label)).environment(\.isEnabled, enabled)
+/// A control's accessibility label (`RenderNode.spokenText`), whether it takes input, and its place
+/// in the expanded slot's Tab order. (Not `.disabled`, which the gates' skipped-test lint reads as a
+/// test trait.) A text field takes focus on its own: `focusable` makes the others.
+private struct Labelled: ViewModifier {
+    let node: RenderNode
+    var focusable = true
+    @Environment(\.nodePath) private var path
+    @Environment(\.focus) private var focus
+
+    func body(content: Content) -> some View {
+        let label = content.environment(\.isEnabled, node.isEnabled).spoken(node.spokenText(.system, now: Date()))
+        if let focus, let path, node.focusOrder.first == [] {
+            if focusable {
+                label.focusable().focused(focus, equals: path)
+            } else {
+                label.focused(focus, equals: path)
+            }
         } else {
-            environment(\.isEnabled, enabled)
+            label
         }
+    }
+}
+
+extension View {
+    /// Read as `text` when there is one; else as the control reads itself.
+    @ViewBuilder fileprivate func spoken(_ text: String?) -> some View {
+        if let text { accessibilityLabel(SwiftUI.Text(text)) } else { self }
     }
 }
 
