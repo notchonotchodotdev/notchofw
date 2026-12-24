@@ -1,4 +1,6 @@
+import { icons } from "lucide";
 import { describe, expect, it } from "vitest";
+import curated from "../../../crates/notcho-protocol/generated/icons.json" with { type: "json" };
 import type { Node } from "../src/protocol.ts";
 import { THROTTLE_MS } from "../src/render/components.ts";
 import { setup } from "./dom.ts";
@@ -201,6 +203,49 @@ describe("Renderer: components", () => {
     expect([icon.dataset.icon, icon.style.width]).toEqual(["pause", "16px"]);
   });
 
+  it("Icon draws every curated name as its Lucide glyph (§10.4)", () => {
+    const { one, draw } = setup();
+    const pascal = (name: string) => name.replace(/(?:^|-)([a-z0-9])/g, (_, c: string) => c.toUpperCase());
+    for (const [name, { lucide }] of Object.entries(curated)) {
+      draw({ type: "Icon", props: { name } } as Node);
+      const svg = one('[data-type="Icon"] > svg');
+      expect(svg.getAttribute("data-lucide")).toBe(lucide);
+      expect(svg.children.length).toBe(icons[pascal(lucide) as keyof typeof icons].length);
+    }
+  });
+
+  it("Icon's glyph is stroked in the current colour, filling its box", () => {
+    const { one, draw } = setup();
+    draw({ type: "Icon", props: { name: "alert" } } as Node);
+    const svg = one('[data-type="Icon"] > svg');
+    expect(svg.namespaceURI).toBe("http://www.w3.org/2000/svg");
+    const attrs = ["viewBox", "fill", "stroke", "stroke-width", "stroke-linecap", "stroke-linejoin", "width", "height"];
+    expect(attrs.map((a) => svg.getAttribute(a))).toEqual(["0 0 24 24", "none", "currentColor", "2", "round", "round", "100%", "100%"]);
+    const path = one('[data-type="Icon"] path');
+    expect(path.namespaceURI).toBe("http://www.w3.org/2000/svg");
+    expect(path.getAttribute("d")).toBe(icons.TriangleExclamationPoint[0]?.[1].d);
+  });
+
+  it("Icon keeps its glyph while the name stays, and swaps it when the name changes", () => {
+    const { one, draw } = setup();
+    draw({ type: "Icon", props: { name: "play" } } as Node);
+    const first = one('[data-type="Icon"] > svg');
+    draw({ type: "Icon", props: { name: "play", size: 30 } } as Node);
+    expect(one('[data-type="Icon"] > svg')).toBe(first);
+    draw({ type: "Icon", props: { name: "pause" } } as Node);
+    expect(one('[data-type="Icon"] > svg').getAttribute("data-lucide")).toBe("pause");
+    expect(one('[data-type="Icon"]').children.length).toBe(1);
+  });
+
+  it("Icon with a name outside the curated set draws nothing", () => {
+    const { one, draw } = setup();
+    draw({ type: "Icon", props: { name: "play" } } as Node);
+    for (const name of ["no-such-icon", "constructor", "__proto__"]) {
+      draw({ type: "Icon", props: { name } } as Node);
+      expect([one('[data-type="Icon"]').dataset.icon, one('[data-type="Icon"]').childNodes.length]).toEqual([name, 0]);
+    }
+  });
+
   it("Image keeps its box, fit and radius", () => {
     const { one, draw } = setup();
     draw({ type: "Image", props: { src: "assets/a.png", width: 30, height: 20, fit: "cover", radius: 4 } } as Node);
@@ -245,7 +290,7 @@ describe("Renderer: components", () => {
     draw({ type: "Button", props: { label: "Go", icon: "play", variant: "primary" }, handlers: { onPress: "1.9" } } as Node, 4);
     const button = one<HTMLButtonElement>("button");
     expect(button.textContent).toBe("Go");
-    expect(button.querySelector('[data-icon="play"]')).not.toBeNull();
+    expect(button.querySelector('[data-icon="play"] > svg')?.getAttribute("data-lucide")).toBe("play");
     expect(button.className).toBe("button-primary");
     fire(button, "click");
     expect(events()).toEqual([["1.9", null, 4]]);

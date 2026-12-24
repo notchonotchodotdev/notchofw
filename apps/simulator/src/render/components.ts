@@ -1,6 +1,7 @@
 import type { TimerPort } from "../client.ts";
 import type { Node, OverlayAlign, UiValue } from "../protocol.ts";
 import { dateText, formatText, type Locale } from "./format.ts";
+import { glyph } from "./icons.ts";
 import { applyLayout, attribute, color, px } from "./layout.ts";
 
 /** `Slider.onChange` is throttled to 30 a second, on the trailing edge (§10.5). */
@@ -74,6 +75,7 @@ function sent(el: HTMLElement, ctx: Context, name: string, value: UiValue) {
 function icon(ctx: Context, name: string) {
   const span = ctx.document.createElement("span");
   span.dataset.icon = name;
+  span.append(...glyph(ctx.document, name));
   return span;
 }
 
@@ -139,8 +141,9 @@ export const components: Record<ComponentType, Entry> = {
   },
   Icon: {
     create: element("span"),
-    update(el, node) {
+    update(el, node, ctx) {
       const { name, size } = props<"Icon">(node);
+      if (el.dataset.icon !== name) el.replaceChildren(...glyph(ctx.document, name));
       el.dataset.icon = name;
       el.style.width = el.style.height = px(size ?? 16);
       el.style.color = color(props<"Icon">(node).color);

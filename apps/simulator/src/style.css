@@ -291,3 +291,14 @@ body {
   white-space: pre-wrap;
   font-size: 12px;
 }
+
+/* Lucide glyphs (§10.4): an Icon sizes its own box; a button's icon follows its text. */
+[data-icon] {
+  display: inline-flex;
+  flex: none;
+}
+
+button > [data-icon] {
+  width: 1em;
+  height: 1em;
+}

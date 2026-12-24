@@ -10,5 +10,8 @@
   },
   "scripts": {
     "build": "bun build ./index.html --outdir ./dist --minify"
+  },
+  "dependencies": {
+    "lucide": "1.96.0"
   }
 }
