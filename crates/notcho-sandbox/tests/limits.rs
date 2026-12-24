@@ -3,8 +3,10 @@
 
 mod common;
 
-use common::{call, call_with, load, load_of, start_loading, threw, without_cpu_limit};
-use notcho_sandbox::JobError;
+use common::{
+    call, call_with, load, load_of, start, start_loading, stopped, threw, without_cpu_limit,
+};
+use notcho_sandbox::{JobError, Outbound};
 use serde_json::json;
 
 fn load_quickjs(bundle: &str) -> Result<(), JobError> {
@@ -106,6 +108,60 @@ fn a_thrown_null_counts_as_out_of_memory() {
     // QuickJS throws null when it can't even allocate the error (ADR 0005).
     assert_eq!(
         load_quickjs("throw null; export default {};"),
+        Err(JobError::OutOfMemory)
+    );
+}
+
+/// A counter that renders each press twice, at once and after a 0 ms timer, as the SDK batches
+/// renders, then can try to take most of the 64 MB heap. `LEAK` is code each press runs.
+const PRESSES: &str = "
+let host;
+let presses = 0;
+const leaked = [];
+const frame = (revision) => ({
+  revision,
+  slots: { expanded: { type: 'Button', props: { label: `pressed ${presses}` }, handlers: { onPress: `1.${revision}` } } },
+});
+export default {
+  onLoad(h) { host = h; host.render(frame(1)); },
+  press() {
+    presses += 1;
+    host.render(frame(2 * presses));
+    setTimeout(() => host.render(frame(2 * presses + 1)), 0);
+    LEAK;
+  },
+  grow() { globalThis.keep = new ArrayBuffer(60 * 1024 * 1024); },
+};
+";
+
+/// Presses `presses` times, then takes 60 MB, which fits only if the presses left under about
+/// 4 MB behind: 200 B each, half what the bench lane suspected (T-1864).
+fn grow_after_pressing(leak: &str, presses: usize) -> Result<(), JobError> {
+    let (plugin, loaded, sent) = start(&without_cpu_limit(), &PRESSES.replace("LEAK", leak));
+    assert_eq!(loaded, Ok(()));
+    assert_eq!(call(&*plugin, "onLoad"), Ok(()));
+    for _ in 0..presses {
+        assert_eq!(call(&*plugin, "press"), Ok(()));
+    }
+    let grown = call(&*plugin, "grow");
+    drop(plugin);
+    let renders = stopped(&sent)
+        .into_iter()
+        .filter(|message| matches!(message, Outbound::Render { .. }))
+        .count();
+    assert_eq!(renders, 1 + 2 * presses, "every press rendered twice");
+    grown
+}
+
+#[test]
+fn rendering_on_every_press_keeps_no_memory() {
+    assert_eq!(grow_after_pressing("", 20_000), Ok(()));
+}
+
+#[test]
+fn memory_kept_on_every_press_would_be_caught() {
+    assert_eq!(
+        grow_after_pressing("leaked.push('x'.repeat(200) + presses)", 20_000),
         Err(JobError::OutOfMemory)
     );
 }

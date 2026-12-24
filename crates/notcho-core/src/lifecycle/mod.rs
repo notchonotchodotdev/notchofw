@@ -496,10 +496,17 @@ impl Lifecycle {
                 let now = self.clock.monotonic();
                 let plugin = self.plugins.get_mut(id).expect("a live plugin is started");
                 if plugin.strikes.record(now) {
-                    self.suspend(id, timers)
-                } else {
-                    Vec::new()
+                    return self.suspend(id, timers);
                 }
+                // Each strike is told, as errors are: a refused render must not go unseen (T-1864).
+                let text = plugin.errors.notice(now, &error.to_string());
+                text.map_or_else(Vec::new, |text| {
+                    vec![notice(
+                        Severity::Warning,
+                        id,
+                        format!("{id} was interrupted: {text}"),
+                    )]
+                })
             }
             error if error.stops_sandbox() => self.crash(id, &error.to_string(), timers),
             // The sandbox stopped earlier, and that crash was handled then.

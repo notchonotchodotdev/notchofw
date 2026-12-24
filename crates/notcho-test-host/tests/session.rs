@@ -494,6 +494,41 @@ fn a_sandbox_that_crashes_while_settling_ends_the_wait() {
     );
 }
 
+/// The message of the session's only `plugin.error`.
+fn the_plugin_error(ran: &Ran) -> &str {
+    let errors = ran.of("plugin.error");
+    assert_eq!(errors.len(), 1, "{:?}", ran.out);
+    errors[0]["payload"]["message"].as_str().unwrap()
+}
+
+#[test]
+fn a_job_interrupted_for_its_cpu_time_is_a_plugin_error() {
+    // Silent before T-1864: a refused render left the plugin looking dead.
+    let bundle = "export default { onLoad() { setTimeout(() => { for (;;) {} }, 0); } };";
+    let ran = run(&[load("a", "dev.notcho.spin", bundle)]);
+    assert_eq!(
+        the_plugin_error(&ran),
+        "dev.notcho.spin was interrupted: it ran over its 50 ms of CPU time"
+    );
+}
+
+#[test]
+fn running_out_of_memory_on_a_ui_event_is_a_plugin_error() {
+    let bundle = r#"export default {
+  onLoad(host) { host.render({ revision: 1, slots: { expanded: { type: "Button", props: { label: "grow" }, handlers: { onPress: `${host.generation}.1` } } } }); },
+  dispatch() { globalThis.keep = "x".repeat(1e8); },
+};"#;
+    let ran = run(&[
+        load("a", "dev.notcho.greedy", bundle),
+        press(Some("p"), 1, "1.1"),
+    ]);
+    assert!(
+        the_plugin_error(&ran).contains("crashed: it ran out of memory"),
+        "{}",
+        the_plugin_error(&ran)
+    );
+}
+
 #[test]
 fn blank_lines_and_crlf_endings_are_accepted() {
     let ran = run_text(

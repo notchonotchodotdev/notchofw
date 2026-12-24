@@ -492,21 +492,36 @@ fn re_enabling_after_crashes_starts_the_counters_afresh() {
 
 // ---- Running ---------------------------------------------------------------------------------
 
+/// The one notice in `effects`: a warning that the plugin was interrupted, saying `why`.
+fn interrupt_warning(effects: &[Effect], why: &str) {
+    let notices = notices(effects);
+    assert_eq!(notices.len(), 1, "{effects:?}");
+    assert_eq!(notices[0].severity, Severity::Warning);
+    assert_eq!(notices[0].plugin.as_deref(), Some(PLUGIN));
+    assert_eq!(
+        notices[0].message,
+        format!("{PLUGIN} was interrupted: {why}")
+    );
+}
+
+const RAN_OVER: &str = "it ran over its 50 ms of CPU time";
+
 #[test]
 fn three_interrupts_within_a_minute_suspend_and_a_restart_forgets_them() {
     let mut rig = Rig::new([]);
     rig.start(plain());
     let interrupted = || Outbound::Failed(JobError::Interrupted);
-    assert!(rig.send(interrupted()).is_empty());
+    interrupt_warning(&rig.send(interrupted()), RAN_OVER);
     rig.advance(Duration::from_secs(60));
+    interrupt_warning(&rig.send(interrupted()), RAN_OVER); // The first is a minute old.
     assert!(
         rig.send(interrupted()).is_empty(),
-        "the first is a minute old"
+        "a second warning within a second is held"
     );
-    assert!(rig.send(interrupted()).is_empty());
     let effects = rig.send(interrupted());
     assert!(effects.contains(&Effect::Suspended(PLUGIN.to_owned())));
     let notice = &notices(&effects)[0];
+    assert_eq!(notices(&effects).len(), 1, "the suspension, not the strike");
     assert_eq!(notice.severity, Severity::Warning);
     assert!(notice.message.contains("suspended"), "{}", notice.message);
     assert!(!rig.life.is_running(PLUGIN));
@@ -516,9 +531,22 @@ fn three_interrupts_within_a_minute_suspend_and_a_restart_forgets_them() {
     );
 
     rig.start(plain());
-    assert!(rig.send(interrupted()).is_empty());
-    assert!(rig.send(interrupted()).is_empty());
+    interrupt_warning(&rig.send(interrupted()), RAN_OVER);
+    rig.send(interrupted());
     assert!(rig.life.is_running(PLUGIN));
+}
+
+#[test]
+fn a_held_interrupt_warning_is_counted_in_the_next_notice() {
+    let mut rig = Rig::new([]);
+    rig.start(plain());
+    rig.send(Outbound::Failed(JobError::Interrupted));
+    rig.send(Outbound::Failed(JobError::Threw("Error: boom".to_owned())));
+    rig.advance(Duration::from_secs(1));
+    interrupt_warning(
+        &rig.send(Outbound::Failed(JobError::Interrupted)),
+        &format!("{RAN_OVER} (and 1 more errors since the last notice)"),
+    );
 }
 
 #[test]
@@ -526,8 +554,8 @@ fn an_interrupted_handler_is_a_strike_too() {
     let interrupted = || Err(JobError::Interrupted);
     let mut rig = Rig::new([Ok(Json::Null), Ok(Json::Null), interrupted(), interrupted()]);
     rig.start(plain());
-    assert!(rig.dispatch().is_empty());
-    assert!(rig.dispatch().is_empty());
+    interrupt_warning(&rig.dispatch(), RAN_OVER);
+    assert!(rig.dispatch().is_empty(), "held");
     rig.send(Outbound::Failed(JobError::Interrupted));
     assert!(!rig.life.is_running(PLUGIN));
 }
@@ -536,8 +564,15 @@ fn an_interrupted_handler_is_a_strike_too() {
 fn a_job_refused_by_the_cpu_bank_is_a_strike_too() {
     let mut rig = Rig::new([Ok(Json::Null), Ok(Json::Null), Err(JobError::Refused)]);
     rig.start(plain());
-    assert!(rig.dispatch().is_empty(), "a strike, not a notice");
-    assert!(rig.send(Outbound::Failed(JobError::Refused)).is_empty());
+    // Reported, so a plugin that stops rendering for want of CPU time never goes quiet (T-1864).
+    interrupt_warning(
+        &rig.dispatch(),
+        "it used more than its share of CPU time and must rest before it runs again",
+    );
+    assert!(
+        rig.send(Outbound::Failed(JobError::Refused)).is_empty(),
+        "held"
+    );
     let effects = rig.send(Outbound::Failed(JobError::Interrupted));
     assert!(effects.contains(&Effect::Suspended(PLUGIN.to_owned())));
 }
@@ -1061,13 +1096,16 @@ fn three_strikes_while_unloading_finish_the_stop() {
         generation: 1,
         sent: Sent::Outbound(Outbound::Failed(JobError::Interrupted)),
     };
-    for _ in 0..2 {
-        assert!(
-            rig.life
-                .on_event(strike(), &rig.permissions, &*rig.timers)
-                .is_empty()
-        );
-    }
+    interrupt_warning(
+        &rig.life.on_event(strike(), &rig.permissions, &*rig.timers),
+        RAN_OVER,
+    );
+    assert!(
+        rig.life
+            .on_event(strike(), &rig.permissions, &*rig.timers)
+            .is_empty(),
+        "held"
+    );
     let effects = rig.life.on_event(strike(), &rig.permissions, &*rig.timers);
     assert_eq!(effects, vec![Effect::Stopped(PLUGIN.to_owned())]);
 }
