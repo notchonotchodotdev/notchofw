@@ -59,3 +59,7 @@ We will use `RegisterEventHotKey` with no Accessibility permission and no extra 
 - T-1403 (hotkey adapter): the Carbon adapter, the `HotkeyValidator` cases from the table above, and the `CopySymbolicHotKeys` conflict check. It also runs the first **firing** test, a manual QA item: `⌃⌥N` fires in the signed sandboxed app, on macOS 14 and the current macOS. If Option-based combinations don't fire on either version, the default changes and this ADR is superseded.
 - T-405 is unaffected: the core only sees a `Hotkey` event.
 - Spec §15.2 records the allowed combinations and the conflict sources.
+
+## Amendment (2026-12-24, T-1403)
+
+The adapter as built checks the system's shortcuts **before** Carbon, not after: settings rules, then `CopySymbolicHotKeys`, then `RegisterEventHotKey`. A hotkey the system owns is then never registered at all, rather than registered and reported. The types are named `HotkeyRegistering` (the port) and `Hotkeys` (the controller that applies the rules and reports `registered`, `cleared` or `conflict`) in place of `HotkeyRegistrar` and `HotkeyValidator`. Until the FFI hands the host stored settings (NOT-297), the app registers the default `⌃⌥N` and shows a conflict as a warning notice.

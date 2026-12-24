@@ -15,6 +15,8 @@ final class Panels: PanelHosting, MousePanels, KeyPanels {
 
     /// The "hide from screen sharing" setting (spec §15.6): left out of screenshots, recordings and
     /// screen sharing.
+    // shortcut: never set, as the FFI hands the host no stored settings yet (NOT-297); set it from
+    // the `hideFromSharing` setting, and again on each change, once it does.
     var hidesFromSharing = false {
         didSet {
             for (panel, _) in panels.values { apply(to: panel) }
