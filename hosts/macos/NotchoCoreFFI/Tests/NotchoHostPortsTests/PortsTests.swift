@@ -125,6 +125,25 @@ private func mainQueueDrained() async {
     #expect(log.lines == ["error p's image assets/b.png dropped: 2 × 1 px but 4 bytes"])
 }
 
+/// Forgetting a plugin's images drops them on the main actor, after the images sent before it;
+/// other plugins keep theirs, and the plugin's next images are kept again.
+@MainActor
+@Test func thePresenterForgetsAPluginsImagesOnTheMainActorInOrder() async throws {
+    let images = ImageStore()
+    let presenter = PresenterPort(log: FakeLog(), images: images) { _ in }
+    let pixel = Data([1, 2, 3, 4])
+    await fromTheCore {
+        presenter.image(plugin: "p", src: "assets/a.png", width: 1, height: 1, rgba: pixel)
+        presenter.image(plugin: "q", src: "assets/a.png", width: 1, height: 1, rgba: pixel)
+        presenter.forgetImages(plugin: "p")
+        presenter.image(plugin: "p", src: "assets/b.png", width: 1, height: 1, rgba: pixel)
+    }
+    await mainQueueDrained()
+    #expect(images.image(plugin: "p", src: "assets/a.png") == nil)
+    #expect(images.image(plugin: "p", src: "assets/b.png") != nil)
+    #expect(images.image(plugin: "q", src: "assets/a.png") != nil)
+}
+
 @MainActor
 @Test func theClipboardAnswersAReadWithThePasteboardsText() async throws {
     let core = FakeCore()

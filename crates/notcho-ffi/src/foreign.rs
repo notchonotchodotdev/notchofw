@@ -13,6 +13,9 @@ pub trait Presenter: Send + Sync {
     /// The decoded pixels of `plugin`'s `Image` with `src` (spec §10.5): `width` × `height`, 8-bit
     /// RGBA row by row. A newer image for the same `src` replaces it.
     fn image(&self, plugin: String, src: String, width: u32, height: u32, rgba: Vec<u8>);
+    /// The core forgot `plugin`'s images (it stopped, crashed or reloaded): drop their pixels.
+    /// Its next start sends them again.
+    fn forget_images(&self, plugin: String);
 }
 
 #[uniffi::export(with_foreign)]

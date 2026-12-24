@@ -104,6 +104,10 @@ impl Presenter for Fake {
     fn image(&self, plugin: String, src: String, width: u32, height: u32, _rgba: Vec<u8>) {
         self.record(format!("image {plugin} {src} {width}x{height}"));
     }
+
+    fn forget_images(&self, plugin: String) {
+        self.record(format!("forget {plugin}"));
+    }
 }
 
 impl Clipboard for Fake {

@@ -14,7 +14,7 @@ private func onMain(_ body: @escaping @MainActor @Sendable () -> Void) {
 
 /// Frames go through the `FrameSequencer`, which hops to the main actor once per burst. A frame
 /// without its header is logged and dropped. Images are made on the core's thread and kept in
-/// `images`; pixels of the wrong size are logged and dropped.
+/// `images` until the core forgets them; pixels of the wrong size are logged and dropped.
 public final class PresenterPort: Presenter, Sendable {
     private let frames: FrameSequencer
     private let images: ImageStore
@@ -42,6 +42,10 @@ public final class PresenterPort: Presenter, Sendable {
                 level: .error, plugin: nil, message: "\(plugin)'s image \(src) dropped: \(width) × \(height) px but \(rgba.count) bytes")
         }
         onMain { [images] in images.put(image, plugin: plugin, src: src) }
+    }
+
+    public func forgetImages(plugin: String) {
+        onMain { [images] in images.forget(plugin: plugin) }
     }
 
     private func dropped(_ kind: String, _ key: String, _ frame: String) {

@@ -48,6 +48,10 @@ impl host::Presenter for Host {
         self.presenter
             .image(plugin, src, width, height, rgba.to_vec());
     }
+
+    fn forget_images(&self, plugin: String) {
+        self.presenter.forget_images(plugin);
+    }
 }
 
 impl host::ClipboardPort for Host {
@@ -157,6 +161,9 @@ mod tests {
         fn image(&self, plugin: String, src: String, width: u32, height: u32, rgba: Vec<u8>) {
             self.push(format!("image {plugin} {src} {width}x{height} {rgba:?}"));
         }
+        fn forget_images(&self, plugin: String) {
+            self.push(format!("forget {plugin}"));
+        }
     }
     impl Clipboard for Recorder {
         fn read_text(&self, request_id: u64) {
@@ -247,6 +254,13 @@ mod tests {
             r.take(),
             ["image p assets/a.png 2x1 [1, 2, 3, 4, 5, 6, 7, 8]"]
         );
+    }
+
+    #[test]
+    fn forgetting_a_plugins_images_passes_through() {
+        let (host, r) = host();
+        host.forget_images("p".to_owned());
+        assert_eq!(r.take(), ["forget p"]);
     }
 
     #[test]
