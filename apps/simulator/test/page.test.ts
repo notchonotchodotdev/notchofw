@@ -121,7 +121,9 @@ describe("Page", () => {
     apply("render.frame", { ...render(2, { compactLeading: button }, A), revision: 7 });
     const element = slot("compactLeading")?.querySelector("button");
     element?.dispatchEvent(new window.Event("click", { bubbles: true }) as unknown as Event);
-    expect(sent).toEqual([{ type: "uiEvent", value: { revision: 7, handler: "1.1", value: null } }]);
+    // The press is also a click on the notch, as the Mac host's mouse monitor reports it (§15.2).
+    expect(sent.map((e) => e.type)).toEqual(["uiEvent", "pointer"]);
+    expect(sent[0]).toEqual({ type: "uiEvent", value: { revision: 7, handler: "1.1", value: null } });
   });
 
   it("draws a visible plugin's images from the pixels the devserver serves", () => {
@@ -197,6 +199,112 @@ describe("Page", () => {
       "_blank",
       "noopener noreferrer",
     ]);
+  });
+
+  it("draws each simulated display as a screen at its bounds, on the chosen wallpaper", () => {
+    const { root, window } = setup();
+    const screens = () => Array.from(root.querySelectorAll<HTMLElement>(".screens > .screen"));
+    expect(screens().map((s) => [s.dataset.display, s.style.left, s.style.width, s.style.height])).toEqual([
+      ["display-1", "0px", "1512px", "982px"],
+    ]);
+    expect(root.dataset.wallpaper).toBe("dark");
+    root.querySelector('[name="add"]')?.dispatchEvent(new window.Event("click", { bubbles: true }) as unknown as Event);
+    expect(screens().map((s) => [s.dataset.display, s.style.left, s.style.top])).toEqual([
+      ["display-1", "0px", "0px"],
+      ["display-2", "1512px", "0px"],
+    ]);
+    const wallpaper = root.querySelector<HTMLSelectElement>('[name="wallpaper"]') as HTMLSelectElement;
+    wallpaper.value = "light";
+    wallpaper.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
+    expect(root.dataset.wallpaper).toBe("light");
+  });
+
+  it("tells a core it connects to about the simulated displays and appearance", () => {
+    const { store, sent } = setup();
+    expect(sent).toEqual([]);
+    store.setConnection("open");
+    expect(sent.map((e) => e.type)).toEqual(["displaysChanged", "appearanceChanged"]);
+    store.setConnection("open");
+    store.apply(envelope("url.open", { url: "https://example.com/" }));
+    store.setConnection("closed");
+    expect(sent).toHaveLength(2);
+    store.setConnection("open");
+    expect(sent).toHaveLength(4);
+  });
+
+  it("tells the core the setup when the page starts on an open connection", () => {
+    const window = new Window();
+    const root = window.document.createElement("main") as unknown as HTMLElement;
+    const store = new Store();
+    store.setConnection("open");
+    const sent: HostEvent[] = [];
+    const ports = { send: (e: HostEvent) => sent.push(e), timers: new FakeTimers(), frames: new FakeFrames(), now: () => 0 };
+    new Page(root, store, { ...ports, locale: { locale: "en-US" } });
+    expect(sent.map((e) => e.type)).toEqual(["displaysChanged", "appearanceChanged"]);
+  });
+
+  it("sends the pointer over a notch in display-local points, and a click elsewhere as a click outside", () => {
+    const { apply, notch, sent, window, root } = setup();
+    apply("state.frame", state(1, "idle", "display-1"));
+    apply("state.frame", state(2, "idle", "built-in"));
+    const fire = (target: Element | null | undefined, type: string, init: Record<string, unknown> = {}) =>
+      target?.dispatchEvent(Object.assign(new window.Event(type, { bubbles: true }), init) as unknown as Event);
+    const element = notch("display-1");
+    const screen = root.querySelector(".screen") as HTMLElement;
+    screen.getBoundingClientRect = () => ({ left: 100, top: 20 }) as DOMRect;
+    fire(element, "pointerenter");
+    fire(element, "pointermove", { clientX: 700, clientY: 10 });
+    fire(element, "click", { clientX: 701, clientY: 11 });
+    fire(element, "pointerleave");
+    fire(notch("built-in"), "click", { clientX: 5, clientY: 6 });
+    fire(root.querySelector(".screen"), "click");
+    fire(root.querySelector('[name="hotkey"]'), "click");
+    expect(sent).toEqual([
+      { type: "pointer", value: { display: "display-1", kind: { type: "enter" } } },
+      { type: "pointer", value: { display: "display-1", kind: { type: "move", value: { x: 600, y: -10 } } } },
+      { type: "pointer", value: { display: "display-1", kind: { type: "click", value: { x: 601, y: -9 } } } },
+      { type: "pointer", value: { display: "display-1", kind: { type: "exit" } } },
+      { type: "pointer", value: { display: "built-in", kind: { type: "click", value: { x: 5, y: 6 } } } },
+      { type: "pointer", value: { display: "display-1", kind: { type: "clickOutside" } } },
+      { type: "pointer", value: { display: "built-in", kind: { type: "clickOutside" } } },
+      { type: "hotkey", value: { display: "display-1" } },
+    ]);
+  });
+
+  it("keeps an expanded notch while its display switches preset, and moves it to the core's next frame", () => {
+    const { apply, notch, root, sent, window } = setup();
+    apply("state.frame", { ...open(1, { compact: null, page: null }), display: "display-1" });
+    const select = root.querySelector<HTMLSelectElement>('[name="preset"]') as HTMLSelectElement;
+    select.value = "pro16";
+    select.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
+    expect(sent.at(-1)).toMatchObject({ type: "displaysChanged", value: [{ id: "display-1", bounds: { width: 1728 } }] });
+    expect(root.querySelector<HTMLElement>(".screen")?.style.width).toBe("1728px");
+    expect(notch("display-1")?.dataset.state).toBe("expanded");
+    apply("state.frame", {
+      ...open(2, { compact: null, page: null }),
+      display: "display-1",
+      frame: { x: 624, y: 0, width: 480, height: 200 },
+    });
+    expect(notch("display-1")?.style.left).toBe("624px");
+  });
+
+  it("lays slots out right to left, and slows animations down, as the controls say", () => {
+    const { apply, slot, notch, root, window } = setup();
+    apply("state.frame", state(1));
+    const toggle = (name: string) => {
+      const input = root.querySelector<HTMLInputElement>(`[name="${name}"]`) as HTMLInputElement;
+      input.checked = !input.checked;
+      input.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
+    };
+    toggle("rightToLeft");
+    toggle("slowMotion");
+    expect(slot("compactLeading")?.getAttribute("dir")).toBe("rtl");
+    apply("state.frame", state(2, "idle", "external"));
+    expect(slot("expanded", "external")?.getAttribute("dir")).toBe("rtl");
+    apply("state.frame", { ...state(3), animation: { type: "crossFade" } });
+    expect(notch()?.style.transition).toBe("opacity 1500ms");
+    apply("state.frame", { ...state(3, "idle", "external"), seq: 4, animation: { type: "crossFade" } });
+    expect(notch("external")?.style.transition).toBe("opacity 1500ms");
   });
 
   it("stops drawing once disposed", () => {

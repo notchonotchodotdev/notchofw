@@ -1,0 +1,239 @@
+import { Window } from "happy-dom";
+import { describe, expect, it } from "vitest";
+import { Controls, type ControlsView, SLOW_MOTION } from "../src/controls.ts";
+import type { HostEvent } from "../src/protocol.ts";
+
+function setup() {
+  const window = new Window();
+  const document = window.document as unknown as Document;
+  const root = document.createElement("form");
+  document.body.appendChild(root);
+  const sent: HostEvent[] = [];
+  const views: ControlsView[] = [];
+  const controls = new Controls(root, { send: (event) => sent.push(event), locale: "fr-CA" }, (view) => views.push(view));
+  const one = <E extends Element = HTMLInputElement>(selector: string) => {
+    const found = root.querySelector(selector);
+    if (!found) throw new Error(`nothing matches ${selector}: ${root.innerHTML}`);
+    return found as unknown as E;
+  };
+  const fire = (target: Element, type: string) => target.dispatchEvent(new window.Event(type, { bubbles: true }) as unknown as Event);
+  const click = (selector: string) => fire(one(selector), "click");
+  const toggle = (selector: string, checked = true) => {
+    const input = one(selector);
+    input.checked = checked;
+    fire(input, "change");
+  };
+  const choose = (selector: string, value: string) => {
+    const select = one<HTMLSelectElement>(selector);
+    select.value = value;
+    fire(select, "change");
+  };
+  const rows = () => Array.from(root.querySelectorAll<HTMLElement>(".display"));
+  const drain = () => sent.splice(0);
+  return { root, controls, sent, views, one, click, toggle, choose, rows, drain };
+}
+
+const displaysOf = (event: HostEvent | undefined) => {
+  if (event?.type !== "displaysChanged") throw new Error(`not a display change: ${event?.type}`);
+  return event.value;
+};
+
+describe("Controls", () => {
+  it("starts on one 14-inch MacBook Pro and sends nothing until synced", () => {
+    const { controls, sent, rows, one } = setup();
+    expect(sent).toEqual([]);
+    expect(rows()).toHaveLength(1);
+    expect(one<HTMLSelectElement>(".display select").value).toBe("pro14");
+    expect(controls.view.displays.map((d) => [d.id, d.bounds.width])).toEqual([["display-1", 1512]]);
+    expect(one<HTMLButtonElement>('[name="remove"]').disabled).toBe(true);
+  });
+
+  it("labels every control, with buttons that don't submit and checkboxes", () => {
+    const { root } = setup();
+    expect(root.className).toBe("controls");
+    expect(root.querySelector(".displays > .display")).not.toBeNull();
+    const labels = Array.from(root.querySelectorAll("label, button")).map((e) => e.textContent);
+    expect(labels).toEqual([
+      "Full screen",
+      "Hotkey",
+      "Remove",
+      "Add display",
+      "Reduce Motion",
+      "Right to left",
+      "Panel focused",
+      "Slow motion",
+      "Wallpaper DarkLight",
+      "Sleep",
+    ]);
+    expect(Array.from(root.querySelectorAll("button")).every((b) => b.getAttribute("type") === "button")).toBe(true);
+    expect(Array.from(root.querySelectorAll("label > input")).every((i) => (i as HTMLInputElement).type === "checkbox")).toBe(true);
+    expect(Array.from(root.querySelectorAll<HTMLOptionElement>('[name="wallpaper"] option')).map((o) => o.value)).toEqual([
+      "dark",
+      "light",
+    ]);
+  });
+
+  it("offers every preset in each display's picker", () => {
+    const { root } = setup();
+    const options = Array.from(root.querySelectorAll<HTMLOptionElement>(".display option"));
+    expect(options.map((o) => o.value)).toEqual(["air13", "air15", "pro14", "pro16", "uhd27", "hd1x", "hd2x"]);
+    expect(options[0]?.textContent).toBe('MacBook Air 13"');
+  });
+
+  it("sends the whole setup when synced, for a core that may have restarted", () => {
+    const { controls, sent, toggle, drain } = setup();
+    controls.sync();
+    expect(sent).toEqual([
+      { type: "displaysChanged", value: controls.view.displays },
+      {
+        type: "appearanceChanged",
+        value: { reduceMotion: false, increaseContrast: false, locale: "fr-CA", rightToLeft: false },
+      },
+    ]);
+    toggle('[name="fullScreen"]');
+    toggle('[name="focus"]');
+    toggle('[name="reduceMotion"]');
+    drain();
+    controls.sync();
+    expect(sent.map((e) => e.type)).toEqual(["displaysChanged", "appearanceChanged", "system", "focus"]);
+    expect(sent[2]).toEqual({ type: "system", value: { type: "fullScreenChanged", value: { display: "display-1", on: true } } });
+    expect(sent[3]).toEqual({ type: "focus", value: true });
+  });
+
+  it("re-sends a sleeping Mac's sleep on sync", () => {
+    const { controls, sent, click, drain } = setup();
+    click('[name="sleep"]');
+    drain();
+    controls.sync();
+    expect(sent.at(-1)).toEqual({ type: "system", value: { type: "willSleep" } });
+  });
+
+  it("switches a display's preset in place, keeping its id so an open panel stays open", () => {
+    const { sent, views, choose, rows } = setup();
+    const row = rows()[0];
+    choose(".display select", "air15");
+    const [display] = displaysOf(sent[0]);
+    expect(display?.id).toBe("display-1");
+    expect(display?.bounds).toEqual({ x: 0, y: 0, width: 1710, height: 1112 });
+    expect(views.at(-1)?.displays).toEqual([display]);
+    expect(rows()[0]).toBe(row);
+  });
+
+  it("switches only the display whose preset changed, moving the ones to its right", () => {
+    const { sent, click, root, drain } = setup();
+    click('[name="add"]');
+    drain();
+    const select = root.querySelector<HTMLSelectElement>('.display[data-display="display-2"] select') as HTMLSelectElement;
+    select.value = "uhd27";
+    select.dispatchEvent(new (root.ownerDocument.defaultView as unknown as typeof globalThis).Event("change", { bubbles: true }));
+    click('[name="add"]');
+    expect(displaysOf(sent[0]).map((d) => [d.id, d.bounds.x, d.bounds.width])).toEqual([
+      ["display-1", 0, 1512],
+      ["display-2", 1512, 2560],
+    ]);
+    expect(displaysOf(sent[1]).map((d) => d.bounds.x)).toEqual([0, 1512, 4072]);
+  });
+
+  it("adds and removes displays, each with its own id", () => {
+    const { sent, click, rows, one, root, drain } = setup();
+    click('[name="add"]');
+    expect(displaysOf(sent[0]).map((d) => [d.id, d.bounds.x, d.notch])).toEqual([
+      ["display-1", 0, { x: 662, y: 0, width: 188, height: 32 }],
+      ["display-2", 1512, null],
+    ]);
+    expect(rows()).toHaveLength(2);
+    expect(one<HTMLButtonElement>('[name="remove"]').disabled).toBe(false);
+    drain();
+    root
+      .querySelector('.display[data-display="display-1"] [name="remove"]')
+      ?.dispatchEvent(new (root.ownerDocument.defaultView as unknown as typeof globalThis).Event("click", { bubbles: true }));
+    expect(displaysOf(sent[0]).map((d) => [d.id, d.bounds.x])).toEqual([["display-2", 0]]);
+    expect(rows().map((r) => r.dataset.display)).toEqual(["display-2"]);
+    click('[name="add"]');
+    expect(rows().map((r) => r.dataset.display)).toEqual(["display-2", "display-3"]);
+  });
+
+  it("forgets a removed display's full screen", () => {
+    const { controls, sent, click, root, drain } = setup();
+    click('[name="add"]');
+    const second = '.display[data-display="display-2"]';
+    const input = root.querySelector<HTMLInputElement>(`${second} [name="fullScreen"]`) as HTMLInputElement;
+    input.checked = true;
+    input.dispatchEvent(new (root.ownerDocument.defaultView as unknown as typeof globalThis).Event("change", { bubbles: true }));
+    expect(sent.at(-1)).toEqual({ type: "system", value: { type: "fullScreenChanged", value: { display: "display-2", on: true } } });
+    root
+      .querySelector(`${second} [name="remove"]`)
+      ?.dispatchEvent(new (root.ownerDocument.defaultView as unknown as typeof globalThis).Event("click", { bubbles: true }));
+    drain();
+    controls.sync();
+    expect(sent.map((e) => e.type)).toEqual(["displaysChanged", "appearanceChanged"]);
+  });
+
+  it("re-sends only the full screens still on", () => {
+    const { controls, sent, toggle, drain } = setup();
+    toggle('[name="fullScreen"]');
+    toggle('[name="fullScreen"]', false);
+    drain();
+    controls.sync();
+    expect(sent.map((e) => e.type)).toEqual(["displaysChanged", "appearanceChanged"]);
+  });
+
+  it("toggles full screen per display and presses the hotkey on a display", () => {
+    const { sent, toggle, click } = setup();
+    toggle('[name="fullScreen"]');
+    toggle('[name="fullScreen"]', false);
+    click('[name="hotkey"]');
+    expect(sent).toEqual([
+      { type: "system", value: { type: "fullScreenChanged", value: { display: "display-1", on: true } } },
+      { type: "system", value: { type: "fullScreenChanged", value: { display: "display-1", on: false } } },
+      { type: "hotkey", value: { display: "display-1" } },
+    ]);
+  });
+
+  it("puts the Mac to sleep and wakes it", () => {
+    const { sent, click, one } = setup();
+    const button = one<HTMLButtonElement>('[name="sleep"]');
+    expect(button.textContent).toBe("Sleep");
+    click('[name="sleep"]');
+    expect(button.textContent).toBe("Wake");
+    click('[name="sleep"]');
+    expect(button.textContent).toBe("Sleep");
+    expect(sent).toEqual([
+      { type: "system", value: { type: "willSleep" } },
+      { type: "system", value: { type: "didWake" } },
+    ]);
+  });
+
+  it("sends appearance changes: Reduce Motion and right-to-left", () => {
+    const { sent, views, toggle } = setup();
+    toggle('[name="reduceMotion"]');
+    toggle('[name="rightToLeft"]');
+    expect(sent).toEqual([
+      { type: "appearanceChanged", value: { reduceMotion: true, increaseContrast: false, locale: "fr-CA", rightToLeft: false } },
+      { type: "appearanceChanged", value: { reduceMotion: true, increaseContrast: false, locale: "fr-CA", rightToLeft: true } },
+    ]);
+    expect(views.at(-1)?.rightToLeft).toBe(true);
+  });
+
+  it("sends panel focus", () => {
+    const { sent, toggle } = setup();
+    toggle('[name="focus"]');
+    toggle('[name="focus"]', false);
+    expect(sent).toEqual([
+      { type: "focus", value: true },
+      { type: "focus", value: false },
+    ]);
+  });
+
+  it("keeps the wallpaper and slow motion to the page, telling the core nothing", () => {
+    const { sent, views, toggle, choose, controls } = setup();
+    expect(controls.view).toMatchObject({ wallpaper: "dark", slowMotion: 1, rightToLeft: false });
+    choose('[name="wallpaper"]', "light");
+    expect(views.at(-1)?.wallpaper).toBe("light");
+    toggle('[name="slowMotion"]');
+    expect(views.at(-1)?.slowMotion).toBe(SLOW_MOTION);
+    toggle('[name="slowMotion"]', false);
+    expect(views.at(-1)?.slowMotion).toBe(1);
+    expect(sent).toEqual([]);
+  });
+});

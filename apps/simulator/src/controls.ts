@@ -1,0 +1,184 @@
+import { layout, PRESETS, type PresetId, type SimulatedDisplay } from "./displays.ts";
+import type { DisplayInfo, HostEvent } from "./protocol.ts";
+
+/** What the controls need from outside: where host events go, and the browser's locale. */
+export interface ControlsPorts {
+  send(event: HostEvent): void;
+  locale: string;
+}
+
+/** What the controls tell the page: the displays to draw and the settings only the page uses. */
+export interface ControlsView {
+  displays: DisplayInfo[];
+  rightToLeft: boolean;
+  wallpaper: "dark" | "light";
+  /** How many times slower animations run; 1 is real time. */
+  slowMotion: number;
+}
+
+/** Slow motion's factor, as in the iOS Simulator. */
+export const SLOW_MOTION = 10;
+
+/**
+ * The simulator's controls (spec §16): display presets and several displays, full screen and the hotkey per display,
+ * sleep and wake, panel focus, Reduce Motion, right-to-left layout, the wallpaper and slow motion. Each change goes
+ * to the core as the host event a Mac would send; `sync` sends the whole setup to a core that may have restarted.
+ */
+export class Controls {
+  private readonly root: HTMLElement;
+  private readonly ports: ControlsPorts;
+  private readonly changed: (view: ControlsView) => void;
+  private readonly list: HTMLElement;
+  private screens: SimulatedDisplay[] = [{ id: "display-1", preset: "pro14" }];
+  private added = 1;
+  private readonly fullScreen = new Set<string>();
+  private settings = { reduceMotion: false, rightToLeft: false, focused: false, asleep: false };
+  view: ControlsView;
+
+  constructor(root: HTMLElement, ports: ControlsPorts, changed: (view: ControlsView) => void) {
+    this.root = root;
+    this.ports = ports;
+    this.changed = changed;
+    this.view = { displays: layout(this.screens), rightToLeft: false, wallpaper: "dark", slowMotion: 1 };
+    root.classList.add("controls");
+    this.list = this.element("div", "displays");
+    const add = this.button("add", "Add display", () => {
+      this.screens = [...this.screens, { id: `display-${++this.added}`, preset: "hd1x" }];
+      this.displaysChanged();
+      this.drawDisplays();
+    });
+    const sleep = this.button("sleep", "Sleep", () => {
+      this.settings.asleep = !this.settings.asleep;
+      sleep.textContent = this.settings.asleep ? "Wake" : "Sleep";
+      this.ports.send({ type: "system", value: { type: this.settings.asleep ? "willSleep" : "didWake" } });
+    });
+    const wallpaper = this.element("select");
+    wallpaper.setAttribute("name", "wallpaper");
+    wallpaper.append(this.option("dark", "Dark"), this.option("light", "Light"));
+    wallpaper.addEventListener("change", () => {
+      this.update({ wallpaper: (wallpaper as HTMLSelectElement).value as ControlsView["wallpaper"] });
+    });
+    root.append(
+      this.list,
+      add,
+      this.checkbox("reduceMotion", "Reduce Motion", (on) => {
+        this.settings.reduceMotion = on;
+        this.ports.send(this.appearance());
+      }),
+      this.checkbox("rightToLeft", "Right to left", (on) => {
+        this.settings.rightToLeft = on;
+        this.ports.send(this.appearance());
+        this.update({ rightToLeft: on });
+      }),
+      this.checkbox("focus", "Panel focused", (on) => {
+        this.settings.focused = on;
+        this.ports.send({ type: "focus", value: on });
+      }),
+      this.checkbox("slowMotion", "Slow motion", (on) => this.update({ slowMotion: on ? SLOW_MOTION : 1 })),
+      this.labelled("Wallpaper ", wallpaper),
+      sleep,
+    );
+    this.drawDisplays();
+  }
+
+  /** Sends the whole setup, so a core that restarted sees the displays and settings the page shows. */
+  sync() {
+    this.ports.send({ type: "displaysChanged", value: this.view.displays });
+    this.ports.send(this.appearance());
+    for (const display of this.fullScreen) this.ports.send(fullScreen(display, true));
+    if (this.settings.asleep) this.ports.send({ type: "system", value: { type: "willSleep" } });
+    if (this.settings.focused) this.ports.send({ type: "focus", value: true });
+  }
+
+  private appearance(): HostEvent {
+    const { reduceMotion, rightToLeft } = this.settings;
+    return { type: "appearanceChanged", value: { reduceMotion, increaseContrast: false, locale: this.ports.locale, rightToLeft } };
+  }
+
+  private update(change: Partial<ControlsView>) {
+    this.view = { ...this.view, ...change };
+    this.changed(this.view);
+  }
+
+  private displaysChanged() {
+    const displays = layout(this.screens);
+    this.ports.send({ type: "displaysChanged", value: displays });
+    this.update({ displays });
+  }
+
+  /** A row per display: its preset, full screen, the hotkey on it, and removing it (not the last one). */
+  private drawDisplays() {
+    const rows = this.screens.map((screen) => {
+      const row = this.element("div", "display");
+      row.dataset.display = screen.id;
+      const preset = this.element("select") as HTMLSelectElement;
+      preset.setAttribute("name", "preset");
+      for (const [id, { name }] of Object.entries(PRESETS)) preset.append(this.option(id, name));
+      preset.value = screen.preset;
+      preset.addEventListener("change", () => {
+        this.screens = this.screens.map((s) => (s.id === screen.id ? { ...s, preset: preset.value as PresetId } : s));
+        this.displaysChanged();
+      });
+      const remove = this.button("remove", "Remove", () => {
+        this.screens = this.screens.filter((s) => s.id !== screen.id);
+        this.fullScreen.delete(screen.id);
+        this.displaysChanged();
+        this.drawDisplays();
+      });
+      (remove as HTMLButtonElement).disabled = this.screens.length === 1;
+      row.append(
+        preset,
+        this.checkbox("fullScreen", "Full screen", (on) => {
+          if (on) this.fullScreen.add(screen.id);
+          else this.fullScreen.delete(screen.id);
+          this.ports.send(fullScreen(screen.id, on));
+        }),
+        this.button("hotkey", "Hotkey", () => this.ports.send({ type: "hotkey", value: { display: screen.id } })),
+        remove,
+      );
+      return row;
+    });
+    this.list.replaceChildren(...rows);
+  }
+
+  private element(tag: string, className?: string): HTMLElement {
+    const element = this.root.ownerDocument.createElement(tag);
+    if (className) element.className = className;
+    return element;
+  }
+
+  private option(value: string, label: string): HTMLElement {
+    const option = this.element("option") as HTMLOptionElement;
+    option.value = value;
+    option.textContent = label;
+    return option;
+  }
+
+  private button(name: string, label: string, press: () => void): HTMLElement {
+    const button = this.element("button");
+    button.setAttribute("type", "button");
+    button.setAttribute("name", name);
+    button.textContent = label;
+    button.addEventListener("click", press);
+    return button;
+  }
+
+  private checkbox(name: string, label: string, change: (on: boolean) => void): HTMLElement {
+    const input = this.element("input") as HTMLInputElement;
+    input.type = "checkbox";
+    input.name = name;
+    input.addEventListener("change", () => change(input.checked));
+    return this.labelled("", input, label);
+  }
+
+  private labelled(before: string, control: HTMLElement, after = ""): HTMLElement {
+    const label = this.element("label");
+    label.append(before, control, after);
+    return label;
+  }
+}
+
+const fullScreen = (display: string, on: boolean): HostEvent => ({
+  type: "system",
+  value: { type: "fullScreenChanged", value: { display, on } },
+});

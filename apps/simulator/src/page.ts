@@ -1,7 +1,8 @@
 import type { TimerPort } from "./client.ts";
+import { Controls, type ControlsView } from "./controls.ts";
 import { Animator, type FramePort } from "./notch/animator.ts";
 import { pathOf, type Shape, shapeOf } from "./notch/shape.ts";
-import type { HostEvent, HostNotice, PermissionRequest, Slot } from "./protocol.ts";
+import type { HostEvent, HostNotice, PermissionRequest, PointerKind, Slot } from "./protocol.ts";
 import type { Locale } from "./render/format.ts";
 import { Renderer } from "./render/renderer.ts";
 import type { Connection, SimulatorState, Store } from "./store.ts";
@@ -45,10 +46,13 @@ export class Page {
   private readonly status: HTMLElement;
   private readonly prompts: HTMLElement;
   private readonly notices: HTMLElement;
+  private readonly screens: HTMLElement;
+  private readonly controls: Controls;
+  private screenOf = new Map<string, HTMLElement>();
   private readonly views = new Map<string, NotchView>();
   private readonly unsubscribe: () => void;
   /** What the prompts and notices were last drawn from; redrawn only when it changes, so buttons keep focus. */
-  private drawn: Pick<SimulatorState, "prompts" | "notices" | "opened"> | undefined;
+  private drawn: Pick<SimulatorState, "connection" | "prompts" | "notices" | "opened"> | undefined;
 
   constructor(root: HTMLElement, store: Store, ports: PagePorts) {
     this.root = root;
@@ -61,7 +65,13 @@ export class Page {
     this.prompts.className = "prompts";
     this.notices = document.createElement("ul");
     this.notices.className = "notices";
-    root.append(this.status, this.prompts, this.notices);
+    this.screens = document.createElement("div");
+    this.screens.className = "screens";
+    this.screens.addEventListener("click", () => this.clickOutside());
+    const form = document.createElement("form");
+    this.controls = new Controls(form, { send: ports.send, locale: ports.locale.locale }, (view) => this.setUp(view));
+    root.append(this.screens, this.status, this.prompts, this.notices, form);
+    this.setUp(this.controls.view);
     this.unsubscribe = store.subscribe((state) => this.draw(state));
     this.draw(store.state);
   }
@@ -74,13 +84,15 @@ export class Page {
   private draw(state: SimulatorState) {
     this.status.dataset.connection = state.connection;
     this.status.textContent = STATUS[state.connection];
+    // A new connection may be to a restarted core, which knows nothing of the simulated setup.
+    if (state.connection === "open" && this.drawn?.connection !== "open") this.controls.sync();
     const { prompts, notices, opened } = state;
     if (prompts !== this.drawn?.prompts) this.prompts.replaceChildren(...prompts.map((p) => this.prompt(p)));
     if (notices !== this.drawn?.notices || opened !== this.drawn?.opened) {
       const entries = [...notices.map((n) => this.notice(n)), ...opened.map((url) => this.openedUrl(url))];
       this.notices.replaceChildren(...entries);
     }
-    this.drawn = { prompts, notices, opened };
+    this.drawn = { connection: state.connection, prompts, notices, opened };
     for (const [display, view] of this.views) {
       if (state.notches[display]) continue;
       dispose(view);
@@ -105,6 +117,56 @@ export class Page {
         renderer.render(plugin?.trees[slot] ?? null, plugin?.revision ?? 0, plugin?.images);
       }
     }
+  }
+
+  /** Draws the simulated displays, and applies the settings only the page uses to every notch. */
+  private setUp({ displays, wallpaper }: ControlsView) {
+    this.root.dataset.wallpaper = wallpaper;
+    const document = this.root.ownerDocument;
+    this.screenOf = new Map(
+      displays.map(({ id, bounds }) => {
+        const screen = document.createElement("div");
+        screen.className = "screen";
+        screen.dataset.display = id;
+        Object.assign(screen.style, {
+          left: `${bounds.x}px`,
+          top: `${bounds.y}px`,
+          width: `${bounds.width}px`,
+          height: `${bounds.height}px`,
+        });
+        return [id, screen];
+      }),
+    );
+    this.screens.replaceChildren(...this.screenOf.values());
+    for (const view of this.views.values()) this.configure(view);
+  }
+
+  private configure(view: NotchView) {
+    const { rightToLeft, slowMotion } = this.controls.view;
+    view.animator.setSlowMotion(slowMotion);
+    for (const { renderer } of Object.values(view.slots)) renderer.setRightToLeft(rightToLeft);
+  }
+
+  /** A press off every notch: each notch drawn hears it (§15.2). */
+  private clickOutside() {
+    for (const display of Object.keys(this.store.state.notches)) this.pointer(display, { type: "clickOutside" });
+  }
+
+  private pointer(display: string, kind: PointerKind) {
+    this.ports.send({ type: "pointer", value: { display, kind } });
+  }
+
+  /** The pointer over a notch, in its display's own points (§6.1). */
+  private track(element: HTMLElement, display: string) {
+    const at = (event: MouseEvent) => {
+      const screen = this.screenOf.get(display) ?? element;
+      const { left, top } = screen.getBoundingClientRect();
+      return { x: event.clientX - left, y: event.clientY - top };
+    };
+    element.addEventListener("pointerenter", () => this.pointer(display, { type: "enter" }));
+    element.addEventListener("pointerleave", () => this.pointer(display, { type: "exit" }));
+    element.addEventListener("pointermove", (event) => this.pointer(display, { type: "move", value: at(event) }));
+    element.addEventListener("click", (event) => this.pointer(display, { type: "click", value: at(event) }));
   }
 
   /** Asks the user for a plugin's permissions (§12.3): Allow grants them all, Deny declines the install; either closes the prompt. */
@@ -171,7 +233,9 @@ export class Page {
     }
     const animator = new Animator(this.ports.frames, (shape, fadeMs) => place(element, svg, path, shape, fadeMs));
     this.root.append(element);
+    this.track(element, display);
     const view = { element, animator, slots };
+    this.configure(view);
     this.views.set(display, view);
     return view;
   }

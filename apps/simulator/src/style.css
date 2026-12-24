@@ -47,6 +47,41 @@ body {
   display: none;
 }
 
+/* The simulated displays, side by side in the global space the core lays out (§15.3). */
+#simulator[data-wallpaper="dark"] {
+  --wallpaper: linear-gradient(160deg, #1d2b4a, #0b0f1a);
+}
+
+#simulator[data-wallpaper="light"] {
+  --wallpaper: linear-gradient(160deg, #cfe3ff, #f4f7fb);
+}
+
+.screen {
+  position: absolute;
+  background: var(--wallpaper);
+  outline: 1px solid #3a3a3c;
+}
+
+.controls {
+  position: fixed;
+  bottom: 48px;
+  left: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px;
+  border-radius: 10px;
+  background: #2c2c2e;
+  color: var(--notcho-primary);
+  font-size: 13px;
+}
+
+.controls .display {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
 /* The notch stays dark whatever the wallpaper. */
 .notch {
   position: absolute;
