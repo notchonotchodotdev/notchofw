@@ -182,7 +182,7 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
-      # Also fails if core event → host frame is over its p99 budget (spec §20).
+      # Also fails if core event → host frame or frame to frame is over its budget (spec §20).
       - name: Benchmark this pull request against the base
         run: cargo bench --workspace --no-fail-fast --bench '*' -- --baseline-lenient main
 

@@ -3,7 +3,9 @@
 //! calls. The plugin is `examples/hello-notch`, built here with the SDK (`bun install` first): each
 //! press of its button toggles a store and `notch.setActive`, and the SDK re-renders after a 0 ms
 //! timer. A sample is from `Core::send` of the `uiEvent` to the presenter's `render` of the new
-//! tree. Exits 1 when the p99 is over the budget; spec §20 says why the gate is here.
+//! tree. A second run sends each press as soon as the last frame arrives and times frame to frame,
+//! which the 60 fps limit (§10.2) paces. Exits 1 when either is over its budget; spec §20 says why
+//! the gates are here and how wide they are.
 
 #[cfg(loom)]
 fn main() {}
@@ -37,6 +39,11 @@ mod bench {
     const SAMPLES: usize = 1000;
     /// From one frame to the next press: past the 60 fps limit's interval, so no frame waits.
     const PACE: Duration = FRAME_INTERVAL.saturating_add(Duration::from_millis(1));
+    /// Frame to frame, back to back: the 60 fps interval with a 5 % margin (spec §20).
+    const MEDIAN_INTERVAL: Duration = Duration::from_micros(17_500);
+    /// Frame to frame, back to back: one in a hundred may be late by a shared runner's noise, but
+    /// not by a whole frame (a missed slot is 33 ms).
+    const INTERVAL_P99: Duration = Duration::from_millis(25);
     const DISPLAY: &str = "37D8832A-2D66-02CA-B9F7-8F30A301B230";
 
     /// Every port; the presenter hands each render frame on with the time it arrived.
@@ -168,36 +175,70 @@ mod bench {
         ] {
             send(json!({ "type": "pointer", "value": { "display": DISPLAY, "kind": kind } }));
         }
-        let (mut last, mut shown) = next(&frames, "");
-
-        let mut samples: Vec<Duration> = (0..WARM_UP + SAMPLES)
-            .map(|_| {
-                let (revision, handler, label) = shown.clone();
-                let value = json!({ "revision": revision, "handler": handler, "value": null });
-                // Spaced as a person presses, so the 60 fps frame limit (§10.2) holds none back.
-                thread::sleep((last + PACE).saturating_duration_since(Instant::now()));
-                let sent = Instant::now();
-                send(json!({ "type": "uiEvent", "value": value }));
-                let (at, button) = next(&frames, &label);
-                shown = button;
-                last = at;
-                at - sent
-            })
-            .skip(WARM_UP)
-            .collect();
-        samples.sort_unstable();
-        let p99 = percentile(&samples, 99);
-        println!(
-            "core_event_to_frame ({SAMPLES} presses): p50 {:?}, p90 {:?}, p99 {p99:?}, max {:?} (budget: p99 < {BUDGET:?})",
-            percentile(&samples, 50),
-            percentile(&samples, 90),
-            samples[SAMPLES - 1],
+        let mut shown = next(&frames, "");
+        let paced = presses(&send, &frames, &mut shown, true);
+        // Back to back, as an animation's frames come: each waits for its slot of the 60 fps limit.
+        let unpaced = presses(&send, &frames, &mut shown, false);
+        let paced_ok = report("core_event_to_frame", paced, &[(99, BUDGET)]);
+        let unpaced_ok = report(
+            "frame_to_frame",
+            unpaced,
+            &[(50, MEDIAN_INTERVAL), (99, INTERVAL_P99)],
         );
-        if p99 < BUDGET {
+        if paced_ok && unpaced_ok {
             ExitCode::SUCCESS
         } else {
-            eprintln!("core_event_to_frame: the p99 is over the spec §20 budget");
             ExitCode::FAILURE
         }
+    }
+
+    /// Times [`SAMPLES`] presses after [`WARM_UP`] ones. Paced, from `Core::send` to the new frame,
+    /// each sent [`PACE`] after the last frame; unpaced, from frame to frame, each sent as soon as
+    /// the last frame arrived.
+    fn presses(
+        send: &dyn Fn(Json),
+        frames: &Receiver<(Instant, Json)>,
+        shown: &mut (Instant, (u64, String, String)),
+        paced: bool,
+    ) -> Vec<Duration> {
+        (0..WARM_UP + SAMPLES)
+            .map(|_| {
+                let (last, (revision, handler, label)) = shown.clone();
+                let value = json!({ "revision": revision, "handler": handler, "value": null });
+                if paced {
+                    // Spaced as a person presses, so the 60 fps frame limit (§10.2) holds none back.
+                    thread::sleep((last + PACE).saturating_duration_since(Instant::now()));
+                }
+                let sent = Instant::now();
+                send(json!({ "type": "uiEvent", "value": value }));
+                *shown = next(frames, &label);
+                shown.0 - if paced { sent } else { last }
+            })
+            .skip(WARM_UP)
+            .collect()
+    }
+
+    /// Prints the percentiles of `samples` and whether each gated percentile is under its budget.
+    fn report(name: &str, mut samples: Vec<Duration>, gates: &[(usize, Duration)]) -> bool {
+        samples.sort_unstable();
+        let budgets: Vec<_> = gates
+            .iter()
+            .map(|(p, budget)| format!("p{p} < {budget:?}"))
+            .collect();
+        println!(
+            "{name} ({SAMPLES} presses): p50 {:?}, p90 {:?}, p99 {:?}, max {:?} (budget: {})",
+            percentile(&samples, 50),
+            percentile(&samples, 90),
+            percentile(&samples, 99),
+            samples[SAMPLES - 1],
+            budgets.join(", "),
+        );
+        gates.iter().fold(true, |ok, &(p, budget)| {
+            let under = percentile(&samples, p) < budget;
+            if !under {
+                eprintln!("{name}: the p{p} is over its spec §20 budget");
+            }
+            ok && under
+        })
     }
 }
