@@ -606,6 +606,32 @@ fn errors_past_one_a_second_are_counted_into_the_next_notice() {
 }
 
 #[test]
+fn refused_frames_share_the_error_notice_rate() {
+    let mut rig = Rig::new([]);
+    rig.start(plain());
+    let refuse = |rig: &mut Rig| {
+        let effects = rig.send(Outbound::Render(json!({ "revision": "x" })));
+        notices(&effects)
+            .into_iter()
+            .map(|n| n.message)
+            .collect::<Vec<_>>()
+    };
+    let first = refuse(&mut rig);
+    assert!(first[0].starts_with(&format!("{PLUGIN} rendered a frame that was refused: ")));
+    assert!(
+        throw(&mut rig, "a").is_empty(),
+        "a throw in the same second is held"
+    );
+    assert!(refuse(&mut rig).is_empty(), "so is a second refused frame");
+    rig.clock.advance(Duration::from_secs(1));
+    let next = refuse(&mut rig);
+    assert!(
+        next[0].ends_with(" (and 2 more errors since the last notice)"),
+        "{next:?}"
+    );
+}
+
+#[test]
 fn a_valid_frame_is_rendered_and_an_invalid_one_is_a_plugin_error() {
     let mut rig = Rig::new([]);
     rig.start(plain());

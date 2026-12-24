@@ -596,8 +596,16 @@ impl Lifecycle {
                 vec![Effect::Rendered(frame)]
             }
             Err(error) => {
-                let message = format!("{id} rendered a frame that was refused: {error}");
-                vec![notice(Severity::Error, id, message)]
+                let now = self.clock.monotonic();
+                let plugin = self
+                    .plugins
+                    .get_mut(id)
+                    .expect("only a started plugin renders");
+                let text = plugin.errors.notice(now, &error.to_string());
+                text.map_or_else(Vec::new, |text| {
+                    let message = format!("{id} rendered a frame that was refused: {text}");
+                    vec![notice(Severity::Error, id, message)]
+                })
             }
         }
     }
@@ -708,8 +716,11 @@ const NOTICE_INTERVAL: Duration = Duration::from_secs(1);
 /// The longest error text a notice carries, as the sandbox's console cuts lines.
 const MAX_ERROR: usize = 8 * 1024;
 
-/// A plugin's error notices, kept few and short: a plugin throwing 20 MB 20 times a second
-/// mustn't flood the host.
+/// A plugin's error notices (failed jobs and refused frames), kept few and short: a plugin
+/// throwing 20 MB 20 times a second mustn't flood the host.
+// shortcut: the held count misses throws the inbox dropped past its queue cap, and is reported
+// only with the plugin's next error, never once a burst ends; upgrade (count drops in the inbox,
+// a flush timer here) if users read the count as exact.
 #[derive(Default)]
 struct Errors {
     last: Option<Duration>,

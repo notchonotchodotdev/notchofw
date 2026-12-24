@@ -1,4 +1,3 @@
-import sdkPackage from "../package.json" with { type: "json" };
 import { hostChanged, notch } from "./apis.ts";
 import type { Child } from "./element.ts";
 import { HandlerTable } from "./handlers.ts";
@@ -21,8 +20,11 @@ import { BRIDGE_ABI } from "./protocol.ts";
 import { Root } from "./reconciler.ts";
 import { batch, type Defer } from "./scheduler.ts";
 
-/** This SDK's version, as `PluginContext.sdkVersion` reports it. */
-export const SDK_VERSION: string = sdkPackage.version;
+/**
+ * This SDK's version, as `PluginContext.sdkVersion` reports it. A literal, not an import of package.json, which every
+ * plugin would then bundle whole; a test keeps it equal to package.json's `version`.
+ */
+export const SDK_VERSION: string = "0.0.0";
 
 /** The bridge ABI this SDK speaks; `notcho build` records it as `build.abi` and the host refuses ABIs it lacks (§11.7). */
 export const ABI_VERSION = BRIDGE_ABI;
