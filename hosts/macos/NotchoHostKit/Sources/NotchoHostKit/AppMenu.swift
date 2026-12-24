@@ -2,6 +2,9 @@
 public enum CoreCommand: Sendable, Equatable {
     case enable(plugin: String)
     case disable(plugin: String)
+    case uninstall(plugin: String)
+    /// `Core.grant`: the whole granted set, by manifest names.
+    case grant(plugin: String, permissions: [String])
     /// `Core.setSetting`: `value` is JSON as the settings file stores it.
     case setSetting(key: String, value: String)
 }

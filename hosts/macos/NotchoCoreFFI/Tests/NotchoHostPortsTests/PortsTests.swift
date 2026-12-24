@@ -314,6 +314,21 @@ private let update = PermissionPrompt(
     #expect(log.lines == ["error settings that don't parse dropped: {"])
 }
 
+@MainActor
+@Test func thePluginsPortShowsTheListOnTheMainActorAndLogsMalformedOnes() async throws {
+    let log = FakeLog()
+    let model = PluginsSettingsModel { _ in }
+    let port = PluginsPort(log: log, model: model)
+    let list = #"[{"id":"dev.a","name":"A","version":"1.0.0","enabled":true,"requested":[],"granted":[],"error":null}]"#
+    await fromTheCore {
+        port.pluginsChanged(plugins: "{")
+        port.pluginsChanged(plugins: list)
+    }
+    try await eventually { model.plugins != nil }
+    #expect(model.plugins?.map(\.id) == ["dev.a"])
+    #expect(log.lines == ["error plugin list that doesn't parse dropped: {"])
+}
+
 @Test(arguments: [
     (LogLevel.debug, OSLogType.debug), (.info, .info), (.warn, .default), (.error, .error),
 ])
@@ -340,6 +355,7 @@ private func display() -> String {
     let link = CoreLink()
     var frames: [Frame] = []
     var hidden: Bool?
+    let installed = PluginsSettingsModel { _ in }
     weak var held: Core?
     do {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("notcho ports \(UUID().uuidString)").path
@@ -350,11 +366,11 @@ private func display() -> String {
             urls: UrlOpenerPort(opener: system), prompter: PrompterPort(core: link, sheets: system),
             notifier: NotifierPort(center: system), logger: SystemLog(),
             settings: SettingsPort(log: FakeLog(), applier: HostSettingsApplier(hotkey: { _ in }, hidesFromSharing: { hidden = $0 })),
-            plugins: PluginsPort())
+            plugins: PluginsPort(log: FakeLog(), model: installed))
         held = core
         link.connect(core)
         try core.send(event: #"{"type":"displaysChanged","value":[\#(display())]}"#)
-        try await eventually { !frames.isEmpty && hidden == false }
+        try await eventually { !frames.isEmpty && hidden == false && installed.plugins == [] }
     }
     try await eventually { held == nil }
 }

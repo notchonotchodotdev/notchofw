@@ -9,11 +9,15 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private let run: (CoreCommand) -> Void
     private let install: (URL) -> Void
     private let openSettings: () -> Void
+    private let plugins: PluginsSettingsModel
     /// The latest settings the core reported.
     var settings: HostSettings?
 
-    init(run: @escaping (CoreCommand) -> Void, install: @escaping (URL) -> Void, openSettings: @escaping () -> Void) {
-        (self.run, self.install, self.openSettings) = (run, install, openSettings)
+    init(
+        run: @escaping (CoreCommand) -> Void, install: @escaping (URL) -> Void, openSettings: @escaping () -> Void,
+        plugins: PluginsSettingsModel
+    ) {
+        (self.run, self.install, self.openSettings, self.plugins) = (run, install, openSettings, plugins)
         super.init()
         item.button?.image = NSImage(systemSymbolName: "capsule.fill", accessibilityDescription: "Notcho")
         let menu = NSMenu()
@@ -22,8 +26,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        // shortcut: the core has no read API for the installed plugins yet, so their toggles are left out.
-        menu.items = AppMenu.items(plugins: nil, developerMode: settings?.developerConnection ?? false).map(menuItem)
+        menu.items = AppMenu.items(plugins: plugins.menuPlugins, developerMode: settings?.developerConnection ?? false).map(menuItem)
     }
 
     private func menuItem(_ entry: AppMenuItem) -> NSMenuItem {
@@ -67,6 +70,8 @@ extension Core {
         switch command {
         case .enable(let plugin): try enable(plugin: plugin)
         case .disable(let plugin): try disable(plugin: plugin)
+        case .uninstall(let plugin): try uninstall(plugin: plugin)
+        case .grant(let plugin, let permissions): try grant(plugin: plugin, permissions: permissions)
         case .setSetting(let key, let value): try setSetting(key: key, value: value)
         }
     }

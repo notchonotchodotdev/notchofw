@@ -22,6 +22,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var hotkeys: Hotkeys?
     private var menu: StatusMenu?
     private var settingsWindow: SettingsWindow?
+    /// Runs the app shell's commands once the core is built.
+    private var runCommand: (@MainActor (CoreCommand) -> Void)?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -71,6 +73,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                     }),
                 textFieldFocused: { keyboard.textField(focused: $0, display: display) })
         }
+        let plugins = PluginsSettingsModel { [weak self] in self?.runCommand?($0) }
         let core = try Core(
             config: CoreConfig(dataDir: try dataDir(), hostVersion: hostVersion, display: json(first)),
             presenter: PresenterPort(log: log, images: images) {
@@ -84,9 +87,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             notifier: NotifierPort(center: UserNotices()),
             logger: log,
             settings: SettingsPort(log: log, applier: settings),
-            plugins: PluginsPort())
+            plugins: PluginsPort(log: log, model: plugins))
         link.connect(core)
-        makeShell(core: core, settings: settings, hotkeys: hotkeys)
+        makeShell(core: core, settings: settings, plugins: plugins, hotkeys: hotkeys)
         observeAppearance { link.send($0) }
         let system = SystemMonitor(readings: SystemReader(), ownPID: getpid()) { link.send($0) }
         observeSystem(system, panels: panels, mouse: mouse)
@@ -97,7 +100,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// The menu bar item and the Settings window; a command the core refuses is told to the user.
-    private func makeShell(core: Core, settings: HostSettingsApplier, hotkeys: Hotkeys) {
+    private func makeShell(core: Core, settings: HostSettingsApplier, plugins: PluginsSettingsModel, hotkeys: Hotkeys) {
         let failed: @MainActor (any Error) -> Void = { error in
             UserNotices().post(NoticeText(level: .error, plugin: nil, message: "\(error)"))
         }
@@ -105,13 +108,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             do { try core.run(command) } catch { failed(error) }
         }
         let general = GeneralSettingsModel(login: LoginItems(), conflict: { hotkeys.conflict($0) }, run: run)
-        let window = SettingsWindow(general: general)
+        runCommand = run
+        let window = SettingsWindow(general: general, plugins: plugins)
         let menu = StatusMenu(
             run: run,
             install: { url in
                 do { try core.install(path: url.path) } catch { failed(error) }
             },
-            openSettings: { window.show() })
+            openSettings: { window.show() }, plugins: plugins)
         settings.reported = { [weak menu] in
             menu?.settings = $0
             general.settings = $0

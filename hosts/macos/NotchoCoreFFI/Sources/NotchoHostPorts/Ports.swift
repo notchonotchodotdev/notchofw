@@ -144,10 +144,21 @@ public final class SettingsPort: SettingsObserver, Sendable {
     }
 }
 
-/// The installed plugins, for the menu bar's toggles and Settings → Plugins.
-/// shortcut: ignores them until the app shell lists them, NOT-146.
+/// The installed plugins, for the menu bar's toggles and Settings → Plugins, shown on the main
+/// actor by `PluginsSettingsModel`. A list that doesn't parse is logged and dropped.
 public final class PluginsPort: PluginsObserver, Sendable {
-    public init() {}
+    private let model: PluginsSettingsModel
+    private let log: any LogPort
 
-    public func pluginsChanged(plugins _: String) {}
+    public init(log: any LogPort, model: PluginsSettingsModel) {
+        self.model = model
+        self.log = log
+    }
+
+    public func pluginsChanged(plugins: String) {
+        guard let parsed = InstalledPlugin.list(json: plugins) else {
+            return log.log(level: .error, plugin: nil, message: "plugin list that doesn't parse dropped: \(plugins)")
+        }
+        onMain { [model] in model.plugins = parsed }
+    }
 }

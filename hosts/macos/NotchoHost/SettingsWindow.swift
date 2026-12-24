@@ -21,15 +21,20 @@ final class LoginItems: LoginItem {
 /// The Settings window (spec §15.6).
 final class SettingsWindow {
     private let general: GeneralSettingsModel
+    private let plugins: PluginsSettingsModel
     private lazy var window: NSWindow = {
-        let window = NSWindow(contentViewController: NSHostingController(rootView: GeneralSettingsView(model: general)))
+        let tabs = TabView {
+            GeneralSettingsView(model: general).tabItem { Label("General", systemImage: "gearshape") }
+            PluginsSettingsView(model: plugins).tabItem { Label("Plugins", systemImage: "puzzlepiece.extension") }
+        }
+        let window = NSWindow(contentViewController: NSHostingController(rootView: tabs))
         window.title = "Notcho Settings"
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
         return window
     }()
 
-    init(general: GeneralSettingsModel) { self.general = general }
+    init(general: GeneralSettingsModel, plugins: PluginsSettingsModel) { (self.general, self.plugins) = (general, plugins) }
 
     func show() {
         general.refreshLogin()
@@ -78,6 +83,68 @@ struct GeneralSettingsView: View {
         case .all: "All displays"
         case .id(let id): NSScreen.screens.first { Screen($0)?.id == id }?.localizedName ?? "Disconnected display"
         }
+    }
+}
+
+/// Settings → Plugins: raw SwiftUI, every decision in `PluginsSettingsModel`.
+struct PluginsSettingsView: View {
+    let model: PluginsSettingsModel
+
+    var body: some View {
+        Group {
+            if let plugins = model.plugins, !plugins.isEmpty {
+                List {
+                    ForEach(plugins) { PluginRow(plugin: $0, model: model) }
+                        .onMove(perform: model.move)
+                }
+            } else {
+                Text(model.plugins == nil ? "Loading plugins…" : "No plugins installed").foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+        .frame(width: 460, height: 420)
+        .confirmationDialog(
+            "Uninstall \(model.uninstalling?.name ?? "")?",
+            isPresented: Binding(get: { model.uninstalling != nil }, set: { if !$0 { model.cancelUninstall() } })
+        ) {
+            Button("Uninstall", role: .destructive, action: model.confirmUninstall)
+        } message: {
+            Text("Its code, its stored data and its permissions are removed.")
+        }
+    }
+}
+
+/// One installed plugin: its toggle, permissions, last error and uninstall button.
+struct PluginRow: View {
+    let plugin: InstalledPlugin
+    let model: PluginsSettingsModel
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            HStack {
+                Toggle(isOn: Binding(get: { plugin.enabled }, set: { model.setEnabled($0, plugin: plugin.id) })) {
+                    Text(plugin.name).font(.headline)
+                    Text("\(plugin.id) \(plugin.version)").font(.caption).foregroundStyle(.secondary)
+                }
+                Spacer()
+                Button("Uninstall…") { model.askToUninstall(plugin) }
+            }
+            ForEach(plugin.requested, id: \.self) { permission in
+                Toggle(
+                    permission,
+                    isOn: Binding(
+                        get: { plugin.isGranted(permission) }, set: { model.setPermission(permission, granted: $0, plugin: plugin) })
+                )
+                .toggleStyle(.checkbox).padding(.leading, 16)
+            }
+            if let error = plugin.error {
+                HStack {
+                    Text(error).foregroundStyle(.red).font(.caption)
+                    Button("Re-enable") { model.setEnabled(true, plugin: plugin.id) }
+                }
+            }
+        }
+        .padding(.vertical, 4)
     }
 }
 

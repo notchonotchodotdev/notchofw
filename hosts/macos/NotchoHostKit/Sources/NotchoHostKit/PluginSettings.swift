@@ -1,0 +1,86 @@
+import Foundation
+import Observation
+
+/// One installed plugin as the core reports it (spec §14.1, `PluginsObserver`).
+public struct InstalledPlugin: Sendable, Equatable, Identifiable, Decodable {
+    public let id: String
+    public let name: String
+    public let version: String
+    public let enabled: Bool
+    /// Permissions by their manifest names.
+    public let requested: [String]
+    public let granted: [String]
+    /// Why crashes or code that couldn't start disabled it.
+    public let error: String?
+
+    public init(
+        id: String, name: String, version: String, enabled: Bool, requested: [String], granted: [String], error: String?
+    ) {
+        (self.id, self.name, self.version, self.enabled) = (id, name, version, enabled)
+        (self.requested, self.granted, self.error) = (requested, granted, error)
+    }
+
+    /// The core's JSON array, highest priority first; `nil` when it doesn't parse.
+    public static func list(json: String) -> [InstalledPlugin]? {
+        try? JSONDecoder().decode([InstalledPlugin].self, from: Data(json.utf8))
+    }
+
+    public func isGranted(_ permission: String) -> Bool { granted.contains(permission) }
+}
+
+/// Settings → Plugins (spec §15.6): the installed plugins in priority order; each change goes to
+/// the core, which reports the list again.
+@MainActor
+@Observable
+public final class PluginsSettingsModel {
+    /// The list the core reported last; `nil` until it reports one.
+    public var plugins: [InstalledPlugin]? {
+        didSet {
+            if let asked = uninstalling, plugins?.contains(where: { $0.id == asked.id }) != true { uninstalling = nil }
+        }
+    }
+    /// The plugin whose uninstall waits for the user's confirmation.
+    public private(set) var uninstalling: InstalledPlugin?
+
+    @ObservationIgnored private let run: @MainActor (CoreCommand) -> Void
+
+    /// `run` sends a change to the core.
+    public init(run: @escaping @MainActor (CoreCommand) -> Void) { self.run = run }
+
+    /// The menu bar item's toggles.
+    public var menuPlugins: [MenuPlugin]? {
+        plugins?.map { MenuPlugin(id: $0.id, name: $0.name, enabled: $0.enabled) }
+    }
+
+    /// Re-enable after an error is enabling too.
+    public func setEnabled(_ on: Bool, plugin: String) { run(on ? .enable(plugin: plugin) : .disable(plugin: plugin)) }
+
+    /// A drag in the list: shown at once and sent as the whole `priorityOrder`.
+    public func move(from source: IndexSet, to destination: Int) {
+        guard let plugins else { return }
+        // SwiftUI's `onMove` offsets: `destination` counts the moved rows too.
+        var reordered = plugins.indices.filter { !source.contains($0) }.map { plugins[$0] }
+        reordered.insert(contentsOf: source.map { plugins[$0] }, at: destination - source.count(in: 0..<destination))
+        guard reordered != plugins else { return }
+        self.plugins = reordered
+        // An array of strings encodes: it can't fail.
+        let order = String(decoding: try! JSONEncoder().encode(reordered.map(\.id)), as: UTF8.self)
+        run(.setSetting(key: "priorityOrder", value: order))
+    }
+
+    /// Grants the requested permissions ticked after this change, in the requested order.
+    public func setPermission(_ permission: String, granted on: Bool, plugin: InstalledPlugin) {
+        let granted = plugin.requested.filter { $0 == permission ? on : plugin.isGranted($0) }
+        run(.grant(plugin: plugin.id, permissions: granted))
+    }
+
+    public func askToUninstall(_ plugin: InstalledPlugin) { uninstalling = plugin }
+
+    public func confirmUninstall() {
+        guard let plugin = uninstalling else { return }
+        uninstalling = nil
+        run(.uninstall(plugin: plugin.id))
+    }
+
+    public func cancelUninstall() { uninstalling = nil }
+}
