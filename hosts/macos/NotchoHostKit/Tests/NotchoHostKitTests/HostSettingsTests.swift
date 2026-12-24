@@ -11,6 +11,23 @@ private func reported(hotkey: String = #"{"key":"k","modifiers":["command"]}"#, 
     let settings = try #require(HostSettings(json: reported()))
     #expect(settings.hotkey == Hotkey(setting: #"{"key":"K","modifiers":["command"]}"#))
     #expect(settings.hidesFromSharing)
+    #expect(!settings.developerConnection)
+}
+
+@Test func theDeveloperConnectionIsRead() throws {
+    #expect(try #require(HostSettings(json: #"{"developerConnection":true}"#)).developerConnection)
+}
+
+@MainActor
+@Test func everyReportedSettingsObjectReachesTheListener() throws {
+    let applier = HostSettingsApplier(hotkey: { _ in }, hidesFromSharing: { _ in })
+    var heard: [HostSettings] = []
+    let settings = try #require(HostSettings(json: "{}"))
+    applier.apply(settings)
+    applier.reported = { heard.append($0) }
+    applier.apply(settings)
+    applier.apply(settings)
+    #expect(heard == [settings, settings])
 }
 
 @Test func aClearedOrMissingHotkeyAndAMissingSharingSettingReadAsNone() throws {
@@ -21,7 +38,7 @@ private func reported(hotkey: String = #"{"key":"k","modifiers":["command"]}"#, 
     #expect(missing == cleared)
 }
 
-@Test(arguments: ["", "[]", "{", reported(hotkey: #"{"key":"K"}"#), reported(sharing: "1")])
+@Test(arguments: ["", "[]", "{", reported(hotkey: #"{"key":"K"}"#), reported(sharing: "1"), #"{"developerConnection":1}"#])
 func settingsThatDoNotParseAreRefused(json: String) {
     #expect(HostSettings(json: json) == nil)
 }

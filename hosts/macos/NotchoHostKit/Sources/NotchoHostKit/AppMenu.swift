@@ -1,0 +1,80 @@
+/// A change the app shell asks the core for (spec §15.6), by the core's command it maps to.
+public enum CoreCommand: Sendable, Equatable {
+    case enable(plugin: String)
+    case disable(plugin: String)
+    /// `Core.setSetting`: `value` is JSON as the settings file stores it.
+    case setSetting(key: String, value: String)
+}
+
+/// One installed plugin as the menu bar item lists it.
+public struct MenuPlugin: Sendable, Equatable {
+    public let id: String
+    public let name: String
+    public let enabled: Bool
+
+    public init(id: String, name: String, enabled: Bool) {
+        (self.id, self.name, self.enabled) = (id, name, enabled)
+    }
+}
+
+/// An item of the menu bar item's menu (spec §15.6).
+public enum AppMenuItem: Sendable, Equatable {
+    /// Enables or disables the plugin.
+    case plugin(MenuPlugin)
+    case noPlugins
+    case separator
+    case settings
+    case installPlugin
+    case developerMode(on: Bool)
+    case quit
+
+    public var title: String {
+        switch self {
+        case .plugin(let plugin): plugin.name
+        case .noPlugins: "No Plugins Installed"
+        case .separator: ""
+        case .settings: "Settings…"
+        case .installPlugin: "Install Plugin…"
+        case .developerMode: "Developer Mode"
+        case .quit: "Quit Notcho"
+        }
+    }
+
+    /// Shown with ⌘.
+    public var keyEquivalent: String {
+        switch self {
+        case .settings: ","
+        case .quit: "q"
+        default: ""
+        }
+    }
+
+    /// Shown checked.
+    public var isOn: Bool {
+        switch self {
+        case .plugin(let plugin): plugin.enabled
+        case .developerMode(let on): on
+        default: false
+        }
+    }
+
+    /// What choosing it asks the core; `nil` for the items the app shell handles itself.
+    public var command: CoreCommand? {
+        switch self {
+        case .plugin(let plugin): plugin.enabled ? .disable(plugin: plugin.id) : .enable(plugin: plugin.id)
+        case .developerMode(let on): .setSetting(key: "developerConnection", value: on ? "false" : "true")
+        default: nil
+        }
+    }
+}
+
+public enum AppMenu {
+    /// The menu: one toggle per plugin, in the order given, then the app's items. `plugins` is
+    /// `nil` while the list isn't known, which leaves the plugin section out rather than claim
+    /// there are none. A long list scrolls: AppKit scrolls a menu taller than the screen.
+    public static func items(plugins: [MenuPlugin]?, developerMode: Bool) -> [AppMenuItem] {
+        let section: [AppMenuItem]? = plugins.map { $0.isEmpty ? [.noPlugins] : $0.map(AppMenuItem.plugin) }
+        let app: [AppMenuItem] = [.settings, .installPlugin, .developerMode(on: developerMode), .separator, .quit]
+        return (section.map { $0 + [.separator] } ?? []) + app
+    }
+}

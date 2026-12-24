@@ -3,7 +3,7 @@ import NotchoCoreFFI
 import NotchoHostKit
 import NotchoHostPorts
 
-/// The app's entry point: a menu bar app (`LSUIElement`) with no window yet.
+/// The app's entry point: a menu bar app (`LSUIElement`).
 @main
 enum NotchoApp {
     private static let delegate = AppDelegate()
@@ -20,6 +20,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var core: Core?
     private var system: SystemMonitor?
     private var hotkeys: Hotkeys?
+    private var menu: StatusMenu?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
@@ -83,6 +84,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             logger: log,
             settings: SettingsPort(log: log, applier: settings))
         link.connect(core)
+        menu = makeMenu(core: core, settings: settings)
         observeAppearance { link.send($0) }
         let system = SystemMonitor(readings: SystemReader(), ownPID: getpid()) { link.send($0) }
         observeSystem(system, panels: panels, mouse: mouse)
@@ -90,6 +92,21 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         system.start()
         self.system = system
         return core
+    }
+
+    /// The menu bar item; a command the core refuses is told to the user.
+    private func makeMenu(core: Core, settings: HostSettingsApplier) -> StatusMenu {
+        let failed = { (error: any Error) in UserNotices().post(NoticeText(level: .error, plugin: nil, message: "\(error)")) }
+        let menu = StatusMenu(
+            run: { command in
+                do { try core.run(command) } catch { failed(error) }
+            },
+            install: { url in
+                do { try core.install(path: url.path) } catch { failed(error) }
+            },
+            openSettings: {})
+        settings.reported = { [weak menu] in menu?.settings = $0 }
+        return menu
     }
 
     func applicationWillTerminate(_ notification: Notification) {
