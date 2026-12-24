@@ -228,17 +228,27 @@ fn the_sdk_runs_in_quickjs_as_it_does_under_node() {
     // The first frame, the timer's, one per event (both states set together make one), one per
     // reply, the notch state's and the deeper tree's; then, remounted, a fresh one and its timer's.
     // A newer core's load info fields, state and call (future-host.json) add none.
-    assert_eq!(frames.len(), 10);
+    assert_eq!(frames.len(), 11);
+    // useReducer (with init) gives its state through a context provider; outside it, the default.
+    let tally = |frame: &Json| {
+        let labels = &expanded(frame)["children"][6]["children"];
+        (
+            labels[1]["props"]["value"].clone(),
+            labels[2]["props"]["value"].clone(),
+        )
+    };
+    assert_eq!(tally(frames[3]), (json!("tally 10"), json!("no provider")));
+    assert_eq!(tally(frames[4]), (json!("tally 15"), json!("no provider")));
     assert_eq!(
-        status(frames[6]),
+        status(frames[7]),
         "dev.notcho.parity macos 1.0.0 haptics true; clicks 1; a 1 b 1; ticked true; copied PermissionDeniedError true; compact"
     );
     // The deepest tree the core accepts, then about twice as deep; each level is a component and a node.
     assert_eq!(depth(&expanded(frames[0])), 32);
-    assert_eq!(depth(&expanded(frames[7])), 60);
+    assert_eq!(depth(&expanded(frames[8])), 60);
     // A remount starts the slot's state afresh; stores and the notch state outlive it.
     assert_eq!(
-        status(frames[8]),
+        status(frames[9]),
         "dev.notcho.parity macos 1.0.0 haptics true; clicks 1; a 0 b 0; ticked false; copied not yet; compact"
     );
 }

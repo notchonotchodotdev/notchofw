@@ -100,17 +100,19 @@ Types: `Element`, `Child` (anything a component may return), `FunctionComponent`
 
 The same rules as React: call hooks at the top of a component, in the same order every render. The template's Biome config checks this.
 
-| Hook                          | What it does                                                                                       |
-| ----------------------------- | -------------------------------------------------------------------------------------------------- |
-| `useState(initial)`           | State that survives re-renders. Setting the same value (`Object.is`) does nothing.                 |
-| `useEffect(effect, deps?)`    | Runs after the render when `deps` change (every render without `deps`). Return a cleanup.          |
-| `useRef(initial)`             | A `{ current }` box that survives re-renders without causing them.                                 |
-| `useMemo(compute, deps)`      | The value `compute` returns, recomputed when `deps` change.                                        |
-| `useCallback(callback, deps)` | The same function until `deps` change.                                                             |
-| `useStore(store)`             | A store's value; re-renders when it changes.                                                       |
-| `useNotchState()`             | `"hidden"`, `"compact"`, `"peek"` or `"expanded"`.                                                 |
-| `useDisplay()`                | `Display`: `{ width, height, scale, hasNotch }` of the plugin's screen.                            |
-| `usePermissions()`            | The permissions the manifest declares that the user granted. Changes when the user edits Settings. |
+| Hook                                     | What it does                                                                                                                       |
+| ---------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `useState(initial)`                      | State that survives re-renders. Setting the same value (`Object.is`) does nothing.                                                 |
+| `useEffect(effect, deps?)`               | Runs after the render when `deps` change (every render without `deps`). Return a cleanup.                                          |
+| `useRef(initial)`                        | A `{ current }` box that survives re-renders without causing them.                                                                 |
+| `useMemo(compute, deps)`                 | The value `compute` returns, recomputed when `deps` change.                                                                        |
+| `useCallback(callback, deps)`            | The same function until `deps` change.                                                                                             |
+| `useReducer(reducer, initialArg, init?)` | `[state, dispatch]`: `dispatch(action)` sets the state to `reducer(state, action)`. Starts as `init(initialArg)`, or `initialArg`. |
+| `useContext(context)`                    | The value of the nearest `context.Provider` above, else the context's default.                                                     |
+| `useStore(store)`                        | A store's value; re-renders when it changes.                                                                                       |
+| `useNotchState()`                        | `"hidden"`, `"compact"`, `"peek"` or `"expanded"`.                                                                                 |
+| `useDisplay()`                           | `Display`: `{ width, height, scale, hasNotch }` of the plugin's screen.                                                            |
+| `usePermissions()`                       | The permissions the manifest declares that the user granted. Changes when the user edits Settings.                                 |
 
 `Deps` is the type of a dependency list.
 
@@ -127,6 +129,34 @@ export function Seconds() {
     <Stack padding={16}>
       <Text>{`${seconds} s`}</Text>
     </Stack>
+  );
+}
+```
+
+### Context and reducers
+
+`createContext(defaultValue)` makes a `Context<T>`. Its `Provider` gives a `value` to every `useContext(context)` below it; the nearest provider wins, and with none above, `useContext` returns `defaultValue`. When the provider's value changes, its consumers render with the new one. Each slot has its own root, so a provider in `expanded` does not reach `compact`; share state across slots with a store.
+
+`useReducer` keeps state that actions change. `dispatch` is the same function every render, uses the latest render's reducer, does nothing when the reducer returns the same state (`Object.is`) or after unmount, and is an error while a component renders, like setting state.
+
+```tsx
+import { Button, createContext, Stack, Text, useContext, useReducer } from "@notcho/sdk";
+
+const Accent = createContext("gray");
+
+function Label() {
+  return <Text>{`accent ${useContext(Accent)}`}</Text>;
+}
+
+export function Picker() {
+  const [accent, pick] = useReducer((current: string, next: string) => next, "blue");
+  return (
+    <Accent.Provider value={accent}>
+      <Stack padding={16}>
+        <Button label="Red" onPress={() => pick("red")} />
+        <Label />
+      </Stack>
+    </Accent.Provider>
   );
 }
 ```

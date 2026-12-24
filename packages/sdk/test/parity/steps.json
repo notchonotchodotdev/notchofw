@@ -53,6 +53,12 @@
     "wait": 1
   },
   {
+    "press": "tally"
+  },
+  {
+    "wait": 1
+  },
+  {
     "press": "copy"
   },
   {

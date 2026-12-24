@@ -8,19 +8,41 @@ const changed = (before: Deps | undefined, after: Deps | undefined) =>
 
 /** State that survives re-renders. Setting it asks for a render, unless the value is the same; after unmount it does nothing. */
 export function useState<S>(initial: S | (() => S)): [S, (next: S | ((current: S) => S)) => void] {
-  const state = hookSlot("useState", (instance) => {
+  return reducerHook(
+    "useState",
+    (current: S, next: S | ((current: S) => S)) => (typeof next === "function" ? (next as (current: S) => S)(current) : next),
+    () => (typeof initial === "function" ? (initial as () => S)() : initial),
+  );
+}
+
+/**
+ * State changed by actions: `dispatch(action)` sets it to `reducer(state, action)`, using the latest render's `reducer`.
+ * It starts as `init(initialArg)` when `init` is given, else `initialArg`. `dispatch` is the same function every render;
+ * a reducer that returns the same state (`Object.is`) causes no render, and after unmount `dispatch` does nothing.
+ */
+export function useReducer<S, A>(reducer: (state: S, action: A) => S, initialArg: S): [S, (action: A) => void];
+export function useReducer<S, A, I>(reducer: (state: S, action: A) => S, initialArg: I, init: (arg: I) => S): [S, (action: A) => void];
+export function useReducer<S, A, I>(reducer: (state: S, action: A) => S, initialArg: I, init?: (arg: I) => S): [S, (action: A) => void] {
+  return reducerHook("useReducer", reducer, () => (init === undefined ? (initialArg as unknown as S) : init(initialArg)));
+}
+
+function reducerHook<S, A>(kind: string, reducer: (state: S, action: A) => S, initial: () => S): [S, (action: A) => void] {
+  const state = hookSlot(kind, (instance) => {
     const slot = {
-      value: typeof initial === "function" ? (initial as () => S)() : initial,
-      set: (next: S | ((current: S) => S)) => {
-        const value = typeof next === "function" ? (next as (current: S) => S)(slot.value) : next;
-        if (!instance.mounted || Object.is(value, slot.value)) return;
+      value: initial(),
+      reducer,
+      dispatch: (action: A) => {
+        if (!instance.mounted) return;
+        const value = slot.reducer(slot.value, action);
+        if (Object.is(value, slot.value)) return;
         slot.value = value;
         instance.root.update();
       },
     };
     return slot;
   });
-  return [state.value, state.set];
+  state.reducer = reducer;
+  return [state.value, state.dispatch];
 }
 
 /** Runs `effect` after the render when `deps` change (every render without deps), first running the cleanup function it last returned. */

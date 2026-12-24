@@ -1,18 +1,22 @@
 // The runtime-parity plugin (T-714): bundled with the SDK, it runs in QuickJS and in Node, driven by steps.json, and
 // both must send the same frames and calls. It touches each part of the runtime: load info, the first frame, events,
-// stores, batching, timers, host calls (resolved and rejected), notch state, format helpers and a deep tree.
+// stores, batching, timers, host calls (resolved and rejected), notch state, format helpers, context, useReducer and a
+// deep tree.
 import {
   Button,
   type Child,
   clipboard,
+  createContext,
   definePlugin,
   format,
   PermissionDeniedError,
   Stack,
   store,
   Text,
+  useContext,
   useEffect,
   useNotchState,
+  useReducer,
   useState,
   useStore,
 } from "@notcho/sdk";
@@ -36,6 +40,30 @@ function Level({ below }: { below: number }): Child {
   ) : (
     <Stack>
       <Level below={below - 1} />
+    </Stack>
+  );
+}
+
+const Label = createContext("no provider");
+
+function Labelled(): Child {
+  return <Text>{useContext(Label)}</Text>;
+}
+
+/** A reducer state given to its children through a provider, next to a consumer with no provider above it. */
+function Tally(): Child {
+  const [n, add] = useReducer(
+    (total: number, by: number) => total + by,
+    1,
+    (start) => start * 10,
+  );
+  return (
+    <Stack>
+      <Label.Provider value={`tally ${n}`}>
+        <Button label="tally" onPress={() => add(5)} />
+        <Labelled />
+      </Label.Provider>
+      <Labelled />
     </Stack>
   );
 }
@@ -71,6 +99,7 @@ function Expanded(): Child {
       />
       <Button label="copy" onPress={copy} />
       <Button label="deeper" onPress={() => depth.set(HEADROOM)} />
+      <Tally />
       <Level below={levels} />
     </Stack>
   );

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { Button, Stack, Text } from "../src/components.ts";
 import type { Child } from "../src/element.ts";
-import { useCallback, useEffect, useMemo, useRef, useState } from "../src/hooks.ts";
+import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from "../src/hooks.ts";
 import type { Node } from "../src/protocol.ts";
 import { Root } from "../src/reconciler.ts";
 
@@ -354,5 +354,114 @@ describe("rules of hooks", () => {
     root.render();
     state.extra = true;
     expect(() => root.render()).toThrow("A component called more hooks");
+  });
+});
+
+describe("useReducer", () => {
+  type Action = { type: "add"; by: number } | { type: "same" };
+  const counter = (n: number, action: Action) => (action.type === "add" ? n + action.by : n);
+
+  it("starts from the initial state, reduces actions, and asks for a render", () => {
+    let send: (a: Action) => void = () => {};
+    function Count() {
+      const [n, dispatch] = useReducer(counter, 1);
+      send = dispatch;
+      return <Text value={String(n)} />;
+    }
+    const onUpdate = vi.fn();
+    const root = new Root(Count, ids, onUpdate);
+    expect(text(root.render())).toBe("1");
+    send({ type: "add", by: 2 });
+    expect(onUpdate).toHaveBeenCalledTimes(1);
+    expect(text(root.render())).toBe("3");
+  });
+
+  it("starts from init(initialArg) when given init, calling it once", () => {
+    const init = vi.fn((s: string) => s.length);
+    let send: (a: Action) => void = () => {};
+    function Count() {
+      const [n, dispatch] = useReducer(counter, "abc", init);
+      send = dispatch;
+      return <Text value={String(n)} />;
+    }
+    const root = new Root(Count, ids, vi.fn());
+    expect(text(root.render())).toBe("3");
+    send({ type: "add", by: 1 });
+    expect(text(root.render())).toBe("4");
+    expect(init).toHaveBeenCalledTimes(1);
+    expect(init).toHaveBeenCalledWith("abc");
+  });
+
+  it("keeps dispatch the same function, and reduces with the latest render's reducer", () => {
+    const seen: unknown[] = [];
+    let by = 1;
+    function Count() {
+      const [n, dispatch] = useReducer((s: number, _: null) => s + by, 0);
+      seen.push(dispatch);
+      return <Button label={String(n)} onPress={() => dispatch(null)} />;
+    }
+    const root = new Root(Count, ids, vi.fn());
+    press(root.render());
+    by = 10;
+    press(root.render());
+    expect(root.render()?.props).toEqual({ label: "11" });
+    expect(new Set(seen).size).toBe(1);
+  });
+
+  it("does nothing when the reducer returns the same state", () => {
+    let send: (a: Action) => void = () => {};
+    function Count() {
+      const [n, dispatch] = useReducer(counter, 1);
+      send = dispatch;
+      return <Text value={String(n)} />;
+    }
+    const onUpdate = vi.fn();
+    new Root(Count, ids, onUpdate).render();
+    send({ type: "same" });
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it("ignores dispatch after unmount without calling the reducer", () => {
+    const reducer = vi.fn(counter);
+    let send: (a: Action) => void = () => {};
+    function Count() {
+      const [n, dispatch] = useReducer(reducer, 1);
+      send = dispatch;
+      return <Text value={String(n)} />;
+    }
+    const onUpdate = vi.fn();
+    const root = new Root(Count, ids, onUpdate);
+    root.render();
+    root.unmount();
+    send({ type: "add", by: 1 });
+    expect(reducer).not.toHaveBeenCalled();
+    expect(onUpdate).not.toHaveBeenCalled();
+  });
+
+  it("is an error to dispatch while rendering", () => {
+    function Bad() {
+      const [n, dispatch] = useReducer(counter, 1);
+      dispatch({ type: "add", by: 1 });
+      return <Text value={String(n)} />;
+    }
+    expect(() => new Root(Bad, ids).render()).toThrow("Bad set state while it rendered.");
+  });
+
+  it("is told apart from useState in hook-order errors", () => {
+    let reduce = true;
+    function Flip() {
+      if (reduce) {
+        // biome-ignore lint/correctness/useHookAtTopLevel: breaks the rule on purpose to test the runtime check
+        useReducer(counter, 1);
+      } else {
+        // biome-ignore lint/correctness/useHookAtTopLevel: breaks the rule on purpose to test the runtime check
+        useState(1);
+      }
+      return null;
+    }
+    const root = new Root(Flip, ids);
+    root.render();
+    reduce = false;
+    expect(() => root.render()).toThrow("Flip called useState where it called useReducer in its last render.");
   });
 });

@@ -53,6 +53,9 @@ export function hookSlot<T>(kind: string, create: (instance: Instance) => T): T 
 
 const HOOK_RULE = "Call hooks in the same order every render, never inside a condition or loop.";
 
+/** Each context's `Provider`, and the values open above the component being rendered: its default first, the nearest last. */
+export const providing = new WeakMap<FunctionComponent<never>, unknown[]>();
+
 /** Renders one slot's component into its §10.1 tree, keeping hook state between renders (§11.8). */
 export class Root {
   readonly #component: FunctionComponent<never>;
@@ -172,7 +175,14 @@ function renderElement(instance: Instance, element: Element, ids: HandlerIds): N
     current = undefined; // components never render inside one another: children render after their parent returns
   }
   instance.rendered = true;
-  const nodes = reconcile(instance, output, render.name || "component", ids);
+  const values = providing.get(element.type);
+  values?.push(element.props.value);
+  let nodes: Node[];
+  try {
+    nodes = reconcile(instance, output, render.name || "component", ids);
+  } finally {
+    values?.pop();
+  }
   instance.root.effects.push(...instance.pending.splice(0));
   return nodes;
 }
