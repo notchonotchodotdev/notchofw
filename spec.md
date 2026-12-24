@@ -639,7 +639,7 @@ interface PluginContext {
   plugin: { id: string; version: string };
   sdkVersion: string;
   hostVersion: string;
-  platform: "macos" | "windows" | "linux" | "simulator" | "test";
+  platform: "macos" | "windows" | "linux" | "simulator" | "test" | (string & {}); // may grow (§21)
   supports(feature: string): boolean; // feature detection; do not compare versions
 }
 ```
@@ -1149,6 +1149,7 @@ Benchmarks run in CI on every pull request, against `main` on the same runner: t
 - 1.0.0 freezes the plugin API, manifest schema v1, the component set, protocol v1 and bridge ABI 1.
 - Within 1.x, changes are additive only. New features are detected with `ctx.supports()`.
 - Unknown components and props are dropped (§10.2).
+- `platform` is an open string: a newer host (a new OS, say) may send one this SDK doesn't name, and the plugin's context carries it as sent rather than mapping it to a known one, which would claim a platform the plugin isn't on. `PluginContext.platform` is typed `Platform | (string & {})`, so a plugin handles the others too; the corpus's `future-host.json` has such a value.
 - A newer core and a bundle built with an older SDK (`future-host.json`): the bundle ignores load-info, display and `UiEvent` fields it doesn't know; `supports` reports features by name, known or not; a lifecycle call it doesn't export answers `null` (§13.2); a slot it doesn't know is neither mounted nor sent; and a public state it doesn't know is ignored, so `useNotchState` keeps the last one it knew (`compact` when the load info's is new). A newer core should still map a new state to one of §11.3's four for a bundle whose `build.sdk` predates it, since the bundle shows nothing for it.
 - `engines.notcho` and `build.abi` are checked at install and at every load of an installed plugin; one the host no longer runs is disabled with the reason (§13.2).
 - Persisted settings and storage carry a schema version and are migrated forward.

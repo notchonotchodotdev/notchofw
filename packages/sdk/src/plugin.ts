@@ -37,7 +37,8 @@ export interface PluginContext {
   plugin: LoadInfo["plugin"];
   sdkVersion: string;
   hostVersion: string;
-  platform: Platform;
+  /** One of `Platform`, or one a newer host added since: handle the others too (§21). */
+  platform: Platform | (string & Record<never, never>);
   /** Feature detection: ask for a feature rather than compare versions. */
   supports(feature: string): boolean;
 }

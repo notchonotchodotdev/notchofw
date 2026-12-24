@@ -1,23 +1,23 @@
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, expectTypeOf, it, vi } from "vitest";
 import corpus from "../../../crates/notcho-protocol/tests/fixtures/future-host.json" with { type: "json" };
 import { useDisplay, useNotchState } from "../src/apis.ts";
 import { Button, Text } from "../src/components.ts";
 import { createPlugin, type Host, type PluginContext, type PluginDefinition } from "../src/plugin.ts";
-import type { PublicState, Slot, UiEvent } from "../src/protocol.ts";
+import type { Platform, PublicState, Slot, UiEvent } from "../src/protocol.ts";
 import { fakeHost, fakeTimers } from "./fake-host.ts";
 
 // A newer 1.x core driving a bundle built with this SDK (spec §21); the corpus's `$comment` explains the cases.
 
 /** The corpus's load info, as a newer core sends it, with the fake host's bridge. */
-function newerHost(state: string = corpus.loadInfo.state) {
+function newerHost(state: string = corpus.loadInfo.state, platform: string = corpus.loadInfo.platform) {
   const fake = fakeHost();
-  const host = { ...fake.host, ...corpus.loadInfo, state } as unknown as Host;
+  const host = { ...fake.host, ...corpus.loadInfo, state, platform } as unknown as Host;
   return { host, frames: fake.frames };
 }
 
-async function load(definition: PluginDefinition, state?: string) {
+async function load(definition: PluginDefinition, state?: string, platform?: string) {
   const timers = fakeTimers();
-  const { host, frames } = newerHost(state);
+  const { host, frames } = newerHost(state, platform);
   const plugin = createPlugin(definition, timers.timers);
   await plugin.onLoad(host);
   return { plugin, frames, timers };
@@ -38,6 +38,17 @@ describe("a newer core's load info: fields this SDK doesn't know are ignored", (
   it("gives useDisplay the fields it knows", async () => {
     const { frames } = await load({ expanded: () => <Text value={JSON.stringify(useDisplay())} /> });
     expect(JSON.parse(shown(frames)[0] as string)).toEqual(corpus.display);
+  });
+});
+
+describe("a platform this SDK doesn't know", () => {
+  it("reaches the context as sent: platform is an open string a plugin must not exhaust (§21)", async () => {
+    const onLoad = vi.fn();
+    await load({ expanded: () => null, onLoad }, undefined, corpus.platform);
+    const [ctx] = onLoad.mock.calls[0] as [PluginContext];
+    expect(ctx.platform).toBe(corpus.platform);
+    expectTypeOf(corpus.platform).toExtend<PluginContext["platform"]>();
+    expectTypeOf<Platform>().toExtend<PluginContext["platform"]>();
   });
 });
 

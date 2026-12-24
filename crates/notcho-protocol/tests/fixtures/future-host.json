@@ -5,6 +5,7 @@
     "`calls`: lifecycle methods a newer core calls that this version's bundle doesn't export: each answers null and runs nothing.",
     "`slots`: slots a newer core mounts and unmounts that this version doesn't know: nothing is mounted or sent.",
     "`event`: a UI event with fields this version doesn't know: its handler runs.",
+    "`platform`: a platform this version doesn't know, from a core on a new OS: the context's `platform` is it, as sent (§21).",
     "`states`: public states a newer core reports in turn through `onStateChange`, and what `useNotchState` reads after each: a state this version doesn't know is ignored. `loadState`: a load info whose state this version doesn't know, read as `compact`."
   ],
   "loadInfo": {
@@ -38,6 +39,7 @@
   ],
   "slots": ["minimalTrailing", "ambient"],
   "event": { "revision": 1, "handler": "4.1", "value": null, "source": "keyboard", "modifiers": ["shift"] },
+  "platform": "visionos",
   "states": [
     { "state": "hidden", "reads": "hidden" },
     { "state": "peek", "reads": "peek" },
