@@ -77,4 +77,8 @@ impl Presenter for Mirror {
     fn image(&self, plugin: String, src: String, image: Image) {
         self.tab.image(plugin, src, image);
     }
+
+    fn forget_images(&self, plugin: String) {
+        self.tab.forget_images(plugin);
+    }
 }

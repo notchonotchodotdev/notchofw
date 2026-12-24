@@ -18,6 +18,9 @@ pub trait Presenter: Send + Sync {
     /// The decoded pixels of `plugin`'s `Image` with `src` (spec §10.5), to draw in its place. A
     /// host that doesn't draw remote images ignores them.
     fn image(&self, _plugin: String, _src: String, _image: Image) {}
+    /// The core forgot `plugin`'s images (it stopped, crashed or reloaded): drop the pixels it
+    /// was given for them. Its next start sends them again.
+    fn forget_images(&self, _plugin: String) {}
 }
 
 pub trait ClipboardPort: Send + Sync {
@@ -53,6 +56,7 @@ pub enum HostCall {
         src: String,
         image: Image,
     },
+    ForgetImages(String),
     ReadText(RequestId),
     WriteText(String),
     Open(Url),
@@ -111,6 +115,10 @@ impl Presenter for RecordingHost {
 
     fn image(&self, plugin: String, src: String, image: Image) {
         self.record(HostCall::Image { plugin, src, image });
+    }
+
+    fn forget_images(&self, plugin: String) {
+        self.record(HostCall::ForgetImages(plugin));
     }
 }
 

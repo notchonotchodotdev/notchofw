@@ -232,7 +232,18 @@ fn a_presenter_that_draws_no_images_ignores_them() {
         "https://a.example/x.png".to_owned(),
         pixels(),
     );
+    frames.forget_images("p".to_owned());
     frames.apply_state(state_frame());
     frames.render(render_frame());
     assert_eq!(*frames.0.lock().unwrap(), 2);
+}
+
+#[test]
+fn the_fake_records_a_plugins_images_forgotten() {
+    let host = RecordingHost::new();
+    host.forget_images("com.example.focus".to_owned());
+    assert_eq!(
+        host.calls(),
+        [HostCall::ForgetImages("com.example.focus".to_owned())]
+    );
 }

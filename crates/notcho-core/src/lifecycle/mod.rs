@@ -512,13 +512,14 @@ impl Lifecycle {
         }
     }
 
-    /// Drops `id`'s sandbox now: its deadline is cancelled and its storage flushed. Returns
-    /// whether it was unloading, which a crash or suspension then simply finishes.
-    fn halt(&mut self, id: &str, timers: &dyn Scheduler) -> bool {
+    /// Drops `id`'s sandbox now: its deadline is cancelled and its storage flushed, and hosts are
+    /// told to forget its images into `effects`. Returns whether it was unloading, which a crash
+    /// or suspension then simply finishes.
+    fn halt(&mut self, id: &str, timers: &dyn Scheduler, effects: &mut Vec<Effect>) -> bool {
         let Some(mut live) = self.live.remove(id) else {
             return false;
         };
-        self.unload_fetches(id);
+        effects.extend(self.unload_fetches(id));
         if let Phase::Loading(deadline) | Phase::Unloading(deadline) = live.phase {
             timers.cancel(deadline);
         }
@@ -529,7 +530,8 @@ impl Lifecycle {
     }
 
     fn finish_stop(&mut self, id: &str, timers: &dyn Scheduler) -> Vec<Effect> {
-        self.halt(id, timers);
+        let mut effects = Vec::new();
+        self.halt(id, timers, &mut effects);
         if let Some(Plugin {
             restart: Some(timer),
             ..
@@ -537,12 +539,15 @@ impl Lifecycle {
         {
             timers.cancel(timer);
         }
-        vec![Effect::Stopped(id.to_owned())]
+        effects.push(Effect::Stopped(id.to_owned()));
+        effects
     }
 
     fn crash(&mut self, id: &str, error: &str, timers: &dyn Scheduler) -> Vec<Effect> {
-        if self.halt(id, timers) {
-            return self.finish_stop(id, timers);
+        let mut effects = Vec::new();
+        if self.halt(id, timers, &mut effects) {
+            effects.extend(self.finish_stop(id, timers));
+            return effects;
         }
         let now = self.clock.monotonic();
         let plugin = self
@@ -574,26 +579,30 @@ impl Lifecycle {
                 (message, true)
             }
         };
-        vec![
+        effects.extend([
             notice(Severity::Error, id, message),
             Effect::Crashed {
                 plugin: id.to_owned(),
                 error: error.to_owned(),
                 disabled,
             },
-        ]
+        ]);
+        effects
     }
 
     fn suspend(&mut self, id: &str, timers: &dyn Scheduler) -> Vec<Effect> {
-        if self.halt(id, timers) {
-            return self.finish_stop(id, timers);
+        let mut effects = Vec::new();
+        if self.halt(id, timers, &mut effects) {
+            effects.extend(self.finish_stop(id, timers));
+            return effects;
         }
         self.plugins.remove(id);
         let message = format!("{id} was suspended: it ran over its CPU time 3 times in a minute");
-        vec![
+        effects.extend([
             notice(Severity::Warning, id, message),
             Effect::Suspended(id.to_owned()),
-        ]
+        ]);
+        effects
     }
 
     fn rendered(&mut self, id: &str, frame: &Json, permissions: &Permissions) -> Vec<Effect> {

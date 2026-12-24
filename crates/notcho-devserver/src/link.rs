@@ -51,9 +51,7 @@ struct Current {
     /// The `permission.prompt` envelopes neither answered nor dismissed, by request id.
     prompts: BTreeMap<u64, String>,
     /// The images offered, by number: the latest of each plugin and source, at most
-    /// [`MAX_OFFERED_PER_PLUGIN`] of a plugin's, the newest.
-    // shortcut: an unloaded plugin's images stay until replaced; forget them when the core
-    // tells hosts of unloads through a port.
+    /// [`MAX_OFFERED_PER_PLUGIN`] of a plugin's, the newest, until the core forgets them.
     images: BTreeMap<u64, Offered>,
     offered: u64,
 }
@@ -196,6 +194,14 @@ impl Presenter for Link {
 
     fn image(&self, plugin: String, src: String, image: Image) {
         Self::image(self, &plugin, &src, &image);
+    }
+
+    /// Stops offering the plugin's images. The tab needs no message: it dropped them with the
+    /// plugin on `plugin.unloaded`.
+    fn forget_images(&self, plugin: String) {
+        self.current()
+            .images
+            .retain(|_, offered| offered.plugin != plugin);
     }
 }
 

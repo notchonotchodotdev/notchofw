@@ -20,7 +20,7 @@ use notcho_core::network::{
 };
 use notcho_core::package::Package;
 use notcho_core::permissions::Permissions;
-use notcho_core::sandbox::{FakeEngine, Load, Outbound};
+use notcho_core::sandbox::{FakeEngine, JobError, Load, Outbound};
 use notcho_core::scheduler::ClockScheduler;
 use notcho_protocol::bridge::LoadInfo;
 use notcho_protocol::permission::Permission;
@@ -215,6 +215,12 @@ impl Rig {
                 _ => None,
             })
             .collect()
+    }
+
+    /// How many times hosts were told to forget the plugin's images so far.
+    fn forgotten(&self) -> usize {
+        let forget = Effect::Port(HostCall::ForgetImages(PLUGIN.to_owned()));
+        self.effects.iter().filter(|e| **e == forget).count()
     }
 
     fn warnings(&self) -> Vec<String> {
@@ -629,4 +635,47 @@ fn a_reload_shows_the_changed_asset() {
     rig.render(json!({ "expanded": image(COVER) }));
     let cover = || COVER.to_owned();
     assert_eq!(sizes(&rig), [(cover(), 1, 1), (cover(), 2, 2)]);
+}
+
+#[test]
+fn a_stopped_plugins_images_are_forgotten_by_hosts_once() {
+    let mut rig = Rig::new(Arc::new(InlineDecoder));
+    rig.render(json!({ "expanded": image(A) }));
+    rig.serve(0, 200, png(1, 1));
+    assert_eq!(rig.forgotten(), 0);
+    rig.stop();
+    assert_eq!(rig.forgotten(), 1);
+    let at = |wanted: &Effect| rig.effects.iter().position(|e| e == wanted);
+    let forget = at(&Effect::Port(HostCall::ForgetImages(PLUGIN.to_owned())));
+    assert!(
+        forget < at(&Effect::Stopped(PLUGIN.to_owned())),
+        "told before it stops"
+    );
+    rig.start(Some(rig.files.clone()));
+    rig.stop();
+    assert_eq!(rig.forgotten(), 1, "the new start showed none");
+}
+
+#[test]
+fn a_plugin_that_showed_no_image_has_none_forgotten() {
+    let mut rig = Rig::new(Arc::new(HeldDecoder::default()));
+    rig.render(json!({ "expanded": image(A) }));
+    rig.serve(0, 200, png(1, 1));
+    rig.stop();
+    assert_eq!(rig.forgotten(), 0, "its one image was still decoding");
+}
+
+#[test]
+fn a_crashed_or_suspended_plugins_images_are_forgotten() {
+    for fatal in [vec![JobError::OutOfMemory], vec![JobError::Interrupted; 3]] {
+        let mut rig = Rig::new(Arc::new(InlineDecoder));
+        rig.render(json!({ "expanded": image(A) }));
+        rig.serve(0, 200, png(1, 1));
+        for error in fatal {
+            rig.engine.send(Outbound::Failed(error));
+            rig.pump();
+        }
+        assert!(!rig.life.is_running(PLUGIN));
+        assert_eq!(rig.forgotten(), 1);
+    }
 }

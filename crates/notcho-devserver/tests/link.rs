@@ -358,3 +358,30 @@ fn the_presenter_port_offers_the_cores_images() {
     assert_eq!(ready["src"], "https://example.com/a.png");
     assert!(link.png(1).is_some());
 }
+
+#[test]
+fn a_plugins_forgotten_images_are_no_longer_offered() {
+    let link = Link::new("t");
+    link.image("p", "a.png", &pixels(1, 1, [0; 4]));
+    link.image("q", "a.png", &pixels(1, 1, [0; 4]));
+    link.image("p", "b.png", &pixels(1, 1, [0; 4]));
+    let tab = Tab::default();
+    link.attach(Box::new(tab.clone()));
+    let presenter: &dyn Presenter = &link;
+    presenter.forget_images("p".to_owned());
+    assert!(link.png(1).is_none());
+    assert!(link.png(2).is_some(), "another plugin's stay");
+    assert!(link.png(3).is_none());
+    assert_eq!(
+        types(&tab).len(),
+        3,
+        "the tab drops them on plugin.unloaded"
+    );
+    let later = Tab::default();
+    link.attach(Box::new(later.clone()));
+    let srcs: Vec<_> = types(&later)
+        .into_iter()
+        .map(|(_, p)| p["plugin"].clone())
+        .collect();
+    assert_eq!(srcs, [json!("q")]);
+}

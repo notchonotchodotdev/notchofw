@@ -420,6 +420,7 @@ fn every_call() -> Vec<HostCall> {
                 rgba: vec![255; 4].into(),
             },
         },
+        ForgetImages("p".to_owned()),
         ReadText(RequestId(1)),
         WriteText("t".to_owned()),
         Open(Url::parse("https://notchonotcho.dev").unwrap()),

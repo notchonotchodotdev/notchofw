@@ -192,3 +192,10 @@ fn images_pass_through_and_are_not_replayed() {
         }]
     );
 }
+
+#[test]
+fn forgotten_images_pass_through() {
+    let (tab, mirror) = mirror();
+    mirror.forget_images("p".to_owned());
+    assert_eq!(tab.calls(), [HostCall::ForgetImages("p".to_owned())]);
+}

@@ -697,7 +697,7 @@ impl<W: Write, L: Write> Session<W, L> {
                     self.out.send("state.frame", None, frame);
                 }
                 // The test got every frame as its plugin rendered it, and draws no images.
-                HostCall::Render(_) | HostCall::Image { .. } => {}
+                HostCall::Render(_) | HostCall::Image { .. } | HostCall::ForgetImages(_) => {}
                 HostCall::ReadText(request_id) => {
                     let text = self.clipboard.clone();
                     self.input(Input::Host(HostEvent::ClipboardText { request_id, text }));

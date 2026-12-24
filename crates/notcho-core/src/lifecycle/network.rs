@@ -211,12 +211,14 @@ impl Lifecycle {
         })
     }
 
-    /// Stops `plugin`'s fetches and forgets its images as it unloads.
-    pub(super) fn unload_fetches(&mut self, plugin: &str) {
-        self.images.unload(plugin);
+    /// Stops `plugin`'s fetches and forgets its images as it unloads; hosts that were handed any
+    /// are told to forget them too.
+    pub(super) fn unload_fetches(&mut self, plugin: &str) -> Option<Effect> {
         if let Some(fetcher) = &mut self.fetcher {
             fetcher.unload(plugin);
         }
+        let shown = self.images.unload(plugin);
+        shown.then(|| Effect::Port(HostCall::ForgetImages(plugin.to_owned())))
     }
 }
 

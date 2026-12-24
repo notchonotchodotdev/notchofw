@@ -3,6 +3,7 @@
 //! and cached per plugin. The renderer only ever gets decoded pixels. Decoding runs through the
 //! [`Decoder`] port, off the core's actor thread.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::io::Cursor;
 use std::panic::{self, AssertUnwindSafe};
@@ -293,6 +294,8 @@ pub struct Images {
     queued: Vec<(String, String)>,
     /// Plugin and URL of every image that failed, not loaded again until the plugin unloads.
     failed: Vec<(String, String)>,
+    /// Plugins with an image handed to hosts since they last unloaded.
+    shown: BTreeSet<String>,
 }
 
 impl Images {
@@ -305,6 +308,7 @@ impl Images {
             fetching: Vec::new(),
             queued: Vec::new(),
             failed: Vec::new(),
+            shown: BTreeSet::new(),
         }
     }
 
@@ -428,6 +432,7 @@ impl Images {
         }
         if let Ok(image) = &result {
             self.cache.insert(plugin, url, image.clone());
+            self.shown.insert(plugin.to_owned());
         }
         Some(result)
     }
@@ -447,8 +452,8 @@ impl Images {
     }
 
     /// Forgets `plugin`'s images, loads, queue and failures; the fetcher's own `unload` aborts the
-    /// fetches.
-    pub fn unload(&mut self, plugin: &str) {
+    /// fetches. Returns whether hosts were handed any of its images, which they should forget too.
+    pub fn unload(&mut self, plugin: &str) -> bool {
         self.cache.remove_plugin(plugin);
         for keys in [
             &mut self.loading,
@@ -458,5 +463,6 @@ impl Images {
         ] {
             keys.retain(|(owner, _)| owner != plugin);
         }
+        self.shown.remove(plugin)
     }
 }
