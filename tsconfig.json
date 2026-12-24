@@ -19,6 +19,7 @@
     "tooling/**/*.ts",
     "packages/**/*",
     "apps/**/*",
+    "examples/*.ts",
     "website/**/*.ts",
     "website/.vitepress/**/*.ts",
     "vitest*.config.ts",

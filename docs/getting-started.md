@@ -133,6 +133,7 @@ bun run pack    # writes <id>-<version>.notchoplugin
 
 ## Next
 
+- [`examples/hello-notch`](../examples/hello-notch/README.md): a small plugin with compact and expanded slots, a button and tests, walked through line by line.
 - [SDK](sdk.md): every export, hook, API and error.
 - [Components](components.md): every component and its props.
 - [Manifest](manifest.md) and [Permissions](permissions.md).

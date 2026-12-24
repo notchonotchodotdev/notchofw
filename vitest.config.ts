@@ -4,7 +4,8 @@ import { defineConfig } from "vitest/config";
 export default defineConfig({
   test: {
     include: ["{tooling,packages,apps,examples}/**/*.test.{ts,tsx}"],
-    exclude: ["**/node_modules/**", "**/.fixtures-tmp/**", "**/*.integration.test.ts"],
+    // Example plugins' tests use bun:test and run with `notcho test` (examples/examples.integration.test.ts).
+    exclude: ["**/node_modules/**", "**/.fixtures-tmp/**", "**/*.integration.test.ts", "examples/*/src/**"],
     allowOnly: false,
     passWithNoTests: true,
     // The SDK runs in the plugin sandbox, so its suite runs with only the sandbox's globals (T-717).
