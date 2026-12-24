@@ -219,7 +219,7 @@ describe("swiftSuite", () => {
     expect(fake.commandLines().slice(0, 3)).toEqual([
       "bash build.sh",
       "make",
-      `swift test --package-path ${root}/hosts/macos/Kit --enable-code-coverage`,
+      `swift test --package-path ${root}/hosts/macos/Kit --enable-code-coverage -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all`,
     ]);
   });
 
@@ -238,8 +238,8 @@ describe("swiftSuite", () => {
     const fake = swiftFake();
     expect(swiftSuite.coverage(ctx(fake))).toEqual({ passed: true, lcov: ["SF:k.swift\nend_of_record"] });
     expect(fake.calls.map((c) => [c.command, ...c.args].join(" "))).toEqual([
-      `swift test --package-path ${root}/hosts/macos/Kit --enable-code-coverage`,
-      `swift build --package-path ${root}/hosts/macos/Kit --show-bin-path`,
+      `swift test --package-path ${root}/hosts/macos/Kit --enable-code-coverage -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all`,
+      `swift build --package-path ${root}/hosts/macos/Kit --show-bin-path -Xswiftc -Xllvm -Xswiftc -instrprof-atomic-counter-update-all`,
       `xcrun llvm-cov export -format=lcov -instr-profile ${bin}/codecov/default.profdata ${bin}/KitTests.xctest/Contents/MacOS/KitTests`,
     ]);
     expect(fake.calls.filter((c) => c.capture).map((c) => c.command)).toEqual(["swift", "xcrun"]);

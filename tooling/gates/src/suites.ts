@@ -100,6 +100,9 @@ const hasRustFunctions = (ctx: Context) =>
 /** Runs the prebuild commands in order; returns the first that failed, if any. */
 const failedPrebuild = (ctx: Context) => ctx.config.swiftPrebuild.find((command) => run(ctx, command).code !== 0);
 
+/** Swift Testing runs cases in parallel; without atomic counters a race can report a line that ran as missed. */
+const ATOMIC_COUNTERS = ["-Xswiftc", "-Xllvm", "-Xswiftc", "-instrprof-atomic-counter-update-all"];
+
 export const swiftSuite: Suite = {
   name: "swift",
   skipReason: (ctx) =>
@@ -117,8 +120,9 @@ export const swiftSuite: Suite = {
     const lcov: string[] = [];
     for (const pkg of ctx.config.swiftPackages) {
       const path = `${ctx.root}/${pkg}`;
-      if (run(ctx, ["swift", "test", "--package-path", path, "--enable-code-coverage"]).code !== 0) return { passed: false, lcov: [] };
-      const binResult = run(ctx, ["swift", "build", "--package-path", path, "--show-bin-path"], true);
+      if (run(ctx, ["swift", "test", "--package-path", path, "--enable-code-coverage", ...ATOMIC_COUNTERS]).code !== 0)
+        return { passed: false, lcov: [] };
+      const binResult = run(ctx, ["swift", "build", "--package-path", path, "--show-bin-path", ...ATOMIC_COUNTERS], true);
       const bin = binResult.stdout.trim();
       if (binResult.code !== 0 || bin === "") return { passed: false, lcov: [], error: `could not find the Swift build folder for ${pkg}` };
       const bundles = ctx.ports.listDir(bin).filter((name) => name.endsWith(".xctest"));
