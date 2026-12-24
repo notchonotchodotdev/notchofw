@@ -271,8 +271,8 @@ private func texts(_ content: PanelContent) -> [String?] {
 }
 
 /// A plugin's revisions only grow within a run; one not above the last is a new run (a reload, a
-/// restart): its trees replace the old run's, its slots are drawn afresh (controls lose the old run's
-/// state) and the old run's images go.
+/// restart): its trees replace the old run's and its slots are drawn afresh (controls lose the old run's
+/// state). Images stay: the core forgets them on unload, and a new run's image may already be here.
 @MainActor @Test func aRevisionNotAboveTheLastStartsANewRun() {
     let images = ImageStore()
     images.put(ImageStore.pixels(width: 1, height: 1, rgba: Data([0, 0, 0, 0]))!, plugin: "a", src: "x")
@@ -285,7 +285,7 @@ private func texts(_ content: PanelContent) -> [String?] {
     #expect(texts(host.fills.last!.1) == [nil, nil, "A"], "the old run's compact tree is gone")
     #expect(host.fills.last?.1.owners == [.expanded: SlotOwner(plugin: "a", run: 1)])
     #expect(host.fills.last?.1.revisions[.expanded] == 1)
-    #expect(images.image(plugin: "a", src: "x") == nil)
+    #expect(images.image(plugin: "a", src: "x") != nil, "a new run's image sent before its frame stays")
 }
 
 /// The compact slots sit beside the display's own notch, not one inferred from the shape.

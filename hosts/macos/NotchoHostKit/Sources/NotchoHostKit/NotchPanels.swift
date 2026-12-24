@@ -90,10 +90,10 @@ public final class NotchPanels {
         case .render:
             guard let render = RenderFrame(json: frame.json, icons: icons) else { return }
             if let last = revisions[render.plugin], render.revision <= last {
-                // A reload or restart counts revisions again: the old run's trees and images go.
+                // A reload or restart counts revisions again: the old run's trees go. Its images
+                // stay: the core forgets them on unload, and the new run's may already be here.
                 trees[render.plugin] = nil
                 runs[render.plugin, default: 0] += 1
-                images.forget(plugin: render.plugin)
             }
             revisions[render.plugin] = render.revision
             for (slot, tree) in render.slots {
