@@ -31,7 +31,7 @@ const sizeError = runtimeSizeError(bytesOfJs());
 if (sizeError) throw new Error(sizeError);
 bundle(["sandbox-lib.ts"]);
 
-// Declarations keep the repo layout under types/, so the import of the generated protocol types still resolves.
+// Declarations keep the repo layout under types/.
 const tsc = fileURLToPath(new URL("../../../node_modules/typescript/bin/tsc", import.meta.url));
 run(process.execPath, [tsc, "-p", join(sdk, "tsconfig.build.json")], "emitting the SDK declarations failed");
 copyFileSync(join(sdk, "sandbox.d.ts"), join(dist, "sandbox.d.ts"));

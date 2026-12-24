@@ -2,7 +2,7 @@
 
 This guide takes you from nothing to a plugin running in the simulator. It works the same on macOS, Windows and Linux.
 
-> Notcho is pre-alpha. The packages aren't on npm yet, so for now you build a plugin inside a checkout of this repository. Once they are published, `bunx create-notcho-app` works from any folder and the checkout steps go away.
+> Notcho is pre-alpha. The packages aren't on npm yet, so for now a plugin takes them from a checkout of this repository: either it lives inside the checkout, or `--local` links it to one from any folder. Once they are published, `bunx create-notcho-app` works from any folder and the checkout steps go away.
 
 ## 1. Install the tools
 
@@ -50,6 +50,17 @@ bun packages/create-notcho-app/src/bin.ts examples/my-plugin --template timer
 bun install
 cd examples/my-plugin
 ```
+
+Or create it in any folder outside the checkout, and link the packages to it with `--local` and the checkout's path:
+
+```bash
+cd ~/code
+bun ~/notchofw/packages/create-notcho-app/src/bin.ts my-plugin --template timer --local ~/notchofw
+cd my-plugin
+bun install
+```
+
+`--local` writes `link:` dependencies on the checkout's `packages/sdk`, `packages/cli` and `packages/testing`, so `bun install` symlinks them: a change in the checkout shows up in the plugin at once, and the packages find their own dependencies in the checkout's `node_modules` (so run `bun install` in the checkout first).
 
 There are three templates: `minimal` (one line of text), `timer` (state, an effect and buttons) and `network-widget` (a `fetch` from an allowed host). The name is the last folder of the path: 1–40 lowercase letters, digits and single dashes, starting and ending with a letter or digit.
 

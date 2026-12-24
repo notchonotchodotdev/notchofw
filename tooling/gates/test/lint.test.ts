@@ -68,14 +68,24 @@ describe("codegenLinter", () => {
     expect(codegenLinter.skipReason(ctx(fakePorts({ files: { "/repo/crates/notcho-protocol/Cargo.toml": "" } })))).toBeNull();
   });
 
-  it("matches anything in the protocol crate, generated files included", () => {
+  it("matches anything in the protocol crate, generated files included, and the packages' copies of them", () => {
     for (const path of [
       "crates/notcho-protocol/src/tree.rs",
       "crates/notcho-protocol/generated/ts/protocol.ts",
       "crates/notcho-protocol/Cargo.toml",
+      "packages/sdk/src/generated/protocol.ts",
+      "packages/cli/src/generated/manifest.schema.json",
     ])
       expect(codegenLinter.matches(path)).toBe(true);
-    for (const path of ["crates/notcho-core/src/lib.rs", "notcho-protocol/a.rs", "Cargo.lock"])
+    for (const path of [
+      "crates/notcho-core/src/lib.rs",
+      "notcho-protocol/a.rs",
+      "Cargo.lock",
+      "packages/sdk/src/protocol.ts",
+      "packages/sdk/generated/protocol.ts",
+      "apps/simulator/src/generated/protocol.ts",
+      "xpackages/sdk/src/generated/protocol.ts",
+    ])
       expect(codegenLinter.matches(path)).toBe(false);
   });
 

@@ -5,6 +5,11 @@
   "license": "MIT OR Apache-2.0",
   "type": "module",
   "description": "The notcho command: build, validate and develop Notcho plugins",
+  "files": [
+    "src",
+    "preload.js",
+    "fixtures"
+  ],
   "bin": {
     "notcho": "./src/bin.ts"
   },

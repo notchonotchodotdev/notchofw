@@ -5,6 +5,9 @@
   "license": "MIT OR Apache-2.0",
   "type": "module",
   "description": "Test Notcho plugins against the real core and sandbox, through the test host",
+  "files": [
+    "src"
+  ],
   "exports": {
     ".": "./src/index.ts",
     "./bundling": "./src/bundling.ts"

@@ -1,6 +1,6 @@
 import semver from "semver";
-import schema from "../../../crates/notcho-protocol/generated/schema/manifest.schema.json" with { type: "json" };
 import type { Finding } from "./findings.ts";
+import schema from "./generated/manifest.schema.json" with { type: "json" };
 import { MANIFEST } from "./project.ts";
 import { type Permission, WINDOWS_DEVICE_NAMES } from "./protocol.ts";
 

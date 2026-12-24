@@ -1,4 +1,4 @@
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import { create, displayName, EXIT } from "../src/create.ts";
 import type { Ports } from "../src/ports.ts";
@@ -31,19 +31,22 @@ describe("create-notcho-app (spec §18)", () => {
       const { ports, out } = fake();
       expect(await create(argv, ports)).toBe(EXIT.ok);
       expect(out).toEqual([
-        "Usage: create-notcho-app <name> [--template minimal|timer|network-widget]",
+        "Usage: create-notcho-app <name> [--template minimal|timer|network-widget] [--local <repo>]",
         "",
         "Creates a Notcho plugin project in the folder <name>. Templates:",
         "  minimal         a plugin that says hello (the default)",
         "  timer           a countdown with Start, Pause and Reset",
         "  network-widget  a widget that fetches from a server",
+        "",
+        "--local <repo> takes @notcho/sdk, @notcho/cli and @notcho/test from a checkout of the Notcho repository",
+        "(one you have run `bun install` in) instead of npm.",
       ]);
     }
     const { ports, err } = fake();
     expect(await create([], ports)).toBe(EXIT.usage);
     expect(err).toEqual([
       "create-notcho-app: name the plugin: create-notcho-app my-plugin",
-      "Usage: create-notcho-app <name> [--template minimal|timer|network-widget]",
+      "Usage: create-notcho-app <name> [--template minimal|timer|network-widget] [--local <repo>]",
     ]);
   });
 
@@ -143,10 +146,14 @@ describe("create-notcho-app (spec §18)", () => {
       [["egg", "--template"], "--template needs a template name"],
       [["egg", "--force"], 'unknown option "--force"'],
       [["egg", "more"], 'unexpected argument "more"'],
+      [["egg", "--local"], "--local needs the path of a Notcho checkout"],
     ] as const) {
       const { ports, err } = fake();
       expect(await create(argv, ports), argv.join(" ")).toBe(EXIT.usage);
-      expect(err).toEqual([`create-notcho-app: ${message}.`, "Usage: create-notcho-app <name> [--template minimal|timer|network-widget]"]);
+      expect(err).toEqual([
+        `create-notcho-app: ${message}.`,
+        "Usage: create-notcho-app <name> [--template minimal|timer|network-widget] [--local <repo>]",
+      ]);
     }
   });
 
@@ -190,6 +197,44 @@ describe("create-notcho-app (spec §18)", () => {
 
     const empty = fake({ [target]: [] });
     expect(await create(["egg"], empty.ports)).toBe(EXIT.ok);
+  });
+
+  it("with --local, takes the @notcho packages from a checkout, linked by absolute path (spec §18)", async () => {
+    const repo = join(cwd, "..", "notcho repo");
+    const checkout = { [join(repo, "packages")]: ["cli", "create-notcho-app", "sdk", "testing"] };
+    for (const argv of [
+      ["egg", "--local", join("..", "notcho repo")],
+      ["--local", repo, "egg"],
+    ]) {
+      const { ports, json, out } = fake(checkout);
+      expect(await create(argv, ports), argv.join(" ")).toBe(EXIT.ok);
+      // Forward slashes on every OS, as the link: protocol takes them.
+      const link = (folder: string) => `link:${join(repo, "packages", folder).split(sep).join("/")}`;
+      const pkg = json(join(cwd, "egg", "package.json"));
+      expect(pkg.dependencies).toEqual({ "@notcho/sdk": link("sdk") });
+      expect(pkg.devDependencies).toEqual({
+        "@biomejs/biome": "2.6.11",
+        "@notcho/cli": link("cli"),
+        "@notcho/test": link("testing"),
+        typescript: "7.1.2",
+      });
+      expect(out[0]).toBe(
+        `create-notcho-app: created Egg (com.example.egg) from the minimal template in ${join(cwd, "egg")}, with the packages of ${repo}`,
+      );
+    }
+  });
+
+  it("refuses a --local folder that isn't a Notcho checkout, writing nothing", async () => {
+    const repo = join(cwd, "elsewhere");
+    for (const folders of [{}, { [join(repo, "packages")]: ["sdk", "cli"] }]) {
+      const { ports, err, files, made } = fake(folders);
+      expect(await create(["egg", "--local", repo], ports)).toBe(EXIT.failure);
+      expect(err).toEqual([
+        `create-notcho-app: ${repo} isn't a checkout of the Notcho repository: it needs packages/sdk, packages/cli and packages/testing.`,
+      ]);
+      expect(files.size).toBe(0);
+      expect(made).toEqual([]);
+    }
   });
 
   it("turns a name into the display name", () => {

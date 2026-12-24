@@ -5,6 +5,9 @@
   "license": "MIT OR Apache-2.0",
   "type": "module",
   "description": "Creates a Notcho plugin project: bunx create-notcho-app my-plugin",
+  "files": [
+    "src"
+  ],
   "bin": {
     "create-notcho-app": "./src/bin.ts"
   }

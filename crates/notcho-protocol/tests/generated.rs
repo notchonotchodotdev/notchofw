@@ -1,37 +1,80 @@
 //! Generated TypeScript types and JSON Schemas (spec §10.4) are committed under `generated/`, and
-//! must match the Rust types. `bun run format` regenerates them (it sets `NOTCHO_REGENERATE`);
-//! `bun run check` fails when they are stale.
+//! must match the Rust types. The npm packages ship on their own, so each also carries a copy of the
+//! generated files it imports, under its `src/generated/`. `bun run format` regenerates them all (it
+//! sets `NOTCHO_REGENERATE`); `bun run check` fails when any is stale.
 
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use notcho_protocol::codegen;
 use notcho_protocol::component::IconName;
 use serde_json::Value;
 
+/// Each package that imports generated files, and the files it imports.
+const PACKAGE_COPIES: [(&str, &[&str]); 4] = [
+    ("packages/sdk", &["ts/protocol.ts"]),
+    ("packages/testing", &["ts/protocol.ts"]),
+    (
+        "packages/cli",
+        &["ts/protocol.ts", "schema/manifest.schema.json"],
+    ),
+    ("packages/create-notcho-app", &["ts/protocol.ts"]),
+];
+
+/// Every generated folder, with the files it must hold: path → contents.
+fn targets() -> Vec<(PathBuf, Vec<(String, String)>)> {
+    let crate_dir = Path::new(env!("CARGO_MANIFEST_DIR"));
+    let files = codegen::files();
+    let mut targets = vec![(crate_dir.join("generated"), files.clone())];
+    for (package, names) in PACKAGE_COPIES {
+        let copies = names
+            .iter()
+            .map(|name| {
+                let text = files.iter().find(|(n, _)| n == name).unwrap().1.clone();
+                (name.rsplit('/').next().unwrap().to_owned(), text)
+            })
+            .collect();
+        targets.push((
+            crate_dir.join("../..").join(package).join("src/generated"),
+            copies,
+        ));
+    }
+    targets
+}
+
 #[test]
 fn generated_files_are_current() {
-    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("generated");
-    let files = codegen::files();
-    if std::env::var_os("NOTCHO_REGENERATE").is_some() {
-        let _ = fs::remove_dir_all(&dir);
-        for (name, text) in &files {
-            let path = dir.join(name);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(path, text).unwrap();
+    let regenerate = std::env::var_os("NOTCHO_REGENERATE").is_some();
+    let mut stale = Vec::new();
+    for (dir, files) in targets() {
+        if regenerate {
+            let _ = fs::remove_dir_all(&dir);
+            for (name, text) in &files {
+                let path = dir.join(name);
+                fs::create_dir_all(path.parent().unwrap()).unwrap();
+                fs::write(path, text).unwrap();
+            }
+            continue;
         }
-        return;
-    }
-    let mut stale: Vec<String> = files
-        .iter()
-        .filter(|(name, text)| fs::read_to_string(dir.join(name)).ok().as_ref() != Some(text))
-        .map(|(name, _)| name.clone())
-        .collect();
-    for sub in ["ts", "schema"] {
-        for entry in fs::read_dir(dir.join(sub)).into_iter().flatten().flatten() {
-            let name = format!("{sub}/{}", entry.file_name().to_string_lossy());
-            if !files.iter().any(|(n, _)| *n == name) {
-                stale.push(format!("{name} (no longer generated)"));
+        for (name, text) in &files {
+            if fs::read_to_string(dir.join(name)).ok().as_ref() != Some(text) {
+                stale.push(dir.join(name).display().to_string());
+            }
+        }
+        // A file left over from an earlier codegen, in any folder that holds generated files.
+        let mut folders: Vec<PathBuf> = files
+            .iter()
+            .map(|(name, _)| dir.join(name).parent().unwrap().to_path_buf())
+            .collect();
+        folders.sort();
+        folders.dedup();
+        for folder in folders {
+            for entry in fs::read_dir(&folder).into_iter().flatten().flatten() {
+                let path = entry.path();
+                let known = files.iter().any(|(name, _)| dir.join(name) == path);
+                if path.is_file() && !known {
+                    stale.push(format!("{} (no longer generated)", path.display()));
+                }
             }
         }
     }

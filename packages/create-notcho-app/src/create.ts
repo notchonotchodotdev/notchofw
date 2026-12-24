@@ -1,5 +1,5 @@
-import { basename, join, relative, resolve } from "node:path";
-import { WINDOWS_DEVICE_NAMES } from "../../../crates/notcho-protocol/generated/ts/protocol.ts";
+import { basename, join, relative, resolve, sep } from "node:path";
+import { WINDOWS_DEVICE_NAMES } from "./generated/protocol.ts";
 import type { Ports } from "./ports.ts";
 import { TEMPLATES, type TemplateName } from "./templates.ts";
 
@@ -7,7 +7,7 @@ const TITLE = "create-notcho-app";
 /** Exit codes, as the notcho command's: 0 success, 1 failed, 2 a wrong command line. */
 export const EXIT = { ok: 0, failure: 1, usage: 2 } as const;
 const NAMES = Object.keys(TEMPLATES) as TemplateName[];
-const USAGE = `Usage: ${TITLE} <name> [--template ${NAMES.join("|")}]`;
+const USAGE = `Usage: ${TITLE} <name> [--template ${NAMES.join("|")}] [--local <repo>]`;
 /** A name that is a valid npm package name and, after `com.example.`, a manifest id segment (§12.2) of 40 characters at most (the manifest's `name` limit). */
 const NAME = /^(?=.{1,40}$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // Pinned, as the repository pins them: the Biome whose rules biome.json names and the TypeScript the sandbox lib is tested with.
@@ -23,6 +23,9 @@ export async function create(argv: readonly string[], ports: Ports): Promise<num
     ports.out("  minimal         a plugin that says hello (the default)");
     ports.out("  timer           a countdown with Start, Pause and Reset");
     ports.out("  network-widget  a widget that fetches from a server");
+    ports.out("");
+    ports.out("--local <repo> takes @notcho/sdk, @notcho/cli and @notcho/test from a checkout of the Notcho repository");
+    ports.out("(one you have run `bun install` in) instead of npm.");
     return EXIT.ok;
   }
   const args = parse(argv);
@@ -48,29 +51,46 @@ export async function create(argv: readonly string[], ports: Ports): Promise<num
     return EXIT.failure;
   }
 
+  const repo = args.local === undefined ? undefined : resolve(ports.cwd, args.local);
+  const packages = repo === undefined ? undefined : join(repo, "packages");
+  if (packages !== undefined && !LOCAL_PACKAGES.every((folder) => ports.entries(packages)?.includes(folder))) {
+    ports.err(`${TITLE}: ${repo} isn't a checkout of the Notcho repository: it needs packages/sdk, packages/cli and packages/testing.`);
+    return EXIT.failure;
+  }
+  // `link:` makes bun symlink the checkout's package without installing its dependencies (their `workspace:*`
+  // specifiers only resolve inside the checkout); the package finds them in the checkout's node_modules.
+  const spec = (folder: string) => (packages === undefined ? ports.version : `link:${join(packages, folder).split(sep).join("/")}`);
+
   const id = `com.example.${name}`;
   const title = displayName(name);
-  for (const [path, text] of Object.entries(files(name, id, title, args.template, ports.version))) {
+  for (const [path, text] of Object.entries(files(name, id, title, args.template, spec))) {
     ports.writeText(join(folder, ...path.split("/")), text);
   }
   ports.mkdir(join(folder, "assets"));
-  ports.out(`${TITLE}: created ${title} (${id}) from the ${args.template} template in ${folder}`);
+  const from = repo === undefined ? "" : `, with the packages of ${repo}`;
+  ports.out(`${TITLE}: created ${title} (${id}) from the ${args.template} template in ${folder}${from}`);
   const where = relative(ports.cwd, folder);
   for (const line of ["Next:", `  cd ${where.includes(" ") ? `"${where}"` : where}`, "  bun install", "  bun run dev"]) ports.out(line);
   return EXIT.ok;
 }
 
-type Args = { path: string; template: TemplateName } | { error: string; usage?: true };
+const LOCAL_PACKAGES = ["sdk", "cli", "testing"];
+
+type Args = { path: string; template: TemplateName; local: string | undefined } | { error: string; usage?: true };
 
 function parse(argv: readonly string[]): Args {
   let path: string | undefined;
   let template: string = "minimal";
+  let local: string | undefined;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] as string;
     if (arg === "--template") {
       const value = argv[++i];
       if (value === undefined) return { error: "--template needs a template name.", usage: true };
       template = value;
+    } else if (arg === "--local") {
+      local = argv[++i];
+      if (local === undefined) return { error: "--local needs the path of a Notcho checkout.", usage: true };
     } else if (arg.startsWith("-")) return { error: `unknown option "${arg}".`, usage: true };
     else if (path === undefined) path = arg;
     else return { error: `unexpected argument "${arg}".`, usage: true };
@@ -80,7 +100,7 @@ function parse(argv: readonly string[]): Args {
     const list = `${NAMES.slice(0, -1).join(", ")} and ${NAMES.at(-1)}`;
     return { error: `unknown template "${template}"; the templates are ${list}.` };
   }
-  return { path, template: template as TemplateName };
+  return { path, template: template as TemplateName, local };
 }
 
 /** `my-plugin` → `My Plugin`. */
@@ -105,7 +125,7 @@ function formatJson(value: Json, indent: string): string {
 }
 
 /** Every file of the project, by project-relative path. */
-function files(name: string, id: string, title: string, template: TemplateName, version: string): Record<string, string> {
+function files(name: string, id: string, title: string, template: TemplateName, spec: (folder: string) => string): Record<string, string> {
   const { manifest, files: sources } = TEMPLATES[template];
   return {
     "notcho.json": json({
@@ -126,8 +146,8 @@ function files(name: string, id: string, title: string, template: TemplateName, 
       private: true,
       type: "module",
       scripts: { dev: "notcho dev", build: "notcho build", test: "notcho test", pack: "notcho pack", lint: "biome check ." },
-      dependencies: { "@notcho/sdk": version },
-      devDependencies: { "@biomejs/biome": BIOME, "@notcho/cli": version, "@notcho/test": version, typescript: TYPESCRIPT },
+      dependencies: { "@notcho/sdk": spec("sdk") },
+      devDependencies: { "@biomejs/biome": BIOME, "@notcho/cli": spec("cli"), "@notcho/test": spec("testing"), typescript: TYPESCRIPT },
     }),
     // The sandbox has only ES2023 and the globals of §11.6, so plugins compile against exactly those (`notcho build`
     // writes .notcho/es2023.d.ts from the project's TypeScript). Tests run in Bun, so they aren't compiled with them.
