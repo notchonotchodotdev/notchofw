@@ -81,7 +81,8 @@ public struct PermissionSheet: Sendable, Equatable {
 /// The prompt UI: an AppKit adapter.
 @MainActor
 public protocol PermissionSheets: Sendable {
-    /// Shows `sheet`; `answer` gets the permissions ticked, or `nil` if the user cancelled.
+    /// Shows `sheet`; `answer` gets the permissions ticked, or `nil` if the user cancelled. A sheet
+    /// shown out of the caller's turn checks `ModalTurns` first.
     func show(_ sheet: PermissionSheet, answer: @escaping @MainActor (Set<String>?) -> Void)
     /// Closes the sheet shown, without an answer.
     func close()
@@ -131,4 +132,20 @@ public final class PermissionPrompts {
             showNext()
         }
     }
+}
+
+/// Lets a sheet shown out of the caller's turn be closed before its turn comes: `close` cancels
+/// every show still waiting, so a prompt dismissed right after it was asked never appears.
+public struct ModalTurns: Sendable {
+    private var closes = 0
+
+    public init() {}
+
+    /// Taken when the show is asked for.
+    public func ticket() -> Int { closes }
+
+    public mutating func close() { closes += 1 }
+
+    /// Whether the show holding `ticket` may still run: nothing was closed since it was taken.
+    public func mayRun(_ ticket: Int) -> Bool { ticket == closes }
 }

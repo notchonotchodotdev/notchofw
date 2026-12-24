@@ -916,3 +916,40 @@ fn a_declined_install_prompt_asks_the_next_install_of_the_same_plugin_at_once() 
         "nothing was installed"
     );
 }
+
+#[test]
+fn a_prompt_open_when_the_core_crashes_is_dismissed_and_the_rebuilt_cores_are_not() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    core.install(package_file(dir.path())).unwrap();
+    let open = prompt_id(&host.wait_for("the prompt", |c| c.starts_with("prompt ")));
+    *host.panics.lock().unwrap() = 1;
+    core.send(displays_changed()).unwrap();
+    host.wait_for("the open prompt dismissed", |c| {
+        c == format!("dismiss {open}")
+    });
+    core.install(package_file(dir.path())).unwrap();
+    let prompts = || -> Vec<u64> {
+        let calls = host.calls();
+        calls
+            .iter()
+            .filter(|c| c.starts_with("prompt "))
+            .map(|c| prompt_id(c))
+            .collect()
+    };
+    host.wait_for("the rebuilt core's prompt", |_| prompts().len() == 2);
+    // A second crash dismisses only what the rebuilt core asked.
+    *host.panics.lock().unwrap() = 1;
+    let mut display: Json = serde_json::from_str(DISPLAY).unwrap();
+    display["notch"]["width"] = json!(200);
+    let moved = json!({ "type": "displaysChanged", "value": [display] });
+    core.send(moved.to_string()).unwrap();
+    let second = prompts()[1];
+    host.wait_for("its prompt dismissed", |c| c == format!("dismiss {second}"));
+    let dismissed = host
+        .calls()
+        .into_iter()
+        .filter(|c| c.starts_with("dismiss "))
+        .count();
+    assert_eq!(dismissed, 2, "{:?}", host.calls());
+}

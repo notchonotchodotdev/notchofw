@@ -34,7 +34,10 @@ struct UserNotices: NoticePosting {
 }
 
 /// The permission prompt as an alert with one checkbox per permission.
+@MainActor
 final class AlertSheets: PermissionSheets {
+    private var turns = ModalTurns()
+
     func show(_ sheet: PermissionSheet, answer: @escaping @MainActor (Set<String>?) -> Void) {
         let alert = NSAlert()
         alert.messageText = sheet.title
@@ -55,12 +58,17 @@ final class AlertSheets: PermissionSheets {
             alert.accessoryView = stack
         }
         // Out of the caller's turn: the modal loop runs until the user answers or `close` stops it.
-        DispatchQueue.main.async {
+        let ticket = turns.ticket()
+        DispatchQueue.main.async { [self] in
+            guard turns.mayRun(ticket) else { return }
             NSApp.activate()
             guard alert.runModal() == .alertFirstButtonReturn else { return answer(nil) }
             answer(Set(boxes.filter { $0.state == .on }.compactMap { $0.identifier?.rawValue }))
         }
     }
 
-    func close() { NSApp.stopModal(withCode: .abort) }
+    func close() {
+        turns.close()
+        NSApp.stopModal(withCode: .abort)
+    }
 }

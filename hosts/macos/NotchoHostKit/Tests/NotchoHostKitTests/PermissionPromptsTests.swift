@@ -128,6 +128,16 @@ private func titled(_ id: UInt64) -> PermissionRequest {
     #expect(h.decisions.isEmpty)
 }
 
+@Test func aClosedSheetStillWaitingForItsTurnNeverRuns() {
+    var turns = ModalTurns()
+    let early = turns.ticket()
+    #expect(turns.mayRun(early))
+    turns.close()
+    let late = turns.ticket()
+    #expect(!turns.mayRun(early), "closed before its turn came")
+    #expect(turns.mayRun(late), "shown after the close")
+}
+
 @MainActor
 @Test func dismissingTheShownPromptClosesItAndShowsTheNext() {
     let h = Harness()

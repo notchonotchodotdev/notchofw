@@ -4,12 +4,12 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 
 use notcho_core::actor::{self, Mailbox, Ports};
 use notcho_core::clock::{Clock, SystemClock};
 use notcho_core::driver::Driver;
-use notcho_core::host::{HostNotice, Notifier as _, Severity};
+use notcho_core::host::{HostNotice, Notifier as _, PermissionPrompter as _, Severity};
 use notcho_core::installer::{DirPluginFiles, Installer, MemoryPluginFiles};
 use notcho_core::kv::{FileKvStore, MemoryKvStore};
 use notcho_core::lifecycle::Lifecycle;
@@ -23,6 +23,7 @@ use notcho_core::scheduler::ClockScheduler;
 use notcho_core::services::settings::SettingsService;
 use notcho_core::settings::FileSettingsRepo;
 use notcho_protocol::bridge::Platform;
+use notcho_protocol::event::RequestId;
 use notcho_protocol::geometry::DisplayInfo;
 use notcho_protocol::state::PublicState;
 use notcho_sandbox::QuickJsEngine;
@@ -91,7 +92,13 @@ fn driver(
     let frames = Sequence::default();
     let generations = Arc::new(AtomicU32::default());
     let request_ids = Arc::new(AtomicU64::default());
+    let mut asked_before = 0;
     move |mailbox: &Mailbox| {
+        // A crashed core's prompts can't be answered any more, so every one it asked closes; the
+        // host ignores those already answered or dismissed.
+        let asked = request_ids.load(Ordering::Relaxed);
+        (asked_before..asked).for_each(|id| host.dismiss(RequestId(id)));
+        asked_before = asked;
         let mut permissions = Permissions::default();
         let registry = Registry::load(registry.clone(), &*files, &*logger, &mut permissions)
             .unwrap_or_else(|e| {
