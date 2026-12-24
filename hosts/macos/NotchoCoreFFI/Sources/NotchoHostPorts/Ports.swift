@@ -39,6 +39,7 @@ public final class PresenterPort: Presenter, Sendable {
     public func image(plugin: String, src: String, width: UInt32, height: UInt32, rgba: Data) {
         guard let image = ImageStore.pixels(width: Int(width), height: Int(height), rgba: rgba) else {
             return log.log(
+                // not localized: a log line
                 level: .error, plugin: nil, message: "\(plugin)'s image \(src) dropped: \(width) × \(height) px but \(rgba.count) bytes")
         }
         onMain { [images] in images.put(image, plugin: plugin, src: src) }
@@ -49,6 +50,7 @@ public final class PresenterPort: Presenter, Sendable {
     }
 
     private func dropped(_ kind: String, _ key: String, _ frame: String) {
+        // not localized: a log line
         log.log(level: .error, plugin: nil, message: "a \(kind) frame without seq and \(key) dropped: \(frame)")
     }
 }
@@ -138,6 +140,7 @@ public final class SettingsPort: SettingsObserver, Sendable {
 
     public func settingsChanged(settings: String) {
         guard let parsed = HostSettings(json: settings) else {
+            // not localized: a log line
             return log.log(level: .error, plugin: nil, message: "settings that don't parse dropped: \(settings)")
         }
         onMain { [applier] in applier.apply(parsed) }
@@ -157,6 +160,7 @@ public final class PluginsPort: PluginsObserver, Sendable {
 
     public func pluginsChanged(plugins: String) {
         guard let parsed = InstalledPlugin.list(json: plugins) else {
+            // not localized: a log line
             return log.log(level: .error, plugin: nil, message: "plugin list that doesn't parse dropped: \(plugins)")
         }
         onMain { [model] in model.plugins = parsed }

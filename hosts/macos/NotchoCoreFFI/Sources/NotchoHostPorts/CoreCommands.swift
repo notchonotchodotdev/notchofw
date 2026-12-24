@@ -31,11 +31,11 @@ public func userMessage(_ error: any Error) -> String {
     guard let error = error as? CoreError else { return error.localizedDescription }
     return switch error {
     case .InvalidCommand(let message): message
-    case .InvalidConfig(let message): "the core couldn't start: \(message)"
-    case .Network(let message): "the network couldn't be set up: \(message)"
-    case .InvalidEvent(let message): "the core refused an event: \(message)"
-    case .Full: "Notcho is busy. Try again in a moment."
-    case .ShutDown: "Notcho's core has stopped. Quit and reopen Notcho."
-    case .Developer(let message): "the developer connection couldn't start: \(message)"
+    case .InvalidConfig(let message): String(localized: "the core couldn't start: \(message)", bundle: .module)
+    case .Network(let message): String(localized: "the network couldn't be set up: \(message)", bundle: .module)
+    case .InvalidEvent(let message): String(localized: "the core refused an event: \(message)", bundle: .module)
+    case .Full: String(localized: "Notcho is busy. Try again in a moment.", bundle: .module)
+    case .ShutDown: String(localized: "Notcho's core has stopped. Quit and reopen Notcho.", bundle: .module)
+    case .Developer(let message): String(localized: "the developer connection couldn't start: \(message)", bundle: .module)
     }
 }

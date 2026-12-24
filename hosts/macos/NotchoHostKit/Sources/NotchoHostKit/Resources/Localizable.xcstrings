@@ -1,0 +1,356 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "Allow Notcho in System Settings → General → Login Items to launch it at login." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Allow Notcho in System Settings → General → Login Items to launch it at login."
+          }
+        }
+      }
+    },
+    "By %@. " : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "By %@. "
+          }
+        }
+      }
+    },
+    "Developer Mode" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Developer Mode"
+          }
+        }
+      }
+    },
+    "Downgrade" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Downgrade"
+          }
+        }
+      }
+    },
+    "Downgrade “%@” %@ to %@?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Downgrade “%@” %@ to %@?"
+          }
+        }
+      }
+    },
+    "Install" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install"
+          }
+        }
+      }
+    },
+    "Install Plugin…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install Plugin…"
+          }
+        }
+      }
+    },
+    "Install the older version anyway" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install the older version anyway"
+          }
+        }
+      }
+    },
+    "Install “%@” %@?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Install “%@” %@?"
+          }
+        }
+      }
+    },
+    "It asks for no permissions." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It asks for no permissions."
+          }
+        }
+      }
+    },
+    "It asks to:" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "It asks to:"
+          }
+        }
+      }
+    },
+    "Keep its own data" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Keep its own data"
+          }
+        }
+      }
+    },
+    "Launch at login couldn't be changed: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launch at login couldn't be changed: %@"
+          }
+        }
+      }
+    },
+    "Launch at login needs Notcho in the Applications folder." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Launch at login needs Notcho in the Applications folder."
+          }
+        }
+      }
+    },
+    "No Plugins Installed" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Plugins Installed"
+          }
+        }
+      }
+    },
+    "Notcho" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notcho"
+          }
+        }
+      }
+    },
+    "Notcho error" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notcho error"
+          }
+        }
+      }
+    },
+    "Notcho warning" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notcho warning"
+          }
+        }
+      }
+    },
+    "Open links" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Open links"
+          }
+        }
+      }
+    },
+    "Quit Notcho" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quit Notcho"
+          }
+        }
+      }
+    },
+    "Read the clipboard" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Read the clipboard"
+          }
+        }
+      }
+    },
+    "Settings…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Settings…"
+          }
+        }
+      }
+    },
+    "Show alerts in the notch" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Show alerts in the notch"
+          }
+        }
+      }
+    },
+    "That key can't be a hotkey: use a letter, a digit or F1–F20." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "That key can't be a hotkey: use a letter, a digit or F1–F20."
+          }
+        }
+      }
+    },
+    "The hotkey %@ couldn't be registered (error %@). Choose another in Settings." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The hotkey %@ couldn't be registered (error %@). Choose another in Settings."
+          }
+        }
+      }
+    },
+    "The hotkey %@ is a system shortcut. Choose another in Settings." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The hotkey %@ is a system shortcut. Choose another in Settings."
+          }
+        }
+      }
+    },
+    "The hotkey %@ needs ⌃ or ⌘, or a function key. Choose another in Settings." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The hotkey %@ needs ⌃ or ⌘, or a function key. Choose another in Settings."
+          }
+        }
+      }
+    },
+    "This replaces the installed plugin and keeps its data. " : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This replaces the installed plugin and keeps its data. "
+          }
+        }
+      }
+    },
+    "This version is older than the installed one, which it replaces. " : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This version is older than the installed one, which it replaces. "
+          }
+        }
+      }
+    },
+    "Update" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update"
+          }
+        }
+      }
+    },
+    "Update “%@” %@ to %@?" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Update “%@” %@ to %@?"
+          }
+        }
+      }
+    },
+    "Use the network" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Use the network"
+          }
+        }
+      }
+    },
+    "Write to the clipboard" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Write to the clipboard"
+          }
+        }
+      }
+    },
+    "it isn't a Notcho plugin (.%@)." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "it isn't a Notcho plugin (.%@)."
+          }
+        }
+      }
+    },
+    "“%@” couldn't be installed: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@” couldn't be installed: %@"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

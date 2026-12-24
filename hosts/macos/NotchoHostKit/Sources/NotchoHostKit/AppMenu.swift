@@ -44,12 +44,12 @@ public enum AppMenuItem: Sendable, Equatable {
     public var title: String {
         switch self {
         case .plugin(let plugin): plugin.name
-        case .noPlugins: "No Plugins Installed"
+        case .noPlugins: String(localized: "No Plugins Installed", bundle: .module)
         case .separator: ""
-        case .settings: "Settings…"
-        case .installPlugin: "Install Plugin…"
-        case .developerMode: "Developer Mode"
-        case .quit: "Quit Notcho"
+        case .settings: String(localized: "Settings…", bundle: .module)
+        case .installPlugin: String(localized: "Install Plugin…", bundle: .module)
+        case .developerMode: String(localized: "Developer Mode", bundle: .module)
+        case .quit: String(localized: "Quit Notcho", bundle: .module)
         }
     }
 
@@ -71,7 +71,7 @@ public enum AppMenuItem: Sendable, Equatable {
         }
     }
 
-    /// Can be chosen: "No Plugins Installed" only says so.
+    /// Can be chosen: String(localized: "No Plugins Installed", bundle: .module) only says so.
     public var isEnabled: Bool { self != .noPlugins }
 
     /// What choosing it asks the core; `nil` for the items the app shell handles itself.

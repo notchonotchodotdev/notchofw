@@ -139,13 +139,17 @@ public enum HotkeyConflict: Sendable, Equatable {
 
     /// What the user is told.
     public func message(_ hotkey: Hotkey) -> String {
-        let problem =
-            switch self {
-            case .notAllowed: "needs ⌃ or ⌘, or a function key"
-            case .registration(let status): "couldn't be registered (error \(status))"
-            case .system: "is a system shortcut"
-            }
-        return "The hotkey \(hotkey) \(problem). Choose another in Settings."
+        let name = String(describing: hotkey)
+        return switch self {
+        case .notAllowed:
+            String(localized: "The hotkey \(name) needs ⌃ or ⌘, or a function key. Choose another in Settings.", bundle: .module)
+        // A code, not a number to format: "-9878", not "-9,878".
+        case .registration(let status):
+            String(
+                localized: "The hotkey \(name) couldn't be registered (error \(String(status))). Choose another in Settings.",
+                bundle: .module)
+        case .system: String(localized: "The hotkey \(name) is a system shortcut. Choose another in Settings.", bundle: .module)
+        }
     }
 }
 

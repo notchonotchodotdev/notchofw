@@ -35,7 +35,7 @@ public final class PackageOpener {
             if Self.isPackage(url) {
                 waiting.append(url)
             } else {
-                failed(Self.notice(url, "it isn't a Notcho plugin (.\(Self.fileExtension))."))
+                failed(Self.notice(url, String(localized: "it isn't a Notcho plugin (.\(Self.fileExtension)).", bundle: .module)))
             }
         }
         installWaiting()
@@ -50,6 +50,8 @@ public final class PackageOpener {
     }
 
     private static func notice(_ url: URL, _ reason: String) -> NoticeText {
-        NoticeText(level: .error, plugin: nil, message: "“\(url.lastPathComponent)” couldn't be installed: \(reason)")
+        NoticeText(
+            level: .error, plugin: nil,
+            message: String(localized: "“\(url.lastPathComponent)” couldn't be installed: \(reason)", bundle: .module))
     }
 }

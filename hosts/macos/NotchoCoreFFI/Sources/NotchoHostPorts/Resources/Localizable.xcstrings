@@ -1,0 +1,66 @@
+{
+  "sourceLanguage" : "en",
+  "strings" : {
+    "Notcho is busy. Try again in a moment." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notcho is busy. Try again in a moment."
+          }
+        }
+      }
+    },
+    "Notcho's core has stopped. Quit and reopen Notcho." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Notcho's core has stopped. Quit and reopen Notcho."
+          }
+        }
+      }
+    },
+    "the core couldn't start: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the core couldn't start: %@"
+          }
+        }
+      }
+    },
+    "the core refused an event: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the core refused an event: %@"
+          }
+        }
+      }
+    },
+    "the developer connection couldn't start: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the developer connection couldn't start: %@"
+          }
+        }
+      }
+    },
+    "the network couldn't be set up: %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "the network couldn't be set up: %@"
+          }
+        }
+      }
+    }
+  },
+  "version" : "1.0"
+}

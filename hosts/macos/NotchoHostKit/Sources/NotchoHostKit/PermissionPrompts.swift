@@ -46,22 +46,26 @@ public struct PermissionSheet: Sendable, Equatable {
     public let acknowledgement: String?
 
     public init(_ request: PermissionRequest) {
-        let name = "“\(request.name)”"
-        var message = request.author.map { "By \($0). " } ?? ""
-        if let replacing = request.replacing {
-            confirm = request.downgrade ? "Downgrade" : "Update"
-            acknowledgement = request.downgrade ? "Install the older version anyway" : nil
-            title = "\(confirm) \(name) \(replacing) to \(request.version)?"
-            message +=
-                request.downgrade
-                ? "This version is older than the installed one, which it replaces. "
-                : "This replaces the installed plugin and keeps its data. "
-        } else {
-            confirm = "Install"
+        let (name, version) = (request.name, request.version)
+        var message = request.author.map { String(localized: "By \($0). ", bundle: .module) } ?? ""
+        if let replacing = request.replacing, request.downgrade {
+            confirm = String(localized: "Downgrade", bundle: .module)
+            acknowledgement = String(localized: "Install the older version anyway", bundle: .module)
+            title = String(localized: "Downgrade “\(name)” \(replacing) to \(version)?", bundle: .module)
+            message += String(localized: "This version is older than the installed one, which it replaces. ", bundle: .module)
+        } else if let replacing = request.replacing {
+            confirm = String(localized: "Update", bundle: .module)
             acknowledgement = nil
-            title = "Install \(name) \(request.version)?"
+            title = String(localized: "Update “\(name)” \(replacing) to \(version)?", bundle: .module)
+            message += String(localized: "This replaces the installed plugin and keeps its data. ", bundle: .module)
+        } else {
+            confirm = String(localized: "Install", bundle: .module)
+            acknowledgement = nil
+            title = String(localized: "Install “\(name)” \(version)?", bundle: .module)
         }
-        message += request.permissions.isEmpty ? "It asks for no permissions." : "It asks to:"
+        message +=
+            request.permissions.isEmpty
+            ? String(localized: "It asks for no permissions.", bundle: .module) : String(localized: "It asks to:", bundle: .module)
         self.message = message
         choices = request.permissions.map {
             Choice(permission: $0, label: Self.label($0), checked: request.preselected.contains($0))
@@ -74,12 +78,12 @@ public struct PermissionSheet: Sendable, Equatable {
     /// What a permission lets the plugin do; a name from a newer core is shown as it is.
     static func label(_ permission: String) -> String {
         switch permission {
-        case "notch.alert": "Show alerts in the notch"
-        case "storage": "Keep its own data"
-        case "network": "Use the network"
-        case "clipboard.read": "Read the clipboard"
-        case "clipboard.write": "Write to the clipboard"
-        case "openUrl": "Open links"
+        case "notch.alert": String(localized: "Show alerts in the notch", bundle: .module)
+        case "storage": String(localized: "Keep its own data", bundle: .module)
+        case "network": String(localized: "Use the network", bundle: .module)
+        case "clipboard.read": String(localized: "Read the clipboard", bundle: .module)
+        case "clipboard.write": String(localized: "Write to the clipboard", bundle: .module)
+        case "openUrl": String(localized: "Open links", bundle: .module)
         default: permission
         }
     }

@@ -160,6 +160,7 @@ public enum Component: Sendable, Equatable {
         case "ProgressRing": self = .progressRing(try ProgressRing(from: props))
         case "TextField": self = .textField(try TextField(from: props))
         case "List": self = .list
+        // not localized: a decoding error, which is logged
         default: throw DecodingError.dataCorrupted(.init(codingPath: props.codingPath, debugDescription: "unknown component \(type)"))
         }
     }

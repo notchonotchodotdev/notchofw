@@ -27,8 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// `~/Library/Logs/<bundle id>` (in the app container under the App Sandbox), where the
     /// rotating log file goes (spec §14.1).
     private static let logsFolder = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
-        .appendingPathComponent("Logs", isDirectory: true)
-        .appendingPathComponent(Bundle.main.bundleIdentifier ?? "Notcho", isDirectory: true)
+        .appendingPathComponent("Logs", isDirectory: true)  // not localized: a folder name
+        .appendingPathComponent(Bundle.main.bundleIdentifier ?? "Notcho", isDirectory: true)  // not localized: a folder name
     private static let systemLog = SystemLog(file: LogFile(folder: logsFolder.path))
     /// What the user is told; alerts wait until launch finishes.
     private let notices = Notices(outlets: NoticeSystem(systemLog: AppDelegate.systemLog))
@@ -41,12 +41,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         do {
             core = try startCore()
         } catch {
+            // not localized: written to stderr, as the app quits
             fail("Notcho couldn't start: \(userMessage(error))")
         }
         let versions = versions()
         let line =
-            "Notcho launched: host kit \(NotchoHostKit.version), core \(versions.core), "
-            + "protocol \(versions.protocol), bridge ABI \(versions.bridgeAbi)\n"
+            "Notcho launched: host kit \(NotchoHostKit.version), core \(versions.core), "  // not localized: stderr
+            + "protocol \(versions.protocol), bridge ABI \(versions.bridgeAbi)\n"  // not localized: stderr
         // The smoke test (hosts/macos/smoke.sh) waits for this line; stderr isn't buffered.
         FileHandle.standardError.write(Data(line.utf8))
         notices.ready()
@@ -54,6 +55,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     private func startCore() throws -> Core {
         let displays = Displays.report(Screen.connected)
+        // not localized: written to stderr, as the app quits
         guard let first = displays.first else { throw CoreError.InvalidConfig(message: "no display connected") }
         let link = CoreLink()
         let log = Self.systemLog
@@ -179,6 +181,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The app container's Application Support folder, or the user's outside the App Sandbox.
     private func dataDir() throws -> String {
         let support = try FileManager.default.url(for: .applicationSupportDirectory, in: .userDomainMask, appropriateFor: nil, create: true)
+        // not localized: a folder name
         return support.appendingPathComponent(Bundle.main.bundleIdentifier ?? "Notcho", isDirectory: true).path
     }
 

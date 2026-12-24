@@ -67,7 +67,7 @@ final class AlertSheets: PermissionSheets {
         alert.messageText = sheet.title
         alert.informativeText = sheet.message
         alert.addButton(withTitle: sheet.confirm)
-        alert.addButton(withTitle: "Cancel")
+        alert.addButton(withTitle: String(localized: "Cancel"))
         let boxes = sheet.choices.map { choice in
             let box = NSButton(checkboxWithTitle: choice.label, target: nil, action: nil)
             box.state = choice.checked ? .on : .off

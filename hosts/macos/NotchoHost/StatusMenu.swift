@@ -19,7 +19,7 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSWindowDelegate, NSDraggingDe
     ) {
         (self.run, self.open, self.openSettings, self.plugins) = (run, open, openSettings, plugins)
         super.init()
-        item.button?.image = NSImage(systemSymbolName: "capsule.fill", accessibilityDescription: "Notcho")
+        item.button?.image = NSImage(systemSymbolName: "capsule.fill", accessibilityDescription: String(localized: "Notcho"))
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu

@@ -16,6 +16,7 @@ public enum DisplayChoice: Sendable, Hashable, Decodable {
             case "builtIn": self = .builtIn
             case "main": self = .main
             case "all": self = .all
+            // not localized: a decoding error, which is logged
             default: throw DecodingError.dataCorruptedError(in: value, debugDescription: "unknown display \(named)")
             }
         } else {
@@ -105,7 +106,7 @@ public final class GeneralSettingsModel {
     /// The hotkey recorder's key press: sent as the hotkey unless it can't be one or conflicts.
     public func record(keyCode: UInt32, modifiers: KeyModifiers) {
         guard let hotkey = Hotkey(keyCode: keyCode, modifiers: modifiers) else {
-            hotkeyProblem = "That key can't be a hotkey: use a letter, a digit or F1–F20."
+            hotkeyProblem = String(localized: "That key can't be a hotkey: use a letter, a digit or F1–F20.", bundle: .module)
             return
         }
         hotkeyProblem = conflict(hotkey).map { $0.message(hotkey) }
@@ -119,8 +120,9 @@ public final class GeneralSettingsModel {
     public var loginNote: String? {
         if let loginError { return loginError }
         return switch loginStatus {
-        case .requiresApproval: "Allow Notcho in System Settings → General → Login Items to launch it at login."
-        case .notFound: "Launch at login needs Notcho in the Applications folder."
+        case .requiresApproval:
+            String(localized: "Allow Notcho in System Settings → General → Login Items to launch it at login.", bundle: .module)
+        case .notFound: String(localized: "Launch at login needs Notcho in the Applications folder.", bundle: .module)
         case .enabled, .notRegistered: nil
         }
     }
@@ -130,7 +132,7 @@ public final class GeneralSettingsModel {
             try on ? login.register() : login.unregister()
             loginError = nil
         } catch {
-            loginError = "Launch at login couldn't be changed: \(error.localizedDescription)"
+            loginError = String(localized: "Launch at login couldn't be changed: \(error.localizedDescription)", bundle: .module)
         }
         refreshLogin()
     }

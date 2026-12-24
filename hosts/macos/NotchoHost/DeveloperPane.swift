@@ -25,7 +25,7 @@ struct DeveloperSettingsView: View {
                 if model.approved.isEmpty { Text("None").foregroundStyle(.secondary) }
                 ForEach(model.approved, id: \.self) { session in
                     HStack {
-                        Text("\(session.name) (\(session.plugin))")
+                        Text(verbatim: "\(session.name) (\(session.plugin))")
                         Spacer()
                         Button("Disconnect") { model.disconnect(session) }
                     }

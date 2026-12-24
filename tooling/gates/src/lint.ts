@@ -1,5 +1,6 @@
 import { noticesLinter } from "./notices.ts";
 import type { CommandLine } from "./ports.ts";
+import { stringsLinter } from "./strings.ts";
 import type { Context } from "./suites.ts";
 
 /** A command to run from the root, or an in-process check that logs its own problems; both report success. */
@@ -183,4 +184,5 @@ export const LINTERS: readonly Linter[] = [
   rustLinter,
   codegenLinter,
   swiftLinter,
+  stringsLinter,
 ];

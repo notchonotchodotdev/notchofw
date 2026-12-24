@@ -32,6 +32,7 @@ public struct WindowInfo: Sendable, Equatable {
 public enum FullScreen {
     public static func displays(_ windows: [WindowInfo], screens: [Screen], ownPID: Int32) -> Set<String> {
         guard let primaryHeight = screens.first(where: { $0.frame.origin == .zero })?.frame.height else { return [] }
+        // not localized: the system's window owner, as it names itself
         let apps = windows.filter { $0.layer == 0 && $0.ownerPID != ownPID && $0.ownerName != "Window Server" }
         return Set(
             screens.filter { screen in

@@ -39,7 +39,7 @@ final class SettingsWindow {
         let tabs = SettingsTabs(
             selection: selection, general: general, plugins: plugins, developer: developer)
         let window = NSWindow(contentViewController: NSHostingController(rootView: tabs))
-        window.title = "Notcho Settings"
+        window.title = String(localized: "Notcho Settings")
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
         return window
@@ -111,10 +111,10 @@ struct GeneralSettingsView: View {
 
     private func name(_ choice: DisplayChoice) -> String {
         switch choice {
-        case .builtIn: "Built-in display"
-        case .main: "Main display"
-        case .all: "All displays"
-        case .id(let id): NSScreen.screens.first { Screen($0)?.id == id }?.localizedName ?? "Disconnected display"
+        case .builtIn: String(localized: "Built-in display")
+        case .main: String(localized: "Main display")
+        case .all: String(localized: "All displays")
+        case .id(let id): NSScreen.screens.first { Screen($0)?.id == id }?.localizedName ?? String(localized: "Disconnected display")
         }
     }
 }
@@ -131,7 +131,7 @@ struct PluginsSettingsView: View {
                         .onMove(perform: model.move)
                 }
             } else {
-                Text(model.plugins == nil ? "Loading plugins…" : "No plugins installed").foregroundStyle(.secondary)
+                (model.plugins == nil ? Text("Loading plugins…") : Text("No plugins installed")).foregroundStyle(.secondary)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             }
         }
@@ -157,7 +157,7 @@ struct PluginRow: View {
             HStack {
                 Toggle(isOn: Binding(get: { plugin.enabled }, set: { model.setEnabled($0, plugin: plugin.id) })) {
                     Text(plugin.name).font(.headline)
-                    Text("\(plugin.id) \(plugin.version)").font(.caption).foregroundStyle(.secondary)
+                    Text(verbatim: "\(plugin.id) \(plugin.version)").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
                 Button("Uninstall…") { model.askToUninstall(plugin) }
@@ -188,7 +188,7 @@ struct HotkeyRecorder: View {
     @State private var monitor: Any?
 
     var body: some View {
-        Button(monitor == nil ? current.map(String.init(describing:)) ?? "None" : "Press keys…") {
+        Button(monitor == nil ? current.map(String.init(describing:)) ?? String(localized: "None") : String(localized: "Press keys…")) {
             monitor == nil ? start() : stop()
         }
         // A monitor left behind would swallow every key press after Settings closes.
