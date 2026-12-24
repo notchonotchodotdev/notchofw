@@ -10,9 +10,10 @@
 //!
 //! A panic while handling an input or performing its effects is caught (ADR 0006). The host gets
 //! an error notice, every timer is cleared, and the logic is built again from scratch, as on a
-//! fresh start, then handed the host's latest appearance and displays again, which hosts send
-//! only when they change. A fourth crash within a minute stops the core instead. On the actor thread, the
-//! panic hook writes panics to the core log rather than stderr.
+//! fresh start, then handed the host's latest appearance, displays, lock, sleep, focus and
+//! per-display full screen again, which hosts send only when they change. A fourth crash within a
+//! minute stops the core instead. On the actor thread, the panic hook writes panics to the core
+//! log rather than stderr.
 
 use std::any::Any;
 use std::cell::RefCell;
@@ -23,7 +24,8 @@ use std::sync::{Arc, Mutex, Once, PoisonError, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use notcho_protocol::event::HostEvent;
+use notcho_protocol::event::{HostEvent, SystemEvent};
+use notcho_protocol::geometry::DisplayId;
 
 use crate::clock::Clock;
 use crate::host::{
@@ -231,7 +233,7 @@ fn run<L: Logic>(
         },
         logic: None,
         crashes: VecDeque::new(),
-        held: [None, None],
+        held: Held::default(),
     };
     loop {
         let (message, stopping) = shared.inbox.next(|| {
@@ -251,7 +253,7 @@ fn run<L: Logic>(
                         // Kept once the logic took it without a panic, so a rebuild can't crash
                         // on it again.
                         if let Some((slot, event)) = kept {
-                            held[slot] = Some(event);
+                            held.keep(slot, event);
                         }
                         calls
                     }
@@ -278,15 +280,81 @@ struct Supervisor<'a, L, F> {
     held: Held,
 }
 
-/// The host's latest appearance and displays, in that order, for a rebuilt logic.
-type Held = [Option<HostEvent>; 2];
+/// The host's latest state events, for a rebuilt logic: those hosts send only when they change.
+#[derive(Default)]
+struct Held {
+    appearance: Option<HostEvent>,
+    displays: Option<HostEvent>,
+    lock: Option<HostEvent>,
+    sleep: Option<HostEvent>,
+    focus: Option<HostEvent>,
+    /// The latest per display still connected, oldest change first.
+    full_screen: Vec<(DisplayId, HostEvent)>,
+}
+
+/// Which of [`Held`]'s places an event goes in.
+enum Slot {
+    Appearance,
+    /// The displays now connected.
+    Displays(Vec<DisplayId>),
+    Lock,
+    Sleep,
+    Focus,
+    FullScreen(DisplayId),
+}
 
 /// Where [`Supervisor::held`] keeps `event`, if it is state hosts send only when it changes.
-fn held_slot(event: &HostEvent) -> Option<usize> {
+fn held_slot(event: &HostEvent) -> Option<Slot> {
     match event {
-        HostEvent::AppearanceChanged(_) => Some(0),
-        HostEvent::DisplaysChanged(_) => Some(1),
+        HostEvent::AppearanceChanged(_) => Some(Slot::Appearance),
+        HostEvent::DisplaysChanged(displays) => Some(Slot::Displays(
+            displays.iter().map(|d| d.id().clone()).collect(),
+        )),
+        HostEvent::Focus(_) => Some(Slot::Focus),
+        HostEvent::System(SystemEvent::ScreenLocked | SystemEvent::ScreenUnlocked) => {
+            Some(Slot::Lock)
+        }
+        HostEvent::System(SystemEvent::WillSleep | SystemEvent::DidWake) => Some(Slot::Sleep),
+        HostEvent::System(SystemEvent::FullScreenChanged { display, .. }) => {
+            Some(Slot::FullScreen(display.clone()))
+        }
         _ => None,
+    }
+}
+
+impl Held {
+    fn keep(&mut self, slot: Slot, event: HostEvent) {
+        let place = match slot {
+            Slot::Appearance => &mut self.appearance,
+            Slot::Displays(connected) => {
+                // A display gone takes its full screen with it, so this can't grow.
+                self.full_screen.retain(|(id, _)| connected.contains(id));
+                &mut self.displays
+            }
+            Slot::Lock => &mut self.lock,
+            Slot::Sleep => &mut self.sleep,
+            Slot::Focus => &mut self.focus,
+            Slot::FullScreen(display) => {
+                self.full_screen.retain(|(id, _)| *id != display);
+                self.full_screen.push((display, event));
+                return;
+            }
+        };
+        *place = Some(event);
+    }
+
+    /// The appearance first, so notches are laid out with it, then the displays, then the rest.
+    fn events(&self) -> impl Iterator<Item = &HostEvent> {
+        [
+            &self.appearance,
+            &self.displays,
+            &self.lock,
+            &self.sleep,
+            &self.focus,
+        ]
+        .into_iter()
+        .flatten()
+        .chain(self.full_screen.iter().map(|(_, event)| event))
     }
 }
 
@@ -324,7 +392,7 @@ impl<L: Logic, F: FnMut() -> L> Supervisor<'_, L, F> {
     /// Builds the logic and hands it the host state it would otherwise wait for (spec §5.1).
     fn build(&mut self) -> L {
         let mut logic = (self.make)();
-        for event in self.held.iter().flatten() {
+        for event in self.held.events() {
             let calls = logic.handle(Input::Host(event.clone()), self.timers);
             self.ports.perform(calls);
         }

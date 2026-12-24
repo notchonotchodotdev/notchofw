@@ -14,7 +14,8 @@ use notcho_core::host::{HostCall, HostNotice, RecordingHost, Severity};
 use notcho_core::log::{CapturingLogger, Level};
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::settings::{MemorySettingsRepo, SettingsRepo};
-use notcho_protocol::event::{Appearance, HostEvent, Key, KeyEvent, Modifiers};
+use notcho_protocol::event::{Appearance, HostEvent, Key, KeyEvent, Modifiers, SystemEvent};
+use notcho_protocol::geometry::DisplayId;
 use notcho_protocol::geometry::DisplayInfo;
 use serde_json::json;
 
@@ -55,7 +56,7 @@ fn appearance(reduce_motion: bool) -> HostEvent {
     })
 }
 
-/// Reports displays (an empty list panics) and appearances, and, for every key, the persisted launch count and how many keys this instance has seen.
+/// Reports displays (an empty list panics), appearances, focus and system events, and, for every key, the persisted launch count and how many keys this instance has seen.
 /// `p` panics, `t` arms a 1 s timer that panics when it fires, `w` asks the host to write the
 /// clipboard (the test host panics on it).
 struct Keys {
@@ -74,6 +75,11 @@ impl Logic for Keys {
             Input::Host(HostEvent::AppearanceChanged(a)) => {
                 Some(format!("reduce motion {}", a.reduce_motion))
             }
+            Input::Host(HostEvent::Focus(on)) => Some(format!("focus {on}")),
+            Input::Host(HostEvent::System(SystemEvent::FullScreenChanged { display, on })) => {
+                Some(format!("full screen {} {on}", display.as_str()))
+            }
+            Input::Host(HostEvent::System(event)) => Some(format!("{event:?}")),
             _ => None,
         };
         if let Some(held) = held {
@@ -500,4 +506,71 @@ fn displays_that_crash_the_logic_are_not_handed_to_the_rebuilt_one() {
         errors(&r.host),
         ["the core crashed and restarted: boom in displays"]
     );
+}
+
+fn full_screen(display: &str, on: bool) -> HostEvent {
+    HostEvent::System(SystemEvent::FullScreenChanged {
+        display: DisplayId::try_from(display.to_owned()).unwrap(),
+        on,
+    })
+}
+
+#[test]
+fn the_rebuilt_logic_gets_the_latest_lock_sleep_focus_and_full_screen_again() {
+    let r = rig(0..0);
+    for event in [
+        HostEvent::System(SystemEvent::DidWake),
+        full_screen("A", true),
+        HostEvent::Focus(true),
+        HostEvent::System(SystemEvent::ScreenLocked),
+        appearance(true),
+        displays(&["A", "B"]),
+        full_screen("B", true),
+        HostEvent::System(SystemEvent::WillSleep),
+        full_screen("A", false),
+        HostEvent::Focus(false),
+        HostEvent::System(SystemEvent::ClockChanged),
+    ] {
+        r.core.send(event).unwrap();
+    }
+    r.core.send(key('p')).unwrap();
+    assert_eq!(
+        lines(&r.out, 11)[10],
+        "ClockChanged: seen=11",
+        "the events before the crash"
+    );
+    assert_eq!(
+        lines(&r.out, 7),
+        [
+            // Rebuilt: the appearance, the displays, then the rest, each the latest.
+            "reduce motion true: seen=1",
+            "displays A: seen=2",
+            "ScreenLocked: seen=3",
+            "WillSleep: seen=4",
+            "focus false: seen=5",
+            "full screen B true: seen=6",
+            "full screen A false: seen=7",
+        ]
+    );
+    stop(&r.core);
+}
+
+#[test]
+fn a_display_gone_takes_its_full_screen_state_with_it() {
+    let r = rig(0..0);
+    r.core.send(displays(&["A", "B"])).unwrap();
+    r.core.send(full_screen("A", true)).unwrap();
+    r.core.send(full_screen("B", true)).unwrap();
+    r.core.send(displays(&["B"])).unwrap();
+    r.core.send(key('p')).unwrap();
+    r.core.send(key('a')).unwrap();
+    assert_eq!(
+        lines(&r.out, 7)[4..],
+        [
+            "displays B: seen=1",
+            "full screen B true: seen=2",
+            "a: launches=7 seen=3",
+        ]
+    );
+    stop(&r.core);
 }
