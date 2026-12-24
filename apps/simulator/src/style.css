@@ -223,6 +223,8 @@ body {
 
 .notices {
   bottom: 16px;
+  max-height: 40vh;
+  overflow: auto;
   list-style: none;
 }
 

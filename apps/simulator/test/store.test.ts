@@ -147,7 +147,6 @@ describe("Store", () => {
     const before = store.state;
     store.apply(envelope("hello", { versions: [1] }));
     store.apply(envelope("party", null));
-    store.apply(envelope("plugin.log", { plugin: "p", level: "info", message: "hi" }));
     expect(store.state).toBe(before);
   });
 
@@ -226,5 +225,24 @@ describe("Store", () => {
     expect(store.state.errors).toEqual({ b: "b crashed again" });
     store.reset();
     expect(store.state.errors).toEqual({});
+  });
+  it("lists plugin loads, logs and errors with the notices, as the latest 200 console lines", () => {
+    const store = new Store(() => 0);
+    store.apply(envelope("plugin.loaded", { plugin: "a", version: "1.2.0" }));
+    for (const level of ["debug", "info", "warn", "error"]) {
+      store.apply(envelope("plugin.log", { plugin: "a", level, message: level }));
+    }
+    store.apply(envelope("plugin.error", { plugin: "a", message: "boom" }));
+    expect(store.state.notices).toEqual([
+      { severity: "info", plugin: "a", message: "loaded 1.2.0" },
+      { severity: "info", plugin: "a", message: "debug" },
+      { severity: "info", plugin: "a", message: "info" },
+      { severity: "warning", plugin: "a", message: "warn" },
+      { severity: "error", plugin: "a", message: "error" },
+      { severity: "error", plugin: "a", message: "boom" },
+    ]);
+    for (let i = 0; i < 300; i++) store.apply(envelope("plugin.log", { plugin: "a", level: "info", message: `${i}` }));
+    expect(store.state.notices).toHaveLength(200);
+    expect(store.state.notices[0]?.message).toBe("100");
   });
 });

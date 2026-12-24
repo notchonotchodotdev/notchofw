@@ -2,13 +2,16 @@ import type {
   ClipboardWrite,
   HostNotice,
   ImageReady,
+  LogLevel,
   Node,
   PermissionDismiss,
   PermissionRequest,
   PluginError,
   PluginLoaded,
+  PluginLog,
   PluginUnloaded,
   RenderFrame,
+  Severity,
   Slot,
   StateFrame,
   UrlOpen,
@@ -39,7 +42,7 @@ export interface SimulatorState {
   clipboard: string | null;
   /** Permission prompts neither answered nor dismissed. */
   prompts: PermissionRequest[];
-  /** The latest notices, at most `KEPT`. */
+  /** The console: the latest notices and plugins' loads, logs and errors, at most `KEPT`. */
   notices: HostNotice[];
   /** The latest URLs plugins opened, at most `KEPT`. */
   opened: string[];
@@ -67,6 +70,8 @@ export interface Moment {
 /** How many notices and opened URLs the page keeps, so a plugin sending them for hours can't grow it without bound. */
 const KEPT = 200;
 const latest = <T>(list: T[], item: T) => [...list.slice(1 - KEPT), item];
+/** How a plugin's console level shows among the notices. */
+const SEVERITY: Record<LogLevel, Severity> = { debug: "info", info: "info", warn: "warning", error: "error" };
 /** How many moments the event log keeps. */
 export const MOMENTS = KEPT;
 
@@ -148,7 +153,8 @@ export class Store {
       }
       case "plugin.loaded": {
         const { plugin, version } = payload as PluginLoaded;
-        return { ...state, plugins: { ...state.plugins, [plugin]: { id: plugin, version, revision: 0, trees: {} } } };
+        const plugins = { ...state.plugins, [plugin]: { id: plugin, version, revision: 0, trees: {} } };
+        return { ...state, plugins, notices: latest(state.notices, { severity: "info", plugin, message: `loaded ${version}` }) };
       }
       case "plugin.unloaded": {
         const { [(payload as PluginUnloaded).plugin]: _gone, ...plugins } = state.plugins;
@@ -173,7 +179,12 @@ export class Store {
       }
       case "plugin.error": {
         const { plugin, message } = payload as PluginError;
-        return { ...state, errors: { ...state.errors, [plugin]: message } };
+        const notices = latest(state.notices, { severity: "error", plugin, message });
+        return { ...state, notices, errors: { ...state.errors, [plugin]: message } };
+      }
+      case "plugin.log": {
+        const { plugin, level, message } = payload as PluginLog;
+        return { ...state, notices: latest(state.notices, { severity: SEVERITY[level], plugin, message }) };
       }
       case "image.ready": {
         const { plugin: id, src, url } = payload as ImageReady;
