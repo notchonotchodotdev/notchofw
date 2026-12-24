@@ -143,7 +143,7 @@ jobs:
       - name: Benchmark this pull request against the base
         run: cargo bench --workspace --no-fail-fast --bench '*' -- --baseline-lenient main
 
-      - name: Fail on a regression over 10 % (95 % confidence interval)
+      - name: Fail on a median regression over 10 % (95 % confidence interval)
         run: bun run bench-compare
 
   # Every commit of a pull request must pass the commit-msg hook's check (Conventional Commits, and no

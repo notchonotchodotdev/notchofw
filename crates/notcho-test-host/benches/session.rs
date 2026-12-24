@@ -1,12 +1,17 @@
 //! The core and the real QuickJS sandbox end to end (spec §20), through the test host's session:
 //! how long a plugin takes to load, a UI event takes to come back as a frame, and the virtual clock
 //! takes to run an hour of a ticking plugin's timers.
+//!
+//! Each is the CPU time the whole process used (every thread's), not wall time: a request hops
+//! between four threads (this one, the session's reader, the session and the sandbox) and back,
+//! and on a shared runner how soon each wakes swings the wall time by tens of percent from run to
+//! run, which no change to the code explains. CPU time still counts every instruction run.
 
 use std::io::{self, BufRead, Read, Write};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant, UNIX_EPOCH};
+use std::time::{Duration, UNIX_EPOCH};
 
 use criterion::{Criterion, criterion_group, criterion_main};
 use notcho_core::clock::VirtualClock;
@@ -40,6 +45,27 @@ export default {
   },
 };
 "#;
+
+/// CPU time every thread of this process has used so far.
+#[cfg(unix)]
+fn process_time() -> Duration {
+    let mut ts = libc::timespec {
+        tv_sec: 0,
+        tv_nsec: 0,
+    };
+    // SAFETY: `ts` is a valid, writable timespec, and every Unix we build for has this clock.
+    unsafe { libc::clock_gettime(libc::CLOCK_PROCESS_CPUTIME_ID, &raw mut ts) };
+    #[expect(clippy::cast_sign_loss, reason = "CPU time is never negative")]
+    Duration::new(ts.tv_sec as u64, ts.tv_nsec as u32)
+}
+
+// shortcut: Windows' process times tick every 15.6 ms, too coarse for one request, so there the
+// benches time the wall clock; CI benches on Linux. Use QueryProcessCycleTime if Windows needs it.
+#[cfg(not(unix))]
+fn process_time() -> Duration {
+    static START: std::sync::OnceLock<std::time::Instant> = std::sync::OnceLock::new();
+    START.get_or_init(std::time::Instant::now).elapsed()
+}
 
 /// Lines in from a channel, as a test's stdin.
 struct Lines {
@@ -142,10 +168,10 @@ impl Session {
         session
     }
 
-    /// Sends `message` and waits for the answer to its `id`.
+    /// Sends `message` and waits for the answer to its `id`: the CPU time that took.
     fn request(&self, message: &Json) -> Duration {
         let id = &message["id"];
-        let started = Instant::now();
+        let started = process_time();
         self.to
             .as_ref()
             .expect("open")
@@ -155,7 +181,7 @@ impl Session {
             let answer = self.from.recv().expect("the session answers");
             assert_ne!(answer["type"], "error", "{answer}");
             if answer["id"] == *id && answer["type"] == message["type"] {
-                return started.elapsed();
+                return process_time() - started;
             }
         }
     }
@@ -188,15 +214,16 @@ fn load(c: &mut Criterion) {
     });
 }
 
+/// A fresh session per batch: one kept for the whole bench stops running the plugin partway
+/// through (after about 180,000 presses), and the batches after that time only dropping the
+/// events, at a third of the cost, so where that falls moved the mean by up to 90 % (NOT-375).
 fn press(c: &mut Criterion) {
-    let session = Session::start();
-    session.load("dev.bench.counter", COUNTER);
-    let mut revision = 0;
     c.bench_function("session_press_to_frame", |b| {
         b.iter_custom(|iterations| {
-            (0..iterations)
-                .map(|_| {
-                    revision += 1;
+            let session = Session::start();
+            session.load("dev.bench.counter", COUNTER);
+            (1..=iterations)
+                .map(|revision| {
                     let value = json!({ "revision": revision, "handler": format!("1.{revision}") });
                     let event = json!({ "type": "uiEvent", "value": value });
                     session.request(
@@ -210,13 +237,15 @@ fn press(c: &mut Criterion) {
 
 /// The hottest host input: the pointer moving over the notch, up to once per display frame.
 fn pointer_move(c: &mut Criterion) {
-    let session = Session::start();
-    session.load("dev.bench.counter", COUNTER);
     let point = json!({ "type": "move", "value": { "x": 10.0, "y": 5.0 } });
     let event = json!({ "type": "pointer", "value": { "display": "built-in", "kind": point } });
     let message = json!({ "v": 1, "id": "m", "type": "host.event", "payload": event });
     c.bench_function("session_pointer_move", |b| {
-        b.iter_custom(|iterations| (0..iterations).map(|_| session.request(&message)).sum());
+        b.iter_custom(|iterations| {
+            let session = Session::start();
+            session.load("dev.bench.counter", COUNTER);
+            (0..iterations).map(|_| session.request(&message)).sum()
+        });
     });
 }
 
