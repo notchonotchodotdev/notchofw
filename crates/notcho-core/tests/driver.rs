@@ -15,7 +15,7 @@ use notcho_core::kv::{Entries, KvStore, MemoryKvStore};
 use notcho_core::lifecycle::{Lifecycle, PluginEvent, Sent};
 use notcho_core::log::{CapturingLogger, Level};
 use notcho_core::manager::{HostContext, Manager, SideLoadError};
-use notcho_core::package::Package;
+use notcho_core::package::{Package, PackageError};
 use notcho_core::permissions::Permissions;
 use notcho_core::presentation::Sequence;
 use notcho_core::registry::Registry;
@@ -1452,4 +1452,28 @@ fn enabling_or_disabling_a_plugin_that_is_not_installed_is_refused() {
     let mut rig = rig(&[], &[]);
     assert!(rig.driver.enable(A, &*rig.timers).is_err());
     assert!(rig.driver.disable(A, &*rig.timers).is_err());
+}
+
+#[test]
+fn a_dev_load_side_loads_then_reloads_and_refuses_what_a_package_cant_hold() {
+    let mut rig = rig(&[], &[]);
+    let assets = |path: &str| std::collections::BTreeMap::from([(path.to_owned(), Vec::new())]);
+    let loaded = rig
+        .driver
+        .load_dev(dev_code("a"), assets("assets/a.png"), &*rig.timers)
+        .unwrap();
+    assert!(loaded.is_empty(), "{loaded:?}");
+    rig.pump();
+    assert!(rig.may_alert(DEV).is_some(), "on the stage");
+    rig.driver
+        .load_dev(dev_code("b"), assets("assets/a.png"), &*rig.timers)
+        .unwrap();
+    let refused = rig
+        .driver
+        .load_dev(dev_code("c"), assets("notes.txt"), &*rig.timers)
+        .unwrap_err();
+    assert_eq!(
+        refused.to_string(),
+        PackageError::UnexpectedFile("notes.txt".into()).to_string()
+    );
 }

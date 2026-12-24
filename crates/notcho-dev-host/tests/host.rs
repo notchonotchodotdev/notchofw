@@ -604,3 +604,71 @@ fn a_replayed_plugin_that_crashes_the_core_each_time_stops_it_and_serving_fails(
     });
     assert_eq!(serving.join().unwrap(), ExitCode::FAILURE);
 }
+
+// ---- package images on the dev connection (T-807m) ----------------------------------------------
+
+/// A 1 × 1 PNG, in base64.
+const PIXEL: &str = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+
+fn load_with_assets(id: &str, assets: &Json) -> String {
+    let payload = json!({
+        "manifest": manifest(json!([])), "bundle": "export default {}", "assets": assets,
+    });
+    format!(
+        "{}\n",
+        json!({ "v": 1, "id": id, "type": "dev.load", "payload": payload })
+    )
+}
+
+#[test]
+fn a_loads_package_images_reach_the_tab() {
+    let Started { host, engine, .. } = start();
+    let mut tab = tab(&host);
+    let (reader, mut writer) = io::pipe().unwrap();
+    let serving = thread::spawn(move || host.serve(BufReader::new(reader)));
+    let assets = json!({ "assets/cover.png": PIXEL });
+    writer
+        .write_all(load_with_assets("1", &assets).as_bytes())
+        .unwrap();
+    assert_eq!(next_plugin_message(&mut tab), loaded(PLUGIN));
+    let image = json!({ "type": "Image", "props": { "src": "assets/cover.png" } });
+    engine.send(Outbound::render(
+        json!({ "revision": 1, "slots": { "expanded": image } }),
+    ));
+    let ready = loop {
+        let message = next(&mut tab);
+        if message["type"] == "image.ready" {
+            break message["payload"].clone();
+        }
+    };
+    assert_eq!(ready["src"], "assets/cover.png");
+    assert_eq!(
+        (ready["width"].clone(), ready["height"].clone()),
+        (json!(1), json!(1))
+    );
+    drop(writer);
+    assert_eq!(serving.join().unwrap(), ExitCode::SUCCESS);
+}
+
+#[test]
+fn assets_that_are_not_base64_or_a_package_cant_hold_are_refused() {
+    let Started {
+        host,
+        answers,
+        engine,
+        ..
+    } = start();
+    let input = [
+        load_with_assets("1", &json!({ "assets/a.png": "not base64!" })),
+        load_with_assets("2", &json!({ "assets/notes.txt": PIXEL })),
+    ]
+    .concat();
+    serve(host, input);
+    let answers = answers.lock().unwrap();
+    assert_eq!(answers[0]["payload"]["code"], "invalid-payload");
+    assert_eq!(answers[0]["payload"]["requestId"], "1");
+    assert_eq!(answers[1]["payload"]["code"], "load-refused");
+    let why = answers[1]["payload"]["message"].as_str().unwrap();
+    assert!(why.contains("assets/notes.txt"), "{why}");
+    assert!(loads(&engine).is_empty());
+}

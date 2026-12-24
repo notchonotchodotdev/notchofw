@@ -17,7 +17,7 @@ use notcho_core::lifecycle::{BACKOFF, Effect, Lifecycle, PluginEvent, UNLOAD_TIM
 use notcho_core::log::{CapturingLogger, Level};
 use notcho_core::manager::{HostContext, Manager, ManagerError, SideLoadError};
 use notcho_core::network::{InlineDecoder, MemoryHttpClient};
-use notcho_core::package::Package;
+use notcho_core::package::{Package, PackageError};
 use notcho_core::permissions::Permissions;
 use notcho_core::registry::{MAX_ENABLED, Registry, RegistryError};
 use notcho_core::sandbox::{FakeEngine, FakeJob, JobError, Load, Outbound};
@@ -1660,6 +1660,117 @@ fn a_side_load_of_a_plugin_being_uninstalled_is_refused() {
     assert!(!rig.running(ID));
     rig.side_load(dev_code(ID, "dev", &[])).unwrap();
     assert!(rig.running(ID), "once it is gone");
+}
+
+fn png(side: u32) -> Vec<u8> {
+    let mut png = Cursor::new(Vec::new());
+    image::RgbaImage::new(side, side)
+        .write_to(&mut png, image::ImageFormat::Png)
+        .unwrap();
+    png.into_inner()
+}
+
+const COVER: &str = "assets/cover.png";
+
+/// A frame showing the package image `COVER`.
+fn cover_frame() -> Json {
+    json!({
+        "revision": 1,
+        "slots": { "expanded": { "type": "Image", "props": { "src": COVER } } },
+    })
+}
+
+/// The sides of the `COVER` images handed to hosts in `effects`.
+fn covers(effects: &[Effect]) -> Vec<u32> {
+    effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::Port(HostCall::Image { src, image, .. }) if src == COVER => Some(image.width),
+            _ => None,
+        })
+        .collect()
+}
+
+impl Rig {
+    fn load_dev(
+        &mut self,
+        code: Code,
+        assets: &[(&str, Vec<u8>)],
+    ) -> Result<Vec<Effect>, SideLoadError> {
+        let assets = assets.iter().map(|(p, b)| ((*p).to_owned(), b.clone()));
+        let mut effects =
+            self.manager
+                .load_dev(code, assets.collect(), &mut self.permissions, &*self.timers)?;
+        effects.extend(self.pump());
+        Ok(effects)
+    }
+
+    fn show_cover(&mut self) -> Vec<u32> {
+        self.engine.send(Outbound::render(cover_frame()));
+        covers(&self.pump())
+    }
+}
+
+#[test]
+fn a_dev_load_shows_its_streamed_images_not_the_installed_ones() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    let mut installed = package(ID, "1.0.0", &[]);
+    installed.assets.insert(COVER.into(), png(1));
+    rig.files.inner.replace(ID, &installed).unwrap();
+    rig.launch();
+    rig.load_dev(dev_code(ID, "a", &[]), &[(COVER, png(2))])
+        .unwrap();
+    assert_eq!(rig.show_cover(), [2]);
+}
+
+#[test]
+fn a_dev_load_of_a_loaded_id_reloads_it_with_its_changed_images() {
+    let mut rig = rig(&[], []);
+    rig.load_dev(dev_code(DEV, "a", &[]), &[(COVER, png(1))])
+        .unwrap();
+    assert_eq!(rig.show_cover(), [1]);
+    rig.load_dev(dev_code(DEV, "b", &[]), &[(COVER, png(3))])
+        .unwrap();
+    assert_eq!(rig.show_cover(), [3]);
+    assert_eq!(rig.generations().len(), 2, "reloaded, not refused");
+    rig.load_dev(dev_code(DEV, "c", &[]), &[]).unwrap();
+    assert_eq!(rig.show_cover(), [] as [u32; 0], "a removed image is gone");
+}
+
+#[test]
+fn a_dev_load_is_held_to_the_package_rules() {
+    let mut rig = rig(&[], []);
+    let refused = |rig: &mut Rig, assets: &[(&str, Vec<u8>)]| match rig
+        .load_dev(dev_code(DEV, "a", &[]), assets)
+    {
+        Err(SideLoadError::Invalid(InstallError::Package(error))) => error,
+        other => panic!("{other:?}"),
+    };
+    assert_eq!(
+        refused(&mut rig, &[("assets/notes.txt", b"x".to_vec())]),
+        PackageError::UnexpectedFile("assets/notes.txt".into())
+    );
+    assert_eq!(
+        refused(&mut rig, &[("index.js", b"x".to_vec())]),
+        PackageError::UnexpectedFile("index.js".into()),
+        "only images under assets/"
+    );
+    let many: Vec<_> = (0..498)
+        .map(|i| (format!("assets/{i}.png"), Vec::new()))
+        .collect();
+    let many: Vec<_> = many.iter().map(|(p, b)| (p.as_str(), b.clone())).collect();
+    assert_eq!(refused(&mut rig, &many), PackageError::TooManyEntries(501));
+    let big = vec![0; 50 * 1024 * 1024];
+    assert_eq!(
+        refused(&mut rig, &[(COVER, big)]),
+        PackageError::UncompressedTooLarge
+    );
+    assert!(!rig.running(DEV));
+    rig.load_dev(dev_code(DEV, "a", &[]), &many[..497]).unwrap();
+    assert!(
+        rig.running(DEV),
+        "500 entries with the code and the source map"
+    );
 }
 
 #[test]

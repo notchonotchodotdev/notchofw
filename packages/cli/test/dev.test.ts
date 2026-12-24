@@ -29,10 +29,13 @@ function setup(
     platform?: NodeJS.Platform;
     open?: number;
     tsc?: (project: string) => number;
+    /** Files of the focus project, by project-relative path. */
+    focusFiles?: Record<string, string>;
   } = {},
 ) {
   const [focusId, timerId] = init.ids ?? ["com.example.focus", "com.example.timer"];
   const files: Record<string, string> = { [join(ui, "index.html")]: "<!doctype html>" };
+  for (const [path, data] of Object.entries(init.focusFiles ?? {})) files[join(focus, ...path.split("/"))] = data;
   for (const [project, id] of [
     [focus, focusId],
     [timer, timerId],
@@ -125,6 +128,7 @@ describe("notcho dev (spec §16, §18)", () => {
         manifest: { ...manifest("com.example.focus"), build: { sdk: "0.4.2", abi: 1 } },
         bundle: `export default {}; // ${focus}`,
         sourceMap: "{}",
+        assets: {},
       },
     });
     expect(second?.payload.bundle).toBe(`export default {}; // ${timer}`);
@@ -224,6 +228,25 @@ describe("notcho dev (spec §16, §18)", () => {
 
     child.write(JSON.stringify({ v: 1, type: "dev.load", id: "3", payload: null }));
     expect(fake.out).toContain(`notcho dev: loaded com.example.focus from ${focus}`);
+    expect(await stop(fake, running, child)).toBe(EXIT.ok);
+  });
+
+  it("sends the images notcho pack would put in the package, in base64, and says what it leaves out", async () => {
+    const fake = setup({ focusFiles: { "assets/logo.png": "PNG1", "assets/icons/a.webp": "WEBP", "assets/notes.txt": "x" } });
+    const running = start(fake, [focus]);
+    const child = await host(fake);
+    ready(child);
+    await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(1));
+    const base64 = (text: string) => Buffer.from(text).toString("base64");
+    expect(loadsOf(child)[0]?.payload.assets).toEqual({ "assets/icons/a.webp": base64("WEBP"), "assets/logo.png": base64("PNG1") });
+    expect(fake.err).toEqual(["notcho dev: assets/notes.txt: not loaded: assets/ holds PNG, JPEG, GIF and WebP images only"]);
+
+    fake.files.set(join(focus, "assets", "logo.png"), "PNG2");
+    (fake.watchers.get(focus) as (path: string) => void)("assets/logo.png");
+    fake.tick();
+    await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(2));
+    expect(loadsOf(child)[1]?.payload.assets).toEqual({ "assets/icons/a.webp": base64("WEBP"), "assets/logo.png": base64("PNG2") });
+    answer(child);
     expect(await stop(fake, running, child)).toBe(EXIT.ok);
   });
 

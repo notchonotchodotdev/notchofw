@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { build } from "./build.ts";
 import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
+import { readAssets } from "./pack.ts";
 import type { Ports, Process } from "./ports.ts";
 import { BUNDLE, inProject, MANIFEST, PACKAGED_MANIFEST } from "./project.ts";
 
@@ -184,7 +185,14 @@ class Session {
     const read = (path: string) => this.ports.readText(inProject(plugin.project, path));
     const id = String(++this.requests);
     this.loads.set(id, plugin.project);
-    const payload = { manifest: JSON.parse(read(PACKAGED_MANIFEST) as string), bundle: read(BUNDLE), sourceMap: read(`${BUNDLE}.map`) };
+    const images = readAssets(plugin.project, this.ports, (file, reason) => this.ports.err(`${TITLE}: ${file}: not loaded: ${reason}`));
+    const assets = Object.fromEntries([...images].map(([path, data]) => [path, Buffer.from(data).toString("base64")]));
+    const payload = {
+      manifest: JSON.parse(read(PACKAGED_MANIFEST) as string),
+      bundle: read(BUNDLE),
+      sourceMap: read(`${BUNDLE}.map`),
+      assets,
+    };
     this.host.send(JSON.stringify({ v: 1, id, type: "dev.load", payload }));
   }
 

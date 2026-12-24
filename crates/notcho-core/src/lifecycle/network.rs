@@ -238,7 +238,7 @@ fn asset(files: Option<Arc<dyn PluginFiles>>, plugin: &str, path: &str) -> Read 
     Box::new(move || {
         let refused = |why: String| Err(ImageError::Package(why));
         let Some(files) = files else {
-            return refused("a side-loaded plugin's package images aren't loaded yet".into());
+            return refused("it has no package files to read".into());
         };
         if !is_asset(&path) {
             return refused("only PNG, JPEG, GIF and WebP images under assets/ are shown".into());

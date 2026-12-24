@@ -95,9 +95,7 @@ async function pack(project: string, ports: Ports): Promise<number> {
   for (const { name } of sorted(ports.list(inProject(project, OUT_DIR)))) {
     if (!FROM_DIST.includes(name)) warn(`${OUT_DIR}/${name}`, "a package holds only notcho.json, index.js and index.js.map from dist/");
   }
-  // Listing a symlinked assets/ would follow it out of the project.
-  if (ports.list(project).some(({ name, kind }) => name === ASSETS && kind === "symlink")) warn(ASSETS, "a symlink");
-  else addAssets(project, ASSETS, ports, files, warn);
+  for (const [path, data] of readAssets(project, ports, warn)) files.set(path, data);
 
   const errors = packageProblems(files, output);
   if (errors.length > 0) return report([...findings, ...errors], ports, TITLE);
@@ -117,6 +115,15 @@ async function pack(project: string, ports: Ports): Promise<number> {
 }
 
 const sorted = (entries: { name: string; kind: EntryKind }[]) => entries.sort((a, b) => (a.name < b.name ? -1 : 1));
+
+/** The images under the project's assets/ that go into its package, by path; `warn` hears of each one left out. */
+export function readAssets(project: string, ports: Ports, warn: (file: string, reason: string) => void): Map<string, Uint8Array> {
+  const files = new Map<string, Uint8Array>();
+  // Listing a symlinked assets/ would follow it out of the project.
+  if (ports.list(project).some(({ name, kind }) => name === ASSETS && kind === "symlink")) warn(ASSETS, "a symlink");
+  else addAssets(project, ASSETS, ports, files, warn);
+  return files;
+}
 
 /** Adds the images under `dir` (project-relative), depth first in name order, reporting what it leaves out. */
 function addAssets(

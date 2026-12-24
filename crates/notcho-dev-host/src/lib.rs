@@ -6,6 +6,8 @@
 
 pub mod mirror;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
@@ -23,7 +25,7 @@ use notcho_core::installer::{Code, Installer, MemoryPluginFiles};
 use notcho_core::kv::MemoryKvStore;
 use notcho_core::lifecycle::Lifecycle;
 use notcho_core::log::{Level, Logger, Record};
-use notcho_core::manager::{HostContext, Manager, SideLoadError};
+use notcho_core::manager::{HostContext, Manager};
 use notcho_core::network::HttpClient;
 use notcho_core::permissions::Permissions;
 use notcho_core::presentation::Sequence;
@@ -256,7 +258,7 @@ struct Build {
     /// The plugins the tab was told are loaded; outlives a rebuild, so the tab hears they left.
     announced: Arc<Mutex<BTreeSet<String>>>,
     /// The latest code side-loaded for each id, loaded again after a crash.
-    codes: Arc<Mutex<BTreeMap<String, Code>>>,
+    codes: Arc<Mutex<BTreeMap<String, Dev>>>,
     files: Arc<MemoryPluginFiles>,
     registry: Arc<MemoryKvStore>,
     settings: Arc<MemorySettingsRepo>,
@@ -329,7 +331,15 @@ impl Build {
 /// A `dev.load` waiting for the core.
 struct Load {
     id: String,
+    dev: Dev,
+}
+
+/// A plugin's code and its package images by their paths in the package, as `dev.load` brings
+/// them.
+#[derive(Clone)]
+struct Dev {
     code: Code,
+    assets: BTreeMap<String, Vec<u8>>,
 }
 
 /// The driver, and the mirror and the tab that hear when plugins join or leave the stage.
@@ -338,10 +348,10 @@ struct DevLogic {
     mirror: Arc<Mirror>,
     link: Arc<notcho_devserver::link::Link>,
     announced: Arc<Mutex<BTreeSet<String>>>,
-    codes: Arc<Mutex<BTreeMap<String, Code>>>,
+    codes: Arc<Mutex<BTreeMap<String, Dev>>>,
     /// What a rebuilt logic loads again on its first input. The core hands it the displays it
     /// was told of first, so that input comes before any `dev.load`.
-    replay: Vec<Code>,
+    replay: Vec<Dev>,
 }
 
 impl DevLogic {
@@ -353,11 +363,11 @@ impl DevLogic {
         answers: &dyn Fn(String),
         timers: &dyn Scheduler,
     ) -> Vec<HostCall> {
-        match side_load(&mut self.driver, load.code.clone(), timers) {
+        match side_load(&mut self.driver, load.dev.clone(), timers) {
             Ok(calls) => {
-                let (manifest, _) = Manifest::parse(&load.code.manifest)
+                let (manifest, _) = Manifest::parse(&load.dev.code.manifest)
                     .expect("a side-loaded plugin's manifest is valid");
-                lock(&self.codes).insert(manifest.id().to_owned(), load.code);
+                lock(&self.codes).insert(manifest.id().to_owned(), load.dev);
                 answers(envelope("dev.load", Some(&load.id), &Json::Null));
                 calls
             }
@@ -401,9 +411,9 @@ impl DevLogic {
 impl Logic for DevLogic {
     fn handle(&mut self, input: Input, timers: &dyn Scheduler) -> Vec<HostCall> {
         let mut calls = self.driver.handle(input, timers);
-        for code in std::mem::take(&mut self.replay) {
+        for dev in std::mem::take(&mut self.replay) {
             // It side-loaded before, so only its bundle can fail now, which the core reports.
-            calls.extend(side_load(&mut self.driver, code, timers).unwrap_or_default());
+            calls.extend(side_load(&mut self.driver, dev, timers).unwrap_or_default());
         }
         self.pruned(calls)
     }
@@ -412,9 +422,10 @@ impl Logic for DevLogic {
 /// Grants what the manifest declares, then side-loads the plugin, or reloads it if it runs.
 fn side_load(
     driver: &mut Driver,
-    code: Code,
+    dev: Dev,
     timers: &dyn Scheduler,
 ) -> Result<Vec<HostCall>, String> {
+    let Dev { code, assets } = dev;
     let mut calls = Vec::new();
     // An invalid manifest grants nothing; the side-load says what is wrong with it.
     if let Ok((manifest, _)) = Manifest::parse(&code.manifest) {
@@ -422,15 +433,13 @@ fn side_load(
         let granted = driver.grant(manifest.id(), granted, timers);
         calls.extend(granted.expect("grants are kept in memory, which can't fail"));
     }
-    let loaded = match driver.side_load(code.clone(), timers) {
-        Err(SideLoadError::AlreadyLoaded(_)) => driver.reload(code, timers),
-        other => other,
-    };
+    let loaded = driver.load_dev(code, assets, timers);
     calls.extend(loaded.map_err(|e| e.to_string())?);
     Ok(calls)
 }
 
-/// `dev.load`'s payload: the manifest (`notcho.json`) and the bundle, as the test host takes it.
+/// `dev.load`'s payload: the manifest (`notcho.json`), the bundle, and the package images in
+/// base64 by their paths in the package (spec §13.4).
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct DevLoad {
@@ -438,6 +447,8 @@ struct DevLoad {
     bundle: String,
     #[serde(default)]
     source_map: Option<String>,
+    #[serde(default)]
+    assets: BTreeMap<String, String>,
 }
 
 /// One input line: a load, nothing (a blank line), or the `error` to answer it with.
@@ -462,14 +473,25 @@ fn read(line: &str) -> Result<Option<Load>, String> {
     };
     // `dev.load` needs an id, so `Envelope::parse` has checked there is one.
     let id = envelope.id.unwrap_or_default();
-    let load: DevLoad = serde_json::from_value(envelope.payload)
-        .map_err(|e| refused(&WireError::InvalidPayload(e.to_string()), Some(id.clone())))?;
+    let invalid = |why: String| refused(&WireError::InvalidPayload(why), Some(id.clone()));
+    let load: DevLoad =
+        serde_json::from_value(envelope.payload).map_err(|e| invalid(e.to_string()))?;
+    let mut assets = BTreeMap::new();
+    for (path, base64) in load.assets {
+        let bytes = STANDARD
+            .decode(base64)
+            .map_err(|e| invalid(format!("assets: {path} is not base64: {e}")))?;
+        assets.insert(path, bytes);
+    }
     let code = Code {
         manifest: load.manifest.to_string(),
         bundle: load.bundle,
         source_map: load.source_map,
     };
-    Ok(Some(Load { id, code }))
+    Ok(Some(Load {
+        id,
+        dev: Dev { code, assets },
+    }))
 }
 
 /// A §14.2 envelope, as one line of text.

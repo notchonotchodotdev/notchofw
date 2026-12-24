@@ -5,7 +5,7 @@
 //! state, hosts get a state frame for every notch that changed, and the stage learns what the
 //! notch shows.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::sync::Arc;
 
@@ -394,6 +394,19 @@ impl Driver {
         timers: &dyn Scheduler,
     ) -> Result<Vec<HostCall>, SideLoadError> {
         let effects = self.manager.reload(code, &mut self.permissions, timers)?;
+        Ok(self.carry_out(effects, timers))
+    }
+
+    /// Side-loads `code` with its package images, or reloads it; see [`Manager::load_dev`].
+    pub fn load_dev(
+        &mut self,
+        code: Code,
+        assets: BTreeMap<String, Vec<u8>>,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<HostCall>, SideLoadError> {
+        let effects = self
+            .manager
+            .load_dev(code, assets, &mut self.permissions, timers)?;
         Ok(self.carry_out(effects, timers))
     }
 

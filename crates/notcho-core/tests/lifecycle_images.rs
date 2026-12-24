@@ -609,7 +609,7 @@ fn an_asset_that_cannot_be_read_sends_nothing_and_warns() {
 }
 
 #[test]
-fn a_side_loaded_plugins_package_images_are_not_loaded() {
+fn a_start_without_package_files_shows_no_package_images() {
     let mut rig = Rig::new(Arc::new(InlineDecoder));
     install(&*rig.files, &[(COVER, png(1, 1))]);
     rig.stop();
@@ -619,7 +619,7 @@ fn a_side_loaded_plugins_package_images_are_not_loaded() {
     assert_eq!(
         rig.warnings(),
         [format!(
-            "image `{COVER}` not shown: a side-loaded plugin's package images aren't loaded yet"
+            "image `{COVER}` not shown: it has no package files to read"
         )]
     );
 }

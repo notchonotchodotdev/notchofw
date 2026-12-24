@@ -22,12 +22,13 @@ use notcho_protocol::tree::Mode;
 
 use crate::host::{HostCall, HostNotice, Severity};
 use crate::installer::{
-    Code, InstallError, Installed, Installer, PluginFiles, Uninstall, UninstallError, Uninstaller,
-    check_engines, check_runs,
+    Code, InstallError, Installed, Installer, MemoryPluginFiles, PluginFiles, Uninstall,
+    UninstallError, Uninstaller, check_engines, check_runs,
 };
 use crate::lifecycle::{Effect, Lifecycle, PluginEvent, Start};
 use crate::log::{Level, Logger, Record};
 use crate::network::Scope;
+use crate::package::{MemoryArchive, PackageError, is_asset, read_package};
 use crate::permissions::Permissions;
 use crate::registry::{Registry, RegistryError};
 use crate::sandbox::Load;
@@ -317,7 +318,7 @@ impl Manager {
         permissions: &mut Permissions,
         timers: &dyn Scheduler,
     ) -> Result<Vec<Effect>, SideLoadError> {
-        self.put_side_loaded(code, false, permissions, timers)
+        self.put_side_loaded(code, BTreeMap::new(), Some(false), permissions, timers)
     }
 
     /// Replaces a side-loaded plugin's code, for hot reload: the running build unloads, then the
@@ -328,7 +329,21 @@ impl Manager {
         permissions: &mut Permissions,
         timers: &dyn Scheduler,
     ) -> Result<Vec<Effect>, SideLoadError> {
-        self.put_side_loaded(code, true, permissions, timers)
+        self.put_side_loaded(code, BTreeMap::new(), Some(true), permissions, timers)
+    }
+
+    /// Side-loads `code` with its package images, `assets` by their paths in the package, or
+    /// reloads it if its id is side-loaded already (spec §13.4, §16). The images are checked with
+    /// the code as a package's files are (§12.1), and its `Image`s read them, never an installed
+    /// copy's.
+    pub fn load_dev(
+        &mut self,
+        code: Code,
+        assets: BTreeMap<String, Vec<u8>>,
+        permissions: &mut Permissions,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<Effect>, SideLoadError> {
+        self.put_side_loaded(code, assets, None, permissions, timers)
     }
 
     /// Stops a side-loaded plugin. An enabled install of its id starts again once it has stopped.
@@ -351,10 +366,12 @@ impl Manager {
         Ok(self.settle(effects, permissions, timers))
     }
 
+    /// Side-loads `code`; `reload` says whether its id must be side-loaded already, `None` either.
     fn put_side_loaded(
         &mut self,
         code: Code,
-        reload: bool,
+        assets: BTreeMap<String, Vec<u8>>,
+        reload: Option<bool>,
         permissions: &mut Permissions,
         timers: &dyn Scheduler,
     ) -> Result<Vec<Effect>, SideLoadError> {
@@ -368,14 +385,17 @@ impl Manager {
             return Err(SideLoadError::Invalid(InstallError::Uninstalling(id)));
         }
         match (self.side_loaded.contains_key(&id), reload) {
-            (true, false) => return Err(SideLoadError::AlreadyLoaded(id)),
-            (false, true) => return Err(SideLoadError::NotLoaded(id)),
+            (true, Some(false)) => return Err(SideLoadError::AlreadyLoaded(id)),
+            (false, Some(true)) => return Err(SideLoadError::NotLoaded(id)),
             _ => {}
         }
+        let files = dev_files(&id, &code, &assets)
+            .map_err(|e| SideLoadError::Invalid(InstallError::Package(e)))?;
         for warning in warnings {
             self.log(Level::Warn, &id, &warning);
         }
-        let start = self.start_from(&id, &manifest, code, true);
+        let mut start = self.start_from(&id, &manifest, code, true);
+        start.assets = Some(files);
         self.side_loaded.insert(id.clone(), (start, manifest));
         let effects = self.restart(&id, timers);
         Ok(self.settle(effects, permissions, timers))
@@ -614,4 +634,37 @@ fn notice(plugin: &str, message: String) -> Effect {
         plugin: Some(plugin.to_owned()),
         message,
     }))
+}
+
+/// Plugin `id`'s side-loaded `code` and `assets` checked as a package's files are (spec §12.1),
+/// kept in memory for its `Image`s to read.
+fn dev_files(
+    id: &str,
+    code: &Code,
+    assets: &BTreeMap<String, Vec<u8>>,
+) -> Result<Arc<dyn PluginFiles>, PackageError> {
+    if let Some(path) = assets.keys().find(|path| !is_asset(path)) {
+        return Err(PackageError::UnexpectedFile(path.clone()));
+    }
+    let mut files = vec![
+        ("notcho.json", code.manifest.as_bytes()),
+        ("index.js", code.bundle.as_bytes()),
+    ];
+    if let Some(map) = &code.source_map {
+        files.push(("index.js.map", map.as_bytes()));
+    }
+    files.extend(
+        assets
+            .iter()
+            .map(|(path, bytes)| (path.as_str(), bytes.as_slice())),
+    );
+    let mut archive = MemoryArchive::new(files);
+    // Nothing is compressed on the way, so only the 50 MB unpacked limit applies.
+    archive.size = 0;
+    let package = read_package(&mut archive)?;
+    let memory = MemoryPluginFiles::default();
+    memory
+        .replace(id, &package)
+        .expect("a new in-memory store has room");
+    Ok(Arc::new(memory))
 }
