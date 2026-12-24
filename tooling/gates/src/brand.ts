@@ -24,8 +24,8 @@ export function checkBrand(ctx: Context, files?: readonly string[]): string[] {
   if (paths === undefined) {
     const listed = ctx.ports.exec("git", ["ls-files", "-z"], { cwd: ctx.root, capture: true });
     if (listed.code !== 0) return ["could not list the repository's files (git ls-files)"];
-    // The empty name after the last NUL reads as no file, so it needs no filter.
-    paths = listed.stdout.split("\0");
+    // The list ends with a NUL; the empty name after it would read the root folder.
+    paths = listed.stdout.split("\0").filter((path) => path !== "");
   }
   return paths
     .filter((path) => !BRAND_ALLOWLIST.includes(path))

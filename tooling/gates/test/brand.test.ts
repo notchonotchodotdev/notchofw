@@ -62,6 +62,7 @@ describe("checkBrand", () => {
   it("lists the repository's files with git, so ignored build output isn't read", () => {
     const { ctx, fake } = setup({ "a.md": "notcho\n" }, { code: 0, stdout: "a.md\0" });
     fake.files.set(`${root}/build/x.pbxproj`, BRAND);
+    fake.files.set(`${root}/`, BRAND); // the root folder, which the empty name after the last NUL would read
     expect(checkBrand(ctx)).toEqual([]);
     expect(fake.calls).toEqual([{ command: "git", args: ["ls-files", "-z"], cwd: root, capture: true }]);
   });
