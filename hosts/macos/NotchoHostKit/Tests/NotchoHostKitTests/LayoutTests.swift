@@ -3,13 +3,30 @@ import Testing
 
 @testable import NotchoHostKit
 
-/// One tree of the shared layout corpus (spec §17), with the slot it is drawn in and, for a
-/// right-to-left case, the locale.
+/// One tree of the shared render corpus (spec §17), with the slot it is drawn in, for a
+/// right-to-left case the locale, and what every renderer must draw it as.
 private struct Fixture: Decodable {
     let name: String
     let slot: String
     let locale: String?
     let tree: Tree
+    let expect: Expect
+
+    /// Renderer-independent expectations, which the simulator's tests check too: the component
+    /// types in tree order, a root stack's resolved props, the root's box (padding, the width
+    /// `minWidth`/`maxWidth` hold, height) and whether rows are mirrored.
+    struct Expect: Decodable {
+        let structure: String
+        let stack: Component.Stack?
+        let box: Box?
+        let rightToLeft: Bool?
+
+        struct Box: Decodable, Equatable {
+            let padding: CGFloat?
+            let width: CGFloat?
+            let height: CGFloat?
+        }
+    }
 
     /// The tree as JSON again, to read the way a render frame carries it.
     struct Tree: Decodable {
@@ -67,7 +84,8 @@ private indirect enum JSONValue: Codable {
 }
 
 private let corpus: [String: Fixture] = {
-    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent().appendingPathComponent("Fixtures/layout-corpus.json")
+    let url = URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+        .appendingPathComponent("../../../../../crates/notcho-protocol/tests/fixtures/render-corpus.json").standardized
     let fixtures = try! JSONDecoder().decode([Fixture].self, from: Data(contentsOf: url))
     return Dictionary(uniqueKeysWithValues: fixtures.map { ($0.name, $0) })
 }()
@@ -92,6 +110,27 @@ private typealias Gap = StackPlan.Gap
 
 /// The gap before each child, `nil` for none.
 private func gapsOf(_ plan: StackPlan) -> [Gap?] { plan.entries.map(\.gap) }
+
+/// The component type names of `node` and its descendants, e.g. `Stack(Icon,Text)`.
+private func structure(_ node: RenderNode) -> String {
+    let label = Mirror(reflecting: node.component).children.first?.label ?? "\(node.component)"
+    let type = label.prefix(1).uppercased() + label.dropFirst()
+    return node.children.isEmpty ? type : "\(type)(\(node.children.map(structure).joined(separator: ",")))"
+}
+
+/// Each tree matches the corpus's renderer-independent expectations (spec §17, renderer parity).
+@Test func eachCorpusTreeMeetsItsExpectations() throws {
+    for fixture in corpus.values {
+        let root = try node(fixture.name)
+        #expect(structure(root) == fixture.expect.structure, "\(fixture.name)")
+        var stack: Component.Stack?
+        if case .stack(let props) = root.component { stack = props }
+        #expect(stack == fixture.expect.stack, "\(fixture.name)")
+        let box = Fixture.Expect.Box(padding: root.layout.padding, width: root.layout.clampedWidth, height: root.layout.height)
+        #expect(box == (fixture.expect.box ?? .init(padding: nil, width: nil, height: nil)), "\(fixture.name)")
+        #expect(rightToLeft(language: fixture.locale) == (fixture.expect.rightToLeft ?? false), "\(fixture.name)")
+    }
+}
 
 @Test func everyCorpusTreeParses() throws {
     #expect(corpus.count == 12)
