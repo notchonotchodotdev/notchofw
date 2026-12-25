@@ -1,0 +1,142 @@
+# 0026. The Linux host is gtk4-rs, on layer-shell where it exists and X11 elsewhere
+
+- **Status:** Proposed. It becomes Accepted when the prototype below passes on real hardware.
+- **Date:** 2026-12-25
+- **Ticket:** NOT-441 (T-2201)
+
+## Context
+
+notcho 1.2 adds a Linux host: a floating island at the top centre of each output. Spec §2 names GTK 4, Wayland layer-shell and X11. It must not change the plugin API, the protocol or the package format (§2, §21). The Windows host is Rust and links the core directly, with its decisions in the shared `notcho-hostkit` crate ([ADR 0025](0025-windows-host-in-rust-on-windows-rs.md), NOT-431). The ticket names gtk4-rs, linking `notcho-core` directly, as the default to test.
+
+The ticket asks the spike to prove five things:
+
+- an island at the top centre of each output on GNOME, KDE and wlroots, with a decided fallback for GNOME, which has no layer-shell;
+- input regions for click-through;
+- fractional scaling;
+- on X11, an override-redirect window with a shaped input region;
+- idle CPU, measured.
+
+This spike was done from a Mac, so nothing here has run on Linux yet. The decision rests on current documentation and release news, read on 2026-12-25:
+
+- **Crate versions (crates.io).**
+  - `gtk4` 0.11.5 (2026-09-20);
+  - `gtk4-layer-shell` 0.9.0 (2026-11-21), over the C library 1.x, 1.3.0 in Arch and Homebrew;
+  - `x11rb` 0.14.0;
+  - `accesskit` 0.25.2.
+- **gtk4-layer-shell** works on wlroots compositors (Sway), Smithay ones (COSMIC), Mir ones and KDE Plasma. "Gnome-on-Wayland" and "any X11 desktop" are unsupported. libwayland must be linked after gtk4-layer-shell ([gtk4-layer-shell](https://github.com/wmww/gtk4-layer-shell), [docs.rs](https://docs.rs/gtk4-layer-shell/latest/gtk4_layer_shell/)).
+- **GNOME has no layer-shell.** No Mutter support appeared in 2026. A gala discussion says Mutter doesn't expose enough for one outside it. A KDE thread expects GNOME to want a Shell extension instead ([gtk4-layer-shell](https://github.com/wmww/gtk4-layer-shell), [elementary/gala#1705](https://www.github.com/elementary/gala/pull/1705), [discuss.kde.org](https://discuss.kde.org/t/how-do-i-write-a-dock-app-which-works-on-wayland/44641)).
+- **GNOME 50 (March 2026) removed the X11 session.** X11 apps still run through Xwayland ([The Register](https://www.theregister.com/2026/03/19/gnome_50/), [Linuxiac](https://linuxiac.com/gnome-50-ends-the-x11-era-after-decades/), [Fedora: Wayland-only GNOME](https://fedoraproject.org/wiki/Changes/WaylandOnlyGNOME)).
+- **Xwayland under fractional scaling** is blurry unless Mutter's experimental `xwayland-native-scaling` is on ([GNOME Discourse](https://discourse.gnome.org/t/full-explanation-of-current-hidpi-fractional-and-integer-scaling-support-in-wayland/14225), [Phoronix](https://phoronix.com/news/GNOME-XWayland-Frac-Scaling)).
+- **GTK's X11 backend.** It was deprecated in GTK 4.17.4 (February 2025) for removal in GTK 5, and it gets no new features ([GTK blog](https://blog.gtk.org/2025/02/01/whats-new-in-gtk-winter-2025-edition/), [Phoronix](https://phoronix.com/news/GTK-X11-Now-Deprecated)). Every `GdkX11Surface` method, `get_xid` included, has been deprecated since 4.18 ([GdkX11Surface](https://docs.gtk.org/gdk4-x11/class.X11Surface.html)).
+- **Input regions and scale in GDK.** `gdk_surface_set_input_region` sets where a surface is clickable; `gdk_display_supports_input_shapes` says whether a backend can ([docs.gtk.org](https://docs.gtk.org/gdk4/method.Surface.set_input_region.html)). `GdkMonitor:scale`, fractional, exists since GTK 4.14 ([docs.gtk.org](https://docs.gtk.org/gdk4/property.Monitor.scale.html)).
+- **Global hotkeys.** The GlobalShortcuts portal is implemented by KDE and Hyprland. GNOME's support is unclear. `xdg-desktop-portal-wlr` lacks it ([Arch wiki](https://wiki.archlinux.org/title/XDG_Desktop_Portal), [xdg-desktop-portal-gnome#85](https://gitlab.gnome.org/GNOME/xdg-desktop-portal-gnome/-/issues/85)).
+- **Appearance.** The Settings portal carries `org.freedesktop.appearance` `contrast` ([Settings portal](https://flatpak.github.io/xdg-desktop-portal/docs/doc-org.freedesktop.portal.Settings.html)), and `reduced-motion` since xdg-desktop-portal 1.21 ([Phoronix](https://phoronix.com/news/xdg-desktop-portal-1.21)).
+
+## Decision
+
+We will write the Linux host in Rust on gtk4-rs, in `hosts/linux`, a workspace crate (`notcho-linux`) whose native code builds only for `cfg(target_os = "linux")`. It needs GTK 4.14 or newer, for fractional monitor scale. Its decisions are in `notcho-hostkit` or in a pure module of its own, covered at 100 %.
+
+### One window per output, two backends
+
+- **Wayland with layer-shell (KDE Plasma, wlroots, Smithay, Mir).** Each output gets a layer surface (`gtk4-layer-shell`).
+- **Everything else** gets an X11 window, through Xwayland when the session is Wayland. That covers GNOME, every X11 session (Xfce, Cinnamon, MATE, i3) and any compositor without layer-shell.
+
+Before GTK starts, the host asks the Wayland registry for `zwlr_layer_shell_v1` (`wayland-client`, one round trip). Without it, or without `WAYLAND_DISPLAY`, it calls `gdk::set_allowed_backends("x11")`. So there is one rule, a protocol present or not, and no list of desktops to keep up to date.
+
+**The GNOME fallback is Xwayland, not a Shell extension.** The X11 path is needed anyway for X11 sessions, so GNOME costs no third code path. The cost is that GNOME draws the island through Xwayland: blurry under fractional scaling until `xwayland-native-scaling` is on by default, and dependent on GTK's deprecated X11 backend until GTK 5. A Shell extension stays an option for later. It would be JavaScript outside our tests and coverage, installed by the user from extensions.gnome.org, and rewritten for each GNOME release.
+
+### Reaching the core
+
+As on Windows: the host depends on `notcho-ffi` as an rlib, builds the same `notcho_ffi::Core` with the same composition root, and implements the port traits in Rust. Frames arrive as the §14.2 JSON. Ports run on the core's thread and must not block. Each one hands its frame to GTK's main context (`glib::MainContext::invoke`), where `FrameGate` drops stale frames. There are no generated bindings and no C ABI.
+
+### Plan per requirement
+
+| Requirement                                           | API                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     | Risk                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ----------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Island at the top centre of each output: KDE, wlroots | Outputs come from `gdk::Display::monitors()` (a list model; `items-changed` re-runs the layout). Each gets a window with `LayerShell`: `init_layer_shell`, `set_monitor`, anchored top, left and right, exclusive zone 0 (it sits below a top panel rather than over it), a strip as tall as macOS's (§15.2). The core places the island in it (§15.3). Keyboard mode `None`, switched to `OnDemand` while the panel holds focus (§15.2). Layer `Top`, or `Overlay` while "hide in full screen" is off. | **Low to medium.** Well-trodden by bars and docks. Compositors differ on whether a full-screen window covers the `Top` layer. That is how we hide in full screen here (see below), so check each one.                                                                                                                                                                                                                                                                                                                |
+| Island on GNOME (no layer-shell)                      | The X11 path below, through Xwayland.                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | **High.** Does Mutter keep an override-redirect Xwayland window above Wayland windows, full-screen ones included? Is its position right on every output, mixed scales included? Is it blurry under fractional scaling? An Xwayland window also sees no Wayland pointer outside itself, but it doesn't need to (input regions, below).                                                                                                                                                                                |
+| Input regions for click-through                       | `gdk::Surface::set_input_region` with a `cairo::Region` of the shape the notch is moving to (`notcho-hostkit`'s `ClickThrough`, the shape rasterized to spans of pixel rows). It is set on every shape change. On Wayland it is `wl_surface.set_input_region`; on X11, an XShape input region. Hover and clicks come from GTK controllers on the window (`EventControllerMotion`, `GestureClick`), so outside the region the compositor delivers input to what is underneath.                           | **Medium.** Unlike macOS (ADR 0002), the host can't see the pointer outside its own surfaces on Wayland, so the region is the only click-through mechanism. During a spring it lags the drawn shape by up to a frame. Check that clicks at the edge of a growing shape land where the user sees it.                                                                                                                                                                                                                  |
+| Fractional scaling                                    | GTK handles `wp-fractional-scale-v1` itself. Each output's scale is `GdkMonitor::scale()` (GTK 4.14), sent in `displaysChanged`. Display-local points are GTK's logical pixels, so the island's geometry needs no conversion on Wayland.                                                                                                                                                                                                                                                                | **Medium.** On X11 sessions GTK scales by whole numbers only (`GDK_SCALE`), with `Xft.dpi` for text. On GNOME's Xwayland it depends on `xwayland-native-scaling` (above). Rasterizing the input region at fractional scales must round outward.                                                                                                                                                                                                                                                                      |
+| X11: override-redirect with a shaped input region     | One undecorated window per output (outputs and work areas from RandR through `x11rb`). Before the window maps, the host sets `override_redirect` on its XID with `x11rb` (`ChangeWindowAttributes`, in the `realize` handler), then places it itself (`ConfigureWindow`). The input shape is `set_input_region` above. It is raised again (`ConfigureWindow` with `StackMode::Above`) whenever `_NET_ACTIVE_WINDOW` changes. Unmanaged windows get no taskbar or pager entry.                           | **High.**<br>(1) GTK 4 has no override-redirect API, and its X11 surface API is deprecated, so the hook sits under GTK's feet.<br>(2) The window manager never gives an unmanaged window focus: the host takes it with `SetInputFocus` while the panel is focused, and gives it back on collapse.<br>(3) Full-screen windows may be stacked above it by some window managers. If (1) proves fragile, fall back to a managed `_NET_WM_WINDOW_TYPE_DOCK` window with `_NET_WM_STATE_ABOVE` and `_NET_WM_STATE_STICKY`. |
+| Idle CPU                                              | Measure with no plugins and with Focus loaded, on Wayland and on X11. The frame clock's tick callback is added only while a spring runs, so an idle host has no timers.                                                                                                                                                                                                                                                                                                                                 | **Low.** §20's budgets: < 0.5 %, ≈ 0 with no timer.                                                                                                                                                                                                                                                                                                                                                                                                                                                                  |
+
+The rest of a host's job ("How to add a host", step 3):
+
+- **Spring:** a tick callback on the frame clock (`gtk::Widget::add_tick_callback`) steps `notcho-hostkit`'s spring, the same one the Windows host steps (ADR 0025), and redraws the shape with `gtk::Snapshot` paths. GTK paces the clock to each output's refresh, 120 Hz included. Reduce Motion gives the 150 ms cross-fade.
+- **Drawing the trees:** GTK widgets, one per component:
+  - `Text` → `gtk::Label`;
+  - `Button` → `gtk::Button`;
+  - `TextField` → `gtk::Text`;
+  - `ProgressBar` → `gtk::ProgressBar`;
+  - `Image` → `gtk::Picture`;
+  - stacks → a custom `LayoutManager` that places children by `notcho-hostkit`'s `StackPlan` (§10.6), so the layout matches the render corpus.
+  - Icons map through a Linux column (freedesktop icon names) in the generated icon map.
+  - So accessibility (AT-SPI), IME and text editing come from GTK. AccessKit isn't needed on Linux.
+- **Full screen:** where the island is a layer surface, the compositor hides a `Top` surface under a full-screen window. "Hide in full screen" picks `Top` (on) or `Overlay` (off), and no `fullScreenChanged` is sent, because Wayland gives a client no way to see other windows. On X11, the host sends `fullScreenChanged` per output with `notcho-hostkit`'s `FullScreen` rule (ADR 0003). Its input is the active window's `_NET_WM_STATE_FULLSCREEN` and geometry, read again on `PropertyNotify` of `_NET_ACTIVE_WINDOW`.
+- **Hotkey:**
+  - Wayland: the GlobalShortcuts portal (`ashpd`), which asks the user to confirm and can't report a conflict before binding;
+  - X11: `XGrabKey` on the root window, a `BadAccess` error being the conflict.
+  - _Risk: medium._ Where neither works (wlroots without a Hyprland portal, possibly GNOME), the hotkey setting is shown as unavailable.
+- **System events:**
+  - sleep and wake: logind's `PrepareForSleep`;
+  - lock and unlock: the session's `Lock` and `Unlock` signals and `LockedHint` (logind);
+  - clock: a `timerfd` with `TFD_TIMER_CANCEL_ON_SET`;
+  - appearance: the Settings portal's `org.freedesktop.appearance` `contrast` and `reduced-motion`, with `GtkSettings:gtk-enable-animations` as the fallback for Reduce Motion; the locale and its direction from `gtk::locale_direction` and the environment;
+  - all forwarded through `notcho-hostkit`'s `SystemMonitor`.
+- **Ports:**
+  - clipboard: `gdk::Clipboard`;
+  - URLs: `gtk::UriLauncher`, after `OpenableURL`;
+  - notifications: `gio::Notification`, which needs the installed `.desktop` file's application id.
+- **Hide from screen sharing:** Wayland and X11 have no per-window exclusion, so the setting is hidden on Linux.
+
+### What the prototype must prove on real hardware
+
+Use GNOME 50, KDE Plasma 6 and Sway, each on Wayland, plus one X11 session (Xfce or KDE on X11). Use two outputs: one at 100 % and one at 150 % or 175 %, one of them at 120 Hz.
+
+1. One island per output, centred at the top, below any top panel. It follows outputs being added, removed and rescaled. It is crisp on KDE and Sway at fractional scale. On GNOME, record how blurry it is with and without `xwayland-native-scaling`.
+2. It stays above normal and maximized windows on all four. Note what each does with a full-screen window under each layer.
+3. Clicks outside the shape reach the window underneath, and clicks inside reach the island, including the flick-and-click run of ADR 0002, on each desktop.
+4. No taskbar, dock or Alt-Tab entry anywhere.
+5. The springs drop no frames at 120 Hz on KDE and Sway (`GSK_DEBUG=fps` or the compositor's own tools).
+6. A click into a `TextField` and the hotkey (where it exists) both take the keyboard. An IME (IBus) composes. Orca reads the island's tree.
+7. Idle CPU with no plugins and with Focus loaded, on Wayland and on X11: under 0.5 %. Also record the release binary size and the resident memory.
+8. The link order: a release binary with gtk4-layer-shell before libwayland-client, checked with `ldd` and by running it.
+
+### What moves into `notcho-hostkit`
+
+Everything ADR 0025 lists, which both hosts use:
+
+- geometry and shape;
+- `ClickThrough`, here deciding the input region's shape rather than a flag;
+- the spring;
+- `FrameGate`, `StateFrame` and the render-tree model;
+- `StackPlan`;
+- accessibility and focus order;
+- `DateText`;
+- displays, full screen, the system monitor, key focus, hotkeys and URL checks.
+
+One addition for Linux: **rasterizing the shape into pixel-row spans at a scale**, rounding outward, for the input region. It is pure, and Windows can use it for the `SetWindowRgn` fallback.
+
+## Alternatives considered
+
+- **A GNOME Shell extension that places and raises a normal Wayland window.** It would be crisp on GNOME. But it is a second language outside our tests, a user install, and breakage with every GNOME release. It is kept as a later option if Xwayland proves too blurry.
+- **Only X11/Xwayland everywhere.** One path, but blurry under fractional scaling wherever Xwayland is, and it gives up layer-shell's correct stacking on KDE and wlroots. Layer-shell is also the future, while GTK's X11 backend is not.
+- **Only layer-shell, with no island on GNOME.** GNOME is the most common Linux desktop, so that isn't acceptable.
+- **The Windows host's approach: custom drawing with AccessKit, through winit or smithay-client-toolkit.** It would share a renderer with Windows. But it would lose GTK's native controls, IME and AT-SPI, which are why the spec names GTK. winit also has no layer-shell. Spec §5.2 asks hosts to draw with native components.
+- **Qt 6 with layer-shell-qt.** It is KDE's own route and well supported there. But it is C++, the Rust bindings are immature, and it brings a second toolkit choice where the spec names GTK.
+- **A WebView renderer, sharing the simulator's.** It isn't native, has a large memory footprint against §20's 60 MB, and still needs all of the windowing above.
+
+## Consequences
+
+- No protocol, plugin API or package format change (§2, §21).
+- `hosts/linux` joins the workspace. CI builds it on the Linux runner with GTK 4.14+ and gtk4-layer-shell installed. Its pure modules count toward 100 % coverage. The GTK and X11 adapters are humble (§3.3) and listed in `coverage-allowlist.md`.
+- Spec §2 says which desktops get layer-shell and which get X11. "Hide from screen sharing" is not offered on Linux. On Wayland, the hotkey depends on the GlobalShortcuts portal.
+- NOT-431 gains the span rasterizer.
+- New tickets follow the prototype, one per row and bullet above.
+- Open until the prototype runs:
+  - GNOME stacking and blur through Xwayland;
+  - override-redirect under GTK 4;
+  - keyboard focus for an unmanaged window;
+  - the link order;
+  - GlobalShortcuts on GNOME.
+- Packaging (Flatpak needs both the Wayland and X11 sockets for the two paths) is left to the release work for 1.2.

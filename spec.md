@@ -57,15 +57,15 @@ The cost: plugins cannot draw arbitrary graphics. They compose the component set
 
 ### Out of scope for 1.0.0 (planned)
 
-| Item                                                                                                                                                                                 | Target      |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ----------- |
-| Windows host (floating island; Rust on `windows-rs` with DirectComposition and Direct2D, linking the core directly, [ADR 0025](docs/adr/0025-windows-host-in-rust-on-windows-rs.md)) | 1.1         |
-| Linux host (floating island; GTK 4, Wayland layer-shell, X11)                                                                                                                        | 1.2         |
-| Auto-update of the host app                                                                                                                                                          | 1.1         |
-| Plugin signing and a plugin directory                                                                                                                                                | 1.x         |
-| Media (now playing) permission                                                                                                                                                       | 1.x         |
-| `Canvas` component, `Intl` in the sandbox                                                                                                                                            | 1.x         |
-| Marketplace, accounts, sync, AI features, plugin-to-plugin communication, native plugin code                                                                                         | Not planned |
+| Item                                                                                                                                                                                                                                                                                              | Target      |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| Windows host (floating island; Rust on `windows-rs` with DirectComposition and Direct2D, linking the core directly, [ADR 0025](docs/adr/0025-windows-host-in-rust-on-windows-rs.md))                                                                                                              | 1.1         |
+| Linux host (floating island; Rust on gtk4-rs, linking the core directly: Wayland layer-shell where the compositor has it (KDE, wlroots), an X11 override-redirect window elsewhere, GNOME through Xwayland, [ADR 0026](docs/adr/0026-linux-host-on-gtk4-with-layer-shell-and-an-x11-fallback.md)) | 1.2         |
+| Auto-update of the host app                                                                                                                                                                                                                                                                       | 1.1         |
+| Plugin signing and a plugin directory                                                                                                                                                                                                                                                             | 1.x         |
+| Media (now playing) permission                                                                                                                                                                                                                                                                    | 1.x         |
+| `Canvas` component, `Intl` in the sandbox                                                                                                                                                                                                                                                         | 1.x         |
+| Marketplace, accounts, sync, AI features, plugin-to-plugin communication, native plugin code                                                                                                                                                                                                      | Not planned |
 
 Adding the Windows and Linux hosts must not change the plugin API, the protocol, or the package format (§21).
 
