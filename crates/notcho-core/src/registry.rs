@@ -60,6 +60,7 @@ impl std::error::Error for RegistryError {}
 pub struct Registry {
     store: Arc<dyn KvStore>,
     entries: BTreeMap<String, Entry>,
+    revision: u64,
 }
 
 impl Registry {
@@ -113,6 +114,7 @@ impl Registry {
         let mut registry = Self {
             store,
             entries: BTreeMap::new(),
+            revision: 0,
         };
         if changed {
             registry.save(entries)?;
@@ -123,6 +125,13 @@ impl Registry {
             permissions.set_grants(plugin, entry.granted.clone());
         }
         Ok(registry)
+    }
+
+    /// Moves at every change asked, saved or not (spec §15.6): the installed plugins can have
+    /// changed only when it has, so `notcho-ffi` lists them again only then.
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     pub fn get(&self, plugin: &str) -> Option<&Entry> {
@@ -224,6 +233,7 @@ impl Registry {
 
     /// Stores `entries`, then keeps them: on error nothing changes.
     fn save(&mut self, entries: BTreeMap<String, Entry>) -> Result<(), RegistryError> {
+        self.revision += 1;
         let stored: Entries = entries
             .iter()
             .map(|(plugin, entry)| {

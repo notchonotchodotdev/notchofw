@@ -165,11 +165,14 @@ fn driver(
 }
 
 /// The driver, with the plugins observer told of every change to the installed plugins: at build
-/// (so a rebuilt core tells the host again), then after each input and command.
+/// (so a rebuilt core tells the host again), then after each command, and after each input that
+/// moved the registry's revision, so frames, ticks and events don't list them again.
 pub(crate) struct Observed {
     pub driver: Driver,
     observer: Arc<dyn PluginsObserver>,
     reported: Option<Vec<InstalledPlugin>>,
+    /// The registry's revision when the plugins were last listed.
+    listed: u64,
 }
 
 impl Observed {
@@ -178,6 +181,7 @@ impl Observed {
             driver,
             observer,
             reported: None,
+            listed: 0,
         };
         observed.report();
         observed
@@ -185,6 +189,7 @@ impl Observed {
 
     /// Tells the observer the installed plugins if they changed since it was last told.
     pub fn report(&mut self) {
+        self.listed = self.revision();
         let plugins = self.driver.plugins();
         if self.reported.as_ref() != Some(&plugins) {
             let json = serde_json::to_string(&plugins).expect("strings and lists serialize");
@@ -197,8 +202,16 @@ impl Observed {
 impl Logic for Observed {
     fn handle(&mut self, input: Input, timers: &dyn Scheduler) -> Vec<HostCall> {
         let calls = self.driver.handle(input, timers);
-        self.report();
+        if self.revision() != self.listed {
+            self.report();
+        }
         calls
+    }
+}
+
+impl Observed {
+    fn revision(&self) -> u64 {
+        self.driver.manager().registry().revision()
     }
 }
 

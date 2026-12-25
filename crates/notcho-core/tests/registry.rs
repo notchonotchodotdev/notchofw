@@ -397,6 +397,40 @@ fn a_failed_save_changes_nothing() {
     );
     assert!(registry.remove(ID).is_err());
     assert_eq!(registry.entries(), &before);
+    assert_eq!(
+        registry.revision(),
+        4,
+        "a save that fails moves the revision: what the manager keeps beside it may have changed"
+    );
+}
+
+/// The revision moves with every change, so a caller can tell when to list the plugins again.
+#[test]
+fn every_change_moves_the_revision_and_reading_does_not() {
+    let mut s = setup();
+    s.install_files(ID);
+    let mut registry = s.load();
+    assert_eq!(registry.revision(), 0);
+    let mut moved = |registry: &mut Registry, change: &dyn Fn(&mut Registry, &mut Permissions)| {
+        let before = registry.revision();
+        change(registry, &mut s.permissions);
+        assert_eq!(registry.revision(), before + 1);
+    };
+    moved(&mut registry, &|r, _| _ = r.add(ID, vec![Storage]).unwrap());
+    moved(&mut registry, &|r, _| r.disable(ID).unwrap());
+    moved(&mut registry, &|r, _| r.enable(ID).unwrap());
+    moved(&mut registry, &|r, _| r.crashed(ID, "boom".into()).unwrap());
+    moved(&mut registry, &|r, p| {
+        _ = r.set_grants(ID, vec![], p).unwrap()
+    });
+    moved(&mut registry, &|r, _| r.remove(ID).unwrap());
+    let revision = registry.revision();
+    _ = (
+        registry.get(ID),
+        registry.entries(),
+        registry.enabled().count(),
+    );
+    assert_eq!(registry.revision(), revision);
 }
 
 /// A memory store whose flushes fail while the flag is set.

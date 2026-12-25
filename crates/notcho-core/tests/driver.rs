@@ -1812,3 +1812,29 @@ fn an_answer_to_an_install_the_user_opened_remembers_no_bundled_version() {
     rig.install_bundled(&bundled("1.0.0"), &offered);
     assert_eq!(rig.prompts().len(), 2, "the bundled one still asks");
 }
+
+/// What `notcho-ffi` checks before listing the installed plugins again (spec §15.6): frames,
+/// ticks and events leave the registry's revision alone, and a crash that disables a plugin moves it.
+#[test]
+fn only_a_change_to_the_registry_moves_its_revision() {
+    let mut rig = rig(&[(widget(A), true, &[])], &[]);
+    let revision = rig.driver.manager().registry().revision();
+    rig.render(
+        A,
+        1,
+        json!({ "compact": { "type": "Text", "props": { "text": "1" } } }),
+    );
+    rig.pointer(PointerKind::Enter);
+    rig.key(Key::Escape);
+    rig.advance(Duration::from_millis(500));
+    assert_eq!(rig.driver.manager().registry().revision(), revision);
+    for generation in 1..=3 {
+        rig.from(A, generation, Outbound::Failed(JobError::OutOfMemory));
+        rig.advance(Duration::from_secs(10));
+    }
+    assert!(
+        !rig.driver.manager().registry().get(A).unwrap().enabled,
+        "crashes disabled it"
+    );
+    assert!(rig.driver.manager().registry().revision() > revision);
+}
