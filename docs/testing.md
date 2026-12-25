@@ -59,14 +59,14 @@ bunx notcho test src/index
 
 The notch starts closed, showing the compact slots. `expand()` opens it, so the `expanded` slot shows.
 
-| Query                      | Returns                                                                                                                     |
-| -------------------------- | --------------------------------------------------------------------------------------------------------------------------- |
-| `getByText(text)`          | The one element whose text (a `Text`'s value, a `Button`'s label) is `text`, or matches a `RegExp`. Throws on none or many. |
-| `getByLabel(label)`        | The same, by accessibility label, else a control's label or placeholder.                                                    |
-| `getTree(slot, plugin?)`   | A slot's current tree as a plain node (`{ type, props, children }`), or `null`.                                             |
-| `state`                    | The notch's state: `idle`, `compact`, `expanded`, …                                                                         |
-| `errors`, `logs`, `alerts` | What the plugins threw, logged, and asked to alert, in order.                                                               |
-| `accessibilityWarnings`    | Each control on screen with no name VoiceOver can read (a `Pressable` is named by the text inside it, too).                 |
+| Query                      | Returns                                                                                                                                              |
+| -------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `getByText(text)`          | The one element whose text (a `Text`'s value, a `Button`'s label) is `text`, or matches a `RegExp`. Throws on none or many.                          |
+| `getByLabel(label)`        | The same, by accessibility label, else a control's label or placeholder.                                                                             |
+| `getTree(slot, plugin?)`   | A slot's current tree as a plain node (`{ type, props, children }`), or `null`.                                                                      |
+| `state`                    | The notch's state: `idle`, `compact`, `expanded`, …                                                                                                  |
+| `errors`, `logs`, `alerts` | What the plugins threw, logged, and asked to alert, in order.                                                                                        |
+| `accessibilityWarnings`    | Each control on screen with no name VoiceOver can read (a `Pressable` is named by the text inside it, too), skipping `accessibilityHidden` subtrees. |
 
 The host draws `DateText` and `Timer` itself, so their text isn't in the tree; check the node's props instead (`toHaveNode`, below).
 

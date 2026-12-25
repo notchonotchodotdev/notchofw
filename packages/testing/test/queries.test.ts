@@ -168,4 +168,14 @@ describe("accessibilityWarnings", () => {
       "expanded > Stack[0] > Pressable[1] (a.b.c): a Pressable with no label needs an accessibilityLabel for VoiceOver to read.",
     ]);
   });
+
+  it("skips controls anywhere inside a hidden subtree, and still names those outside it", () => {
+    const play = { type: "Button", props: { icon: "play" } } as Node;
+    const hidden = (...children: Node[]): Node => ({ type: "Stack", props: { accessibilityHidden: true }, children }) as Node;
+    const tree = stack(hidden(play, stack(play)), play);
+    const views = latest([frame("a.b.c", 1, { expanded: tree, compactLeading: hidden(play) })]);
+    expect(accessibilityWarnings(views)).toEqual([
+      "expanded > Stack[0] > Button[1] (a.b.c): a Button with no label needs an accessibilityLabel for VoiceOver to read.",
+    ]);
+  });
 });

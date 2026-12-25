@@ -50,13 +50,17 @@ export function roots(views: readonly View[]): Element[] {
   );
 }
 
+const children = (element: Element): Element[] =>
+  (element.node.children ?? []).map((node, i) => ({ ...element, node, path: `${element.path} > ${node.type}[${i}]` }));
+
 /** Each element and everything under it, depth first. */
 export function within(elements: readonly Element[]): Element[] {
-  return elements.flatMap((element) => [
-    element,
-    ...within((element.node.children ?? []).map((node, i) => ({ ...element, node, path: `${element.path} > ${node.type}[${i}]` }))),
-  ]);
+  return elements.flatMap((element) => [element, ...within(children(element))]);
 }
+
+/** Like `within`, without `accessibilityHidden` subtrees: what VoiceOver sees (§19). */
+const voiced = (elements: readonly Element[]): Element[] =>
+  elements.filter(({ node }) => !props(node).accessibilityHidden).flatMap((element) => [element, ...voiced(children(element))]);
 
 const elements = (views: readonly View[]) => within(roots(views));
 
@@ -118,9 +122,9 @@ const readable = (node: Node): boolean =>
   !props(node).accessibilityHidden &&
   (Boolean(labelOf(node)) || node.type === "Text" || node.type === "DateText" || (node.children ?? []).some(readable));
 
-/** A warning for each control in the trees with no name VoiceOver can read, unless it is hidden from it (§19). */
+/** A warning for each control in the trees with no name VoiceOver can read, unless it or an ancestor is hidden from it (§19). */
 export function accessibilityWarnings(views: readonly View[]): string[] {
-  return elements(views)
-    .filter(({ node }) => NAMED.has(node.type) && !props(node).accessibilityHidden && !readable(node))
+  return voiced(roots(views))
+    .filter(({ node }) => NAMED.has(node.type) && !readable(node))
     .map((e) => `${e.path} (${e.plugin}): a ${e.node.type} with no label needs an accessibilityLabel for VoiceOver to read.`);
 }
