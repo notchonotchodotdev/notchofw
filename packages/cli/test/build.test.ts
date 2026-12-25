@@ -194,6 +194,32 @@ describe("notcho build (spec §18)", () => {
     expect(fake.runs.map((r) => r.args[0])).toEqual(["--version", "x"]);
   });
 
+  it("says the sandbox has no DOM instead of tsc's advice to include it", async () => {
+    const stdout =
+      "src/index.tsx(2,11): error TS2584: Cannot find name 'document'. Do you need to change your target library? Try changing the 'lib' compiler option to include 'dom'.\n";
+    const fake = project({}, (call) => (call.args[1] === "tsc" ? { code: 2, stdout } : undefined));
+    expect((await build(fake)).out[0]).toBe("src/index.tsx:2:11: error: TS2584: Cannot find name 'document': the sandbox has no document");
+  });
+
+  it("also reports validate's errors in the sources when the type check fails, but not its warnings", async () => {
+    const stdout = "src/index.tsx(3,7): error TS2322: Type 'string' is not assignable to type 'number'.\n";
+    const source = 'import { notch, Button } from "@notcho/sdk";\nnotch.expand();\nexport const b = <Button icon="play" />;';
+    const permissions = JSON.stringify({ ...manifest, permissions: ["storage"] });
+    const fake = project({ "src/index.tsx": source, "notcho.json": permissions }, (call) =>
+      call.args[1] === "tsc" ? { code: 2, stdout } : undefined,
+    );
+    expect(await build(fake)).toEqual({
+      code: EXIT.failure,
+      out: [
+        "src/index.tsx:3:7: error: TS2322: Type 'string' is not assignable to type 'number'.",
+        "src/index.tsx:3:18: error: an icon-only Button needs an accessibilityLabel for VoiceOver",
+        "src/index.tsx:2:1: error: `notch.expand` needs the `notch.alert` permission: add `notch.alert` to permissions in notcho.json",
+        "notcho build: 3 errors, 0 warnings",
+      ],
+      err: [],
+    });
+  });
+
   it("reports a failing type check even when its output can't be read", async () => {
     const fake = project({}, (call) =>
       call.args[1] === "tsc" ? { code: 1, stdout: "", stderr: "bun x: could not install typescript\n" } : undefined,

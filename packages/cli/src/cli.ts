@@ -10,8 +10,13 @@ export const EXIT = { ok: 0, failure: 1, usage: 2 } as const;
 export interface Command {
   name: string;
   summary: string;
-  /** The boolean flags it takes, e.g. `--json`, each with a one-line description. */
+  /**
+   * The flags it takes, e.g. `--json`, each with a one-line description. One written with a value, e.g.
+   * `--port <number>`, takes it after a space or `=`.
+   */
   flags: Readonly<Record<string, string>>;
+  /** Left out of `notcho --help`, for commands other tools run. */
+  hidden?: boolean;
   /** The arguments it takes besides flags, if any. Without these, an argument is a usage error. */
   operands?: {
     /** How they read in the usage line, e.g. `[paths...]`. */
@@ -30,6 +35,8 @@ export interface Invocation {
   projects: readonly string[];
   flags: ReadonlySet<string>;
   operands: readonly string[];
+  /** The values of the flags that take one, by name (`--port`), when any was given. */
+  values?: ReadonlyMap<string, string>;
 }
 
 const HELP_FLAGS = ["-h", "--help"];
@@ -55,7 +62,16 @@ export async function main(argv: readonly string[], commands: readonly Command[]
   const prefix = `notcho ${command.name}`;
   const flags = new Set<string>();
   const operands: string[] = [];
+  const values = new Map<string, string>();
+  // Each flag by name, with what it is written as in the help (`--port <number>` takes a value).
+  const declared = new Map(Object.keys(command.flags).map((usage) => [usage.split(" ")[0] as string, usage]));
+  let pending: string | undefined;
   for (const [at, arg] of rest.entries()) {
+    if (pending !== undefined && !arg.startsWith("-")) {
+      values.set(pending, arg);
+      pending = undefined;
+      continue;
+    }
     if (arg === "--" && command.operands) {
       operands.push(...rest.slice(at + 1));
       break;
@@ -65,12 +81,18 @@ export async function main(argv: readonly string[], commands: readonly Command[]
       operands.push(arg);
       continue;
     }
-    if (!Object.hasOwn(command.flags, arg)) {
-      const hint = closest(arg, Object.keys(command.flags));
+    const [name, value] = arg.includes("=") ? [arg.slice(0, arg.indexOf("=")), arg.slice(arg.indexOf("=") + 1)] : [arg, undefined];
+    const usage = declared.get(name);
+    if (usage === undefined || (value !== undefined && usage === name)) {
+      const hint = closest(arg, [...declared.keys()]);
       return usageError(ports, prefix, `unknown option "${arg}".${didYouMean(hint)}`, `Run ${prefix} --help to see the options.`);
     }
-    flags.add(arg);
+    if (usage === name) flags.add(name);
+    else if (value === undefined) pending = name;
+    else if (value === "") return missingValue(ports, prefix, usage);
+    else values.set(name, value);
   }
+  if (pending !== undefined) return missingValue(ports, prefix, declared.get(pending) as string);
 
   const named = command.operands?.projects && operands.length > 0;
   const starts = named ? operands.map((path) => resolve(ports.cwd, path)) : [ports.cwd];
@@ -88,7 +110,7 @@ export async function main(argv: readonly string[], commands: readonly Command[]
     }
     projects.push(project);
   }
-  return command.run({ project: projects[0] as string, projects, flags, operands });
+  return command.run({ project: projects[0] as string, projects, flags, operands, ...(values.size > 0 && { values }) });
 }
 
 const didYouMean = (hint: string | undefined) => (hint === undefined ? "" : ` Did you mean "${hint}"?`);
@@ -97,6 +119,9 @@ function print(ports: Ports, lines: readonly string[]): number {
   for (const line of lines) ports.out(line);
   return EXIT.ok;
 }
+
+const missingValue = (ports: Ports, prefix: string, usage: string) =>
+  usageError(ports, prefix, `${usage.split(" ")[0]} needs a value: ${usage}`, `Run ${prefix} --help for its usage.`);
 
 function usageError(ports: Ports, prefix: string, message: string, hint: string): number {
   ports.err(`${prefix}: ${message}`);
@@ -115,7 +140,7 @@ function globalHelp(commands: readonly Command[]): string[] {
     "Usage: notcho <command> [options]",
     "",
     "Commands:",
-    ...table(commands.map((c) => [c.name, c.summary])),
+    ...table(commands.filter((c) => !c.hidden).map((c) => [c.name, c.summary])),
     "",
     "Options:",
     ...table([HELP_LINE, ["--version", "show the version"]]),

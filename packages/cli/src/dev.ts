@@ -41,14 +41,29 @@ export function devCommand(ports: Ports): Command {
     flags: {
       "--fixtures": "also load the built-in fixture plugins: an active compact one, an alert and a persistent one",
       "--app": "also side-load the plugins into the running notcho.app, through its developer connection (macOS)",
+      "--port <number>": "serve the simulator on this port, if it is free (default: one the system picks)",
+      "--no-open": "print the simulator's address without opening it in a browser",
     },
     operands: { usage: "[paths...]", summary: "the plugin projects to load (default: the current one)", projects: true },
-    run: ({ projects, flags }) =>
-      dev([...new Set(flags.has("--fixtures") ? [...projects, ...FIXTURES] : projects)], ports, flags.has("--app")),
+    run: ({ projects, flags, values }) => {
+      const port = values?.get("--port");
+      if (port !== undefined && !(/^\d+$/.test(port) && Number(port) >= 1 && Number(port) <= 65535)) {
+        ports.err(`${TITLE}: --port takes a port number from 1 to 65535, not "${port}"`);
+        return Promise.resolve(EXIT.usage);
+      }
+      const all = [...new Set(flags.has("--fixtures") ? [...projects, ...FIXTURES] : projects)];
+      return dev(all, ports, flags.has("--app"), { port, open: !flags.has("--no-open") });
+    },
   };
 }
 
-async function dev(projects: readonly string[], ports: Ports, toApp: boolean): Promise<number> {
+/** How the simulator is served: on `port` when given, and opened in a browser unless not `open`. */
+interface Serve {
+  port: string | undefined;
+  open: boolean;
+}
+
+async function dev(projects: readonly string[], ports: Ports, toApp: boolean, serve: Serve): Promise<number> {
   const ui = simulatorUi(ports);
   if (!ports.exists(join(ui, "index.html"))) {
     ports.err(`${TITLE}: the simulator UI isn't built: no index.html in ${ui}.`);
@@ -71,7 +86,7 @@ async function dev(projects: readonly string[], ports: Ports, toApp: boolean): P
   // The fixtures ship in the CLI's install folder, which may be read-only, so each run builds them in a folder of its own.
   const temp = projects.some((project) => FIXTURES.includes(project)) ? ports.makeTempDir("notcho-fixtures-") : undefined;
   try {
-    return await new Session(projects, ui, ports, temp, app).run();
+    return await new Session(projects, ui, ports, temp, app, serve).run();
   } finally {
     if (temp !== undefined) ports.remove(temp);
   }
@@ -122,10 +137,14 @@ class Session {
   private readonly ports: Ports;
   /** notcho.app's session, with `--app`. */
   private readonly app: AppLink | undefined;
+  private readonly serve: Serve;
+  /** The fixtures loaded since the last summary of them. */
+  private fixturesLoaded: string[] = [];
 
   /** `temp`: where the fixtures build; set whenever one loads. */
-  constructor(projects: readonly string[], ui: string, ports: Ports, temp: string | undefined, app: AppLink | undefined) {
+  constructor(projects: readonly string[], ui: string, ports: Ports, temp: string | undefined, app: AppLink | undefined, serve: Serve) {
     this.ui = ui;
+    this.serve = serve;
     this.ports = ports;
     this.app = app;
     this.plugins = projects.map((project) => ({
@@ -152,7 +171,8 @@ class Session {
 
   private startHost() {
     const env = this.ports.env.NOTCHO_DEV_HOST;
-    const where = this.address ? ["--port", String(this.address.port)] : [];
+    const port = this.address ? String(this.address.port) : this.serve.port;
+    const where = port === undefined ? [] : ["--port", port];
     // The token goes in the environment: other users can read a command line in the process list.
     const token = this.address && { NOTCHO_DEV_TOKEN: this.address.token };
     const host = this.ports.spawn(env ?? "notcho-dev-host", ["--ui", this.ui, ...where], this.ports.cwd, token);
@@ -176,14 +196,24 @@ class Session {
       const project = this.loads.get(id);
       if (project === undefined) return;
       this.loads.delete(id);
-      const loaded = idOf(this.ports.readText(inProject(project, MANIFEST)));
-      this.ports.out(`${TITLE}: loaded ${loaded} from ${project}`);
+      const loaded = idOf(this.ports.readText(inProject(project, MANIFEST))) as string;
+      if (FIXTURES.includes(project)) this.fixtureLoaded(loaded);
+      else this.ports.out(`${TITLE}: loaded ${loaded} from ${project}`);
     } else if (type === "error") {
       const project = this.loads.get(String(payload.requestId));
       this.loads.delete(String(payload.requestId));
       if (project === undefined) this.ports.err(`${TITLE}: the dev host refused a message: ${payload.message}`);
       else this.ports.err(`${TITLE}: ${project} didn't load: ${payload.message}`);
     }
+  }
+
+  /** Sums up the fixtures in one line once every one that built has loaded. */
+  private fixtureLoaded(id: string) {
+    this.fixturesLoaded.push(id);
+    const built = this.plugins.filter((plugin) => plugin.out !== undefined && plugin.payload !== undefined);
+    if (this.fixturesLoaded.length < built.length) return;
+    this.ports.out(`${TITLE}: loaded the fixtures ${this.fixturesLoaded.join(", ")}`);
+    this.fixturesLoaded = [];
   }
 
   private ready(payload: Record<string, unknown>) {
@@ -197,6 +227,7 @@ class Session {
 
   private async open(url: string) {
     this.ports.out(`${TITLE}: the simulator is at ${url}`);
+    if (!this.serve.open) return;
     const { env, platform } = this.ports;
     if (env.CI !== undefined || (platform === "linux" && !env.DISPLAY && !env.WAYLAND_DISPLAY)) {
       this.ports.out(`${TITLE}: no browser to open here; open that address in one`);
@@ -265,7 +296,11 @@ class Session {
 
   private async build(plugin: Plugin) {
     plugin.building = true;
-    const running = build(plugin.project, this.ports, plugin.out).then((code) => {
+    // A fixture's build speaks only when it fails: the fixtures are summed up once they load.
+    const said: string[] = [];
+    const ports = plugin.out === undefined ? this.ports : { ...this.ports, out: (line: string) => void said.push(line) };
+    const running = build(plugin.project, ports, plugin.out).then((code) => {
+      if (code !== EXIT.ok) for (const line of said) this.ports.out(line);
       plugin.payload = code === EXIT.ok ? this.payload(plugin) : undefined;
       plugin.building = false;
     });

@@ -91,7 +91,7 @@ export function analyseSources(project: string, entry: string, read: (path: stri
           level: "error",
           file: display(file),
           ...at(statement.loc),
-          message: `\`${source.value}\` is a Node built-in; plugins can't use Node APIs (spec §11.6)`,
+          message: `\`${source.value}\` is a Node built-in; plugins can't use Node APIs`,
         });
       }
       if (statement.type === "ImportDeclaration") {

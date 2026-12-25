@@ -21,7 +21,7 @@ export function buttonProblem(element: JSXOpeningElement): string | undefined {
   const byName = props(element);
   const given = (name: string) => byName?.has(name) && literal(byName.get(name))?.trim() !== "";
   if (!byName?.has("icon") || given("label") || given("accessibilityLabel")) return undefined;
-  return "an icon-only Button needs an accessibilityLabel for VoiceOver (spec §19)";
+  return "an icon-only Button needs an accessibilityLabel for VoiceOver";
 }
 
 /** The package file an `Image` shows, or why its `src` can't be one (§10.5); undefined for URLs and unknown values. */

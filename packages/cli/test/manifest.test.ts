@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { checkManifest } from "../src/manifest.ts";
+import { checkManifest, jsonErrorAt } from "../src/manifest.ts";
 
 const valid = {
   $schema: "https://notchonotcho.dev/schema/manifest-v1.json",
@@ -37,7 +37,7 @@ describe("manifest checks (spec §12.2)", () => {
 
   it("refuses text that is not JSON, or JSON that is not an object", () => {
     expect(checkManifest("{ nope").findings).toEqual([
-      { level: "error", file: "notcho.json", message: expect.stringMatching(/^not valid JSON: /) },
+      { level: "error", file: "notcho.json", line: 1, column: 3, message: expect.stringMatching(/^not valid JSON: /) },
     ]);
     expect(checkManifest("{ nope").permissions).toBeUndefined();
     for (const text of ["[]", "null", "3"]) {
@@ -48,22 +48,41 @@ describe("manifest checks (spec §12.2)", () => {
     }
   });
 
+  it("says where text that isn't JSON goes wrong, by line and column", () => {
+    const [finding] = checkManifest('{\n  "schemaVersion": 1,\n  "id": }').findings;
+    expect(finding).toEqual({
+      level: "error",
+      file: "notcho.json",
+      line: 3,
+      column: 9,
+      message: expect.stringMatching(/^not valid JSON: /),
+    });
+  });
+
+  it("suggests the closest known value for a typo in a category, presentation or permission", () => {
+    expect(errors({ category: "widgt", presentation: "ondemand", permissions: ["notch.alert", "netwrk"] })).toEqual([
+      "error: category: `widgt` is not one of alert, media, progress, widget, ambient: did you mean `widget`?",
+      "error: presentation: `ondemand` is not one of persistent, on-demand: did you mean `on-demand`?",
+      "error: permissions: `netwrk` is not one of notch.alert, storage, network, clipboard.read, clipboard.write, openUrl: did you mean `network`?",
+    ]);
+  });
+
   it("refuses a missing or unsupported schemaVersion and checks nothing else", () => {
-    expect(messages({ schemaVersion: undefined, id: "BAD" })).toEqual(["error: schemaVersion: schemaVersion is required"]);
+    expect(messages({ schemaVersion: undefined, id: "BAD" })).toEqual(["error: schemaVersion is required"]);
     expect(messages({ schemaVersion: 2, id: "BAD" })).toEqual([
-      "error: schemaVersion: schemaVersion 2 is not supported; this version of notcho reads schema version 1",
+      "error: schemaVersion 2 is not supported; this version of notcho reads schema version 1",
     ]);
     expect(check({ schemaVersion: "1" }).permissions).toBeUndefined();
   });
 
   it("reports every missing required field, not only the first", () => {
     expect(checkManifest('{ "schemaVersion": 1 }').findings.map((f) => f.message)).toEqual([
-      "id: id is required",
-      "name: name is required",
-      "version: version is required",
-      "category: category is required",
-      "presentation: presentation is required",
-      "engines: engines is required",
+      "id is required",
+      "name is required",
+      "version is required",
+      "category is required",
+      "presentation is required",
+      "engines is required",
     ]);
   });
 
@@ -77,7 +96,7 @@ describe("manifest checks (spec §12.2)", () => {
       "error: author: must be a string",
       "error: engines: must be an object with a `notcho` range",
     ]);
-    expect(errors({ engines: {} })).toEqual(["error: engines.notcho: engines.notcho is required"]);
+    expect(errors({ engines: {} })).toEqual(["error: engines.notcho is required"]);
     expect(errors({ engines: { notcho: 1 } })).toEqual(["error: engines.notcho: must be a string"]);
   });
 
@@ -172,20 +191,16 @@ describe("manifest checks (spec §12.2)", () => {
   });
 
   it("needs notch.alert for the alert category", () => {
-    expect(errors({ permissions: ["storage"] })).toEqual(["error: category: category `alert` needs the `notch.alert` permission"]);
+    expect(errors({ permissions: ["storage"] })).toEqual(["error: category `alert` needs the `notch.alert` permission"]);
     expect(errors({ permissions: ["storage"], category: "media" })).toEqual([]);
   });
 
   it("needs network.hosts with the network permission", () => {
     const permissions = ["notch.alert", "network"];
-    expect(errors({ permissions })).toEqual(["error: network.hosts: network.hosts is required with the `network` permission"]);
-    expect(errors({ permissions, network: {} })).toEqual(["error: network.hosts: network.hosts is required with the `network` permission"]);
-    expect(errors({ permissions, network: null })).toEqual([
-      "error: network.hosts: network.hosts is required with the `network` permission",
-    ]);
-    expect(errors({ permissions, network: { hosts: null } })).toEqual([
-      "error: network.hosts: network.hosts is required with the `network` permission",
-    ]);
+    expect(errors({ permissions })).toEqual(["error: network.hosts is required with the `network` permission"]);
+    expect(errors({ permissions, network: {} })).toEqual(["error: network.hosts is required with the `network` permission"]);
+    expect(errors({ permissions, network: null })).toEqual(["error: network.hosts is required with the `network` permission"]);
+    expect(errors({ permissions, network: { hosts: null } })).toEqual(["error: network.hosts is required with the `network` permission"]);
     expect(errors({ permissions, network: { hosts: [] } })).toEqual(["error: network.hosts: list at least one host"]);
     expect(errors({ permissions, network: { hosts: ["api.example.com", "*.example.org", "xn--bcher-kva.example"] } })).toEqual([]);
     expect(errors({ permissions, network: "x" })).toEqual(["error: network: must be an object with a `hosts` list"]);
@@ -261,8 +276,8 @@ describe("manifest checks (spec §12.2)", () => {
     expect(errors({ build: { sdk: "1.0.0", abi: 0 } })).toEqual([]);
     expect(errors({ build: { sdk: "1.0.0", abi: 4294967295 } })).toEqual([]);
     expect(errors({ build: "x" })).toEqual(["error: build: must be an object with `sdk` and `abi`"]);
-    expect(errors({ build: {} })).toEqual(["error: build.sdk: build.sdk is required", "error: build.abi: build.abi is required"]);
-    expect(errors({ build: { sdk: "1.0.0", abi: null } })).toEqual(["error: build.abi: build.abi is required"]);
+    expect(errors({ build: {} })).toEqual(["error: build.sdk is required", "error: build.abi is required"]);
+    expect(errors({ build: { sdk: "1.0.0", abi: null } })).toEqual(["error: build.abi is required"]);
     for (const abi of [-1, 4294967296, 1.5, "1"]) {
       expect(errors({ build: { sdk: "1.0.0", abi } })).toEqual(["error: build.abi: must be a whole number from 0 to 4294967295"]);
     }
@@ -277,5 +292,49 @@ describe("manifest checks (spec §12.2)", () => {
 
   it("reports all problems at once", () => {
     expect(errors({ id: "X", name: "", version: "1", category: "game" })).toHaveLength(4);
+  });
+});
+
+describe("jsonErrorAt", () => {
+  it("finds nothing wrong with JSON", () => {
+    for (const text of [
+      '{ "a": [1, -2.5e+3, 0, 1E2, true, false, null, "x\\n\\u00e9\\"\\\\/"], "b": {}, "c": [] }\n',
+      "[]",
+      "[ ]",
+      "{ }",
+      "[1.25, 1e10]",
+      ' \t\r\n"s"',
+      "0",
+    ]) {
+      expect(jsonErrorAt(text), text).toBeUndefined();
+    }
+  });
+
+  it("points at where each kind of mistake starts, counting lines and columns from 1", () => {
+    const cases: [string, number, number][] = [
+      ["", 1, 1],
+      ["{", 1, 2],
+      ['{ "a": 1, }', 1, 11],
+      ['{ "a" 1 }', 1, 7],
+      ["{ a: 1 }", 1, 3],
+      ['{ "a": 1 "b": 2 }', 1, 10],
+      ["[1 2]", 1, 4],
+      ["[1,]", 1, 4],
+      ["[1", 1, 3],
+      ['["a\tb"]', 1, 2],
+      ['["\\x"]', 1, 2],
+      ['["\\x", "b"]', 1, 2],
+      ['"\\u12"', 1, 1],
+      ["'a'", 1, 1],
+      ["01", 1, 2],
+      ["-", 1, 1],
+      ["1.", 1, 2],
+      ["1e", 1, 2],
+      ["tru", 1, 1],
+      ["nul", 1, 1],
+      ["{}\n  x", 2, 3],
+      ['{\n  "a": [\n    1,\n    ]\n}', 4, 5],
+    ];
+    for (const [text, line, column] of cases) expect(jsonErrorAt(text), JSON.stringify(text)).toEqual({ line, column });
   });
 });

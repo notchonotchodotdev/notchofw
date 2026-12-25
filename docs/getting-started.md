@@ -85,7 +85,7 @@ my-plugin/
 bun run dev
 ```
 
-`notcho dev` builds the plugin, starts the simulator and prints its address. Open it in a browser. Hover the notch or click it to expand it. To see it beside other plugins, add `--fixtures`: it also loads a few built-in ones (an active compact one, an alert and a persistent one). Edit `src/index.tsx` and save: the plugin reloads and keeps its stores.
+`notcho dev` builds the plugin, starts the simulator and prints its address. Open it in a browser. Hover the notch or click it to expand it. To see it beside other plugins, add `--fixtures`: it also loads a few built-in ones (an active compact one, an alert and a persistent one). `--port 5173` serves the simulator on a port of your choice, and `--no-open` only prints its address. Edit `src/index.tsx` and save: the plugin reloads and keeps its stores.
 
 To run it in the real notch too, on macOS, [build and open notcho.app](developing.md#build-and-run-the-macos-app), turn on Settings → Developer → Developer connection, and run:
 

@@ -11,15 +11,19 @@ import { BUNDLE, ENTRIES, findEntry, inProject, MANIFEST } from "./project.ts";
 import type { Permission } from "./protocol.ts";
 import { analyseSources } from "./sources.ts";
 
-/** Every check of `notcho validate` on a project whose build is in `out` (default: its dist/), in report order (§18). */
-export function validate(project: string, ports: Ports, out?: string): Finding[] {
+/**
+ * Every check of `notcho validate` on a project whose build is in `out` (default: its dist/), in report order (§18);
+ * without `withBundle`, those of the manifest and the sources only, for a build that stopped before bundling.
+ */
+export function validate(project: string, ports: Ports, out?: string, withBundle = true): Finding[] {
   const read = (path: string) => ports.readText(inProject(project, path));
   const manifest = checkManifest(read(MANIFEST) ?? "");
   const findings = [...manifest.findings];
 
   // Findings name the bundle project-relative in dist/, else where it is.
   const name = out === undefined ? BUNDLE : join(out, "index.js");
-  const bundle = ports.readText(out === undefined ? inProject(project, BUNDLE) : name);
+  // Without the bundle, an empty one, which has nothing to report.
+  const bundle = withBundle ? ports.readText(out === undefined ? inProject(project, BUNDLE) : name) : "";
   const checked = bundle === undefined ? undefined : checkBundle(bundle, name);
   if (checked === undefined) findings.push({ level: "error", file: name, message: "no bundle: run notcho build first" });
   else findings.push(...checked.findings);

@@ -29,6 +29,7 @@ export function testHostCommand(ports: Ports): Command {
   return {
     name: "test-host",
     summary: "serve the test host on stdio, as @notcho/test runs it",
+    hidden: true,
     flags: {},
     async run({ project }) {
       const native = nativeTestHost(ports);

@@ -35,6 +35,57 @@ describe("notcho (spec §18)", () => {
     }
   });
 
+  it("leaves hidden commands out of the help, but runs them and shows their own help", async () => {
+    const hidden = { ...command("test-host"), hidden: true };
+    const { ports, out } = inProject();
+    expect(await main(["--help"], [command("build"), hidden], ports)).toBe(EXIT.ok);
+    expect(out.filter((line) => line.includes("test-host"))).toEqual([]);
+    expect(await main(["test-host", "--help"], [hidden], ports)).toBe(EXIT.ok);
+    expect(out).toContain("Usage: notcho test-host [options]");
+    expect(await main(["test-host"], [hidden], ports)).toBe(EXIT.ok);
+    expect(hidden.run).toHaveBeenCalledOnce();
+  });
+
+  it("passes an option's value, written after it or after =, and shows it in the help", async () => {
+    const dev = command("dev", { "--port <number>": "the port", "--app": "the app" });
+    for (const argv of [
+      ["dev", "--port", "4000", "--app"],
+      ["dev", "--app", "--port=4000"],
+    ]) {
+      const { ports } = inProject();
+      expect(await main(argv, [dev], ports)).toBe(EXIT.ok);
+      expect(dev.run).toHaveBeenLastCalledWith({
+        project: root,
+        projects: [root],
+        flags: new Set(["--app"]),
+        operands: [],
+        values: new Map([["--port", "4000"]]),
+      });
+    }
+    const { ports, out } = fakePorts();
+    await main(["dev", "--help"], [dev], ports);
+    expect(out).toContain("  --port <number>  the port");
+  });
+
+  it("refuses an option without its value, and suggests an option by its name", async () => {
+    const dev = command("dev", { "--port <number>": "the port" });
+    for (const argv of [
+      ["dev", "--port"],
+      ["dev", "--port", "--port"],
+      ["dev", "--port="],
+    ]) {
+      const { ports, err } = inProject();
+      expect(await main(argv, [dev], ports)).toBe(EXIT.usage);
+      expect(err).toEqual(["notcho dev: --port needs a value: --port <number>", "Run notcho dev --help for its usage."]);
+    }
+    const { ports, err } = inProject();
+    expect(await main(["dev", "--prot", "1"], [dev], ports)).toBe(EXIT.usage);
+    expect(err[0]).toBe('notcho dev: unknown option "--prot". Did you mean "--port"?');
+    const flag = command("validate", { "--json": "JSON" });
+    expect(await main(["validate", "--json=1"], [flag], inProject().ports)).toBe(EXIT.usage);
+    expect(dev.run).not.toHaveBeenCalled();
+  });
+
   it("prints its version", async () => {
     const { ports, out } = fakePorts({ version: "4.5.6" });
     expect(await main(["--version"], [], ports)).toBe(EXIT.ok);

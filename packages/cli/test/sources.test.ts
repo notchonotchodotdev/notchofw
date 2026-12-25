@@ -180,14 +180,14 @@ describe("permission usage in the sources (spec §18)", () => {
   });
 });
 
-describe("accessibility in the sources (spec §19)", () => {
+describe("accessibility in the sources", () => {
   const button = (jsx: string) =>
     analyse({ "index.tsx": `import { Button, Icon } from "@notcho/sdk";\nimport * as sdk from "@notcho/sdk";\nexport const x = ${jsx};` })
       .findings;
 
   it("refuses an icon-only Button without an accessibilityLabel", () => {
     expect(button('<Button icon="play" />')).toEqual([
-      "error src/index.tsx:3:18 an icon-only Button needs an accessibilityLabel for VoiceOver (spec §19)",
+      "error src/index.tsx:3:18 an icon-only Button needs an accessibilityLabel for VoiceOver",
     ]);
     expect(button('<Button icon="play" label="" accessibilityLabel=" " />')).toHaveLength(1);
     expect(button('<Button icon="play" accessibilityLabel={""} />')).toHaveLength(1);
@@ -218,13 +218,11 @@ describe("accessibility in the sources (spec §19)", () => {
       "index.tsx": 'import { Btn } from "./ui";\nexport const x = <Btn icon="play" />;',
       "ui.tsx": 'export { Button as Btn } from "@notcho/sdk";',
     };
-    expect(analyse(files).findings).toEqual([
-      "error src/index.tsx:2:18 an icon-only Button needs an accessibilityLabel for VoiceOver (spec §19)",
-    ]);
+    expect(analyse(files).findings).toEqual(["error src/index.tsx:2:18 an icon-only Button needs an accessibilityLabel for VoiceOver"]);
   });
 });
 
-describe("what the sandbox can't load, in the sources (spec §11.6)", () => {
+describe("what the sandbox can't load, in the sources", () => {
   it("refuses imports of Node built-ins, which the bundler would silently replace", () => {
     const code = [
       'import fs from "node:fs";',
@@ -236,11 +234,11 @@ describe("what the sandbox can't load, in the sources (spec §11.6)", () => {
       'import lib from "pathlib";',
     ].join("\n");
     expect(analyse({ "index.tsx": code }).findings).toEqual([
-      "error src/index.tsx:1:1 `node:fs` is a Node built-in; plugins can't use Node APIs (spec §11.6)",
-      "error src/index.tsx:2:1 `path` is a Node built-in; plugins can't use Node APIs (spec §11.6)",
-      "error src/index.tsx:3:1 `fs/promises` is a Node built-in; plugins can't use Node APIs (spec §11.6)",
-      "error src/index.tsx:4:1 `node:os` is a Node built-in; plugins can't use Node APIs (spec §11.6)",
-      "error src/index.tsx:5:1 `events` is a Node built-in; plugins can't use Node APIs (spec §11.6)",
+      "error src/index.tsx:1:1 `node:fs` is a Node built-in; plugins can't use Node APIs",
+      "error src/index.tsx:2:1 `path` is a Node built-in; plugins can't use Node APIs",
+      "error src/index.tsx:3:1 `fs/promises` is a Node built-in; plugins can't use Node APIs",
+      "error src/index.tsx:4:1 `node:os` is a Node built-in; plugins can't use Node APIs",
+      "error src/index.tsx:5:1 `events` is a Node built-in; plugins can't use Node APIs",
     ]);
   });
 

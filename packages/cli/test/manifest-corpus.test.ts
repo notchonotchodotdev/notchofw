@@ -23,8 +23,12 @@ function text(c: Case): string {
   return JSON.stringify(manifest);
 }
 
-/** The field a CLI message is about: its `field:` prefix; messages about the whole file have none. */
-const fieldOf = (message: string) => /^([$\w.]+): /.exec(message)?.[1] ?? "notcho.json";
+/** The CLI's message about `field`: `field: message`, or the message alone when it starts with the field's name. */
+const about = (field: string, message: string) =>
+  field === "notcho.json" || message.startsWith(`${field} `) ? message : `${field}: ${message}`;
+/** Whether a CLI message is about `field`: it starts with the field's name; messages about the whole file don't. */
+const isAbout = (field: string, message: string) =>
+  field === "notcho.json" ? !/^[$\w.]+: /.test(message) : message.startsWith(`${field}: `) || message.startsWith(`${field} `);
 /** The host names list items by index (`permissions[0]`); the CLI names the list. */
 const withoutIndex = (field: string) => field.replaceAll(/\[\d+\]/g, "");
 
@@ -40,8 +44,8 @@ describe("notcho validate agrees with Manifest::parse on the shared corpus (spec
     }
     expect(errors).toHaveLength(1);
     const [error] = errors as [string];
-    expect(fieldOf(error)).toBe(withoutIndex(refusal.field));
+    expect(isAbout(withoutIndex(refusal.field), error), error).toBe(true);
     const message = c.refuse?.message;
-    if (message !== undefined) expect(error).toBe(refusal.field === "notcho.json" ? message : `${withoutIndex(refusal.field)}: ${message}`);
+    if (message !== undefined) expect(error).toBe(about(withoutIndex(refusal.field), message));
   });
 });

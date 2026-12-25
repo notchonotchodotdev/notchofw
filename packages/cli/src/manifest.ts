@@ -3,6 +3,7 @@ import type { Finding } from "./findings.ts";
 import schema from "./generated/manifest.schema.json" with { type: "json" };
 import { MANIFEST } from "./project.ts";
 import { type Permission, WINDOWS_DEVICE_NAMES } from "./protocol.ts";
+import { closest } from "./suggest.ts";
 
 // The rules of spec §12.2, mirroring notcho-protocol's `Manifest::parse` (the host's check), but
 // reporting every problem instead of the first. Field names and enums come from the generated schema;
@@ -43,7 +44,9 @@ const isObject = (value: unknown): value is Json => typeof value === "object" &&
 /** Checks the text of `notcho.json`. */
 export function checkManifest(text: string): ManifestCheck {
   const findings: Finding[] = [];
-  const error = (field: string, message: string) => void findings.push({ level: "error", file: MANIFEST, message: `${field}: ${message}` });
+  // A message that starts with its field (`name is required`) needs no `field:` before it.
+  const error = (field: string, message: string) =>
+    void findings.push({ level: "error", file: MANIFEST, message: message.startsWith(`${field} `) ? message : `${field}: ${message}` });
   const warn = (message: string) => void findings.push({ level: "warning", file: MANIFEST, message });
   const refuse = (message: string): ManifestCheck => ({ findings: [{ level: "error", file: MANIFEST, message }], permissions: undefined });
 
@@ -51,14 +54,18 @@ export function checkManifest(text: string): ManifestCheck {
   try {
     manifest = JSON.parse(text, keepWrittenFloats);
   } catch (e) {
-    return refuse(`not valid JSON: ${(e as Error).message}`);
+    const where = jsonErrorAt(text) as { line: number; column: number };
+    return {
+      findings: [{ level: "error", file: MANIFEST, ...where, message: `not valid JSON: ${(e as Error).message}` }],
+      permissions: undefined,
+    };
   }
   if (!isObject(manifest)) return refuse("the manifest must be a JSON object");
   const schemaVersion = manifest.schemaVersion;
-  if (schemaVersion === undefined) return refuse("schemaVersion: schemaVersion is required");
+  if (schemaVersion === undefined) return refuse("schemaVersion is required");
   if (schemaVersion !== SCHEMA_VERSION) {
     return refuse(
-      `schemaVersion: schemaVersion ${JSON.stringify(schemaVersion)} is not supported; this version of notcho reads schema version ${SCHEMA_VERSION}`,
+      `schemaVersion ${JSON.stringify(schemaVersion)} is not supported; this version of notcho reads schema version ${SCHEMA_VERSION}`,
     );
   }
 
@@ -76,9 +83,12 @@ export function checkManifest(text: string): ManifestCheck {
   const optional = (field: string) => void stringField(field, manifest[field], false);
   const engines = isObject(manifest.engines) ? manifest.engines.notcho : undefined;
   const range = typeof engines === "string" ? ` (engines.notcho is \`${engines}\`)` : "";
-  /** A value this version lacks, which a newer notcho may know (§21). */
-  const unknown = (value: string, allowed: readonly string[]) =>
-    `\`${value}\` is not one of ${allowed.join(", ")}; it may need a newer notcho${range}`;
+  /** A value this version lacks: a typo of a known one, else one a newer notcho may know (§21). */
+  const unknown = (value: string, allowed: readonly string[]) => {
+    const hint = closest(value, allowed);
+    const why = hint === undefined ? `; it may need a newer notcho${range}` : `: did you mean \`${hint}\`?`;
+    return `\`${value}\` is not one of ${allowed.join(", ")}${why}`;
+  };
   const oneOf = (field: string, allowed: readonly string[]) => {
     const value = required(field);
     if (value !== undefined && !allowed.includes(value)) error(field, unknown(value, allowed));
@@ -215,4 +225,58 @@ function hostProblem(host: string): string | undefined {
   if (/^[0-9]+$/.test(labels.at(-1) as string)) return "IP addresses are not allowed";
   if (labels.length < 2) return "a hostname has at least two labels, e.g. example.com";
   return undefined;
+}
+
+/**
+ * Where `text` stops being JSON, 1-based, or undefined when it is JSON: Bun's JSON.parse doesn't say where.
+ * Strings, numbers and literals are matched whole, so a bad one is reported where it starts.
+ */
+export function jsonErrorAt(text: string): { line: number; column: number } | undefined {
+  let at = 0;
+  const space = () => {
+    while (" \t\n\r".includes(text[at] || "x")) at++;
+  };
+  const token = (pattern: RegExp) => {
+    const match = pattern.exec(text.slice(at));
+    if (match === null) throw at;
+    at += match[0].length;
+  };
+  const string = () => token(/^"(?:[ !#-[\]-\u{10ffff}]|\\["\\/bfnrt]|\\u[0-9a-fA-F]{4})*"/u);
+  /** The items of a list or object from its opening bracket to `close`, separated by commas. */
+  const list = (close: string, item: () => void) => {
+    at++;
+    space();
+    if (text[at] === close) return void at++;
+    for (;;) {
+      item();
+      space();
+      if (text[at] === close) return void at++;
+      if (text[at] !== ",") throw at;
+      at++;
+    }
+  };
+  const member = () => {
+    space();
+    string();
+    space();
+    if (text[at] !== ":") throw at;
+    at++;
+    value();
+  };
+  const value = (): void => {
+    space();
+    if (text[at] === "{") list("}", member);
+    else if (text[at] === "[") list("]", value);
+    else if (text[at] === '"') string();
+    else token(/^(?:true|false|null|-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?)/);
+  };
+  try {
+    value();
+    space();
+    if (at < text.length) throw at;
+    return undefined;
+  } catch (stop) {
+    const before = text.slice(0, stop as number).split("\n");
+    return { line: before.length, column: (before.at(-1) as string).length + 1 };
+  }
 }

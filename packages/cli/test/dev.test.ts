@@ -87,8 +87,9 @@ const builtIn = (temp: string, fixture: string) => join(temp, fixture.slice(inst
 
 type Fake = ReturnType<typeof setup>;
 
-function start(fake: Fake, projects = [focus, timer], flags: string[] = []) {
-  return devCommand(fake.ports).run({ project: projects[0] as string, projects, flags: new Set(flags), operands: [] });
+function start(fake: Fake, projects = [focus, timer], flags: string[] = [], values?: Record<string, string>) {
+  const invocation = { project: projects[0] as string, projects, flags: new Set(flags), operands: [] };
+  return devCommand(fake.ports).run(values ? { ...invocation, values: new Map(Object.entries(values)) } : invocation);
 }
 
 /** The fixture plugins as bundled with the CLI, with their real manifests and an installed SDK. */
@@ -135,6 +136,8 @@ describe("notcho dev (spec §16, §18)", () => {
     expect(command.flags).toEqual({
       "--fixtures": "also load the built-in fixture plugins: an active compact one, an alert and a persistent one",
       "--app": "also side-load the plugins into the running notcho.app, through its developer connection (macOS)",
+      "--port <number>": "serve the simulator on this port, if it is free (default: one the system picks)",
+      "--no-open": "print the simulator's address without opening it in a browser",
     });
     expect(command.operands).toEqual({
       usage: "[paths...]",
@@ -199,6 +202,66 @@ describe("notcho dev (spec §16, §18)", () => {
     ready(second);
     await vi.waitFor(() => expect(manifests(second).map((m) => m.id)).toEqual(ids));
     expect(await stop(fake, running, second)).toBe(EXIT.ok);
+  });
+
+  it("reports the fixtures in one line, not their builds and loads one by one", async () => {
+    const fake = setup();
+    addFixtures(fake);
+    const running = start(fake, [focus], ["--fixtures"]);
+    const child = await host(fake);
+    ready(child);
+    await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(4));
+    answer(child);
+    expect(fake.out.filter((line) => line.includes("fixture"))).toEqual([
+      "notcho dev: loaded the fixtures dev.notcho.fixture.compact, dev.notcho.fixture.alert, dev.notcho.fixture.persistent",
+    ]);
+    expect(fake.out.filter((line) => line.startsWith("notcho build: wrote"))).toHaveLength(1);
+    expect(await stop(fake, running, child)).toBe(EXIT.ok);
+  });
+
+  it("shows a fixture's build output when it fails, and sums up the fixtures that loaded", async () => {
+    const fake = setup();
+    addFixtures(fake);
+    fake.files.delete(join(FIXTURES[1] as string, "src", "index.tsx"));
+    const running = start(fake, [focus], ["--fixtures"]);
+    const child = await host(fake);
+    expect(fake.out).toContain("src/index.tsx: error: no entry point: add src/index.tsx (or .ts, .jsx, .js)");
+    ready(child);
+    await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(3));
+    answer(child);
+    expect(fake.out).toContain("notcho dev: loaded the fixtures dev.notcho.fixture.compact, dev.notcho.fixture.persistent");
+    expect(await stop(fake, running, child)).toBe(EXIT.ok);
+  });
+
+  it("asks the dev host for --port, and refuses one that isn't a port number", async () => {
+    const fake = setup();
+    const running = start(fake, [focus], [], { "--port": "4000" });
+    const child = await host(fake);
+    expect(child.call.args).toEqual(["--ui", ui, "--port", "4000"]);
+    expect(await stop(fake, running, child)).toBe(EXIT.ok);
+    for (const port of ["1", "65535"]) {
+      const edge = setup();
+      const run = start(edge, [focus], [], { "--port": port });
+      const edgeHost = await host(edge);
+      expect(edgeHost.call.args).toEqual(["--ui", ui, "--port", port]);
+      expect(await stop(edge, run, edgeHost)).toBe(EXIT.ok);
+    }
+    for (const port of ["x", "0", "65536", "1.5", "80x"]) {
+      const bad = setup();
+      expect(await start(bad, [focus], [], { "--port": port }), port).toBe(EXIT.usage);
+      expect(bad.err).toEqual([`notcho dev: --port takes a port number from 1 to 65535, not "${port}"`]);
+      expect(bad.processes).toEqual([]);
+    }
+  });
+
+  it("prints the simulator's address without opening a browser with --no-open", async () => {
+    const fake = setup();
+    const running = start(fake, [focus], ["--no-open"]);
+    const child = await host(fake);
+    ready(child);
+    await vi.waitFor(() => expect(fake.out).toContain(`notcho dev: the simulator is at ${URL}`));
+    expect(fake.runs.filter((r) => ["open", "xdg-open", "cmd"].includes(r.command))).toEqual([]);
+    expect(await stop(fake, running, child)).toBe(EXIT.ok);
   });
 
   it("refuses a project whose id is a fixture's, and loads a fixture named as a path once", async () => {

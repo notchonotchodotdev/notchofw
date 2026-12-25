@@ -39,7 +39,7 @@ export function checkBundle(code: string, file: string): { findings: Finding[]; 
         error(path.node, "the Function constructor can't compile code in the sandbox");
       } else if (!ALLOWED_GLOBALS.has(name) && !reported.has(name)) {
         reported.add(name);
-        error(path.node, `\`${name}\` is not available in the sandbox (spec §11.6)`);
+        error(path.node, `\`${name}\` is not available in the sandbox`);
       }
     },
   });

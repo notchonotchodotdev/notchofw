@@ -58,8 +58,8 @@ describe("notcho validate (spec §18)", () => {
       out: [
         "notcho.json: error: name: a name is 1 to 40 characters",
         'dist/index.js:1:1: error: import of "y": a bundle is one file with no imports, since the sandbox has no module loader',
-        "dist/index.js:2:1: error: `process` is not available in the sandbox (spec §11.6)",
-        "src/index.tsx:3:18: error: an icon-only Button needs an accessibilityLabel for VoiceOver (spec §19)",
+        "dist/index.js:2:1: error: `process` is not available in the sandbox",
+        "src/index.tsx:3:18: error: an icon-only Button needs an accessibilityLabel for VoiceOver",
         "src/index.tsx:2:1: error: `notch.expand` needs the `notch.alert` permission: add `notch.alert` to permissions in notcho.json",
         "notcho.json: warning: the `storage` permission is declared but never used",
         "notcho.json: warning: the `openUrl` permission is declared but never used",
@@ -190,9 +190,9 @@ describe("notcho validate (spec §18)", () => {
 
   it("skips the permission checks when the manifest can't be read", async () => {
     expect((await run({ "notcho.json": "{" })).out).toEqual([
-      expect.stringMatching(/^notcho\.json: error: not valid JSON: /),
+      expect.stringMatching(/^notcho\.json:1:2: error: not valid JSON: /),
       "notcho validate: 1 error, 0 warnings",
     ]);
-    expect((await run({ "notcho.json": undefined })).out[0]).toBe("notcho.json: error: not valid JSON: Unexpected end of JSON input");
+    expect((await run({ "notcho.json": undefined })).out[0]).toBe("notcho.json:1:1: error: not valid JSON: Unexpected end of JSON input");
   });
 });

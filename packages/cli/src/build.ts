@@ -50,7 +50,11 @@ export async function build(project: string, ports: Ports, out?: string): Promis
   if (config !== undefined) {
     await writeSandboxLib(project, ports);
     const tsc = await ports.run("bun", ["x", "tsc", "--noEmit", "--pretty", "false", "-p", config], project);
-    if (tsc.code !== 0) return report(typeErrors(tsc.stdout, tsc.stderr, config), ports, TITLE);
+    if (tsc.code !== 0) {
+      // What validate would also find in the sources, so one build shows every error; its warnings wait for a bundle.
+      const errors = validate(project, ports, out, false).filter((f) => f.level === "error");
+      return report([...typeErrors(tsc.stdout, tsc.stderr, config), ...errors], ports, TITLE);
+    }
   }
 
   const bundled = await ports.run(
@@ -110,7 +114,9 @@ function typeErrors(stdout: string, stderr: string, config: string): Finding[] {
     const last = findings.at(-1);
     if (located) {
       const [, file, row, column, message] = located as unknown as [string, string, string, string, string];
-      findings.push({ level: "error", file: file.replaceAll("\\", "/"), line: Number(row), column: Number(column), message });
+      // tsc's advice to include the DOM doesn't apply: plugins run in the sandbox.
+      const text = message.replace(/^(TS2584: Cannot find name '(.+?)')\..*$/, "$1: the sandbox has no $2");
+      findings.push({ level: "error", file: file.replaceAll("\\", "/"), line: Number(row), column: Number(column), message: text });
     } else if (global) findings.push({ level: "error", file: config, message: global[1] as string });
     else if (last && /^\s+\S/.test(line)) last.message += ` ${line.trim()}`;
   }

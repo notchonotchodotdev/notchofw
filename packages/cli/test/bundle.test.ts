@@ -71,15 +71,15 @@ describe("bundle checks (spec §11.6, §13.2)", () => {
     expect(
       messages("process.env.X;\nrequire('fs');\nwindow.x = document;\nIntl.DateTimeFormat;\nprocess.exit();\neval('1');\nBun.file;"),
     ).toEqual([
-      "1:1 `process` is not available in the sandbox (spec §11.6)",
-      "2:1 `require` is not available in the sandbox (spec §11.6)",
-      "3:1 `window` is not available in the sandbox (spec §11.6)",
-      "3:12 `document` is not available in the sandbox (spec §11.6)",
-      "4:1 `Intl` is not available in the sandbox (spec §11.6)",
-      "6:1 `eval` is not available in the sandbox (spec §11.6)",
-      "7:1 `Bun` is not available in the sandbox (spec §11.6)",
+      "1:1 `process` is not available in the sandbox",
+      "2:1 `require` is not available in the sandbox",
+      "3:1 `window` is not available in the sandbox",
+      "3:12 `document` is not available in the sandbox",
+      "4:1 `Intl` is not available in the sandbox",
+      "6:1 `eval` is not available in the sandbox",
+      "7:1 `Bun` is not available in the sandbox",
     ]);
-    expect(messages("void navigator;")).toEqual(["1:6 `navigator` is not available in the sandbox (spec §11.6)"]);
+    expect(messages("void navigator;")).toEqual(["1:6 `navigator` is not available in the sandbox"]);
   });
 
   it("refuses compiling code with Function", () => {

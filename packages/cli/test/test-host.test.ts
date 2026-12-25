@@ -27,6 +27,7 @@ describe("notcho test-host (spec §17, §18)", () => {
     const command = testHostCommand(host().ports);
     expect(command.name).toBe("test-host");
     expect(command.summary).toBe("serve the test host on stdio, as @notcho/test runs it");
+    expect(command.hidden).toBe(true);
     expect(command.flags).toEqual({});
     expect(command.operands).toBeUndefined();
   });
