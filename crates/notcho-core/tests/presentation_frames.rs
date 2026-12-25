@@ -119,8 +119,11 @@ fn two_hundred_frames_in_a_second_leave_only_the_latest_each_interval() {
             }
         }
     }
+    // Each goes on the first 1 ms tick at or after its slot, so two can be closer than an
+    // interval by less than a tick, but no closer.
     assert!(
-        sent.windows(2).all(|w| w[1].0 - w[0].0 >= FRAME_INTERVAL),
+        sent.windows(2)
+            .all(|w| w[1].0 - w[0].0 > FRAME_INTERVAL - ms(1)),
         "{sent:?}"
     );
     assert!((59..=61).contains(&sent.len()), "{} frames", sent.len());
@@ -251,4 +254,103 @@ fn each_plugin_has_its_own_interval() {
     let sent = frames.take(visible, ms(1), &seq);
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].plugin, "b");
+}
+
+// ---- Pacing: each slot follows the last slot, not when the frame went (T-1861) -----------------
+
+/// Sends `a`'s frame pushed at `pushed`, taking it at `taken`; returns when its next one is due.
+fn send_then_next(
+    frames: &mut Frames,
+    revision: u64,
+    pushed: Duration,
+    taken: Duration,
+) -> Duration {
+    let seq = Sequence::default();
+    frames.push(
+        frame("a", revision, json!({ "expanded": text("x") })),
+        pushed,
+    );
+    assert_eq!(
+        frames.take(page("a"), taken, &seq).len(),
+        1,
+        "sent at {taken:?}"
+    );
+    frames.push(
+        frame("a", revision + 1, json!({ "expanded": text("y") })),
+        taken,
+    )
+}
+
+#[test]
+fn a_frame_that_goes_late_keeps_the_next_slot_on_the_cadence() {
+    let mut frames = Frames::default();
+    send_then_next(&mut frames, 1, ms(0), ms(0));
+    // Its slot was one interval on; it went 3 ms late, and the next slot doesn't move by them.
+    let next = send_then_next(&mut frames, 3, ms(4), FRAME_INTERVAL + ms(3));
+    assert_eq!(next, FRAME_INTERVAL * 2);
+}
+
+#[test]
+fn coalesced_renders_go_in_one_slot_and_keep_the_cadence() {
+    let mut frames = Frames::default();
+    let seq = Sequence::default();
+    send_then_next(&mut frames, 1, ms(0), ms(0));
+    for (revision, at) in [(3, 5), (4, 9), (5, 15)] {
+        frames.push(
+            frame("a", revision, json!({ "expanded": text("z") })),
+            ms(at),
+        );
+    }
+    let sent = frames.take(page("a"), FRAME_INTERVAL + ms(1), &seq);
+    assert_eq!(sent.iter().map(|f| f.revision).collect::<Vec<_>>(), [5]);
+    let next = frames.push(frame("a", 6, json!({ "expanded": text("w") })), ms(20));
+    assert_eq!(next, FRAME_INTERVAL * 2);
+}
+
+#[test]
+fn after_an_idle_gap_the_next_slot_counts_from_when_the_frame_went() {
+    let mut frames = Frames::default();
+    frames.push(frame("a", 1, json!({ "expanded": text("x") })), ms(0));
+    frames.take(page("a"), ms(0), &Sequence::default());
+    // Nothing rendered for 100 ms: the frame goes at once and the cadence starts again from it.
+    let next = send_then_next(&mut frames, 2, ms(100), ms(100));
+    assert_eq!(next, ms(100) + FRAME_INTERVAL);
+}
+
+#[test]
+fn a_frame_late_by_more_than_an_interval_does_not_burst_to_catch_up() {
+    let mut frames = Frames::default();
+    send_then_next(&mut frames, 1, ms(0), ms(0));
+    // Its slot was one interval on; it went over an interval after it.
+    let went = FRAME_INTERVAL * 2 + ms(1);
+    let next = send_then_next(&mut frames, 3, ms(4), went);
+    assert_eq!(next, went + FRAME_INTERVAL);
+    // Just within an interval late, it still keeps the cadence.
+    let mut frames = Frames::default();
+    send_then_next(&mut frames, 1, ms(0), ms(0));
+    let went = FRAME_INTERVAL * 2 - Duration::from_nanos(1);
+    let next = send_then_next(&mut frames, 3, ms(4), went);
+    assert_eq!(next, FRAME_INTERVAL * 2);
+}
+
+#[test]
+fn back_to_back_frames_that_each_go_late_still_come_60_a_second() {
+    let mut frames = Frames::default();
+    let seq = Sequence::default();
+    let late = Duration::from_micros(700);
+    let mut now = ms(0);
+    let mut sent = 0;
+    for revision in 1..=120 {
+        let due = frames.push(frame("a", revision, json!({ "expanded": text("x") })), now);
+        // Each wake-up is late, and the next frame is rendered as soon as one goes.
+        now = due + late;
+        sent += frames.take(page("a"), now, &seq).len();
+    }
+    assert_eq!(sent, 120);
+    // The first frame went late, which sets the cadence; the 119 after it add no lateness.
+    assert_eq!(
+        now,
+        late + FRAME_INTERVAL * 119 + late,
+        "no lateness adds up"
+    );
 }

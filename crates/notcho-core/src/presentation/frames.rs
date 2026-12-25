@@ -28,11 +28,12 @@ impl Sequence {
     }
 }
 
-/// The frames plugins rendered that wait for [`Frames::take`], and when each plugin's last went.
+/// The frames plugins rendered that wait for [`Frames::take`], and each plugin's last slot: when
+/// its last frame was due to go, so lateness waking up to send it doesn't slow the next.
 #[derive(Debug, Default)]
 pub struct Frames {
     held: BTreeMap<String, RenderFrame>,
-    sent: BTreeMap<String, Duration>,
+    slots: BTreeMap<String, Duration>,
 }
 
 impl Frames {
@@ -40,9 +41,9 @@ impl Frames {
     /// slots win, and slots the later frame left out stay. Returns when to call [`Self::take`].
     pub fn push(&mut self, frame: RenderFrame, now: Duration) -> Duration {
         let due = self
-            .sent
+            .slots
             .get(&frame.plugin)
-            .map_or(now, |&sent| now.max(sent + FRAME_INTERVAL));
+            .map_or(now, |&slot| now.max(slot + FRAME_INTERVAL));
         match self.held.get_mut(&frame.plugin) {
             Some(held) => {
                 held.revision = frame.revision;
@@ -55,8 +56,8 @@ impl Frames {
         due
     }
 
-    /// Drops the frame `plugin` holds, as it stopped. When its last frame went is kept, so a
-    /// restart can't send faster than 60 a second.
+    /// Drops the frame `plugin` holds, as it stopped. Its last slot is kept, so a restart can't
+    /// send faster than 60 a second.
     pub fn discard(&mut self, plugin: &str) {
         self.held.remove(plugin);
     }
@@ -64,7 +65,7 @@ impl Frames {
     /// Drops all kept for uninstalled `plugin`, so one installed again renders at once.
     pub fn forget(&mut self, plugin: &str) {
         self.held.remove(plugin);
-        self.sent.remove(plugin);
+        self.slots.remove(plugin);
     }
 
     /// The held frames due by `now`, stamped by `seq`. Visibility is checked as they go, so a
@@ -74,9 +75,9 @@ impl Frames {
         let (due, waiting) = std::mem::take(&mut self.held)
             .into_iter()
             .partition(|(plugin, _)| {
-                self.sent
+                self.slots
                     .get(plugin)
-                    .is_none_or(|&sent| sent + FRAME_INTERVAL <= now)
+                    .is_none_or(|&slot| slot + FRAME_INTERVAL <= now)
             });
         self.held = waiting;
         let mut frames = Vec::new();
@@ -84,7 +85,15 @@ impl Frames {
             frame.slots.retain(|&slot, _| visible.shows(&plugin, slot));
             if !frame.slots.is_empty() {
                 frame.seq = seq.stamp();
-                self.sent.insert(plugin, now);
+                // The slot after the last, unless this frame went an interval or more after it
+                // (an idle gap, or a late wake-up): then from now, so it never bursts to catch up.
+                let slot = self
+                    .slots
+                    .get(&plugin)
+                    .map(|&last| last + FRAME_INTERVAL)
+                    .filter(|&next| now < next + FRAME_INTERVAL)
+                    .unwrap_or(now);
+                self.slots.insert(plugin, slot);
                 frames.push(frame);
             }
         }

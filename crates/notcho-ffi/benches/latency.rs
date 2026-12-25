@@ -39,8 +39,9 @@ mod bench {
     const SAMPLES: usize = 1000;
     /// From one frame to the next press: past the 60 fps limit's interval, so no frame waits.
     const PACE: Duration = FRAME_INTERVAL.saturating_add(Duration::from_millis(1));
-    /// Frame to frame, back to back: the 60 fps interval with a 5 % margin (spec §20).
-    const MEDIAN_INTERVAL: Duration = Duration::from_micros(17_500);
+    /// Frame to frame, back to back: the 60 fps interval with a 2 % margin (spec §20); slots follow
+    /// the last slot, so the median is the interval itself.
+    const MEDIAN_INTERVAL: Duration = Duration::from_millis(17);
     /// Frame to frame, back to back: one in a hundred may be late by a shared runner's noise, but
     /// not by a whole frame (a missed slot is 33 ms).
     const INTERVAL_P99: Duration = Duration::from_millis(25);
