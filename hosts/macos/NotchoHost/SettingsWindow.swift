@@ -107,7 +107,7 @@ struct GeneralSettingsView: View {
                     Text("Left").tag(NotchPosition.left)
                     Text("Right").tag(NotchPosition.right)
                 }
-                ColorPicker(selection: Binding(get: { Color(model.settings.appearance.background) }, set: setBackground)) {
+                ColorPicker(selection: Binding(get: { Color(model.background) }, set: setBackground)) {
                     Text("Background")
                 }
             } header: {

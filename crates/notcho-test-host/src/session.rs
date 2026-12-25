@@ -799,7 +799,7 @@ fn parse<T: for<'de> Deserialize<'de>>(payload: Json) -> Result<T, WireError> {
 
 #[cfg(test)]
 mod tests {
-    use super::quiet;
+    use super::{HOST_VERSION, quiet};
     use std::time::Duration;
 
     // Whether a sandbox answers with a timer due now depends on thread timing, so the rule is
@@ -811,5 +811,19 @@ mod tests {
         assert!(quiet(Some(Duration::from_millis(11)), now));
         assert!(!quiet(Some(now), now));
         assert!(!quiet(Some(Duration::from_millis(9)), now));
+    }
+
+    /// ADR 0013: the test host checks `engines` against the app's version too, so a bump of the
+    /// app's `MARKETING_VERSION` can't leave it behind.
+    #[test]
+    fn the_host_version_is_the_apps_marketing_version() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../hosts/macos/project.yml");
+        let yml = std::fs::read_to_string(path).expect("the macOS host's project.yml");
+        let versions: Vec<&str> = yml
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("MARKETING_VERSION:"))
+            .map(|value| value.trim().trim_matches('"'))
+            .collect();
+        assert_eq!(versions, [HOST_VERSION]);
     }
 }

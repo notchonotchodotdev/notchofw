@@ -136,16 +136,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let run: @MainActor (CoreCommand) -> Void = { [weak core] command in
             do { try core?.run(command) } catch { failed(error) }
         }
-        let general = GeneralSettingsModel(login: LoginItems(), conflict: { hotkeys.conflict($0) }, run: run)
+        let general = GeneralSettingsModel(
+            login: LoginItems(), conflict: { hotkeys.conflict($0) }, run: run,
+            later: { send in DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { send() } })
         runCommand = run
         let link = DeveloperLink(core: core, folder: data, failed: failed)
-        let developer = DeveloperSettingsModel(connection: link, run: run, revealLogs: { revealLogs(in: Self.logsFolder) })
+        let developer = DeveloperSettingsModel(
+            connection: link, modals: Self.modals, run: run, revealLogs: { revealLogs(in: Self.logsFolder) })
         let window = SettingsWindow(general: general, plugins: plugins, developer: developer)
-        link.asked = { session in
-            developer.asked(session)
-            // The approval alert is in Settings → Developer, so bring it to the front.
-            if developer.asking != nil { window.show(.developer) }
-        }
+        developer.presented = { window.show(.developer) }
+        link.asked = { developer.asked($0) }
         link.ended = { developer.ended($0) }
         developerLink = link
         let menu = StatusMenu(

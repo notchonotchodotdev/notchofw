@@ -33,22 +33,29 @@ public final class DeveloperSettingsModel {
     public private(set) var on = false
     /// The approved sessions' plugins, in the order they were approved.
     public private(set) var approved: [DevSession] = []
-    private var waiting: [DevSession] = []
+    private var waiting: [DevSession] = [] { didSet { takeTurn() } }
+    /// Whether the approvals hold the modal turn (`ModalQueue`): they ask only then.
+    private var shown = false
+    /// Called when the approvals' turn comes: the alert is in Settings → Developer, so bring it to the front.
+    @ObservationIgnored public var presented: @MainActor () -> Void = {}
 
     @ObservationIgnored private let connection: any DeveloperConnection
+    @ObservationIgnored private let modals: ModalQueue
     @ObservationIgnored private let run: @MainActor (CoreCommand) -> Void
     @ObservationIgnored private let reveal: @MainActor () -> Void
+    @ObservationIgnored private var turn: ModalQueue.Turn?
 
-    /// `run` sends a change to the core; `revealLogs` shows the app's logs.
+    /// The approvals take one turn of `modals` while any wait; `run` sends a change to the core;
+    /// `revealLogs` shows the app's logs.
     public init(
-        connection: any DeveloperConnection, run: @escaping @MainActor (CoreCommand) -> Void,
+        connection: any DeveloperConnection, modals: ModalQueue, run: @escaping @MainActor (CoreCommand) -> Void,
         revealLogs: @escaping @MainActor () -> Void
     ) {
-        (self.connection, self.run, reveal) = (connection, run, revealLogs)
+        (self.connection, self.modals, self.run, reveal) = (connection, modals, run, revealLogs)
     }
 
-    /// The session's plugin whose approval the user is asked for, the earliest first.
-    public var asking: DevSession? { waiting.first }
+    /// The session's plugin whose approval the user is asked for, the earliest first, once no other modal is up.
+    public var asking: DevSession? { shown ? waiting.first : nil }
 
     public func setOn(_ on: Bool) { run(.developerConnection(on)) }
 
@@ -87,4 +94,17 @@ public final class DeveloperSettingsModel {
     }
 
     public func revealLogs() { reveal() }
+
+    /// Asks for the turn when the first approval waits, and gives it up when none does.
+    private func takeTurn() {
+        if waiting.isEmpty, let turn {
+            (self.turn, shown) = (nil, false)
+            modals.end(turn)
+        } else if !waiting.isEmpty, turn == nil {
+            turn = modals.enqueue { [self] _ in
+                shown = true
+                presented()
+            }
+        }
+    }
 }

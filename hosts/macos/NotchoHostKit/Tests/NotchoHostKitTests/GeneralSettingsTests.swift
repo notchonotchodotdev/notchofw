@@ -27,10 +27,12 @@ private final class FakeLoginItem: LoginItem {
 }
 
 @MainActor
-private func model(conflict: HotkeyConflict? = nil) -> (GeneralSettingsModel, FakeLoginItem, () -> [CoreCommand]) {
+private func model(
+    conflict: HotkeyConflict? = nil, later: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void = { $0() }
+) -> (GeneralSettingsModel, FakeLoginItem, () -> [CoreCommand]) {
     var sent: [CoreCommand] = []
     let login = FakeLoginItem()
-    let model = GeneralSettingsModel(login: login, conflict: { _ in conflict }, run: { sent.append($0) })
+    let model = GeneralSettingsModel(login: login, conflict: { _ in conflict }, run: { sent.append($0) }, later: later)
     return (model, login, { sent })
 }
 
@@ -203,4 +205,34 @@ func aCompactWidthOutOfRangeIsNotSent(width: Double) {
     let (model, _, sent) = model()
     model.setBackground(red: -0.2, green: 1.4, blue: 0.2, alpha: 0)
     #expect(sent() == [.setSetting(key: "appearance", value: ##"{"background":"#00FF3300"}"##)])
+}
+
+/// A drag of the colour picker changes it many times: only the colour it rests on is sent, once
+/// the picker has been still for a moment, and it shows at once meanwhile.
+@MainActor
+@Test func aBackgroundIsSentOnceThePickerRests() {
+    var pending: [@MainActor () -> Void] = []
+    let (model, _, sent) = model(later: { pending.append($0) })
+    model.setBackground(red: 1, green: 0, blue: 0, alpha: 1)
+    model.setBackground(red: 0, green: 1, blue: 0, alpha: 1)
+    #expect(sent().isEmpty)
+    #expect(model.background == NotchColor("#00FF00FF"), "the picker shows the colour being dragged")
+    pending.removeFirst()()
+    #expect(sent().isEmpty, "a later change restarts the wait")
+    pending.removeFirst()()
+    #expect(sent() == [.setSetting(key: "appearance", value: ##"{"background":"#00FF00FF"}"##)])
+    model.setBackground(red: 0, green: 0, blue: 1, alpha: 1)
+    pending.removeFirst()()
+    #expect(sent().count == 2, "a new drag is sent too")
+}
+
+/// The core's report is what shows once it comes: the colour sent, or the file's if it changed.
+@MainActor
+@Test func theReportedLookReplacesTheColourShown() throws {
+    var pending: [@MainActor () -> Void] = []
+    let (model, _, _) = model(later: { pending.append($0) })
+    #expect(model.background == HostSettings.defaults.appearance.background)
+    model.setBackground(red: 1, green: 0, blue: 0, alpha: 1)
+    model.settings = try #require(HostSettings(json: ##"{"appearance":{"background":"#0000FF"}}"##))
+    #expect(model.background == NotchColor("#0000FF"))
 }

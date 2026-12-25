@@ -71,23 +71,28 @@ public final class GeneralSettingsModel {
     /// The compact widths the core takes, in points.
     public static let compactWidths = 24.0...120.0
 
-    /// The settings the core reported last.
-    public var settings = HostSettings.defaults
+    /// The settings the core reported last; the report replaces a colour still being picked.
+    public var settings = HostSettings.defaults { didSet { picked = nil } }
     /// Why the hotkey recorded last wasn't used.
     public private(set) var hotkeyProblem: String?
     public private(set) var loginStatus: LoginItemStatus
     private var loginError: String?
+    /// The colour picked and not yet reported back.
+    private var picked: NotchColor?
+    @ObservationIgnored private var picks = 0
 
     @ObservationIgnored private let login: any LoginItem
     @ObservationIgnored private let conflict: @MainActor (Hotkey) -> HotkeyConflict?
     @ObservationIgnored private let run: @MainActor (CoreCommand) -> Void
+    @ObservationIgnored private let later: @MainActor (@escaping @MainActor () -> Void) -> Void
 
-    /// `conflict` checks a recorded hotkey (`Hotkeys.conflict`); `run` sends a change to the core.
+    /// `conflict` checks a recorded hotkey (`Hotkeys.conflict`); `run` sends a change to the core;
+    /// `later` runs a picked colour's send once the picker has rested (a fraction of a second, in the app).
     public init(
         login: any LoginItem, conflict: @escaping @MainActor (Hotkey) -> HotkeyConflict?,
-        run: @escaping @MainActor (CoreCommand) -> Void
+        run: @escaping @MainActor (CoreCommand) -> Void, later: @escaping @MainActor (@escaping @MainActor () -> Void) -> Void
     ) {
-        (self.login, self.conflict, self.run) = (login, conflict, run)
+        (self.login, self.conflict, self.run, self.later) = (login, conflict, run, later)
         loginStatus = login.status
     }
 
@@ -106,10 +111,18 @@ public final class GeneralSettingsModel {
     /// Sent as the user's look with only the position changed.
     public func setPosition(_ position: NotchPosition) { set("appearance", settings.appearance.setting("position", position.rawValue)) }
 
-    /// The colour picker's sRGB components, each clamped to 0–1, sent as `#RRGGBBAA` in the user's look.
+    /// The colour the picker shows: the one being picked, until the core reports the look.
+    public var background: NotchColor { picked ?? settings.appearance.background }
+
+    /// The colour picker's sRGB components, each clamped to 0–1, sent as `#RRGGBBAA` in the user's
+    /// look. A drag picks many: only the last is sent, once `later` runs with no pick after it.
     public func setBackground(red: Double, green: Double, blue: Double, alpha: Double) {
-        let hex = [red, green, blue, alpha].map { String(format: "%02X", Int((min(max($0, 0), 1) * 255).rounded())) }.joined()
-        set("appearance", settings.appearance.setting("background", "#\(hex)"))
+        let hex = "#" + [red, green, blue, alpha].map { String(format: "%02X", Int((min(max($0, 0), 1) * 255).rounded())) }.joined()
+        picked = NotchColor(hex)
+        picks += 1
+        later { [self, pick = picks] in
+            if pick == picks { set("appearance", settings.appearance.setting("background", hex)) }
+        }
     }
 
     /// The hotkey recorder's key press: sent as the hotkey unless it can't be one or conflicts.

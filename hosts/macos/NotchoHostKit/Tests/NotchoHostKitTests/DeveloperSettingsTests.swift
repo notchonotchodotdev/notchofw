@@ -19,11 +19,14 @@ private let other = DevSession(id: "s2", plugin: "dev.timer", name: "Timer")
 private let second = DevSession(id: "s1", plugin: "com.example.installed", name: "Weather")
 
 @MainActor
-private func model() -> (DeveloperSettingsModel, FakeConnection, () -> [CoreCommand], () -> Int) {
+private func model(modals: ModalQueue = ModalQueue { $0() }) -> (
+    DeveloperSettingsModel, FakeConnection, () -> [CoreCommand], () -> Int
+) {
     let connection = FakeConnection()
     var sent: [CoreCommand] = []
     var revealed = 0
-    let model = DeveloperSettingsModel(connection: connection, run: { sent.append($0) }, revealLogs: { revealed += 1 })
+    let model = DeveloperSettingsModel(
+        connection: connection, modals: modals, run: { sent.append($0) }, revealLogs: { revealed += 1 })
     return (model, connection, { sent }, { revealed })
 }
 
@@ -144,4 +147,51 @@ private func connected() -> (DeveloperSettingsModel, FakeConnection) {
     let (model, _, _, revealed) = model()
     model.revealLogs()
     #expect(revealed() == 1)
+}
+
+/// The approval alert is a modal like a notice's or a permission prompt (spec §15.6): it waits
+/// for the one up, and the next waits for the approvals to be answered.
+@MainActor
+@Test func theApprovalWaitsForTheModalUp() {
+    let modals = ModalQueue { $0() }
+    var other: ModalQueue.Turn?
+    let up = modals.enqueue { _ in }
+    let (model, _, _, _) = model(modals: modals)
+    var presented = 0
+    model.presented = { presented += 1 }
+    model.connectionReported(true)
+    model.asked(cli)
+    model.asked(second)
+    #expect(model.asking == nil)
+    #expect(presented == 0)
+    modals.end(up)
+    #expect(model.asking == cli)
+    #expect(presented == 1, "Settings opens on Developer once, for the approvals in a row")
+    modals.enqueue { other = $0 }
+    model.answer(cli, approved: true)
+    #expect(model.asking == second)
+    #expect(other == nil)
+    model.answer(second, approved: false)
+    #expect(model.asking == nil)
+    #expect(other != nil, "the next modal shows once none is waiting")
+}
+
+/// The turn ends with the approvals however they go: the session ends or the connection turns off.
+@MainActor
+@Test(arguments: [true, false])
+func theApprovalsTurnEndsWhenTheyAreDropped(off: Bool) {
+    let modals = ModalQueue { $0() }
+    let (model, _, _, _) = model(modals: modals)
+    model.connectionReported(true)
+    model.asked(cli)
+    var next: ModalQueue.Turn?
+    modals.enqueue { next = $0 }
+    if off { model.connectionReported(false) } else { model.ended(cli.id) }
+    #expect(model.asking == nil)
+    #expect(next != nil)
+    model.connectionReported(true)
+    model.asked(other)
+    #expect(model.asking == nil, "waits for the modal now up")
+    modals.end(next!)
+    #expect(model.asking == other)
 }
