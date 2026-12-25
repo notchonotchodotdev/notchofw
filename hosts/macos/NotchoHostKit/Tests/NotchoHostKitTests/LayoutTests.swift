@@ -22,6 +22,15 @@ struct CorpusFixture: Decodable {
         let rightToLeft: Bool?
         /// The root's width around content `content` wide when it is `offered` a width.
         let fits: [Fit]?
+        /// A root stack's children's lengths along it, children `bases` long at their own size, when
+        /// the stack is `available` long.
+        let shares: [Share]?
+
+        struct Share: Decodable {
+            let available: CGFloat
+            let bases: [CGFloat]
+            let lengths: [CGFloat]
+        }
 
         struct Fit: Decodable {
             let content: CGFloat
@@ -137,6 +146,11 @@ private func structure(_ node: RenderNode) -> String {
         let box = CorpusFixture.Expect.Box(padding: root.layout.padding, width: root.layout.clampedWidth, height: root.layout.height)
         #expect(box == (fixture.expect.box ?? .init(padding: nil, width: nil, height: nil)), "\(fixture.name)")
         #expect(rightToLeft(language: fixture.locale) == (fixture.expect.rightToLeft ?? false), "\(fixture.name)")
+        for share in fixture.expect.shares ?? [] {
+            let plan = try plan(fixture.name)
+            let lengths = plan.lengths(bases: share.bases, minimums: share.bases.map { _ in 0 }, available: share.available)
+            #expect(lengths.children == share.lengths, "\(fixture.name)")
+        }
         for fit in fixture.expect.fits ?? [] {
             #expect(root.layout.widthBounds.width(content: fit.content, offered: fit.offered) == fit.width, "\(fixture.name)")
         }
@@ -144,7 +158,7 @@ private func structure(_ node: RenderNode) -> String {
 }
 
 @Test func everyCorpusTreeParses() throws {
-    #expect(corpus.count == 26)
+    #expect(corpus.count == 27)
     for name in corpus.keys {
         _ = try node(name)
     }
@@ -154,21 +168,21 @@ private func structure(_ node: RenderNode) -> String {
 /// these plans with SwiftUI stacks, which mirror rows for right-to-left. A stack is as large as
 /// its children, as a flex box is; only `between` spreads them, so only it fills its axis.
 @Test func eachCorpusStackLaysOutAsTheFlexBoxDoes() throws {
-    let fixed = { (length: CGFloat, row: Bool) in Gap(length: length, flexible: false, row: row) }
+    let fixed = { (length: CGFloat) in Gap(length: length, flexible: false) }
     let plans: [(String, [Gap?], StackPlan.Cross, Bool, Placement)] = [
         ("column-defaults", [nil, nil], .start, false, Placement(.start, .start)),
-        ("row-centred", [nil, fixed(6, true)], .center, false, Placement(.center, .center)),
+        ("row-centred", [nil, fixed(6)], .center, false, Placement(.center, .center)),
         (
-            "row-between", [nil, Gap(length: 4, flexible: true, row: true), Gap(length: 4, flexible: true, row: true)], .start, false,
+            "row-between", [nil, Gap(length: 4, flexible: true), Gap(length: 4, flexible: true)], .start, false,
             Placement(.start, .start)
         ),
         ("row-end", [nil], .end, false, Placement(.end, .end)),
-        ("column-stretch", [nil, fixed(8, false), fixed(8, false)], .center, true, Placement(.start, .start)),
-        ("row-grow", [nil, fixed(2, true)], .start, false, Placement(.center, .start)),
+        ("column-stretch", [nil, fixed(8), fixed(8)], .center, true, Placement(.start, .start)),
+        ("row-grow", [nil, fixed(2)], .start, false, Placement(.center, .start)),
         ("row-spacer", [nil, nil, nil], .start, false, Placement(.end, .start)),
         ("sizes-and-padding", [nil], .start, false, Placement(.start, .start)),
-        ("nested-keyed", [nil, fixed(10, false), fixed(10, false)], .start, false, Placement(.start, .start)),
-        ("row-right-to-left", [nil, fixed(8, true)], .start, false, Placement(.start, .start)),
+        ("nested-keyed", [nil, fixed(10), fixed(10)], .start, false, Placement(.start, .start)),
+        ("row-right-to-left", [nil, fixed(8)], .start, false, Placement(.start, .start)),
     ]
     for (name, gaps, cross, stretches, placement) in plans {
         let plan = try plan(name)
@@ -218,12 +232,6 @@ func aStackPlacesItsChildrenByJustifyAndAlign(stack: Component.Stack, placement:
     let grownColumn = StackPlan(.init(direction: .column), children: try node("row-grow").children)
     #expect(grownColumn.entries.map(\.fillsHeight) == [true, true])
     #expect(grownColumn.entries.map(\.fillsWidth) == [false, false])
-}
-
-/// A fixed gap is `spacing` long along the stack and nothing across it.
-@Test func aFixedGapIsSpacingAlongTheStack() {
-    #expect(Gap(length: 6, flexible: false, row: true).size == CGSize(width: 6, height: 0))
-    #expect(Gap(length: 6, flexible: false, row: false).size == CGSize(width: 0, height: 6))
 }
 
 @Test func corpusDirectionsSizesAndPadding() throws {
@@ -276,7 +284,7 @@ func aStackPlacesItsChildrenByJustifyAndAlign(stack: Component.Stack, placement:
             icons: IconMap())?.slots[.expanded] ?? nil)
     #expect(
         StackPlan(.init(justify: .between), children: still.children).entries.map(\.gap) == [
-            nil, Gap(length: 0, flexible: true, row: false),
+            nil, Gap(length: 0, flexible: true),
         ])
     #expect(
         StackPlan(.init(justify: .between), children: try node("row-grow").children).entries.map(\.gap) == [nil, nil],
@@ -340,4 +348,74 @@ func aStackPlacesItsChildrenByJustifyAndAlign(stack: Component.Stack, placement:
     #expect(!Layout(padding: 4, minWidth: 10, maxWidth: 20).isSized)
     #expect(Layout(width: 1).isSized)
     #expect(Layout(height: 1).isSized)
+}
+
+/// A child's share of the free space: its `grow`, 1 for a `Spacer`, 0 for any other child.
+@Test func eachChildGrowsByItsGrow() throws {
+    #expect(try plan("row-grow").entries.map(\.grow) == [1, 2])
+    #expect(try plan("row-spacer").entries.map(\.grow) == [0, 1, 0])
+}
+
+/// The lengths along a stack (spec §10.6), as the simulator's flex box resolves them.
+struct StackLengthTests {
+    private let row = Component.Stack(direction: .row, spacing: 2)
+
+    private func children(grow: [CGFloat?]) throws -> [RenderNode] {
+        let nodes = grow.map { #"{"type":"Divider","props":{\#($0.map { "\"grow\":\($0)" } ?? "")}}"# }
+        let json =
+            #"{"plugin":"p","revision":1,"slots":{"expanded":{"type":"Stack","props":{},"children":[\#(nodes.joined(separator: ","))]}}}"#
+        return try #require(RenderFrame(json: json, icons: IconMap())?.slots[.expanded] ?? nil).children
+    }
+
+    @Test func anIdealOrUnboundedStackDrawsEachChildAtItsOwnSize() throws {
+        let plan = StackPlan(row, children: try children(grow: [1, nil]))
+        for available in [nil, CGFloat.infinity] {
+            let lengths = plan.lengths(bases: [10, 20], minimums: [0, 0], available: available)
+            #expect(lengths.children == [10, 20])
+            #expect(lengths.gaps == [0, 2])
+        }
+    }
+
+    @Test func growingChildrenShareTheFreeSpaceByTheirGrow() throws {
+        let plan = StackPlan(row, children: try children(grow: [1, nil, 2]))
+        #expect(plan.lengths(bases: [10, 5, 20], minimums: [0, 0, 0], available: 99).children == [30, 5, 60])
+    }
+
+    /// As in CSS, grows adding up to less than 1 share only that fraction of the free space.
+    @Test func growsBelowOneShareOnlyTheirFraction() throws {
+        let plan = StackPlan(row, children: try children(grow: [0.25, 0.5]))
+        #expect(plan.lengths(bases: [10, 10], minimums: [0, 0], available: 62).children == [20, 30])
+    }
+
+    @Test func withRoomAndNothingGrowingEachChildKeepsItsSize() throws {
+        let plan = StackPlan(row, children: try children(grow: [nil, nil]))
+        #expect(plan.lengths(bases: [10, 20], minimums: [0, 0], available: 100) == ([10, 20], [0, 2]))
+        #expect(plan.lengths(bases: [10, 20], minimums: [0, 0], available: 32) == ([10, 20], [0, 2]), "it just fits")
+    }
+
+    /// `between` with nothing growing shares the free space among its gaps, each at least `spacing`.
+    @Test func betweenSharesTheFreeSpaceAmongItsGaps() throws {
+        let plan = StackPlan(.init(direction: .row, spacing: 2, justify: .between), children: try children(grow: [nil, nil, nil]))
+        #expect(plan.lengths(bases: [10, 10, 10], minimums: [0, 0, 0], available: 50) == ([10, 10, 10], [0, 10, 10]))
+        #expect(plan.lengths(bases: [10, 10, 10], minimums: [0, 0, 0], available: nil) == ([10, 10, 10], [0, 2, 2]))
+    }
+
+    /// Short of space, each child gives up a share of the overflow in proportion to its size.
+    @Test func shortOfSpaceChildrenShrinkInProportionToTheirSize() throws {
+        let plan = StackPlan(row, children: try children(grow: [nil, 1]))
+        #expect(plan.lengths(bases: [40, 80], minimums: [0, 0], available: 62).children == [20, 40])
+    }
+
+    /// A child never shrinks below its minimum; the others give up what it can't.
+    @Test func aShrinkingChildStopsAtItsMinimum() throws {
+        let plan = StackPlan(.init(direction: .row), children: try children(grow: [nil, nil, nil]))
+        #expect(plan.lengths(bases: [40, 40, 40], minimums: [30, 0, 0], available: 90).children == [30, 30, 30])
+        #expect(plan.lengths(bases: [40, 40, 40], minimums: [35, 30, 0], available: 75).children == [35, 30, 10])
+        #expect(plan.lengths(bases: [40, 40], minimums: [40, 40], available: 10).children == [40, 40], "it overflows")
+    }
+
+    @Test func childrenOfNoSizeStayEmptyWhenShort() throws {
+        let plan = StackPlan(row, children: try children(grow: [nil, nil]))
+        #expect(plan.lengths(bases: [0, 0], minimums: [0, 0], available: 1).children == [0, 0])
+    }
 }

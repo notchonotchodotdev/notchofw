@@ -11,6 +11,8 @@ public struct StackPlan: Sendable, Equatable {
         public let id: RenderNode.Identity
         /// The gap before it: `nil` for none.
         public let gap: Gap?
+        /// Its share of the free space along the stack: its `grow`, 1 for a `Spacer`.
+        public let grow: CGFloat
         /// It fills the stack's width or height: a growing child along the stack, every child
         /// across it under `align: stretch`.
         public let fillsWidth: Bool
@@ -22,12 +24,9 @@ public struct StackPlan: Sendable, Equatable {
     public struct Gap: Sendable, Equatable {
         public let length: CGFloat
         public let flexible: Bool
-        /// A fixed gap's size: `length` along the stack, nothing across it.
-        public let size: CGSize
 
-        public init(length: CGFloat, flexible: Bool, row: Bool) {
+        public init(length: CGFloat, flexible: Bool) {
             (self.length, self.flexible) = (length, flexible)
-            size = row ? CGSize(width: length, height: 0) : CGSize(width: 0, height: length)
         }
     }
 
@@ -45,7 +44,8 @@ public struct StackPlan: Sendable, Equatable {
     /// free space goes to growing children when there are any, so `between` spreads the children
     /// only when none grows; otherwise `spacing` alone separates them.
     public init(_ stack: Component.Stack, children: [RenderNode]) {
-        let grows = children.map(\.grows)
+        let grow = children.map(\.grow)
+        let grows = grow.map { $0 > 0 }
         let between = !grows.contains(true) && stack.justify == .between && children.count > 1
         let row = stack.direction == .row
         (cross, stretches) =
@@ -56,11 +56,46 @@ public struct StackPlan: Sendable, Equatable {
             case .stretch: (.center, true)
             }
         entries = children.indices.map { [stretches] index in
-            let gap = index > 0 && (stack.spacing > 0 || between) ? Gap(length: stack.spacing, flexible: between, row: row) : nil
+            let gap = index > 0 && (stack.spacing > 0 || between) ? Gap(length: stack.spacing, flexible: between) : nil
             return Entry(
-                index: index, id: children[index].id, gap: gap, fillsWidth: row ? grows[index] : stretches,
+                index: index, id: children[index].id, gap: gap, grow: grow[index], fillsWidth: row ? grows[index] : stretches,
                 fillsHeight: row ? stretches : grows[index])
         }
+    }
+
+    /// Each child's length along the stack and the gap before it, as the simulator's flex box
+    /// resolves them (spec §10.6), for children `bases` long at their own size and never shorter
+    /// than `minimums`, in a stack `available` long. With no length (an ideal size) or an infinite
+    /// one, each child keeps its size. With room, growing children share the free space by their
+    /// `grow` (grows adding up to under 1 share only that fraction, as in CSS), or else `between`'s
+    /// gaps share it equally. Short of room, each child gives up a share of the overflow in
+    /// proportion to its size, one that reaches its minimum stopping there.
+    public func lengths(bases: [CGFloat], minimums: [CGFloat], available: CGFloat?) -> (children: [CGFloat], gaps: [CGFloat]) {
+        var gaps = entries.map { $0.gap?.length ?? 0 }
+        guard let available, available.isFinite else { return (bases, gaps) }
+        let free = available - gaps.reduce(0, +) - bases.reduce(0, +)
+        guard free < 0 else {
+            let grow = entries.map(\.grow).reduce(0, +)
+            if grow > 0 { return (zip(bases, entries).map { $0 + free * $1.grow / Swift.max(grow, 1) }, gaps) }
+            let flexible = entries.indices.filter { entries[$0].gap?.flexible == true }
+            for index in flexible { gaps[index] += free / CGFloat(flexible.count) }
+            return (bases, gaps)
+        }
+        return (shrunk(bases, minimums, by: -free), gaps)
+    }
+
+    /// `bases` shrunk by `overflow` in proportion to each, those reaching their minimum frozen there
+    /// and the rest shrunk again (CSS's flexible lengths).
+    private func shrunk(_ bases: [CGFloat], _ minimums: [CGFloat], by overflow: CGFloat, frozen: Set<Int> = []) -> [CGFloat] {
+        var lengths = bases.indices.map { frozen.contains($0) ? minimums[$0] : bases[$0] }
+        let open = bases.indices.filter { !frozen.contains($0) }
+        let weight = open.map { bases[$0] }.reduce(0, +)
+        let short = overflow - frozen.map { bases[$0] - minimums[$0] }.reduce(0, +)
+        guard weight > 0 else { return lengths }
+        let below = open.filter { bases[$0] - short * bases[$0] / weight < minimums[$0] }
+        guard below.isEmpty else { return shrunk(bases, minimums, by: overflow, frozen: frozen.union(below)) }
+        for index in open { lengths[index] = bases[index] - short * bases[index] / weight }
+        return lengths
     }
 
     /// Where `stack`'s children sit in a box larger than they need: `justify` along the stack,
@@ -100,10 +135,10 @@ extension RenderNode {
         if case .stack(let stack) = component { StackPlan.placement(of: stack) } else { Placement(.start, .start) }
     }
 
-    /// It takes a share of its stack's free space.
-    var grows: Bool {
-        if case .spacer = component { return true }
-        return (layout.grow ?? 0) > 0
+    /// Its share of its stack's free space: 1 for a `Spacer`.
+    var grow: CGFloat {
+        if case .spacer = component { return 1 }
+        return layout.grow ?? 0
     }
 }
 

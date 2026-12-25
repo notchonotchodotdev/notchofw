@@ -205,7 +205,8 @@ extension View {
     }
 }
 
-/// A `Stack` as a SwiftUI stack with no spacing of its own: the plan's gaps space it.
+/// A `Stack` laid out by its plan: `FlexLayout` measures the children and places them where
+/// `StackPlan.lengths` puts them.
 private struct StackView: View {
     let stack: Component.Stack
     let children: [RenderNode]
@@ -213,29 +214,96 @@ private struct StackView: View {
     var body: some View {
         let plan = StackPlan(stack, children: children)
         if stack.direction == .row {
-            HStack(alignment: plan.cross.vertical, spacing: 0) { items(plan) }
+            RowLayout(plan: plan) { items(plan) }
         } else {
-            VStack(alignment: plan.cross.horizontal, spacing: 0) { items(plan) }
+            ColumnLayout(plan: plan) { items(plan) }
         }
     }
 
     private func items(_ plan: StackPlan) -> some View {
         ForEach(plan.entries) { entry in
-            if let gap = entry.gap {
-                if gap.flexible {
-                    Spacer(minLength: gap.length)
-                } else {
-                    Spacer(minLength: gap.length).frame(width: gap.size.width, height: gap.size.height)
-                }
-            }
             let child = children[entry.index]
-            // shortcut: growing children share the free space equally, not by their `grow` ratio;
-            // lay the stack out with a custom `Layout` if a plugin needs proportional shares.
             NodeView(node: child)
                 .frame(
                     maxWidth: entry.fillsWidth ? .infinity : nil, maxHeight: entry.fillsHeight ? .infinity : nil,
                     alignment: Alignment(child.placement))
         }
+    }
+}
+
+/// A stack's layout, as the simulator's flex box (spec §10.6): each child is measured at its own
+/// size and its smallest along the stack, `StackPlan.lengths` gives each its length, and the
+/// children are placed in order with the gaps between them, across the stack by the plan's `cross`.
+/// SwiftUI mirrors a row for right-to-left.
+private protocol FlexLayout: SwiftUI.Layout where Cache == () {
+    var plan: StackPlan { get }
+    static var row: Bool { get }
+}
+
+private struct RowLayout: FlexLayout {
+    let plan: StackPlan
+    static let row = true
+    static var layoutProperties: LayoutProperties { .stack(.horizontal) }
+}
+
+private struct ColumnLayout: FlexLayout {
+    let plan: StackPlan
+    static let row = false
+    static var layoutProperties: LayoutProperties { .stack(.vertical) }
+}
+
+extension LayoutProperties {
+    /// A stack's properties: a `Spacer` or `Divider` in it runs along `axis`.
+    fileprivate static func stack(_ axis: Axis) -> Self {
+        var properties = LayoutProperties()
+        properties.stackOrientation = axis
+        return properties
+    }
+}
+
+extension FlexLayout {
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let lengths = self.lengths(proposal, subviews)
+        let cross = zip(subviews, lengths.children).map { across($0.sizeThatFits(offer($1, proposal))) }.max() ?? 0
+        return size(along: (lengths.children + lengths.gaps).reduce(0, +), across: cross)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let lengths = self.lengths(proposal, subviews)
+        let fraction: CGFloat = plan.cross == .start ? 0 : plan.cross == .end ? 1 : 0.5
+        var position: CGFloat = 0
+        for (index, subview) in subviews.enumerated() {
+            position += lengths.gaps[index]
+            let offer = offer(lengths.children[index], proposal)
+            let spare = across(bounds.size) - across(subview.sizeThatFits(offer))
+            let offset = size(along: position, across: spare * fraction)
+            subview.place(at: CGPoint(x: bounds.minX + offset.width, y: bounds.minY + offset.height), proposal: offer)
+            position += lengths.children[index]
+        }
+    }
+
+    /// The plan's lengths for these children in this proposal. A child's own size is its ideal one,
+    /// CSS's max-content; one that doesn't grow takes what it takes of the whole stack when that is
+    /// more: SwiftUI's text fields, sliders and progress bars have no width of their own, so they
+    /// fill (docs/parity.md).
+    private func lengths(_ proposal: ProposedViewSize, _ subviews: Subviews) -> (children: [CGFloat], gaps: [CGFloat]) {
+        let available = Self.row ? proposal.width : proposal.height
+        let bases = zip(subviews, plan.entries).map { subview, entry in
+            let ideal = along(subview.sizeThatFits(offer(nil, proposal)))
+            return entry.grow > 0 ? ideal : max(ideal, along(subview.sizeThatFits(offer(available, proposal))))
+        }
+        return plan.lengths(bases: bases, minimums: subviews.map { along($0.sizeThatFits(offer(0, proposal))) }, available: available)
+    }
+
+    /// A child's offer: `length` along the stack, the stack's own offer across it.
+    private func offer(_ length: CGFloat?, _ proposal: ProposedViewSize) -> ProposedViewSize {
+        Self.row ? ProposedViewSize(width: length, height: proposal.height) : ProposedViewSize(width: proposal.width, height: length)
+    }
+
+    private func along(_ size: CGSize) -> CGFloat { Self.row ? size.width : size.height }
+    private func across(_ size: CGSize) -> CGFloat { Self.row ? size.height : size.width }
+    private func size(along: CGFloat, across: CGFloat) -> CGSize {
+        Self.row ? CGSize(width: along, height: across) : CGSize(width: across, height: along)
     }
 }
 
