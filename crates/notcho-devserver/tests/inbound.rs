@@ -108,12 +108,20 @@ fn unknown_and_unserved_messages_are_logged_and_ignored() {
         Answer::None
     );
     assert_eq!(
-        inbound.receive(r#"{"v":1,"id":"1","type":"test.grant","payload":null}"#),
+        inbound.receive(r#"{"v":1,"type":"render.frame","payload":null}"#),
         Answer::None
     );
-    // A request of a type it doesn't know is answered, so the sender doesn't wait for its timeout.
-    let answer = inbound.receive(r#"{"v":1,"id":"2","type":"party","payload":null}"#);
-    let answer = reply(answer);
+    // `cancel` names another request, so it is never answered.
+    assert_eq!(
+        inbound.receive(r#"{"v":1,"id":"0","type":"cancel","payload":null}"#),
+        Answer::None
+    );
+    // A request it doesn't know or doesn't serve is answered, so the sender doesn't wait for its
+    // timeout, and the connection stays open.
+    let answer = reply(inbound.receive(r#"{"v":1,"id":"1","type":"test.grant","payload":null}"#));
+    assert_eq!(answer["payload"]["code"], "unserved-type");
+    assert_eq!(answer["payload"]["requestId"], "1");
+    let answer = reply(inbound.receive(r#"{"v":1,"id":"2","type":"party","payload":null}"#));
     assert_eq!(answer["payload"]["code"], "unknown-type");
     assert_eq!(answer["payload"]["requestId"], "2");
     assert!(events.lock().unwrap().is_empty());
@@ -122,7 +130,9 @@ fn unknown_and_unserved_messages_are_logged_and_ignored() {
         messages,
         [
             "ignored a `party` message: unknown type",
-            "ignored a `test.grant` message: the simulator doesn't take it"
+            "ignored a `render.frame` message: the simulator doesn't take it",
+            "ignored a `cancel` message: the simulator doesn't take it",
+            "ignored a `test.grant` message: the simulator doesn't take it",
         ]
     );
 }

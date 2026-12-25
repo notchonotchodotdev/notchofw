@@ -2,7 +2,7 @@
 //! request ids.
 
 use notcho_protocol::wire::{
-    Envelope, Incoming, MAX_MESSAGE_BYTES, MessageType, WireError, negotiate, request_id,
+    Envelope, Incoming, MAX_MESSAGE_BYTES, MessageType, WireError, negotiate, request_id, unserved,
 };
 use serde_json::json;
 
@@ -121,6 +121,21 @@ fn an_unknown_request_type_is_refused_so_it_can_be_answered() {
     assert!(!e.closes_connection());
     assert_eq!(e.code(), "unknown-type");
     assert_eq!(e.to_string(), "unknown message type `dev.profile`");
+}
+
+#[test]
+fn a_request_of_a_type_this_side_does_not_serve_is_answered() {
+    let e = unserved(&MessageType::Test("grant".into()), Some("r2")).unwrap();
+    assert_eq!(e, WireError::Unserved("test.grant".into()));
+    assert!(!e.closes_connection());
+    assert_eq!(e.code(), "unserved-type");
+    assert_eq!(
+        e.to_string(),
+        "this side doesn't serve `test.grant` requests"
+    );
+    // Without an id nothing waits for an answer; `cancel`'s id names another request.
+    assert_eq!(unserved(&MessageType::HostEvent, None), None);
+    assert_eq!(unserved(&MessageType::Cancel, Some("r1")), None);
 }
 
 #[test]

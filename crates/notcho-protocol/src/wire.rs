@@ -30,6 +30,9 @@ pub enum WireError {
     /// A request (it has an `id`) of a type this version doesn't know: answered, so a newer peer
     /// doesn't wait for its timeout.
     UnknownType(String),
+    /// A request of a known type this side doesn't serve (`test.*` sent to the simulator, say):
+    /// answered, as an unknown one is. See [`unserved`].
+    Unserved(String),
 }
 
 impl WireError {
@@ -49,6 +52,7 @@ impl WireError {
             Self::MissingId(_) => "missing-id",
             Self::InvalidPayload(_) => "invalid-payload",
             Self::UnknownType(_) => "unknown-type",
+            Self::Unserved(_) => "unserved-type",
         }
     }
 
@@ -78,6 +82,7 @@ impl fmt::Display for WireError {
             Self::MissingId(kind) => write!(f, "a `{kind}` request needs an `id`"),
             Self::InvalidPayload(why) => write!(f, "invalid payload: {why}"),
             Self::UnknownType(kind) => write!(f, "unknown message type `{kind}`"),
+            Self::Unserved(kind) => write!(f, "this side doesn't serve `{kind}` requests"),
         }
     }
 }
@@ -237,6 +242,13 @@ impl Envelope {
             payload: fields.remove("payload").unwrap_or(Value::Null),
         }))
     }
+}
+
+/// The error that answers a message of `kind`, a type this side doesn't serve, when it is a
+/// request (it has an `id`) other than `cancel`, whose id names another request; `None` when
+/// nothing waits for an answer.
+pub fn unserved(kind: &MessageType, id: Option<&str>) -> Option<WireError> {
+    (id.is_some() && *kind != MessageType::Cancel).then(|| WireError::Unserved(kind.name()))
 }
 
 /// The string `id` of a message [`Envelope::parse`] refused, when it has one, so the `error` names

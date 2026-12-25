@@ -603,6 +603,17 @@ fn hello_is_answered_unknown_requests_too_and_other_unknowns_ignored() {
     let unknown = read(&mut socket);
     assert_eq!(unknown["payload"]["code"], "unknown-type");
     assert_eq!(unknown["payload"]["requestId"], "5");
+    // A request it knows but doesn't serve is answered too; `cancel` never is.
+    for kind in ["cancel", "test.grant"] {
+        socket
+            .send(send(
+                json!({ "v": 1, "id": "6", "type": kind, "payload": null }),
+            ))
+            .unwrap();
+    }
+    let unserved = read(&mut socket);
+    assert_eq!(unserved["payload"]["code"], "unserved-type");
+    assert_eq!(unserved["payload"]["requestId"], "6");
     socket
         .send(send(
             json!({ "v": 1, "type": "hello", "payload": { "versions": [1, 2] } }),

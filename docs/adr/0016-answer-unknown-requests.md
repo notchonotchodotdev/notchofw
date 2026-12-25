@@ -21,5 +21,5 @@ We will answer a request (a message with an `id`) of a type this version doesn't
 ## Consequences
 
 - A newer client can send a new request and fall back when answered `unknown-type`, without a version bump; `hello` still decides the protocol version.
-- A known type a side doesn't serve (for example `test.*` sent to the simulator) is still ignored; see the gap filed with NOT-325.
+- A request of a known type a side doesn't serve (for example `test.*` sent to the simulator or the developer connection) is answered too, with `unserved-type` and its `requestId` (NOT-367, `wire::unserved`), so a client can tell a wrong peer from an older one; `cancel` stays unanswered, since its `id` names the request it cancels.
 - Spec §13.4 and §14.2 change; clients that answer nothing (the simulator's page, `@notcho/test`) are unaffected.

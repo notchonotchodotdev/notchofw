@@ -7,7 +7,7 @@ use notcho_core::log::{Level, Logger, Record};
 use notcho_protocol::event::HostEvent;
 use notcho_protocol::wire::{
     Envelope, Hello, Incoming, MessageType, PROTOCOL_VERSIONS, WireError, host_event, negotiate,
-    request_id,
+    request_id, unserved,
 };
 use serde_json::Value as Json;
 
@@ -98,7 +98,7 @@ impl Inbound {
                     "ignored a `{}` message: the simulator doesn't take it",
                     other.name()
                 ));
-                Ok(Answer::None)
+                unserved(&other, id.as_deref()).map_or(Ok(Answer::None), Err)
             }
         }
     }
