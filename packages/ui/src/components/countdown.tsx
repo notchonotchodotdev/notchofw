@@ -22,7 +22,7 @@ export function Countdown({ endsAt, label, warnWithin = 60_000, ...layout }: Cou
   useEffect(() => {
     const wait = warnAt - Date.now();
     if (wait <= 0) return;
-    const timer = setTimeout(rerender, wait);
+    const timer = setTimeout(() => rerender(undefined), wait);
     return () => clearTimeout(timer);
   }, [warnAt]);
   return (
