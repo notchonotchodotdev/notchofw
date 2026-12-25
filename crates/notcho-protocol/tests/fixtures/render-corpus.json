@@ -2465,5 +2465,72 @@
       },
       "rightToLeft": true
     }
+  },
+  {
+    "name": "animation-hints",
+    "slot": "expanded",
+    "tree": {
+      "type": "Stack",
+      "props": {
+        "spacing": 6
+      },
+      "children": [
+        {
+          "type": "Stack",
+          "props": {
+            "direction": "row",
+            "spacing": 4,
+            "align": "center"
+          },
+          "children": [
+            {
+              "type": "Icon",
+              "props": {
+                "name": "circle-filled",
+                "size": 12,
+                "color": "red",
+                "animation": "pulse"
+              }
+            },
+            {
+              "type": "Text",
+              "props": {
+                "value": "Live",
+                "style": "caption"
+              }
+            }
+          ]
+        },
+        {
+          "type": "Stack",
+          "props": {
+            "width": 120,
+            "height": 12,
+            "radius": 4,
+            "background": "#2C2C2E",
+            "animation": "shimmer"
+          }
+        },
+        {
+          "type": "Stack",
+          "props": {
+            "width": 80,
+            "height": 12,
+            "radius": 4,
+            "background": "#2C2C2E",
+            "animation": "shimmer"
+          }
+        }
+      ]
+    },
+    "expect": {
+      "structure": "Stack(Stack(Icon,Text),Stack,Stack)",
+      "stack": {
+        "direction": "column",
+        "spacing": 6,
+        "align": "start",
+        "justify": "start"
+      }
+    }
   }
 ]

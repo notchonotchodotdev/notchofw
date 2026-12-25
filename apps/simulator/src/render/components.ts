@@ -536,4 +536,7 @@ export function common(el: HTMLElement, node: Node) {
   attribute(el, "aria-checked", role === "checkbox" || role === "radio" ? state.checked?.toString() : undefined);
   if (!CONTROLS.has(node.type)) attribute(el, "aria-disabled", state.disabled ? "true" : undefined);
   attribute(el, "aria-valuetext", accessibilityHidden ? undefined : accessibilityValue);
+  // The host-drawn animation a Stack or an Icon asks for (§10.5); the stylesheet draws it.
+  const { animation } = node.props as { animation?: string };
+  attribute(el, "data-animation", animation === "none" ? undefined : animation);
 }

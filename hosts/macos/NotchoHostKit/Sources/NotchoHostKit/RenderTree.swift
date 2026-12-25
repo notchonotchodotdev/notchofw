@@ -54,6 +54,8 @@ public struct RenderNode: Sendable, Equatable, Identifiable {
     public let layout: Layout
     /// A container's box style, and every component's opacity.
     public let style: BoxStyle
+    /// The host-drawn animation a `Stack` or `Icon` asks for; the core lets no other carry one.
+    public let animation: AnimationHint
     /// Interactive components' `accessibilityLabel`.
     public let accessibilityLabel: String?
     public let accessibilityHidden: Bool
@@ -95,6 +97,10 @@ extension RenderNode: Decodable {
         case accessibilityLabel, accessibilityHidden, accessibilityRole, accessibilityState, accessibilityValue
     }
 
+    private enum Hint: String, CodingKey {
+        case animation
+    }
+
     public init(from decoder: any Decoder) throws {
         let node = try decoder.container(keyedBy: Keys.self)
         let props = try node.superDecoder(forKey: .props)
@@ -105,6 +111,7 @@ extension RenderNode: Decodable {
         component = try Component(type: type, props: props)
         layout = try Layout(from: props)
         style = try BoxStyle(from: props)
+        animation = try props.container(keyedBy: Hint.self).decodeIfPresent(AnimationHint.self, forKey: .animation) ?? .none
         accessibilityLabel = try accessibility.decodeIfPresent(String.self, forKey: .accessibilityLabel)
         accessibilityHidden = try accessibility.decodeIfPresent(Bool.self, forKey: .accessibilityHidden) ?? false
         accessibilityRole = try accessibility.decodeIfPresent(AccessibilityRole.self, forKey: .accessibilityRole)

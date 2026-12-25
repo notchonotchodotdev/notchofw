@@ -632,6 +632,18 @@ describe("Renderer: Text marquee (§10.5)", () => {
   });
 });
 
+describe("Renderer: animation hint (§10.5)", () => {
+  it("marks a Stack or an Icon with its animation for the stylesheet, and clears it when it goes or is none", () => {
+    const { one, draw } = setup();
+    draw(stack([{ type: "Icon", props: { name: "circle-filled", animation: "pulse" } } as Node], { animation: "shimmer" }));
+    const box = one('[data-type="Stack"]');
+    const dot = one('[data-type="Icon"]');
+    expect([box.dataset.animation, dot.dataset.animation]).toEqual(["shimmer", "pulse"]);
+    draw(stack([{ type: "Icon", props: { name: "circle-filled" } } as Node], { animation: "none" }), 2);
+    expect([box.hasAttribute("data-animation"), dot.hasAttribute("data-animation")]).toEqual([false, false]);
+  });
+});
+
 describe("Renderer: Sparkline (§10.5)", () => {
   const spark = (props: Record<string, unknown>) => ({ type: "Sparkline", props }) as Node;
   const paths = (el: Element) => Array.from(el.querySelectorAll("path")).map((path) => path.getAttribute("d"));

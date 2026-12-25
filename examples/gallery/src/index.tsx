@@ -31,6 +31,7 @@ import {
   Countdown,
   InlineAlert,
   Link,
+  LiveDot,
   Radio,
   RadioGroup,
   Section,
@@ -317,13 +318,14 @@ function FeedbackPage() {
   const [endsAt] = useState(() => Date.now() + 10 * MINUTE);
   return (
     <List>
-      <Labelled key="busy" label="Spinner: sm, md, lg; Countdown; Skeleton">
+      <Labelled key="busy" label="Spinner: sm, md, lg; Countdown; Skeleton; LiveDot">
         <Stack direction="row" spacing={12} align="center">
           <Spinner label="Small" size="sm" />
           <Spinner label="Medium" />
           <Spinner label="Large" size="lg" />
           <Countdown endsAt={endsAt} label="Stand-up" warnWithin={5 * MINUTE} />
           <Skeleton width={80} />
+          <LiveDot label="Recording" />
         </Stack>
       </Labelled>
       <Labelled key="alerts" label="InlineAlert: each tone; Toast">

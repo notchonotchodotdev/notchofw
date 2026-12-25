@@ -14,6 +14,7 @@ import {
   InlineAlert,
   initials,
   Link,
+  LiveDot,
   Section,
   Skeleton,
   Spinner,
@@ -115,6 +116,7 @@ describe("layout props (§10.6), passed to each component's root", () => {
       render(() => <InlineAlert title="a" {...layout} />),
       render(() => <Toast title="a" onDismiss={() => {}} {...layout} />),
       render(() => <Skeleton {...layout} />),
+      render(() => <LiveDot label="a" {...layout} />),
     ];
     for (const { tree, unmount } of roots) {
       expect(props(tree)).toMatchObject(layout);
@@ -439,16 +441,39 @@ describe("InlineAlert and Toast", () => {
 });
 
 describe("Skeleton", () => {
-  it("is a themed block VoiceOver skips", () => {
+  it("is a themed block that shimmers, which VoiceOver skips", () => {
     const { tree } = render(() => <Skeleton width={120} />);
     expect(props(tree)).toEqual({
       width: 120,
       height: t.size.icon.md,
       radius: t.radius.sm,
       background: t.colors.surfaceRaised,
+      animation: "shimmer",
       accessibilityHidden: true,
     });
     expect(props(render(() => <Skeleton width={40} height={40} radius={t.radius.full} />).tree)).toMatchObject({ height: 40, radius: 999 });
+  });
+});
+
+describe("LiveDot", () => {
+  it("is a pulsing dot in its tone, read as an image with its label", () => {
+    const { tree } = render(() => <LiveDot label="Recording" />);
+    expect(tree?.type).toBe("Icon");
+    expect(props(tree)).toEqual({
+      name: "circle-filled",
+      size: t.size.icon.sm,
+      color: t.colors.danger,
+      animation: "pulse",
+      accessibilityRole: "image",
+      accessibilityValue: "Recording",
+    });
+    expect(props(render(() => <LiveDot label="Live" tone="success" />).tree).color).toBe(t.colors.success);
+  });
+
+  it("needs a label at compile time (tsc in bun run check)", () => {
+    // @ts-expect-error a dot has no text, so it needs a label
+    const unlabelled = <LiveDot />;
+    expect(unlabelled).toBeTruthy();
   });
 });
 
@@ -479,11 +504,12 @@ it("every component at its largest stays far within the §10.2 limits of 2,000 n
       <InlineAlert tone="danger" title={long} message={long} action={{ label: "Retry", onPress: () => {} }} />
       <Toast title={long} message={long} action={{ label: "Undo", onPress: () => {} }} onDismiss={() => {}} />
       <Skeleton width={100} />
+      <LiveDot label="Recording" />
     </Section>
   ));
   vi.useRealTimers();
-  // Section 3, Badge 2, Chip 4, Avatar 3, Link 3, Spinner 1, Countdown 3, each alert 6, Skeleton 1; deepest: an alert in the card.
-  expect(nodes(tree as Node)).toHaveLength(32);
+  // Section 3, Badge 2, Chip 4, Avatar 3, Link 3, Spinner 1, Countdown 3, each alert 6, Skeleton 1, LiveDot 1; deepest: an alert in the card.
+  expect(nodes(tree as Node)).toHaveLength(33);
   expect(depth(tree as Node)).toBe(5);
   expect(warnings(tree)).toEqual([]);
 });

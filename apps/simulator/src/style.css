@@ -298,11 +298,49 @@ body {
   }
 }
 
-.notch:not([data-state="expanding"], [data-state="expanded"]) [data-slot="expanded"] [data-marquee] > .marquee {
+/* The animation hint (§10.5), looping every 1.5 s: a pulse fades to 40 % halfway and back (a filter, so the node's own
+   opacity stays); a shimmer's mask, three widths wide with a dimmer band in its middle, sweeps from off the box's left
+   to off its right, left to right in every language. Still under Reduce Motion; paused in a slot that isn't showing. */
+[data-animation] {
+  animation-duration: 1.5s;
+  animation-iteration-count: infinite;
+}
+
+[data-animation="pulse"] {
+  animation-name: pulse;
+  animation-timing-function: ease-in-out;
+}
+
+@keyframes pulse {
+  50% {
+    filter: opacity(0.4);
+  }
+}
+
+[data-animation="shimmer"] {
+  mask-image: linear-gradient(90deg, #000 40%, rgb(0 0 0 / 40%) 50%, #000 60%);
+  mask-size: 300% 100%;
+  mask-position: 100% 0;
+  animation-name: shimmer;
+  animation-timing-function: linear;
+}
+
+@keyframes shimmer {
+  to {
+    mask-position: 0 0;
+  }
+}
+
+.notch:not([data-state="expanding"], [data-state="expanded"]) [data-slot="expanded"] [data-marquee] > .marquee,
+.notch:not([data-state="expanding"], [data-state="expanded"]) [data-slot="expanded"] [data-animation] {
   animation-play-state: paused;
 }
 
 @media (prefers-reduced-motion: reduce) {
+  [data-animation] {
+    animation-name: none;
+  }
+
   [data-marquee] {
     text-overflow: ellipsis;
   }

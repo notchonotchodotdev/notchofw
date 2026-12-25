@@ -7,6 +7,7 @@ export { Chip, type ChipProps } from "./components/chip.tsx";
 export { Countdown, type CountdownProps } from "./components/countdown.tsx";
 export { InlineAlert, type InlineAlertProps } from "./components/inline-alert.tsx";
 export { Link, type LinkProps, type LinkUrl } from "./components/link.tsx";
+export { LiveDot, type LiveDotProps } from "./components/live-dot.tsx";
 export { Radio, RadioGroup, type RadioGroupProps, type RadioProps } from "./components/radio-group.tsx";
 export { Section, type SectionProps } from "./components/section.tsx";
 export { SegmentedControl, type SegmentedControlProps } from "./components/segmented-control.tsx";

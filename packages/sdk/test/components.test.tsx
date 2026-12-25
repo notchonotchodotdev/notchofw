@@ -41,6 +41,9 @@ describe("component props are typed from the generated protocol types", () => {
         <DateText date={1} style="timer" countsDown />
         <DateText style="clock" />
         <Icon name="timer" size={16} color="#fff" />
+        <Icon name="circle-filled" animation="pulse" />
+        <Stack animation="shimmer" />
+        <Stack animation="none" />
         <Image src="a.png" width={1} height={1} fit="cover" radius={2} />
         <Button label="Go" variant="primary" onPress={() => {}} />
         <Button icon="play" accessibilityLabel="Play" />
@@ -154,6 +157,10 @@ describe("component props are typed from the generated protocol types", () => {
     void (<ProgressBar value="half" />);
     // @ts-expect-error lineWidth is a number
     void (<ProgressRing lineWidth="3" />);
+    // @ts-expect-error animation is none, shimmer or pulse
+    void (<Stack animation="bounce" />);
+    // @ts-expect-error only Stack and Icon take an animation
+    void (<Text value="a" animation="pulse" />);
     // @ts-expect-error marquee is true, false or its options
     void (<Text value="a" marquee="yes" />);
     // @ts-expect-error a marquee's speed is a number

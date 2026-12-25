@@ -44,7 +44,9 @@ fn the_core_supports_each_component_and_prop_added_since_the_first_release() {
         [
             "component.Pressable",
             "component.Sparkline",
-            "prop.Text.marquee"
+            "prop.Text.marquee",
+            "prop.Stack.animation",
+            "prop.Icon.animation",
         ]
     );
     for feature in FEATURES {

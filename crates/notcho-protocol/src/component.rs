@@ -950,6 +950,35 @@ macro_rules! props {
     };
 }
 
+/// An animation the host draws on a `Stack` or an `Icon` (§10.5), with no plugin frames.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ts_rs::TS,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum AnimationHint {
+    #[default]
+    None,
+    /// A dimmer band sweeps across it, as over a placeholder that is loading.
+    Shimmer,
+    /// It fades out a little and back, as a live or recording dot.
+    Pulse,
+}
+
+impl AnimationHint {
+    fn is_none(&self) -> bool {
+        *self == Self::None
+    }
+}
+
 props! {
 box pub struct StackProps {
     #[serde(default)]
@@ -964,6 +993,9 @@ box pub struct StackProps {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub justify: Justify,
+    #[serde(default, skip_serializing_if = "AnimationHint::is_none")]
+    #[ts(optional = nullable)]
+    pub animation: AnimationHint,
 }
 }
 
@@ -1117,6 +1149,9 @@ pub struct IconProps {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub color: Option<Color>,
+    #[serde(default, skip_serializing_if = "AnimationHint::is_none")]
+    #[ts(optional = nullable)]
+    pub animation: AnimationHint,
 }
 }
 

@@ -8,7 +8,7 @@ export interface SkeletonProps extends LayoutProps {
   radius?: number;
 }
 
-/** A static placeholder block while data loads, hidden from VoiceOver. */
+/** A placeholder block while data loads, shimmering (still under Reduce Motion), hidden from VoiceOver. */
 export function Skeleton({ height, radius, ...layout }: SkeletonProps): Child {
   const t = useTheme();
   return (
@@ -16,6 +16,7 @@ export function Skeleton({ height, radius, ...layout }: SkeletonProps): Child {
       height={height ?? t.size.icon.md}
       radius={radius ?? t.radius.sm}
       background={t.colors.surfaceRaised}
+      animation="shimmer"
       accessibilityHidden
       {...layout}
     />

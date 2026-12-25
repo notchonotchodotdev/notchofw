@@ -1,10 +1,10 @@
 //! Component registry (spec §10.4, §10.5): typed props parsed from a plugin's JSON.
 
 use notcho_protocol::component::{
-    Align, ButtonVariant, Color, Component, DateLength, DateStyle, Direction, HandlerId, IconName,
-    ImageFit, ImageSrc, Justify, Marquee, Notation, NumberStyle, OverlayAlign, ProgressBarProps,
-    ProgressRingProps, RelativeUnit, SparklineKind, SparklineProps, TextFormat, TextStyle,
-    TextWeight,
+    Align, AnimationHint, ButtonVariant, Color, Component, DateLength, DateStyle, Direction,
+    HandlerId, IconName, ImageFit, ImageSrc, Justify, Marquee, Notation, NumberStyle, OverlayAlign,
+    ProgressBarProps, ProgressRingProps, RelativeUnit, SparklineKind, SparklineProps, TextFormat,
+    TextStyle, TextWeight,
 };
 use serde_json::{Value, json};
 
@@ -1750,4 +1750,66 @@ fn only_text_takes_a_marquee() {
     let parsed =
         Component::parse("DateText", json!({ "style": "clock", "marquee": true })).unwrap();
     assert_eq!(parsed.unknown_props, ["marquee"]);
+}
+
+// ---- Animation hint (T-1110n) -------------------------------------------------------------------
+
+#[test]
+fn stack_and_icon_take_an_animation_none_by_default() {
+    let Component::Stack(s) = parse("Stack", json!({})) else {
+        unreachable!()
+    };
+    assert_eq!(s.animation, AnimationHint::None);
+    for (value, want) in [
+        ("none", AnimationHint::None),
+        ("shimmer", AnimationHint::Shimmer),
+        ("pulse", AnimationHint::Pulse),
+    ] {
+        let Component::Stack(s) = parse("Stack", json!({ "animation": value })) else {
+            unreachable!()
+        };
+        assert_eq!(s.animation, want);
+        let Component::Icon(i) = parse(
+            "Icon",
+            json!({ "name": "circle-filled", "animation": value }),
+        ) else {
+            unreachable!()
+        };
+        assert_eq!(i.animation, want);
+    }
+}
+
+#[test]
+fn an_animation_this_version_does_not_know_rejects_the_frame() {
+    // A newer SDK's animation: the plugin checks `ctx.supports()` before it sends one (§10.2).
+    for (kind, props) in [
+        ("Stack", json!({ "animation": "bounce" })),
+        ("Icon", json!({ "name": "timer", "animation": "spin" })),
+        ("Stack", json!({ "animation": true })),
+    ] {
+        let e = rejects(kind, props);
+        assert!(e.starts_with(&format!("{kind}.animation")), "{e}");
+    }
+}
+
+#[test]
+fn only_stack_and_icon_take_an_animation() {
+    for (kind, mut props) in every_component() {
+        if kind == "Stack" || kind == "Icon" {
+            continue;
+        }
+        props["animation"] = json!("pulse");
+        let parsed = Component::parse(kind, props).unwrap();
+        assert_eq!(parsed.unknown_props, ["animation"], "{kind}");
+    }
+}
+
+#[test]
+fn an_animation_round_trips_and_none_is_left_out() {
+    let c = parse("Icon", json!({ "name": "timer", "animation": "pulse" }));
+    let wire = serde_json::to_value(&c).unwrap();
+    assert_eq!(wire["props"]["animation"], "pulse");
+    assert_eq!(parse("Icon", wire["props"].clone()), c);
+    let wire = serde_json::to_value(parse("Stack", json!({ "animation": "none" }))).unwrap();
+    assert!(wire["props"].get("animation").is_none());
 }

@@ -131,4 +131,37 @@ describe("stylesheet", () => {
   it("moves a marquee toward the right in a right-to-left language", () => {
     expect(marquee("rtl", true).el.getPropertyValue("--marquee-direction")).toBe("1");
   });
+
+  /** An element with `animation`, styled by the page's stylesheet, in the expanded slot of a notch in `state`. */
+  function animated(animation: string, { reduceMotion = false, state = "expanded" } = {}) {
+    const window = new Window({ settings: { device: { prefersReducedMotion: reduceMotion ? "reduce" : "no-preference" } } });
+    const { document } = window;
+    const style = document.createElement("style");
+    style.textContent = readFileSync(new URL("../src/style.css", import.meta.url), "utf8");
+    document.head.appendChild(style);
+    document.body.innerHTML = `<div class="notch" data-state="${state}"><div data-slot="expanded" data-plugin="p"><div data-animation="${animation}"></div></div></div>`;
+    return window.getComputedStyle(document.querySelector("[data-animation]") as never);
+  }
+
+  it("pulses a node's opacity as a filter, so its own opacity stays, every 1.5 s", () => {
+    const pulse = animated("pulse");
+    expect([pulse.animationName, pulse.animationDuration, pulse.animationIterationCount]).toEqual(["pulse", "1.5s", "infinite"]);
+  });
+
+  it("shimmers a node with a mask three widths wide, its band off the box at the start", () => {
+    const shimmer = animated("shimmer");
+    expect([shimmer.animationName, shimmer.animationDuration, shimmer.animationTimingFunction]).toEqual(["shimmer", "1.5s", "linear"]);
+    expect(shimmer.getPropertyValue("mask-size")).toBe("300% 100%");
+  });
+
+  it.each(["pulse", "shimmer"])("keeps a %s still under Reduce Motion", (animation) => {
+    expect(animated(animation, { reduceMotion: true }).animationName).toBe("none");
+  });
+
+  it.each([
+    ["compact", true],
+    ["expanded", false],
+  ])("pauses an animation in the expanded slot while the notch is %s: %s", (state, paused) => {
+    expect(animated("pulse", { state }).animationPlayState === "paused").toBe(paused);
+  });
 });

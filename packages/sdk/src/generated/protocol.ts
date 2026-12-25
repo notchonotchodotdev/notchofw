@@ -145,7 +145,7 @@ export type AccessibilityState = { selected?: boolean,
  */
 checked?: boolean, disabled?: boolean, };
 
-export type StackProps = { direction?: Direction, spacing?: number, align?: Align, justify?: Justify, 
+export type StackProps = { direction?: Direction, spacing?: number, align?: Align, justify?: Justify, animation?: AnimationHint, 
 /**
  * Fills the box, padding included.
  */
@@ -317,7 +317,7 @@ opacity?: number, accessibilityHidden?: boolean, accessibilityRole?: Accessibili
  */
 accessibilityValue?: string, };
 
-export type IconProps = { name: IconName, size?: number, color?: Color, 
+export type IconProps = { name: IconName, size?: number, color?: Color, animation?: AnimationHint, 
 /**
  * Space between the edges and the content, in points.
  */
@@ -560,6 +560,8 @@ speed?: number,
  * Seconds it waits before it starts scrolling.
  */
 delay?: number, };
+
+export type AnimationHint = "none" | "shimmer" | "pulse";
 
 export type Manifest = { $schema?: string, schemaVersion: number, id: string, name: string, version: string, description?: string, author?: string, category: Category, presentation: Presentation, engines: Engines, permissions?: Array<Permission>, network?: Network, build?: Build, };
 

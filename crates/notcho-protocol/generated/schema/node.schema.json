@@ -353,6 +353,27 @@
         "stretch"
       ]
     },
+    "AnimationHint": {
+      "description": "An animation the host draws on a `Stack` or an `Icon` (§10.5), with no plugin frames.",
+      "oneOf": [
+        {
+          "type": "string",
+          "enum": [
+            "none"
+          ]
+        },
+        {
+          "description": "A dimmer band sweeps across it, as over a placeholder that is loading.",
+          "type": "string",
+          "const": "shimmer"
+        },
+        {
+          "description": "It fades out a little and back, as a live or recording dot.",
+          "type": "string",
+          "const": "pulse"
+        }
+      ]
+    },
     "ButtonProps": {
       "type": "object",
       "properties": {
@@ -793,6 +814,9 @@
             "string",
             "null"
           ]
+        },
+        "animation": {
+          "$ref": "#/$defs/AnimationHint"
         },
         "color": {
           "anyOf": [
@@ -1952,6 +1976,9 @@
         "align": {
           "$ref": "#/$defs/Align",
           "default": "start"
+        },
+        "animation": {
+          "$ref": "#/$defs/AnimationHint"
         },
         "background": {
           "description": "Fills the box, padding included.",

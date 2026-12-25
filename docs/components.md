@@ -74,6 +74,7 @@ Lays its children out in a row or a column.
 | `spacing`   | ≥ 0                                                      | `0`      |
 | `align`     | `"start"`, `"center"`, `"end"`, `"stretch"` (cross axis) | `start`  |
 | `justify`   | `"start"`, `"center"`, `"end"`, `"between"` (main axis)  | `start`  |
+| `animation` | `"none"`, `"shimmer"`, `"pulse"` ([below](#animation))   | `none`   |
 
 A `row` follows the system's layout direction, so it is mirrored in right-to-left languages.
 
@@ -264,15 +265,38 @@ export const Countdown = ({ endsAt }: { endsAt: number }) => (
 
 ### `Icon`
 
-| Prop    | Values                     | Default |
-| ------- | -------------------------- | ------- |
-| `name`  | **required**: an icon name |         |
-| `size`  | > 0                        | `16`    |
-| `color` | a colour                   |         |
+| Prop        | Values                                                 | Default |
+| ----------- | ------------------------------------------------------ | ------- |
+| `name`      | **required**: an icon name                             |         |
+| `size`      | > 0                                                    | `16`    |
+| `color`     | a colour                                               |         |
+| `animation` | `"none"`, `"shimmer"`, `"pulse"` ([below](#animation)) | `none`  |
 
 ![Filled and empty circle icons in a compact slot](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-icon-circles.png)
 
 About 100 kebab-case names, such as `play`, `pause`, `timer`, `bell`, `sun`, `cloud-rain`, `battery-charging` and `check`, and `circle` and `circle-filled` for dots and status (an 8 pt `circle-filled` is a dot). The `IconName` type lists them all, so an unknown name fails to compile. Each is an SF Symbol on macOS and a [Lucide](https://lucide.dev) icon in the simulator; the mapping is in [`icons.json`](https://github.com/notchonotchodotdev/notchofw/blob/main/crates/notcho-protocol/generated/icons.json).
+
+#### Animation
+
+`animation` on a `Stack` or an `Icon` asks notcho to animate it, with no renders from your plugin: `shimmer` sweeps a dimmer band across it, left to right, as over a placeholder that is loading; `pulse` fades it to 40 % and back, as a live or recording dot. Each loops every 1.5 seconds.
+
+![A pulsing live dot and two shimmering placeholder bars, drawn at their start](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-animation-hints.png)
+
+- Under Reduce Motion it doesn't move.
+- It runs only while its slot is showing, and starts again when it shows.
+- An `animation` notcho doesn't know rejects the frame, so check `ctx.supports("prop.Stack.animation")` or `ctx.supports("prop.Icon.animation")` before you send one a later SDK adds. notcho before `animation` drops it with a warning and draws the node still.
+- `Skeleton` and `LiveDot` in the [UI kit](ui.md) use it.
+
+```tsx
+import { Icon, Stack, Text } from "@notcho/sdk";
+
+export const Live = () => (
+  <Stack direction="row" spacing={4} align="center">
+    <Icon name="circle-filled" size={12} color="red" animation="pulse" />
+    <Text value="Live" style="caption" />
+  </Stack>
+);
+```
 
 ### `Image`
 

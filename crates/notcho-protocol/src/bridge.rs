@@ -40,6 +40,8 @@ pub const FEATURES: &[&str] = &[
     "component.Pressable",
     "component.Sparkline",
     "prop.Text.marquee",
+    "prop.Stack.animation",
+    "prop.Icon.animation",
 ];
 
 /// The core's load info: the first argument of the bundle's `onLoad`, to which the bridge adds

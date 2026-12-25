@@ -48,6 +48,7 @@ describe("registry.json, the components `notcho add` copies", () => {
       "Countdown",
       "InlineAlert",
       "Link",
+      "LiveDot",
       "RadioGroup",
       "Section",
       "SegmentedControl",

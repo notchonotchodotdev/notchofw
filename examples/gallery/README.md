@@ -20,7 +20,7 @@ bun run test      # every page in both themes, against the real core
   - **Content:** `Text` in each style and weight, cut to one line and with tabular digits; `DateText` in each style; `Icon` sizes and colours; `Image` contained and covered; `ProgressBar` and `ProgressRing`, determinate and not.
   - **Controls:** `Button` in each variant, icon only, tinted and without a handler; `Pressable` enabled and disabled; `Toggle`, `Slider` (stepped and continuous) and `TextField`.
   - **Display:** `Badge` in each tone, at 0 (hidden), past 99 and as a label; `Chip` static and pressable; `Card` raised and outlined; `Section`; `Avatar` in both sizes, with a picture, one word and no name; `Link`.
-  - **Feedback:** `Spinner` in each size, `Countdown`, `Skeleton`, `InlineAlert` in each tone and `Toast` (shown again with a button once it dismisses).
+  - **Feedback:** `Spinner` in each size, `Countdown`, `Skeleton` (shimmering), `LiveDot` (pulsing), `InlineAlert` in each tone and `Toast` (shown again with a button once it dismisses).
   - **Selection:** `SegmentedControl`, `Checkbox` (also disabled), `RadioGroup`, `Stepper` and `Tabs`.
 
 Turn on right-to-left in the simulator's controls to see the gallery mirrored, and pick another display preset to see the compact slots at its notch.

@@ -165,6 +165,7 @@ public struct NodeView: View {
         // CSS's content box: the padding is outside `width` and `height`.
         .padding(node.layout.padding ?? 0)
         .modifier(Boxed(style: node.style))
+        .modifier(Animated(animation: node.animation))
         .modifier(Described(description: node.accessibilityDescription, control: node.isControl))
         .accessibilityHidden(node.accessibilityHidden)
     }
@@ -237,6 +238,55 @@ private struct Boxed: ViewModifier {
                 if let border = style.border { shape.strokeBorder(Color(border.color), lineWidth: border.width) }
             }
             .opacity(style.opacity)
+    }
+}
+
+/// The `animation` hint over the node's box (`AnimationHint`): a pulse fades it, a shimmer masks it
+/// with a dimmer band sweeping left to right in every language, as the simulator's stylesheet does.
+/// It ticks only while drawn (the expanded slot's view leaves when the panel collapses, and a
+/// suspended plugin's trees go), starting again from its start; under Reduce Motion it is still, and
+/// snapshots (`fixedNow`) draw it at its start.
+private struct Animated: ViewModifier {
+    let animation: AnimationHint
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.fixedNow) private var fixedNow
+    @State private var start = Date()
+
+    func body(content: Content) -> some View {
+        if animation == .none || reduceMotion {
+            content
+        } else {
+            TimelineView(.animation(paused: fixedNow != nil)) { context in
+                let elapsed = fixedNow == nil ? context.date.timeIntervalSince(start) : 0
+                if animation == .shimmer {
+                    content.mask { ShimmerMask(offset: animation.maskOffset(elapsed: elapsed)) }
+                } else {
+                    content.opacity(animation.opacity(elapsed: elapsed))
+                }
+            }
+            .onAppear { start = Date() }
+        }
+    }
+}
+
+/// A shimmer's mask: three box widths of opaque, its middle fading to 40 %, `offset` box widths from
+/// the box's left edge.
+private struct ShimmerMask: View {
+    let offset: Double
+
+    var body: some View {
+        GeometryReader { box in
+            LinearGradient(
+                stops: [
+                    .init(color: .black, location: 0.4), .init(color: .black.opacity(0.4), location: 0.5),
+                    .init(color: .black, location: 0.6),
+                ],
+                startPoint: .leading, endPoint: .trailing
+            )
+            .frame(width: box.size.width * 3)
+            .offset(x: box.size.width * offset)
+        }
+        .environment(\.layoutDirection, .leftToRight)
     }
 }
 

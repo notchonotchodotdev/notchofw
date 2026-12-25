@@ -213,13 +213,29 @@ export function Share({ sync }: { sync: () => void }) {
 
 ### Skeleton
 
-A static placeholder block while data loads, `width` wide, hidden from VoiceOver. `height` and `radius` default to the theme's small icon size and small radius.
+A placeholder block while data loads, `width` wide, hidden from VoiceOver. `height` and `radius` default to the theme's small icon size and small radius. It shimmers (`animation="shimmer"`), still under Reduce Motion; notcho before the animation hint drops it with a warning and draws the block still.
 
 ```tsx
 import { Text } from "@notcho/sdk";
 import { Skeleton } from "@notcho/ui";
 
 export const Title = ({ title }: { title?: string }) => (title === undefined ? <Skeleton width={120} /> : <Text value={title} />);
+```
+
+### LiveDot
+
+A dot that pulses (`animation="pulse"`) beside something live or recording, in the small icon size and its `tone` (`danger` by default). VoiceOver reads it as an image with its `label`. It is still under Reduce Motion; notcho before the animation hint draws it still.
+
+```tsx
+import { Stack, Text } from "@notcho/sdk";
+import { LiveDot } from "@notcho/ui";
+
+export const Recording = () => (
+  <Stack direction="row" spacing={4} align="center">
+    <LiveDot label="Recording" />
+    <Text value="REC" style="caption" />
+  </Stack>
+);
 ```
 
 ## Selection controls

@@ -9,6 +9,7 @@
     { "name": "Countdown", "files": ["src/components/countdown.tsx"], "dependencies": [] },
     { "name": "InlineAlert", "files": ["src/components/inline-alert.tsx"], "dependencies": [] },
     { "name": "Link", "files": ["src/components/link.tsx"], "dependencies": [] },
+    { "name": "LiveDot", "files": ["src/components/live-dot.tsx"], "dependencies": [] },
     { "name": "RadioGroup", "files": ["src/components/radio-group.tsx"], "dependencies": [] },
     { "name": "Section", "files": ["src/components/section.tsx"], "dependencies": ["Card"] },
     { "name": "SegmentedControl", "files": ["src/components/segmented-control.tsx"], "dependencies": [] },

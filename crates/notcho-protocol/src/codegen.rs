@@ -64,7 +64,7 @@ fn typescript() -> String {
         OverlayAlign, TextStyle, TextWeight, TextFormat, NumberStyle, Notation, DateLength, RelativeUnit, DateStyle, ImageFit, ButtonVariant, AccessibilityRole, AccessibilityState, StackProps,
         OverlayProps, SpacerProps, PlainProps, TextProps, DateTextProps, IconProps, ImageProps,
         ButtonProps, ToggleProps, SliderProps, ProgressBarProps, ProgressRingProps, TextFieldProps, PressableProps,
-        SparklineKind, SparklineProps, Marquee,
+        SparklineKind, SparklineProps, Marquee, AnimationHint,
         // Manifest
         manifest::Raw, manifest::Engines, manifest::Network, Category, Presentation, Build,
         // Wire messages

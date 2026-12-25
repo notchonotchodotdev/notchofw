@@ -21,7 +21,7 @@ beforeAll(() => {
 
 const GALLERY = `/** @jsxImportSource @notcho/sdk */
 import { definePlugin, Stack, useState } from "@notcho/sdk";
-import { Avatar, Badge, Checkbox, Chip, Countdown, InlineAlert, Link, Radio, RadioGroup, Section, SegmentedControl, Skeleton, Spinner, Stepper, Tabs, Toast } from "@notcho/ui";
+import { Avatar, Badge, Checkbox, Chip, Countdown, InlineAlert, Link, LiveDot, Radio, RadioGroup, Section, SegmentedControl, Skeleton, Spinner, Stepper, Tabs, Toast } from "@notcho/ui";
 
 function Expanded() {
   const [toast, setToast] = useState(true);
@@ -43,6 +43,7 @@ function Expanded() {
         <InlineAlert tone="warning" title="Low battery" message="20 % left" action={{ label: "Settings", onPress: () => {} }} />
         {toast && <Toast title="Copied" tone="success" onDismiss={() => setToast(false)} />}
         <Skeleton width={80} />
+        <LiveDot label="Recording" />
       </Section>
       <Section title="Selection">
         <Checkbox label="Done" checked={done} onChange={setDone} />

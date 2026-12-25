@@ -425,7 +425,7 @@ fn an_enabled_plugin_runs_in_the_real_sandbox_as_a_mac_plugin() {
     assert_eq!(
         line,
         format!(
-            "log Info Some(\"{PLUGIN}\") hello from macos component.Pressable,component.Sparkline,prop.Text.marquee"
+            "log Info Some(\"{PLUGIN}\") hello from macos component.Pressable,component.Sparkline,prop.Text.marquee,prop.Stack.animation,prop.Icon.animation"
         )
     );
     core.shutdown();
