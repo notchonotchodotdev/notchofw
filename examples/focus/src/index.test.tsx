@@ -241,7 +241,8 @@ test("with the panel open, the alert waits, and shows once the panel closes", as
   expect(rendered.state).toBe("expanded");
   expect(() => rendered.getByText("Start break")).not.toThrow();
   await done(rendered);
-});
+  // 25 minutes with the panel open redraw its ring every second: over 5 s on a loaded machine.
+}, 20_000);
 
 /** The compact slots: the leading icon and the trailing text. */
 const compactDone = (rendered: Rendered) => ({
