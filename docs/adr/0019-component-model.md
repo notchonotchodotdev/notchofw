@@ -1,6 +1,6 @@
 # 0019. Component model: a few native primitives, an ejectable component kit
 
-- **Status:** Proposed
+- **Status:** Accepted
 - **Date:** 2026-12-24
 - **Ticket:** NOT-397 (T-1110)
 
@@ -182,3 +182,16 @@ To make this easy, the SDK adds:
 - Frame size grows a little, since composed components add `Stack` and `Pressable` nodes. The §10.2 node and depth limits (2,000 nodes, depth 32) leave room. The gallery ticket checks the largest component tree against them.
 - Ejected copies don't get upstream fixes. `notcho add --diff` makes them visible.
 - Follow-up tickets: T-1110a to T-1110o, in module M7.
+
+## What shipped
+
+Before 1.0, as decided, with these differences:
+
+- **Primitives** (T-1110b–T-1110d): the box style props on `Stack` and `Overlay`; `opacity` on every component, not only the boxes; `Pressable`; and `accessibilityRole`, `accessibilityState` and `accessibilityValue` on every component. There are now 16 built-in components ([Components](../components.md)).
+- **SDK** (T-1110a): `createContext`, `useContext` and `useReducer`.
+- **`@notcho/ui`** (T-1110e, T-1110g, T-1110h): the theme, `ThemeProvider`, `useTheme`, `createTheme`, `useColorScheme` and `variants()`, and 16 components: `Badge`, `Chip`, `Card`, `Section`, `Avatar`, `Link`, `Spinner`, `Countdown`, `InlineAlert`, `Toast`, `Skeleton`, `Checkbox`, `RadioGroup` with `Radio`, `SegmentedControl`, `Stepper` and `Tabs` ([UI kit](../ui.md)). A theme has no `light` set yet: `useColorScheme()` returns `dark`, and the set comes with a light panel. `Tabs` has no page dots.
+- **`notcho add`** (T-1110f) with `--dry-run`, `--overwrite` and `--diff`, reading `registry.json` from the installed package.
+- **The gallery** (T-1110i), `examples/gallery`, with some of its trees in the render corpus. Its largest page is 98 nodes, depth 9, far within the §10.2 limits.
+- **The docs** (T-1110j): [Components](../components.md), [UI kit](../ui.md) and [Write a component](../write-a-component.md). `verify-gates` type-checks every `tsx` sample in `docs/` against the SDK and `@notcho/ui`.
+
+The post-1.0 items are still planned in [the roadmap](../components-roadmap.md).

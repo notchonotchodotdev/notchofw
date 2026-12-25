@@ -93,7 +93,7 @@ struct OneLineTextTests {
     }
 }
 
-/// The macOS whose references apply/// The macOS whose references apply, as `macos-27.2` (`macos-27-2-` in the file names).
+/// The macOS whose references apply, as `macos-27.2` (`macos-27-2-` in the file names).
 private let macOS: String = {
     let version = ProcessInfo.processInfo.operatingSystemVersion
     return "macos-\(version.majorVersion).\(version.minorVersion)"

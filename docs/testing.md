@@ -8,7 +8,7 @@ This page assumes a project made by `create-notcho-app` and a test host that `no
 
 Every new project has one in `src/index.test.tsx`. This is the one in [`examples/hello-notch`](https://github.com/notchonotchodotdev/notchofw/tree/main/examples/hello-notch):
 
-```tsx
+```ts
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { render } from "@notcho/test";
@@ -99,7 +99,7 @@ Timers run on virtual time, which only moves when the test says so.
 
 From [`examples/focus`](https://github.com/notchonotchodotdev/notchofw/tree/main/examples/focus/src/index.test.tsx), a 25-minute session asleep across its end completes on wake:
 
-```tsx
+```ts
 test("a session asleep across its end completes on wake", async () => {
   const rendered = await open();
   await rendered.press(rendered.getByText("Start"));
@@ -117,7 +117,7 @@ test("a session asleep across its end completes on wake", async () => {
 
 and the wall clock jumping past the end finishes it within a second:
 
-```tsx
+```ts
 await rendered.press(rendered.getByText("Start"));
 await rendered.advanceTime(10 * MINUTE);
 await rendered.setClock(new Date(60 * MINUTE));
@@ -146,7 +146,7 @@ During a test, `mockFetch(mock)` adds a response and `setClipboard(text)` replac
 
 From `examples/focus`, a session stored while running resumes on load:
 
-```tsx
+```ts
 test("a stored running session resumes on load, and completes at its end", async () => {
   const stored = { phase: "work", cycle: 0, endsAt: 10 * MINUTE, remaining: 25 * MINUTE };
   const rendered = await open({ storage: { [ID]: { timer: stored } } });
@@ -160,7 +160,7 @@ test("a stored running session resumes on load, and completes at its end", async
 
 The `network-widget` template's test mocks its one request:
 
-```tsx
+```ts
 const rendered = await render(plugin, { fetch: [{ url: "https://api.example.com/quote", body: "Stay curious" }] });
 ```
 
@@ -176,7 +176,7 @@ const rendered = await render(plugin, { fetch: [{ url: "https://api.example.com/
 
 This test uses all of them, along with the `fetch`, `clipboard` and `storage` mocks. The plugin declares `network` (for `api.example.com`), `storage`, `clipboard.write` and `notch.alert`, keeps a `persistedStore("visits", 0)`, and shows an `Icon name="star"`, a quote, the visit count and three buttons:
 
-```tsx
+```ts
 import { expect, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { render } from "@notcho/test";

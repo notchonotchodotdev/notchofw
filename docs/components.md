@@ -34,10 +34,19 @@ Interactive components (`Button`, `Toggle`, `Slider`, `TextField`, `Pressable`) 
 `accessibilityRole` is one of `button`, `checkbox`, `radio`, `tab`, `link`, `header`, `image`, `progressbar`, `adjustable` or `alert`; any other value rejects the frame. Use the role, state and value to make a control you built from a `Pressable` read like the real thing:
 
 ```tsx
-<Pressable onPress={toggle} accessibilityRole="checkbox" accessibilityState={{ checked: done }}>
-  <Icon name={done ? "circle-filled" : "circle"} />
-  <Text>Water the plants</Text>
-</Pressable>;
+import { Icon, Pressable, Stack, Text, useState } from "@notcho/sdk";
+
+export function Task() {
+  const [done, setDone] = useState(false);
+  return (
+    <Pressable onPress={() => setDone(!done)} accessibilityRole="checkbox" accessibilityState={{ checked: done }}>
+      <Stack direction="row" spacing={6} align="center">
+        <Icon name={done ? "circle-filled" : "circle"} accessibilityHidden />
+        <Text>Water the plants</Text>
+      </Stack>
+    </Pressable>
+  );
+}
 ```
 
 - `checked` is read only with the `checkbox` or `radio` role; on any other it is ignored.
@@ -311,7 +320,7 @@ A container you can press, for a control `Button` can't draw: a chip, a segment,
 
 - A click anywhere in it presses it. The innermost control wins: in a `Pressable` inside a `Pressable` only the inner one fires, and a `Button`, `Toggle`, `Slider` or `TextField` inside keeps its own input.
 - It is in the Tab order, and Space or Return presses it while it has focus.
-- Disabled, or without `onPress`, it sends nothing and VoiceOver reads it as dimmed, but it looks the same: dim it yourself with `opacity`.
+- Disabled, or without `onPress`, it sends nothing, gets no highlight, leaves the Tab order and VoiceOver reads it as dimmed, but it looks the same: dim it yourself with `opacity`.
 - It takes no box style. Put a `Stack` inside for a background, a radius or a border.
 - notcho before `Pressable` drops it, and everything in it, with a warning. Check `ctx.supports("component.Pressable")` in `onLoad` and draw a `Button` there instead.
 

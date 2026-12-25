@@ -9,6 +9,7 @@ const guides = [
   { text: "SDK", link: "/docs/sdk" },
   { text: "Components", link: "/docs/components" },
   { text: "UI kit", link: "/docs/ui" },
+  { text: "Write a component", link: "/docs/write-a-component" },
   { text: "Testing plugins", link: "/docs/testing" },
   { text: "Run the app", link: "/docs/developing" },
   { text: "Manifest", link: "/docs/manifest" },

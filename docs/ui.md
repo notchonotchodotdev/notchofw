@@ -1,19 +1,19 @@
 # UI kit
 
-`@notcho/ui` holds components built from the [built-in components](components.md), plus the theme and the `variants()` helper they use. You can use the theme and `variants()` in your own components too. The design is in [ADR 0019](adr/0019-component-model.md) and the [specification](../spec.md), §11.9.
+`@notcho/ui` holds components built from the [built-in components](components.md), plus the theme and the `variants()` helper they use. You can use the theme and `variants()` in your own components too: [Write a component](write-a-component.md) shows how. The design is in [ADR 0019](adr/0019-component-model.md) and the [specification](../spec.md), §11.9.
 
 The kit's components are below. Each reads the theme, sets the accessibility role and state it needs, and hides its decorative parts from VoiceOver. [`notcho add`](#own-a-component) copies one into your project so you can edit it. Every component also takes the [layout props](components.md#layout) `padding`, `width`, `height`, `minWidth`, `maxWidth` and `grow`, which go to its outermost node, so `<Card grow={1}>` fills the rest of its stack.
 
 ## The gallery
 
-[`examples/gallery`](../examples/gallery) shows every built-in component and every kit component, in each variant and slot, in the dark theme and a custom one. Open it in the simulator:
+[`examples/gallery`](https://github.com/notchonotchodotdev/notchofw/tree/main/examples/gallery) shows every built-in component and every kit component, in each variant and slot, in the dark theme and a custom one. Open it in the simulator:
 
 ```bash
 cd examples/gallery
 bun run dev
 ```
 
-Click the notch. The panel has a page per group (Layout, Content, Controls, Display, Feedback, Selection), and **Dark** and **Custom** at the top switch the theme live. Turn on right-to-left in the simulator's controls to see it mirrored, and pick a display preset to see the compact slots at that notch. A few of its trees are in the render corpus, so the simulator's and macOS's snapshot tests draw them too.
+Click the notch. The panel has a tab per group (Layout, Content, Controls, Display, Feedback, Selection), and the **Dark** and **Custom** segments at the top switch the theme live. Turn on right-to-left in the simulator's controls to see it mirrored, and pick a display preset to see the compact slots at that notch. A few of its trees are in the render corpus, so the simulator's and macOS's snapshot tests draw them too.
 
 ## Theming
 
@@ -93,8 +93,16 @@ Import them from `@notcho/ui`. `Chip` with `onPress`, `Link`, an alert's action 
 A count or a short status in a capsule. A count of 0 or less hides the badge, and a count above 99 shows `99+`. It is 20 pt tall, so it fits a compact slot, and its text is dark, so it reads on every tone. `tone` is `danger` (the default), `accent`, `info`, `success` or `warning`.
 
 ```tsx
-<Badge value={unread} />
-<Badge value="New" tone="accent" />
+import { Stack, Text } from "@notcho/sdk";
+import { Badge } from "@notcho/ui";
+
+export const Inbox = ({ unread }: { unread: number }) => (
+  <Stack direction="row" spacing={6} align="center">
+    <Text value="Inbox" />
+    <Badge value={unread} />
+    <Badge value="New" tone="accent" />
+  </Stack>
+);
 ```
 
 ### Chip
@@ -102,25 +110,55 @@ A count or a short status in a capsule. A count of 0 or less hides the badge, an
 A tag or a filter in a capsule, with an optional `icon`. Without `onPress` it is a static tag. With `onPress` it is a button, 24 pt tall, that VoiceOver reads as selected when `selected` is set:
 
 ```tsx
-<Chip label="Work" icon="star" selected={filter === "work"} onPress={() => setFilter("work")} />;
+import { Stack, useState } from "@notcho/sdk";
+import { Chip } from "@notcho/ui";
+
+export function Filters() {
+  const [filter, setFilter] = useState("all");
+  return (
+    <Stack direction="row" spacing={6}>
+      <Chip label="All" selected={filter === "all"} onPress={() => setFilter("all")} />
+      <Chip label="Work" icon="star" selected={filter === "work"} onPress={() => setFilter("work")} />
+      <Chip label="Beta" />
+    </Stack>
+  );
+}
 ```
 
 ### Card and Section
 
-`Card` groups its children on a raised surface, or an outlined one with `variant="outline"`. `Section` puts a title over a card; VoiceOver announces the title as a header:
+`Card` groups its children on a raised surface (`variant="raised"`, the default), or an outlined one with `variant="outline"`. `Section` puts a `title` over a card; VoiceOver announces the title as a header:
 
 ```tsx
-<Section title="Today">
-  <Text value="Stand-up at 10:00" />
-</Section>;
+import { Stack, Text } from "@notcho/sdk";
+import { Card, Section } from "@notcho/ui";
+
+export const Today = () => (
+  <Stack spacing={8}>
+    <Section title="Today">
+      <Text value="Stand-up at 10:00" />
+    </Section>
+    <Card variant="outline">
+      <Text value="No more meetings" />
+    </Card>
+  </Stack>
+);
 ```
 
 ### Avatar
 
-A person's picture in a circle, `sm` or `md` (the default). VoiceOver reads it as one image named `name`. The initials of the first and last words of `name` are drawn under the image, so they show while it loads, and stay if it fails: a failed image tells the plugin nothing. A one-word name gives one initial; an empty one shows a person icon. Right-to-left names keep their letters in order.
+A person's picture in a circle, `sm` or `md` (the default). VoiceOver reads it as one image named `name`. The initials of the first and last words of `name` are drawn under the image, so they show while it loads, and stay if it fails: a failed image tells the plugin nothing. A one-word name gives one initial; an empty one shows a person icon. Right-to-left names keep their letters in order. A remote `src` needs the `network` permission and its host, as an [`Image`](components.md#image) does.
 
 ```tsx
-<Avatar name="Ada Lovelace" src="https://example.com/ada.png" />;
+import { Stack } from "@notcho/sdk";
+import { Avatar } from "@notcho/ui";
+
+export const Callers = () => (
+  <Stack direction="row" spacing={4}>
+    <Avatar name="Ada Lovelace" src="https://example.com/ada.png" />
+    <Avatar name="Grace Hopper" size="sm" />
+  </Stack>
+);
 ```
 
 ### Link
@@ -128,7 +166,9 @@ A person's picture in a circle, `sm` or `md` (the default). VoiceOver reads it a
 Text in the accent colour that opens `href` when pressed. `href` must be an `https://` or `mailto:` URL: any other fails to compile, and one that gets through anyway throws when the link renders. The plugin needs the `openUrl` permission; without it, a press throws `PermissionNotDeclaredError`. If the open is refused later (the user denied the permission, or the press fell outside the gesture window), `onError` gets the error; without `onError` nothing happens. Its tap target is at least 24 pt each way.
 
 ```tsx
-<Link href="https://notchonotcho.dev" label="Docs" />;
+import { Link } from "@notcho/ui";
+
+export const Help = () => <Link href="https://notchonotcho.dev" label="Docs" onError={(error) => console.warn(error)} />;
 ```
 
 ### Spinner
@@ -136,7 +176,9 @@ Text in the accent colour that opens `href` when pressed. `href` must be an `htt
 An indeterminate ring for a busy state, `sm`, `md` (the default) or `lg`. It has no text, so `label` is required: VoiceOver reads it.
 
 ```tsx
-<Spinner label="Syncing" size="sm" />;
+import { Spinner } from "@notcho/ui";
+
+export const Syncing = () => <Spinner label="Syncing" size="sm" />;
 ```
 
 ### Countdown
@@ -144,7 +186,9 @@ An indeterminate ring for a busy state, `sm`, `md` (the default) or `lg`. It has
 A timer counting down to `endsAt` (epoch ms), with an optional `label`. The host draws each second, so the plugin doesn't re-render; the timer stops at zero. It turns to the warning colour `warnWithin` ms before zero (a minute by default), which costs one more render.
 
 ```tsx
-<Countdown endsAt={meeting.start} label="Stand-up" warnWithin={5 * 60_000} />;
+import { Countdown } from "@notcho/ui";
+
+export const StandUp = ({ startsAt }: { startsAt: number }) => <Countdown endsAt={startsAt} label="Stand-up" warnWithin={5 * 60_000} />;
 ```
 
 ### InlineAlert and Toast
@@ -152,10 +196,19 @@ A timer counting down to `endsAt` (epoch ms), with an optional `label`. The host
 `InlineAlert` shows a `title`, an optional `message` and an optional `action` button, in the colour and icon of its `tone`: `info` (the default), `success`, `warning` or `danger`. VoiceOver announces the text as an alert. `Toast` is an `InlineAlert` that calls `onDismiss` after `duration` ms (4,000 by default); stop rendering it there. If it is unmounted first, its timer is cleared.
 
 ```tsx
-{
-  copied && <Toast tone="success" title="Copied" onDismiss={() => setCopied(false)} />;
+import { Button, Stack, useState } from "@notcho/sdk";
+import { InlineAlert, Toast } from "@notcho/ui";
+
+export function Share({ sync }: { sync: () => void }) {
+  const [copied, setCopied] = useState(false);
+  return (
+    <Stack spacing={8}>
+      <InlineAlert tone="danger" title="Sync failed" message="Check your connection." action={{ label: "Retry", onPress: sync }} />
+      <Button label="Copy link" onPress={() => setCopied(true)} />
+      {copied && <Toast tone="success" title="Copied" onDismiss={() => setCopied(false)} />}
+    </Stack>
+  );
 }
-<InlineAlert tone="danger" title="Sync failed" action={{ label: "Retry", onPress: sync }} />;
 ```
 
 ### Skeleton
@@ -163,14 +216,15 @@ A timer counting down to `endsAt` (epoch ms), with an optional `label`. The host
 A static placeholder block while data loads, `width` wide, hidden from VoiceOver. `height` and `radius` default to the theme's small icon size and small radius.
 
 ```tsx
-{
-  loading ? <Skeleton width={120} /> : <Text value={title} />;
-}
+import { Text } from "@notcho/sdk";
+import { Skeleton } from "@notcho/ui";
+
+export const Title = ({ title }: { title?: string }) => (title === undefined ? <Skeleton width={120} /> : <Text value={title} />);
 ```
 
 ## Selection controls
 
-`Checkbox`, `RadioGroup`, `SegmentedControl`, `Stepper` and `Tabs` are controlled: they show the `value` (or `checked`) you pass and call `onChange` with the one a press asks for, so you keep the state. Each option is a `Pressable` at least 24 pt each way. VoiceOver reads a radio, segment or tab as selected or not, with its position ("2 of 3"), and a checkbox as checked or not. A disabled option sends nothing and VoiceOver reads it as dimmed. A `value` that no option has selects none.
+`Checkbox`, `RadioGroup`, `SegmentedControl`, `Stepper` and `Tabs` are controlled: they show the `value` (or `checked`) you pass and call `onChange` with the one a press asks for, so you keep the state. Each option is a `Pressable` at least 24 pt each way. VoiceOver reads a radio, segment or tab as selected or not, with its position ("2 of 3"), and a checkbox as checked or not. A disabled option sends nothing and VoiceOver reads it as dimmed. A `value` that no option has selects none. Values are strings, so keep them in `useState("…")` or a store of strings.
 
 From the keyboard, `Tab` moves to each option and `Space` or `Return` presses it. The arrow keys switch the panel's pages, and a plugin gets no key events, so they don't move a selection. Rows follow the system layout direction, so in a right-to-left language the segments and tabs run from the right.
 
@@ -179,7 +233,13 @@ From the keyboard, `Tab` moves to each option and `Space` or `Return` presses it
 A box with a `label`; with `disabled` it sends nothing.
 
 ```tsx
-<Checkbox label="Done" checked={task.done} onChange={(done) => update(task.id, { done })} />;
+import { useState } from "@notcho/sdk";
+import { Checkbox } from "@notcho/ui";
+
+export function Done() {
+  const [done, setDone] = useState(false);
+  return <Checkbox label="Done" checked={done} onChange={setDone} />;
+}
 ```
 
 ### RadioGroup
@@ -187,11 +247,19 @@ A box with a `label`; with `disabled` it sends nothing.
 A column of `Radio`s of which one is selected. Each `Radio` has a `value`, a `label` and an optional `disabled`. The group counts the radios among its own children for their position; a `Radio` inside another component of yours still works, but VoiceOver gets no position for it. A `Radio` outside a `RadioGroup` throws.
 
 ```tsx
-<RadioGroup value={size} onChange={setSize}>
-  <Radio value="s" label="Small" />
-  <Radio value="m" label="Medium" />
-  <Radio value="l" label="Large" disabled />
-</RadioGroup>;
+import { useState } from "@notcho/sdk";
+import { Radio, RadioGroup } from "@notcho/ui";
+
+export function Size() {
+  const [size, setSize] = useState("m");
+  return (
+    <RadioGroup value={size} onChange={setSize}>
+      <Radio value="s" label="Small" />
+      <Radio value="m" label="Medium" />
+      <Radio value="l" label="Large" disabled />
+    </RadioGroup>
+  );
+}
 ```
 
 ### SegmentedControl
@@ -199,14 +267,18 @@ A column of `Radio`s of which one is selected. Each `Radio` has a `value`, a `la
 A row of segments for switching modes. `options` lists each `value`, `label` and optional `disabled`; the values must be unique.
 
 ```tsx
-<SegmentedControl
-  options={[
-    { value: "day", label: "Day" },
-    { value: "week", label: "Week" },
-  ]}
-  value={view}
-  onChange={setView}
-/>;
+import { useState } from "@notcho/sdk";
+import { SegmentedControl } from "@notcho/ui";
+
+const views = [
+  { value: "day", label: "Day" },
+  { value: "week", label: "Week" },
+];
+
+export function View() {
+  const [view, setView] = useState("day");
+  return <SegmentedControl options={views} value={view} onChange={setView} />;
+}
 ```
 
 ### Stepper
@@ -214,7 +286,13 @@ A row of segments for switching modes. `options` lists each `value`, `label` and
 A `label`, the value, and buttons that step it by `step` (1 by default), kept within `min` and `max`. The button at either end is disabled. The value is rounded to the step's decimals, so stepping 0.2 by 0.1 gives 0.3, and is shown with that many decimals. VoiceOver reads the buttons as "Decrease" and "Increase" the label, with the value.
 
 ```tsx
-<Stepper label="Minutes" value={minutes} min={5} max={60} step={5} onChange={setMinutes} />;
+import { useState } from "@notcho/sdk";
+import { Stepper } from "@notcho/ui";
+
+export function Length() {
+  const [minutes, setMinutes] = useState(25);
+  return <Stepper label="Minutes" value={minutes} min={5} max={60} step={5} onChange={setMinutes} />;
+}
 ```
 
 ### Tabs
@@ -222,14 +300,22 @@ A `label`, the value, and buttons that step it by `step` (1 by default), kept wi
 A row of tabs over the selected page. `pages` lists each `value`, `label`, `content` and optional `disabled`; the values must be unique. Only the selected page is mounted: switching tabs unmounts the page you leave, so its state (a scroll position, a half-typed field) starts again when you come back. Keep state that should last above the tabs or in a store. A `value` that no page has shows the tabs alone.
 
 ```tsx
-<Tabs
-  value={tab}
-  onChange={setTab}
-  pages={[
-    { value: "today", label: "Today", content: <Today /> },
-    { value: "week", label: "Week", content: <Week /> },
-  ]}
-/>;
+import { Text, useState } from "@notcho/sdk";
+import { Tabs } from "@notcho/ui";
+
+export function Agenda() {
+  const [tab, setTab] = useState("today");
+  return (
+    <Tabs
+      value={tab}
+      onChange={setTab}
+      pages={[
+        { value: "today", label: "Today", content: <Text value="Stand-up at 10:00" /> },
+        { value: "week", label: "Week", content: <Text value="Release on Friday" /> },
+      ]}
+    />
+  );
+}
 ```
 
 ## Own a component
