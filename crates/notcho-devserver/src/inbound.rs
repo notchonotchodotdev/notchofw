@@ -61,7 +61,8 @@ impl Inbound {
         }
     }
 
-    /// Lets `link` see the tab's permission answers (granted or declined), so it stops offering answered prompts.
+    /// Lets `link` see the tab's permission answers (granted or declined), so it stops offering
+    /// answered prompts, and its displays, so it drops the frames of those that went.
     #[must_use]
     pub fn observing(self, link: Arc<Link>) -> Self {
         let events = self.events;
@@ -70,6 +71,14 @@ impl Inbound {
                 match &event {
                     HostEvent::PermissionDecision(decision) => link.answered(decision.request_id),
                     HostEvent::PermissionCancelled { request_id } => link.answered(*request_id),
+                    HostEvent::DisplaysChanged(displays) => {
+                        link.displays(
+                            displays
+                                .iter()
+                                .map(|d| d.id().as_str().to_owned())
+                                .collect(),
+                        );
+                    }
                     _ => {}
                 }
                 events(event);

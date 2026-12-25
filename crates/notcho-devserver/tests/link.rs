@@ -284,9 +284,13 @@ fn a_tab_that_connects_later_gets_each_plugins_latest_error_until_it_loads_again
     link.attach(Box::new(later.clone()));
     let messages: Vec<_> = types(&later)
         .into_iter()
-        .map(|(_, p)| p["message"].clone())
+        .map(|(t, p)| (t, p["message"].clone()))
         .collect();
-    assert_eq!(messages, [json!("b crashed")]);
+    let expected = [
+        ("plugin.loaded".to_owned(), Json::Null),
+        ("host.notice".to_owned(), json!("b crashed")),
+    ];
+    assert_eq!(messages, expected);
 }
 
 // ---- image pixels (T-1112) ---------------------------------------------------------------------
@@ -543,7 +547,103 @@ fn a_plugin_unloaded_or_loaded_again_since_starts_from_its_new_frames() {
         plugin: "dev.notcho.demo".into(),
         version: "2.0.0".into(),
     });
-    assert!(picture(&link).is_empty(), "a new start drops the old trees");
+    let kinds = |picture: Vec<(String, Json, Json, Json)>| -> Vec<String> {
+        picture.into_iter().map(|(kind, ..)| kind).collect()
+    };
+    assert_eq!(
+        kinds(picture(&link)),
+        ["plugin.loaded"],
+        "a new start drops the old trees"
+    );
     link.render(slots(render(4), &[(Slot::CompactLeading, None)]));
-    assert_eq!(picture(&link)[0].3, json!({ "compactLeading": null }));
+    assert_eq!(picture(&link)[1].3, json!({ "compactLeading": null }));
+}
+
+// ---- a late tab's picture follows the tab's displays (NOT-454) ---------------------------------
+
+/// The link seeing what tabs send, as the devserver wires it.
+fn observed(link: &Arc<Link>) -> Inbound {
+    let logger = Arc::new(CapturingLogger::new(Level::Debug));
+    Inbound::new(Arc::new(|_| {}), logger).observing(Arc::clone(link))
+}
+
+fn displays_changed(ids: &[&str]) -> String {
+    let display = |id: &&str| {
+        json!({
+            "id": id, "bounds": { "x": 0, "y": 0, "width": 1512, "height": 982 },
+            "scale": 2, "notch": null, "menuBarHeight": 37, "isBuiltin": false,
+        })
+    };
+    let displays: Vec<_> = ids.iter().map(display).collect();
+    json!({ "v": 1, "type": "host.event",
+        "payload": { "type": "displaysChanged", "value": displays } })
+    .to_string()
+}
+
+fn displays_in(picture: &[(String, Json, Json, Json)]) -> Vec<Json> {
+    picture
+        .iter()
+        .filter(|(kind, ..)| kind == "state.frame")
+        .map(|(_, _, who, _)| who.clone())
+        .collect()
+}
+
+#[test]
+fn a_late_tab_gets_no_state_of_a_display_the_tab_s_displays_replaced() {
+    let link = Arc::new(Link::default());
+    link.apply_state(state(1, "built-in"));
+    link.apply_state(state(2, "kept"));
+    observed(&link).receive(&displays_changed(&["kept", "new"]));
+    // The core's hidden frame for the display that went comes after the tab's change.
+    link.apply_state(state(3, "built-in"));
+    link.apply_state(state(4, "new"));
+    assert_eq!(displays_in(&picture(&link)), [json!("kept"), json!("new")]);
+
+    observed(&link).receive(&displays_changed(&["built-in"]));
+    link.apply_state(state(5, "built-in"));
+    assert_eq!(displays_in(&picture(&link)), [json!("built-in")]);
+}
+
+#[test]
+fn a_display_s_frame_still_goes_to_the_tab_after_it_went() {
+    let link = Arc::new(Link::default());
+    let tab = Tab::default();
+    link.attach(Box::new(tab.clone()));
+    observed(&link).receive(&displays_changed(&["new"]));
+    link.apply_state(state(1, "built-in"));
+    assert_eq!(types(&tab).len(), 1, "the open tab hides the notch it drew");
+}
+
+#[test]
+fn a_late_tab_hears_which_plugins_run_before_their_trees() {
+    let link = Link::default();
+    let loaded = |plugin: &str| PluginLoaded {
+        plugin: plugin.into(),
+        version: "1.0.0".into(),
+    };
+    link.plugin_loaded(loaded("dev.notcho.demo"));
+    link.plugin_loaded(loaded("q"));
+    link.render(render(1));
+    link.plugin_unloaded(PluginUnloaded { plugin: "q".into() });
+    let tab = Tab::default();
+    link.attach(Box::new(tab.clone()));
+    let sent: Vec<_> = types(&tab)
+        .into_iter()
+        .map(|(kind, p)| (kind, p["plugin"].clone(), p["version"].clone()))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            (
+                "plugin.loaded".to_owned(),
+                json!("dev.notcho.demo"),
+                json!("1.0.0")
+            ),
+            (
+                "render.frame".to_owned(),
+                json!("dev.notcho.demo"),
+                Json::Null
+            ),
+        ]
+    );
 }

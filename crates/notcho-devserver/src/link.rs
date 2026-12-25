@@ -2,7 +2,7 @@
 //! drawn into; a second tab takes over from the first, and gets the permission prompts still
 //! open, so a prompt made while no tab was open waits for one, and each plugin's latest error.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use image::codecs::png::PngEncoder;
@@ -58,6 +58,10 @@ struct Current {
     /// and each running plugin's render frames folded into one, as the tab folds them (§10.1).
     states: BTreeMap<String, StateFrame>,
     trees: BTreeMap<String, RenderFrame>,
+    /// The displays the tab last listed; until it lists them, every display's frame is kept.
+    displays: Option<BTreeSet<String>>,
+    /// Each running plugin's `plugin.loaded` envelope, so a tab that attaches knows it runs.
+    loaded: BTreeMap<String, String>,
     /// Each plugin's latest error notice, the card the tab shows, until the plugin loads again.
     errors: BTreeMap<String, String>,
 }
@@ -89,6 +93,10 @@ impl Link {
         for frame in current.states.values() {
             peer.send(envelope("state.frame", None, frame));
         }
+        // Before the trees: a tab starts a plugin that loads with none.
+        for loaded in current.loaded.values() {
+            peer.send(loaded.clone());
+        }
         for frame in current.trees.values() {
             peer.send(envelope("render.frame", None, frame));
         }
@@ -109,6 +117,14 @@ impl Link {
         if current.peer.as_ref().is_some_and(|(t, _)| *t == ticket) {
             current.peer = None;
         }
+    }
+
+    /// The tab listed its displays: a tab that attaches later isn't sent the state of a display
+    /// that went, such as the hidden frame the core sends it after this.
+    pub fn displays(&self, ids: BTreeSet<String>) {
+        let mut current = self.current();
+        current.states.retain(|display, _| ids.contains(display));
+        current.displays = Some(ids);
     }
 
     /// The tab answered the prompt for `request_id`, so a tab taking over doesn't get it.
@@ -182,13 +198,19 @@ impl Link {
         let mut current = self.current();
         current.trees.remove(&loaded.plugin);
         current.errors.remove(&loaded.plugin);
-        Self::send_to(&current, "plugin.loaded", loaded);
+        let text = envelope("plugin.loaded", None, &loaded);
+        if let Some((_, peer)) = &current.peer {
+            peer.send(text.clone());
+        }
+        current.loaded.insert(loaded.plugin, text);
     }
 
     /// Tells the tab a plugin stopped, so it drops its trees (§14.2), as the picture does.
     pub fn plugin_unloaded(&self, unloaded: PluginUnloaded) {
-        self.current().trees.remove(&unloaded.plugin);
-        self.send("plugin.unloaded", unloaded);
+        let mut current = self.current();
+        current.trees.remove(&unloaded.plugin);
+        current.loaded.remove(&unloaded.plugin);
+        Self::send_to(&current, "plugin.unloaded", unloaded);
     }
 
     /// Sends the tab a plugin's log line, for its console (§14.2).
@@ -216,7 +238,13 @@ impl Presenter for Link {
     fn apply_state(&self, frame: StateFrame) {
         let mut current = self.current();
         let display = frame.display.as_str().to_owned();
-        current.states.insert(display, frame.clone());
+        let listed = current
+            .displays
+            .as_ref()
+            .is_none_or(|ids| ids.contains(&display));
+        if listed {
+            current.states.insert(display, frame.clone());
+        }
         Self::send_to(&current, "state.frame", frame);
     }
 
