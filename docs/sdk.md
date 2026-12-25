@@ -1,6 +1,6 @@
 # The SDK: `@notcho/sdk`
 
-Everything a plugin imports comes from `@notcho/sdk`. JSX compiles against `@notcho/sdk/jsx-runtime`, which the template's `tsconfig.json` sets up (`"jsxImportSource": "@notcho/sdk"`). This page lists every export. The design behind it is in the [specification](../spec.md), §10–§13.
+Everything a plugin imports comes from `@notcho/sdk`. JSX compiles against `@notcho/sdk/jsx-runtime`, which the template's `tsconfig.src.json` sets up (`"jsxImportSource": "@notcho/sdk"`). This page lists every export. The design behind it is in the [specification](../spec.md), §10–§13.
 
 ## A whole plugin
 
@@ -285,7 +285,7 @@ export function Paste() {
 
 A plugin runs in its own QuickJS sandbox. It has exactly: the ES2023 built-ins, the SDK, `console` (`debug`, `log`, `info`, `warn`, `error`), `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask`, `fetch`, `Headers`, `Request`, `Response`, `AbortController`, `AbortSignal`, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `atob`, `btoa`, `structuredClone`, `crypto.getRandomValues` and `crypto.randomUUID`.
 
-It doesn't have `Intl`, the DOM, Node or Bun APIs, `eval`, `new Function` or dynamic `import`. The template's `tsconfig.json` leaves them out, so using one fails to compile.
+It doesn't have `Intl`, the DOM, Node or Bun APIs, `eval`, `new Function` or dynamic `import`. The template's `tsconfig.src.json` leaves them out, so using one fails to compile.
 
 Differences from the web:
 

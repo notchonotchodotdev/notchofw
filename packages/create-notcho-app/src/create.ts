@@ -122,7 +122,8 @@ const json = (value: Json) => `${formatJson(value, "")}\n`;
 type Json = string | number | boolean | readonly Json[] | { readonly [key: string]: Json };
 
 function formatJson(value: Json, indent: string): string {
-  if (Array.isArray(value)) return `[${value.map((item) => formatJson(item, indent)).join(", ")}]`;
+  // An array's objects stay on its line, as Biome keeps short ones: tsconfig.json's references.
+  if (Array.isArray(value)) return `[${value.map((item) => formatJson(item, indent).replace(/\n\s*/g, " ")).join(", ")}]`;
   if (typeof value !== "object") return JSON.stringify(value);
   const inner = `${indent}  `;
   const members = Object.entries(value).map(([key, member]) => `${inner}${JSON.stringify(key)}: ${formatJson(member, inner)}`);
@@ -158,7 +159,7 @@ function files(
       private: true,
       type: "module",
       scripts: {
-        // tsconfig.json lists .notcho/es2023.d.ts, so the project type-checks before its first build.
+        // tsconfig.src.json lists .notcho/es2023.d.ts, so the project type-checks before its first build.
         postinstall: "notcho types",
         dev: "notcho dev",
         build: "notcho build",
@@ -175,10 +176,17 @@ function files(
         typescript: TYPESCRIPT,
       },
     }),
+    // Solution-style: an editor type-checks each file with the config that includes it, the sources' or the tests'.
+    // Bun reads only tsconfig.json, so its JSX settings are here too, for bun build and bun test.
+    "tsconfig.json": json({
+      compilerOptions: { jsx: "react-jsx", jsxImportSource: "@notcho/sdk" },
+      files: [],
+      references: [{ path: "./tsconfig.src.json" }, { path: "./tsconfig.test.json" }],
+    }),
     // The sandbox has only ES2023 and the globals of §11.6, so plugins compile against exactly those (`notcho types`,
     // on install, and `notcho build` write .notcho/es2023.d.ts from the project's TypeScript). Tests run in Bun, so
     // they aren't compiled with them.
-    "tsconfig.json": json({
+    "tsconfig.src.json": json({
       compilerOptions: {
         target: "ES2023",
         module: "ESNext",

@@ -23,7 +23,7 @@ describe("notcho types (spec §18)", () => {
   it("is described for --help", () => {
     const command = typesCommand(types(true).ports);
     expect(command.name).toBe("types");
-    expect(command.summary).toBe("write .notcho/es2023.d.ts, the sandbox's library tsconfig.json compiles against (build writes it too)");
+    expect(command.summary).toBe("write .notcho/es2023.d.ts, the sandbox's library the sources compile against (build writes it too)");
     expect(command.flags).toEqual({});
     expect(command.operands).toBeUndefined();
   });

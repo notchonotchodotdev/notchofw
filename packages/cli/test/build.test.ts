@@ -65,7 +65,7 @@ describe("notcho build (spec §18)", () => {
     });
     expect(fake.runs).toEqual([
       { command: "bun", args: ["--version"], cwd: root },
-      { command: "bun", args: ["x", "tsc", "--noEmit", "--pretty", "false", "-p", "."], cwd: root },
+      { command: "bun", args: ["x", "tsc", "--noEmit", "--pretty", "false", "-p", "tsconfig.json"], cwd: root },
       {
         command: "bun",
         args: [
@@ -202,6 +202,20 @@ describe("notcho build (spec §18)", () => {
       "tsconfig.json: error: tsc failed: bun x: could not install typescript",
       "notcho build: 1 error, 0 warnings",
     ]);
+  });
+
+  it("type-checks the sources with tsconfig.src.json when the project has one, naming it in its errors", async () => {
+    const stdout =
+      "src/index.tsx(3,7): error TS2322: Type 'string' is not assignable to type 'number'.\nerror TS5083: Cannot read file 'base.json'.\n";
+    const fake = project({ "tsconfig.src.json": "{}" }, (call) => (call.args[1] === "tsc" ? { code: 2, stdout } : undefined));
+    expect((await build(fake)).out).toEqual([
+      "src/index.tsx:3:7: error: TS2322: Type 'string' is not assignable to type 'number'.",
+      "tsconfig.src.json: error: TS5083: Cannot read file 'base.json'.",
+      "notcho build: 2 errors, 0 warnings",
+    ]);
+    expect(fake.runs[1]?.args).toEqual(["x", "tsc", "--noEmit", "--pretty", "false", "-p", "tsconfig.src.json"]);
+    const quiet = project({ "tsconfig.src.json": "{}" }, (call) => (call.args[1] === "tsc" ? { code: 1, stderr: "boom\n" } : undefined));
+    expect((await build(quiet)).out[0]).toBe("tsconfig.src.json: error: tsc failed: boom");
   });
 
   it("skips the type check in a project without a tsconfig.json", async () => {

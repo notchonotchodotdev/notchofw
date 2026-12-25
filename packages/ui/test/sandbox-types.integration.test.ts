@@ -37,7 +37,7 @@ export default definePlugin({ expanded: () => <Text value={Object.keys(ui).join(
 
   const types = run("bun", [notcho, "types"], project);
   expect(types.code, types.output).toBe(0);
-  const tsc = run("bun", ["x", "tsc", "--noEmit", "--pretty", "false", "-p", "."], project);
+  const tsc = run("bun", ["x", "tsc", "--noEmit", "--pretty", "false", "-p", "tsconfig.src.json"], project);
   expect(tsc.output).toBe("");
   expect(tsc.code).toBe(0);
 });

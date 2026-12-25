@@ -46,7 +46,7 @@ it("type-checks every tsx sample in docs/ as a plugin module", async () => {
   const types = run("bun", [join(repo, "packages", "cli", "src", "bin.ts"), "types"], project);
   expect(types.code, types.output).toBe(0);
   // Errors name the sample's file, `src/docs/<guide>-<n>.tsx`: the guide and the block's position in it.
-  const tsc = run("bun", ["x", "tsc", "--noEmit", "--pretty", "false", "-p", "."], project);
+  const tsc = run("bun", ["x", "tsc", "--noEmit", "--pretty", "false", "-p", "tsconfig.src.json"], project);
   expect(tsc.output).toBe("");
   expect(tsc.code).toBe(0);
 });

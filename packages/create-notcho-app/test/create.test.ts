@@ -64,6 +64,7 @@ describe("create-notcho-app (spec §18)", () => {
         "src/index.test.tsx",
         "src/index.tsx",
         "tsconfig.json",
+        "tsconfig.src.json",
         "tsconfig.test.json",
       ]
         .map(at)
@@ -88,7 +89,7 @@ describe("create-notcho-app (spec §18)", () => {
       private: true,
       type: "module",
       scripts: {
-        // Writes .notcho/es2023.d.ts, which tsconfig.json lists, so the project type-checks before its first build.
+        // Writes .notcho/es2023.d.ts, which tsconfig.src.json lists, so the project type-checks before its first build.
         postinstall: "notcho types",
         dev: "notcho dev",
         build: "notcho build",
@@ -122,8 +123,18 @@ describe("create-notcho-app (spec §18)", () => {
   "include": ["src/**/*.test.tsx"]
 }
 `);
-    // Written as Biome formats JSON, so the project passes its own lint.
+    // Solution-style, so an editor finds the sources' and the tests' own settings; written as Biome formats JSON.
+    // Bun reads only tsconfig.json, so it keeps the JSX settings bun build and bun test need.
     expect(files.get(at("tsconfig.json"))).toBe(`{
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "jsxImportSource": "@notcho/sdk"
+  },
+  "files": [],
+  "references": [{ "path": "./tsconfig.src.json" }, { "path": "./tsconfig.test.json" }]
+}
+`);
+    expect(files.get(at("tsconfig.src.json"))).toBe(`{
   "compilerOptions": {
     "target": "ES2023",
     "module": "ESNext",

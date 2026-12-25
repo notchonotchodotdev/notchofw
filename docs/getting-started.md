@@ -73,7 +73,8 @@ my-plugin/
 ├── notcho.json          the manifest: id, name, permissions
 ├── biome.json           lint and format, rules of hooks on
 ├── package.json
-├── tsconfig.json        the sandbox's library: no DOM, no Node
+├── tsconfig.json        points your editor at the two below
+├── tsconfig.src.json    the sandbox's library: no DOM, no Node
 ├── tsconfig.test.json   the tests: Bun's types and @notcho/test's matchers
 └── README.md
 ```

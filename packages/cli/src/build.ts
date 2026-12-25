@@ -45,10 +45,12 @@ export async function build(project: string, ports: Ports, out?: string): Promis
     );
   }
 
-  if (ports.exists(inProject(project, "tsconfig.json"))) {
+  // A new project's tsconfig.json only refers editors to the sources' and the tests' configs; older ones are the sources'.
+  const config = ["tsconfig.src.json", "tsconfig.json"].find((name) => ports.exists(inProject(project, name)));
+  if (config !== undefined) {
     await writeSandboxLib(project, ports);
-    const tsc = await ports.run("bun", ["x", "tsc", "--noEmit", "--pretty", "false", "-p", "."], project);
-    if (tsc.code !== 0) return report(typeErrors(tsc.stdout, tsc.stderr), ports, TITLE);
+    const tsc = await ports.run("bun", ["x", "tsc", "--noEmit", "--pretty", "false", "-p", config], project);
+    if (tsc.code !== 0) return report(typeErrors(tsc.stdout, tsc.stderr, config), ports, TITLE);
   }
 
   const bundled = await ports.run(
@@ -100,7 +102,7 @@ export function sdkVersion(project: string, ports: Ports): string | undefined {
 }
 
 /** tsc's `--pretty false` diagnostics as findings: `file(line,col): error TSxxxx: message`, indented lines continuing one. */
-function typeErrors(stdout: string, stderr: string): Finding[] {
+function typeErrors(stdout: string, stderr: string, config: string): Finding[] {
   const findings: Finding[] = [];
   for (const line of stdout.split("\n")) {
     const located = /^(.+?)\((\d+),(\d+)\): error (TS\d+: .*)$/.exec(line);
@@ -109,10 +111,9 @@ function typeErrors(stdout: string, stderr: string): Finding[] {
     if (located) {
       const [, file, row, column, message] = located as unknown as [string, string, string, string, string];
       findings.push({ level: "error", file: file.replaceAll("\\", "/"), line: Number(row), column: Number(column), message });
-    } else if (global) findings.push({ level: "error", file: "tsconfig.json", message: global[1] as string });
+    } else if (global) findings.push({ level: "error", file: config, message: global[1] as string });
     else if (last && /^\s+\S/.test(line)) last.message += ` ${line.trim()}`;
   }
-  if (findings.length === 0)
-    findings.push({ level: "error", file: "tsconfig.json", message: `tsc failed: ${`${stdout}${stderr}`.trim()}` });
+  if (findings.length === 0) findings.push({ level: "error", file: config, message: `tsc failed: ${`${stdout}${stderr}`.trim()}` });
   return findings;
 }

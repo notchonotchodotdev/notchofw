@@ -37,7 +37,7 @@ async function scaffold(name: string, argv: string[] = []): Promise<string> {
  */
 function develop(project: string) {
   run(["install"], project);
-  run(["x", "tsc", "-p", "."], project);
+  run(["x", "tsc", "-p", "tsconfig.src.json"], project);
   const matchers = join(project, "src", "matchers.test.tsx");
   const uses = (text: string) =>
     `import { expect, test } from "bun:test";\ntest("types the matchers", () => void (() => expect({}).toContainText(${text})));\n`;

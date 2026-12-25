@@ -11,7 +11,9 @@ import { TEMPLATES } from "../src/templates.ts";
 // Each template, generated, then built, linted, tested against the real core and packed with this repository's
 // packages, as `bun install` would link them once they are published (T-1210's done-when, short of the registry).
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
+const here = fileURLToPath(new URL("..", import.meta.url));
 const notcho = join(repo, "packages", "cli", "src", "bin.ts");
+const tsc = join(repo, "node_modules", "typescript", "bin", "tsc");
 // Run by path: on Windows the linked .bin launcher looks for Biome inside the project.
 const biome = join(repo, "node_modules", "@biomejs", "biome", "bin", "biome");
 const work = mkdtempSync(join(tmpdir(), "create notcho app "));
@@ -45,6 +47,9 @@ function install(project: string) {
   for (const name of ["typescript", ".bin"]) {
     symlinkSync(join(repo, "node_modules", name), join(modules, name), "junction");
   }
+  // The @types/bun a new project pins, which this package installs to test with.
+  mkdirSync(join(modules, "@types"));
+  symlinkSync(join(here, "node_modules", "@types", "bun"), join(modules, "@types", "bun"), "junction");
 }
 
 describe("create-notcho-app's templates (spec §18)", () => {
@@ -64,6 +69,12 @@ describe("create-notcho-app's templates (spec §18)", () => {
 
       const lint = run("bun", [biome, "check", "."], project);
       expect(lint.code, lint.output).toBe(0);
+
+      // What an editor checks: tsconfig.json's references, the sources' and the tests' (bun run test's tsc -p tsconfig.test.json).
+      const types = run("bun", [tsc, "-b"], project);
+      expect(types.code, types.output).toBe(0);
+      const pinned = JSON.parse(readFileSync(join(here, "package.json"), "utf8")).devDependencies["@types/bun"];
+      expect(JSON.parse(readFileSync(join(project, "package.json"), "utf8")).devDependencies["@types/bun"]).toBe(pinned);
 
       const test = run("bun", [notcho, "test"], project);
       expect(test.code, test.output).toBe(0);

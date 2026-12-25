@@ -213,7 +213,7 @@ test("fetches, copies and alerts", async () => {
 
 ## Typed tests
 
-The plugin's `tsconfig.json` describes the sandbox: no DOM, no Node. Tests run in Bun, so they have their own `tsconfig.test.json`, which adds Bun's types and the matchers' types from `@notcho/test/bun.d.ts`:
+The plugin's `tsconfig.src.json` describes the sandbox: no DOM, no Node. Tests run in Bun, so they have their own `tsconfig.test.json`, which adds Bun's types and the matchers' types from `@notcho/test/bun.d.ts`:
 
 ```json
 {
@@ -233,7 +233,7 @@ The plugin's `tsconfig.json` describes the sandbox: no DOM, no Node. Tests run i
 }
 ```
 
-`bun run test` runs `tsc -p tsconfig.test.json` before the tests, so a wrong matcher argument stops it:
+The project's `tsconfig.json` refers to both configs, so your editor checks a test with `tsconfig.test.json` and the plugin with `tsconfig.src.json`. `bun run test` runs `tsc -p tsconfig.test.json` before the tests, so a wrong matcher argument stops it:
 
 ```text
 src/fail.test.tsx(26,25): error TS2345: Argument of type 'number' is not assignable to parameter of type 'string | RegExp'.
