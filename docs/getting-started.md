@@ -151,4 +151,5 @@ Run `bunx notcho doctor` in the plugin's folder first: it checks Bun, the packag
 - [Manifest](manifest.md) and [Permissions](permissions.md).
 - [Presentation](presentation.md): slots, pages, priority and alerts.
 - [Publishing](publishing.md): pack, share and update a plugin.
+- [Architecture](architecture.md): how the core, the sandbox and the hosts fit together.
 - The [specification](../spec.md) has the full design.
