@@ -40,7 +40,14 @@ function host(state = { type: "expanding", value: { openedBy: "user", focused: t
       h.write({
         v: 1,
         type: "state.frame",
-        payload: { seq: 2, state, display: "built-in", frame: { x: 0, y: 0, width: 1, height: 1 }, animation: { type: "none" } },
+        payload: {
+          seq: 2,
+          state,
+          display: "built-in",
+          frame: { x: 0, y: 0, width: 1, height: 1 },
+          animation: { type: "none" },
+          visible: { compact: "dev.example.one", page: "dev.example.one" },
+        },
       });
     answerAll(message, h);
   });
@@ -110,5 +117,58 @@ describe("queries and actions", () => {
     await expect(r.press(r.getByText("Add"))).rejects.toThrow("not visible while the notch is idle. Call expand() first.");
     expect(() => r.getByText("Nope")).toThrow('No element with text "Nope". Text rendered: "Count 0"');
     expect(() => r.getByLabel(/nope/i)).toThrow("No element with label /nope/i");
+  });
+});
+
+describe("whose trees the notch shows", () => {
+  const two = "/work/two";
+  const both = {
+    ...files,
+    [join(two, "notcho.json")]: JSON.stringify({ id: "dev.example.two", permissions: [] }),
+    [join(two, "src", "index.tsx")]: "",
+  };
+  /** A host whose plugins each render a compact and a page button named after them, and whose notch shows `visible` in `state`. */
+  const showing = (state: string | undefined, visible: { compact: string | null; page: string | null }) =>
+    new FakeProcess((message, h) => {
+      if (message.type === "hello" && state)
+        h.write({
+          v: 1,
+          type: "state.frame",
+          payload: { seq: 1, state: { type: state }, display: "built-in", frame: { x: 0, y: 0, width: 1, height: 1 }, visible },
+        });
+      if (message.type === "dev.load") {
+        const plugin = (message.payload as { manifest: { id: string } }).manifest.id;
+        const slots = {
+          compactLeading: { type: "Button", props: { label: plugin }, handlers: { onPress: `${plugin}.c` } },
+          expanded: { type: "Button", props: { label: `${plugin} page` }, handlers: { onPress: `${plugin}.p` } },
+        };
+        h.write({ v: 1, type: "render.frame", payload: { seq: 2, plugin, revision: 1, slots } });
+      }
+      answerAll(message, h);
+    });
+
+  it("presses only the compact owner's compact slots, and says who owns them", async () => {
+    const h = showing("idle", { compact: "dev.example.two", page: null });
+    const r = await render([project, two], {}, fakePorts(both, h).ports);
+    await r.press(r.getByText("dev.example.two"));
+    await expect(r.press(r.getByText("dev.example.one"))).rejects.toThrow(
+      "is in dev.example.one's compactLeading slot, but the notch shows dev.example.two's compact slots.",
+    );
+    expect(events(h)).toEqual([{ type: "uiEvent", value: { revision: 1, handler: "dev.example.two.c", value: null } }]);
+  });
+
+  it("presses only the open page", async () => {
+    const h = showing("expanded", { compact: null, page: "dev.example.one" });
+    const r = await render([project, two], {}, fakePorts(both, h).ports);
+    await expect(r.press(r.getByText("dev.example.two page"))).rejects.toThrow(
+      "is in dev.example.two's expanded slot, but the open page is dev.example.one's.",
+    );
+    await r.press(r.getByText("dev.example.one page"));
+    expect(events(h)).toEqual([{ type: "uiEvent", value: { revision: 1, handler: "dev.example.one.p", value: null } }]);
+  });
+
+  it("presses nothing before the first state frame", async () => {
+    const r = await render(project, {}, fakePorts(files, showing(undefined, { compact: null, page: null })).ports);
+    await expect(r.press(r.getByText("dev.example.one"))).rejects.toThrow("but the notch shows no plugin's compact slots.");
   });
 });

@@ -1,4 +1,4 @@
-import type { HandlerId, Node, NotchState, RenderFrame, Slot, UiEvent, UiValue } from "./protocol.ts";
+import type { HandlerId, Node, NotchState, RenderFrame, Slot, UiEvent, UiValue, VisiblePlugins } from "./protocol.ts";
 
 /** A plugin's current trees: what its frames add up to (§10.1). */
 export interface View {
@@ -102,11 +102,28 @@ export const describe = (node: Node) => {
   return typeof name === "string" ? `${node.type} "${name}"` : node.type;
 };
 
-/** The event that fires `handler` on `element`; refuses an element that isn't visible in `state`, lacks the handler or is disabled. */
-export function uiEvent(element: Element, handler: string, value: UiValue, state: NotchState["type"]): UiEvent {
+/** What the notch shows: its state, and whose compact slots and page (§9.5), from its last state frame. */
+export interface Shown {
+  state: NotchState["type"];
+  visible: VisiblePlugins;
+}
+
+/** The event that fires `handler` on `element`; refuses an element the notch isn't showing, that lacks the handler or is disabled. */
+export function uiEvent(element: Element, handler: string, value: UiValue, { state, visible }: Shown): UiEvent {
+  const where = `${describe(element.node)} is in`;
   if (!VISIBLE[state].includes(element.slot)) {
     const hint = element.slot === "expanded" ? "Call expand() first." : "Call collapse() first.";
-    throw new Error(`${describe(element.node)} is in the ${element.slot} slot, which is not visible while the notch is ${state}. ${hint}`);
+    throw new Error(`${where} the ${element.slot} slot, which is not visible while the notch is ${state}. ${hint}`);
+  }
+  const page = element.slot === "expanded";
+  const owner = page ? visible.page : visible.compact;
+  if (owner !== element.plugin) {
+    const shows = !page
+      ? `the notch shows ${owner ?? "no plugin"}'s compact slots`
+      : owner === null
+        ? "no page is open"
+        : `the open page is ${owner}'s`;
+    throw new Error(`${where} ${element.plugin}'s ${element.slot} slot, but ${shows}.`);
   }
   const id: HandlerId | undefined = element.node.handlers?.[handler];
   if (id === undefined) throw new Error(`${describe(element.node)} has no ${handler} handler, so it is disabled.`);

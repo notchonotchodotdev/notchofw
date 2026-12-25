@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { Node, RenderFrame } from "../src/protocol.ts";
+import type { Node, NotchState, RenderFrame } from "../src/protocol.ts";
 import { accessibilityWarnings, byLabel, byText, latest, single, uiEvent } from "../src/queries.ts";
 
 const text = (value: string): Node => ({ type: "Text", props: { value } }) as Node;
@@ -76,15 +76,17 @@ describe("single", () => {
 
 describe("uiEvent", () => {
   const views = latest(frames);
+  /** The notch in `state`, showing `plugin`'s compact slots and page. */
+  const shown = (state: NotchState["type"], plugin: string | null = "a.b.one") => ({ state, visible: { compact: plugin, page: plugin } });
   const add = single(byText(views, "Add"), "", views);
 
   it("fires the element's handler from the revision it was found in", () => {
-    expect(uiEvent(add, "onPress", null, "expanded")).toEqual({ revision: 2, handler: "1.2", value: null });
+    expect(uiEvent(add, "onPress", null, shown("expanded"))).toEqual({ revision: 2, handler: "1.2", value: null });
   });
 
   it("refuses an element without that handler: it is disabled", () => {
     const off = single(byText(views, "Off"), "", views);
-    expect(() => uiEvent(off, "onPress", null, "expanded")).toThrow('Button "Off" has no onPress handler, so it is disabled.');
+    expect(() => uiEvent(off, "onPress", null, shown("expanded"))).toThrow('Button "Off" has no onPress handler, so it is disabled.');
   });
 
   it("refuses a disabled Pressable, which the host sends nothing for (§10.5)", () => {
@@ -95,21 +97,42 @@ describe("uiEvent", () => {
       path: "",
       node: { type: "Pressable", props: { disabled: true, accessibilityLabel: "Focus" }, handlers: { onPress: "1.1" } } as Node,
     } as const;
-    expect(() => uiEvent(off, "onPress", null, "expanded")).toThrow('Pressable "Focus" is disabled.');
+    expect(() => uiEvent(off, "onPress", null, shown("expanded", "p"))).toThrow('Pressable "Focus" is disabled.');
     const on = { ...off, node: { ...off.node, props: { disabled: false } } as Node };
-    expect(uiEvent(on, "onPress", null, "expanded")).toEqual({ revision: 1, handler: "1.1", value: null });
+    expect(uiEvent(on, "onPress", null, shown("expanded", "p"))).toEqual({ revision: 1, handler: "1.1", value: null });
   });
 
   it("refuses an element whose slot is not visible in the notch's state", () => {
-    expect(() => uiEvent(add, "onPress", null, "idle")).toThrow(
+    expect(() => uiEvent(add, "onPress", null, shown("idle"))).toThrow(
       'Button "Add" is in the expanded slot, which is not visible while the notch is idle. Call expand() first.',
     );
     const zero = single(byText(views, "0"), "", views);
-    expect(() => uiEvent(zero, "onPress", null, "expanding")).toThrow(
-      "compactLeading slot, which is not visible while the notch is expanding",
+    expect(() => uiEvent(zero, "onPress", null, shown("expanding"))).toThrow(
+      "compactLeading slot, which is not visible while the notch is expanding. Call collapse() first.",
     );
-    expect(() => uiEvent(zero, "onPress", null, "hidden")).toThrow("not visible while the notch is hidden");
-    expect(() => uiEvent(zero, "onPress", null, "peek")).toThrow('Text "0" has no onPress handler');
+    expect(() => uiEvent(zero, "onPress", null, shown("hidden"))).toThrow("not visible while the notch is hidden");
+    expect(() => uiEvent(zero, "onPress", null, shown("peek"))).toThrow('Text "0" has no onPress handler');
+  });
+
+  it("refuses an element of a plugin whose compact slots or page the notch isn't showing, and says whose it shows", () => {
+    const zero = { ...single(byText(views, "0"), "", views), node: button("0", "1.9") };
+    expect(() => uiEvent(zero, "onPress", null, shown("idle", "a.b.two"))).toThrow(
+      `Button "0" is in a.b.one's compactLeading slot, but the notch shows a.b.two's compact slots.`,
+    );
+    expect(() => uiEvent(zero, "onPress", null, shown("peek", null))).toThrow(
+      `Button "0" is in a.b.one's compactLeading slot, but the notch shows no plugin's compact slots.`,
+    );
+    expect(() => uiEvent(add, "onPress", null, shown("expanded", "a.b.two"))).toThrow(
+      `Button "Add" is in a.b.one's expanded slot, but the open page is a.b.two's.`,
+    );
+    expect(() => uiEvent(add, "onPress", null, shown("collapsing", null))).toThrow(
+      `Button "Add" is in a.b.one's expanded slot, but no page is open.`,
+    );
+    expect(uiEvent(zero, "onPress", null, { state: "idle", visible: { compact: "a.b.one", page: null } })).toEqual({
+      revision: 2,
+      handler: "1.9",
+      value: null,
+    });
   });
 
   it("names an element by its label, else its type", () => {
@@ -120,9 +143,9 @@ describe("uiEvent", () => {
       path: "",
       node: { type: "Toggle", props: { value: true, label: "Sound" } } as Node,
     } as const;
-    expect(() => uiEvent(toggle, "onPress", null, "expanded")).toThrow('Toggle "Sound" has no onPress');
+    expect(() => uiEvent(toggle, "onPress", null, shown("expanded", "p"))).toThrow('Toggle "Sound" has no onPress');
     const spacer = { ...toggle, node: { type: "Spacer", props: {} } as Node };
-    expect(() => uiEvent(spacer, "onPress", null, "expanded")).toThrow("Spacer has no onPress");
+    expect(() => uiEvent(spacer, "onPress", null, shown("expanded", "p"))).toThrow("Spacer has no onPress");
   });
 });
 

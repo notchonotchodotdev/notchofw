@@ -180,8 +180,10 @@ export async function render(plugin: string | string[], options: RenderOptions =
   const system = (value: Extract<HostEvent, { type: "system" }>["value"]) => send({ type: "system", value });
   const pointer = (kind: Extract<HostEvent, { type: "pointer" }>["value"]["kind"]) => send({ type: "pointer", value: { display, kind } });
   const state = () => connection.states.at(-1)?.state.type ?? "idle";
+  // Before the first state frame the notch shows nobody's trees.
+  const visible = () => connection.states.at(-1)?.visible ?? { compact: null, page: null };
   const fire = (element: Element, handler: string, value: UiValue) =>
-    send({ type: "uiEvent", value: uiEvent(element, handler, value, state()) });
+    send({ type: "uiEvent", value: uiEvent(element, handler, value, { state: state(), visible: visible() }) });
   return {
     plugins,
     frames: connection.frames,
