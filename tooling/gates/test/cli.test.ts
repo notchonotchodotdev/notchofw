@@ -78,7 +78,7 @@ describe("main", () => {
   it("runs stamp-release with the given version", () => {
     const fake = fakePorts();
     expect(main(["stamp-release", "1.0.0", "--root", "/repo"], fake.ports, "/repo", [passing])).toBe(1);
-    expect(fake.logs).toEqual(["✗ /repo/packaging/npm/darwin-arm64/package.json is missing"]);
+    expect(fake.logs).toEqual([`✗ ${resolve("/repo")}/packaging/npm/darwin-arm64/package.json is missing`]);
   });
 
   it.each([
