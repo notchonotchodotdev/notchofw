@@ -1,8 +1,9 @@
 /** @jsxImportSource @notcho/sdk */
 import { type Child, type ComponentProps, Icon, Pressable, Stack, Text } from "@notcho/sdk";
+import type { LayoutProps } from "../layout.ts";
 import { useTheme } from "../provider.tsx";
 
-export interface ChipProps {
+export interface ChipProps extends LayoutProps {
   label: string;
   icon?: ComponentProps<"Icon">["name"];
   selected?: boolean;
@@ -11,7 +12,7 @@ export interface ChipProps {
 }
 
 /** A tag or filter in a capsule; pressable when it has `onPress`. */
-export function Chip({ label, icon, selected = false, onPress }: ChipProps): Child {
+export function Chip({ label, icon, selected = false, onPress, ...layout }: ChipProps): Child {
   const t = useTheme();
   const chip = (
     <Stack
@@ -24,6 +25,7 @@ export function Chip({ label, icon, selected = false, onPress }: ChipProps): Chi
       background={selected ? t.colors.accent : t.colors.surfaceRaised}
       borderColor={t.colors.border}
       borderWidth={1}
+      {...(onPress ? {} : layout)}
     >
       {icon && <Icon name={icon} size={t.size.icon.sm} color={t.colors.foreground} accessibilityHidden />}
       <Text value={label} style={t.text.label.style} weight={t.text.label.weight} color={t.colors.foreground} lines={1} />
@@ -31,7 +33,7 @@ export function Chip({ label, icon, selected = false, onPress }: ChipProps): Chi
   );
   if (!onPress) return chip;
   return (
-    <Pressable onPress={onPress} accessibilityRole="button" accessibilityState={{ selected }}>
+    <Pressable onPress={onPress} accessibilityRole="button" accessibilityState={{ selected }} {...layout}>
       {chip}
     </Pressable>
   );

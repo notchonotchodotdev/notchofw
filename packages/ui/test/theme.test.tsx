@@ -5,7 +5,7 @@ import { type FunctionComponent, Stack, Text } from "@notcho/sdk";
 import { describe, expect, it } from "vitest";
 import type { Node } from "../../sdk/src/protocol.ts";
 import type * as Reconciler from "../../sdk/src/reconciler.ts";
-import { createTheme, defaultTheme, type Theme, ThemeProvider, useColorScheme, useTheme } from "../src/index.ts";
+import { Badge, type BadgeProps, createTheme, defaultTheme, type Theme, ThemeProvider, useColorScheme, useTheme } from "../src/index.ts";
 
 // The renderer from the SDK copy this package resolves `@notcho/sdk` to, so hooks and the renderer share its state
 // (under Stryker the package's sandbox and the SDK it resolves are different folders).
@@ -151,5 +151,16 @@ describe("defaultTheme contrast (WCAG AA, 4.5:1)", () => {
         expect(contrast(defaultTheme.colors[token], defaultTheme.colors[background])).toBeGreaterThanOrEqual(4.5);
       });
     }
+  }
+});
+
+describe("Badge text on each tone's fill (WCAG AA, 4.5:1)", () => {
+  for (const tone of ["accent", "info", "success", "warning", "danger"] as const) {
+    it(tone, () => {
+      const badge = render((() => <Badge value={1} tone={tone satisfies BadgeProps["tone"]} />) as FunctionComponent<never>) as Node;
+      const text = badge.children?.[0] as Node;
+      const [color, fill] = [(text.props as { color: string }).color, (badge.props as { background: string }).background];
+      expect(contrast(color, fill)).toBeGreaterThanOrEqual(4.5);
+    });
   }
 });

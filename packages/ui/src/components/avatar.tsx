@@ -1,8 +1,9 @@
 /** @jsxImportSource @notcho/sdk */
 import { type Child, type ComponentProps, Icon, Image, Overlay, Text } from "@notcho/sdk";
+import type { LayoutProps } from "../layout.ts";
 import { useTheme } from "../provider.tsx";
 
-export interface AvatarProps {
+export interface AvatarProps extends LayoutProps {
   /** Who it shows: VoiceOver reads it, and its initials show until the image loads, or if it fails. */
   name: string;
   src?: ComponentProps<"Image">["src"];
@@ -20,7 +21,7 @@ export function initials(name: string): string {
  * A person's picture in a circle. A failed image sends the plugin nothing (§10.5), so the initials are drawn under
  * the image: they show while it loads and stay if it fails.
  */
-export function Avatar({ name, src, size = "md" }: AvatarProps): Child {
+export function Avatar({ name, src, size = "md", ...layout }: AvatarProps): Child {
   const t = useTheme();
   const side = t.size.control[size];
   const mark = initials(name);
@@ -32,6 +33,7 @@ export function Avatar({ name, src, size = "md" }: AvatarProps): Child {
       background={t.colors.surfaceRaised}
       accessibilityRole="image"
       accessibilityValue={name}
+      {...layout}
     >
       {mark ? (
         <Text value={mark} style={t.text.caption.style} weight="semibold" color={t.colors.muted} accessibilityHidden />

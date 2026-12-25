@@ -10,6 +10,7 @@ export { Section, type SectionProps } from "./components/section.tsx";
 export { Skeleton, type SkeletonProps } from "./components/skeleton.tsx";
 export { Spinner, type SpinnerProps } from "./components/spinner.tsx";
 export { Toast, type ToastProps } from "./components/toast.tsx";
+export type { LayoutProps } from "./layout.ts";
 export { ThemeProvider, useTheme } from "./provider.tsx";
 export {
   type ColorName,

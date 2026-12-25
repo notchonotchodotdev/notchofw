@@ -93,6 +93,44 @@ describe("Chip", () => {
   });
 });
 
+describe("layout props (§10.6), passed to each component's root", () => {
+  const layout = { padding: 3, width: 90, height: 40, minWidth: 10, maxWidth: 200, grow: 1 };
+
+  it("lets a card grow to fill its stack", () => {
+    const { tree } = render(() => <Card grow={1} />);
+    expect(props(tree).grow).toBe(1);
+  });
+
+  it("reach the root of every component, over its own", () => {
+    const roots = [
+      render(() => <Badge value={1} {...layout} />),
+      render(() => <Chip label="a" {...layout} />),
+      render(() => <Chip label="a" onPress={() => {}} {...layout} />),
+      render(() => <Card {...layout} />),
+      render(() => <Section title="a" {...layout} />),
+      render(() => <Avatar name="a" {...layout} />),
+      render(() => <Link href="https://notcho.dev" label="a" {...layout} />),
+      render(() => <Spinner label="a" {...layout} />),
+      render(() => <Countdown endsAt={0} {...layout} />),
+      render(() => <InlineAlert title="a" {...layout} />),
+      render(() => <Toast title="a" onDismiss={() => {}} {...layout} />),
+      render(() => <Skeleton {...layout} />),
+    ];
+    for (const { tree, unmount } of roots) {
+      expect(props(tree)).toMatchObject(layout);
+      unmount();
+    }
+  });
+
+  it("are typed: only §10.6's (tsc in bun run check)", () => {
+    // @ts-expect-error not a layout prop
+    const card = <Card spacing={4} />;
+    // @ts-expect-error grow is a number
+    const badge = <Badge value={1} grow="1" />;
+    expect([card, badge]).toHaveLength(2);
+  });
+});
+
 describe("Card and Section", () => {
   it("draws a raised card by default, and an outlined one", () => {
     const raised = render(() => (
@@ -188,6 +226,26 @@ describe("Link", () => {
     expect(props(tree).accessibilityRole).toBe("link");
     expect(props(find(tree, "Text"))).toMatchObject({ value: "Docs", color: t.colors.accent });
     expect(warnings(tree)).toEqual([]);
+  });
+
+  it("has a tap target of at least 24 pt", () => {
+    const inner = find(render(() => <Link href="https://notcho.dev" label="a" />).tree, "Stack");
+    expect(props(inner)).toMatchObject({ height: 24, minWidth: 24, justify: "center" });
+  });
+
+  it("catches a refused open (denied, or outside the gesture window), giving it to onError", async () => {
+    fake.reject("openUrl", "PermissionDeniedError");
+    const errors: unknown[] = [];
+    const link = render(() => <Link href="https://notcho.dev" label="a" onError={(e) => errors.push(e)} />);
+    await link.press(link.tree as Node);
+    expect(errors).toHaveLength(1);
+    expect((errors[0] as Error).name).toBe("PermissionDeniedError");
+  });
+
+  it("without onError, drops a refused open rather than leaving an unhandled rejection", async () => {
+    fake.reject("openUrl", "GestureRequiredError");
+    const link = render(() => <Link href="https://notcho.dev" label="a" />);
+    await expect(link.press(link.tree as Node)).resolves.toBeUndefined();
   });
 
   it("refuses any other URL with a message saying what it takes", () => {
@@ -325,7 +383,7 @@ describe("InlineAlert and Toast", () => {
     expect(props(text).accessibilityRole).toBe("alert");
     expect(texts(text as Node)).toEqual(["Sync failed", "No network"]);
     const button = find(alert.tree, "Button");
-    expect(props(button)).toMatchObject({ label: "Retry", variant: "plain" });
+    expect(props(button)).toMatchObject({ label: "Retry", variant: "plain", height: 24, minWidth: 24 });
     alert.press(button);
     expect(onPress).toHaveBeenCalledOnce();
     expect(warnings(alert.tree)).toEqual([]);
@@ -424,8 +482,8 @@ it("every component at its largest stays far within the §10.2 limits of 2,000 n
     </Section>
   ));
   vi.useRealTimers();
-  // Section 3, Badge 2, Chip 4, Avatar 3, Link 2, Spinner 1, Countdown 3, each alert 6, Skeleton 1; deepest: an alert in the card.
-  expect(nodes(tree as Node)).toHaveLength(31);
+  // Section 3, Badge 2, Chip 4, Avatar 3, Link 3, Spinner 1, Countdown 3, each alert 6, Skeleton 1; deepest: an alert in the card.
+  expect(nodes(tree as Node)).toHaveLength(32);
   expect(depth(tree as Node)).toBe(5);
   expect(warnings(tree)).toEqual([]);
 });

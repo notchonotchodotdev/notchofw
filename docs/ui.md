@@ -2,7 +2,7 @@
 
 `@notcho/ui` holds components built from the [built-in components](components.md), plus the theme and the `variants()` helper they use. You can use the theme and `variants()` in your own components too. The design is in [ADR 0019](adr/0019-component-model.md) and the [specification](../spec.md), §11.9.
 
-The kit's components are below. Each reads the theme, sets the accessibility role and state it needs, and hides its decorative parts from VoiceOver. `notcho add` will copy one into your project so you can edit it.
+The kit's components are below. Each reads the theme, sets the accessibility role and state it needs, and hides its decorative parts from VoiceOver. `notcho add` will copy one into your project so you can edit it. Every component also takes the [layout props](components.md#layout) `padding`, `width`, `height`, `minWidth`, `maxWidth` and `grow`, which go to its outermost node, so `<Card grow={1}>` fills the rest of its stack.
 
 ## Theming
 
@@ -79,7 +79,7 @@ Import them from `@notcho/ui`. `Chip` with `onPress`, `Link` and an alert's acti
 
 ### Badge
 
-A count or a short status in a capsule. A count of 0 or less hides the badge, and a count above 99 shows `99+`. It is 20 pt tall, so it fits a compact slot. `tone` is `danger` (the default), `accent`, `info`, `success` or `warning`.
+A count or a short status in a capsule. A count of 0 or less hides the badge, and a count above 99 shows `99+`. It is 20 pt tall, so it fits a compact slot, and its text is dark, so it reads on every tone. `tone` is `danger` (the default), `accent`, `info`, `success` or `warning`.
 
 ```tsx
 <Badge value={unread} />
@@ -114,7 +114,7 @@ A person's picture in a circle, `sm` or `md` (the default). VoiceOver reads it a
 
 ### Link
 
-Text in the accent colour that opens `href` when pressed. `href` must be an `https://` or `mailto:` URL: any other fails to compile, and one that gets through anyway throws when the link renders. The plugin needs the `openUrl` permission; without it, a press throws `PermissionNotDeclaredError`.
+Text in the accent colour that opens `href` when pressed. `href` must be an `https://` or `mailto:` URL: any other fails to compile, and one that gets through anyway throws when the link renders. The plugin needs the `openUrl` permission; without it, a press throws `PermissionNotDeclaredError`. If the open is refused later (the user denied the permission, or the press fell outside the gesture window), `onError` gets the error; without `onError` nothing happens. Its tap target is at least 24 pt each way.
 
 ```tsx
 <Link href="https://notchonotcho.dev" label="Docs" />;
