@@ -15,6 +15,7 @@ const guides = [
   { text: "Run the app", link: "/docs/developing" },
   { text: "Manifest", link: "/docs/manifest" },
   { text: "Permissions", link: "/docs/permissions" },
+  { text: "Publishing", link: "/docs/publishing" },
 ];
 
 const tagline = "Little apps for the top of your screen.";

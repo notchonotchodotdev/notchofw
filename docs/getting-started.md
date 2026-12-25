@@ -130,7 +130,7 @@ bun run build   # type-checks, bundles to dist/ and validates
 bun run pack    # writes <id>-<version>.notchoplugin
 ```
 
-`notcho build` stops on a type error, a global the sandbox doesn't have, an icon-only button without an `accessibilityLabel`, or an API used without its permission in `notcho.json`. The `.notchoplugin` file is what users install.
+`notcho build` stops on a type error, a global the sandbox doesn't have, an icon-only button without an `accessibilityLabel`, or an API used without its permission in `notcho.json`. The `.notchoplugin` file is what users install. [Publishing](publishing.md) covers sharing it and shipping updates.
 
 ## Something went wrong?
 
@@ -150,4 +150,5 @@ Run `bunx notcho doctor` in the plugin's folder first: it checks Bun, the packag
 - [Components](components.md): every component and its props.
 - [Manifest](manifest.md) and [Permissions](permissions.md).
 - [Presentation](presentation.md): slots, pages, priority and alerts.
+- [Publishing](publishing.md): pack, share and update a plugin.
 - The [specification](../spec.md) has the full design.
