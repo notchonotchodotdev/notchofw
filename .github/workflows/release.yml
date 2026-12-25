@@ -292,7 +292,8 @@ jobs:
           npm install --no-audit --no-fund ../npm/notcho-sdk-"$VERSION".tgz ../npm/notcho-ui-"$VERSION".tgz \
             ../npm/notcho-test-"$VERSION".tgz ../npm/notcho-cli-"$VERSION".tgz ../npm/create-notcho-app-"$VERSION".tgz \
             ../npm/notcho-cli-${{ matrix.package }}-"$VERSION".tgz
-          [ "$(npx --no notcho --version)" = "notcho $VERSION" ]
+          # npx needs `--`, or npm 11 takes `--version` as its own flag.
+          [ "$(npx --no -- notcho --version)" = "notcho $VERSION" ]
           exe=""
           if [ "${{ matrix.package }}" = win32-x64 ]; then exe=.exe; fi
           [ "$("node_modules/@notcho/cli-${{ matrix.package }}/bin/notcho$exe" --version)" = "notcho $VERSION" ]
