@@ -10,11 +10,20 @@ app="$derived/Build/Products/Debug/notcho.app"
 bash "$macos/NotchoCoreFFI/build.sh"
 xcodegen generate --quiet --spec "$macos/project.yml"
 # The debug core is built for this Mac's architecture only.
+# Under a bundle id of its own: the App Sandbox gives the app its container, by bundle id, whatever
+# the home, so this leaves a user's notcho data alone.
+id=dev.notchonotcho.notcho.smoke
 xcodebuild -quiet -project "$macos/notcho.xcodeproj" -scheme notcho -configuration Debug \
-  -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$derived" build
+  -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$derived" build PRODUCT_BUNDLE_IDENTIFIER="$id"
 
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$app/Contents/Info.plist")" == "notcho" ]]
-[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" == "dev.notchonotcho.notcho" ]]
+[[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" == "$id" ]]
+# The App Sandbox, with only the entitlements spec §13.5 lists (and the debugger's, in a debug build).
+entitlements="$(codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -convert json -o - - | tr -d '{}' | tr , '\n' | sort | tr '\n' ' ')"
+[[ "$entitlements" == '"com.apple.security.app-sandbox":true "com.apple.security.files.user-selected.read-only":true "com.apple.security.get-task-allow":true "com.apple.security.network.client":true "com.apple.security.network.server":true ' ]] || {
+  echo "unexpected entitlements: $entitlements"
+  exit 1
+}
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$app/Contents/Info.plist")" == "true" ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDocumentTypes:0:LSItemContentTypes:0' "$app/Contents/Info.plist")" == "dev.notchonotcho.notchoplugin" ]]
 # The Info.plist text from InfoPlist.xcstrings (spec §15.6).
@@ -25,15 +34,16 @@ strings="$app/Contents/Resources/en.lproj/InfoPlist.strings"
 grep -q '"id": *"dev.notcho.examples.focus"' <<<"$(unzip -p "$app/Contents/Resources/Plugins/focus.notchoplugin" notcho.json)"
 
 log="$(mktemp)"
-# A home of its own, which leaves the user's data alone: a first launch past the onboarding, so the
-# app offers the bundled Focus at once.
-home="$(mktemp -d)"
-data="$home/Library/Application Support/dev.notchonotcho.notcho"
+# The smoke app's container, emptied of what an earlier run left: a first launch past the
+# onboarding, so the app offers the bundled Focus at once.
+home="$HOME/Library/Containers/$id/Data"
+data="$home/Library/Application Support/$id"
+rm -rf "$data" "$home/Library/Logs/$id"
 mkdir -p "$data"
 echo '{"onboarded":true}' >"$data/settings.json"
-CFFIXED_USER_HOME="$home" "$app/Contents/MacOS/notcho" >"$log" 2>&1 &
+"$app/Contents/MacOS/notcho" >"$log" 2>&1 &
 pid=$!
-trap 'kill "$pid" 2>/dev/null || true; rm -rf "$log" "$home"' EXIT
+trap 'kill "$pid" 2>/dev/null || true; rm -rf "$log" "$data" "$home/Library/Logs/$id"' EXIT
 for _ in $(seq 300); do
   grep -q '^notcho launched' "$log" && break
   sleep 0.1
@@ -61,7 +71,7 @@ SWIFT
   cat "$log"
   exit 1
 }
-logged="$home/Library/Logs/dev.notchonotcho.notcho/notcho.log"
+logged="$home/Library/Logs/$id/notcho.log"
 if grep -qi 'bundled' "$logged" 2>/dev/null; then
   cat "$logged"
   exit 1
