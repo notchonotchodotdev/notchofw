@@ -184,7 +184,8 @@ impl Peer for Queued {
 }
 
 fn socket(stream: TcpStream, accept: &str, shared: &Shared) -> io::Result<()> {
-    let mut socket = upgrade(stream, accept)?;
+    // Twice the protocol's limit, so a message just over it is read and answered `too-large`.
+    let mut socket = upgrade(stream, accept, 2 * MAX_MESSAGE_BYTES)?;
     let (sender, queued) = mpsc::channel();
     let ticket = shared.link.attach(Box::new(Queued(sender)));
     let ended = talk(&mut socket, &queued, &shared.inbound);
@@ -192,15 +193,19 @@ fn socket(stream: TcpStream, accept: &str, shared: &Shared) -> io::Result<()> {
     ended
 }
 
-/// Answers the upgrade and opens the socket, whose reads time out after `POLL`.
-pub(crate) fn upgrade(mut stream: TcpStream, accept: &str) -> io::Result<WebSocket<TcpStream>> {
+/// Answers the upgrade and opens the socket, whose reads time out after `POLL` and whose messages
+/// are at most `limit` bytes.
+pub(crate) fn upgrade(
+    mut stream: TcpStream,
+    accept: &str,
+    limit: usize,
+) -> io::Result<WebSocket<TcpStream>> {
     let head = format!(
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
     );
     stream.write_all(head.as_bytes())?;
     stream.set_read_timeout(Some(POLL))?;
-    // Twice the protocol's limit, so a message just over it is read and answered `too-large`.
-    let limit = Some(2 * MAX_MESSAGE_BYTES);
+    let limit = Some(limit);
     let config = WebSocketConfig::default()
         .max_message_size(limit)
         .max_frame_size(limit);

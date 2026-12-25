@@ -14,7 +14,10 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use notcho_devserver::developer::{App, Dev, FILE, Listener, MAX_CONNECTIONS, Report, dev_load};
-use notcho_protocol::wire::{LogLevel, PluginError, PluginLoaded, PluginLog, PluginUnloaded};
+use notcho_protocol::wire::{
+    LogLevel, MAX_DEV_LOAD_BYTES, MAX_MESSAGE_BYTES, PluginError, PluginLoaded, PluginLog,
+    PluginUnloaded,
+};
 use serde_json::{Value as Json, json};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::protocol::frame::coding::CloseCode;
@@ -347,17 +350,29 @@ fn closing_a_session_unloads_only_the_plugins_it_loaded_last() {
 fn a_developer_socket_over_the_frame_limit_is_closed_with_a_reason() {
     let running = start();
     let mut socket = running.connect();
-    let huge = "x".repeat(2 * 4 * 1024 * 1024 + 1);
+    let huge = "x".repeat(MAX_DEV_LOAD_BYTES + MAX_MESSAGE_BYTES + 1);
     socket.send(Message::text(huge)).unwrap();
     assert_eq!(closed(&mut socket), "message too large");
     assert!(running.next().starts_with("ended "));
 }
 
 #[test]
-fn a_load_over_4_mb_but_under_the_frame_limit_is_answered_with_its_request_id() {
+fn a_load_over_4_mb_carrying_images_goes_in() {
     let running = start();
     let mut socket = running.connect();
     let big = "x".repeat(5 * 1024 * 1024);
+    socket.send(load("9", "com.example.hello", &big)).unwrap();
+    let session = asked(&running);
+    running.listener.answer(&session, "com.example.hello", true);
+    assert!(running.next().starts_with("load xxx"));
+    assert_eq!(read(&mut socket)["id"], "9");
+}
+
+#[test]
+fn a_load_over_its_cap_but_under_the_frame_limit_is_answered_with_its_request_id() {
+    let running = start();
+    let mut socket = running.connect();
+    let big = "x".repeat(MAX_DEV_LOAD_BYTES);
     socket.send(load("9", "com.example.hello", &big)).unwrap();
     let answer = read(&mut socket);
     assert_eq!(answer["payload"]["code"], "too-large");

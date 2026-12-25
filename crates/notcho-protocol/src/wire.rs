@@ -16,6 +16,10 @@ pub const PROTOCOL_VERSIONS: &[u32] = &[1];
 /// Largest message accepted, in bytes.
 pub const MAX_MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 
+/// The most bytes of JSON a `dev.load` may be: a package unpacks to at most 50 MiB (§12.1), its
+/// images a third larger in base64, and the rest is room for the JSON around them.
+pub const MAX_DEV_LOAD_BYTES: usize = 72 * 1024 * 1024;
+
 /// What went wrong with a message; `closes_connection` says whether the connection survives it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WireError {
@@ -24,7 +28,11 @@ pub enum WireError {
         theirs: Vec<u32>,
     },
     Malformed(String),
-    TooLarge(usize),
+    /// A message of `bytes`, over the `limit` its type may be.
+    TooLarge {
+        bytes: usize,
+        limit: usize,
+    },
     UnsupportedVersion(u64),
     /// A request type sent without an `id`.
     MissingId(String),
@@ -50,7 +58,7 @@ impl WireError {
         match self {
             Self::NoCommonVersion { .. } => "no-common-version",
             Self::Malformed(_) => "malformed",
-            Self::TooLarge(_) => "too-large",
+            Self::TooLarge { .. } => "too-large",
             Self::UnsupportedVersion(_) => "unsupported-version",
             Self::MissingId(_) => "missing-id",
             Self::InvalidPayload(_) => "invalid-payload",
@@ -77,9 +85,9 @@ impl fmt::Display for WireError {
                 "no common protocol version: we speak {ours:?}, the other side {theirs:?}"
             ),
             Self::Malformed(why) => write!(f, "malformed message: {why}"),
-            Self::TooLarge(bytes) => write!(
+            Self::TooLarge { bytes, limit } => write!(
                 f,
-                "message of {bytes} bytes is over the {MAX_MESSAGE_BYTES} bytes allowed"
+                "message of {bytes} bytes is over the {limit} bytes allowed"
             ),
             Self::UnsupportedVersion(v) => write!(f, "envelope version {v} is not supported"),
             Self::MissingId(kind) => write!(f, "a `{kind}` request needs an `id`"),
@@ -205,8 +213,10 @@ pub enum Incoming {
 
 impl Envelope {
     pub fn parse(text: &str) -> Result<Incoming, WireError> {
-        if text.len() > MAX_MESSAGE_BYTES {
-            return Err(WireError::TooLarge(text.len()));
+        let limit = limit(text);
+        if text.len() > limit {
+            let bytes = text.len();
+            return Err(WireError::TooLarge { bytes, limit });
         }
         let value: Value =
             serde_json::from_str(text).map_err(|e| WireError::Malformed(e.to_string()))?;
@@ -244,6 +254,26 @@ impl Envelope {
             kind,
             payload: fields.remove("payload").unwrap_or(Value::Null),
         }))
+    }
+}
+
+/// The most bytes `text` may be: [`MAX_DEV_LOAD_BYTES`] for a `dev.load`, else
+/// [`MAX_MESSAGE_BYTES`]. Only a message over the latter has its `type` read, skipping its other
+/// values.
+fn limit(text: &str) -> usize {
+    #[derive(Deserialize)]
+    struct Kind {
+        #[serde(rename = "type")]
+        kind: Option<String>,
+    }
+    let dev_load = || {
+        let kind = serde_json::from_str::<Kind>(text).ok().and_then(|k| k.kind);
+        kind.as_deref() == Some("dev.load")
+    };
+    if text.len() > MAX_MESSAGE_BYTES && dev_load() {
+        MAX_DEV_LOAD_BYTES
+    } else {
+        MAX_MESSAGE_BYTES
     }
 }
 

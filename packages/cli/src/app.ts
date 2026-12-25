@@ -12,8 +12,8 @@ const BUSY =
   "notcho.app has too many developer sessions open (8 at most): quit another notcho dev --app, or disconnect one in Settings → Developer";
 /** How long a load may wait for its answer: the session's first waits for the user to allow it (§13.4), unlike §14.2's 5 s. */
 export const ANSWER_MS = 5 * 60_000;
-/** The most bytes of JSON a message to the app may be (§14.2); checked before sending, so the user hears the size rather than the app's `too-large`. */
-export const MAX_MESSAGE_BYTES = 4 * 1024 * 1024;
+/** The most bytes of JSON a `dev.load` to the app may be (§14.2: room for a package's 50 MiB, its images in base64); checked before sending, so the user hears the size rather than the app's `too-large`. */
+export const MAX_MESSAGE_BYTES = 72 * 1024 * 1024;
 
 /** The app's connection file, if it has written one. */
 export function developerFile(ports: Ports): string | undefined {

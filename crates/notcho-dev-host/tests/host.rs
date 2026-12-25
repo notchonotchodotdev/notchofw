@@ -661,6 +661,29 @@ fn a_loads_package_images_reach_the_tab() {
 }
 
 #[test]
+fn a_load_over_4_mb_of_images_is_taken() {
+    let Started {
+        host,
+        answers,
+        engine,
+        ..
+    } = start();
+    // 6 MiB of base64: 4.5 MiB of image bytes, over §14.2's 4 MB for other messages.
+    let big = "AAAA".repeat(6 * 1024 * 1024 / 4);
+    serve(
+        host,
+        load_with_assets("1", &json!({ "assets/big.png": big })),
+    );
+    let answers = answers.lock().unwrap();
+    assert_eq!(
+        answers[0]["type"], "dev.load",
+        "{:?}",
+        answers[0]["payload"]
+    );
+    assert_eq!(loads(&engine).len(), 1);
+}
+
+#[test]
 fn assets_that_are_not_base64_or_a_package_cant_hold_are_refused() {
     let Started {
         host,

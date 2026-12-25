@@ -20,9 +20,9 @@ use std::time::Duration;
 
 use notcho_core::installer::{Code, parse_for_host};
 use notcho_protocol::wire::{
-    DevLoad, Envelope, Hello, Incoming, MAX_MESSAGE_BYTES, MessageType, PROTOCOL_VERSIONS,
-    PluginError, PluginLoaded, PluginLog, PluginUnloaded, WireError, negotiate, request_id,
-    unserved,
+    DevLoad, Envelope, Hello, Incoming, MAX_DEV_LOAD_BYTES, MAX_MESSAGE_BYTES, MessageType,
+    PROTOCOL_VERSIONS, PluginError, PluginLoaded, PluginLog, PluginUnloaded, WireError, negotiate,
+    request_id, unserved,
 };
 use serde_json::{Value as Json, json};
 use tungstenite::{Message, WebSocket};
@@ -43,6 +43,10 @@ pub const MAX_CONNECTIONS: usize = 8;
 /// How long the accept thread waits for the head of a connection past `MAX_CONNECTIONS` before
 /// answering it 503: a client sends it at once, and nothing else is accepted meanwhile.
 const BUSY_HEAD: Duration = Duration::from_millis(250);
+
+/// The most bytes a developer socket reads as one message: a `dev.load` at its cap and then some,
+/// so one just over it is read and answered `too-large`.
+const FRAME_LIMIT: usize = MAX_DEV_LOAD_BYTES + MAX_MESSAGE_BYTES;
 
 /// How long a socket closed for an oversized message is read and dropped for, so the peer gets the
 /// close frame rather than a reset.
@@ -313,7 +317,7 @@ fn serve(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
         Ok(accept) => accept,
         Err(refusal) => return respond(&mut stream, refusal.status(), "text/plain", &[]),
     };
-    let socket = upgrade(stream, &accept)?;
+    let socket = upgrade(stream, &accept, FRAME_LIMIT)?;
     let id = SESSIONS.fetch_add(1, Ordering::SeqCst).to_string();
     let (sender, control) = mpsc::channel();
     let sessions = || {
@@ -475,7 +479,7 @@ impl Session<'_> {
         self.close("message too large")?;
         let stream = self.socket.get_mut();
         stream.set_read_timeout(Some(DRAIN))?;
-        let most = 2 * MAX_MESSAGE_BYTES as u64;
+        let most = FRAME_LIMIT as u64;
         io::copy(&mut stream.take(most), &mut io::sink()).map(drop)
     }
 }

@@ -575,12 +575,12 @@ fn a_wire_error_becomes_an_error_payload() {
             "requestId": "r1",
         })
     );
-    let p = WireError::TooLarge(5).payload(None);
+    let p = WireError::TooLarge { bytes: 5, limit: 4 }.payload(None);
     assert_eq!(
         p,
         ErrorPayload {
             code: "too-large".into(),
-            message: WireError::TooLarge(5).to_string(),
+            message: WireError::TooLarge { bytes: 5, limit: 4 }.to_string(),
             request_id: None,
         }
     );

@@ -433,6 +433,13 @@ fn images_that_break_the_package_rules_refuse_the_load() {
 }
 
 #[test]
+fn a_load_over_4_mb_is_taken() {
+    let bundle = format!("{COUNTER}\n// {}", "x".repeat(5 * 1024 * 1024));
+    let ran = run(&[load("a", "dev.notcho.counter", &bundle)]);
+    assert_eq!(ran.types(), ["plugin.loaded", "render.frame", "dev.load"]);
+}
+
+#[test]
 fn a_ui_event_runs_its_handler_and_answers_once_the_plugin_has_settled() {
     let ran = run(&[
         load("a", "dev.notcho.counter", COUNTER),

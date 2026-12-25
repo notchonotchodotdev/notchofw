@@ -2,7 +2,8 @@
 //! request ids.
 
 use notcho_protocol::wire::{
-    Envelope, Incoming, MAX_MESSAGE_BYTES, MessageType, WireError, negotiate, request_id, unserved,
+    Envelope, Incoming, MAX_DEV_LOAD_BYTES, MAX_MESSAGE_BYTES, MessageType, WireError, negotiate,
+    request_id, unserved,
 };
 use serde_json::json;
 
@@ -173,10 +174,62 @@ fn a_message_over_4_mb_is_rejected_without_closing() {
     let exact = format!("{base}{}", " ".repeat(MAX_MESSAGE_BYTES - base.len()));
     assert!(parse(&exact).is_ok());
     let e = parse(&format!("{exact} ")).unwrap_err();
-    assert_eq!(e, WireError::TooLarge(MAX_MESSAGE_BYTES + 1));
+    assert_eq!(
+        e,
+        WireError::TooLarge {
+            bytes: MAX_MESSAGE_BYTES + 1,
+            limit: MAX_MESSAGE_BYTES
+        }
+    );
     assert!(!e.closes_connection());
     assert_eq!(e.code(), "too-large");
     assert!(e.to_string().contains("4194305"), "{e}");
+    assert!(e.to_string().contains("4194304 bytes allowed"), "{e}");
+    let text = "x".repeat(MAX_MESSAGE_BYTES + 1);
+    assert!(
+        matches!(parse(&text), Err(WireError::TooLarge { .. })),
+        "too large before it is malformed"
+    );
+}
+
+/// A `dev.load` of `len` bytes.
+fn dev_load_of(len: usize) -> String {
+    let base = json!({ "v": 1, "id": "1", "type": "dev.load", "payload": { "bundle": "" } });
+    let base = base.to_string();
+    let bundle = "x".repeat(len - base.len());
+    base.replace(r#""bundle":"""#, &format!(r#""bundle":"{bundle}""#))
+}
+
+#[test]
+fn a_dev_load_may_carry_a_package_s_images_up_to_its_own_cap() {
+    // 50 MiB of package (§12.1) in base64, and room for the JSON around it.
+    assert_eq!(MAX_DEV_LOAD_BYTES, 72 * 1024 * 1024);
+    let exact = dev_load_of(MAX_DEV_LOAD_BYTES);
+    assert_eq!(exact.len(), MAX_DEV_LOAD_BYTES);
+    assert!(matches!(parse(&exact), Ok(Incoming::Message(e)) if e.kind == MessageType::DevLoad));
+    let e = parse(&dev_load_of(MAX_DEV_LOAD_BYTES + 1)).unwrap_err();
+    assert_eq!(
+        e,
+        WireError::TooLarge {
+            bytes: MAX_DEV_LOAD_BYTES + 1,
+            limit: MAX_DEV_LOAD_BYTES
+        }
+    );
+    assert!(e.to_string().contains("75497472 bytes allowed"), "{e}");
+}
+
+#[test]
+fn only_a_dev_load_gets_the_larger_cap() {
+    let load = dev_load_of(MAX_MESSAGE_BYTES + 1);
+    let other = load.replace(r#""type":"dev.load""#, r#""type":"host.event""#);
+    assert!(parse(&load).is_ok());
+    assert_eq!(
+        parse(&other).unwrap_err(),
+        WireError::TooLarge {
+            bytes: other.len(),
+            limit: MAX_MESSAGE_BYTES
+        }
+    );
 }
 
 #[test]

@@ -148,7 +148,7 @@ describe("notcho dev --app's link to notcho.app (spec §13.4)", () => {
 
   it("doesn't send a load over the app's message limit, and says how big it is", async () => {
     const { link, socket, fake } = await linked();
-    expect(MAX_MESSAGE_BYTES).toBe(4 * 1024 * 1024);
+    expect(MAX_MESSAGE_BYTES).toBe(72 * 1024 * 1024);
     const envelope = (bundle: string) =>
       JSON.stringify({ v: 1, id: "1", type: "dev.load", payload: { manifest: { id: "com.example.big" }, bundle } });
     // Exactly at the limit is sent; one byte more (a two-byte character for a one-byte one) isn't.
