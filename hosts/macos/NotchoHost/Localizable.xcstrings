@@ -131,12 +131,32 @@
         }
       }
     },
+    "Focus, a Pomodoro timer, is installed and turned on. Turn plugins on or off, or install more, from the notcho menu in the menu bar." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Focus, a Pomodoro timer, is installed and turned on. Turn plugins on or off, or install more, from the notcho menu in the menu bar."
+          }
+        }
+      }
+    },
     "General" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "General"
+          }
+        }
+      }
+    },
+    "Got it" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Got it"
           }
         }
       }
@@ -251,6 +271,16 @@
         }
       }
     },
+    "notcho puts small plugins in your Mac's notch. Hover over the notch, or press the hotkey, to open it." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "notcho puts small plugins in your Mac's notch. Hover over the notch, or press the hotkey, to open it."
+          }
+        }
+      }
+    },
     "notcho Settings" : {
       "localizations" : {
         "en" : {
@@ -337,6 +367,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "`notcho dev --app` wants to side-load it into notcho. It gets the storage and permissions of its id."
+          }
+        }
+      }
+    },
+    "Welcome to notcho" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Welcome to notcho"
           }
         }
       }

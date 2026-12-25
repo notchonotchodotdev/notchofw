@@ -102,6 +102,8 @@ pub struct UserSettings {
     pub appearance: NotchAppearance,
     /// Off at every start (spec §13.4), so it is never stored.
     pub developer_connection: bool,
+    /// Whether the user has seen the onboarding (spec §15.6): it shows while this is off.
+    pub onboarded: bool,
 }
 
 impl Default for UserSettings {
@@ -118,6 +120,7 @@ impl Default for UserSettings {
             priority_order: Vec::new(),
             appearance: NotchAppearance::default(),
             developer_connection: false,
+            onboarded: false,
         }
     }
 }
@@ -135,6 +138,7 @@ impl UserSettings {
             "priorityOrder": self.priority_order,
             "appearance": self.appearance,
             "developerConnection": self.developer_connection,
+            "onboarded": self.onboarded,
         })
     }
 
@@ -154,6 +158,7 @@ impl UserSettings {
             Setting::PriorityOrder(v) => replace(&mut self.priority_order, v),
             Setting::Appearance(v) => replace(&mut self.appearance, v),
             Setting::DeveloperConnection(v) => replace(&mut self.developer_connection, v),
+            Setting::Onboarded(v) => replace(&mut self.onboarded, v),
         }
     }
 }
@@ -169,10 +174,11 @@ pub enum Setting {
     PriorityOrder(Vec<String>),
     Appearance(NotchAppearance),
     DeveloperConnection(bool),
+    Onboarded(bool),
 }
 
 /// The keys of the stored settings, in the document.
-const STORED: [&str; 7] = [
+const STORED: [&str; 8] = [
     "display",
     "hotkey",
     "compactWidth",
@@ -180,6 +186,7 @@ const STORED: [&str; 7] = [
     "hideFromSharing",
     "priorityOrder",
     "appearance",
+    "onboarded",
 ];
 
 /// Where earlier builds stored the enabled plugins, which the registry owns now.
@@ -196,6 +203,7 @@ impl Setting {
             Self::HideFromSharing(_) => "hideFromSharing",
             Self::PriorityOrder(_) => "priorityOrder",
             Self::Appearance(_) => "appearance",
+            Self::Onboarded(_) => "onboarded",
             Self::DeveloperConnection(_) => return None,
         })
     }
@@ -224,7 +232,8 @@ impl Setting {
             Self::CompactWidth(width) => json!(width),
             Self::HideInFullScreen(on)
             | Self::HideFromSharing(on)
-            | Self::DeveloperConnection(on) => {
+            | Self::DeveloperConnection(on)
+            | Self::Onboarded(on) => {
                 json!(on)
             }
             Self::PriorityOrder(ids) => json!(ids),
@@ -248,6 +257,7 @@ impl Setting {
             "developerConnection" => {
                 Self::DeveloperConnection(value.as_bool().ok_or("not a boolean")?)
             }
+            "onboarded" => Self::Onboarded(value.as_bool().ok_or("not a boolean")?),
             _ => return Err(format!("no setting is called {key:?}")),
         };
         setting.check()?;

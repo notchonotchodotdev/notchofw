@@ -15,6 +15,8 @@ public struct HostSettings: Sendable, Equatable {
     public let hidesInFullScreen: Bool
     /// The `developerConnection` setting (spec §13.4): off when missing.
     public let developerConnection: Bool
+    /// The `onboarded` setting (spec §15.6): off when missing, so the onboarding shows.
+    public let onboarded: Bool
 
     /// `nil` for text that isn't a settings object, or holds either setting malformed.
     public init?(json: String) {
@@ -25,6 +27,7 @@ public struct HostSettings: Sendable, Equatable {
         display = wire.display ?? .builtIn
         compactWidth = wire.compactWidth ?? 120
         hidesInFullScreen = wire.hideInFullScreen ?? true
+        onboarded = wire.onboarded ?? false
     }
 
     /// Every setting at its default, until the core reports them.
@@ -37,6 +40,7 @@ public struct HostSettings: Sendable, Equatable {
         let display: DisplayChoice?
         let compactWidth: Double?
         let hideInFullScreen: Bool?
+        let onboarded: Bool?
     }
 }
 

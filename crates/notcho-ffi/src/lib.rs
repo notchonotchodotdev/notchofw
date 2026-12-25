@@ -29,6 +29,7 @@ use notcho_core::clock::SystemClock;
 use notcho_core::driver::Driver;
 use notcho_core::host::{HostCall, HostNotice};
 use notcho_core::installer::{Code, parse_for_host};
+use notcho_core::kv::FileKvStore;
 use notcho_core::log::{self, FileLogger, Logger, Record};
 use notcho_core::package::MAX_COMPRESSED;
 use notcho_core::scheduler::Scheduler;
@@ -198,6 +199,8 @@ pub struct Core(
     Arc<dyn SettingsObserver>,
     /// The host version, which side-loads read their manifest against.
     String,
+    /// `bundled.json`: the version of each bundled plugin last offered (spec §15.6).
+    Arc<FileKvStore>,
 );
 
 #[uniffi::export]
@@ -229,8 +232,9 @@ impl Core {
         };
         let logger = Arc::new(ports::Log(logger));
         let version = setup.host_version.clone();
+        let offered = Arc::new(FileKvStore::new(setup.data.join("bundled.json")));
         let core = root::start(setup, host, logger, network, settings.clone(), plugins);
-        Ok(Arc::new(Self(core, settings, version)))
+        Ok(Arc::new(Self(core, settings, version, offered)))
     }
 
     /// Queues a host event, protocol JSON of a `host.event` payload, and returns at once. An
@@ -259,6 +263,18 @@ impl Core {
                 .err()
                 .map_or_else(Vec::new, |e| failed(None, &format!("not installed: {e}")))
         })
+    }
+
+    /// Installs the `.notchoplugin` at `path`, which the app bundles, without asking, the first
+    /// time the app offers its version, and updates one installed from an earlier version; one the
+    /// user uninstalled is never installed again (spec §15.6). A package the core can't install is
+    /// logged. The file is read here, as `install` reads it.
+    pub fn install_bundled(&self, path: String) -> Result<(), CoreError> {
+        let package = read_package_file(&path).map_err(|message| CoreError::InvalidCommand {
+            message: format!("{path}: {message}"),
+        })?;
+        let offered = Arc::clone(&self.3);
+        self.command(move |driver, timers| driver.install_bundled(&package, &*offered, timers))
     }
 
     /// Uninstalls `plugin`: it stops, then its folder is deleted (spec §12.4).

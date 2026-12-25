@@ -25,14 +25,26 @@ strings="$app/Contents/Resources/en.lproj/InfoPlist.strings"
 grep -q '"id": *"dev.notcho.examples.focus"' <<<"$(unzip -p "$app/Contents/Resources/Plugins/focus.notchoplugin" notcho.json)"
 
 log="$(mktemp)"
-"$app/Contents/MacOS/notcho" >"$log" 2>&1 &
+# A home of its own: a first launch, which leaves the user's data alone.
+home="$(mktemp -d)"
+CFFIXED_USER_HOME="$home" "$app/Contents/MacOS/notcho" >"$log" 2>&1 &
 pid=$!
-trap 'kill "$pid" 2>/dev/null || true; rm -f "$log"' EXIT
+trap 'kill "$pid" 2>/dev/null || true; rm -rf "$log" "$home"' EXIT
 for _ in $(seq 300); do
   grep -q '^notcho launched' "$log" && break
   sleep 0.1
 done
 grep '^notcho launched' "$log" || {
+  cat "$log"
+  exit 1
+}
+# The core installed the bundled Focus at first launch: its own reader accepted the package.
+focus="$home/Library/Application Support/dev.notchonotcho.notcho/plugins/dev.notcho.examples.focus"
+for _ in $(seq 100); do
+  [[ -d "$focus" ]] && break
+  sleep 0.1
+done
+[[ -d "$focus" ]] || {
   cat "$log"
   exit 1
 }

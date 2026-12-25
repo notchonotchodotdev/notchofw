@@ -601,6 +601,62 @@ fn an_install_that_fails_is_an_error_notice() {
     );
 }
 
+/// Waits until the core has run every command queued before: a change of setting it reports.
+fn synced(core: &Core, host: &Fake, value: u32) {
+    core.set_setting("compactWidth".to_owned(), value.to_string())
+        .unwrap();
+    host.wait_for("the commands before", |_| {
+        reported_settings(host)
+            .last()
+            .is_some_and(|s| s["compactWidth"] == json!(f64::from(value)))
+    });
+}
+
+#[test]
+fn a_bundled_package_is_installed_enabled_and_granted_once_and_never_after_an_uninstall() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    core.send(displays_changed()).unwrap();
+    let package = package_file(dir.path());
+    core.install_bundled(package.clone()).unwrap();
+    host.wait_for("the plugin installed", |_| {
+        reported_plugins(&host).last().is_some_and(|plugins| {
+            plugins[0]["id"] == json!("com.example.packaged")
+                && plugins[0]["enabled"] == json!(true)
+                && plugins[0]["granted"] == json!(["storage"])
+        })
+    });
+    assert!(!host.calls().iter().any(|c| c.starts_with("prompt ")));
+    core.uninstall("com.example.packaged".to_owned()).unwrap();
+    host.wait_for("the plugin uninstalled", |_| {
+        reported_plugins(&host).last() == Some(&json!([]))
+    });
+    // The next launch.
+    drop(core);
+    let (core, host) = started(dir.path());
+    core.send(displays_changed()).unwrap();
+    core.install_bundled(package).unwrap();
+    synced(&core, &host, 60);
+    assert!(
+        !dir.path()
+            .join("plugins")
+            .join("com.example.packaged")
+            .exists()
+    );
+}
+
+#[test]
+fn a_bundled_package_that_cannot_be_opened_is_refused_at_once() {
+    let dir = TempDir::new().unwrap();
+    let (core, _) = started(dir.path());
+    let missing = dir.path().join("missing.notchoplugin");
+    let refused = core.install_bundled(missing.to_string_lossy().into_owned());
+    assert!(
+        matches!(refused, Err(CoreError::InvalidCommand { .. })),
+        "{refused:?}"
+    );
+}
+
 #[test]
 fn an_uninstall_stops_the_plugin_and_deletes_it() {
     let dir = TempDir::new().unwrap();

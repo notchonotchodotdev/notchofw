@@ -117,6 +117,7 @@ fn an_empty_document_is_all_defaults() {
             priority_order: vec![],
             appearance: NotchAppearance::default(),
             developer_connection: false,
+            onboarded: false,
         }
     );
     assert_eq!(UserSettings::default(), *service.current());
@@ -135,6 +136,7 @@ fn stored_values_of_every_kind_load() {
             "hideFromSharing": true,
             "priorityOrder": ["com.example.b", "com.example.a"],
             "appearance": { "position": "left", "offset": { "x": 12 } },
+            "onboarded": true,
         }))
     });
     assert_eq!(
@@ -148,6 +150,7 @@ fn stored_values_of_every_kind_load() {
             priority_order: ids(&["com.example.b", "com.example.a"]),
             appearance: appearance(json!({ "position": "left", "offset": { "x": 12 } })),
             developer_connection: false,
+            onboarded: true,
         }
     );
     assert!(notices(&host).is_empty());
@@ -202,6 +205,7 @@ fn every_stored_setting_of_the_wrong_type_or_out_of_range_falls_back_with_a_warn
         ("priorityOrder", json!(["a", "a"])),
         ("appearance", json!("dark")),
         ("appearance", json!({ "position": "middle" })),
+        ("onboarded", json!("yes")),
     ];
     for (field, value) in bad {
         let (settings, notices) = load_field(field, value.clone());
@@ -253,6 +257,7 @@ fn every_setting_is_saved_in_its_stored_form() {
         Setting::PriorityOrder(ids(&["com.example.b", "com.example.a"])),
         Setting::Appearance(appearance(json!({ "background": "#112233" }))),
         Setting::Display(DisplayChoice::Main),
+        Setting::Onboarded(true),
     ];
     for change in changes {
         assert_eq!(service.set(change.clone()), Ok(Some(change)));
@@ -266,6 +271,7 @@ fn every_setting_is_saved_in_its_stored_form() {
             "priorityOrder": ["com.example.b", "com.example.a"],
             "appearance": { "background": "#112233" },
             "display": "main",
+            "onboarded": true,
         })
     );
 }
@@ -291,6 +297,7 @@ fn saved_settings_load_back_the_same() {
         )))
         .unwrap();
     service.set(Setting::HideInFullScreen(false)).unwrap();
+    service.set(Setting::Onboarded(true)).unwrap();
     SAVED.with(|s| *s.borrow_mut() = repo.saved().last().unwrap().clone());
     let (reloaded, _, host) = start(|| {
         Ok(Loaded {
@@ -533,6 +540,7 @@ fn every_setting_parses_from_its_key_and_json() {
             json!(true),
             Setting::DeveloperConnection(true),
         ),
+        ("onboarded", json!(true), Setting::Onboarded(true)),
     ];
     for (key, value, setting) in parsed {
         assert_eq!(Setting::parse(key, &value), Ok(setting), "{key}");
@@ -553,6 +561,7 @@ fn an_unknown_key_or_a_wrong_or_out_of_range_value_is_refused() {
         ("priorityOrder", json!([1])),
         ("appearance", json!(7)),
         ("developerConnection", json!("on")),
+        ("onboarded", json!(0)),
     ] {
         let refused = Setting::parse(key, &value);
         assert!(refused.is_err(), "{key} {value}: {refused:?}");
@@ -574,6 +583,7 @@ fn every_setting_is_reported_as_the_json_it_parses_from() {
         priority_order: ids(&["b", "a"]),
         appearance: appearance(json!({ "position": "left" })),
         developer_connection: true,
+        onboarded: true,
     };
     let reported = settings.to_json();
     assert_eq!(
@@ -587,6 +597,7 @@ fn every_setting_is_reported_as_the_json_it_parses_from() {
             "priorityOrder": ["b", "a"],
             "appearance": { "position": "left" },
             "developerConnection": true,
+            "onboarded": true,
         })
     );
     let (mut service, _, _) = start(empty);
