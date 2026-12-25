@@ -24,6 +24,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var menu: StatusMenu?
     private var settingsWindow: SettingsWindow?
     private var developerLink: DeveloperLink?
+    private var onboarding: Onboarding?
     /// `~/Library/Logs/<bundle id>` (in the app container under the App Sandbox), where the
     /// rotating log file goes (spec §14.1).
     private static let logsFolder = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
@@ -107,6 +108,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             plugins: PluginsPort(log: log, model: plugins))
         link.connect(core)
         makeShell(core: core, data: data, settings: settings, plugins: plugins, hotkeys: hotkeys)
+        installBundled(core, log: log)
         observeAppearance { link.send($0) }
         let system = SystemMonitor(readings: SystemReader(), ownPID: getpid()) { link.send($0) }
         observeSystem(system, panels: panels, mouse: mouse)
@@ -143,13 +145,31 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             run: run,
             open: { [packages] in packages.open($0) },
             openSettings: { window.show() }, plugins: plugins)
+        let welcome = OnboardingWindow()
+        let onboarding = Onboarding(show: { [weak self] in welcome.show { self?.onboarding?.gotIt() } }, run: run)
+        self.onboarding = onboarding
         settings.reported = { [weak menu] in
             menu?.settings = $0
             general.settings = $0
             developer.connectionReported($0.developerConnection)
+            onboarding.reported($0)
         }
         (self.menu, settingsWindow) = (menu, window)
         packages.install = { try core.install(path: $0) }
+    }
+
+    /// Hands the core the Focus the app bundles (spec §15.6), which installs it unless the user had
+    /// it before; a package that is missing or can't be read is logged, and the app goes on without it.
+    private func installBundled(_ core: Core, log: SystemLog) {
+        // not localized: a resource name
+        guard let focus = Bundle.main.url(forResource: "focus", withExtension: "notchoplugin", subdirectory: "Plugins") else {
+            log.log(level: .error, plugin: nil, message: "the bundled Focus is missing")  // not localized: a log line
+            return
+        }
+        do { try core.installBundled(path: focus.path) } catch {
+            // not localized: a log line
+            log.log(level: .error, plugin: nil, message: "the bundled Focus wasn't installed: \(userMessage(error))")
+        }
     }
 
     /// A `.notchoplugin` double-clicked in the Finder (the app owns the file type, project.yml).

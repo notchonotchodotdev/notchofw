@@ -16,7 +16,7 @@ use std::time::Duration;
 use notcho_protocol::bridge::{LoadInfo, Platform, PluginIdentity};
 use notcho_protocol::event::RequestId;
 use notcho_protocol::geometry::DisplayInfo;
-use notcho_protocol::manifest::Manifest;
+use notcho_protocol::manifest::{Manifest, Version};
 use notcho_protocol::permission::{Permission, PermissionDecision};
 use notcho_protocol::state::PublicState;
 use notcho_protocol::tree::Mode;
@@ -249,6 +249,28 @@ impl Manager {
             .install(file, permissions, &uninstalling, now)?;
         self.arm_prompt_timer(now, timers);
         Ok(())
+    }
+
+    /// Installs the package in `file` without asking, as [`Installer::approve`] answers, and
+    /// completes it as [`Self::decide`] does: for the plugins the app bundles (spec §15.6).
+    pub fn install_bundled(
+        &mut self,
+        file: &mut dyn Read,
+        permissions: &mut Permissions,
+        now: Duration,
+        timers: &dyn Scheduler,
+    ) -> Result<(Installed, Vec<Effect>), ManagerError> {
+        let uninstaller = &self.uninstaller;
+        let uninstalling = |plugin: &str| uninstaller.is_uninstalling(plugin);
+        let decision = self
+            .installer
+            .approve(file, permissions, &uninstalling, now)?;
+        self.decide(decision, permissions, now, timers)
+    }
+
+    /// The version of `plugin`'s installed code, if it is installed and can be read.
+    pub fn installed_version(&self, plugin: &str) -> Option<&Version> {
+        self.installed.get(plugin).map(Manifest::version)
     }
 
     /// Arms a timer for the earliest prompt deadline unless one is armed. Prompts all wait as

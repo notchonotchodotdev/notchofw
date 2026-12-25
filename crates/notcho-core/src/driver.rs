@@ -12,17 +12,21 @@ use std::sync::Arc;
 use notcho_protocol::event::{HostEvent, Key, SystemEvent};
 use notcho_protocol::frame::{Animation, StateFrame, VisiblePlugins};
 use notcho_protocol::geometry::{DisplayId, DisplayInfo};
+use notcho_protocol::manifest::{Manifest, Version};
 use notcho_protocol::permission::Permission;
 use notcho_protocol::state::{NotchState, PublicState};
 use serde_json::{Value as Json, json};
 
 use crate::actor::{Input, Logic};
+use crate::bundled;
 use crate::clock::Clock;
 use crate::host::HostCall;
 use crate::installer::{Code, InstallError};
+use crate::kv::KvStore;
 use crate::lifecycle::Effect;
 use crate::log::{Level, Logger, Record};
 use crate::manager::{InstalledPlugin, Manager, ManagerError, SideLoadError};
+use crate::package::read_package_file;
 use crate::permissions::Permissions;
 use crate::presentation::{self, Lifecycle as Call, Sequence, Stage, Staged, Visible};
 use crate::registry::RegistryError;
@@ -336,6 +340,64 @@ impl Driver {
     ) -> Result<(), InstallError> {
         let now = self.clock.monotonic();
         self.manager.install(file, &self.permissions, now, timers)
+    }
+
+    /// Installs a plugin the app bundles (spec §15.6), granting it what it asks for (an update keeps
+    /// the grants it still asks for), the first time `offered` hasn't seen its version, as
+    /// [`bundled::wanted`] decides, then remembers the version in `offered`. A package or a store
+    /// that can't be read, or an install that fails, is logged, and offered again next time.
+    pub fn install_bundled(
+        &mut self,
+        package: &[u8],
+        offered: &dyn KvStore,
+        timers: &dyn Scheduler,
+    ) -> Vec<HostCall> {
+        self.offer_bundled(package, offered, timers)
+            .unwrap_or_else(|e| {
+                log(
+                    &*self.logger,
+                    None,
+                    &format!("bundled plugin not installed: {e}"),
+                );
+                Vec::new()
+            })
+    }
+
+    fn offer_bundled(
+        &mut self,
+        package: &[u8],
+        offered: &dyn KvStore,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<HostCall>, String> {
+        let read = read_package_file(&mut &*package).map_err(|e| e.to_string())?;
+        let (manifest, _) = Manifest::parse(&read.manifest).map_err(|e| e.to_string())?;
+        let (plugin, version) = (manifest.id(), manifest.version());
+        let mut entries = offered.load().map_err(|e| e.to_string())?;
+        let last = entries
+            .get(plugin)
+            .and_then(Json::as_str)
+            .and_then(|last| Version::parse(last).ok());
+        if !bundled::is_new(version, last.as_ref()) {
+            return Ok(Vec::new());
+        }
+        let installed = self.manager.installed_version(plugin);
+        let calls = if bundled::wanted(last.as_ref(), installed, version) {
+            let now = self.clock.monotonic();
+            let permissions = &mut self.permissions;
+            let (_, effects) = self
+                .manager
+                .install_bundled(&mut &*package, permissions, now, timers)
+                .map_err(|e| e.to_string())?;
+            self.carry_out(effects, timers)
+        } else {
+            Vec::new()
+        };
+        entries.insert(plugin.to_owned(), json!(version.to_string()));
+        if let Err(e) = offered.flush(&entries) {
+            let message = format!("bundled {plugin} {version} not remembered: {e}");
+            log(&*self.logger, Some(plugin), &message);
+        }
+        Ok(calls)
     }
 
     /// Enables `plugin` and starts it, or re-enables it after crashes; see [`Manager::enable`].

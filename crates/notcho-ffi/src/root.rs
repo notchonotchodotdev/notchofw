@@ -37,7 +37,7 @@ const INBOX_CAPACITY: usize = 1024;
 
 /// What the core is started with, checked.
 pub(crate) struct Setup {
-    /// Absolute: `settings.json`, `registry.json` and `plugins/` live in it.
+    /// Absolute: `settings.json`, `registry.json`, `bundled.json` and `plugins/` live in it.
     pub data: PathBuf,
     pub host_version: String,
     /// Plugins' load info carries it until the host's first displays arrive.

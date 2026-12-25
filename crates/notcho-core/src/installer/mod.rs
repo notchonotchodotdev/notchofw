@@ -211,17 +211,40 @@ impl Installer {
         uninstalling: &dyn Fn(&str) -> bool,
         now: Duration,
     ) -> Result<(), InstallError> {
-        let install = self.check(file, permissions)?;
-        let plugin = install.manifest.id();
-        if uninstalling(plugin) {
-            return Err(InstallError::Uninstalling(plugin.to_owned()));
-        }
+        let install = self.check(file, permissions, uninstalling)?;
         if self.is_asking(install.manifest.id()) {
             self.waiting.push_back(install);
         } else {
             self.ask(install, now);
         }
         Ok(())
+    }
+
+    /// Checks the package in `file` as [`Self::install`] does, then answers for the user instead of
+    /// asking: every permission it asks for, or for an update those granted that it still asks for.
+    /// For the plugins the app bundles (spec §15.6); [`Self::decide`] completes it.
+    pub fn approve(
+        &mut self,
+        file: &mut dyn Read,
+        permissions: &Permissions,
+        uninstalling: &dyn Fn(&str) -> bool,
+        now: Duration,
+    ) -> Result<PermissionDecision, InstallError> {
+        let install = self.check(file, permissions, uninstalling)?;
+        let request = self
+            .requests
+            .ask(&install.manifest, install.previous.as_ref());
+        let granted = if request.replaces.is_some() {
+            request.preselected
+        } else {
+            request.permissions
+        };
+        let deadline = now + PROMPT_TIMEOUT;
+        self.asked.insert(request.id.0, Asked { install, deadline });
+        Ok(PermissionDecision {
+            request_id: request.id,
+            granted,
+        })
     }
 
     /// Completes the install `decision` answers: `record`s the plugin's grants, copies the code,
@@ -326,15 +349,21 @@ impl Installer {
         self.asked.values().map(|asked| asked.deadline).min()
     }
 
+    /// Reads and checks the package in `file`; a plugin `uninstalling` says is being uninstalled
+    /// is refused.
     fn check(
         &self,
         file: &mut dyn Read,
         permissions: &Permissions,
+        uninstalling: &dyn Fn(&str) -> bool,
     ) -> Result<Checked, InstallError> {
         let package = read_package_file(file).map_err(InstallError::Package)?;
         let (manifest, warnings) = parse_for_host(&package.manifest, &self.host_version)?;
         check_abi(&manifest)?;
         let plugin = manifest.id().to_owned();
+        if uninstalling(&plugin) {
+            return Err(InstallError::Uninstalling(plugin));
+        }
         let previous = self
             .installed_version(&plugin)
             .map_err(|reason| InstallError::Installed {

@@ -2,6 +2,7 @@
 
 pub mod actor;
 mod atomic;
+pub mod bundled;
 pub mod clock;
 pub mod driver;
 pub mod geometry;

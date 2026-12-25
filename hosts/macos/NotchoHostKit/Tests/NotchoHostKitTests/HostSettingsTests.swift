@@ -18,6 +18,11 @@ private func reported(hotkey: String = #"{"key":"k","modifiers":["command"]}"#, 
     #expect(try #require(HostSettings(json: #"{"developerConnection":true}"#)).developerConnection)
 }
 
+@Test func whetherTheUserWasOnboardedIsReadAndOffWhenMissing() throws {
+    #expect(try #require(HostSettings(json: #"{"onboarded":true}"#)).onboarded)
+    #expect(try !#require(HostSettings(json: "{}")).onboarded)
+}
+
 @MainActor
 @Test func everyReportedSettingsObjectReachesTheListener() throws {
     let applier = HostSettingsApplier(hotkey: { _ in }, hidesFromSharing: { _ in })
@@ -38,7 +43,9 @@ private func reported(hotkey: String = #"{"key":"k","modifiers":["command"]}"#, 
     #expect(missing == cleared)
 }
 
-@Test(arguments: ["", "[]", "{", reported(hotkey: #"{"key":"K"}"#), reported(sharing: "1"), #"{"developerConnection":1}"#])
+@Test(arguments: [
+    "", "[]", "{", reported(hotkey: #"{"key":"K"}"#), reported(sharing: "1"), #"{"developerConnection":1}"#, #"{"onboarded":"yes"}"#,
+])
 func settingsThatDoNotParseAreRefused(json: String) {
     #expect(HostSettings(json: json) == nil)
 }
