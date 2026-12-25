@@ -196,17 +196,17 @@ TypeScript packages and apps:
 | `packages/create-notcho-app` | `create-notcho-app`: makes a new plugin project.                                            |
 | `apps/simulator`             | The simulator page the devserver serves.                                                    |
 
-Native hosts, in `hosts/`: only `hosts/macos` today (`NotchoHostKit`, `NotchoViews`, `NotchoCoreFFI` with `NotchoHostPorts`, and the `NotchoHost` app).
+Native hosts, in `hosts/`: only `hosts/macos` today (`NotchoHostKit`, `NotchoViews`, `NotchoCoreFFI` with `NotchoHostPorts`, and the `NotchoHost` app). The Windows host will be `hosts/windows`, a Rust workspace crate on `windows-rs` ([ADR 0025](adr/0025-windows-host-in-rust-on-windows-rs.md)).
 
 ## How to add a host
 
 There is a macOS host today. Windows (1.1) and Linux (1.2) hosts are planned, and adding them must not change the plugin API, the protocol or the package format (spec §2, §21). A new platform host needs to:
 
-1. **Reach the core.** Either link it in process through an FFI like `notcho-ffi`, or speak protocol v1 over a socket or stdio as the simulator does.
+1. **Reach the core.** Either link it in process, or speak protocol v1 over a socket or stdio as the simulator does. A host written in Swift crosses UniFFI (`notcho-ffi`); a host written in Rust depends on `notcho-ffi` as an ordinary Rust library and builds the same `Core`, with the same composition root and the same frame JSON, without generated bindings. The Windows host does this ([ADR 0025](adr/0025-windows-host-in-rust-on-windows-rs.md)).
 2. **Implement the five host ports.** `Presenter`, `ClipboardPort`, `UrlOpener`, `PermissionPrompter` and `Notifier`. Never block in them: hand work to your UI thread and return.
 3. **Report the world as host events.** Send `displaysChanged` with each display's bounds, scale, notch (or none) and menu bar height, in display-local points with the origin top left. Then send pointer moves, clicks and enter/exit over the shape, keys while the panel has focus, the hotkey, focus changes, sleep and wake, lock and unlock, clock changes, full-screen changes per display, and `appearanceChanged` (Reduce Motion, Increase Contrast, locale, right-to-left).
 4. **Draw what the frames say.** Drop frames older than the last applied in their stream (`FrameGate`). Draw the shape from the state frame's frame and look, animate with the spring it names (or the cross-fade under Reduce Motion), and draw the trees of the plugins its `visible` field names, one renderer per component.
-5. **Decide nothing.** No state, no priority, no timers of your own. Put the platform's own decisions (hit testing, click-through, coordinate conversion, key focus) in a pure, fully tested library, as `NotchoHostKit` does, and keep the native adapters thin.
+5. **Decide nothing.** No state, no priority, no timers of your own. Put the platform's own decisions (hit testing, click-through, coordinate conversion, key focus) in a pure, fully tested library, as `NotchoHostKit` does, and keep the native adapters thin. The Windows and Linux hosts share theirs, `notcho-hostkit` (NOT-431).
 6. **Pass the shared corpora.** The render corpus (`crates/notcho-protocol/tests/fixtures/render-corpus.json`) and the compatibility corpora keep renderers in step.
 
 On a display without a notch, draw the island at the top centre. The core already computes its frames.
