@@ -8,8 +8,12 @@
   "files": [
     "src",
     "preload.js",
-    "fixtures"
+    "fixtures",
+    "simulator"
   ],
+  "scripts": {
+    "prepack": "bun run --cwd ../../apps/simulator build"
+  },
   "bin": {
     "notcho": "./src/bin.ts"
   },

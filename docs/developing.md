@@ -110,7 +110,7 @@ ok    @notcho/cli and @notcho/sdk 0.0.0
 warn  notcho.app isn't running, or its developer connection is off (Settings → Developer)
 fail  notcho-dev-host wasn't found: put it on the PATH or set NOTCHO_DEV_HOST to it (in a checkout of the notcho repository, build it with cargo build --release -p notcho-dev-host)
 fail  set NOTCHO_TEST_HOST to a test host: this @notcho/cli comes from a checkout of the notcho repository, which has no prebuilt notcho. Build one with cargo build --release -p notcho-test-host in /path/to/notchofw, then set NOTCHO_TEST_HOST=/path/to/notchofw/target/release/notcho-test-host
-ok    the simulator UI is built, in /path/to/notchofw/apps/simulator/dist
+ok    the simulator UI is built, in /path/to/notchofw/packages/cli/simulator
 warn  notcho.app isn't in /Applications (set NOTCHO_APP to one built elsewhere): engines.notcho isn't checked against it
 ```
 

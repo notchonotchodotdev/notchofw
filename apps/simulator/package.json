@@ -9,7 +9,7 @@
     "happy-dom": "21.0.4"
   },
   "scripts": {
-    "build": "bun build ./index.html --outdir ./dist --minify"
+    "build": "bun build ./index.html --outdir ../../packages/cli/simulator --minify"
   },
   "dependencies": {
     "lucide": "1.96.0"

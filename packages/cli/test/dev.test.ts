@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, sep } from "node:path";
+import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { DEVELOPER_FILES } from "../src/app.ts";
 import { EXIT } from "../src/cli.ts";
@@ -369,6 +370,16 @@ describe("notcho dev (spec §16, §18)", () => {
     const bundledHost = await host(bundled);
     expect(bundledHost.call.args).toEqual(["--ui", BUNDLED_UI]);
     await stop(bundled, again, bundledHost);
+  });
+
+  it("ships the simulator page in the CLI package: its simulator folder, which it lists and builds when it is packed", () => {
+    const cli = dirname(dirname(fileURLToPath(import.meta.url)));
+    expect(BUNDLED_UI).toBe(join(cli, "simulator"));
+    const pkg = JSON.parse(readFileSync(join(cli, "package.json"), "utf8"));
+    expect(pkg.files).toContain("simulator");
+    expect(pkg.scripts.prepack).toBe("bun run --cwd ../../apps/simulator build");
+    const simulator = JSON.parse(readFileSync(join(cli, "..", "..", "apps", "simulator", "package.json"), "utf8"));
+    expect(simulator.scripts.build).toContain("--outdir ../../packages/cli/simulator");
   });
 
   it("says how to build the simulator UI when it is missing", async () => {

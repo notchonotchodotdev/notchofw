@@ -10,7 +10,8 @@ coverage/
 website/.vitepress/dist/
 website/.vitepress/cache/
 packages/sdk/dist/
-apps/simulator/dist/
+# The simulator page, built by apps/simulator into the CLI package that ships it.
+packages/cli/simulator/
 # NotchoCoreFFI's build output (hosts/macos/NotchoCoreFFI/build.sh).
 hosts/macos/NotchoCoreFFI/build/
 hosts/macos/NotchoCoreFFI/Sources/NotchoCoreFFI/generated/

@@ -9,8 +9,8 @@ import type { Ports, Process } from "./ports.ts";
 import { inProject, MANIFEST, OUT_DIR } from "./project.ts";
 
 const TITLE = "notcho dev";
-// shortcut: the simulator UI is found in this repository's apps/simulator/dist; ship it with the CLI (NOT-115).
-export const BUNDLED_UI = fileURLToPath(new URL("../../../apps/simulator/dist", import.meta.url));
+/** The simulator page shipped in the CLI package: apps/simulator builds it there, and packing the CLI builds it first. */
+export const BUNDLED_UI = fileURLToPath(new URL("../simulator", import.meta.url));
 /** The plugins `--fixtures` adds, bundled with the CLI, to try priority and alerts against (§16). */
 export const FIXTURES = ["compact", "alert", "persistent"].map((name) => fileURLToPath(new URL(`../fixtures/${name}`, import.meta.url)));
 /** How long a burst of file changes may go quiet before the plugin is rebuilt. */
