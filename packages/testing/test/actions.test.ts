@@ -99,6 +99,7 @@ describe("queries and actions", () => {
     expect(r.state).toBe("peek");
     expect(events(h)).toEqual([
       { type: "pointer", value: { display: "ext", kind: { type: "enter" } } },
+      { type: "pointer", value: { display: "ext", kind: { type: "exit" } } },
       { type: "pointer", value: { display: "ext", kind: { type: "clickOutside" } } },
       { type: "hotkey", value: { display: "ext" } },
     ]);

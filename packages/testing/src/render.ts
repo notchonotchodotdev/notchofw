@@ -87,7 +87,7 @@ export interface Rendered {
   hover(): Promise<void>;
   /** The pointer enters the notch and clicks it. */
   expand(): Promise<void>;
-  /** A click outside the open panel. */
+  /** The pointer leaves the notch and clicks outside the open panel. */
   collapse(): Promise<void>;
   pressHotkey(): Promise<void>;
   /** Lets `ms` of virtual time pass: each timer due meanwhile fires at its own time, in order. Asleep, none fires until `wake()`. */
@@ -209,7 +209,11 @@ export async function render(plugin: string | string[], options: RenderOptions =
       await pointer({ type: "enter" });
       await pointer({ type: "click", value: { x: 0, y: 0 } });
     },
-    collapse: () => pointer({ type: "clickOutside" }),
+    async collapse() {
+      // As on a real Mac, the pointer leaves the notch before it clicks outside, so alerts aren't held for it (§9.4.5).
+      await pointer({ type: "exit" });
+      await pointer({ type: "clickOutside" });
+    },
     pressHotkey: () => send({ type: "hotkey", value: { display } }),
     async advanceTime(ms) {
       if (!Number.isSafeInteger(ms) || ms < 0) throw new Error(`advanceTime takes a whole number of ms, 0 or more, not ${ms}.`);

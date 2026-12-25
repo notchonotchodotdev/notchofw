@@ -136,6 +136,19 @@ it("starts the wall clock at the time given, so the first render reads it", asyn
   await rendered.unmount();
 });
 
+it("shows an alert once collapse() has moved the pointer off the notch", async () => {
+  const rendered = await render(fixture("alarm"));
+  await rendered.expand();
+  await rendered.press(rendered.getByText("Ring"));
+  await rendered.collapse();
+  // The panel settles closed, then the alert opens it.
+  await rendered.advanceTime(2000);
+  expect(rendered.state).toBe("expanded");
+  await rendered.advanceTime(4000);
+  expect(rendered.state).toBe("idle");
+  await rendered.unmount();
+});
+
 it("counts an alert asked for behind the open panel that waited out its 60 s", async () => {
   const rendered = await render(fixture("alarm"));
   expect(rendered).not.toHaveAlerted();
