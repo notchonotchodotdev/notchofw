@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::time::Duration;
 
 use notcho_protocol::state::NotchState;
+use notcho_protocol::wire::AlertReason;
 
 use crate::state::Notch;
 
@@ -67,6 +68,31 @@ pub enum Wait {
     /// The plugin hasn't sent its first frame, which says whether it has a page: it asked in
     /// `onLoad`, which runs before the SDK sends it.
     FirstFrame,
+}
+
+impl From<Refusal> for AlertReason {
+    fn from(refusal: Refusal) -> Self {
+        match refusal {
+            Refusal::NotLoaded => Self::NotLoaded,
+            Refusal::NoPage => Self::NoPage,
+            Refusal::TooSoon => Self::TooSoon,
+            Refusal::AlreadyQueued => Self::AlreadyQueued,
+            Refusal::Expired => Self::Expired,
+            Refusal::Revoked => Self::Revoked,
+            Refusal::BelowOwner { owner } => Self::BelowOwner(owner),
+        }
+    }
+}
+
+impl From<Wait> for AlertReason {
+    fn from(wait: Wait) -> Self {
+        match wait {
+            Wait::NotchBusy => Self::NotchBusy,
+            Wait::UserPointing => Self::UserPointing,
+            Wait::OutRanked { by } => Self::OutRanked(by),
+            Wait::FirstFrame => Self::FirstFrame,
+        }
+    }
 }
 
 /// An alert's default and longest duration (§9.4).

@@ -15,7 +15,7 @@ use notcho_protocol::event::RequestId;
 use notcho_protocol::frame::{RenderFrame, StateFrame};
 use notcho_protocol::permission::PermissionRequest;
 use notcho_protocol::wire::{
-    ClipboardRead, ClipboardWrite, ImageReady, NetworkExchange, PROTOCOL_VERSIONS,
+    Arbitration, ClipboardRead, ClipboardWrite, ImageReady, NetworkExchange, PROTOCOL_VERSIONS,
     PermissionDismiss, PluginLoaded, PluginLog, PluginPermissions, PluginUnloaded, UrlOpen,
 };
 use serde::Serialize;
@@ -64,6 +64,8 @@ struct Current {
     loaded: BTreeMap<String, String>,
     /// Each running plugin's latest `plugin.permissions` envelope.
     permissions: BTreeMap<String, String>,
+    /// The latest `arbitration` envelope.
+    arbitration: Option<String>,
     /// Each plugin's latest error notice, the card the tab shows, until the plugin loads again.
     errors: BTreeMap<String, String>,
 }
@@ -96,7 +98,8 @@ impl Link {
             peer.send(envelope("state.frame", None, frame));
         }
         // Before the trees: a tab starts a plugin that loads with none.
-        for loaded in current.loaded.values().chain(current.permissions.values()) {
+        let panels = current.permissions.values().chain(&current.arbitration);
+        for loaded in current.loaded.values().chain(panels) {
             peer.send(loaded.clone());
         }
         for frame in current.trees.values() {
@@ -282,6 +285,17 @@ impl Presenter for Link {
     /// later starts it empty, as its console does.
     fn exchange(&self, exchange: NetworkExchange) {
         self.send("network.exchange", exchange);
+    }
+
+    /// Sends the tab who owns the compact slots and why each alert went as it did; the latest is
+    /// kept for a tab that attaches.
+    fn arbitration(&self, arbitration: Arbitration) {
+        let mut current = self.current();
+        let text = envelope("arbitration", None, &arbitration);
+        if let Some((_, peer)) = &current.peer {
+            peer.send(text.clone());
+        }
+        current.arbitration = Some(text);
     }
 
     /// Stops offering the plugin's images. The tab needs no message: it dropped them with the

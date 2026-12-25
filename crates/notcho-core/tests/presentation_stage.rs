@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 use notcho_core::clock::{Clock, VirtualClock};
 use notcho_core::geometry::panel_size;
 use notcho_core::host::HostCall;
-use notcho_core::presentation::{FRAME_INTERVAL, Granted, Plugin, Stage, Staged};
+use notcho_core::presentation::{FRAME_INTERVAL, Granted, Plugin, Refusal, Stage, Staged, Wait};
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::services::settings::UserSettings;
 use notcho_core::state::{Event, Notch};
@@ -23,6 +23,9 @@ use notcho_protocol::geometry::{DisplayId, DisplayInfo, Rect};
 use notcho_protocol::manifest::{Category, Presentation};
 use notcho_protocol::state::{NotchState, OpenedBy};
 use notcho_protocol::tree::{Mode, Slot};
+use notcho_protocol::wire::{
+    AlertDecision, AlertReason, Arbitration, CompactOwnership, PluginArbitration,
+};
 use serde_json::{Value as Json, json};
 
 const A: &str = "com.example.a";
@@ -599,4 +602,92 @@ fn the_spring_is_the_owner_s_then_the_user_s_then_the_default() {
     assert_eq!(rig.stage.spring(&look), user, "A doesn't own the notch");
     rig.call(A, 2, HostApi::NotchSetActive, json!(true));
     assert_eq!(rig.stage.spring(&look), Spring::new(0.2, 0.6));
+}
+
+// ---- arbitration, for the simulator's panel (T-1106a) ---------------------------------------------
+
+fn arbitrated(
+    plugin: &str,
+    compact: CompactOwnership,
+    alert: Option<AlertDecision>,
+) -> PluginArbitration {
+    PluginArbitration {
+        plugin: plugin.to_owned(),
+        compact,
+        alert,
+    }
+}
+
+#[test]
+fn arbitration_names_the_compact_owner_and_each_plugin_s_latest_alert_decision() {
+    let mut rig = Rig::new();
+    assert_eq!(rig.stage.arbitration(), Arbitration { plugins: vec![] });
+    rig.stage.add(plugin(A, Category::Alert));
+    rig.stage.add(Plugin {
+        has_page: false,
+        ..plugin(B, Category::Widget)
+    });
+    rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    rig.call(B, 2, HostApi::NotchSetActive, json!(true));
+    rig.render(B, 1, compact("b"));
+    rig.call(B, 3, HostApi::NotchExpand, json!({}));
+    rig.call(A, 4, HostApi::NotchExpand, json!({}));
+    let owner = || CompactOwnership::OutRanked(A.to_owned());
+    let no_page = AlertDecision::Refused(AlertReason::NoPage);
+    assert_eq!(
+        rig.stage.arbitration().plugins,
+        [
+            arbitrated(A, CompactOwnership::Owner, None),
+            arbitrated(B, owner(), Some(no_page.clone())),
+        ],
+        "queued, not weighed yet"
+    );
+    rig.stage.show(expanded_notch(), None);
+    rig.tick();
+    let busy = AlertDecision::Waiting(AlertReason::NotchBusy);
+    assert_eq!(rig.stage.arbitration().plugins[0].alert, Some(busy));
+    rig.stage.show(Notch::default(), None);
+    rig.tick();
+    assert_eq!(
+        rig.stage.arbitration().plugins[0].alert,
+        Some(AlertDecision::Shown)
+    );
+    rig.call(A, 5, HostApi::NotchExpand, json!({}));
+    let too_soon = AlertDecision::Refused(AlertReason::TooSoon);
+    assert_eq!(rig.stage.arbitration().plugins[0].alert, Some(too_soon));
+
+    rig.stage.gone(B);
+    rig.stage.add(plugin(B, Category::Widget));
+    assert_eq!(
+        rig.stage.arbitration().plugins[1],
+        arbitrated(B, CompactOwnership::Inactive, None),
+        "a plugin back on the stage starts afresh"
+    );
+}
+
+#[test]
+fn every_reason_reads_as_its_wire_reason() {
+    let pairs = [
+        (Refusal::NotLoaded.into(), AlertReason::NotLoaded),
+        (Refusal::NoPage.into(), AlertReason::NoPage),
+        (Refusal::TooSoon.into(), AlertReason::TooSoon),
+        (Refusal::AlreadyQueued.into(), AlertReason::AlreadyQueued),
+        (Refusal::Expired.into(), AlertReason::Expired),
+        (Refusal::Revoked.into(), AlertReason::Revoked),
+        (
+            Refusal::BelowOwner { owner: A.into() }.into(),
+            AlertReason::BelowOwner(A.into()),
+        ),
+        (Wait::NotchBusy.into(), AlertReason::NotchBusy),
+        (Wait::UserPointing.into(), AlertReason::UserPointing),
+        (
+            Wait::OutRanked { by: A.into() }.into(),
+            AlertReason::OutRanked(A.into()),
+        ),
+        (Wait::FirstFrame.into(), AlertReason::FirstFrame),
+    ];
+    for (reason, wire) in pairs {
+        let reason: AlertReason = reason;
+        assert_eq!(reason, wire);
+    }
 }

@@ -185,3 +185,42 @@ describe("Network log", () => {
     expect(root.querySelector(".network li")).toBe(first);
   });
 });
+
+describe("Arbitration", () => {
+  const rows = (root: HTMLElement) => Array.from(root.querySelectorAll(".arbitration li"), (li) => li.textContent);
+
+  it("says for each plugin, by priority, whether it owns the compact slots and how its latest alert went", () => {
+    const { root, apply } = setup();
+    expect(root.querySelector(".arbitration summary")?.textContent).toBe("Arbitration");
+    expect(rows(root)).toEqual([]);
+    const reasons = [
+      [{ type: "notLoaded" }, "it isn't loaded"],
+      [{ type: "noPage" }, "it has no page"],
+      [{ type: "tooSoon" }, "its last alert was under 30 s ago"],
+      [{ type: "alreadyQueued" }, "another of its alerts is queued"],
+      [{ type: "expired" }, "it waited 60 s"],
+      [{ type: "revoked" }, "notch.alert was revoked"],
+      [{ type: "belowOwner", value: "o" }, "it is below the compact owner, o"],
+      [{ type: "notchBusy" }, "the panel is open, opening, collapsing or hidden"],
+      [{ type: "userPointing" }, "the pointer is over the notch"],
+      [{ type: "outRanked", value: "o" }, "o comes first"],
+      [{ type: "firstFrame" }, "it hasn't sent its first frame"],
+    ] as const;
+    const plugins = [
+      { plugin: "o", compact: { type: "owner" }, alert: { type: "shown" } },
+      { plugin: "p", compact: { type: "outRanked", value: "o" } },
+      { plugin: "q", compact: { type: "inactive" }, alert: { type: "waiting", value: { type: "notchBusy" } } },
+      ...reasons.map(([value], n) => ({ plugin: `r${n}`, compact: { type: "inactive" }, alert: { type: "refused", value } })),
+    ];
+    apply("arbitration", { plugins });
+    expect(rows(root)).toEqual([
+      "o: owns the compact slots; its alert showed",
+      "p: o owns the compact slots",
+      "q: isn't active; its alert waits: the panel is open, opening, collapsing or hidden",
+      ...reasons.map(([, why], n) => `r${n}: isn't active; its alert was refused: ${why}`),
+    ]);
+    const list = root.querySelector(".arbitration li");
+    apply("clipboard.write", { text: "x" });
+    expect(root.querySelector(".arbitration li")).toBe(list);
+  });
+});

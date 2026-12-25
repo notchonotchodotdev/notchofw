@@ -33,6 +33,7 @@ use notcho_protocol::frame::{Animation, Spring, StateFrame, VisiblePlugins};
 use notcho_protocol::geometry::{DisplayId, DisplayInfo, Rect};
 use notcho_protocol::permission::{Permission, PermissionDecision, PermissionRequest};
 use notcho_protocol::state::{NotchState, OpenedBy, PublicState};
+use notcho_protocol::wire::{Arbitration, CompactOwnership, PluginArbitration};
 use serde_json::{Value as Json, json};
 use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
@@ -2006,4 +2007,37 @@ fn only_a_change_to_the_registry_moves_its_revision() {
         "crashes disabled it"
     );
     assert!(rig.driver.manager().registry().revision() > revision);
+}
+
+// ---- arbitration, for the simulator's panel (T-1106a) ---------------------------------------------
+
+fn arbitrations(calls: &[HostCall]) -> Vec<Arbitration> {
+    let arbitration = |call: &HostCall| match call {
+        HostCall::Arbitration(arbitration) => Some(arbitration.clone()),
+        _ => None,
+    };
+    calls.iter().filter_map(arbitration).collect()
+}
+
+#[test]
+fn an_arbitrating_driver_sends_the_arbitration_when_it_changes_and_another_sends_none() {
+    let mut quiet = rig(&[], &[]);
+    assert!(arbitrations(&quiet.side_load("a")).is_empty());
+
+    let mut rig = rig(&[], &[]);
+    rig.driver.arbitrate();
+    let inactive = PluginArbitration {
+        plugin: DEV.to_owned(),
+        compact: CompactOwnership::Inactive,
+        alert: None,
+    };
+    let sent = arbitrations(&rig.side_load("a"));
+    assert_eq!(sent.last().unwrap().plugins, [inactive]);
+    assert!(
+        arbitrations(&rig.advance(Duration::from_millis(10))).is_empty(),
+        "unchanged"
+    );
+    let calls = rig.call(DEV, 1, HostApi::NotchSetActive, json!(true));
+    let owner = &arbitrations(&calls)[0].plugins[0];
+    assert_eq!(owner.compact, CompactOwnership::Owner);
 }

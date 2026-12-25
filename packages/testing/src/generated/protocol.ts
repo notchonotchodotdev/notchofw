@@ -582,6 +582,20 @@ export type NetworkExchange = { plugin: string, method: string, url: string, sta
  */
 ms: number, };
 
+export type Arbitration = { plugins: Array<PluginArbitration>, };
+
+export type PluginArbitration = { plugin: string, compact: CompactOwnership, 
+/**
+ * Its latest alert's decision, until it leaves the stage; none before its first alert.
+ */
+alert?: AlertDecision, };
+
+export type CompactOwnership = { "type": "owner" } | { "type": "inactive" } | { "type": "outRanked", "value": string };
+
+export type AlertDecision = { "type": "shown" } | { "type": "refused", "value": AlertReason } | { "type": "waiting", "value": AlertReason };
+
+export type AlertReason = { "type": "notLoaded" } | { "type": "noPage" } | { "type": "tooSoon" } | { "type": "alreadyQueued" } | { "type": "expired" } | { "type": "revoked" } | { "type": "belowOwner", "value": string } | { "type": "notchBusy" } | { "type": "userPointing" } | { "type": "outRanked", "value": string } | { "type": "firstFrame" };
+
 export type PluginIdentity = { id: string, version: string, };
 
 export type Platform = "macos" | "windows" | "linux" | "simulator" | "test";

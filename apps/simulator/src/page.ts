@@ -1,3 +1,4 @@
+import { ArbitrationPanel } from "./arbitration.ts";
 import type { TimerPort } from "./client.ts";
 import { Controls, type ControlsView } from "./controls.ts";
 import { NetworkLog } from "./network-log.ts";
@@ -64,6 +65,7 @@ export class Page {
   private readonly panels: Panels;
   private readonly toggles: PermissionToggles;
   private readonly network: NetworkLog;
+  private readonly arbitration: ArbitrationPanel;
   /** The logged moment shown instead of the live picture, if any. */
   private travelling: Moment | undefined;
   private readonly views = new Map<string, NotchView>();
@@ -103,6 +105,7 @@ export class Page {
     });
     this.toggles = new PermissionToggles(root, ports.grant);
     this.network = new NetworkLog(root);
+    this.arbitration = new ArbitrationPanel(root);
     this.setUp(this.controls.view);
     this.unsubscribe = store.subscribe((state) => this.draw(state));
     this.draw(store.state);
@@ -131,6 +134,8 @@ export class Page {
     // The toggles act on the core now, so they show the live grants even while travelling.
     this.toggles.draw(state);
     this.network.draw(state.network);
+    // Part of the picture, so it follows the moment shown.
+    this.arbitration.draw(shown.arbitration);
     this.drawNotches(shown);
   }
 

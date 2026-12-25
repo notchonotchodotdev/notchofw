@@ -15,6 +15,7 @@ describe("Store", () => {
       opened: [],
       errors: {},
       network: [],
+      arbitration: null,
     });
   });
 
@@ -142,6 +143,15 @@ describe("Store", () => {
     expect(store.state.network.at(-1)).toEqual(exchange(200));
     store.reset();
     expect(store.state.network).toEqual([]);
+  });
+
+  it("keeps the latest arbitration until a re-sync", () => {
+    const store = new Store(() => 0);
+    const arbitration = { plugins: [{ plugin: "dev.notcho.demo", compact: { type: "owner" } }] };
+    store.apply(envelope("arbitration", arbitration));
+    expect(store.state.arbitration).toEqual(arbitration);
+    store.reset();
+    expect(store.state.arbitration).toBeNull();
   });
 
   it("a plugin loaded again starts with no trees", () => {

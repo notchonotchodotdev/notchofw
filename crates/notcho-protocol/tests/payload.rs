@@ -17,8 +17,9 @@ use notcho_protocol::permission::{Permission, PermissionDecision, PermissionRequ
 use notcho_protocol::state::{NotchState, OpenedBy};
 use notcho_protocol::tree::{Mode, Slot};
 use notcho_protocol::wire::{
-    ClipboardRead, ClipboardWrite, DevLoad, ErrorPayload, Hello, HostNotice, ImageReady, LogLevel,
-    NetworkExchange, PermissionDismiss, PermissionSet, PluginError, PluginLoaded, PluginLog,
+    AlertDecision, AlertReason, Arbitration, ClipboardRead, ClipboardWrite, CompactOwnership,
+    DevLoad, ErrorPayload, Hello, HostNotice, ImageReady, LogLevel, NetworkExchange,
+    PermissionDismiss, PermissionSet, PluginArbitration, PluginError, PluginLoaded, PluginLog,
     PluginPermissions, PluginUnloaded, Severity, UrlOpen, WireError, host_event,
 };
 use serde::Serialize;
@@ -771,6 +772,45 @@ fn a_network_exchange_has_a_status_or_an_error_and_how_long_it_took() {
     };
     assert_eq!(round_trip(&failed)["error"], "blocked");
     assert!(round_trip(&failed).get("status").is_none());
+}
+
+#[test]
+fn arbitration_says_who_owns_the_compact_slots_and_each_plugin_s_last_alert_decision() {
+    let arbitration = Arbitration {
+        plugins: vec![
+            PluginArbitration {
+                plugin: "a".into(),
+                compact: CompactOwnership::Owner,
+                alert: Some(AlertDecision::Shown),
+            },
+            PluginArbitration {
+                plugin: "b".into(),
+                compact: CompactOwnership::OutRanked("a".into()),
+                alert: Some(AlertDecision::Refused(AlertReason::BelowOwner("a".into()))),
+            },
+            PluginArbitration {
+                plugin: "c".into(),
+                compact: CompactOwnership::Inactive,
+                alert: Some(AlertDecision::Waiting(AlertReason::FirstFrame)),
+            },
+            PluginArbitration {
+                plugin: "d".into(),
+                compact: CompactOwnership::Inactive,
+                alert: None,
+            },
+        ],
+    };
+    assert_eq!(
+        round_trip(&arbitration),
+        json!({ "plugins": [
+            { "plugin": "a", "compact": { "type": "owner" }, "alert": { "type": "shown" } },
+            { "plugin": "b", "compact": { "type": "outRanked", "value": "a" },
+              "alert": { "type": "refused", "value": { "type": "belowOwner", "value": "a" } } },
+            { "plugin": "c", "compact": { "type": "inactive" },
+              "alert": { "type": "waiting", "value": { "type": "firstFrame" } } },
+            { "plugin": "d", "compact": { "type": "inactive" } },
+        ] })
+    );
 }
 
 // ---- dev.load -----------------------------------------------------------------------------------

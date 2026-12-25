@@ -19,7 +19,8 @@ use notcho_protocol::permission::{Permission, PermissionRequest};
 use notcho_protocol::state::NotchState;
 use notcho_protocol::tree::{self, Mode, Slot};
 use notcho_protocol::wire::{
-    LogLevel, NetworkExchange, PluginLoaded, PluginLog, PluginPermissions, PluginUnloaded,
+    Arbitration, CompactOwnership, LogLevel, NetworkExchange, PluginArbitration, PluginLoaded,
+    PluginLog, PluginPermissions, PluginUnloaded,
 };
 use serde_json::{Value as Json, json};
 
@@ -720,4 +721,32 @@ fn a_fetch_goes_to_the_tab_for_its_network_log_and_isnt_kept() {
             json!({ "plugin": "a", "method": "GET", "url": "https://example.com/", "status": 404, "ms": 7 })
         )]
     );
+}
+
+// ---- arbitration (T-1106a) ---------------------------------------------------------------------
+
+#[test]
+fn the_arbitration_goes_to_the_tab_and_a_late_tab_gets_the_latest() {
+    let link = Link::default();
+    let tab = Tab::default();
+    link.attach(Box::new(tab.clone()));
+    let arbitration = |plugins: &[&str]| Arbitration {
+        plugins: plugins
+            .iter()
+            .map(|plugin| PluginArbitration {
+                plugin: (*plugin).into(),
+                compact: CompactOwnership::Inactive,
+                alert: None,
+            })
+            .collect(),
+    };
+    link.arbitration(arbitration(&["a"]));
+    link.arbitration(arbitration(&["a", "b"]));
+    assert_eq!(types(&tab).len(), 2);
+    let later = Tab::default();
+    link.attach(Box::new(later.clone()));
+    let sent = types(&later);
+    assert_eq!(sent.len(), 1);
+    assert_eq!(sent[0].0, "arbitration");
+    assert_eq!(sent[0].1["plugins"][1]["plugin"], "b");
 }

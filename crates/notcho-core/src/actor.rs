@@ -87,6 +87,7 @@ impl Ports {
                 HostCall::Image { plugin, src, image } => self.presenter.image(plugin, src, image),
                 HostCall::ForgetImages(plugin) => self.presenter.forget_images(plugin),
                 HostCall::Exchange(exchange) => self.presenter.exchange(exchange),
+                HostCall::Arbitration(arbitration) => self.presenter.arbitration(arbitration),
                 HostCall::ReadText(id) => self.clipboard.read_text(id),
                 HostCall::WriteText(text) => self.clipboard.write_text(text),
                 HostCall::Open(url) => self.urls.open(url),

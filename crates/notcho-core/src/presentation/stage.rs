@@ -13,10 +13,13 @@ use notcho_protocol::frame::{RenderFrame, Seq, Spring};
 use notcho_protocol::geometry::{DisplayInfo, Rect};
 use notcho_protocol::state::NotchState;
 use notcho_protocol::tree::Slot;
+use notcho_protocol::wire::{AlertDecision, Arbitration, CompactOwnership, PluginArbitration};
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
-use super::{Alerts, Frames, Granted, Plugin, Registry, Request, Sequence, SetActive, Visible};
+use super::{
+    Alerts, Frames, Granted, Ownership, Plugin, Registry, Request, Sequence, SetActive, Visible,
+};
 use crate::geometry::{self, panel_size, slot_width};
 use crate::host::HostCall;
 use crate::scheduler::{Scheduler, TimerId};
@@ -67,6 +70,8 @@ pub struct Stage {
     notch: Notch,
     page: Option<String>,
     looks: BTreeMap<String, Look>,
+    /// Each plugin's latest alert decision, for [`Self::arbitration`].
+    decisions: BTreeMap<String, AlertDecision>,
 }
 
 impl Stage {
@@ -189,7 +194,11 @@ impl Stage {
                         self.expanding.insert(plugin.to_owned(), call.id);
                         return staged;
                     }
-                    Request::Refused(_) => HostOutcome::Ok(Json::Bool(false)),
+                    Request::Refused(refusal) => {
+                        let refused = AlertDecision::Refused(refusal.into());
+                        self.decisions.insert(plugin.to_owned(), refused);
+                        HostOutcome::Ok(Json::Bool(false))
+                    }
                 }
             }
             HostApi::NotchCollapse => {
@@ -217,6 +226,21 @@ impl Stage {
     /// Weighs the queued alerts, after a tick's other events (§9.4).
     pub fn tick(&mut self, now: Duration) -> Staged {
         let grant = self.alerts.grant(&self.registry, self.notch, now);
+        let decided = grant
+            .shown
+            .iter()
+            .map(|g| (&g.plugin, AlertDecision::Shown));
+        let refused = grant
+            .refused
+            .iter()
+            .map(|(plugin, refusal)| (plugin, AlertDecision::Refused(refusal.clone().into())));
+        let waiting = grant
+            .waiting
+            .iter()
+            .map(|(plugin, wait)| (plugin, AlertDecision::Waiting(wait.clone().into())));
+        for (plugin, decision) in decided.chain(refused).chain(waiting) {
+            self.decisions.insert(plugin.clone(), decision);
+        }
         let shown = grant.shown.iter().map(|g| (&g.plugin, true));
         let refused = grant.refused.iter().map(|(plugin, _)| (plugin, false));
         let replies = shown.chain(refused).filter_map(|(plugin, outcome)| {
@@ -238,9 +262,31 @@ impl Stage {
         self.alerts.remove(plugin);
         self.expanding.remove(plugin);
         self.looks.remove(plugin);
+        self.decisions.remove(plugin);
         Staged {
             events: vec![Event::PluginGone(plugin.to_owned())],
             ..Staged::default()
+        }
+    }
+
+    /// For each plugin on the stage, by priority: whether it owns the compact slots, and its
+    /// latest alert's decision (§9.4 rule 8), for the simulator's arbitration panel (§16).
+    #[must_use]
+    pub fn arbitration(&self) -> Arbitration {
+        let plugins = self.registry.by_priority().into_iter().map(|plugin| {
+            let compact = match self.registry.ownership(plugin) {
+                Some(Ownership::Owner) => CompactOwnership::Owner,
+                Some(Ownership::OutRanked { by }) => CompactOwnership::OutRanked(by),
+                _ => CompactOwnership::Inactive,
+            };
+            PluginArbitration {
+                plugin: plugin.to_owned(),
+                compact,
+                alert: self.decisions.get(plugin).cloned(),
+            }
+        });
+        Arbitration {
+            plugins: plugins.collect(),
         }
     }
 

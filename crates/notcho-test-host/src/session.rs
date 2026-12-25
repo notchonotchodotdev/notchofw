@@ -715,7 +715,8 @@ impl<W: Write, L: Write> Session<W, L> {
                 HostCall::Render(_)
                 | HostCall::Image { .. }
                 | HostCall::ForgetImages(_)
-                | HostCall::Exchange(_) => {}
+                | HostCall::Exchange(_)
+                | HostCall::Arbitration(_) => {}
                 HostCall::ReadText(request_id) => {
                     let text = self.clipboard.clone();
                     self.input(Input::Host(HostEvent::ClipboardText { request_id, text }));

@@ -302,10 +302,11 @@ body {
   color: var(--notcho-red);
 }
 
-/* The state panel and the event log, the permission toggles and the network log (§16). */
+/* The simulator's panels (§16): state and events, permission toggles, network log, arbitration. */
 .panels,
 .permissions,
-.network {
+.network,
+.arbitration {
   position: fixed;
   top: 16px;
   left: 16px;
@@ -326,6 +327,14 @@ body {
 
 .network {
   top: auto;
+  bottom: 16px;
+  max-height: 30vh;
+}
+
+.arbitration {
+  top: auto;
+  left: auto;
+  right: 16px;
   bottom: 16px;
   max-height: 30vh;
 }

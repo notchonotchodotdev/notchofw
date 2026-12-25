@@ -232,6 +232,7 @@ pub trait Presenter: Send + Sync {
     fn image(&self, plugin: String, src: String, image: Image); // an Image src's decoded RGBA; ignored by default
     fn forget_images(&self, plugin: String); // the core forgot the plugin's images; ignored by default
     fn exchange(&self, exchange: NetworkExchange); // a plugin's fetch settled or was refused (§16's network log); ignored by default
+    fn arbitration(&self, arbitration: Arbitration); // compact ownership and alert decisions, when they change, from a driver asked to arbitrate (§16); ignored by default
 }
 pub trait ClipboardPort: Send + Sync {
     fn read_text(&self, request_id: RequestId);    // reply: HostEvent::ClipboardText
@@ -931,6 +932,7 @@ image.ready           devserver → simulator: an image's decoded pixels can be 
 plugin.permissions / permission.set
                       devserver ↔ simulator: the permission toggles (§16, ADR 0023)
 network.exchange      devserver → simulator: a plugin's fetch settled, for the network log (§16)
+arbitration           devserver → simulator: compact ownership and alert decisions (§9.4 rule 8, §16)
 test.*                test harness control: advanceTime, setClock, setDisplays, grant, mockFetch
 error                 { code, message, requestId? }
 cancel                cancel an in-flight request by id
@@ -963,6 +965,11 @@ plugin.permissions { plugin, declared, granted }   what a running plugin declare
 permission.set    { plugin, granted }      grant a running plugin exactly `granted` of what it declares
 network.exchange  { plugin, method, url, status?, error?, ms }   the method and URL asked for (before
                                            redirects), the final status or why it failed, and the ms it took
+arbitration       { plugins: [{ plugin, compact, alert? }] }   by priority; compact is owner, inactive or
+                                           outRanked (the owner named); alert is the latest decision:
+                                           shown, refused or waiting, each with its reason (notLoaded, noPage,
+                                           tooSoon, alreadyQueued, expired, revoked, belowOwner (named),
+                                           notchBusy, userPointing, outRanked (named), firstFrame)
 dev.load          { manifest, bundle, sourceMap?, assets? }   manifest is the notcho.json object, assets each package
                                            image's bytes in base64 by its path; a field a newer CLI adds is ignored
 ```
@@ -1048,7 +1055,7 @@ macOS 14 or later, Apple silicon and Intel (universal binary).
 - **Panels:**
   - State and an event log with time travel (`src/panels.ts`, drawn only while open): the state is each display's notch (state, frame, visible plugins) and each plugin's trees as JSON; the log lists the latest 200 messages that changed the picture, each with its time and the plugin or display it is about, and kept across a re-sync. Choosing one shows the picture right after it (a plugin not yet loaded then is not drawn) and holds it while messages keep arriving, its notches taking no input, until Live.
   - Tree inspector.
-  - **Arbitration**: why a plugin did or didn't get the notch, why an alert was refused.
+  - **Arbitration** (`src/arbitration.ts`, ADR 0023): for each plugin on the stage, by priority, whether it owns the compact slots (or isn't active, or which owner outranks it) and how its latest alert went: shown, refused or waiting, with §9.4 rule 8's reason. The dev host asks its driver to arbitrate (`Driver::arbitrate`), so after each input whose arbitration changed (`Stage::arbitration`) the driver sends it through `Presenter::arbitration`; other hosts never ask and get none. The devserver passes it on as `arbitration` and keeps the latest for a tab that connects later. A plugin's alert decision lasts until its next alert or until it leaves the stage. Being part of the picture, it follows the moment the log shows.
   - Permission toggles (`src/permissions.ts`, [ADR 0023](docs/adr/0023-simulator-panel-messages.md)): a box per permission each running plugin declares, checked when granted, live even while the log shows an earlier moment. The dev host sends `plugin.permissions` `{ plugin, declared, granted }` when a plugin joins the stage and after each toggle, and the devserver keeps each running plugin's latest for a tab that connects later, after its `plugin.loaded`. A toggle sends `permission.set` `{ plugin, granted }`; the dev host grants a running plugin exactly what it lists of what it declares (a plugin not running is left alone), as Settings would (§13.1: a call that passed runs to the end, and the plugin hears `onPermissionsChange`). Each load grants everything declared again, so a toggle lasts until the next save.
   - Storage editor, console with source-mapped stacks.
   - Network log (`src/network-log.ts`, ADR 0023): the latest 200 `fetch` calls plugins made, oldest first, each with its plugin, method and URL (as asked, before redirects), its final status or why it failed (refused by the policy at once, or failed on the way; failures are marked), and how long it took. The lifecycle sends each as it settles or is refused through `Presenter::exchange` (a `fetch.abort`ed one, and an `Image`'s fetch, send nothing); the devserver passes it to the tab as `network.exchange`. Like the console, it is kept across a moment shown from the log but starts empty on each new connection.

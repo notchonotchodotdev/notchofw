@@ -429,6 +429,7 @@ fn every_call() -> Vec<HostCall> {
             error: Some("blocked".to_owned()),
             ms: 0,
         }),
+        Arbitration(notcho_protocol::wire::Arbitration { plugins: vec![] }),
         ReadText(RequestId(1)),
         WriteText("t".to_owned()),
         Open(Url::parse("https://notchonotcho.dev").unwrap()),

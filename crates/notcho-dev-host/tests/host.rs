@@ -854,3 +854,26 @@ fn the_tab_sees_a_plugin_s_grants_and_a_toggle_changes_them_within_what_it_decla
     drop(writer);
     assert_eq!(serving.join().unwrap(), ExitCode::SUCCESS);
 }
+
+// ---- arbitration (T-1106a) ---------------------------------------------------------------------
+
+#[test]
+fn the_tab_hears_who_owns_the_compact_slots() {
+    let Started { host, .. } = start();
+    let mut tab = tab(&host);
+    let (reader, mut writer) = io::pipe().unwrap();
+    let serving = thread::spawn(move || host.serve(BufReader::new(reader)));
+    writer
+        .write_all(load("1", &manifest(json!([]))).as_bytes())
+        .unwrap();
+    let arbitration = loop {
+        let message = next(&mut tab);
+        if message["type"] == "arbitration" && message["payload"]["plugins"][0].is_object() {
+            break message["payload"].clone();
+        }
+    };
+    let inactive = json!({ "plugin": PLUGIN, "compact": { "type": "inactive" } });
+    assert_eq!(arbitration, json!({ "plugins": [inactive] }));
+    drop(writer);
+    assert_eq!(serving.join().unwrap(), ExitCode::SUCCESS);
+}

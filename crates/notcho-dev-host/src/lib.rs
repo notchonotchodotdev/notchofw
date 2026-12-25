@@ -316,7 +316,7 @@ impl Build {
             Arc::clone(&logger),
         );
         let settings = SettingsService::load(self.settings.clone(), self.link.clone());
-        let driver = Driver::new(
+        let mut driver = Driver::new(
             manager,
             permissions,
             settings,
@@ -325,6 +325,8 @@ impl Build {
             &*self.timers,
             self.frames.clone(),
         );
+        // For the simulator's arbitration panel (§16).
+        driver.arbitrate();
         DevLogic {
             driver,
             link: self.link.clone(),

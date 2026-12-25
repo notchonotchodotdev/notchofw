@@ -13,7 +13,7 @@ use notcho_protocol::frame::{Animation, RenderFrame, Seq, StateFrame};
 use notcho_protocol::geometry::{DisplayId, Rect};
 use notcho_protocol::permission::{Permission, PermissionDecision, PermissionRequest};
 use notcho_protocol::state::NotchState;
-use notcho_protocol::wire::NetworkExchange;
+use notcho_protocol::wire::{Arbitration, NetworkExchange};
 
 fn state_frame() -> StateFrame {
     StateFrame {
@@ -235,6 +235,7 @@ fn a_presenter_that_draws_no_images_ignores_them() {
     );
     frames.forget_images("p".to_owned());
     frames.exchange(exchange());
+    frames.arbitration(Arbitration { plugins: vec![] });
     frames.apply_state(state_frame());
     frames.render(render_frame());
     assert_eq!(*frames.0.lock().unwrap(), 2);
@@ -249,6 +250,14 @@ fn exchange() -> NetworkExchange {
         error: None,
         ms: 3,
     }
+}
+
+#[test]
+fn the_fake_records_the_arbitration() {
+    let host = RecordingHost::new();
+    host.arbitration(Arbitration { plugins: vec![] });
+    let arbitration = HostCall::Arbitration(Arbitration { plugins: vec![] });
+    assert_eq!(host.calls(), [arbitration]);
 }
 
 #[test]

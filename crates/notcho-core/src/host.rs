@@ -6,7 +6,7 @@ use std::sync::{Mutex, PoisonError};
 use notcho_protocol::event::RequestId;
 use notcho_protocol::frame::{RenderFrame, StateFrame};
 use notcho_protocol::permission::PermissionRequest;
-use notcho_protocol::wire::NetworkExchange;
+use notcho_protocol::wire::{Arbitration, NetworkExchange};
 
 pub use notcho_protocol::wire::{HostNotice, Severity};
 
@@ -25,6 +25,9 @@ pub trait Presenter: Send + Sync {
     /// A plugin's `fetch` settled or was refused, for a network log (the simulator's, §16). A
     /// host that shows none ignores it.
     fn exchange(&self, _exchange: NetworkExchange) {}
+    /// Who owns the compact slots and why each alert went as it did, when it changes, for the
+    /// simulator's arbitration panel (§16); only from a driver asked to arbitrate.
+    fn arbitration(&self, _arbitration: Arbitration) {}
 }
 
 pub trait ClipboardPort: Send + Sync {
@@ -62,6 +65,7 @@ pub enum HostCall {
     },
     ForgetImages(String),
     Exchange(NetworkExchange),
+    Arbitration(Arbitration),
     ReadText(RequestId),
     WriteText(String),
     Open(Url),
@@ -128,6 +132,10 @@ impl Presenter for RecordingHost {
 
     fn exchange(&self, exchange: NetworkExchange) {
         self.record(HostCall::Exchange(exchange));
+    }
+
+    fn arbitration(&self, arbitration: Arbitration) {
+        self.record(HostCall::Arbitration(arbitration));
     }
 }
 

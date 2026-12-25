@@ -1,4 +1,5 @@
 import type {
+  Arbitration,
   ClipboardWrite,
   HostNotice,
   ImageReady,
@@ -54,6 +55,8 @@ export interface SimulatorState {
   errors: Record<string, string>;
   /** The network log: the latest fetches plugins made, at most `KEPT`, oldest first. */
   network: NetworkExchange[];
+  /** Who owns the compact slots and how each plugin's latest alert went, once the core says. */
+  arbitration: Arbitration | null;
 }
 
 /** A §14.2 envelope as the simulator reads it. */
@@ -91,6 +94,7 @@ const empty = (connection: Connection, clipboard: string | null = null): Simulat
   opened: [],
   errors: {},
   network: [],
+  arbitration: null,
 });
 
 /**
@@ -210,6 +214,8 @@ export class Store {
       }
       case "network.exchange":
         return { ...state, network: latest(state.network, payload as NetworkExchange) };
+      case "arbitration":
+        return { ...state, arbitration: payload as Arbitration };
       case "url.open":
         return { ...state, opened: latest(state.opened, (payload as UrlOpen).url) };
     }

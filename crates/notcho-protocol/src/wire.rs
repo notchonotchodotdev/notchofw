@@ -142,6 +142,8 @@ pub enum MessageType {
     PermissionSet,
     /// Devserver → simulator: a plugin's `fetch` settled, for the network log.
     NetworkExchange,
+    /// Devserver → simulator: who owns the compact slots and why each alert went as it did.
+    Arbitration,
     /// `test.<command>`: test harness control.
     Test(String),
     Error,
@@ -171,6 +173,7 @@ impl MessageType {
             "plugin.permissions" => Self::PluginPermissions,
             "permission.set" => Self::PermissionSet,
             "network.exchange" => Self::NetworkExchange,
+            "arbitration" => Self::Arbitration,
             "error" => Self::Error,
             "cancel" => Self::Cancel,
             _ => Self::Test(name.strip_prefix("test.")?.into()),
@@ -199,6 +202,7 @@ impl MessageType {
             Self::PluginPermissions => "plugin.permissions".into(),
             Self::PermissionSet => "permission.set".into(),
             Self::NetworkExchange => "network.exchange".into(),
+            Self::Arbitration => "arbitration".into(),
             Self::Test(command) => format!("test.{command}"),
             Self::Error => "error".into(),
             Self::Cancel => "cancel".into(),
@@ -502,6 +506,62 @@ pub struct NetworkExchange {
     pub error: Option<String>,
     /// Milliseconds from the call to its answer.
     pub ms: u64,
+}
+
+/// `arbitration`: for each plugin on the stage, by priority, whether it owns the compact slots
+/// and how its latest alert went (§9.4 rule 8), for the simulator's arbitration panel.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+pub struct Arbitration {
+    pub plugins: Vec<PluginArbitration>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+pub struct PluginArbitration {
+    pub plugin: String,
+    pub compact: CompactOwnership,
+    /// Its latest alert's decision, until it leaves the stage; none before its first alert.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub alert: Option<AlertDecision>,
+}
+
+/// Why a plugin does or doesn't own the compact slots (`Registry::ownership`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(tag = "type", content = "value", rename_all = "camelCase")]
+pub enum CompactOwnership {
+    Owner,
+    Inactive,
+    /// The owner, named, comes first in the priority order.
+    OutRanked(String),
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(tag = "type", content = "value", rename_all = "camelCase")]
+pub enum AlertDecision {
+    Shown,
+    /// It resolved `false`.
+    Refused(AlertReason),
+    /// It is queued.
+    Waiting(AlertReason),
+}
+
+/// Why an alert was refused or waits (§9.4 rule 8).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(tag = "type", content = "value", rename_all = "camelCase")]
+pub enum AlertReason {
+    NotLoaded,
+    NoPage,
+    TooSoon,
+    AlreadyQueued,
+    Expired,
+    Revoked,
+    /// Below the compact owner, named.
+    BelowOwner(String),
+    NotchBusy,
+    UserPointing,
+    /// Another alert, named, has a higher priority or showed first.
+    OutRanked(String),
+    FirstFrame,
 }
 
 fn malformed(why: &str) -> WireError {

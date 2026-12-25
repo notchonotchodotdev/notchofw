@@ -29,4 +29,6 @@ The permission toggles are the first: `plugin.permissions` `{ plugin, declared, 
 
 - §14.2 gains `plugin.permissions` and `permission.set`; §16's permission toggles are done. The arbitration, storage and network panels follow the same rules in their own commits.
 - The network log is the first panel fed by the core: `Presenter::exchange` (a default that does nothing) carries each settled or refused `fetch` as `network.exchange`. It is a log, like the console, so the devserver keeps none of it for a tab that connects later.
+- The arbitration panel is fed by the core too, through `Presenter::arbitration`, but only from a driver asked to arbitrate (`Driver::arbitrate`, which the dev host calls): the Mac host and the test host never pay for a snapshot per input, and their tests see no extra host calls. The snapshot (`arbitration`) goes only when it changed, and the devserver keeps the latest.
+- The storage editor is not done: the plugin's sandbox holds its own snapshot of the store (§11.5), so a value the panel writes in the core would not reach a running plugin. Showing it needs either an SDK ABI change (a bridge message that updates the snapshot, §11.7) or restarting the plugin after each edit; that choice is left to the maintainers.
 - The `Driver` exposes `granted(plugin)`.

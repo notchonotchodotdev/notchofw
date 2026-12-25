@@ -15,6 +15,7 @@ use notcho_protocol::geometry::{DisplayId, DisplayInfo};
 use notcho_protocol::manifest::{Manifest, Version};
 use notcho_protocol::permission::Permission;
 use notcho_protocol::state::{NotchState, PublicState};
+use notcho_protocol::wire::Arbitration;
 use serde_json::{Value as Json, json};
 
 use crate::actor::{Input, Logic};
@@ -61,6 +62,8 @@ pub struct Driver {
     presented: Vec<(DisplayId, Animation)>,
     /// Bundled plugins asking for their permissions: the version offered and where to remember it.
     offering: HashMap<String, (Version, Arc<dyn KvStore>)>,
+    /// The arbitration hosts were last sent, once [`Self::arbitrate`] asked for it.
+    arbitrated: Option<Option<Arbitration>>,
 }
 
 impl Driver {
@@ -109,6 +112,7 @@ impl Driver {
             calls: Vec::new(),
             presented: Vec::new(),
             offering: HashMap::new(),
+            arbitrated: None,
         };
         // No notch until the host lists its displays: alerts wait for one.
         driver.show();
@@ -119,6 +123,12 @@ impl Driver {
     #[must_use]
     pub fn manager(&self) -> &Manager {
         &self.manager
+    }
+
+    /// From the next input on, sends hosts the stage's arbitration whenever it changes
+    /// (`Presenter::arbitration`), for the simulator's panel (§16).
+    pub fn arbitrate(&mut self) {
+        self.arbitrated = Some(None);
     }
 
     /// What `plugin` is granted, installed or not.
@@ -577,6 +587,13 @@ impl Driver {
         self.tell_visible();
         self.tell_state();
         self.draw();
+        if let Some(sent) = &mut self.arbitrated {
+            let arbitration = self.stage.arbitration();
+            if sent.as_ref() != Some(&arbitration) {
+                *sent = Some(arbitration.clone());
+                self.calls.push(HostCall::Arbitration(arbitration));
+            }
+        }
         self.presented.clear();
         std::mem::take(&mut self.calls)
     }
