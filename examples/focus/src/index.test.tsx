@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, setDefaultTimeout, test } from "bun:test";
 import { fileURLToPath } from "node:url";
 import { type Rendered, render } from "@notcho/test";
 
@@ -8,6 +8,9 @@ const ID = "dev.notcho.examples.focus";
 const MINUTE = 60_000;
 // A render the session's checks set off comes in a 0 ms timer deep in their chain, so 4 ms later (the clamp, §13.2).
 const RENDER_MS = 4;
+// Sessions run for simulated minutes with the panel open, which redraws its ring every second: over
+// 5 s on a loaded machine.
+setDefaultTimeout(20_000);
 
 /** The phase the panel names, and the end its countdown shows (null when stopped). */
 function shown(rendered: Rendered) {
@@ -98,8 +101,7 @@ test("the wall clock moving back keeps the end the countdown shows", async () =>
   await rendered.advanceTime(10 * MINUTE + RENDER_MS);
   expect(shown(rendered).phase).toBe("Short break");
   await done(rendered);
-  // 35 minutes with the panel open redraw its ring every second: over 5 s on a slow CI runner.
-}, 20_000);
+});
 
 test("skip during a break goes to the next work session; reset starts over", async () => {
   const rendered = await open();
@@ -241,8 +243,7 @@ test("with the panel open, the alert waits, and shows once the panel closes", as
   expect(rendered.state).toBe("expanded");
   expect(() => rendered.getByText("Start break")).not.toThrow();
   await done(rendered);
-  // 25 minutes with the panel open redraw its ring every second: over 5 s on a loaded machine.
-}, 20_000);
+});
 
 /** The compact slots: the leading icon and the trailing text. */
 const compactDone = (rendered: Rendered) => ({
