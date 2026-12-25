@@ -573,3 +573,24 @@ fn a_core_older_than_pressable_drops_it_with_a_warning() {
         ["expanded > Stack[0] > Unknown[1]: unknown component `Unknown` dropped"]
     );
 }
+
+// ---- Accessibility value (T-1110d) --------------------------------------------------------------
+
+#[test]
+fn an_accessibility_value_over_4_kb_rejects_the_frame() {
+    let valued =
+        |value: String| json!({ "type": "Stack", "props": { "accessibilityValue": value } });
+    ok(Slot::Expanded, &valued("é".repeat(2048)));
+    let e = rejects(&valued(format!("{}a", "é".repeat(2048))));
+    assert_eq!(e.prop.as_deref(), Some("accessibilityValue"));
+    assert!(e.message.contains("4096"), "{e}");
+}
+
+#[test]
+fn an_unknown_accessibility_role_rejects_the_frame_with_its_path() {
+    let e = rejects(&stack(vec![
+        json!({ "type": "Text", "props": { "value": "x", "accessibilityRole": "switch" } }),
+    ]));
+    assert_eq!(e.path, "expanded > Stack[0] > Text[0]");
+    assert_eq!(e.prop.as_deref(), Some("accessibilityRole"));
+}

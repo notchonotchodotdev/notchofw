@@ -110,12 +110,17 @@ export function uiEvent(element: Element, handler: string, value: UiValue, state
   return { revision: element.revision, handler: id, value };
 }
 
-/** Controls that need a name for VoiceOver: their own label, a placeholder, or an `accessibilityLabel`. */
-const NAMED = new Set(["Button", "Toggle", "Slider", "TextField"]);
+/** Controls that need a name for VoiceOver: their own label, a placeholder, an `accessibilityLabel`, or a `Pressable`'s text inside. */
+const NAMED = new Set(["Button", "Toggle", "Slider", "TextField", "Pressable"]);
+
+/** Whether VoiceOver has a name to read for a node (§19): its label, its text, or one under it, outside a hidden subtree. */
+const readable = (node: Node): boolean =>
+  !props(node).accessibilityHidden &&
+  (Boolean(labelOf(node)) || node.type === "Text" || node.type === "DateText" || (node.children ?? []).some(readable));
 
 /** A warning for each control in the trees with no name VoiceOver can read, unless it is hidden from it (§19). */
 export function accessibilityWarnings(views: readonly View[]): string[] {
   return elements(views)
-    .filter(({ node }) => NAMED.has(node.type) && !props(node).accessibilityHidden && !labelOf(node))
+    .filter(({ node }) => NAMED.has(node.type) && !props(node).accessibilityHidden && !readable(node))
     .map((e) => `${e.path} (${e.plugin}): a ${e.node.type} with no label needs an accessibilityLabel for VoiceOver to read.`);
 }

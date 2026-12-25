@@ -66,7 +66,7 @@ The notch starts closed, showing the compact slots. `expand()` opens it, so the 
 | `getTree(slot, plugin?)`   | A slot's current tree as a plain node (`{ type, props, children }`), or `null`.                                             |
 | `state`                    | The notch's state: `idle`, `compact`, `expanded`, …                                                                         |
 | `errors`, `logs`, `alerts` | What the plugins threw, logged, and asked to alert, in order.                                                               |
-| `accessibilityWarnings`    | Each control on screen with no name VoiceOver can read.                                                                     |
+| `accessibilityWarnings`    | Each control on screen with no name VoiceOver can read (a `Pressable` is named by the text inside it, too).                 |
 
 The host draws `DateText` and `Timer` itself, so their text isn't in the tree; check the node's props instead (`toHaveNode`, below).
 

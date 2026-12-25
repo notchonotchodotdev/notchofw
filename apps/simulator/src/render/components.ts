@@ -1,5 +1,5 @@
 import type { TimerPort } from "../client.ts";
-import type { Color, Node, OverlayAlign, TextStyle, TextWeight, UiValue } from "../protocol.ts";
+import type { AccessibilityRole, Color, Node, OverlayAlign, PlainProps, TextStyle, TextWeight, UiValue } from "../protocol.ts";
 import { dateText, formatText, type Locale } from "./format.ts";
 import { glyph } from "./icons.ts";
 import { applyBox, applyLayout, attribute, color, px } from "./layout.ts";
@@ -350,8 +350,40 @@ export const components: Record<ComponentType, Entry> = {
 
 const SVG = "http://www.w3.org/2000/svg";
 
-/** Props every component shares: layout and accessibility. */
+/** The ARIA role of each accessibility role (§19). */
+const ARIA_ROLES: Record<AccessibilityRole, string> = {
+  button: "button",
+  checkbox: "checkbox",
+  radio: "radio",
+  tab: "tab",
+  link: "link",
+  header: "heading",
+  image: "img",
+  progressbar: "progressbar",
+  adjustable: "slider",
+  alert: "alert",
+};
+
+/** The components that take input: their own disabled state is the one read (§19). A `Pressable` sets its own as it updates. */
+const CONTROLS = new Set<Node["type"]>(["Button", "Toggle", "Slider", "TextField"]);
+
+/** The role each element was created with, given back when a plugin drops its own. */
+const ownRoles = new WeakMap<Element, string | null>();
+
+/** Props every component shares: layout and accessibility. `accessibilityHidden` wins over the role, state and value. */
 export function common(el: HTMLElement, node: Node) {
   applyLayout(el, node.props);
-  attribute(el, "aria-label", (node.props as { accessibilityLabel?: string }).accessibilityLabel);
+  const { accessibilityLabel, accessibilityHidden, accessibilityRole, accessibilityState, accessibilityValue } =
+    node.props as PlainProps & {
+      accessibilityLabel?: string;
+    };
+  attribute(el, "aria-label", accessibilityLabel);
+  if (!ownRoles.has(el)) ownRoles.set(el, el.getAttribute("role"));
+  const role = accessibilityHidden ? undefined : accessibilityRole;
+  const state = (!accessibilityHidden && accessibilityState) || {};
+  attribute(el, "role", role ? ARIA_ROLES[role] : (ownRoles.get(el) ?? undefined));
+  attribute(el, "aria-selected", state.selected?.toString());
+  attribute(el, "aria-checked", role === "checkbox" || role === "radio" ? state.checked?.toString() : undefined);
+  if (!CONTROLS.has(node.type)) attribute(el, "aria-disabled", state.disabled ? "true" : undefined);
+  attribute(el, "aria-valuetext", accessibilityHidden ? undefined : accessibilityValue);
 }

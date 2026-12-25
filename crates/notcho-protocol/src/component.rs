@@ -827,10 +827,53 @@ pub enum RelativeUnit {
     Year,
 }
 
+/// What a node is to assistive technology (§19): a VoiceOver trait on the Mac, an ARIA role in the
+/// simulator.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum AccessibilityRole {
+    Button,
+    Checkbox,
+    Radio,
+    Tab,
+    Link,
+    Header,
+    Image,
+    Progressbar,
+    Adjustable,
+    Alert,
+}
+
+/// A node's state as assistive technology reads it (§19); a key left out is not said.
+#[derive(
+    Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema,
+)]
+#[serde(rename_all = "camelCase")]
+pub struct AccessibilityState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub selected: Option<bool>,
+    /// Read only with the `checkbox` or `radio` role.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub checked: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub disabled: Option<bool>,
+}
+
+impl AccessibilityState {
+    fn is_empty(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
 // ---- Props ----------------------------------------------------------------------------------------
 
 /// Declares a props struct with the props every component takes: the layout props (§10.6),
-/// `opacity` and `accessibilityHidden` (§10.5). They are fields, not a `#[serde(flatten)]` struct,
+/// `opacity`, `accessibilityHidden` and the accessibility role, state and value (§10.5, §19). They are fields, not a `#[serde(flatten)]` struct,
 /// so an unknown prop is still reported and an error still names its prop. `box` adds the box
 /// style props of a container (§10.5).
 macro_rules! props {
@@ -892,6 +935,17 @@ macro_rules! props {
             #[serde(default)]
             #[ts(optional = nullable)]
             pub accessibility_hidden: bool,
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            pub accessibility_role: Option<AccessibilityRole>,
+            #[serde(default, skip_serializing_if = "AccessibilityState::is_empty")]
+            #[ts(optional = nullable)]
+            pub accessibility_state: AccessibilityState,
+            /// What assistive technology reads as the node's value ("3 of 5"); at most 4 KB, as every
+            /// string prop (§10.2).
+            #[serde(default, skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            pub accessibility_value: Option<String>,
         }
     };
 }

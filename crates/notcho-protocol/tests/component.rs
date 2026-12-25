@@ -1467,3 +1467,123 @@ fn pressable_draws_no_box_style_of_its_own() {
         Component::parse("Pressable", json!({ "background": "red", "radius": 4 })).unwrap();
     assert_eq!(parsed.unknown_props, ["background", "radius"]);
 }
+
+// ---- Accessibility role, state and value (T-1110d) ----------------------------------------------
+
+const ROLES: [&str; 10] = [
+    "button",
+    "checkbox",
+    "radio",
+    "tab",
+    "link",
+    "header",
+    "image",
+    "progressbar",
+    "adjustable",
+    "alert",
+];
+
+#[test]
+fn every_component_takes_a_role_a_state_and_a_value() {
+    for (kind, mut props) in every_component() {
+        for role in ROLES {
+            props["accessibilityRole"] = json!(role);
+            props["accessibilityState"] =
+                json!({ "selected": true, "checked": false, "disabled": true });
+            props["accessibilityValue"] = json!("3 of 5");
+            let parsed = Component::parse(kind, props.clone()).unwrap();
+            assert!(parsed.unknown_props.is_empty(), "{kind}: {parsed:?}");
+            let wire = serde_json::to_value(parsed.component).unwrap();
+            for prop in [
+                "accessibilityRole",
+                "accessibilityState",
+                "accessibilityValue",
+            ] {
+                assert_eq!(wire["props"][prop], props[prop], "{kind}.{prop}");
+            }
+        }
+    }
+}
+
+#[test]
+fn accessibility_props_are_left_out_when_absent_and_state_keys_are_optional() {
+    for (kind, props) in every_component() {
+        let wire = serde_json::to_value(parse(kind, props)).unwrap();
+        for prop in [
+            "accessibilityRole",
+            "accessibilityState",
+            "accessibilityValue",
+        ] {
+            assert!(wire["props"].get(prop).is_none(), "{kind}.{prop}");
+        }
+    }
+    let empty = serde_json::to_value(parse("Stack", json!({ "accessibilityState": {} }))).unwrap();
+    assert!(empty["props"].get("accessibilityState").is_none());
+    for state in [
+        json!({ "selected": false }),
+        json!({ "checked": true }),
+        json!({ "disabled": false }),
+    ] {
+        let wire = serde_json::to_value(parse(
+            "Stack",
+            json!({ "accessibilityState": state.clone() }),
+        ))
+        .unwrap();
+        assert_eq!(wire["props"]["accessibilityState"], state);
+    }
+}
+
+#[test]
+fn an_unknown_role_rejects_the_frame() {
+    // An unknown value for a known prop is invalid, not dropped (§10.2).
+    for bad in [json!("switch"), json!("Button"), json!(""), json!(3)] {
+        let e = rejects("Stack", json!({ "accessibilityRole": bad }));
+        assert!(e.starts_with("Stack.accessibilityRole"), "{bad}: {e}");
+    }
+}
+
+#[test]
+fn a_state_must_hold_booleans() {
+    for key in ["selected", "checked", "disabled"] {
+        for bad in [json!("true"), json!(1)] {
+            let e = rejects(
+                "Text",
+                json!({ "value": "x", "accessibilityState": { key: bad } }),
+            );
+            assert!(
+                e.starts_with(&format!("Text.accessibilityState.{key}")),
+                "{key} {bad}: {e}"
+            );
+        }
+    }
+    for bad in [json!(true), json!("selected"), json!(null)] {
+        let e = rejects("Stack", json!({ "accessibilityState": bad }));
+        assert!(e.starts_with("Stack.accessibilityState"), "{bad}: {e}");
+    }
+    rejects("Stack", json!({ "accessibilityValue": 3 }));
+}
+
+#[test]
+fn checked_on_a_role_other_than_checkbox_or_radio_is_allowed() {
+    // The hosts ignore it (§19); the core keeps it, so the plugin isn't refused for it.
+    for role in ["button", "tab", "link"] {
+        parse(
+            "Pressable",
+            json!({ "accessibilityRole": role, "accessibilityState": { "checked": true } }),
+        );
+    }
+    parse(
+        "Text",
+        json!({ "value": "x", "accessibilityState": { "checked": true } }),
+    );
+}
+
+#[test]
+fn an_unknown_state_key_is_dropped_with_a_warning() {
+    let parsed = Component::parse(
+        "Stack",
+        json!({ "accessibilityState": { "expanded": true, "selected": true } }),
+    )
+    .unwrap();
+    assert_eq!(parsed.unknown_props, ["accessibilityState.expanded"]);
+}

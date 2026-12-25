@@ -61,7 +61,7 @@ fn typescript() -> String {
         RenderFrame,
         // Trees and components
         Slot, Node, Component, HandlerId, Color, ImageSrc, Direction, Align, Justify,
-        OverlayAlign, TextStyle, TextWeight, TextFormat, NumberStyle, Notation, DateLength, RelativeUnit, DateStyle, ImageFit, ButtonVariant, StackProps,
+        OverlayAlign, TextStyle, TextWeight, TextFormat, NumberStyle, Notation, DateLength, RelativeUnit, DateStyle, ImageFit, ButtonVariant, AccessibilityRole, AccessibilityState, StackProps,
         OverlayProps, SpacerProps, PlainProps, TextProps, DateTextProps, IconProps, ImageProps,
         ButtonProps, ToggleProps, SliderProps, ProgressBarProps, ProgressRingProps, TextFieldProps, PressableProps,
         // Manifest

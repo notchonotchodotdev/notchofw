@@ -132,6 +132,14 @@ export type ImageFit = "contain" | "cover";
 
 export type ButtonVariant = "primary" | "secondary" | "plain" | "destructive";
 
+export type AccessibilityRole = "button" | "checkbox" | "radio" | "tab" | "link" | "header" | "image" | "progressbar" | "adjustable" | "alert";
+
+export type AccessibilityState = { selected?: boolean, 
+/**
+ * Read only with the `checkbox` or `radio` role.
+ */
+checked?: boolean, disabled?: boolean, };
+
 export type StackProps = { direction?: Direction, spacing?: number, align?: Align, justify?: Justify, 
 /**
  * Fills the box, padding included.
@@ -161,7 +169,12 @@ grow?: number,
 /**
  * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
  */
-opacity?: number, accessibilityHidden?: boolean, };
+opacity?: number, accessibilityHidden?: boolean, accessibilityRole?: AccessibilityRole, accessibilityState?: AccessibilityState, 
+/**
+ * What assistive technology reads as the node's value ("3 of 5"); at most 4 KB, as every
+ * string prop (§10.2).
+ */
+accessibilityValue?: string, };
 
 export type OverlayProps = { align?: OverlayAlign, 
 /**
@@ -192,7 +205,12 @@ grow?: number,
 /**
  * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
  */
-opacity?: number, accessibilityHidden?: boolean, };
+opacity?: number, accessibilityHidden?: boolean, accessibilityRole?: AccessibilityRole, accessibilityState?: AccessibilityState, 
+/**
+ * What assistive technology reads as the node's value ("3 of 5"); at most 4 KB, as every
+ * string prop (§10.2).
+ */
+accessibilityValue?: string, };
 
 export type SpacerProps = { minLength?: number, 
 /**
@@ -206,7 +224,12 @@ grow?: number,
 /**
  * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
  */
-opacity?: number, accessibilityHidden?: boolean, };
+opacity?: number, accessibilityHidden?: boolean, accessibilityRole?: AccessibilityRole, accessibilityState?: AccessibilityState, 
+/**
+ * What assistive technology reads as the node's value ("3 of 5"); at most 4 KB, as every
+ * string prop (§10.2).
+ */
+accessibilityValue?: string, };
 
 export type PlainProps = { 
 /**
@@ -220,7 +243,12 @@ grow?: number,
 /**
  * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
  */
-opacity?: number, accessibilityHidden?: boolean, };
+opacity?: number, accessibilityHidden?: boolean, accessibilityRole?: AccessibilityRole, accessibilityState?: AccessibilityState, 
+/**
+ * What assistive technology reads as the node's value ("3 of 5"); at most 4 KB, as every
+ * string prop (§10.2).
+ */
+accessibilityValue?: string, };
 
 export type TextProps = { 
 /**
@@ -242,7 +270,12 @@ grow?: number,
 /**
  * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
  */
-opacity?: number, accessibilityHidden?: boolean, };
+opacity?: number, accessibilityHidden?: boolean, accessibilityRole?: AccessibilityRole, accessibilityState?: AccessibilityState, 
+/**
+ * What assistive technology reads as the node's value ("3 of 5"); at most 4 KB, as every
+ * string prop (§10.2).
+ */
+accessibilityValue?: string, };
 
 export type DateTextProps = { 
 /**
@@ -268,7 +301,12 @@ grow?: number,
 /**
  * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
  */
-opacity?: number, accessibilityHidden?: boolean, };
+opacity?: number, accessibilityHidden?: boolean, accessibilityRole?: AccessibilityRole, accessibilityState?: AccessibilityState, 
+/**
+ * What assistive technology reads as the node's value ("3 of 5"); at most 4 KB, as every
+ * string prop (§10.2).
+ */
+accessibilityValue?: string, };
 
 export type IconProps = { name: IconName, size?: number, color?: Color, 
 /**
@@ -282,7 +320,12 @@ grow?: number,
 /**
  * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
  */
-opacity?: number, accessibilityHidden?: boolean, };
+opacity?: number, accessibilityHidden?: boolean, accessibilityRole?: AccessibilityRole, accessibilityState?: AccessibilityState, 
+/**
+ * What assistive technology reads as the node's value ("3 of 5"); at most 4 KB, as every
+ * string prop (§10.2).
+ */
+accessibilityValue?: string, };
 
 export type ImageProps = { src: ImageSrc, fit?: ImageFit, radius?: number, 
 /**
@@ -296,7 +339,12 @@ grow?: number,
 /**
  * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
  */
-opacity?: number, accessibilityHidden?: boolean, };
+opacity?: number, accessibilityHidden?: boolean, accessibilityRole?: AccessibilityRole, accessibilityState?: AccessibilityState, 
+/**
+ * What assistive technology reads as the node's value ("3 of 5"); at most 4 KB, as every
+ * string prop (§10.2).
+ */
+accessibilityValue?: string, };
 
 export type ButtonProps = { label?: string, icon?: IconName, variant?: ButtonVariant, 
 /**
@@ -315,7 +363,12 @@ grow?: number,
 /**
  * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
  */
-opacity?: number, accessibilityHidden?: boolean, };
+opacity?: number, accessibilityHidden?: boolean, accessibilityRole?: AccessibilityRole, accessibilityState?: AccessibilityState, 
+/**
+ * What assistive technology reads as the node's value ("3 of 5"); at most 4 KB, as every
+ * string prop (§10.2).
+ */
+accessibilityValue?: string, };
 
 export type ToggleProps = { value: boolean, label: string, accessibilityLabel?: string, 
 /**
@@ -329,7 +382,12 @@ grow?: number,
 /**
  * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
  */
-opacity?: number, accessibilityHidden?: boolean, };
+opacity?: number, accessibilityHidden?: boolean, accessibilityRole?: AccessibilityRole, accessibilityState?: AccessibilityState, 
+/**
+ * What assistive technology reads as the node's value ("3 of 5"); at most 4 KB, as every
+ * string prop (§10.2).
+ */
+accessibilityValue?: string, };
 
 export type SliderProps = { value: number, min: number, max: number, 
 /**
@@ -352,7 +410,12 @@ grow?: number,
 /**
  * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
  */
-opacity?: number, accessibilityHidden?: boolean, };
+opacity?: number, accessibilityHidden?: boolean, accessibilityRole?: AccessibilityRole, accessibilityState?: AccessibilityState, 
+/**
+ * What assistive technology reads as the node's value ("3 of 5"); at most 4 KB, as every
+ * string prop (§10.2).
+ */
+accessibilityValue?: string, };
 
 export type ProgressBarProps = { 
 /**
@@ -370,7 +433,12 @@ grow?: number,
 /**
  * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
  */
-opacity?: number, accessibilityHidden?: boolean, };
+opacity?: number, accessibilityHidden?: boolean, accessibilityRole?: AccessibilityRole, accessibilityState?: AccessibilityState, 
+/**
+ * What assistive technology reads as the node's value ("3 of 5"); at most 4 KB, as every
+ * string prop (§10.2).
+ */
+accessibilityValue?: string, };
 
 export type ProgressRingProps = { value?: number, size?: number, lineWidth?: number, color?: Color, 
 /**
@@ -384,7 +452,12 @@ grow?: number,
 /**
  * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
  */
-opacity?: number, accessibilityHidden?: boolean, };
+opacity?: number, accessibilityHidden?: boolean, accessibilityRole?: AccessibilityRole, accessibilityState?: AccessibilityState, 
+/**
+ * What assistive technology reads as the node's value ("3 of 5"); at most 4 KB, as every
+ * string prop (§10.2).
+ */
+accessibilityValue?: string, };
 
 export type TextFieldProps = { value: string, placeholder?: string, accessibilityLabel?: string, 
 /**
@@ -398,7 +471,12 @@ grow?: number,
 /**
  * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
  */
-opacity?: number, accessibilityHidden?: boolean, };
+opacity?: number, accessibilityHidden?: boolean, accessibilityRole?: AccessibilityRole, accessibilityState?: AccessibilityState, 
+/**
+ * What assistive technology reads as the node's value ("3 of 5"); at most 4 KB, as every
+ * string prop (§10.2).
+ */
+accessibilityValue?: string, };
 
 export type PressableProps = { 
 /**
@@ -416,7 +494,12 @@ grow?: number,
 /**
  * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
  */
-opacity?: number, accessibilityHidden?: boolean, };
+opacity?: number, accessibilityHidden?: boolean, accessibilityRole?: AccessibilityRole, accessibilityState?: AccessibilityState, 
+/**
+ * What assistive technology reads as the node's value ("3 of 5"); at most 4 KB, as every
+ * string prop (§10.2).
+ */
+accessibilityValue?: string, };
 
 export type Manifest = { $schema?: string, schemaVersion: number, id: string, name: string, version: string, description?: string, author?: string, category: Category, presentation: Presentation, engines: Engines, permissions?: Array<Permission>, network?: Network, build?: Build, };
 

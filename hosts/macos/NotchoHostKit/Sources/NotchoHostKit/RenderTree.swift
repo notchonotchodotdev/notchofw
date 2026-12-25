@@ -57,6 +57,10 @@ public struct RenderNode: Sendable, Equatable, Identifiable {
     /// Interactive components' `accessibilityLabel`.
     public let accessibilityLabel: String?
     public let accessibilityHidden: Bool
+    /// What assistive technology is told the node is, its state and its value (spec §19).
+    public let accessibilityRole: AccessibilityRole?
+    public let accessibilityState: AccessibilityState
+    public let accessibilityValue: String?
     /// Handler name → handler id (spec §10.3).
     public let handlers: [String: String]
     public let children: [RenderNode]
@@ -88,7 +92,7 @@ extension RenderNode: Decodable {
     }
 
     private enum Accessibility: String, CodingKey {
-        case accessibilityLabel, accessibilityHidden
+        case accessibilityLabel, accessibilityHidden, accessibilityRole, accessibilityState, accessibilityValue
     }
 
     public init(from decoder: any Decoder) throws {
@@ -103,6 +107,9 @@ extension RenderNode: Decodable {
         style = try BoxStyle(from: props)
         accessibilityLabel = try accessibility.decodeIfPresent(String.self, forKey: .accessibilityLabel)
         accessibilityHidden = try accessibility.decodeIfPresent(Bool.self, forKey: .accessibilityHidden) ?? false
+        accessibilityRole = try accessibility.decodeIfPresent(AccessibilityRole.self, forKey: .accessibilityRole)
+        accessibilityState = try accessibility.decodeIfPresent(AccessibilityState.self, forKey: .accessibilityState) ?? AccessibilityState()
+        accessibilityValue = try accessibility.decodeIfPresent(String.self, forKey: .accessibilityValue)
         handlers = try node.decodeIfPresent([String: String].self, forKey: .handlers) ?? [:]
         children = Self.identified(try node.decodeIfPresent([RenderNode].self, forKey: .children) ?? [])
     }

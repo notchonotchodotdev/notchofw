@@ -123,6 +123,7 @@ public struct NodeView: View {
             // CSS's content box: the padding is outside `width` and `height`.
             .padding(node.layout.padding ?? 0)
             .modifier(Boxed(style: node.style))
+            .modifier(Described(description: node.accessibilityDescription, control: node.isControl))
             .accessibilityHidden(node.accessibilityHidden)
     }
 
@@ -497,10 +498,55 @@ private struct Labelled: ViewModifier {
     }
 }
 
+/// The node's role, state and value as VoiceOver hears them (`RenderNode.accessibilityDescription`).
+/// A node that isn't a control becomes one element, read as what it holds; dimming it turns
+/// `isEnabled` off, which a control inside sets again for itself (`Labelled`), so it keeps its input.
+private struct Described: ViewModifier {
+    let description: AccessibilityDescription?
+    let control: Bool
+
+    func body(content: Content) -> some View {
+        if let description, control {
+            content.accessibilityAddTraits(description.traits).valued(description.value)
+        } else if let description {
+            content
+                .accessibilityElement(children: .combine)
+                .accessibilityAddTraits(description.traits)
+                .valued(description.value)
+                .transformEnvironment(\.isEnabled) { $0 = $0 && !description.dimmed }
+        } else {
+            content
+        }
+    }
+}
+
+extension AccessibilityDescription {
+    /// The role's VoiceOver trait, and `isSelected`. SwiftUI has no trait for `adjustable` or
+    /// `alert`: those read as what they hold.
+    var traits: AccessibilityTraits {
+        let role: AccessibilityTraits =
+            switch self.role {
+            case .button, .radio, .tab: .isButton
+            case .checkbox: .isToggle
+            case .link: .isLink
+            case .header: .isHeader
+            case .image: .isImage
+            case .progressbar: .updatesFrequently
+            case .adjustable, .alert, nil: []
+            }
+        return selected ? role.union(.isSelected) : role
+    }
+}
+
 extension View {
     /// Read as `text` when there is one; else as the control reads itself.
     @ViewBuilder fileprivate func spoken(_ text: String?) -> some View {
         if let text { accessibilityLabel(SwiftUI.Text(text)) } else { self }
+    }
+
+    /// Its value read as `text` when there is one; else as it reads its own.
+    @ViewBuilder fileprivate func valued(_ text: String?) -> some View {
+        if let text { accessibilityValue(SwiftUI.Text(text)) } else { self }
     }
 }
 

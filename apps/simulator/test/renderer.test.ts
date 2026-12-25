@@ -753,3 +753,116 @@ describe("Renderer: Pressable (§10.5)", () => {
     expect([el.hasAttribute("aria-disabled"), el.getAttribute("tabindex")]).toEqual([false, "0"]);
   });
 });
+
+describe("Renderer: accessibility role, state and value (§19)", () => {
+  const attrs = (el: Element) =>
+    Object.fromEntries(
+      ["role", "aria-selected", "aria-checked", "aria-disabled", "aria-valuetext"].map((name) => [name, el.getAttribute(name)]),
+    );
+
+  it("maps each role to its ARIA role", () => {
+    const { one, draw } = setup();
+    const roles = {
+      button: "button",
+      checkbox: "checkbox",
+      radio: "radio",
+      tab: "tab",
+      link: "link",
+      header: "heading",
+      image: "img",
+      progressbar: "progressbar",
+      adjustable: "slider",
+      alert: "alert",
+    };
+    for (const [role, aria] of Object.entries(roles)) {
+      draw(stack([], { accessibilityRole: role }));
+      expect(one('[data-type="Stack"]').getAttribute("role"), role).toBe(aria);
+    }
+  });
+
+  it("puts the state and value in the DOM as ARIA, and clears them when dropped", () => {
+    const { one, draw } = setup();
+    draw(
+      stack([text("Focus")], {
+        accessibilityRole: "tab",
+        accessibilityState: { selected: true, disabled: true },
+        accessibilityValue: "2 of 3",
+      }),
+    );
+    const el = one('[data-type="Stack"]');
+    expect(attrs(el)).toEqual({
+      role: "tab",
+      "aria-selected": "true",
+      "aria-checked": null,
+      "aria-disabled": "true",
+      "aria-valuetext": "2 of 3",
+    });
+    draw(stack([text("Focus")], { accessibilityState: { selected: false, disabled: false } }));
+    expect(attrs(el)).toEqual({
+      role: null,
+      "aria-selected": "false",
+      "aria-checked": null,
+      "aria-disabled": null,
+      "aria-valuetext": null,
+    });
+    draw(stack([text("Focus")]));
+    expect(attrs(el)).toEqual({ role: null, "aria-selected": null, "aria-checked": null, "aria-disabled": null, "aria-valuetext": null });
+  });
+
+  it("reads checked only on a checkbox or a radio", () => {
+    const { one, draw } = setup();
+    for (const role of ["checkbox", "radio"]) {
+      draw(stack([], { accessibilityRole: role, accessibilityState: { checked: false } }));
+      expect(one('[data-type="Stack"]').getAttribute("aria-checked"), role).toBe("false");
+    }
+    for (const role of ["button", "tab", undefined]) {
+      draw(stack([], { accessibilityRole: role, accessibilityState: { checked: true } }));
+      expect(one('[data-type="Stack"]').hasAttribute("aria-checked"), String(role)).toBe(false);
+    }
+  });
+
+  it("lets accessibilityHidden win over the role, state and value", () => {
+    const { one, draw } = setup();
+    draw(
+      stack([], {
+        accessibilityHidden: true,
+        accessibilityRole: "button",
+        accessibilityState: { selected: true, checked: true, disabled: true },
+        accessibilityValue: "x",
+      }),
+    );
+    const el = one('[data-type="Stack"]');
+    expect(el.getAttribute("aria-hidden")).toBe("true");
+    expect(attrs(el)).toEqual({ role: null, "aria-selected": null, "aria-checked": null, "aria-disabled": null, "aria-valuetext": null });
+  });
+
+  it("gives a component its own role back when the role is dropped", () => {
+    const { one, draw } = setup();
+    const pressable = (props: Record<string, unknown>) =>
+      ({ type: "Pressable", props, handlers: { onPress: "1.1" }, children: [] }) as Node;
+    draw(pressable({ accessibilityRole: "checkbox", accessibilityState: { checked: true } }));
+    const el = one('[data-type="Pressable"]');
+    expect([el.getAttribute("role"), el.getAttribute("aria-checked")]).toEqual(["checkbox", "true"]);
+    draw(pressable({}));
+    expect([el.getAttribute("role"), el.hasAttribute("aria-checked")]).toEqual(["button", false]);
+  });
+
+  it("leaves a control's disabled state to the control", () => {
+    const { one, draw, events } = setup();
+    const disabled = { accessibilityState: { disabled: true } };
+    for (const node of [
+      { type: "Button", props: { label: "Go", ...disabled }, handlers: { onPress: "1.1" } },
+      { type: "Toggle", props: { value: true, label: "Wi-Fi", ...disabled }, handlers: { onChange: "1.3" } },
+      { type: "Slider", props: { value: 1, min: 0, max: 10, ...disabled }, handlers: { onChange: "1.1" } },
+      { type: "TextField", props: { value: "", ...disabled }, handlers: { onChange: "1.4" } },
+    ]) {
+      draw(node as Node);
+      expect(one(`[data-type="${node.type}"]`).hasAttribute("aria-disabled"), node.type).toBe(false);
+    }
+    draw({ type: "Pressable", props: { accessibilityState: { disabled: true } }, handlers: { onPress: "1.1" }, children: [] } as Node);
+    const el = one('[data-type="Pressable"]');
+    expect(el.hasAttribute("aria-disabled")).toBe(false);
+    el.click();
+    expect(events()).toHaveLength(1);
+  });
+});

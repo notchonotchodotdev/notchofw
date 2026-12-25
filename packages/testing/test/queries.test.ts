@@ -138,6 +138,7 @@ describe("accessibilityWarnings", () => {
       { type: "TextField", props: { value: "", placeholder: "Name" } } as Node,
       { type: "Toggle", props: { value: true, label: "Sound" } } as Node,
       { type: "Button", props: { icon: "play", accessibilityHidden: true } } as Node,
+      { type: "Toggle", props: { value: true, label: "" } } as Node,
       text("not a control"),
     );
     expect(accessibilityWarnings(latest([frame("a.b.c", 1, { expanded: tree })]))).toEqual([
@@ -145,6 +146,26 @@ describe("accessibilityWarnings", () => {
       "expanded > Stack[0] > Button[2] (a.b.c): a Button with no label needs an accessibilityLabel for VoiceOver to read.",
       "expanded > Stack[0] > Slider[3] (a.b.c): a Slider with no label needs an accessibilityLabel for VoiceOver to read.",
       "expanded > Stack[0] > TextField[5] (a.b.c): a TextField with no label needs an accessibilityLabel for VoiceOver to read.",
+      "expanded > Stack[0] > Toggle[9] (a.b.c): a Toggle with no label needs an accessibilityLabel for VoiceOver to read.",
+    ]);
+  });
+
+  it("names a Pressable with no label and no text inside it that VoiceOver reads", () => {
+    const pressable = (props: Record<string, unknown>, ...children: Node[]): Node => ({ type: "Pressable", props, children }) as Node;
+    const icon = { type: "Icon", props: { name: "play" } } as Node;
+    const hidden = { type: "Text", props: { value: "x", accessibilityHidden: true } } as Node;
+    const tree = stack(
+      pressable({}, icon),
+      pressable({}, stack(icon, hidden)),
+      pressable({ accessibilityLabel: "Play" }, icon),
+      pressable({}, stack(icon, text("Play"))),
+      pressable({}, { type: "DateText", props: { style: "clock" } } as Node),
+      pressable({}, button("Go")),
+      pressable({ accessibilityHidden: true }, icon),
+    );
+    expect(accessibilityWarnings(latest([frame("a.b.c", 1, { expanded: tree })]))).toEqual([
+      "expanded > Stack[0] > Pressable[0] (a.b.c): a Pressable with no label needs an accessibilityLabel for VoiceOver to read.",
+      "expanded > Stack[0] > Pressable[1] (a.b.c): a Pressable with no label needs an accessibilityLabel for VoiceOver to read.",
     ]);
   });
 });

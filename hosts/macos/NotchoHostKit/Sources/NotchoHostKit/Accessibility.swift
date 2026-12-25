@@ -27,15 +27,36 @@ extension RenderNode {
         joined([leading, trailing].map { $0?.spokenText(formatter, now: now) })
     }
 
+    /// What VoiceOver is told of the node besides what it reads: its role, whether it is selected
+    /// (`selected`, or `checked` on a checkbox or radio), dimmed and its value. Nil when it is hidden
+    /// (`accessibilityHidden` wins) or sets none of them. `disabled` dims a node that isn't a control:
+    /// SwiftUI reads only a disabled view as dimmed, so on a control it would stop input too.
+    public var accessibilityDescription: AccessibilityDescription? {
+        let state = accessibilityState
+        guard !accessibilityHidden, accessibilityRole != nil || state != AccessibilityState() || accessibilityValue != nil else {
+            return nil
+        }
+        let checkable = accessibilityRole == .checkbox || accessibilityRole == .radio
+        return AccessibilityDescription(
+            role: accessibilityRole,
+            selected: state.selected == true || (checkable && state.checked == true),
+            dimmed: state.disabled == true && !isControl,
+            value: accessibilityValue)
+    }
+
+    /// The components that take input.
+    public var isControl: Bool {
+        switch component {
+        case .button, .toggle, .slider, .textField, .pressable: true
+        default: false
+        }
+    }
+
     /// The controls Tab moves between, in tree order: each enabled `Button`, `Toggle`, `Slider`,
     /// `TextField` and `Pressable` (before what it holds) outside an `accessibilityHidden` subtree, as the identities from the root down.
     public var focusOrder: [[Identity]] {
         if accessibilityHidden { return [] }
-        let own: [[Identity]] =
-            switch component {
-            case .button, .toggle, .slider, .textField, .pressable: isEnabled ? [[]] : []
-            default: []
-            }
+        let own: [[Identity]] = isControl && isEnabled ? [[]] : []
         return own + children.flatMap { child in child.focusOrder.map { [child.id] + $0 } }
     }
 
@@ -51,5 +72,33 @@ extension RenderNode {
     private static func joined(_ parts: [String?]) -> String? {
         let parts = parts.compactMap { $0 }
         return parts.isEmpty ? nil : parts.joined(separator: ", ")
+    }
+}
+
+/// What a node is to assistive technology (spec §19), as the protocol spells it.
+public enum AccessibilityRole: String, Sendable, Decodable {
+    case button, checkbox, radio, tab, link, header, image, progressbar, adjustable, alert
+}
+
+/// A node's `accessibilityState`; a key left out is not said.
+public struct AccessibilityState: Sendable, Equatable, Decodable {
+    public var selected: Bool?
+    public var checked: Bool?
+    public var disabled: Bool?
+
+    public init(selected: Bool? = nil, checked: Bool? = nil, disabled: Bool? = nil) {
+        (self.selected, self.checked, self.disabled) = (selected, checked, disabled)
+    }
+}
+
+/// `RenderNode.accessibilityDescription`.
+public struct AccessibilityDescription: Sendable, Equatable {
+    public var role: AccessibilityRole?
+    public var selected: Bool
+    public var dimmed: Bool
+    public var value: String?
+
+    public init(role: AccessibilityRole?, selected: Bool, dimmed: Bool, value: String?) {
+        (self.role, self.selected, self.dimmed, self.value) = (role, selected, dimmed, value)
     }
 }

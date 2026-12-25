@@ -287,6 +287,47 @@
     "children"
   ],
   "$defs": {
+    "AccessibilityRole": {
+      "description": "What a node is to assistive technology (§19): a VoiceOver trait on the Mac, an ARIA role in the\nsimulator.",
+      "type": "string",
+      "enum": [
+        "button",
+        "checkbox",
+        "radio",
+        "tab",
+        "link",
+        "header",
+        "image",
+        "progressbar",
+        "adjustable",
+        "alert"
+      ]
+    },
+    "AccessibilityState": {
+      "description": "A node's state as assistive technology reads it (§19); a key left out is not said.",
+      "type": "object",
+      "properties": {
+        "checked": {
+          "description": "Read only with the `checkbox` or `radio` role.",
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "disabled": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        },
+        "selected": {
+          "type": [
+            "boolean",
+            "null"
+          ]
+        }
+      }
+    },
     "Align": {
       "type": "string",
       "enum": [
@@ -304,6 +345,26 @@
           "default": false
         },
         "accessibilityLabel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "accessibilityRole": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccessibilityRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accessibilityState": {
+          "$ref": "#/$defs/AccessibilityState"
+        },
+        "accessibilityValue": {
+          "description": "What assistive technology reads as the node's value (\"3 of 5\"); at most 4 KB, as every\nstring prop (§10.2).",
           "type": [
             "string",
             "null"
@@ -431,6 +492,26 @@
         "accessibilityHidden": {
           "type": "boolean",
           "default": false
+        },
+        "accessibilityRole": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccessibilityRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accessibilityState": {
+          "$ref": "#/$defs/AccessibilityState"
+        },
+        "accessibilityValue": {
+          "description": "What assistive technology reads as the node's value (\"3 of 5\"); at most 4 KB, as every\nstring prop (§10.2).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "color": {
           "anyOf": [
@@ -677,6 +758,26 @@
           "type": "boolean",
           "default": false
         },
+        "accessibilityRole": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccessibilityRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accessibilityState": {
+          "$ref": "#/$defs/AccessibilityState"
+        },
+        "accessibilityValue": {
+          "description": "What assistive technology reads as the node's value (\"3 of 5\"); at most 4 KB, as every\nstring prop (§10.2).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "color": {
           "anyOf": [
             {
@@ -765,6 +866,26 @@
         "accessibilityHidden": {
           "type": "boolean",
           "default": false
+        },
+        "accessibilityRole": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccessibilityRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accessibilityState": {
+          "$ref": "#/$defs/AccessibilityState"
+        },
+        "accessibilityValue": {
+          "description": "What assistive technology reads as the node's value (\"3 of 5\"); at most 4 KB, as every\nstring prop (§10.2).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "fit": {
           "$ref": "#/$defs/ImageFit",
@@ -893,6 +1014,26 @@
           "type": "boolean",
           "default": false
         },
+        "accessibilityRole": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccessibilityRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accessibilityState": {
+          "$ref": "#/$defs/AccessibilityState"
+        },
+        "accessibilityValue": {
+          "description": "What assistive technology reads as the node's value (\"3 of 5\"); at most 4 KB, as every\nstring prop (§10.2).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "align": {
           "$ref": "#/$defs/OverlayAlign",
           "default": "center"
@@ -997,6 +1138,26 @@
           "type": "boolean",
           "default": false
         },
+        "accessibilityRole": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccessibilityRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accessibilityState": {
+          "$ref": "#/$defs/AccessibilityState"
+        },
+        "accessibilityValue": {
+          "description": "What assistive technology reads as the node's value (\"3 of 5\"); at most 4 KB, as every\nstring prop (§10.2).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "grow": {
           "description": "This component's share of a `Stack`'s free space; no effect elsewhere.",
           "type": [
@@ -1060,6 +1221,26 @@
           "default": false
         },
         "accessibilityLabel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "accessibilityRole": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccessibilityRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accessibilityState": {
+          "$ref": "#/$defs/AccessibilityState"
+        },
+        "accessibilityValue": {
+          "description": "What assistive technology reads as the node's value (\"3 of 5\"); at most 4 KB, as every\nstring prop (§10.2).",
           "type": [
             "string",
             "null"
@@ -1130,6 +1311,26 @@
         "accessibilityHidden": {
           "type": "boolean",
           "default": false
+        },
+        "accessibilityRole": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccessibilityRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accessibilityState": {
+          "$ref": "#/$defs/AccessibilityState"
+        },
+        "accessibilityValue": {
+          "description": "What assistive technology reads as the node's value (\"3 of 5\"); at most 4 KB, as every\nstring prop (§10.2).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "color": {
           "anyOf": [
@@ -1210,6 +1411,26 @@
         "accessibilityHidden": {
           "type": "boolean",
           "default": false
+        },
+        "accessibilityRole": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccessibilityRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accessibilityState": {
+          "$ref": "#/$defs/AccessibilityState"
+        },
+        "accessibilityValue": {
+          "description": "What assistive technology reads as the node's value (\"3 of 5\"); at most 4 KB, as every\nstring prop (§10.2).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "color": {
           "anyOf": [
@@ -1318,6 +1539,26 @@
             "null"
           ]
         },
+        "accessibilityRole": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccessibilityRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accessibilityState": {
+          "$ref": "#/$defs/AccessibilityState"
+        },
+        "accessibilityValue": {
+          "description": "What assistive technology reads as the node's value (\"3 of 5\"); at most 4 KB, as every\nstring prop (§10.2).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "color": {
           "description": "Tints the control (a primary button's fill, another button's label, a slider's track);\nthe variant's own colour when left out. Contrast against it is the plugin's to keep.",
           "anyOf": [
@@ -1415,6 +1656,26 @@
           "type": "boolean",
           "default": false
         },
+        "accessibilityRole": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccessibilityRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accessibilityState": {
+          "$ref": "#/$defs/AccessibilityState"
+        },
+        "accessibilityValue": {
+          "description": "What assistive technology reads as the node's value (\"3 of 5\"); at most 4 KB, as every\nstring prop (§10.2).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "grow": {
           "description": "This component's share of a `Stack`'s free space; no effect elsewhere.",
           "type": [
@@ -1482,6 +1743,26 @@
         "accessibilityHidden": {
           "type": "boolean",
           "default": false
+        },
+        "accessibilityRole": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccessibilityRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accessibilityState": {
+          "$ref": "#/$defs/AccessibilityState"
+        },
+        "accessibilityValue": {
+          "description": "What assistive technology reads as the node's value (\"3 of 5\"); at most 4 KB, as every\nstring prop (§10.2).",
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "align": {
           "$ref": "#/$defs/Align",
@@ -1600,6 +1881,26 @@
           "default": false
         },
         "accessibilityLabel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "accessibilityRole": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccessibilityRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accessibilityState": {
+          "$ref": "#/$defs/AccessibilityState"
+        },
+        "accessibilityValue": {
+          "description": "What assistive technology reads as the node's value (\"3 of 5\"); at most 4 KB, as every\nstring prop (§10.2).",
           "type": [
             "string",
             "null"
@@ -1807,6 +2108,26 @@
           "type": "boolean",
           "default": false
         },
+        "accessibilityRole": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccessibilityRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accessibilityState": {
+          "$ref": "#/$defs/AccessibilityState"
+        },
+        "accessibilityValue": {
+          "description": "What assistive technology reads as the node's value (\"3 of 5\"); at most 4 KB, as every\nstring prop (§10.2).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
         "color": {
           "anyOf": [
             {
@@ -1939,6 +2260,26 @@
           "default": false
         },
         "accessibilityLabel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "accessibilityRole": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccessibilityRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accessibilityState": {
+          "$ref": "#/$defs/AccessibilityState"
+        },
+        "accessibilityValue": {
+          "description": "What assistive technology reads as the node's value (\"3 of 5\"); at most 4 KB, as every\nstring prop (§10.2).",
           "type": [
             "string",
             "null"

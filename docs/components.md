@@ -25,8 +25,25 @@ A component in the wrong slot rejects the frame. The compact slots are at most t
 | `grow`                 | ≥ 0. The component's share of its `Stack`'s free space. No effect outside a `Stack`. |
 | `opacity`              | 0–1, default `1`. Fades the component and everything inside it.                      |
 | `accessibilityHidden`  | `true` hides it from VoiceOver.                                                      |
+| `accessibilityRole`    | What VoiceOver says it is (below).                                                   |
+| `accessibilityState`   | `{ selected?, checked?, disabled? }`, each `true` or `false`.                        |
+| `accessibilityValue`   | Text read as its value, such as `"3 of 5"`. At most 4 KB.                            |
 
 Interactive components (`Button`, `Toggle`, `Slider`, `TextField`, `Pressable`) also take `accessibilityLabel`.
+
+`accessibilityRole` is one of `button`, `checkbox`, `radio`, `tab`, `link`, `header`, `image`, `progressbar`, `adjustable` or `alert`; any other value rejects the frame. Use the role, state and value to make a control you built from a `Pressable` read like the real thing:
+
+```tsx
+<Pressable onPress={toggle} accessibilityRole="checkbox" accessibilityState={{ checked: done }}>
+  <Icon name={done ? "circle-filled" : "circle"} />
+  <Text>Water the plants</Text>
+</Pressable>;
+```
+
+- `checked` is read only with the `checkbox` or `radio` role; on any other it is ignored.
+- `disabled` makes VoiceOver read the component as dimmed. It changes nothing else: a `Button`, `Toggle`, `Slider`, `TextField` or `Pressable` reads its own state instead (no handler, or a disabled `Pressable`).
+- `accessibilityHidden` wins: a hidden component's role, state and value aren't read.
+- A component that isn't a control and has a role, state or value is read as one element, with everything inside it.
 
 Only `Stack`, `Overlay`, `List` and `Pressable` take children. There is no absolute positioning.
 
