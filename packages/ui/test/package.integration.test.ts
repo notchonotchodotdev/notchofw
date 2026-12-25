@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
@@ -28,9 +28,10 @@ function bundle(name: string, source: string): string {
 
 beforeAll(() => {
   run("bun", ["pm", "pack", "--destination", work], ui);
-  const tarball = join(work, readdirSync(work).find((name) => name.endsWith(".tgz")) as string);
+  const tarball = readdirSync(work).find((name) => name.endsWith(".tgz")) as string;
   mkdirSync(installed, { recursive: true });
-  run("tar", ["-xzf", tarball, "-C", installed, "--strip-components=1"], work);
+  // Relative paths: Windows tar reads the "C:" of an absolute path as a remote host.
+  run("tar", ["-xzf", tarball, "-C", relative(work, installed), "--strip-components=1"], work);
   symlinkSync(sdk, join(project, "node_modules", "@notcho", "sdk"), "junction");
   writeFileSync(join(project, "package.json"), JSON.stringify({ name: "a-plugin", private: true, type: "module" }));
 });
