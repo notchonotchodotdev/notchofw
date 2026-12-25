@@ -15,7 +15,7 @@
     "./registry.json": "./registry.json"
   },
   "peerDependencies": {
-    "@notcho/sdk": "workspace:*"
+    "@notcho/sdk": "workspace:^"
   },
   "devDependencies": {
     "@notcho/sdk": "workspace:*"

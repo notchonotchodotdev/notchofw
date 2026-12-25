@@ -5,6 +5,7 @@ import { runCommitMsg } from "./commit-msg.ts";
 import { ConfigError, loadConfig } from "./config.ts";
 import { runMutation } from "./mutation.ts";
 import type { Ports } from "./ports.ts";
+import { runStampRelease } from "./release.ts";
 import { runCheck, runCoverage, runFormat, runPreCommit, runTests } from "./run.ts";
 import { type Context, SUITES, type Suite } from "./suites.ts";
 
@@ -20,6 +21,7 @@ export const USAGE = [
   "  commit-msg <file>  check a commit message against Conventional Commits (the git commit-msg hook)",
   "  ci-changes <file>  print CI's code and native flags for the changed files listed in <file>",
   "  ci-ok <file>  fail unless every job in <file> (CI's needs as JSON) passed or was skipped",
+  "  stamp-release <version>  set every published package.json to the release version (the release workflow)",
 ].join("\n");
 
 const COMMANDS = {
@@ -33,9 +35,10 @@ const COMMANDS = {
   "commit-msg": (ctx: Context, _suites: readonly Suite[], [file]: readonly string[]) => runCommitMsg(ctx, file as string),
   "ci-changes": (ctx: Context, _suites: readonly Suite[], [file]: readonly string[]) => runCiChanges(ctx, file as string),
   "ci-ok": (ctx: Context, _suites: readonly Suite[], [file]: readonly string[]) => runCiOk(ctx, file as string),
+  "stamp-release": (ctx: Context, _suites: readonly Suite[], [version]: readonly string[]) => runStampRelease(ctx, version as string),
 } as const;
 /** How many positional arguments each command takes; the rest take none. */
-const ARITY: Partial<Record<keyof typeof COMMANDS, number>> = { "commit-msg": 1, "ci-changes": 1, "ci-ok": 1 };
+const ARITY: Partial<Record<keyof typeof COMMANDS, number>> = { "commit-msg": 1, "ci-changes": 1, "ci-ok": 1, "stamp-release": 1 };
 type Command = keyof typeof COMMANDS;
 const isCommand = (value: string): value is Command => Object.hasOwn(COMMANDS, value);
 

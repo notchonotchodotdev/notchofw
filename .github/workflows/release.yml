@@ -1,8 +1,9 @@
 # Releases notcho (spec §22) when a `v*` tag is pushed: the universal app, Developer ID signed,
-# notarized and stapled, as notcho-<version>.dmg on the tag's GitHub Release.
+# notarized and stapled, as notcho-<version>.dmg on the tag's GitHub Release; and the npm packages,
+# with the per-platform native notcho, published with provenance once they install on each OS.
 # Run by hand (workflow_dispatch) it is a dry run: it builds and packs everything, signs ad hoc and
 # publishes nothing, so it needs no secrets. Secrets used on a tag: MACOS_CERT_P12_BASE64,
-# MACOS_CERT_PASSWORD, APPLE_TEAM_ID, NOTARY_KEY_ID, NOTARY_ISSUER_ID, NOTARY_KEY_P8_BASE64.
+# MACOS_CERT_PASSWORD, APPLE_TEAM_ID, NOTARY_KEY_ID, NOTARY_ISSUER_ID, NOTARY_KEY_P8_BASE64, NPM_TOKEN.
 name: Release
 
 on:
@@ -142,3 +143,163 @@ jobs:
           if [[ "$VERSION" == *-* ]]; then prerelease=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/dist/notcho-$VERSION.dmg" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --title "notcho $VERSION" --notes "notcho $VERSION" "${prerelease[@]}"
+
+  # The native notcho for each platform package of @notcho/cli (spec §18), as ci.yml builds it.
+  native-binaries:
+    needs: version
+    strategy:
+      matrix:
+        include:
+          - { package: darwin-arm64, os: macos-15, target: aarch64-apple-darwin }
+          - { package: darwin-x64, os: macos-15, target: x86_64-apple-darwin }
+          - { package: win32-x64, os: windows-latest, target: x86_64-pc-windows-msvc }
+          - { package: linux-x64, os: ubuntu-24.04, target: x86_64-unknown-linux-gnu }
+          - { package: linux-arm64, os: ubuntu-24.04-arm, target: aarch64-unknown-linux-gnu }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust (from rust-toolchain.toml) with the target
+        shell: bash
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add "${{ matrix.target }}"
+      - name: Build notcho
+        shell: bash
+        run: |
+          cargo build --release --locked -p notcho-cli --bin notcho --target "${{ matrix.target }}"
+          exe=""
+          if [ "${{ matrix.package }}" = win32-x64 ]; then exe=.exe; fi
+          mkdir -p "$RUNNER_TEMP/bin"
+          cp "target/${{ matrix.target }}/release/notcho$exe" "$RUNNER_TEMP/bin/"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notcho-${{ matrix.package }}
+          path: ${{ runner.temp }}/bin
+          if-no-files-found: error
+
+  # Every npm package (spec §22) at the release version, packed with bun as it would be published.
+  npm-pack:
+    needs: [version, native-binaries]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - run: bun install --frozen-lockfile
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: notcho-*
+          path: ${{ runner.temp }}/native
+      - name: Pack every package
+        run: |
+          for package in darwin-arm64 darwin-x64 linux-arm64 linux-x64 win32-x64; do
+            mkdir -p "packaging/npm/$package/bin"
+            cp "$RUNNER_TEMP/native/notcho-$package"/* "packaging/npm/$package/bin/"
+            # Artifacts don't keep the executable bit.
+            chmod +x "packaging/npm/$package/bin"/*
+          done
+          node tooling/gates/src/bin.ts stamp-release "$VERSION"
+          mkdir -p "$RUNNER_TEMP/npm"
+          for dir in $(node -e 'import("./tooling/gates/src/release.ts").then(m => console.log(m.PUBLISHED.join("\n")))'); do
+            (cd "$dir" && bun pm pack --destination "$RUNNER_TEMP/npm" --quiet)
+          done
+          # A workspace: range would install from nowhere; a platform package without notcho is empty.
+          for package in darwin-arm64 darwin-x64 linux-arm64 linux-x64 win32-x64; do
+            grep -Eq '^package/bin/notcho(\.exe)?$' <<<"$(tar -tzf "$RUNNER_TEMP/npm/notcho-cli-$package-$VERSION.tgz")"
+          done
+          for tarball in "$RUNNER_TEMP"/npm/*.tgz; do
+            if grep -q '"workspace:' <<<"$(tar -xzOf "$tarball" package/package.json)"; then
+              echo "$tarball has a workspace: range"
+              exit 1
+            fi
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-packages
+          path: ${{ runner.temp }}/npm
+          if-no-files-found: error
+
+  # The packages install from their tarballs, and the CLI and its native notcho run, on each OS.
+  npm-install:
+    needs: [version, npm-pack]
+    strategy:
+      matrix:
+        include:
+          - { os: ubuntu-24.04, package: linux-x64 }
+          - { os: windows-latest, package: win32-x64 }
+          - { os: macos-15, package: darwin-arm64 }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-packages
+          path: ${{ runner.temp }}/npm
+      - name: Install the packages and run notcho
+        working-directory: ${{ runner.temp }}
+        run: |
+          mkdir project
+          cd project
+          npm init -y >/dev/null
+          npm install --no-audit --no-fund ../npm/notcho-sdk-"$VERSION".tgz ../npm/notcho-ui-"$VERSION".tgz \
+            ../npm/notcho-test-"$VERSION".tgz ../npm/notcho-cli-"$VERSION".tgz ../npm/create-notcho-app-"$VERSION".tgz \
+            ../npm/notcho-cli-${{ matrix.package }}-"$VERSION".tgz
+          [ "$(npx --no notcho --version)" = "notcho $VERSION" ]
+          exe=""
+          if [ "${{ matrix.package }}" = win32-x64 ]; then exe=.exe; fi
+          "node_modules/@notcho/cli-${{ matrix.package }}/bin/notcho$exe" --version
+
+  # Publishes with provenance, what a package depends on first; a prerelease goes under the `next` tag.
+  npm-publish:
+    if: github.event_name == 'push'
+    needs: [version, npm-install]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      # Provenance: npm signs the packages with this workflow's identity.
+      id-token: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-packages
+          path: ${{ runner.temp }}/npm
+      - name: Publish
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          tag=latest
+          if [[ "$VERSION" == *-* ]]; then tag=next; fi
+          for name in cli-darwin-arm64 cli-darwin-x64 cli-linux-arm64 cli-linux-x64 cli-win32-x64 sdk ui test cli; do
+            npm publish "$RUNNER_TEMP/npm/notcho-$name-$VERSION.tgz" --provenance --access public --tag "$tag"
+          done
+          npm publish "$RUNNER_TEMP/npm/create-notcho-app-$VERSION.tgz" --provenance --access public --tag "$tag"

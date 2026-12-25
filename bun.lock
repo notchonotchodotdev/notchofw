@@ -113,7 +113,7 @@
         "@notcho/sdk": "workspace:*",
       },
       "peerDependencies": {
-        "@notcho/sdk": "workspace:*",
+        "@notcho/sdk": "workspace:^",
       },
     },
     "packaging/npm/darwin-arm64": {
