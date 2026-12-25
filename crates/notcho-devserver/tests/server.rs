@@ -325,7 +325,10 @@ fn a_second_tab_takes_over() {
 #[test]
 fn a_tab_that_vanishes_is_let_go() {
     let running = start();
-    let tab = open(&running.server);
+    let mut tab = open(&running.server);
+    // Attached first: a tab dropped before the server attaches it could attach after the next
+    // one and take over from it.
+    greet(&mut tab);
     drop(tab);
     // A frame sent after it vanished goes nowhere, and a new tab still connects and gets the
     // current picture as it attaches, before its hello is answered.
