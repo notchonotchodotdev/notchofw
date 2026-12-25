@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { checkBundle } from "../src/bundle.ts";
 import { ALLOWED_GLOBALS } from "../src/globals.ts";
 
-const check = (code: string) => checkBundle(code, "dist/index.js");
+const check = (code: string) => checkBundle(code, "dist/index.js").findings;
 const messages = (code: string) => check(code).map((f) => `${f.line}:${f.column} ${f.message}`);
 
 describe("the sandbox's globals", () => {
@@ -32,6 +32,15 @@ describe("bundle checks (spec §11.6, §13.2)", () => {
       export default { plugin: new Plugin(), parse: JSON.parse, n: NaN + Infinity, u: undefined, g: globalThis };
     `;
     expect(check(code)).toEqual([]);
+  });
+
+  it("lists the globals it uses: called or read, not only feature-tested, nor shadowed", () => {
+    const globals = (code: string) => [...checkBundle(code, "dist/index.js").globals].sort();
+    expect(globals('fetch("https://x.dev"); JSON.parse("1"); const f = fetch;')).toEqual(["JSON", "fetch"]);
+    expect(globals('if (typeof fetch === "function") console.log(1);')).toEqual(["console"]);
+    expect(globals("function fetch() {}\nfetch();")).toEqual([]);
+    expect(globals("process.exit();")).toEqual(["process"]);
+    expect(globals("export const = ;")).toEqual([]);
   });
 
   it("refuses imports and re-exports, with their location", () => {

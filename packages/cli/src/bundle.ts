@@ -3,10 +3,14 @@ import type { Finding } from "./findings.ts";
 import { ALLOWED_GLOBALS } from "./globals.ts";
 import { at, parseModule } from "./parse.ts";
 
-/** Checks a built bundle for what the sandbox can't run: imports, dynamic import, and missing globals (§11.6, §13.2). */
-export function checkBundle(code: string, file: string): Finding[] {
+/**
+ * Checks a built bundle for what the sandbox can't run: imports, dynamic import, and missing globals (§11.6, §13.2).
+ * Also lists the globals it uses (a feature test with `typeof` isn't a use), its npm packages' included.
+ */
+export function checkBundle(code: string, file: string): { findings: Finding[]; globals: ReadonlySet<string> } {
+  const globals = new Set<string>();
   const ast = parseModule(code, file);
-  if (!("program" in ast)) return [ast];
+  if (!("program" in ast)) return { findings: [ast], globals };
   const findings: Finding[] = [];
   const error = (node: { loc?: Parameters<typeof at>[0] }, message: string) =>
     void findings.push({ level: "error", file, ...at(node.loc), message });
@@ -27,6 +31,7 @@ export function checkBundle(code: string, file: string): Finding[] {
     ReferencedIdentifier(path) {
       const { name } = path.node;
       if (path.scope.getBinding(name) || name === "arguments" || path.parentPath.isUnaryExpression({ operator: "typeof" })) return;
+      globals.add(name);
       if (
         name === "Function" &&
         (path.parentPath.isCallExpression({ callee: path.node }) || path.parentPath.isNewExpression({ callee: path.node }))
@@ -38,5 +43,5 @@ export function checkBundle(code: string, file: string): Finding[] {
       }
     },
   });
-  return findings;
+  return { findings, globals };
 }

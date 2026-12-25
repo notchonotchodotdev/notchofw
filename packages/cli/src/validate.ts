@@ -8,6 +8,7 @@ import { assetProblem } from "./pack.ts";
 import { checkPermissionUsage } from "./permissions.ts";
 import type { Ports } from "./ports.ts";
 import { BUNDLE, ENTRIES, findEntry, inProject, MANIFEST } from "./project.ts";
+import type { Permission } from "./protocol.ts";
 import { analyseSources } from "./sources.ts";
 
 /** Every check of `notcho validate` on a project whose build is in `out` (default: its dist/), in report order (§18). */
@@ -19,8 +20,11 @@ export function validate(project: string, ports: Ports, out?: string): Finding[]
   // Findings name the bundle project-relative in dist/, else where it is.
   const name = out === undefined ? BUNDLE : join(out, "index.js");
   const bundle = ports.readText(out === undefined ? inProject(project, BUNDLE) : name);
-  if (bundle === undefined) findings.push({ level: "error", file: name, message: "no bundle: run notcho build first" });
-  else findings.push(...checkBundle(bundle, name));
+  const checked = bundle === undefined ? undefined : checkBundle(bundle, name);
+  if (checked === undefined) findings.push({ level: "error", file: name, message: "no bundle: run notcho build first" });
+  else findings.push(...checked.findings);
+  // The sources' analysis follows only packages built on the SDK; the bundle holds every package's fetch.
+  const bundled: Permission[] = checked?.globals.has("fetch") ? ["network"] : [];
 
   const entry = findEntry(project, ports);
   if (entry === undefined) {
@@ -34,7 +38,7 @@ export function validate(project: string, ports: Ports, out?: string): Finding[]
       else if (!ports.exists(inProject(project, src)))
         findings.push({ level: "error", ...where, message: `${src} is missing: an Image shows it` });
     }
-    if (manifest.permissions) findings.push(...checkPermissionUsage(sources.uses, manifest.permissions));
+    if (manifest.permissions) findings.push(...checkPermissionUsage(sources.uses, manifest.permissions, bundled));
   }
   return findings;
 }

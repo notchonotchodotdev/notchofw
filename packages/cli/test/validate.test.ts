@@ -103,6 +103,24 @@ describe("notcho validate (spec §18)", () => {
     ]);
   });
 
+  it("counts network as used when the bundle calls fetch, as an npm package's API client does, not when it only tests for it", async () => {
+    const files = {
+      "notcho.json": JSON.stringify({ ...manifest, permissions: ["network"], network: { hosts: ["api.example.com"] } }),
+      "src/index.tsx": 'import { quote } from "quotes-client";\nexport const q = quote;',
+    };
+    const client = 'const quote = () => fetch("https://api.example.com/quote");\nexport default { quote };';
+    expect(await run({ ...files, "dist/index.js": client })).toEqual({
+      code: EXIT.ok,
+      out: ["notcho validate: no problems found"],
+      err: [],
+    });
+    const tested = 'export default { ok: typeof fetch === "function" };';
+    expect((await run({ ...files, "dist/index.js": tested })).out).toEqual([
+      "notcho.json: warning: the `network` permission is declared but never used",
+      "notcho validate: 0 errors, 1 warning",
+    ]);
+  });
+
   it("prints a JSON report for CI with --json", async () => {
     const result = await run({ "src/index.tsx": 'import { openUrl } from "@notcho/sdk";\nopenUrl("x");' }, ["--json"]);
     expect(result.code).toBe(EXIT.failure);

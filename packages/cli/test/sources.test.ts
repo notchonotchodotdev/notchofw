@@ -372,6 +372,35 @@ describe("permission usage through installed component packages (spec §18)", ()
     ]);
   });
 
+  it("follows conditional exports as the browser bundler does: the first of browser, import and default, nested", () => {
+    const sdk = { "@notcho/sdk": "*" };
+    const pkg = (name: string, exports: unknown) => ({
+      [`node_modules/${name}/package.json`]: JSON.stringify({ exports, dependencies: sdk }),
+      [`node_modules/${name}/index.js`]: 'import { openUrl } from "@notcho/sdk";\nexport const Link = () => openUrl("https://x.dev");',
+      [`node_modules/${name}/other.js`]: "export const Link = () => null;",
+    });
+    const code = [
+      'import { Link as A } from "dotted";',
+      'import { Link as B } from "bare";',
+      'import { Link as C } from "nested";',
+      'import { Link as D } from "fallback";',
+      "export const all = [<A />, <B />, <C />, <D />];",
+    ].join("\n");
+    const files = {
+      ...pkg("dotted", { ".": { require: "./other.js", import: "./index.js", default: "./other.js" } }),
+      ...pkg("bare", { types: "./index.d.ts", browser: "./index.js", import: "./other.js" }),
+      ...pkg("nested", { ".": { import: { types: "./index.d.ts", default: "./index.js" } } }),
+      ...pkg("fallback", { ".": { import: { node: "./other.js" }, default: "./index.js" } }),
+      "src/index.tsx": code,
+    };
+    expect(analyseInstalled(files).uses).toEqual([
+      "src/index.tsx:5:22 openUrl→openUrl",
+      "src/index.tsx:5:29 openUrl→openUrl",
+      "src/index.tsx:5:36 openUrl→openUrl",
+      "src/index.tsx:5:43 openUrl→openUrl",
+    ]);
+  });
+
   it("finds the package in a folder above the project, as Node does", () => {
     const above = Object.fromEntries(Object.entries(ui).map(([name, code]) => [`../${name}`, code]));
     const code = 'import { Link } from "@notcho/ui";\nexport const a = <Link href="https://x.dev" />;';
@@ -385,21 +414,23 @@ describe("permission usage through installed component packages (spec §18)", ()
     });
     const code = [
       'import { Link as A } from "plain";',
-      'import { Link as B } from "conditional";',
+      'import { Link as B } from "node-only";',
+      'import { Link as G } from "nulled";',
       'import { Link as C } from "missing";',
       'import { Link as D } from "broken";',
       'import { Link as E } from "@notcho/ui/link";',
       'import { Link as F } from "whole";',
-      "export const all = [A, B, C, D, E, F];",
+      "export const all = [A, B, C, D, E, F, G];",
     ].join("\n");
     const files = {
       ...pkg("plain", { exports: "./index.js" }),
-      ...pkg("conditional", { exports: { ".": { import: "./index.js" } }, dependencies: { "@notcho/sdk": "*" } }),
+      ...pkg("nulled", { exports: { ".": null }, dependencies: { "@notcho/sdk": "*" } }),
+      ...pkg("node-only", { exports: { ".": { node: "./index.js", require: "./index.js" } }, dependencies: { "@notcho/sdk": "*" } }),
       ...pkg("missing", { exports: "./gone.js", dependencies: { "@notcho/sdk": "*" } }),
       "node_modules/broken/package.json": "{",
       ...pkg("whole", { exports: "./index.js", dependencies: { "@notcho/sdk": "*" } }),
       "src/index.tsx": code,
     };
-    expect(analyseInstalled(files).uses).toEqual(["src/index.tsx:7:36 openUrl→openUrl"]);
+    expect(analyseInstalled(files).uses).toEqual(["src/index.tsx:8:36 openUrl→openUrl"]);
   });
 });

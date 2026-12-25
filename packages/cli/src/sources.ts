@@ -244,8 +244,8 @@ function declaredNames(declaration: Node | null | undefined): string[] {
 
 /**
  * The entry file of an installed package built on the SDK (it depends on `@notcho/sdk`), found in node_modules
- * from `dir` upwards as Node does; undefined for any other package or a subpath.
- * shortcut: only a string `exports` (or its "." entry) is read; follow conditions if a package needs them.
+ * from `dir` upwards as Node does, through its `exports` with the bundler's conditions; undefined for any other
+ * package or a subpath.
  */
 function packageEntry(dir: string, specifier: string, read: (path: string) => string | undefined): string | undefined {
   for (let at = dir; ; at = dirname(at)) {
@@ -255,11 +255,29 @@ function packageEntry(dir: string, specifier: string, read: (path: string) => st
       const pkg = parseObject(text);
       const field = (name: string) => (pkg?.[name] ?? {}) as Record<string, unknown>;
       const dependsOnSdk = SDK in field("dependencies") || SDK in field("peerDependencies");
-      const entry = typeof pkg?.exports === "string" ? pkg.exports : field("exports")["."];
-      return dependsOnSdk && typeof entry === "string" ? join(folder, entry) : undefined;
+      const exports = field("exports");
+      const entry = exportTarget(typeof pkg?.exports === "string" || !("." in exports) ? pkg?.exports : exports["."]);
+      return dependsOnSdk && entry !== undefined ? join(folder, entry) : undefined;
     }
     if (dirname(at) === at) return undefined;
   }
+}
+
+/** The conditions `bun build --target browser` matches in a package's `exports`. */
+const CONDITIONS = new Set(["browser", "import", "default"]);
+
+/**
+ * The file an `exports` target names: a string, or the first matching condition (in the package's order) whose
+ * target resolves, as Node resolves them. shortcut: arrays of fallbacks aren't read; no SDK package uses them.
+ */
+function exportTarget(target: unknown): string | undefined {
+  if (typeof target === "string") return target;
+  if (typeof target !== "object" || target === null || Array.isArray(target)) return undefined;
+  for (const [condition, value] of Object.entries(target)) {
+    const file = CONDITIONS.has(condition) ? exportTarget(value) : undefined;
+    if (file !== undefined) return file;
+  }
+  return undefined;
 }
 
 /** The property name when `path` is the object of a static member access (`a.b`, `a["b"]`, `<a.B>`). */

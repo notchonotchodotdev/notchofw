@@ -44,8 +44,15 @@ export function permissionFor(path: readonly string[]): { api: string; permissio
   return undefined;
 }
 
-/** An API used without its permission is an error; a declared permission never used is a warning (§18). */
-export function checkPermissionUsage(uses: readonly Use[], declared: readonly Permission[]): Finding[] {
+/**
+ * An API used without its permission is an error; a declared permission never used is a warning (§18). `bundled` are
+ * the permissions the bundle's code uses beyond what the sources show (an npm package's `fetch`): never warned unused.
+ */
+export function checkPermissionUsage(
+  uses: readonly Use[],
+  declared: readonly Permission[],
+  bundled: readonly Permission[] = [],
+): Finding[] {
   const findings: Finding[] = [];
   for (const { api, permission, file, line, column } of uses) {
     if (!declared.includes(permission)) {
@@ -59,7 +66,7 @@ export function checkPermissionUsage(uses: readonly Use[], declared: readonly Pe
     }
   }
   for (const permission of declared) {
-    if (!uses.some((u) => u.permission === permission)) {
+    if (!uses.some((u) => u.permission === permission) && !bundled.includes(permission)) {
       findings.push({ level: "warning", file: MANIFEST, message: `the \`${permission}\` permission is declared but never used` });
     }
   }

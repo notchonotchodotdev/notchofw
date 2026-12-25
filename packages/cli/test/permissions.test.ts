@@ -57,6 +57,13 @@ describe("checkPermissionUsage (spec §18)", () => {
     ]);
   });
 
+  it("doesn't warn about a permission the bundle uses outside the sources, nor require one for it", () => {
+    expect(checkPermissionUsage([], ["network", "openUrl"], ["network"])).toEqual([
+      { level: "warning", file: "notcho.json", message: "the `openUrl` permission is declared but never used" },
+    ]);
+    expect(checkPermissionUsage([], [], ["network"])).toEqual([]);
+  });
+
   it("finds nothing when declarations and uses match", () => {
     expect(checkPermissionUsage([use("storage", "storage", 1)], ["storage"])).toEqual([]);
     expect(checkPermissionUsage([], [])).toEqual([]);
