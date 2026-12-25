@@ -148,9 +148,9 @@ describe("create-notcho-app (spec §18)", () => {
       linter: { rules: { preset: "recommended", correctness: { useHookAtTopLevel: "error", useExhaustiveDependencies: "error" } } },
     });
     expect(files.get(at(".gitignore"))).toBe("node_modules/\ndist/\n.notcho/\n*.notchoplugin\n");
-    expect(files.get(at("README.md"))).toContain("# Focus Timer");
+    expect(files.get(at("README.md"))).toContain("# Focus Timer\n\nA [notcho](https://notchonotcho.dev) plugin that says hello: a sun and");
     expect(files.get(at("src/index.tsx"))).toContain("definePlugin");
-    expect(files.get(at("src/index.test.tsx"))).toContain("@notcho/test");
+    expect(files.get(at("src/index.test.tsx"))).toContain('import { render } from "@notcho/test";');
     expect(out).toEqual([
       `create-notcho-app: created Focus Timer (com.example.focus-timer) from the minimal template in ${join(cwd, "focus-timer")}`,
       "Next:",
@@ -160,11 +160,16 @@ describe("create-notcho-app (spec §18)", () => {
     ]);
   });
 
-  it("generates each template with the permissions its code uses", async () => {
+  it("generates each template with the permissions its code uses, and a README that says what it shows", async () => {
     const timer = fake();
     expect(await create(["--template", "timer", "egg"], timer.ports)).toBe(EXIT.ok);
     expect(timer.json(join(cwd, "egg", "notcho.json"))).toMatchObject({ category: "widget", permissions: [] });
-    expect(timer.files.get(join(cwd, "egg", "src", "index.tsx"))).toContain("setInterval");
+    // An end timestamp the host counts down to, never a count of ticks, so it keeps time across sleep.
+    const source = timer.files.get(join(cwd, "egg", "src", "index.tsx"));
+    expect(source).toContain("<DateText");
+    expect(source).not.toContain("setInterval");
+    expect(timer.files.get(join(cwd, "egg", "README.md"))).toContain("plugin that counts down 25 minutes");
+    expect(timer.files.get(join(cwd, "egg", "src", "index.test.tsx"))).toContain('import { type Rendered, render } from "@notcho/test";');
 
     const network = fake();
     expect(await create(["weather", "--template", "network-widget"], network.ports)).toBe(EXIT.ok);
@@ -173,6 +178,8 @@ describe("create-notcho-app (spec §18)", () => {
       network: { hosts: ["api.example.com"] },
     });
     expect(network.files.get(join(cwd, "weather", "src", "index.tsx"))).toContain("fetch(");
+    expect(network.files.get(join(cwd, "weather", "README.md"))).toContain("plugin that fetches a quote");
+    expect(network.files.get(join(cwd, "weather", "src", "index.test.tsx"))).toContain("toContainText(");
   });
 
   it("refuses an unknown template, listing the ones there are", async () => {

@@ -127,7 +127,7 @@ function formatJson(value: Json, indent: string): string {
 
 /** Every file of the project, by project-relative path. */
 function files(name: string, id: string, title: string, template: TemplateName, spec: (folder: string) => string): Record<string, string> {
-  const { manifest, files: sources } = TEMPLATES[template];
+  const { about, manifest, files: sources } = TEMPLATES[template];
   return {
     "notcho.json": json({
       $schema: "https://notchonotcho.dev/schema/manifest-v1.json",
@@ -214,7 +214,9 @@ function files(name: string, id: string, title: string, template: TemplateName, 
     ".gitignore": "node_modules/\ndist/\n.notcho/\n*.notchoplugin\n",
     "README.md": `# ${title}
 
-A [notcho](https://notchonotcho.dev) plugin.
+A [notcho](https://notchonotcho.dev) plugin ${about}
+
+Run \`bun install\` once, then:
 
 - \`bun run dev\` runs it in the simulator and reloads it when you save.
 - \`bun run test\` type-checks and runs \`src/index.test.tsx\` against the real core.

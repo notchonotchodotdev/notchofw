@@ -48,7 +48,7 @@ function install(project: string) {
 
 describe("create-notcho-app's templates (spec §18)", () => {
   for (const template of Object.keys(TEMPLATES)) {
-    it(`generates ${template}, which builds, lints, passes its tests and packs`, async () => {
+    it(`generates ${template}, which builds, validates, lints, passes its tests and packs`, async () => {
       const ports = { ...createNodePorts("0.0.0"), cwd: work };
       expect(await create([`my-${template}`, "--template", template], ports)).toBe(0);
       const project = join(work, `my-${template}`);
@@ -57,6 +57,9 @@ describe("create-notcho-app's templates (spec §18)", () => {
       const build = run("bun", [notcho, "build"], project);
       expect(build.code, build.output).toBe(0);
       expect(existsSync(join(project, ".notcho", "es2023.d.ts"))).toBe(true);
+
+      const validate = run("bun", [notcho, "validate"], project);
+      expect(validate.code, validate.output).toBe(0);
 
       const lint = run("bun", [biome, "check", "."], project);
       expect(lint.code, lint.output).toBe(0);

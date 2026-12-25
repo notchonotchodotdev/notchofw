@@ -62,7 +62,7 @@ bun install
 
 `--local` writes `link:` dependencies on the checkout's `packages/sdk`, `packages/cli` and `packages/testing`, so `bun install` symlinks them: a change in the checkout shows up in the plugin at once, and the packages find their own dependencies in the checkout's `node_modules` (so run `bun install` in the checkout first).
 
-There are three templates: `minimal` (one line of text), `timer` (state, an effect and buttons) and `network-widget` (a `fetch` from an allowed host). The name is the last folder of the path: 1–40 lowercase letters, digits and single dashes, starting and ending with a letter or digit.
+There are three templates, each showing something beside the notch and in the panel it opens into: `minimal` (an icon, a word and a greeting), `timer` (a 25-minute countdown with Start, Pause and Reset that keeps its end time, so it stays right across sleep) and `network-widget` (a `fetch` from an allowed host). Each project's README says what its template shows. The name is the last folder of the path: 1–40 lowercase letters, digits and single dashes, starting and ending with a letter or digit.
 
 You get:
 
@@ -121,7 +121,7 @@ Save, and the simulator shows the new text. [Components](components.md) lists ev
 bun run test
 ```
 
-`notcho test` runs `bun test` against the real core, in the test host. The template's test renders the plugin, presses a button and checks the text. [Testing plugins](testing.md) covers the whole API: time, sleep and wake, mocks and matchers.
+`notcho test` runs `bun test` against the real core, in the test host. The template's test renders the plugin, checks what it shows beside the notch, opens it, presses a button and checks the text with the `toContainText` and `toHaveNode` matchers. [Testing plugins](testing.md) covers the whole API: time, sleep and wake, mocks and matchers.
 
 ## 7. Build and pack it
 
