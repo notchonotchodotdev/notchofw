@@ -3,6 +3,7 @@ import { dirname, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { DEVELOPER_FILES } from "../src/app.ts";
+import { TARGET_FLAGS } from "../src/build.ts";
 import { EXIT } from "../src/cli.ts";
 import { BUNDLED_UI, devCommand, FIXTURES } from "../src/dev.ts";
 import { type FakeProcess, type FakeSocket, fakePorts, TEMP } from "./fakes.ts";
@@ -60,6 +61,7 @@ function setup(
     platform: init.platform ?? "darwin",
     run: (call) => {
       if (call.args[0] === "--version") return { stdout: "1.4.5\n" };
+      if (call.args[0] === "--print") return { stdout: JSON.stringify({ flavors: { beta: { idSuffix: ".beta", mode: "beta" } } }) };
       if (call.args[0] === "x") return { code: init.tsc?.(call.cwd) ?? 0, stdout: `src/index.tsx(1,1): error TS1: broken in ${call.cwd}` };
       if (call.args[0] === "build") {
         const given = call.args[call.args.indexOf("--outdir") + 1] as string;
@@ -139,6 +141,7 @@ describe("notcho dev (spec §16, §18)", () => {
       "--app": "also side-load the plugins into the running notcho.app, through its developer connection (macOS)",
       "--port <number>": "serve the simulator on this port, if it is free (default: one the system picks)",
       "--no-open": "print the simulator's address without opening it in a browser",
+      ...TARGET_FLAGS,
     });
     expect(command.operands).toEqual({
       usage: "[paths...]",
@@ -203,6 +206,35 @@ describe("notcho dev (spec §16, §18)", () => {
     ready(second);
     await vi.waitFor(() => expect(manifests(second).map((m) => m.id)).toEqual(ids));
     expect(await stop(fake, running, second)).toBe(EXIT.ok);
+  });
+
+  it("builds in the development mode, or --mode's, and a --flavor of the projects (the fixtures take only the mode)", async () => {
+    const mode = (fake: Fake, project: string) => fake.runs.find((c) => c.cwd === project && c.args[0] === "build")?.args;
+    const plain = setup();
+    addFixtures(plain);
+    const running = start(plain, [focus], ["--fixtures"]);
+    await stop(plain, running, await host(plain));
+    expect(mode(plain, focus)).toContain('__NOTCHO_MODE__="development"');
+
+    const flavored = setup({ focusFiles: { "notcho.config.ts": "" } });
+    addFixtures(flavored);
+    const again = start(flavored, [focus], ["--fixtures"], { "--flavor": "beta" });
+    const child = await host(flavored);
+    expect(mode(flavored, focus)).toContain('__NOTCHO_MODE__="beta"');
+    expect(mode(flavored, FIXTURES[0] as string)).toContain('__NOTCHO_MODE__="development"');
+    ready(child);
+    await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(4));
+    expect(manifests(child)[0]?.id).toBe("com.example.focus.beta");
+    answer(child);
+    expect(flavored.out).toContain(`notcho dev: loaded com.example.focus.beta from ${focus}`);
+    await stop(flavored, again, child);
+
+    const qa = setup();
+    addFixtures(qa);
+    const third = start(qa, [focus], ["--fixtures"], { "--mode": "qa" });
+    await stop(qa, third, await host(qa));
+    expect(mode(qa, focus)).toContain('__NOTCHO_MODE__="qa"');
+    expect(mode(qa, FIXTURES[0] as string)).toContain('__NOTCHO_MODE__="qa"');
   });
 
   it("reports the fixtures in one line, not their builds and loads one by one", async () => {

@@ -1,6 +1,7 @@
 import { join } from "node:path";
+import type { Target } from "@notcho/test/environment";
 import { deflateSync, zipSync } from "fflate";
-import { build } from "./build.ts";
+import { build, TARGET_FLAGS, targetOf } from "./build.ts";
 import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
 import type { Finding } from "./findings.ts";
@@ -50,8 +51,8 @@ export function packCommand(ports: Ports): Command {
   return {
     name: "pack",
     summary: "build, then put dist/, assets/ and locales/ into <id>-<version>.notchoplugin",
-    flags: {},
-    run: (invocation) => pack(invocation.project, ports),
+    flags: TARGET_FLAGS,
+    run: (invocation) => pack(invocation.project, ports, targetOf(invocation)),
   };
 }
 
@@ -80,8 +81,8 @@ function isWindowsReserved(name: string): boolean {
   return /[. ]$/.test(name) || WINDOWS_DEVICE_NAMES.includes(stem);
 }
 
-async function pack(project: string, ports: Ports): Promise<number> {
-  const built = await build(project, ports);
+async function pack(project: string, ports: Ports, target: Target): Promise<number> {
+  const built = await build(project, ports, undefined, false, target);
   if (built !== EXIT.ok) return built;
   // A successful build wrote a valid manifest, so the id and version are safe in a file name.
   const { id, version } = JSON.parse(ports.readText(inProject(project, PACKAGED_MANIFEST)) as string) as Record<string, string>;

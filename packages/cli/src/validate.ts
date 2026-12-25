@@ -2,6 +2,7 @@ import { join } from "node:path";
 import { checkBundle } from "./bundle.ts";
 import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
+import { envFindings } from "./env.ts";
 import type { Finding } from "./findings.ts";
 import { checkTranslations } from "./locales.ts";
 import { checkManifest } from "./manifest.ts";
@@ -14,12 +15,20 @@ import { analyseSources } from "./sources.ts";
 
 /**
  * Every check of `notcho validate` on a project whose build is in `out` (default: its dist/), in report order (§18);
- * without `withBundle`, those of the manifest and the sources only, for a build that stopped before bundling.
+ * without `withBundle`, those of the manifest and the sources only, for a build that stopped before bundling. `built`
+ * is the manifest it checks instead of the project's notcho.json, and the file it is in: a flavor's, in dist/.
  */
-export function validate(project: string, ports: Ports, out?: string, withBundle = true): Finding[] {
+export function validate(
+  project: string,
+  ports: Ports,
+  out?: string,
+  withBundle = true,
+  built?: { text: string; file: string },
+): Finding[] {
   const read = (path: string) => ports.readText(inProject(project, path));
-  const manifest = checkManifest(read(MANIFEST) ?? "");
-  const findings = [...manifest.findings];
+  const manifest = checkManifest(built?.text ?? read(MANIFEST) ?? "");
+  const located = built ? manifest.findings.map((f) => ({ ...f, file: built.file })) : manifest.findings;
+  const findings = [...located, ...envFindings(project, ports)];
 
   // Findings name the bundle project-relative in dist/, else where it is.
   const name = out === undefined ? BUNDLE : join(out, "index.js");

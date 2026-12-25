@@ -199,7 +199,8 @@ function files(
         jsx: "react-jsx",
         jsxImportSource: "@notcho/sdk",
       },
-      files: [".notcho/es2023.d.ts", "node_modules/@notcho/sdk/sandbox.d.ts"],
+      // .notcho/env.d.ts types process.env's NOTCHO_PUBLIC_ variables, which the build inlines; written with the library.
+      files: [".notcho/es2023.d.ts", ".notcho/env.d.ts", "node_modules/@notcho/sdk/sandbox.d.ts"],
       include: ["src"],
       exclude: ["src/**/*.test.tsx"],
     }),
@@ -230,7 +231,21 @@ function files(
         },
       },
     }),
-    ".gitignore": "node_modules/\ndist/\n.notcho/\n*.notchoplugin\n",
+    ".gitignore": "node_modules/\ndist/\n.notcho/\n*.notchoplugin\n.env*.local\n",
+    ".env.example": `# Copy to .env.local (not committed) and fill it in; .env.<mode> and .env.<mode>.local are for one mode.
+# Only NOTCHO_PUBLIC_ variables reach the plugin, as process.env.NOTCHO_PUBLIC_GREETING, and anyone can read them
+# in the bundle: never put a secret here.
+NOTCHO_PUBLIC_GREETING=Hello
+`,
+    "notcho.config.ts": `// Flavors build the plugin as separate plugins that install side by side, e.g. notcho dev --flavor staging.
+// Each may add to the manifest's id and version, replace its name and network allowlist, and pick the mode
+// whose .env files it reads. See https://notchonotcho.dev/docs/environments
+export default {
+  flavors: {
+    staging: { idSuffix: ".staging", name: "${title} Staging", versionSuffix: "-staging", mode: "staging" },
+  },
+};
+`,
     "README.md": `# ${title}
 
 A [notcho](https://notchonotcho.dev) plugin ${about}
@@ -266,6 +281,12 @@ A notcho plugin: a small app that runs in a sandbox and draws beside the notch a
 - Show text with \`t(id, args)\`, its messages in \`locales/en.json\` (\`"files": "{count, plural, one {# file} other {# files}}"\`); translate by adding \`locales/<language>.json\` with the same ids. \`notcho validate\` fails an id or argument \`locales/en.json\` lacks.
 - Respect the user's preferences with \`usePreferences()\`: \`reduceMotion\`, \`increaseContrast\`, \`colorScheme\`, \`languages\` and \`layoutDirection\`.
 - Give every \`Pressable\` an \`accessibilityLabel\` and every \`Image\` an \`accessibilityValue\` (or \`accessibilityHidden\` for decoration): \`notcho validate\` fails without them, and warns when a hex text colour on a hex background is under 4.5:1.
+
+## Environments and flavors
+
+- \`process.env.NOTCHO_PUBLIC_*\` variables come from \`.env\`, \`.env.local\`, \`.env.<mode>\` and \`.env.<mode>.local\` and are inlined into the bundle, so anyone can read them: never put a secret there. Other variables never reach the plugin.
+- The mode is \`development\` for \`notcho dev\` and \`notcho test\`, \`production\` for \`notcho build\` and \`notcho pack\`, or \`--mode <name>\`. \`isDevelopment\` and \`mode\` from \`@notcho/sdk\` say which.
+- \`notcho.config.ts\` defines flavors (an id suffix, name, version suffix, network allowlist and mode each); build any of them with \`--flavor <name>\`.
 
 ## The sandbox
 

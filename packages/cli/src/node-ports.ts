@@ -87,9 +87,9 @@ export function createNodePorts(version: string): Ports {
         child.on("error", () => resolve({ code: 127, stdout: "", stderr: "" }));
         child.on("close", (code) => resolve({ code: exitStatus(code), stdout, stderr }));
       }),
-    exec: (command, args, cwd) =>
+    exec: (command, args, cwd, env) =>
       new Promise<number>((resolve) => {
-        const child = spawn(command, args, { cwd, stdio: "inherit" });
+        const child = spawn(command, args, { cwd, env: { ...process.env, ...env }, stdio: "inherit" });
         child.on("error", () => resolve(127));
         child.on("close", (code) => resolve(exitStatus(code)));
       }),

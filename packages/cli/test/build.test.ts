@@ -1,6 +1,7 @@
 import { join } from "node:path";
+import { publicDefines } from "@notcho/test/environment";
 import { describe, expect, it } from "vitest";
-import { buildCommand, build as buildIn } from "../src/build.ts";
+import { buildCommand, build as buildIn, TARGET_FLAGS } from "../src/build.ts";
 import { EXIT } from "../src/cli.ts";
 import type { RunResult } from "../src/ports.ts";
 import { fakePorts, type Run } from "./fakes.ts";
@@ -43,8 +44,14 @@ function project(files: Record<string, string | undefined> = {}, script: Script 
   return fake;
 }
 
-async function build(fake: ReturnType<typeof project>, flags: string[] = []) {
-  const code = await buildCommand(fake.ports).run({ project: root, projects: [root], flags: new Set(flags), operands: [] });
+async function build(fake: ReturnType<typeof project>, flags: string[] = [], values?: Map<string, string>) {
+  const code = await buildCommand(fake.ports).run({
+    project: root,
+    projects: [root],
+    flags: new Set(flags),
+    operands: [],
+    ...(values && { values }),
+  });
   return { code, out: fake.out, err: fake.err };
 }
 
@@ -53,7 +60,8 @@ describe("notcho build (spec §18)", () => {
     const command = buildCommand(project().ports);
     expect(command.name).toBe("build");
     expect(command.summary).toBe("type-check, bundle to dist/index.js with a source map, write the build section, then validate");
-    expect(command.flags).toEqual({ "--json": "print what it finds as JSON, for tools and coding agents" });
+    expect(command.flags).toEqual({ "--json": "print what it finds as JSON, for tools and coding agents", ...TARGET_FLAGS });
+    expect(Object.keys(TARGET_FLAGS)).toEqual(["--mode <name>", "--flavor <name>"]);
   });
 
   it("prints only the report as JSON for --json, as validate does", async () => {
@@ -110,6 +118,8 @@ describe("notcho build (spec §18)", () => {
           "browser",
           "--format",
           "esm",
+          ...publicDefines("production", {}),
+          "--minify-syntax",
           "--sourcemap=external",
         ],
         cwd: root,
@@ -117,6 +127,55 @@ describe("notcho build (spec §18)", () => {
     ]);
     expect(JSON.parse(fake.files.get(at("dist/notcho.json")) as string)).toEqual({ ...manifest, build: { sdk: "0.4.2", abi: 1 } });
     expect(fake.files.get(at("dist/notcho.json"))).toMatch(/^\{\n {2}"schemaVersion": 1,[\s\S]*\}\n$/);
+  });
+
+  it("inlines the mode's NOTCHO_PUBLIC_ variables: production by default, else --mode's", async () => {
+    const env = { ".env": "NOTCHO_PUBLIC_A=base", ".env.production": "NOTCHO_PUBLIC_A=prod", ".env.qa": "NOTCHO_PUBLIC_A=qa\nSECRET=x" };
+    const defines = async (values?: Map<string, string>) => {
+      const fake = project(env);
+      expect((await build(fake, [], values)).code).toBe(EXIT.ok);
+      return fake.runs.at(-1)?.args.slice(10, -1);
+    };
+    expect(await defines()).toEqual([...publicDefines("production", { NOTCHO_PUBLIC_A: "prod" }), "--minify-syntax"]);
+    expect(await defines(new Map([["--mode", "qa"]]))).toEqual(publicDefines("qa", { NOTCHO_PUBLIC_A: "qa" }));
+  });
+
+  it("builds a flavor: its manifest goes in dist/ and is the one validated", async () => {
+    const config = {
+      flavors: { staging: { idSuffix: ".staging", name: "Focus Staging", versionSuffix: "-staging" }, long: { name: "x".repeat(41) } },
+    };
+    const script: Script = (call) => (call.args[0] === "--print" ? { stdout: JSON.stringify(config) } : undefined);
+    const fake = project({ "notcho.config.ts": "export default {}" }, script);
+    expect((await build(fake, [], new Map([["--flavor", "staging"]]))).code).toBe(EXIT.ok);
+    expect(JSON.parse(fake.files.get(at("dist/notcho.json")) as string)).toEqual({
+      ...manifest,
+      id: "com.example.focus.staging",
+      name: "Focus Staging",
+      version: "1.0.0-staging",
+      build: { sdk: "0.4.2", abi: 1 },
+    });
+    const long = project({ "notcho.config.ts": "" }, script);
+    const { code, out } = await build(long, [], new Map([["--flavor", "long"]]));
+    expect(code).toBe(EXIT.failure);
+    expect(out).toContain("dist/notcho.json: error: name: a name is 1 to 40 characters");
+  });
+
+  it("stops before bundling when the flavor or the env files can't be read", async () => {
+    const fake = project({ ".env": "oops" });
+    expect(await build(fake)).toEqual({ code: EXIT.failure, out: [], err: ["notcho build: .env:1: expected NAME=value"] });
+    expect(fake.runs.map((call) => call.args[0])).toEqual(["--version"]);
+    const flavor = project();
+    expect((await build(flavor, [], new Map([["--flavor", "beta"]]))).err).toEqual([
+      `notcho build: --flavor beta needs notcho.config.ts in ${root}, with a beta flavor`,
+    ]);
+  });
+
+  it("warns of a public variable that looks like a secret", async () => {
+    const { code, out } = await build(project({ ".env": "NOTCHO_PUBLIC_API_TOKEN=x" }));
+    expect(code).toBe(EXIT.ok);
+    expect(out).toContain(
+      ".env: warning: NOTCHO_PUBLIC_API_TOKEN looks like a secret, but every NOTCHO_PUBLIC_ variable is bundled into the plugin, where anyone can read it: keep secrets on a server",
+    );
   });
 
   it("bundles into another folder when given one, leaving the project's dist/ alone", async () => {

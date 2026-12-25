@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { BUNDLE_FLAGS, ENTRIES } from "./bundling.ts";
 import { type Alert, Connection } from "./connection.ts";
+import { environment, flavored, type Target } from "./environment.ts";
 import { nodePorts } from "./node-ports.ts";
 import type { Ports } from "./ports.ts";
 import type {
@@ -44,6 +45,10 @@ export interface RenderOptions {
    * light, Reduce Motion and Increase Contrast off.
    */
   preferences?: Partial<Preferences>;
+  /** The mode plugins build in, whose .env files they read; by default `notcho test --mode`'s, else `"development"`. */
+  mode?: string;
+  /** The flavor of `notcho.config.ts` plugins build as; by default `notcho test --flavor`'s, else none. */
+  flavor?: string;
 }
 
 /** The response requests to `url` get: for `method`, or any method when left out. The latest mock that matches wins. */
@@ -164,7 +169,9 @@ export async function render(plugin: string | string[], options: RenderOptions =
   const projects = [plugin].flat();
   const [command, ...args] = testHost(projects[0] as string, ports);
   const built: Built[] = [];
-  for (const project of projects) built.push(await build(project, ports));
+  // `notcho test --mode/--flavor` passes them to the tests in the environment.
+  const target = { mode: options.mode ?? ports.env.NOTCHO_MODE, flavor: options.flavor ?? ports.env.NOTCHO_FLAVOR };
+  for (const project of projects) built.push(await build(project, target, ports));
   const connection = new Connection(ports.spawn(command as string, args));
   const grants = new Map<string, Permission[]>();
   const grant = (plugin: string, permissions: Permission[]) => {
@@ -299,7 +306,7 @@ function wallTime(date: Date, option: string): number {
 
 const shown = (wanted: string | RegExp) => (typeof wanted === "string" ? JSON.stringify(wanted) : String(wanted));
 
-async function build(project: string, ports: Ports): Promise<Built> {
+async function build(project: string, target: Target, ports: Ports): Promise<Built> {
   const manifestPath = join(project, "notcho.json");
   const text = ports.readText(manifestPath);
   if (text === undefined) throw new Error(`No notcho.json in ${project}: render takes the folder of a plugin project.`);
@@ -311,8 +318,11 @@ async function build(project: string, ports: Ports): Promise<Built> {
   }
   const entry = ENTRIES.map((name) => join(project, ...name.split("/"))).find((path) => ports.exists(path));
   if (entry === undefined) throw new Error(`${project} has no entry point: ${ENTRIES.slice(0, -1).join(", ")} or ${ENTRIES.at(-1)}.`);
-  const result = await ports.run("bun", ["build", entry, ...BUNDLE_FLAGS], project);
-  if (result.code !== 0) throw new Error(`Building ${project} failed:\n${(result.stderr || result.stdout).trim()}`);
+  const failed = (output: string) => new Error(`Building ${project} failed:\n${output.trim()}`);
+  const env = await environment(project, target, "development", ports);
+  if ("error" in env) throw failed(env.error);
+  const result = await ports.run("bun", ["build", entry, ...BUNDLE_FLAGS, ...env.flags], project);
+  if (result.code !== 0) throw failed(result.stderr || result.stdout);
   const locales = join(project, "locales");
   const assets = Object.fromEntries(
     ports
@@ -320,5 +330,5 @@ async function build(project: string, ports: Ports): Promise<Built> {
       .filter((name) => CATALOG.test(name))
       .map((name) => [`locales/${name}`, Buffer.from(ports.readText(join(locales, name)) as string).toString("base64")]),
   );
-  return { manifest, bundle: result.stdout, assets };
+  return { manifest: flavored(manifest, env.flavor) as Built["manifest"], bundle: result.stdout, assets };
 }

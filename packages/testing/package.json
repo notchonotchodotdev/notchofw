@@ -11,7 +11,8 @@
   ],
   "exports": {
     ".": "./src/index.ts",
-    "./bundling": "./src/bundling.ts"
+    "./bundling": "./src/bundling.ts",
+    "./environment": "./src/environment.ts"
   },
   "devDependencies": {
     "@notcho/sdk": "workspace:*"

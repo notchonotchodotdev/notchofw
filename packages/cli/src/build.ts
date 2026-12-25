@@ -1,9 +1,11 @@
 import { dirname, join } from "node:path";
 import { sandboxLib } from "@notcho/sdk/sandbox-lib";
 import { BUNDLE_FLAGS } from "@notcho/test/bundling";
+import { environment, flavored, type Target } from "@notcho/test/environment";
 import semver from "semver";
-import type { Command } from "./cli.ts";
+import type { Command, Invocation } from "./cli.ts";
 import { EXIT } from "./cli.ts";
+import { writeEnvTypes } from "./env.ts";
 import type { Finding } from "./findings.ts";
 import type { Ports } from "./ports.ts";
 import { BUNDLE, ENTRIES, findEntry, inProject, MANIFEST, OUT_DIR, PACKAGED_MANIFEST, parseObject } from "./project.ts";
@@ -17,21 +19,37 @@ const NOT_FOUND = 127;
 /** The ES2023 library without what the sandbox lacks, which the project's tsconfig lists. */
 export const SANDBOX_LIB = ".notcho/es2023.d.ts";
 
+/** The flags of the commands that build: the mode and the flavor (§18). */
+export const TARGET_FLAGS = {
+  "--mode <name>": "build in this mode, reading its .env files (default: production; development for dev and test)",
+  "--flavor <name>": "build this flavor of notcho.config.ts: its id, name, version and network, and its mode",
+} as const;
+
+/** The mode and flavor the command line asks for. */
+export const targetOf = ({ values }: Invocation): Target => ({ mode: values?.get("--mode"), flavor: values?.get("--flavor") });
+
 /** `notcho build`: type-check, bundle to one ESM file with a source map, write the build section, validate (§18). */
 export function buildCommand(ports: Ports): Command {
   return {
     name: "build",
     summary: "type-check, bundle to dist/index.js with a source map, write the build section, then validate",
-    flags: { "--json": "print what it finds as JSON, for tools and coding agents" },
-    run: (invocation) => build(invocation.project, ports, undefined, invocation.flags.has("--json")),
+    flags: { "--json": "print what it finds as JSON, for tools and coding agents", ...TARGET_FLAGS },
+    run: (invocation) => build(invocation.project, ports, undefined, invocation.flags.has("--json"), targetOf(invocation)),
   };
 }
 
 /**
  * Runs `notcho build` in `project`, writing to `out` (default: its dist/), and returns its exit code. With `json`, it
- * prints only the report, as JSON, a tool's failure included.
+ * prints only the report, as JSON, a tool's failure included. It builds `target`'s flavor in its mode, else `mode`.
  */
-export async function build(project: string, ports: Ports, out?: string, json = false): Promise<number> {
+export async function build(
+  project: string,
+  ports: Ports,
+  out?: string,
+  json = false,
+  target: Target = {},
+  mode = "production",
+): Promise<number> {
   const fail = (message: string) => {
     if (json) return report([{ level: "error", message }], ports, TITLE, true);
     ports.err(`${TITLE}: ${message}`);
@@ -43,6 +61,9 @@ export async function build(project: string, ports: Ports, out?: string, json = 
   if (!semver.valid(version) || semver.lt(version, MIN_BUN)) {
     return fail(`Bun ${version} is too old; notcho build needs Bun ${MIN_BUN} or later (run bun upgrade)`);
   }
+
+  const env = await environment(project, target, mode, ports);
+  if ("error" in env) return fail(env.error);
 
   const entry = findEntry(project, ports);
   if (entry === undefined) {
@@ -68,7 +89,7 @@ export async function build(project: string, ports: Ports, out?: string, json = 
 
   const bundled = await ports.run(
     "bun",
-    ["build", entry, "--outdir", out ?? OUT_DIR, "--entry-naming", "index.js", ...BUNDLE_FLAGS, "--sourcemap=external"],
+    ["build", entry, "--outdir", out ?? OUT_DIR, "--entry-naming", "index.js", ...BUNDLE_FLAGS, ...env.flags, "--sourcemap=external"],
     project,
   );
   if (bundled.code !== 0) {
@@ -85,17 +106,21 @@ export async function build(project: string, ports: Ports, out?: string, json = 
   const dir = out ?? inProject(project, OUT_DIR);
   // What the messages call the outputs: project-relative in dist/, else where they are.
   const [bundle, packaged] = out === undefined ? [BUNDLE, PACKAGED_MANIFEST] : [join(out, "index.js"), join(out, MANIFEST)];
-  const manifest = parseObject(ports.readText(inProject(project, MANIFEST)));
-  if (manifest) ports.writeText(join(dir, MANIFEST), `${JSON.stringify({ ...manifest, build: { sdk, abi: BRIDGE_ABI } }, null, 2)}\n`);
+  const authored = parseObject(ports.readText(inProject(project, MANIFEST)));
+  const manifest = authored && `${JSON.stringify({ ...flavored(authored, env.flavor), build: { sdk, abi: BRIDGE_ABI } }, null, 2)}\n`;
+  if (manifest) ports.writeText(join(dir, MANIFEST), manifest);
   if (!json) ports.out(`${TITLE}: wrote ${bundle}${manifest ? `, ${bundle}.map and ${packaged}` : ` and ${bundle}.map`}`);
-  return report(validate(project, ports, out), ports, TITLE, json);
+  // A flavor's manifest is the one checked: its id, name or version may break a rule the authored one keeps.
+  const built = env.flavor && manifest ? { text: manifest, file: packaged } : undefined;
+  return report(validate(project, ports, out, true, built), ports, TITLE, json);
 }
 
 /**
  * Writes the library plugins compile against with `noLib` (§11.6), built from the project's own TypeScript so it
- * matches tsc; false when the project has no TypeScript.
+ * matches tsc, and the types of the variables the bundle inlines; false when the project has no TypeScript.
  */
 export async function writeSandboxLib(project: string, ports: Ports): Promise<boolean> {
+  writeEnvTypes(project, ports);
   const lib = await ports.typescriptLib(project);
   if (lib) ports.writeText(inProject(project, SANDBOX_LIB), sandboxLib(lib));
   return lib !== undefined;

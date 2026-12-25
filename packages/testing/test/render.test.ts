@@ -1,5 +1,7 @@
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
+import { publicDefines } from "../src/environment.ts";
+import type { Ports } from "../src/ports.ts";
 import { render } from "../src/render.ts";
 import { answerAll, CLI, FakeProcess, fakePorts } from "./fakes.ts";
 
@@ -34,7 +36,11 @@ describe("render", () => {
     const rendered = await render(project, {}, ports);
     expect(resolve).toHaveBeenCalledWith("@notcho/cli", project);
     expect(runs).toEqual([
-      { command: "bun", args: ["build", join(project, "src", "index.tsx"), "--target", "browser", "--format", "esm"], cwd: project },
+      {
+        command: "bun",
+        args: ["build", join(project, "src", "index.tsx"), "--target", "browser", "--format", "esm", ...publicDefines("development", {})],
+        cwd: project,
+      },
     ]);
     expect(spawned).toEqual([{ command: "/opt/bun dir/bun", args: [join(CLI, "src", "bin.ts"), "test-host"] }]);
     expect(types(host)).toEqual(["hello", "test.grant", "dev.load"]);
@@ -47,6 +53,48 @@ describe("render", () => {
     expect(rendered.plugins).toEqual(["dev.example.one"]);
     await rendered.unmount();
     expect(host.closed).toBe(true);
+  });
+
+  it("builds in the development mode, inlining its NOTCHO_PUBLIC_ variables, unless options or notcho test say another", async () => {
+    const env = { [join(project, ".env.development")]: "NOTCHO_PUBLIC_A=dev", [join(project, ".env.qa")]: "NOTCHO_PUBLIC_A=qa" };
+    const defines = async (options: { mode?: string }, mode?: string) => {
+      const { ports, runs } = fakePorts({ ...files, ...env }, new FakeProcess(answerAll));
+      if (mode !== undefined) ports.env.NOTCHO_MODE = mode;
+      await (await render(project, options, ports)).unmount();
+      return runs[0]?.args.slice(6);
+    };
+    expect(await defines({})).toEqual(publicDefines("development", { NOTCHO_PUBLIC_A: "dev" }));
+    expect(await defines({ mode: "qa" })).toEqual(publicDefines("qa", { NOTCHO_PUBLIC_A: "qa" }));
+    expect(await defines({}, "qa")).toEqual(publicDefines("qa", { NOTCHO_PUBLIC_A: "qa" }));
+    expect(await defines({ mode: "development" }, "qa")).toEqual(publicDefines("development", { NOTCHO_PUBLIC_A: "dev" }));
+  });
+
+  it("builds a flavor's manifest, which grants and loads under its own id", async () => {
+    const config = { flavors: { staging: { idSuffix: ".staging", name: "Staging" } } };
+    const run: Ports["run"] = async (_, args) =>
+      args[0] === "--print" ? { code: 0, stdout: JSON.stringify(config), stderr: "" } : { code: 0, stdout: "// bundle", stderr: "" };
+    for (const [options, env] of [
+      [{ flavor: "staging" }, undefined],
+      [{}, "staging"],
+    ] as const) {
+      const host = new FakeProcess(answerAll);
+      const { ports } = fakePorts({ ...files, [join(project, "notcho.config.ts")]: "" }, host, run);
+      if (env !== undefined) ports.env.NOTCHO_FLAVOR = env;
+      const rendered = await render(project, options, ports);
+      expect(rendered.plugins).toEqual(["dev.example.one.staging"]);
+      expect(host.sent[1]?.payload).toEqual({ plugin: "dev.example.one.staging", permissions: ["storage"] });
+      expect(host.sent[2]?.payload).toMatchObject({ manifest: { id: "dev.example.one.staging", name: "Staging" } });
+      await rendered.unmount();
+    }
+  });
+
+  it("refuses a flavor or mode it can't build, before any host starts", async () => {
+    const { ports, spawned } = fakePorts(files, new FakeProcess());
+    await expect(render(project, { flavor: "staging" }, ports)).rejects.toThrow(
+      `Building ${project} failed:\n--flavor staging needs notcho.config.ts in ${project}, with a staging flavor`,
+    );
+    await expect(render(project, { mode: "Prod" }, ports)).rejects.toThrow('--mode: "Prod" can\'t name a mode');
+    expect(spawned).toEqual([]);
   });
 
   it("runs the test host NOTCHO_TEST_HOST names", async () => {

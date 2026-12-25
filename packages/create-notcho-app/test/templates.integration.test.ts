@@ -85,6 +85,50 @@ describe("create-notcho-app's templates (spec §18)", () => {
     });
   }
 
+  it("inlines a mode's NOTCHO_PUBLIC_ variables, typed, and builds and tests a flavor of notcho.config.ts", async () => {
+    const ports = { ...createNodePorts("0.0.0"), cwd: work };
+    expect(await create(["flavored"], ports)).toBe(0);
+    const project = join(work, "flavored");
+    install(project);
+    writeFileSync(join(project, ".env.staging"), 'NOTCHO_PUBLIC_GREETING="Hi \\"staging\\""\nSECRET=never bundled\n');
+    const source = join(project, "src", "index.tsx");
+    writeFileSync(
+      source,
+      `import { definePlugin, isDevelopment, mode, Text } from "@notcho/sdk";
+const greeting = process.env.NOTCHO_PUBLIC_GREETING ?? "none";
+export default definePlugin({ expanded: () => <Text>{\`\${greeting} \${mode} \${isDevelopment ? "dev" : "prod"}\`}</Text> });
+`,
+    );
+    writeFileSync(
+      join(project, "src", "index.test.tsx"),
+      `import { expect, it } from "bun:test";
+import { render } from "@notcho/test";
+
+it("runs the flavor the test command names", async () => {
+  const rendered = await render(import.meta.dir + "/..");
+  expect(rendered.plugins).toEqual(["com.example.flavored.staging"]);
+  expect(rendered).toContainText('Hi "staging" staging prod');
+  await rendered.unmount();
+});
+`,
+    );
+    const build = run("bun", [notcho, "build", "--flavor", "staging"], project);
+    expect(build.code, build.output).toBe(0);
+    const bundle = readFileSync(join(project, "dist", "index.js"), "utf8");
+    // Inlined, whichever quotes Bun prints it in.
+    expect(bundle).toMatch(/Hi \\?"staging\\?"/);
+    expect(bundle).not.toContain("never bundled");
+    expect(bundle).not.toMatch(/\bprocess\b/);
+    expect(JSON.parse(readFileSync(join(project, "dist", "notcho.json"), "utf8"))).toMatchObject({
+      id: "com.example.flavored.staging",
+      name: "Flavored Staging",
+      version: "0.1.0-staging",
+    });
+    expect(readFileSync(join(project, ".notcho", "env.d.ts"), "utf8")).toContain("readonly NOTCHO_PUBLIC_GREETING?: string;");
+    const test = run("bun", [notcho, "test", "--flavor", "staging"], project);
+    expect(test.code, test.output).toBe(0);
+  });
+
   it("compiles plugins without what the sandbox lacks: Intl, eval, Node and DOM APIs fail to type-check", async () => {
     const ports = { ...createNodePorts("0.0.0"), cwd: work };
     expect(await create(["no-intl"], ports)).toBe(0);
@@ -97,13 +141,14 @@ describe("create-notcho-app's templates (spec §18)", () => {
 const a = new Intl.NumberFormat();
 const b = eval("1");
 const c = document.title;
-const d = process.env;
+const d = process.argv;
 export default definePlugin({ expanded: () => <Text>{String([a, b, c, d])}</Text> });
 `,
     );
     const build = run("bun", [notcho, "build"], project);
     expect(build.code).toBe(1);
-    for (const name of ["Intl", "eval", "document", "process"]) expect(build.output).toContain(`'${name}'`);
+    // process holds only env, the NOTCHO_PUBLIC_ variables the build inlines (.notcho/env.d.ts).
+    for (const name of ["Intl", "eval", "document", "argv"]) expect(build.output).toContain(`'${name}'`);
   });
 
   it("adds @notcho/ui components the project then owns: they compile, bundle, lint and show their diff (notcho add)", async () => {

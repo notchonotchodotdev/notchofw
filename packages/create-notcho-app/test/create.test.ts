@@ -57,12 +57,14 @@ describe("create-notcho-app (spec §18)", () => {
     const at = (path: string) => join(cwd, "focus-timer", ...path.split("/"));
     expect([...files.keys()].sort()).toEqual(
       [
+        ".env.example",
         ".gitignore",
         "AGENTS.md",
         "CLAUDE.md",
         "README.md",
         "biome.json",
         "locales/en.json",
+        "notcho.config.ts",
         "notcho.json",
         "package.json",
         "src/index.test.tsx",
@@ -151,7 +153,7 @@ describe("create-notcho-app (spec §18)", () => {
     "jsx": "react-jsx",
     "jsxImportSource": "@notcho/sdk"
   },
-  "files": [".notcho/es2023.d.ts", "node_modules/@notcho/sdk/sandbox.d.ts"],
+  "files": [".notcho/es2023.d.ts", ".notcho/env.d.ts", "node_modules/@notcho/sdk/sandbox.d.ts"],
   "include": ["src"],
   "exclude": ["src/**/*.test.tsx"]
 }
@@ -162,7 +164,12 @@ describe("create-notcho-app (spec §18)", () => {
       formatter: { indentStyle: "space", lineWidth: 120 },
       linter: { rules: { preset: "recommended", correctness: { useHookAtTopLevel: "error", useExhaustiveDependencies: "error" } } },
     });
-    expect(files.get(at(".gitignore"))).toBe("node_modules/\ndist/\n.notcho/\n*.notchoplugin\n");
+    expect(files.get(at(".gitignore"))).toBe("node_modules/\ndist/\n.notcho/\n*.notchoplugin\n.env*.local\n");
+    // Only NOTCHO_PUBLIC_ variables are bundled; the example names one, and the config one flavor in its own mode.
+    expect(files.get(at(".env.example"))).toContain("\nNOTCHO_PUBLIC_GREETING=Hello\n");
+    expect(files.get(at("notcho.config.ts"))).toContain(
+      'staging: { idSuffix: ".staging", name: "Focus Timer Staging", versionSuffix: "-staging", mode: "staging" },',
+    );
     expect(files.get(at("README.md"))).toContain("# Focus Timer\n\nA [notcho](https://notchonotcho.dev) plugin that says hello: a sun and");
     expect(files.get(at("src/index.tsx"))).toContain("definePlugin");
     expect(files.get(at("src/index.test.tsx"))).toContain('import { render } from "@notcho/test";');
@@ -192,6 +199,8 @@ describe("create-notcho-app (spec §18)", () => {
         "@notcho/test",
         "supports(feature)",
         "usePlatform()",
+        "NOTCHO_PUBLIC_",
+        "--flavor",
         "{ platform:",
         "usePreferences()",
         "t(id, args)",

@@ -134,6 +134,9 @@ describe("node ports", () => {
       const script = "require('fs').writeFileSync('ran here', process.argv[1]); process.exit(4)";
       expect(await ports.exec(process.execPath, ["-e", script, "an argument"], dir)).toBe(4);
       expect(ports.readText(join(dir, "ran here"))).toBe("an argument");
+      const withEnv = "require('fs').writeFileSync('env', process.env.NOTCHO_TEST_VAR + ' ' + typeof process.env.PATH)";
+      expect(await ports.exec(process.execPath, ["-e", withEnv], dir, { NOTCHO_TEST_VAR: "given" })).toBe(0);
+      expect(ports.readText(join(dir, "env"))).toBe("given string");
       expect(await ports.exec("notcho-no-such-program", [], dir)).toBe(127);
     } finally {
       rmSync(dir, { recursive: true, force: true });

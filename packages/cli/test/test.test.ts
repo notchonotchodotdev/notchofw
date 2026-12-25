@@ -1,5 +1,6 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { TARGET_FLAGS } from "../src/build.ts";
 import { EXIT } from "../src/cli.ts";
 import { PRELOAD, testCommand } from "../src/test.ts";
 import { fakePorts } from "./fakes.ts";
@@ -14,15 +15,15 @@ function project(files: string[], exit = 0) {
   });
 }
 
-const run = (fake: ReturnType<typeof project>, operands: string[] = []) =>
-  testCommand(fake.ports).run({ project: root, projects: [root], flags: new Set(), operands });
+const run = (fake: ReturnType<typeof project>, operands: string[] = [], values?: Map<string, string>) =>
+  testCommand(fake.ports).run({ project: root, projects: [root], flags: new Set(), operands, ...(values && { values }) });
 
 describe("notcho test (spec §17, §18)", () => {
   it("is described for --help", () => {
     const command = testCommand(project([]).ports);
     expect(command.name).toBe("test");
     expect(command.summary).toBe("run the plugin's tests with bun test, @notcho/test's matchers preloaded");
-    expect(command.flags).toEqual({});
+    expect(command.flags).toEqual(TARGET_FLAGS);
     expect(command.operands).toEqual({
       usage: "[filters...]",
       summary: "run only test files whose path contains one of these (as bun test takes them)",
@@ -34,6 +35,25 @@ describe("notcho test (spec §17, §18)", () => {
     expect(await run(fake, ["index", "-t", "a name"])).toBe(EXIT.ok);
     expect(fake.execs).toEqual([{ command: "bun", args: ["test", "--preload", PRELOAD, "index", "-t", "a name"], cwd: root }]);
     expect(PRELOAD).toMatch(/preload\.js$/);
+  });
+
+  it("passes --mode and --flavor to the tests, whose render builds the plugin so", async () => {
+    const fake = project(["src/index.test.tsx"]);
+    await run(
+      fake,
+      [],
+      new Map([
+        ["--mode", "staging"],
+        ["--flavor", "beta"],
+      ]),
+    );
+    await run(fake, [], new Map([["--flavor", "beta"]]));
+    await run(fake, [], new Map([["--mode", "qa"]]));
+    expect(fake.execs.map((call) => call.env)).toEqual([
+      { NOTCHO_MODE: "staging", NOTCHO_FLAVOR: "beta" },
+      { NOTCHO_FLAVOR: "beta" },
+      { NOTCHO_MODE: "qa" },
+    ]);
   });
 
   it("exits with bun's failure when a test fails", async () => {

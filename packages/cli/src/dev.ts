@@ -1,7 +1,8 @@
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { Target } from "@notcho/test/environment";
 import { type AppLink, connectApp } from "./app.ts";
-import { build } from "./build.ts";
+import { build, TARGET_FLAGS, targetOf } from "./build.ts";
 import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
 import { readAssets } from "./pack.ts";
@@ -43,16 +44,18 @@ export function devCommand(ports: Ports): Command {
       "--app": "also side-load the plugins into the running notcho.app, through its developer connection (macOS)",
       "--port <number>": "serve the simulator on this port, if it is free (default: one the system picks)",
       "--no-open": "print the simulator's address without opening it in a browser",
+      ...TARGET_FLAGS,
     },
     operands: { usage: "[paths...]", summary: "the plugin projects to load (default: the current one)", projects: true },
-    run: ({ projects, flags, values }) => {
+    run: (invocation) => {
+      const { projects, flags, values } = invocation;
       const port = values?.get("--port");
       if (port !== undefined && !(/^\d+$/.test(port) && Number(port) >= 1 && Number(port) <= 65535)) {
         ports.err(`${TITLE}: --port takes a port number from 1 to 65535, not "${port}"`);
         return Promise.resolve(EXIT.usage);
       }
       const all = [...new Set(flags.has("--fixtures") ? [...projects, ...FIXTURES] : projects)];
-      return dev(all, ports, flags.has("--app"), { port, open: !flags.has("--no-open") });
+      return dev(all, ports, flags.has("--app"), { port, open: !flags.has("--no-open") }, targetOf(invocation));
     },
   };
 }
@@ -63,7 +66,7 @@ interface Serve {
   open: boolean;
 }
 
-async function dev(projects: readonly string[], ports: Ports, toApp: boolean, serve: Serve): Promise<number> {
+async function dev(projects: readonly string[], ports: Ports, toApp: boolean, serve: Serve, target: Target): Promise<number> {
   const ui = simulatorUi(ports);
   if (!ports.exists(join(ui, "index.html"))) {
     ports.err(`${TITLE}: the simulator UI isn't built: no index.html in ${ui}.`);
@@ -86,7 +89,7 @@ async function dev(projects: readonly string[], ports: Ports, toApp: boolean, se
   // The fixtures ship in the CLI's install folder, which may be read-only, so each run builds them in a folder of its own.
   const temp = projects.some((project) => FIXTURES.includes(project)) ? ports.makeTempDir("notcho-fixtures-") : undefined;
   try {
-    return await new Session(projects, ui, ports, temp, app, serve).run();
+    return await new Session(projects, ui, ports, temp, app, serve, target).run();
   } finally {
     if (temp !== undefined) ports.remove(temp);
   }
@@ -124,8 +127,8 @@ class Session {
   private address: { port: number; token: string } | undefined;
   private restarts = 0;
   private stopping = false;
-  /** The project each unanswered load is for, by request id. */
-  private readonly loads = new Map<string, string>();
+  /** The project each unanswered load is for, and the id it loads as (a flavor's has its suffix), by request id. */
+  private readonly loads = new Map<string, { project: string; plugin: string }>();
   private requests = 0;
   private readonly unwatch: (() => void)[] = [];
   /** The builds running, which the run waits for before the fixtures' folder is removed. */
@@ -138,12 +141,23 @@ class Session {
   /** notcho.app's session, with `--app`. */
   private readonly app: AppLink | undefined;
   private readonly serve: Serve;
+  /** The mode and flavor the plugins build in; the fixtures, which have no flavors, take only the mode. */
+  private readonly target: Target;
   /** The fixtures loaded since the last summary of them. */
   private fixturesLoaded: string[] = [];
 
   /** `temp`: where the fixtures build; set whenever one loads. */
-  constructor(projects: readonly string[], ui: string, ports: Ports, temp: string | undefined, app: AppLink | undefined, serve: Serve) {
+  constructor(
+    projects: readonly string[],
+    ui: string,
+    ports: Ports,
+    temp: string | undefined,
+    app: AppLink | undefined,
+    serve: Serve,
+    target: Target,
+  ) {
     this.ui = ui;
+    this.target = target;
     this.serve = serve;
     this.ports = ports;
     this.app = app;
@@ -193,14 +207,13 @@ class Session {
     const { type, id, payload = {} } = message;
     if (type === "dev.ready") this.ready(payload);
     else if (type === "dev.load" && typeof id === "string") {
-      const project = this.loads.get(id);
-      if (project === undefined) return;
+      const load = this.loads.get(id);
+      if (load === undefined) return;
       this.loads.delete(id);
-      const loaded = idOf(this.ports.readText(inProject(project, MANIFEST))) as string;
-      if (FIXTURES.includes(project)) this.fixtureLoaded(loaded);
-      else this.ports.out(`${TITLE}: loaded ${loaded} from ${project}`);
+      if (FIXTURES.includes(load.project)) this.fixtureLoaded(load.plugin);
+      else this.ports.out(`${TITLE}: loaded ${load.plugin} from ${load.project}`);
     } else if (type === "error") {
-      const project = this.loads.get(String(payload.requestId));
+      const project = this.loads.get(String(payload.requestId))?.project;
       this.loads.delete(String(payload.requestId));
       if (project === undefined) this.ports.err(`${TITLE}: the dev host refused a message: ${payload.message}`);
       else this.ports.err(`${TITLE}: ${project} didn't load: ${payload.message}`);
@@ -259,7 +272,7 @@ class Session {
 
   private load(plugin: Plugin, payload: ReturnType<Session["payload"]>) {
     const id = String(++this.requests);
-    this.loads.set(id, plugin.project);
+    this.loads.set(id, { project: plugin.project, plugin: payload.manifest.id });
     this.host.send(JSON.stringify({ v: 1, id, type: "dev.load", payload }));
   }
 
@@ -312,7 +325,8 @@ class Session {
         this.ports.err(line);
       },
     };
-    const running = build(plugin.project, ports, plugin.out).then((code) => {
+    const target = quiet ? { mode: this.target.mode } : this.target;
+    const running = build(plugin.project, ports, plugin.out, false, target, "development").then((code) => {
       const built = code === EXIT.ok;
       if (!built) for (const line of held) this.ports.out(line);
       // A save's failed build shows over the simulator; the first builds finish before it is up.

@@ -145,6 +145,8 @@ Your plugin's CPU allowance also earns back on this clock: about a second of the
 | `display`     | The display; by default a 14-inch MacBook Pro.                                                                                                                                                                              |
 | `platform`    | The OS plugins run as: `"macos"` (the default, whatever OS runs the test), `"windows"` or `"linux"`. `environment` is always `"test"`.                                                                                      |
 | `preferences` | The user's preferences, any of them; the rest are fixed: `languages: ["en"]`, `"ltr"`, `"light"`, Reduce Motion and Increase Contrast off. `languages` picks the catalog `t()` reads; the plugin's `locales/` load with it. |
+| `mode`        | The mode plugins build in, whose `.env` files they read: `notcho test --mode`'s, else `"development"` ([Environments](environments.md)).                                                                                    |
+| `flavor`      | The flavor of `notcho.config.ts` plugins build as: `notcho test --flavor`'s, else none.                                                                                                                                     |
 
 During a test, `mockFetch(mock)` adds a response, `setClipboard(text)` replaces the clipboard and `setPreferences(preferences)` changes the preferences it names. `rendered.clipboard` reads the clipboard's text: what the test put there (with the `clipboard` option or `setClipboard`), or what a plugin last copied.
 

@@ -148,8 +148,8 @@ export function fakePorts(
       runs.push(call);
       return { code: 0, stdout: "", stderr: "", ...init.run?.(call) };
     },
-    async exec(command, args, cwd) {
-      const call = { command, args: [...args], cwd };
+    async exec(command, args, cwd, env) {
+      const call = { command, args: [...args], cwd, ...(env && Object.keys(env).length > 0 && { env }) };
       execs.push(call);
       return init.exec?.(call) ?? 0;
     },

@@ -29,6 +29,8 @@ it("exports the components, Fragment, hooks, stores, host APIs, errors and defin
       "TextField",
       "Toggle",
       "persistedStore",
+      "isDevelopment",
+      "mode",
       "store",
       "createContext",
       "memo",

@@ -1,6 +1,7 @@
 import { join } from "node:path";
 import { unzipSync } from "fflate";
 import { describe, expect, it } from "vitest";
+import { TARGET_FLAGS } from "../src/build.ts";
 import { EXIT } from "../src/cli.ts";
 import { exclusionReason, packCommand } from "../src/pack.ts";
 import type { EntryKind } from "../src/ports.ts";
@@ -54,6 +55,8 @@ function project(
     kinds: Object.fromEntries(Object.entries(kinds).map(([name, kind]) => [at(name), kind])),
     run: (call) => {
       if (call.args[0] === "--version") return { stdout: "1.4.5\n" };
+      if (call.args[0] === "--print")
+        return { stdout: JSON.stringify({ flavors: { staging: { idSuffix: ".staging", versionSuffix: ".staging" } } }) };
       // The core reads the file it is given, which must be there.
       if (call.args[0] === "verify-package")
         return fake.files.has(call.args[1] as string) ? verified : { code: 1, stderr: "notcho: no file" };
@@ -66,8 +69,14 @@ function project(
   return fake;
 }
 
-async function pack(fake: ReturnType<typeof project>) {
-  const code = await packCommand(fake.ports).run({ project: root, projects: [root], flags: new Set(), operands: [] });
+async function pack(fake: ReturnType<typeof project>, values?: Map<string, string>) {
+  const code = await packCommand(fake.ports).run({
+    project: root,
+    projects: [root],
+    flags: new Set(),
+    operands: [],
+    ...(values && { values }),
+  });
   return { code, out: fake.out, err: fake.err };
 }
 
@@ -83,7 +92,22 @@ describe("notcho pack (spec §12.1, §18)", () => {
     const command = packCommand(project().ports);
     expect(command.name).toBe("pack");
     expect(command.summary).toBe("build, then put dist/, assets/ and locales/ into <id>-<version>.notchoplugin");
-    expect(command.flags).toEqual({});
+    expect(command.flags).toEqual(TARGET_FLAGS);
+  });
+
+  it("packs a flavor under its own id and version, built in the mode asked for", async () => {
+    const fake = project({ "notcho.config.ts": "", ".env.qa": "NOTCHO_PUBLIC_A=qa" });
+    const { code } = await pack(
+      fake,
+      new Map([
+        ["--flavor", "staging"],
+        ["--mode", "qa"],
+      ]),
+    );
+    expect(code).toBe(EXIT.ok);
+    const flavored = "com.example.focus.staging-1.0.0-beta.1.staging.notchoplugin";
+    expect(fake.files.has(at(flavored))).toBe(true);
+    expect(fake.runs.find((call) => call.args[0] === "build")?.args).toContain('__NOTCHO_MODE__="qa"');
   });
 
   it("builds, then zips the packaged manifest, the bundle, its source map and the assets", async () => {

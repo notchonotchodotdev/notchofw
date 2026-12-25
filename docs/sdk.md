@@ -88,6 +88,8 @@ export default definePlugin({
 });
 ```
 
+`mode` is the mode the plugin was built in (`"development"` under `notcho dev` and `notcho test`, `"production"` by default for `notcho build`), and `isDevelopment` whether that is `"development"`; see [Environments and flavors](environments.md), which also covers `process.env.NOTCHO_PUBLIC_*` variables.
+
 Also exported: the types `Plugin` (what `definePlugin` returns), `PluginContext`, `PlatformInfo` and `PluginDefinition`, and `ABI_VERSION`, the bridge ABI this SDK speaks. `notcho build` writes it into the manifest's `build.abi`; the host refuses a plugin whose ABI it doesn't support.
 
 ## JSX and elements

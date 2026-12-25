@@ -25,6 +25,7 @@ export const GUIDES = [
   { text: "Write a component", link: "/docs/write-a-component" },
   { text: "Presentation", link: "/docs/presentation" },
   { text: "Testing plugins", link: "/docs/testing" },
+  { text: "Environments and flavors", link: "/docs/environments" },
   { text: "Run the app", link: "/docs/developing" },
   { text: "Manifest", link: "/docs/manifest" },
   { text: "Permissions", link: "/docs/permissions" },
