@@ -19,7 +19,8 @@ export const state: StateFrame = {
   },
   "visible": {
     "compact": null,
-    "page": null
+    "page": null,
+    "pages": []
   }
 };
 

@@ -197,6 +197,10 @@ pub struct StateFrame {
 pub struct VisiblePlugins {
     pub compact: Option<String>,
     pub page: Option<String>,
+    /// Every page in order (§9.2) while `page` shows, for the page dots; empty otherwise, and
+    /// from a core that predates it.
+    #[serde(default)]
+    pub pages: Vec<String>,
 }
 
 /// A plugin's trees by slot (`HostPort::render`). A slot left out is unchanged; `None` empties it.

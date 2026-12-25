@@ -13,7 +13,7 @@ export const state = (
   seq: number,
   type: "idle" | "peek" | "hidden" = "idle",
   display = "built-in",
-  visible: StateFrame["visible"] = { compact: null, page: null },
+  visible: StateFrame["visible"] = { compact: null, page: null, pages: [] },
 ): StateFrame => ({
   seq,
   state: { type },

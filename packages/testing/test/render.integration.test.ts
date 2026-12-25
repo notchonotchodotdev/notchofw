@@ -138,7 +138,7 @@ it("tells who owns the compact slots: a pinned plugin, unless a persistent one c
   };
   // A widget pinned outranks the ambient greeter, which is always active.
   const rendered = await render([fixture("greeter"), hello]);
-  expect(rendered.visible).toEqual({ compact: ids.greeter, page: null });
+  expect(rendered.visible).toEqual({ compact: ids.greeter, page: null, pages: [] });
   await pin(rendered, "Pin the clock");
   expect(rendered.visible.compact).toBe(ids.hello);
   await pin(rendered, "Unpin the clock");

@@ -43,6 +43,10 @@ pub enum HostEvent {
     PermissionCancelled {
         request_id: RequestId,
     },
+    /// The user clicked the page dot of `plugin`'s page (§9.2).
+    SelectPage {
+        plugin: String,
+    },
 }
 
 impl HostEvent {
@@ -59,6 +63,7 @@ impl HostEvent {
         "clipboardText",
         "permissionDecision",
         "permissionCancelled",
+        "selectPage",
     ];
 }
 

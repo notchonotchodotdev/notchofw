@@ -26,6 +26,8 @@ public struct StateFrame: Sendable, Equatable {
     /// the page's expanded slot, each `nil` for none.
     public let compactPlugin: String?
     public let pagePlugin: String?
+    /// Every page in order while `pagePlugin` shows, for the page dots (spec §9.2).
+    public let pages: [String]
     /// The shape's body in the core's top-left global space.
     public let frame: CGRect
     public let compact: Corners
@@ -45,6 +47,7 @@ public struct StateFrame: Sendable, Equatable {
         focused = wire.state.value?.focused ?? false
         alert = wire.state.value?.openedBy == "alert"
         (compactPlugin, pagePlugin) = (wire.visible?.compact, wire.visible?.page)
+        pages = wire.visible?.pages ?? []
         frame = CGRect(x: wire.frame.x, y: wire.frame.y, width: wire.frame.width, height: wire.frame.height)
         compact = look.cornerRadius.compact
         expanded = look.cornerRadius.expanded
@@ -108,7 +111,11 @@ public struct StateFrame: Sendable, Equatable {
         /// Left out: none shown.
         let visible: Visible?
 
-        struct Visible: Decodable { let compact, page: String? }
+        struct Visible: Decodable {
+            let compact, page: String?
+            /// Left out by a core that predates the page dots.
+            let pages: [String]?
+        }
     }
 }
 

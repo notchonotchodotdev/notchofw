@@ -230,6 +230,9 @@ fn every_host_event() -> Vec<HostEvent> {
         HostEvent::PermissionCancelled {
             request_id: RequestId(3),
         },
+        HostEvent::SelectPage {
+            plugin: "com.example.a".into(),
+        },
     ]
 }
 
@@ -308,6 +311,13 @@ fn host_events_are_tagged_with_camel_case_names() {
         .unwrap(),
         json!({ "type": "permissionCancelled", "value": { "requestId": 2 } })
     );
+    assert_eq!(
+        to_value(HostEvent::SelectPage {
+            plugin: "com.example.a".into()
+        })
+        .unwrap(),
+        json!({ "type": "selectPage", "value": { "plugin": "com.example.a" } })
+    );
 }
 
 #[test]
@@ -378,7 +388,7 @@ fn every_state_frame_round_trips() {
                 appearance: NotchAppearance::default(),
                 visible: VisiblePlugins {
                     compact: Some("com.example.a".into()),
-                    page: None,
+                    ..VisiblePlugins::default()
                 },
             });
         }
@@ -407,6 +417,7 @@ fn a_state_frame_is_plain_json() {
         visible: VisiblePlugins {
             compact: None,
             page: Some("com.example.a".into()),
+            pages: vec!["com.example.a".into(), "com.example.b".into()],
         },
     };
     assert_eq!(
@@ -418,7 +429,11 @@ fn a_state_frame_is_plain_json() {
             "frame": { "x": 656.0, "y": 0.0, "width": 200.0, "height": 32.0 },
             "animation": { "type": "spring", "value": { "response": 0.38, "dampingFraction": 0.82 } },
             "appearance": { "background": "#000000", "shadow": { "radius": 8.0, "opacity": 0.5 } },
-            "visible": { "compact": null, "page": "com.example.a" },
+            "visible": {
+                "compact": null,
+                "page": "com.example.a",
+                "pages": ["com.example.a", "com.example.b"],
+            },
         })
     );
 }
@@ -435,6 +450,21 @@ fn a_state_frame_without_visible_plugins_shows_none() {
     }))
     .unwrap();
     assert_eq!(frame.visible, VisiblePlugins::default());
+}
+
+#[test]
+fn a_state_frame_from_a_core_without_pages_lists_none() {
+    let frame: StateFrame = from_value(json!({
+        "seq": 1,
+        "state": { "type": "expanded", "value": { "openedBy": "user", "focused": false } },
+        "display": "main",
+        "frame": { "x": 0, "y": 0, "width": 200, "height": 32 },
+        "animation": { "type": "none" },
+        "appearance": {},
+        "visible": { "compact": null, "page": "com.example.a" },
+    }))
+    .unwrap();
+    assert!(frame.visible.pages.is_empty());
 }
 
 #[test]

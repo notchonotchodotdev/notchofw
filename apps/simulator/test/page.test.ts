@@ -81,7 +81,7 @@ describe("Page", () => {
     const { apply, notch, frames } = setup();
     apply("state.frame", state(1));
     apply("state.frame", {
-      ...open(2, { compact: null, page: null }),
+      ...open(2, { compact: null, page: null, pages: [] }),
       animation: { type: "spring", value: { response: 0.38, dampingFraction: 0.82 } },
     });
     expect(notch()?.dataset.state).toBe("expanded");
@@ -101,13 +101,13 @@ describe("Page", () => {
     const { apply, slot } = setup();
     apply("render.frame", render(1, both("a"), A));
     apply("render.frame", render(2, both("b"), B));
-    apply("state.frame", state(3, "idle", "built-in", { compact: B, page: null }));
+    apply("state.frame", state(3, "idle", "built-in", { compact: B, page: null, pages: [] }));
     expect(slot("compactLeading")?.textContent).toBe("b leading");
     expect(slot("compactTrailing")?.textContent).toBe("b trailing");
     expect(slot("expanded")?.textContent).toBe("");
     expect(slot("expanded")?.dataset.plugin).toBeUndefined();
     expect(slot("compactLeading")?.dataset.plugin).toBe(B);
-    apply("state.frame", open(4, { compact: null, page: A }));
+    apply("state.frame", open(4, { compact: null, page: A, pages: [A] }));
     expect(slot("compactLeading")?.textContent).toBe("");
     expect(slot("compactLeading")?.dataset.plugin).toBeUndefined();
     expect(slot("expanded")?.textContent).toBe("a page");
@@ -116,7 +116,7 @@ describe("Page", () => {
 
   it("redraws a visible plugin's new trees, and UI events carry their revision", () => {
     const { apply, slot, window, sent } = setup();
-    apply("state.frame", state(1, "idle", "built-in", { compact: A, page: null }));
+    apply("state.frame", state(1, "idle", "built-in", { compact: A, page: null, pages: [] }));
     expect(slot("compactLeading")?.textContent).toBe("");
     const button: Node = { type: "Button", props: { label: "Go" }, handlers: { onPress: "1.1" } };
     apply("render.frame", { ...render(2, { compactLeading: button }, A), revision: 7 });
@@ -130,7 +130,7 @@ describe("Page", () => {
 
   it("draws a visible plugin's images from the pixels the devserver serves", () => {
     const { apply, slot } = setup();
-    apply("state.frame", state(1, "idle", "built-in", { compact: A, page: null }));
+    apply("state.frame", state(1, "idle", "built-in", { compact: A, page: null, pages: [] }));
     apply("render.frame", render(2, { compactLeading: { type: "Image", props: { src: "a.png" } } }, A));
     expect(slot("compactLeading")?.querySelector("img")?.hasAttribute("src")).toBe(false);
     apply("image.ready", { plugin: A, src: "a.png", width: 1, height: 1, url: "/images/1.png?token=t" });
@@ -140,15 +140,48 @@ describe("Page", () => {
   it("leaves a slot empty for a plugin that isn't loaded or sent no tree for it", () => {
     const { apply, slot } = setup();
     apply("render.frame", render(1, { compactLeading: text("only leading") }, A));
-    apply("state.frame", state(2, "idle", "built-in", { compact: A, page: null }));
+    apply("state.frame", state(2, "idle", "built-in", { compact: A, page: null, pages: [] }));
     expect(slot("compactTrailing")?.textContent).toBe("");
-    apply("state.frame", open(3, { compact: null, page: "com.example.gone" }));
+    apply("state.frame", open(3, { compact: null, page: "com.example.gone", pages: ["com.example.gone"] }));
     expect(slot("expanded")?.textContent).toBe("");
+  });
+
+  it("draws a dot per page under the open panel, and a clicked dot selects its page (§9.2)", () => {
+    const { apply, notch, sent, window } = setup();
+    const dots = () => [...(notch()?.querySelectorAll<HTMLButtonElement>(".page-dots button") ?? [])];
+    apply("state.frame", open(1, { compact: null, page: B, pages: [A, B] }));
+    expect(dots().map((d) => d.getAttribute("aria-label"))).toEqual(["Page 1 of 2", "Page 2 of 2"]);
+    expect(dots().map((d) => d.getAttribute("aria-current"))).toEqual([null, "page"]);
+    expect(dots().map((d) => d.type)).toEqual(["button", "button"]);
+    expect(notch()?.querySelector(".page-dots")?.getAttribute("aria-label")).toBe("Pages");
+    const first = dots()[0];
+    first?.dispatchEvent(new window.Event("click", { bubbles: true }) as unknown as Event);
+    expect(sent[0]).toEqual({ type: "selectPage", value: { plugin: A } });
+    // The same pages again keep the same buttons, so a focused dot stays focused.
+    apply("state.frame", { ...open(2, { compact: null, page: B, pages: [A, B] }), animation: { type: "crossFade" } });
+    expect(dots()[0]).toBe(first);
+    apply("state.frame", open(3, { compact: null, page: A, pages: [A, B] }));
+    expect(dots().map((d) => d.getAttribute("aria-current"))).toEqual(["page", null]);
+    // A page that went takes its dot with it.
+    apply("state.frame", open(4, { compact: null, page: B, pages: [B, "com.example.c"] }));
+    expect(dots().map((d) => d.getAttribute("aria-current"))).toEqual(["page", null]);
+  });
+
+  it("draws no page dots for a single page, nor at rest", () => {
+    const { apply, notch } = setup();
+    const dots = () => notch()?.querySelector<HTMLElement>(".page-dots");
+    apply("state.frame", open(1, { compact: null, page: A, pages: [A, B] }));
+    expect(dots()?.hidden).toBe(false);
+    apply("state.frame", open(2, { compact: null, page: A, pages: [A] }));
+    expect(dots()?.hidden).toBe(true);
+    expect(dots()?.children).toHaveLength(0);
+    apply("state.frame", state(3, "idle", "built-in", { compact: A, page: null, pages: [] }));
+    expect(dots()?.hidden).toBe(true);
   });
 
   it("removes the notch of a display that went, and stops its clocks", () => {
     const { apply, store, notch, root, timers } = setup();
-    apply("state.frame", state(1, "idle", "built-in", { compact: A, page: null }));
+    apply("state.frame", state(1, "idle", "built-in", { compact: A, page: null, pages: [] }));
     apply("render.frame", render(2, { compactLeading: { type: "DateText", props: { date: 0, style: "time" } } }, A));
     store.reset();
     expect(notch()).toBeNull();
@@ -302,7 +335,7 @@ describe("Page", () => {
     expect(kinds()).toEqual([{ type: "exit" }]);
     // The shape moving under a still pointer decides again, with the shape it is moving to.
     move(700, 100);
-    apply("state.frame", { ...open(2, { compact: null, page: null }), display: "built-in" });
+    apply("state.frame", { ...open(2, { compact: null, page: null, pages: [] }), display: "built-in" });
     expect(kinds()).toEqual([{ type: "enter" }]);
     apply("state.frame", state(3, "idle", "built-in"));
     expect(kinds()).toEqual([{ type: "exit" }]);
@@ -310,7 +343,7 @@ describe("Page", () => {
 
   it("keeps an expanded notch while its display switches preset, and moves it to the core's next frame", () => {
     const { apply, notch, root, sent, window } = setup();
-    apply("state.frame", { ...open(1, { compact: null, page: null }), display: "display-1" });
+    apply("state.frame", { ...open(1, { compact: null, page: null, pages: [] }), display: "display-1" });
     const select = root.querySelector<HTMLSelectElement>('[name="preset"]') as HTMLSelectElement;
     select.value = "pro16";
     select.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
@@ -318,7 +351,7 @@ describe("Page", () => {
     expect(root.querySelector<HTMLElement>(".screen")?.style.width).toBe("1728px");
     expect(notch("display-1")?.dataset.state).toBe("expanded");
     apply("state.frame", {
-      ...open(2, { compact: null, page: null }),
+      ...open(2, { compact: null, page: null, pages: [] }),
       display: "display-1",
       frame: { x: 624, y: 0, width: 480, height: 200 },
     });
@@ -381,10 +414,10 @@ describe("Page", () => {
 
   it("stops drawing once disposed", () => {
     const { apply, page, notch, timers, frames } = setup();
-    apply("state.frame", state(1, "idle", "built-in", { compact: A, page: null }));
+    apply("state.frame", state(1, "idle", "built-in", { compact: A, page: null, pages: [] }));
     apply("render.frame", render(2, { compactLeading: { type: "DateText", props: { date: 0, style: "time" } } }, A));
     apply("state.frame", {
-      ...open(3, { compact: A, page: null }),
+      ...open(3, { compact: A, page: null, pages: [] }),
       animation: { type: "spring", value: { response: 0.38, dampingFraction: 0.82 } },
     });
     page.dispose();

@@ -1978,9 +1978,9 @@ fn state_frames_name_the_plugins_the_notch_shows() {
     assert_eq!(
         visible,
         [
-            json!({ "compact": "dev.notcho.widget", "page": null }),
-            // The compact owner has no page, so the panel opens on the first.
-            json!({ "compact": null, "page": "dev.notcho.page" }),
+            json!({ "compact": "dev.notcho.widget", "page": null, "pages": [] }),
+            // The compact owner has no page, so the panel opens on the first, the only one.
+            json!({ "compact": null, "page": "dev.notcho.page", "pages": ["dev.notcho.page"] }),
         ]
     );
 }

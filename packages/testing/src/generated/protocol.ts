@@ -10,7 +10,7 @@ export type DisplayId = string;
 
 export type DisplayInfo = { id: DisplayId, bounds: Rect, scale: number, notch: Rect | null, menuBarHeight: number, isBuiltin: boolean, };
 
-export type HostEvent = { "type": "displaysChanged", "value": Array<DisplayInfo> } | { "type": "pointer", "value": PointerEvent } | { "type": "key", "value": KeyEvent } | { "type": "hotkey", "value": { display: DisplayId, } } | { "type": "focus", "value": boolean } | { "type": "uiEvent", "value": UiEvent } | { "type": "appearanceChanged", "value": Appearance } | { "type": "system", "value": SystemEvent } | { "type": "clipboardText", "value": { requestId: RequestId, text: string | null, } } | { "type": "permissionDecision", "value": PermissionDecision } | { "type": "permissionCancelled", "value": { requestId: RequestId, } };
+export type HostEvent = { "type": "displaysChanged", "value": Array<DisplayInfo> } | { "type": "pointer", "value": PointerEvent } | { "type": "key", "value": KeyEvent } | { "type": "hotkey", "value": { display: DisplayId, } } | { "type": "focus", "value": boolean } | { "type": "uiEvent", "value": UiEvent } | { "type": "appearanceChanged", "value": Appearance } | { "type": "system", "value": SystemEvent } | { "type": "clipboardText", "value": { requestId: RequestId, text: string | null, } } | { "type": "permissionDecision", "value": PermissionDecision } | { "type": "permissionCancelled", "value": { requestId: RequestId, } } | { "type": "selectPage", "value": { plugin: string, } };
 
 export type PointerEvent = { display: DisplayId, kind: PointerKind, };
 
@@ -68,7 +68,12 @@ appearance: NotchAppearance,
  */
 visible: VisiblePlugins, };
 
-export type VisiblePlugins = { compact: string | null, page: string | null, };
+export type VisiblePlugins = { compact: string | null, page: string | null, 
+/**
+ * Every page in order (§9.2) while `page` shows, for the page dots; empty otherwise, and
+ * from a core that predates it.
+ */
+pages: Array<string>, };
 
 export type RenderFrame = { seq: Seq, plugin: string, 
 /**

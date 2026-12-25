@@ -130,6 +130,34 @@ body {
   align-items: stretch;
 }
 
+/* The page dots (§9.2): 6 px dots 6 px apart, centred 5 px above the panel's bottom edge, the visible page's opaque, as on the Mac. */
+.page-dots {
+  position: absolute;
+  inset: auto 0 5px;
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+}
+
+.page-dots[hidden] {
+  display: none;
+}
+
+.page-dots button {
+  width: 6px;
+  height: 6px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  background: currentColor;
+  opacity: 0.35;
+  cursor: pointer;
+}
+
+.page-dots button[aria-current="page"] {
+  opacity: 1;
+}
+
 /* Content cross-fades and scales in from the notch (§15.5). */
 [data-slot]:not([data-plugin]) {
   display: none;

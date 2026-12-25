@@ -210,6 +210,17 @@ private func texts(_ content: PanelContent) -> [String?] {
     #expect(host.fills.map { texts($0.1) } == [["L", "T", nil], [nil, nil, "B"], [nil, nil, nil]])
 }
 
+/// The open panel draws a dot per page (spec §9.2); a single page, or a notch at rest, none.
+@MainActor @Test func theOpenPanelDrawsPageDotsForTwoOrMorePages() {
+    let (panels, host, _) = panels()
+    let open = CGRect(x: 516, y: 0, width: 480, height: 200)
+    panels.present(state("B", "expanded", seq: 1, frame: open, visible: #"{"compact":null,"page":"b","pages":["a","b"]}"#))
+    panels.present(state("B", "expanded", seq: 2, frame: open, visible: #"{"compact":null,"page":"b","pages":["b"]}"#))
+    panels.present(state("B", "expanded", seq: 3, frame: open, visible: #"{"compact":null,"page":"a","pages":["a","b"]}"#))
+    #expect(host.fills.map(\.1.pageDots) == [PageDots(pages: ["a", "b"], page: "b"), nil, PageDots(pages: ["a", "b"], page: "a")])
+    #expect(host.fills.first?.1.pageDots?.current == 1)
+}
+
 @MainActor @Test func aRenderFrameRedrawsOnlyTheNotchesShowingItsTrees() {
     let (panels, host, _) = panels()
     panels.present(state("B", seq: 1, frame: CGRect(x: 573, y: 0, width: 366, height: 32), visible: #"{"compact":"a","page":null}"#))

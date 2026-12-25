@@ -188,7 +188,7 @@ export async function render(plugin: string | string[], options: RenderOptions =
     send({ type: "pointer", value: { display: display(), kind } });
   const state = () => connection.states.at(-1)?.state.type ?? "idle";
   // Before the first state frame the notch shows nobody's trees.
-  const visible = () => connection.states.at(-1)?.visible ?? { compact: null, page: null };
+  const visible = () => connection.states.at(-1)?.visible ?? { compact: null, page: null, pages: [] };
   const fire = (element: Element, handler: string, value: UiValue) =>
     send({ type: "uiEvent", value: uiEvent(element, handler, value, { state: state(), visible: visible() }) });
   return {

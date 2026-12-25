@@ -49,6 +49,11 @@ public struct SlotsView: View {
                     .id(content.owners[.expanded])
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
             }
+            if let dots = content.pageDots {
+                PageDotsView(dots: dots)
+                    .padding(.bottom, 5)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .bottom)
+            }
         }
         // The compact slots sit left and right of the notch whatever the language.
         .environment(\.layoutDirection, .leftToRight)
@@ -74,6 +79,28 @@ public struct SlotsView: View {
                 // A plugin's new run draws its slot afresh: controls drop the old run's state.
                 .id(content.owners[slot])
                 .environment(\.layoutDirection, rightToLeft(language: Locale.preferredLanguages.first) ? .rightToLeft : .leftToRight)
+        }
+    }
+}
+
+/// The page dots (spec §9.2): 6 pt dots 6 pt apart, centred 5 pt above the panel's bottom edge, as
+/// the simulator draws them; the visible page's opaque, the others faint. A click names its page.
+struct PageDotsView: View {
+    let dots: PageDots
+    @Environment(\.controls) private var controls
+
+    var body: some View {
+        HStack(spacing: 6) {
+            ForEach(dots.pages.indices, id: \.self) { index in
+                Button {
+                    controls.events.send(dots.select(index))
+                } label: {
+                    Circle().fill(.primary).opacity(index == dots.current ? 1 : 0.35).frame(width: 6, height: 6)
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(dots.label(index))
+                .accessibilityAddTraits(index == dots.current ? .isSelected : [])
+            }
         }
     }
 }

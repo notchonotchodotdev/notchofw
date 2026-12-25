@@ -231,7 +231,7 @@ mod tests {
             r#"state {"seq":1,"state":{"type":"idle"},"display":"D","#,
             r#""frame":{"x":1.0,"y":0.0,"width":2.0,"height":3.0},"#,
             r#""animation":{"type":"none"},"appearance":{},"#,
-            r#""visible":{"compact":null,"page":null}}"#
+            r#""visible":{"compact":null,"page":null,"pages":[]}}"#
         );
         let render = r#"render {"seq":3,"plugin":"p","revision":2,"slots":{}}"#;
         assert_eq!(r.take(), [state, render]);

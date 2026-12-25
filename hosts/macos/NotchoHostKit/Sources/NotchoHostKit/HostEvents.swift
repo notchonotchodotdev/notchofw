@@ -19,6 +19,11 @@ public enum HostEvents {
         json(type: "permissionCancelled", value: ["requestId": requestId])
     }
 
+    /// The user clicked `plugin`'s page dot (spec §9.2).
+    public static func selectPage(plugin: String) -> String {
+        json(type: "selectPage", value: ["plugin": plugin])
+    }
+
     /// The connected displays (spec §15.3).
     public static func displaysChanged(_ displays: [Display]) -> String {
         json(type: "displaysChanged", value: displays)

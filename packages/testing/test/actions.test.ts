@@ -46,7 +46,7 @@ function host(state = { type: "expanding", value: { openedBy: "user", focused: t
           display,
           frame: { x: 0, y: 0, width: 1, height: 1 },
           animation: { type: "none" },
-          visible: { compact: "dev.example.one", page: "dev.example.one" },
+          visible: { compact: "dev.example.one", page: "dev.example.one", pages: ["dev.example.one"] },
         },
       });
     answerAll(message, h);
@@ -128,7 +128,7 @@ describe("whose trees the notch shows", () => {
     [join(two, "src", "index.tsx")]: "",
   };
   /** A host whose plugins each render a compact and a page button named after them, and whose notch shows `visible` in `state`. */
-  const showing = (state: string | undefined, visible: { compact: string | null; page: string | null }) =>
+  const showing = (state: string | undefined, visible: { compact: string | null; page: string | null; pages: string[] }) =>
     new FakeProcess((message, h) => {
       if (message.type === "hello" && state)
         h.write({
@@ -148,7 +148,7 @@ describe("whose trees the notch shows", () => {
     });
 
   it("presses only the compact owner's compact slots, and says who owns them", async () => {
-    const h = showing("idle", { compact: "dev.example.two", page: null });
+    const h = showing("idle", { compact: "dev.example.two", page: null, pages: [] });
     const r = await render([project, two], {}, fakePorts(both, h).ports);
     await r.press(r.getByText("dev.example.two"));
     await expect(r.press(r.getByText("dev.example.one"))).rejects.toThrow(
@@ -158,7 +158,7 @@ describe("whose trees the notch shows", () => {
   });
 
   it("presses only the open page", async () => {
-    const h = showing("expanded", { compact: null, page: "dev.example.one" });
+    const h = showing("expanded", { compact: null, page: "dev.example.one", pages: ["dev.example.one"] });
     const r = await render([project, two], {}, fakePorts(both, h).ports);
     await expect(r.press(r.getByText("dev.example.two page"))).rejects.toThrow(
       "is in dev.example.two's expanded slot, but the open page is dev.example.one's.",
@@ -168,19 +168,19 @@ describe("whose trees the notch shows", () => {
   });
 
   it("tells whose compact slots and page the notch shows: the last state frame's, nobody's before one", async () => {
-    const none = await render(project, {}, fakePorts(files, showing(undefined, { compact: null, page: null })).ports);
-    expect(none.visible).toEqual({ compact: null, page: null });
-    const h = showing("idle", { compact: "dev.example.one", page: null });
+    const none = await render(project, {}, fakePorts(files, showing(undefined, { compact: null, page: null, pages: [] })).ports);
+    expect(none.visible).toEqual({ compact: null, page: null, pages: [] });
+    const h = showing("idle", { compact: "dev.example.one", page: null, pages: [] });
     const r = await render(project, {}, fakePorts(files, h).ports);
-    expect(r.visible).toEqual({ compact: "dev.example.one", page: null });
+    expect(r.visible).toEqual({ compact: "dev.example.one", page: null, pages: [] });
     // With a notch on each display, the one whose frame came last.
-    const visible = { compact: "dev.example.two", page: "dev.example.two" };
+    const visible = { compact: "dev.example.two", page: "dev.example.two", pages: ["dev.example.two"] };
     h.write({ v: 1, type: "state.frame", payload: { seq: 3, state: { type: "expanded" }, display: "ext", visible } });
     expect(r.visible).toEqual(visible);
   });
 
   it("presses nothing before the first state frame", async () => {
-    const r = await render(project, {}, fakePorts(files, showing(undefined, { compact: null, page: null })).ports);
+    const r = await render(project, {}, fakePorts(files, showing(undefined, { compact: null, page: null, pages: [] })).ports);
     await expect(r.press(r.getByText("dev.example.one"))).rejects.toThrow("but the notch shows no plugin's compact slots.");
   });
 });

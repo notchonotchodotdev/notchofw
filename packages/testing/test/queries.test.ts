@@ -77,7 +77,10 @@ describe("single", () => {
 describe("uiEvent", () => {
   const views = latest(frames);
   /** The notch in `state`, showing `plugin`'s compact slots and page. */
-  const shown = (state: NotchState["type"], plugin: string | null = "a.b.one") => ({ state, visible: { compact: plugin, page: plugin } });
+  const shown = (state: NotchState["type"], plugin: string | null = "a.b.one") => ({
+    state,
+    visible: { compact: plugin, page: plugin, pages: plugin === null ? [] : [plugin] },
+  });
   const add = single(byText(views, "Add"), "", views);
 
   it("fires the element's handler from the revision it was found in", () => {
@@ -128,7 +131,7 @@ describe("uiEvent", () => {
     expect(() => uiEvent(add, "onPress", null, shown("collapsing", null))).toThrow(
       `Button "Add" is in a.b.one's expanded slot, but no page is open.`,
     );
-    expect(uiEvent(zero, "onPress", null, { state: "idle", visible: { compact: "a.b.one", page: null } })).toEqual({
+    expect(uiEvent(zero, "onPress", null, { state: "idle", visible: { compact: "a.b.one", page: null, pages: [] } })).toEqual({
       revision: 2,
       handler: "1.9",
       value: null,

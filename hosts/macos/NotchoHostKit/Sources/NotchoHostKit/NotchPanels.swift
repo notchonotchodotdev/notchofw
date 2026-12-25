@@ -25,13 +25,15 @@ public struct PanelContent: Sendable, Equatable {
     /// Whose tree each slot draws, for the slots that have one: its images are the plugin's
     /// (spec §10.5), and a new run draws the slot afresh.
     public var owners: [Slot: SlotOwner]
+    /// The page dots under the open panel; `nil` for none (spec §9.2).
+    public var pageDots: PageDots?
 
     public init(
         compactLeading: RenderNode? = nil, compactTrailing: RenderNode? = nil, expanded: RenderNode? = nil, revisions: [Slot: UInt64] = [:],
-        owners: [Slot: SlotOwner] = [:]
+        owners: [Slot: SlotOwner] = [:], pageDots: PageDots? = nil
     ) {
         (self.compactLeading, self.compactTrailing, self.expanded) = (compactLeading, compactTrailing, expanded)
-        (self.revisions, self.owners) = (revisions, owners)
+        (self.revisions, self.owners, self.pageDots) = (revisions, owners, pageDots)
     }
 }
 
@@ -139,7 +141,8 @@ public final class NotchPanels {
         }
         let content = PanelContent(
             compactLeading: compact?[.compactLeading], compactTrailing: compact?[.compactTrailing],
-            expanded: state.pagePlugin.flatMap { trees[$0]?[.expanded] }, revisions: shown, owners: owners)
+            expanded: state.pagePlugin.flatMap { trees[$0]?[.expanded] }, revisions: shown, owners: owners,
+            pageDots: PageDots(pages: state.pages, page: state.pagePlugin))
         guard content != drawn[state.display, default: PanelContent()] else { return }
         drawn[state.display] = content
         host.fill(display: state.display, content: content)

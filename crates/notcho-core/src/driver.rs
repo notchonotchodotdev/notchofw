@@ -150,6 +150,7 @@ impl Driver {
             HostEvent::Pointer(pointer) => self.step(|notches, context| {
                 notches.pointer(&pointer.display, pointer.kind, context, timers)
             }),
+            HostEvent::SelectPage { plugin } => self.select_page(&plugin),
             HostEvent::Key(key) => {
                 self.turn_page(key.key);
                 self.machine(&Event::Key(key.key), timers);
@@ -289,7 +290,16 @@ impl Driver {
             _ => None,
         };
         if let Some(page) = turned.and_then(|i| pages.get(i)) {
-            self.page = Some((*page).to_owned());
+            let page = (*page).to_owned();
+            self.select_page(&page);
+        }
+    }
+
+    /// Shows `plugin`'s page in the panel showing a page, if it is one of the pages (§9.2): its
+    /// page dot was clicked, or an arrow key turned to it.
+    fn select_page(&mut self, plugin: &str) {
+        if self.page.is_some() && self.stage.registry().pages().contains(&plugin) {
+            self.page = Some(plugin.to_owned());
             self.show();
         }
     }
@@ -633,9 +643,14 @@ impl Driver {
             let (frame, appearance) = self.stage.shape(self.display(id), notch.state, settings);
             // Only the primary notch's panel can be open, so the page shows on it alone.
             let shown = Visible::of(notch.state, owner.as_deref(), self.page.as_deref());
+            let pages = match shown.page {
+                Some(_) => self.stage.registry().pages(),
+                None => Vec::new(),
+            };
             let visible = VisiblePlugins {
                 compact: shown.compact.map(str::to_owned),
                 page: shown.page.map(str::to_owned),
+                pages: pages.into_iter().map(str::to_owned).collect(),
             };
             let same = self.drawn.get(id).is_some_and(|drawn| {
                 (drawn.state, drawn.frame, &drawn.appearance, &drawn.visible)

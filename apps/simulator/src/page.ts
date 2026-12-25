@@ -3,7 +3,7 @@ import { Controls, type ControlsView } from "./controls.ts";
 import { Animator, type FramePort } from "./notch/animator.ts";
 import { contains, pathOf, type Shape, shapeOf } from "./notch/shape.ts";
 import { Panels } from "./panels.ts";
-import type { HostEvent, HostNotice, PermissionRequest, PointerKind, Slot } from "./protocol.ts";
+import type { HostEvent, HostNotice, PermissionRequest, PointerKind, Slot, VisiblePlugins } from "./protocol.ts";
 import type { Locale } from "./render/format.ts";
 import { Renderer } from "./render/renderer.ts";
 import type { Connection, Moment, SimulatorState, Store } from "./store.ts";
@@ -36,6 +36,8 @@ interface NotchView {
   element: HTMLElement;
   animator: Animator;
   slots: Record<Slot, { element: HTMLElement; renderer: Renderer }>;
+  /** The page dots under the open panel (§9.2). */
+  dots: HTMLElement;
   /** The shape it is moving to, which takes the pointer (§9.1). */
   target: Shape;
 }
@@ -149,8 +151,32 @@ export class Page {
         element.dataset.plugin = id;
         renderer.render(plugin?.trees[slot] ?? null, plugin?.revision ?? 0, plugin?.images);
       }
+      this.drawDots(view.dots, frame.visible);
     }
     this.hover();
+  }
+
+  /**
+   * A dot per page while a page shows, the visible one current; none for a single page (§9.2). A click names its page
+   * to the core. Redrawn only when the pages change, so a focused dot keeps focus.
+   */
+  private drawDots(dots: HTMLElement, { page, pages }: VisiblePlugins) {
+    const shown = pages.length > 1 ? pages : [];
+    const key = String([page, ...shown]);
+    if (dots.dataset.pages === key) return;
+    dots.dataset.pages = key;
+    dots.hidden = shown.length === 0;
+    const document = this.root.ownerDocument;
+    dots.replaceChildren(
+      ...shown.map((plugin, i) => {
+        const dot = document.createElement("button");
+        dot.setAttribute("type", "button");
+        dot.setAttribute("aria-label", `Page ${i + 1} of ${shown.length}`);
+        if (plugin === page) dot.setAttribute("aria-current", "page");
+        dot.addEventListener("click", () => this.ports.send({ type: "selectPage", value: { plugin } }));
+        return dot;
+      }),
+    );
   }
 
   /** The error overlay (§16): each plugin's latest error, its first line over its source-mapped stack. */
@@ -308,10 +334,14 @@ export class Page {
       element.append(root);
       slots[slot] = { element: root, renderer: new Renderer(root, this.ports) };
     }
+    const dots = document.createElement("nav");
+    dots.className = "page-dots";
+    dots.setAttribute("aria-label", "Pages");
+    element.append(dots);
     const animator = new Animator(this.ports.frames, (shape, fadeMs) => place(element, svg, path, shape, fadeMs));
     this.root.append(element);
     element.addEventListener("click", (event) => this.pointer(display, { type: "click", value: this.local(display, element, event) }));
-    const view = { element, animator, slots, target };
+    const view = { element, animator, slots, dots, target };
     this.configure(view);
     this.views.set(display, view);
     return view;

@@ -45,7 +45,7 @@ describe("Panels", () => {
     expect(panel().querySelector("summary")?.textContent).toBe("State and events");
     apply("plugin.loaded", { plugin: A, version: "1.0.0" });
     clock.now += 1500;
-    apply("state.frame", state(1, "idle", "built-in", { compact: A, page: null }));
+    apply("state.frame", state(1, "idle", "built-in", { compact: A, page: null, pages: [] }));
     apply("clipboard.write", { text: "x" });
     expect(events()).toEqual([]);
     expect(root.querySelector(".state")?.textContent).toBe("");
@@ -63,14 +63,14 @@ describe("Panels", () => {
     const { apply, openPanel, shown } = setup();
     openPanel();
     expect(shown()).toEqual({ notches: {}, plugins: {} });
-    apply("state.frame", state(1, "peek", "built-in", { compact: A, page: null }));
+    apply("state.frame", state(1, "peek", "built-in", { compact: A, page: null, pages: [] }));
     apply("render.frame", render(2, { compactLeading: text("hi") }, A));
     expect(shown()).toEqual({
       notches: {
         "built-in": {
           state: { type: "peek" },
           frame: { x: 662, y: 0, width: 188, height: 32 },
-          visible: { compact: A, page: null },
+          visible: { compact: A, page: null, pages: [] },
         },
       },
       plugins: { [A]: { id: A, revision: 2, trees: { compactLeading: { type: "Text", props: { value: "hi" } } } } },
@@ -80,7 +80,7 @@ describe("Panels", () => {
   it("travels back to before a plugin loaded, holds that picture while messages arrive, and returns to live", () => {
     const { window, apply, openPanel, events, shown, slot, travel, fire, root, sent } = setup();
     openPanel();
-    apply("state.frame", state(1, "idle", "built-in", { compact: A, page: null }));
+    apply("state.frame", state(1, "idle", "built-in", { compact: A, page: null, pages: [] }));
     apply("plugin.loaded", { plugin: A, version: "1.0.0" });
     apply("render.frame", render(2, { compactLeading: text("hi") }, A));
     expect(travel().hidden).toBe(true);

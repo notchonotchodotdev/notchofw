@@ -34,6 +34,11 @@ private func decoded(_ json: String) -> NSDictionary? {
     #expect(event == ["type": "permissionCancelled", "value": ["requestId": 5]])
 }
 
+@Test func aPageDotNamesItsPage() {
+    let event = decoded(HostEvents.selectPage(plugin: "com.example.b"))
+    #expect(event == ["type": "selectPage", "value": ["plugin": "com.example.b"]])
+}
+
 @Test func theSameEventIsAlwaysTheSameText() {
     #expect(HostEvents.clipboardText(requestId: 7, text: "a") == #"{"type":"clipboardText","value":{"requestId":7,"text":"a"}}"#)
 }

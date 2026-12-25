@@ -649,11 +649,95 @@ fn hovering_opens_the_owner_s_page_and_tells_plugins() {
     }
 }
 
+/// What `two_pages`' notch shows: with a page, the page list A, B for the dots.
 fn shows(compact: Option<&str>, page: Option<&str>) -> VisiblePlugins {
+    let pages = if page.is_some() { vec![A, B] } else { vec![] };
     VisiblePlugins {
         compact: compact.map(str::to_owned),
         page: page.map(str::to_owned),
+        pages: pages.into_iter().map(str::to_owned).collect(),
     }
+}
+
+fn select(rig: &mut Rig, plugin: &str) -> Vec<HostCall> {
+    let plugin = plugin.to_owned();
+    rig.send(HostEvent::SelectPage { plugin })
+}
+
+#[test]
+fn a_clicked_page_dot_shows_its_page() {
+    let mut rig = two_pages();
+    rig.expand();
+    let from = rig.jobs();
+    let calls = select(&mut rig, B);
+    let [frame] = states(&calls).try_into().unwrap();
+    assert_eq!(frame.state, OPEN);
+    assert_eq!(frame.visible, shows(None, Some(B)));
+    assert_eq!(
+        rig.hooks_since(from),
+        [
+            hook("onCollapse", vec![]),
+            hook("unmount", vec![json!("expanded")]),
+            hook("mount", vec![json!("expanded")]),
+            hook("onExpand", vec![]),
+        ]
+    );
+}
+
+#[test]
+fn the_visible_page_s_dot_changes_nothing() {
+    let mut rig = two_pages();
+    rig.expand();
+    let from = rig.jobs();
+    let calls = select(&mut rig, A);
+    assert!(states(&calls).is_empty(), "{calls:?}");
+    assert!(rig.hooks_since(from).is_empty());
+}
+
+#[test]
+fn a_dot_for_a_page_that_went_changes_nothing() {
+    let mut rig = two_pages();
+    rig.expand();
+    rig.from(B, 2, Outbound::Failed(JobError::OutOfMemory));
+    let from = rig.jobs();
+    for gone in [B, "com.example.unknown"] {
+        let calls = select(&mut rig, gone);
+        assert!(states(&calls).is_empty(), "{gone}: {calls:?}");
+    }
+    assert!(rig.hooks_since(from).is_empty());
+}
+
+#[test]
+fn a_dot_while_the_panel_rests_changes_nothing() {
+    let mut rig = two_pages();
+    let calls = select(&mut rig, B);
+    assert!(states(&calls).is_empty(), "{calls:?}");
+    rig.expand();
+    assert_eq!(
+        states(&rig.key(Key::Left)).len(),
+        0,
+        "the panel still opened on the owner's page, the first"
+    );
+}
+
+#[test]
+fn a_single_page_is_listed_alone() {
+    let mut rig = rig(&[(widget(A), true, &[])], &[]);
+    rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    rig.render(A, 1, BOTH());
+    let calls = rig.expand();
+    let open = states(&calls).last().unwrap().visible.clone();
+    assert_eq!(open.pages, [A], "one page: the host draws no dots");
+}
+
+#[test]
+fn the_page_list_follows_pages_that_go() {
+    let mut rig = two_pages();
+    rig.expand();
+    let calls = rig.from(B, 2, Outbound::Failed(JobError::OutOfMemory));
+    let [frame] = states(&calls).try_into().unwrap();
+    assert_eq!(frame.visible.page.as_deref(), Some(A));
+    assert_eq!(frame.visible.pages, [A], "B's dot goes");
 }
 
 #[test]
