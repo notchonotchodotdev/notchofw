@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { readFileSync } from "node:fs";
+import { addCommand } from "./add.ts";
 import { buildCommand } from "./build.ts";
 import { main } from "./cli.ts";
 import { devCommand } from "./dev.ts";
@@ -16,6 +17,7 @@ const ports = createNodePorts(version);
 process.exitCode = await main(
   process.argv.slice(2),
   [
+    addCommand(ports),
     buildCommand(ports),
     devCommand(ports),
     doctorCommand(ports),

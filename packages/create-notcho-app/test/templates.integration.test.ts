@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -38,6 +38,7 @@ function install(project: string) {
     ["sdk", "sdk"],
     ["test", "testing"],
     ["cli", "cli"],
+    ["ui", "ui"],
   ]) {
     symlinkSync(join(repo, "packages", folder as string), join(modules, "@notcho", name as string), "junction");
   }
@@ -92,5 +93,48 @@ export default definePlugin({ expanded: () => <Text>{String([a, b, c, d])}</Text
     const build = run("bun", [notcho, "build"], project);
     expect(build.code).toBe(1);
     for (const name of ["Intl", "eval", "document", "process"]) expect(build.output).toContain(`'${name}'`);
+  });
+
+  it("adds @notcho/ui components the project then owns: they compile, bundle, lint and show their diff (notcho add)", async () => {
+    const ports = { ...createNodePorts("0.0.0"), cwd: work };
+    expect(await create(["with-ui"], ports)).toBe(0);
+    const project = join(work, "with-ui");
+    install(project);
+    // Run from a subfolder; Section and Toast both use other components (Card, InlineAlert).
+    const add = run("bun", [notcho, "add", "section", "toast"], join(project, "src"));
+    expect(add.code, add.output).toBe(0);
+    const copies = join(project, "src", "components", "ui");
+    for (const name of ["section", "card", "toast", "inline-alert"]) expect(existsSync(join(copies, `${name}.tsx`)), name).toBe(true);
+    expect(readFileSync(join(copies, "section.tsx"), "utf8")).toContain('import { useTheme } from "@notcho/ui";');
+
+    writeFileSync(
+      join(project, "src", "index.tsx"),
+      `import { definePlugin, Text } from "@notcho/sdk";
+import { Section } from "./components/ui/section.tsx";
+import { Toast } from "./components/ui/toast.tsx";
+
+export default definePlugin({
+  expanded: () => (
+    <Section title="Mine">
+      <Text value="Hello" />
+      <Toast title="Saved" onDismiss={() => {}} />
+    </Section>
+  ),
+});
+`,
+    );
+    const build = run("bun", [notcho, "build"], project);
+    expect(build.code, build.output).toBe(0);
+    // The copies keep @notcho/ui's formatting; the project's own fixes them, with nothing left to fix by hand.
+    const fix = run("bun", [biome, "check", "--write", "src"], project);
+    expect(fix.code, fix.output).toBe(0);
+    const lint = run("bun", [biome, "check", "."], project);
+    expect(lint.code, lint.output).toBe(0);
+
+    writeFileSync(join(copies, "card.tsx"), readFileSync(join(copies, "card.tsx"), "utf8").replace("Groups content", "Holds content"));
+    const diff = run("bun", [notcho, "add", "card", "--diff"], project);
+    expect(diff.code, diff.output).toBe(0);
+    expect(diff.output).toContain("-/** Holds content");
+    expect(diff.output).toContain("+/** Groups content");
   });
 });

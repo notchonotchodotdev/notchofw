@@ -2,7 +2,7 @@
 
 `@notcho/ui` holds components built from the [built-in components](components.md), plus the theme and the `variants()` helper they use. You can use the theme and `variants()` in your own components too. The design is in [ADR 0019](adr/0019-component-model.md) and the [specification](../spec.md), §11.9.
 
-The kit's components are below. Each reads the theme, sets the accessibility role and state it needs, and hides its decorative parts from VoiceOver. `notcho add` will copy one into your project so you can edit it. Every component also takes the [layout props](components.md#layout) `padding`, `width`, `height`, `minWidth`, `maxWidth` and `grow`, which go to its outermost node, so `<Card grow={1}>` fills the rest of its stack.
+The kit's components are below. Each reads the theme, sets the accessibility role and state it needs, and hides its decorative parts from VoiceOver. [`notcho add`](#own-a-component) copies one into your project so you can edit it. Every component also takes the [layout props](components.md#layout) `padding`, `width`, `height`, `minWidth`, `maxWidth` and `grow`, which go to its outermost node, so `<Card grow={1}>` fills the rest of its stack.
 
 ## Theming
 
@@ -220,6 +220,23 @@ A row of tabs over the selected page. `pages` lists each `value`, `label`, `cont
   ]}
 />;
 ```
+
+## Own a component
+
+`notcho add` copies a component's source from the `@notcho/ui` installed in your project into `src/components/ui/`, so you can change anything about it. It never goes online.
+
+```bash
+notcho add section toast    # section.tsx, toast.tsx and the card.tsx and inline-alert.tsx they use
+notcho add section --dry-run   # print the files it would write
+notcho add card --diff      # show how your copy differs from the installed @notcho/ui
+```
+
+- Names are the components' names in any case, dashes optional: `inline-alert` or `InlineAlert`. An unknown name gets the closest one suggested and the list.
+- A component it uses is copied too, once however many need it, and imported from its copy. Every other import of the package's own files (the theme, `useTheme`, `variants`, the layout props) is rewritten to `@notcho/ui`, so the copy compiles as it is. Import your copy instead of the package's: `import { Section } from "./components/ui/section.tsx"`.
+- Each copy starts with a comment naming the `@notcho/ui` version it came from. Upgrading `@notcho/ui` never changes your copies; `--diff` shows what changed upstream, as a unified diff from your copy to the installed version.
+- A file that is already there stops it, naming the file, and nothing is written; `--overwrite` replaces the files of the components you name. A component they use that you already have is kept, since it may hold your edits; name it to replace it.
+- The copies keep the package's formatting: run your formatter on them (`bunx biome check --write src`).
+- Without `@notcho/ui` installed it says to run `bun add @notcho/ui`.
 
 ## The registry
 
