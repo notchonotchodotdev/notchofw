@@ -75,7 +75,7 @@ Each variant's chosen value, else its default, is merged over the base in the or
 
 ## Components
 
-Import them from `@notcho/ui`. `Chip` with `onPress`, `Link` and an alert's action are controls, so they work in the expanded slot only; the rest work in every slot.
+Import them from `@notcho/ui`. `Chip` with `onPress`, `Link`, an alert's action and the [selection controls](#selection-controls) are controls, so they work in the expanded slot only; the rest work in every slot.
 
 ### Badge
 
@@ -155,6 +155,70 @@ A static placeholder block while data loads, `width` wide, hidden from VoiceOver
 {
   loading ? <Skeleton width={120} /> : <Text value={title} />;
 }
+```
+
+## Selection controls
+
+`Checkbox`, `RadioGroup`, `SegmentedControl`, `Stepper` and `Tabs` are controlled: they show the `value` (or `checked`) you pass and call `onChange` with the one a press asks for, so you keep the state. Each option is a `Pressable` at least 24 pt each way. VoiceOver reads a radio, segment or tab as selected or not, with its position ("2 of 3"), and a checkbox as checked or not. A disabled option sends nothing and VoiceOver reads it as dimmed. A `value` that no option has selects none.
+
+From the keyboard, `Tab` moves to each option and `Space` or `Return` presses it. The arrow keys switch the panel's pages, and a plugin gets no key events, so they don't move a selection. Rows follow the system layout direction, so in a right-to-left language the segments and tabs run from the right.
+
+### Checkbox
+
+A box with a `label`; with `disabled` it sends nothing.
+
+```tsx
+<Checkbox label="Done" checked={task.done} onChange={(done) => update(task.id, { done })} />;
+```
+
+### RadioGroup
+
+A column of `Radio`s of which one is selected. Each `Radio` has a `value`, a `label` and an optional `disabled`. The group counts the radios among its own children for their position; a `Radio` inside another component of yours still works, but VoiceOver gets no position for it. A `Radio` outside a `RadioGroup` throws.
+
+```tsx
+<RadioGroup value={size} onChange={setSize}>
+  <Radio value="s" label="Small" />
+  <Radio value="m" label="Medium" />
+  <Radio value="l" label="Large" disabled />
+</RadioGroup>;
+```
+
+### SegmentedControl
+
+A row of segments for switching modes. `options` lists each `value`, `label` and optional `disabled`; the values must be unique.
+
+```tsx
+<SegmentedControl
+  options={[
+    { value: "day", label: "Day" },
+    { value: "week", label: "Week" },
+  ]}
+  value={view}
+  onChange={setView}
+/>;
+```
+
+### Stepper
+
+A `label`, the value, and buttons that step it by `step` (1 by default), kept within `min` and `max`. The button at either end is disabled. The value is rounded to the step's decimals, so stepping 0.2 by 0.1 gives 0.3, and is shown with that many decimals. VoiceOver reads the buttons as "Decrease" and "Increase" the label, with the value.
+
+```tsx
+<Stepper label="Minutes" value={minutes} min={5} max={60} step={5} onChange={setMinutes} />;
+```
+
+### Tabs
+
+A row of tabs over the selected page. `pages` lists each `value`, `label`, `content` and optional `disabled`; the values must be unique. Only the selected page is mounted: switching tabs unmounts the page you leave, so its state (a scroll position, a half-typed field) starts again when you come back. Keep state that should last above the tabs or in a store. A `value` that no page has shows the tabs alone.
+
+```tsx
+<Tabs
+  value={tab}
+  onChange={setTab}
+  pages={[
+    { value: "today", label: "Today", content: <Today /> },
+    { value: "week", label: "Week", content: <Week /> },
+  ]}
+/>;
 ```
 
 ## The registry

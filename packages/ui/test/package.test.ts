@@ -40,13 +40,18 @@ describe("registry.json, the components `notcho add` copies", () => {
       "Avatar",
       "Badge",
       "Card",
+      "Checkbox",
       "Chip",
       "Countdown",
       "InlineAlert",
       "Link",
+      "RadioGroup",
       "Section",
+      "SegmentedControl",
       "Skeleton",
       "Spinner",
+      "Stepper",
+      "Tabs",
       "Toast",
     ]);
     expect(registry.components.flatMap((c) => c.files).sort()).toEqual(

@@ -4,13 +4,18 @@
     { "name": "Avatar", "files": ["src/components/avatar.tsx"], "dependencies": [] },
     { "name": "Badge", "files": ["src/components/badge.tsx"], "dependencies": [] },
     { "name": "Card", "files": ["src/components/card.tsx"], "dependencies": [] },
+    { "name": "Checkbox", "files": ["src/components/checkbox.tsx"], "dependencies": [] },
     { "name": "Chip", "files": ["src/components/chip.tsx"], "dependencies": [] },
     { "name": "Countdown", "files": ["src/components/countdown.tsx"], "dependencies": [] },
     { "name": "InlineAlert", "files": ["src/components/inline-alert.tsx"], "dependencies": [] },
     { "name": "Link", "files": ["src/components/link.tsx"], "dependencies": [] },
+    { "name": "RadioGroup", "files": ["src/components/radio-group.tsx"], "dependencies": [] },
     { "name": "Section", "files": ["src/components/section.tsx"], "dependencies": ["Card"] },
+    { "name": "SegmentedControl", "files": ["src/components/segmented-control.tsx"], "dependencies": [] },
     { "name": "Skeleton", "files": ["src/components/skeleton.tsx"], "dependencies": [] },
     { "name": "Spinner", "files": ["src/components/spinner.tsx"], "dependencies": [] },
+    { "name": "Stepper", "files": ["src/components/stepper.tsx"], "dependencies": [] },
+    { "name": "Tabs", "files": ["src/components/tabs.tsx"], "dependencies": [] },
     { "name": "Toast", "files": ["src/components/toast.tsx"], "dependencies": ["InlineAlert"] }
   ]
 }

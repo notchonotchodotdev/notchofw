@@ -21,11 +21,16 @@ beforeAll(() => {
 
 const GALLERY = `/** @jsxImportSource @notcho/sdk */
 import { definePlugin, Stack, useState } from "@notcho/sdk";
-import { Avatar, Badge, Chip, Countdown, InlineAlert, Link, Section, Skeleton, Spinner, Toast } from "@notcho/ui";
+import { Avatar, Badge, Checkbox, Chip, Countdown, InlineAlert, Link, Radio, RadioGroup, Section, SegmentedControl, Skeleton, Spinner, Stepper, Tabs, Toast } from "@notcho/ui";
 
 function Expanded() {
   const [toast, setToast] = useState(true);
   const [selected, setSelected] = useState(false);
+  const [done, setDone] = useState(false);
+  const [size, setSize] = useState("m");
+  const [view, setView] = useState("day");
+  const [minutes, setMinutes] = useState(0.5);
+  const [tab, setTab] = useState("today");
   return (
     <Stack padding={16}>
       <Section title="Gallery">
@@ -38,6 +43,17 @@ function Expanded() {
         <InlineAlert tone="warning" title="Low battery" message="20 % left" action={{ label: "Settings", onPress: () => {} }} />
         {toast && <Toast title="Copied" tone="success" onDismiss={() => setToast(false)} />}
         <Skeleton width={80} />
+      </Section>
+      <Section title="Selection">
+        <Checkbox label="Done" checked={done} onChange={setDone} />
+        <RadioGroup value={size} onChange={setSize}>
+          <Radio value="s" label="Small" />
+          <Radio value="m" label="Medium" />
+          <Radio value="l" label="Large" disabled />
+        </RadioGroup>
+        <SegmentedControl options={[{ value: "day", label: "Day" }, { value: "week", label: "Week" }]} value={view} onChange={setView} />
+        <Stepper label="Minutes" value={minutes} min={0} max={1} step={0.1} onChange={setMinutes} />
+        <Tabs value={tab} onChange={setTab} pages={[{ value: "today", label: "Today", content: <Badge value="Today's page" /> }, { value: "week", label: "This week", content: <Badge value="Week's page" /> }]} />
       </Section>
     </Stack>
   );
@@ -80,6 +96,27 @@ it("renders every component in frames the core accepts, with nothing VoiceOver c
   await rendered.unmount();
 });
 
+it("runs the selection controls in the real core: each press selects, and VoiceOver gets the state and position", async () => {
+  const rendered = await open(withOpenUrl);
+  const node = (text: string) => pressable(rendered, text).node.props;
+  await rendered.press(pressable(rendered, "Done"));
+  expect(node("Done")).toMatchObject({ accessibilityRole: "checkbox", accessibilityState: { checked: true } });
+  await rendered.press(pressable(rendered, "Small"));
+  expect(node("Small")).toMatchObject({ accessibilityRole: "radio", accessibilityState: { selected: true }, accessibilityValue: "1 of 3" });
+  expect(node("Large")).toMatchObject({ disabled: true, accessibilityValue: "3 of 3" });
+  await rendered.press(pressable(rendered, "Week"));
+  expect(node("Week")).toMatchObject({ accessibilityState: { selected: true }, accessibilityValue: "2 of 2" });
+  await rendered.press(stepper(rendered, "Increase Minutes"));
+  await rendered.press(stepper(rendered, "Increase Minutes"));
+  expect(rendered.getByText("0.7").node.props).toMatchObject({ value: "0.7" });
+  await rendered.press(pressable(rendered, "This week"));
+  expect(() => rendered.getByText("Today's page")).toThrow("No element");
+  expect(rendered.getByText("Week's page").node.props).toMatchObject({ value: "Week's page" });
+  expect(rendered.errors).toEqual([]);
+  expect(rendered.accessibilityWarnings).toEqual([]);
+  await rendered.unmount();
+});
+
 it("keeps the avatar's initials when its image fails (here refused: no network permission)", async () => {
   const rendered = await open(withOpenUrl);
   expect(rendered.getByText("AL").node.props).toMatchObject({ accessibilityHidden: true });
@@ -108,6 +145,14 @@ it("says the openUrl permission is missing when a link is pressed in a plugin th
 
 type Tree = NonNullable<ReturnType<Rendered["getTree"]>>;
 const all = (node: Tree): Tree[] => [node, ...(node.children ?? []).flatMap(all)];
+
+/** The stepper button VoiceOver reads as `label`. */
+function stepper(rendered: Rendered, label: string) {
+  const node = all(rendered.getTree("expanded") as Tree).find(
+    (n) => (n.props as { accessibilityLabel?: string }).accessibilityLabel === label,
+  ) as Tree;
+  return { ...rendered.getByText("Minutes"), node, path: `the "${label}" button` };
+}
 
 /** The innermost `Pressable` holding the text `text`, to press as a click on it does. */
 function pressable(rendered: Rendered, text: string) {
