@@ -45,12 +45,8 @@ notcho dev: notcho-dev-host wasn't found: put it on the PATH or set NOTCHO_DEV_H
 Without `NOTCHO_TEST_HOST`, each test fails with:
 
 ```text
-error: The test host exited with code 1.
-notcho test-host: /path/to/notchofw/packaging/npm/darwin-arm64/bin/notcho is missing: reinstall @notcho/cli with its optional dependencies (not --omit=optional or --no-optional)
-Or set NOTCHO_TEST_HOST to a test host (in a checkout of the notcho repository, build it with cargo build --release -p notcho-test-host; it lands in target/release/).
+error: The test host exited with code 1: notcho test-host: set NOTCHO_TEST_HOST to a test host: this @notcho/cli comes from a checkout of the notcho repository, which has no prebuilt notcho. Build one with cargo build --release -p notcho-test-host in /path/to/notchofw, then set NOTCHO_TEST_HOST=/path/to/notchofw/target/release/notcho-test-host
 ```
-
-In a checkout, the second line is the one to follow: set `NOTCHO_TEST_HOST`.
 
 ## Develop a plugin in its own folder
 
@@ -112,7 +108,7 @@ ok    Bun 1.4.5
 ok    @notcho/cli and @notcho/sdk 0.0.0
 warn  notcho.app isn't running, or its developer connection is off (Settings → Developer)
 fail  notcho-dev-host wasn't found: put it on the PATH or set NOTCHO_DEV_HOST to it (in a checkout of the notcho repository, build it with cargo build --release -p notcho-dev-host)
-fail  /path/to/notchofw/packaging/npm/darwin-arm64/bin/notcho is missing: reinstall @notcho/cli with its optional dependencies (not --omit=optional or --no-optional). Or set NOTCHO_TEST_HOST to a test host (in a checkout of the notcho repository, build it with cargo build --release -p notcho-test-host; it lands in target/release/).
+fail  set NOTCHO_TEST_HOST to a test host: this @notcho/cli comes from a checkout of the notcho repository, which has no prebuilt notcho. Build one with cargo build --release -p notcho-test-host in /path/to/notchofw, then set NOTCHO_TEST_HOST=/path/to/notchofw/target/release/notcho-test-host
 ok    the simulator UI is built, in /path/to/notchofw/apps/simulator/dist
 warn  notcho.app isn't in /Applications: engines.notcho isn't checked against it
 ```

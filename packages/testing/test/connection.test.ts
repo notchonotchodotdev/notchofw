@@ -31,6 +31,13 @@ describe("Connection", () => {
     await expect(new Connection(host).request("hello", {})).rejects.toThrow(/exited with code 101.*thread panicked/s);
   });
 
+  it("puts the host's reason on the first line, without the trailing newline", async () => {
+    const host = new FakeProcess((_, h) => h.exit(1, "notcho test-host: set NOTCHO_TEST_HOST to a test host\n"));
+    await expect(new Connection(host).request("hello", {})).rejects.toThrow(
+      /^The test host exited with code 1: notcho test-host: set NOTCHO_TEST_HOST to a test host$/,
+    );
+  });
+
   it("refuses requests once the host has exited", async () => {
     const host = new FakeProcess();
     const connection = new Connection(host);

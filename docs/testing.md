@@ -274,5 +274,5 @@ More to check when a test fails:
 - **The text you expect is one step behind.** A render a timer sets off comes 4 ms after it; advance a few ms more.
 - **`rendered.errors` isn't empty.** The plugin threw; print `rendered.errors` to see what. `rendered.logs` has what it logged.
 - **A `fetch` fails.** No mock matched the URL and method; add one to `fetch` or call `mockFetch`.
-- **`The test host exited with code 1`** with `…/bin/notcho is missing`: `notcho test` can't find a test host. Set `NOTCHO_TEST_HOST`; see [Run the app and develop outside the repo](developing.md#point-the-tools-at-the-hosts).
+- **`The test host exited with code 1: notcho test-host: set NOTCHO_TEST_HOST to a test host`**, or `…/bin/notcho is missing`: `notcho test` can't find a test host. Set `NOTCHO_TEST_HOST`; see [Run the app and develop outside the repo](developing.md#point-the-tools-at-the-hosts).
 - Print a tree with `console.log(JSON.stringify(rendered.getTree("expanded"), null, 2))`.

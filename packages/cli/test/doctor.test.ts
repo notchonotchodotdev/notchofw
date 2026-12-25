@@ -272,6 +272,18 @@ describe("notcho doctor (spec §13.4, §18)", () => {
     );
   });
 
+  it("without NOTCHO_TEST_HOST, in a checkout, fails saying to set it", async () => {
+    const checkout = join("/", "Users", "me", "my repos", "notchofw");
+    const fake = doctor({
+      env: { NOTCHO_TEST_HOST: undefined },
+      packages: { "@notcho/cli-darwin-arm64": join(checkout, "packaging", "npm", "darwin-arm64") },
+    });
+    expect(await run(fake)).toBe(EXIT.failure);
+    expect(fake.out[4]).toBe(
+      `fail  set NOTCHO_TEST_HOST to a test host: this @notcho/cli comes from a checkout of the notcho repository, which has no prebuilt notcho. Build one with cargo build --release -p notcho-test-host in ${checkout}, then set NOTCHO_TEST_HOST=${join(checkout, "target", "release", "notcho-test-host")}`,
+    );
+  });
+
   it("fails when the simulator UI isn't built, saying how to build it", async () => {
     // A folder without the page, as an unbuilt apps/simulator is.
     const nowhere = join("/", "nowhere");

@@ -5,10 +5,9 @@ import { MIN_BUN, parseObject, sdkVersion } from "./build.ts";
 import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
 import { BUILD_UI, devHostMissing, simulatorUi } from "./dev.ts";
-import { nativeBinary } from "./native.ts";
 import type { Ports } from "./ports.ts";
 import { inProject, MANIFEST } from "./project.ts";
-import { TEST_HOST_HINT } from "./test-host.ts";
+import { nativeTestHost } from "./test-host.ts";
 
 type Level = "ok" | "warn" | "fail";
 type Check = [Level, string];
@@ -93,8 +92,8 @@ function testHost(ports: Ports): Check {
     const build = "in a checkout of the notcho repository, build it with cargo build --release -p notcho-test-host";
     return ["fail", `NOTCHO_TEST_HOST is ${named}, which doesn't exist: fix the path (${build})`];
   }
-  const native = nativeBinary(ports);
-  return "error" in native ? ["fail", `${native.error}. ${TEST_HOST_HINT}`] : ["ok", `the test host is ${native.path} test-host`];
+  const native = nativeTestHost(ports);
+  return "error" in native ? ["fail", native.error] : ["ok", `the test host is ${native.path} test-host`];
 }
 
 function ui(ports: Ports): Check {

@@ -46,8 +46,22 @@ describe("notcho test-host (spec §17, §18)", () => {
     expect(await run(fake)).toBe(EXIT.failure);
     expect(fake.execs).toEqual([]);
     expect(fake.err).toEqual([
-      `notcho test-host: ${binary} is missing: reinstall @notcho/cli with its optional dependencies (not --omit=optional or --no-optional)`,
-      "Or set NOTCHO_TEST_HOST to a test host (in a checkout of the notcho repository, build it with cargo build --release -p notcho-test-host; it lands in target/release/).",
+      `notcho test-host: ${binary} is missing: reinstall @notcho/cli with its optional dependencies (not --omit=optional or --no-optional). Or set NOTCHO_TEST_HOST to a test host (in a checkout of the notcho repository, build it with cargo build --release -p notcho-test-host; it lands in target/release/).`,
+    ]);
+  });
+
+  it("in a checkout, says only to set NOTCHO_TEST_HOST, with how to build it and where it lands (.exe on Windows)", async () => {
+    const checkout = join("C:\\", "my repos", "notchofw");
+    const fake = fakePorts({
+      cwd: root,
+      platform: "win32",
+      arch: "x64",
+      packages: { "@notcho/cli-win32-x64": join(checkout, "packaging", "npm", "win32-x64") },
+    });
+    expect(await run(fake)).toBe(EXIT.failure);
+    expect(fake.execs).toEqual([]);
+    expect(fake.err).toEqual([
+      `notcho test-host: set NOTCHO_TEST_HOST to a test host: this @notcho/cli comes from a checkout of the notcho repository, which has no prebuilt notcho. Build one with cargo build --release -p notcho-test-host in ${checkout}, then set NOTCHO_TEST_HOST=${join(checkout, "target", "release", "notcho-test-host.exe")}`,
     ]);
   });
 });

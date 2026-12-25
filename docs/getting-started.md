@@ -136,7 +136,7 @@ bun run pack    # writes <id>-<version>.notchoplugin
 
 Run `bunx notcho doctor` in the plugin's folder first: it checks Bun, the package versions, both hosts, the simulator page and, on macOS, notcho.app, and prints the command that fixes each problem.
 
-- **`notcho-dev-host wasn't found`**, or a test failing with **`The test host exited with code 1`** and **`…/bin/notcho is missing`**: step 2's environment variables aren't set in this terminal. [Run the app and develop outside the repo](developing.md#point-the-tools-at-the-hosts) has the details.
+- **`notcho-dev-host wasn't found`**, or a test failing with **`The test host exited with code 1: notcho test-host: set NOTCHO_TEST_HOST to a test host`**: step 2's environment variables aren't set in this terminal. [Run the app and develop outside the repo](developing.md#point-the-tools-at-the-hosts) has the details.
 - **`the simulator UI isn't built`**: run `bun run --cwd apps/simulator build` in the repository.
 - **`PermissionNotDeclaredError`**: add the permission to `permissions` in `notcho.json`. See [Permissions](permissions.md).
 - **`Cannot find name 'Intl'`** (or `document`, `process`, …): the sandbox doesn't have it. See [what the sandbox provides](sdk.md#sandbox-globals).

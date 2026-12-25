@@ -61,6 +61,23 @@ describe("the native notcho binary (spec §18)", () => {
       error: `${join(modules, "@notcho", "cli-darwin-arm64", "bin", "notcho")} is missing: reinstall @notcho/cli with its optional dependencies (not --omit=optional or --no-optional)`,
     });
   });
+
+  it.each([
+    ["an npm folder outside packaging", join("/", "work", "npm", "darwin-arm64")],
+    ["a packaging folder that isn't npm", join("/", "work", "packaging", "brew", "darwin-arm64")],
+  ])("still says to reinstall when the package is in %s", (_, folder) => {
+    const fake = fakePorts({ platform: "darwin", arch: "arm64", packages: { "@notcho/cli-darwin-arm64": folder } }).ports;
+    expect(nativeBinary(fake)).toEqual({
+      error: `${join(folder, "bin", "notcho")} is missing: reinstall @notcho/cli with its optional dependencies (not --omit=optional or --no-optional)`,
+    });
+  });
+
+  it("doesn't say to reinstall in a checkout, whose packaging/npm folders hold no binaries, and names the checkout", () => {
+    const checkout = join("/", "Users", "me", "my repos", "notchofw");
+    const folder = join(checkout, "packaging", "npm", "darwin-arm64");
+    const fake = fakePorts({ platform: "darwin", arch: "arm64", packages: { "@notcho/cli-darwin-arm64": folder } }).ports;
+    expect(nativeBinary(fake)).toEqual({ error: `${join(folder, "bin", "notcho")} is missing`, checkout });
+  });
 });
 
 describe("the platform packages (packaging/npm)", () => {

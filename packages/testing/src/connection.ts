@@ -41,7 +41,9 @@ export class Connection {
       host.listen(
         (line) => this.receive(line),
         (code, stderr) => {
-          this.exit = new Error(`The test host exited with code ${code}.${stderr === "" ? "" : `\n${stderr}`}`);
+          // The reason on the first line, so each test's failure shows it.
+          const reason = stderr.trim();
+          this.exit = new Error(`The test host exited with code ${code}${reason === "" ? "." : `: ${reason}`}`);
           this.rejectAll(this.exit);
           resolve(code);
         },

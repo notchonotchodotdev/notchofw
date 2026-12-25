@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type { Ports } from "./ports.ts";
 
 /** The package holding the prebuilt native `notcho` for each `<platform>-<arch>` (spec §18). */
@@ -12,8 +12,8 @@ export const PLATFORM_PACKAGES: Readonly<Record<string, string>> = {
 
 const REINSTALL = "reinstall @notcho/cli with its optional dependencies (not --omit=optional or --no-optional)";
 
-/** Where this platform's native `notcho` is, or why it can't be run. */
-export function nativeBinary(ports: Ports): { path: string } | { error: string } {
+/** Where this platform's native `notcho` is, or why it can't be run; `checkout` is the repository root when the CLI runs from a checkout. */
+export function nativeBinary(ports: Ports): { path: string } | { error: string; checkout?: string } {
   const name = PLATFORM_PACKAGES[`${ports.platform}-${ports.arch}`];
   if (name === undefined) {
     return {
@@ -23,5 +23,10 @@ export function nativeBinary(ports: Ports): { path: string } | { error: string }
   const folder = ports.resolvePackage(name);
   if (folder === undefined) return { error: `${name} isn't installed: ${REINSTALL}` };
   const path = join(folder, "bin", ports.platform === "win32" ? "notcho.exe" : "notcho");
-  return ports.exists(path) ? { path } : { error: `${path} is missing: ${REINSTALL}` };
+  if (ports.exists(path)) return { path };
+  // A checkout links its packaging/npm folders, which hold no binaries: reinstalling can't help there.
+  const npm = dirname(folder);
+  return basename(npm) === "npm" && basename(dirname(npm)) === "packaging"
+    ? { error: `${path} is missing`, checkout: dirname(dirname(npm)) }
+    : { error: `${path} is missing: ${REINSTALL}` };
 }
