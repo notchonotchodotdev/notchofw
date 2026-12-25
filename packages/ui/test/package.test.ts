@@ -6,7 +6,10 @@ const root = new URL("../", import.meta.url);
 const pkg = JSON.parse(readFileSync(new URL("package.json", root), "utf8"));
 const src = new URL("src/", root);
 /** Every source file, relative to `src/`. */
-const sources = readdirSync(src, { recursive: true, encoding: "utf8" }).filter((file) => /\.tsx?$/.test(file));
+const sources = readdirSync(src, { recursive: true, encoding: "utf8" })
+  .filter((file) => /\.tsx?$/.test(file))
+  // Windows lists nested files with "\\"; the registry and imports use "/".
+  .map((file) => file.replaceAll("\\", "/"));
 
 it("declares no side effects, so a bundle keeps only what it imports", () => {
   expect(pkg.sideEffects).toBe(false);
