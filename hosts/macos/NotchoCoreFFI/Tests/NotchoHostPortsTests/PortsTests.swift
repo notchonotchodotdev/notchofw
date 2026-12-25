@@ -384,6 +384,20 @@ private func logged(in folder: URL) throws -> [Substring] {
     #expect(try logged(in: folder).last == "ERROR com.example.a crashed")
 }
 
+/// The app keeps its log file to the end, so quitting flushes the summaries still waiting.
+@MainActor
+@Test func flushingTheSystemLogWritesTheLogFilesWaitingSummaries() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("notcho logs \(UUID().uuidString)")
+    let log = SystemLog(file: LogFile(folder: folder.path))
+    await fromTheCore {
+        // 1,024-byte lines: the 65th is past the plugin's 64 KB.
+        for _ in 0..<65 { log.log(level: .info, plugin: "com.example.a", message: String(repeating: "x", count: 978)) }
+    }
+    log.flush()
+    SystemLog().flush()
+    #expect(try logged(in: folder).last == "WARN  com.example.a wrote 1 lines too many to the log; dropped")
+}
+
 private func display() -> String {
     #"{"id":"D","bounds":{"x":0,"y":0,"width":1512,"height":982},"scale":2,"notch":null,"menuBarHeight":37,"isBuiltin":true}"#
 }

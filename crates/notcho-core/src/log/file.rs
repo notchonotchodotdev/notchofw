@@ -122,17 +122,22 @@ impl Logger for FileLogger {
 }
 
 impl Drop for FileLogger {
-    /// Tells the drops of minutes still running, so quitting doesn't lose the count.
     fn drop(&mut self) {
+        self.flush();
+    }
+}
+
+impl FileLogger {
+    /// Tells the drops of minutes still running and ends those minutes, so quitting doesn't lose
+    /// the count; for a host that keeps its logger to the end, so it is never dropped.
+    pub fn flush(&self) {
         let now = self.clock.monotonic();
         let wall = self.clock.wall();
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         let pending: Vec<_> = state.budgets.drain().collect();
         self.summarise(&mut state, now, wall, pending);
     }
-}
 
-impl FileLogger {
     /// A notice the user was told (spec §15.6): written like a log line, but never counted
     /// against its plugin's budget, so a crash right after a flood of lines is still in the file.
     pub fn notice(&self, r: &Record<'_>) {

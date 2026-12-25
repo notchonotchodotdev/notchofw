@@ -25,6 +25,12 @@ public final class SystemLog: LogPort, Sendable {
         file?.notice(level: Self.level(of: notice.level), plugin: notice.subtitle, message: notice.body)
     }
 
+    /// Writes the log file's summaries still waiting; the app calls it as it quits, since it keeps
+    /// this log, and so the file, to the end.
+    public func flush() {
+        file?.flush()
+    }
+
     static func type(of level: LogLevel) -> OSLogType {
         switch level {
         case .debug: .debug

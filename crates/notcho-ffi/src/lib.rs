@@ -93,6 +93,12 @@ impl LogFile {
     pub fn notice(&self, level: LogLevel, plugin: Option<String>, message: String) {
         self.0.notice(&record(level, plugin.as_deref(), &message));
     }
+
+    /// Writes the summaries of lines dropped so far; the app calls it as it quits, since it
+    /// keeps its log file to the end.
+    pub fn flush(&self) {
+        self.0.flush();
+    }
 }
 
 fn record<'a>(level: LogLevel, plugin: Option<&'a str>, message: &'a str) -> Record<'a> {

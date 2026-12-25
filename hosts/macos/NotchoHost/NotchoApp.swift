@@ -187,6 +187,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = hotkeys?.set(nil)
         // Deletes `developer.json`, so `notcho dev --app` doesn't find a stale port.
         developerLink?.stop()
+        // The log is static, so never deinitialised: its dropped-line summaries are written here.
+        Self.systemLog.flush()
     }
 
     /// The global hotkey, registered once the core reports the `hotkey` setting (ADR 0007).

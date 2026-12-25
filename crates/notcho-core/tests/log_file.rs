@@ -620,3 +620,27 @@ fn dropping_the_logger_writes_the_summaries_still_waiting() {
         ]
     );
 }
+
+#[test]
+fn flushing_writes_the_summaries_still_waiting_once_and_logging_goes_on() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = clock(0);
+    let logger = FileLogger::new(dir.path(), Level::Debug, clock.clone());
+    kb(&logger, 200);
+    logger.flush();
+    logger.flush();
+    log(&logger, Level::Info, None, "after");
+    // The flushed minute is over for the plugin: its next line starts a fresh budget.
+    kb(&logger, 1);
+    drop(logger);
+    let text = read(&dir.path().join("notcho.log"));
+    let tail: Vec<&str> = text.lines().skip(KB_LINES_KEPT).take(2).collect();
+    assert_eq!(
+        tail,
+        [
+            "1970-01-01T00:00:00.000Z WARN  a wrote 137 lines too many to the log; dropped",
+            "1970-01-01T00:00:00.000Z INFO  core after",
+        ]
+    );
+    assert_eq!(lines_of(&text, "a"), KB_LINES_KEPT + 2);
+}

@@ -58,3 +58,18 @@ fn a_notice_reaches_the_file_after_its_plugin_used_up_its_budget() {
     let text = fs::read_to_string(dir.path().join("notcho.log")).unwrap();
     assert_eq!(&text.lines().last().unwrap()[25..], "ERROR a crashed");
 }
+
+#[test]
+fn flushing_writes_the_summaries_still_waiting_while_the_file_stays_open() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = LogFile::new(dir.path().to_string_lossy().into_owned());
+    for _ in 0..65 {
+        file.log(LogLevel::Info, Some("a".to_owned()), "x".repeat(990));
+    }
+    file.flush();
+    let text = fs::read_to_string(dir.path().join("notcho.log")).unwrap();
+    assert_eq!(
+        &text.lines().last().unwrap()[25..],
+        "WARN  a wrote 1 lines too many to the log; dropped"
+    );
+}
