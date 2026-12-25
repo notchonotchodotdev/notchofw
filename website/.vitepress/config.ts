@@ -117,7 +117,12 @@ export default defineConfig({
     if (pageData.relativePath === "index.md") Object.assign(pageData.frontmatter, home);
   },
   // The brand kit (assets/brand) is the site's public folder: favicon, apple-touch-icon and social preview.
-  vite: { publicDir: "../assets/brand" },
+  vite: {
+    publicDir: "../assets/brand",
+    // The guides are rendered as website/docs/*.md, so their images in the repository (docs/components.md's Mac snapshots)
+    // resolve from the repository's root, as on GitHub.
+    resolve: { alias: [{ find: /^\.\.\/hosts\//, replacement: fileURLToPath(new URL("../../hosts/", import.meta.url)) }] },
+  },
   head: [
     ["meta", { name: "theme-color", content: "#7c5cff" }],
     ["link", { rel: "icon", type: "image/svg+xml", href: "/notchofw/favicon.svg" }],

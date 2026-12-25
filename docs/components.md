@@ -66,6 +66,8 @@ A `color` is a name or a hex value. Names: `primary`, `secondary`, `tertiary`, `
 
 Lays its children out in a row or a column.
 
+![A column of a headline and body text](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-column-defaults.png)
+
 | Prop        | Values                                                   | Default  |
 | ----------- | -------------------------------------------------------- | -------- |
 | `direction` | `"row"`, `"column"`                                      | `column` |
@@ -89,6 +91,8 @@ export const Row = () => (
 ### `Overlay`
 
 Stacks its children on top of each other, the first at the back.
+
+![Text centred in a sized, rounded Overlay](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-overlay-sized.png)
 
 | Prop    | Values                                                                                                        | Default  |
 | ------- | ------------------------------------------------------------------------------------------------------------- | -------- |
@@ -140,13 +144,19 @@ export const Card = () => (
 
 Fills the free space in a `Stack`. `minLength` (≥ 0) is the least space it takes.
 
+![A Spacer pushing two labels to the row's ends](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-row-spacer-min.png)
+
 ### `Divider`
 
 A thin line between sections. Expanded only. No props of its own.
 
+![A Divider between the rows of a List](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-list-with-dividers.png)
+
 ### `List`
 
 A scrolling list of its children. Expanded only. No props of its own.
+
+![A List of two rows with a divider](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-list-with-dividers.png)
 
 ```tsx
 import { Divider, List, Text } from "@notcho/sdk";
@@ -172,6 +182,8 @@ Give each child of a list a `key`, so it keeps its state when the list changes.
 
 Shows text. Give it exactly one of: string children, a `value`, or a `format`.
 
+![Text in styles, colours and tabular digits](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-text-styled-digits.png)
+
 | Prop            | Values                                                                                                     | Default   |
 | --------------- | ---------------------------------------------------------------------------------------------------------- | --------- |
 | `value`         | a string                                                                                                   |           |
@@ -195,6 +207,8 @@ export const Battery = ({ level }: { level: number }) => (
 ### `DateText`
 
 A date or time the host keeps up to date, with no re-render from the plugin.
+
+![A countdown timer and a time as DateText](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-text-styled-digits.png)
 
 | Prop            | Values                                                     | Default   |
 | --------------- | ---------------------------------------------------------- | --------- |
@@ -229,6 +243,8 @@ export const Countdown = ({ endsAt }: { endsAt: number }) => (
 | `size`  | > 0                        | `16`    |
 | `color` | a colour                   |         |
 
+![Filled and empty circle icons in a compact slot](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-icon-circles.png)
+
 About 100 kebab-case names, such as `play`, `pause`, `timer`, `bell`, `sun`, `cloud-rain`, `battery-charging` and `check`, and `circle` and `circle-filled` for dots and status (an 8 pt `circle-filled` is a dot). The `IconName` type lists them all, so an unknown name fails to compile. Each is an SF Symbol on macOS and a [Lucide](https://lucide.dev) icon in the simulator; the mapping is in [`icons.json`](https://github.com/notchonotchodotdev/notchofw/blob/main/crates/notcho-protocol/generated/icons.json).
 
 ### `Image`
@@ -239,6 +255,8 @@ About 100 kebab-case names, such as `play`, `pause`, `timer`, `bell`, `sun`, `cl
 | `width`, `height` | > 0                                             | intrinsic size |
 | `fit`             | `"contain"`, `"cover"`                          | `contain`      |
 | `radius`          | ≥ 0                                             | `0`            |
+
+![An Image's placeholder with an icon over its corner](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-overlay-bottom-end.png)
 
 - A package path points into your project's `assets/` folder, such as `assets/logo.png`. No `..` and no absolute paths. It needs no permission.
 - An `https:` URL needs the `network` permission and its host in `network.hosts`. The host fetches it, not the renderer.
@@ -258,6 +276,8 @@ export const Cover = () => <Image src="assets/cover.png" width={48} height={48} 
 | `value` | 0–1; leave it out for indeterminate | indeterminate |
 | `color` | a colour                            |               |
 
+![A half-full ProgressBar and an indeterminate one](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-column-stretch.png)
+
 ### `ProgressRing`
 
 | Prop        | Values                              | Default       |
@@ -266,6 +286,8 @@ export const Cover = () => <Image src="assets/cover.png" width={48} height={48} 
 | `size`      | > 0                                 | `20`          |
 | `lineWidth` | > 0                                 | `3`           |
 | `color`     | a colour                            |               |
+
+![A ProgressRing at 40 % in a compact slot](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-row-end.png)
 
 ```tsx
 import { ProgressBar, ProgressRing, Stack } from "@notcho/sdk";
@@ -293,6 +315,8 @@ Controls are expanded only. Their handlers run with a 1 s user-gesture window, s
 | `onPress`            | `() => void`                                           |             |
 | `accessibilityLabel` | **required** when the button has an icon and no label  |             |
 
+![Media buttons spread along a row](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-row-between.png)
+
 A button needs a `label`, an `icon`, or both. The types enforce both rules.
 
 A `color` tints the button with your plugin's colour; without one a primary button takes the system accent. Contrast is yours to keep: notcho checks only that it is a colour, so pick a fill the label stays readable on (the label is white on macOS) and a label colour that reads on black.
@@ -311,6 +335,8 @@ export const Player = ({ playing, toggle }: { playing: boolean; toggle: () => vo
 ### `Pressable`
 
 A container you can press, for a control `Button` can't draw: a chip, a segment, a list row. Its children are its whole look, laid out as in a `Stack` with the defaults (a column, at the start); notcho adds only a highlight while it is hovered or pressed.
+
+![Chips built from Pressable](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-pressable-chips.png)
 
 | Prop                 | Values                             | Default |
 | -------------------- | ---------------------------------- | ------- |
@@ -356,6 +382,8 @@ export default definePlugin({
 | `label`    | **required**: a string        |
 | `onChange` | `(value: boolean) => void`    |
 
+![A Toggle switch and a Slider under a header](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-nested-keyed.png)
+
 The switch flips at once, then follows your next render.
 
 ### `Slider`
@@ -369,6 +397,8 @@ The switch flips at once, then follows your next render.
 | `color`    | a colour for the track; the system accent when left out             |
 | `onChange` | `(value: number) => void`, at most 30 times a second while dragging |
 | `onCommit` | `(value: number) => void`, once at the end of a drag                |
+
+![A Slider filling the row beside its label](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-row-slider-fills.png)
 
 ```tsx
 import { Slider, Stack, Toggle, useState } from "@notcho/sdk";
@@ -393,6 +423,8 @@ export function Volume() {
 | `placeholder` | a string                             |
 | `onChange`    | `(value: string) => void`            |
 | `onSubmit`    | `(value: string) => void`, on Return |
+
+![An empty TextField with its placeholder](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-column-controls-fill.png)
 
 `onChange` doesn't fire while an input method is composing (Japanese, Chinese, …), only once the text is entered.
 
