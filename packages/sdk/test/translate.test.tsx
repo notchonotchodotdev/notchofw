@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { Text } from "../src/components.ts";
 import { useEffect } from "../src/hooks.ts";
 import { createPlugin } from "../src/plugin.ts";
+import { memo } from "../src/reconciler.ts";
 import { t } from "../src/translate.ts";
 import { english, fakeHost, fakeTimers } from "./fake-host.ts";
 
@@ -77,6 +78,18 @@ describe("t(): translations (spec §11.2)", () => {
     timers.nextTask();
     expect(shown()).toEqual({ value: "Bonjour, Ada" });
     expect(mounts()).toBe(1);
+  });
+
+  it("re-renders a memo component in the new language too, though its props are unchanged", async () => {
+    const timers = fakeTimers();
+    const { host, frames } = fakeHost();
+    const Greeting = memo(({ name }: { name: string }) => <Text value={t("hello", { name })} />);
+    Object.assign(host, { locales, preferences: { ...english, languages: ["en"] }, environment: "simulator" });
+    const plugin = createPlugin({ expanded: () => <Greeting name="Ada" /> }, timers.timers);
+    await plugin.onLoad(host);
+    plugin.onPreferencesChange({ ...english, languages: ["fr"] });
+    timers.nextTask();
+    expect(frames.at(-1)?.slots.expanded?.props).toEqual({ value: "Bonjour, Ada" });
   });
 
   it("works without catalogs, showing ids", async () => {

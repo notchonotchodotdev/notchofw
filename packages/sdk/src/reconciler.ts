@@ -119,6 +119,7 @@ export class Root {
   readonly #instance: Instance;
   readonly #slot: string | undefined;
   #dirty = false;
+  #forced = false;
   #rendering = false;
 
   /**
@@ -150,7 +151,9 @@ export class Root {
       for (let updates = 0; ; updates++) {
         this.#dirty = false;
         effects.length = 0;
-        const nodes = renderElement(this.#instance, jsx(this.#component, {}), this.#ids, "render");
+        const mode = this.#forced ? "force" : "render";
+        this.#forced = false;
+        const nodes = renderElement(this.#instance, jsx(this.#component, {}), this.#ids, mode);
         if (nodes.length > 1) throw new Error(`A slot renders one root element, but got ${nodes.length}. Wrap them in a <Stack>.`);
         for (const effect of effects) effect();
         if (!this.#dirty) return nodes[0] ?? null;
@@ -166,6 +169,11 @@ export class Root {
     } finally {
       this.#rendering = false;
     }
+  }
+
+  /** Makes the next render skip no component, `memo` ones included: for what every component reads, such as the languages. */
+  invalidate(): void {
+    this.#forced = true;
   }
 
   /** Unmounts every component in the slot, running effect cleanups. */

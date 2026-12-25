@@ -214,7 +214,10 @@ export function createPlugin(definition: PluginDefinition, timers: Timers): Plug
     onPreferencesChange(changed) {
       hostChanged.preferences(changed);
       // `t()` reads the languages: every slot shows its text in the new ones.
-      for (const slot of roots.keys()) request(slot);
+      for (const [slot, root] of roots) {
+        root.invalidate();
+        request(slot);
+      }
     },
     dispatch: (event) => table.dispatch(event),
   };
