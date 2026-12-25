@@ -635,5 +635,264 @@
         "justify": "start"
       }
     }
+  },
+  {
+    "name": "box-card",
+    "slot": "expanded",
+    "tree": {
+      "type": "Stack",
+      "props": {
+        "spacing": 6,
+        "padding": 10,
+        "width": 200,
+        "background": "#2C2C2E",
+        "radius": 12,
+        "borderColor": "#FFB547",
+        "borderWidth": 2,
+        "opacity": 0.9
+      },
+      "children": [
+        {
+          "type": "Stack",
+          "props": {
+            "direction": "row",
+            "spacing": 6,
+            "align": "center"
+          },
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "value": "Focus",
+                "style": "headline"
+              }
+            },
+            {
+              "type": "Overlay",
+              "props": {
+                "padding": 3,
+                "background": "red",
+                "radius": 100
+              },
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "value": "3",
+                    "style": "caption"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "Text",
+          "props": {
+            "value": "Half opacity",
+            "opacity": 0.5
+          }
+        }
+      ]
+    },
+    "expect": {
+      "structure": "Stack(Stack(Text,Overlay(Text)),Text)",
+      "stack": {
+        "direction": "column",
+        "spacing": 6,
+        "align": "start",
+        "justify": "start"
+      },
+      "box": {
+        "padding": 10,
+        "width": 200
+      }
+    }
+  },
+  {
+    "name": "box-older-core",
+    "slot": "expanded",
+    "tree": {
+      "type": "Stack",
+      "props": {
+        "spacing": 6,
+        "padding": 10,
+        "width": 200
+      },
+      "children": [
+        {
+          "type": "Stack",
+          "props": {
+            "direction": "row",
+            "spacing": 6,
+            "align": "center"
+          },
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "value": "Focus",
+                "style": "headline"
+              }
+            },
+            {
+              "type": "Overlay",
+              "props": {
+                "padding": 3
+              },
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "value": "3",
+                    "style": "caption"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "Text",
+          "props": {
+            "value": "Half opacity"
+          }
+        }
+      ]
+    },
+    "expect": {
+      "structure": "Stack(Stack(Text,Overlay(Text)),Text)",
+      "stack": {
+        "direction": "column",
+        "spacing": 6,
+        "align": "start",
+        "justify": "start"
+      },
+      "box": {
+        "padding": 10,
+        "width": 200
+      }
+    }
+  },
+  {
+    "name": "box-clips-children",
+    "slot": "expanded",
+    "tree": {
+      "type": "Overlay",
+      "props": {
+        "align": "top",
+        "width": 64,
+        "height": 64,
+        "background": "blue",
+        "radius": 20,
+        "borderWidth": 3
+      },
+      "children": [
+        {
+          "type": "Stack",
+          "props": {
+            "width": 64,
+            "height": 32,
+            "background": "orange"
+          }
+        }
+      ]
+    },
+    "expect": {
+      "structure": "Overlay(Stack)",
+      "box": {
+        "width": 64,
+        "height": 64
+      }
+    }
+  },
+  {
+    "name": "box-compact-clipped",
+    "slot": "compactLeading",
+    "tree": {
+      "type": "Stack",
+      "props": {
+        "direction": "row",
+        "spacing": 4,
+        "align": "center",
+        "padding": 4,
+        "height": 40,
+        "background": "accent",
+        "radius": 100,
+        "borderColor": "white",
+        "borderWidth": 1
+      },
+      "children": [
+        {
+          "type": "Icon",
+          "props": {
+            "name": "bell",
+            "size": 12
+          }
+        },
+        {
+          "type": "Text",
+          "props": {
+            "value": "2",
+            "style": "caption"
+          }
+        }
+      ]
+    },
+    "expect": {
+      "structure": "Stack(Icon,Text)",
+      "stack": {
+        "direction": "row",
+        "spacing": 4,
+        "align": "center",
+        "justify": "start"
+      },
+      "box": {
+        "padding": 4,
+        "height": 40
+      }
+    }
+  },
+  {
+    "name": "box-right-to-left",
+    "slot": "expanded",
+    "locale": "ar",
+    "tree": {
+      "type": "Stack",
+      "props": {
+        "direction": "row",
+        "spacing": 8,
+        "padding": 6,
+        "background": "#3A3A3C",
+        "radius": 8
+      },
+      "children": [
+        {
+          "type": "Icon",
+          "props": {
+            "name": "arrow-right"
+          }
+        },
+        {
+          "type": "Text",
+          "props": {
+            "value": "Next"
+          }
+        }
+      ]
+    },
+    "expect": {
+      "structure": "Stack(Icon,Text)",
+      "stack": {
+        "direction": "row",
+        "spacing": 8,
+        "align": "start",
+        "justify": "start"
+      },
+      "box": {
+        "padding": 6
+      },
+      "rightToLeft": true
+    }
   }
 ]

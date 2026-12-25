@@ -134,23 +134,65 @@ export type ButtonVariant = "primary" | "secondary" | "plain" | "destructive";
 
 export type StackProps = { direction?: Direction, spacing?: number, align?: Align, justify?: Justify, 
 /**
+ * Fills the box, padding included.
+ */
+background?: Color, 
+/**
+ * Corner radius in points: above 0 it clips the children to the corners, and above half the
+ * shorter side it draws a capsule.
+ */
+radius?: number, 
+/**
+ * The border's colour; the default border colour (`tertiary`) when only a width is given.
+ */
+borderColor?: Color, 
+/**
+ * The border's width in points, drawn inside the box; 1 when only a colour is given.
+ */
+borderWidth?: number, 
+/**
  * Space between the edges and the content, in points.
  */
 padding?: number, width?: number, height?: number, minWidth?: number, maxWidth?: number, 
 /**
  * This component's share of a `Stack`'s free space; no effect elsewhere.
  */
-grow?: number, accessibilityHidden?: boolean, };
+grow?: number, 
+/**
+ * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
+ */
+opacity?: number, accessibilityHidden?: boolean, };
 
 export type OverlayProps = { align?: OverlayAlign, 
 /**
+ * Fills the box, padding included.
+ */
+background?: Color, 
+/**
+ * Corner radius in points: above 0 it clips the children to the corners, and above half the
+ * shorter side it draws a capsule.
+ */
+radius?: number, 
+/**
+ * The border's colour; the default border colour (`tertiary`) when only a width is given.
+ */
+borderColor?: Color, 
+/**
+ * The border's width in points, drawn inside the box; 1 when only a colour is given.
+ */
+borderWidth?: number, 
+/**
  * Space between the edges and the content, in points.
  */
 padding?: number, width?: number, height?: number, minWidth?: number, maxWidth?: number, 
 /**
  * This component's share of a `Stack`'s free space; no effect elsewhere.
  */
-grow?: number, accessibilityHidden?: boolean, };
+grow?: number, 
+/**
+ * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
+ */
+opacity?: number, accessibilityHidden?: boolean, };
 
 export type SpacerProps = { minLength?: number, 
 /**
@@ -160,7 +202,11 @@ padding?: number, width?: number, height?: number, minWidth?: number, maxWidth?:
 /**
  * This component's share of a `Stack`'s free space; no effect elsewhere.
  */
-grow?: number, accessibilityHidden?: boolean, };
+grow?: number, 
+/**
+ * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
+ */
+opacity?: number, accessibilityHidden?: boolean, };
 
 export type PlainProps = { 
 /**
@@ -170,7 +216,11 @@ padding?: number, width?: number, height?: number, minWidth?: number, maxWidth?:
 /**
  * This component's share of a `Stack`'s free space; no effect elsewhere.
  */
-grow?: number, accessibilityHidden?: boolean, };
+grow?: number, 
+/**
+ * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
+ */
+opacity?: number, accessibilityHidden?: boolean, };
 
 export type TextProps = { 
 /**
@@ -188,7 +238,11 @@ padding?: number, width?: number, height?: number, minWidth?: number, maxWidth?:
 /**
  * This component's share of a `Stack`'s free space; no effect elsewhere.
  */
-grow?: number, accessibilityHidden?: boolean, };
+grow?: number, 
+/**
+ * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
+ */
+opacity?: number, accessibilityHidden?: boolean, };
 
 export type DateTextProps = { 
 /**
@@ -210,7 +264,11 @@ padding?: number, width?: number, height?: number, minWidth?: number, maxWidth?:
 /**
  * This component's share of a `Stack`'s free space; no effect elsewhere.
  */
-grow?: number, accessibilityHidden?: boolean, };
+grow?: number, 
+/**
+ * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
+ */
+opacity?: number, accessibilityHidden?: boolean, };
 
 export type IconProps = { name: IconName, size?: number, color?: Color, 
 /**
@@ -220,7 +278,11 @@ padding?: number, width?: number, height?: number, minWidth?: number, maxWidth?:
 /**
  * This component's share of a `Stack`'s free space; no effect elsewhere.
  */
-grow?: number, accessibilityHidden?: boolean, };
+grow?: number, 
+/**
+ * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
+ */
+opacity?: number, accessibilityHidden?: boolean, };
 
 export type ImageProps = { src: ImageSrc, fit?: ImageFit, radius?: number, 
 /**
@@ -230,7 +292,11 @@ padding?: number, width?: number, height?: number, minWidth?: number, maxWidth?:
 /**
  * This component's share of a `Stack`'s free space; no effect elsewhere.
  */
-grow?: number, accessibilityHidden?: boolean, };
+grow?: number, 
+/**
+ * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
+ */
+opacity?: number, accessibilityHidden?: boolean, };
 
 export type ButtonProps = { label?: string, icon?: IconName, variant?: ButtonVariant, 
 /**
@@ -245,7 +311,11 @@ padding?: number, width?: number, height?: number, minWidth?: number, maxWidth?:
 /**
  * This component's share of a `Stack`'s free space; no effect elsewhere.
  */
-grow?: number, accessibilityHidden?: boolean, };
+grow?: number, 
+/**
+ * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
+ */
+opacity?: number, accessibilityHidden?: boolean, };
 
 export type ToggleProps = { value: boolean, label: string, accessibilityLabel?: string, 
 /**
@@ -255,7 +325,11 @@ padding?: number, width?: number, height?: number, minWidth?: number, maxWidth?:
 /**
  * This component's share of a `Stack`'s free space; no effect elsewhere.
  */
-grow?: number, accessibilityHidden?: boolean, };
+grow?: number, 
+/**
+ * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
+ */
+opacity?: number, accessibilityHidden?: boolean, };
 
 export type SliderProps = { value: number, min: number, max: number, 
 /**
@@ -274,7 +348,11 @@ padding?: number, width?: number, height?: number, minWidth?: number, maxWidth?:
 /**
  * This component's share of a `Stack`'s free space; no effect elsewhere.
  */
-grow?: number, accessibilityHidden?: boolean, };
+grow?: number, 
+/**
+ * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
+ */
+opacity?: number, accessibilityHidden?: boolean, };
 
 export type ProgressBarProps = { 
 /**
@@ -288,7 +366,11 @@ padding?: number, width?: number, height?: number, minWidth?: number, maxWidth?:
 /**
  * This component's share of a `Stack`'s free space; no effect elsewhere.
  */
-grow?: number, accessibilityHidden?: boolean, };
+grow?: number, 
+/**
+ * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
+ */
+opacity?: number, accessibilityHidden?: boolean, };
 
 export type ProgressRingProps = { value?: number, size?: number, lineWidth?: number, color?: Color, 
 /**
@@ -298,7 +380,11 @@ padding?: number, width?: number, height?: number, minWidth?: number, maxWidth?:
 /**
  * This component's share of a `Stack`'s free space; no effect elsewhere.
  */
-grow?: number, accessibilityHidden?: boolean, };
+grow?: number, 
+/**
+ * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
+ */
+opacity?: number, accessibilityHidden?: boolean, };
 
 export type TextFieldProps = { value: string, placeholder?: string, accessibilityLabel?: string, 
 /**
@@ -308,7 +394,11 @@ padding?: number, width?: number, height?: number, minWidth?: number, maxWidth?:
 /**
  * This component's share of a `Stack`'s free space; no effect elsewhere.
  */
-grow?: number, accessibilityHidden?: boolean, };
+grow?: number, 
+/**
+ * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
+ */
+opacity?: number, accessibilityHidden?: boolean, };
 
 export type Manifest = { $schema?: string, schemaVersion: number, id: string, name: string, version: string, description?: string, author?: string, category: Category, presentation: Presentation, engines: Engines, permissions?: Array<Permission>, network?: Network, build?: Build, };
 

@@ -2,7 +2,7 @@ import type { TimerPort } from "../client.ts";
 import type { Color, Node, OverlayAlign, TextStyle, TextWeight, UiValue } from "../protocol.ts";
 import { dateText, formatText, type Locale } from "./format.ts";
 import { glyph } from "./icons.ts";
-import { applyLayout, attribute, color, px } from "./layout.ts";
+import { applyBox, applyLayout, attribute, color, px } from "./layout.ts";
 
 /** `Slider.onChange` is throttled to 30 a second, on the trailing edge (§10.5). */
 export const THROTTLE_MS = 1000 / 30;
@@ -104,6 +104,7 @@ export const components: Record<ComponentType, Entry> = {
       el.style.gap = px(spacing ?? 0);
       el.style.alignItems = FLEX[align ?? "start"] as string;
       el.style.justifyContent = FLEX[justify ?? "start"] as string;
+      applyBox(el, props<"Stack">(node));
     },
   },
   Overlay: {
@@ -114,6 +115,7 @@ export const components: Record<ComponentType, Entry> = {
       el.style.alignItems = vertical;
       el.style.justifyItems = horizontal;
       for (const child of Array.from(el.children)) (child as HTMLElement).style.gridArea = "1 / 1";
+      applyBox(el, props<"Overlay">(node));
     },
   },
   Spacer: {

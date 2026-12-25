@@ -55,6 +55,19 @@ fn opt_non_negative<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::E
     non_negative(d).map(Some)
 }
 
+/// `v` is finite and within 0–1.
+fn check_opacity<E: serde::de::Error>(v: f64) -> Result<f64, E> {
+    if (0.0..=1.0).contains(&v) {
+        Ok(v)
+    } else {
+        Err(E::custom(format!("opacity {v} must be between 0 and 1")))
+    }
+}
+
+fn opt_opacity<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
+    check_opacity(f64::deserialize(d)?).map(Some)
+}
+
 /// A progress value: 0 to 1, or `null` for indeterminate.
 fn opt_unit<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
     match Option::<f64>::deserialize(d)? {
@@ -816,10 +829,36 @@ pub enum RelativeUnit {
 
 // ---- Props ----------------------------------------------------------------------------------------
 
-/// Declares a props struct with the props every component takes: the layout props (§10.6) and
-/// `accessibilityHidden` (§10.5). They are fields, not a `#[serde(flatten)]` struct, so an unknown
-/// prop is still reported and an error still names its prop.
+/// Declares a props struct with the props every component takes: the layout props (§10.6),
+/// `opacity` and `accessibilityHidden` (§10.5). They are fields, not a `#[serde(flatten)]` struct,
+/// so an unknown prop is still reported and an error still names its prop. `box` adds the box
+/// style props of a container (§10.5).
 macro_rules! props {
+    (box $(#[$meta:meta])* pub struct $name:ident { $($field:tt)* }) => {
+        props! {
+            $(#[$meta])*
+            pub struct $name {
+                $($field)*
+                /// Fills the box, padding included.
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                #[ts(optional)]
+                pub background: Option<Color>,
+                /// Corner radius in points: above 0 it clips the children to the corners, and above half the
+                /// shorter side it draws a capsule.
+                #[serde(default, deserialize_with = "opt_non_negative", skip_serializing_if = "Option::is_none")]
+                #[ts(optional)]
+                pub radius: Option<f64>,
+                /// The border's colour; the default border colour (`tertiary`) when only a width is given.
+                #[serde(default, skip_serializing_if = "Option::is_none")]
+                #[ts(optional)]
+                pub border_color: Option<Color>,
+                /// The border's width in points, drawn inside the box; 1 when only a colour is given.
+                #[serde(default, deserialize_with = "opt_non_negative", skip_serializing_if = "Option::is_none")]
+                #[ts(optional)]
+                pub border_width: Option<f64>,
+            }
+        }
+    };
     ($(#[$meta:meta])* pub struct $name:ident { $($field:tt)* }) => {
         $(#[$meta])*
         #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
@@ -846,6 +885,10 @@ macro_rules! props {
             #[serde(default, deserialize_with = "opt_non_negative", skip_serializing_if = "Option::is_none")]
             #[ts(optional)]
             pub grow: Option<f64>,
+            /// 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
+            #[serde(default, deserialize_with = "opt_opacity", skip_serializing_if = "Option::is_none")]
+            #[ts(optional)]
+            pub opacity: Option<f64>,
             #[serde(default)]
             #[ts(optional = nullable)]
             pub accessibility_hidden: bool,
@@ -854,7 +897,7 @@ macro_rules! props {
 }
 
 props! {
-pub struct StackProps {
+box pub struct StackProps {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub direction: Direction,
@@ -871,7 +914,7 @@ pub struct StackProps {
 }
 
 props! {
-pub struct OverlayProps {
+box pub struct OverlayProps {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub align: OverlayAlign,
@@ -1264,7 +1307,7 @@ impl Component {
 
 #[cfg(test)]
 mod tests {
-    use super::{IconName, check_length, icon_names};
+    use super::{IconName, check_length, check_opacity, icon_names};
     use serde_json::Error;
 
     #[test]
@@ -1286,6 +1329,7 @@ mod tests {
         for v in [f64::INFINITY, f64::NAN] {
             assert!(check_length::<Error>(v, false).is_err());
             assert!(check_length::<Error>(v, true).is_err());
+            assert!(check_opacity::<Error>(v).is_err());
         }
     }
 }

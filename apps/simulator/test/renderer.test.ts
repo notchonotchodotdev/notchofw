@@ -65,6 +65,79 @@ describe("Renderer: tree and layout (§10.6)", () => {
     expect([el.style.padding, el.style.width, el.style.flexGrow]).toEqual(["", "", ""]);
   });
 
+  it.each(["Stack", "Overlay"])("%s draws its box style, the border inside the box, and clears it when dropped", (type) => {
+    const { one, draw } = setup();
+    const box = (props: Record<string, unknown>) => ({ type, props, children: [text("a")] }) as Node;
+    draw(box({ background: "#2C2C2E", radius: 12, borderColor: "orange", borderWidth: 2 }));
+    const el = one(`[data-type="${type}"]`);
+    expect(el.style.backgroundColor).toBe("#2C2C2E");
+    expect(el.style.borderRadius).toBe("12px");
+    // An outline inset by its width: inside the box, so it moves no layout and never leaves a compact slot.
+    expect([el.style.outlineWidth, el.style.outlineStyle, el.style.outlineColor, el.style.outlineOffset]).toEqual([
+      "2px",
+      "solid",
+      "var(--notcho-orange)",
+      "-2px",
+    ]);
+    draw(box({}));
+    const { backgroundColor, borderRadius, overflow, outlineStyle, outlineWidth, outlineColor, outlineOffset } = el.style;
+    expect([backgroundColor, borderRadius, overflow, outlineStyle, outlineWidth, outlineColor, outlineOffset]).toEqual([
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+    ]);
+  });
+
+  it("a background clips the children to the radius, and only a rounded box clips", () => {
+    const { one, draw } = setup();
+    draw(stack([text("a")], { background: "blue", radius: 20 }));
+    const el = one('[data-type="Stack"]');
+    expect(el.style.overflow).toBe("hidden");
+    draw(stack([text("a")], { background: "blue" }));
+    expect(el.style.overflow).toBe("");
+    draw(stack([text("a")], { background: "blue", radius: 0 }));
+    expect(el.style.overflow).toBe("");
+  });
+
+  it("a radius above half the side is drawn as given: CSS scales overlapping corners into a capsule", () => {
+    const { one, draw } = setup();
+    draw(stack([], { width: 24, height: 14, radius: 100 }));
+    expect(one('[data-type="Stack"]').style.borderRadius).toBe("100px");
+  });
+
+  it("a border width alone takes the default border colour, a colour alone a 1 pt width, a 0 width none", () => {
+    const { one, draw } = setup();
+    draw(stack([], { borderWidth: 3 }));
+    const el = one('[data-type="Stack"]');
+    expect([el.style.outlineWidth, el.style.outlineColor]).toEqual(["3px", "var(--notcho-tertiary)"]);
+    draw(stack([], { borderColor: "#FFF" }));
+    expect([el.style.outlineWidth, el.style.outlineColor, el.style.outlineOffset]).toEqual(["1px", "#FFF", "-1px"]);
+    draw(stack([], { borderColor: "#FFF", borderWidth: 0 }));
+    expect([el.style.outlineStyle, el.style.outlineOffset]).toEqual(["", ""]);
+  });
+
+  it("opacity applies to every component, and is cleared when dropped", () => {
+    const { one, draw } = setup();
+    draw(stack([text("a", { opacity: 0.5 }), { type: "Icon", props: { name: "bell", opacity: 0 } } as Node], { opacity: 1 }));
+    expect(one('[data-type="Stack"]').style.opacity).toBe("1");
+    expect(one('[data-type="Text"]').style.opacity).toBe("0.5");
+    expect(one('[data-type="Icon"]').style.opacity).toBe("0");
+    draw(stack([text("a")]));
+    expect(one('[data-type="Text"]').style.opacity).toBe("");
+  });
+
+  it("box style leaves a right-to-left row mirrored", () => {
+    const { root, one, renderer, draw } = setup();
+    renderer.setRightToLeft(true);
+    draw(stack([text("a"), text("b")], { direction: "row", background: "red", radius: 8 }));
+    expect(root.getAttribute("dir")).toBe("rtl");
+    expect(one('[data-type="Stack"]').style.flexDirection).toBe("row");
+  });
+
   it("Overlay stacks its children in one cell, aligned by logical edges", () => {
     const { one, draw } = setup();
     draw({ type: "Overlay", props: { align: "bottomEnd" }, children: [text("a"), text("b")] } as Node);

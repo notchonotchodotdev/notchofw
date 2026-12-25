@@ -1,4 +1,4 @@
-import type { Color, PlainProps } from "../protocol.ts";
+import type { Color, PlainProps, StackProps } from "../protocol.ts";
 
 /** A colour (§10.5): a semantic name maps to the simulator's CSS variable for it; a hex value is used as it is. */
 export const color = (value: Color | undefined) => (value === undefined ? "" : value.startsWith("#") ? value : `var(--notcho-${value})`);
@@ -13,7 +13,25 @@ export function applyLayout(el: HTMLElement, props: PlainProps) {
   el.style.minWidth = px(props.minWidth);
   el.style.maxWidth = px(props.maxWidth);
   el.style.flexGrow = props.grow === undefined ? "" : String(props.grow);
+  el.style.opacity = props.opacity === undefined ? "" : String(props.opacity);
   attribute(el, "aria-hidden", props.accessibilityHidden ? "true" : undefined);
+}
+
+/** The box style a container takes (§10.5); `Stack` and `Overlay` take the same props. */
+type BoxProps = Pick<StackProps, "background" | "radius" | "borderColor" | "borderWidth">;
+
+/** A container's box style (§10.5); a prop left out clears its style. */
+export function applyBox(el: HTMLElement, { background, radius, borderColor, borderWidth }: BoxProps) {
+  el.style.backgroundColor = color(background);
+  el.style.borderRadius = px(radius);
+  // A rounded box clips its children to its corners, as SwiftUI's `clipShape` does.
+  el.style.overflow = radius ? "hidden" : "";
+  const width = borderWidth ?? (borderColor === undefined ? 0 : 1);
+  // An outline inset by its width is a border inside the box, as SwiftUI's `strokeBorder`: it moves no layout.
+  el.style.outlineStyle = width ? "solid" : "";
+  el.style.outlineWidth = width ? px(width) : "";
+  el.style.outlineColor = width ? color(borderColor ?? "tertiary") : "";
+  el.style.outlineOffset = width ? px(-width) : "";
 }
 
 /** Sets `name`, or removes it when `value` is undefined. */

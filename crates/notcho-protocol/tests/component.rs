@@ -1261,3 +1261,164 @@ fn the_icon_set_has_an_outlined_and_a_filled_circle() {
         json!({ "icon": "circle", "accessibilityLabel": "Dot" }),
     );
 }
+
+// ---- Box style (T-1110b) ------------------------------------------------------------------------
+
+/// The cases with only their required props, one per component.
+fn every_component() -> Vec<(&'static str, Value)> {
+    vec![
+        ("Stack", json!({})),
+        ("Overlay", json!({})),
+        ("Spacer", json!({})),
+        ("Divider", json!({})),
+        ("Text", json!({ "value": "hi" })),
+        ("DateText", json!({ "style": "clock" })),
+        ("Icon", json!({ "name": "timer" })),
+        ("Image", json!({ "src": "img/a.png" })),
+        ("Button", json!({ "label": "Go" })),
+        ("Toggle", json!({ "value": true, "label": "Wi-Fi" })),
+        ("Slider", json!({ "value": 0.5, "min": 0, "max": 1 })),
+        ("ProgressBar", json!({ "value": 0.25 })),
+        ("ProgressRing", json!({ "value": 0.25 })),
+        ("TextField", json!({ "value": "" })),
+        ("List", json!({})),
+    ]
+}
+
+#[test]
+fn stack_and_overlay_take_box_style_props() {
+    let style = json!({
+        "background": "#1C1C1E", "radius": 12, "borderColor": "white", "borderWidth": 1.5
+    });
+    let Component::Stack(s) = parse("Stack", style.clone()) else {
+        unreachable!()
+    };
+    assert_eq!(s.background, Some(Color::Hex("#1C1C1E".into())));
+    assert_eq!(s.radius, Some(12.0));
+    assert_eq!(s.border_color, Some(Color::Named("white".into())));
+    assert_eq!(s.border_width, Some(1.5));
+    let Component::Overlay(o) = parse("Overlay", style) else {
+        unreachable!()
+    };
+    assert_eq!(
+        (o.background, o.radius, o.border_color, o.border_width),
+        (
+            Some(Color::Hex("#1C1C1E".into())),
+            Some(12.0),
+            Some(Color::Named("white".into())),
+            Some(1.5)
+        )
+    );
+    // Left out: no background, square corners, no border.
+    let Component::Stack(s) = parse("Stack", json!({})) else {
+        unreachable!()
+    };
+    assert_eq!(
+        (s.background, s.radius, s.border_color, s.border_width),
+        (None, None, None, None)
+    );
+    // A border width alone is allowed: the host draws it in the default border colour.
+    let Component::Overlay(o) = parse("Overlay", json!({ "borderWidth": 2 })) else {
+        unreachable!()
+    };
+    assert_eq!((o.border_color, o.border_width), (None, Some(2.0)));
+    // A radius above half the side is allowed: the host draws a capsule.
+    parse("Stack", json!({ "height": 16, "radius": 1000 }));
+    // Zero is allowed for both lengths.
+    parse("Stack", json!({ "radius": 0, "borderWidth": 0 }));
+}
+
+#[test]
+fn box_lengths_must_be_zero_or_more() {
+    for kind in ["Stack", "Overlay"] {
+        for prop in ["radius", "borderWidth"] {
+            for bad in [json!(-1), json!(-0.5), json!("4"), json!(null)] {
+                let e = rejects(kind, json!({ prop: bad }));
+                assert!(
+                    e.starts_with(&format!("{kind}.{prop}")),
+                    "{kind} {bad}: {e}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn box_colours_are_checked_like_every_colour() {
+    for kind in ["Stack", "Overlay"] {
+        for prop in ["background", "borderColor"] {
+            for bad in [
+                json!("fff"),
+                json!("transparent"),
+                json!("#12345"),
+                json!(3),
+            ] {
+                let e = rejects(kind, json!({ prop: bad }));
+                assert!(
+                    e.starts_with(&format!("{kind}.{prop}")),
+                    "{kind} {bad}: {e}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn every_component_takes_an_opacity_from_0_to_1() {
+    for (kind, mut props) in every_component() {
+        for ok in [0.0, 0.5, 1.0] {
+            props["opacity"] = json!(ok);
+            let wire = serde_json::to_value(parse(kind, props.clone())).unwrap();
+            assert_eq!(wire["props"]["opacity"], json!(ok), "{kind}");
+        }
+        for bad in [json!(-0.01), json!(1.01), json!(2), json!("1"), json!(null)] {
+            props["opacity"] = bad.clone();
+            let e = rejects(kind, props.clone());
+            assert!(
+                e.starts_with(&format!("{kind}.opacity")),
+                "{kind} {bad}: {e}"
+            );
+        }
+    }
+}
+
+#[test]
+fn box_style_round_trips_and_is_left_out_when_absent() {
+    let props = json!({
+        "background": "red", "radius": 8.0, "borderColor": "#FFF", "borderWidth": 1.0, "opacity": 0.4
+    });
+    for kind in ["Stack", "Overlay"] {
+        let wire = serde_json::to_value(parse(kind, props.clone())).unwrap();
+        assert_eq!(wire["props"], {
+            let mut want = wire["props"].clone();
+            want.as_object_mut()
+                .unwrap()
+                .extend(props.as_object().unwrap().clone());
+            want
+        });
+        let plain = serde_json::to_value(parse(kind, json!({}))).unwrap();
+        for prop in [
+            "background",
+            "radius",
+            "borderColor",
+            "borderWidth",
+            "opacity",
+        ] {
+            assert!(plain["props"].get(prop).is_none(), "{kind}.{prop}");
+        }
+    }
+}
+
+#[test]
+fn box_style_props_on_a_leaf_are_unknown_and_dropped() {
+    // Only `Stack` and `Overlay` draw a box (§10.5); a leaf's are dropped with a warning (§10.2).
+    let parsed = Component::parse(
+        "Text",
+        json!({ "value": "x", "background": "red", "radius": 4, "borderWidth": 1 }),
+    )
+    .unwrap();
+    assert_eq!(
+        parsed.unknown_props,
+        ["background", "borderWidth", "radius"]
+    );
+}

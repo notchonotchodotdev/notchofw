@@ -23,6 +23,7 @@ A component in the wrong slot rejects the frame. The compact slots are at most t
 | `width`, `height`      | ≥ 0 (above 0 on `Image`)                                                             |
 | `minWidth`, `maxWidth` | ≥ 0, with `minWidth` at most `maxWidth`                                              |
 | `grow`                 | ≥ 0. The component's share of its `Stack`'s free space. No effect outside a `Stack`. |
+| `opacity`              | 0–1, default `1`. Fades the component and everything inside it.                      |
 | `accessibilityHidden`  | `true` hides it from VoiceOver.                                                      |
 
 Interactive components (`Button`, `Toggle`, `Slider`, `TextField`) also take `accessibilityLabel`.
@@ -77,6 +78,35 @@ export const Ring = () => (
     <ProgressRing value={0.6} size={40} />
     <Text style="caption">60%</Text>
   </Overlay>
+);
+```
+
+### Box style
+
+`Stack` and `Overlay` also draw a box, so a card, a badge or a chip needs no component of its own. The box is the component's padding box, and its style moves no layout.
+
+| Prop          | Values                    | Default                      |
+| ------------- | ------------------------- | ---------------------------- |
+| `background`  | a [colour](#colours)      | none                         |
+| `radius`      | ≥ 0, the corners' radius  | `0`                          |
+| `borderColor` | a [colour](#colours)      | `tertiary` given a width     |
+| `borderWidth` | ≥ 0, drawn inside the box | `1` given a colour, else `0` |
+
+A radius above half the shorter side draws a capsule. A rounded box clips its children to its corners. An older host that doesn't know these props drops them with a warning and draws the plain layout.
+
+```tsx
+import { Overlay, Stack, Text } from "@notcho/sdk";
+
+export const Card = () => (
+  <Stack spacing={6} padding={10} background="#2C2C2E" radius={12} borderColor="orange" borderWidth={2}>
+    <Stack direction="row" spacing={6} align="center">
+      <Text style="headline">Focus</Text>
+      <Overlay padding={3} background="red" radius={100}>
+        <Text style="caption">3</Text>
+      </Overlay>
+    </Stack>
+    <Text opacity={0.5}>Half opacity</Text>
+  </Stack>
 );
 ```
 

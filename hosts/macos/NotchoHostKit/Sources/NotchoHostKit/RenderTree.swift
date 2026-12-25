@@ -52,6 +52,8 @@ public struct RenderNode: Sendable, Equatable, Identifiable {
     public let type: String
     public let component: Component
     public let layout: Layout
+    /// A container's box style, and every component's opacity.
+    public let style: BoxStyle
     /// Interactive components' `accessibilityLabel`.
     public let accessibilityLabel: String?
     public let accessibilityHidden: Bool
@@ -98,6 +100,7 @@ extension RenderNode: Decodable {
         type = try node.decode(String.self, forKey: .type)
         component = try Component(type: type, props: props)
         layout = try Layout(from: props)
+        style = try BoxStyle(from: props)
         accessibilityLabel = try accessibility.decodeIfPresent(String.self, forKey: .accessibilityLabel)
         accessibilityHidden = try accessibility.decodeIfPresent(Bool.self, forKey: .accessibilityHidden) ?? false
         handlers = try node.decodeIfPresent([String: String].self, forKey: .handlers) ?? [:]
@@ -122,6 +125,54 @@ public struct Layout: Sendable, Equatable, Decodable {
         (self.padding, self.width, self.height, self.minWidth, self.maxWidth, self.grow) = (
             padding, width, height, minWidth, maxWidth, grow
         )
+    }
+}
+
+/// The box style props (spec §10.5): a container's background, corner radius and border, and every
+/// component's opacity, defaults applied. The core lets only `Stack` and `Overlay` carry the first
+/// three, so any node reads them.
+public struct BoxStyle: Sendable, Equatable, Decodable {
+    /// The colour of a border given only a width.
+    public static let defaultBorderColor = NotchColor.named("tertiary")
+
+    /// A border drawn inside the box.
+    public struct Border: Sendable, Equatable {
+        public var width: CGFloat
+        public var color: NotchColor
+
+        public init(width: CGFloat, color: NotchColor) {
+            (self.width, self.color) = (width, color)
+        }
+    }
+
+    public var background: NotchColor?
+    /// Above half the shorter side, a capsule.
+    public var radius: CGFloat
+    /// `nil`: none, as when the width is 0.
+    public var border: Border?
+    public var opacity: Double
+
+    public init(background: NotchColor? = nil, radius: CGFloat = 0, border: Border? = nil, opacity: Double = 1) {
+        (self.background, self.radius, self.border, self.opacity) = (background, radius, border, opacity)
+    }
+
+    /// A rounded box clips its children to its corners; a square one clips nothing.
+    public var clips: Bool { radius > 0 }
+
+    public init(from decoder: any Decoder) throws {
+        let props = try decoder.container(keyedBy: Keys.self)
+        let color = try props.decodeIfPresent(String.self, forKey: .borderColor).map(NotchColor.init)
+        // A colour alone draws 1 pt; a width alone, the default colour.
+        let width = try props.decodeIfPresent(CGFloat.self, forKey: .borderWidth) ?? (color == nil ? 0 : 1)
+        self.init(
+            background: try props.decodeIfPresent(String.self, forKey: .background).map(NotchColor.init),
+            radius: try props.decodeIfPresent(CGFloat.self, forKey: .radius) ?? 0,
+            border: width > 0 ? Border(width: width, color: color ?? Self.defaultBorderColor) : nil,
+            opacity: try props.decodeIfPresent(Double.self, forKey: .opacity) ?? 1)
+    }
+
+    private enum Keys: String, CodingKey {
+        case background, radius, borderColor, borderWidth, opacity
     }
 }
 

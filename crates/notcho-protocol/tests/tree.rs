@@ -429,3 +429,100 @@ fn grow_outside_a_stack_is_allowed_and_has_no_effect_to_check() {
     let wire = serde_json::to_value(validated.root).unwrap();
     assert_eq!(wire["children"][0]["props"]["grow"], json!(1.0));
 }
+
+// ---- The render corpus (spec §17) and box style (T-1110b) ---------------------------------------
+
+const RENDER_CORPUS: &str = include_str!("fixtures/render-corpus.json");
+
+fn render_corpus() -> Vec<Value> {
+    serde_json::from_str(RENDER_CORPUS).expect("the corpus is JSON")
+}
+
+fn corpus_case(name: &str) -> Value {
+    render_corpus()
+        .into_iter()
+        .find(|c| c["name"] == name)
+        .unwrap_or_else(|| panic!("{name} is in the corpus"))
+}
+
+#[test]
+fn every_render_corpus_tree_is_valid_in_its_slot() {
+    for case in render_corpus() {
+        let slot = *Slot::ALL
+            .iter()
+            .find(|s| case["slot"] == s.name())
+            .expect("a slot");
+        // Production: nested-keyed has duplicate keys on purpose.
+        let validated = validate(slot, &case["tree"].to_string(), Mode::Production)
+            .unwrap_or_else(|e| panic!("{}: {e}", case["name"]));
+        let dropped = validated.warnings.iter().find(|w| w.contains("dropped"));
+        assert_eq!(dropped, None, "{}", case["name"]);
+    }
+}
+
+/// `tree` without the box style props, as a core older than them forwards it: it drops a prop it
+/// doesn't know (§10.2).
+fn without_box_style(mut tree: Value) -> Value {
+    if let Some(props) = tree.get_mut("props").and_then(Value::as_object_mut) {
+        for prop in [
+            "background",
+            "radius",
+            "borderColor",
+            "borderWidth",
+            "opacity",
+        ] {
+            props.remove(prop);
+        }
+    }
+    if let Some(children) = tree.get_mut("children").and_then(Value::as_array_mut) {
+        for child in children {
+            *child = without_box_style(child.take());
+        }
+    }
+    tree
+}
+
+#[test]
+fn an_older_core_draws_a_box_card_unstyled_and_laid_out_the_same() {
+    let (card, older) = (corpus_case("box-card"), corpus_case("box-older-core"));
+    assert_eq!(without_box_style(card["tree"].clone()), older["tree"]);
+    // The box style changes no layout, so dropping it keeps every box where it was.
+    assert_eq!(card["expect"], older["expect"]);
+}
+
+#[test]
+fn box_style_props_are_known_on_containers_and_dropped_on_leaves() {
+    let v = ok(
+        Slot::Expanded,
+        &json!({
+            "type": "Stack",
+            "props": { "background": "red", "radius": 4, "borderWidth": 1, "opacity": 0.5 },
+            "children": [{ "type": "Text", "props": { "value": "x", "background": "red", "opacity": 0.5 } }]
+        }),
+    );
+    assert_eq!(
+        v.warnings,
+        ["expanded > Stack[0] > Text[0].background: unknown prop dropped"]
+    );
+}
+
+#[test]
+fn an_out_of_range_box_style_value_rejects_the_frame() {
+    for (props, prop) in [
+        (json!({ "opacity": 1.5 }), "opacity"),
+        (json!({ "opacity": -0.1 }), "opacity"),
+        (json!({ "radius": -1 }), "radius"),
+        (json!({ "borderWidth": -1 }), "borderWidth"),
+    ] {
+        let e = rejects(&json!({ "type": "Overlay", "props": props }));
+        assert_eq!(e.prop.as_deref(), Some(prop), "{props}");
+    }
+    // JSON can't carry NaN or Infinity, and a number too big for f64 is refused with the text.
+    for text in [
+        r#"{"type":"Stack","props":{"opacity":NaN}}"#,
+        r#"{"type":"Stack","props":{"radius":Infinity}}"#,
+        r#"{"type":"Stack","props":{"borderWidth":1e400}}"#,
+    ] {
+        assert!(validate(Slot::Expanded, text, Mode::Dev).is_err(), "{text}");
+    }
+}

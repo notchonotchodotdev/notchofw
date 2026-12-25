@@ -187,6 +187,36 @@ func aFrameThatDoesNotParseIsDropped(json: String) {
     #expect(plain.children.isEmpty)
 }
 
+/// A container's box style and every component's opacity (spec §10.5), defaults applied.
+@Test func boxStyleIsRead() throws {
+    let card = try #require(
+        tree(
+            ##"{"type":"Stack","props":{"background":"#2C2C2E","radius":12,"borderColor":"orange","borderWidth":2,"opacity":0.9}}"##))
+    #expect(
+        card.style
+            == BoxStyle(
+                background: NotchColor("#2C2C2E"), radius: 12, border: .init(width: 2, color: .named("orange")), opacity: 0.9))
+    #expect(card.style.clips, "a rounded box clips its children to its corners")
+    let plain = try #require(tree(#"{"type":"Overlay","props":{}}"#))
+    #expect(plain.style == BoxStyle())
+    #expect(plain.style == BoxStyle(background: nil, radius: 0, border: nil, opacity: 1))
+    #expect(!plain.style.clips, "a square box clips nothing, as before")
+    let leaf = try #require(tree(#"{"type":"Text","props":{"value":"a","opacity":0}}"#))
+    #expect(leaf.style == BoxStyle(opacity: 0))
+}
+
+@Test(arguments: [
+    (#""borderWidth":3"#, BoxStyle.Border(width: 3, color: BoxStyle.defaultBorderColor)),
+    (#""borderColor":"white""#, BoxStyle.Border(width: 1, color: .named("white"))),
+    (#""borderColor":"white","borderWidth":0"#, nil),
+    (#""radius":4"#, nil),
+])
+func aBorderTakesTheDefaultColourOrWidth(props: String, border: BoxStyle.Border?) throws {
+    let node = try #require(tree(#"{"type":"Stack","props":{\#(props)}}"#))
+    #expect(node.style.border == border)
+    #expect(BoxStyle.defaultBorderColor == .named("tertiary"))
+}
+
 @Test func siblingsAreKnownByKeyElsePosition() throws {
     let node = try #require(
         tree(

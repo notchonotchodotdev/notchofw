@@ -27,7 +27,43 @@ struct RenderSnapshotTests {
     }
 }
 
-/// The macOS whose references apply, as `macos-27.2` (`macos-27-2-` in the file names).
+/// The colour of the pixel `x`, `y` points from the top left of `image`, drawn at 1×.
+@MainActor private func pixel(_ image: NSImage, _ x: Int, _ y: Int) -> NSColor? {
+    (image.representations.first as? NSBitmapImageRep)?.colorAt(x: x, y: y)
+}
+
+/// A tree of one node of `type` with `props` (JSON object members), drawn in the expanded slot.
+@MainActor private func drawn(_ type: String, _ props: String) throws -> NSImage {
+    let json = #"{"seq":1,"plugin":"p","revision":1,"slots":{"expanded":{"type":"\#(type)","props":{\#(props)}}}}"#
+    let node = try #require(RenderFrame(json: json, icons: generatedIcons)?.slots[.expanded] ?? nil)
+    return draw(node, slot: "expanded", locale: nil)
+}
+
+/// Box style (spec §10.5) where a reference image would hide it: the corners SwiftUI clamps and clips.
+@MainActor
+struct BoxStyleDrawingTests {
+    @Test func aRadiusAboveHalfTheSideDrawsACapsule() throws {
+        let capsule = try drawn("Stack", #""width":40,"height":16,"background":"white","radius":8"#)
+        let larger = try drawn("Stack", #""width":40,"height":16,"background":"white","radius":1000"#)
+        #expect(capsule.tiffRepresentation == larger.tiffRepresentation)
+    }
+
+    @Test func aRoundedBackgroundClipsItsChildrenToItsCorners() throws {
+        let image = try drawn("Overlay", #""align":"top","width":40,"height":40,"radius":20,"background":"blue""#)
+        let square = try drawn("Overlay", #""align":"top","width":40,"height":40,"background":"blue""#)
+        // The corner is outside the circle: the notch's black shows there, not the background.
+        #expect(pixel(image, 1, 1)?.blueComponent ?? 1 < 0.1)
+        #expect(pixel(square, 1, 1)?.blueComponent ?? 0 > 0.5)
+    }
+
+    @Test func opacityFadesTheComponent() throws {
+        let faded = try drawn("Stack", #""width":10,"height":10,"background":"white","opacity":0.5"#)
+        let level = try #require(pixel(faded, 5, 5)?.usingColorSpace(.deviceRGB)?.redComponent)
+        #expect(abs(level - 0.5) < 0.05)
+    }
+}
+
+/// The macOS whose references apply/// The macOS whose references apply, as `macos-27.2` (`macos-27-2-` in the file names).
 private let macOS: String = {
     let version = ProcessInfo.processInfo.operatingSystemVersion
     return "macos-\(version.majorVersion).\(version.minorVersion)"

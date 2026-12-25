@@ -122,6 +122,7 @@ public struct NodeView: View {
             .frame(minWidth: node.layout.widthBounds.min, maxWidth: node.layout.widthBounds.max, alignment: alignment)
             // CSS's content box: the padding is outside `width` and `height`.
             .padding(node.layout.padding ?? 0)
+            .modifier(Boxed(style: node.style))
             .accessibilityHidden(node.accessibilityHidden)
     }
 
@@ -149,6 +150,31 @@ public struct NodeView: View {
         case .progressRing(let ring): ProgressRingView(ring: ring)
         case .list: ListView(rows: node.children)
         }
+    }
+}
+
+/// The box style (spec §10.5) around a node's padding box, as the simulator's CSS draws it: the
+/// background, the children clipped to rounded corners (a radius above half the side draws a
+/// capsule, as `RoundedRectangle` clamps it), the border inside the box, then the opacity.
+private struct Boxed: ViewModifier {
+    let style: BoxStyle
+
+    func body(content: Content) -> some View {
+        let shape = RoundedRectangle(cornerRadius: style.radius)
+        content
+            .background(style.background.map(Color.init) ?? .clear, in: shape)
+            .clipped(to: style.clips ? shape : nil)
+            .overlay {
+                if let border = style.border { shape.strokeBorder(Color(border.color), lineWidth: border.width) }
+            }
+            .opacity(style.opacity)
+    }
+}
+
+extension View {
+    /// `self` clipped to `shape`; unclipped when `nil`.
+    @ViewBuilder fileprivate func clipped(to shape: RoundedRectangle?) -> some View {
+        if let shape { clipShape(shape) } else { self }
     }
 }
 

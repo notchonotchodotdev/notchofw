@@ -349,6 +349,14 @@
           ],
           "format": "double"
         },
+        "opacity": {
+          "description": "0 (transparent) to 1 (opaque, the default), for the component and what it holds.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "padding": {
           "description": "Space between the edges and the content, in points.",
           "type": [
@@ -453,6 +461,14 @@
           "format": "double"
         },
         "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "opacity": {
+          "description": "0 (transparent) to 1 (opaque, the default), for the component and what it holds.",
           "type": [
             "number",
             "null"
@@ -687,6 +703,14 @@
         "name": {
           "$ref": "#/$defs/IconName"
         },
+        "opacity": {
+          "description": "0 (transparent) to 1 (opaque, the default), for the component and what it holds.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "padding": {
           "description": "Space between the edges and the content, in points.",
           "type": [
@@ -753,6 +777,14 @@
           "format": "double"
         },
         "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "opacity": {
+          "description": "0 (transparent) to 1 (opaque, the default), for the component and what it holds.",
           "type": [
             "number",
             "null"
@@ -849,6 +881,36 @@
           "$ref": "#/$defs/OverlayAlign",
           "default": "center"
         },
+        "background": {
+          "description": "Fills the box, padding included.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "borderColor": {
+          "description": "The border's colour; the default border colour (`tertiary`) when only a width is given.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "borderWidth": {
+          "description": "The border's width in points, drawn inside the box; 1 when only a colour is given.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "grow": {
           "description": "This component's share of a `Stack`'s free space; no effect elsewhere.",
           "type": [
@@ -878,8 +940,24 @@
           ],
           "format": "double"
         },
+        "opacity": {
+          "description": "0 (transparent) to 1 (opaque, the default), for the component and what it holds.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "padding": {
           "description": "Space between the edges and the content, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "radius": {
+          "description": "Corner radius in points: above 0 it clips the children to the corners, and above half the\nshorter side it draws a capsule.",
           "type": [
             "number",
             "null"
@@ -926,6 +1004,14 @@
           "format": "double"
         },
         "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "opacity": {
+          "description": "0 (transparent) to 1 (opaque, the default), for the component and what it holds.",
           "type": [
             "number",
             "null"
@@ -989,6 +1075,14 @@
           "format": "double"
         },
         "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "opacity": {
+          "description": "0 (transparent) to 1 (opaque, the default), for the component and what it holds.",
           "type": [
             "number",
             "null"
@@ -1066,6 +1160,14 @@
           "format": "double"
         },
         "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "opacity": {
+          "description": "0 (transparent) to 1 (opaque, the default), for the component and what it holds.",
           "type": [
             "number",
             "null"
@@ -1175,6 +1277,14 @@
           ],
           "format": "double"
         },
+        "opacity": {
+          "description": "0 (transparent) to 1 (opaque, the default), for the component and what it holds.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "padding": {
           "description": "Space between the edges and the content, in points.",
           "type": [
@@ -1252,6 +1362,14 @@
           ],
           "format": "double"
         },
+        "opacity": {
+          "description": "0 (transparent) to 1 (opaque, the default), for the component and what it holds.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "padding": {
           "description": "Space between the edges and the content, in points.",
           "type": [
@@ -1279,6 +1397,36 @@
         "align": {
           "$ref": "#/$defs/Align",
           "default": "start"
+        },
+        "background": {
+          "description": "Fills the box, padding included.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "borderColor": {
+          "description": "The border's colour; the default border colour (`tertiary`) when only a width is given.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "borderWidth": {
+          "description": "The border's width in points, drawn inside the box; 1 when only a colour is given.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
         },
         "direction": {
           "$ref": "#/$defs/Direction",
@@ -1317,8 +1465,24 @@
           ],
           "format": "double"
         },
+        "opacity": {
+          "description": "0 (transparent) to 1 (opaque, the default), for the component and what it holds.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "padding": {
           "description": "Space between the edges and the content, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "radius": {
+          "description": "Corner radius in points: above 0 it clips the children to the corners, and above half the\nshorter side it draws a capsule.",
           "type": [
             "number",
             "null"
@@ -1375,6 +1539,14 @@
           "format": "double"
         },
         "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "opacity": {
+          "description": "0 (transparent) to 1 (opaque, the default), for the component and what it holds.",
           "type": [
             "number",
             "null"
@@ -1603,6 +1775,14 @@
           ],
           "format": "double"
         },
+        "opacity": {
+          "description": "0 (transparent) to 1 (opaque, the default), for the component and what it holds.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
         "padding": {
           "description": "Space between the edges and the content, in points.",
           "type": [
@@ -1701,6 +1881,14 @@
           "format": "double"
         },
         "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "opacity": {
+          "description": "0 (transparent) to 1 (opaque, the default), for the component and what it holds.",
           "type": [
             "number",
             "null"
