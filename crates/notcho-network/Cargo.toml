@@ -5,7 +5,7 @@ version.workspace = true
 license.workspace = true
 publish.workspace = true
 
-# ADR 0010: HTTP/1.1 over rustls on ring, OS trust store, no proxy, our own resolver. Tokio's
+# ADR 0010: HTTP/1.1 over rustls on aws-lc-rs (post-quantum key exchange first), OS trust store, no proxy, our own resolver. Tokio's
 # networking doesn't build under `--cfg loom` (the core's loom models), so neither does this crate.
 [target.'cfg(not(loom))'.dependencies]
 notcho-core = { path = "../notcho-core" }
@@ -13,10 +13,16 @@ reqwest = { version = "=0.13.5", default-features = false, features = [
   "gzip",
   "rustls-no-provider",
 ] }
-rustls = { version = "=0.23.47", default-features = false, features = [
-  "ring",
+rustls = { version = "=0.23.49", default-features = false, features = [
+  "aws_lc_rs",
+  "prefer-post-quantum",
   "std",
   "tls12",
+] }
+# Windows x64 builds aws-lc's assembly with NASM; its prebuilt objects spare developers and CI it.
+aws-lc-rs = { version = "=1.20.0", default-features = false, features = [
+  "aws-lc-sys",
+  "prebuilt-nasm",
 ] }
 rustls-platform-verifier = "=0.7.1"
 tokio = { version = "=1.55.0", default-features = false, features = [

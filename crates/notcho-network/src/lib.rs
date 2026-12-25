@@ -38,7 +38,7 @@ impl ReqwestClient {
     /// A client whose every lookup goes through `resolver`; production passes a
     /// `FilteringResolver` over [`SystemResolver`].
     pub fn new(resolver: Arc<dyn Resolver>) -> Result<Self, Box<dyn Error + Send + Sync>> {
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
         let tls = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .and_then(BuilderVerifierExt::with_platform_verifier)?
