@@ -120,7 +120,8 @@ describe("Page", () => {
     const button: Node = { type: "Button", props: { label: "Go" }, handlers: { onPress: "1.1" } };
     apply("render.frame", { ...render(2, { compactLeading: button }, A), revision: 7 });
     const element = slot("compactLeading")?.querySelector("button");
-    element?.dispatchEvent(new window.Event("click", { bubbles: true }) as unknown as Event);
+    const press = Object.assign(new window.Event("click", { bubbles: true }), { clientX: 700, clientY: 16 });
+    element?.dispatchEvent(press as unknown as Event);
     // The press is also a click on the notch, as the Mac host's mouse monitor reports it (§15.2).
     expect(sent.map((e) => e.type)).toEqual(["uiEvent", "pointer"]);
     expect(sent[0]).toEqual({ type: "uiEvent", value: { revision: 7, handler: "1.1", value: null } });
@@ -252,23 +253,56 @@ describe("Page", () => {
     const element = notch("display-1");
     const screen = root.querySelector(".screen") as HTMLElement;
     screen.getBoundingClientRect = () => ({ left: 100, top: 20 }) as DOMRect;
-    fire(element, "pointerenter");
-    fire(element, "pointermove", { clientX: 700, clientY: 10 });
-    fire(element, "click", { clientX: 701, clientY: 11 });
-    fire(element, "pointerleave");
+    // Display-local (700, 15) on display-1; (800, 35) is below the built-in notch, which has no screen.
+    fire(screen, "pointermove", { clientX: 800, clientY: 35 });
+    fire(element, "click", { clientX: 801, clientY: 36 });
+    fire(root, "pointerleave");
     fire(notch("built-in"), "click", { clientX: 5, clientY: 6 });
     fire(root.querySelector(".screen"), "click");
     fire(root.querySelector('[name="hotkey"]'), "click");
     expect(sent).toEqual([
       { type: "pointer", value: { display: "display-1", kind: { type: "enter" } } },
-      { type: "pointer", value: { display: "display-1", kind: { type: "move", value: { x: 600, y: -10 } } } },
-      { type: "pointer", value: { display: "display-1", kind: { type: "click", value: { x: 601, y: -9 } } } },
+      { type: "pointer", value: { display: "display-1", kind: { type: "move", value: { x: 700, y: 15 } } } },
+      { type: "pointer", value: { display: "display-1", kind: { type: "click", value: { x: 701, y: 16 } } } },
       { type: "pointer", value: { display: "display-1", kind: { type: "exit" } } },
       { type: "pointer", value: { display: "built-in", kind: { type: "click", value: { x: 5, y: 6 } } } },
       { type: "pointer", value: { display: "display-1", kind: { type: "clickOutside" } } },
       { type: "pointer", value: { display: "built-in", kind: { type: "clickOutside" } } },
       { type: "hotkey", value: { display: "display-1" } },
     ]);
+  });
+
+  it("takes the pointer over the notch's shape as drawn, not its frame box, as the host does (§9.1)", () => {
+    const { apply, notch, sent, window, root } = setup();
+    apply("state.frame", state(1, "idle", "built-in"));
+    const move = (clientX: number, clientY: number) =>
+      root.dispatchEvent(Object.assign(new window.Event("pointermove", { bubbles: true }), { clientX, clientY }) as unknown as Event);
+    const kinds = () => sent.splice(0).map((e) => (e.type === "pointer" ? e.value.kind : e.type));
+    const over = () => notch()?.hasAttribute("data-over");
+    // The frame is 662…850 × 0…32 with 14 pt bottom corners and 8 pt ears.
+    move(663, 31);
+    expect(kinds()).toEqual([]);
+    expect(over()).toBe(false);
+    move(659, 0.5);
+    expect(kinds()).toEqual([{ type: "enter" }, { type: "move", value: { x: 659, y: 0.5 } }]);
+    expect(over()).toBe(true);
+    move(700, 16);
+    expect(kinds()).toEqual([{ type: "move", value: { x: 700, y: 16 } }]);
+    move(849, 31);
+    expect(kinds()).toEqual([{ type: "exit" }]);
+    expect(over()).toBe(false);
+    move(849, 31);
+    expect(kinds()).toEqual([]);
+    move(851, 0.5);
+    expect(kinds()).toEqual([{ type: "enter" }, { type: "move", value: { x: 851, y: 0.5 } }]);
+    move(850, 16);
+    expect(kinds()).toEqual([{ type: "exit" }]);
+    // The shape moving under a still pointer decides again, with the shape it is moving to.
+    move(700, 100);
+    apply("state.frame", { ...open(2, { compact: null, page: null }), display: "built-in" });
+    expect(kinds()).toEqual([{ type: "enter" }]);
+    apply("state.frame", state(3, "idle", "built-in"));
+    expect(kinds()).toEqual([{ type: "exit" }]);
   });
 
   it("keeps an expanded notch while its display switches preset, and moves it to the core's next frame", () => {

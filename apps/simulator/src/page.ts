@@ -1,7 +1,7 @@
 import type { TimerPort } from "./client.ts";
 import { Controls, type ControlsView } from "./controls.ts";
 import { Animator, type FramePort } from "./notch/animator.ts";
-import { pathOf, type Shape, shapeOf } from "./notch/shape.ts";
+import { contains, pathOf, type Shape, shapeOf } from "./notch/shape.ts";
 import { Panels } from "./panels.ts";
 import type { HostEvent, HostNotice, PermissionRequest, PointerKind, Slot } from "./protocol.ts";
 import type { Locale } from "./render/format.ts";
@@ -34,6 +34,8 @@ interface NotchView {
   element: HTMLElement;
   animator: Animator;
   slots: Record<Slot, { element: HTMLElement; renderer: Renderer }>;
+  /** The shape it is moving to, which takes the pointer (§9.1). */
+  target: Shape;
 }
 
 /**
@@ -55,6 +57,8 @@ export class Page {
   /** The logged moment shown instead of the live picture, if any. */
   private travelling: Moment | undefined;
   private readonly views = new Map<string, NotchView>();
+  /** Where the pointer last moved on the page, if it is on it. */
+  private pointerAt: MouseEvent | undefined;
   private readonly unsubscribe: () => void;
   /** What the prompts and notices were last drawn from; redrawn only when it changes, so buttons keep focus. */
   private drawn: Pick<SimulatorState, "connection" | "prompts" | "notices" | "opened" | "errors"> | undefined;
@@ -76,6 +80,8 @@ export class Page {
     this.screens = document.createElement("div");
     this.screens.className = "screens";
     this.screens.addEventListener("click", () => this.clickOutside());
+    root.addEventListener("pointermove", (event) => this.moved(event));
+    root.addEventListener("pointerleave", () => this.moved(undefined));
     const form = document.createElement("form");
     this.controls = new Controls(form, { send: ports.send, locale: ports.locale.locale }, (view) => this.setUp(view));
     root.append(this.screens, this.status, this.prompts, this.notices, form, this.errors);
@@ -120,11 +126,13 @@ export class Page {
       this.views.delete(display);
     }
     for (const [display, frame] of Object.entries(state.notches)) {
-      const view = this.views.get(display) ?? this.create(display);
+      const target = shapeOf(frame);
+      const view = this.views.get(display) ?? this.create(display, target);
       view.element.dataset.state = frame.state.type;
       view.element.toggleAttribute("inert", this.travelling !== undefined);
       // The same frame again is the same target, so the animator carries on unchanged.
-      view.animator.show(shapeOf(frame), frame.animation);
+      view.target = target;
+      view.animator.show(target, frame.animation);
       for (const slot of SLOTS) {
         const id = slot === "expanded" ? frame.visible.page : frame.visible.compact;
         const { element, renderer } = view.slots[slot];
@@ -138,6 +146,7 @@ export class Page {
         renderer.render(plugin?.trees[slot] ?? null, plugin?.revision ?? 0, plugin?.images);
       }
     }
+    this.hover();
   }
 
   /** The error overlay (§16): each plugin's latest error, its first line over its source-mapped stack. */
@@ -201,17 +210,36 @@ export class Page {
     this.ports.send({ type: "pointer", value: { display, kind } });
   }
 
-  /** The pointer over a notch, in its display's own points (§6.1). */
-  private track(element: HTMLElement, display: string) {
-    const at = (event: MouseEvent) => {
-      const screen = this.screenOf.get(display) ?? element;
-      const { left, top } = screen.getBoundingClientRect();
-      return { x: event.clientX - left, y: event.clientY - top };
-    };
-    element.addEventListener("pointerenter", () => this.pointer(display, { type: "enter" }));
-    element.addEventListener("pointerleave", () => this.pointer(display, { type: "exit" }));
-    element.addEventListener("pointermove", (event) => this.pointer(display, { type: "move", value: at(event) }));
-    element.addEventListener("click", (event) => this.pointer(display, { type: "click", value: at(event) }));
+  /** `event` in `display`'s own points (§6.1). */
+  private local(display: string, element: HTMLElement, event: MouseEvent) {
+    const { left, top } = (this.screenOf.get(display) ?? element).getBoundingClientRect();
+    return { x: event.clientX - left, y: event.clientY - top };
+  }
+
+  /** The pointer moved on the page, or left it: hover follows the shapes, then each notch under it hears the move. */
+  private moved(event: MouseEvent | undefined) {
+    this.pointerAt = event;
+    for (const [display, value] of this.hover()) this.pointer(display, { type: "move", value });
+  }
+
+  /**
+   * Decides again which notches the pointer is over, by the shape each is moving to, as the host's click-through does
+   * (§9.1); a notch takes the pointer only while over it, and hears it come and go. Returns the notches it is over,
+   * each with the pointer in its display's points.
+   */
+  private hover(): [string, { x: number; y: number }][] {
+    const over: [string, { x: number; y: number }][] = [];
+    // A notch from the past takes no pointer: the core has moved on.
+    const at = this.travelling === undefined ? this.pointerAt : undefined;
+    for (const [display, { element, target }] of this.views) {
+      const point = at && this.local(display, element, at);
+      const now = point !== undefined && contains(target, point);
+      if (now) over.push([display, point]);
+      if (now === element.hasAttribute("data-over")) continue;
+      element.toggleAttribute("data-over", now);
+      this.pointer(display, { type: now ? "enter" : "exit" });
+    }
+    return over;
   }
 
   /** Asks the user for a plugin's permissions (§12.3): Allow grants them all, Deny declines the install; either closes the prompt. */
@@ -260,7 +288,7 @@ export class Page {
     return entry;
   }
 
-  private create(display: string): NotchView {
+  private create(display: string, target: Shape): NotchView {
     const document = this.root.ownerDocument;
     const element = document.createElement("div");
     element.className = "notch";
@@ -278,8 +306,8 @@ export class Page {
     }
     const animator = new Animator(this.ports.frames, (shape, fadeMs) => place(element, svg, path, shape, fadeMs));
     this.root.append(element);
-    this.track(element, display);
-    const view = { element, animator, slots };
+    element.addEventListener("click", (event) => this.pointer(display, { type: "click", value: this.local(display, element, event) }));
+    const view = { element, animator, slots, target };
     this.configure(view);
     this.views.set(display, view);
     return view;

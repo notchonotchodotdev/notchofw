@@ -22,14 +22,20 @@ export function shapeOf({ frame, state, appearance }: StateFrame): Shape {
   return { ...frame, top: corners.top, bottom: corners.bottom };
 }
 
+/** The radii `shape` can hold, as the host clamps them: the top at most the height, the bottom at most half the width and what the top's curves leave of the sides. */
+function radii({ width, height, top, bottom }: Shape) {
+  const t = Math.min(Math.max(top, 0), height);
+  return { t, b: Math.min(Math.max(bottom, 0), width / 2, height - t) };
+}
+
 /**
  * The SVG path of `shape`: concave top corners joining the screen edge, rounded bottom corners, each a circular arc
  * of its radius like the host's fillets (NotchShape.outline).
  */
-export function pathOf({ x, y, width: w, height: h, top, bottom }: Shape): string {
+export function pathOf(shape: Shape): string {
+  const { x, y, width: w, height: h } = shape;
   if (w <= 0 || h <= 0) return "";
-  const t = Math.min(top, h);
-  const b = Math.min(bottom, w / 2, h - t);
+  const { t, b } = radii(shape);
   const [right, base] = [x + w, y + h];
   // Sweep 1 turns clockwise on screen (the concave ears), 0 anticlockwise (the bottom corners).
   const arc = (r: number, sweep: 0 | 1, toX: number, toY: number) => `A ${r} ${r} 0 0 ${sweep} ${toX} ${toY}`;
@@ -39,4 +45,28 @@ export function pathOf({ x, y, width: w, height: h, top, bottom }: Shape): strin
     `L ${right - b} ${base} ${arc(b, 0, right, base - b)}`,
     `L ${right} ${y + t} ${arc(t, 1, right + t, y)} Z`,
   ].join(" ");
+}
+
+/**
+ * Whether `point` is on the shape as drawn (§9.1), as the host's NotchShape.contains decides: half-open like the
+ * core's `Rect.contains` (§6.1), with a point exactly on an arc in. An empty shape, drawn as nothing, holds nothing.
+ */
+export function contains(shape: Shape, point: { x: number; y: number }): boolean {
+  const { x, y, width, height } = shape;
+  const [px, py] = [point.x, point.y];
+  if (width <= 0 || height <= 0 || py < y || py >= y + height) return false;
+  const { t, b } = radii(shape);
+  const [right, base] = [x + width, y + height];
+  const away = (cx: number, cy: number) => Math.hypot(px - cx, py - cy);
+  if (px >= x && px < right) {
+    if (py < base - b) return true;
+    if (px < x + b) return away(x + b, base - b) <= b;
+    if (px > right - b) return away(right - b, base - b) <= b;
+    return true;
+  }
+  // An ear fills the square beside the body's top corner outside the circle it is cut by.
+  if (py >= y + t) return false;
+  if (px >= x - t && px < x) return away(x - t, y + t) >= t;
+  if (px >= right && px < right + t) return away(right + t, y + t) >= t;
+  return false;
 }

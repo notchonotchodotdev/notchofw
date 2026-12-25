@@ -86,6 +86,12 @@ body {
 .notch {
   position: absolute;
   color: var(--notcho-primary);
+  /* It takes the pointer only while over its shape, which the page decides (§9.1). */
+  pointer-events: none;
+}
+
+.notch[data-over] {
+  pointer-events: auto;
 }
 
 .notch > svg {

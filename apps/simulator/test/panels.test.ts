@@ -35,7 +35,7 @@ function setup() {
   const shown = () => JSON.parse(root.querySelector(".state")?.textContent ?? "null");
   const slot = (name: string) => root.querySelector<HTMLElement>(`.notch[data-display="built-in"] [data-slot="${name}"]`);
   const travel = () => root.querySelector<HTMLElement>(".travel") as HTMLElement;
-  return { root, store, page, clock, sent, apply, fire, panel, openPanel, events, shown, slot, travel };
+  return { window, root, store, page, clock, sent, apply, fire, panel, openPanel, events, shown, slot, travel };
 }
 
 describe("Panels", () => {
@@ -77,7 +77,7 @@ describe("Panels", () => {
   });
 
   it("travels back to before a plugin loaded, holds that picture while messages arrive, and returns to live", () => {
-    const { apply, openPanel, events, shown, slot, travel, fire, root } = setup();
+    const { window, apply, openPanel, events, shown, slot, travel, fire, root, sent } = setup();
     openPanel();
     apply("state.frame", state(1, "idle", "built-in", { compact: A, page: null }));
     apply("plugin.loaded", { plugin: A, version: "1.0.0" });
@@ -94,6 +94,11 @@ describe("Panels", () => {
     expect(buttons.every((b) => b.getAttribute("type") === "button")).toBe(true);
     expect(events()[1]?.hasAttribute("aria-current")).toBe(false);
     expect(root.querySelector<HTMLElement>(".notch")?.hasAttribute("inert")).toBe(true);
+    // A notch from the past takes no pointer: the core has moved on.
+    const sentBefore = sent.length;
+    const move = Object.assign(new window.Event("pointermove", { bubbles: true }), { clientX: 700, clientY: 16 });
+    root.dispatchEvent(move as unknown as Event);
+    expect(sent.slice(sentBefore)).toEqual([]);
     apply("render.frame", render(3, { compactLeading: text("later") }, A));
     expect(events()).toHaveLength(4);
     expect(slot("compactLeading")?.textContent).toBe("");
