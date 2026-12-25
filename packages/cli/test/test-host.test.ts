@@ -50,7 +50,38 @@ describe("notcho test-host (spec §17, §18)", () => {
     ]);
   });
 
-  it("in a checkout, says only to set NOTCHO_TEST_HOST, with how to build it and where it lands (.exe on Windows)", async () => {
+  it("in a checkout, runs the test host built there, from a path with spaces (.exe on Windows)", async () => {
+    const checkout = join("C:\\", "my repos", "notchofw");
+    const built = join(checkout, "target", "release", "notcho-test-host.exe");
+    const fake = fakePorts({
+      cwd: root,
+      platform: "win32",
+      arch: "x64",
+      packages: { "@notcho/cli-win32-x64": join(checkout, "packaging", "npm", "win32-x64") },
+      files: { [built]: "" },
+      exec: () => 0,
+    });
+    expect(await run(fake)).toBe(EXIT.ok);
+    expect(fake.execs).toEqual([{ command: built, args: [], cwd: root }]);
+    expect(fake.err).toEqual([]);
+  });
+
+  it("in a checkout, runs the test host built there without .exe elsewhere", async () => {
+    const checkout = join("/", "Users", "me", "my repos", "notchofw");
+    const built = join(checkout, "target", "release", "notcho-test-host");
+    const fake = fakePorts({
+      cwd: root,
+      platform: "darwin",
+      arch: "arm64",
+      packages: { "@notcho/cli-darwin-arm64": join(checkout, "packaging", "npm", "darwin-arm64") },
+      files: { [built]: "" },
+      exec: () => 0,
+    });
+    expect(await run(fake)).toBe(EXIT.ok);
+    expect(fake.execs).toEqual([{ command: built, args: [], cwd: root }]);
+  });
+
+  it("in a checkout without a built test host, says only to set NOTCHO_TEST_HOST, with how to build it and where it lands (.exe on Windows)", async () => {
     const checkout = join("C:\\", "my repos", "notchofw");
     const fake = fakePorts({
       cwd: root,

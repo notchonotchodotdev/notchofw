@@ -42,7 +42,7 @@ Without `NOTCHO_DEV_HOST`, `notcho dev` stops with:
 notcho dev: notcho-dev-host wasn't found: put it on the PATH or set NOTCHO_DEV_HOST to it (in a checkout of the notcho repository, build it with cargo build --release -p notcho-dev-host)
 ```
 
-Without `NOTCHO_TEST_HOST`, each test fails with:
+Without `NOTCHO_TEST_HOST`, `notcho test` runs the test host built in the checkout's `target/release/`. Before you build it, each test fails with:
 
 ```text
 error: The test host exited with code 1: notcho test-host: set NOTCHO_TEST_HOST to a test host: this @notcho/cli comes from a checkout of the notcho repository, which has no prebuilt notcho. Build one with cargo build --release -p notcho-test-host in /path/to/notchofw, then set NOTCHO_TEST_HOST=/path/to/notchofw/target/release/notcho-test-host
@@ -102,7 +102,7 @@ The linked packages are the checkout's own files, so most changes in the checkou
 
 ### Check the setup
 
-`bunx notcho doctor`, in the plugin's folder, checks everything at once and says what to do about each problem. In a terminal without the environment variables:
+`bunx notcho doctor`, in the plugin's folder, checks everything at once and says what to do about each problem. In a terminal without the environment variables, before you build the hosts:
 
 ```text
 ok    Bun 1.4.5

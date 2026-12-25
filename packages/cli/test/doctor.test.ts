@@ -274,7 +274,19 @@ describe("notcho doctor (spec §13.4, §18)", () => {
     );
   });
 
-  it("without NOTCHO_TEST_HOST, in a checkout, fails saying to set it", async () => {
+  it("without NOTCHO_TEST_HOST, in a checkout, finds the test host built there", async () => {
+    const checkout = join("/", "Users", "me", "my repos", "notchofw");
+    const built = join(checkout, "target", "release", "notcho-test-host");
+    const fake = doctor({
+      env: { NOTCHO_TEST_HOST: undefined },
+      packages: { "@notcho/cli-darwin-arm64": join(checkout, "packaging", "npm", "darwin-arm64") },
+      files: { [built]: "" },
+    });
+    await run(fake);
+    expect(fake.out[4]).toBe(`ok    the test host is ${built}`);
+  });
+
+  it("without NOTCHO_TEST_HOST, in a checkout without a built test host, fails saying to set it", async () => {
     const checkout = join("/", "Users", "me", "my repos", "notchofw");
     const fake = doctor({
       env: { NOTCHO_TEST_HOST: undefined },

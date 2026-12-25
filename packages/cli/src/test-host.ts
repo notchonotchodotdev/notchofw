@@ -8,13 +8,17 @@ import type { Ports } from "./ports.ts";
 export const TEST_HOST_HINT =
   "Or set NOTCHO_TEST_HOST to a test host (in a checkout of the notcho repository, build it with cargo build --release -p notcho-test-host; it lands in target/release/).";
 
-/** The native notcho to run the test host with, or what to do instead: in a checkout, only `NOTCHO_TEST_HOST` helps. */
-export function nativeTestHost(ports: Ports): { path: string } | { error: string } {
+/**
+ * The test host to run, as a command and its arguments, or what to do instead: the native notcho's
+ * `test-host`, or in a checkout the standalone `notcho-test-host` built there, else only `NOTCHO_TEST_HOST` helps.
+ */
+export function nativeTestHost(ports: Ports): { path: string; args: string[] } | { error: string } {
   const native = nativeBinary(ports);
-  if (!("error" in native)) return native;
+  if (!("error" in native)) return { path: native.path, args: ["test-host"] };
   const { error, checkout } = native;
   if (checkout === undefined) return { error: `${error}. ${TEST_HOST_HINT}` };
   const built = join(checkout, "target", "release", ports.platform === "win32" ? "notcho-test-host.exe" : "notcho-test-host");
+  if (ports.exists(built)) return { path: built, args: [] };
   return {
     error: `set NOTCHO_TEST_HOST to a test host: this @notcho/cli comes from a checkout of the notcho repository, which has no prebuilt notcho. Build one with cargo build --release -p notcho-test-host in ${checkout}, then set NOTCHO_TEST_HOST=${built}`,
   };
@@ -32,7 +36,7 @@ export function testHostCommand(ports: Ports): Command {
         ports.err(`notcho test-host: ${native.error}`);
         return EXIT.failure;
       }
-      return (await ports.exec(native.path, ["test-host"], project)) === EXIT.ok ? EXIT.ok : EXIT.failure;
+      return (await ports.exec(native.path, native.args, project)) === EXIT.ok ? EXIT.ok : EXIT.failure;
     },
   };
 }

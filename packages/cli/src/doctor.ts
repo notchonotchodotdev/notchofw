@@ -84,7 +84,7 @@ async function devHost(project: string, ports: Ports): Promise<Check> {
   return code === NOT_FOUND ? ["fail", devHostMissing(named)] : ["ok", `the dev host is ${command}`];
 }
 
-/** The test host @notcho/test starts: `NOTCHO_TEST_HOST`, else the installed notcho's `test-host`. */
+/** The test host @notcho/test starts: `NOTCHO_TEST_HOST`, else the one `notcho test-host` runs. */
 function testHost(ports: Ports): Check {
   const named = ports.env.NOTCHO_TEST_HOST;
   if (named !== undefined) {
@@ -93,7 +93,7 @@ function testHost(ports: Ports): Check {
     return ["fail", `NOTCHO_TEST_HOST is ${named}, which doesn't exist: fix the path (${build})`];
   }
   const native = nativeTestHost(ports);
-  return "error" in native ? ["fail", native.error] : ["ok", `the test host is ${native.path} test-host`];
+  return "error" in native ? ["fail", native.error] : ["ok", `the test host is ${[native.path, ...native.args].join(" ")}`];
 }
 
 function ui(ports: Ports): Check {
