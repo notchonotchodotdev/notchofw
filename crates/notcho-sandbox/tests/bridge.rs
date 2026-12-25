@@ -284,8 +284,8 @@ fn on_load_passes_the_load_info_as_data_with_the_bridge_added() {
         &QuickJsEngine::new(),
         "export default {
            onLoad(host) {
-             const { render, call, ...info } = host;
-             return [typeof render, typeof call, info];
+             const { render, call, plural, ...info } = host;
+             return [typeof render, typeof call, info, typeof plural];
            },
          };",
     );
@@ -297,6 +297,7 @@ fn on_load_passes_the_load_info_as_data_with_the_bridge_added() {
         panic!("want what onLoad returned")
     };
     assert_eq!(got[..2], [json!("function"), json!("function")]);
+    assert_eq!(got[3], json!("function"));
     let got: LoadInfo = serde_json::from_value(got[2].clone()).expect("the plugin got load info");
     assert_eq!(got, info);
 
@@ -310,6 +311,30 @@ fn on_load_passes_the_load_info_as_data_with_the_bridge_added() {
     assert_eq!(
         engine.jobs()[1],
         FakeJob::Call("onLoad".to_owned(), vec![want])
+    );
+}
+
+#[test]
+fn plural_gives_a_numbers_cldr_category_in_a_language_and_other_for_what_it_cant_read() {
+    let (sandbox, loaded, _sent) = start(
+        &QuickJsEngine::new(),
+        "export default {
+           onLoad(host) {
+             return [
+               host.plural('en', 1), host.plural('en', 2), host.plural('ar', 3), host.plural('fr', 1.5),
+               host.plural('en', 'one'), host.plural(1, 1), host.plural('en'), host.plural('en', NaN),
+             ];
+           },
+         };",
+    );
+    assert_eq!(loaded, Ok(()));
+    let (on_load, rx) = answered();
+    sandbox.on_load(&load_info(), on_load);
+    assert_eq!(
+        wait(&rx),
+        Ok(json!([
+            "one", "other", "few", "one", "other", "other", "other", "other"
+        ]))
     );
 }
 

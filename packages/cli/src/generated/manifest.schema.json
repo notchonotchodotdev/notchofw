@@ -28,6 +28,13 @@
     "category": {
       "$ref": "#/$defs/Category"
     },
+    "defaultLocale": {
+      "description": "The language of the plugin's own strings and the catalog `t()` falls back to (BCP 47).",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "description": {
       "type": [
         "string",
@@ -39,6 +46,13 @@
     },
     "id": {
       "type": "string"
+    },
+    "localized": {
+      "description": "The name and description in other languages, by BCP 47 tag.",
+      "type": "object",
+      "additionalProperties": {
+        "$ref": "#/$defs/Localized"
+      }
     },
     "name": {
       "type": "string"
@@ -121,6 +135,24 @@
       "required": [
         "notcho"
       ]
+    },
+    "Localized": {
+      "description": "A manifest's name and description in one language.",
+      "type": "object",
+      "properties": {
+        "description": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
     },
     "Network": {
       "type": "object",

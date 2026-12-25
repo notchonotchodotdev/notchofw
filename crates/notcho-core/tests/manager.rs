@@ -181,6 +181,10 @@ impl PluginFiles for Files {
     fn store(&self, id: &str) -> Arc<dyn KvStore> {
         self.flaky(id)
     }
+
+    fn locales(&self, id: &str) -> std::io::Result<notcho_core::installer::Locales> {
+        self.inner.locales(id)
+    }
 }
 
 type Posted = Arc<Mutex<Vec<PluginEvent>>>;
@@ -834,6 +838,88 @@ fn enabling_an_unknown_plugin_is_refused() {
         rig.disable(ID),
         Err(ManagerError::Registry(RegistryError::NotInstalled(_)))
     ));
+}
+
+#[test]
+fn an_installed_plugin_loads_with_its_message_catalogs_by_language() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    let mut with = package(ID, "1.0.0", &[]);
+    with.assets.insert(
+        "locales/en.json".into(),
+        br#"{"hi":"Hello, {name}"}"#.to_vec(),
+    );
+    with.assets.insert("locales/fr.json".into(), b"{}".to_vec());
+    rig.files.replace(ID, &with).unwrap();
+    rig.launch();
+    let info = &rig.on_loads()[0];
+    assert_eq!(
+        serde_json::to_value(&info.locales).unwrap(),
+        json!({ "en": { "hi": "Hello, {name}" }, "fr": {} })
+    );
+}
+
+/// `manifest` with a default locale of `fr` and a French name.
+fn french(mut manifest: Json) -> Json {
+    manifest["defaultLocale"] = json!("fr");
+    manifest["localized"] = json!({ "fr": { "name": "Concentration" } });
+    manifest
+}
+
+fn reading(languages: &[&str]) -> Preferences {
+    Preferences {
+        languages: languages.iter().map(|l| (*l).to_owned()).collect(),
+        ..Preferences::default()
+    }
+}
+
+#[test]
+fn the_load_info_names_the_default_locale_and_the_list_names_it_in_the_users_language() {
+    let mut rig = rig(&[], []);
+    rig.install(&french(manifest(ID, "1.0.0", &[])), &[]);
+    assert_eq!(rig.on_loads()[0].default_locale.as_deref(), Some("fr"));
+    assert_eq!(rig.manager.plugins(&[])[0].name, "Focus");
+    rig.manager.set_preferences(reading(&["fr-CA"]));
+    assert_eq!(rig.manager.plugins(&[])[0].name, "Concentration");
+}
+
+#[test]
+fn the_install_prompt_names_the_plugin_in_the_users_language() {
+    let mut rig = rig(&[], []);
+    rig.manager.set_preferences(reading(&["fr"]));
+    rig.ask(&french(manifest(ID, "1.0.0", &[])));
+    let names: Vec<String> = (rig.host.calls().into_iter())
+        .filter_map(|call| match call {
+            HostCall::Prompt(request) => Some(request.name),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(names, ["Concentration"]);
+}
+
+#[test]
+fn a_side_loaded_plugin_loads_with_its_catalogs_and_one_without_has_none() {
+    let mut rig = rig(&[], []);
+    let assets = BTreeMap::from([("locales/de.json".to_owned(), br#"{"hi":"Hallo"}"#.to_vec())]);
+    rig.manager
+        .side_load(
+            dev_code(DEV, "a", &[]),
+            assets,
+            &mut rig.permissions,
+            &*rig.timers,
+        )
+        .unwrap();
+    rig.side_load(dev_code("com.example.other", "b", &[]))
+        .unwrap();
+    let infos = rig.on_loads();
+    assert_eq!(infos[0].locales["de"]["hi"], json!("Hallo"));
+    assert!(infos[1].locales.is_empty());
+    assert!(
+        !serde_json::to_value(&infos[1])
+            .unwrap()
+            .as_object()
+            .unwrap()
+            .contains_key("locales")
+    );
 }
 
 #[test]

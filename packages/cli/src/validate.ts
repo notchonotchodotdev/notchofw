@@ -3,6 +3,7 @@ import { checkBundle } from "./bundle.ts";
 import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
 import type { Finding } from "./findings.ts";
+import { checkTranslations } from "./locales.ts";
 import { checkManifest } from "./manifest.ts";
 import { assetProblem } from "./pack.ts";
 import { checkPermissionUsage } from "./permissions.ts";
@@ -43,6 +44,7 @@ export function validate(project: string, ports: Ports, out?: string, withBundle
         findings.push({ level: "error", ...where, message: `${src} is missing: an Image shows it` });
     }
     if (manifest.permissions) findings.push(...checkPermissionUsage(sources.uses, manifest.permissions, bundled));
+    findings.push(...checkTranslations(project, ports, read(MANIFEST), sources.translations));
   }
   return findings;
 }

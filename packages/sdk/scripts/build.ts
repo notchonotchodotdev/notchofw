@@ -25,11 +25,11 @@ const bytesOfJs = () =>
     .filter((file) => file.endsWith(".js"))
     .reduce((total, file) => total + statSync(join(dist, file)).size, 0);
 
-// The runtime is what every plugin bundles; sandbox-lib runs at build time only, so it doesn't count.
+// The runtime is what every plugin bundles; sandbox-lib and messages (the CLI's) run at build time only, so they don't count.
 bundle(["index.ts", "jsx-runtime.ts"]);
 const sizeError = runtimeSizeError(bytesOfJs());
 if (sizeError) throw new Error(sizeError);
-bundle(["sandbox-lib.ts"]);
+bundle(["sandbox-lib.ts", "messages.ts"]);
 
 // Declarations keep the repo layout under types/.
 const tsc = fileURLToPath(new URL("../../../node_modules/typescript/bin/tsc", import.meta.url));
@@ -50,6 +50,7 @@ const manifest = {
     "./jsx-dev-runtime": entry("jsx-runtime"),
     "./sandbox": { types: "./sandbox.d.ts" },
     "./sandbox-lib": entry("sandbox-lib"),
+    "./messages": entry("messages"),
   },
 };
 writeFileSync(join(dist, "package.json"), `${JSON.stringify(manifest, null, 2)}\n`);

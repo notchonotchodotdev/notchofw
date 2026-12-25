@@ -212,6 +212,21 @@ it("gives plugins fixed preferences unless the test sets some, and re-renders on
   await fixed.unmount();
 });
 
+it("translates with the user's languages, the host's plural rules, and English for what a catalog lacks", async () => {
+  const rendered = await render(fixture("translated"), { preferences: { languages: ["fr-CA"] } });
+  expect(() => rendered.getByText("Bonjour, Ada")).not.toThrow();
+  expect(() => rendered.getByText("3 fichiers ltr")).not.toThrow();
+  expect(() => rendered.getByText("Missing")).not.toThrow();
+  expect(() => rendered.getByText("nowhere")).not.toThrow();
+  await rendered.setPreferences({ languages: ["ar-EG"], layoutDirection: "rtl" });
+  expect(() => rendered.getByText("مرحبا Ada")).not.toThrow();
+  expect(() => rendered.getByText("3 ملفات rtl")).not.toThrow();
+  expect(rendered.errors).toEqual([]);
+  const warned = rendered.logs.filter((log) => log.message.includes('t("nowhere")'));
+  expect(warned.map((log) => log.message)).toEqual(['t("nowhere"): no message has this id in fr, en; showing the id']);
+  await rendered.unmount();
+});
+
 it("shows an alert once collapse() has moved the pointer off the notch", async () => {
   const rendered = await render(fixture("alarm"));
   await rendered.expand();

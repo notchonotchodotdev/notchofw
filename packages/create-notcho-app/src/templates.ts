@@ -4,9 +4,12 @@ export interface Template {
   about: string;
   /** Manifest fields beyond the common ones; `permissions` lists what the code uses. */
   manifest: { permissions: string[]; network?: { hosts: string[] } };
-  /** Project-relative path → contents. */
+  /** Project-relative path → contents; `locales/en.json` holds the text it shows, which `t()` reads. */
   files: Record<string, string>;
 }
+
+/** A catalog's JSON text, as `notcho format` writes it. */
+const catalog = (messages: Record<string, string>) => `${JSON.stringify(messages, null, 2)}\n`;
 
 // The tests find the plugin from their own file, so they run from any working directory.
 const testHeader = (imports = "render") => `import { expect, test } from "bun:test";
@@ -20,13 +23,13 @@ const minimal: Template = {
   about: 'that says hello: a sun and "Hi" beside the notch, and a greeting in the panel it opens into.',
   manifest: { permissions: [] },
   files: {
-    "src/index.tsx": `import { definePlugin, Icon, notch, Text } from "@notcho/sdk";
+    "src/index.tsx": `import { definePlugin, Icon, notch, Text, t } from "@notcho/sdk";
 
 export default definePlugin({
-  // Beside the notch, left and right of it.
-  compact: { leading: () => <Icon name="sun" color="yellow" />, trailing: () => <Text value="Hi" /> },
+  // Beside the notch, left and right of it. The text is in locales/en.json: add a catalog to translate it.
+  compact: { leading: () => <Icon name="sun" color="yellow" />, trailing: () => <Text value={t("hi")} /> },
   // The panel the notch opens into.
-  expanded: () => <Text>Hello from the notch</Text>,
+  expanded: () => <Text value={t("hello")} />,
   // Only an active plugin shows beside the notch.
   onLoad: () => void notch.setActive(true),
 });
@@ -42,6 +45,7 @@ test("says hi beside the notch, and hello in the panel", async () => {
   await rendered.unmount();
 });
 `,
+    "locales/en.json": catalog({ hi: "Hi", hello: "Hello from the notch" }),
   },
 };
 
@@ -50,7 +54,7 @@ const timer: Template = {
     "that counts down 25 minutes, beside the notch and in its panel, with Start, Pause and Reset. It keeps the time it ends at, not a count of ticks, so it stays right across sleep and clock changes.",
   manifest: { permissions: [] },
   files: {
-    "src/index.tsx": `import { Button, DateText, definePlugin, Icon, notch, Stack, store, Text, useStore } from "@notcho/sdk";
+    "src/index.tsx": `import { Button, DateText, definePlugin, Icon, notch, Stack, store, Text, t, useStore } from "@notcho/sdk";
 
 const LENGTH = 25 * 60_000;
 
@@ -105,8 +109,8 @@ function Expanded() {
     <Stack spacing={8} padding={16}>
       <Countdown size="largeTitle" />
       <Stack direction="row" spacing={8}>
-        <Button label={endsAt === null ? "Start" : "Pause"} variant="primary" onPress={startOrPause} />
-        <Button label="Reset" variant="plain" onPress={() => set(IDLE)} />
+        <Button label={t(endsAt === null ? "start" : "pause")} variant="primary" onPress={startOrPause} />
+        <Button label={t("reset")} variant="plain" onPress={() => set(IDLE)} />
       </Stack>
     </Stack>
   );
@@ -213,6 +217,7 @@ test("the clock moving back keeps the end it counts down to", async () => {
   await done(rendered);
 });
 `,
+    "locales/en.json": catalog({ start: "Start", pause: "Pause", reset: "Reset" }),
   },
 };
 
@@ -220,20 +225,29 @@ const networkWidget: Template = {
   about: "that fetches a quote from a server when you press Refresh, and shows it in its panel and beside the notch.",
   manifest: { permissions: ["network"], network: { hosts: ["api.example.com"] } },
   files: {
-    "src/index.tsx": `import { Button, definePlugin, Icon, notch, Stack, store, Text, useStore } from "@notcho/sdk";
+    "src/index.tsx": `import { Button, definePlugin, Icon, notch, Stack, store, Text, t, useStore } from "@notcho/sdk";
 
 // Every host the plugin fetches from is listed in notcho.json's network.hosts.
 const QUOTE_URL = "https://api.example.com/quote";
 
+/** The quote, or which message of locales/en.json to show instead. */
+type Quote = { text: string } | { message: "prompt" | "offline" } | { message: "failed"; status: number };
+
 // A store, not useState: the compact and expanded slots are separate components, and both read it.
-const quote = store("Press Refresh for a quote");
+const quote = store<Quote>({ message: "prompt" });
+
+/** The text to show, in the user's language (\`t\` reads it when the component renders). */
+function useQuote() {
+  const current = useStore(quote);
+  return "text" in current ? current.text : t(current.message, "status" in current ? { status: current.status } : {});
+}
 
 async function refresh() {
   try {
     const response = await fetch(QUOTE_URL);
-    quote.set(response.ok ? await response.text() : \`The server said \${response.status}\`);
+    quote.set(response.ok ? { text: await response.text() } : { message: "failed", status: response.status });
   } catch {
-    quote.set("Offline");
+    quote.set({ message: "offline" });
   }
   // Beside the notch once there is something to show.
   void notch.setActive(true);
@@ -242,8 +256,8 @@ async function refresh() {
 function Quote() {
   return (
     <Stack spacing={8} padding={16}>
-      <Text value={useStore(quote)} />
-      <Button label="Refresh" onPress={refresh} />
+      <Text value={useQuote()} />
+      <Button label={t("refresh")} onPress={refresh} />
     </Stack>
   );
 }
@@ -251,7 +265,7 @@ function Quote() {
 export default definePlugin({
   compact: {
     leading: () => <Icon name="message" color="teal" />,
-    trailing: () => <Text lines={1} maxWidth={120} value={useStore(quote)} />,
+    trailing: () => <Text lines={1} maxWidth={120} value={useQuote()} />,
   },
   expanded: Quote,
 });
@@ -277,6 +291,12 @@ test("says so when the server fails", async () => {
   await rendered.unmount();
 });
 `,
+    "locales/en.json": catalog({
+      prompt: "Press Refresh for a quote",
+      refresh: "Refresh",
+      failed: "The server said {status}",
+      offline: "Offline",
+    }),
   },
 };
 

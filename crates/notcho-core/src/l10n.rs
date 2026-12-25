@@ -183,3 +183,30 @@ pub fn render(message: &Message) -> String {
 pub fn english(message: &Message) -> String {
     ENGLISH.render(message)
 }
+
+/// The CLDR plural category of `n` in `locale` (BCP 47), for plugins' message catalogs, whose
+/// sandbox has no `Intl` (spec §11.2): `zero`, `one`, `two`, `few`, `many` or `other`. A tag that
+/// doesn't parse, a language without rules, or a number that isn't finite is `other`.
+#[must_use]
+pub fn plural_category(locale: &str, n: f64) -> &'static str {
+    use intl_pluralrules::{PluralCategory, PluralRuleType, PluralRules};
+    let category = (n.is_finite())
+        .then(|| locale.parse::<LanguageIdentifier>().ok())
+        .flatten()
+        .and_then(|id| {
+            // The rules are by language: `en-CA` reads `en`'s.
+            let language = LanguageIdentifier::from_parts(id.language, None, None, &[]);
+            PluralRules::create(id, PluralRuleType::CARDINAL)
+                .or_else(|_| PluralRules::create(language, PluralRuleType::CARDINAL))
+                .ok()
+        })
+        .and_then(|rules| rules.select(n).ok());
+    match category {
+        Some(PluralCategory::ZERO) => "zero",
+        Some(PluralCategory::ONE) => "one",
+        Some(PluralCategory::TWO) => "two",
+        Some(PluralCategory::FEW) => "few",
+        Some(PluralCategory::MANY) => "many",
+        _ => "other",
+    }
+}

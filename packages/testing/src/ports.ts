@@ -25,6 +25,8 @@ export interface Ports {
   exists(path: string): boolean;
   /** File contents, or undefined when the file doesn't exist. */
   readText(path: string): string | undefined;
+  /** The names in a folder, or none when it doesn't exist. */
+  list(dir: string): string[];
   /** Runs a program (no shell, so arguments with spaces pass as they are) and captures its output. */
   run(command: string, args: readonly string[], cwd: string): Promise<RunResult>;
   /** Starts a program to talk to over stdio. */

@@ -70,6 +70,56 @@ fn directories_under_assets_are_allowed_and_nothing_else() {
 }
 
 #[test]
+fn message_catalogs_under_locales_are_read_with_the_package_files() {
+    let package = read(archive_with(&[
+        ("locales/en.json", br#"{"greeting":"Hello, {name}"}"#),
+        ("locales/pt-BR.json", b"{}"),
+    ]))
+    .unwrap();
+    let paths: Vec<_> = package.assets.keys().map(String::as_str).collect();
+    assert_eq!(paths, ["locales/en.json", "locales/pt-BR.json"]);
+    let mut archive = archive_with(&[("locales/fr.json", b"{}")]);
+    archive.push(Entry::directory("locales/"), b"");
+    assert!(read(archive).is_ok());
+}
+
+#[test]
+fn a_catalog_must_be_named_by_a_language_and_hold_an_object_of_strings() {
+    for name in [
+        "locales/en.txt",
+        "locales/deep/en.json",
+        "locales/not a tag.json",
+        "locales/.json",
+        "locale/en.json",
+    ] {
+        assert_eq!(
+            read(archive_with(&[(name, b"{}")])),
+            Err(PackageError::UnexpectedFile(name.to_owned())),
+            "{name}"
+        );
+    }
+    // Dev loads ask before the package rules see the path.
+    assert_eq!(notcho_core::package::locale_of("locales/con.json"), None);
+    assert_eq!(
+        notcho_core::package::locale_of("locales/pt-BR.json"),
+        Some("pt-BR")
+    );
+    let mut archive = archive_with(&[]);
+    archive.push(Entry::directory("locales/deep/"), b"");
+    assert_eq!(
+        read(archive),
+        Err(PackageError::UnexpectedFile("locales/deep/".to_owned()))
+    );
+    for catalog in [&b"{"[..], b"[]", br#"{"a":1}"#, b"\xff"] {
+        let refused = read(archive_with(&[("locales/en.json", catalog)]));
+        assert!(
+            matches!(&refused, Err(PackageError::Malformed(why)) if why.starts_with("locales/en.json")),
+            "{refused:?}"
+        );
+    }
+}
+
+#[test]
 fn every_path_that_escapes_or_is_not_portable_is_refused() {
     for name in [
         "../index.js",

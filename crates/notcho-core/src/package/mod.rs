@@ -30,6 +30,7 @@ const MANIFEST: &str = "notcho.json";
 const CODE: &str = "index.js";
 const SOURCE_MAP: &str = "index.js.map";
 const ASSETS: &str = "assets";
+const LOCALES: &str = "locales";
 /// The image formats `Image` shows (spec §10.5).
 const IMAGE_EXTENSIONS: [&str; 5] = ["png", "jpg", "jpeg", "gif", "webp"];
 
@@ -126,7 +127,8 @@ pub struct Package {
     pub manifest: String,
     pub code: String,
     pub source_map: Option<String>,
-    /// Each image under `assets/`, by its path in the package.
+    /// Each image under `assets/` and each message catalog under `locales/`, by its path in the
+    /// package.
     pub assets: BTreeMap<String, Vec<u8>>,
 }
 
@@ -256,7 +258,12 @@ pub fn read_package(archive: &mut dyn PackageArchive) -> Result<Package, Package
             MANIFEST => package.manifest = text(data)?,
             CODE => package.code = text(data)?,
             SOURCE_MAP => package.source_map = Some(text(data)?),
-            _ => _ = package.assets.insert(entry.name.clone(), data),
+            name => {
+                if let Some(why) = locale_of(name).and_then(|_| catalog_problem(&data)) {
+                    return Err(PackageError::Malformed(format!("{name}: {why}")));
+                }
+                package.assets.insert(entry.name.clone(), data);
+            }
         }
     }
     Ok(package)
@@ -322,15 +329,36 @@ pub fn is_asset(path: &str) -> bool {
     path.starts_with("assets/") && is_safe(path) && is_allowed(path, EntryKind::File)
 }
 
+/// The language of a message catalog at `path`, `locales/<BCP 47 tag>.json` (spec §12.1).
+#[must_use]
+pub fn locale_of(path: &str) -> Option<&str> {
+    let tag = path.strip_prefix("locales/")?.strip_suffix(".json")?;
+    (!tag.contains('/') && is_safe(path) && tag.parse::<unic_langid::LanguageIdentifier>().is_ok())
+        .then_some(tag)
+}
+
+/// Why `data` isn't a message catalog: a JSON object of strings, by message id.
+fn catalog_problem(data: &[u8]) -> Option<String> {
+    match serde_json::from_slice::<serde_json::Value>(data) {
+        Err(e) => Some(e.to_string()),
+        Ok(serde_json::Value::Object(messages)) => messages
+            .iter()
+            .find(|(_, message)| !message.is_string())
+            .map(|(id, _)| format!("`{id}` is not a string")),
+        Ok(_) => Some("not an object of messages".to_owned()),
+    }
+}
+
 /// Whether a package may hold an entry of `kind` at `path` (spec §12.1).
 fn is_allowed(path: &str, kind: EntryKind) -> bool {
     let in_assets = path
         .strip_prefix(ASSETS)
         .and_then(|rest| rest.strip_prefix('/'));
     match kind {
-        EntryKind::Directory => path == ASSETS || in_assets.is_some(),
+        EntryKind::Directory => path == ASSETS || path == LOCALES || in_assets.is_some(),
         _ => {
             matches!(path, MANIFEST | CODE | SOURCE_MAP)
+                || locale_of(path).is_some()
                 || in_assets
                     .and_then(|p| p.rsplit_once('.'))
                     .is_some_and(|(_, extension)| {

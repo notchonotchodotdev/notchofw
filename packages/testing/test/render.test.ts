@@ -122,6 +122,23 @@ describe("render", () => {
     expect(types(fixed)).toEqual(["hello", "test.grant", "dev.load"]);
   });
 
+  it("loads a plugin with its message catalogs, leaving out other files in locales/", async () => {
+    const host = new FakeProcess();
+    const locales = join(project, "locales");
+    const withCatalogs = {
+      ...files,
+      [join(locales, "en.json")]: '{"hi":"Hi"}',
+      [join(locales, "pt-BR.json")]: '{"hi":"Oi"}',
+      [join(locales, "notes.md")]: "",
+    };
+    await render(project, {}, fakePorts(withCatalogs, host).ports);
+    const { assets } = (host.sent[2] as { payload: { assets: unknown } }).payload;
+    expect(assets).toEqual({
+      "locales/en.json": Buffer.from('{"hi":"Hi"}').toString("base64"),
+      "locales/pt-BR.json": Buffer.from('{"hi":"Oi"}').toString("base64"),
+    });
+  });
+
   it("sets the user's preferences before the plugins load and later, leaving the test host's fixed ones by default", async () => {
     const host = new FakeProcess();
     const r = await render(project, { preferences: { languages: ["ar"], layoutDirection: "rtl" } }, fakePorts(files, host).ports);

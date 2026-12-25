@@ -41,6 +41,15 @@ describe("nodePorts", () => {
     expect(() => ports.readText(dir)).toThrow();
   });
 
+  it("lists a folder's names, none for a missing folder, and rethrows other errors", () => {
+    const folder = join(dir, "a folder");
+    mkdirSync(folder);
+    writeFileSync(join(folder, "en.json"), "{}");
+    expect(ports.list(folder)).toEqual(["en.json"]);
+    expect(ports.list(join(dir, "missing"))).toEqual([]);
+    expect(() => ports.list(join(folder, "en.json"))).toThrow();
+  });
+
   it("runs a program in a folder with spaces and captures its output", async () => {
     const result = await ports.run(
       process.execPath,

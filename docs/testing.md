@@ -134,17 +134,17 @@ Your plugin's CPU allowance also earns back on this clock: about a second of the
 
 `render`'s second argument sets up what the plugin finds when it loads:
 
-| Option        | What it is                                                                                                                                               |
-| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `fetch`       | The responses `fetch` gets: `{ url, method?, status?, headers?, body? }`. The latest match wins. A request none matches fails the action it happened in. |
-| `clipboard`   | The text on the clipboard.                                                                                                                               |
-| `storage`     | What each plugin's store holds, by plugin id.                                                                                                            |
-| `clock`       | The wall time `Date` reads from the start, `onLoad` included. By default the Unix epoch.                                                                 |
-| `permissions` | What the user granted each plugin, by id. A plugin left out gets everything its manifest declares.                                                       |
-| `settings`    | The user's settings, as in notcho's settings file.                                                                                                       |
-| `display`     | The display; by default a 14-inch MacBook Pro.                                                                                                           |
-| `platform`    | The OS plugins run as: `"macos"` (the default, whatever OS runs the test), `"windows"` or `"linux"`. `environment` is always `"test"`.                   |
-| `preferences` | The user's preferences, any of them; the rest are fixed: `languages: ["en"]`, `"ltr"`, `"light"`, Reduce Motion and Increase Contrast off.               |
+| Option        | What it is                                                                                                                                                                                                                  |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `fetch`       | The responses `fetch` gets: `{ url, method?, status?, headers?, body? }`. The latest match wins. A request none matches fails the action it happened in.                                                                    |
+| `clipboard`   | The text on the clipboard.                                                                                                                                                                                                  |
+| `storage`     | What each plugin's store holds, by plugin id.                                                                                                                                                                               |
+| `clock`       | The wall time `Date` reads from the start, `onLoad` included. By default the Unix epoch.                                                                                                                                    |
+| `permissions` | What the user granted each plugin, by id. A plugin left out gets everything its manifest declares.                                                                                                                          |
+| `settings`    | The user's settings, as in notcho's settings file.                                                                                                                                                                          |
+| `display`     | The display; by default a 14-inch MacBook Pro.                                                                                                                                                                              |
+| `platform`    | The OS plugins run as: `"macos"` (the default, whatever OS runs the test), `"windows"` or `"linux"`. `environment` is always `"test"`.                                                                                      |
+| `preferences` | The user's preferences, any of them; the rest are fixed: `languages: ["en"]`, `"ltr"`, `"light"`, Reduce Motion and Increase Contrast off. `languages` picks the catalog `t()` reads; the plugin's `locales/` load with it. |
 
 During a test, `mockFetch(mock)` adds a response, `setClipboard(text)` replaces the clipboard and `setPreferences(preferences)` changes the preferences it names. `rendered.clipboard` reads the clipboard's text: what the test put there (with the `clipboard` option or `setClipboard`), or what a plugin last copied.
 

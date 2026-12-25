@@ -55,6 +55,7 @@ export function fakeHost(options: { declared?: Permission[]; stored?: Record<str
   const frames: Frame[] = [];
   const calls: [HostApi, unknown][] = [];
   const replies = new Map<HostApi, (args: unknown) => unknown>();
+  const plurals: [string, number][] = [];
   const host: Host = {
     plugin: { id: "dev.notcho.timer", version: "1.2.0" },
     hostVersion: "1.0.0",
@@ -70,6 +71,10 @@ export function fakeHost(options: { declared?: Permission[]; stored?: Record<str
     state: "compact",
     display: builtIn,
     render: (frame) => frames.push(frame),
+    plural(locale, n) {
+      plurals.push([locale, n]);
+      return n === 1 ? "one" : "other";
+    },
     call(api, args) {
       const permission = needs[api];
       if (permission !== null && !declared.includes(permission))
@@ -86,6 +91,8 @@ export function fakeHost(options: { declared?: Permission[]; stored?: Record<str
     frames,
     calls,
     replies,
+    /** Each plural category the plugin asked for: the locale and the number. */
+    plurals,
     /** Makes the core reject every later call to `api` with an error named `name`. */
     reject(api: HostApi, name: string, message = `${name} from the core`) {
       replies.set(api, () => {

@@ -1,0 +1,4 @@
+{
+  "greeting": "مرحبا {name}",
+  "files": "{count, plural, zero {لا ملفات} one {ملف} two {ملفان} few {# ملفات} many {# ملفًا} other {# ملف}}"
+}

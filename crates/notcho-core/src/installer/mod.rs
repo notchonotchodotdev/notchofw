@@ -20,7 +20,7 @@ use notcho_protocol::manifest::{Manifest, ManifestError, Version, excluded_by_en
 use notcho_protocol::permission::{PendingRequests, Permission, PermissionDecision, Previous};
 use serde::Deserialize;
 
-pub use files::{Code, DirPluginFiles, MemoryPluginFiles, PluginFiles};
+pub use files::{Code, DirPluginFiles, Locales, MemoryPluginFiles, PluginFiles};
 pub use uninstall::{UNLOAD_TIMEOUT, Uninstall, UninstallError, Uninstaller};
 
 use crate::host::PermissionPrompter;
@@ -174,6 +174,8 @@ pub struct Installer {
     requests: PendingRequests,
     asked: BTreeMap<u64, Asked>,
     waiting: VecDeque<Checked>,
+    /// The user's languages, which the prompt names a plugin in (its manifest's `localized`).
+    languages: Vec<String>,
 }
 
 impl Installer {
@@ -190,6 +192,7 @@ impl Installer {
             requests: PendingRequests::default(),
             asked: BTreeMap::new(),
             waiting: VecDeque::new(),
+            languages: Vec::new(),
         }
     }
 
@@ -381,10 +384,16 @@ impl Installer {
             .any(|asked| asked.install.manifest.id() == plugin)
     }
 
+    /// The user's languages changed: later prompts name plugins in them.
+    pub fn set_languages(&mut self, languages: Vec<String>) {
+        self.languages = languages;
+    }
+
     fn ask(&mut self, install: Checked, now: Duration) {
-        let request = self
+        let mut request = self
             .requests
             .ask(&install.manifest, install.previous.as_ref());
+        request.name = install.manifest.name_in(&self.languages).to_owned();
         self.asked.insert(
             request.id.0,
             Asked {

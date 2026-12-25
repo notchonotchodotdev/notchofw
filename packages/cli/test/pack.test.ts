@@ -82,7 +82,7 @@ describe("notcho pack (spec §12.1, §18)", () => {
   it("is described for --help", () => {
     const command = packCommand(project().ports);
     expect(command.name).toBe("pack");
-    expect(command.summary).toBe("build, then put dist/ and assets/ into <id>-<version>.notchoplugin");
+    expect(command.summary).toBe("build, then put dist/, assets/ and locales/ into <id>-<version>.notchoplugin");
     expect(command.flags).toEqual({});
   });
 
@@ -262,6 +262,38 @@ describe("notcho pack (spec §12.1, §18)", () => {
       `notcho pack: wrote ${PACKAGE} (3 files)`,
     ]);
     expect(Object.keys(contents(fake))).toEqual(["notcho.json", "index.js", "index.js.map"]);
+  });
+
+  it("packs the message catalogs in locales/, and leaves out anything else there", async () => {
+    const fake = project(
+      {
+        "locales/en.json": '{"hi":"Hi"}',
+        "locales/pt-BR.json": '{"hi":"Oi"}',
+        "locales/notes.md": "",
+        "locales/old/en.json": "{}",
+        "src/index.tsx": "",
+      },
+      { "locales/old": "directory" },
+    );
+    const { code, out } = await pack(fake);
+    expect(code).toBe(EXIT.ok);
+    const why = "locales/ holds message catalogs only, each named by its language, such as en.json or pt-BR.json";
+    expect(out.slice(BUILT.length)).toEqual([
+      `locales/notes.md: warning: not packed: ${why}`,
+      `locales/old: warning: not packed: ${why}`,
+      "notcho pack: 0 errors, 2 warnings",
+      `notcho pack: wrote ${PACKAGE} (5 files)`,
+    ]);
+    expect(Object.keys(contents(fake))).toEqual(["notcho.json", "index.js", "index.js.map", "locales/en.json", "locales/pt-BR.json"]);
+  });
+
+  it("leaves out locales/ whole when it is a symlink, and counts catalogs toward the package's size", async () => {
+    const linked = project({ "locales/en.json": "{}" }, { locales: "symlink" });
+    expect((await pack(linked)).out.slice(BUILT.length, BUILT.length + 1)).toEqual(["locales: warning: not packed: a symlink"]);
+    const huge = project({ "locales/en.json": `{"a":"${"x".repeat(51 * 1024 * 1024)}"}` });
+    const { code, out } = await pack(huge);
+    expect(code).toBe(EXIT.failure);
+    expect(out).toContain(`${PACKAGE}: error: the package would unpack to over 50 MB`);
   });
 
   it("packs assets/ when only something else in the project is a symlink", async () => {

@@ -24,23 +24,25 @@ Every plugin has a `notcho.json` at the root of its project. It says who the plu
 
 ## Fields
 
-| Field           | Required | Rule                                                                                       |
-| --------------- | -------- | ------------------------------------------------------------------------------------------ |
-| `schemaVersion` | yes      | `1`. Any other value is refused, naming the supported version.                             |
-| `id`            | yes      | Lowercase reverse-DNS, at least 3 segments, at most 128 characters. See [below](#id).      |
-| `name`          | yes      | 1–40 characters. Shown in the install prompt and Settings.                                 |
-| `version`       | yes      | [Semver](https://semver.org), e.g. `1.2.0`. Pre-releases (`1.2.0-beta.1`) are allowed.     |
-| `category`      | yes      | `alert`, `media`, `progress`, `widget` or `ambient`. See [below](#category).               |
-| `presentation`  | yes      | `persistent` or `on-demand`. See [below](#presentation).                                   |
-| `engines`       | yes      | `{ "notcho": "<range>" }`: the notcho versions the plugin runs on, in npm range syntax.    |
-| `description`   | no       | A short description.                                                                       |
-| `author`        | no       | Who made it. Shown in the install prompt.                                                  |
-| `permissions`   | no       | What the plugin may do. Default: nothing. See [Permissions](permissions.md).               |
-| `network`       | no       | `{ "hosts": [...] }`: the hosts `fetch` may reach. Required with the `network` permission. |
-| `build`         | no       | Written by `notcho build` (`sdk`, `abi`). Don't write it yourself.                         |
-| `$schema`       | no       | The schema URL, for editors.                                                               |
+| Field           | Required | Rule                                                                                          |
+| --------------- | -------- | --------------------------------------------------------------------------------------------- |
+| `schemaVersion` | yes      | `1`. Any other value is refused, naming the supported version.                                |
+| `id`            | yes      | Lowercase reverse-DNS, at least 3 segments, at most 128 characters. See [below](#id).         |
+| `name`          | yes      | 1–40 characters. Shown in the install prompt and Settings.                                    |
+| `version`       | yes      | [Semver](https://semver.org), e.g. `1.2.0`. Pre-releases (`1.2.0-beta.1`) are allowed.        |
+| `category`      | yes      | `alert`, `media`, `progress`, `widget` or `ambient`. See [below](#category).                  |
+| `presentation`  | yes      | `persistent` or `on-demand`. See [below](#presentation).                                      |
+| `engines`       | yes      | `{ "notcho": "<range>" }`: the notcho versions the plugin runs on, in npm range syntax.       |
+| `description`   | no       | A short description.                                                                          |
+| `author`        | no       | Who made it. Shown in the install prompt.                                                     |
+| `defaultLocale` | no       | A language tag such as `en` or `pt-BR`: the catalog `t()` falls back to. Default: `en`.       |
+| `localized`     | no       | `{ "fr": { "name": "…", "description": "…" } }`: the name and description in other languages. |
+| `permissions`   | no       | What the plugin may do. Default: nothing. See [Permissions](permissions.md).                  |
+| `network`       | no       | `{ "hosts": [...] }`: the hosts `fetch` may reach. Required with the `network` permission.    |
+| `build`         | no       | Written by `notcho build` (`sdk`, `abi`). Don't write it yourself.                            |
+| `$schema`       | no       | The schema URL, for editors.                                                                  |
 
-An unknown top-level field is a warning, not an error.
+An unknown top-level field is a warning, not an error. The install prompt and Settings show `localized`'s name for the first of the user's languages that has one (`fr-CA` reads `fr`), else `name`.
 
 ### `id`
 
@@ -95,6 +97,7 @@ notcho.json      the manifest, with the build section
 index.js         the plugin, one ES module
 index.js.map     optional; used only in developer mode
 assets/          optional PNG, JPEG, GIF and WebP images, in subfolders if you like
+locales/         optional message catalogs, one <language>.json each, such as en.json or pt-BR.json
 ```
 
 Anything else rejects the package. It must be at most 20 MB compressed, 50 MB uncompressed and 500 entries.

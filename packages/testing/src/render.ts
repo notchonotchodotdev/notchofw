@@ -135,7 +135,12 @@ export interface Rendered {
 interface Built {
   manifest: { id: string; permissions?: Permission[] };
   bundle: string;
+  /** The message catalogs in `locales/` (spec §11.2), base64 by package path, as `dev.load` carries files. */
+  assets: Record<string, string>;
 }
+
+/** A message catalog's file name: a language tag and `.json`, as the core takes them (spec §12.1). */
+const CATALOG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*\.json$/;
 
 /** How to start the test host: `NOTCHO_TEST_HOST`, else `notcho test-host` from the @notcho/cli `project` has installed. */
 function testHost(project: string, ports: Ports): string[] {
@@ -178,11 +183,12 @@ export async function render(plugin: string | string[], options: RenderOptions =
       connection.clipboard = options.clipboard;
       await connection.request("test.setClipboard", { text: options.clipboard });
     }
-    for (const { manifest, bundle } of built) {
+    for (const { manifest, bundle, assets } of built) {
       const values = options.storage?.[manifest.id];
       if (values) await connection.request("test.setStorage", { plugin: manifest.id, values });
       await grant(manifest.id, options.permissions?.[manifest.id] ?? manifest.permissions ?? []);
-      await connection.request("dev.load", { manifest, bundle } satisfies DevLoad).catch((error: Error) => {
+      const load: DevLoad = Object.keys(assets).length > 0 ? { manifest, bundle, assets } : { manifest, bundle };
+      await connection.request("dev.load", load).catch((error: Error) => {
         throw new Error(`${manifest.id} failed to load: ${error.message}`);
       });
     }
@@ -307,5 +313,12 @@ async function build(project: string, ports: Ports): Promise<Built> {
   if (entry === undefined) throw new Error(`${project} has no entry point: ${ENTRIES.slice(0, -1).join(", ")} or ${ENTRIES.at(-1)}.`);
   const result = await ports.run("bun", ["build", entry, ...BUNDLE_FLAGS], project);
   if (result.code !== 0) throw new Error(`Building ${project} failed:\n${(result.stderr || result.stdout).trim()}`);
-  return { manifest, bundle: result.stdout };
+  const locales = join(project, "locales");
+  const assets = Object.fromEntries(
+    ports
+      .list(locales)
+      .filter((name) => CATALOG.test(name))
+      .map((name) => [`locales/${name}`, Buffer.from(ports.readText(join(locales, name)) as string).toString("base64")]),
+  );
+  return { manifest, bundle: result.stdout, assets };
 }

@@ -1,6 +1,8 @@
 //! The plugin bridge (spec §11.2, §11.3, §13.2): what the core gives a plugin at load, the host
 //! calls a plugin makes, the core's replies, and the permission each host API needs.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -133,6 +135,15 @@ pub struct LoadInfo {
     pub granted: Vec<Permission>,
     /// What `usePreferences` starts from; the core then calls the bundle's `onPreferencesChange`.
     pub preferences: Preferences,
+    /// The plugin's message catalogs (`locales/<tag>.json`), by language, for `t()` (§11.2); left
+    /// out when it has none.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(optional, type = "Record<string, Record<string, string>>")]
+    pub locales: BTreeMap<String, Map<String, Value>>,
+    /// The manifest's `defaultLocale`, the catalog `t()` falls back to before English.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub default_locale: Option<String>,
     /// What `useNotchState` starts from; the core then calls the bundle's `onStateChange`.
     pub state: PublicState,
     /// The plugin's display, for `useDisplay`; the core then calls the bundle's `onDisplayChange`.

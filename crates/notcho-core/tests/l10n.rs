@@ -131,3 +131,39 @@ fn every_shipped_catalog_parses_and_english_is_first() {
 fn a_catalog_that_doesnt_parse_fails_loudly_in_tests() {
     let _ = Catalog::with_locales(&[("en", "= nothing")], &[]);
 }
+
+// ---- Plural categories for plugins' catalogs (T-1223) ------------------------------------------
+
+#[test]
+fn a_numbers_plural_category_follows_its_languages_cldr_rules() {
+    use notcho_core::l10n::plural_category;
+    for (locale, n, category) in [
+        ("en", 1.0, "one"),
+        ("en", 2.0, "other"),
+        ("en", 0.0, "other"),
+        ("en-CA", 1.0, "one"),
+        ("fr", 1.5, "one"),
+        ("ar", 0.0, "zero"),
+        ("ar", 2.0, "two"),
+        ("ar", 3.0, "few"),
+        ("ar", 11.0, "many"),
+        ("pl", 5.0, "many"),
+        ("ja", 1.0, "other"),
+        ("en", -1.0, "one"),
+    ] {
+        assert_eq!(plural_category(locale, n), category, "{locale} {n}");
+    }
+}
+
+#[test]
+fn a_language_without_rules_or_a_number_that_isnt_finite_is_other() {
+    use notcho_core::l10n::plural_category;
+    for (locale, n) in [
+        ("not a tag", 1.0),
+        ("tlh", 1.0),
+        ("en", f64::NAN),
+        ("en", f64::INFINITY),
+    ] {
+        assert_eq!(plural_category(locale, n), "other", "{locale} {n}");
+    }
+}

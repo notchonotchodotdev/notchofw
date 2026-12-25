@@ -1,6 +1,7 @@
 //! The plugin manifest, `notcho.json` schema v1 (spec §12.2). Parsing is the trust boundary: the
 //! host validates every package itself, whatever validated it before.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use nodejs_semver::Range;
@@ -120,6 +121,20 @@ pub(crate) struct Raw {
     permissions: Vec<Permission>,
     network: Option<Network>,
     build: Option<Build>,
+    /// The language of the plugin's own strings and the catalog `t()` falls back to (BCP 47).
+    default_locale: Option<String>,
+    /// The name and description in other languages, by BCP 47 tag.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    localized: BTreeMap<String, Localized>,
+}
+
+/// A manifest's name and description in one language.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, ts_rs::TS, schemars::JsonSchema)]
+#[ts(optional_fields)]
+pub struct Localized {
+    name: Option<String>,
+    description: Option<String>,
 }
 
 #[derive(Deserialize, ts_rs::TS, schemars::JsonSchema)]
@@ -148,9 +163,79 @@ pub struct Manifest {
     permissions: Vec<Permission>,
     network_hosts: Vec<String>,
     build: Option<Build>,
+    default_locale: Option<String>,
+    localized: BTreeMap<String, Localized>,
+}
+
+/// Whether `tag` is shaped like a BCP 47 language tag: a 2–3 letter language, then subtags of
+/// 1–8 letters or digits, separated by `-`.
+#[must_use]
+pub fn is_language_tag(tag: &str) -> bool {
+    let mut parts = tag.split('-');
+    let language = parts.next().unwrap_or_default();
+    (2..=3).contains(&language.len())
+        && language.chars().all(|c| c.is_ascii_alphabetic())
+        && parts.all(|p| (1..=8).contains(&p.len()) && p.chars().all(|c| c.is_ascii_alphanumeric()))
+}
+
+/// Whether the user's `language` reads `tag`: the same tag, or the same language (`fr-CA`, `fr`).
+fn reads(language: &str, tag: &str) -> bool {
+    let base = |t: &str| t.split('-').next().unwrap_or_default().to_ascii_lowercase();
+    language.eq_ignore_ascii_case(tag) || base(language) == base(tag)
+}
+
+fn check_name(field: &str, name: &str) -> Result<(), ManifestError> {
+    let chars = name.chars().count();
+    if name.trim().is_empty() || chars > MAX_NAME_CHARS {
+        return Err(error(field, "a name is 1 to 40 characters"));
+    }
+    Ok(())
 }
 
 impl Manifest {
+    /// The first of `languages`' localized `field` the manifest has, by exact tag before language.
+    fn localized_field(
+        &self,
+        languages: &[String],
+        field: fn(&Localized) -> Option<&String>,
+    ) -> Option<&str> {
+        languages.iter().find_map(|language| {
+            let mut matching = self
+                .localized
+                .iter()
+                .filter(|(tag, _)| reads(language, tag));
+            let exact = self
+                .localized
+                .iter()
+                .find(|(tag, _)| tag.eq_ignore_ascii_case(language));
+            exact
+                .into_iter()
+                .chain(&mut matching)
+                .find_map(|(_, l)| field(l))
+                .map(String::as_str)
+        })
+    }
+
+    /// The name in the first of the user's `languages` it is localized in, else its own.
+    #[must_use]
+    pub fn name_in(&self, languages: &[String]) -> &str {
+        self.localized_field(languages, |l| l.name.as_ref())
+            .unwrap_or(&self.name)
+    }
+
+    /// The description in the first of the user's `languages` it is localized in, else its own.
+    #[must_use]
+    pub fn description_in(&self, languages: &[String]) -> Option<&str> {
+        self.localized_field(languages, |l| l.description.as_ref())
+            .or(self.description.as_deref())
+    }
+
+    /// The language of the plugin's own strings and its fallback catalog.
+    #[must_use]
+    pub fn default_locale(&self) -> Option<&str> {
+        self.default_locale.as_deref()
+    }
+
     /// Parse and validate `notcho.json`. The warnings list what this version ignores.
     pub fn parse(json: &str) -> Result<(Self, Vec<String>), ManifestError> {
         let value: Value = serde_json::from_str(json)
@@ -200,9 +285,27 @@ impl Manifest {
         })?;
 
         check_id(&raw.id)?;
-        let name_chars = raw.name.trim().chars().count();
-        if name_chars == 0 || raw.name.chars().count() > MAX_NAME_CHARS {
-            return Err(error("name", "a name is 1 to 40 characters"));
+        check_name("name", &raw.name)?;
+        if let Some(tag) = raw
+            .default_locale
+            .as_deref()
+            .filter(|t| !is_language_tag(t))
+        {
+            return Err(error(
+                "defaultLocale",
+                format!("`{tag}` is not a BCP 47 language tag such as en or pt-BR"),
+            ));
+        }
+        for (tag, localized) in &raw.localized {
+            if !is_language_tag(tag) {
+                return Err(error(
+                    "localized",
+                    format!("`{tag}` is not a BCP 47 language tag such as en or pt-BR"),
+                ));
+            }
+            if let Some(name) = &localized.name {
+                check_name(&format!("localized.{tag}.name"), name)?;
+            }
         }
         let version = Version::parse(&raw.version)
             .ok()
@@ -275,6 +378,8 @@ impl Manifest {
                 permissions: raw.permissions,
                 network_hosts,
                 build: raw.build,
+                default_locale: raw.default_locale,
+                localized: raw.localized,
             },
             warnings,
         ))

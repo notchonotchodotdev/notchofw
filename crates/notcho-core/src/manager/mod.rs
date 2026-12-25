@@ -30,13 +30,14 @@ use crate::l10n::{self, Arg, Message};
 use crate::lifecycle::{Effect, Lifecycle, PluginEvent, Start};
 use crate::log::{Level, Logger, Record};
 use crate::network::Scope;
-use crate::package::{MemoryArchive, PackageError, is_asset, read_package};
+use crate::package::{MemoryArchive, PackageError, is_asset, locale_of, read_package};
 use crate::permissions::Permissions;
 use crate::presentation::default_priority;
 use crate::registry::{Registry, RegistryError};
 use crate::sandbox::Load;
 use crate::scheduler::{Scheduler, TimerId};
 use serde::Serialize;
+use serde_json::{Map, Value as Json};
 
 /// The manifest of `plugin`'s installed code, if it can be read.
 fn installed_manifest(files: &dyn PluginFiles, plugin: &str) -> Option<Manifest> {
@@ -181,6 +182,8 @@ impl Manager {
         context: HostContext,
         logger: Arc<dyn Logger>,
     ) -> Self {
+        let mut installer = installer;
+        installer.set_languages(context.preferences.languages.clone());
         let installed = registry
             .entries()
             .keys()
@@ -241,7 +244,11 @@ impl Manager {
                 let category = manifest.map(|manifest| default_priority(manifest.category()));
                 let plugin = InstalledPlugin {
                     id: id.clone(),
-                    name: manifest.map_or(id.as_str(), Manifest::name).to_owned(),
+                    name: manifest
+                        .map_or(id.as_str(), |m| {
+                            m.name_in(&self.context.preferences.languages)
+                        })
+                        .to_owned(),
                     version: manifest
                         .map(|m| m.version().to_string())
                         .unwrap_or_default(),
@@ -308,6 +315,7 @@ impl Manager {
 
     /// The user's preferences changed (§11.2): later launches read them.
     pub fn set_preferences(&mut self, preferences: Preferences) {
+        self.installer.set_languages(preferences.languages.clone());
         self.context.preferences = preferences;
     }
 
@@ -517,6 +525,7 @@ impl Manager {
             self.log(Level::Warn, &id, &warning);
         }
         let mut start = self.start_from(&id, &manifest, code, true);
+        start.info.locales = catalogs(&*files, &id);
         start.assets = Some(files);
         self.side_loaded.insert(id.clone(), (start, manifest));
         let effects = self.restart(&id, timers);
@@ -699,7 +708,8 @@ impl Manager {
                 engines => l10n::render(&engines.message()),
             })?;
         check_abi(&manifest).map_err(|e| l10n::render(&e.message()))?;
-        let start = self.start_from(plugin, &manifest, code, false);
+        let mut start = self.start_from(plugin, &manifest, code, false);
+        start.info.locales = catalogs(&*self.files, plugin);
         Ok((start, manifest))
     }
 
@@ -720,6 +730,8 @@ impl Manager {
             platform: context.platform,
             environment: context.environment,
             preferences: context.preferences.clone(),
+            locales: BTreeMap::new(),
+            default_locale: manifest.default_locale().map(str::to_owned),
             features: context.features.clone(),
             generation: 0,
             storage: None,
@@ -770,6 +782,15 @@ fn notice(plugin: &str, message: &Message) -> Effect {
     }))
 }
 
+/// `plugin`'s message catalogs in `files`, parsed. They were checked as the package was read, so
+/// one that can't be read now reads as empty, and its ids show as themselves.
+fn catalogs(files: &dyn PluginFiles, plugin: &str) -> BTreeMap<String, Map<String, Json>> {
+    let read = files.locales(plugin).unwrap_or_default();
+    (read.into_iter())
+        .map(|(language, bytes)| (language, serde_json::from_slice(&bytes).unwrap_or_default()))
+        .collect()
+}
+
 /// Plugin `id`'s side-loaded `code` and `assets` checked as a package's files are (spec §12.1),
 /// kept in memory for its `Image`s to read.
 fn dev_files(
@@ -777,7 +798,7 @@ fn dev_files(
     code: &Code,
     assets: &BTreeMap<String, Vec<u8>>,
 ) -> Result<Arc<dyn PluginFiles>, PackageError> {
-    if let Some(path) = assets.keys().find(|path| !is_asset(path)) {
+    if let Some(path) = (assets.keys()).find(|path| !is_asset(path) && locale_of(path).is_none()) {
         return Err(PackageError::UnexpectedFile(path.clone()));
     }
     let mut files = vec![

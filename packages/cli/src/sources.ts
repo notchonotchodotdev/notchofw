@@ -4,6 +4,7 @@ import traverse, { type NodePath } from "@babel/traverse";
 import type { File, Identifier, JSXElement, JSXIdentifier, JSXOpeningElement, Node } from "@babel/types";
 import { buttonProblem, contrastProblem, imageAsset, nameProblem, stringProp } from "./elements.ts";
 import type { Finding } from "./findings.ts";
+import type { Translation } from "./locales.ts";
 import { at, parseModule } from "./parse.ts";
 import { permissionFor, type Use } from "./permissions.ts";
 import { parseObject } from "./project.ts";
@@ -40,6 +41,8 @@ export interface SourceAnalysis {
   assets: Asset[];
   /** Accessibility errors, what the sandbox can't load, and files that don't parse. */
   findings: Finding[];
+  /** Each `t()` call with an id written as a string literal. */
+  translations: Translation[];
 }
 
 export interface Asset {
@@ -211,6 +214,7 @@ export function analyseSources(project: string, entry: string, read: (path: stri
 
   const uses: Use[] = [];
   const assets: Asset[] = [];
+  const translations: Translation[] = [];
   for (const [file, module] of modules) {
     if (module.library) continue;
     const record = (found: readonly Reached[], node: Node) => {
@@ -233,6 +237,13 @@ export function analyseSources(project: string, entry: string, read: (path: stri
         const { ref, outer } = refAt(path, module);
         if (ref) record(reached(ref), path.node);
         if (!ref || !("sdk" in ref)) return;
+        const call = outer.parentPath;
+        if (ref.sdk.join(".") === "t" && call.isCallExpression() && call.node.callee === outer.node) {
+          const [id, args] = call.node.arguments;
+          if (id?.type === "StringLiteral")
+            translations.push({ id: id.value, args: argNames(args), file: display(file), ...at(call.node.loc) });
+          return;
+        }
         if (!outer.parentPath.isJSXOpeningElement()) return;
         const element = outer.parentPath.node as JSXOpeningElement;
         const where = { file: display(file), ...at(element.loc) };
@@ -251,7 +262,22 @@ export function analyseSources(project: string, entry: string, read: (path: stri
       },
     });
   }
-  return { uses, assets, findings };
+  return { uses, assets, findings, translations };
+}
+
+/** The names of a `t()` call's arguments, when they are an object literal with no spread or computed key. */
+function argNames(args: Node | undefined): string[] | undefined {
+  if (args === undefined) return [];
+  if (args.type !== "ObjectExpression") return undefined;
+  const names: string[] = [];
+  for (const property of args.properties) {
+    if (property.type === "SpreadElement" || property.computed) return undefined;
+    const key = property.key;
+    if (key.type === "Identifier") names.push(key.name);
+    else if (key.type === "StringLiteral") names.push(key.value);
+    else return undefined;
+  }
+  return names;
 }
 
 const exportName = (node: { type: string; name?: string; value?: string }) =>

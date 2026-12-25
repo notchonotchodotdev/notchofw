@@ -351,8 +351,8 @@ pub struct Hello {
 }
 
 /// `dev.load`: a plugin to side-load (§13.4, §16): its manifest (the `notcho.json` object), its
-/// bundle and source map, and its package images in base64 by their paths in the package. A
-/// field a newer CLI adds is ignored.
+/// bundle and source map, and its package images and message catalogs in base64 by their paths
+/// in the package. A field a newer CLI adds is ignored.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DevLoad {
@@ -368,7 +368,8 @@ pub struct DevLoad {
 }
 
 impl DevLoad {
-    /// The package images' bytes by their paths; an error names the first that isn't base64.
+    /// The package files' bytes (images, catalogs) by their paths; an error names the first that
+    /// isn't base64.
     pub fn images(&self) -> Result<BTreeMap<String, Vec<u8>>, String> {
         self.assets
             .iter()

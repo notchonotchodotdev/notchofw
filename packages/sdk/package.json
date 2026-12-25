@@ -16,7 +16,8 @@
     "./sandbox": {
       "types": "./sandbox.d.ts"
     },
-    "./sandbox-lib": "./src/sandbox-lib.ts"
+    "./sandbox-lib": "./src/sandbox-lib.ts",
+    "./messages": "./src/messages.ts"
   },
   "scripts": {
     "build": "node scripts/build.ts"

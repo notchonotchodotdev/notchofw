@@ -23,9 +23,11 @@ export {
 } from "./errors.ts";
 export { type DateOptions, format, type NumberOptions } from "./format.ts";
 export * from "./hooks.ts";
+export type { MessageArgs } from "./messages.ts";
 export { persistedStore } from "./persisted.ts";
 export { ABI_VERSION, definePlugin, type Plugin, type PluginContext, type PluginDefinition } from "./plugin.ts";
 export type { ColorScheme, LayoutDirection, Preferences } from "./protocol.ts";
 export { memo } from "./reconciler.ts";
 export { storage } from "./storage.ts";
 export { type Store, store, useStore } from "./stores.ts";
+export { t } from "./translate.ts";

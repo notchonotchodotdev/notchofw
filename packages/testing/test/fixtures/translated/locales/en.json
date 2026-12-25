@@ -1,0 +1,5 @@
+{
+  "greeting": "Hello, {name}",
+  "files": "{count, plural, one {# file} other {# files}}",
+  "missing": "Missing"
+}

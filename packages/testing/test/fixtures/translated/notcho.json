@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "dev.example.translated",
+  "name": "Translated",
+  "version": "1.0.0",
+  "category": "widget",
+  "presentation": "on-demand",
+  "engines": { "notcho": "^1.0.0" }
+}

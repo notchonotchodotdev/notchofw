@@ -68,6 +68,8 @@ export interface Host extends LoadInfo {
   render(frame: Pick<RenderFrame, "revision" | "slots">): void;
   /** Calls a host API. Throws at once when the manifest lacks its permission; else the core's reply settles it (§11.3). */
   call(api: HostApi, args: unknown): Promise<unknown>;
+  /** The CLDR plural category of `n` in `locale` (`one`, `other`, …), which the sandbox can't work out without `Intl`. */
+  plural(locale: string, n: number): string;
 }
 
 /** The timers the runtime needs; in the sandbox, `setTimeout` and `clearTimeout`. */
@@ -209,7 +211,11 @@ export function createPlugin(definition: PluginDefinition, timers: Timers): Plug
     onStateChange: hostChanged.state,
     onDisplayChange: hostChanged.display,
     onPermissionsChange: hostChanged.permissions,
-    onPreferencesChange: hostChanged.preferences,
+    onPreferencesChange(changed) {
+      hostChanged.preferences(changed);
+      // `t()` reads the languages: every slot shows its text in the new ones.
+      for (const slot of roots.keys()) request(slot);
+    },
     dispatch: (event) => table.dispatch(event),
   };
 }

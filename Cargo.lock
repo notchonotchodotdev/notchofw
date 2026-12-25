@@ -1308,6 +1308,7 @@ dependencies = [
  "flate2",
  "fluent-bundle",
  "image",
+ "intl_pluralrules",
  "libc",
  "loom",
  "notcho-protocol",

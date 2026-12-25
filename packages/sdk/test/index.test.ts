@@ -49,6 +49,7 @@ it("exports the components, Fragment, hooks, stores, host APIs, errors and defin
       "usePermissions",
       "usePlatform",
       "usePreferences",
+      "t",
       "GestureRequiredError",
       "NetworkBlockedError",
       "PermissionDeniedError",

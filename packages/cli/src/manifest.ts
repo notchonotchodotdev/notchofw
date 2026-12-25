@@ -38,6 +38,10 @@ export interface ManifestCheck {
   permissions: Permission[] | undefined;
 }
 
+/** A BCP 47 language tag's shape, as the host's `is_language_tag` reads it: a 2–3 letter language, then subtags. */
+export const LANGUAGE_TAG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/;
+const isName = (name: string) => !RUST_WHITESPACE.test(name) && [...name].length <= MAX_NAME_CHARS;
+
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
 
@@ -114,12 +118,28 @@ export function checkManifest(text: string): ManifestCheck {
     if (problem) error("id", problem);
   }
   const name = required("name");
-  if (name !== undefined && (RUST_WHITESPACE.test(name) || [...name].length > MAX_NAME_CHARS))
-    error("name", "a name is 1 to 40 characters");
+  if (name !== undefined && !isName(name)) error("name", "a name is 1 to 40 characters");
   const version = required("version");
   if (version !== undefined && !isSemver(version)) error("version", `\`${version}\` is not a semver version such as 1.0.0`);
   optional("description");
   optional("author");
+  const tagProblem = (tag: string) => `\`${tag}\` is not a BCP 47 language tag such as en or pt-BR`;
+  const defaultLocale = stringField("defaultLocale", manifest.defaultLocale, false);
+  if (defaultLocale !== undefined && !LANGUAGE_TAG.test(defaultLocale)) error("defaultLocale", tagProblem(defaultLocale));
+  const localized = manifest.localized ?? undefined;
+  if (localized !== undefined && !isObject(localized)) error("localized", "must be an object of names and descriptions by language");
+  for (const [tag, entry] of Object.entries(isObject(localized) ? localized : {})) {
+    const field = `localized.${tag}`;
+    if (!LANGUAGE_TAG.test(tag)) error("localized", tagProblem(tag));
+    if (!isObject(entry)) {
+      error(field, "must be an object with `name` and `description`");
+      continue;
+    }
+    for (const key of Object.keys(entry)) if (key !== "name" && key !== "description") warn(`unknown field \`${field}.${key}\` ignored`);
+    const localizedName = stringField(`${field}.name`, entry.name, false);
+    if (localizedName !== undefined && !isName(localizedName)) error(`${field}.name`, "a name is 1 to 40 characters");
+    stringField(`${field}.description`, entry.description, false);
+  }
   const category = oneOf("category", schema.$defs.Category.enum);
   oneOf("presentation", schema.$defs.Presentation.enum);
 

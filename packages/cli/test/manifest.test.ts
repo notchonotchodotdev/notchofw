@@ -126,6 +126,25 @@ describe("manifest checks (spec §12.2)", () => {
     for (const name of ["", "   ", "x".repeat(41)]) expect(errors({ name })).toEqual(["error: name: a name is 1 to 40 characters"]);
   });
 
+  it("takes a default locale and localized names and descriptions by language tag", () => {
+    expect(
+      errors({ defaultLocale: "pt-BR", localized: { fr: { name: "Concentration", description: "Un minuteur" }, "de-AT": {} } }),
+    ).toEqual([]);
+    expect(errors({ defaultLocale: "english" })).toEqual([
+      "error: defaultLocale: `english` is not a BCP 47 language tag such as en or pt-BR",
+    ]);
+    expect(errors({ defaultLocale: 1 })).toEqual(["error: defaultLocale: must be a string"]);
+    expect(errors({ localized: [] })).toEqual(["error: localized: must be an object of names and descriptions by language"]);
+    expect(errors({ localized: { en_US: {}, fr: "Concentration", de: { name: "x".repeat(41), description: 2 } } })).toEqual([
+      "error: localized: `en_US` is not a BCP 47 language tag such as en or pt-BR",
+      "error: localized.fr: must be an object with `name` and `description`",
+      "error: localized.de.name: a name is 1 to 40 characters",
+      "error: localized.de.description: must be a string",
+    ]);
+    expect(messages({ localized: { fr: { title: "x" } } })).toEqual(["warning: unknown field `localized.fr.title` ignored"]);
+    expect(errors({ localized: null })).toEqual([]);
+  });
+
   it("needs an exact semver version and a semver range", () => {
     for (const version of [
       "1.0.0-beta.1+build.5",

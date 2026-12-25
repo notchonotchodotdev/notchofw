@@ -222,6 +222,30 @@ export function Counter() {
 }
 ```
 
+## Translations
+
+Put the text a plugin shows in `locales/en.json`, a JSON object of messages by id, and show it with `t(id, args?)`. Add `locales/<language>.json` (`fr.json`, `pt-BR.json`) with the same ids to translate it:
+
+```json
+{
+  "greeting": "Hello, {name}",
+  "files": "{count, plural, =0 {No files} one {# file} other {# files}}"
+}
+```
+
+```tsx
+import { Text, t } from "@notcho/sdk";
+
+export const Files = ({ count }: { count: number }) => <Text value={t("files", { count })} />;
+```
+
+- `{name}` puts an argument in. `{count, plural, …}` picks a branch: `=0` (an exact number) first, then the number's category in the language (`zero`, `one`, `two`, `few`, `many`), then `other`, which every plural needs. `#` is the number. A message can't show `{` or `}`.
+- `t` reads the first of the user's languages you have a catalog for (`fr-CA` reads `fr.json`), then the manifest's `defaultLocale`, then `en`, for each id. An id no catalog has shows as the id, with a warning in the simulator and tests.
+- The host works out plural categories: the sandbox has no `Intl`.
+- When the user's languages change, every slot re-renders in the new ones. A right-to-left language flips the layout (`usePreferences().layoutDirection`).
+- `notcho validate` fails an id or an argument `locales/en.json` (or your `defaultLocale`'s catalog) lacks, and a catalog or message that doesn't parse; it warns on an id another catalog lacks. `notcho pack` packs `locales/`; the catalogs count toward the package's size.
+- Try a language in the simulator under Languages, or in tests with `render(plugin, { preferences: { languages: ["fr"] } })`.
+
 ## Host APIs
 
 All durations are milliseconds and all dates are epoch milliseconds. [Presentation](presentation.md) explains what the `notch.*` calls may and may not do. Every call returns a promise. Sizes and appearance are clamped by the host, not refused.

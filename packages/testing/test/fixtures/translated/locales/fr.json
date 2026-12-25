@@ -1,0 +1,4 @@
+{
+  "greeting": "Bonjour, {name}",
+  "files": "{count, plural, one {# fichier} other {# fichiers}}"
+}

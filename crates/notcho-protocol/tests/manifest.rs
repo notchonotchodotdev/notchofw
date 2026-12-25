@@ -206,6 +206,64 @@ fn name_is_1_to_40_characters() {
     }
 }
 
+// ---- locales (T-1223) --------------------------------------------------------------------------
+
+#[test]
+fn the_default_locale_is_a_language_tag() {
+    assert_eq!(ok(&base()).default_locale(), None);
+    assert_eq!(
+        ok(&with("defaultLocale", json!("pt-BR"))).default_locale(),
+        Some("pt-BR")
+    );
+    for tag in ["", "english", "e", "en_US", "en-", "-en", "12"] {
+        let e = rejects(&with("defaultLocale", json!(tag)), "defaultLocale");
+        assert!(e.contains("BCP 47"), "{e}");
+    }
+}
+
+#[test]
+fn the_name_and_description_are_localized_by_the_users_first_language_that_has_them() {
+    let mut m = with("description", json!("A timer"));
+    m["localized"] = json!({
+        "fr": { "name": "Concentration", "description": "Un minuteur" },
+        "de-AT": { "name": "Fokus" },
+    });
+    let m = ok(&m);
+    let langs = |l: &[&str]| l.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
+    assert_eq!(
+        m.name_in(&langs(&["fr-CA", "en"])),
+        "Concentration",
+        "by its language"
+    );
+    assert_eq!(m.description_in(&langs(&["FR"])), Some("Un minuteur"));
+    assert_eq!(m.name_in(&langs(&["de-AT"])), "Fokus");
+    assert_eq!(
+        m.description_in(&langs(&["de-AT", "fr"])),
+        Some("Un minuteur"),
+        "the next that has it"
+    );
+    assert_eq!(m.name_in(&langs(&["ja", "de"])), "Fokus");
+    assert_eq!(m.name_in(&langs(&["ja"])), "Focus", "the manifest's own");
+    assert_eq!(m.description_in(&[]), Some("A timer"));
+}
+
+#[test]
+fn a_localized_name_follows_the_name_rule_and_languages_are_tags() {
+    let localized = |value: Value| {
+        let mut m = base();
+        m["localized"] = value;
+        m
+    };
+    let e = rejects(
+        &localized(json!({ "fr": { "name": "a".repeat(41) } })),
+        "localized.fr.name",
+    );
+    assert!(e.contains("1 to 40"), "{e}");
+    let e = rejects(&localized(json!({ "not a tag": {} })), "localized");
+    assert!(e.contains("BCP 47"), "{e}");
+    ok(&localized(json!({ "fr": {} })));
+}
+
 // ---- version ------------------------------------------------------------------------------------
 
 #[test]

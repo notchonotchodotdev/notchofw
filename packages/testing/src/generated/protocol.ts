@@ -613,11 +613,21 @@ delay?: number, };
 
 export type AnimationHint = "none" | "shimmer" | "pulse";
 
-export type Manifest = { $schema?: string, schemaVersion: number, id: string, name: string, version: string, description?: string, author?: string, category: Category, presentation: Presentation, engines: Engines, permissions?: Array<Permission>, network?: Network, build?: Build, };
+export type Manifest = { $schema?: string, schemaVersion: number, id: string, name: string, version: string, description?: string, author?: string, category: Category, presentation: Presentation, engines: Engines, permissions?: Array<Permission>, network?: Network, build?: Build, 
+/**
+ * The language of the plugin's own strings and the catalog `t()` falls back to (BCP 47).
+ */
+defaultLocale?: string, 
+/**
+ * The name and description in other languages, by BCP 47 tag.
+ */
+localized?: { [key in string]: Localized }, };
 
 export type Engines = { notcho: string, };
 
 export type Network = { hosts?: Array<string>, };
+
+export type Localized = { name?: string, description?: string, };
 
 export type Category = "alert" | "media" | "progress" | "widget" | "ambient";
 
@@ -744,6 +754,15 @@ granted: Array<Permission>,
  * What `usePreferences` starts from; the core then calls the bundle's `onPreferencesChange`.
  */
 preferences: Preferences, 
+/**
+ * The plugin's message catalogs (`locales/<tag>.json`), by language, for `t()` (§11.2); left
+ * out when it has none.
+ */
+locales?: Record<string, Record<string, string>>, 
+/**
+ * The manifest's `defaultLocale`, the catalog `t()` falls back to before English.
+ */
+defaultLocale?: string, 
 /**
  * What `useNotchState` starts from; the core then calls the bundle's `onStateChange`.
  */

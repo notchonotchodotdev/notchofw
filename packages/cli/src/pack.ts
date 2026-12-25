@@ -4,6 +4,7 @@ import { build } from "./build.ts";
 import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
 import type { Finding } from "./findings.ts";
+import { LOCALES, localeOf } from "./locales.ts";
 import { RUST_SPACE } from "./manifest.ts";
 import { nativeBinary } from "./native.ts";
 import type { EntryKind, Ports } from "./ports.ts";
@@ -48,7 +49,7 @@ const ARCHIVE_SIGNATURES: readonly (readonly [number, readonly number[]])[] = [
 export function packCommand(ports: Ports): Command {
   return {
     name: "pack",
-    summary: "build, then put dist/ and assets/ into <id>-<version>.notchoplugin",
+    summary: "build, then put dist/, assets/ and locales/ into <id>-<version>.notchoplugin",
     flags: {},
     run: (invocation) => pack(invocation.project, ports),
   };
@@ -143,12 +144,23 @@ async function checkWithCore(path: string, output: string, project: string, port
 
 const sorted = (entries: { name: string; kind: EntryKind }[]) => entries.sort((a, b) => (a.name < b.name ? -1 : 1));
 
-/** The images under the project's assets/ that go into its package, by path; `warn` hears of each one left out. */
+/**
+ * The images under the project's assets/ and the message catalogs in its locales/ that go into its package, by path;
+ * `warn` hears of each one left out.
+ */
 export function readAssets(project: string, ports: Ports, warn: (file: string, reason: string) => void): Map<string, Uint8Array> {
   const files = new Map<string, Uint8Array>();
-  // Listing a symlinked assets/ would follow it out of the project.
-  if (ports.list(project).some(({ name, kind }) => name === ASSETS && kind === "symlink")) warn(ASSETS, "a symlink");
+  // Listing a symlinked folder would follow it out of the project.
+  const linked = (folder: string) => ports.list(project).some(({ name, kind }) => name === folder && kind === "symlink");
+  if (linked(ASSETS)) warn(ASSETS, "a symlink");
   else addAssets(project, ASSETS, ports, files, warn);
+  if (linked(LOCALES)) warn(LOCALES, "a symlink");
+  else
+    for (const { name, kind } of sorted(ports.list(inProject(project, LOCALES)))) {
+      const path = `${LOCALES}/${name}`;
+      if (kind === "file" && localeOf(name) !== undefined) files.set(path, ports.readBytes(inProject(project, path)) as Uint8Array);
+      else warn(path, `${LOCALES}/ holds message catalogs only, each named by its language, such as en.json or pt-BR.json`);
+    }
   return files;
 }
 

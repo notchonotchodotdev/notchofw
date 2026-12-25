@@ -250,6 +250,50 @@ fn asset_contract(files: &dyn PluginFiles) {
     assert_eq!(files.asset(ID, icon).unwrap(), None);
 }
 
+/// A plugin's message catalogs are read from the installed version, by language.
+fn locales_contract(files: &dyn PluginFiles) {
+    assert!(files.locales(ID).unwrap().is_empty(), "nothing installed");
+    let mut with = package("1.0.0");
+    with.assets.insert("locales/en.json".into(), b"{}".to_vec());
+    with.assets
+        .insert("locales/pt-BR.json".into(), br#"{"a":"b"}"#.to_vec());
+    files.replace(ID, &with).unwrap();
+    assert_eq!(
+        files.locales(ID).unwrap(),
+        BTreeMap::from([
+            ("en".to_owned(), b"{}".to_vec()),
+            ("pt-BR".to_owned(), br#"{"a":"b"}"#.to_vec())
+        ])
+    );
+    assert!(files.locales("com.example.a").unwrap().is_empty());
+    files.replace(ID, &package("2.0.0")).unwrap();
+    assert!(
+        files.locales(ID).unwrap().is_empty(),
+        "the update dropped them"
+    );
+    assert!(files.locales("../evil").is_err());
+}
+
+#[test]
+fn a_double_that_keeps_no_catalogs_reads_none() {
+    let files = MemoryPluginFiles::default();
+    let mut with = package("1.0.0");
+    with.assets.insert("locales/en.json".into(), b"{}".to_vec());
+    files.replace(ID, &with).unwrap();
+    assert!(FailingWhenTooBig(&files).locales(ID).unwrap().is_empty());
+}
+
+#[test]
+fn the_fake_passes_the_locales_contract() {
+    locales_contract(&MemoryPluginFiles::default());
+}
+
+#[test]
+fn the_directory_adapter_passes_the_locales_contract() {
+    let dir = TempDir::new().unwrap();
+    locales_contract(&DirPluginFiles::new(root(&dir)));
+}
+
 #[test]
 fn the_fake_passes_the_asset_contract() {
     asset_contract(&MemoryPluginFiles::default());

@@ -13,7 +13,7 @@ use notcho_protocol::manifest::check_id;
 
 use crate::atomic::{Writer, replace, sibling};
 use crate::kv::{Entries, FileKvStore, KvError, KvStore, MemoryKvStore};
-use crate::package::{Package, is_safe};
+use crate::package::{Package, is_safe, locale_of};
 
 /// The marker file naming the folder that holds the installed version.
 const CURRENT: &str = "current";
@@ -53,6 +53,21 @@ pub trait PluginFiles: Send + Sync {
     fn asset(&self, id: &str, path: &str) -> io::Result<Option<Vec<u8>>>;
     /// Plugin `id`'s store, which an update keeps and a remove deletes.
     fn store(&self, id: &str) -> Arc<dyn KvStore>;
+    /// The installed plugin `id`'s message catalogs (`locales/<tag>.json`), by language; none if
+    /// it isn't installed. A test double that serves no catalogs needn't implement it.
+    fn locales(&self, _id: &str) -> io::Result<Locales> {
+        Ok(Locales::new())
+    }
+}
+
+/// A plugin's message catalogs' bytes, by language.
+pub type Locales = BTreeMap<String, Vec<u8>>;
+
+/// The catalogs among a package's files, by language.
+fn locales_in<'a>(files: impl Iterator<Item = (&'a str, &'a [u8])>) -> Locales {
+    files
+        .filter_map(|(path, bytes)| Some((locale_of(path)?.to_owned(), bytes.to_vec())))
+        .collect()
 }
 
 /// The real adapter. Plugin `id`'s code is in `<root>/<id>/code/<n>/`, where `<n>` is the number
@@ -264,6 +279,24 @@ impl PluginFiles for DirPluginFiles {
         unless_missing(fs::read(dir.join(path)))
     }
 
+    fn locales(&self, id: &str) -> io::Result<Locales> {
+        let Some(dir) = committed(&self.root.join(checked_id(id)?)) else {
+            return Ok(Locales::new());
+        };
+        let mut files = Vec::new();
+        for entry in unless_missing(fs::read_dir(dir.join("locales")))?
+            .into_iter()
+            .flatten()
+        {
+            let entry = entry?;
+            let name = format!("locales/{}", entry.file_name().to_string_lossy());
+            files.push((name, fs::read(entry.path())?));
+        }
+        Ok(locales_in(
+            files.iter().map(|(p, b)| (p.as_str(), b.as_slice())),
+        ))
+    }
+
     fn store(&self, id: &str) -> Arc<dyn KvStore> {
         store_or_refused(id, |id| {
             Arc::new(FileKvStore::new(self.root.join(id).join(STORAGE)))
@@ -356,6 +389,16 @@ impl PluginFiles for MemoryPluginFiles {
         store_or_refused(id, |id| {
             lock(&self.stores).entry(id.to_owned()).or_default().clone()
         })
+    }
+
+    fn locales(&self, id: &str) -> io::Result<Locales> {
+        let assets = self
+            .get(checked_id(id)?)
+            .map(|p| p.assets)
+            .unwrap_or_default();
+        Ok(locales_in(
+            assets.iter().map(|(p, b)| (p.as_str(), b.as_slice())),
+        ))
     }
 }
 

@@ -11,6 +11,7 @@ use notcho_protocol::event::RequestId;
 use notcho_protocol::frame::MAX_FRAME_BYTES;
 use notcho_protocol::permission::Permission;
 use notcho_protocol::wire::MAX_MESSAGE_BYTES;
+use rquickjs::function::Opt;
 use rquickjs::{Array, Ctx, Exception, Function, Object, Persistent, Promise, Value};
 use serde_json::Value as Json;
 
@@ -78,6 +79,15 @@ impl Bridge {
             bridge.call(&ctx, api, args).map(|(_, promise)| promise)
         };
         host.set("call", Function::new(ctx.clone(), call)?)?;
+        // The sandbox has no `Intl`: the SDK's `t()` asks for a number's plural category here.
+        let plural = |locale: Opt<Value<'js>>, n: Opt<Value<'js>>| {
+            let locale = locale.0.and_then(|l| l.as_string()?.to_string().ok());
+            match (locale, n.0.and_then(|n| n.as_number())) {
+                (Some(locale), Some(n)) => notcho_core::l10n::plural_category(&locale, n),
+                _ => "other",
+            }
+        };
+        host.set("plural", Function::new(ctx.clone(), plural)?)?;
         Ok(host.into_value())
     }
 
