@@ -38,7 +38,7 @@ describe("create-notcho-app (spec §18)", () => {
         "  timer           a countdown with Start, Pause and Reset",
         "  network-widget  a widget that fetches from a server",
         "",
-        "--local <repo> takes @notcho/sdk, @notcho/cli and @notcho/test from a checkout of the notcho repository",
+        "--local <repo> takes @notcho/sdk, @notcho/ui, @notcho/cli and @notcho/test from a checkout of the notcho repository",
         "(one you have run `bun install` in) instead of npm.",
       ]);
     }
@@ -249,7 +249,7 @@ describe("create-notcho-app (spec §18)", () => {
 
   it("with --local, takes the @notcho packages from a checkout, linked by absolute path (spec §18)", async () => {
     const repo = join(cwd, "..", "notcho repo");
-    const checkout = { [join(repo, "packages")]: ["cli", "create-notcho-app", "sdk", "testing"] };
+    const checkout = { [join(repo, "packages")]: ["cli", "create-notcho-app", "sdk", "testing", "ui"] };
     for (const argv of [
       ["egg", "--local", join("..", "notcho repo")],
       ["--local", repo, "egg"],
@@ -259,7 +259,7 @@ describe("create-notcho-app (spec §18)", () => {
       // Forward slashes on every OS, as the link: protocol takes them.
       const link = (folder: string) => `link:${join(repo, "packages", folder).split(sep).join("/")}`;
       const pkg = json(join(cwd, "egg", "package.json"));
-      expect(pkg.dependencies).toEqual({ "@notcho/sdk": link("sdk") });
+      expect(pkg.dependencies).toEqual({ "@notcho/sdk": link("sdk"), "@notcho/ui": link("ui") });
       expect(pkg.devDependencies).toEqual({
         "@biomejs/biome": "2.6.12",
         "@notcho/cli": link("cli"),
@@ -275,11 +275,11 @@ describe("create-notcho-app (spec §18)", () => {
 
   it("refuses a --local folder that isn't a notcho checkout, writing nothing", async () => {
     const repo = join(cwd, "elsewhere");
-    for (const folders of [{}, { [join(repo, "packages")]: ["sdk", "cli"] }]) {
+    for (const folders of [{}, { [join(repo, "packages")]: ["sdk", "cli"] }, { [join(repo, "packages")]: ["sdk", "cli", "testing"] }]) {
       const { ports, err, files, made } = fake(folders);
       expect(await create(["egg", "--local", repo], ports)).toBe(EXIT.failure);
       expect(err).toEqual([
-        `create-notcho-app: ${repo} isn't a checkout of the notcho repository: it needs packages/sdk, packages/cli and packages/testing.`,
+        `create-notcho-app: ${repo} isn't a checkout of the notcho repository: it needs packages/sdk, packages/cli, packages/testing and packages/ui.`,
       ]);
       expect(files.size).toBe(0);
       expect(made).toEqual([]);

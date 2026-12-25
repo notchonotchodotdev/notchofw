@@ -25,7 +25,7 @@ export async function create(argv: readonly string[], ports: Ports): Promise<num
     ports.out("  timer           a countdown with Start, Pause and Reset");
     ports.out("  network-widget  a widget that fetches from a server");
     ports.out("");
-    ports.out("--local <repo> takes @notcho/sdk, @notcho/cli and @notcho/test from a checkout of the notcho repository");
+    ports.out("--local <repo> takes @notcho/sdk, @notcho/ui, @notcho/cli and @notcho/test from a checkout of the notcho repository");
     ports.out("(one you have run `bun install` in) instead of npm.");
     return EXIT.ok;
   }
@@ -55,7 +55,9 @@ export async function create(argv: readonly string[], ports: Ports): Promise<num
   const repo = args.local === undefined ? undefined : resolve(ports.cwd, args.local);
   const packages = repo === undefined ? undefined : join(repo, "packages");
   if (packages !== undefined && !LOCAL_PACKAGES.every((folder) => ports.entries(packages)?.includes(folder))) {
-    ports.err(`${TITLE}: ${repo} isn't a checkout of the notcho repository: it needs packages/sdk, packages/cli and packages/testing.`);
+    ports.err(
+      `${TITLE}: ${repo} isn't a checkout of the notcho repository: it needs packages/sdk, packages/cli, packages/testing and packages/ui.`,
+    );
     return EXIT.failure;
   }
   // `link:` makes bun symlink the checkout's package without installing its dependencies (their `workspace:*`
@@ -64,7 +66,9 @@ export async function create(argv: readonly string[], ports: Ports): Promise<num
 
   const id = `com.example.${name}`;
   const title = displayName(name);
-  for (const [path, text] of Object.entries(files(name, id, title, args.template, spec))) {
+  // Only a checkout adds @notcho/ui: no template uses it yet (NOT-402).
+  const ui = packages === undefined ? {} : { "@notcho/ui": spec("ui") };
+  for (const [path, text] of Object.entries(files(name, id, title, args.template, spec, ui))) {
     ports.writeText(join(folder, ...path.split("/")), text);
   }
   ports.mkdir(join(folder, "assets"));
@@ -75,7 +79,7 @@ export async function create(argv: readonly string[], ports: Ports): Promise<num
   return EXIT.ok;
 }
 
-const LOCAL_PACKAGES = ["sdk", "cli", "testing"];
+const LOCAL_PACKAGES = ["sdk", "cli", "testing", "ui"];
 
 type Args = { path: string; template: TemplateName; local: string | undefined } | { error: string; usage?: true };
 
@@ -126,7 +130,14 @@ function formatJson(value: Json, indent: string): string {
 }
 
 /** Every file of the project, by project-relative path. */
-function files(name: string, id: string, title: string, template: TemplateName, spec: (folder: string) => string): Record<string, string> {
+function files(
+  name: string,
+  id: string,
+  title: string,
+  template: TemplateName,
+  spec: (folder: string) => string,
+  ui: Record<string, string>,
+): Record<string, string> {
   const { about, manifest, files: sources } = TEMPLATES[template];
   return {
     "notcho.json": json({
@@ -155,7 +166,7 @@ function files(name: string, id: string, title: string, template: TemplateName, 
         pack: "notcho pack",
         lint: "biome check .",
       },
-      dependencies: { "@notcho/sdk": spec("sdk") },
+      dependencies: { "@notcho/sdk": spec("sdk"), ...ui },
       devDependencies: {
         "@biomejs/biome": BIOME,
         "@notcho/cli": spec("cli"),

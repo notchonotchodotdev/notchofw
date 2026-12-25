@@ -85,6 +85,7 @@ fn typescript() -> String {
     ));
     out.push_str(&host_api_permissions());
     out.push_str(&icon_name_union());
+    out.push_str(&color_name_union());
     out.push_str(&windows_device_names());
     out
 }
@@ -103,6 +104,15 @@ fn icon_name_union() -> String {
     let names: Vec<String> = IconName::NAMES.iter().map(|n| format!("\"{n}\"")).collect();
     format!(
         "\n/** A name from the curated icon set (spec §10.5). */\nexport type IconName = {};\n",
+        names.join(" | ")
+    )
+}
+
+/// `ColorName`, the colour names as a union, so `@notcho/ui`'s theme can be checked against them (`Color` is any string).
+fn color_name_union() -> String {
+    let names: Vec<String> = Color::NAMES.iter().map(|n| format!("\"{n}\"")).collect();
+    format!(
+        "\n/** A colour name each host maps to its system colour (spec §10.5). */\nexport type ColorName = {};\n",
         names.join(" | ")
     )
 }

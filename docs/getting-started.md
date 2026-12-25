@@ -60,7 +60,7 @@ cd my-plugin
 bun install
 ```
 
-`--local` writes `link:` dependencies on the checkout's `packages/sdk`, `packages/cli` and `packages/testing`, so `bun install` symlinks them: a change in the checkout shows up in the plugin at once, and the packages find their own dependencies in the checkout's `node_modules` (so run `bun install` in the checkout first).
+`--local` writes `link:` dependencies on the checkout's `packages/sdk`, `packages/ui`, `packages/cli` and `packages/testing`, so `bun install` symlinks them: a change in the checkout shows up in the plugin at once, and the packages find their own dependencies in the checkout's `node_modules` (so run `bun install` in the checkout first).
 
 There are three templates, each showing something beside the notch and in the panel it opens into: `minimal` (an icon, a word and a greeting), `timer` (a 25-minute countdown with Start, Pause and Reset that keeps its end time, so it stays right across sleep) and `network-widget` (a `fetch` from an allowed host). Each project's README says what its template shows. The name is the last folder of the path: 1–40 lowercase letters, digits and single dashes, starting and ending with a letter or digit.
 

@@ -65,11 +65,12 @@ Next:
   bun run dev
 ```
 
-Its `package.json` takes `@notcho/sdk`, `@notcho/cli` and `@notcho/test` as `link:` dependencies on the checkout's `packages/`:
+Its `package.json` takes `@notcho/sdk`, `@notcho/ui`, `@notcho/cli` and `@notcho/test` as `link:` dependencies on the checkout's `packages/`:
 
 ```json
 "dependencies": {
-  "@notcho/sdk": "link:/Users/you/notchofw/packages/sdk"
+  "@notcho/sdk": "link:/Users/you/notchofw/packages/sdk",
+  "@notcho/ui": "link:/Users/you/notchofw/packages/ui"
 },
 ```
 

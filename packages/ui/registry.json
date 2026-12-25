@@ -1,1 +1,16 @@
-{ "version": 1, "components": [] }
+{
+  "version": 1,
+  "components": [
+    { "name": "Avatar", "files": ["src/components/avatar.tsx"], "dependencies": [] },
+    { "name": "Badge", "files": ["src/components/badge.tsx"], "dependencies": [] },
+    { "name": "Card", "files": ["src/components/card.tsx"], "dependencies": [] },
+    { "name": "Chip", "files": ["src/components/chip.tsx"], "dependencies": [] },
+    { "name": "Countdown", "files": ["src/components/countdown.tsx"], "dependencies": [] },
+    { "name": "InlineAlert", "files": ["src/components/inline-alert.tsx"], "dependencies": [] },
+    { "name": "Link", "files": ["src/components/link.tsx"], "dependencies": [] },
+    { "name": "Section", "files": ["src/components/section.tsx"], "dependencies": ["Card"] },
+    { "name": "Skeleton", "files": ["src/components/skeleton.tsx"], "dependencies": [] },
+    { "name": "Spinner", "files": ["src/components/spinner.tsx"], "dependencies": [] },
+    { "name": "Toast", "files": ["src/components/toast.tsx"], "dependencies": ["InlineAlert"] }
+  ]
+}

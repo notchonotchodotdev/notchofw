@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 
 use notcho_protocol::codegen;
-use notcho_protocol::component::IconName;
+use notcho_protocol::component::{Color, IconName};
 use serde_json::Value;
 
 /// Each package that imports generated files, and the files it imports.
@@ -259,6 +259,20 @@ fn icon_name_is_a_union_of_the_curated_names() {
     assert_eq!(
         decl,
         format!("export type IconName = {};", union.join(" | "))
+    );
+}
+
+#[test]
+fn color_name_is_a_union_of_the_colour_names() {
+    let ts = file("ts/protocol.ts");
+    let decl = ts
+        .lines()
+        .find(|line| line.starts_with("export type ColorName = "))
+        .expect("ColorName declared");
+    let union: Vec<String> = Color::NAMES.iter().map(|n| format!("\"{n}\"")).collect();
+    assert_eq!(
+        decl,
+        format!("export type ColorName = {};", union.join(" | "))
     );
 }
 
