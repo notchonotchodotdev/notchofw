@@ -34,7 +34,13 @@ export function InlineAlert({ tone = "info", title, message, action, ...layout }
         {message && <Text value={message} style={t.text.caption.style} color={t.colors.muted} />}
       </Stack>
       {action && (
-        <Button label={action.label} variant="plain" onPress={action.onPress} height={t.size.control.sm} minWidth={t.size.control.sm} />
+        <Button
+          label={action.label}
+          variant="plain"
+          onPress={action.onPress}
+          height={t.size.control.sm}
+          minWidth={t.size.control.sm}
+        />
       )}
     </Stack>
   );

@@ -13,6 +13,12 @@ export interface SpinnerProps extends LayoutProps {
 export function Spinner({ label, size = "md", ...layout }: SpinnerProps): Child {
   const t = useTheme();
   return (
-    <ProgressRing size={t.size.icon[size]} color={t.colors.muted} accessibilityRole="progressbar" accessibilityValue={label} {...layout} />
+    <ProgressRing
+      size={t.size.icon[size]}
+      color={t.colors.muted}
+      accessibilityRole="progressbar"
+      accessibilityValue={label}
+      {...layout}
+    />
   );
 }

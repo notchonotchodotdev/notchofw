@@ -332,7 +332,7 @@ notcho add card --diff      # show how your copy differs from the installed @not
 - A component it uses is copied too, once however many need it, and imported from its copy. Every other import of the package's own files (the theme, `useTheme`, `variants`, the layout props) is rewritten to `@notcho/ui`, so the copy compiles as it is. Import your copy instead of the package's: `import { Section } from "./components/ui/section.tsx"`.
 - Each copy starts with a comment naming the `@notcho/ui` version it came from. Upgrading `@notcho/ui` never changes your copies; `--diff` shows what changed upstream, as a unified diff from your copy to the installed version.
 - A file that is already there stops it, naming the file, and nothing is written; `--overwrite` replaces the files of the components you name. A component they use that you already have is kept, since it may hold your edits; name it to replace it.
-- The copies keep the package's formatting: run your formatter on them (`bunx biome check --write src`).
+- The copies are written as a new project's Biome formats them (120 columns, imports organized), so `bun run lint` passes on them as they are.
 - Without `@notcho/ui` installed it says to run `bun add @notcho/ui`.
 
 ## The registry

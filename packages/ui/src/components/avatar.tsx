@@ -13,7 +13,8 @@ export interface AvatarProps extends LayoutProps {
 /** The first letters of the first and last words, in logical order (so right-to-left names stay right). */
 export function initials(name: string): string {
   const words = name.split(/\s/).filter(Boolean);
-  const first = (word: string | undefined) => (word === undefined ? "" : String.fromCodePoint(word.codePointAt(0) as number));
+  const first = (word: string | undefined) =>
+    word === undefined ? "" : String.fromCodePoint(word.codePointAt(0) as number);
   return (first(words[0]) + (words.length > 1 ? first(words.at(-1)) : "")).toUpperCase();
 }
 

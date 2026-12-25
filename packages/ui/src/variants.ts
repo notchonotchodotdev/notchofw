@@ -26,7 +26,8 @@ export function variants<const B extends object, const V extends VariantMap>(con
     const chosen: Record<string, PropertyKey | undefined> = selection;
     const defaults: Record<string, PropertyKey | undefined> = config.defaults ?? {};
     // With neither a choice nor a default, `values["undefined"]` is undefined, which `Object.assign` skips.
-    for (const [name, values] of Object.entries(config.variants)) Object.assign(props, values[String(chosen[name] ?? defaults[name])]);
+    for (const [name, values] of Object.entries(config.variants))
+      Object.assign(props, values[String(chosen[name] ?? defaults[name])]);
     return props as VariantProps<B, V>;
   };
 }

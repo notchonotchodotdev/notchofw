@@ -14,7 +14,13 @@ export function Section({ title, children, ...layout }: SectionProps): Child {
   const t = useTheme();
   return (
     <Stack spacing={t.space.sm} align="stretch" {...layout}>
-      <Text value={title} style={t.text.label.style} weight={t.text.label.weight} color={t.colors.muted} accessibilityRole="header" />
+      <Text
+        value={title}
+        style={t.text.label.style}
+        weight={t.text.label.weight}
+        color={t.colors.muted}
+        accessibilityRole="header"
+      />
       <Card>{children}</Card>
     </Stack>
   );

@@ -106,6 +106,11 @@ export default definePlugin({ expanded: () => <Text>{String([a, b, c, d])}</Text
     const copies = join(project, "src", "components", "ui");
     for (const name of ["section", "card", "toast", "inline-alert"]) expect(existsSync(join(copies, `${name}.tsx`)), name).toBe(true);
     expect(readFileSync(join(copies, "section.tsx"), "utf8")).toContain('import { useTheme } from "@notcho/ui";');
+    // Every other component too, so the project's lint and type check see them all.
+    const registry = JSON.parse(readFileSync(join(repo, "packages", "ui", "registry.json"), "utf8")) as { components: { name: string }[] };
+    const rest = registry.components.map(({ name }) => name).filter((name) => !["Section", "Card", "Toast", "InlineAlert"].includes(name));
+    const addRest = run("bun", [notcho, "add", ...rest], project);
+    expect(addRest.code, addRest.output).toBe(0);
 
     writeFileSync(
       join(project, "src", "index.tsx"),
@@ -125,9 +130,7 @@ export default definePlugin({
     );
     const build = run("bun", [notcho, "build"], project);
     expect(build.code, build.output).toBe(0);
-    // The copies keep @notcho/ui's formatting; the project's own fixes them, with nothing left to fix by hand.
-    const fix = run("bun", [biome, "check", "--write", "src"], project);
-    expect(fix.code, fix.output).toBe(0);
+    // The copies are written as the project's Biome formats and organizes them.
     const lint = run("bun", [biome, "check", "."], project);
     expect(lint.code, lint.output).toBe(0);
 

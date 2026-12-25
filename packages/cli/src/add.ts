@@ -1,5 +1,6 @@
 import { dirname, join, posix } from "node:path";
 import { parse } from "@babel/parser";
+import type { ImportDeclaration, ImportSpecifier, Node } from "@babel/types";
 import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
 import { unifiedDiff } from "./diff.ts";
@@ -43,7 +44,43 @@ export function eject(source: string, file: string, local: ReadonlySet<string>, 
     const to = local.has(target) ? `./${posix.basename(target)}` : UI;
     text = text.slice(0, from.start as number) + JSON.stringify(to) + text.slice(from.end as number);
   }
-  return `// Copied from ${UI} ${version} by notcho add: it's yours to edit. notcho add --diff shows what changed upstream.\n${text}`;
+  return `// Copied from ${UI} ${version} by notcho add: it's yours to edit. notcho add --diff shows what changed upstream.\n${merged(text)}`;
+}
+
+/**
+ * `text` with each run of adjacent named imports from @notcho/ui merged as the project's `biome check` organizes them:
+ * one type-only import, then one value import, each with its names in Biome's order.
+ */
+function merged(text: string): string {
+  const runs: ImportDeclaration[][] = [];
+  let adjacent = false;
+  for (const node of parse(text, { sourceType: "module", plugins: ["typescript", "jsx"] }).program.body) {
+    const named =
+      node.type === "ImportDeclaration" &&
+      node.source.value === UI &&
+      node.specifiers.length > 0 &&
+      node.specifiers.every((specifier) => specifier.type === "ImportSpecifier");
+    if (named && adjacent) (runs.at(-1) as ImportDeclaration[]).push(node);
+    else if (named) runs.push([node]);
+    adjacent = named;
+  }
+  const slice = (node: Node) => text.slice(node.start as number, node.end as number);
+  const declaration = (kind: string, run: ImportDeclaration[]) => {
+    const names = run
+      .flatMap((node) => node.specifiers as ImportSpecifier[])
+      .sort((a, b) => slice(a.imported).localeCompare(slice(b.imported)))
+      .map(slice);
+    return names.length === 0 ? [] : [`import ${kind}{ ${names.join(", ")} } from "${UI}";`];
+  };
+  for (const run of runs.reverse()) {
+    // shortcut: @notcho/ui is assumed to sort after the run's other package imports, and a long merged import stays on
+    // one line; both hold for @notcho/ui's components (its sources only import @notcho/sdk), not for any source.
+    const types = run.filter((node) => node.importKind === "type");
+    const values = run.filter((node) => !types.includes(node));
+    const imports = [...declaration("type ", types), ...declaration("", values)];
+    text = text.slice(0, (run[0] as Node).start as number) + imports.join("\n") + text.slice((run.at(-1) as Node).end as number);
+  }
+  return text;
 }
 
 /** A name as the user may type it: any case, dashes optional (`inline-alert`, `InlineAlert`). */

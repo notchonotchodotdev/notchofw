@@ -28,7 +28,13 @@ export function Chip({ label, icon, selected = false, onPress, ...layout }: Chip
       {...(onPress ? {} : layout)}
     >
       {icon && <Icon name={icon} size={t.size.icon.sm} color={t.colors.foreground} accessibilityHidden />}
-      <Text value={label} style={t.text.label.style} weight={t.text.label.weight} color={t.colors.foreground} lines={1} />
+      <Text
+        value={label}
+        style={t.text.label.style}
+        weight={t.text.label.weight}
+        color={t.colors.foreground}
+        lines={1}
+      />
     </Stack>
   );
   if (!onPress) return chip;

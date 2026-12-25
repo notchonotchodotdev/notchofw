@@ -16,7 +16,14 @@ export interface SegmentedControlProps extends LayoutProps {
 export function SegmentedControl({ options, value, onChange, ...layout }: SegmentedControlProps): Child {
   const t = useTheme();
   return (
-    <Stack direction="row" spacing={t.space.xs} padding={t.space.xs} radius={t.radius.md} background={t.colors.surfaceRaised} {...layout}>
+    <Stack
+      direction="row"
+      spacing={t.space.xs}
+      padding={t.space.xs}
+      radius={t.radius.md}
+      background={t.colors.surfaceRaised}
+      {...layout}
+    >
       {options.map((option, i) => {
         const selected = option.value === value;
         return (

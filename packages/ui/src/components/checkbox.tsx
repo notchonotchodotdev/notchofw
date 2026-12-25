@@ -23,7 +23,13 @@ export function Checkbox({ label, checked, onChange, disabled = false, ...layout
       accessibilityState={{ checked }}
       {...layout}
     >
-      <Stack direction="row" spacing={t.space.md} align="center" height={t.size.control.sm} minWidth={t.size.control.sm}>
+      <Stack
+        direction="row"
+        spacing={t.space.md}
+        align="center"
+        height={t.size.control.sm}
+        minWidth={t.size.control.sm}
+      >
         <Stack
           width={t.size.icon.md}
           height={t.size.icon.md}

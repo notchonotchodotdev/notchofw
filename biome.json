@@ -3,6 +3,7 @@
   "vcs": { "enabled": true, "clientKind": "git", "useIgnoreFile": true },
   "files": { "includes": ["**", "!**/generated"] },
   "formatter": { "indentStyle": "space", "indentWidth": 2, "lineWidth": 140 },
+  "overrides": [{ "includes": ["packages/ui/src/**"], "formatter": { "lineWidth": 120 } }],
   "linter": {
     "rules": {
       "preset": "recommended",

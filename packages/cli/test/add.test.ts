@@ -225,6 +225,78 @@ describe("eject", () => {
     ]);
   });
 
+  it("merges the imports it points at @notcho/ui, as the project's Biome organizes them", () => {
+    const source = [
+      'import { Stack } from "@notcho/sdk";',
+      'import { variants } from "../variants.ts";',
+      'import { type Theme, useTheme as theme } from "../provider.tsx";',
+      'import { Layout } from "../layout.ts";',
+      'import { Card } from "./card.tsx";',
+      "",
+    ].join("\n");
+    expect(eject(source, "src/components/section.tsx", local, "1.0.0").split("\n").slice(1)).toEqual([
+      'import { Stack } from "@notcho/sdk";',
+      'import { Layout, type Theme, useTheme as theme, variants } from "@notcho/ui";',
+      'import { Card } from "./card.tsx";',
+      "",
+    ]);
+  });
+
+  it("merges type-only imports with each other, before the value imports, never with them", () => {
+    const source = [
+      'import { e } from "../e.ts";',
+      'import type { B } from "../b.ts";',
+      'import type { A } from "../a.ts";',
+      'import { c } from "../c.ts";',
+      'import type { D } from "../d.ts";',
+      "",
+    ].join("\n");
+    expect(eject(source, "src/components/section.tsx", local, "1.0.0").split("\n").slice(1)).toEqual([
+      'import type { A, B, D } from "@notcho/ui";',
+      'import { c, e } from "@notcho/ui";',
+      "",
+    ]);
+  });
+
+  it("puts a lone type-only import before a lone value import", () => {
+    const source = 'import { c } from "../c.ts";\nimport type { D } from "../d.ts";\n';
+    expect(eject(source, "src/components/section.tsx", local, "1.0.0").split("\n").slice(1)).toEqual([
+      'import type { D } from "@notcho/ui";',
+      'import { c } from "@notcho/ui";',
+      "",
+    ]);
+  });
+
+  it("merges each run of imports in a file", () => {
+    const source =
+      'import { b } from "../b.ts";\nimport { a } from "../a.ts";\nconst x = 1;\nimport { d } from "../d.ts";\nimport { c } from "../c.ts";\n';
+    expect(eject(source, "src/components/section.tsx", local, "1.0.0").split("\n").slice(1)).toEqual([
+      'import { a, b } from "@notcho/ui";',
+      "const x = 1;",
+      'import { c, d } from "@notcho/ui";',
+      "",
+    ]);
+  });
+
+  it("merges only adjacent named imports: not across other code, nor side-effect, default or namespace imports, nor exports", () => {
+    const source = [
+      'import { a } from "../a.ts";',
+      "const x = 1;",
+      'import { b } from "../b.ts";',
+      'import "../side.ts";',
+      'import { c } from "../c.ts";',
+      'import * as d from "../d.ts";',
+      'import e from "../e.ts";',
+      'export { f } from "../f.ts";',
+      'import { g } from "../g.ts";',
+      'import h, { i } from "../h.ts";',
+      "",
+    ].join("\n");
+    expect(eject(source, "src/components/section.tsx", local, "1.0.0").split("\n").slice(1)).toEqual(
+      source.replaceAll(/"\.\.\/\w+\.ts"/g, '"@notcho/ui"').split("\n"),
+    );
+  });
+
   it("resolves a copied component's path from a nested file with forward slashes on every OS", () => {
     const nested = 'import { Card } from "../card.tsx";\n';
     expect(eject(nested, "src/components/inner/chip.tsx", local, "1.0.0")).toContain('import { Card } from "./card.tsx";');

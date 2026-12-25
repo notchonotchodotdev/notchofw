@@ -25,7 +25,9 @@ export function RadioGroup({ value, onChange, children, ...layout }: RadioGroupP
   return (
     <Group.Provider value={{ value, onChange }}>
       <Stack spacing={t.space.xs} {...layout}>
-        {items.map((item) => (isRadio(item) ? <Position.Provider value={`${++index} of ${count}`}>{item}</Position.Provider> : item))}
+        {items.map((item) =>
+          isRadio(item) ? <Position.Provider value={`${++index} of ${count}`}>{item}</Position.Provider> : item,
+        )}
       </Stack>
     </Group.Provider>
   );
@@ -57,7 +59,13 @@ export function Radio({ value, label, disabled = false, ...layout }: RadioProps)
       {...(position && { accessibilityValue: position })}
       {...layout}
     >
-      <Stack direction="row" spacing={t.space.md} align="center" height={t.size.control.sm} minWidth={t.size.control.sm}>
+      <Stack
+        direction="row"
+        spacing={t.space.md}
+        align="center"
+        height={t.size.control.sm}
+        minWidth={t.size.control.sm}
+      >
         <Icon
           name={selected ? "circle-filled" : "circle"}
           size={t.size.icon.md}

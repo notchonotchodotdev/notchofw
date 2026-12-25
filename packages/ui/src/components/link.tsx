@@ -22,7 +22,8 @@ export interface LinkProps extends LayoutProps {
  */
 export function Link({ href, label, onError = ignore, ...layout }: LinkProps): Child {
   const t = useTheme();
-  if (!/^(https:\/\/|mailto:)/.test(href)) throw new TypeError(`Link takes an https:// or mailto: URL, not ${JSON.stringify(href)}.`);
+  if (!/^(https:\/\/|mailto:)/.test(href))
+    throw new TypeError(`Link takes an https:// or mailto: URL, not ${JSON.stringify(href)}.`);
   return (
     <Pressable onPress={() => openUrl(href).catch(onError)} accessibilityRole="link" {...layout}>
       <Stack height={t.size.control.sm} minWidth={t.size.control.sm} justify="center">

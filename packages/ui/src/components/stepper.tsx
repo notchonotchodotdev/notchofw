@@ -16,7 +16,15 @@ export interface StepperProps extends LayoutProps {
 }
 
 /** A value with buttons that step it down and up, each disabled at its end (expanded slot only). */
-export function Stepper({ label, value, onChange, min = -Infinity, max = Infinity, step = 1, ...layout }: StepperProps): Child {
+export function Stepper({
+  label,
+  value,
+  onChange,
+  min = -Infinity,
+  max = Infinity,
+  step = 1,
+  ...layout
+}: StepperProps): Child {
   const t = useTheme();
   // shortcut: reads decimals from the plain notation, so a step written with an exponent (1e-7) rounds to whole numbers.
   const decimals = String(step).split(".")[1]?.length ?? 0;
@@ -37,7 +45,12 @@ export function Stepper({ label, value, onChange, min = -Infinity, max = Infinit
         justify="center"
         background={t.colors.surfaceRaised}
       >
-        <Icon name={icon} size={t.size.icon.sm} color={disabled ? t.colors.subtle : t.colors.foreground} accessibilityHidden />
+        <Icon
+          name={icon}
+          size={t.size.icon.sm}
+          color={disabled ? t.colors.subtle : t.colors.foreground}
+          accessibilityHidden
+        />
       </Stack>
     </Pressable>
   );
@@ -45,7 +58,13 @@ export function Stepper({ label, value, onChange, min = -Infinity, max = Infinit
     <Stack direction="row" spacing={t.space.md} align="center" {...layout}>
       <Text value={label} style={t.text.body.style} weight={t.text.body.weight} color={t.colors.foreground} lines={1} />
       {button("minus", "Decrease", value <= min, value - step)}
-      <Text value={shown} style={t.text.body.style} weight={t.text.label.weight} color={t.colors.foreground} tabularDigits />
+      <Text
+        value={shown}
+        style={t.text.body.style}
+        weight={t.text.label.weight}
+        color={t.colors.foreground}
+        tabularDigits
+      />
       {button("plus", "Increase", value >= max, value + step)}
     </Stack>
   );
