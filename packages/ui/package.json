@@ -1,0 +1,23 @@
+{
+  "name": "@notcho/ui",
+  "version": "0.0.0",
+  "private": true,
+  "license": "MIT OR Apache-2.0",
+  "type": "module",
+  "description": "Themed notcho components built from the SDK's primitives, as source you can copy with notcho add",
+  "sideEffects": false,
+  "files": [
+    "src",
+    "registry.json"
+  ],
+  "exports": {
+    ".": "./src/index.ts",
+    "./registry.json": "./registry.json"
+  },
+  "peerDependencies": {
+    "@notcho/sdk": "workspace:*"
+  },
+  "devDependencies": {
+    "@notcho/sdk": "workspace:*"
+  }
+}

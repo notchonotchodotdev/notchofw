@@ -90,6 +90,16 @@
         "@notcho/sdk": "workspace:*",
       },
     },
+    "packages/ui": {
+      "name": "@notcho/ui",
+      "version": "0.0.0",
+      "devDependencies": {
+        "@notcho/sdk": "workspace:*",
+      },
+      "peerDependencies": {
+        "@notcho/sdk": "workspace:*",
+      },
+    },
     "packaging/npm/darwin-arm64": {
       "name": "@notcho/cli-darwin-arm64",
       "version": "0.0.0",
@@ -295,6 +305,8 @@
     "@notcho/simulator": ["@notcho/simulator@workspace:apps/simulator"],
 
     "@notcho/test": ["@notcho/test@workspace:packages/testing"],
+
+    "@notcho/ui": ["@notcho/ui@workspace:packages/ui"],
 
     "@notcho/website": ["@notcho/website@workspace:website"],
 

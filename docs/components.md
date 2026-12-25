@@ -1,6 +1,6 @@
 # Components
 
-A plugin draws with 16 built-in components. Import them from `@notcho/sdk` and use them in JSX. The host draws each one with native controls. The design is in the [specification](../spec.md), §10.4–§10.6.
+A plugin draws with 16 built-in components. Import them from `@notcho/sdk` and use them in JSX. The host draws each one with native controls. The design is in the [specification](../spec.md), §10.4–§10.6. To theme components built from these, see the [UI kit](ui.md).
 
 Every prop is optional unless it says **required**. Defaults are listed. Units are points.
 
