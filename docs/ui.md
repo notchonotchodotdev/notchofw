@@ -4,6 +4,17 @@
 
 The kit's components are below. Each reads the theme, sets the accessibility role and state it needs, and hides its decorative parts from VoiceOver. [`notcho add`](#own-a-component) copies one into your project so you can edit it. Every component also takes the [layout props](components.md#layout) `padding`, `width`, `height`, `minWidth`, `maxWidth` and `grow`, which go to its outermost node, so `<Card grow={1}>` fills the rest of its stack.
 
+## The gallery
+
+[`examples/gallery`](../examples/gallery) shows every built-in component and every kit component, in each variant and slot, in the dark theme and a custom one. Open it in the simulator:
+
+```bash
+cd examples/gallery
+bun run dev
+```
+
+Click the notch. The panel has a page per group (Layout, Content, Controls, Display, Feedback, Selection), and **Dark** and **Custom** at the top switch the theme live. Turn on right-to-left in the simulator's controls to see it mirrored, and pick a display preset to see the compact slots at that notch. A few of its trees are in the render corpus, so the simulator's and macOS's snapshot tests draw them too.
+
 ## Theming
 
 A theme is a set of tokens:

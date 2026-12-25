@@ -1,0 +1,12 @@
+{
+  "$schema": "https://notchonotcho.dev/schema/manifest-v1.json",
+  "schemaVersion": 1,
+  "id": "dev.notcho.examples.gallery",
+  "name": "Gallery",
+  "version": "1.0.0",
+  "description": "Every built-in component and @notcho/ui component, in each variant and slot, in the dark theme and a custom one",
+  "category": "widget",
+  "presentation": "persistent",
+  "engines": { "notcho": "^1.0.0" },
+  "permissions": ["openUrl"]
+}

@@ -21,6 +21,7 @@
     "apps/**/*",
     "examples/*.ts",
     "examples/*/test/**/*.ts",
+    "examples/*/test/**/*.tsx",
     "website/**/*.ts",
     "website/.vitepress/**/*.ts",
     "vitest*.config.ts",

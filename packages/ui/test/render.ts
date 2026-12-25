@@ -43,6 +43,9 @@ export function render(ui: () => Child) {
     unmount: () => root.unmount(),
     /** Calls `node`'s `onPress`, as a click does. */
     press: (node: Node | undefined) => (handlers.get(node?.handlers?.onPress as string) as () => unknown)(),
+    /** Calls `node`'s `handler` with `value`, as the host does for an event. */
+    fire: (node: Node, handler: string, value?: unknown) =>
+      (handlers.get(node.handlers?.[handler] as string) as (v?: unknown) => unknown)(value),
   };
 }
 
