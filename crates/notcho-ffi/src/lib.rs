@@ -265,16 +265,20 @@ impl Core {
         })
     }
 
-    /// Installs the `.notchoplugin` at `path`, which the app bundles, without asking, the first
-    /// time the app offers its version, and updates one installed from an earlier version; one the
-    /// user uninstalled is never installed again (spec §15.6). A package the core can't install is
-    /// logged. The file is read here, as `install` reads it.
+    /// Offers the `.notchoplugin` at `path`, which the app bundles, the first time the app offers
+    /// its version: the user is asked for its permissions as for `install`, and an earlier version
+    /// installed is updated; one the user declined or uninstalled is never offered again (spec
+    /// §15.6). A package the core can't install is logged. The file is read here, as `install`
+    /// reads it.
     pub fn install_bundled(&self, path: String) -> Result<(), CoreError> {
         let package = read_package_file(&path).map_err(|message| CoreError::InvalidCommand {
             message: format!("{path}: {message}"),
         })?;
         let offered = Arc::clone(&self.3);
-        self.command(move |driver, timers| driver.install_bundled(&package, &*offered, timers))
+        self.command(move |driver, timers| {
+            driver.install_bundled(&package, offered, timers);
+            Vec::new()
+        })
     }
 
     /// Uninstalls `plugin`: it stops, then its folder is deleted (spec §12.4).

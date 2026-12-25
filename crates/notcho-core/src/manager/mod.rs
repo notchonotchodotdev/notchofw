@@ -251,23 +251,6 @@ impl Manager {
         Ok(())
     }
 
-    /// Installs the package in `file` without asking, as [`Installer::approve`] answers, and
-    /// completes it as [`Self::decide`] does: for the plugins the app bundles (spec §15.6).
-    pub fn install_bundled(
-        &mut self,
-        file: &mut dyn Read,
-        permissions: &mut Permissions,
-        now: Duration,
-        timers: &dyn Scheduler,
-    ) -> Result<(Installed, Vec<Effect>), ManagerError> {
-        let uninstaller = &self.uninstaller;
-        let uninstalling = |plugin: &str| uninstaller.is_uninstalling(plugin);
-        let decision = self
-            .installer
-            .approve(file, permissions, &uninstalling, now)?;
-        self.decide(decision, permissions, now, timers)
-    }
-
     /// The version of `plugin`'s installed code, if it is installed and can be read.
     pub fn installed_version(&self, plugin: &str) -> Option<&Version> {
         self.installed.get(plugin).map(Manifest::version)
@@ -374,17 +357,18 @@ impl Manager {
         Ok((installed, effects))
     }
 
-    /// Cancels the install whose prompt the user declined (see [`Installer::decline`]).
+    /// Cancels the install whose prompt the user declined, and returns its plugin id (see
+    /// [`Installer::decline`]).
     pub fn decline(
         &mut self,
         request_id: RequestId,
         now: Duration,
         timers: &dyn Scheduler,
-    ) -> Result<(), InstallError> {
-        self.installer.decline(request_id, now)?;
+    ) -> Result<String, InstallError> {
+        let plugin = self.installer.decline(request_id, now)?;
         // Declining asks the next install of the same plugin that waited, if any.
         self.arm_prompt_timer(now, timers);
-        Ok(())
+        Ok(plugin)
     }
 
     /// Replaces what the user granted `plugin`: stored for an installed one, kept in memory for

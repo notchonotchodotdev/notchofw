@@ -59,6 +59,8 @@ pub struct Driver {
     calls: Vec<HostCall>,
     /// The animations the machines presented during the current input, by display.
     presented: Vec<(DisplayId, Animation)>,
+    /// Bundled plugins asking for their permissions: the version offered and where to remember it.
+    offering: HashMap<String, (Version, Arc<dyn KvStore>)>,
 }
 
 impl Driver {
@@ -106,6 +108,7 @@ impl Driver {
             uninstalling: HashSet::new(),
             calls: Vec::new(),
             presented: Vec::new(),
+            offering: HashMap::new(),
         };
         // No notch until the host lists its displays: alerts wait for one.
         driver.show();
@@ -173,14 +176,18 @@ impl Driver {
                 let now = self.clock.monotonic();
                 let permissions = &mut self.permissions;
                 match self.manager.decide(decision, permissions, now, timers) {
-                    Ok((_, effects)) => return effects,
+                    Ok((installed, effects)) => {
+                        self.answered(&installed.plugin);
+                        return effects;
+                    }
                     Err(e) => log(&*self.logger, None, &format!("install not completed: {e}")),
                 }
             }
             HostEvent::PermissionCancelled { request_id } => {
                 let now = self.clock.monotonic();
-                if let Err(e) = self.manager.decline(request_id, now, timers) {
-                    log(&*self.logger, None, &format!("install not cancelled: {e}"));
+                match self.manager.decline(request_id, now, timers) {
+                    Ok(plugin) => self.answered(&plugin),
+                    Err(e) => log(&*self.logger, None, &format!("install not cancelled: {e}")),
                 }
             }
             HostEvent::AppearanceChanged(appearance) => {
@@ -342,62 +349,70 @@ impl Driver {
         self.manager.install(file, &self.permissions, now, timers)
     }
 
-    /// Installs a plugin the app bundles (spec §15.6), granting it what it asks for (an update keeps
-    /// the grants it still asks for), the first time `offered` hasn't seen its version, as
-    /// [`bundled::wanted`] decides, then remembers the version in `offered`. A package or a store
-    /// that can't be read, or an install that fails, is logged, and offered again next time.
+    /// Offers a plugin the app bundles (spec §15.6) the first time `offered` hasn't seen its
+    /// version, as [`bundled::wanted`] decides: the user is asked for its permissions as for any
+    /// install, and the version is remembered in `offered` once they answer, so one declined isn't
+    /// offered again, while one left unanswered is. A package or a store that can't be read, or an
+    /// install refused, is logged, and offered again next time.
     pub fn install_bundled(
         &mut self,
         package: &[u8],
-        offered: &dyn KvStore,
+        offered: Arc<dyn KvStore>,
         timers: &dyn Scheduler,
-    ) -> Vec<HostCall> {
-        self.offer_bundled(package, offered, timers)
-            .unwrap_or_else(|e| {
-                log(
-                    &*self.logger,
-                    None,
-                    &format!("bundled plugin not installed: {e}"),
-                );
-                Vec::new()
-            })
+    ) {
+        if let Err(e) = self.offer_bundled(package, offered, timers) {
+            let message = format!("bundled plugin not installed: {e}");
+            log(&*self.logger, None, &message);
+        }
     }
 
     fn offer_bundled(
         &mut self,
         package: &[u8],
-        offered: &dyn KvStore,
+        offered: Arc<dyn KvStore>,
         timers: &dyn Scheduler,
-    ) -> Result<Vec<HostCall>, String> {
+    ) -> Result<(), String> {
         let read = read_package_file(&mut &*package).map_err(|e| e.to_string())?;
         let (manifest, _) = Manifest::parse(&read.manifest).map_err(|e| e.to_string())?;
         let (plugin, version) = (manifest.id(), manifest.version());
-        let mut entries = offered.load().map_err(|e| e.to_string())?;
+        let entries = offered.load().map_err(|e| e.to_string())?;
         let last = entries
             .get(plugin)
             .and_then(Json::as_str)
             .and_then(|last| Version::parse(last).ok());
         if !bundled::is_new(version, last.as_ref()) {
-            return Ok(Vec::new());
+            return Ok(());
         }
         let installed = self.manager.installed_version(plugin);
-        let calls = if bundled::wanted(last.as_ref(), installed, version) {
-            let now = self.clock.monotonic();
-            let permissions = &mut self.permissions;
-            let (_, effects) = self
-                .manager
-                .install_bundled(&mut &*package, permissions, now, timers)
+        if bundled::wanted(last.as_ref(), installed, version) {
+            self.install(&mut &*package, timers)
                 .map_err(|e| e.to_string())?;
-            self.carry_out(effects, timers)
+            let asked = (version.clone(), offered);
+            self.offering.insert(plugin.to_owned(), asked);
         } else {
-            Vec::new()
-        };
-        entries.insert(plugin.to_owned(), json!(version.to_string()));
-        if let Err(e) = offered.flush(&entries) {
+            self.remember(plugin, version, &*offered);
+        }
+        Ok(())
+    }
+
+    /// The user answered an install prompt for `plugin`: a bundled version offered is remembered.
+    // Keyed by plugin: an install of the same plugin the user opened meanwhile answers it too.
+    fn answered(&mut self, plugin: &str) {
+        if let Some((version, offered)) = self.offering.remove(plugin) {
+            self.remember(plugin, &version, &*offered);
+        }
+    }
+
+    /// Records `version` of the bundled `plugin` as offered; a store that fails is logged.
+    fn remember(&self, plugin: &str, version: &Version, offered: &dyn KvStore) {
+        let remembered = offered.load().and_then(|mut entries| {
+            entries.insert(plugin.to_owned(), json!(version.to_string()));
+            offered.flush(&entries)
+        });
+        if let Err(e) = remembered {
             let message = format!("bundled {plugin} {version} not remembered: {e}");
             log(&*self.logger, Some(plugin), &message);
         }
-        Ok(calls)
     }
 
     /// Enables `plugin` and starts it, or re-enables it after crashes; see [`Manager::enable`].

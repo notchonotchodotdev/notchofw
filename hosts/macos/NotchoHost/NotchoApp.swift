@@ -107,8 +107,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             settings: SettingsPort(log: log, applier: settings),
             plugins: PluginsPort(log: log, model: plugins))
         link.connect(core)
-        makeShell(core: core, data: data, settings: settings, plugins: plugins, hotkeys: hotkeys)
-        installBundled(core, log: log)
+        // The bundled plugins are offered once the user is onboarded: their prompt follows the onboarding.
+        makeShell(core: core, data: data, settings: settings, plugins: plugins, hotkeys: hotkeys) { [weak self] in
+            self?.installBundled(core, log: log)
+        }
         observeAppearance { link.send($0) }
         let system = SystemMonitor(readings: SystemReader(), ownPID: getpid()) { link.send($0) }
         observeSystem(system, panels: panels, mouse: mouse)
@@ -121,7 +123,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// The menu bar item, the Settings window and the developer connection, whose `developer.json`
     /// goes in `data`, the Application Support folder (spec §13.4); a command the core refuses is
     /// told to the user.
-    private func makeShell(core: Core, data: String, settings: HostSettingsApplier, plugins: PluginsSettingsModel, hotkeys: Hotkeys) {
+    private func makeShell(
+        core: Core, data: String, settings: HostSettingsApplier, plugins: PluginsSettingsModel, hotkeys: Hotkeys,
+        onboarded: @escaping @MainActor () -> Void
+    ) {
         let failed: @MainActor (any Error) -> Void = { [notices] error in
             notices.post(NoticeText(level: .error, plugin: nil, message: userMessage(error)))
         }
@@ -146,7 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             open: { [packages] in packages.open($0) },
             openSettings: { window.show() }, plugins: plugins)
         let welcome = OnboardingWindow()
-        let onboarding = Onboarding(show: { [weak self] in welcome.show { self?.onboarding?.gotIt() } }, run: run)
+        let onboarding = Onboarding(show: { [weak self] in welcome.show { self?.onboarding?.gotIt() } }, run: run, done: onboarded)
         self.onboarding = onboarding
         settings.reported = { [weak menu] in
             menu?.settings = $0
@@ -158,8 +163,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         packages.install = { try core.install(path: $0) }
     }
 
-    /// Hands the core the Focus the app bundles (spec §15.6), which installs it unless the user had
-    /// it before; a package that is missing or can't be read is logged, and the app goes on without it.
+    /// Hands the core the Focus the app bundles (spec §15.6), which asks the user to install it unless
+    /// they had it before; a package that is missing or can't be read is logged, and the app goes on
+    /// without it.
     private func installBundled(_ core: Core, log: SystemLog) {
         // not localized: a resource name
         guard let focus = Bundle.main.url(forResource: "focus", withExtension: "notchoplugin", subdirectory: "Plugins") else {

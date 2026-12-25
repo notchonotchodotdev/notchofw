@@ -31,7 +31,7 @@ use notcho_protocol::event::{
 };
 use notcho_protocol::frame::{Animation, Spring, StateFrame, VisiblePlugins};
 use notcho_protocol::geometry::{DisplayId, DisplayInfo, Rect};
-use notcho_protocol::permission::{Permission, PermissionDecision};
+use notcho_protocol::permission::{Permission, PermissionDecision, PermissionRequest};
 use notcho_protocol::state::{NotchState, OpenedBy, PublicState};
 use serde_json::{Value as Json, json};
 use zip::ZipWriter;
@@ -1501,11 +1501,16 @@ fn a_dev_load_side_loads_then_reloads_and_refuses_what_a_package_cant_hold() {
 
 // ---- Bundled plugins (spec §15.6) --------------------------------------------------------------
 
-/// A bundled `A` of `version` that asks for `storage`.
-fn bundled(version: &str) -> Vec<u8> {
-    let mut manifest = manifest(A, "widget", "on-demand", &["storage"]);
+/// A bundled `A` of `version` that asks for `permissions`.
+fn bundled_asking(version: &str, permissions: &[&str]) -> Vec<u8> {
+    let mut manifest = manifest(A, "widget", "on-demand", permissions);
     manifest["version"] = json!(version);
     zip(&manifest)
+}
+
+/// A bundled `A` of `version` that asks for `storage`.
+fn bundled(version: &str) -> Vec<u8> {
+    bundled_asking(version, &["storage"])
 }
 
 /// A store that fails to load or to flush.
@@ -1528,11 +1533,41 @@ impl KvStore for BrokenStore {
 }
 
 impl Rig {
-    fn install_bundled(&mut self, package: &[u8], offered: &dyn KvStore) -> Vec<HostCall> {
+    fn install_bundled(&mut self, package: &[u8], offered: &Arc<dyn KvStore>) -> Vec<HostCall> {
         let timers = Arc::clone(&self.timers);
-        let mut calls = self.driver.install_bundled(package, offered, &*timers);
+        self.driver
+            .install_bundled(package, Arc::clone(offered), &*timers);
+        self.pump()
+    }
+
+    /// Every install prompt raised so far.
+    fn prompts(&self) -> Vec<PermissionRequest> {
+        let calls = self.host.calls().into_iter();
+        calls
+            .filter_map(|c| match c {
+                HostCall::Prompt(request) => Some(request),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Answers the last prompt with `granted`.
+    fn approve(&mut self, granted: &[Permission]) -> Vec<HostCall> {
+        let request_id = self.prompts().last().expect("a prompt").id;
+        let granted = granted.to_vec();
+        let decision = PermissionDecision {
+            request_id,
+            granted,
+        };
+        let mut calls = self.send(HostEvent::PermissionDecision(decision));
         calls.extend(self.pump());
         calls
+    }
+
+    /// Cancels the last prompt.
+    fn decline(&mut self) -> Vec<HostCall> {
+        let request_id = self.prompts().last().expect("a prompt").id;
+        self.send(HostEvent::PermissionCancelled { request_id })
     }
 
     /// `(id, version, enabled, granted)` of each installed plugin.
@@ -1559,22 +1594,36 @@ fn installed_a(
     vec![(A.to_owned(), version.to_owned(), true, granted.to_vec())]
 }
 
+fn memory_store() -> Arc<dyn KvStore> {
+    Arc::new(MemoryKvStore::default())
+}
+
 #[test]
-fn a_bundled_plugin_is_installed_enabled_and_granted_what_it_asks_for_without_a_prompt() {
+fn a_bundled_plugin_asks_for_its_permissions_like_any_other_with_none_ticked() {
     let mut rig = rig(&[], &[]);
-    let offered = MemoryKvStore::default();
+    let offered = memory_store();
     rig.install_bundled(&bundled("1.0.0"), &offered);
+    let prompts = rig.prompts();
+    assert_eq!(prompts.len(), 1);
+    assert_eq!(prompts[0].plugin, A);
+    assert_eq!(prompts[0].permissions, [Permission::Storage]);
+    assert!(prompts[0].preselected.is_empty(), "nothing pre-ticked");
+    assert!(prompts[0].replaces.is_none());
+    assert!(rig.installed().is_empty(), "nothing before the answer");
+    assert!(offered.load().unwrap().is_empty(), "not remembered yet");
+}
+
+#[test]
+fn an_approved_bundled_plugin_is_installed_enabled_with_the_grants_chosen_and_remembered() {
+    let mut rig = rig(&[], &[]);
+    let offered = memory_store();
+    rig.install_bundled(&bundled_asking("1.0.0", &["storage", "openUrl"]), &offered);
+    rig.approve(&[Permission::Storage]);
     assert_eq!(
         rig.installed(),
         installed_a("1.0.0", &[Permission::Storage])
     );
     assert!(rig.driver.stage().registry().plugin(A).is_some(), "started");
-    let prompted = rig.host.calls().into_iter();
-    assert!(
-        !prompted
-            .into_iter()
-            .any(|c| matches!(c, HostCall::Prompt(_)))
-    );
     assert_eq!(
         offered.load().unwrap(),
         Entries::from([(A.to_owned(), json!("1.0.0"))])
@@ -1584,10 +1633,12 @@ fn a_bundled_plugin_is_installed_enabled_and_granted_what_it_asks_for_without_a_
 #[test]
 fn the_same_bundled_version_again_changes_nothing() {
     let mut rig = rig(&[], &[]);
-    let offered = MemoryKvStore::default();
+    let offered = memory_store();
     rig.install_bundled(&bundled("1.0.0"), &offered);
+    rig.approve(&[Permission::Storage]);
     let jobs = rig.jobs();
     rig.install_bundled(&bundled("1.0.0"), &offered);
+    assert_eq!(rig.prompts().len(), 1, "not asked again");
     assert_eq!(rig.jobs(), jobs, "not restarted");
     assert_eq!(
         rig.installed(),
@@ -1596,10 +1647,41 @@ fn the_same_bundled_version_again_changes_nothing() {
 }
 
 #[test]
+fn a_declined_bundled_plugin_is_never_offered_again_as_after_an_uninstall() {
+    let mut rig = rig(&[], &[]);
+    let offered = memory_store();
+    rig.install_bundled(&bundled("1.0.0"), &offered);
+    rig.decline();
+    assert!(rig.installed().is_empty());
+    assert_eq!(offered.load().unwrap()[A], json!("1.0.0"), "remembered");
+    rig.install_bundled(&bundled("1.0.0"), &offered);
+    rig.install_bundled(&bundled("1.1.0"), &offered);
+    assert_eq!(
+        rig.prompts().len(),
+        1,
+        "not on the next launch nor an update"
+    );
+    assert_eq!(offered.load().unwrap()[A], json!("1.1.0"));
+}
+
+#[test]
+fn a_bundled_prompt_left_unanswered_is_offered_again_at_the_next_launch() {
+    let mut rig = rig(&[], &[]);
+    let offered = memory_store();
+    rig.install_bundled(&bundled("1.0.0"), &offered);
+    rig.advance(PROMPT_TIMEOUT);
+    assert!(rig.installed().is_empty());
+    assert!(offered.load().unwrap().is_empty(), "not an answer");
+    rig.install_bundled(&bundled("1.0.0"), &offered);
+    assert_eq!(rig.prompts().len(), 2, "asked again");
+}
+
+#[test]
 fn a_bundled_plugin_the_user_uninstalled_is_never_installed_again() {
     let mut rig = rig(&[], &[]);
-    let offered = MemoryKvStore::default();
+    let offered = memory_store();
     rig.install_bundled(&bundled("1.0.0"), &offered);
+    rig.approve(&[Permission::Storage]);
     let timers = Arc::clone(&rig.timers);
     rig.driver.uninstall(A, &*timers).unwrap();
     rig.pump();
@@ -1611,26 +1693,39 @@ fn a_bundled_plugin_the_user_uninstalled_is_never_installed_again() {
         rig.installed().is_empty(),
         "not on the next launch nor an update"
     );
+    assert_eq!(rig.prompts().len(), 1);
     assert_eq!(offered.load().unwrap()[A], json!("1.1.0"));
 }
 
 #[test]
-fn a_newer_bundled_version_updates_one_installed_keeping_the_grants_the_user_left() {
+fn a_newer_bundled_version_asks_to_update_with_only_the_earlier_grants_ticked() {
     let mut rig = rig(&[], &[]);
-    let offered = MemoryKvStore::default();
+    let offered = memory_store();
     rig.install_bundled(&bundled("1.0.0"), &offered);
-    rig.install_bundled(&bundled("1.1.0"), &offered);
+    rig.approve(&[Permission::Storage]);
+    rig.install_bundled(&bundled_asking("1.1.0", &["storage", "openUrl"]), &offered);
+    let update = rig.prompts().pop().unwrap();
+    assert_eq!(update.replaces.map(|r| r.version), Some("1.0.0".to_owned()));
+    assert_eq!(
+        update.preselected,
+        [Permission::Storage],
+        "openUrl unticked"
+    );
+    rig.approve(&[Permission::Storage, Permission::OpenUrl]);
     assert_eq!(
         rig.installed(),
-        installed_a("1.1.0", &[Permission::Storage])
+        installed_a("1.1.0", &[Permission::Storage, Permission::OpenUrl])
     );
     rig.set_grants(A, &[]);
     rig.install_bundled(&bundled("1.2.0"), &offered);
-    assert_eq!(
-        rig.installed(),
-        installed_a("1.2.0", &[]),
-        "a revoked grant stays revoked"
+    let update = rig.prompts().pop().unwrap();
+    assert!(
+        update.preselected.is_empty(),
+        "a revoked grant isn't ticked"
     );
+    rig.decline();
+    assert_eq!(rig.installed(), installed_a("1.1.0", &[]), "kept as it was");
+    assert_eq!(offered.load().unwrap()[A], json!("1.2.0"));
 }
 
 #[test]
@@ -1638,8 +1733,9 @@ fn a_newer_version_the_user_installed_is_not_downgraded() {
     let mut newer = manifest(A, "widget", "on-demand", &["storage"]);
     newer["version"] = json!("2.0.0");
     let mut rig = rig(&[(newer, true, &["storage"])], &[]);
-    let offered = MemoryKvStore::default();
+    let offered = memory_store();
     rig.install_bundled(&bundled("1.0.0"), &offered);
+    assert!(rig.prompts().is_empty());
     assert_eq!(
         rig.installed(),
         installed_a("2.0.0", &[Permission::Storage])
@@ -1650,9 +1746,9 @@ fn a_newer_version_the_user_installed_is_not_downgraded() {
 #[test]
 fn a_corrupt_bundled_package_is_logged_and_installs_nothing() {
     let mut rig = rig(&[], &[]);
-    let offered = MemoryKvStore::default();
-    assert!(rig.install_bundled(b"not a zip", &offered).is_empty());
-    assert!(rig.installed().is_empty());
+    let offered = memory_store();
+    rig.install_bundled(b"not a zip", &offered);
+    assert!(rig.prompts().is_empty());
     assert!(offered.load().unwrap().is_empty());
     let errors = rig.errors();
     assert!(
@@ -1668,9 +1764,9 @@ fn a_bundled_install_that_fails_is_logged_and_offered_again_next_time() {
     let mut rig = rig(&[], &[]);
     let mut manifest = manifest(A, "widget", "on-demand", &[]);
     manifest["engines"] = json!({ "notcho": "^2.0.0" });
-    let offered = MemoryKvStore::default();
+    let offered = memory_store();
     rig.install_bundled(&zip(&manifest), &offered);
-    assert!(rig.installed().is_empty());
+    assert!(rig.prompts().is_empty());
     assert!(offered.load().unwrap().is_empty(), "not remembered");
     let errors = rig.errors();
     assert!(
@@ -1680,16 +1776,19 @@ fn a_bundled_install_that_fails_is_logged_and_offered_again_next_time() {
 }
 
 #[test]
-fn a_store_that_cannot_be_read_installs_nothing_and_one_that_cannot_be_written_is_logged() {
+fn a_store_that_cannot_be_read_asks_nothing_and_one_that_cannot_be_written_is_logged() {
     let mut rig = rig(&[], &[]);
-    rig.install_bundled(&bundled("1.0.0"), &BrokenStore { loads: false });
-    assert!(rig.installed().is_empty());
+    let unreadable: Arc<dyn KvStore> = Arc::new(BrokenStore { loads: false });
+    rig.install_bundled(&bundled("1.0.0"), &unreadable);
+    assert!(rig.prompts().is_empty());
     assert!(
         rig.errors().iter().any(|e| e.contains("unreadable")),
         "{:?}",
         rig.errors()
     );
-    rig.install_bundled(&bundled("1.0.0"), &BrokenStore { loads: true });
+    let read_only: Arc<dyn KvStore> = Arc::new(BrokenStore { loads: true });
+    rig.install_bundled(&bundled("1.0.0"), &read_only);
+    rig.approve(&[Permission::Storage]);
     assert_eq!(
         rig.installed(),
         installed_a("1.0.0", &[Permission::Storage])
@@ -1699,4 +1798,17 @@ fn a_store_that_cannot_be_read_installs_nothing_and_one_that_cannot_be_written_i
         "{:?}",
         rig.errors()
     );
+}
+
+#[test]
+fn an_answer_to_an_install_the_user_opened_remembers_no_bundled_version() {
+    let mut rig = rig(&[], &[]);
+    let timers = Arc::clone(&rig.timers);
+    rig.driver
+        .install(&mut Cursor::new(bundled("1.0.0")), &*timers)
+        .unwrap();
+    rig.decline();
+    let offered = memory_store();
+    rig.install_bundled(&bundled("1.0.0"), &offered);
+    assert_eq!(rig.prompts().len(), 2, "the bundled one still asks");
 }

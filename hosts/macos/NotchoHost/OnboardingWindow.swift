@@ -22,7 +22,7 @@ final class OnboardingWindow {
     }
 }
 
-/// What notcho is, that Focus is installed, and "Got it".
+/// What notcho is, that it comes with Focus, and "Got it".
 struct OnboardingView: View {
     let gotIt: () -> Void
 
@@ -31,7 +31,7 @@ struct OnboardingView: View {
             Text("Welcome to notcho").font(.title2.bold())
             Text("notcho puts small plugins in your Mac's notch. Hover over the notch, or press the hotkey, to open it.")
             Text(
-                "Focus, a Pomodoro timer, is installed and turned on. Turn plugins on or off, or install more, from the notcho menu in the menu bar."
+                "notcho comes with Focus, a Pomodoro timer, which asks for its permissions before it installs. Turn plugins on or off, or install more, from the notcho menu in the menu bar."
             )
             HStack {
                 Spacer()

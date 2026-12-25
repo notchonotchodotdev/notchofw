@@ -613,12 +613,17 @@ fn synced(core: &Core, host: &Fake, value: u32) {
 }
 
 #[test]
-fn a_bundled_package_is_installed_enabled_and_granted_once_and_never_after_an_uninstall() {
+fn a_bundled_package_asks_like_any_other_and_is_never_offered_again_after_an_uninstall() {
     let dir = TempDir::new().unwrap();
     let (core, host) = started(dir.path());
     core.send(displays_changed()).unwrap();
     let package = package_file(dir.path());
     core.install_bundled(package.clone()).unwrap();
+    let prompt = host.wait_for("the prompt", |c| c.starts_with("prompt "));
+    assert!(prompt.contains("preselected: []"), "{prompt}");
+    let answer = json!({ "type": "permissionDecision",
+        "value": { "requestId": prompt_id(&prompt), "granted": ["storage"] } });
+    core.send(answer.to_string()).unwrap();
     host.wait_for("the plugin installed", |_| {
         reported_plugins(&host).last().is_some_and(|plugins| {
             plugins[0]["id"] == json!("com.example.packaged")
@@ -626,7 +631,6 @@ fn a_bundled_package_is_installed_enabled_and_granted_once_and_never_after_an_un
                 && plugins[0]["granted"] == json!(["storage"])
         })
     });
-    assert!(!host.calls().iter().any(|c| c.starts_with("prompt ")));
     core.uninstall("com.example.packaged".to_owned()).unwrap();
     host.wait_for("the plugin uninstalled", |_| {
         reported_plugins(&host).last() == Some(&json!([]))
@@ -637,6 +641,7 @@ fn a_bundled_package_is_installed_enabled_and_granted_once_and_never_after_an_un
     core.send(displays_changed()).unwrap();
     core.install_bundled(package).unwrap();
     synced(&core, &host, 60);
+    assert!(!host.calls().iter().any(|c| c.starts_with("prompt ")));
     assert!(
         !dir.path()
             .join("plugins")

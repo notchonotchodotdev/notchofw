@@ -3,32 +3,46 @@ import Testing
 @testable import NotchoHostKit
 
 @MainActor
-private func onboarding() -> (Onboarding, () -> Int, () -> [CoreCommand]) {
+private final class Recorded {
     var shown = 0
     var sent: [CoreCommand] = []
-    let model = Onboarding(show: { shown += 1 }, run: { sent.append($0) })
-    return (model, { shown }, { sent })
+    var done = 0
+}
+
+@MainActor
+private func onboarding() -> (Onboarding, Recorded) {
+    let recorded = Recorded()
+    let model = Onboarding(
+        show: { recorded.shown += 1 }, run: { recorded.sent.append($0) }, done: { recorded.done += 1 })
+    return (model, recorded)
 }
 
 @MainActor
 @Test func theOnboardingShowsWhileTheUserIsNotOnboardedOncePerLaunch() throws {
-    let (model, shown, _) = onboarding()
+    let (model, recorded) = onboarding()
     let fresh = try #require(HostSettings(json: "{}"))
     model.reported(fresh)
     model.reported(fresh)
-    #expect(shown() == 1, "each report doesn't show it again")
+    #expect(recorded.shown == 1, "each report doesn't show it again")
+    #expect(recorded.done == 0, "the bundled plugins wait for Got it")
 }
 
 @MainActor
-@Test func theOnboardingDoesNotShowOnceTheUserWasOnboarded() throws {
-    let (model, shown, _) = onboarding()
-    model.reported(try #require(HostSettings(json: #"{"onboarded":true}"#)))
-    #expect(shown() == 0)
+@Test func theOnboardingDoesNotShowOnceTheUserWasOnboardedAndIsDoneOnce() throws {
+    let (model, recorded) = onboarding()
+    let onboarded = try #require(HostSettings(json: #"{"onboarded":true}"#))
+    model.reported(onboarded)
+    model.reported(onboarded)
+    #expect(recorded.shown == 0)
+    #expect(recorded.done == 1)
 }
 
 @MainActor
-@Test func gotItRemembersTheUserWasOnboarded() {
-    let (model, _, sent) = onboarding()
+@Test func gotItRemembersTheUserWasOnboardedAndIsDoneOnce() throws {
+    let (model, recorded) = onboarding()
+    model.reported(try #require(HostSettings(json: "{}")))
     model.gotIt()
-    #expect(sent() == [.setSetting(key: "onboarded", value: "true")])
+    model.reported(try #require(HostSettings(json: #"{"onboarded":true}"#)))
+    #expect(recorded.sent == [.setSetting(key: "onboarded", value: "true")])
+    #expect(recorded.done == 1, "the report that follows Got it isn't a second time")
 }

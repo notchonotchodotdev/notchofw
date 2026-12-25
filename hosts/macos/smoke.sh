@@ -25,8 +25,12 @@ strings="$app/Contents/Resources/en.lproj/InfoPlist.strings"
 grep -q '"id": *"dev.notcho.examples.focus"' <<<"$(unzip -p "$app/Contents/Resources/Plugins/focus.notchoplugin" notcho.json)"
 
 log="$(mktemp)"
-# A home of its own: a first launch, which leaves the user's data alone.
+# A home of its own, which leaves the user's data alone: a first launch past the onboarding, so the
+# app offers the bundled Focus at once.
 home="$(mktemp -d)"
+data="$home/Library/Application Support/dev.notchonotcho.notcho"
+mkdir -p "$data"
+echo '{"onboarded":true}' >"$data/settings.json"
 CFFIXED_USER_HOME="$home" "$app/Contents/MacOS/notcho" >"$log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; rm -rf "$log" "$home"' EXIT
@@ -38,14 +42,32 @@ grep '^notcho launched' "$log" || {
   cat "$log"
   exit 1
 }
-# The core installed the bundled Focus at first launch: its own reader accepted the package.
-focus="$home/Library/Application Support/dev.notchonotcho.notcho/plugins/dev.notcho.examples.focus"
-for _ in $(seq 100); do
-  [[ -d "$focus" ]] && break
-  sleep 0.1
-done
-[[ -d "$focus" ]] || {
+# The core read the bundled Focus and asks for its permissions (spec §15.6): the permission prompt,
+# a modal panel (window level 8), is on screen within 10 s, nothing is logged against Focus, and
+# nothing is installed before the user answers, which this test can't.
+swift - "$pid" <<'SWIFT' || {
+import CoreGraphics
+import Foundation
+
+let pid = Int32(CommandLine.arguments[1])!
+for _ in 0..<100 {
+    let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] ?? []
+    if windows.contains(where: { $0[kCGWindowOwnerPID as String] as? Int32 == pid && $0[kCGWindowLayer as String] as? Int == 8 }) { exit(0) }
+    Thread.sleep(forTimeInterval: 0.1)
+}
+exit(1)
+SWIFT
+  echo "no permission prompt for the bundled Focus"
   cat "$log"
+  exit 1
+}
+logged="$home/Library/Logs/dev.notchonotcho.notcho/notcho.log"
+if grep -qi 'bundled' "$logged" 2>/dev/null; then
+  cat "$logged"
+  exit 1
+fi
+[[ ! -e "$data/plugins/dev.notcho.examples.focus" ]] || {
+  echo "Focus was installed without asking"
   exit 1
 }
 sleep 1

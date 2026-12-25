@@ -131,16 +131,6 @@
         }
       }
     },
-    "Focus, a Pomodoro timer, is installed and turned on. Turn plugins on or off, or install more, from the notcho menu in the menu bar." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Focus, a Pomodoro timer, is installed and turned on. Turn plugins on or off, or install more, from the notcho menu in the menu bar."
-          }
-        }
-      }
-    },
     "General" : {
       "localizations" : {
         "en" : {
@@ -267,6 +257,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "notcho"
+          }
+        }
+      }
+    },
+    "notcho comes with Focus, a Pomodoro timer, which asks for its permissions before it installs. Turn plugins on or off, or install more, from the notcho menu in the menu bar." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "notcho comes with Focus, a Pomodoro timer, which asks for its permissions before it installs. Turn plugins on or off, or install more, from the notcho menu in the menu bar."
           }
         }
       }
