@@ -249,6 +249,46 @@ fn a_tab_taking_over_gets_the_prompts_still_open() {
     assert_eq!(prompts, [("permission.prompt".to_owned(), json!(2))]);
 }
 
+fn notice(severity: Severity, plugin: Option<&str>, message: &str) -> HostNotice {
+    HostNotice {
+        severity,
+        plugin: plugin.map(Into::into),
+        message: message.into(),
+    }
+}
+
+#[test]
+fn a_tab_that_connects_later_gets_each_plugins_latest_error_until_it_loads_again() {
+    let link = Link::default();
+    link.notify(notice(Severity::Error, Some("a"), "a didn't build"));
+    link.notify(notice(Severity::Error, Some("a"), "a didn't build again"));
+    link.notify(notice(Severity::Error, Some("b"), "b crashed"));
+    link.notify(notice(Severity::Warning, Some("c"), "slow"));
+    link.notify(notice(Severity::Error, None, "bad package"));
+    let tab = Tab::default();
+    link.attach(Box::new(tab.clone()));
+    let messages: Vec<_> = types(&tab)
+        .into_iter()
+        .map(|(t, p)| (t, p["message"].clone()))
+        .collect();
+    let expected = [
+        ("host.notice".to_owned(), json!("a didn't build again")),
+        ("host.notice".to_owned(), json!("b crashed")),
+    ];
+    assert_eq!(messages, expected);
+    link.plugin_loaded(PluginLoaded {
+        plugin: "a".into(),
+        version: "1.0.1".into(),
+    });
+    let later = Tab::default();
+    link.attach(Box::new(later.clone()));
+    let messages: Vec<_> = types(&later)
+        .into_iter()
+        .map(|(_, p)| p["message"].clone())
+        .collect();
+    assert_eq!(messages, [json!("b crashed")]);
+}
+
 // ---- image pixels (T-1112) ---------------------------------------------------------------------
 
 fn pixels(width: u32, height: u32, rgba: [u8; 4]) -> Image {

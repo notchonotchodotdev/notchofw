@@ -226,6 +226,16 @@ describe("Store", () => {
     store.reset();
     expect(store.state.errors).toEqual({});
   });
+  it("a plugin loaded again clears its error card, and only its own", () => {
+    const store = new Store(() => 0);
+    store.apply(envelope("host.notice", { severity: "error", plugin: "a", message: "a didn't build" }));
+    store.apply(envelope("plugin.error", { plugin: "b", message: "b crashed" }));
+    store.apply(envelope("plugin.loaded", { plugin: "a", version: "1.0.1" }));
+    expect(store.state.errors).toEqual({ b: "b crashed" });
+    const errors = store.state.errors;
+    store.apply(envelope("plugin.loaded", { plugin: "c", version: "1.0.0" }));
+    expect(store.state.errors).toBe(errors);
+  });
   it("lists plugin loads, logs and errors with the notices, as the latest 200 console lines", () => {
     const store = new Store(() => 0);
     store.apply(envelope("plugin.loaded", { plugin: "a", version: "1.2.0" }));

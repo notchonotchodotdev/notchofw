@@ -1,6 +1,6 @@
 //! The browser tab the core draws into: the host ports over the socket. Only the latest tab is
 //! drawn into; a second tab takes over from the first, and gets the permission prompts still
-//! open, so a prompt made while no tab was open waits for one.
+//! open, so a prompt made while no tab was open waits for one, and each plugin's latest error.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use image::codecs::png::PngEncoder;
 use image::{ExtendedColorType, ImageEncoder};
 use notcho_core::host::{
-    ClipboardPort, HostNotice, Notifier, PermissionPrompter, Presenter, Url, UrlOpener,
+    ClipboardPort, HostNotice, Notifier, PermissionPrompter, Presenter, Severity, Url, UrlOpener,
 };
 use notcho_core::network::Image;
 use notcho_protocol::event::RequestId;
@@ -58,6 +58,8 @@ struct Current {
     /// and each running plugin's render frames folded into one, as the tab folds them (§10.1).
     states: BTreeMap<String, StateFrame>,
     trees: BTreeMap<String, RenderFrame>,
+    /// Each plugin's latest error notice, the card the tab shows, until the plugin loads again.
+    errors: BTreeMap<String, String>,
 }
 
 struct Offered {
@@ -91,7 +93,8 @@ impl Link {
             peer.send(envelope("render.frame", None, frame));
         }
         let images = current.images.values().map(|image| &image.ready);
-        for message in current.prompts.values().chain(images) {
+        let messages = current.prompts.values().chain(images);
+        for message in messages.chain(current.errors.values()) {
             peer.send(message.clone());
         }
         if let Some((_, before)) = current.peer.replace((ticket, peer)) {
@@ -174,10 +177,12 @@ impl Link {
     }
 
     /// Tells the tab a plugin started, so it drops the trees of any copy before (§14.2), as the
-    /// picture does.
+    /// picture does, and its error card.
     pub fn plugin_loaded(&self, loaded: PluginLoaded) {
-        self.current().trees.remove(&loaded.plugin);
-        self.send("plugin.loaded", loaded);
+        let mut current = self.current();
+        current.trees.remove(&loaded.plugin);
+        current.errors.remove(&loaded.plugin);
+        Self::send_to(&current, "plugin.loaded", loaded);
     }
 
     /// Tells the tab a plugin stopped, so it drops its trees (§14.2), as the picture does.
@@ -276,7 +281,12 @@ impl PermissionPrompter for Link {
 
 impl Notifier for Link {
     fn notify(&self, notice: HostNotice) {
-        self.send("host.notice", notice);
+        let mut current = self.current();
+        if let (Severity::Error, Some(plugin)) = (notice.severity, &notice.plugin) {
+            let text = envelope("host.notice", None, &notice);
+            current.errors.insert(plugin.clone(), text);
+        }
+        Self::send_to(&current, "host.notice", notice);
     }
 }
 

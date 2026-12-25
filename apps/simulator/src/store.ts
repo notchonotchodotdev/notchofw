@@ -154,7 +154,10 @@ export class Store {
       case "plugin.loaded": {
         const { plugin, version } = payload as PluginLoaded;
         const plugins = { ...state.plugins, [plugin]: { id: plugin, version, revision: 0, trees: {} } };
-        return { ...state, plugins, notices: latest(state.notices, { severity: "info", plugin, message: `loaded ${version}` }) };
+        // A copy that loads replaces the one that failed, so its error card goes; the others keep their object, so they aren't redrawn.
+        const { [plugin]: fixed, ...rest } = state.errors;
+        const errors = fixed === undefined ? state.errors : rest;
+        return { ...state, plugins, errors, notices: latest(state.notices, { severity: "info", plugin, message: `loaded ${version}` }) };
       }
       case "plugin.unloaded": {
         const { [(payload as PluginUnloaded).plugin]: _gone, ...plugins } = state.plugins;
