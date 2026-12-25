@@ -683,7 +683,7 @@ export type Severity = "info" | "warning" | "error";
 
 export type ImageReady = { plugin: string, src: string, width: number, height: number, url: string, };
 
-export type DevLoad = { manifest: Record<string, unknown>, bundle: string, sourceMap?: string, assets?: { [key in string]: string }, };
+export type DevLoad = { manifest: Record<string, unknown>, bundle: string, sourceMap?: string, assets?: { [key in string]: string }, restart?: boolean, };
 
 export type PluginPermissions = { plugin: string, declared: Array<Permission>, granted: Array<Permission>, };
 
@@ -714,6 +714,8 @@ export type PluginStorage = { plugin: string, values: Record<string, unknown>, r
 export type StorageSet = { plugin: string, key: string, value?: string, };
 
 export type PlatformSet = { platform: Platform, };
+
+export type DevReload = { restart?: boolean, };
 
 export type PluginIdentity = { id: string, version: string, };
 

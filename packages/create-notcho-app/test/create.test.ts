@@ -201,6 +201,7 @@ describe("create-notcho-app (spec §18)", () => {
         "usePlatform()",
         "NOTCHO_PUBLIC_",
         "--flavor",
+        "hot-reloads",
         "{ platform:",
         "usePreferences()",
         "t(id, args)",

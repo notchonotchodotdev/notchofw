@@ -90,6 +90,7 @@ fn every_known_type_parses() {
         ("plugin.storage", MessageType::PluginStorage),
         ("storage.set", MessageType::StorageSet),
         ("platform.set", MessageType::PlatformSet),
+        ("dev.reload", MessageType::DevReload),
     ];
     for (name, kind) in cases {
         let e = message(json!({ "v": 1, "type": name, "payload": null }));

@@ -11,7 +11,7 @@ use notcho_protocol::bridge::Platform;
 use notcho_protocol::event::HostEvent;
 use notcho_protocol::geometry::DisplayId;
 use notcho_protocol::permission::Permission;
-use notcho_protocol::wire::{PermissionSet, StorageSet};
+use notcho_protocol::wire::{DevReload, PermissionSet, StorageSet};
 use serde_json::{Value as Json, json};
 
 fn inbound() -> (Inbound, Arc<Mutex<Vec<HostEvent>>>, Arc<CapturingLogger>) {
@@ -301,6 +301,38 @@ fn without_platforms_a_platform_choice_is_not_served() {
     let (inbound, ..) = inbound();
     let text = json!({ "v": 1, "id": "p", "type": "platform.set",
         "payload": { "platform": "linux" } });
+    assert_eq!(
+        reply(inbound.receive(&text.to_string()))["payload"]["code"],
+        "unserved-type"
+    );
+}
+
+// ---- hot reload and hot restart (T-1225) ---------------------------------------------------------
+
+#[test]
+fn hot_reload_and_restart_go_to_the_reloads_closure_and_a_bad_payload_is_refused() {
+    let (inbound, ..) = inbound();
+    let pressed = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&pressed);
+    let inbound = inbound.with_reloads(Arc::new(move |r| sink.lock().unwrap().push(r)));
+    for payload in [json!({}), json!({ "restart": true })] {
+        let text = json!({ "v": 1, "type": "dev.reload", "payload": payload });
+        assert_eq!(inbound.receive(&text.to_string()), Answer::None);
+    }
+    assert_eq!(
+        *pressed.lock().unwrap(),
+        [DevReload { restart: false }, DevReload { restart: true }]
+    );
+    let bad = json!({ "v": 1, "id": "r", "type": "dev.reload", "payload": { "restart": 1 } });
+    let error = reply(inbound.receive(&bad.to_string()));
+    assert_eq!(error["payload"]["code"], "invalid-payload");
+    assert_eq!(pressed.lock().unwrap().len(), 2);
+}
+
+#[test]
+fn without_reloads_a_reload_is_not_served() {
+    let (inbound, ..) = inbound();
+    let text = json!({ "v": 1, "id": "r", "type": "dev.reload", "payload": {} });
     assert_eq!(
         reply(inbound.receive(&text.to_string()))["payload"]["code"],
         "unserved-type"

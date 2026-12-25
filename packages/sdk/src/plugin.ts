@@ -2,6 +2,7 @@ import { hostChanged, notch, type PlatformInfo, platformOf, preferences } from "
 import type { Child } from "./element.ts";
 import { HandlerTable } from "./handlers.ts";
 import { bindHost } from "./host.ts";
+import { HOT_STATE, restoring, type Saved, snapshot } from "./hot.ts";
 import type {
   CompactSize,
   DisplayInfo,
@@ -88,8 +89,8 @@ export interface Plugin {
    */
   onLoad(host: Host): Promise<void>;
   /**
-   * Unmounts every slot, then runs `onUnload`; resolves with the keyed stores' values as they were before it, which a
-   * hot reload hands the next copy (§16). Rejects if it throws or times out.
+   * Unmounts every slot, then runs `onUnload`; resolves with the keyed stores' values as they were before it and the
+   * components' hook state, which a hot reload hands the next copy (§16). Rejects if it throws or times out.
    */
   onUnload(): Promise<Record<string, unknown>>;
   onExpand(): void;
@@ -153,9 +154,11 @@ export function createPlugin(definition: PluginDefinition, timers: Timers): Plug
     send({ revision: table.commit(), ...frame });
   };
   const request = batch(timers.defer, flush);
-  const mount = (slot: Slot) => {
+  /** Mounts `slot` if it isn't, restoring what a hot reload saved (`seeds`). */
+  const mount = (slot: Slot, seeds?: Map<string, Saved>) => {
     const component = slots.find(([name]) => name === slot)?.[1];
-    if (component !== undefined && !roots.has(slot)) roots.set(slot, new Root(component, table.slot(slot), () => request(slot), slot));
+    if (component !== undefined && !roots.has(slot))
+      roots.set(slot, new Root(component, table.slot(slot), () => request(slot), slot, seeds));
   };
 
   const ignore = () => {};
@@ -183,14 +186,29 @@ export function createPlugin(definition: PluginDefinition, timers: Timers): Plug
         supports: (feature) => features.includes(feature),
       };
       await within(LOAD_TIMEOUT_MS, "onLoad", () => definition.onLoad?.(ctx));
-      for (const [slot] of slots) mount(slot);
+      const seeds = restoring(host.stores?.[HOT_STATE]);
+      for (const [slot] of slots) mount(slot, seeds);
       loaded = true;
-      flush(slots.map(([slot]) => slot));
+      try {
+        flush(slots.map(([slot]) => slot));
+      } catch (error) {
+        if (seeds === undefined) throw error;
+        // The state the last copy had doesn't fit this code: start the components afresh, as a hot restart would.
+        console.warn(
+          `Hot reload couldn't restore the components' state (${(error as Error).message}), so they start afresh, as after a hot restart.`,
+        );
+        for (const root of roots.values()) root.unmount();
+        roots.clear();
+        for (const [slot] of slots) mount(slot);
+        flush(slots.map(([slot]) => slot));
+      }
     },
     async onUnload() {
       loaded = false;
+      // Saved before the unmount runs effect cleanups, which may change refs.
+      const hot = snapshot(roots.values());
       for (const root of roots.values()) root.unmount();
-      const kept = keptStores();
+      const kept = { ...keptStores(), ...(hot && { [HOT_STATE]: hot }) };
       await within(UNLOAD_TIMEOUT_MS, "onUnload", () => definition.onUnload?.());
       return kept;
     },

@@ -8,8 +8,8 @@ use notcho_core::services::settings::Setting;
 use notcho_protocol::bridge::Platform;
 use notcho_protocol::event::HostEvent;
 use notcho_protocol::wire::{
-    Envelope, Hello, Incoming, MessageType, PROTOCOL_VERSIONS, PermissionSet, PlatformSet,
-    StorageSet, WireError, host_event, negotiate, request_id, unserved,
+    DevReload, Envelope, Hello, Incoming, MessageType, PROTOCOL_VERSIONS, PermissionSet,
+    PlatformSet, StorageSet, WireError, host_event, negotiate, request_id, unserved,
 };
 use serde_json::Value as Json;
 
@@ -35,6 +35,8 @@ pub struct Inbound {
     storage: Option<Edits>,
     /// Where `platform.set` goes; without it, the message isn't served.
     platforms: Option<Platforms>,
+    /// Where `dev.reload` goes; without it, the message isn't served.
+    reloads: Option<Reloads>,
     log: Arc<dyn Logger>,
 }
 
@@ -49,6 +51,9 @@ pub type Edits = Arc<dyn Fn(StorageSet) + Send + Sync>;
 
 /// Where a tab's emulated OS goes.
 pub type Platforms = Arc<dyn Fn(Platform) + Send + Sync>;
+
+/// Where a tab's Hot reload and Hot restart buttons go.
+pub type Reloads = Arc<dyn Fn(DevReload) + Send + Sync>;
 
 /// `settings.set`'s payload.
 #[derive(serde::Deserialize)]
@@ -66,6 +71,7 @@ impl Inbound {
             grants: None,
             storage: None,
             platforms: None,
+            reloads: None,
             log,
         }
     }
@@ -103,6 +109,15 @@ impl Inbound {
     pub fn with_platforms(self, platforms: Platforms) -> Self {
         Self {
             platforms: Some(platforms),
+            ..self
+        }
+    }
+
+    /// Takes `dev.reload`, handing each press of Hot reload or Hot restart (§16) to `reloads`.
+    #[must_use]
+    pub fn with_reloads(self, reloads: Reloads) -> Self {
+        Self {
+            reloads: Some(reloads),
             ..self
         }
     }
@@ -194,6 +209,11 @@ impl Inbound {
             MessageType::PlatformSet if self.platforms.is_some() => {
                 let PlatformSet { platform } = parse(payload)?;
                 (self.platforms.as_ref().expect("checked by the guard"))(platform);
+                Ok(Answer::None)
+            }
+            MessageType::DevReload if self.reloads.is_some() => {
+                let reload = parse(payload)?;
+                (self.reloads.as_ref().expect("checked by the guard"))(reload);
                 Ok(Answer::None)
             }
             other => {

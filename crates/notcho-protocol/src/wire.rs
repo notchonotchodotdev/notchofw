@@ -151,6 +151,8 @@ pub enum MessageType {
     StorageSet,
     /// Simulator → devserver: the OS plugins run as, which reloads them when it changes.
     PlatformSet,
+    /// Simulator → devserver: reload every running plugin with its latest code, or restart it.
+    DevReload,
     /// `test.<command>`: test harness control.
     Test(String),
     Error,
@@ -184,6 +186,7 @@ impl MessageType {
             "plugin.storage" => Self::PluginStorage,
             "storage.set" => Self::StorageSet,
             "platform.set" => Self::PlatformSet,
+            "dev.reload" => Self::DevReload,
             "error" => Self::Error,
             "cancel" => Self::Cancel,
             _ => Self::Test(name.strip_prefix("test.")?.into()),
@@ -216,6 +219,7 @@ impl MessageType {
             Self::PluginStorage => "plugin.storage".into(),
             Self::StorageSet => "storage.set".into(),
             Self::PlatformSet => "platform.set".into(),
+            Self::DevReload => "dev.reload".into(),
             Self::Test(command) => format!("test.{command}"),
             Self::Error => "error".into(),
             Self::Cancel => "cancel".into(),
@@ -352,7 +356,8 @@ pub struct Hello {
 
 /// `dev.load`: a plugin to side-load (§13.4, §16): its manifest (the `notcho.json` object), its
 /// bundle and source map, and its package images and message catalogs in base64 by their paths
-/// in the package. A field a newer CLI adds is ignored.
+/// in the package. A reload carries the keyed stores and component state over unless `restart`
+/// asks for a hot restart (ADR 0029). A field a newer CLI adds is ignored.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct DevLoad {
@@ -365,6 +370,9 @@ pub struct DevLoad {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(as = "Option<BTreeMap<String, String>>", optional)]
     pub assets: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    #[ts(optional, as = "Option<bool>")]
+    pub restart: bool,
 }
 
 impl DevLoad {
@@ -526,6 +534,15 @@ pub struct StorageSet {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub value: Option<String>,
+}
+
+/// `dev.reload`: the simulator's Hot reload and Hot restart buttons: every running plugin loads
+/// again with its latest code, keeping its state, or (`restart`) without it (ADR 0029).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, ts_rs::TS)]
+pub struct DevReload {
+    #[serde(default)]
+    #[ts(optional, as = "Option<bool>")]
+    pub restart: bool,
 }
 
 /// `platform.set`: the OS plugins run as (`PluginContext.platform`); in the test host,

@@ -1600,6 +1600,31 @@ fn a_reload_runs_the_new_build_and_an_unload_takes_it_off_the_stage() {
     assert_eq!(rig.may_alert(DEV), None, "off the stage");
 }
 
+#[test]
+fn a_restart_reloads_as_a_dev_load_does_and_refuses_what_it_refuses() {
+    let mut rig = rig(&[], &[]);
+    rig.side_load("a");
+    let restarted = rig
+        .driver
+        .restart_dev(dev_code("b"), BTreeMap::new(), &*rig.timers);
+    assert!(restarted.is_ok());
+    rig.pump();
+    rig.call(DEV, 2, HostApi::NotchSetActive, json!(true));
+    assert_eq!(
+        renders(&rig.render(DEV, 2, BOTH())),
+        1,
+        "the new build runs"
+    );
+    let broken = Code {
+        manifest: "not json".into(),
+        ..dev_code("c")
+    };
+    let refused = rig
+        .driver
+        .restart_dev(broken, BTreeMap::new(), &*rig.timers);
+    assert!(refused.is_err());
+}
+
 /// Whether `calls` open the panel for an alert.
 fn alerted(calls: &[HostCall]) -> bool {
     states(calls).iter().any(|frame| {

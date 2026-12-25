@@ -114,6 +114,31 @@ ok    the simulator UI is built, in /path/to/notchofw/packages/cli/simulator
 warn  notcho.app isn't in /Applications (set NOTCHO_APP to one built elsewhere): engines.notcho isn't checked against it
 ```
 
+## Hot reload and hot restart
+
+`notcho dev` rebuilds a plugin when you save, and **hot-reloads** it: the new code runs with the state the old one had. Each component keeps its `useState`, `useReducer` and `useRef` values while its place in the tree and its hooks stay the same, like React Fast Refresh. Edit what a component renders and its state stays; add, remove or reorder its hooks and that component starts afresh, with everything below it. Keyed stores (`store(initial, { key })`) keep their values too, and effects run again. A value JSON can't hold (a function, a class instance, a `Map`) can't be carried over: that hook starts from its initial value, and the console says so.
+
+A **hot restart** starts the plugin afresh: every hook and store from its initial value, then `onLoad` again. Persisted storage stays; clear it in the simulator's storage panel.
+
+In the terminal `notcho dev` runs in:
+
+| Key | What it does                                                    |
+| --- | --------------------------------------------------------------- |
+| `r` | Hot reload: rebuild and reload every plugin, keeping its state. |
+| `R` | Hot restart: rebuild and start every plugin afresh.             |
+| `o` | Open the simulator in the browser (even with `--no-open`).      |
+| `c` | Clear the console.                                              |
+| `q` | Quit (as Ctrl-C does).                                          |
+| `h` | List these keys.                                                |
+
+The keys work only in a terminal; `--no-keys` turns them off. The simulator has the same **Hot reload** and **Hot restart** buttons, which reload the code last built. With `--app`, notcho.app gets the same reloads and restarts. Each reload says how long it took, from the rebuild's start:
+
+```text
+notcho dev: reloaded com.example.focus in 182 ms
+```
+
+A save whose build fails changes nothing: the last build keeps running and the error shows over the simulator. If the restored state makes the new code throw while it renders, the plugin starts afresh instead, with a warning in the console. A reload takes the plugin off the notch and back, so an open panel showing its page doesn't stay on it yet.
+
 ## Build and run the macOS app
 
 notcho.app is built with Xcode from [`hosts/macos`](https://github.com/notchonotchodotdev/notchofw/tree/main/hosts/macos). You need macOS 14 or later, the full Xcode (not only the Command Line Tools), and [XcodeGen](https://github.com/yonaskolb/XcodeGen), which writes the Xcode project from `project.yml`:

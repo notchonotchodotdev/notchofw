@@ -235,6 +235,20 @@ describe("Client", () => {
     expect(sockets.last.sent.slice(1)).toEqual([{ v: 1, type: "platform.set", payload: { platform: "linux" } }]);
   });
 
+  it("sends hot reload and hot restart once open, as dev.reload, and drops them before", () => {
+    const { sockets, client } = setup();
+    client.start();
+    client.reload(true);
+    sockets.last.open();
+    sockets.last.receive(envelope("hello", { versions: [1] }));
+    client.reload(false);
+    client.reload(true);
+    expect(sockets.last.sent.slice(1)).toEqual([
+      { v: 1, type: "dev.reload", payload: { restart: false } },
+      { v: 1, type: "dev.reload", payload: { restart: true } },
+    ]);
+  });
+
   it("stopping closes the socket and cancels a pending reconnect", () => {
     const first = connected();
     first.client.stop();

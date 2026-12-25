@@ -82,7 +82,7 @@ function isWindowsReserved(name: string): boolean {
 }
 
 async function pack(project: string, ports: Ports, target: Target): Promise<number> {
-  const built = await build(project, ports, undefined, false, target);
+  const built = await build(project, ports, { target });
   if (built !== EXIT.ok) return built;
   // A successful build wrote a valid manifest, so the id and version are safe in a file name.
   const { id, version } = JSON.parse(ports.readText(inProject(project, PACKAGED_MANIFEST)) as string) as Record<string, string>;

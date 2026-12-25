@@ -1,7 +1,8 @@
 import { join } from "node:path";
+import { REFRESH_BANNER } from "@notcho/sdk/sandbox-lib";
 import { publicDefines } from "@notcho/test/environment";
 import { describe, expect, it } from "vitest";
-import { buildCommand, build as buildIn, TARGET_FLAGS } from "../src/build.ts";
+import { buildCommand, build as buildIn, HOT_FLAGS, TARGET_FLAGS } from "../src/build.ts";
 import { EXIT } from "../src/cli.ts";
 import type { RunResult } from "../src/ports.ts";
 import { fakePorts, type Run } from "./fakes.ts";
@@ -178,6 +179,15 @@ describe("notcho build (spec §18)", () => {
     );
   });
 
+  it("signs each component for hot reload when asked, as notcho dev does, with the functions Fast Refresh calls first", async () => {
+    const fake = project();
+    expect(await buildIn(root, fake.ports, { hot: true, mode: "development" })).toBe(EXIT.ok);
+    const args = fake.runs.at(-1)?.args as string[];
+    expect(args.slice(-HOT_FLAGS.length - 1)).toEqual([...HOT_FLAGS, "--sourcemap=external"]);
+    expect(HOT_FLAGS).toEqual(["--react-fast-refresh", `--banner=${REFRESH_BANNER}`]);
+    expect(args).toContain('__NOTCHO_MODE__="development"');
+  });
+
   it("bundles into another folder when given one, leaving the project's dist/ alone", async () => {
     const out = join("/", "var", "my temp", "notcho-fixtures-1", "compact");
     const fake = project({}, (call) => {
@@ -185,7 +195,7 @@ describe("notcho build (spec §18)", () => {
       fake.files.set(join(call.args[call.args.indexOf("--outdir") + 1] as string, "index.js"), BUNDLE);
       return {};
     });
-    expect(await buildIn(root, fake.ports, out)).toBe(EXIT.ok);
+    expect(await buildIn(root, fake.ports, { out })).toBe(EXIT.ok);
     expect(fake.runs.at(-1)?.args.slice(0, 4)).toEqual(["build", "src/index.tsx", "--outdir", out]);
     expect(JSON.parse(fake.files.get(join(out, "notcho.json")) as string)).toEqual({ ...manifest, build: { sdk: "0.4.2", abi: 1 } });
     expect([...fake.files.keys()].filter((file) => file.startsWith(at("dist")))).toEqual([]);
@@ -410,7 +420,7 @@ describe("notcho build (spec §18)", () => {
       fake.files.set(join(out, "index.js"), 'import x from "y";\nexport default x;');
       return {};
     });
-    expect(await buildIn(root, fake.ports, out)).toBe(EXIT.failure);
+    expect(await buildIn(root, fake.ports, { out })).toBe(EXIT.failure);
     expect(fake.out.slice(1)).toEqual([
       `${join(out, "index.js")}:1:1: error: import of "y": a bundle is one file with no imports, since the sandbox has no module loader`,
       "notcho build: 1 error, 0 warnings",

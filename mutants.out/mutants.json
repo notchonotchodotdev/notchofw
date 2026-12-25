@@ -1,0 +1,66 @@
+[
+  {
+    "diff": "--- crates/notcho-ffi/src/lib.rs\n+++ replace Core::queue_dev -> Result<(), CoreError> with Ok(())\n@@ -517,33 +517,17 @@\n     /// Side-loads `code` as `load_dev` does, telling `done` how it went once the core has run it.\n     fn queue_dev(\n         &self,\n         code: Code,\n         assets: BTreeMap<String, Vec<u8>>,\n         restart: bool,\n         done: impl FnOnce(Result<(), String>) + Send + 'static,\n     ) -> Result<(), CoreError> {\n-        self.command(move |driver, timers| {\n-            let loaded = if restart {\n-                driver.restart_dev(code, assets, timers)\n-            } else {\n-                driver.load_dev(code, assets, timers)\n-            };\n-            match loaded {\n-                Ok(calls) => {\n-                    done(Ok(()));\n-                    calls\n-                }\n-                Err(e) => {\n-                    done(Err(e.to_string()));\n-                    failed(None, Message::new(\"command-not-loaded\"), e.message())\n-                }\n-            }\n-        })\n+        Ok(()) /* ~ changed by cargo-mutants ~ */\n     }\n \n     /// Side-loads `dev`, whose manifest the developer connection has read as `load_dev` would (a\n     /// hot restart when it asks for one, ADR 0029), then waits for the core's answer: `Err` is why\n     /// it refused.\n     pub(crate) fn load_dev_waiting(&self, dev: Dev) -> Result<(), String> {\n         let (sender, outcome) = mpsc::sync_channel(1);\n         let Dev {\n",
+    "file": "crates/notcho-ffi/src/lib.rs",
+    "function": {
+      "function_name": "Core::queue_dev",
+      "return_type": "-> Result<(), CoreError>",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 542
+        },
+        "start": {
+          "column": 5,
+          "line": 517
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "crates/notcho-ffi/src/lib.rs:525:9: replace Core::queue_dev -> Result<(), CoreError> with Ok(())",
+    "package": "notcho-ffi",
+    "replacement": "Ok(())",
+    "span": {
+      "end": {
+        "column": 11,
+        "line": 541
+      },
+      "start": {
+        "column": 9,
+        "line": 525
+      }
+    }
+  },
+  {
+    "diff": "--- crates/notcho-ffi/src/lib.rs\n+++ replace Core::load_dev_waiting -> Result<(), String> with Ok(())\n@@ -540,28 +540,17 @@\n             }\n         })\n     }\n \n     /// Side-loads `dev`, whose manifest the developer connection has read as `load_dev` would (a\n     /// hot restart when it asks for one, ADR 0029), then waits for the core's answer: `Err` is why\n     /// it refused.\n     pub(crate) fn load_dev_waiting(&self, dev: Dev) -> Result<(), String> {\n-        let (sender, outcome) = mpsc::sync_channel(1);\n-        let Dev {\n-            code,\n-            assets,\n-            restart,\n-        } = dev;\n-        self.queue_dev(code, assets, restart, move |loaded| _ = sender.send(loaded))\n-            .map_err(|e| e.to_string())?;\n-        // A core that stops before running it drops the sender.\n-        outcome\n-            .recv()\n-            .unwrap_or(Err(CoreError::ShutDown.to_string()))\n+        Ok(()) /* ~ changed by cargo-mutants ~ */\n     }\n }\n \n impl Drop for Core {\n     fn drop(&mut self) {\n         // The actor holds its own reference to the inbox, so only closing it ends the thread.\n         self.0.shutdown();\n     }\n",
+    "file": "crates/notcho-ffi/src/lib.rs",
+    "function": {
+      "function_name": "Core::load_dev_waiting",
+      "return_type": "-> Result<(), String>",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 560
+        },
+        "start": {
+          "column": 5,
+          "line": 544
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "crates/notcho-ffi/src/lib.rs:548:9: replace Core::load_dev_waiting -> Result<(), String> with Ok(())",
+    "package": "notcho-ffi",
+    "replacement": "Ok(())",
+    "span": {
+      "end": {
+        "column": 61,
+        "line": 559
+      },
+      "start": {
+        "column": 9,
+        "line": 548
+      }
+    }
+  }
+]

@@ -1,0 +1,5 @@
+crates/notcho-devserver/src/inbound.rs:84:13: delete field settings from struct Self expression in Inbound::with_settings
+crates/notcho-devserver/src/inbound.rs:93:13: delete field grants from struct Self expression in Inbound::with_grants
+crates/notcho-devserver/src/inbound.rs:102:13: delete field storage from struct Self expression in Inbound::with_storage
+crates/notcho-devserver/src/inbound.rs:111:13: delete field platforms from struct Self expression in Inbound::with_platforms
+crates/notcho-devserver/src/inbound.rs:120:13: delete field reloads from struct Self expression in Inbound::with_reloads

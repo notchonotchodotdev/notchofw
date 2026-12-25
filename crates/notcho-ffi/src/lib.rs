@@ -35,6 +35,7 @@ use notcho_core::log::{self, FileLogger, Logger, Record};
 use notcho_core::package::MAX_COMPRESSED;
 use notcho_core::scheduler::Scheduler;
 use notcho_core::services::settings::Setting;
+use notcho_devserver::developer::Dev;
 use notcho_network::PluginClients;
 use notcho_protocol::bridge::BRIDGE_ABI;
 use notcho_protocol::permission::Permission;
@@ -408,7 +409,7 @@ impl Core {
         assets: HashMap<String, Vec<u8>>,
     ) -> Result<(), CoreError> {
         let code = dev_code(manifest, bundle, source_map, &self.2)?;
-        self.queue_dev(code, assets.into_iter().collect(), drop)
+        self.queue_dev(code, assets.into_iter().collect(), false, drop)
     }
 
     /// Stops a side-loaded plugin; an enabled install of its id starts again.
@@ -518,10 +519,16 @@ impl Core {
         &self,
         code: Code,
         assets: BTreeMap<String, Vec<u8>>,
+        restart: bool,
         done: impl FnOnce(Result<(), String>) + Send + 'static,
     ) -> Result<(), CoreError> {
-        self.command(
-            move |driver, timers| match driver.load_dev(code, assets, timers) {
+        self.command(move |driver, timers| {
+            let loaded = if restart {
+                driver.restart_dev(code, assets, timers)
+            } else {
+                driver.load_dev(code, assets, timers)
+            };
+            match loaded {
                 Ok(calls) => {
                     done(Ok(()));
                     calls
@@ -530,19 +537,21 @@ impl Core {
                     done(Err(e.to_string()));
                     failed(None, Message::new("command-not-loaded"), e.message())
                 }
-            },
-        )
+            }
+        })
     }
 
-    /// Side-loads `code`, whose manifest the developer connection has read as `load_dev` would,
-    /// then waits for the core's answer: `Err` is why it refused.
-    pub(crate) fn load_dev_waiting(
-        &self,
-        code: Code,
-        assets: BTreeMap<String, Vec<u8>>,
-    ) -> Result<(), String> {
+    /// Side-loads `dev`, whose manifest the developer connection has read as `load_dev` would (a
+    /// hot restart when it asks for one, ADR 0029), then waits for the core's answer: `Err` is why
+    /// it refused.
+    pub(crate) fn load_dev_waiting(&self, dev: Dev) -> Result<(), String> {
         let (sender, outcome) = mpsc::sync_channel(1);
-        self.queue_dev(code, assets, move |loaded| _ = sender.send(loaded))
+        let Dev {
+            code,
+            assets,
+            restart,
+        } = dev;
+        self.queue_dev(code, assets, restart, move |loaded| _ = sender.send(loaded))
             .map_err(|e| e.to_string())?;
         // A core that stops before running it drops the sender.
         outcome

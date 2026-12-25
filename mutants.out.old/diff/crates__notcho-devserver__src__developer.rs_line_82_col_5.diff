@@ -1,0 +1,32 @@
+--- crates/notcho-devserver/src/developer.rs
++++ replace dev_load -> Result<Dev, String> with Ok(Default::default())
+@@ -74,28 +74,17 @@
+ pub struct Dev {
+     pub code: Code,
+     pub assets: BTreeMap<String, Vec<u8>>,
+     pub restart: bool,
+ }
+ 
+ /// Reads a `dev.load` payload; an error says what is wrong with it.
+ pub fn dev_load(payload: Json) -> Result<Dev, String> {
+-    let load: DevLoad = serde_json::from_value(payload).map_err(|e| e.to_string())?;
+-    let assets = load.images()?;
+-    let code = Code {
+-        manifest: Json::Object(load.manifest).to_string(),
+-        bundle: load.bundle,
+-        source_map: load.source_map,
+-    };
+-    Ok(Dev {
+-        code,
+-        assets,
+-        restart: load.restart,
+-    })
++    Ok(Default::default()) /* ~ changed by cargo-mutants ~ */
+ }
+ 
+ /// What a side-loaded plugin did, for the session that loaded it (§13.4): the messages the dev
+ /// host sends the simulator's tab (§16).
+ #[derive(Debug, Clone, PartialEq, Eq)]
+ pub enum Report {
+     Loaded(PluginLoaded),
+     Unloaded(PluginUnloaded),

@@ -1395,6 +1395,16 @@ impl Rig {
         Ok(effects)
     }
 
+    /// A hot restart: a reload whose new build starts without the old one's keyed stores.
+    fn restart(&mut self, code: Code) -> Result<Vec<Effect>, SideLoadError> {
+        let mut effects = self
+            .manager
+            .reload(code, &mut self.permissions, &*self.timers)?;
+        self.manager.lifecycle().start_fresh(DEV);
+        effects.extend(self.pump());
+        Ok(effects)
+    }
+
     fn unload(&mut self, id: &str) -> Result<Vec<Effect>, SideLoadError> {
         let mut effects = self
             .manager
@@ -1677,6 +1687,24 @@ fn a_reload_hands_the_new_build_the_keyed_store_values_the_old_one_unloaded_with
         rig.on_loads()[2].stores,
         None,
         "each reload hands over only what the last unload answered"
+    );
+}
+
+#[test]
+fn a_hot_restart_hands_the_new_build_nothing_and_the_reload_after_it_what_it_kept() {
+    let kept = json!({ "count": 3 });
+    let mut rig = rig(
+        &[],
+        [unloads_with(kept.clone()), unloads_with(kept.clone())].concat(),
+    );
+    rig.side_load(dev_code(DEV, "a", &[])).unwrap();
+    rig.restart(dev_code(DEV, "b", &[])).unwrap();
+    assert_eq!(rig.on_loads()[1].stores, None, "a restart starts afresh");
+    rig.reload(dev_code(DEV, "c", &[])).unwrap();
+    assert_eq!(
+        rig.on_loads()[2].stores,
+        kept.as_object().cloned(),
+        "the restart's mark lasts one load"
     );
 }
 

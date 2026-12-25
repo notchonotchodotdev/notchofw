@@ -3,7 +3,7 @@ import { dirname, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
 import { DEVELOPER_FILES } from "../src/app.ts";
-import { TARGET_FLAGS } from "../src/build.ts";
+import { HOT_FLAGS, TARGET_FLAGS } from "../src/build.ts";
 import { EXIT } from "../src/cli.ts";
 import { BUNDLED_UI, devCommand, FIXTURES } from "../src/dev.ts";
 import { type FakeProcess, type FakeSocket, fakePorts, TEMP } from "./fakes.ts";
@@ -40,6 +40,8 @@ function setup(
     focusFiles?: Record<string, string>;
     /** A folder nothing may be written in, as a global install can be. */
     readOnly?: string;
+    /** Whether the terminal is one, whose keys `press` types. */
+    tty?: boolean;
   } = {},
 ) {
   const [focusId, timerId] = init.ids ?? ["com.example.focus", "com.example.timer"];
@@ -59,6 +61,7 @@ function setup(
     files,
     env: { NOTCHO_SIMULATOR_UI: ui, ...init.env },
     platform: init.platform ?? "darwin",
+    tty: init.tty ?? false,
     run: (call) => {
       if (call.args[0] === "--version") return { stdout: "1.4.5\n" };
       if (call.args[0] === "--print") return { stdout: JSON.stringify({ flavors: { beta: { idSuffix: ".beta", mode: "beta" } } }) };
@@ -141,6 +144,7 @@ describe("notcho dev (spec §16, §18)", () => {
       "--app": "also side-load the plugins into the running notcho.app, through its developer connection (macOS)",
       "--port <number>": "serve the simulator on this port, if it is free (default: one the system picks)",
       "--no-open": "print the simulator's address without opening it in a browser",
+      "--no-keys": "don't read the keys r, R, o, c, q and h from the terminal",
       ...TARGET_FLAGS,
     });
     expect(command.operands).toEqual({
@@ -215,6 +219,9 @@ describe("notcho dev (spec §16, §18)", () => {
     const running = start(plain, [focus], ["--fixtures"]);
     await stop(plain, running, await host(plain));
     expect(mode(plain, focus)).toContain('__NOTCHO_MODE__="development"');
+    // Every build of a dev session signs its components, so a save keeps their state (ADR 0029).
+    expect(mode(plain, focus)).toEqual(expect.arrayContaining(HOT_FLAGS));
+    expect(mode(plain, FIXTURES[0] as string)).toEqual(expect.arrayContaining(HOT_FLAGS));
 
     const flavored = setup({ focusFiles: { "notcho.config.ts": "" } });
     addFixtures(flavored);
@@ -484,10 +491,146 @@ describe("notcho dev (spec §16, §18)", () => {
     fake.tick();
     await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(3));
     expect(loadsOf(child)[2]?.payload.bundle).toBe(`export default {}; // ${focus}`);
+    expect(loadsOf(child)[2]?.payload).not.toHaveProperty("restart");
 
+    // A reload says how long it took, from the rebuild's start to the answer (§16).
+    fake.clock.now = 42.4;
     child.write(JSON.stringify({ v: 1, type: "dev.load", id: "3", payload: null }));
-    expect(fake.out).toContain(`notcho dev: loaded com.example.focus from ${focus}`);
+    expect(fake.out).toContain("notcho dev: reloaded com.example.focus in 42 ms");
     expect(await stop(fake, running, child)).toBe(EXIT.ok);
+  });
+
+  describe("keys on a terminal (§16, ADR 0029)", () => {
+    const HINT = "notcho dev: press r to hot reload, R to hot restart, o to open the simulator, c to clear, q to quit, h for help";
+
+    it("reads them only on a terminal and without --no-keys, saying which there are", async () => {
+      const plain = setup();
+      const quiet = start(plain);
+      await stop(plain, quiet, await host(plain));
+      expect(plain.out).not.toContain(HINT);
+
+      const off = setup({ tty: true });
+      const without = start(off, [focus, timer], ["--no-keys"]);
+      const offHost = await host(off);
+      expect(off.listening()).toBe(false);
+      await stop(off, without, offHost);
+
+      const on = setup({ tty: true });
+      const running = start(on);
+      const child = await host(on);
+      expect(on.listening()).toBe(true);
+      expect(on.out).toContain(HINT);
+      expect(await stop(on, running, child)).toBe(EXIT.ok);
+      expect(on.listening()).toBe(false);
+    });
+
+    it("r rebuilds every plugin and hot-reloads it; R hot-restarts it, in the simulator and notcho.app", async () => {
+      const fake = setup({ tty: true, env: { HOME: home } });
+      fake.files.set(appFile, JSON.stringify({ port: 4321, token: TOKEN }));
+      const running = start(fake, [focus, timer], ["--app"]);
+      const child = await host(fake);
+      const socket = fake.sockets[0] as FakeSocket;
+      ready(child);
+      await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(2));
+      answer(child);
+
+      fake.press("r");
+      await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(4));
+      expect(
+        loadsOf(child)
+          .slice(2)
+          .map((m) => m.payload.restart),
+      ).toEqual([undefined, undefined]);
+      fake.clock.now = 120;
+      answer(child);
+      expect(fake.out).toContain("notcho dev: reloaded com.example.focus in 120 ms");
+      expect(fake.out).toContain("notcho dev: reloaded com.example.timer in 120 ms");
+
+      fake.press("R");
+      await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(6));
+      expect(
+        loadsOf(child)
+          .slice(4)
+          .map((m) => m.payload.restart),
+      ).toEqual([true, true]);
+      expect(
+        appLoads(socket)
+          .slice(-2)
+          .map((m) => m.payload.restart),
+      ).toEqual([true, true]);
+      expect(fake.runs.filter((call) => call.args[0] === "build")).toHaveLength(6);
+      expect(await stop(fake, running, child)).toBe(EXIT.ok);
+    });
+
+    it("R during a build restarts once that build is done, with the next build", async () => {
+      const fake = setup({ tty: true });
+      let release: (() => void) | undefined;
+      const running = start(fake, [focus]);
+      const child = await host(fake);
+      ready(child);
+      await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(1));
+      const run = fake.ports.run;
+      fake.ports.run = (command, args, cwd) =>
+        args[0] === "build" ? new Promise((resolve) => (release = () => resolve(run(command, args, cwd)))) : run(command, args, cwd);
+      fake.press("r");
+      await vi.waitFor(() => expect(release).toBeDefined());
+      fake.press("R");
+      fake.ports.run = run;
+      release?.();
+      await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(3));
+      expect(loadsOf(child).map((m) => m.payload.restart)).toEqual([undefined, undefined, true]);
+      // The restart was one build's: a save after it reloads.
+      fake.watchers.get(focus)?.("src/index.tsx");
+      fake.tick();
+      await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(4));
+      expect(loadsOf(child)[3]?.payload.restart).toBeUndefined();
+      expect(await stop(fake, running, child)).toBe(EXIT.ok);
+    });
+
+    it("o opens the simulator, even with --no-open, once there is one; c clears; h lists the keys; others do nothing", async () => {
+      const fake = setup({ tty: true });
+      const running = start(fake, [focus], ["--no-open"]);
+      const child = await host(fake);
+      fake.press("o");
+      expect(fake.runs.filter((call) => call.command === "open")).toEqual([]);
+      ready(child);
+      await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(1));
+      expect(fake.runs.filter((call) => call.command === "open")).toEqual([]);
+      fake.press("o");
+      await vi.waitFor(() => expect(fake.runs).toContainEqual({ command: "open", args: [URL], cwd: work }));
+      const said = fake.out.length;
+      fake.press("ch");
+      expect(fake.out.slice(said)).toEqual([
+        "\u001b[2J\u001b[3J\u001b[H",
+        "notcho dev: keys:",
+        "  r  hot reload: rebuild and reload the plugins, keeping their state",
+        "  R  hot restart: rebuild and start them afresh (persisted storage stays)",
+        "  o  open the simulator in the browser",
+        "  c  clear the console",
+        "  q  quit",
+        "  h  show these keys",
+      ]);
+      fake.press("xZ ");
+      expect(fake.out).toHaveLength(said + 8);
+      expect(await stop(fake, running, child)).toBe(EXIT.ok);
+    });
+
+    it("q and Ctrl-C quit, as Ctrl-C's signal does", async () => {
+      for (const key of ["q", "\u0003"]) {
+        const fake = setup({ tty: true });
+        const running = start(fake, [focus]);
+        const child = await host(fake);
+        fake.press(key);
+        await vi.waitFor(() => expect(child.closed).toBe(true));
+        expect(fake.listening()).toBe(false);
+        fake.press(key);
+        // Ctrl-C's signal after q (the terminal is out of raw mode) finds it stopping already.
+        fake.interrupt();
+        await Promise.resolve();
+        child.exit(0);
+        expect(await running).toBe(EXIT.ok);
+      }
+    });
   });
 
   it("sends the images notcho pack would put in the package, in base64, and says what it leaves out", async () => {

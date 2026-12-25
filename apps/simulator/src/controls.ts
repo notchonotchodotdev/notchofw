@@ -8,6 +8,8 @@ export interface ControlsPorts {
   setting(key: string, value: unknown): void;
   /** Sets the OS plugins run as (§16), which reloads them. */
   platform(platform: Platform): void;
+  /** Loads every running plugin again with its latest code: a hot reload, or with `restart` a hot restart (§16). */
+  reload(restart: boolean): void;
   /** The OS emulated until another is picked: the developer's own. */
   os: Platform;
   locale: string;
@@ -32,7 +34,7 @@ export const osOf = (userAgent: string): Platform =>
 export const SLOW_MOTION = 10;
 
 /**
- * The simulator's controls (spec §16): display presets and several displays, full screen and the hotkey per display,
+ * The simulator's controls (spec §16): hot reload and hot restart, display presets and several displays, full screen and the hotkey per display,
  * sleep and wake, the display the notch is on, the emulated OS, panel focus, the user's preferences (Reduce Motion,
  * Increase Contrast, right-to-left layout, the color scheme and the languages), the wallpaper and slow motion. Each change goes to the core as the host event a Mac would send, as the setting a Mac's
  * Settings would set, or as the OS plugins run as; `sync` sends the whole setup to a core that may have restarted.
@@ -113,7 +115,12 @@ export class Controls {
       this.settings.colorScheme = colorScheme.value as ColorScheme;
       this.ports.send(this.appearance());
     });
+    // Hot reload keeps the plugins' state; hot restart starts them afresh, persisted storage kept (ADR 0029).
+    const reload = this.button("hotReload", "Hot reload", () => this.ports.reload(false));
+    const restart = this.button("hotRestart", "Hot restart", () => this.ports.reload(true));
     root.append(
+      reload,
+      restart,
       this.list,
       add,
       this.labelled("Notch on ", this.picker),

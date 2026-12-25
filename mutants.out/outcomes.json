@@ -1,0 +1,170 @@
+{
+  "outcomes": [
+    {
+      "scenario": "Baseline",
+      "summary": "Success",
+      "log_path": "log/baseline.log",
+      "diff_path": null,
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 3.456900375,
+          "process_status": "Success",
+          "argv": [
+            "/Users/mohd/.rustup/toolchains/1.101.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=notcho-ffi@0.0.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 1.529835042,
+          "process_status": "Success",
+          "argv": [
+            "/Users/mohd/.rustup/toolchains/1.101.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=notcho-ffi@0.0.0"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "crates/notcho-ffi/src/lib.rs:525:9: replace Core::queue_dev -> Result<(), CoreError> with Ok(())",
+          "package": "notcho-ffi",
+          "file": "crates/notcho-ffi/src/lib.rs",
+          "function": {
+            "function_name": "Core::queue_dev",
+            "return_type": "-> Result<(), CoreError>",
+            "span": {
+              "start": {
+                "line": 517,
+                "column": 5
+              },
+              "end": {
+                "line": 542,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 525,
+              "column": 9
+            },
+            "end": {
+              "line": 541,
+              "column": 11
+            }
+          },
+          "replacement": "Ok(())",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/crates__notcho-ffi__src__lib.rs_line_525_col_9.log",
+      "diff_path": "diff/crates__notcho-ffi__src__lib.rs_line_525_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 1.332864667,
+          "process_status": "Success",
+          "argv": [
+            "/Users/mohd/.rustup/toolchains/1.101.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=notcho-ffi@0.0.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 20.02266725,
+          "process_status": "Timeout",
+          "argv": [
+            "/Users/mohd/.rustup/toolchains/1.101.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=notcho-ffi@0.0.0"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "crates/notcho-ffi/src/lib.rs:548:9: replace Core::load_dev_waiting -> Result<(), String> with Ok(())",
+          "package": "notcho-ffi",
+          "file": "crates/notcho-ffi/src/lib.rs",
+          "function": {
+            "function_name": "Core::load_dev_waiting",
+            "return_type": "-> Result<(), String>",
+            "span": {
+              "start": {
+                "line": 544,
+                "column": 5
+              },
+              "end": {
+                "line": 560,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 548,
+              "column": 9
+            },
+            "end": {
+              "line": 559,
+              "column": 61
+            }
+          },
+          "replacement": "Ok(())",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Timeout",
+      "log_path": "log/crates__notcho-ffi__src__lib.rs_line_548_col_9.log",
+      "diff_path": "diff/crates__notcho-ffi__src__lib.rs_line_548_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 1.63457025,
+          "process_status": "Success",
+          "argv": [
+            "/Users/mohd/.rustup/toolchains/1.101.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=notcho-ffi@0.0.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 20.01198975,
+          "process_status": "Timeout",
+          "argv": [
+            "/Users/mohd/.rustup/toolchains/1.101.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=notcho-ffi@0.0.0"
+          ]
+        }
+      ]
+    }
+  ],
+  "total_mutants": 2,
+  "missed": 0,
+  "caught": 0,
+  "timeout": 2,
+  "unviable": 0,
+  "success": 0,
+  "start_time": "2026-12-25T23:17:54.002518Z",
+  "end_time": "2026-12-25T23:18:41.994779Z",
+  "cargo_mutants_version": "27.1.0"
+}

@@ -87,6 +87,8 @@ export function createNodePorts(version: string): Ports {
         child.on("error", () => resolve({ code: 127, stdout: "", stderr: "" }));
         child.on("close", (code) => resolve({ code: exitStatus(code), stdout, stderr }));
       }),
+    keys: (onKey) => readKeys(process.stdin, onKey),
+    now: () => performance.now(),
     exec: (command, args, cwd, env) =>
       new Promise<number>((resolve) => {
         const child = spawn(command, args, { cwd, env: { ...process.env, ...env }, stdio: "inherit" });
@@ -175,4 +177,32 @@ function unlessMissing<T>(read: () => T): T | undefined {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
     throw error;
   }
+}
+
+/** What `readKeys` uses of a terminal's input: Node's `process.stdin` when it is a TTY. */
+export interface KeyInput {
+  isTTY?: boolean;
+  setRawMode(raw: boolean): unknown;
+  setEncoding(encoding: "utf8"): unknown;
+  on(event: "data", listener: (chunk: string) => void): unknown;
+  off(event: "data", listener: (chunk: string) => void): unknown;
+  resume(): unknown;
+  pause(): unknown;
+}
+
+/** `Ports.keys` on `input`: each key typed, read in raw mode, until the returned function restores the terminal. */
+export function readKeys(input: KeyInput, onKey: (key: string) => void): (() => void) | undefined {
+  if (!input.isTTY) return undefined;
+  const read = (chunk: string) => {
+    for (const key of chunk) onKey(key);
+  };
+  input.setRawMode(true);
+  input.setEncoding("utf8");
+  input.on("data", read);
+  input.resume();
+  return () => {
+    input.off("data", read);
+    input.setRawMode(false);
+    input.pause();
+  };
 }

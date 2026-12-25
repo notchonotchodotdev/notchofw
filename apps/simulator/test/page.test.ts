@@ -22,6 +22,7 @@ function setup() {
     send: (event) => sent.push(event),
     setting: () => {},
     platform: () => {},
+    reload: () => {},
     os: "macos",
     languages: ["en-US"],
     grant: () => {},
@@ -283,6 +284,7 @@ describe("Page", () => {
     const ports = {
       send: (e: HostEvent) => sent.push(e),
       platform: (p: string) => platforms.push(p),
+      reload: () => {},
       os: "linux" as const,
       languages: ["en-US"],
       grant: () => {},

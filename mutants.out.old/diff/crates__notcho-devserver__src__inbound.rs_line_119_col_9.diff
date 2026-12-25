@@ -1,0 +1,24 @@
+--- crates/notcho-devserver/src/inbound.rs
++++ replace Inbound::with_reloads -> Self with Default::default()
+@@ -111,20 +111,17 @@
+             platforms: Some(platforms),
+             ..self
+         }
+     }
+ 
+     /// Takes `dev.reload`, handing each press of Hot reload or Hot restart (§16) to `reloads`.
+     #[must_use]
+     pub fn with_reloads(self, reloads: Reloads) -> Self {
+-        Self {
+-            reloads: Some(reloads),
+-            ..self
+-        }
++        Default::default() /* ~ changed by cargo-mutants ~ */
+     }
+ 
+     /// Lets `link` see the tab's permission answers (granted or declined), so it stops offering
+     /// answered prompts, and its displays, so it drops the frames of those that went.
+     #[must_use]
+     pub fn observing(self, link: Arc<Link>) -> Self {
+         let events = self.events;
+         Self {

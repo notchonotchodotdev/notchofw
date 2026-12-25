@@ -81,7 +81,7 @@ impl App for InCore {
 
     fn load(&self, dev: Dev) -> Result<(), String> {
         let core = self.core.upgrade().ok_or(CoreError::ShutDown.to_string())?;
-        core.load_dev_waiting(dev.code, dev.assets)
+        core.load_dev_waiting(dev)
     }
 
     fn unload(&self, plugin: &str) {

@@ -96,6 +96,55 @@ describe("the simulator's flows (spec §16)", () => {
     });
   });
 
+  it("a save hot-reloads a plugin keeping its state, and Hot restart starts it afresh (ADR 0029)", async () => {
+    const counter = join(work, "counter");
+    mkdirSync(join(counter, "src"), { recursive: true });
+    const manifest = { schemaVersion: 1, id: "dev.notcho.flows.counter", name: "Counter", version: "1.0.0", category: "widget" };
+    writeFileSync(
+      join(counter, "notcho.json"),
+      JSON.stringify({ ...manifest, presentation: "on-demand", engines: { notcho: "^1.0.0" }, permissions: [] }),
+    );
+    const source = join(counter, "src", "index.tsx");
+    const plugin = (label: string) => `/** @jsxImportSource @notcho/sdk */
+import { Button, definePlugin, Stack, Text, useState } from "@notcho/sdk";
+
+function Counter() {
+  const [count, setCount] = useState(0);
+  return (
+    <Stack padding={16}>
+      <Text>{\`${label} \${count}\`}</Text>
+      <Button label="Add" onPress={() => setCount(count + 1)} />
+    </Stack>
+  );
+}
+
+export default definePlugin({ expanded: Counter });
+`;
+    writeFileSync(source, plugin("Count"));
+    await simulate([counter], async (page, notch) => {
+      const open = async () => {
+        await page.mouse.move(5, 900);
+        await expect.poll(state(notch), { timeout: 5_000 }).toBe("idle");
+        await hover(page, notch);
+        await expect.poll(state(notch), { timeout: 5_000 }).toBe("expanded");
+      };
+      await open();
+      await notch.getByText("Add").click();
+      await notch.getByText("Add").click();
+      await expect.poll(() => notch.getByText("Count 2").count()).toBe(1);
+
+      // A save rebuilds and reloads it: the new code, with the count it had.
+      writeFileSync(source, plugin("Total"));
+      await open();
+      await expect.poll(() => notch.innerText(), { timeout: 30_000 }).toContain("Total 2");
+
+      // Hot restart: the same code, started afresh.
+      await page.locator('[name="hotRestart"]').click();
+      await open();
+      await expect.poll(() => notch.innerText(), { timeout: 30_000 }).toContain("Total 0");
+    });
+  });
+
   it("shows the page of the plugin first in priority, and an alert opens the notch on its own, then collapses", async () => {
     // A copy of the alert fixture without its onLoad alert, whose button the flow presses instead (§9.6: one per 30 s).
     const alert = join(work, "alert");

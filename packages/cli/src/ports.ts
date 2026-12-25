@@ -67,6 +67,13 @@ export interface Ports {
   typescriptLib(project: string): Promise<((file: string) => string) | undefined>;
   /** Resolves when the user interrupts the CLI (Ctrl-C). */
   interrupted(): Promise<void>;
+  /**
+   * Reads the terminal key by key (raw mode), calling `onKey` with each, Ctrl-C included as `"\u0003"`; returns a function
+   * that stops and restores the terminal. Undefined when standard input isn't a terminal.
+   */
+  keys(onKey: (key: string) => void): (() => void) | undefined;
+  /** A monotonic time in milliseconds, for measuring how long something took. */
+  now(): number;
   /** Writes a line to standard output. */
   out(line: string): void;
   /** Writes a line to standard error. */

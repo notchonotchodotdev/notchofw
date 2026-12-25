@@ -1,4 +1,5 @@
 import { type Child, type ComponentType, type Element, type FunctionComponent, jsx } from "./element.ts";
+import { fits, restoredHook, type Saved, SIGNATURE } from "./hot.ts";
 import type { HandlerId, Node } from "./protocol.ts";
 
 /** Gives each event handler function the id the tree carries in its place (§10.3). */
@@ -9,6 +10,8 @@ export interface Updates {
   readonly effects: (() => void)[];
   /** Marks the root dirty; outside a render it also asks for a render. */
   update(): void;
+  /** What a hot reload restores, by component path, until the root's first render ends (§16). */
+  seeds: Map<string, Saved> | undefined;
 }
 
 /** One mounted element: its hook state, and its children by identity (key, else position). */
@@ -16,6 +19,12 @@ export interface Instance {
   readonly type: Element["type"];
   readonly root: Updates;
   readonly parent: Instance | undefined;
+  /** Where it is in its slot: the slot, then each ancestor's position (key, else index) and name. */
+  readonly path: string;
+  /** The hooks a hot reload restores it with. */
+  readonly seed?: Saved["hooks"] | undefined;
+  /** A hot reload found it changed, so it and its descendants start afresh. */
+  readonly reset: boolean;
   readonly hooks: { kind: string; value: unknown }[];
   /** Effects this render queued; they run after its children's. */
   readonly pending: (() => void)[];
@@ -57,6 +66,14 @@ const shallowEqual = (a: Readonly<Record<string, unknown>>, b: Readonly<Record<s
 export function memo<P extends object>(component: (props: P) => Child, areEqual?: (before: P, after: P) => boolean): (props: P) => Child {
   const memoized = (props: P) => component(props);
   Object.defineProperty(memoized, "name", { value: component.name });
+  // Hot reload compares the component's own signature, which the build may give it after this runs (ADR 0029).
+  let signed: unknown;
+  Object.defineProperty(memoized, SIGNATURE, {
+    get: () => signed ?? (component as unknown as Record<string, unknown>)[SIGNATURE],
+    set: (value) => {
+      signed = value;
+    },
+  });
   memos.set(memoized as FunctionComponent<never>, (areEqual ?? shallowEqual) as (before: never, after: never) => boolean);
   return memoized;
 }
@@ -90,15 +107,18 @@ function name(error: unknown, slot: string | undefined): void {
   error.message += ` (in ${[path.join(" < "), slot].filter(Boolean).join(", ")})`;
 }
 
-/** The state of hook `kind` at the next position of the component being rendered, created on first render (the base of every hook). */
-export function hookSlot<T>(kind: string, create: (instance: Instance) => T): T {
+/**
+ * The state of hook `kind` at the next position of the component being rendered, created on first render (the base of
+ * every hook), from the value a hot reload restored there, if any.
+ */
+export function hookSlot<T>(kind: string, create: (instance: Instance, restored?: { value: unknown }) => T): T {
   if (current === undefined) throw new Error(`${kind} can only be called inside a component while it renders.`);
   const { instance } = current;
   const position = current.cursor++;
   const hook = instance.hooks[position];
   if (hook === undefined) {
     if (instance.rendered) throw new Error(`${subject(instance)} called more hooks than in its last render. ${HOOK_RULE}`);
-    const value = create(instance);
+    const value = create(instance, restoredHook(instance, position, kind));
     instance.hooks.push({ kind, value });
     return value;
   }
@@ -118,15 +138,23 @@ export class Root {
   readonly #ids: HandlerIds;
   readonly #instance: Instance;
   readonly #slot: string | undefined;
+  readonly #updates: Updates;
   #dirty = false;
   #forced = false;
   #rendering = false;
 
   /**
    * `onUpdate` is called when state changes outside a render, e.g. in an event handler, so the owner can schedule one.
-   * An error a component throws while rendering ends with its component path and `slot` (§16).
+   * An error a component throws while rendering ends with its component path and `slot` (§16). `seeds` is what a hot
+   * reload restores in its first render.
    */
-  constructor(component: FunctionComponent<never>, ids: HandlerIds, onUpdate: () => void = () => {}, slot?: string) {
+  constructor(
+    component: FunctionComponent<never>,
+    ids: HandlerIds,
+    onUpdate: () => void = () => {},
+    slot?: string,
+    seeds?: Map<string, Saved>,
+  ) {
     this.#component = component;
     this.#ids = ids;
     this.#slot = slot;
@@ -139,8 +167,22 @@ export class Root {
         this.#dirty = true;
         if (!this.#rendering) onUpdate();
       },
+      seeds,
     };
-    this.#instance = mount(component, updates, undefined);
+    this.#updates = updates;
+    this.#instance = mount(component, updates, `${slot ?? ""}/${nameOf(component) || "Anonymous"}`);
+  }
+
+  /** Every element mounted in the slot, parents before their children. */
+  instances(): Instance[] {
+    const all: Instance[] = [];
+    // A loop, not recursion, as in reconcile.
+    for (const pending = [this.#instance]; pending.length > 0; ) {
+      const instance = pending.shift() as Instance;
+      all.push(instance);
+      pending.unshift(...instance.children.values());
+    }
+    return all;
   }
 
   /** The slot's tree now: one root node, or null for an empty slot. Runs effects, and re-renders while they set state. */
@@ -168,6 +210,8 @@ export class Root {
       throw error;
     } finally {
       this.#rendering = false;
+      // A component mounted later is new, not the one the last copy had there.
+      this.#updates.seeds = undefined;
     }
   }
 
@@ -182,20 +226,28 @@ export class Root {
   }
 }
 
-const mount = (type: Element["type"], root: Updates, parent: Instance | undefined): Instance => ({
-  type,
-  root,
-  parent,
-  hooks: [],
-  pending: [],
-  disposers: [],
-  children: new Map(),
-  mounted: true,
-  rendered: false,
-  dirty: false,
-  dirtyBelow: false,
-  handlers: [],
-});
+/** A new instance at `path`, restored from what a hot reload saved there if it still fits and `parent` wasn't reset. */
+function mount(type: Element["type"], root: Updates, path: string, parent?: Instance): Instance {
+  const saved = root.seeds?.get(path);
+  const restore = saved !== undefined && parent?.reset !== true && fits(saved, type);
+  return {
+    type,
+    root,
+    parent,
+    path,
+    seed: restore ? saved.hooks : undefined,
+    reset: parent?.reset === true || (saved !== undefined && !restore),
+    hooks: [],
+    pending: [],
+    disposers: [],
+    children: new Map(),
+    mounted: true,
+    rendered: false,
+    dirty: false,
+    dirtyBelow: false,
+    handlers: [],
+  };
+}
 
 /** Gives the handlers of `instance`'s kept subtree their ids again, so the slot's tree still holds them (§11.8). */
 function keep(instance: Instance, ids: HandlerIds): void {
@@ -228,7 +280,8 @@ function reconcile(parent: Instance, child: Child, where: string, ids: HandlerId
       let id = leaf.key === undefined ? `#${at}` : `.${leaf.key}`;
       if (next.has(id)) id = `#${at}`; // a duplicate key (which the core reports, §10.2) falls back to the position
       const old = parent.children.get(id);
-      const instance = old?.type === leaf.type ? old : mount(leaf.type, parent.root, parent);
+      const instance =
+        old?.type === leaf.type ? old : mount(leaf.type, parent.root, `${parent.path}/${nameOf(leaf.type) || "Anonymous"}${id}`, parent);
       next.set(id, instance);
       nodes.push(...renderElement(instance, leaf, ids, mode));
     }

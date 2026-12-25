@@ -1,5 +1,5 @@
 import { dirname, join } from "node:path";
-import { sandboxLib } from "@notcho/sdk/sandbox-lib";
+import { REFRESH_BANNER, sandboxLib } from "@notcho/sdk/sandbox-lib";
 import { BUNDLE_FLAGS } from "@notcho/test/bundling";
 import { environment, flavored, type Target } from "@notcho/test/environment";
 import semver from "semver";
@@ -19,6 +19,9 @@ const NOT_FOUND = 127;
 /** The ES2023 library without what the sandbox lacks, which the project's tsconfig lists. */
 export const SANDBOX_LIB = ".notcho/es2023.d.ts";
 
+/** What a hot-reloaded build adds: Fast Refresh's component signatures, and the functions they call (ADR 0029). */
+export const HOT_FLAGS = ["--react-fast-refresh", `--banner=${REFRESH_BANNER}`];
+
 /** The flags of the commands that build: the mode and the flavor (§18). */
 export const TARGET_FLAGS = {
   "--mode <name>": "build in this mode, reading its .env files (default: production; development for dev and test)",
@@ -34,22 +37,27 @@ export function buildCommand(ports: Ports): Command {
     name: "build",
     summary: "type-check, bundle to dist/index.js with a source map, write the build section, then validate",
     flags: { "--json": "print what it finds as JSON, for tools and coding agents", ...TARGET_FLAGS },
-    run: (invocation) => build(invocation.project, ports, undefined, invocation.flags.has("--json"), targetOf(invocation)),
+    run: (invocation) => build(invocation.project, ports, { json: invocation.flags.has("--json"), target: targetOf(invocation) }),
   };
 }
 
-/**
- * Runs `notcho build` in `project`, writing to `out` (default: its dist/), and returns its exit code. With `json`, it
- * prints only the report, as JSON, a tool's failure included. It builds `target`'s flavor in its mode, else `mode`.
- */
-export async function build(
-  project: string,
-  ports: Ports,
-  out?: string,
-  json = false,
-  target: Target = {},
-  mode = "production",
-): Promise<number> {
+/** How to build a project; every field is optional. */
+export interface BuildOptions {
+  /** The folder the build goes in; by default the project's dist/. */
+  out?: string | undefined;
+  /** Print only the report, as JSON, a tool's failure included. */
+  json?: boolean;
+  /** The mode and flavor the command line asks for. */
+  target?: Target;
+  /** The mode when the target names none, nor its flavor; by default production. */
+  mode?: string;
+  /** Sign each component for hot reload's state (React Fast Refresh's transform), as `notcho dev` does (§16). */
+  hot?: boolean;
+}
+
+/** Runs `notcho build` in `project` and returns its exit code. */
+export async function build(project: string, ports: Ports, options: BuildOptions = {}): Promise<number> {
+  const { out, json = false, target = {}, mode = "production", hot = false } = options;
   const fail = (message: string) => {
     if (json) return report([{ level: "error", message }], ports, TITLE, true);
     ports.err(`${TITLE}: ${message}`);
@@ -89,7 +97,18 @@ export async function build(
 
   const bundled = await ports.run(
     "bun",
-    ["build", entry, "--outdir", out ?? OUT_DIR, "--entry-naming", "index.js", ...BUNDLE_FLAGS, ...env.flags, "--sourcemap=external"],
+    [
+      "build",
+      entry,
+      "--outdir",
+      out ?? OUT_DIR,
+      "--entry-naming",
+      "index.js",
+      ...BUNDLE_FLAGS,
+      ...env.flags,
+      ...(hot ? HOT_FLAGS : []),
+      "--sourcemap=external",
+    ],
     project,
   );
   if (bundled.code !== 0) {

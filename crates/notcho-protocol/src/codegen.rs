@@ -70,7 +70,7 @@ fn typescript() -> String {
         // Wire messages
         Hello, PluginLoaded, PluginUnloaded, PluginError, LogLevel, PluginLog, ErrorPayload,
         ClipboardRead, ClipboardWrite, UrlOpen, PermissionRequest, Replaces, PermissionDismiss,
-        HostNotice, Severity, ImageReady, DevLoad, PluginPermissions, PermissionSet, NetworkExchange, Arbitration, PluginArbitration, CompactOwnership, AlertDecision, AlertReason, PluginStorage, StorageSet, PlatformSet,
+        HostNotice, Severity, ImageReady, DevLoad, PluginPermissions, PermissionSet, NetworkExchange, Arbitration, PluginArbitration, CompactOwnership, AlertDecision, AlertReason, PluginStorage, StorageSet, PlatformSet, DevReload,
         // Plugin bridge
         PluginIdentity, Platform, Environment, LayoutDirection, ColorScheme, Preferences, LoadInfo, StorageSnapshot, Corners, CornerRadius, NotchPosition, Offset, Border,
         Shadow, NotchAppearance, SizePreset, CompactSize, ExpandedSize, ExpandOptions,

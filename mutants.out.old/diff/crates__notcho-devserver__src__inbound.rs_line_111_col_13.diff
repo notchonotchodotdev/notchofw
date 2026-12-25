@@ -1,0 +1,21 @@
+--- crates/notcho-devserver/src/inbound.rs
++++ delete field platforms from struct Self expression in Inbound::with_platforms
+@@ -103,17 +103,17 @@
+             ..self
+         }
+     }
+ 
+     /// Takes `platform.set`, handing the OS the tab emulates (§16) to `platforms`.
+     #[must_use]
+     pub fn with_platforms(self, platforms: Platforms) -> Self {
+         Self {
+-            platforms: Some(platforms),
++             /* ~ changed by cargo-mutants ~ */
+             ..self
+         }
+     }
+ 
+     /// Takes `dev.reload`, handing each press of Hot reload or Hot restart (§16) to `reloads`.
+     #[must_use]
+     pub fn with_reloads(self, reloads: Reloads) -> Self {
+         Self {

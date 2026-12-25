@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { changedPath, createNodePorts, entryKind, exitStatus, ignoreClosedInput, typescriptLibDir } from "../src/node-ports.ts";
+import { changedPath, createNodePorts, entryKind, exitStatus, ignoreClosedInput, readKeys, typescriptLibDir } from "../src/node-ports.ts";
 
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
 
@@ -125,6 +125,36 @@ describe("node ports", () => {
     const ports = createNodePorts("1.0.0");
     expect(ports.env).toBe(process.env);
     expect(ports.platform).toBe(process.platform);
+  });
+
+  it("reads a terminal's keys in raw mode until stopped, and nothing from input that isn't one", () => {
+    const calls: unknown[][] = [];
+    let listener: ((chunk: string) => void) | undefined;
+    const input = {
+      isTTY: true,
+      setRawMode: (raw: boolean) => calls.push(["raw", raw]),
+      setEncoding: (encoding: string) => calls.push(["encoding", encoding]),
+      on: (event: string, read: (chunk: string) => void) => {
+        if (event === "data") listener = read;
+      },
+      off: (event: string, read: (chunk: string) => void) => calls.push(["off", event, read === listener]),
+      resume: () => calls.push(["resume"]),
+      pause: () => calls.push(["pause"]),
+    };
+    const keys: string[] = [];
+    const stop = readKeys(input, (key) => keys.push(key));
+    listener?.("rR\u0003");
+    expect(keys).toEqual(["r", "R", "\u0003"]);
+    stop?.();
+    expect(calls).toEqual([["raw", true], ["encoding", "utf8"], ["resume"], ["off", "data", true], ["raw", false], ["pause"]]);
+    expect(readKeys({ ...input, isTTY: false }, () => {})).toBeUndefined();
+    const { isTTY: _, ...noTTY } = input;
+    expect(readKeys(noTTY, () => {})).toBeUndefined();
+    // Under the test runner, standard input isn't a terminal.
+    expect(createNodePorts("1.0.0").keys(() => {})).toBeUndefined();
+    const ports = createNodePorts("1.0.0");
+    const before = ports.now();
+    expect(ports.now()).toBeGreaterThanOrEqual(before);
   });
 
   it("runs a program on the CLI's own stdio and resolves with its exit code", async () => {

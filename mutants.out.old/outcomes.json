@@ -1,0 +1,585 @@
+{
+  "outcomes": [
+    {
+      "scenario": "Baseline",
+      "summary": "Success",
+      "log_path": "log/baseline.log",
+      "diff_path": null,
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 1.16183525,
+          "process_status": "Success",
+          "argv": [
+            "/Users/mohd/.rustup/toolchains/1.101.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=notcho-devserver@0.0.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 8.518275875,
+          "process_status": "Success",
+          "argv": [
+            "/Users/mohd/.rustup/toolchains/1.101.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=notcho-devserver@0.0.0"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "crates/notcho-devserver/src/developer.rs:82:5: replace dev_load -> Result<Dev, String> with Ok(Default::default())",
+          "package": "notcho-devserver",
+          "file": "crates/notcho-devserver/src/developer.rs",
+          "function": {
+            "function_name": "dev_load",
+            "return_type": "-> Result<Dev, String>",
+            "span": {
+              "start": {
+                "line": 80,
+                "column": 1
+              },
+              "end": {
+                "line": 94,
+                "column": 2
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 82,
+              "column": 5
+            },
+            "end": {
+              "line": 93,
+              "column": 7
+            }
+          },
+          "replacement": "Ok(Default::default())",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/crates__notcho-devserver__src__developer.rs_line_82_col_5.log",
+      "diff_path": "diff/crates__notcho-devserver__src__developer.rs_line_82_col_5.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.2359935,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/Users/mohd/.rustup/toolchains/1.101.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=notcho-devserver@0.0.0"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "crates/notcho-devserver/src/developer.rs:431:9: replace Session<'_>::dev_load -> Answer with Default::default()",
+          "package": "notcho-devserver",
+          "file": "crates/notcho-devserver/src/developer.rs",
+          "function": {
+            "function_name": "Session<'_>::dev_load",
+            "return_type": "-> Answer",
+            "span": {
+              "start": {
+                "line": 428,
+                "column": 5
+              },
+              "end": {
+                "line": 452,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 431,
+              "column": 9
+            },
+            "end": {
+              "line": 451,
+              "column": 10
+            }
+          },
+          "replacement": "Default::default()",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/crates__notcho-devserver__src__developer.rs_line_431_col_9.log",
+      "diff_path": "diff/crates__notcho-devserver__src__developer.rs_line_431_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.180323208,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/Users/mohd/.rustup/toolchains/1.101.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=notcho-devserver@0.0.0"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "crates/notcho-devserver/src/inbound.rs:84:13: delete field settings from struct Self expression in Inbound::with_settings",
+          "package": "notcho-devserver",
+          "file": "crates/notcho-devserver/src/inbound.rs",
+          "function": {
+            "function_name": "Inbound::with_settings",
+            "return_type": "-> Self",
+            "span": {
+              "start": {
+                "line": 79,
+                "column": 5
+              },
+              "end": {
+                "line": 87,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 84,
+              "column": 13
+            },
+            "end": {
+              "line": 84,
+              "column": 38
+            }
+          },
+          "replacement": "",
+          "genre": "StructField"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/crates__notcho-devserver__src__inbound.rs_line_84_col_13.log",
+      "diff_path": "diff/crates__notcho-devserver__src__inbound.rs_line_84_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.804425083,
+          "process_status": "Success",
+          "argv": [
+            "/Users/mohd/.rustup/toolchains/1.101.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=notcho-devserver@0.0.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 2.494497875,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/Users/mohd/.rustup/toolchains/1.101.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=notcho-devserver@0.0.0"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "crates/notcho-devserver/src/inbound.rs:93:13: delete field grants from struct Self expression in Inbound::with_grants",
+          "package": "notcho-devserver",
+          "file": "crates/notcho-devserver/src/inbound.rs",
+          "function": {
+            "function_name": "Inbound::with_grants",
+            "return_type": "-> Self",
+            "span": {
+              "start": {
+                "line": 89,
+                "column": 5
+              },
+              "end": {
+                "line": 96,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 93,
+              "column": 13
+            },
+            "end": {
+              "line": 93,
+              "column": 34
+            }
+          },
+          "replacement": "",
+          "genre": "StructField"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/crates__notcho-devserver__src__inbound.rs_line_93_col_13.log",
+      "diff_path": "diff/crates__notcho-devserver__src__inbound.rs_line_93_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.795463667,
+          "process_status": "Success",
+          "argv": [
+            "/Users/mohd/.rustup/toolchains/1.101.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=notcho-devserver@0.0.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 2.379335542,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/Users/mohd/.rustup/toolchains/1.101.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=notcho-devserver@0.0.0"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "crates/notcho-devserver/src/inbound.rs:102:13: delete field storage from struct Self expression in Inbound::with_storage",
+          "package": "notcho-devserver",
+          "file": "crates/notcho-devserver/src/inbound.rs",
+          "function": {
+            "function_name": "Inbound::with_storage",
+            "return_type": "-> Self",
+            "span": {
+              "start": {
+                "line": 98,
+                "column": 5
+              },
+              "end": {
+                "line": 105,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 102,
+              "column": 13
+            },
+            "end": {
+              "line": 102,
+              "column": 36
+            }
+          },
+          "replacement": "",
+          "genre": "StructField"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/crates__notcho-devserver__src__inbound.rs_line_102_col_13.log",
+      "diff_path": "diff/crates__notcho-devserver__src__inbound.rs_line_102_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.849255875,
+          "process_status": "Success",
+          "argv": [
+            "/Users/mohd/.rustup/toolchains/1.101.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=notcho-devserver@0.0.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 2.494836333,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/Users/mohd/.rustup/toolchains/1.101.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=notcho-devserver@0.0.0"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "crates/notcho-devserver/src/inbound.rs:111:13: delete field platforms from struct Self expression in Inbound::with_platforms",
+          "package": "notcho-devserver",
+          "file": "crates/notcho-devserver/src/inbound.rs",
+          "function": {
+            "function_name": "Inbound::with_platforms",
+            "return_type": "-> Self",
+            "span": {
+              "start": {
+                "line": 107,
+                "column": 5
+              },
+              "end": {
+                "line": 114,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 111,
+              "column": 13
+            },
+            "end": {
+              "line": 111,
+              "column": 40
+            }
+          },
+          "replacement": "",
+          "genre": "StructField"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/crates__notcho-devserver__src__inbound.rs_line_111_col_13.log",
+      "diff_path": "diff/crates__notcho-devserver__src__inbound.rs_line_111_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.816915125,
+          "process_status": "Success",
+          "argv": [
+            "/Users/mohd/.rustup/toolchains/1.101.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=notcho-devserver@0.0.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 2.414821375,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/Users/mohd/.rustup/toolchains/1.101.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=notcho-devserver@0.0.0"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "crates/notcho-devserver/src/inbound.rs:119:9: replace Inbound::with_reloads -> Self with Default::default()",
+          "package": "notcho-devserver",
+          "file": "crates/notcho-devserver/src/inbound.rs",
+          "function": {
+            "function_name": "Inbound::with_reloads",
+            "return_type": "-> Self",
+            "span": {
+              "start": {
+                "line": 116,
+                "column": 5
+              },
+              "end": {
+                "line": 123,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 119,
+              "column": 9
+            },
+            "end": {
+              "line": 122,
+              "column": 10
+            }
+          },
+          "replacement": "Default::default()",
+          "genre": "FnValue"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/crates__notcho-devserver__src__inbound.rs_line_119_col_9.log",
+      "diff_path": "diff/crates__notcho-devserver__src__inbound.rs_line_119_col_9.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.181313084,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/Users/mohd/.rustup/toolchains/1.101.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=notcho-devserver@0.0.0"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "crates/notcho-devserver/src/inbound.rs:120:13: delete field reloads from struct Self expression in Inbound::with_reloads",
+          "package": "notcho-devserver",
+          "file": "crates/notcho-devserver/src/inbound.rs",
+          "function": {
+            "function_name": "Inbound::with_reloads",
+            "return_type": "-> Self",
+            "span": {
+              "start": {
+                "line": 116,
+                "column": 5
+              },
+              "end": {
+                "line": 123,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 120,
+              "column": 13
+            },
+            "end": {
+              "line": 120,
+              "column": 36
+            }
+          },
+          "replacement": "",
+          "genre": "StructField"
+        }
+      },
+      "summary": "CaughtMutant",
+      "log_path": "log/crates__notcho-devserver__src__inbound.rs_line_120_col_13.log",
+      "diff_path": "diff/crates__notcho-devserver__src__inbound.rs_line_120_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 1.231227458,
+          "process_status": "Success",
+          "argv": [
+            "/Users/mohd/.rustup/toolchains/1.101.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=notcho-devserver@0.0.0"
+          ]
+        },
+        {
+          "phase": "Test",
+          "duration": 2.480238334,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/Users/mohd/.rustup/toolchains/1.101.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--verbose",
+            "--package=notcho-devserver@0.0.0"
+          ]
+        }
+      ]
+    },
+    {
+      "scenario": {
+        "Mutant": {
+          "name": "crates/notcho-devserver/src/inbound.rs:131:13: delete field events from struct Self expression in Inbound::observing",
+          "package": "notcho-devserver",
+          "file": "crates/notcho-devserver/src/inbound.rs",
+          "function": {
+            "function_name": "Inbound::observing",
+            "return_type": "-> Self",
+            "span": {
+              "start": {
+                "line": 125,
+                "column": 5
+              },
+              "end": {
+                "line": 149,
+                "column": 6
+              }
+            }
+          },
+          "span": {
+            "start": {
+              "line": 131,
+              "column": 13
+            },
+            "end": {
+              "line": 146,
+              "column": 16
+            }
+          },
+          "replacement": "",
+          "genre": "StructField"
+        }
+      },
+      "summary": "Unviable",
+      "log_path": "log/crates__notcho-devserver__src__inbound.rs_line_131_col_13.log",
+      "diff_path": "diff/crates__notcho-devserver__src__inbound.rs_line_131_col_13.diff",
+      "phase_results": [
+        {
+          "phase": "Build",
+          "duration": 0.23906875,
+          "process_status": {
+            "Failure": 101
+          },
+          "argv": [
+            "/Users/mohd/.rustup/toolchains/1.101.0-aarch64-apple-darwin/bin/cargo",
+            "test",
+            "--no-run",
+            "--verbose",
+            "--package=notcho-devserver@0.0.0"
+          ]
+        }
+      ]
+    }
+  ],
+  "total_mutants": 9,
+  "missed": 0,
+  "caught": 5,
+  "timeout": 0,
+  "unviable": 4,
+  "success": 0,
+  "start_time": "2026-12-25T23:17:26.652444Z",
+  "end_time": "2026-12-25T23:17:53.939634Z",
+  "cargo_mutants_version": "27.1.0"
+}

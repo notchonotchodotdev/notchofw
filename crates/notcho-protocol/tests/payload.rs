@@ -18,7 +18,7 @@ use notcho_protocol::state::{NotchState, OpenedBy};
 use notcho_protocol::tree::{Mode, Slot};
 use notcho_protocol::wire::{
     AlertDecision, AlertReason, Arbitration, ClipboardRead, ClipboardWrite, CompactOwnership,
-    DevLoad, ErrorPayload, Hello, HostNotice, ImageReady, LogLevel, NetworkExchange,
+    DevLoad, DevReload, ErrorPayload, Hello, HostNotice, ImageReady, LogLevel, NetworkExchange,
     PermissionDismiss, PermissionSet, PlatformSet, PluginArbitration, PluginError, PluginLoaded,
     PluginLog, PluginPermissions, PluginStorage, PluginUnloaded, Severity, StorageSet, UrlOpen,
     WireError, host_event,
@@ -893,6 +893,28 @@ fn a_dev_load_needs_no_source_map_or_images() {
         json!({ "manifest": {}, "bundle": "code" }),
         "what is absent is left out"
     );
+}
+
+#[test]
+fn a_dev_load_asks_for_a_hot_restart_only_when_it_says_so() {
+    let load: DevLoad = from_value(json!({ "manifest": {}, "bundle": "code" })).unwrap();
+    assert!(!load.restart, "a hot reload by default");
+    let restart: DevLoad =
+        from_value(json!({ "manifest": {}, "bundle": "code", "restart": true })).unwrap();
+    assert!(restart.restart);
+    assert_eq!(
+        round_trip(&restart),
+        json!({ "manifest": {}, "bundle": "code", "restart": true })
+    );
+}
+
+#[test]
+fn dev_reload_says_whether_to_restart() {
+    let reload = DevReload { restart: true };
+    assert_eq!(round_trip(&reload), json!({ "restart": true }));
+    let plain: DevReload = from_value(json!({})).unwrap();
+    assert!(!plain.restart, "a hot reload by default");
+    assert!(from_value::<DevReload>(json!({ "restart": "yes" })).is_err());
 }
 
 #[test]

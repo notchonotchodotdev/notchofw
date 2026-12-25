@@ -95,6 +95,8 @@ export function fakePorts(
     connect?: (url: string) => boolean;
     /** The status an upgrade to `url` is answered with; the default answers none. */
     upgradeStatus?: (url: string) => number | undefined;
+    /** Whether standard input is a terminal, whose keys `press` sends. */
+    tty?: boolean;
   } = {},
 ) {
   const execs: Run[] = [];
@@ -103,6 +105,9 @@ export function fakePorts(
   const watchers = new Map<string, (path: string) => void>();
   const timers = new Set<{ ms: number; fire: () => void }>();
   let interrupt = () => {};
+  let onKey: ((key: string) => void) | undefined;
+  /** What `now` reads; a test moves it. */
+  const clock = { now: 0 };
   const interrupted = new Promise<void>((resolve) => (interrupt = resolve));
   const files = new Map(Object.entries(init.files ?? {}));
   const out: string[] = [];
@@ -176,6 +181,14 @@ export function fakePorts(
       return () => void timers.delete(timer);
     },
     interrupted: () => interrupted,
+    keys(handler) {
+      if (!init.tty) return undefined;
+      onKey = handler;
+      return () => {
+        onKey = undefined;
+      };
+    },
+    now: () => clock.now,
     typescriptLib: async () => undefined,
     env: init.env ?? {},
     platform: init.platform ?? "darwin",
@@ -191,5 +204,28 @@ export function fakePorts(
       timer.fire();
     }
   };
-  return { ports, files, out, err, runs, execs, processes, sockets, watchers, timers, tick, interrupt, temps, removed };
+  /** Types `keys` on the terminal, one key at a time; nothing reads them unless the CLI is listening. */
+  const press = (keys: string) => {
+    for (const key of keys) onKey?.(key);
+  };
+  const listening = () => onKey !== undefined;
+  return {
+    ports,
+    files,
+    out,
+    err,
+    runs,
+    execs,
+    processes,
+    sockets,
+    watchers,
+    timers,
+    tick,
+    interrupt,
+    temps,
+    removed,
+    press,
+    listening,
+    clock,
+  };
 }

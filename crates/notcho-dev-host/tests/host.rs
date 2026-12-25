@@ -1058,3 +1058,116 @@ fn plugins_run_as_this_machines_os_until_the_tab_picks_another_which_reloads_the
     drop(writer);
     assert_eq!(serving.join().unwrap(), ExitCode::SUCCESS);
 }
+
+// ---- hot reload and hot restart (T-1225) ---------------------------------------------------------
+
+/// The fake, except that every copy's `onUnload` answers it kept `{"count": 3}`.
+#[derive(Clone, Default)]
+struct Keeps {
+    fake: FakeEngine,
+}
+
+struct KeepsSandbox(Box<dyn Sandbox>);
+
+impl ScriptEngine for Keeps {
+    fn start(&self, load: Load, loaded: Done, outbox: Outbox) -> Box<dyn Sandbox> {
+        Box::new(KeepsSandbox(self.fake.start(load, loaded, outbox)))
+    }
+}
+
+impl Sandbox for KeepsSandbox {
+    fn call(&self, method: String, args: Vec<Json>, answered: notcho_core::sandbox::Answered) {
+        if method == "onUnload" {
+            return answered(Ok(json!({ "count": 3 })));
+        }
+        self.0.call(method, args, answered);
+    }
+
+    fn reply(&self, id: RequestId, outcome: Result<Json, notcho_protocol::bridge::HostError>) {
+        self.0.reply(id, outcome);
+    }
+
+    fn wake(&self) {
+        self.0.wake();
+    }
+
+    fn next_deadline(&self, answered: notcho_core::sandbox::NextDeadline) {
+        self.0.next_deadline(answered);
+    }
+}
+
+/// Waits for the `count`th copy of the plugin to load, and gives what it was handed as `stores`.
+fn loaded_stores(engine: &FakeEngine, count: usize) -> Json {
+    let info = wait_until("the reload", || on_loads(engine).get(count - 1).cloned());
+    info.get("stores").cloned().unwrap_or(Json::Null)
+}
+
+fn load_restarting(id: &str) -> String {
+    let payload =
+        json!({ "manifest": manifest(json!([])), "bundle": "export default {}", "restart": true });
+    format!(
+        "{}\n",
+        json!({ "v": 1, "id": id, "type": "dev.load", "payload": payload })
+    )
+}
+
+#[test]
+fn a_reload_keeps_what_the_last_copy_kept_and_a_restart_from_the_cli_or_the_tab_starts_afresh() {
+    let Started {
+        host,
+        engine,
+        answers,
+        ..
+    } = start_on(Keeps::default());
+    let mut tab = tab(&host);
+    let (reader, mut writer) = io::pipe().unwrap();
+    let serving = thread::spawn(move || host.serve(BufReader::new(reader)));
+    let kept = json!({ "count": 3 });
+    let fake = &engine.fake;
+
+    writer
+        .write_all(load("1", &manifest(json!([]))).as_bytes())
+        .unwrap();
+    assert_eq!(next_plugin_message(&mut tab), loaded(PLUGIN));
+    assert_eq!(loaded_stores(fake, 1), Json::Null, "a first load has none");
+
+    // The tab's Hot reload: the running plugin loads again with its latest code, keeping its state.
+    send(&mut tab, "dev.reload", json!({}));
+    assert_eq!(next_plugin_message(&mut tab), unloaded(PLUGIN));
+    assert_eq!(next_plugin_message(&mut tab), loaded(PLUGIN));
+    assert_eq!(loaded_stores(fake, 2), kept);
+
+    // Its Hot restart: the same, without the state.
+    send(&mut tab, "dev.reload", json!({ "restart": true }));
+    assert_eq!(next_plugin_message(&mut tab), unloaded(PLUGIN));
+    assert_eq!(next_plugin_message(&mut tab), loaded(PLUGIN));
+    assert_eq!(loaded_stores(fake, 3), Json::Null);
+
+    // The CLI's R: a dev.load asking for a restart, answered as any load is.
+    writer.write_all(load_restarting("2").as_bytes()).unwrap();
+    assert_eq!(next_plugin_message(&mut tab), unloaded(PLUGIN));
+    assert_eq!(next_plugin_message(&mut tab), loaded(PLUGIN));
+    assert_eq!(loaded_stores(fake, 4), Json::Null);
+    let answered = |id: &str| answers.lock().unwrap().iter().any(|a| a["id"] == id);
+    wait_until("the restart's answer", || answered("2").then_some(()));
+
+    // A reload after it keeps state again: the restart lasted one load.
+    send(&mut tab, "dev.reload", json!({}));
+    assert_eq!(next_plugin_message(&mut tab), unloaded(PLUGIN));
+    assert_eq!(next_plugin_message(&mut tab), loaded(PLUGIN));
+    assert_eq!(loaded_stores(fake, 5), kept);
+    assert_eq!(bundles(fake).len(), 5, "each loaded the latest code once");
+    drop(writer);
+    assert_eq!(serving.join().unwrap(), ExitCode::SUCCESS);
+}
+
+#[test]
+fn a_reload_with_nothing_running_loads_nothing() {
+    let Started { host, engine, .. } = start();
+    let mut tab = tab(&host);
+    send(&mut tab, "dev.reload", json!({ "restart": true }));
+    // The picture is sent again every second; nothing about a plugin comes meanwhile.
+    thread::sleep(Duration::from_millis(200));
+    assert!(loads(&engine).is_empty());
+    drop(host);
+}

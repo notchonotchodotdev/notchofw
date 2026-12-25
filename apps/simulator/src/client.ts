@@ -1,4 +1,4 @@
-import type { ClipboardRead, HostEvent, Permission, PermissionSet, Platform, PlatformSet, StorageSet } from "./protocol.ts";
+import type { ClipboardRead, DevReload, HostEvent, Permission, PermissionSet, Platform, PlatformSet, StorageSet } from "./protocol.ts";
 import type { Envelope, Store } from "./store.ts";
 
 /** What a socket tells its owner. */
@@ -94,6 +94,12 @@ export class Client {
   platform(platform: Platform) {
     const payload: PlatformSet = { platform };
     this.live?.send(JSON.stringify({ v: 1, type: "platform.set", payload }));
+  }
+
+  /** Hot reload, or with `restart` hot restart, every running plugin with its latest code (§16); dropped when not connected. */
+  reload(restart: boolean) {
+    const payload: DevReload = { restart };
+    this.live?.send(JSON.stringify({ v: 1, type: "dev.reload", payload }));
   }
 
   stop() {

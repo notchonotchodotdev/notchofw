@@ -1,0 +1,21 @@
+--- crates/notcho-devserver/src/inbound.rs
++++ delete field storage from struct Self expression in Inbound::with_storage
+@@ -94,17 +94,17 @@
+             ..self
+         }
+     }
+ 
+     /// Takes `storage.set`, handing each edit (§16's storage editor) to `storage`.
+     #[must_use]
+     pub fn with_storage(self, storage: Edits) -> Self {
+         Self {
+-            storage: Some(storage),
++             /* ~ changed by cargo-mutants ~ */
+             ..self
+         }
+     }
+ 
+     /// Takes `platform.set`, handing the OS the tab emulates (§16) to `platforms`.
+     #[must_use]
+     pub fn with_platforms(self, platforms: Platforms) -> Self {
+         Self {

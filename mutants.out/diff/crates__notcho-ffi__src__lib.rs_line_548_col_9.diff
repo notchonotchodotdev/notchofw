@@ -1,0 +1,32 @@
+--- crates/notcho-ffi/src/lib.rs
++++ replace Core::load_dev_waiting -> Result<(), String> with Ok(())
+@@ -540,28 +540,17 @@
+             }
+         })
+     }
+ 
+     /// Side-loads `dev`, whose manifest the developer connection has read as `load_dev` would (a
+     /// hot restart when it asks for one, ADR 0029), then waits for the core's answer: `Err` is why
+     /// it refused.
+     pub(crate) fn load_dev_waiting(&self, dev: Dev) -> Result<(), String> {
+-        let (sender, outcome) = mpsc::sync_channel(1);
+-        let Dev {
+-            code,
+-            assets,
+-            restart,
+-        } = dev;
+-        self.queue_dev(code, assets, restart, move |loaded| _ = sender.send(loaded))
+-            .map_err(|e| e.to_string())?;
+-        // A core that stops before running it drops the sender.
+-        outcome
+-            .recv()
+-            .unwrap_or(Err(CoreError::ShutDown.to_string()))
++        Ok(()) /* ~ changed by cargo-mutants ~ */
+     }
+ }
+ 
+ impl Drop for Core {
+     fn drop(&mut self) {
+         // The actor holds its own reference to the inbox, so only closing it ends the thread.
+         self.0.shutdown();
+     }

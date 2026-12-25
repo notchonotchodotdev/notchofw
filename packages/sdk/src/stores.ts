@@ -20,6 +20,7 @@ export function store<T>(initial: T, options: { key?: string } = {}): Store<T> {
     () => {},
   );
   if (key !== undefined) {
+    if (key.startsWith("$notcho.")) throw new Error(`The store key "${key}" is notcho's: start keys with anything but $notcho.`);
     if (keyed.has(key))
       throw new Error(`Two stores have the key "${key}". Give each store its own key, so hot reload keeps the right value.`);
     keyed.set(key, made as Store<unknown>);

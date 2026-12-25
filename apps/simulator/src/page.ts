@@ -19,6 +19,8 @@ export interface PagePorts {
   setting(key: string, value: unknown): void;
   /** Sets the OS plugins run as (the emulated OS), which reloads them. */
   platform(platform: Platform): void;
+  /** Hot reload, or with `restart` hot restart, the running plugins. */
+  reload(restart: boolean): void;
   /** The OS emulated until another is picked: the developer's own. */
   os: Platform;
   /** The browser's preferred languages, which plugins get until others are typed. */
@@ -105,9 +107,11 @@ export class Page {
     root.addEventListener("pointermove", (event) => this.moved(event));
     root.addEventListener("pointerleave", () => this.moved(undefined));
     const form = document.createElement("form");
-    const { send, setting, platform, os } = ports;
-    this.controls = new Controls(form, { send, setting, platform, os, locale: ports.locale.locale, languages: ports.languages }, (view) =>
-      this.setUp(view),
+    const { send, setting, platform, reload, os } = ports;
+    this.controls = new Controls(
+      form,
+      { send, setting, platform, reload, os, locale: ports.locale.locale, languages: ports.languages },
+      (view) => this.setUp(view),
     );
     root.append(this.screens, this.status, this.prompts, this.notices, form, this.errors);
     this.panels = new Panels(root, ports.locale, (moment) => {

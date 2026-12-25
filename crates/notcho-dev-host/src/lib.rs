@@ -24,7 +24,7 @@ use notcho_core::installer::{Installer, MemoryPluginFiles, parse_for_host};
 use notcho_core::kv::MemoryKvStore;
 use notcho_core::lifecycle::Lifecycle;
 use notcho_core::log::{Level, Logger, Record};
-use notcho_core::manager::{HostContext, Manager};
+use notcho_core::manager::{HostContext, Manager, SideLoadError};
 use notcho_core::network::HttpClient;
 use notcho_core::permissions::Permissions;
 use notcho_core::presentation::Sequence;
@@ -43,7 +43,7 @@ use notcho_protocol::geometry::DisplayInfo;
 use notcho_protocol::manifest::Manifest;
 use notcho_protocol::state::PublicState;
 use notcho_protocol::wire::{
-    Envelope, Incoming, MessageType, PROTOCOL_VERSIONS, PermissionSet, PluginLoaded,
+    DevReload, Envelope, Incoming, MessageType, PROTOCOL_VERSIONS, PermissionSet, PluginLoaded,
     PluginPermissions, PluginStorage, PluginUnloaded, StorageSet, WireError, request_id, unserved,
 };
 use serde_json::{Value as Json, json};
@@ -153,6 +153,7 @@ impl DevHost {
         let grants = Arc::clone(&core_slot);
         let edits = Arc::clone(&core_slot);
         let platforms = Arc::clone(&core_slot);
+        let reloads = Arc::clone(&core_slot);
         let inbound = Inbound::new(
             // A full inbox drops the event, as the core's own hosts do.
             Arc::new(move |event| _ = events.wait().send(event)),
@@ -184,6 +185,13 @@ impl DevHost {
         .with_platforms(Arc::new(move |platform| {
             _ = platforms.wait().run(move |dev, timers| {
                 let calls = dev.emulated(platform, timers);
+                dev.pruned(calls)
+            });
+        }))
+        // The simulator's Hot reload and Hot restart buttons (§16).
+        .with_reloads(Arc::new(move |reload: DevReload| {
+            _ = reloads.wait().run(move |dev, timers| {
+                let calls = dev.reloaded(reload.restart, timers);
                 dev.pruned(calls)
             });
         }));
@@ -404,6 +412,8 @@ impl DevLogic {
             Ok(calls) => {
                 let (manifest, _) = Manifest::parse(&load.dev.code.manifest)
                     .expect("a side-loaded plugin's manifest is valid");
+                // Loaded again later, a restart asked for now changes nothing: a crash's rebuilt core
+                // kept nothing, and an edit, an OS or a button says how it loads.
                 lock(&self.codes).insert(manifest.id().to_owned(), load.dev);
                 answers(envelope("dev.load", Some(&load.id), &Json::Null));
                 calls
@@ -472,7 +482,7 @@ impl DevLogic {
             self.tell_storage(&edit.plugin, Some(why));
             return Vec::new();
         }
-        let Dev { code, assets } = lock(&self.codes)[&edit.plugin].clone();
+        let Dev { code, assets, .. } = lock(&self.codes)[&edit.plugin].clone();
         let reloaded = self.driver.load_dev(code, assets, timers);
         reloaded.expect("it side-loaded with this code before")
     }
@@ -487,8 +497,21 @@ impl DevLogic {
         let running = lock(&self.announced).clone();
         let codes = lock(&self.codes).clone();
         let mut calls = Vec::new();
-        for Dev { code, assets } in running.iter().filter_map(|id| codes.get(id).cloned()) {
+        for Dev { code, assets, .. } in running.iter().filter_map(|id| codes.get(id).cloned()) {
             let reloaded = self.driver.load_dev(code, assets, timers);
+            calls.extend(reloaded.expect("it side-loaded with this code before"));
+        }
+        calls
+    }
+
+    /// Hot reload (or, with `restart`, hot restart) pressed in the simulator: each running plugin
+    /// loads again with its latest code, keeping its state or not (ADR 0029).
+    fn reloaded(&mut self, restart: bool, timers: &dyn Scheduler) -> Vec<HostCall> {
+        let running = lock(&self.announced).clone();
+        let codes = lock(&self.codes).clone();
+        let mut calls = Vec::new();
+        for dev in running.iter().filter_map(|id| codes.get(id).cloned()) {
+            let reloaded = load(&mut self.driver, Dev { restart, ..dev }, timers);
             calls.extend(reloaded.expect("it side-loaded with this code before"));
         }
         calls
@@ -568,7 +591,7 @@ fn side_load(
     dev: Dev,
     timers: &dyn Scheduler,
 ) -> Result<Vec<HostCall>, String> {
-    let Dev { code, assets } = dev;
+    let code = &dev.code;
     let mut calls = Vec::new();
     // A manifest the core would refuse (invalid, or for another notcho) grants nothing; the side-load
     // says what is wrong with it.
@@ -577,9 +600,26 @@ fn side_load(
         let granted = driver.grant(manifest.id(), granted, timers);
         calls.extend(granted.expect("grants are kept in memory, which can't fail"));
     }
-    let loaded = driver.load_dev(code, assets, timers);
-    calls.extend(loaded.map_err(|e| e.to_string())?);
+    calls.extend(load(driver, dev, timers).map_err(|e| e.to_string())?);
     Ok(calls)
+}
+
+/// Side-loads `dev`, or reloads it, as a hot restart when it asks for one.
+fn load(
+    driver: &mut Driver,
+    dev: Dev,
+    timers: &dyn Scheduler,
+) -> Result<Vec<HostCall>, SideLoadError> {
+    let Dev {
+        code,
+        assets,
+        restart,
+    } = dev;
+    if restart {
+        driver.restart_dev(code, assets, timers)
+    } else {
+        driver.load_dev(code, assets, timers)
+    }
 }
 
 /// What the CLI sends.

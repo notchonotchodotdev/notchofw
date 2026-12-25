@@ -1,3 +1,6 @@
+// What notcho build needs from the SDK at build time.
+export { REFRESH_BANNER } from "./hot.ts";
+
 /**
  * The ES2023 library as the sandbox provides it (spec §11.6): TypeScript's own `lib.es2023.d.ts` and every lib it
  * references, in one file, without the `Intl` values, `eval` or the `Function` constructor. A declaration file can't

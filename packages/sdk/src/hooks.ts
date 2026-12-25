@@ -27,9 +27,9 @@ export function useReducer<S, A, I>(reducer: (state: S, action: A) => S, initial
 }
 
 function reducerHook<S, A>(kind: string, reducer: (state: S, action: A) => S, initial: () => S): [S, (action: A) => void] {
-  const state = hookSlot(kind, (instance) => {
+  const state = hookSlot(kind, (instance, restored) => {
     const slot = {
-      value: initial(),
+      value: restored === undefined ? initial() : (restored.value as S),
       reducer,
       dispatch: (action: A) => {
         if (!instance.mounted) return;
@@ -64,7 +64,7 @@ export function useEffect(effect: () => unknown, deps?: Deps): void {
 
 /** A mutable box that survives re-renders without causing them. */
 export function useRef<T>(initial: T): { current: T } {
-  return hookSlot("useRef", () => ({ current: initial }));
+  return hookSlot("useRef", (_, restored) => ({ current: restored === undefined ? initial : (restored.value as T) }));
 }
 
 /** The value `compute` returns, recomputed only when `deps` change. */

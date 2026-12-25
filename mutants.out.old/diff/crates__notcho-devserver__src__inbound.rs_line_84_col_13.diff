@@ -1,0 +1,21 @@
+--- crates/notcho-devserver/src/inbound.rs
++++ delete field settings from struct Self expression in Inbound::with_settings
+@@ -76,17 +76,17 @@
+         }
+     }
+ 
+     /// Takes `settings.set`, handing each setting the tab chose (the simulator's display choice,
+     /// §16) to `settings`.
+     #[must_use]
+     pub fn with_settings(self, settings: Settings) -> Self {
+         Self {
+-            settings: Some(settings),
++             /* ~ changed by cargo-mutants ~ */
+             ..self
+         }
+     }
+ 
+     /// Takes `permission.set`, handing each toggle (§16's permission toggles) to `grants`.
+     #[must_use]
+     pub fn with_grants(self, grants: Grants) -> Self {
+         Self {

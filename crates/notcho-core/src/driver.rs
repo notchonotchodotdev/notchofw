@@ -545,6 +545,22 @@ impl Driver {
         Ok(self.carry_out(effects, timers))
     }
 
+    /// Side-loads `code` as [`Driver::load_dev`] does, as a hot restart: the new copy starts
+    /// without the keyed stores and component state the last one kept (ADR 0029).
+    pub fn restart_dev(
+        &mut self,
+        code: Code,
+        assets: BTreeMap<String, Vec<u8>>,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<HostCall>, SideLoadError> {
+        let manifest: Json = serde_json::from_str(&code.manifest).unwrap_or_default();
+        let id = manifest["id"].as_str().unwrap_or_default().to_owned();
+        let calls = self.load_dev(code, assets, timers)?;
+        // It loaded, so its manifest had an id; its new copy loads later, once the old one stopped.
+        self.manager.lifecycle().start_fresh(&id);
+        Ok(calls)
+    }
+
     /// Stops a side-loaded plugin; see [`Manager::unload`].
     pub fn unload(
         &mut self,

@@ -22,6 +22,7 @@ function setup() {
     send: (event) => sent.push(event),
     setting: () => {},
     platform: () => {},
+    reload: () => {},
     os: "macos",
     languages: ["en-US"],
     grant: (plugin, granted) => grants.push([plugin, granted]),

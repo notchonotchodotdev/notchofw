@@ -68,11 +68,13 @@ pub trait App: Send + Sync {
     fn host_version(&self) -> &str;
 }
 
-/// A plugin's code and its package images by their paths in the package, as `dev.load` brings them.
+/// A plugin's code and its package images by their paths in the package, as `dev.load` brings them,
+/// and whether its load is a hot restart (ADR 0029).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Dev {
     pub code: Code,
     pub assets: BTreeMap<String, Vec<u8>>,
+    pub restart: bool,
 }
 
 /// Reads a `dev.load` payload; an error says what is wrong with it.
@@ -84,7 +86,11 @@ pub fn dev_load(payload: Json) -> Result<Dev, String> {
         bundle: load.bundle,
         source_map: load.source_map,
     };
-    Ok(Dev { code, assets })
+    Ok(Dev {
+        code,
+        assets,
+        restart: load.restart,
+    })
 }
 
 /// What a side-loaded plugin did, for the session that loaded it (§13.4): the messages the dev

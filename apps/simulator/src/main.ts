@@ -38,6 +38,7 @@ new Page(root, store, {
   send: (event) => client.send(event),
   setting: (key, value) => client.setting(key, value),
   platform: (platform) => client.platform(platform),
+  reload: (restart) => client.reload(restart),
   os: osOf(navigator.userAgent),
   languages: navigator.languages,
   grant: (plugin, granted) => client.grant(plugin, granted),

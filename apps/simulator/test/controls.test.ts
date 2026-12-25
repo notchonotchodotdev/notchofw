@@ -12,7 +12,9 @@ function setup() {
   const settings: [string, unknown][] = [];
   const views: ControlsView[] = [];
   const platforms: Platform[] = [];
+  const reloads: boolean[] = [];
   const ports = {
+    reload: (restart: boolean) => reloads.push(restart),
     send: (event: HostEvent) => sent.push(event),
     setting: (key: string, value: unknown) => settings.push([key, value]),
     platform: (platform: Platform) => platforms.push(platform),
@@ -38,7 +40,7 @@ function setup() {
   const rows = () => Array.from(root.querySelectorAll<HTMLElement>(".display"));
   const drain = () => sent.splice(0);
   const choices = () => Array.from(one<HTMLSelectElement>('[name="notchDisplay"]').options).map((o) => [o.value, o.textContent]);
-  return { root, controls, sent, settings, platforms, views, one, click, toggle, choose, rows, drain, choices };
+  return { root, controls, sent, settings, platforms, reloads, views, one, click, toggle, choose, rows, drain, choices };
 }
 
 /** The appearance the page sends: the browser's locale and languages, everything else off. */
@@ -73,6 +75,8 @@ describe("Controls", () => {
     expect(root.querySelector(".displays > .display")).not.toBeNull();
     const labels = Array.from(root.querySelectorAll("label, button")).map((e) => e.textContent);
     expect(labels).toEqual([
+      "Hot reload",
+      "Hot restart",
       "Full screen",
       "Hotkey",
       "Remove",
@@ -175,6 +179,15 @@ describe("Controls", () => {
     choose('[name="notchDisplay"]', "all");
     controls.sync();
     expect(settings.at(-1)).toEqual(["display", "all"]);
+  });
+
+  it("hot reloads and hot restarts the plugins from their buttons, which sync doesn't press (§16)", () => {
+    const { controls, reloads, click, one } = setup();
+    expect([one('[name="hotReload"]').textContent, one('[name="hotRestart"]').textContent]).toEqual(["Hot reload", "Hot restart"]);
+    click('[name="hotReload"]');
+    click('[name="hotRestart"]');
+    controls.sync();
+    expect(reloads).toEqual([false, true]);
   });
 
   it("emulates the developer's OS until another is picked, which is sent at once and again on sync (§16)", () => {

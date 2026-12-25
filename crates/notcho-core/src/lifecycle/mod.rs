@@ -6,7 +6,7 @@
 mod crashes;
 mod network;
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
@@ -185,6 +185,8 @@ pub struct Lifecycle {
     live: BTreeMap<String, Live>,
     /// The keyed stores' values each plugin's last `onUnload` answered, for its next load.
     kept: BTreeMap<String, Map<String, Json>>,
+    /// The plugins whose next load is a hot restart, which gets none of them (ADR 0029).
+    fresh: BTreeSet<String>,
 }
 
 impl Lifecycle {
@@ -206,6 +208,7 @@ impl Lifecycle {
             plugins: BTreeMap::new(),
             live: BTreeMap::new(),
             kept: BTreeMap::new(),
+            fresh: BTreeSet::new(),
         }
     }
 
@@ -220,6 +223,12 @@ impl Lifecycle {
     /// Whether `plugin` has a sandbox (loading, running or unloading).
     pub fn is_running(&self, plugin: &str) -> bool {
         self.live.contains_key(plugin)
+    }
+
+    /// Makes `plugin`'s next load a hot restart: it starts without the keyed stores and component
+    /// state its last copy kept (ADR 0029). Its persisted storage stays.
+    pub fn start_fresh(&mut self, plugin: &str) {
+        self.fresh.insert(plugin.to_owned());
     }
 
     /// `plugin`'s store while it runs; `None` when it isn't running or doesn't declare `storage`.
@@ -427,7 +436,8 @@ impl Lifecycle {
                 info.granted = usable(&plugin.start, permissions);
                 // Only a hot reload carries them over: an installed copy starts from its initial values.
                 let kept = self.kept.remove(id);
-                info.stores = kept.filter(|_| plugin.start.mode == Mode::Dev);
+                let fresh = self.fresh.remove(id);
+                info.stores = kept.filter(|_| !fresh && plugin.start.mode == Mode::Dev);
                 live.granted.clone_from(&info.granted);
                 let answered = answered(&self.post, id, live.generation, Job::OnLoad);
                 live.sandbox.on_load(&info, answered);

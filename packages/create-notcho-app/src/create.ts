@@ -301,7 +301,7 @@ A notcho plugin: a small app that runs in a sandbox and draws beside the notch a
 3. \`bun run lint\` runs Biome; \`bunx biome check --write .\` fixes formatting.
 4. \`bun run pack\` makes the \`.notchoplugin\` file to share.
 
-\`bun run dev\` runs the plugin in the simulator for a person to look at. When a tool is missing, \`bunx notcho doctor --json\` says which and how to install it.
+\`bun run dev\` runs the plugin in the simulator for a person to look at. A save hot-reloads it, keeping each component's state while its hooks stay the same; in that terminal \`r\` hot-reloads, \`R\` hot-restarts (everything afresh but persisted storage) and \`h\` lists the other keys. When a tool is missing, \`bunx notcho doctor --json\` says which and how to install it.
 
 ## Tests
 

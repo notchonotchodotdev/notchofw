@@ -692,8 +692,11 @@ fn a_load_s_payload_brings_the_manifest_bundle_source_map_and_images() {
         dev.assets,
         BTreeMap::from([("assets/a.png".to_owned(), vec![0u8, 1])])
     );
+    assert!(!dev.restart, "a reload unless it asks for a restart");
     let plain = dev_load(json!({ "manifest": {}, "bundle": "b" })).unwrap();
     assert_eq!((plain.code.source_map, plain.assets.len()), (None, 0));
+    let restart = dev_load(json!({ "manifest": {}, "bundle": "b", "restart": true })).unwrap();
+    assert!(restart.restart);
     let bad = dev_load(json!({ "manifest": {}, "bundle": "b", "assets": { "a.png": "%" } }));
     assert!(bad.unwrap_err().starts_with("assets: a.png is not base64"));
 }

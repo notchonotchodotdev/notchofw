@@ -1,0 +1,290 @@
+[
+  {
+    "diff": "--- crates/notcho-devserver/src/developer.rs\n+++ replace dev_load -> Result<Dev, String> with Ok(Default::default())\n@@ -74,28 +74,17 @@\n pub struct Dev {\n     pub code: Code,\n     pub assets: BTreeMap<String, Vec<u8>>,\n     pub restart: bool,\n }\n \n /// Reads a `dev.load` payload; an error says what is wrong with it.\n pub fn dev_load(payload: Json) -> Result<Dev, String> {\n-    let load: DevLoad = serde_json::from_value(payload).map_err(|e| e.to_string())?;\n-    let assets = load.images()?;\n-    let code = Code {\n-        manifest: Json::Object(load.manifest).to_string(),\n-        bundle: load.bundle,\n-        source_map: load.source_map,\n-    };\n-    Ok(Dev {\n-        code,\n-        assets,\n-        restart: load.restart,\n-    })\n+    Ok(Default::default()) /* ~ changed by cargo-mutants ~ */\n }\n \n /// What a side-loaded plugin did, for the session that loaded it (§13.4): the messages the dev\n /// host sends the simulator's tab (§16).\n #[derive(Debug, Clone, PartialEq, Eq)]\n pub enum Report {\n     Loaded(PluginLoaded),\n     Unloaded(PluginUnloaded),\n",
+    "file": "crates/notcho-devserver/src/developer.rs",
+    "function": {
+      "function_name": "dev_load",
+      "return_type": "-> Result<Dev, String>",
+      "span": {
+        "end": {
+          "column": 2,
+          "line": 94
+        },
+        "start": {
+          "column": 1,
+          "line": 80
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "crates/notcho-devserver/src/developer.rs:82:5: replace dev_load -> Result<Dev, String> with Ok(Default::default())",
+    "package": "notcho-devserver",
+    "replacement": "Ok(Default::default())",
+    "span": {
+      "end": {
+        "column": 7,
+        "line": 93
+      },
+      "start": {
+        "column": 5,
+        "line": 82
+      }
+    }
+  },
+  {
+    "diff": "--- crates/notcho-devserver/src/developer.rs\n+++ replace Session<'_>::dev_load -> Answer with Default::default()\n@@ -423,37 +423,17 @@\n             other => unserved(&other, envelope.id.as_deref())\n                 .map_or(Answer::None, |error| answer(&error, envelope.id.as_deref())),\n         }\n     }\n \n     /// Loads at once once the user allowed the plugin; its first load asks them, and the latest\n     /// waits, answering the one it replaces.\n     fn dev_load(&mut self, id: String, payload: Json) -> Answer {\n-        let dev = match dev_load(payload) {\n-            Ok(dev) => dev,\n-            Err(why) => return answer(&WireError::InvalidPayload(why), Some(&id)),\n-        };\n-        let manifest = match parse_for_host(&dev.code.manifest, self.shared.app.host_version()) {\n-            Ok((manifest, _)) => manifest,\n-            Err(why) => return refused(&id, &format!(\"the manifest: {why}\")),\n-        };\n-        let plugin = manifest.id().to_owned();\n-        if self.approved.contains(&plugin) {\n-            return Answer::Reply(self.loaded(&id, plugin, dev));\n-        }\n-        match self.waiting.insert(plugin.clone(), (id, dev)) {\n-            Some((replaced, _)) => {\n-                refused(&replaced, &format!(\"replaced by a later load of {plugin}\"))\n-            }\n-            None => {\n-                self.shared.app.asked(&self.id, &plugin, manifest.name());\n-                Answer::None\n-            }\n-        }\n+        Default::default() /* ~ changed by cargo-mutants ~ */\n     }\n \n     fn load(&mut self, id: &str, plugin: String, dev: Dev) -> io::Result<()> {\n         let answer = self.loaded(id, plugin, dev);\n         self.send(answer)\n     }\n \n     /// Side-loads `dev`: the answer, a `dev.load` of the same id or an `error` `load-refused`.\n",
+    "file": "crates/notcho-devserver/src/developer.rs",
+    "function": {
+      "function_name": "Session<'_>::dev_load",
+      "return_type": "-> Answer",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 452
+        },
+        "start": {
+          "column": 5,
+          "line": 428
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "crates/notcho-devserver/src/developer.rs:431:9: replace Session<'_>::dev_load -> Answer with Default::default()",
+    "package": "notcho-devserver",
+    "replacement": "Default::default()",
+    "span": {
+      "end": {
+        "column": 10,
+        "line": 451
+      },
+      "start": {
+        "column": 9,
+        "line": 431
+      }
+    }
+  },
+  {
+    "diff": "--- crates/notcho-devserver/src/inbound.rs\n+++ delete field settings from struct Self expression in Inbound::with_settings\n@@ -76,17 +76,17 @@\n         }\n     }\n \n     /// Takes `settings.set`, handing each setting the tab chose (the simulator's display choice,\n     /// §16) to `settings`.\n     #[must_use]\n     pub fn with_settings(self, settings: Settings) -> Self {\n         Self {\n-            settings: Some(settings),\n+             /* ~ changed by cargo-mutants ~ */\n             ..self\n         }\n     }\n \n     /// Takes `permission.set`, handing each toggle (§16's permission toggles) to `grants`.\n     #[must_use]\n     pub fn with_grants(self, grants: Grants) -> Self {\n         Self {\n",
+    "file": "crates/notcho-devserver/src/inbound.rs",
+    "function": {
+      "function_name": "Inbound::with_settings",
+      "return_type": "-> Self",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 87
+        },
+        "start": {
+          "column": 5,
+          "line": 79
+        }
+      }
+    },
+    "genre": "StructField",
+    "name": "crates/notcho-devserver/src/inbound.rs:84:13: delete field settings from struct Self expression in Inbound::with_settings",
+    "package": "notcho-devserver",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 38,
+        "line": 84
+      },
+      "start": {
+        "column": 13,
+        "line": 84
+      }
+    }
+  },
+  {
+    "diff": "--- crates/notcho-devserver/src/inbound.rs\n+++ delete field grants from struct Self expression in Inbound::with_grants\n@@ -85,17 +85,17 @@\n             ..self\n         }\n     }\n \n     /// Takes `permission.set`, handing each toggle (§16's permission toggles) to `grants`.\n     #[must_use]\n     pub fn with_grants(self, grants: Grants) -> Self {\n         Self {\n-            grants: Some(grants),\n+             /* ~ changed by cargo-mutants ~ */\n             ..self\n         }\n     }\n \n     /// Takes `storage.set`, handing each edit (§16's storage editor) to `storage`.\n     #[must_use]\n     pub fn with_storage(self, storage: Edits) -> Self {\n         Self {\n",
+    "file": "crates/notcho-devserver/src/inbound.rs",
+    "function": {
+      "function_name": "Inbound::with_grants",
+      "return_type": "-> Self",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 96
+        },
+        "start": {
+          "column": 5,
+          "line": 89
+        }
+      }
+    },
+    "genre": "StructField",
+    "name": "crates/notcho-devserver/src/inbound.rs:93:13: delete field grants from struct Self expression in Inbound::with_grants",
+    "package": "notcho-devserver",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 34,
+        "line": 93
+      },
+      "start": {
+        "column": 13,
+        "line": 93
+      }
+    }
+  },
+  {
+    "diff": "--- crates/notcho-devserver/src/inbound.rs\n+++ delete field storage from struct Self expression in Inbound::with_storage\n@@ -94,17 +94,17 @@\n             ..self\n         }\n     }\n \n     /// Takes `storage.set`, handing each edit (§16's storage editor) to `storage`.\n     #[must_use]\n     pub fn with_storage(self, storage: Edits) -> Self {\n         Self {\n-            storage: Some(storage),\n+             /* ~ changed by cargo-mutants ~ */\n             ..self\n         }\n     }\n \n     /// Takes `platform.set`, handing the OS the tab emulates (§16) to `platforms`.\n     #[must_use]\n     pub fn with_platforms(self, platforms: Platforms) -> Self {\n         Self {\n",
+    "file": "crates/notcho-devserver/src/inbound.rs",
+    "function": {
+      "function_name": "Inbound::with_storage",
+      "return_type": "-> Self",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 105
+        },
+        "start": {
+          "column": 5,
+          "line": 98
+        }
+      }
+    },
+    "genre": "StructField",
+    "name": "crates/notcho-devserver/src/inbound.rs:102:13: delete field storage from struct Self expression in Inbound::with_storage",
+    "package": "notcho-devserver",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 36,
+        "line": 102
+      },
+      "start": {
+        "column": 13,
+        "line": 102
+      }
+    }
+  },
+  {
+    "diff": "--- crates/notcho-devserver/src/inbound.rs\n+++ delete field platforms from struct Self expression in Inbound::with_platforms\n@@ -103,17 +103,17 @@\n             ..self\n         }\n     }\n \n     /// Takes `platform.set`, handing the OS the tab emulates (§16) to `platforms`.\n     #[must_use]\n     pub fn with_platforms(self, platforms: Platforms) -> Self {\n         Self {\n-            platforms: Some(platforms),\n+             /* ~ changed by cargo-mutants ~ */\n             ..self\n         }\n     }\n \n     /// Takes `dev.reload`, handing each press of Hot reload or Hot restart (§16) to `reloads`.\n     #[must_use]\n     pub fn with_reloads(self, reloads: Reloads) -> Self {\n         Self {\n",
+    "file": "crates/notcho-devserver/src/inbound.rs",
+    "function": {
+      "function_name": "Inbound::with_platforms",
+      "return_type": "-> Self",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 114
+        },
+        "start": {
+          "column": 5,
+          "line": 107
+        }
+      }
+    },
+    "genre": "StructField",
+    "name": "crates/notcho-devserver/src/inbound.rs:111:13: delete field platforms from struct Self expression in Inbound::with_platforms",
+    "package": "notcho-devserver",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 40,
+        "line": 111
+      },
+      "start": {
+        "column": 13,
+        "line": 111
+      }
+    }
+  },
+  {
+    "diff": "--- crates/notcho-devserver/src/inbound.rs\n+++ replace Inbound::with_reloads -> Self with Default::default()\n@@ -111,20 +111,17 @@\n             platforms: Some(platforms),\n             ..self\n         }\n     }\n \n     /// Takes `dev.reload`, handing each press of Hot reload or Hot restart (§16) to `reloads`.\n     #[must_use]\n     pub fn with_reloads(self, reloads: Reloads) -> Self {\n-        Self {\n-            reloads: Some(reloads),\n-            ..self\n-        }\n+        Default::default() /* ~ changed by cargo-mutants ~ */\n     }\n \n     /// Lets `link` see the tab's permission answers (granted or declined), so it stops offering\n     /// answered prompts, and its displays, so it drops the frames of those that went.\n     #[must_use]\n     pub fn observing(self, link: Arc<Link>) -> Self {\n         let events = self.events;\n         Self {\n",
+    "file": "crates/notcho-devserver/src/inbound.rs",
+    "function": {
+      "function_name": "Inbound::with_reloads",
+      "return_type": "-> Self",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 123
+        },
+        "start": {
+          "column": 5,
+          "line": 116
+        }
+      }
+    },
+    "genre": "FnValue",
+    "name": "crates/notcho-devserver/src/inbound.rs:119:9: replace Inbound::with_reloads -> Self with Default::default()",
+    "package": "notcho-devserver",
+    "replacement": "Default::default()",
+    "span": {
+      "end": {
+        "column": 10,
+        "line": 122
+      },
+      "start": {
+        "column": 9,
+        "line": 119
+      }
+    }
+  },
+  {
+    "diff": "--- crates/notcho-devserver/src/inbound.rs\n+++ delete field reloads from struct Self expression in Inbound::with_reloads\n@@ -112,17 +112,17 @@\n             ..self\n         }\n     }\n \n     /// Takes `dev.reload`, handing each press of Hot reload or Hot restart (§16) to `reloads`.\n     #[must_use]\n     pub fn with_reloads(self, reloads: Reloads) -> Self {\n         Self {\n-            reloads: Some(reloads),\n+             /* ~ changed by cargo-mutants ~ */\n             ..self\n         }\n     }\n \n     /// Lets `link` see the tab's permission answers (granted or declined), so it stops offering\n     /// answered prompts, and its displays, so it drops the frames of those that went.\n     #[must_use]\n     pub fn observing(self, link: Arc<Link>) -> Self {\n",
+    "file": "crates/notcho-devserver/src/inbound.rs",
+    "function": {
+      "function_name": "Inbound::with_reloads",
+      "return_type": "-> Self",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 123
+        },
+        "start": {
+          "column": 5,
+          "line": 116
+        }
+      }
+    },
+    "genre": "StructField",
+    "name": "crates/notcho-devserver/src/inbound.rs:120:13: delete field reloads from struct Self expression in Inbound::with_reloads",
+    "package": "notcho-devserver",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 36,
+        "line": 120
+      },
+      "start": {
+        "column": 13,
+        "line": 120
+      }
+    }
+  },
+  {
+    "diff": "--- crates/notcho-devserver/src/inbound.rs\n+++ delete field events from struct Self expression in Inbound::observing\n@@ -123,32 +123,17 @@\n     }\n \n     /// Lets `link` see the tab's permission answers (granted or declined), so it stops offering\n     /// answered prompts, and its displays, so it drops the frames of those that went.\n     #[must_use]\n     pub fn observing(self, link: Arc<Link>) -> Self {\n         let events = self.events;\n         Self {\n-            events: Arc::new(move |event| {\n-                match &event {\n-                    HostEvent::PermissionDecision(decision) => link.answered(decision.request_id),\n-                    HostEvent::PermissionCancelled { request_id } => link.answered(*request_id),\n-                    HostEvent::DisplaysChanged(displays) => {\n-                        link.displays(\n-                            displays\n-                                .iter()\n-                                .map(|d| d.id().as_str().to_owned())\n-                                .collect(),\n-                        );\n-                    }\n-                    _ => {}\n-                }\n-                events(event);\n-            }),\n+             /* ~ changed by cargo-mutants ~ */\n             ..self\n         }\n     }\n \n     pub fn receive(&self, text: &str) -> Answer {\n         let envelope = match Envelope::parse(text) {\n             Ok(Incoming::Message(envelope)) => envelope,\n             Ok(Incoming::Ignored(kind)) => {\n",
+    "file": "crates/notcho-devserver/src/inbound.rs",
+    "function": {
+      "function_name": "Inbound::observing",
+      "return_type": "-> Self",
+      "span": {
+        "end": {
+          "column": 6,
+          "line": 149
+        },
+        "start": {
+          "column": 5,
+          "line": 125
+        }
+      }
+    },
+    "genre": "StructField",
+    "name": "crates/notcho-devserver/src/inbound.rs:131:13: delete field events from struct Self expression in Inbound::observing",
+    "package": "notcho-devserver",
+    "replacement": "",
+    "span": {
+      "end": {
+        "column": 16,
+        "line": 146
+      },
+      "start": {
+        "column": 13,
+        "line": 131
+      }
+    }
+  }
+]

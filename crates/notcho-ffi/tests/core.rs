@@ -1423,6 +1423,47 @@ fn the_developer_connection_side_loads_into_the_core_once_allowed_and_unloads_on
     assert!(!folder.join("developer.json").exists());
 }
 
+#[test]
+fn a_developer_reload_keeps_the_last_copy_s_stores_and_a_restart_starts_afresh() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    let folder = dir.path().join("Application Support");
+    let (events, heard_from) = sessions();
+    let path = folder.to_string_lossy().into_owned();
+    let listener = DeveloperListener::start(path, core.clone(), events).unwrap();
+    // Logs what it was handed, and keeps a count for the next copy.
+    let bundle = "export default { onLoad(host) { console.log('stores ' + JSON.stringify(host.stores ?? null)); }, onUnload() { return { count: 3 }; } };";
+    let mut socket = developer_load(&folder, &dev_manifest(), bundle);
+    let session = heard(&heard_from).split(' ').nth(1).unwrap().to_owned();
+    listener.answer(session, "com.example.dev".to_owned(), true);
+    assert_eq!(answered(&mut socket)["type"], "dev.load");
+    let stores = |count: usize| {
+        let says = move |c: &str| c.contains("stores ");
+        host.wait_for("a copy", |_| {
+            host.calls().iter().filter(|c| says(c)).count() >= count
+        });
+        let all: Vec<String> = host.calls().into_iter().filter(|c| says(c)).collect();
+        all[count - 1].clone()
+    };
+    assert!(stores(1).ends_with("stores null"), "a first load has none");
+    let manifest: Json = serde_json::from_str(&dev_manifest()).unwrap();
+    for (id, restart, kept) in [
+        ("2", false, "stores {\"count\":3}"),
+        ("3", true, "stores null"),
+    ] {
+        let payload = json!({ "manifest": manifest, "bundle": bundle, "restart": restart });
+        let load = json!({ "v": 1, "id": id, "type": "dev.load", "payload": payload });
+        socket
+            .send(tungstenite::Message::text(load.to_string()))
+            .unwrap();
+        // The session also hears the plugin's reports; the answer comes among them.
+        heard_until(&mut socket, "dev.load");
+        let count = if restart { 3 } else { 2 };
+        assert!(stores(count).ends_with(kept), "{}", stores(count));
+    }
+    listener.stop();
+}
+
 /// Reads what `socket` hears until a message of type `kind`, which is last: each message's type
 /// and payload. Fails after 30 s.
 fn heard_until(socket: &mut DevSocket, kind: &str) -> Vec<(String, Json)> {
