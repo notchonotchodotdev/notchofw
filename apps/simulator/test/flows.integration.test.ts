@@ -13,6 +13,7 @@ const installed = existsSync(chromium.executablePath());
 const exe = process.platform === "win32" ? ".exe" : "";
 const HELLO = join(repo, "examples", "hello-notch");
 
+// Collapsing waits out the hover delay and a spring, so the idle checks allow more than vitest's 1 s poll.
 let browser: Browser;
 let work: string;
 
@@ -62,7 +63,7 @@ async function simulate(projects: string[], flow: (page: Page, notch: Locator) =
     await page.goto(url);
     // The notch is on the display the simulator starts with; the others' notches are hidden.
     const notch = page.locator(".notch:not([data-state=hidden])");
-    await expect.poll(() => notch.getAttribute("data-state")).toBe("idle");
+    await expect.poll(() => notch.getAttribute("data-state"), { timeout: 5_000 }).toBe("idle");
     await flow(page, notch);
   } catch (error) {
     throw new Error(`${error}\nnotcho dev said:\n${said}`);
@@ -89,7 +90,7 @@ describe("the simulator's flows (spec §16)", () => {
       await expect.poll(state(notch)).toBe("expanded");
       await notch.getByText("Pin the clock").click();
       await page.mouse.move(5, 900);
-      await expect.poll(state(notch)).toBe("idle");
+      await expect.poll(state(notch), { timeout: 5_000 }).toBe("idle");
       // Pinned, the plugin owns the compact slots beside the notch (§9.3).
       await expect.poll(owner(notch, "compactLeading")).toBe("dev.notcho.examples.hello-notch");
     });
@@ -107,7 +108,7 @@ describe("the simulator's flows (spec §16)", () => {
       await expect.poll(owner(notch, "expanded")).toBe("dev.notcho.fixture.alert");
       await notch.getByText("Alert in 3 s").click();
       await page.mouse.move(5, 900);
-      await expect.poll(state(notch)).toBe("idle");
+      await expect.poll(state(notch), { timeout: 5_000 }).toBe("idle");
       await expect.poll(state(notch), { timeout: 5_000 }).toBe("expanded");
       await expect.poll(owner(notch, "expanded")).toBe("dev.notcho.fixture.alert");
       await expect.poll(state(notch), { timeout: 5_000 }).toBe("idle");
