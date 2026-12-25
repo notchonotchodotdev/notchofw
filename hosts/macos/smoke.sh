@@ -21,6 +21,8 @@ xcodebuild -quiet -project "$macos/notcho.xcodeproj" -scheme notcho -configurati
 strings="$app/Contents/Resources/en.lproj/InfoPlist.strings"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$strings")" == "notcho" ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :notcho\ plugin' "$strings")" == "notcho plugin" ]]
+# The bundled Focus, packed by the build (spec §15.6).
+grep -q '"id": *"dev.notcho.examples.focus"' <<<"$(unzip -p "$app/Contents/Resources/Plugins/focus.notchoplugin" notcho.json)"
 
 log="$(mktemp)"
 "$app/Contents/MacOS/notcho" >"$log" 2>&1 &
