@@ -5,12 +5,22 @@ import { DEFAULT_LENGTHS, initial, type Lengths, type Timer } from "../src/timer
 
 const MINUTE = 60_000;
 
-/** A fake clock: the wall time, and the one timer the session may have armed. */
+/** A fake clock: the wall time, the monotonic time (which counts sleep and ignores clock changes), and the one timer
+ * the session may have armed. `pass` lets time go by (awake or asleep), `setWall` moves only the wall clock. */
 function setup(stored: unknown = initial) {
   const timers: { ms: number; run: () => void; cancelled: boolean }[] = [];
   const clock = {
     wall: 0,
+    mono: 5000,
     now: () => clock.wall,
+    monotonic: () => clock.mono,
+    pass(toWall: number) {
+      clock.mono += toWall - clock.wall;
+      clock.wall = toWall;
+    },
+    setWall(to: number) {
+      clock.wall = to;
+    },
     after(ms: number, run: () => void) {
       const timer = { ms, run, cancelled: false };
       timers.push(timer);
@@ -32,7 +42,7 @@ function setup(stored: unknown = initial) {
   const fire = () => {
     const [timer] = armed();
     if (timer === undefined) throw new Error("no timer armed");
-    clock.wall += timer.ms;
+    clock.pass(clock.wall + timer.ms);
     timer.cancelled = true;
     timer.run();
   };
@@ -56,7 +66,7 @@ describe("the Focus session (the timer model in a store, kept by a timer)", () =
   it("arms the last check for exactly the time left", () => {
     const { clock, state, session, armed, fire } = setup();
     session.start();
-    clock.wall = 25 * MINUTE - 1300;
+    clock.pass(25 * MINUTE - 1300);
     fire(); // a check that came late, as after a sleep: 300 ms are left
     expect(armed().map(({ ms }) => ms)).toEqual([300]);
     fire();
@@ -67,26 +77,59 @@ describe("the Focus session (the timer model in a store, kept by a timer)", () =
   it("finishes the phase at the first check past its end: a sleep across the end completes on wake", () => {
     const { clock, state, session, fire } = setup();
     session.start();
-    clock.wall = 90 * MINUTE;
+    clock.pass(90 * MINUTE);
     fire();
     expect(state.get()).toEqual({ phase: "shortBreak", cycle: 1, endsAt: null, remaining: 5 * MINUTE, length: 5 * MINUTE });
   });
 
-  it("follows the wall clock: moved past the end, the next check finishes the phase", () => {
+  it("keeps its length when the clock moves forward past the end: the end moves with it", () => {
+    const { clock, state, session, armed, fire } = setup();
+    session.start();
+    clock.setWall(2 * 60 * MINUTE);
+    fire();
+    expect(state.get()).toMatchObject({ phase: "work", endsAt: 2 * 60 * MINUTE + 25 * MINUTE });
+    expect(armed().map(({ ms }) => ms)).toEqual([1000]);
+    clock.pass(2 * 60 * MINUTE + 25 * MINUTE - 1000);
+    fire();
+    expect(state.get()).toMatchObject({ phase: "shortBreak", endsAt: null });
+  });
+
+  it("keeps its length when the clock moves back: it doesn't run long", () => {
     const { clock, state, session, fire } = setup();
     session.start();
-    clock.wall = 2 * 60 * MINUTE;
+    clock.setWall(-10 * MINUTE);
+    fire();
+    expect(state.get()).toMatchObject({ phase: "work", endsAt: 15 * MINUTE });
+    clock.pass(15 * MINUTE - 1000);
     fire();
     expect(state.get().phase).toBe("shortBreak");
   });
 
-  it("follows the wall clock: moved back, the phase runs to the end it shows", () => {
-    const { clock, state, session, armed, fire } = setup();
+  it("moves the end by the jump before an action too", () => {
+    const { clock, state, session } = setup();
     session.start();
-    clock.wall = -10 * MINUTE;
-    fire();
-    expect(state.get()).toMatchObject({ phase: "work", endsAt: 25 * MINUTE });
-    expect(armed().map(({ ms }) => ms)).toEqual([1000]);
+    clock.setWall(60 * MINUTE);
+    session.pause();
+    expect(state.get()).toEqual({ ...initial, remaining: 25 * MINUTE });
+  });
+
+  it("a clock change while paused changes nothing", () => {
+    const { clock, state, session } = setup();
+    session.start();
+    clock.pass(MINUTE);
+    session.pause();
+    clock.setWall(3 * 60 * MINUTE);
+    session.sync();
+    expect(state.get()).toEqual({ ...initial, remaining: 24 * MINUTE });
+    session.start();
+    expect(state.get()).toEqual({ ...initial, remaining: 24 * MINUTE, endsAt: 3 * 60 * MINUTE + 24 * MINUTE });
+  });
+
+  it("a new session (a restart) keeps the stored end, as it can't tell a change from before it", () => {
+    const { clock, state, session } = setup({ ...initial, endsAt: 10 * MINUTE });
+    clock.setWall(MINUTE);
+    session.sync();
+    expect(state.get()).toEqual({ ...initial, endsAt: 10 * MINUTE });
   });
 
   it("skips and resets, stopping the checks", () => {
@@ -104,7 +147,7 @@ describe("the Focus session (the timer model in a store, kept by a timer)", () =
   it("brings the time up to date before an action: pausing past the end finishes the phase, once", () => {
     const { clock, state, session } = setup();
     session.start();
-    clock.wall = 30 * MINUTE;
+    clock.pass(30 * MINUTE);
     session.pause();
     expect(state.get()).toEqual({ phase: "shortBreak", cycle: 1, endsAt: null, remaining: 5 * MINUTE, length: 5 * MINUTE });
   });
@@ -133,7 +176,7 @@ describe("a phase that runs out (NOT-157)", () => {
   it("is done, and alerts once, when a check finds a running phase at its end", () => {
     const { clock, done, alerts, session, fire } = setup();
     session.start();
-    clock.wall = 25 * MINUTE - 2000;
+    clock.pass(25 * MINUTE - 2000);
     fire(); // a second before the end
     expect(alerts).toEqual([]);
     expect(done.get()).toBe(false);
@@ -150,7 +193,7 @@ describe("a phase that runs out (NOT-157)", () => {
     const seen: unknown[] = [];
     state.subscribe((timer) => seen.push([timer.phase, done.get()]));
     session.start();
-    clock.wall = 25 * MINUTE;
+    clock.pass(25 * MINUTE);
     fire();
     expect(seen).toEqual([
       ["work", false],
@@ -172,7 +215,7 @@ describe("a phase that runs out (NOT-157)", () => {
   ])("doesn't alert on %s, even past the end: the user acted", (_, act) => {
     const { clock, done, alerts, session } = setup();
     session.start();
-    clock.wall = 30 * MINUTE;
+    clock.pass(30 * MINUTE);
     act(session);
     expect(alerts).toEqual([]);
     expect(done.get()).toBe(false);
@@ -194,7 +237,7 @@ describe("a phase that runs out (NOT-157)", () => {
   ])("stays done until the user acts: %s ends it", (_, act, after) => {
     const { clock, done, state, session, fire } = setup();
     session.start();
-    clock.wall = 25 * MINUTE;
+    clock.pass(25 * MINUTE);
     fire();
     session.sync();
     expect(done.get()).toBe(true);
@@ -236,7 +279,7 @@ describe("the lengths in a session (NOT-158)", () => {
     settings.lengths = OTHER;
     session.sync();
     expect(state.get()).toEqual({ ...initial, endsAt: 25 * MINUTE });
-    clock.wall = 25 * MINUTE - 1000;
+    clock.pass(25 * MINUTE - 1000);
     fire();
     expect(state.get()).toEqual({ phase: "shortBreak", cycle: 1, endsAt: null, remaining: 10 * MINUTE, length: 10 * MINUTE });
   });
@@ -244,7 +287,7 @@ describe("the lengths in a session (NOT-158)", () => {
   it("a paused phase keeps its time left and its length", () => {
     const { clock, state, settings, session } = setup();
     session.start();
-    clock.wall = 10 * MINUTE;
+    clock.pass(10 * MINUTE);
     session.pause();
     settings.lengths = { ...OTHER, work: 5 * MINUTE };
     session.sync();

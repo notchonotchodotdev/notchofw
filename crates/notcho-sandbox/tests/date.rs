@@ -97,3 +97,53 @@ fn the_production_engine_reads_the_system_wall_clock() {
         "{now} is now"
     );
 }
+
+/// A plugin whose `check:<ms>` method throws unless `performance.now()` reads `ms`.
+const READS_MONOTONIC: &str = "
+export default new Proxy({}, {
+  get(_, name) {
+    if (typeof name !== 'string' || !name.startsWith('check:')) return undefined;
+    const want = Number(name.slice(6));
+    return () => { if (performance.now() !== want) throw new Error(`performance.now(): got ${performance.now()}, want ${want}`); };
+  },
+});";
+
+#[test]
+fn performance_now_counts_whole_ms_of_monotonic_time_since_the_plugin_started() {
+    let clock = Arc::new(VirtualClock::new(UNIX_EPOCH + Duration::from_secs(100)));
+    clock.advance(Duration::from_secs(7));
+    let engine = QuickJsEngine::with_clocks(Arc::new(ThreadCpuClock), clock.clone());
+    let (plugin, loaded) = load(&engine, READS_MONOTONIC);
+    assert_eq!(loaded, Ok(()));
+    reads_monotonic(&*plugin, 0);
+    clock.advance(Duration::from_micros(1500));
+    reads_monotonic(&*plugin, 1);
+    clock.advance(Duration::from_micros(500));
+    reads_monotonic(&*plugin, 2);
+}
+
+#[test]
+fn performance_now_ignores_a_wall_clock_change() {
+    let clock = Arc::new(VirtualClock::new(UNIX_EPOCH + Duration::from_secs(100)));
+    let engine = QuickJsEngine::with_clocks(Arc::new(ThreadCpuClock), clock.clone());
+    let (plugin, loaded) = load(&engine, READS_MONOTONIC);
+    assert_eq!(loaded, Ok(()));
+    clock.advance(Duration::from_secs(1));
+    clock.set_wall(UNIX_EPOCH + Duration::from_secs(5));
+    reads_monotonic(&*plugin, 1000);
+    clock.set_wall(UNIX_EPOCH + Duration::from_secs(5000));
+    reads_monotonic(&*plugin, 1000);
+}
+
+#[test]
+fn performance_has_only_now() {
+    let bundle = "
+if (JSON.stringify(Object.keys(performance)) !== '[\"now\"]') throw new Error(Object.keys(performance).join());
+if (Object.prototype.toString.call(performance) !== '[object Performance]') throw new Error('tag');
+export default {};";
+    assert_eq!(load(&QuickJsEngine::new(), bundle).1, Ok(()));
+}
+
+fn reads_monotonic(plugin: &dyn Sandbox, ms: u64) {
+    assert_eq!(call(plugin, &format!("check:{ms}")), Ok(()), "at {ms} ms");
+}

@@ -76,6 +76,7 @@ export const ALLOWED_GLOBALS: ReadonlySet<string> = new Set([
   "console",
   "crypto",
   "fetch",
+  "performance",
   "queueMicrotask",
   "setInterval",
   "setTimeout",

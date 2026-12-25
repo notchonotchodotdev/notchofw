@@ -80,6 +80,11 @@ declare function btoa(data: string): string;
 /** Doesn't transfer, so it takes no options. */
 declare function structuredClone<T>(value: T): T;
 
+declare const performance: {
+  /** Whole ms since the plugin started, on the monotonic clock: it counts sleep, and a wall-clock change doesn't move it. */
+  now(): number;
+};
+
 declare const crypto: {
   /** Fills an integer typed array of at most 65,536 bytes. */
   getRandomValues<

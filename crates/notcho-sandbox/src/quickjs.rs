@@ -123,6 +123,7 @@ const ALLOWED_GLOBALS: &[&str] = &[
     "console",
     "crypto",
     "fetch",
+    "performance",
     "queueMicrotask",
     "setInterval",
     "setTimeout",

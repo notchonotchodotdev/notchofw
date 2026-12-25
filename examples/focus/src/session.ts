@@ -1,16 +1,18 @@
 import type { Store } from "@notcho/sdk";
-import { type Lengths, pause, reset, restore, retime, skip, start, type Timer, tick } from "./timer.ts";
+import { type Lengths, pause, reset, restore, retime, shift, skip, start, type Timer, tick } from "./timer.ts";
 
 /**
- * How often a running session reads the wall clock. Its end is a wall-clock time, as the countdown shows and storage
- * keeps across restarts, while timers run on the monotonic clock; checking every second keeps the end in step with
- * the countdown when the user or NTP moves the clock.
+ * How often a running session reads the clocks. Its end is a wall-clock time, as the countdown shows and storage
+ * keeps across restarts; when the user or NTP moves the clock, the next check moves the end by the same jump, so the
+ * session keeps its length and the countdown its time left.
  */
 export const CHECK_MS = 1000;
 
-/** The wall clock, and a timer on the monotonic clock: in the sandbox, `Date.now` and `setTimeout`. */
+/** The wall clock, the monotonic clock (counting sleep) and a timer on it: in the sandbox, `Date.now`, `performance.now`
+ * and `setTimeout`. */
 export interface Clock {
   now(): number;
+  monotonic(): number;
   /** Runs `run` after `ms`; returns a function that cancels it. */
   after(ms: number, run: () => void): () => void;
 }
@@ -31,11 +33,17 @@ type Action = (timer: Timer, now: number, lengths: Lengths) => Timer;
  */
 export function focusSession(state: Store<Timer>, lengths: () => Lengths, clock: Clock, ending: Ending) {
   let cancel = () => {};
+  // The clocks at the last update: how far the wall clock moved beyond the time that passed is a clock change. A new
+  // session (a restart) has none, so it keeps the stored end.
+  let last: { wall: number; mono: number } | undefined;
   const update = (action: Action, byUser: boolean) => () => {
     const now = clock.now();
+    const mono = clock.monotonic();
+    const jump = last === undefined ? 0 : now - last.wall - (mono - last.mono);
+    last = { wall: now, mono };
     const set = lengths();
     // Up to date first, so an action after a missed end (a sleep) acts on the next phase, and a stored value is checked.
-    const current = restore(state.get(), set);
+    const current = shift(restore(state.get(), set), jump);
     const ticked = tick(current, now, set);
     const next = action(retime(ticked, set), now, set);
     // Only a check alerts: a user's action after a missed end already has their attention.

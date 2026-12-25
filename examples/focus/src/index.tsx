@@ -43,6 +43,7 @@ const session = focusSession(
   () => restoreLengths(lengths.get()),
   {
     now: Date.now,
+    monotonic: () => performance.now(),
     after(ms, run) {
       const id = setTimeout(run, ms);
       return () => clearTimeout(id);

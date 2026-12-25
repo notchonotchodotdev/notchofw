@@ -905,6 +905,12 @@ export default (natives) => {
   Object.defineProperty(SystemDate.prototype, "constructor", method(WallDate));
   Object.defineProperty(globalThis, "Date", method(WallDate));
 
+  // ---- performance -------------------------------------------------------------------------------
+
+  /** `performance.now()`: whole ms of monotonic time since the plugin started, counting sleep; a wall-clock change
+   * doesn't move it (spec §8.2). */
+  const performance = Object.defineProperty({ now: () => natives.monotonic() }, Symbol.toStringTag, { value: "Performance" });
+
   // ---- Install ------------------------------------------------------------------------------------
 
   const globals = {
@@ -923,6 +929,7 @@ export default (natives) => {
     Response,
     fetch,
     console,
+    performance,
   };
   for (const [name, value] of Object.entries(globals)) {
     if (typeof value === "function" && value.prototype) {

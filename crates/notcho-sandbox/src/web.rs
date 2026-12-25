@@ -4,7 +4,7 @@
 //! engine's wall clock (spec §8.2).
 
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
@@ -19,10 +19,15 @@ pub const SOURCE: &str = include_str!("web.js");
 /// The module's name, as it shows in stack traces.
 pub const NAME: &str = "notcho:web";
 
-/// The Rust functions `web.js` gets; `now` reads `clock`'s wall time.
+/// The Rust functions `web.js` gets; `now` reads `clock`'s wall time, `monotonic` its monotonic
+/// time since now in whole ms (which counts sleep and ignores clock changes, spec §8.2).
 pub fn natives<'js>(ctx: &Ctx<'js>, clock: Arc<dyn Clock>) -> rquickjs::Result<Object<'js>> {
     let natives = Object::new(ctx.clone())?;
-    natives.set("now", Func::from(move || epoch_ms(clock.wall())))?;
+    let origin = clock.monotonic();
+    let wall = clock.clone();
+    natives.set("now", Func::from(move || epoch_ms(wall.wall())))?;
+    let monotonic = move || whole_ms(clock.monotonic().saturating_sub(origin));
+    natives.set("monotonic", Func::from(monotonic))?;
     natives.set("parseUrl", Func::from(parse_url))?;
     natives.set("setUrlPart", Func::from(set_url_part))?;
     natives.set("parseQuery", Func::from(parse_query))?;
@@ -34,6 +39,15 @@ pub fn natives<'js>(ctx: &Ctx<'js>, clock: Arc<dyn Clock>) -> rquickjs::Result<O
     natives.set("encodeBase64", Func::from(encode_base64))?;
     natives.set("decodeBase64", Func::from(decode_base64))?;
     Ok(natives)
+}
+
+/// `elapsed` in whole ms, rounded down.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "under 2^53 ms is 285,000 years of uptime, so exact"
+)]
+fn whole_ms(elapsed: Duration) -> f64 {
+    elapsed.as_millis() as f64
 }
 
 /// `wall` as `Date` counts it: whole ms since 1970, rounded down.

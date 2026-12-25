@@ -60,6 +60,11 @@ export function tick(timer: Timer, now: number, lengths: Lengths): Timer {
   return timer.endsAt !== null && now >= timer.endsAt ? skip(timer, lengths) : timer;
 }
 
+/** A running phase's end moved `by` ms, as the wall clock jumped: a clock change doesn't change how long it runs. */
+export function shift(timer: Timer, by: number): Timer {
+  return timer.endsAt === null || by === 0 ? timer : { ...timer, endsAt: timer.endsAt + by };
+}
+
 /** Ends the phase now, as if it had run out: work counts as a cycle. The next phase waits to be started. */
 export function skip(timer: Timer, lengths: Lengths): Timer {
   if (timer.phase === "work") {

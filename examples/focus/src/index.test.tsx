@@ -80,26 +80,43 @@ test("a session asleep across its end completes on wake", async () => {
   await done(rendered);
 });
 
-test("the wall clock moving forward past the end finishes the session within a second", async () => {
+test("the wall clock moving forward past the end moves the end with it: the session keeps its length", async () => {
   const rendered = await open();
   await rendered.press(rendered.getByText("Start"));
   await rendered.advanceTime(10 * MINUTE);
   await rendered.setClock(new Date(60 * MINUTE));
-  expect(shown(rendered).phase).toBe("Work");
   await rendered.advanceTime(1000 + RENDER_MS);
+  expect(shown(rendered)).toEqual({ phase: "Work", endsAt: 75 * MINUTE });
+  await rendered.advanceTime(14 * MINUTE);
+  expect(shown(rendered).phase).toBe("Work");
+  await rendered.advanceTime(MINUTE + RENDER_MS);
   expect(shown(rendered).phase).toBe("Short break");
   await done(rendered);
 });
 
-test("the wall clock moving back keeps the end the countdown shows", async () => {
+test("the wall clock moving back moves the end with it: the session doesn't run long", async () => {
   const rendered = await open();
   await rendered.press(rendered.getByText("Start"));
   await rendered.advanceTime(10 * MINUTE);
   await rendered.setClock(new Date(0));
-  await rendered.advanceTime(15 * MINUTE);
-  expect(shown(rendered)).toEqual({ phase: "Work", endsAt: 25 * MINUTE });
-  await rendered.advanceTime(10 * MINUTE + RENDER_MS);
+  await rendered.advanceTime(1000 + RENDER_MS);
+  expect(shown(rendered)).toEqual({ phase: "Work", endsAt: 15 * MINUTE });
+  await rendered.advanceTime(14 * MINUTE);
+  expect(shown(rendered).phase).toBe("Work");
+  await rendered.advanceTime(MINUTE + RENDER_MS);
   expect(shown(rendered).phase).toBe("Short break");
+  await done(rendered);
+});
+
+test("a wall-clock change while paused changes nothing", async () => {
+  const rendered = await open();
+  await rendered.press(rendered.getByText("Start"));
+  await rendered.advanceTime(10 * MINUTE);
+  await rendered.press(rendered.getByText("Pause"));
+  await rendered.setClock(new Date(3 * 60 * MINUTE));
+  await rendered.advanceTime(MINUTE);
+  await rendered.press(rendered.getByText("Resume"));
+  expect(shown(rendered)).toEqual({ phase: "Work", endsAt: 3 * 60 * MINUTE + MINUTE + 15 * MINUTE });
   await done(rendered);
 });
 
@@ -251,15 +268,12 @@ const compactDone = (rendered: Rendered) => ({
   trailing: rendered.getTree("compactTrailing")?.props.value,
 });
 
-test("an alert the core refuses (under 30 s since the last) leaves the done state beside the notch", async () => {
-  const rendered = await runOut();
-  await rendered.press(rendered.getByText("Start break"));
-  // The clock moved past the break's end: it runs out within a second, 30 s after the first alert at most.
-  await rendered.setClock(new Date(2 * 60 * MINUTE));
-  await rendered.advanceTime(1000 + RENDER_MS);
-  expect(rendered.alerts).toEqual([ALERT, ALERT]);
-  // The alert panel closes after its 8 s; the refused alert doesn't open it again.
-  await rendered.advanceTime(10 * SETTLE_MS);
+test("an alert the core refuses (not granted) leaves the done state beside the notch", async () => {
+  const rendered = await openByHotkey({ permissions: { [ID]: ["storage"] } });
+  await rendered.press(rendered.getByText("Start"));
+  await rendered.collapse();
+  await rendered.advanceTime(25 * MINUTE + RENDER_MS);
+  await rendered.advanceTime(SETTLE_MS);
   expect(rendered.state).toBe("idle");
   expect(compactDone(rendered)).toEqual({ leading: "check-circle", trailing: "Done" });
   await done(rendered);

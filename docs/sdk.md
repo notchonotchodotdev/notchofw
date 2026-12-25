@@ -283,7 +283,7 @@ export function Paste() {
 
 ## Sandbox globals
 
-A plugin runs in its own QuickJS sandbox. It has exactly: the ES2023 built-ins, the SDK, `console` (`debug`, `log`, `info`, `warn`, `error`), `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask`, `fetch`, `Headers`, `Request`, `Response`, `AbortController`, `AbortSignal`, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `atob`, `btoa`, `structuredClone`, `crypto.getRandomValues` and `crypto.randomUUID`.
+A plugin runs in its own QuickJS sandbox. It has exactly: the ES2023 built-ins, the SDK, `console` (`debug`, `log`, `info`, `warn`, `error`), `setTimeout`, `setInterval`, `clearTimeout`, `clearInterval`, `queueMicrotask`, `fetch`, `Headers`, `Request`, `Response`, `AbortController`, `AbortSignal`, `URL`, `URLSearchParams`, `TextEncoder`, `TextDecoder`, `atob`, `btoa`, `structuredClone`, `crypto.getRandomValues`, `crypto.randomUUID` and `performance.now`.
 
 It doesn't have `Intl`, the DOM, Node or Bun APIs, `eval`, `new Function` or dynamic `import`. The template's `tsconfig.src.json` leaves them out, so using one fails to compile.
 
@@ -292,6 +292,7 @@ Differences from the web:
 - `fetch`, `Request` and `Response` read bodies whole: a body is a string, an `ArrayBuffer`, a view of one or `URLSearchParams`. No streams, `Blob` or `FormData`. `fetch` always rejects rather than throws.
 - Where the web throws a `DOMException`, the sandbox throws an `Error` with the same `name` (`AbortError`, `TimeoutError`, …).
 - `TextDecoder` decodes UTF-8 only. `crypto.getRandomValues` fills at most 65,536 bytes.
+- `performance.now()` counts whole milliseconds since the plugin started, including time the Mac slept. Unlike `Date.now()`, it doesn't jump when the user or the network sets the clock, so comparing the two tells a clock change from time passing.
 
 ## Limits
 
