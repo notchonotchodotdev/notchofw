@@ -31,7 +31,7 @@ use notcho_core::sandbox::{FakeEngine, FakeJob, Outbound};
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::services::settings::SettingsService;
 use notcho_core::settings::{FileSettingsRepo, SettingsRepo};
-use notcho_protocol::bridge::{HostApi, Platform};
+use notcho_protocol::bridge::{Environment, HostApi, Platform};
 use notcho_protocol::event::{HostEvent, PointerKind, RequestId, SystemEvent};
 use notcho_protocol::frame::{Animation, RenderFrame, Seq, StateFrame};
 use notcho_protocol::geometry::{DisplayInfo, Rect};
@@ -369,7 +369,8 @@ fn driver_with(
             lifecycle = lifecycle.with_network(public.clone(), localhost);
         }
         let context = HostContext {
-            platform: Platform::Test,
+            platform: Platform::Macos,
+            environment: Environment::Test,
             features: Vec::new(),
             state: PublicState::Compact,
             display: wire_display(),

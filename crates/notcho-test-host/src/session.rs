@@ -28,7 +28,7 @@ use notcho_core::registry::Registry;
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::services::settings::{Setting, SettingsService, UserSettings};
 use notcho_core::settings::{MemorySettingsRepo, Settings, SettingsRepo};
-use notcho_protocol::bridge::{FEATURES, HostApi, Platform};
+use notcho_protocol::bridge::{Environment, FEATURES, HostApi, Platform};
 use notcho_protocol::event::{HostEvent, SystemEvent};
 use notcho_protocol::frame::{RenderFrame, Seq, Sequencer};
 use notcho_protocol::geometry::DisplayInfo;
@@ -36,8 +36,8 @@ use notcho_protocol::permission::Permission;
 use notcho_protocol::state::PublicState;
 use notcho_protocol::tree::Mode;
 use notcho_protocol::wire::{
-    DevLoad, Envelope, Hello, Incoming, MessageType, PROTOCOL_VERSIONS, PluginError, PluginLoaded,
-    PluginLog, WireError, host_event, negotiate, request_id, unserved,
+    DevLoad, Envelope, Hello, Incoming, MessageType, PROTOCOL_VERSIONS, PlatformSet, PluginError,
+    PluginLoaded, PluginLog, WireError, host_event, negotiate, request_id, unserved,
 };
 use notcho_sandbox::{JobError, Outbound, ScriptEngine};
 use serde::Deserialize;
@@ -117,7 +117,9 @@ fn core(
     let nobody = Arc::new(RecordingHost::new());
     let installer = Installer::new(HOST_VERSION, nobody.clone(), files.clone());
     let context = HostContext {
-        platform: Platform::Test,
+        // Fixed, so tests are deterministic on every OS; `test.setPlatform` picks another (§17).
+        platform: Platform::Macos,
+        environment: Environment::Test,
         features: FEATURES.iter().map(ToString::to_string).collect(),
         state: PublicState::Compact,
         display: default_display(),
@@ -413,6 +415,10 @@ impl<W: Write, L: Write> Session<W, L> {
                 self.input(Input::Host(changed));
             }
             "mockFetch" => self.fetches.add(parse::<FetchMock>(payload)?),
+            "setPlatform" => {
+                let PlatformSet { platform } = parse(payload)?;
+                self.driver.set_platform(platform);
+            }
             "setClipboard" => self.clipboard = parse::<SetClipboard>(payload)?.text,
             "setStorage" => {
                 let SetStorage { plugin, values } = parse(payload)?;

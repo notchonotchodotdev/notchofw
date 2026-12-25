@@ -212,6 +212,8 @@ fn typescript_has_the_bridge_types_and_the_permission_table() {
     for name in [
         "LoadInfo",
         "Platform",
+        "Environment",
+        "PlatformSet",
         "NotchAppearance",
         "HostApi",
         "HostCall",

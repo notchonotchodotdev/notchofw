@@ -1,4 +1,4 @@
-import { hostChanged, notch } from "./apis.ts";
+import { hostChanged, notch, type PlatformInfo, platformOf } from "./apis.ts";
 import type { Child } from "./element.ts";
 import { HandlerTable } from "./handlers.ts";
 import { bindHost } from "./host.ts";
@@ -10,7 +10,6 @@ import type {
   LoadInfo,
   NotchAppearance,
   Permission,
-  Platform,
   PublicState,
   RenderFrame,
   Slot,
@@ -33,13 +32,11 @@ export const ABI_VERSION = BRIDGE_ABI;
 /** A slot's component: it takes no props. */
 export type SlotComponent = () => Child;
 
-/** What a plugin's lifecycle hooks learn about where they run (§11.2). */
-export interface PluginContext {
+/** What a plugin's lifecycle hooks learn about where they run (§11.2), the platform checks included. */
+export interface PluginContext extends PlatformInfo {
   plugin: LoadInfo["plugin"];
   sdkVersion: string;
   hostVersion: string;
-  /** One of `Platform`, or one a newer host added since: handle the others too (§21). */
-  platform: Platform | (string & Record<never, never>);
   /** Feature detection: ask for a feature rather than compare versions. */
   supports(feature: string): boolean;
 }
@@ -167,12 +164,12 @@ export function createPlugin(definition: PluginDefinition, timers: Timers): Plug
       hostChanged.loaded(host);
       send = (frame) => host.render(frame);
       table = new HandlerTable(host.generation);
-      const { features, plugin, hostVersion, platform } = host;
+      const { features, plugin, hostVersion } = host;
       const ctx: PluginContext = {
         plugin,
         sdkVersion: SDK_VERSION,
         hostVersion,
-        platform,
+        ...platformOf(host),
         supports: (feature) => features.includes(feature),
       };
       await within(LOAD_TIMEOUT_MS, "onLoad", () => definition.onLoad?.(ctx));

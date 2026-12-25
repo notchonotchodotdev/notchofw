@@ -7,6 +7,7 @@ use notcho_core::log::{CapturingLogger, Level};
 use notcho_core::services::settings::Setting;
 use notcho_core::state::DisplayChoice;
 use notcho_devserver::inbound::{Answer, Inbound};
+use notcho_protocol::bridge::Platform;
 use notcho_protocol::event::HostEvent;
 use notcho_protocol::geometry::DisplayId;
 use notcho_protocol::permission::Permission;
@@ -270,6 +271,36 @@ fn without_storage_a_storage_edit_is_not_served() {
     let (inbound, ..) = inbound();
     let text = json!({ "v": 1, "id": "s", "type": "storage.set",
         "payload": { "plugin": "com.example.a", "key": "count" } });
+    assert_eq!(
+        reply(inbound.receive(&text.to_string()))["payload"]["code"],
+        "unserved-type"
+    );
+}
+
+// ---- emulated OS (T-1221) ------------------------------------------------------------------------
+
+#[test]
+fn a_platform_choice_goes_to_the_platforms_closure_and_an_environment_is_refused() {
+    let (inbound, ..) = inbound();
+    let chosen = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&chosen);
+    let inbound = inbound.with_platforms(Arc::new(move |p| sink.lock().unwrap().push(p)));
+    let text = json!({ "v": 1, "type": "platform.set", "payload": { "platform": "linux" } });
+    assert_eq!(inbound.receive(&text.to_string()), Answer::None);
+    assert_eq!(*chosen.lock().unwrap(), [Platform::Linux]);
+
+    let bad = json!({ "v": 1, "id": "p", "type": "platform.set",
+        "payload": { "platform": "simulator" } });
+    let error = reply(inbound.receive(&bad.to_string()));
+    assert_eq!(error["payload"]["code"], "invalid-payload");
+    assert_eq!(chosen.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn without_platforms_a_platform_choice_is_not_served() {
+    let (inbound, ..) = inbound();
+    let text = json!({ "v": 1, "id": "p", "type": "platform.set",
+        "payload": { "platform": "linux" } });
     assert_eq!(
         reply(inbound.receive(&text.to_string()))["payload"]["code"],
         "unserved-type"

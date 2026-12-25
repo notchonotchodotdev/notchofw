@@ -1,6 +1,7 @@
 // The simulator page's composition root: wires the browser's socket, timers, animation frames, clock and locale into
 // the client, the store and the page. The logic lives in the modules it wires, which are tested with fakes.
 import { Client, type SocketPort, type TimerPort } from "./client.ts";
+import { osOf } from "./controls.ts";
 import type { FramePort } from "./notch/animator.ts";
 import { Page } from "./page.ts";
 import { Store } from "./store.ts";
@@ -36,6 +37,8 @@ const locale = { locale: navigator.language };
 new Page(root, store, {
   send: (event) => client.send(event),
   setting: (key, value) => client.setting(key, value),
+  platform: (platform) => client.platform(platform),
+  os: osOf(navigator.userAgent),
   grant: (plugin, granted) => client.grant(plugin, granted),
   edit: (plugin, key, value) => client.edit(plugin, key, value),
   timers,

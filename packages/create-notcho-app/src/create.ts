@@ -262,6 +262,7 @@ A notcho plugin: a small app that runs in a sandbox and draws beside the notch a
 - The plugin shows beside the notch only while it is active: \`notch.setActive(true)\`.
 - \`notcho.json\` is the manifest: id, name, version and permissions.
 - The SDK's types are in \`node_modules/@notcho/sdk\`.
+- Check what the host can do with \`ctx.supports(feature)\` in \`onLoad\`, never by OS or version. Follow an OS's conventions (labels, shortcuts, look) with \`usePlatform()\` (\`isMacOS\`, \`isWindows\`, \`isLinux\`; the same fields are on \`ctx\`), and handle an OS none of them names.
 
 ## The sandbox
 
@@ -292,6 +293,8 @@ expect(rendered).toContainText("24:00");
 expect(rendered.errors).toEqual([]);
 await rendered.unmount();
 \`\`\`
+
+Plugins run as macOS in tests; \`render(plugin, { platform: "windows" })\` tests another OS.
 
 \`DateText\` and \`Timer\` are drawn by the host, so check their props with \`toHaveNode\`, not their text.
 

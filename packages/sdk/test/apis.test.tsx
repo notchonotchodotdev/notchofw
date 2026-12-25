@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clipboard, notch, openUrl, useDisplay, useNotchState, usePermissions } from "../src/apis.ts";
+import { clipboard, notch, openUrl, useDisplay, useNotchState, usePermissions, usePlatform } from "../src/apis.ts";
 import { Text } from "../src/components.ts";
 import { GestureRequiredError, PermissionNotDeclaredError } from "../src/errors.ts";
 import { bindHost } from "../src/host.ts";
@@ -175,6 +175,24 @@ describe("useNotchState, useDisplay and usePermissions", () => {
     ]);
   });
 
+  it.each([
+    ["macos", "app", "macOS app"],
+    ["windows", "simulator", "Windows simulator"],
+    ["linux", "test", "Linux test"],
+  ] as const)("usePlatform tells %s in the %s environment apart from the others", async (platform, environment, shown) => {
+    const timers = fakeTimers();
+    const { host, frames } = fakeHost();
+    Object.assign(host, { platform, environment });
+    const Shown = () => {
+      const p = usePlatform();
+      const os = [p.isMacOS && "macOS", p.isWindows && "Windows", p.isLinux && "Linux"].filter(Boolean);
+      const where = [p.environment === "app" && "app", p.isSimulator && "simulator", p.isTest && "test"].filter(Boolean);
+      return <Text value={`${os.join("+")} ${where.join("+")}`} />;
+    };
+    await createPlugin({ expanded: Shown }, timers.timers).onLoad(host);
+    expect(frames[0]?.slots.expanded?.props).toEqual({ value: shown });
+  });
+
   it("each load starts from its own load info", async () => {
     const Shown = () => <Text value={`${useNotchState()}, notch: ${useDisplay().hasNotch}`} />;
     const first = await load(Shown);
@@ -190,7 +208,7 @@ describe("useNotchState, useDisplay and usePermissions", () => {
     expect(frames[0]?.slots.compactLeading?.props).toEqual({ value: "1" });
   });
 
-  it.each(["useNotchState", "useDisplay", "usePermissions"])("%s is an error before the plugin loads", async (name) => {
+  it.each(["useNotchState", "useDisplay", "usePermissions", "usePlatform"])("%s is an error before the plugin loads", async (name) => {
     vi.resetModules();
     const apis = await import("../src/apis.ts");
     const { Root } = await import("../src/reconciler.ts");
@@ -199,6 +217,7 @@ describe("useNotchState, useDisplay and usePermissions", () => {
       useNotchState: () => apis.useNotchState(),
       useDisplay: () => apis.useDisplay().width,
       usePermissions: () => apis.usePermissions().length,
+      usePlatform: () => apis.usePlatform().platform,
     };
     const use = uses[name] as () => unknown;
     const root = new Root(() => <Text value={String(use())} />, new HandlerTable().slot("expanded"));

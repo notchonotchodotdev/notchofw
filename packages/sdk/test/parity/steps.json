@@ -9,6 +9,7 @@
         },
         "hostVersion": "1.0.0",
         "platform": "macos",
+        "environment": "app",
         "features": ["haptics"],
         "generation": 2,
         "storage": null,

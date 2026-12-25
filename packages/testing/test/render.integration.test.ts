@@ -192,6 +192,15 @@ it("starts the wall clock at the time given, so the first render reads it", asyn
   await rendered.unmount();
 });
 
+it("runs plugins as macOS in the test environment unless the test picks another OS", async () => {
+  const mac = await render(fixture("platform"));
+  expect(() => mac.getByText("macos test macOS true test true")).not.toThrow();
+  await mac.unmount();
+  const windows = await render(fixture("platform"), { platform: "windows" });
+  expect(() => windows.getByText("windows test macOS false test true")).not.toThrow();
+  await windows.unmount();
+});
+
 it("shows an alert once collapse() has moved the pointer off the notch", async () => {
   const rendered = await render(fixture("alarm"));
   await rendered.expand();

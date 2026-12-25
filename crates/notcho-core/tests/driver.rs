@@ -24,7 +24,7 @@ use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::services::settings::{Setting, SettingsService};
 use notcho_core::settings::{MemorySettingsRepo, SettingsRepo};
 use notcho_core::state::DisplayChoice;
-use notcho_protocol::bridge::{HostApi, Platform};
+use notcho_protocol::bridge::{Environment, HostApi, Platform};
 use notcho_protocol::event::{
     Appearance, HostEvent, Key, KeyEvent, Modifiers, PointerEvent, PointerKind, RequestId,
     SystemEvent,
@@ -174,7 +174,8 @@ fn bare(
         logger.clone(),
     );
     let context = HostContext {
-        platform: Platform::Test,
+        platform: Platform::Macos,
+        environment: Environment::Test,
         features: Vec::new(),
         state: PublicState::Compact,
         display: laptop(),
@@ -1667,6 +1668,23 @@ fn a_dev_load_side_loads_then_reloads_and_refuses_what_a_package_cant_hold() {
         refused.to_string(),
         PackageError::UnexpectedFile("notes.txt".into()).to_string()
     );
+}
+
+#[test]
+fn a_dev_load_after_the_platform_changes_runs_as_the_new_os() {
+    let mut rig = rig(&[], &[]);
+    rig.driver.set_platform(Platform::Linux);
+    rig.driver
+        .load_dev(dev_code("a"), Default::default(), &*rig.timers)
+        .unwrap();
+    rig.pump();
+    let platforms: Vec<Json> = (rig.engine.jobs().into_iter())
+        .filter_map(|job| match job {
+            FakeJob::Call(method, args) if method == "onLoad" => Some(args[0]["platform"].clone()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(platforms, [json!("linux")]);
 }
 
 // ---- Bundled plugins (spec §15.6) --------------------------------------------------------------

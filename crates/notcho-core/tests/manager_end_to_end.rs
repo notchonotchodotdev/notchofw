@@ -18,7 +18,7 @@ use notcho_core::permissions::Permissions;
 use notcho_core::registry::Registry;
 use notcho_core::sandbox::{FakeEngine, FakeJob};
 use notcho_core::scheduler::ClockScheduler;
-use notcho_protocol::bridge::{LoadInfo, Platform};
+use notcho_protocol::bridge::{Environment, LoadInfo, Platform};
 use notcho_protocol::permission::Permission::Storage;
 use notcho_protocol::permission::PermissionDecision;
 use notcho_protocol::state::PublicState;
@@ -92,7 +92,8 @@ impl App {
         );
         let installer = Installer::new("1.0.0", host.clone(), files.clone());
         let context = HostContext {
-            platform: Platform::Test,
+            platform: Platform::Macos,
+            environment: Environment::Test,
             features: Vec::new(),
             state: PublicState::Compact,
             display: serde_json::from_value(json!({

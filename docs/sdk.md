@@ -63,13 +63,18 @@ A `SlotComponent` is a function with no props that returns JSX. A slot renders o
 
 `PluginContext`, passed to `onLoad`:
 
-| Field               | Meaning                                                                                                               |
-| ------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `plugin`            | `{ id, version }` from the manifest.                                                                                  |
-| `sdkVersion`        | The SDK bundled into the plugin.                                                                                      |
-| `hostVersion`       | The notcho app (or simulator) running it.                                                                             |
-| `platform`          | `"macos"`, `"windows"`, `"linux"`, `"simulator"`, `"test"`, or one a newer notcho added: handle the others too.       |
-| `supports(feature)` | Feature detection, e.g. `component.Pressable` or `prop.Text.marquee`. Ask for a feature rather than compare versions. |
+| Field                             | Meaning                                                                                                               |
+| --------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `plugin`                          | `{ id, version }` from the manifest.                                                                                  |
+| `sdkVersion`                      | The SDK bundled into the plugin.                                                                                      |
+| `hostVersion`                     | The notcho app (or simulator) running it.                                                                             |
+| `platform`                        | The OS the plugin runs as: `"macos"`, `"windows"`, `"linux"`, or one a newer notcho added: handle the others too.     |
+| `environment`                     | What runs it: `"app"`, `"simulator"`, `"test"`, or one a newer notcho added.                                          |
+| `isMacOS`, `isWindows`, `isLinux` | Whether `platform` is that OS. All three are false on an OS this SDK doesn't know.                                    |
+| `isSimulator`, `isTest`           | Whether the simulator (emulating `platform`) or a test runs the plugin.                                               |
+| `supports(feature)`               | Feature detection, e.g. `component.Pressable` or `prop.Text.marquee`. Ask for a feature rather than compare versions. |
+
+Use `supports(feature)` for what the host can do, and the platform checks for an OS's conventions: labels ("Finder" or "File Explorer"), shortcuts (⌘ or Ctrl) and look. `usePlatform()` gives components the same checks. In the simulator, pick the OS to emulate under Emulated OS; in tests, pass `render(plugin, { platform })`.
 
 ```tsx
 import { definePlugin, Text } from "@notcho/sdk";
@@ -77,12 +82,12 @@ import { definePlugin, Text } from "@notcho/sdk";
 export default definePlugin({
   expanded: () => <Text>Ready</Text>,
   onLoad(ctx) {
-    console.log(`${ctx.plugin.id} ${ctx.plugin.version} on ${ctx.platform}`);
+    console.log(`${ctx.plugin.id} ${ctx.plugin.version} on ${ctx.platform}${ctx.isSimulator ? " (simulated)" : ""}`);
   },
 });
 ```
 
-Also exported: the types `Plugin` (what `definePlugin` returns), `PluginContext` and `PluginDefinition`, and `ABI_VERSION`, the bridge ABI this SDK speaks. `notcho build` writes it into the manifest's `build.abi`; the host refuses a plugin whose ABI it doesn't support.
+Also exported: the types `Plugin` (what `definePlugin` returns), `PluginContext`, `PlatformInfo` and `PluginDefinition`, and `ABI_VERSION`, the bridge ABI this SDK speaks. `notcho build` writes it into the manifest's `build.abi`; the host refuses a plugin whose ABI it doesn't support.
 
 ## JSX and elements
 
@@ -113,6 +118,7 @@ The same rules as React: call hooks at the top of a component, in the same order
 | `useNotchState()`                        | `"hidden"`, `"compact"`, `"peek"` or `"expanded"`.                                                                                 |
 | `useDisplay()`                           | `Display`: `{ width, height, scale, hasNotch }` of the plugin's screen.                                                            |
 | `usePermissions()`                       | The permissions the manifest declares that the user granted. Changes when the user edits Settings.                                 |
+| `usePlatform()`                          | `PlatformInfo`: `platform`, `environment` and the checks `isMacOS`, `isWindows`, `isLinux`, `isSimulator`, `isTest`.               |
 
 `Deps` is the type of a dependency list.
 

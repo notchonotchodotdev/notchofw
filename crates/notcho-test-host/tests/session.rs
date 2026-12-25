@@ -289,14 +289,28 @@ fn a_load_streams_the_first_frame_then_answers() {
 }
 
 #[test]
-fn a_plugin_gets_the_test_platform_and_its_identity() {
-    let bundle = r#"export default { onLoad(host) { console.log(`${host.platform} ${host.plugin.id} ${host.plugin.version} ${host.state} ${host.storage} ${host.features}`); } };"#;
+fn a_plugin_runs_as_macos_in_the_test_environment_with_its_identity() {
+    let bundle = r#"export default { onLoad(host) { console.log(`${host.platform} ${host.environment} ${host.plugin.id} ${host.plugin.version} ${host.state} ${host.storage} ${host.features}`); } };"#;
     let ran = run(&[load("a", "dev.notcho.who", bundle)]);
     let log = ran.of("plugin.log");
     assert_eq!(
         log[0]["payload"],
-        json!({ "plugin": "dev.notcho.who", "level": "info", "message": "test dev.notcho.who 1.2.3 compact null component.Pressable,component.Sparkline,prop.Text.marquee,prop.Stack.animation,prop.Icon.animation" })
+        json!({ "plugin": "dev.notcho.who", "level": "info", "message": "macos test dev.notcho.who 1.2.3 compact null component.Pressable,component.Sparkline,prop.Text.marquee,prop.Stack.animation,prop.Icon.animation" })
     );
+}
+
+#[test]
+fn a_test_sets_the_os_plugins_run_as_and_refuses_one_that_isnt_an_os() {
+    let bundle = r#"export default { onLoad(host) { console.log(`${host.platform} ${host.environment}`); } };"#;
+    let ran = run(&[
+        command("p", "test.setPlatform", json!({ "platform": "simulator" })),
+        command("q", "test.setPlatform", json!({ "platform": "windows" })),
+        load("a", "dev.notcho.who", bundle),
+    ]);
+    assert_eq!(ran.out[0]["payload"]["code"], "invalid-payload");
+    assert_eq!(ran.of("test.setPlatform").len(), 1);
+    let log = ran.of("plugin.log");
+    assert_eq!(log[0]["payload"]["message"], "windows test");
 }
 
 #[test]

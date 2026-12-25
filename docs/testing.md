@@ -143,6 +143,7 @@ Your plugin's CPU allowance also earns back on this clock: about a second of the
 | `permissions` | What the user granted each plugin, by id. A plugin left out gets everything its manifest declares.                                                       |
 | `settings`    | The user's settings, as in notcho's settings file.                                                                                                       |
 | `display`     | The display; by default a 14-inch MacBook Pro.                                                                                                           |
+| `platform`    | The OS plugins run as: `"macos"` (the default, whatever OS runs the test), `"windows"` or `"linux"`. `environment` is always `"test"`.                   |
 
 During a test, `mockFetch(mock)` adds a response and `setClipboard(text)` replaces the clipboard. `rendered.clipboard` reads the clipboard's text: what the test put there (with the `clipboard` option or `setClipboard`), or what a plugin last copied.
 

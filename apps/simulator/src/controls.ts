@@ -1,11 +1,15 @@
 import { layout, PRESETS, type PresetId, type SimulatedDisplay } from "./displays.ts";
-import type { DisplayInfo, HostEvent } from "./protocol.ts";
+import type { DisplayInfo, HostEvent, Platform } from "./protocol.ts";
 
 /** What the controls need from outside: where host events go, and the browser's locale. */
 export interface ControlsPorts {
   send(event: HostEvent): void;
   /** Sets a user setting (§15.6) in the core, as the settings file spells it: the display choice. */
   setting(key: string, value: unknown): void;
+  /** Sets the OS plugins run as (§16), which reloads them. */
+  platform(platform: Platform): void;
+  /** The OS emulated until another is picked: the developer's own. */
+  os: Platform;
   locale: string;
 }
 
@@ -18,14 +22,18 @@ export interface ControlsView {
   slowMotion: number;
 }
 
+/** The developer's OS, from the browser's user agent; macOS for one notcho has no host for. */
+export const osOf = (userAgent: string): Platform =>
+  userAgent.includes("Windows") ? "windows" : userAgent.includes("Linux") ? "linux" : "macos";
+
 /** Slow motion's factor, as in the iOS Simulator. */
 export const SLOW_MOTION = 10;
 
 /**
  * The simulator's controls (spec §16): display presets and several displays, full screen and the hotkey per display,
- * sleep and wake, the display the notch is on, panel focus, Reduce Motion, right-to-left layout, the wallpaper and slow
- * motion. Each change goes to the core as the host event a Mac would send, or as the setting a Mac's Settings would set;
- * `sync` sends the whole setup to a core that may have restarted.
+ * sleep and wake, the display the notch is on, the emulated OS, panel focus, Reduce Motion, right-to-left layout, the
+ * wallpaper and slow motion. Each change goes to the core as the host event a Mac would send, as the setting a Mac's
+ * Settings would set, or as the OS plugins run as; `sync` sends the whole setup to a core that may have restarted.
  */
 export class Controls {
   private readonly root: HTMLElement;
@@ -39,6 +47,7 @@ export class Controls {
   /** The display setting (§15.3): `builtIn`, `main`, `all`, or a display's id, kept when that display is removed. */
   private display = "builtIn";
   private readonly picker: HTMLSelectElement;
+  private readonly os: HTMLSelectElement;
   view: ControlsView;
 
   constructor(root: HTMLElement, ports: ControlsPorts, changed: (view: ControlsView) => void) {
@@ -71,10 +80,16 @@ export class Controls {
       this.ports.setting("display", this.displaySetting());
       this.drawPicker();
     });
+    this.os = this.element("select") as HTMLSelectElement;
+    this.os.setAttribute("name", "platform");
+    this.os.append(this.option("macos", "macOS"), this.option("windows", "Windows"), this.option("linux", "Linux"));
+    this.os.value = ports.os;
+    this.os.addEventListener("change", () => this.ports.platform(this.os.value as Platform));
     root.append(
       this.list,
       add,
       this.labelled("Notch on ", this.picker),
+      this.labelled("Emulated OS ", this.os),
       this.checkbox("reduceMotion", "Reduce Motion", (on) => {
         this.settings.reduceMotion = on;
         this.ports.send(this.appearance());
@@ -100,6 +115,7 @@ export class Controls {
   sync() {
     this.ports.send({ type: "displaysChanged", value: this.view.displays });
     this.ports.setting("display", this.displaySetting());
+    this.ports.platform(this.os.value as Platform);
     this.ports.send(this.appearance());
     for (const display of this.fullScreen) this.ports.send(fullScreen(display, true));
     if (this.settings.asleep) this.ports.send({ type: "system", value: { type: "willSleep" } });

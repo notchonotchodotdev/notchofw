@@ -2,7 +2,7 @@
 //! The cases are the shared corpus in tests/fixtures/future-host.json, which @notcho/sdk runs; this
 //! checks the corpus itself: its load info is one this version reads, and its new values are new.
 
-use notcho_protocol::bridge::{LoadInfo, Platform};
+use notcho_protocol::bridge::{Environment, LoadInfo, Platform};
 use notcho_protocol::event::UiEvent;
 use notcho_protocol::state::PublicState;
 use notcho_protocol::tree::Slot;
@@ -44,4 +44,9 @@ fn the_newer_states_and_slots_are_ones_this_version_lacks() {
 #[test]
 fn the_newer_platform_is_one_this_version_lacks() {
     assert!(!reads::<Platform>(&corpus()["platform"]));
+}
+
+#[test]
+fn the_newer_environment_is_one_this_version_lacks() {
+    assert!(!reads::<Environment>(&corpus()["environment"]));
 }

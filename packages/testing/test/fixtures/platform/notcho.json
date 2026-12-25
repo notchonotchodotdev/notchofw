@@ -1,0 +1,9 @@
+{
+  "schemaVersion": 1,
+  "id": "dev.example.platform",
+  "name": "Platform",
+  "version": "1.0.0",
+  "category": "widget",
+  "presentation": "on-demand",
+  "engines": { "notcho": "^1.0.0" }
+}

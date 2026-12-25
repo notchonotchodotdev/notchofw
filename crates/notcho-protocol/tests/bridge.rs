@@ -2,9 +2,9 @@
 //! and the permission each host API needs.
 
 use notcho_protocol::bridge::{
-    BRIDGE_ABI, CompactSize, ExpandOptions, ExpandedSize, FEATURES, FetchArgs, FetchReply, HostApi,
-    HostCall, HostError, HostErrorName, HostOutcome, HostReply, LoadInfo, NotchAppearance,
-    Platform, SizePreset, StorageEntry,
+    BRIDGE_ABI, CompactSize, Environment, ExpandOptions, ExpandedSize, FEATURES, FetchArgs,
+    FetchReply, HostApi, HostCall, HostError, HostErrorName, HostOutcome, HostReply, LoadInfo,
+    NotchAppearance, Platform, SizePreset, StorageEntry,
 };
 use notcho_protocol::component::Component;
 use notcho_protocol::event::RequestId;
@@ -17,6 +17,7 @@ fn load_info() -> Value {
         "plugin": { "id": "dev.notcho.timer", "version": "1.2.0" },
         "hostVersion": "1.0.0",
         "platform": "macos",
+        "environment": "app",
         "features": ["haptics", "appearance"],
         "generation": 3,
         "storage": { "values": { "visits": 4 }, "quotaBytes": 5_242_880 },
@@ -65,6 +66,7 @@ fn load_info_round_trips_in_camel_case() {
     assert_eq!(info.plugin.version, "1.2.0");
     assert_eq!(info.host_version, "1.0.0");
     assert_eq!(info.platform, Platform::Macos);
+    assert_eq!(info.environment, Environment::App);
     assert_eq!(info.features, ["haptics", "appearance"]);
     assert_eq!(info.generation, 3);
     let storage = info.storage.as_ref().unwrap();
@@ -104,18 +106,41 @@ fn every_platform_has_its_lower_case_name() {
         ("macos", Platform::Macos),
         ("windows", Platform::Windows),
         ("linux", Platform::Linux),
-        ("simulator", Platform::Simulator),
-        ("test", Platform::Test),
     ] {
         assert_eq!(serde_json::to_value(platform).unwrap(), json!(name));
     }
 }
 
 #[test]
-fn an_unknown_platform_is_refused() {
-    let mut info = load_info();
-    info["platform"] = json!("amiga");
-    assert!(serde_json::from_value::<LoadInfo>(info).is_err());
+fn every_environment_has_its_lower_case_name() {
+    for (name, environment) in [
+        ("app", Environment::App),
+        ("simulator", Environment::Simulator),
+        ("test", Environment::Test),
+    ] {
+        assert_eq!(serde_json::to_value(environment).unwrap(), json!(name));
+    }
+}
+
+#[test]
+fn an_unknown_platform_or_environment_is_refused() {
+    // The simulator and the test host are environments now, not platforms: the platform is the OS.
+    for platform in ["amiga", "simulator", "test"] {
+        let mut info = load_info();
+        info["platform"] = json!(platform);
+        assert!(
+            serde_json::from_value::<LoadInfo>(info).is_err(),
+            "{platform}"
+        );
+    }
+    for environment in [json!("cloud"), json!(null)] {
+        let mut info = load_info();
+        info["environment"] = environment.clone();
+        assert!(
+            serde_json::from_value::<LoadInfo>(info).is_err(),
+            "{environment}"
+        );
+    }
 }
 
 #[test]

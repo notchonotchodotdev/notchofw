@@ -21,6 +21,8 @@ function setup() {
   const page = new Page(root, store, {
     send: (event) => sent.push(event),
     setting: () => {},
+    platform: () => {},
+    os: "macos",
     grant: (plugin, granted) => grants.push([plugin, granted]),
     edit: (plugin, key, value) => edits.push(value === undefined ? [plugin, key] : [plugin, key, value]),
     timers: new FakeTimers(),

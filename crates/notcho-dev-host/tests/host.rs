@@ -1006,3 +1006,55 @@ fn a_storage_edit_that_isn_t_json_or_breaks_the_quota_is_refused_with_its_reason
     drop(writer);
     assert_eq!(serving.join().unwrap(), ExitCode::SUCCESS);
 }
+
+// ---- emulated OS (T-1221) ------------------------------------------------------------------------
+
+/// What each copy of the plugin was told it runs as: `platform environment`.
+fn platforms(engine: &FakeEngine) -> Vec<String> {
+    let infos = on_loads(engine).into_iter();
+    infos
+        .map(|info| format!("{} {}", info["platform"], info["environment"]).replace('"', ""))
+        .collect()
+}
+
+#[test]
+fn plugins_run_as_this_machines_os_until_the_tab_picks_another_which_reloads_them() {
+    let Started { host, engine, .. } = start_on(CrashOn::crasher());
+    let mut tab = tab(&host);
+    let (reader, mut writer) = io::pipe().unwrap();
+    let serving = thread::spawn(move || host.serve(BufReader::new(reader)));
+    writer
+        .write_all(load("1", &manifest(json!([]))).as_bytes())
+        .unwrap();
+    assert_eq!(next_plugin_message(&mut tab), loaded(PLUGIN));
+    let fake = &engine.fake;
+    let own = format!("{} simulator", std::env::consts::OS);
+    assert_eq!(platforms(fake), std::slice::from_ref(&own));
+
+    // The same OS again reloads nothing; another reloads the running plugin as it.
+    let other = if std::env::consts::OS == "linux" {
+        "windows"
+    } else {
+        "linux"
+    };
+    send(
+        &mut tab,
+        "platform.set",
+        json!({ "platform": std::env::consts::OS }),
+    );
+    send(&mut tab, "platform.set", json!({ "platform": other }));
+    assert_eq!(next_plugin_message(&mut tab), unloaded(PLUGIN));
+    assert_eq!(next_plugin_message(&mut tab), loaded(PLUGIN));
+    let chosen = format!("{other} simulator");
+    assert_eq!(platforms(fake), [own, chosen.clone()]);
+
+    // A core rebuilt after a crash keeps the choice.
+    writer
+        .write_all(load("2", &manifest_of(CRASHER)).as_bytes())
+        .unwrap();
+    assert_eq!(next_plugin_message(&mut tab), unloaded(PLUGIN));
+    assert_eq!(next_plugin_message(&mut tab), loaded(PLUGIN));
+    assert_eq!(platforms(fake)[2], chosen);
+    drop(writer);
+    assert_eq!(serving.join().unwrap(), ExitCode::SUCCESS);
+}

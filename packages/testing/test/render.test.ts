@@ -111,6 +111,17 @@ describe("render", () => {
     expect(host.sent[1]?.payload).toEqual({ wall: Date.UTC(2026, 11, 23, 9, 30) });
   });
 
+  it("sets the OS plugins run as before they load, and leaves the test host's macOS by default", async () => {
+    const host = new FakeProcess();
+    const { ports } = fakePorts(files, host);
+    await render(project, { platform: "linux" }, ports);
+    expect(types(host)).toEqual(["hello", "test.setPlatform", "test.grant", "dev.load"]);
+    expect(host.sent[1]?.payload).toEqual({ platform: "linux" });
+    const fixed = new FakeProcess();
+    await render(project, {}, fakePorts(files, fixed).ports);
+    expect(types(fixed)).toEqual(["hello", "test.grant", "dev.load"]);
+  });
+
   it("refuses a start time that isn't a valid Date, and stops the host", async () => {
     const host = new FakeProcess();
     const { ports } = fakePorts(files, host);

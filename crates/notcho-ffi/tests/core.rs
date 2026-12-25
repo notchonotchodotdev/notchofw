@@ -399,7 +399,7 @@ fn install_hello(data: &Path) {
         "engines": { "notcho": "^1.0.0" }, "permissions": [],
         "build": { "sdk": "1.0.0", "abi": 1 }
     });
-    let code = "export default { onLoad(info) { console.log(`hello from ${info.platform} ${info.features}`); } };";
+    let code = "export default { onLoad(info) { console.log(`hello from ${info.platform} ${info.environment} ${info.features}`); } };";
     let package = Package {
         manifest: manifest.to_string(),
         code: code.to_owned(),
@@ -425,7 +425,7 @@ fn an_enabled_plugin_runs_in_the_real_sandbox_as_a_mac_plugin() {
     assert_eq!(
         line,
         format!(
-            "log Info Some(\"{PLUGIN}\") hello from macos component.Pressable,component.Sparkline,prop.Text.marquee,prop.Stack.animation,prop.Icon.animation"
+            "log Info Some(\"{PLUGIN}\") hello from macos app component.Pressable,component.Sparkline,prop.Text.marquee,prop.Stack.animation,prop.Icon.animation"
         )
     );
     core.shutdown();

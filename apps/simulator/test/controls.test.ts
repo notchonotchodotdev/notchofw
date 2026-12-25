@@ -1,7 +1,7 @@
 import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
-import { Controls, type ControlsView, SLOW_MOTION } from "../src/controls.ts";
-import type { HostEvent } from "../src/protocol.ts";
+import { Controls, type ControlsView, osOf, SLOW_MOTION } from "../src/controls.ts";
+import type { HostEvent, Platform } from "../src/protocol.ts";
 
 function setup() {
   const window = new Window();
@@ -11,8 +11,13 @@ function setup() {
   const sent: HostEvent[] = [];
   const settings: [string, unknown][] = [];
   const views: ControlsView[] = [];
-  const ports = { send: (event: HostEvent) => sent.push(event), setting: (key: string, value: unknown) => settings.push([key, value]) };
-  const controls = new Controls(root, { ...ports, locale: "fr-CA" }, (view) => views.push(view));
+  const platforms: Platform[] = [];
+  const ports = {
+    send: (event: HostEvent) => sent.push(event),
+    setting: (key: string, value: unknown) => settings.push([key, value]),
+    platform: (platform: Platform) => platforms.push(platform),
+  };
+  const controls = new Controls(root, { ...ports, os: "windows", locale: "fr-CA" }, (view) => views.push(view));
   const one = <E extends Element = HTMLInputElement>(selector: string) => {
     const found = root.querySelector(selector);
     if (!found) throw new Error(`nothing matches ${selector}: ${root.innerHTML}`);
@@ -33,7 +38,7 @@ function setup() {
   const rows = () => Array.from(root.querySelectorAll<HTMLElement>(".display"));
   const drain = () => sent.splice(0);
   const choices = () => Array.from(one<HTMLSelectElement>('[name="notchDisplay"]').options).map((o) => [o.value, o.textContent]);
-  return { root, controls, sent, settings, views, one, click, toggle, choose, rows, drain, choices };
+  return { root, controls, sent, settings, platforms, views, one, click, toggle, choose, rows, drain, choices };
 }
 
 const displaysOf = (event: HostEvent | undefined) => {
@@ -62,6 +67,7 @@ describe("Controls", () => {
       "Remove",
       "Add display",
       'Notch on Built-in displayMain displayDisplay 1: MacBook Pro 14"All displays',
+      "Emulated OS macOSWindowsLinux",
       "Reduce Motion",
       "Right to left",
       "Panel focused",
@@ -154,6 +160,34 @@ describe("Controls", () => {
     choose('[name="notchDisplay"]', "all");
     controls.sync();
     expect(settings.at(-1)).toEqual(["display", "all"]);
+  });
+
+  it("emulates the developer's OS until another is picked, which is sent at once and again on sync (§16)", () => {
+    const { controls, platforms, choose, one } = setup();
+    const picker = one<HTMLSelectElement>('[name="platform"]');
+    expect(Array.from(picker.options).map((o) => [o.value, o.textContent])).toEqual([
+      ["macos", "macOS"],
+      ["windows", "Windows"],
+      ["linux", "Linux"],
+    ]);
+    expect(picker.value).toBe("windows");
+    expect(platforms).toEqual([]);
+    controls.sync();
+    expect(platforms).toEqual(["windows"]);
+    choose('[name="platform"]', "linux");
+    expect(platforms).toEqual(["windows", "linux"]);
+    controls.sync();
+    expect(platforms.at(-1)).toBe("linux");
+  });
+
+  it.each([
+    ["Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15", "macos"],
+    ["Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36", "windows"],
+    ["Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36", "linux"],
+    ["Mozilla/5.0 (X11; Fedora; Linux x86_64; rv:140.0) Gecko/20100101 Firefox/140.0", "linux"],
+    ["Mozilla/5.0 (X11; FreeBSD amd64)", "macos"],
+  ] as const)("takes the developer's OS from the browser: %s", (agent, os) => {
+    expect(osOf(agent)).toBe(os);
   });
 
   it("re-sends a sleeping Mac's sleep on sync", () => {

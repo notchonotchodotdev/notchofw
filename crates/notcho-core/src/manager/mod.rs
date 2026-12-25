@@ -13,7 +13,7 @@ use std::io::Read;
 use std::sync::Arc;
 use std::time::Duration;
 
-use notcho_protocol::bridge::{LoadInfo, Platform, PluginIdentity};
+use notcho_protocol::bridge::{Environment, LoadInfo, Platform, PluginIdentity};
 use notcho_protocol::event::RequestId;
 use notcho_protocol::geometry::DisplayInfo;
 use notcho_protocol::manifest::{Manifest, Version};
@@ -51,6 +51,7 @@ fn installed_manifest(files: &dyn PluginFiles, plugin: &str) -> Option<Manifest>
 #[derive(Debug, Clone, PartialEq)]
 pub struct HostContext {
     pub platform: Platform,
+    pub environment: Environment,
     pub features: Vec<String>,
     pub state: PublicState,
     pub display: DisplayInfo,
@@ -302,6 +303,11 @@ impl Manager {
         self.lifecycle.set_surroundings(state, &display);
         self.context.state = state;
         self.context.display = display;
+    }
+
+    /// The OS plugins run as changed (the simulator's choice, §16): later launches run as it.
+    pub fn set_platform(&mut self, platform: Platform) {
+        self.context.platform = platform;
     }
 
     /// Enables `plugin`, or re-enables it after crashes, and starts it with fresh crash and strike
@@ -700,6 +706,7 @@ impl Manager {
             },
             host_version: self.installer.host_version().to_owned(),
             platform: context.platform,
+            environment: context.environment,
             features: context.features.clone(),
             generation: 0,
             storage: None,

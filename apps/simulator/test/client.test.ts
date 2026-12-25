@@ -225,6 +225,16 @@ describe("Client", () => {
     ]);
   });
 
+  it("sends the emulated OS once open, as platform.set, and drops it before", () => {
+    const { sockets, client } = setup();
+    client.start();
+    client.platform("windows");
+    sockets.last.open();
+    sockets.last.receive(envelope("hello", { versions: [1] }));
+    client.platform("linux");
+    expect(sockets.last.sent.slice(1)).toEqual([{ v: 1, type: "platform.set", payload: { platform: "linux" } }]);
+  });
+
   it("stopping closes the socket and cancels a pending reconnect", () => {
     const first = connected();
     first.client.stop();

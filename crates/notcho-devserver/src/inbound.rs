@@ -5,10 +5,11 @@ use std::sync::Arc;
 
 use notcho_core::log::{Level, Logger, Record};
 use notcho_core::services::settings::Setting;
+use notcho_protocol::bridge::Platform;
 use notcho_protocol::event::HostEvent;
 use notcho_protocol::wire::{
-    Envelope, Hello, Incoming, MessageType, PROTOCOL_VERSIONS, PermissionSet, StorageSet,
-    WireError, host_event, negotiate, request_id, unserved,
+    Envelope, Hello, Incoming, MessageType, PROTOCOL_VERSIONS, PermissionSet, PlatformSet,
+    StorageSet, WireError, host_event, negotiate, request_id, unserved,
 };
 use serde_json::Value as Json;
 
@@ -32,6 +33,8 @@ pub struct Inbound {
     grants: Option<Grants>,
     /// Where `storage.set` goes; without it, the message isn't served.
     storage: Option<Edits>,
+    /// Where `platform.set` goes; without it, the message isn't served.
+    platforms: Option<Platforms>,
     log: Arc<dyn Logger>,
 }
 
@@ -43,6 +46,9 @@ pub type Grants = Arc<dyn Fn(PermissionSet) + Send + Sync>;
 
 /// Where a tab's storage edits go.
 pub type Edits = Arc<dyn Fn(StorageSet) + Send + Sync>;
+
+/// Where a tab's emulated OS goes.
+pub type Platforms = Arc<dyn Fn(Platform) + Send + Sync>;
 
 /// `settings.set`'s payload.
 #[derive(serde::Deserialize)]
@@ -59,6 +65,7 @@ impl Inbound {
             settings: None,
             grants: None,
             storage: None,
+            platforms: None,
             log,
         }
     }
@@ -87,6 +94,15 @@ impl Inbound {
     pub fn with_storage(self, storage: Edits) -> Self {
         Self {
             storage: Some(storage),
+            ..self
+        }
+    }
+
+    /// Takes `platform.set`, handing the OS the tab emulates (§16) to `platforms`.
+    #[must_use]
+    pub fn with_platforms(self, platforms: Platforms) -> Self {
+        Self {
+            platforms: Some(platforms),
             ..self
         }
     }
@@ -173,6 +189,11 @@ impl Inbound {
             MessageType::StorageSet if self.storage.is_some() => {
                 let edit = parse(payload)?;
                 (self.storage.as_ref().expect("checked by the guard"))(edit);
+                Ok(Answer::None)
+            }
+            MessageType::PlatformSet if self.platforms.is_some() => {
+                let PlatformSet { platform } = parse(payload)?;
+                (self.platforms.as_ref().expect("checked by the guard"))(platform);
                 Ok(Answer::None)
             }
             other => {

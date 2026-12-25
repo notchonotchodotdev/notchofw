@@ -36,7 +36,7 @@ const COVER: &str = "assets/cover.png";
 fn start(assets: Option<Arc<dyn PluginFiles>>) -> Start {
     let info: LoadInfo = serde_json::from_value(json!({
         "plugin": { "id": PLUGIN, "version": "1.0.0" },
-        "hostVersion": "1.0.0", "platform": "test", "features": [], "generation": 0,
+        "hostVersion": "1.0.0", "platform": "macos", "environment": "test", "features": [], "generation": 0,
         "storage": null, "granted": [], "state": "compact",
         "display": {
             "id": "built-in", "bounds": { "x": 0.0, "y": 0.0, "width": 1512.0, "height": 982.0 },

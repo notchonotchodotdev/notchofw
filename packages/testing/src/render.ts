@@ -10,6 +10,8 @@ import type {
   Node,
   NotchState,
   Permission,
+  Platform,
+  PlatformSet,
   PluginError,
   PluginLog,
   RenderFrame,
@@ -34,6 +36,8 @@ export interface RenderOptions {
   storage?: Partial<Record<string, Record<string, unknown>>>;
   /** The wall time plugins' `Date` reads from the start, `onLoad` included; by default the Unix epoch. */
   clock?: Date;
+  /** The OS plugins run as (`usePlatform`, the context's `platform`); by default `"macos"`, whatever OS runs the test. */
+  platform?: Platform;
 }
 
 /** The response requests to `url` get: for `method`, or any method when left out. The latest mock that matches wins. */
@@ -157,6 +161,7 @@ export async function render(plugin: string | string[], options: RenderOptions =
   try {
     await connection.request("hello", { versions: [1] });
     if (options.clock) await connection.request("test.setClock", { wall: wallTime(options.clock, "clock") });
+    if (options.platform) await connection.request("test.setPlatform", { platform: options.platform } satisfies PlatformSet);
     if (options.display) await connection.request("test.setDisplays", { displays: [options.display] });
     if (options.settings) await connection.request("test.setSettings", options.settings);
     for (const mock of options.fetch ?? []) await connection.request("test.mockFetch", fetchMock(mock));

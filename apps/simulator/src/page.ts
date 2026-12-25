@@ -6,7 +6,7 @@ import { Animator, type FramePort } from "./notch/animator.ts";
 import { contains, pathOf, type Shape, shapeOf } from "./notch/shape.ts";
 import { Panels } from "./panels.ts";
 import { PermissionToggles } from "./permissions.ts";
-import type { HostEvent, HostNotice, Permission, PermissionRequest, PointerKind, Slot, VisiblePlugins } from "./protocol.ts";
+import type { HostEvent, HostNotice, Permission, PermissionRequest, Platform, PointerKind, Slot, VisiblePlugins } from "./protocol.ts";
 import type { Locale } from "./render/format.ts";
 import { Renderer } from "./render/renderer.ts";
 import { type Edit, StorageEditor } from "./storage.ts";
@@ -17,6 +17,10 @@ export interface PagePorts {
   send(event: HostEvent): void;
   /** Sets a user setting in the core (§15.6). */
   setting(key: string, value: unknown): void;
+  /** Sets the OS plugins run as (the emulated OS), which reloads them. */
+  platform(platform: Platform): void;
+  /** The OS emulated until another is picked: the developer's own. */
+  os: Platform;
   /** Grants a plugin exactly `granted` of what it declares (the permission toggles). */
   grant(plugin: string, granted: Permission[]): void;
   /** Stores a value (JSON text) in a plugin's storage, or deletes the key without one (the storage editor). */
@@ -99,9 +103,8 @@ export class Page {
     root.addEventListener("pointermove", (event) => this.moved(event));
     root.addEventListener("pointerleave", () => this.moved(undefined));
     const form = document.createElement("form");
-    this.controls = new Controls(form, { send: ports.send, setting: ports.setting, locale: ports.locale.locale }, (view) =>
-      this.setUp(view),
-    );
+    const { send, setting, platform, os } = ports;
+    this.controls = new Controls(form, { send, setting, platform, os, locale: ports.locale.locale }, (view) => this.setUp(view));
     root.append(this.screens, this.status, this.prompts, this.notices, form, this.errors);
     this.panels = new Panels(root, ports.locale, (moment) => {
       this.travelling = moment;

@@ -49,7 +49,8 @@ export function fakeHost(options: { declared?: Permission[]; stored?: Record<str
   const host: Host = {
     plugin: { id: "dev.notcho.timer", version: "1.2.0" },
     hostVersion: "1.0.0",
-    platform: "test",
+    platform: "macos",
+    environment: "test",
     features: ["haptics"],
     generation: 3,
     storage: declared.includes("storage")

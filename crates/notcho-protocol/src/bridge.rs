@@ -22,13 +22,21 @@ pub struct PluginIdentity {
     pub version: String,
 }
 
-/// Where a plugin runs (`PluginContext.platform`).
+/// The OS a plugin runs as (`PluginContext.platform`): the real one in the app, the one the
+/// developer picked in the simulator, the one a test asked for in the test host.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "lowercase")]
 pub enum Platform {
     Macos,
     Windows,
     Linux,
+}
+
+/// What runs the plugin (`PluginContext.environment`): the notcho app, the simulator or a test.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "lowercase")]
+pub enum Environment {
+    App,
     Simulator,
     Test,
 }
@@ -52,6 +60,7 @@ pub struct LoadInfo {
     pub plugin: PluginIdentity,
     pub host_version: String,
     pub platform: Platform,
+    pub environment: Environment,
     /// What `PluginContext.supports` reports; order doesn't matter.
     pub features: Vec<String>,
     /// This load's number (the host's hot-reload count), so handler ids are never reused (§11.8).

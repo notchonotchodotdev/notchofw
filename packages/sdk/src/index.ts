@@ -1,5 +1,15 @@
 // The public SDK (§11). Plugins import from here; JSX compiles against `@notcho/sdk/jsx-runtime`.
-export { clipboard, type Display, notch, openUrl, useDisplay, useNotchState, usePermissions } from "./apis.ts";
+export {
+  clipboard,
+  type Display,
+  notch,
+  openUrl,
+  type PlatformInfo,
+  useDisplay,
+  useNotchState,
+  usePermissions,
+  usePlatform,
+} from "./apis.ts";
 export * from "./components.ts";
 export { type Context, createContext, useContext } from "./context.ts";
 export { type Child, type Element, Fragment, type FunctionComponent } from "./element.ts";

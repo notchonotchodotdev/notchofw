@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 
-use notcho_protocol::bridge::{NotchAppearance, Shadow};
+use notcho_protocol::bridge::{NotchAppearance, Platform, Shadow};
 use notcho_protocol::component::{Color, HandlerId};
 use notcho_protocol::event::{
     Appearance, HostEvent, Key, KeyEvent, Modifiers, PointerEvent, PointerKind, RequestId,
@@ -19,9 +19,9 @@ use notcho_protocol::tree::{Mode, Slot};
 use notcho_protocol::wire::{
     AlertDecision, AlertReason, Arbitration, ClipboardRead, ClipboardWrite, CompactOwnership,
     DevLoad, ErrorPayload, Hello, HostNotice, ImageReady, LogLevel, NetworkExchange,
-    PermissionDismiss, PermissionSet, PluginArbitration, PluginError, PluginLoaded, PluginLog,
-    PluginPermissions, PluginStorage, PluginUnloaded, Severity, StorageSet, UrlOpen, WireError,
-    host_event,
+    PermissionDismiss, PermissionSet, PlatformSet, PluginArbitration, PluginError, PluginLoaded,
+    PluginLog, PluginPermissions, PluginStorage, PluginUnloaded, Severity, StorageSet, UrlOpen,
+    WireError, host_event,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -761,6 +761,21 @@ fn plugin_storage_and_storage_set_name_the_plugin_its_values_and_an_edit() {
         round_trip(&delete),
         json!({ "plugin": "com.example.a", "key": "count" })
     );
+}
+
+#[test]
+fn platform_set_names_an_os_and_refuses_an_environment_or_an_unknown_one() {
+    let set = PlatformSet {
+        platform: Platform::Windows,
+    };
+    assert_eq!(round_trip(&set), json!({ "platform": "windows" }));
+    for bad in ["simulator", "amiga"] {
+        let payload = json!({ "platform": bad });
+        assert!(
+            serde_json::from_value::<PlatformSet>(payload).is_err(),
+            "{bad}"
+        );
+    }
 }
 
 #[test]

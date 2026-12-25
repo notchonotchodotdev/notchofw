@@ -9,6 +9,7 @@ use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+use crate::bridge::Platform;
 use crate::event::{HostEvent, RequestId};
 use crate::permission::Permission;
 
@@ -148,6 +149,8 @@ pub enum MessageType {
     PluginStorage,
     /// Simulator → devserver: a storage edit, a key's value as JSON text or none to delete it.
     StorageSet,
+    /// Simulator → devserver: the OS plugins run as, which reloads them when it changes.
+    PlatformSet,
     /// `test.<command>`: test harness control.
     Test(String),
     Error,
@@ -180,6 +183,7 @@ impl MessageType {
             "arbitration" => Self::Arbitration,
             "plugin.storage" => Self::PluginStorage,
             "storage.set" => Self::StorageSet,
+            "platform.set" => Self::PlatformSet,
             "error" => Self::Error,
             "cancel" => Self::Cancel,
             _ => Self::Test(name.strip_prefix("test.")?.into()),
@@ -211,6 +215,7 @@ impl MessageType {
             Self::Arbitration => "arbitration".into(),
             Self::PluginStorage => "plugin.storage".into(),
             Self::StorageSet => "storage.set".into(),
+            Self::PlatformSet => "platform.set".into(),
             Self::Test(command) => format!("test.{command}"),
             Self::Error => "error".into(),
             Self::Cancel => "cancel".into(),
@@ -520,6 +525,13 @@ pub struct StorageSet {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub value: Option<String>,
+}
+
+/// `platform.set`: the OS plugins run as (`PluginContext.platform`); in the test host,
+/// `test.setPlatform` takes it too.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+pub struct PlatformSet {
+    pub platform: Platform,
 }
 
 /// `network.exchange`: a plugin's `fetch` settled (§13.3), for the simulator's network log: the

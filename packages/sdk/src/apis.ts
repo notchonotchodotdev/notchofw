@@ -2,11 +2,13 @@ import { call, loaded } from "./host.ts";
 import type {
   CompactSize,
   DisplayInfo,
+  Environment,
   ExpandedSize,
   ExpandOptions,
   LoadInfo,
   NotchAppearance,
   Permission,
+  Platform,
   PublicState,
   SizePreset,
 } from "./protocol.ts";
@@ -97,6 +99,39 @@ export const hostChanged = {
   display: (info: DisplayInfo) => display.set(toDisplay(info)),
   permissions: (permissions: Permission[]) => granted.set(permissions),
 };
+
+/**
+ * The OS the plugin runs as and what runs it (§11.2). Use them for an OS's conventions (labels, shortcuts, look), and
+ * `supports(feature)` for what the host can do. Each is an open string: on an OS or environment this SDK doesn't know,
+ * every check is false (§21).
+ */
+export interface PlatformInfo {
+  /** One of `Platform`, or one a newer host added since: handle the others too. */
+  platform: Platform | (string & Record<never, never>);
+  /** One of `Environment`, or one a newer host added since. */
+  environment: Environment | (string & Record<never, never>);
+  isMacOS: boolean;
+  isWindows: boolean;
+  isLinux: boolean;
+  /** The simulator (`notcho dev`), emulating `platform`. */
+  isSimulator: boolean;
+  /** A test host (`@notcho/test`), running as `platform`. */
+  isTest: boolean;
+}
+
+/** The checks for a load info's platform and environment. */
+export const platformOf = ({ platform, environment }: Pick<LoadInfo, "platform" | "environment">): PlatformInfo => ({
+  platform,
+  environment,
+  isMacOS: platform === "macos",
+  isWindows: platform === "windows",
+  isLinux: platform === "linux",
+  isSimulator: environment === "simulator",
+  isTest: environment === "test",
+});
+
+/** The OS the plugin runs as and what runs it; neither changes while it runs. */
+export const usePlatform = (): PlatformInfo => platformOf(loaded("usePlatform"));
 
 /** The notch's state as plugins see it, re-rendering when it changes. */
 export const useNotchState = (): PublicState => useStore(notchState);

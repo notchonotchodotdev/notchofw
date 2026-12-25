@@ -25,7 +25,13 @@ describe("onLoad", () => {
       plugin: { id: "dev.notcho.timer", version: "1.2.0" },
       sdkVersion: SDK_VERSION,
       hostVersion: "1.0.0",
-      platform: "test",
+      platform: "macos",
+      environment: "test",
+      isMacOS: true,
+      isWindows: false,
+      isLinux: false,
+      isSimulator: false,
+      isTest: true,
     });
     expect(ctx.supports("haptics")).toBe(true);
     expect(ctx.supports("hologram")).toBe(false);

@@ -22,7 +22,7 @@ use notcho_core::permissions::Permissions;
 use notcho_core::registry::{MAX_ENABLED, Registry, RegistryError};
 use notcho_core::sandbox::{FakeEngine, FakeJob, JobError, Load, Outbound};
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
-use notcho_protocol::bridge::{LoadInfo, Platform};
+use notcho_protocol::bridge::{Environment, LoadInfo, Platform};
 use notcho_protocol::event::RequestId;
 use notcho_protocol::geometry::DisplayInfo;
 use notcho_protocol::manifest::{Category, Presentation};
@@ -93,7 +93,8 @@ fn display(width: f64) -> DisplayInfo {
 
 fn context() -> HostContext {
     HostContext {
-        platform: Platform::Test,
+        platform: Platform::Macos,
+        environment: Environment::Test,
         features: vec!["haptics".to_owned()],
         state: PublicState::Compact,
         display: display(1512.0),
@@ -496,7 +497,8 @@ fn launch_starts_every_enabled_plugin_from_its_installed_code() {
         (ID, "1.0.0")
     );
     assert_eq!(info.host_version, HOST);
-    assert_eq!(info.platform, Platform::Test);
+    assert_eq!(info.platform, Platform::Macos);
+    assert_eq!(info.environment, Environment::Test);
     assert_eq!(info.features, ["haptics"]);
     assert_eq!(info.state, PublicState::Compact);
     assert_eq!(info.display, display(1512.0));
@@ -850,6 +852,24 @@ fn a_crash_restart_gets_the_state_and_display_of_its_own_launch() {
         rig.on_loads()[2].state,
         PublicState::Expanded,
         "a new start too"
+    );
+}
+
+#[test]
+fn a_start_after_the_platform_changes_runs_as_the_new_os() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    rig.launch();
+    rig.manager.set_platform(Platform::Windows);
+    rig.disable(ID).unwrap();
+    rig.enable(ID).unwrap();
+    let infos = rig.on_loads();
+    let platforms: Vec<_> = infos.iter().map(|i| (i.platform, i.environment)).collect();
+    assert_eq!(
+        platforms,
+        [
+            (Platform::Macos, Environment::Test),
+            (Platform::Windows, Environment::Test)
+        ]
     );
 }
 

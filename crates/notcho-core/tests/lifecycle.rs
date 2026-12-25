@@ -33,7 +33,7 @@ fn info() -> LoadInfo {
     serde_json::from_value(json!({
         "plugin": { "id": PLUGIN, "version": "1.0.0" },
         "hostVersion": "1.0.0",
-        "platform": "test",
+        "platform": "macos", "environment": "test",
         "features": [],
         "generation": 0,
         "storage": null,

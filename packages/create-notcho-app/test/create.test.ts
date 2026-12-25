@@ -189,6 +189,9 @@ describe("create-notcho-app (spec §18)", () => {
         "permissions",
         "no DOM",
         "@notcho/test",
+        "supports(feature)",
+        "usePlatform()",
+        "{ platform:",
         "https://notchonotcho.dev/llms-full.txt",
       ]) {
         expect(agents).toContain(topic);

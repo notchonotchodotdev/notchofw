@@ -653,11 +653,15 @@ export type PluginStorage = { plugin: string, values: Record<string, unknown>, r
 
 export type StorageSet = { plugin: string, key: string, value?: string, };
 
+export type PlatformSet = { platform: Platform, };
+
 export type PluginIdentity = { id: string, version: string, };
 
-export type Platform = "macos" | "windows" | "linux" | "simulator" | "test";
+export type Platform = "macos" | "windows" | "linux";
 
-export type LoadInfo = { plugin: PluginIdentity, hostVersion: string, platform: Platform, 
+export type Environment = "app" | "simulator" | "test";
+
+export type LoadInfo = { plugin: PluginIdentity, hostVersion: string, platform: Platform, environment: Environment, 
 /**
  * What `PluginContext.supports` reports; order doesn't matter.
  */

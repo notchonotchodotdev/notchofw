@@ -91,7 +91,7 @@ fn on_load_gets_the_load_info_with_the_bridge_added() {
          };",
     );
     assert_eq!(loaded, Ok(()));
-    let info = json!({ "generation": 2, "platform": "test" });
+    let info = json!({ "generation": 2, "platform": "macos", "environment": "test" });
     assert_eq!(
         call_with(&*sandbox, "onLoad", vec![info]),
         Ok(json!(["function", 2]))
@@ -259,7 +259,7 @@ fn load_info() -> LoadInfo {
     serde_json::from_value(json!({
         "plugin": { "id": "dev.notcho.test", "version": "1.0.0" },
         "hostVersion": "1.0.0",
-        "platform": "test",
+        "platform": "macos", "environment": "test",
         "features": ["haptics"],
         "generation": 2,
         "storage": null,

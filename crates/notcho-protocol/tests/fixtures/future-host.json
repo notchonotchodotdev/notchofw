@@ -5,13 +5,15 @@
     "`calls`: lifecycle methods a newer core calls that this version's bundle doesn't export: each answers null and runs nothing.",
     "`slots`: slots a newer core mounts and unmounts that this version doesn't know: nothing is mounted or sent.",
     "`event`: a UI event with fields this version doesn't know: its handler runs.",
-    "`platform`: a platform this version doesn't know, from a core on a new OS: the context's `platform` is it, as sent (§21).",
+    "`platform`: a platform this version doesn't know, from a core on a new OS: the context's `platform` is it, as sent, and none of `isMacOS`, `isWindows`, `isLinux` is true (§21).",
+    "`environment`: an environment this version doesn't know: the context's `environment` is it, as sent, and neither `isSimulator` nor `isTest` is true (§21).",
     "`states`: public states a newer core reports in turn through `onStateChange`, and what `useNotchState` reads after each: a state this version doesn't know is ignored. `loadState`: a load info whose state this version doesn't know, read as `compact`."
   ],
   "loadInfo": {
     "plugin": { "id": "com.example.past", "version": "1.0.0", "channel": "beta" },
     "hostVersion": "1.6.0",
     "platform": "macos",
+    "environment": "app",
     "features": ["haptics", "notch.gaze"],
     "generation": 4,
     "storage": null,
@@ -29,7 +31,12 @@
     "theme": "dark",
     "locale": { "language": "en" }
   },
-  "context": { "plugin": { "id": "com.example.past", "version": "1.0.0" }, "hostVersion": "1.6.0", "platform": "macos" },
+  "context": {
+    "plugin": { "id": "com.example.past", "version": "1.0.0" },
+    "hostVersion": "1.6.0",
+    "platform": "macos",
+    "environment": "app"
+  },
   "supports": { "haptics": true, "notch.gaze": true, "notch.hologram": false },
   "display": { "width": 1512, "height": 982, "scale": 2, "hasNotch": true },
   "calls": [
@@ -40,6 +47,7 @@
   "slots": ["minimalTrailing", "ambient"],
   "event": { "revision": 1, "handler": "4.1", "value": null, "source": "keyboard", "modifiers": ["shift"] },
   "platform": "visionos",
+  "environment": "cloud",
   "states": [
     { "state": "hidden", "reads": "hidden" },
     { "state": "peek", "reads": "peek" },

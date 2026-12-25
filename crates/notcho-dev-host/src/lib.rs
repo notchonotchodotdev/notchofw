@@ -37,7 +37,7 @@ use notcho_devserver::developer::{Dev, dev_load};
 use notcho_devserver::gate::random_token;
 use notcho_devserver::inbound::Inbound;
 use notcho_devserver::server::{Config, DevServer};
-use notcho_protocol::bridge::{FEATURES, Platform, StorageEntry};
+use notcho_protocol::bridge::{Environment, FEATURES, Platform, StorageEntry};
 use notcho_protocol::event::HostEvent;
 use notcho_protocol::geometry::DisplayInfo;
 use notcho_protocol::manifest::Manifest;
@@ -53,6 +53,14 @@ use serde_json::{Value as Json, json};
 const HOST_VERSION: &str = "1.0.0";
 /// The core's inbox capacity.
 const INBOX: usize = 256;
+
+/// The OS plugins run as until the tab picks one (§16): this machine's.
+#[cfg(target_os = "windows")]
+const OWN_OS: Platform = Platform::Windows;
+#[cfg(target_os = "linux")]
+const OWN_OS: Platform = Platform::Linux;
+#[cfg(not(any(target_os = "windows", target_os = "linux")))]
+const OWN_OS: Platform = Platform::Macos;
 
 /// Where answers go: one line each, without the newline.
 pub type Answers = Arc<dyn Fn(String) + Send + Sync>;
@@ -144,6 +152,7 @@ impl DevHost {
         let settings = Arc::clone(&core_slot);
         let grants = Arc::clone(&core_slot);
         let edits = Arc::clone(&core_slot);
+        let platforms = Arc::clone(&core_slot);
         let inbound = Inbound::new(
             // A full inbox drops the event, as the core's own hosts do.
             Arc::new(move |event| _ = events.wait().send(event)),
@@ -168,6 +177,13 @@ impl DevHost {
         .with_storage(Arc::new(move |edit| {
             _ = edits.wait().run(move |dev, timers| {
                 let calls = dev.edited(edit, timers);
+                dev.pruned(calls)
+            });
+        }))
+        // The simulator's emulated OS (§16).
+        .with_platforms(Arc::new(move |platform| {
+            _ = platforms.wait().run(move |dev, timers| {
+                let calls = dev.emulated(platform, timers);
                 dev.pruned(calls)
             });
         }));
@@ -201,6 +217,7 @@ impl DevHost {
             settings: Arc::default(),
             frames: Sequence::default(),
             generations: Arc::default(),
+            platform: Arc::new(Mutex::new(OWN_OS)),
         };
         let core = Core::start(
             move |mailbox: &Mailbox| build.logic(mailbox),
@@ -281,6 +298,8 @@ struct Build {
     /// Outlive every rebuild, so frame numbers and plugin generations never go back.
     frames: Sequence,
     generations: Arc<AtomicU32>,
+    /// The OS plugins run as; outlives a rebuild, so the tab's choice holds.
+    platform: Arc<Mutex<Platform>>,
 }
 
 impl Build {
@@ -309,7 +328,8 @@ impl Build {
             lifecycle = lifecycle.with_network(network.public.clone(), network.localhost.clone());
         }
         let context = HostContext {
-            platform: Platform::Simulator,
+            platform: *lock(&self.platform),
+            environment: Environment::Simulator,
             features: FEATURES.iter().map(ToString::to_string).collect(),
             state: PublicState::Compact,
             display: default_display(),
@@ -343,6 +363,7 @@ impl Build {
             replay: lock(&self.codes).values().cloned().collect(),
             codes: Arc::clone(&self.codes),
             told: BTreeMap::new(),
+            platform: Arc::clone(&self.platform),
         }
     }
 }
@@ -366,6 +387,7 @@ struct DevLogic {
     replay: Vec<Dev>,
     /// The revision of each running plugin's store the tab last saw, for its storage editor.
     told: BTreeMap<String, u64>,
+    platform: Arc<Mutex<Platform>>,
 }
 
 impl DevLogic {
@@ -452,6 +474,23 @@ impl DevLogic {
         let Dev { code, assets } = lock(&self.codes)[&edit.plugin].clone();
         let reloaded = self.driver.load_dev(code, assets, timers);
         reloaded.expect("it side-loaded with this code before")
+    }
+
+    /// The tab picked the OS plugins run as: each running plugin reloads as it, with its latest
+    /// code. The OS they already run as changes nothing.
+    fn emulated(&mut self, platform: Platform, timers: &dyn Scheduler) -> Vec<HostCall> {
+        if std::mem::replace(&mut *lock(&self.platform), platform) == platform {
+            return Vec::new();
+        }
+        self.driver.set_platform(platform);
+        let running = lock(&self.announced).clone();
+        let codes = lock(&self.codes).clone();
+        let mut calls = Vec::new();
+        for Dev { code, assets } in running.iter().filter_map(|id| codes.get(id).cloned()) {
+            let reloaded = self.driver.load_dev(code, assets, timers);
+            calls.extend(reloaded.expect("it side-loaded with this code before"));
+        }
+        calls
     }
 
     /// Tells the tab what `plugin` stores, and why an edit was refused if one was.

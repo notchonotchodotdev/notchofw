@@ -108,6 +108,6 @@ function Expanded(): Child {
 export default definePlugin({
   expanded: Expanded,
   onLoad(ctx) {
-    loadedWith = `${ctx.plugin.id} ${ctx.platform} ${ctx.hostVersion} haptics ${ctx.supports("haptics")}`;
+    loadedWith = `${ctx.plugin.id} ${ctx.platform} ${ctx.environment} macOS ${ctx.isMacOS} ${ctx.hostVersion} haptics ${ctx.supports("haptics")}`;
   },
 });

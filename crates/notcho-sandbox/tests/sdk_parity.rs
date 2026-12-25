@@ -241,7 +241,7 @@ fn the_sdk_runs_in_quickjs_as_it_does_under_node() {
     assert_eq!(tally(frames[4]), (json!("tally 15"), json!("no provider")));
     assert_eq!(
         status(frames[7]),
-        "dev.notcho.parity macos 1.0.0 haptics true; clicks 1; a 1 b 1; ticked true; copied PermissionDeniedError true; compact"
+        "dev.notcho.parity macos app macOS true 1.0.0 haptics true; clicks 1; a 1 b 1; ticked true; copied PermissionDeniedError true; compact"
     );
     // The deepest tree the core accepts, then about twice as deep; each level is a component and a node.
     assert_eq!(depth(&expanded(frames[0])), 32);
@@ -249,6 +249,6 @@ fn the_sdk_runs_in_quickjs_as_it_does_under_node() {
     // A remount starts the slot's state afresh; stores and the notch state outlive it.
     assert_eq!(
         status(frames[9]),
-        "dev.notcho.parity macos 1.0.0 haptics true; clicks 1; a 0 b 0; ticked false; copied not yet; compact"
+        "dev.notcho.parity macos app macOS true 1.0.0 haptics true; clicks 1; a 0 b 0; ticked false; copied not yet; compact"
     );
 }

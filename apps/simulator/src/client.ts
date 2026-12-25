@@ -1,4 +1,4 @@
-import type { ClipboardRead, HostEvent, Permission, PermissionSet, StorageSet } from "./protocol.ts";
+import type { ClipboardRead, HostEvent, Permission, PermissionSet, Platform, PlatformSet, StorageSet } from "./protocol.ts";
 import type { Envelope, Store } from "./store.ts";
 
 /** What a socket tells its owner. */
@@ -88,6 +88,12 @@ export class Client {
   edit(plugin: string, key: string, value?: string) {
     const payload: StorageSet = value === undefined ? { plugin, key } : { plugin, key, value };
     this.live?.send(JSON.stringify({ v: 1, type: "storage.set", payload }));
+  }
+
+  /** Sets the OS plugins run as, which reloads them (§16); dropped when not connected, and the next hello's sync sends it. */
+  platform(platform: Platform) {
+    const payload: PlatformSet = { platform };
+    this.live?.send(JSON.stringify({ v: 1, type: "platform.set", payload }));
   }
 
   stop() {

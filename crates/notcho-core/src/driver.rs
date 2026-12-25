@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::sync::Arc;
 
+use notcho_protocol::bridge::Platform;
 use notcho_protocol::event::{HostEvent, Key, SystemEvent};
 use notcho_protocol::frame::{Animation, StateFrame, VisiblePlugins};
 use notcho_protocol::geometry::{DisplayId, DisplayInfo};
@@ -130,6 +131,11 @@ impl Driver {
     /// (`Presenter::arbitration`), for the simulator's panel (§16).
     pub fn arbitrate(&mut self) {
         self.arbitrated = Some(None);
+    }
+
+    /// The OS plugins run as from their next load on (the simulator's choice, §16).
+    pub fn set_platform(&mut self, platform: Platform) {
+        self.manager.set_platform(platform);
     }
 
     /// What `plugin` is granted, installed or not.
