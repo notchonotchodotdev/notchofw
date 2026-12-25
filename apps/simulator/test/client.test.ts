@@ -190,6 +190,17 @@ describe("Client", () => {
     expect(client.send({ type: "focus", value: false })).toBe(false);
   });
 
+  it("sends a setting once open, as settings.set, and drops it before", () => {
+    const { sockets, client } = setup();
+    client.start();
+    client.setting("display", "all");
+    sockets.last.open();
+    expect(sockets.last.sent.map((m) => (m as { type: string }).type)).toEqual(["hello"]);
+    sockets.last.receive(envelope("hello", { versions: [1] }));
+    client.setting("display", { id: "display-2" });
+    expect(sockets.last.sent.at(-1)).toEqual({ v: 1, type: "settings.set", payload: { key: "display", value: { id: "display-2" } } });
+  });
+
   it("stopping closes the socket and cancels a pending reconnect", () => {
     const first = connected();
     first.client.stop();

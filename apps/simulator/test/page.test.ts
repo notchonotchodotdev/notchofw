@@ -20,6 +20,7 @@ function setup() {
   const sent: HostEvent[] = [];
   const page = new Page(root, store, {
     send: (event) => sent.push(event),
+    setting: () => {},
     timers,
     frames,
     now: () => 0,
@@ -239,9 +240,11 @@ describe("Page", () => {
     const store = new Store(() => 0);
     store.setConnection("open");
     const sent: HostEvent[] = [];
+    const settings: unknown[][] = [];
     const ports = { send: (e: HostEvent) => sent.push(e), timers: new FakeTimers(), frames: new FakeFrames(), now: () => 0 };
-    new Page(root, store, { ...ports, locale: { locale: "en-US" } });
+    new Page(root, store, { ...ports, setting: (key, value) => settings.push([key, value]), locale: { locale: "en-US" } });
     expect(sent.map((e) => e.type)).toEqual(["displaysChanged", "appearanceChanged"]);
+    expect(settings).toEqual([["display", "builtIn"]]);
   });
 
   it("sends the pointer over a notch in display-local points, and a click elsewhere as a click outside", () => {

@@ -9,8 +9,10 @@ function setup() {
   const root = document.createElement("form");
   document.body.appendChild(root);
   const sent: HostEvent[] = [];
+  const settings: [string, unknown][] = [];
   const views: ControlsView[] = [];
-  const controls = new Controls(root, { send: (event) => sent.push(event), locale: "fr-CA" }, (view) => views.push(view));
+  const ports = { send: (event: HostEvent) => sent.push(event), setting: (key: string, value: unknown) => settings.push([key, value]) };
+  const controls = new Controls(root, { ...ports, locale: "fr-CA" }, (view) => views.push(view));
   const one = <E extends Element = HTMLInputElement>(selector: string) => {
     const found = root.querySelector(selector);
     if (!found) throw new Error(`nothing matches ${selector}: ${root.innerHTML}`);
@@ -30,7 +32,8 @@ function setup() {
   };
   const rows = () => Array.from(root.querySelectorAll<HTMLElement>(".display"));
   const drain = () => sent.splice(0);
-  return { root, controls, sent, views, one, click, toggle, choose, rows, drain };
+  const choices = () => Array.from(one<HTMLSelectElement>('[name="notchDisplay"]').options).map((o) => [o.value, o.textContent]);
+  return { root, controls, sent, settings, views, one, click, toggle, choose, rows, drain, choices };
 }
 
 const displaysOf = (event: HostEvent | undefined) => {
@@ -58,6 +61,7 @@ describe("Controls", () => {
       "Hotkey",
       "Remove",
       "Add display",
+      'Notch on Built-in displayMain displayDisplay 1: MacBook Pro 14"All displays',
       "Reduce Motion",
       "Right to left",
       "Panel focused",
@@ -98,6 +102,58 @@ describe("Controls", () => {
     expect(sent.map((e) => e.type)).toEqual(["displaysChanged", "appearanceChanged", "system", "focus"]);
     expect(sent[2]).toEqual({ type: "system", value: { type: "fullScreenChanged", value: { display: "display-1", on: true } } });
     expect(sent[3]).toEqual({ type: "focus", value: true });
+  });
+
+  it("chooses the display the notch is on, as the display setting (§15.3): built-in, main, one display or all", () => {
+    const { settings, choose, choices, one } = setup();
+    expect(one<HTMLSelectElement>('[name="notchDisplay"]').value).toBe("builtIn");
+    expect(choices()).toEqual([
+      ["builtIn", "Built-in display"],
+      ["main", "Main display"],
+      ["display-1", 'Display 1: MacBook Pro 14"'],
+      ["all", "All displays"],
+    ]);
+    for (const value of ["all", "main", "display-1", "builtIn"]) {
+      choose('[name="notchDisplay"]', value);
+      expect(choices(), "no choice reads as a removed display").toHaveLength(4);
+    }
+    expect(settings).toEqual([
+      ["display", "all"],
+      ["display", "main"],
+      ["display", { id: "display-1" }],
+      ["display", "builtIn"],
+    ]);
+  });
+
+  it("lists each display as it is added or changes preset, and keeps a removed choice, which the core shows on the main display", () => {
+    const { settings, click, choose, choices, one, root } = setup();
+    click('[name="add"]');
+    expect(choices()[3]).toEqual(["display-2", "Display 2: 1080p at 1×"]);
+    choose('[name="notchDisplay"]', "display-2");
+    choose('.display[data-display="display-2"] select', "uhd27");
+    expect(choices()[3]).toEqual(["display-2", 'Display 2: 27" without notch']);
+    expect(one<HTMLSelectElement>('[name="notchDisplay"]').value).toBe("display-2");
+    root.querySelector<HTMLElement>('.display[data-display="display-2"] [name="remove"]')?.click();
+    expect(choices()).toEqual([
+      ["builtIn", "Built-in display"],
+      ["main", "Main display"],
+      ["display-1", 'Display 1: MacBook Pro 14"'],
+      ["display-2", "A removed display: the notch is on the main display"],
+      ["all", "All displays"],
+    ]);
+    expect(one<HTMLSelectElement>('[name="notchDisplay"]').value).toBe("display-2");
+    expect(settings).toEqual([["display", { id: "display-2" }]]);
+    choose('[name="notchDisplay"]', "all");
+    expect(choices().map(([value]) => value)).toEqual(["builtIn", "main", "display-1", "all"]);
+  });
+
+  it("sends the display choice again on sync", () => {
+    const { controls, settings, choose } = setup();
+    controls.sync();
+    expect(settings).toEqual([["display", "builtIn"]]);
+    choose('[name="notchDisplay"]', "all");
+    controls.sync();
+    expect(settings.at(-1)).toEqual(["display", "all"]);
   });
 
   it("re-sends a sleeping Mac's sleep on sync", () => {

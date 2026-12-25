@@ -4,8 +4,11 @@
 use std::sync::{Arc, Mutex};
 
 use notcho_core::log::{CapturingLogger, Level};
+use notcho_core::services::settings::Setting;
+use notcho_core::state::DisplayChoice;
 use notcho_devserver::inbound::{Answer, Inbound};
 use notcho_protocol::event::HostEvent;
+use notcho_protocol::geometry::DisplayId;
 use serde_json::{Value as Json, json};
 
 fn inbound() -> (Inbound, Arc<Mutex<Vec<HostEvent>>>, Arc<CapturingLogger>) {
@@ -145,5 +148,57 @@ fn a_binary_message_is_malformed() {
     assert_eq!(
         error["payload"]["message"],
         "malformed message: a binary message"
+    );
+}
+
+#[test]
+fn a_setting_goes_to_the_core_as_the_settings_file_spells_it() {
+    let (inbound, ..) = inbound();
+    let settings = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&settings);
+    let inbound =
+        inbound.with_settings(Arc::new(move |setting| sink.lock().unwrap().push(setting)));
+    for value in [json!("all"), json!({ "id": "display-2" })] {
+        let text = json!({ "v": 1, "type": "settings.set", "payload": { "key": "display", "value": value } });
+        assert_eq!(inbound.receive(&text.to_string()), Answer::None);
+    }
+    assert_eq!(
+        *settings.lock().unwrap(),
+        [
+            Setting::Display(DisplayChoice::All),
+            Setting::Display(DisplayChoice::Id(DisplayId::new("display-2").unwrap()))
+        ]
+    );
+}
+
+#[test]
+fn a_setting_that_doesnt_parse_is_an_invalid_payload() {
+    let (inbound, ..) = inbound();
+    let inbound = inbound.with_settings(Arc::new(|_| panic!("nothing is set")));
+    for payload in [
+        json!({ "key": "display", "value": 3 }),
+        json!({ "key": "display" }),
+    ] {
+        let text = json!({ "v": 1, "id": "s", "type": "settings.set", "payload": payload });
+        let error = reply(inbound.receive(&text.to_string()));
+        assert_eq!(error["payload"]["code"], "invalid-payload");
+        assert_eq!(error["payload"]["requestId"], "s");
+    }
+}
+
+#[test]
+fn without_settings_a_setting_is_not_served() {
+    let (inbound, _, log) = inbound();
+    let text = json!({ "v": 1, "id": "s", "type": "settings.set", "payload": { "key": "display", "value": "all" } });
+    assert_eq!(
+        reply(inbound.receive(&text.to_string()))["payload"]["code"],
+        "unserved-type"
+    );
+    let quiet = json!({ "v": 1, "type": "settings.set", "payload": {} });
+    assert_eq!(inbound.receive(&quiet.to_string()), Answer::None);
+    assert!(
+        log.records()
+            .iter()
+            .any(|r| r.message.contains("`settings.set`"))
     );
 }

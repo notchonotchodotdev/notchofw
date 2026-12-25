@@ -4,6 +4,8 @@ import type { DisplayInfo, HostEvent } from "./protocol.ts";
 /** What the controls need from outside: where host events go, and the browser's locale. */
 export interface ControlsPorts {
   send(event: HostEvent): void;
+  /** Sets a user setting (§15.6) in the core, as the settings file spells it: the display choice. */
+  setting(key: string, value: unknown): void;
   locale: string;
 }
 
@@ -21,8 +23,9 @@ export const SLOW_MOTION = 10;
 
 /**
  * The simulator's controls (spec §16): display presets and several displays, full screen and the hotkey per display,
- * sleep and wake, panel focus, Reduce Motion, right-to-left layout, the wallpaper and slow motion. Each change goes
- * to the core as the host event a Mac would send; `sync` sends the whole setup to a core that may have restarted.
+ * sleep and wake, the display the notch is on, panel focus, Reduce Motion, right-to-left layout, the wallpaper and slow
+ * motion. Each change goes to the core as the host event a Mac would send, or as the setting a Mac's Settings would set;
+ * `sync` sends the whole setup to a core that may have restarted.
  */
 export class Controls {
   private readonly root: HTMLElement;
@@ -33,6 +36,9 @@ export class Controls {
   private added = 1;
   private readonly fullScreen = new Set<string>();
   private settings = { reduceMotion: false, rightToLeft: false, focused: false, asleep: false };
+  /** The display setting (§15.3): `builtIn`, `main`, `all`, or a display's id, kept when that display is removed. */
+  private display = "builtIn";
+  private readonly picker: HTMLSelectElement;
   view: ControlsView;
 
   constructor(root: HTMLElement, ports: ControlsPorts, changed: (view: ControlsView) => void) {
@@ -58,9 +64,17 @@ export class Controls {
     wallpaper.addEventListener("change", () => {
       this.update({ wallpaper: (wallpaper as HTMLSelectElement).value as ControlsView["wallpaper"] });
     });
+    this.picker = this.element("select") as HTMLSelectElement;
+    this.picker.setAttribute("name", "notchDisplay");
+    this.picker.addEventListener("change", () => {
+      this.display = this.picker.value;
+      this.ports.setting("display", this.displaySetting());
+      this.drawPicker();
+    });
     root.append(
       this.list,
       add,
+      this.labelled("Notch on ", this.picker),
       this.checkbox("reduceMotion", "Reduce Motion", (on) => {
         this.settings.reduceMotion = on;
         this.ports.send(this.appearance());
@@ -79,11 +93,13 @@ export class Controls {
       sleep,
     );
     this.drawDisplays();
+    this.drawPicker();
   }
 
   /** Sends the whole setup, so a core that restarted sees the displays and settings the page shows. */
   sync() {
     this.ports.send({ type: "displaysChanged", value: this.view.displays });
+    this.ports.setting("display", this.displaySetting());
     this.ports.send(this.appearance());
     for (const display of this.fullScreen) this.ports.send(fullScreen(display, true));
     if (this.settings.asleep) this.ports.send({ type: "system", value: { type: "willSleep" } });
@@ -104,6 +120,23 @@ export class Controls {
     const displays = layout(this.screens);
     this.ports.send({ type: "displaysChanged", value: displays });
     this.update({ displays });
+    this.drawPicker();
+  }
+
+  private displaySetting(): unknown {
+    return ["builtIn", "main", "all"].includes(this.display) ? this.display : { id: this.display };
+  }
+
+  /** The display choices: built-in, main, each display, and all; a chosen display since removed stays, as on a Mac. */
+  private drawPicker() {
+    const options = [this.option("builtIn", "Built-in display"), this.option("main", "Main display")];
+    for (const { id, preset } of this.screens)
+      options.push(this.option(id, `Display ${id.slice("display-".length)}: ${PRESETS[preset].name}`));
+    const known = ["builtIn", "main", "all", ...this.screens.map((s) => s.id)];
+    if (!known.includes(this.display)) options.push(this.option(this.display, "A removed display: the notch is on the main display"));
+    options.push(this.option("all", "All displays"));
+    this.picker.replaceChildren(...options);
+    this.picker.value = this.display;
   }
 
   /** A row per display: its preset, full screen, the hotkey on it, and removing it (not the last one). */

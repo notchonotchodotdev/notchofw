@@ -73,6 +73,11 @@ export class Client {
     return this.live !== undefined;
   }
 
+  /** Sets a user setting in the core (§15.6); dropped when not connected, and the next hello's sync sends it. */
+  setting(key: string, value: unknown) {
+    this.live?.send(JSON.stringify({ v: 1, type: "settings.set", payload: { key, value } }));
+  }
+
   stop() {
     this.stopped = true;
     this.live = undefined;

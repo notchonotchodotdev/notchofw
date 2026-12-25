@@ -11,6 +11,8 @@ import type { Connection, Moment, SimulatorState, Store } from "./store.ts";
 /** What the page needs from the browser. */
 export interface PagePorts {
   send(event: HostEvent): void;
+  /** Sets a user setting in the core (§15.6). */
+  setting(key: string, value: unknown): void;
   timers: TimerPort;
   frames: FramePort;
   /** Wall-clock time, epoch ms. */
@@ -83,7 +85,9 @@ export class Page {
     root.addEventListener("pointermove", (event) => this.moved(event));
     root.addEventListener("pointerleave", () => this.moved(undefined));
     const form = document.createElement("form");
-    this.controls = new Controls(form, { send: ports.send, locale: ports.locale.locale }, (view) => this.setUp(view));
+    this.controls = new Controls(form, { send: ports.send, setting: ports.setting, locale: ports.locale.locale }, (view) =>
+      this.setUp(view),
+    );
     root.append(this.screens, this.status, this.prompts, this.notices, form, this.errors);
     this.panels = new Panels(root, ports.locale, (moment) => {
       this.travelling = moment;

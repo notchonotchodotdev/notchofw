@@ -765,3 +765,51 @@ fn a_reload_whose_manifest_declares_more_grants_it_to_the_new_copy() {
     drop(writer);
     assert_eq!(serving.join().unwrap(), ExitCode::SUCCESS);
 }
+
+/// What a tab sends, as an envelope.
+fn send(tab: &mut Socket, kind: &str, payload: Json) {
+    let text = json!({ "v": 1, "type": kind, "payload": payload }).to_string();
+    tab.send(Message::text(text)).unwrap();
+}
+
+/// Whether a state frame for `display` comes within 20 s.
+fn a_state_frame_for(tab: &mut Socket, display: &str) -> bool {
+    // The picture is sent again every second, so a missing frame would never time a read out.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while Instant::now() < deadline {
+        let message = next(tab);
+        if message["type"] == "state.frame" && message["payload"]["display"] == display {
+            return true;
+        }
+    }
+    false
+}
+
+#[test]
+fn the_tab_s_display_choice_reaches_the_core_all_displays_including_one_without_a_notch() {
+    let Started { host, .. } = start();
+    let mut tab = tab(&host);
+    let laptop = json!({
+        "id": "display-1", "bounds": { "x": 0, "y": 0, "width": 1512, "height": 982 },
+        "scale": 2, "notch": { "x": 662, "y": 0, "width": 188, "height": 32 },
+        "menuBarHeight": 37, "isBuiltin": true,
+    });
+    let plain = json!({
+        "id": "display-2", "bounds": { "x": 1512, "y": 0, "width": 2560, "height": 1440 },
+        "scale": 2, "notch": null, "menuBarHeight": 24, "isBuiltin": false,
+    });
+    send(
+        &mut tab,
+        "host.event",
+        json!({ "type": "displaysChanged", "value": [laptop, plain] }),
+    );
+    send(
+        &mut tab,
+        "settings.set",
+        json!({ "key": "display", "value": "all" }),
+    );
+    assert!(
+        a_state_frame_for(&mut tab, "display-2"),
+        "the display without a notch gets one too"
+    );
+}

@@ -18,6 +18,7 @@ function setup() {
   const sent: HostEvent[] = [];
   const page = new Page(root, store, {
     send: (event) => sent.push(event),
+    setting: () => {},
     timers: new FakeTimers(),
     frames: new FakeFrames(),
     now: () => clock.now,

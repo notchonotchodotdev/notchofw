@@ -124,6 +124,8 @@ pub enum MessageType {
     PluginError,
     PluginLog,
     DevLoad,
+    /// Simulator → core: a user setting (§15.6), `{ key, value }` as the settings file spells it.
+    SettingsSet,
     /// The host ports beyond `Presenter` (§6), core → host.
     ClipboardRead,
     ClipboardWrite,
@@ -151,6 +153,7 @@ impl MessageType {
             "plugin.error" => Self::PluginError,
             "plugin.log" => Self::PluginLog,
             "dev.load" => Self::DevLoad,
+            "settings.set" => Self::SettingsSet,
             "clipboard.read" => Self::ClipboardRead,
             "clipboard.write" => Self::ClipboardWrite,
             "url.open" => Self::UrlOpen,
@@ -175,6 +178,7 @@ impl MessageType {
             Self::PluginError => "plugin.error".into(),
             Self::PluginLog => "plugin.log".into(),
             Self::DevLoad => "dev.load".into(),
+            Self::SettingsSet => "settings.set".into(),
             Self::ClipboardRead => "clipboard.read".into(),
             Self::ClipboardWrite => "clipboard.write".into(),
             Self::UrlOpen => "url.open".into(),

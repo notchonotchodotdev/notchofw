@@ -1,9 +1,10 @@
-//! What a tab sends (spec §14.2): `hello` is answered, host events go to the core, and a bad
-//! message gets an `error`, which closes the connection when the protocol says so.
+//! What a tab sends (spec §14.2): `hello` is answered, host events and settings go to the core,
+//! and a bad message gets an `error`, which closes the connection when the protocol says so.
 
 use std::sync::Arc;
 
 use notcho_core::log::{Level, Logger, Record};
+use notcho_core::services::settings::Setting;
 use notcho_protocol::event::HostEvent;
 use notcho_protocol::wire::{
     Envelope, Hello, Incoming, MessageType, PROTOCOL_VERSIONS, WireError, host_event, negotiate,
@@ -25,13 +26,39 @@ pub enum Answer {
 /// Reads tabs' messages for the core.
 pub struct Inbound {
     events: Arc<dyn Fn(HostEvent) + Send + Sync>,
+    /// Where `settings.set` goes; without it, the message isn't served.
+    settings: Option<Settings>,
     log: Arc<dyn Logger>,
+}
+
+/// Where a tab's settings go.
+pub type Settings = Arc<dyn Fn(Setting) + Send + Sync>;
+
+/// `settings.set`'s payload.
+#[derive(serde::Deserialize)]
+struct SettingsSet {
+    key: String,
+    value: Json,
 }
 
 impl Inbound {
     /// Host events go to `events` (the core's inbox); what is ignored is logged to `log`.
     pub fn new(events: Arc<dyn Fn(HostEvent) + Send + Sync>, log: Arc<dyn Logger>) -> Self {
-        Self { events, log }
+        Self {
+            events,
+            settings: None,
+            log,
+        }
+    }
+
+    /// Takes `settings.set`, handing each setting the tab chose (the simulator's display choice,
+    /// §16) to `settings`.
+    #[must_use]
+    pub fn with_settings(self, settings: Settings) -> Self {
+        Self {
+            settings: Some(settings),
+            ..self
+        }
     }
 
     /// Lets `link` see the tab's permission answers (granted or declined), so it stops offering answered prompts.
@@ -47,7 +74,7 @@ impl Inbound {
                 }
                 events(event);
             }),
-            log: self.log,
+            ..self
         }
     }
 
@@ -91,6 +118,12 @@ impl Inbound {
                 if let Some(event) = host_event(payload)? {
                     (self.events)(event);
                 }
+                Ok(Answer::None)
+            }
+            MessageType::SettingsSet if self.settings.is_some() => {
+                let SettingsSet { key, value } = parse(payload)?;
+                let setting = Setting::parse(&key, &value).map_err(WireError::InvalidPayload)?;
+                (self.settings.as_ref().expect("checked by the guard"))(setting);
                 Ok(Answer::None)
             }
             other => {

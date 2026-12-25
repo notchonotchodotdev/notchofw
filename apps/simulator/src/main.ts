@@ -33,6 +33,13 @@ const url = `ws://${location.host}/ws?token=${encodeURIComponent(token ?? "")}`;
 const client = new Client(url, { sockets, timers }, store);
 const root = document.getElementById("simulator") as HTMLElement;
 const locale = { locale: navigator.language };
-new Page(root, store, { send: (event) => client.send(event), timers, frames, now: Date.now, locale });
+new Page(root, store, {
+  send: (event) => client.send(event),
+  setting: (key, value) => client.setting(key, value),
+  timers,
+  frames,
+  now: Date.now,
+  locale,
+});
 if (token) client.start();
 else store.setConnection("unreachable");

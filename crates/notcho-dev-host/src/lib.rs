@@ -141,11 +141,20 @@ impl DevHost {
         // Messages reach the core once it runs; the devserver starts first, for the tab's link.
         let core_slot: Arc<OnceLock<Core<DevLogic>>> = Arc::default();
         let events = Arc::clone(&core_slot);
+        let settings = Arc::clone(&core_slot);
         let inbound = Inbound::new(
             // A full inbox drops the event, as the core's own hosts do.
             Arc::new(move |event| _ = events.wait().send(event)),
             Arc::clone(&logger),
-        );
+        )
+        // The simulator's display choice (§16); a value out of range changes nothing, and a
+        // stopped core takes nothing.
+        .with_settings(Arc::new(move |setting| {
+            _ = settings.wait().run(move |dev, timers| {
+                let calls = dev.driver.set(setting, timers).unwrap_or_default();
+                dev.pruned(calls)
+            });
+        }));
         let config = Config {
             port: options.port,
             token: options.token.clone(),
