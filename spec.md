@@ -788,6 +788,8 @@ Archive rules, checked by the core on install:
 }
 ```
 
+`$schema` names the JSON Schema generated from the manifest types (§10.4). The site build serves it at `schema/manifest-v1.json`, so the URL resolves once the site has the `notchonotcho.dev` domain; until then it is at `https://notchonotchodotdev.github.io/notchofw/schema/manifest-v1.json`.
+
 | Field            | Rule                                                                                                                                                                                                            |
 | ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `id`             | Lowercase reverse-DNS, ≥ 3 segments, ≤ 128 chars, `^[a-z0-9-]+(\.[a-z0-9-]+){2,}$`. Reserved prefixes rejected: `dev.notchonotcho.`, `com.apple.`. No first segment Windows reserves (`con`, `com1`, …, §12.1). |

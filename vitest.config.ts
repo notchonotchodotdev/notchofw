@@ -3,7 +3,7 @@ import { defineConfig } from "vitest/config";
 // Unit tests only. Slow gate self-tests live in vitest.integration.config.ts.
 export default defineConfig({
   test: {
-    include: ["{tooling,packages,apps,examples}/**/*.test.{ts,tsx}"],
+    include: ["{tooling,packages,apps,examples,website}/**/*.test.{ts,tsx}"],
     // Example plugins' tests use bun:test and run with `notcho test` (examples/examples.integration.test.ts).
     exclude: ["**/node_modules/**", "**/.fixtures-tmp/**", "**/*.integration.test.ts", "examples/*/src/**"],
     allowOnly: false,

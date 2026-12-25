@@ -1,5 +1,15 @@
+import { copyFileSync, mkdirSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitepress";
 import { adrs } from "./adrs.ts";
+
+/**
+ * Where the site serves the manifest JSON Schema: the path of the `$schema` URL manifests carry
+ * (`https://notchonotcho.dev/schema/manifest-v1.json`), and under the GitHub Pages base until that domain (NOT-384) is set.
+ */
+export const MANIFEST_SCHEMA_PATH = "schema/manifest-v1.json";
+const manifestSchema = fileURLToPath(new URL("../../crates/notcho-protocol/generated/schema/manifest.schema.json", import.meta.url));
 
 const repo = "https://github.com/notchonotchodotdev/notchofw";
 
@@ -74,6 +84,11 @@ export default defineConfig({
   lastUpdated: false,
   // The ADR template links to a placeholder file name on purpose.
   ignoreDeadLinks: [/NNNN-title/],
+  buildEnd({ outDir }) {
+    const target = join(outDir, MANIFEST_SCHEMA_PATH);
+    mkdirSync(dirname(target), { recursive: true });
+    copyFileSync(manifestSchema, target);
+  },
   transformPageData(pageData) {
     if (pageData.relativePath === "index.md") Object.assign(pageData.frontmatter, home);
   },

@@ -20,7 +20,7 @@ Every plugin has a `notcho.json` at the root of its project. It says who the plu
 }
 ```
 
-`$schema` gives your editor autocomplete and inline errors. The JSON Schema is generated from the Rust types the host validates with, so the two can't drift apart: [`manifest.schema.json`](https://github.com/notchonotchodotdev/notchofw/blob/main/crates/notcho-protocol/generated/schema/manifest.schema.json).
+`$schema` gives your editor autocomplete and inline errors. The JSON Schema is generated from the Rust types the host validates with, so the two can't drift apart: [`manifest-v1.json`](https://notchonotchodotdev.github.io/notchofw/schema/manifest-v1.json). The site serves it at the `$schema` URL once it moves to the notchonotcho.dev domain; until then an editor that fetches the `$schema` URL finds nothing, and the copy above is the one to point a setting at.
 
 ## Fields
 
