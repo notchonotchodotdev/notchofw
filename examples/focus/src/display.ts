@@ -1,5 +1,5 @@
 // What the views show, as pure functions of the timer and the wall-clock time, so they are unit and mutation tested.
-import { DURATIONS, type Timer } from "./timer.ts";
+import { DURATIONS, LONG_BREAK_EVERY, type Timer } from "./timer.ts";
 
 /** The ms left in the phase at `now`: counted to the end while running, never below 0. */
 export function left(timer: Timer, now: number): number {
@@ -17,4 +17,9 @@ const pad = (n: number) => String(n).padStart(2, "0");
 export function countdown(ms: number): string {
   const seconds = Math.ceil(ms / 1000);
   return `${pad(Math.floor(seconds / 60))}:${pad(seconds % 60)}`;
+}
+
+/** The title once a phase has run out, from the phase waiting after it: a work session's with its count, else a break's. */
+export function doneTitle(timer: Timer): string {
+  return timer.phase === "work" ? "Break done" : `Focus done · ${timer.cycle} of ${LONG_BREAK_EVERY}`;
 }

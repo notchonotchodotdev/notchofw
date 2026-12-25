@@ -193,12 +193,35 @@ test("Skip and Reset from a running session", async () => {
   await done(rendered);
 });
 
-test("a session that runs out moves the panel on by itself", async () => {
+test("a session that runs out moves the panel on by itself, to the done state", async () => {
   const rendered = await open();
   await rendered.press(rendered.getByText("Start"));
   await rendered.advanceTime(25 * MINUTE + RENDER_MS);
-  expect(() => rendered.getByText("Short break")).not.toThrow();
+  expect(text(rendered, "Focus done · 1 of 4")).toMatchObject({ color: COLOURS.idle });
   expect(ring(rendered)).toMatchObject({ value: 1, color: COLOURS.idle });
+  expect(dots(rendered)).toEqual([1, 0, 0, 0]);
+  expect(rendered.getByText("Start break").node.props).toMatchObject({ variant: "primary", color: COLOURS.shortBreak });
+  expect(rendered.getByText("Not now").node.props).toMatchObject({ variant: "plain" });
+  expect(() => rendered.getByText("Skip")).toThrow();
+  await done(rendered);
+});
+
+test("done: beside the notch a check in the next phase's colour, and Done", async () => {
+  const timer = { phase: "longBreak", cycle: 4, endsAt: null, remaining: 15 * MINUTE };
+  const rendered = await render(plugin, { storage: { [ID]: { timer, done: true } } });
+  expect(compact(rendered).leading).toMatchObject({ name: "check-circle", color: COLOURS.longBreak });
+  expect(compact(rendered).trailing).toMatchObject({ type: "Text", props: { value: "Done", weight: "medium", color: COLOURS.longBreak } });
+  await rendered.expand();
+  expect(() => rendered.getByText("Focus done · 4 of 4")).not.toThrow();
+  expect(rendered.getByText("Start break").node.props).toMatchObject({ color: COLOURS.longBreak });
+  await done(rendered);
+});
+
+test("done after a break: Start focus", async () => {
+  const timer = { phase: "work", cycle: 1, endsAt: null, remaining: 25 * MINUTE };
+  const rendered = await open({ storage: { [ID]: { timer, done: true } } });
+  expect(() => rendered.getByText("Break done")).not.toThrow();
+  expect(rendered.getByText("Start focus").node.props).toMatchObject({ variant: "primary", color: COLOURS.focus });
   await done(rendered);
 });
 

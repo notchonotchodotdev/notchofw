@@ -1,4 +1,4 @@
-import { store } from "@notcho/sdk";
+import { type Store, store } from "@notcho/sdk";
 import { describe, expect, it } from "vitest";
 import { CHECK_MS, focusSession } from "../src/session.ts";
 import { initial, type Timer } from "../src/timer.ts";
@@ -20,7 +20,9 @@ function setup(stored: unknown = initial) {
     },
   };
   const state = store<Timer>(stored as Timer);
-  const session = focusSession(state, clock);
+  const done = store<unknown>(false);
+  const alerts: number[] = [];
+  const session = focusSession(state, clock, { done: done as Store<boolean>, alert: () => alerts.push(clock.wall) });
   const armed = () => timers.filter((timer) => !timer.cancelled);
   /** Lets the armed timer fire, `ms` after it was armed. */
   const fire = () => {
@@ -30,7 +32,7 @@ function setup(stored: unknown = initial) {
     timer.cancelled = true;
     timer.run();
   };
-  return { clock, state, session, armed, fire };
+  return { clock, state, done, alerts, session, armed, fire };
 }
 
 describe("the Focus session (the timer model in a store, kept by a timer)", () => {
@@ -120,5 +122,94 @@ describe("the Focus session (the timer model in a store, kept by a timer)", () =
     session.sync();
     expect(state.get()).toBe(initial);
     expect(armed()).toEqual([]);
+  });
+});
+
+describe("a phase that runs out (NOT-157)", () => {
+  it("is done, and alerts once, when a check finds a running phase at its end", () => {
+    const { clock, done, alerts, session, fire } = setup();
+    session.start();
+    clock.wall = 25 * MINUTE - 2000;
+    fire(); // a second before the end
+    expect(alerts).toEqual([]);
+    expect(done.get()).toBe(false);
+    fire();
+    expect(alerts).toEqual([25 * MINUTE]);
+    expect(done.get()).toBe(true);
+    session.sync();
+    expect(alerts).toHaveLength(1);
+    expect(done.get()).toBe(true);
+  });
+
+  it("is done before the timer moves on, so whoever reads both never sees the next phase without it", () => {
+    const { clock, state, done, session, fire } = setup();
+    const seen: unknown[] = [];
+    state.subscribe((timer) => seen.push([timer.phase, done.get()]));
+    session.start();
+    clock.wall = 25 * MINUTE;
+    fire();
+    expect(seen).toEqual([
+      ["work", false],
+      ["shortBreak", true],
+    ]);
+  });
+
+  it("alerts on load for a stored session whose end passed while unloaded", () => {
+    const { done, alerts, session } = setup({ ...initial, endsAt: -1 });
+    session.sync();
+    expect(alerts).toEqual([0]);
+    expect(done.get()).toBe(true);
+  });
+
+  it.each([
+    ["skip", (s: ReturnType<typeof setup>["session"]) => s.skip()],
+    ["reset", (s: ReturnType<typeof setup>["session"]) => s.reset()],
+    ["pause", (s: ReturnType<typeof setup>["session"]) => s.pause()],
+  ])("doesn't alert on %s, even past the end: the user acted", (_, act) => {
+    const { clock, done, alerts, session } = setup();
+    session.start();
+    clock.wall = 30 * MINUTE;
+    act(session);
+    expect(alerts).toEqual([]);
+    expect(done.get()).toBe(false);
+  });
+
+  it("doesn't alert for a stopped timer, a running one before its end, or a stored value that isn't a timer", () => {
+    for (const stored of [initial, { ...initial, endsAt: 10 * MINUTE }, { phase: "nap", endsAt: -1 }]) {
+      const { alerts, session } = setup(stored);
+      session.sync();
+      expect(alerts).toEqual([]);
+    }
+  });
+
+  it.each([
+    ["start", (s: ReturnType<typeof setup>["session"]) => s.start(), "running"],
+    ["skip", (s: ReturnType<typeof setup>["session"]) => s.skip(), "stopped"],
+    ["reset", (s: ReturnType<typeof setup>["session"]) => s.reset(), "stopped"],
+    ["dismiss", (s: ReturnType<typeof setup>["session"]) => s.dismiss(), "stopped"],
+  ])("stays done until the user acts: %s ends it", (_, act, after) => {
+    const { clock, done, state, session, fire } = setup();
+    session.start();
+    clock.wall = 25 * MINUTE;
+    fire();
+    session.sync();
+    expect(done.get()).toBe(true);
+    act(session);
+    expect(done.get()).toBe(false);
+    expect(state.get().endsAt === null ? "stopped" : "running").toBe(after);
+  });
+
+  it("dismiss keeps the timer as it is", () => {
+    const { state, session } = setup({ phase: "shortBreak", cycle: 1, endsAt: null, remaining: 5 * MINUTE });
+    const before = state.get();
+    session.dismiss();
+    expect(state.get()).toBe(before);
+  });
+
+  it("reads a stored done that isn't true as not done", () => {
+    const { done, session } = setup();
+    done.set("yes");
+    session.sync();
+    expect(done.get()).toBe(false);
   });
 });

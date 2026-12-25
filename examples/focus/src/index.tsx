@@ -17,7 +17,7 @@ import {
   useState,
   useStore,
 } from "@notcho/sdk";
-import { countdown, fractionLeft, left } from "./display.ts";
+import { countdown, doneTitle, fractionLeft, left } from "./display.ts";
 import { focusSession } from "./session.ts";
 import { DURATIONS, initial, LONG_BREAK_EVERY, type Phase, status, type Timer } from "./timer.ts";
 
@@ -39,24 +39,37 @@ const SETTINGS: { phase: Phase; min: number; max: number }[] = [
 
 // Persisted, so a reload or a restart resumes the session; onLoad's sync checks the stored value first.
 const timer = persistedStore<Timer>("timer", initial);
-const session = focusSession(timer, {
-  now: Date.now,
-  after(ms, run) {
-    const id = setTimeout(run, ms);
-    return () => clearTimeout(id);
+const done = persistedStore<boolean>("done", false);
+const session = focusSession(
+  timer,
+  {
+    now: Date.now,
+    after(ms, run) {
+      const id = setTimeout(run, ms);
+      return () => clearTimeout(id);
+    },
   },
-});
+  {
+    done,
+    // Long enough to reach its buttons. Refused, expired or not granted, the done state beside the notch says it instead.
+    alert: () => void notch.expand({ duration: 8000 }).catch(() => {}),
+  },
+);
 
 const colorOf = (current: Timer) => (status(current) === "idle" ? IDLE : LOOK[current.phase].color);
+/** Whether a phase ran out and the user hasn't acted since: only `true` is, whatever storage held. */
+const useDone = () => useStore(done) === true;
 
 function Leading() {
   const current = useStore(timer);
+  if (useDone()) return <Icon name="check-circle" color={LOOK[current.phase].color} />;
   const icon = status(current) === "paused" ? "pause" : LOOK[current.phase].icon;
   return <Icon name={icon} color={colorOf(current)} />;
 }
 
 function Trailing() {
   const current = useStore(timer);
+  if (useDone()) return <Text weight="medium" color={LOOK[current.phase].color} value="Done" />;
   const color = colorOf(current);
   if (current.endsAt !== null) return <DateText date={current.endsAt} style="timer" countsDown weight="medium" color={color} />;
   return <Text weight="medium" color={color} tabularDigits value={countdown(current.remaining)} />;
@@ -108,9 +121,40 @@ function Cycle({ current }: { current: Timer }) {
   );
 }
 
+/** The primary action, then Skip and Reset; once a phase has run out, the next phase's start and Not now. */
+function Actions({ current }: { current: Timer }) {
+  const state = status(current);
+  const color = LOOK[current.phase].color;
+  if (useDone())
+    return (
+      <Stack direction="row" spacing={8}>
+        <Button label={current.phase === "work" ? "Start focus" : "Start break"} variant="primary" color={color} onPress={session.start} />
+        <Button
+          label="Not now"
+          variant="plain"
+          onPress={() => {
+            session.dismiss();
+            void notch.collapse();
+          }}
+        />
+      </Stack>
+    );
+  return (
+    <Stack direction="row" spacing={8}>
+      <Button label={ACTIONS[state]} variant="primary" color={color} onPress={state === "running" ? session.pause : session.start} />
+      <Button label="Skip" variant="plain" onPress={session.skip} />
+      <Button label="Reset" variant="plain" onPress={session.reset} />
+    </Stack>
+  );
+}
+
 function Main({ current, openSettings }: { current: Timer; openSettings: () => void }) {
   const state = status(current);
-  const title = state === "idle" && current.phase === "work" ? "Ready to focus" : LOOK[current.phase].title;
+  const title = useDone()
+    ? doneTitle(current)
+    : state === "idle" && current.phase === "work"
+      ? "Ready to focus"
+      : LOOK[current.phase].title;
   return (
     <Stack direction="row" spacing={24} align="center" padding={20}>
       <Dial current={current} />
@@ -121,16 +165,7 @@ function Main({ current, openSettings }: { current: Timer; openSettings: () => v
           <Button icon="settings" variant="plain" accessibilityLabel="Settings" onPress={openSettings} />
         </Stack>
         <Cycle current={current} />
-        <Stack direction="row" spacing={8}>
-          <Button
-            label={ACTIONS[state]}
-            variant="primary"
-            color={LOOK[current.phase].color}
-            onPress={state === "running" ? session.pause : session.start}
-          />
-          <Button label="Skip" variant="plain" onPress={session.skip} />
-          <Button label="Reset" variant="plain" onPress={session.reset} />
-        </Stack>
+        <Actions current={current} />
       </Stack>
     </Stack>
   );
@@ -184,9 +219,11 @@ export default definePlugin({
   expandedSize: "medium",
   onLoad() {
     // Beside the notch only while a session runs or is paused; idle, the plugin gives the compact slots up (§9.3).
-    const claim = (current: Timer) => void notch.setActive(status(current) !== "idle");
+    // Done (a phase ran out, and the user hasn't acted since) holds them too, so a refused or expired alert still shows.
+    const claim = () => void notch.setActive(status(timer.get()) !== "idle" || done.get() === true);
     timer.subscribe(claim);
+    done.subscribe(claim);
     session.sync();
-    claim(timer.get());
+    claim();
   },
 });

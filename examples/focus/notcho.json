@@ -5,8 +5,8 @@
   "name": "Focus",
   "version": "1.0.0",
   "description": "A Pomodoro timer: work and break cycles that keep time across sleep and reloads",
-  "category": "progress",
+  "category": "alert",
   "presentation": "on-demand",
   "engines": { "notcho": "^1.0.0" },
-  "permissions": ["storage"]
+  "permissions": ["notch.alert", "storage"]
 }

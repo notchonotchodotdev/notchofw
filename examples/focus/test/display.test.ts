@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { countdown, fractionLeft, left } from "../src/display.ts";
+import { countdown, doneTitle, fractionLeft, left } from "../src/display.ts";
 import { initial, type Timer } from "../src/timer.ts";
 
 const MINUTE = 60_000;
@@ -33,5 +33,11 @@ describe("what the Focus views show", () => {
     expect(countdown(1)).toBe("00:01");
     expect(countdown(0)).toBe("00:00");
     expect(countdown(60 * MINUTE)).toBe("60:00");
+  });
+
+  it("names a phase that ran out from the one after it: a work session with its count, else a break", () => {
+    expect(doneTitle({ phase: "shortBreak", cycle: 1, endsAt: null, remaining: 5 * MINUTE })).toBe("Focus done · 1 of 4");
+    expect(doneTitle({ phase: "longBreak", cycle: 4, endsAt: null, remaining: 15 * MINUTE })).toBe("Focus done · 4 of 4");
+    expect(doneTitle({ phase: "work", cycle: 2, endsAt: null, remaining: 25 * MINUTE })).toBe("Break done");
   });
 });
