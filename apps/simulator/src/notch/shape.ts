@@ -22,16 +22,21 @@ export function shapeOf({ frame, state, appearance }: StateFrame): Shape {
   return { ...frame, top: corners.top, bottom: corners.bottom };
 }
 
-/** The SVG path of `shape`: concave top corners joining the screen edge, rounded bottom corners. */
+/**
+ * The SVG path of `shape`: concave top corners joining the screen edge, rounded bottom corners, each a circular arc
+ * of its radius like the host's fillets (NotchShape.outline).
+ */
 export function pathOf({ x, y, width: w, height: h, top, bottom }: Shape): string {
   if (w <= 0 || h <= 0) return "";
   const t = Math.min(top, h);
   const b = Math.min(bottom, w / 2, h - t);
   const [right, base] = [x + w, y + h];
+  // Sweep 1 turns clockwise on screen (the concave ears), 0 anticlockwise (the bottom corners).
+  const arc = (r: number, sweep: 0 | 1, toX: number, toY: number) => `A ${r} ${r} 0 0 ${sweep} ${toX} ${toY}`;
   return [
-    `M ${x - t} ${y} Q ${x} ${y} ${x} ${y + t}`,
-    `L ${x} ${base - b} Q ${x} ${base} ${x + b} ${base}`,
-    `L ${right - b} ${base} Q ${right} ${base} ${right} ${base - b}`,
-    `L ${right} ${y + t} Q ${right} ${y} ${right + t} ${y} Z`,
+    `M ${x - t} ${y} ${arc(t, 1, x, y + t)}`,
+    `L ${x} ${base - b} ${arc(b, 0, x + b, base)}`,
+    `L ${right - b} ${base} ${arc(b, 0, right, base - b)}`,
+    `L ${right} ${y + t} ${arc(t, 1, right + t, y)} Z`,
   ].join(" ");
 }
