@@ -45,7 +45,7 @@ export function dateText(
 }
 
 /** How long until the next wall-clock second starts, so ticks line up with the system clock. */
-export const untilNextSecond = (now: number) => SECOND - (now % SECOND);
+export const untilNextSecond = (now: number) => SECOND - (((now % SECOND) + SECOND) % SECOND);
 
 const time = (at: number, { locale, timeZone }: Locale) => new Intl.DateTimeFormat(locale, { timeStyle: "short", timeZone }).format(at);
 
@@ -67,5 +67,6 @@ function relative(ms: number, { locale }: Locale) {
         : distance < DAY
           ? (["hour", HOUR] as const)
           : (["day", DAY] as const);
-  return format.format(Math.round(ms / size), unit);
+  // Halves round away from zero, as Foundation does on the Mac (90 s ago is 2 minutes ago).
+  return format.format(Math.sign(ms) * Math.round(Math.abs(ms) / size), unit);
 }

@@ -58,6 +58,11 @@ describe("dateText", () => {
     expect(dateText({ style: "relative", date: NOW - 2 * 86_400_000 }, NOW, UTC)).toBe("2 days ago");
   });
 
+  it("relative rounds a half away from zero, as the Mac does", () => {
+    expect(dateText({ style: "relative", date: NOW - 90_000 }, NOW, UTC)).toBe("2 minutes ago");
+    expect(dateText({ style: "relative", date: NOW + 90_000 }, NOW, UTC)).toBe("in 2 minutes");
+  });
+
   it("relative moves to the next unit at its boundary", () => {
     expect(dateText({ style: "relative", date: NOW - 60_000 }, NOW, UTC)).toBe("1 minute ago");
     expect(dateText({ style: "relative", date: NOW - 3_600_000 }, NOW, UTC)).toBe("1 hour ago");
@@ -79,5 +84,10 @@ describe("untilNextSecond", () => {
   it("waits to the next wall-clock second boundary", () => {
     expect(untilNextSecond(NOW)).toBe(750);
     expect(untilNextSecond(Date.UTC(2026, 0, 1))).toBe(1000);
+  });
+
+  it("waits to the next boundary before 1970 too, as the Mac does", () => {
+    expect(untilNextSecond(-750)).toBe(750);
+    expect(untilNextSecond(-1000)).toBe(1000);
   });
 });
