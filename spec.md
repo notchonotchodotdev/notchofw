@@ -526,8 +526,8 @@ The generated files are committed under `crates/notcho-protocol/generated/`: `ts
 | `Button`       | `label?`, `icon?`, `variant`, `color`, `onPress`                                                                                                   | expanded |
 | `Toggle`       | `value`, `label`, `onChange`                                                                                                                       | expanded |
 | `Slider`       | `value`, `min`, `max`, `step`, `color`, `onChange`, `onCommit`                                                                                     | expanded |
-| `ProgressBar`  | `value` (0–1, or `null` for indeterminate), `color`                                                                                                | all      |
-| `ProgressRing` | `value`, `size`, `lineWidth`, `color`                                                                                                              | all      |
+| `ProgressBar`  | `value` (0–1, left out for indeterminate; `null` is refused), `color`                                                                              | all      |
+| `ProgressRing` | `value` (as `ProgressBar`'s), `size`, `lineWidth`, `color`                                                                                         | all      |
 | `TextField`    | `value`, `placeholder`, `onChange`, `onSubmit`                                                                                                     | expanded |
 | `List`         | children                                                                                                                                           | expanded |
 | `Pressable`    | children, `disabled`, `onPress`                                                                                                                    | expanded |

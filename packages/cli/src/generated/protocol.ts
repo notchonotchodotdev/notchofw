@@ -419,7 +419,7 @@ accessibilityValue?: string, };
 
 export type ProgressBarProps = { 
 /**
- * 0 to 1, or `None` (null or missing) for indeterminate.
+ * 0 to 1; left out for indeterminate.
  */
 value?: number, color?: Color, 
 /**
@@ -440,7 +440,11 @@ opacity?: number, accessibilityHidden?: boolean, accessibilityRole?: Accessibili
  */
 accessibilityValue?: string, };
 
-export type ProgressRingProps = { value?: number, size?: number, lineWidth?: number, color?: Color, 
+export type ProgressRingProps = { 
+/**
+ * 0 to 1; left out for indeterminate.
+ */
+value?: number, size?: number, lineWidth?: number, color?: Color, 
 /**
  * Space between the edges and the content, in points.
  */

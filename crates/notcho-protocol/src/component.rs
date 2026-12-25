@@ -68,13 +68,13 @@ fn opt_opacity<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error>
     check_opacity(f64::deserialize(d)?).map(Some)
 }
 
-/// A progress value: 0 to 1, or `null` for indeterminate.
+/// A progress value: 0 to 1 (left out, not `null`, for indeterminate).
 fn opt_unit<'de, D: Deserializer<'de>>(d: D) -> Result<Option<f64>, D::Error> {
-    match Option::<f64>::deserialize(d)? {
-        Some(v) if !(0.0..=1.0).contains(&v) => Err(D::Error::custom(format!(
-            "value {v} must be between 0 and 1, or null"
+    match f64::deserialize(d)? {
+        v if (0.0..=1.0).contains(&v) => Ok(Some(v)),
+        v => Err(D::Error::custom(format!(
+            "value {v} must be between 0 and 1"
         ))),
-        v => Ok(v),
     }
 }
 
@@ -1138,8 +1138,8 @@ pub struct SliderProps {
 
 props! {
 pub struct ProgressBarProps {
-    /// 0 to 1, or `None` (null or missing) for indeterminate.
-    #[serde(default, deserialize_with = "opt_unit")]
+    /// 0 to 1; left out for indeterminate.
+    #[serde(default, deserialize_with = "opt_unit", skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub value: Option<f64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1158,7 +1158,8 @@ const fn default_line_width() -> f64 {
 
 props! {
 pub struct ProgressRingProps {
-    #[serde(default, deserialize_with = "opt_unit")]
+    /// 0 to 1; left out for indeterminate.
+    #[serde(default, deserialize_with = "opt_unit", skip_serializing_if = "Option::is_none")]
     #[ts(optional)]
     pub value: Option<f64>,
     #[serde(default = "default_ring_size", deserialize_with = "positive")]

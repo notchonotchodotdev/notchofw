@@ -2,8 +2,8 @@
 
 use notcho_protocol::component::{
     Align, ButtonVariant, Color, Component, DateLength, DateStyle, Direction, HandlerId, IconName,
-    ImageFit, ImageSrc, Justify, Notation, NumberStyle, OverlayAlign, RelativeUnit, TextFormat,
-    TextStyle, TextWeight,
+    ImageFit, ImageSrc, Justify, Notation, NumberStyle, OverlayAlign, ProgressBarProps,
+    ProgressRingProps, RelativeUnit, TextFormat, TextStyle, TextWeight,
 };
 use serde_json::{Value, json};
 
@@ -354,25 +354,40 @@ fn required_props_are_required() {
 // ---- Numbers ----------------------------------------------------------------------------------------
 
 #[test]
-fn progress_value_must_be_between_zero_and_one_or_null() {
-    for v in [json!(-0.01), json!(1.01), json!(-1), json!(2)] {
-        rejects("ProgressBar", json!({ "value": v }));
+fn progress_value_is_between_zero_and_one_or_left_out() {
+    // Left out, not `null`, is indeterminate (§10.5, §10.2): `null` is refused as for every number.
+    for v in [
+        json!(-0.01),
+        json!(1.01),
+        json!(-1),
+        json!(2),
+        json!(null),
+        json!("0.5"),
+    ] {
+        let e = rejects("ProgressBar", json!({ "value": v }));
+        assert!(e.starts_with("ProgressBar.value"), "{v}: {e}");
         rejects("ProgressRing", json!({ "value": v }));
     }
-    for (v, want) in [
-        (json!(0), Some(0.0)),
-        (json!(1), Some(1.0)),
-        (json!(null), None),
-    ] {
+    for (v, want) in [(json!(0), Some(0.0)), (json!(1), Some(1.0))] {
         let Component::ProgressBar(p) = parse("ProgressBar", json!({ "value": v })) else {
             unreachable!()
         };
         assert_eq!(p.value, want);
     }
-    let Component::ProgressBar(p) = parse("ProgressBar", json!({})) else {
-        unreachable!()
-    };
-    assert_eq!(p.value, None, "a missing value is indeterminate too");
+    for kind in ["ProgressBar", "ProgressRing"] {
+        let c = parse(kind, json!({}));
+        let (Component::ProgressBar(ProgressBarProps { value, .. })
+        | Component::ProgressRing(ProgressRingProps { value, .. })) = &c
+        else {
+            unreachable!()
+        };
+        assert_eq!(*value, None, "{kind}: a missing value is indeterminate");
+        let wire = serde_json::to_value(&c).unwrap();
+        assert!(
+            wire["props"].get("value").is_none(),
+            "{kind} sends no value: {wire}"
+        );
+    }
 }
 
 #[test]
