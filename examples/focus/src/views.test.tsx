@@ -80,16 +80,25 @@ test("compact while focusing: an amber timer and a live countdown to the end", a
 });
 
 test("compact on a break: a cup in the break's colour", async () => {
-  const short = await render(plugin, stored({ phase: "shortBreak", cycle: 1, endsAt: 5 * MINUTE, remaining: 5 * MINUTE }));
+  const short = await render(
+    plugin,
+    stored({ phase: "shortBreak", cycle: 1, endsAt: 5 * MINUTE, remaining: 5 * MINUTE, length: 5 * MINUTE }),
+  );
   expect(compact(short).leading).toMatchObject({ name: "coffee", color: COLOURS.shortBreak });
   await done(short);
-  const long = await render(plugin, stored({ phase: "longBreak", cycle: 4, endsAt: 15 * MINUTE, remaining: 15 * MINUTE }));
+  const long = await render(
+    plugin,
+    stored({ phase: "longBreak", cycle: 4, endsAt: 15 * MINUTE, remaining: 15 * MINUTE, length: 15 * MINUTE }),
+  );
   expect(compact(long).leading).toMatchObject({ name: "coffee", color: COLOURS.longBreak });
   await done(long);
 });
 
 test("compact while paused: a pause glyph and the time left, still", async () => {
-  const rendered = await render(plugin, stored({ phase: "work", cycle: 0, endsAt: null, remaining: 12 * MINUTE + 34_000 }));
+  const rendered = await render(
+    plugin,
+    stored({ phase: "work", cycle: 0, endsAt: null, remaining: 12 * MINUTE + 34_000, length: 25 * MINUTE }),
+  );
   expect(compact(rendered).leading).toMatchObject({ name: "pause", color: COLOURS.focus });
   expect(compact(rendered).trailing).toMatchObject({ type: "Text", props: { value: "12:34" } });
   await done(rendered);
@@ -173,7 +182,7 @@ test("expanded on a short break: green, one dot filled", async () => {
 });
 
 test("expanded on a long break: blue, every dot filled", async () => {
-  const rendered = await open(stored({ phase: "longBreak", cycle: 4, endsAt: 15 * MINUTE, remaining: 15 * MINUTE }));
+  const rendered = await open(stored({ phase: "longBreak", cycle: 4, endsAt: 15 * MINUTE, remaining: 15 * MINUTE, length: 15 * MINUTE }));
   expect(text(rendered, "Long break")).toMatchObject({ color: COLOURS.longBreak });
   expect(ring(rendered)).toMatchObject({ color: COLOURS.longBreak });
   expect(dots(rendered)).toEqual([1, 1, 1, 1]);
@@ -207,7 +216,7 @@ test("a session that runs out moves the panel on by itself, to the done state", 
 });
 
 test("done: beside the notch a check in the next phase's colour, and Done", async () => {
-  const timer = { phase: "longBreak", cycle: 4, endsAt: null, remaining: 15 * MINUTE };
+  const timer = { phase: "longBreak", cycle: 4, endsAt: null, remaining: 15 * MINUTE, length: 15 * MINUTE };
   const rendered = await render(plugin, { storage: { [ID]: { timer, done: true } } });
   expect(compact(rendered).leading).toMatchObject({ name: "check-circle", color: COLOURS.longBreak });
   expect(compact(rendered).trailing).toMatchObject({ type: "Text", props: { value: "Done", weight: "medium", color: COLOURS.longBreak } });
@@ -218,7 +227,7 @@ test("done: beside the notch a check in the next phase's colour, and Done", asyn
 });
 
 test("done after a break: Start focus", async () => {
-  const timer = { phase: "work", cycle: 1, endsAt: null, remaining: 25 * MINUTE };
+  const timer = { phase: "work", cycle: 1, endsAt: null, remaining: 25 * MINUTE, length: 25 * MINUTE };
   const rendered = await open({ storage: { [ID]: { timer, done: true } } });
   expect(() => rendered.getByText("Break done")).not.toThrow();
   expect(rendered.getByText("Start focus").node.props).toMatchObject({ variant: "primary", color: COLOURS.focus });
@@ -240,5 +249,97 @@ test("the gear opens the settings, with a slider for each length; Done goes back
   await rendered.press(rendered.getByText("Done"));
   expect(() => rendered.getByText("Ready to focus")).not.toThrow();
   expect(() => rendered.getByText("Start")).not.toThrow();
+  // The session not started yet takes the new length (NOT-158).
+  expect(() => rendered.getByText("40 min")).not.toThrow();
+  expect(panelTexts(rendered)).toContain("40:00");
+  await done(rendered);
+});
+
+// The lengths (NOT-158): persisted, in ms, as `lengths`.
+const lengths = (work: number, shortBreak: number, longBreak: number) => ({
+  work: work * MINUTE,
+  shortBreak: shortBreak * MINUTE,
+  longBreak: longBreak * MINUTE,
+});
+
+async function settings(rendered: Rendered) {
+  await rendered.press(rendered.getByLabel("Settings"));
+  return {
+    work: rendered.getByLabel("Focus").node.props.value,
+    shortBreak: rendered.getByLabel("Short break").node.props.value,
+    longBreak: rendered.getByLabel("Long break").node.props.value,
+  };
+}
+
+test("each slider reaches its shortest and longest length", async () => {
+  const rendered = await open();
+  await rendered.press(rendered.getByLabel("Settings"));
+  for (const [label, min, max] of [
+    ["Focus", 5, 60],
+    ["Short break", 1, 30],
+    ["Long break", 5, 45],
+  ] as const) {
+    await rendered.slide(rendered.getByLabel(label), min);
+    expect(rendered.getByLabel(label).node.props).toMatchObject({ value: min });
+    await rendered.slide(rendered.getByLabel(label), max);
+    expect(rendered.getByLabel(label).node.props).toMatchObject({ value: max });
+    expect(() => rendered.getByText(`${max} min`)).not.toThrow();
+  }
+  await rendered.slide(rendered.getByLabel("Focus"), 5);
+  await rendered.press(rendered.getByText("Done"));
+  expect(panelTexts(rendered)).toContain("05:00");
+  await done(rendered);
+});
+
+test("stored lengths survive a restart: the sliders and the session use them", async () => {
+  const rendered = await open({ storage: { [ID]: { lengths: lengths(40, 10, 30) } } });
+  expect(() => rendered.getByText("40 min")).not.toThrow();
+  expect(panelTexts(rendered)).toContain("40:00");
+  await rendered.press(rendered.getByText("Skip"));
+  expect(() => rendered.getByText("10 min")).not.toThrow();
+  expect(await settings(rendered)).toEqual({ work: 40, shortBreak: 10, longBreak: 30 });
+  await done(rendered);
+});
+
+test("a stored length out of its range, or not a length, takes its default", async () => {
+  const stored = { work: 61 * MINUTE, shortBreak: "5", longBreak: 20 * MINUTE };
+  const rendered = await open({ storage: { [ID]: { lengths: stored } } });
+  expect(await settings(rendered)).toEqual({ work: 25, shortBreak: 5, longBreak: 20 });
+  await done(rendered);
+  const garbage = await open({ storage: { [ID]: { lengths: "garbage" } } });
+  expect(await settings(garbage)).toEqual({ work: 25, shortBreak: 5, longBreak: 15 });
+  await done(garbage);
+});
+
+test("a new length during a running session waits for the next one", async () => {
+  const rendered = await open();
+  await rendered.press(rendered.getByText("Start"));
+  await rendered.press(rendered.getByLabel("Settings"));
+  await rendered.slide(rendered.getByLabel("Focus"), 40);
+  await rendered.slide(rendered.getByLabel("Short break"), 10);
+  await rendered.press(rendered.getByText("Done"));
+  expect(all(rendered, "expanded", "DateText")[0]?.props).toMatchObject({ date: 25 * MINUTE });
+  expect(ring(rendered)?.value).toBe(1);
+  await rendered.advanceTime(25 * MINUTE + RENDER_MS);
+  expect(() => rendered.getByText("10 min")).not.toThrow();
+  await rendered.press(rendered.getByText("Start break"));
+  await rendered.press(rendered.getByText("Skip"));
+  expect(() => rendered.getByText("40 min")).not.toThrow();
+  await done(rendered);
+});
+
+test("a new length during a paused session waits for the next one", async () => {
+  const rendered = await open();
+  await rendered.press(rendered.getByText("Start"));
+  await rendered.advanceTime(10 * MINUTE);
+  await rendered.press(rendered.getByText("Pause"));
+  await rendered.press(rendered.getByLabel("Settings"));
+  await rendered.slide(rendered.getByLabel("Focus"), 5);
+  await rendered.press(rendered.getByText("Done"));
+  expect(panelTexts(rendered)).toContain("15:00");
+  expect(() => rendered.getByText("paused")).not.toThrow();
+  expect(ring(rendered)?.value).toBeCloseTo(0.6);
+  await rendered.press(rendered.getByText("Reset"));
+  expect(() => rendered.getByText("5 min")).not.toThrow();
   await done(rendered);
 });

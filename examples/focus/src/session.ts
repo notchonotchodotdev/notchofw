@@ -1,5 +1,5 @@
 import type { Store } from "@notcho/sdk";
-import { pause, reset, restore, skip, start, type Timer, tick } from "./timer.ts";
+import { type Lengths, pause, reset, restore, retime, skip, start, type Timer, tick } from "./timer.ts";
 
 /**
  * How often a running session reads the wall clock. Its end is a wall-clock time, as the countdown shows and storage
@@ -23,15 +23,21 @@ export interface Ending {
   alert(): void;
 }
 
-/** The Focus actions over a store holding the timer, kept up to date by one timer while the session runs. */
-export function focusSession(state: Store<Timer>, clock: Clock, ending: Ending) {
+type Action = (timer: Timer, now: number, lengths: Lengths) => Timer;
+
+/**
+ * The Focus actions over a store holding the timer, kept up to date by one timer while the session runs. `lengths`
+ * gives the lengths set now; a phase not started takes them at the next action or `sync`.
+ */
+export function focusSession(state: Store<Timer>, lengths: () => Lengths, clock: Clock, ending: Ending) {
   let cancel = () => {};
-  const update = (action: (timer: Timer, now: number) => Timer, byUser: boolean) => () => {
+  const update = (action: Action, byUser: boolean) => () => {
     const now = clock.now();
+    const set = lengths();
     // Up to date first, so an action after a missed end (a sleep) acts on the next phase, and a stored value is checked.
-    const current = restore(state.get());
-    const ticked = tick(current, now);
-    const next = action(ticked, now);
+    const current = restore(state.get(), set);
+    const ticked = tick(current, now, set);
+    const next = action(retime(ticked, set), now, set);
     // Only a check alerts: a user's action after a missed end already has their attention.
     const ranOut = !byUser && ticked !== current;
     const done = !byUser && (ranOut || ending.done.get() === true);
@@ -44,6 +50,13 @@ export function focusSession(state: Store<Timer>, clock: Clock, ending: Ending) 
     if (ranOut) ending.alert();
   };
   const sync = update((timer) => timer, false);
-  const act = (action: (timer: Timer, now: number) => Timer) => update(action, true);
-  return { start: act(start), pause: act(pause), skip: act(skip), reset: act(reset), dismiss: act((timer) => timer), sync };
+  const act = (action: Action) => update(action, true);
+  return {
+    start: act(start),
+    pause: act(pause),
+    skip: act((timer, _, set) => skip(timer, set)),
+    reset: act((_, __, set) => reset(set)),
+    dismiss: act((timer) => timer),
+    sync,
+  };
 }

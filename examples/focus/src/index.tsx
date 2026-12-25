@@ -19,7 +19,8 @@ import {
 } from "@notcho/sdk";
 import { countdown, doneTitle, fractionLeft, left } from "./display.ts";
 import { focusSession } from "./session.ts";
-import { DURATIONS, initial, LONG_BREAK_EVERY, type Phase, status, type Timer } from "./timer.ts";
+import { LIMITS, restoreLengths, withLength } from "./settings.ts";
+import { DEFAULT_LENGTHS, initial, type Lengths, LONG_BREAK_EVERY, type Phase, status, type Timer } from "./timer.ts";
 
 // The views to the approved design (NOT-155). Colour is never the only signal: each phase has its own icon and title.
 const MINUTE = 60_000;
@@ -30,18 +31,16 @@ const LOOK: Record<Phase, { title: string; icon: ComponentProps<"Icon">["name"];
   longBreak: { title: "Long break", icon: "coffee", color: "#7AB8FF" },
 };
 const ACTIONS = { idle: "Start", running: "Pause", paused: "Resume" } as const;
-// shortcut: the sliders only change the view's own state; NOT-158 wires them into the model and persists them.
-const SETTINGS: { phase: Phase; min: number; max: number }[] = [
-  { phase: "work", min: 5, max: 60 },
-  { phase: "shortBreak", min: 1, max: 30 },
-  { phase: "longBreak", min: 5, max: 45 },
-];
+const PHASES: Phase[] = ["work", "shortBreak", "longBreak"];
 
 // Persisted, so a reload or a restart resumes the session; onLoad's sync checks the stored value first.
 const timer = persistedStore<Timer>("timer", initial);
 const done = persistedStore<boolean>("done", false);
+// The lengths set, checked wherever they are read (a stored value may be another version's).
+const lengths = persistedStore<Lengths>("lengths", DEFAULT_LENGTHS);
 const session = focusSession(
   timer,
+  () => restoreLengths(lengths.get()),
   {
     now: Date.now,
     after(ms, run) {
@@ -87,7 +86,7 @@ function useEverySecond(on: boolean) {
 
 function Dial({ current }: { current: Timer }) {
   const state = status(current);
-  const subtitle = state === "idle" ? `${DURATIONS[current.phase] / MINUTE} min` : state === "paused" ? "paused" : "left";
+  const subtitle = state === "idle" ? `${current.length / MINUTE} min` : state === "paused" ? "paused" : "left";
   return (
     <Overlay>
       <ProgressRing value={fractionLeft(current, Date.now())} size={150} lineWidth={8} color={colorOf(current)} />
@@ -171,12 +170,9 @@ function Main({ current, openSettings }: { current: Timer; openSettings: () => v
   );
 }
 
+/** A slider for each length, kept as it moves; the session takes it in a phase not started (`retime`). */
 function Settings({ close }: { close: () => void }) {
-  const [minutes, setMinutes] = useState<Record<Phase, number>>({
-    work: DURATIONS.work / MINUTE,
-    shortBreak: DURATIONS.shortBreak / MINUTE,
-    longBreak: DURATIONS.longBreak / MINUTE,
-  });
+  const set = restoreLengths(useStore(lengths));
   return (
     <Stack spacing={10} padding={20}>
       <Stack direction="row" align="center">
@@ -184,19 +180,19 @@ function Settings({ close }: { close: () => void }) {
         <Spacer />
         <Button label="Done" variant="plain" onPress={close} />
       </Stack>
-      {SETTINGS.map(({ phase, min, max }) => (
+      {PHASES.map((phase) => (
         <Stack key={phase} direction="row" spacing={12} align="center">
           <Text width={90} value={LOOK[phase].title} />
           <Slider
-            value={minutes[phase]}
-            min={min}
-            max={max}
+            value={set[phase] / MINUTE}
+            min={LIMITS[phase].min}
+            max={LIMITS[phase].max}
             step={1}
             grow={1}
             accessibilityLabel={LOOK[phase].title}
-            onChange={(value) => setMinutes((all) => ({ ...all, [phase]: value }))}
+            onChange={(value) => lengths.set(withLength(restoreLengths(lengths.get()), phase, value))}
           />
-          <Text width={56} color="secondary" value={`${minutes[phase]} min`} />
+          <Text width={56} color="secondary" value={`${set[phase] / MINUTE} min`} />
         </Stack>
       ))}
     </Stack>
@@ -223,6 +219,7 @@ export default definePlugin({
     const claim = () => void notch.setActive(status(timer.get()) !== "idle" || done.get() === true);
     timer.subscribe(claim);
     done.subscribe(claim);
+    lengths.subscribe(() => session.sync());
     session.sync();
     claim();
   },

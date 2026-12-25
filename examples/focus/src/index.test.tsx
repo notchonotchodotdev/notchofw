@@ -134,7 +134,7 @@ test("every fourth break is a long one", async () => {
 });
 
 test("a stored running session resumes on load, and completes at its end", async () => {
-  const stored = { phase: "work", cycle: 0, endsAt: 10 * MINUTE, remaining: 25 * MINUTE };
+  const stored = { phase: "work", cycle: 0, endsAt: 10 * MINUTE, remaining: 25 * MINUTE, length: 25 * MINUTE };
   const rendered = await open({ storage: { [ID]: { timer: stored } } });
   expect(shown(rendered)).toEqual({ phase: "Work", endsAt: 10 * MINUTE });
   expect(() => rendered.getByText("Pause")).not.toThrow();
@@ -144,7 +144,7 @@ test("a stored running session resumes on load, and completes at its end", async
 });
 
 test("a stored session whose end passed while unloaded completes on load", async () => {
-  const stored = { phase: "work", cycle: 3, endsAt: 0, remaining: 25 * MINUTE };
+  const stored = { phase: "work", cycle: 3, endsAt: 0, remaining: 25 * MINUTE, length: 25 * MINUTE };
   const rendered = await open({ storage: { [ID]: { timer: stored } }, clock: new Date(5 * MINUTE) });
   expect(shown(rendered)).toEqual({ phase: "Long break", endsAt: null });
   await done(rendered);
@@ -195,7 +195,7 @@ test("a session that runs out alerts: the panel opens on it, and its action star
 
 test("a break that runs out offers the next work session", async () => {
   const rendered = await render(plugin, {
-    storage: { [ID]: { timer: { phase: "shortBreak", cycle: 1, endsAt: 5 * MINUTE, remaining: 5 * MINUTE } } },
+    storage: { [ID]: { timer: { phase: "shortBreak", cycle: 1, endsAt: 5 * MINUTE, remaining: 5 * MINUTE, length: 5 * MINUTE } } },
   });
   await rendered.advanceTime(5 * MINUTE + RENDER_MS + SETTLE_MS);
   expect(rendered.alerts).toEqual([ALERT]);
@@ -278,7 +278,7 @@ test("an alert left waiting past its 60 s expires: the done state stays beside t
 });
 
 test("the done state survives a restart", async () => {
-  const timer = { phase: "shortBreak", cycle: 1, endsAt: null, remaining: 5 * MINUTE };
+  const timer = { phase: "shortBreak", cycle: 1, endsAt: null, remaining: 5 * MINUTE, length: 5 * MINUTE };
   const rendered = await render(plugin, { storage: { [ID]: { timer, done: true } } });
   expect(compactDone(rendered)).toEqual({ leading: "check-circle", trailing: "Done" });
   await rendered.expand();

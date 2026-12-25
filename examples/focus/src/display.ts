@@ -1,5 +1,5 @@
 // What the views show, as pure functions of the timer and the wall-clock time, so they are unit and mutation tested.
-import { DURATIONS, LONG_BREAK_EVERY, type Timer } from "./timer.ts";
+import { LONG_BREAK_EVERY, type Timer } from "./timer.ts";
 
 /** The ms left in the phase at `now`: counted to the end while running, never below 0. */
 export function left(timer: Timer, now: number): number {
@@ -8,7 +8,7 @@ export function left(timer: Timer, now: number): number {
 
 /** The fraction of the phase left, held within 0–1 (a clock moved back can put the end further away than a phase). */
 export function fractionLeft(timer: Timer, now: number): number {
-  return Math.min(1, left(timer, now) / DURATIONS[timer.phase]);
+  return Math.min(1, left(timer, now) / timer.length);
 }
 
 const pad = (n: number) => String(n).padStart(2, "0");

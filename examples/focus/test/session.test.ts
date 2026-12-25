@@ -1,7 +1,7 @@
 import { type Store, store } from "@notcho/sdk";
 import { describe, expect, it } from "vitest";
 import { CHECK_MS, focusSession } from "../src/session.ts";
-import { initial, type Timer } from "../src/timer.ts";
+import { DEFAULT_LENGTHS, initial, type Lengths, type Timer } from "../src/timer.ts";
 
 const MINUTE = 60_000;
 
@@ -22,7 +22,11 @@ function setup(stored: unknown = initial) {
   const state = store<Timer>(stored as Timer);
   const done = store<unknown>(false);
   const alerts: number[] = [];
-  const session = focusSession(state, clock, { done: done as Store<boolean>, alert: () => alerts.push(clock.wall) });
+  const settings = { lengths: DEFAULT_LENGTHS as Lengths };
+  const session = focusSession(state, () => settings.lengths, clock, {
+    done: done as Store<boolean>,
+    alert: () => alerts.push(clock.wall),
+  });
   const armed = () => timers.filter((timer) => !timer.cancelled);
   /** Lets the armed timer fire, `ms` after it was armed. */
   const fire = () => {
@@ -32,7 +36,7 @@ function setup(stored: unknown = initial) {
     timer.cancelled = true;
     timer.run();
   };
-  return { clock, state, done, alerts, session, armed, fire };
+  return { clock, state, done, alerts, settings, session, armed, fire };
 }
 
 describe("the Focus session (the timer model in a store, kept by a timer)", () => {
@@ -65,7 +69,7 @@ describe("the Focus session (the timer model in a store, kept by a timer)", () =
     session.start();
     clock.wall = 90 * MINUTE;
     fire();
-    expect(state.get()).toEqual({ phase: "shortBreak", cycle: 1, endsAt: null, remaining: 5 * MINUTE });
+    expect(state.get()).toEqual({ phase: "shortBreak", cycle: 1, endsAt: null, remaining: 5 * MINUTE, length: 5 * MINUTE });
   });
 
   it("follows the wall clock: moved past the end, the next check finishes the phase", () => {
@@ -89,11 +93,11 @@ describe("the Focus session (the timer model in a store, kept by a timer)", () =
     const { state, session, armed } = setup();
     session.start();
     session.skip();
-    expect(state.get()).toEqual({ phase: "shortBreak", cycle: 1, endsAt: null, remaining: 5 * MINUTE });
+    expect(state.get()).toEqual({ phase: "shortBreak", cycle: 1, endsAt: null, remaining: 5 * MINUTE, length: 5 * MINUTE });
     expect(armed()).toEqual([]);
     session.start();
     session.reset();
-    expect(state.get()).toBe(initial);
+    expect(state.get()).toEqual(initial);
     expect(armed()).toEqual([]);
   });
 
@@ -102,7 +106,7 @@ describe("the Focus session (the timer model in a store, kept by a timer)", () =
     session.start();
     clock.wall = 30 * MINUTE;
     session.pause();
-    expect(state.get()).toEqual({ phase: "shortBreak", cycle: 1, endsAt: null, remaining: 5 * MINUTE });
+    expect(state.get()).toEqual({ phase: "shortBreak", cycle: 1, endsAt: null, remaining: 5 * MINUTE, length: 5 * MINUTE });
   });
 
   it("sync resumes a stored running session, finishing it if its end has passed", () => {
@@ -120,7 +124,7 @@ describe("the Focus session (the timer model in a store, kept by a timer)", () =
   it("sync replaces a stored value that isn't a timer", () => {
     const { state, session, armed } = setup({ phase: "nap" });
     session.sync();
-    expect(state.get()).toBe(initial);
+    expect(state.get()).toEqual(initial);
     expect(armed()).toEqual([]);
   });
 });
@@ -200,7 +204,7 @@ describe("a phase that runs out (NOT-157)", () => {
   });
 
   it("dismiss keeps the timer as it is", () => {
-    const { state, session } = setup({ phase: "shortBreak", cycle: 1, endsAt: null, remaining: 5 * MINUTE });
+    const { state, session } = setup({ phase: "shortBreak", cycle: 1, endsAt: null, remaining: 5 * MINUTE, length: 5 * MINUTE });
     const before = state.get();
     session.dismiss();
     expect(state.get()).toBe(before);
@@ -211,5 +215,50 @@ describe("a phase that runs out (NOT-157)", () => {
     done.set("yes");
     session.sync();
     expect(done.get()).toBe(false);
+  });
+});
+
+describe("the lengths in a session (NOT-158)", () => {
+  const OTHER: Lengths = { work: 40 * MINUTE, shortBreak: 10 * MINUTE, longBreak: 30 * MINUTE };
+
+  it("an idle phase takes a new length at the next sync", () => {
+    const { state, settings, session } = setup();
+    settings.lengths = OTHER;
+    session.sync();
+    expect(state.get()).toEqual({ ...initial, remaining: 40 * MINUTE, length: 40 * MINUTE });
+    session.start();
+    expect(state.get().endsAt).toBe(40 * MINUTE);
+  });
+
+  it("a running phase keeps its end; the phase after it takes the new length", () => {
+    const { clock, state, settings, session, fire } = setup();
+    session.start();
+    settings.lengths = OTHER;
+    session.sync();
+    expect(state.get()).toEqual({ ...initial, endsAt: 25 * MINUTE });
+    clock.wall = 25 * MINUTE - 1000;
+    fire();
+    expect(state.get()).toEqual({ phase: "shortBreak", cycle: 1, endsAt: null, remaining: 10 * MINUTE, length: 10 * MINUTE });
+  });
+
+  it("a paused phase keeps its time left and its length", () => {
+    const { clock, state, settings, session } = setup();
+    session.start();
+    clock.wall = 10 * MINUTE;
+    session.pause();
+    settings.lengths = { ...OTHER, work: 5 * MINUTE };
+    session.sync();
+    expect(state.get()).toEqual({ ...initial, remaining: 15 * MINUTE });
+    session.skip();
+    expect(state.get()).toMatchObject({ phase: "shortBreak", length: 10 * MINUTE });
+    session.reset();
+    expect(state.get()).toMatchObject({ phase: "work", cycle: 0, length: 5 * MINUTE });
+  });
+
+  it("a stored value that isn't a timer starts over at the lengths set", () => {
+    const { state, settings, session } = setup({ phase: "nap" });
+    settings.lengths = OTHER;
+    session.sync();
+    expect(state.get()).toMatchObject({ phase: "work", remaining: 40 * MINUTE, length: 40 * MINUTE });
   });
 });

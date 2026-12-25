@@ -3,7 +3,7 @@ import { countdown, doneTitle, fractionLeft, left } from "../src/display.ts";
 import { initial, type Timer } from "../src/timer.ts";
 
 const MINUTE = 60_000;
-const running: Timer = { phase: "work", cycle: 0, endsAt: 25 * MINUTE, remaining: 25 * MINUTE };
+const running: Timer = { phase: "work", cycle: 0, endsAt: 25 * MINUTE, remaining: 25 * MINUTE, length: 25 * MINUTE };
 
 describe("what the Focus views show", () => {
   it("counts the time left from the end while running, else from what is kept", () => {
@@ -20,7 +20,9 @@ describe("what the Focus views show", () => {
   it("gives the fraction of the phase left, held within 0–1", () => {
     expect(fractionLeft(initial, 0)).toBe(1);
     expect(fractionLeft(running, 5 * MINUTE)).toBe(0.8);
-    expect(fractionLeft({ phase: "shortBreak", cycle: 1, endsAt: null, remaining: MINUTE }, 0)).toBe(0.2);
+    expect(fractionLeft({ phase: "shortBreak", cycle: 1, endsAt: null, remaining: MINUTE, length: 5 * MINUTE }, 0)).toBe(0.2);
+    // Of the phase's own length, not the one set since.
+    expect(fractionLeft({ phase: "work", cycle: 1, endsAt: null, remaining: 10 * MINUTE, length: 40 * MINUTE }, 0)).toBe(0.25);
     expect(fractionLeft(running, 30 * MINUTE)).toBe(0);
     // A wall clock moved back puts the end further away than the phase is long.
     expect(fractionLeft(running, -MINUTE)).toBe(1);
@@ -36,8 +38,12 @@ describe("what the Focus views show", () => {
   });
 
   it("names a phase that ran out from the one after it: a work session with its count, else a break", () => {
-    expect(doneTitle({ phase: "shortBreak", cycle: 1, endsAt: null, remaining: 5 * MINUTE })).toBe("Focus done · 1 of 4");
-    expect(doneTitle({ phase: "longBreak", cycle: 4, endsAt: null, remaining: 15 * MINUTE })).toBe("Focus done · 4 of 4");
-    expect(doneTitle({ phase: "work", cycle: 2, endsAt: null, remaining: 25 * MINUTE })).toBe("Break done");
+    expect(doneTitle({ phase: "shortBreak", cycle: 1, endsAt: null, remaining: 5 * MINUTE, length: 5 * MINUTE })).toBe(
+      "Focus done · 1 of 4",
+    );
+    expect(doneTitle({ phase: "longBreak", cycle: 4, endsAt: null, remaining: 15 * MINUTE, length: 15 * MINUTE })).toBe(
+      "Focus done · 4 of 4",
+    );
+    expect(doneTitle({ phase: "work", cycle: 2, endsAt: null, remaining: 25 * MINUTE, length: 25 * MINUTE })).toBe("Break done");
   });
 });
