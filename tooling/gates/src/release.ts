@@ -42,18 +42,39 @@ export function stampManifest(manifest: Record<string, unknown>, version: string
   return stamped;
 }
 
-/** `stamp-release <version>`: stamps every published package.json for the release and copies the notices in; run in CI before packing. */
+/** The `version` line of Cargo.toml's `[workspace.package]`, which every crate inherits. */
+const WORKSPACE_VERSION = /(^\[workspace\.package\]$(?:\n(?!\[).*)*?\nversion = )"[^"]*"/m;
+
+/** Cargo.toml and Cargo.lock with the workspace's crates at `version`, so `cargo build --locked` still passes
+ * and the native notcho and the core report it (spec §22); undefined when Cargo.toml has no workspace version. */
+export function stampCrates(toml: string, lock: string, version: string): { toml: string; lock: string } | undefined {
+  if (!WORKSPACE_VERSION.test(toml)) return undefined;
+  // In the lock, the workspace's own crates are the packages without a `source`.
+  const ownVersion = (block: string) =>
+    block.startsWith("[[package]]") && !block.includes("\nsource = ")
+      ? block.replace(/\nversion = "[^"]*"/, `\nversion = "${version}"`)
+      : block;
+  return { toml: toml.replace(WORKSPACE_VERSION, `$1"${version}"`), lock: lock.split("\n\n").map(ownVersion).join("\n\n") };
+}
+
+/** `stamp-release <version>`: stamps every published package.json and the crates for the release and copies the notices in; run in CI before building and packing. */
 export function runStampRelease(ctx: Context, version: string): number {
   const { root, ports } = ctx;
   if (!VERSION.test(version)) {
     ports.log(`✗ ${JSON.stringify(version)} isn't a release version (<major>.<minor>.<patch>[-<prerelease>])`);
     return 1;
   }
-  const paths = [...PUBLISHED.map((dir) => `${root}/${dir}/package.json`), ...NOTICES.map((name) => `${root}/${name}`)];
+  const cargo = [`${root}/Cargo.toml`, `${root}/Cargo.lock`];
+  const paths = [...PUBLISHED.map((dir) => `${root}/${dir}/package.json`), ...NOTICES.map((name) => `${root}/${name}`), ...cargo];
   const texts = new Map(paths.map((path) => [path, ports.readText(path)]));
   const missing = paths.find((path) => texts.get(path) === undefined);
   if (missing !== undefined) {
     ports.log(`✗ ${missing} is missing`);
+    return 1;
+  }
+  const crates = stampCrates(texts.get(cargo[0] as string) as string, texts.get(cargo[1] as string) as string, version);
+  if (crates === undefined) {
+    ports.log(`✗ ${cargo[0]} has no [workspace.package] version`);
     return 1;
   }
   for (const dir of PUBLISHED) {
@@ -61,6 +82,8 @@ export function runStampRelease(ctx: Context, version: string): number {
     ports.writeText(path, `${JSON.stringify(stampManifest(JSON.parse(texts.get(path) as string), version), null, 2)}\n`);
     for (const name of NOTICES) ports.writeText(`${root}/${dir}/${name}`, texts.get(`${root}/${name}`) as string);
   }
-  ports.log(`✓ stamped ${PUBLISHED.length} packages with ${version}`);
+  ports.writeText(cargo[0] as string, crates.toml);
+  ports.writeText(cargo[1] as string, crates.lock);
+  ports.log(`✓ stamped ${PUBLISHED.length} packages and the crates with ${version}`);
   return 0;
 }

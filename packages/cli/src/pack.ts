@@ -1,3 +1,4 @@
+import { join } from "node:path";
 import { deflateSync, zipSync } from "fflate";
 import { build } from "./build.ts";
 import type { Command } from "./cli.ts";
@@ -106,23 +107,34 @@ async function pack(project: string, ports: Ports): Promise<number> {
     return report([...findings, { level: "error", file: output, message: "the package would be over 20 MB" }], ports, TITLE);
   }
 
+  // Checked under a temporary name first, so a refusal leaves the package that was there before.
+  const temp = ports.makeTempDir("notcho-pack-");
+  ports.writeBytes(join(temp, output), archive);
+  const checked = await checkWithCore(join(temp, output), output, project, ports);
+  ports.remove(temp);
+  if (checked?.level === "error") return report([...findings, checked], ports, TITLE);
+  if (checked) findings.push(checked);
   const path = inProject(project, output);
   const replacing = ports.exists(path);
   ports.writeBytes(path, archive);
-  const checked = await checkWithCore(path, output, project, ports);
-  if (checked?.level === "error") {
-    ports.remove(path);
-    return report([...findings, checked], ports, TITLE);
-  }
-  if (checked) findings.push(checked);
   report(findings, ports, TITLE);
   ports.out(`${TITLE}: ${replacing ? "replaced" : "wrote"} ${output} (${files.size} files)`);
   return EXIT.ok;
 }
 
-/** The core's verdict on the package at `path`: an error when it refuses it, a warning when the native notcho isn't there to ask. */
-async function checkWithCore(path: string, output: string, project: string, ports: Ports): Promise<Finding | undefined> {
+/** The native notcho to check with: the installed one, or in a checkout the one cargo built there (release, then debug). */
+function checker(ports: Ports): { path: string } | { error: string } {
   const native = nativeBinary(ports);
+  if (!("error" in native) || native.checkout === undefined) return native;
+  const { error, checkout } = native;
+  const exe = ports.platform === "win32" ? "notcho.exe" : "notcho";
+  const built = ["release", "debug"].map((profile) => join(checkout, "target", profile, exe)).find((path) => ports.exists(path));
+  return built ? { path: built } : { error: `${error}; build one with cargo build -p notcho-cli in ${checkout}` };
+}
+
+/** The core's verdict on the package at `path`: an error when it refuses it, a warning when no native notcho is there to ask. */
+async function checkWithCore(path: string, output: string, project: string, ports: Ports): Promise<Finding | undefined> {
+  const native = checker(ports);
   if ("error" in native) return { level: "warning", file: output, message: `not checked with the core's own reader: ${native.error}` };
   const { code, stderr } = await ports.run(native.path, ["verify-package", path], project);
   if (code === 0) return undefined;

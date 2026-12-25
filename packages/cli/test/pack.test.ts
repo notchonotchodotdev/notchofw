@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { EXIT } from "../src/cli.ts";
 import { exclusionReason, packCommand } from "../src/pack.ts";
 import type { EntryKind } from "../src/ports.ts";
-import { fakePorts } from "./fakes.ts";
+import { fakePorts, TEMP } from "./fakes.ts";
 
 const root = join("/", "Users", "me", "my plugin");
 const at = (path: string) => join(root, ...path.split("/"));
@@ -54,7 +54,9 @@ function project(
     kinds: Object.fromEntries(Object.entries(kinds).map(([name, kind]) => [at(name), kind])),
     run: (call) => {
       if (call.args[0] === "--version") return { stdout: "1.4.5\n" };
-      if (call.args[0] === "verify-package") return verified;
+      // The core reads the file it is given, which must be there.
+      if (call.args[0] === "verify-package")
+        return fake.files.has(call.args[1] as string) ? verified : { code: 1, stderr: "notcho: no file" };
       if (buildFails) return { code: 1, stderr: "boom" };
       fake.files.set(at("dist/index.js"), BUNDLE);
       fake.files.set(at("dist/index.js.map"), MAP);
@@ -109,7 +111,11 @@ describe("notcho pack (spec §12.1, §18)", () => {
   it("has the core's own reader check what it wrote, through the native notcho", async () => {
     const fake = project();
     expect((await pack(fake)).code).toBe(EXIT.ok);
-    expect(fake.runs.at(-1)).toEqual({ command: NOTCHO, args: ["verify-package", at(PACKAGE)], cwd: root });
+    // Checked under a temporary name, so a refusal can't cost the package that was there before.
+    const checked = join(TEMP, "notcho-pack-1", PACKAGE);
+    expect(fake.runs.at(-1)).toEqual({ command: NOTCHO, args: ["verify-package", checked], cwd: root });
+    expect(fake.removed).toContain(join(TEMP, "notcho-pack-1"));
+    expect(fake.files.has(checked)).toBe(false);
   });
 
   it("runs notcho.exe on Windows", async () => {
@@ -126,6 +132,41 @@ describe("notcho pack (spec §12.1, §18)", () => {
       err: [],
     });
     expect(fake.files.has(at(PACKAGE))).toBe(false);
+    expect(fake.temps.every((dir) => [...fake.files.keys()].every((file) => !file.startsWith(dir)))).toBe(true);
+  });
+
+  it("keeps the package that was there before when the core refuses the new one", async () => {
+    const fake = project({ [PACKAGE]: "old" }, {}, false, { verified: { code: 1, stderr: "notcho: bad\n" } });
+    expect((await pack(fake)).code).toBe(EXIT.failure);
+    expect(fake.files.get(at(PACKAGE))).toBe("old");
+  });
+
+  it.each([
+    ["release", ["release", "debug"], "darwin", "notcho"],
+    ["debug", ["debug"], "darwin", "notcho"],
+    ["release", ["release"], "win32", "notcho.exe"],
+  ] as const)("in a checkout, checks with the notcho built in target/%s (%s)", async (profile, built, platform, exe) => {
+    const checkout = join("/", "src", "notcho repo");
+    const fake = project({}, {}, false, { native: false, platform, arch: platform === "win32" ? "x64" : "arm64" });
+    fake.ports.resolvePackage = () => join(checkout, "packaging", "npm", "a-platform");
+    for (const dir of built) fake.files.set(join(checkout, "target", dir, exe), "");
+    expect(await pack(fake)).toMatchObject({
+      code: EXIT.ok,
+      out: [...BUILT, "notcho pack: no problems found", `notcho pack: wrote ${PACKAGE} (3 files)`],
+    });
+    expect(fake.runs.at(-1)?.command).toBe(join(checkout, "target", profile, exe));
+  });
+
+  it("in a checkout without a built notcho, packs with a warning saying how to build one", async () => {
+    const checkout = join("/", "src", "notcho repo");
+    const fake = project({}, {}, false, { native: false, platform: "win32", arch: "x64" });
+    fake.ports.resolvePackage = () => join(checkout, "packaging", "npm", "win32-x64");
+    const { code, out } = await pack(fake);
+    expect(code).toBe(EXIT.ok);
+    expect(out.slice(BUILT.length, BUILT.length + 1)).toEqual([
+      `${PACKAGE}: warning: not checked with the core's own reader: ${join(checkout, "packaging", "npm", "win32-x64", "bin", "notcho.exe")} is missing; build one with cargo build -p notcho-cli in ${checkout}`,
+    ]);
+    expect(fake.runs.some((run) => run.args[0] === "verify-package")).toBe(false);
   });
 
   it("packs with a warning when the native notcho isn't installed to check the package", async () => {

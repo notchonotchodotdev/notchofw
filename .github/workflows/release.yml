@@ -3,7 +3,8 @@
 # with the per-platform native notcho, published with provenance once they install on each OS.
 # Run by hand (workflow_dispatch) it is a dry run: it builds and packs everything, signs ad hoc and
 # publishes nothing, so it needs no secrets. Secrets used on a tag: MACOS_CERT_P12_BASE64,
-# MACOS_CERT_PASSWORD, APPLE_TEAM_ID, NOTARY_KEY_ID, NOTARY_ISSUER_ID, NOTARY_KEY_P8_BASE64, NPM_TOKEN.
+# MACOS_CERT_PASSWORD, APPLE_TEAM_ID, NOTARY_KEY_ID, NOTARY_ISSUER_ID, NOTARY_KEY_P8_BASE64. npm needs no token:
+# it trusts this workflow (trusted publishing, OIDC), set up for each package on npmjs.com (spec §22).
 name: Release
 
 on:
@@ -73,6 +74,9 @@ jobs:
 
       # The app's build packs the bundled Focus with the CLI.
       - run: bun install --frozen-lockfile
+
+      # The crates at the release version, so the app's core reports it.
+      - run: bun tooling/gates/src/bin.ts stamp-release "$VERSION"
 
       # XcodeGen writes the Xcode project from hosts/macos/project.yml; pinned by checksum.
       - name: Install XcodeGen
@@ -151,6 +155,8 @@ jobs:
   # The native notcho for each platform package of @notcho/cli (spec §18), as ci.yml builds it.
   native-binaries:
     needs: version
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     strategy:
       matrix:
         include:
@@ -170,6 +176,12 @@ jobs:
         run: |
           rustup show active-toolchain || rustup toolchain install
           rustup target add "${{ matrix.target }}"
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      # The crates at the release version, so `notcho --version` reports it.
+      - run: bun tooling/gates/src/bin.ts stamp-release "$VERSION"
+        shell: bash
       - name: Build notcho
         shell: bash
         run: |
@@ -281,9 +293,10 @@ jobs:
           [ "$(npx --no notcho --version)" = "notcho $VERSION" ]
           exe=""
           if [ "${{ matrix.package }}" = win32-x64 ]; then exe=.exe; fi
-          "node_modules/@notcho/cli-${{ matrix.package }}/bin/notcho$exe" --version
+          [ "$("node_modules/@notcho/cli-${{ matrix.package }}/bin/notcho$exe" --version)" = "notcho $VERSION" ]
 
   # Publishes with provenance, what a package depends on first; a prerelease goes under the `next` tag.
+  # npm trusted publishing: npm exchanges this job's OIDC token for a short-lived one, so no NPM_TOKEN.
   npm-publish:
     if: github.event_name == 'push'
     needs: [version, npm-install]
@@ -291,7 +304,7 @@ jobs:
     timeout-minutes: 15
     permissions:
       contents: read
-      # Provenance: npm signs the packages with this workflow's identity.
+      # Trusted publishing and provenance: npm trusts and signs with this workflow's identity.
       id-token: write
     env:
       VERSION: ${{ needs.version.outputs.version }}
@@ -305,8 +318,6 @@ jobs:
           name: npm-packages
           path: ${{ runner.temp }}/npm
       - name: Publish
-        env:
-          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
         run: |
           tag=latest
           if [[ "$VERSION" == *-* ]]; then tag=next; fi
