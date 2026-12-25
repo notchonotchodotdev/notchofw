@@ -1,6 +1,7 @@
 # Mutation testing (spec §17): Stryker on TypeScript, cargo-mutants on Rust; a score under 90 % fails.
 # Fuzzing (spec §17): each cargo-fuzz target runs 10 minutes; a crash fails.
-# Latency (spec §20): the latency bench's budgets on Windows and macOS.
+# Latency (spec §20): the latency bench's budgets on Windows and macOS (frame to frame report-only on
+# macOS runners, which are VMs).
 # Too slow for every push, so they run nightly and on demand. The dependency advisory check (spec §22)
 # also runs here, so an advisory published against unchanged code shows up the next morning, and so do
 # the macOS gates: ci-ok doesn't wait for them (ADR 0017), so a macOS-only break merged by mistake fails
@@ -56,7 +57,11 @@ jobs:
 
       - run: bun install --frozen-lockfile
 
+      # GitHub's macOS runners are VMs without a display: frame to frame only measures the VM there,
+      # so it is printed but not enforced (spec §20). Core event to frame is enforced everywhere.
       - name: Latency against its budgets
+        env:
+          NOTCHO_LATENCY_PACING_REPORT_ONLY: ${{ startsWith(matrix.os, 'macos') && '1' || '0' }}
         run: cargo bench -p notcho-ffi --bench latency
 
   mutation:

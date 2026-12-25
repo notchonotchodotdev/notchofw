@@ -4,8 +4,9 @@
 //! press of its button toggles a store and `notch.setActive`, and the SDK re-renders after a 0 ms
 //! timer. A sample is from `Core::send` of the `uiEvent` to the presenter's `render` of the new
 //! tree. A second run sends each press as soon as the last frame arrives and times frame to frame,
-//! which the 60 fps limit (§10.2) paces. Exits 1 when either is over its budget; spec §20 says why
-//! the gates are here and how wide they are.
+//! which the 60 fps limit (§10.2) paces. Exits 1 when either is over its budget, except frame to
+//! frame where `NOTCHO_LATENCY_PACING_REPORT_ONLY=1` (a CI VM: see `latency/gates.rs`); spec §20
+//! says why the gates are here and how wide they are.
 
 #[cfg(loom)]
 fn main() {}
@@ -14,6 +15,10 @@ fn main() {}
 fn main() -> std::process::ExitCode {
     bench::run()
 }
+
+#[cfg(not(loom))]
+#[path = "latency/gates.rs"]
+mod gates;
 
 #[cfg(not(loom))]
 mod bench {
@@ -26,6 +31,7 @@ mod bench {
     use std::thread;
     use std::time::{Duration, Instant};
 
+    use super::gates;
     use notcho_core::presentation::FRAME_INTERVAL;
     use notcho_ffi::{
         Clipboard, Core, CoreConfig, LogLevel, LogPort, Notice, Notifier, PermissionPrompt,
@@ -187,7 +193,12 @@ mod bench {
             unpaced,
             &[(50, MEDIAN_INTERVAL), (99, INTERVAL_P99)],
         );
-        if paced_ok && unpaced_ok {
+        let report_only =
+            gates::pacing_report_only(std::env::var(gates::PACING_REPORT_ONLY).ok().as_deref());
+        if report_only {
+            println!("frame_to_frame is report-only here: a CI VM paces frames without a display");
+        }
+        if gates::passed(paced_ok, unpaced_ok, report_only) {
             ExitCode::SUCCESS
         } else {
             ExitCode::FAILURE
