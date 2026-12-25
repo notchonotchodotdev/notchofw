@@ -106,7 +106,7 @@ struct OneLineTextTests {
 }
 
 /// The macOS whose references apply, as `macos-27.2` (`macos-27-2-` in the file names).
-private let macOS: String = {
+let macOS: String = {
     let version = ProcessInfo.processInfo.operatingSystemVersion
     return "macos-\(version.majorVersion).\(version.minorVersion)"
 }()
@@ -135,8 +135,13 @@ private let macOS: String = {
             .environment(\.controlActiveState, .key)
             .frame(width: size.width, height: size.height, alignment: .topLeading)
             .background(.black))
+    return image(of: view, size: size)
+}
+
+/// `view` drawn at 1× in a `size` box, in the notch's dark appearance, in a window so the
+/// AppKit-backed controls draw.
+@MainActor func image(of view: NSView, size: CGSize) -> NSImage {
     view.appearance = NSAppearance(named: NSAppearance.Name(PanelAppearance.dark.rawValue))
-    // In a window, so the AppKit-backed controls draw.
     let window = NSWindow(contentRect: CGRect(origin: .zero, size: size), styleMask: .borderless, backing: .buffered, defer: false)
     window.contentView = view
     view.layoutSubtreeIfNeeded()

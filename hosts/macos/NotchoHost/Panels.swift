@@ -178,55 +178,12 @@ extension KeyModifiers {
     var fade = 0
 }
 
-/// The notch, panel-local from the top-left corner like SwiftUI's own space.
+/// The notch its panel's model says, redrawn when the model changes.
 struct NotchView: View {
     let notch: NotchModel
 
     var body: some View {
-        ZStack(alignment: .topLeading) {
-            if let look = notch.look {
-                NotchFill(look: look).id(notch.fade).transition(.opacity)
-                SlotsView(content: notch.content, look: look)
-            }
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-    }
-}
-
-/// The shape filled with the background, stroked with the border, and casting the shadow.
-struct NotchFill: View {
-    let look: NotchLook
-
-    var body: some View {
-        let outline = NotchOutline(look.shape)
-        outline.fill(Color(look.background))
-            .overlay {
-                if let border = look.border { outline.stroke(Color(border.color), lineWidth: border.width) }
-            }
-            .shadow(color: .black.opacity(Double(look.shadow?.opacity ?? 0)), radius: look.shadow?.radius ?? 0)
-    }
-}
-
-/// `NotchShape.outline` as a SwiftUI shape whose frame and radii animate together.
-nonisolated struct NotchOutline: Shape {
-    var frame: CGRect
-    var top: CGFloat
-    var bottom: CGFloat
-
-    init(_ shape: NotchShape) {
-        (frame, top, bottom) = (shape.frame, shape.top, shape.bottom)
-    }
-
-    var animatableData: AnimatablePair<CGRect.AnimatableData, AnimatablePair<CGFloat, CGFloat>> {
-        get { AnimatablePair(frame.animatableData, AnimatablePair(top, bottom)) }
-        set {
-            frame.animatableData = newValue.first
-            (top, bottom) = (newValue.second.first, newValue.second.second)
-        }
-    }
-
-    func path(in _: CGRect) -> Path {
-        Path(NotchShape(frame: frame, top: top, bottom: bottom).outline)
+        NotchDrawing(look: notch.look, content: notch.content, fade: notch.fade)
     }
 }
 

@@ -8,7 +8,8 @@ import SwiftUI
 
 /// The slots' trees inside the notch's shape, panel-local (spec §9.1): the compact slots in the
 /// boxes `CompactSlots` places beside the notch, each clipped to its box and keeping its outer edge,
-/// and the expanded slot filling the panel, inset 16 × 24 pt, as the simulator places them. The
+/// and the expanded slot filling the panel, inset 16 × 24 pt, its tree at the top start, as the
+/// simulator places them. The
 /// expanded slot fades and scales in from the notch when it shows another owner (`PanelContent.
 /// expandedTransitions`), only fading under Reduce Motion. Rows inside follow the user's language
 /// direction (spec §10.6). VoiceOver reads the compact slots as one element and the expanded slot
@@ -17,6 +18,7 @@ public struct SlotsView: View {
     let content: PanelContent
     let look: NotchLook
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.contentDirection) private var contentDirection
     @FocusState private var focus: [RenderNode.Identity]?
 
     public init(content: PanelContent, look: NotchLook) {
@@ -46,6 +48,8 @@ public struct SlotsView: View {
                     .padding(.vertical, 16)
                     .padding(.horizontal, 24)
                     .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                    // At the top start: the right in a right-to-left language, as the simulator's slot.
+                    .environment(\.layoutDirection, contentDirection)
                     .id(content.owners[.expanded])
                     .transition(reduceMotion ? .opacity : .opacity.combined(with: .scale(scale: 0.9, anchor: .top)))
             }
@@ -78,7 +82,7 @@ public struct SlotsView: View {
                 .environment(\.plugin, content.owners[slot]?.plugin)
                 // A plugin's new run draws its slot afresh: controls drop the old run's state.
                 .id(content.owners[slot])
-                .environment(\.layoutDirection, rightToLeft(language: Locale.preferredLanguages.first) ? .rightToLeft : .leftToRight)
+                .environment(\.layoutDirection, contentDirection)
         }
     }
 }
@@ -132,6 +136,10 @@ extension EnvironmentValues {
     @Entry public var textFormatter: TextFormatter = .system
     /// The time every `DateText` draws in place of the wall clock's, in tests; nil in the app.
     @Entry public var fixedNow: Date?
+    /// The direction the slots' trees run in: the user's first preferred language's (spec §10.6),
+    /// fixed in tests.
+    @Entry public var contentDirection: LayoutDirection =
+        rightToLeft(language: Locale.preferredLanguages.first) ? .rightToLeft : .leftToRight
 }
 
 /// One node and its subtree. In a stack it fills the width or height its plan gives it, so its
