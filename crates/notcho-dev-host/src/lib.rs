@@ -48,6 +48,7 @@ use notcho_protocol::wire::{
 use serde_json::{Value as Json, json};
 
 /// The host version plugins see, as in the test host. `engines` ranges are checked against it.
+/// It is the macOS app's `MARKETING_VERSION` (ADR 0013); a test holds the two equal.
 const HOST_VERSION: &str = "1.0.0";
 /// The core's inbox capacity.
 const INBOX: usize = 256;
@@ -497,4 +498,23 @@ impl<W: Write + Send> Logger for LineLogger<W> {
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::HOST_VERSION;
+
+    /// ADR 0013: `notcho dev` and the app check `engines` against the same version, so a bump
+    /// of the app's `MARKETING_VERSION` can't leave the dev host behind.
+    #[test]
+    fn the_host_version_is_the_apps_marketing_version() {
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../../hosts/macos/project.yml");
+        let yml = std::fs::read_to_string(path).expect("the macOS host's project.yml");
+        let versions: Vec<&str> = yml
+            .lines()
+            .filter_map(|line| line.trim().strip_prefix("MARKETING_VERSION:"))
+            .map(|value| value.trim().trim_matches('"'))
+            .collect();
+        assert_eq!(versions, [HOST_VERSION]);
+    }
 }

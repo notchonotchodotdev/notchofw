@@ -27,4 +27,4 @@ Separately, a refusal is never silent: every host notice is written to the syste
 
 - A plugin made with `create-notcho-app` installs in an app built from the repository, the dev host and the 1.0 release alike.
 - A development build reports a version that hasn't shipped yet; that is the version the plugins it runs are written for.
-- Starting work on 2.0 means bumping `MARKETING_VERSION` (and the dev host's `HOST_VERSION`) to `2.0.0`, at which point `^1.0.0` plugins are refused, as they would be by the 2.0 release.
+- Starting work on 2.0 means bumping `MARKETING_VERSION` (and the dev host's `HOST_VERSION`, which a test in `notcho-dev-host` holds equal to it) to `2.0.0`, at which point `^1.0.0` plugins are refused, as they would be by the 2.0 release.
