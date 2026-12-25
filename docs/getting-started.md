@@ -149,4 +149,5 @@ Run `bunx notcho doctor` in the plugin's folder first: it checks Bun, the packag
 - [SDK](sdk.md): every export, hook, API and error.
 - [Components](components.md): every component and its props.
 - [Manifest](manifest.md) and [Permissions](permissions.md).
+- [Presentation](presentation.md): slots, pages, priority and alerts.
 - The [specification](../spec.md) has the full design.

@@ -183,7 +183,7 @@ export function Counter() {
 
 ## Host APIs
 
-All durations are milliseconds and all dates are epoch milliseconds. Every call returns a promise. Sizes and appearance are clamped by the host, not refused.
+All durations are milliseconds and all dates are epoch milliseconds. [Presentation](presentation.md) explains what the `notch.*` calls may and may not do. Every call returns a promise. Sizes and appearance are clamped by the host, not refused.
 
 | API                             | Permission        | Notes                                                                              |
 | ------------------------------- | ----------------- | ---------------------------------------------------------------------------------- |

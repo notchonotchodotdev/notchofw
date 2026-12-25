@@ -53,7 +53,7 @@ The id is the plugin's identity. A package with the same id as an installed plug
 
 ### `category`
 
-The category sets the plugin's default priority for the compact slots, when several plugins want them. The user's order in Settings comes first.
+The category sets the plugin's default priority for the compact slots, when several plugins want them. The user's order in Settings comes first. [Presentation](presentation.md) explains how the notch is shared.
 
 | Category   | Priority | For                                                     |
 | ---------- | -------- | ------------------------------------------------------- |
