@@ -1,5 +1,6 @@
 import { resolve } from "node:path";
 import { runBenchCompare } from "./bench.ts";
+import { runCiChanges, runCiOk } from "./ci.ts";
 import { runCommitMsg } from "./commit-msg.ts";
 import { ConfigError, loadConfig } from "./config.ts";
 import { runMutation } from "./mutation.ts";
@@ -17,6 +18,8 @@ export const USAGE = [
   "  mutation    mutation-test with Stryker and cargo-mutants; fail below a 90 % score",
   "  bench-compare  fail if a criterion benchmark regressed over 10 % against its baseline",
   "  commit-msg <file>  check a commit message against Conventional Commits (the git commit-msg hook)",
+  "  ci-changes <file>  print CI's code and native flags for the changed files listed in <file>",
+  "  ci-ok <file>  fail unless every job in <file> (CI's needs as JSON) passed or was skipped",
 ].join("\n");
 
 const COMMANDS = {
@@ -28,9 +31,11 @@ const COMMANDS = {
   mutation: (ctx: Context) => runMutation(ctx),
   "bench-compare": runBenchCompare,
   "commit-msg": (ctx: Context, _suites: readonly Suite[], [file]: readonly string[]) => runCommitMsg(ctx, file as string),
+  "ci-changes": (ctx: Context, _suites: readonly Suite[], [file]: readonly string[]) => runCiChanges(ctx, file as string),
+  "ci-ok": (ctx: Context, _suites: readonly Suite[], [file]: readonly string[]) => runCiOk(ctx, file as string),
 } as const;
 /** How many positional arguments each command takes; the rest take none. */
-const ARITY: Partial<Record<keyof typeof COMMANDS, number>> = { "commit-msg": 1 };
+const ARITY: Partial<Record<keyof typeof COMMANDS, number>> = { "commit-msg": 1, "ci-changes": 1, "ci-ok": 1 };
 type Command = keyof typeof COMMANDS;
 const isCommand = (value: string): value is Command => Object.hasOwn(COMMANDS, value);
 

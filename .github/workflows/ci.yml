@@ -20,8 +20,9 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
-  # What the pull request touches, so jobs it can't affect are skipped. Conservative: only a change
-  # limited to docs/ and top-level Markdown (not coverage-allowlist.md, which the check reads) is docs.
+  # What the pull request touches, so jobs it can't affect are skipped. The rule lives in
+  # tooling/gates/src/ci.ts (unit-tested): conservative, only a change limited to docs/ and top-level
+  # Markdown (not coverage-allowlist.md, which the check reads) is docs.
   changes:
     runs-on: ubuntu-latest
     timeout-minutes: 5
@@ -35,17 +36,22 @@ jobs:
           fetch-depth: 2
           persist-credentials: false
 
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      # The gates CLI resolves its tool binaries (vitest, biome) at start-up.
+      - run: bun install --frozen-lockfile
+
       - id: diff
         run: |
-          files=$(git diff --name-only HEAD^1 HEAD)
-          echo "$files"
-          not_docs=$(grep -Ev '^(docs/.*|[^/]+\.md)$' <<<"$files" || true)
-          code=false
-          if [ -n "$not_docs" ] || grep -qx coverage-allowlist.md <<<"$files"; then code=true; fi
-          native=false
-          if grep -Eq '^(crates/|packaging/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|\.github/workflows/)' <<<"$files"; then native=true; fi
-          echo "code=$code" >> "$GITHUB_OUTPUT"
-          echo "native=$native" >> "$GITHUB_OUTPUT"
+          git diff --name-only HEAD^1 HEAD > "$RUNNER_TEMP/files"
+          cat "$RUNNER_TEMP/files"
+          node tooling/gates/src/bin.ts ci-changes "$RUNNER_TEMP/files" >> "$GITHUB_OUTPUT"
 
   gates:
     name: gates (${{ matrix.os }})
@@ -272,7 +278,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 26
+
+      - run: bun install --frozen-lockfile
+
+      # The rule lives in tooling/gates/src/ci.ts (unit-tested).
       - env:
           NEEDS: ${{ toJSON(needs) }}
         run: |
-          echo "$NEEDS" | jq -e '.changes.result == "success" and all(.[]; .result == "success" or .result == "skipped")'
+          echo "$NEEDS" > "$RUNNER_TEMP/needs.json"
+          node tooling/gates/src/bin.ts ci-ok "$RUNNER_TEMP/needs.json"

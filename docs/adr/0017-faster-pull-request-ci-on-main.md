@@ -49,7 +49,7 @@ changes ──> gates (xcode-27) [code], native-binaries-macos [native]   (own c
 ## Consequences
 
 - Branch protection on `main` requires `ci-ok` instead of the per-job checks; `enforce_admins` and signed commits can then be turned on without the macOS queue blocking every merge.
-- A macOS-only failure doesn't block `ci-ok`; the merger reads `gates (xcode-27)` and the local Mac check before merging. Nightly catches what slipped through on `main`.
+- A macOS-only failure doesn't block `ci-ok`; the merger reads `gates (xcode-27)` and the local Mac check before merging. Nightly runs `gates (xcode-27)` on `main` (NOT-378), so what slipped through fails there. The `changes` and `ci-ok` rules moved from inline shell into the gates CLI (`ci-changes`, `ci-ok` in `tooling/gates/src/ci.ts`) with unit tests; both jobs now install Bun and Node, a few seconds each.
 - A docs-only pull request runs in a few minutes on one Linux runner.
 - Check names change: `gates (…)` now read `gates (…) / gates`, as the steps run in a called workflow.
 - Spec §17 (CI) changes.

@@ -1,7 +1,9 @@
 # Mutation testing (spec §17): Stryker on TypeScript, cargo-mutants on Rust; a score under 90 % fails.
 # Fuzzing (spec §17): each cargo-fuzz target runs 10 minutes; a crash fails.
 # Too slow for every push, so they run nightly and on demand. The dependency advisory check (spec §22)
-# also runs here, so an advisory published against unchanged code shows up the next morning.
+# also runs here, so an advisory published against unchanged code shows up the next morning, and so do
+# the macOS gates: ci-ok doesn't wait for them (ADR 0017), so a macOS-only break merged by mistake fails
+# this run on main.
 name: Nightly
 
 on:
@@ -17,6 +19,13 @@ env:
   RUSTFLAGS: -D warnings
 
 jobs:
+  gates-macos:
+    name: gates (xcode-27)
+    uses: ./.github/workflows/gates.yml
+    with:
+      os: xcode-27
+      code: true
+
   mutation:
     runs-on: ubuntu-latest
     timeout-minutes: 180
