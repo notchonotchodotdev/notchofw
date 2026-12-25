@@ -174,18 +174,18 @@ The web simulator in `apps/simulator` draws what the devserver sends. A shared f
 
 Rust crates, in `crates/`:
 
-| Crate              | What it is                                                                                                                        |
-| ------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
-| `notcho-protocol`  | The shared types: host events, frames, trees, manifest, permissions. No dependencies on the others.                               |
-| `notcho-core`      | The actor, state machine, presentation, permissions, plugin manager and services, behind ports.                                   |
-| `notcho-sandbox`   | The real `ScriptEngine`: QuickJS through `rquickjs`.                                                                              |
-| `notcho-network`   | The real `HttpClient` and `Resolver`: `reqwest` and the OS resolver.                                                              |
-| `notcho-devserver` | The WebSocket transport for the simulator, and the app's developer connection.                                                    |
-| `notcho-dev-host`  | What `notcho dev` runs: the core and sandbox behind the devserver.                                                                |
-| `notcho-test-host` | What `@notcho/test` drives: the core and sandbox on stdio, on a virtual clock.                                                    |
-| `notcho-ffi`       | The macOS app's way into the core, over UniFFI, and the app's composition root.                                                   |
-| `notcho-cli`       | The native `notcho` binary that `@notcho/cli` runs.                                                                               |
-| `notcho-hostkit`   | The Windows and Linux hosts' shared decisions, pure and platform free: shape, click-through, monitors, full screen, look, spring. |
+| Crate              | What it is                                                                                                                                                                                                  |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `notcho-protocol`  | The shared types: host events, frames, trees, manifest, permissions. No dependencies on the others.                                                                                                         |
+| `notcho-core`      | The actor, state machine, presentation, permissions, plugin manager and services, behind ports.                                                                                                             |
+| `notcho-sandbox`   | The real `ScriptEngine`: QuickJS through `rquickjs`.                                                                                                                                                        |
+| `notcho-network`   | The real `HttpClient` and `Resolver`: `reqwest` and the OS resolver.                                                                                                                                        |
+| `notcho-devserver` | The WebSocket transport for the simulator, and the app's developer connection.                                                                                                                              |
+| `notcho-dev-host`  | What `notcho dev` runs: the core and sandbox behind the devserver.                                                                                                                                          |
+| `notcho-test-host` | What `@notcho/test` drives: the core and sandbox on stdio, on a virtual clock.                                                                                                                              |
+| `notcho-ffi`       | The macOS app's way into the core, over UniFFI, and the app's composition root.                                                                                                                             |
+| `notcho-cli`       | The native `notcho` binary that `@notcho/cli` runs.                                                                                                                                                         |
+| `notcho-hostkit`   | The Windows and Linux hosts' shared decisions, pure and platform free: shape, click-through, monitors, full screen, look, spring, the render tree, stack layout, accessibility, focus order and `DateText`. |
 
 TypeScript packages and apps:
 

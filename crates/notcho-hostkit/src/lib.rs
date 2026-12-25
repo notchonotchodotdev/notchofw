@@ -3,11 +3,15 @@
 //! in the core's points, display-local with the origin top left (spec §6.1), except the physical
 //! pixels the OS reports monitors and the pointer in, which `displays` converts.
 
+pub mod accessibility;
 pub mod click_through;
+pub mod date_text;
 pub mod displays;
 pub mod geometry;
+pub mod layout;
 pub mod look;
 pub mod mouse;
+pub mod render;
 pub mod shape;
 pub mod spring;
 
