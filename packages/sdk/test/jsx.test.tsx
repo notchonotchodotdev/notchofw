@@ -1,7 +1,7 @@
 import { jsxDEV } from "@notcho/sdk/jsx-dev-runtime";
 import { Fragment, jsx, jsxs } from "@notcho/sdk/jsx-runtime";
 import { describe, expect, it } from "vitest";
-import { Button, Icon, Stack, Text } from "../src/components.ts";
+import { Button, Icon, Pressable, Stack, Text } from "../src/components.ts";
 import type { Child } from "../src/element.ts";
 import { Root } from "../src/reconciler.ts";
 
@@ -52,6 +52,22 @@ describe("rendering a slot", () => {
       type: "Button",
       props: { label: "Go" },
       handlers: { onPress: ids(press) },
+    });
+  });
+
+  it("a Pressable is a container with its onPress in handlers", () => {
+    const press = () => {};
+    expect(
+      render(
+        <Pressable disabled accessibilityLabel="Focus" onPress={press}>
+          <Text value="Focus" />
+        </Pressable>,
+      ),
+    ).toEqual({
+      type: "Pressable",
+      props: { disabled: true, accessibilityLabel: "Focus" },
+      handlers: { onPress: ids(press) },
+      children: [{ type: "Text", props: { value: "Focus" } }],
     });
   });
 

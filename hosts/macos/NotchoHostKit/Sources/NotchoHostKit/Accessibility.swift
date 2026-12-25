@@ -27,13 +27,13 @@ extension RenderNode {
         joined([leading, trailing].map { $0?.spokenText(formatter, now: now) })
     }
 
-    /// The controls Tab moves between, in tree order: each enabled `Button`, `Toggle`, `Slider` and
-    /// `TextField` outside an `accessibilityHidden` subtree, as the identities from the root down.
+    /// The controls Tab moves between, in tree order: each enabled `Button`, `Toggle`, `Slider`,
+    /// `TextField` and `Pressable` (before what it holds) outside an `accessibilityHidden` subtree, as the identities from the root down.
     public var focusOrder: [[Identity]] {
         if accessibilityHidden { return [] }
         let own: [[Identity]] =
             switch component {
-            case .button, .toggle, .slider, .textField: isEnabled ? [[]] : []
+            case .button, .toggle, .slider, .textField, .pressable: isEnabled ? [[]] : []
             default: []
             }
         return own + children.flatMap { child in child.focusOrder.map { [child.id] + $0 } }

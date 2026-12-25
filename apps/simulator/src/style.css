@@ -198,6 +198,16 @@ body {
   overflow: hidden;
 }
 
+/* Pressable's only style (§10.5), as the Mac's `Component.Pressable.highlight`: dimmed while hovered or pressed,
+   not while a control inside is pressed, and not while disabled (no tabindex). */
+[data-type="Pressable"][tabindex]:hover {
+  filter: opacity(0.8);
+}
+
+[data-type="Pressable"][tabindex]:active:not(:has(button:active, input:active, label:active, [data-type="Pressable"]:active)) {
+  filter: opacity(0.6);
+}
+
 .indeterminate svg {
   animation: spin 1s linear infinite;
 }

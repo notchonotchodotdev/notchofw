@@ -494,7 +494,7 @@ An unknown node field or an unknown handler name on an interactive component is 
 ### 10.3 Events and handlers
 
 - Handler IDs are monotonic per plugin and **never reused** within a session, including across hot reloads.
-- A `UiEvent` is `{ revision, handler, value }`. The value's type is fixed by the handler: `Button.onPress` none, `Toggle.onChange` true or false, `Slider` a number, `TextField` text. An event with the wrong type or no revision is rejected.
+- A `UiEvent` is `{ revision, handler, value }`. The value's type is fixed by the handler: `Button.onPress` and `Pressable.onPress` none, `Toggle.onChange` true or false, `Slider` a number, `TextField` text. An event with the wrong type or no revision is rejected.
 - Each `UiEvent` carries the tree revision it came from. The SDK keeps released handlers alive for two further revisions, then drops them. Events for unknown handlers are ignored (debug log).
 - Handlers run with a **user-gesture window** of 1 s, which unlocks gesture-gated APIs (§13.1).
 
@@ -530,6 +530,7 @@ The generated files are committed under `crates/notcho-protocol/generated/`: `ts
 | `ProgressRing` | `value`, `size`, `lineWidth`, `color`                                                                                                              | all      |
 | `TextField`    | `value`, `placeholder`, `onChange`, `onSubmit`                                                                                                     | expanded |
 | `List`         | children                                                                                                                                           | expanded |
+| `Pressable`    | children, `disabled`, `onPress`                                                                                                                    | expanded |
 
 Prop values (defaults in bold; every prop is optional unless listed as required in the table above):
 
@@ -543,9 +544,9 @@ Prop values (defaults in bold; every prop is optional unless listed as required 
 - `Button.variant`: `primary` | **`secondary`** | `plain` | `destructive`. A button needs a `label`, an `icon` or both. `Button.color` tints it, a colour like any other: a primary button's fill, another variant's label (the variant's own colour, the system accent for `primary`, when absent). `Slider.color` tints its track (the system accent when absent). A tint's contrast against the label or the black notch is the plugin's to keep; only the colour itself is validated.
 - `Slider`: `min` < `max`; `step` > 0 (continuous when absent); `value` within `min`…`max`.
 - Colour names: `primary`, `secondary`, `tertiary`, `accent`, `red`, `orange`, `yellow`, `green`, `mint`, `teal`, `cyan`, `blue`, `indigo`, `purple`, `pink`, `brown`, `gray`, `white`, `black`.
-- Handlers are not props: they go in the node's `handlers` map (§10.1) as non-blank ids that the JSX runtime puts in place of functions. `Button` takes `onPress`; `Toggle` `onChange`; `Slider` `onChange` and `onCommit`; `TextField` `onChange` and `onSubmit`. Other components take none.
+- Handlers are not props: they go in the node's `handlers` map (§10.1) as non-blank ids that the JSX runtime puts in place of functions. `Button` and `Pressable` take `onPress`; `Toggle` `onChange`; `Slider` `onChange` and `onCommit`; `TextField` `onChange` and `onSubmit`. Other components take none.
 - An unknown value for a known prop is an error. Unknown components and props are dropped with a dev warning (§10.2).
-- Only `Stack`, `Overlay` and `List` take children. Children on any other component reject the frame; an empty `children` list is allowed.
+- Only `Stack`, `Overlay`, `List` and `Pressable` take children. Children on any other component reject the frame; an empty `children` list is allowed.
 
 Rules for specific components:
 
@@ -556,8 +557,9 @@ Rules for specific components:
 - **Icons** come from a curated set of about 100 kebab-case names (`IconName::SYMBOLS` in `notcho-protocol`). Each maps to an SF Symbol on macOS and to Lucide (ISC licence) in the simulator; both hosts read the mapping from the generated `icons.json`. In TypeScript `IconName` is a union of the names, so an unknown icon fails to compile. `circle` and `circle-filled` draw dots and status marks (SF Symbols `circle` and `circle.fill`; Lucide has only the outline, which the simulator fills), so a plugin needn't fake a dot with a `ProgressRing`.
 - **Colours**: semantic names map to system colours, or a hex value in `#RGB`, `#RRGGBB` or `#RRGGBBAA`. The notch is always black and always uses the dark appearance, whatever the system setting.
 - **Compact slots** are at most the notch height tall; overflowing content is clipped.
+- **`Pressable`** is an interactive container: its children, laid out as in a `Stack` with the defaults (a column, at the start), are its whole look, and the host adds only a highlight, an opacity of 0.8 while hovered and 0.6 while pressed (`Component.Pressable.highlight` on the Mac, the stylesheet in the simulator). A click anywhere in its box presses it, sending `onPress` with no value, so its handler gets the gesture window like a `Button`'s (§10.3). The innermost control takes a press: in a nested `Pressable` only the inner one fires, and a `Button`, `Toggle`, `Slider` or `TextField` inside keeps its own input. It is in the Tab order (§19) before what it holds, and Space or Return presses it while it has the focus itself. `disabled` is **`false`** | `true`; disabled, or with no `onPress`, it is drawn unchanged with no highlight, sends nothing, is left out of the Tab order and VoiceOver reads it as dimmed; dimming it is the plugin's (`opacity`). It takes no box style (a `Stack` inside carries it). A core older than it drops it with its children, with a warning (§10.2), so a plugin checks `ctx.supports("component.Pressable")` and falls back to a `Button` (§21); the core lists each such addition in `notcho-protocol::bridge::FEATURES`, which every host's load info reports.
 
-Every interactive component takes `accessibilityLabel`. Every component takes `accessibilityHidden` and `opacity` (0–1, **1**), which fades it and everything inside it.
+Every interactive component (`Button`, `Toggle`, `Slider`, `TextField`, `Pressable`) takes `accessibilityLabel`. Every component takes `accessibilityHidden` and `opacity` (0–1, **1**), which fades it and everything inside it.
 
 ### 10.6 Layout
 
@@ -1119,7 +1121,8 @@ my-plugin/
 - **Alerts are announced** (an `NSAccessibility` announcement).
 - **Keyboard:**
   - The hotkey expands the panel and focuses it.
-  - `Tab` moves between controls: each enabled `Button`, `Toggle`, `Slider` and `TextField` outside an `accessibilityHidden` subtree, in tree order, wrapping around; `Shift-Tab` goes back (`RenderNode.focusOrder`, `nextFocus`).
+  - `Tab` moves between controls: each enabled `Button`, `Toggle`, `Slider`, `TextField` and `Pressable` (before what it holds) outside an `accessibilityHidden` subtree, in tree order, wrapping around; `Shift-Tab` goes back (`RenderNode.focusOrder`, `nextFocus`).
+  - `Space` or `Return` presses the focused `Pressable` (§10.5).
   - A `Slider` moved by the keyboard or VoiceOver sends `onChange` and then `onCommit` at once; only a drag holds its value (`ControlInput.slide`).
   - Arrow keys switch pages.
   - `Esc` collapses.

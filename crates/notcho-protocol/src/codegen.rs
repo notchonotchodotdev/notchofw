@@ -63,7 +63,7 @@ fn typescript() -> String {
         Slot, Node, Component, HandlerId, Color, ImageSrc, Direction, Align, Justify,
         OverlayAlign, TextStyle, TextWeight, TextFormat, NumberStyle, Notation, DateLength, RelativeUnit, DateStyle, ImageFit, ButtonVariant, StackProps,
         OverlayProps, SpacerProps, PlainProps, TextProps, DateTextProps, IconProps, ImageProps,
-        ButtonProps, ToggleProps, SliderProps, ProgressBarProps, ProgressRingProps, TextFieldProps,
+        ButtonProps, ToggleProps, SliderProps, ProgressBarProps, ProgressRingProps, TextFieldProps, PressableProps,
         // Manifest
         manifest::Raw, manifest::Engines, manifest::Network, Category, Presentation, Build,
         // Wire messages

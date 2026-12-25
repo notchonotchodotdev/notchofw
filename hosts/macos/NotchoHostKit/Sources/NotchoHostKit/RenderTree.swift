@@ -193,6 +193,7 @@ public enum Component: Sendable, Equatable {
     case progressRing(ProgressRing)
     case textField(TextField)
     case list
+    case pressable(Pressable)
 
     init(type: String, props: any Decoder) throws {
         switch type {
@@ -211,6 +212,7 @@ public enum Component: Sendable, Equatable {
         case "ProgressRing": self = .progressRing(try ProgressRing(from: props))
         case "TextField": self = .textField(try TextField(from: props))
         case "List": self = .list
+        case "Pressable": self = .pressable(try Pressable(from: props))
         // not localized: a decoding error, which is logged
         default: throw DecodingError.dataCorrupted(.init(codingPath: props.codingPath, debugDescription: "unknown component \(type)"))
         }
@@ -640,6 +642,31 @@ public enum Component: Sendable, Equatable {
 
         public init(value: String, placeholder: String? = nil) {
             (self.value, self.placeholder) = (value, placeholder)
+        }
+    }
+
+    /// An interactive container: its children are its look.
+    public struct Pressable: Sendable, Equatable, Decodable {
+        /// Sends no `onPress`, and reads as dimmed.
+        public var disabled: Bool
+
+        public init(disabled: Bool = false) {
+            self.disabled = disabled
+        }
+
+        public init(from decoder: any Decoder) throws {
+            self.init(disabled: try decoder.container(keyedBy: Keys.self).decodeIfPresent(Bool.self, forKey: .disabled) ?? false)
+        }
+
+        private enum Keys: String, CodingKey {
+            case disabled
+        }
+
+        /// The only style the host draws on it, an opacity, as the simulator's stylesheet does: 0.8
+        /// while hovered, 0.6 while pressed, none while disabled.
+        public static func highlight(hovered: Bool, pressed: Bool, enabled: Bool) -> Double {
+            guard enabled else { return 1 }
+            return pressed ? 0.6 : hovered ? 0.8 : 1
         }
     }
 }

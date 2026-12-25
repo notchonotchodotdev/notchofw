@@ -27,7 +27,7 @@ use notcho_core::registry::Registry;
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::services::settings::{Setting, SettingsService, UserSettings};
 use notcho_core::settings::{MemorySettingsRepo, Settings, SettingsRepo};
-use notcho_protocol::bridge::{HostApi, Platform};
+use notcho_protocol::bridge::{FEATURES, HostApi, Platform};
 use notcho_protocol::event::{HostEvent, SystemEvent};
 use notcho_protocol::frame::{RenderFrame, Seq, Sequencer};
 use notcho_protocol::geometry::DisplayInfo;
@@ -127,7 +127,7 @@ fn core(
     let installer = Installer::new(HOST_VERSION, nobody.clone(), files.clone());
     let context = HostContext {
         platform: Platform::Test,
-        features: Vec::new(),
+        features: FEATURES.iter().map(ToString::to_string).collect(),
         state: PublicState::Compact,
         display: default_display(),
     };

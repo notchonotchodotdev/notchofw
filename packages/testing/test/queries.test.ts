@@ -87,6 +87,19 @@ describe("uiEvent", () => {
     expect(() => uiEvent(off, "onPress", null, "expanded")).toThrow('Button "Off" has no onPress handler, so it is disabled.');
   });
 
+  it("refuses a disabled Pressable, which the host sends nothing for (§10.5)", () => {
+    const off = {
+      plugin: "p",
+      slot: "expanded",
+      revision: 1,
+      path: "",
+      node: { type: "Pressable", props: { disabled: true, accessibilityLabel: "Focus" }, handlers: { onPress: "1.1" } } as Node,
+    } as const;
+    expect(() => uiEvent(off, "onPress", null, "expanded")).toThrow('Pressable "Focus" is disabled.');
+    const on = { ...off, node: { ...off.node, props: { disabled: false } } as Node };
+    expect(uiEvent(on, "onPress", null, "expanded")).toEqual({ revision: 1, handler: "1.1", value: null });
+  });
+
   it("refuses an element whose slot is not visible in the notch's state", () => {
     expect(() => uiEvent(add, "onPress", null, "idle")).toThrow(
       'Button "Add" is in the expanded slot, which is not visible while the notch is idle. Call expand() first.',

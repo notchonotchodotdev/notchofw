@@ -82,9 +82,9 @@ export type Node = {
 /**
  * `None` when absent, or in production when it repeated a sibling's key.
  */
-key?: string, handlers?: { [key in string]: HandlerId }, children?: Array<Node>, } & ({ "type": "Stack", "props": StackProps } | { "type": "Overlay", "props": OverlayProps } | { "type": "Spacer", "props": SpacerProps } | { "type": "Divider", "props": PlainProps } | { "type": "Text", "props": TextProps } | { "type": "DateText", "props": DateTextProps } | { "type": "Icon", "props": IconProps } | { "type": "Image", "props": ImageProps } | { "type": "Button", "props": ButtonProps } | { "type": "Toggle", "props": ToggleProps } | { "type": "Slider", "props": SliderProps } | { "type": "ProgressBar", "props": ProgressBarProps } | { "type": "ProgressRing", "props": ProgressRingProps } | { "type": "TextField", "props": TextFieldProps } | { "type": "List", "props": PlainProps });
+key?: string, handlers?: { [key in string]: HandlerId }, children?: Array<Node>, } & ({ "type": "Stack", "props": StackProps } | { "type": "Overlay", "props": OverlayProps } | { "type": "Spacer", "props": SpacerProps } | { "type": "Divider", "props": PlainProps } | { "type": "Text", "props": TextProps } | { "type": "DateText", "props": DateTextProps } | { "type": "Icon", "props": IconProps } | { "type": "Image", "props": ImageProps } | { "type": "Button", "props": ButtonProps } | { "type": "Toggle", "props": ToggleProps } | { "type": "Slider", "props": SliderProps } | { "type": "ProgressBar", "props": ProgressBarProps } | { "type": "ProgressRing", "props": ProgressRingProps } | { "type": "TextField", "props": TextFieldProps } | { "type": "List", "props": PlainProps } | { "type": "Pressable", "props": PressableProps });
 
-export type Component = { "type": "Stack", "props": StackProps } | { "type": "Overlay", "props": OverlayProps } | { "type": "Spacer", "props": SpacerProps } | { "type": "Divider", "props": PlainProps } | { "type": "Text", "props": TextProps } | { "type": "DateText", "props": DateTextProps } | { "type": "Icon", "props": IconProps } | { "type": "Image", "props": ImageProps } | { "type": "Button", "props": ButtonProps } | { "type": "Toggle", "props": ToggleProps } | { "type": "Slider", "props": SliderProps } | { "type": "ProgressBar", "props": ProgressBarProps } | { "type": "ProgressRing", "props": ProgressRingProps } | { "type": "TextField", "props": TextFieldProps } | { "type": "List", "props": PlainProps };
+export type Component = { "type": "Stack", "props": StackProps } | { "type": "Overlay", "props": OverlayProps } | { "type": "Spacer", "props": SpacerProps } | { "type": "Divider", "props": PlainProps } | { "type": "Text", "props": TextProps } | { "type": "DateText", "props": DateTextProps } | { "type": "Icon", "props": IconProps } | { "type": "Image", "props": ImageProps } | { "type": "Button", "props": ButtonProps } | { "type": "Toggle", "props": ToggleProps } | { "type": "Slider", "props": SliderProps } | { "type": "ProgressBar", "props": ProgressBarProps } | { "type": "ProgressRing", "props": ProgressRingProps } | { "type": "TextField", "props": TextFieldProps } | { "type": "List", "props": PlainProps } | { "type": "Pressable", "props": PressableProps };
 
 export type HandlerId = string;
 
@@ -387,6 +387,24 @@ grow?: number,
 opacity?: number, accessibilityHidden?: boolean, };
 
 export type TextFieldProps = { value: string, placeholder?: string, accessibilityLabel?: string, 
+/**
+ * Space between the edges and the content, in points.
+ */
+padding?: number, width?: number, height?: number, minWidth?: number, maxWidth?: number, 
+/**
+ * This component's share of a `Stack`'s free space; no effect elsewhere.
+ */
+grow?: number, 
+/**
+ * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
+ */
+opacity?: number, accessibilityHidden?: boolean, };
+
+export type PressableProps = { 
+/**
+ * Draws it as it is but sends no `onPress`, and tells VoiceOver it is dimmed.
+ */
+disabled?: boolean, accessibilityLabel?: string, 
 /**
  * Space between the edges and the content, in points.
  */

@@ -1131,6 +1131,20 @@ pub struct TextFieldProps {
 }
 }
 
+props! {
+/// An interactive container (§10.5): its children are what it looks like, and the host adds only
+/// a hover and press highlight.
+pub struct PressableProps {
+    /// Draws it as it is but sends no `onPress`, and tells VoiceOver it is dimmed.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub disabled: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub accessibility_label: Option<String>,
+}
+}
+
 /// A parsed component, and the props it ignored.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Parsed {
@@ -1226,6 +1240,7 @@ registry! {
     ProgressRing(ProgressRingProps), expanded_only: false, children: false, handlers: [];
     TextField(TextFieldProps), expanded_only: true, children: false, handlers: ["onChange", "onSubmit"];
     List(PlainProps), expanded_only: true, children: true, handlers: [];
+    Pressable(PressableProps), expanded_only: true, children: true, handlers: ["onPress"];
 }
 
 impl Component {

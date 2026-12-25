@@ -16,6 +16,7 @@ it("exports the components, Fragment, hooks, stores, host APIs, errors and defin
       "Image",
       "List",
       "Overlay",
+      "Pressable",
       "ProgressBar",
       "ProgressRing",
       "Slider",

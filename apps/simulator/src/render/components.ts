@@ -195,6 +195,30 @@ export const components: Record<ComponentType, Entry> = {
       (el as HTMLButtonElement).disabled = !node.handlers?.onPress;
     },
   },
+  Pressable: {
+    // A container that presses (§10.5): the innermost control under the pointer, or the one focused, takes the press.
+    create(ctx) {
+      const el = ctx.document.createElement("div");
+      el.setAttribute("role", "button");
+      // Its children are laid out as in a `Stack` with the defaults: a column, at the start.
+      Object.assign(el.style, { display: "flex", flexDirection: "column", alignItems: "flex-start" });
+      const press = () => el.hasAttribute("aria-disabled") || ctx.emit(el, "onPress", null);
+      el.addEventListener("click", (event) => {
+        if ((event.target as Element).closest('button, input, label, [data-type="Pressable"]') === el) press();
+      });
+      el.addEventListener("keydown", (event) => {
+        if (event.target !== el || (event.key !== " " && event.key !== "Enter")) return;
+        event.preventDefault();
+        press();
+      });
+      return el;
+    },
+    update(el, node) {
+      const enabled = node.handlers?.onPress !== undefined && !props<"Pressable">(node).disabled;
+      attribute(el, "aria-disabled", enabled ? undefined : "true");
+      attribute(el, "tabindex", enabled ? "0" : undefined);
+    },
+  },
   Toggle: {
     create(ctx) {
       const label = ctx.document.createElement("label");

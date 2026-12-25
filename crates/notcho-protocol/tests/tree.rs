@@ -404,7 +404,7 @@ fn the_tree_text_is_limited_to_256_kb() {
 
 #[test]
 fn only_containers_take_children() {
-    for kind in ["Stack", "Overlay", "List"] {
+    for kind in ["Stack", "Overlay", "List", "Pressable"] {
         let node = root(&json!({ "type": kind, "children": [text("a")] }));
         assert_eq!(node.children.len(), 1, "{kind}");
     }
@@ -525,4 +525,51 @@ fn an_out_of_range_box_style_value_rejects_the_frame() {
     ] {
         assert!(validate(Slot::Expanded, text, Mode::Dev).is_err(), "{text}");
     }
+}
+
+// ---- Pressable (T-1110c) ------------------------------------------------------------------------
+
+fn pressable(handler: &str, children: Vec<Value>) -> Value {
+    json!({ "type": "Pressable", "handlers": { "onPress": handler }, "children": children })
+}
+
+#[test]
+fn a_pressable_holds_any_children_with_or_without_any() {
+    let button =
+        json!({ "type": "Button", "props": { "label": "Go" }, "handlers": { "onPress": "h3" } });
+    let tree = pressable("h1", vec![pressable("h2", vec![text("inner")]), button]);
+    let v = ok(Slot::Expanded, &tree);
+    assert!(v.warnings.is_empty(), "{:?}", v.warnings);
+    let node = v.root.expect("a root");
+    assert_eq!(node.handlers["onPress"].as_str(), "h1");
+    assert_eq!(node.children[0].handlers["onPress"].as_str(), "h2");
+    assert_eq!(node.children[1].handlers["onPress"].as_str(), "h3");
+    assert!(root(&pressable("h1", vec![])).children.is_empty());
+    assert!(root(&json!({ "type": "Pressable" })).handlers.is_empty());
+}
+
+#[test]
+fn a_pressable_in_a_compact_slot_rejects_the_frame() {
+    for slot in [Slot::CompactLeading, Slot::CompactTrailing] {
+        let e = err(
+            slot,
+            &stack(vec![pressable("h1", vec![text("a")])]),
+            Mode::Dev,
+        );
+        assert_eq!(e.path, format!("{} > Stack[0] > Pressable[0]", slot.name()));
+    }
+}
+
+#[test]
+fn a_core_older_than_pressable_drops_it_with_a_warning() {
+    // Such a core knows no `Pressable`: it reads one as any component it doesn't know (§10.2), so
+    // the node goes with its children and the plugin falls back on `supports` (§21).
+    let tree = stack(vec![text("before"), pressable("h1", vec![text("inside")])]);
+    let older = tree.to_string().replace("\"Pressable\"", "\"Unknown\"");
+    let v = validate(Slot::Expanded, &older, Mode::Dev).expect("valid");
+    assert_eq!(v.root.expect("a root").children.len(), 1);
+    assert_eq!(
+        v.warnings,
+        ["expanded > Stack[0] > Unknown[1]: unknown component `Unknown` dropped"]
+    );
 }

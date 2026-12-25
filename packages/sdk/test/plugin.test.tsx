@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import pkg from "../package.json" with { type: "json" };
-import { Button, Text } from "../src/components.ts";
+import { Button, Pressable, Text } from "../src/components.ts";
 import { useEffect } from "../src/hooks.ts";
 import { persistedStore } from "../src/persisted.ts";
 import { createPlugin, type PluginDefinition, SDK_VERSION } from "../src/plugin.ts";
@@ -29,6 +29,28 @@ describe("onLoad", () => {
     });
     expect(ctx.supports("haptics")).toBe(true);
     expect(ctx.supports("hologram")).toBe(false);
+  });
+
+  it("lets a plugin fall back to a Button where the core doesn't support Pressable (§21)", async () => {
+    const draws = async (features: string[]) => {
+      let pressable = false;
+      const host = Object.assign(fakeHost(), { features });
+      const expanded = () =>
+        pressable ? (
+          <Pressable accessibilityLabel="Go" onPress={() => {}}>
+            <Text value="Go" />
+          </Pressable>
+        ) : (
+          <Button label="Go" onPress={() => {}} />
+        );
+      const onLoad = (ctx: { supports(feature: string): boolean }) => {
+        pressable = ctx.supports("component.Pressable");
+      };
+      await createPlugin({ expanded, onLoad }, fakeTimers().timers).onLoad(host);
+      return (host.frames[0]?.slots.expanded as { type: string } | undefined)?.type;
+    };
+    expect(await draws(["component.Pressable"])).toBe("Pressable");
+    expect(await draws([])).toBe("Button");
   });
 
   it("then sends one frame with every slot the definition has, after onLoad's state", async () => {

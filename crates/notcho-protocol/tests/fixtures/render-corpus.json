@@ -894,5 +894,133 @@
       },
       "rightToLeft": true
     }
+  },
+  {
+    "name": "pressable-chips",
+    "slot": "expanded",
+    "tree": {
+      "type": "Stack",
+      "props": {
+        "direction": "row",
+        "spacing": 8,
+        "align": "center"
+      },
+      "children": [
+        {
+          "type": "Pressable",
+          "key": "focus",
+          "props": {
+            "accessibilityLabel": "Focus"
+          },
+          "handlers": {
+            "onPress": "h1"
+          },
+          "children": [
+            {
+              "type": "Stack",
+              "props": {
+                "padding": 6,
+                "background": "#2C2C2E",
+                "radius": 100
+              },
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "value": "Focus",
+                    "style": "subheadline"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "Pressable",
+          "key": "off",
+          "props": {
+            "disabled": true
+          },
+          "handlers": {
+            "onPress": "h2"
+          },
+          "children": [
+            {
+              "type": "Stack",
+              "props": {
+                "padding": 6,
+                "background": "#2C2C2E",
+                "radius": 100,
+                "opacity": 0.5
+              },
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "value": "Off",
+                    "style": "subheadline"
+                  }
+                }
+              ]
+            }
+          ]
+        },
+        {
+          "type": "Pressable",
+          "key": "row",
+          "props": {},
+          "handlers": {
+            "onPress": "h3"
+          },
+          "children": [
+            {
+              "type": "Stack",
+              "props": {
+                "direction": "row",
+                "spacing": 6,
+                "align": "center"
+              },
+              "children": [
+                {
+                  "type": "Pressable",
+                  "props": {
+                    "accessibilityLabel": "Play"
+                  },
+                  "handlers": {
+                    "onPress": "h4"
+                  },
+                  "children": [
+                    {
+                      "type": "Icon",
+                      "props": {
+                        "name": "play"
+                      }
+                    }
+                  ]
+                },
+                {
+                  "type": "Button",
+                  "props": {
+                    "label": "Go"
+                  },
+                  "handlers": {
+                    "onPress": "h5"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    },
+    "expect": {
+      "structure": "Stack(Pressable(Stack(Text)),Pressable(Stack(Text)),Pressable(Stack(Pressable(Icon),Button)))",
+      "stack": {
+        "direction": "row",
+        "spacing": 8,
+        "align": "center",
+        "justify": "start"
+      }
+    }
   }
 ]

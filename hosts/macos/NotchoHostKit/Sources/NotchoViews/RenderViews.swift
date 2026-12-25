@@ -149,6 +149,7 @@ public struct NodeView: View {
         case .progressBar(let bar): ProgressBarView(bar: bar)
         case .progressRing(let ring): ProgressRingView(ring: ring)
         case .list: ListView(rows: node.children)
+        case .pressable: PressableView(node: node)
         }
     }
 }
@@ -268,6 +269,53 @@ private struct ButtonView: View {
         case .secondary, .destructive: base.buttonStyle(.bordered)
         case .plain: base.buttonStyle(.plain)
         }
+    }
+}
+
+/// A `Pressable` (spec §10.5): its children as a button's label, laid out as a default `Stack`, highlighted while hovered or
+/// pressed. The innermost control takes a click (SwiftUI hit-tests the deepest button), and Space
+/// or Return press it only while it has the focus itself, not a control inside.
+private struct PressableView: View {
+    let node: RenderNode
+    @Environment(\.revision) private var revision
+    @Environment(\.controls) private var controls
+    @Environment(\.nodePath) private var path
+    @Environment(\.focus) private var focus
+
+    var body: some View {
+        SwiftUI.Button(action: press) {
+            // Its children are laid out as in a `Stack` with the defaults: a column, at the start.
+            StackView(stack: Component.Stack(), children: node.children)
+        }
+        .buttonStyle(Highlighted())
+        .modifier(Labelled(node: node))
+        .onKeyPress(keys: [.space, .return]) { _ in
+            guard focus?.wrappedValue == path else { return .ignored }
+            press()
+            return .handled
+        }
+    }
+
+    private func press() {
+        if let event = node.press(revision: revision) { controls.events.send(event) }
+    }
+}
+
+/// `Component.Pressable.highlight` over the whole box, so a press anywhere in it counts.
+private struct Highlighted: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View { HighlightedLabel(configuration: configuration) }
+}
+
+private struct HighlightedLabel: View {
+    let configuration: ButtonStyleConfiguration
+    @State private var hovered = false
+    @Environment(\.isEnabled) private var enabled
+
+    var body: some View {
+        configuration.label
+            .contentShape(Rectangle())
+            .opacity(Component.Pressable.highlight(hovered: hovered, pressed: configuration.isPressed, enabled: enabled))
+            .onHover { hovered = $0 }
     }
 }
 

@@ -9,6 +9,7 @@ import {
   Image,
   List,
   Overlay,
+  Pressable,
   ProgressBar,
   ProgressRing,
   Slider,
@@ -47,13 +48,20 @@ describe("component props are typed from the generated protocol types", () => {
         <ProgressRing value={0.5} size={20} lineWidth={3} color="red" />
         <TextField value="" placeholder="Name" onChange={(s: string) => s} onSubmit={(s: string) => s} />
         <List>{[<Text key="a" value="a" />]}</List>
+        <Pressable onPress={() => {}} disabled={false} accessibilityLabel="Row">
+          <Pressable onPress={() => {}}>
+            <Text value="inner" />
+          </Pressable>
+          <Button label="Go" onPress={() => {}} />
+        </Pressable>
+        <Pressable />
       </Stack>
     );
   });
 
   it("names each component by its wire type", () => {
     expect(Object.entries(components).filter(([name, tag]) => name !== tag)).toEqual([]);
-    expect(Object.keys(components)).toHaveLength(15);
+    expect(Object.keys(components)).toHaveLength(16);
   });
 
   it("reuses the generated prop types", () => {
@@ -122,6 +130,10 @@ describe("component props are typed from the generated protocol types", () => {
     void (<Button accessibilityLabel="a" />);
     // @ts-expect-error onPress takes no value
     void (<Button label="a" onPress={(n: number) => n} />);
+    // @ts-expect-error a Pressable's onPress takes no value either
+    void (<Pressable onPress={(n: number) => n} />);
+    // @ts-expect-error disabled is true or false
+    void (<Pressable disabled="yes" />);
     // @ts-expect-error Toggle needs a label
     void (<Toggle value />);
     // @ts-expect-error Toggle.onChange gets a boolean

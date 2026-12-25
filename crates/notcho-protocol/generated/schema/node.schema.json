@@ -264,6 +264,22 @@
         "type",
         "props"
       ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "props": {
+          "$ref": "#/$defs/PressableProps"
+        },
+        "type": {
+          "type": "string",
+          "const": "Pressable"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ]
     }
   ],
   "required": [
@@ -978,6 +994,79 @@
       "type": "object",
       "properties": {
         "accessibilityHidden": {
+          "type": "boolean",
+          "default": false
+        },
+        "grow": {
+          "description": "This component's share of a `Stack`'s free space; no effect elsewhere.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "maxWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "opacity": {
+          "description": "0 (transparent) to 1 (opaque, the default), for the component and what it holds.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "padding": {
+          "description": "Space between the edges and the content, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "width": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      }
+    },
+    "PressableProps": {
+      "description": "An interactive container (§10.5): its children are what it looks like, and the host adds only\na hover and press highlight.",
+      "type": "object",
+      "properties": {
+        "accessibilityHidden": {
+          "type": "boolean",
+          "default": false
+        },
+        "accessibilityLabel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "disabled": {
+          "description": "Draws it as it is but sends no `onPress`, and tells VoiceOver it is dimmed.",
           "type": "boolean",
           "default": false
         },

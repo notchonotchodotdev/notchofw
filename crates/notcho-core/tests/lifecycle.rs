@@ -1215,6 +1215,27 @@ fn a_ui_event_goes_to_the_plugin_whose_frame_had_its_handler_as_a_user_gesture()
 }
 
 #[test]
+fn a_pressable_inside_a_stack_presses_as_a_user_gesture_like_a_button() {
+    let mut rig = Rig::new([]);
+    rig.run(PLUGIN);
+    let pressable = json!({ "type": "Pressable", "handlers": { "onPress": "1.1" },
+        "children": [{ "type": "Text", "props": { "value": "Focus" } }] });
+    rig.render(
+        1,
+        json!({ "expanded": { "type": "Stack", "children": [pressable] } }),
+    );
+    rig.permissions
+        .set_grants(PLUGIN, vec![Permission::OpenUrl]);
+    assert!(!rig.has_gesture(PLUGIN));
+    let got = rig.click(1, "1.1");
+    assert_eq!(
+        got,
+        Some(json!({ "revision": 1, "handler": "1.1", "value": null }))
+    );
+    assert!(rig.has_gesture(PLUGIN), "the 1 s gesture window (§10.3)");
+}
+
+#[test]
 fn an_unknown_handler_is_debug_logged_and_dropped() {
     let mut rig = Rig::new([]);
     rig.run(PLUGIN);

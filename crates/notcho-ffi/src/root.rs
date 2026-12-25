@@ -22,7 +22,7 @@ use notcho_core::registry::Registry;
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::services::settings::SettingsService;
 use notcho_core::settings::FileSettingsRepo;
-use notcho_protocol::bridge::Platform;
+use notcho_protocol::bridge::{FEATURES, Platform};
 use notcho_protocol::event::RequestId;
 use notcho_protocol::geometry::DisplayInfo;
 use notcho_protocol::state::PublicState;
@@ -133,7 +133,7 @@ fn driver(
         .with_generations(generations.clone());
         let context = HostContext {
             platform: Platform::Macos,
-            features: Vec::new(),
+            features: FEATURES.iter().map(ToString::to_string).collect(),
             state: PublicState::Compact,
             display: setup.display.clone(),
         };

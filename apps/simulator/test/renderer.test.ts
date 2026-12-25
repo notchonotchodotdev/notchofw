@@ -668,3 +668,88 @@ describe("Renderer: DateText", () => {
     expect(timers.fire()).toEqual([]);
   });
 });
+
+describe("Renderer: Pressable (§10.5)", () => {
+  const pressable = (onPress: string | undefined, children: Node[], extra: Record<string, unknown> = {}): Node =>
+    ({ type: "Pressable", props: extra, ...(onPress ? { handlers: { onPress } } : {}), children }) as Node;
+  const goButton: Node = { type: "Button", props: { label: "Go" }, handlers: { onPress: "1.5" } } as Node;
+
+  it("draws its children as a focusable button that presses with no value", () => {
+    const { one, draw, fire, events } = setup();
+    draw(pressable("1.1", [text("Focus")], { accessibilityLabel: "Focus mode" }), 3);
+    const el = one('[data-type="Pressable"]');
+    expect([el.getAttribute("role"), el.getAttribute("tabindex"), el.getAttribute("aria-label")]).toEqual(["button", "0", "Focus mode"]);
+    expect(el.hasAttribute("aria-disabled")).toBe(false);
+    expect([el.style.display, el.style.flexDirection, el.style.alignItems]).toEqual(["flex", "column", "flex-start"]);
+    fire(one('[data-type="Text"]'), "click");
+    expect(events()).toEqual([["1.1", null, 3]]);
+  });
+
+  it("an empty one is still drawn and presses", () => {
+    const { one, draw, fire, events } = setup();
+    draw(pressable("1.1", []));
+    fire(one('[data-type="Pressable"]'), "click");
+    expect(events()).toEqual([["1.1", null, 1]]);
+  });
+
+  it("nested: the inner one wins and the outer isn't fired", () => {
+    const { one, draw, fire, events } = setup();
+    draw(pressable("1.1", [text("outer"), pressable("1.2", [text("inner")])]));
+    fire(one('[data-type="Pressable"] [data-type="Pressable"] [data-type="Text"]'), "click");
+    expect(events()).toEqual([["1.2", null, 1]]);
+    fire(one('[data-type="Text"]'), "click");
+    expect(events()).toEqual([
+      ["1.2", null, 1],
+      ["1.1", null, 1],
+    ]);
+  });
+
+  it("a Button inside wins, by pointer and by keyboard", () => {
+    const { one, draw, fire, events } = setup();
+    draw(pressable("1.1", [goButton]));
+    const button = one("button");
+    fire(button, "click");
+    fire(button, "keydown", { key: "Enter" });
+    fire(button, "keydown", { key: " " });
+    expect(events()).toEqual([["1.5", null, 1]]);
+  });
+
+  it("controls inside it keep their own input", () => {
+    const { one, draw, fire, events } = setup();
+    draw(pressable("1.1", [toggle(false), field("")]));
+    fire(one('input[type="checkbox"]'), "click");
+    fire(one("label"), "click");
+    fire(one('input[type="text"]'), "click");
+    expect(events().filter(([handler]) => handler === "1.1")).toEqual([]);
+  });
+
+  it("Space and Return press it while it has focus, and Space doesn't scroll the panel", () => {
+    const { window, one, draw, fire, events } = setup();
+    draw(pressable("1.1", [text("Focus")]));
+    const el = one('[data-type="Pressable"]');
+    fire(el, "keydown", { key: "Enter" });
+    expect(events()).toEqual([["1.1", null, 1]]);
+    const space = new window.KeyboardEvent("keydown", { key: " ", bubbles: true, cancelable: true });
+    el.dispatchEvent(space as unknown as Event);
+    expect(space.defaultPrevented).toBe(true);
+    expect(events()).toHaveLength(2);
+    fire(el, "keydown", { key: "a" });
+    expect(events()).toHaveLength(2);
+  });
+
+  it("disabled, or without onPress, sends nothing, leaves the Tab order and is announced as dimmed", () => {
+    const { one, draw, fire, events } = setup();
+    draw(pressable("1.1", [text("Off")], { disabled: true }));
+    const el = one('[data-type="Pressable"]');
+    expect([el.getAttribute("aria-disabled"), el.hasAttribute("tabindex")]).toEqual(["true", false]);
+    fire(el, "click");
+    fire(el, "keydown", { key: " " });
+    fire(el, "keydown", { key: "Enter" });
+    draw(pressable(undefined, [text("Off")]));
+    expect(el.getAttribute("aria-disabled")).toBe("true");
+    fire(el, "click");
+    expect(events()).toEqual([]);
+    draw(pressable("1.1", [text("On")]));
+    expect([el.hasAttribute("aria-disabled"), el.getAttribute("tabindex")]).toEqual([false, "0"]);
+  });
+});

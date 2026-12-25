@@ -98,7 +98,7 @@ export const describe = (node: Node) => {
   return typeof name === "string" ? `${node.type} "${name}"` : node.type;
 };
 
-/** The event that fires `handler` on `element`; refuses an element that isn't visible in `state`, or lacks the handler. */
+/** The event that fires `handler` on `element`; refuses an element that isn't visible in `state`, lacks the handler or is disabled. */
 export function uiEvent(element: Element, handler: string, value: UiValue, state: NotchState["type"]): UiEvent {
   if (!VISIBLE[state].includes(element.slot)) {
     const hint = element.slot === "expanded" ? "Call expand() first." : "Call collapse() first.";
@@ -106,6 +106,7 @@ export function uiEvent(element: Element, handler: string, value: UiValue, state
   }
   const id: HandlerId | undefined = element.node.handlers?.[handler];
   if (id === undefined) throw new Error(`${describe(element.node)} has no ${handler} handler, so it is disabled.`);
+  if (props(element.node).disabled === true) throw new Error(`${describe(element.node)} is disabled.`);
   return { revision: element.revision, handler: id, value };
 }
 

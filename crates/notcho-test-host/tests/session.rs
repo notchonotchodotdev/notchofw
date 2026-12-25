@@ -277,12 +277,12 @@ fn a_load_streams_the_first_frame_then_answers() {
 
 #[test]
 fn a_plugin_gets_the_test_platform_and_its_identity() {
-    let bundle = r#"export default { onLoad(host) { console.log(`${host.platform} ${host.plugin.id} ${host.plugin.version} ${host.state} ${host.storage}`); } };"#;
+    let bundle = r#"export default { onLoad(host) { console.log(`${host.platform} ${host.plugin.id} ${host.plugin.version} ${host.state} ${host.storage} ${host.features}`); } };"#;
     let ran = run(&[load("a", "dev.notcho.who", bundle)]);
     let log = ran.of("plugin.log");
     assert_eq!(
         log[0]["payload"],
-        json!({ "plugin": "dev.notcho.who", "level": "info", "message": "test dev.notcho.who 1.2.3 compact null" })
+        json!({ "plugin": "dev.notcho.who", "level": "info", "message": "test dev.notcho.who 1.2.3 compact null component.Pressable" })
     );
 }
 

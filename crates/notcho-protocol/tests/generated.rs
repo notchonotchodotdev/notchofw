@@ -193,7 +193,7 @@ fn every_component_has_the_layout_props_in_typescript() {
         .collect();
     assert_eq!(
         props.len(),
-        14,
+        15,
         "one props type per component, `PlainProps` shared"
     );
     for decl in props {

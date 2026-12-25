@@ -33,6 +33,10 @@ pub enum Platform {
     Test,
 }
 
+/// What this core's `PluginContext.supports` reports (§21): each addition a plugin checks for
+/// before it uses it, so it can fall back on an older core.
+pub const FEATURES: &[&str] = &["component.Pressable"];
+
 /// The core's load info: the first argument of the bundle's `onLoad`, to which the bridge adds
 /// `render` and `call` (spec §11.2, §13.2).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]

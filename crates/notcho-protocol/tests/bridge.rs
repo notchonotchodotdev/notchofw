@@ -2,10 +2,11 @@
 //! and the permission each host API needs.
 
 use notcho_protocol::bridge::{
-    BRIDGE_ABI, CompactSize, ExpandOptions, ExpandedSize, FetchArgs, FetchReply, HostApi, HostCall,
-    HostError, HostErrorName, HostOutcome, HostReply, LoadInfo, NotchAppearance, Platform,
-    SizePreset, StorageEntry,
+    BRIDGE_ABI, CompactSize, ExpandOptions, ExpandedSize, FEATURES, FetchArgs, FetchReply, HostApi,
+    HostCall, HostError, HostErrorName, HostOutcome, HostReply, LoadInfo, NotchAppearance,
+    Platform, SizePreset, StorageEntry,
 };
+use notcho_protocol::component::Component;
 use notcho_protocol::event::RequestId;
 use notcho_protocol::permission::Permission;
 use notcho_protocol::state::PublicState;
@@ -33,6 +34,17 @@ fn load_info() -> Value {
 }
 
 // ---- Load info ----------------------------------------------------------------------------------
+
+#[test]
+fn the_core_supports_each_component_added_since_the_first_release() {
+    // A plugin asks `ctx.supports("component.Pressable")` before it draws one, and falls back
+    // on an older core that doesn't know it (§21).
+    assert_eq!(FEATURES, ["component.Pressable"]);
+    for feature in FEATURES {
+        let name = feature.strip_prefix("component.").expect("a component");
+        assert!(Component::NAMES.contains(&name), "{feature}");
+    }
+}
 
 #[test]
 fn load_info_round_trips_in_camel_case() {

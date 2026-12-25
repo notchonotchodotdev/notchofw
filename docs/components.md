@@ -1,6 +1,6 @@
 # Components
 
-A plugin draws with 15 built-in components. Import them from `@notcho/sdk` and use them in JSX. The host draws each one with native controls. The design is in the [specification](../spec.md), §10.4–§10.6.
+A plugin draws with 16 built-in components. Import them from `@notcho/sdk` and use them in JSX. The host draws each one with native controls. The design is in the [specification](../spec.md), §10.4–§10.6.
 
 Every prop is optional unless it says **required**. Defaults are listed. Units are points.
 
@@ -11,7 +11,7 @@ The notch has three slots: `compact.leading` and `compact.trailing` beside the n
 | Component                                                                                        | Slots    |
 | ------------------------------------------------------------------------------------------------ | -------- |
 | `Stack`, `Overlay`, `Spacer`, `Text`, `DateText`, `Icon`, `Image`, `ProgressBar`, `ProgressRing` | all      |
-| `Divider`, `Button`, `Toggle`, `Slider`, `TextField`, `List`                                     | expanded |
+| `Divider`, `Button`, `Toggle`, `Slider`, `TextField`, `List`, `Pressable`                        | expanded |
 
 A component in the wrong slot rejects the frame. The compact slots are at most the notch's height; anything taller is clipped.
 
@@ -26,9 +26,9 @@ A component in the wrong slot rejects the frame. The compact slots are at most t
 | `opacity`              | 0–1, default `1`. Fades the component and everything inside it.                      |
 | `accessibilityHidden`  | `true` hides it from VoiceOver.                                                      |
 
-Interactive components (`Button`, `Toggle`, `Slider`, `TextField`) also take `accessibilityLabel`.
+Interactive components (`Button`, `Toggle`, `Slider`, `TextField`, `Pressable`) also take `accessibilityLabel`.
 
-Only `Stack`, `Overlay` and `List` take children. There is no absolute positioning.
+Only `Stack`, `Overlay`, `List` and `Pressable` take children. There is no absolute positioning.
 
 ## Colours
 
@@ -280,6 +280,46 @@ export const Player = ({ playing, toggle }: { playing: boolean; toggle: () => vo
     <Button label="Skip" variant="plain" onPress={() => {}} />
   </Stack>
 );
+```
+
+### `Pressable`
+
+A container you can press, for a control `Button` can't draw: a chip, a segment, a list row. Its children are its whole look, laid out as in a `Stack` with the defaults (a column, at the start); notcho adds only a highlight while it is hovered or pressed.
+
+| Prop                 | Values                             | Default |
+| -------------------- | ---------------------------------- | ------- |
+| `disabled`           | `true`, `false`                    | `false` |
+| `onPress`            | `() => void`                       |         |
+| `accessibilityLabel` | what VoiceOver reads for the whole |         |
+
+- A click anywhere in it presses it. The innermost control wins: in a `Pressable` inside a `Pressable` only the inner one fires, and a `Button`, `Toggle`, `Slider` or `TextField` inside keeps its own input.
+- It is in the Tab order, and Space or Return presses it while it has focus.
+- Disabled, or without `onPress`, it sends nothing and VoiceOver reads it as dimmed, but it looks the same: dim it yourself with `opacity`.
+- It takes no box style. Put a `Stack` inside for a background, a radius or a border.
+- notcho before `Pressable` drops it, and everything in it, with a warning. Check `ctx.supports("component.Pressable")` in `onLoad` and draw a `Button` there instead.
+
+```tsx
+import { definePlugin, Button, Pressable, Stack, Text } from "@notcho/sdk";
+
+let pressable = true;
+
+const Chip = ({ label, onPress }: { label: string; onPress: () => void }) =>
+  pressable ? (
+    <Pressable accessibilityLabel={label} onPress={onPress}>
+      <Stack padding={6} background="#2C2C2E" radius={100}>
+        <Text style="subheadline">{label}</Text>
+      </Stack>
+    </Pressable>
+  ) : (
+    <Button label={label} onPress={onPress} />
+  );
+
+export default definePlugin({
+  onLoad(ctx) {
+    pressable = ctx.supports("component.Pressable");
+  },
+  expanded: () => <Chip label="Focus" onPress={() => {}} />,
+});
 ```
 
 ### `Toggle`

@@ -40,6 +40,7 @@ fn every_component_parses_with_only_its_required_props() {
         ("ProgressRing", json!({ "value": 0.25 })),
         ("TextField", json!({ "value": "" })),
         ("List", json!({})),
+        ("Pressable", json!({})),
     ];
     assert_eq!(
         cases.len(),
@@ -586,6 +587,7 @@ fn handlers_live_on_the_node_and_only_interactive_components_take_them() {
         ("Toggle", &["onChange"][..]),
         ("Slider", &["onChange", "onCommit"][..]),
         ("TextField", &["onChange", "onSubmit"][..]),
+        ("Pressable", &["onPress"][..]),
     ];
     for name in Component::NAMES {
         let want = expected
@@ -604,7 +606,15 @@ fn handlers_live_on_the_node_and_only_interactive_components_take_them() {
 
 #[test]
 fn expanded_only_components() {
-    let expanded_only = ["Divider", "Button", "Toggle", "Slider", "TextField", "List"];
+    let expanded_only = [
+        "Divider",
+        "Button",
+        "Toggle",
+        "Slider",
+        "TextField",
+        "List",
+        "Pressable",
+    ];
     for name in Component::NAMES {
         assert_eq!(
             Component::is_expanded_only(name),
@@ -622,6 +632,7 @@ fn accessibility_label_only_on_interactive_components() {
         ("Toggle", json!({ "value": true, "label": "x" })),
         ("Slider", json!({ "value": 0, "min": 0, "max": 1 })),
         ("TextField", json!({ "value": "" })),
+        ("Pressable", json!({})),
     ] {
         let mut p = props;
         p["accessibilityLabel"] = json!("label");
@@ -676,6 +687,10 @@ fn components_round_trip_through_json() {
         ("ProgressRing", json!({ "value": 0.5 })),
         ("TextField", json!({ "value": "", "placeholder": "p" })),
         ("List", json!({ "accessibilityHidden": true })),
+        (
+            "Pressable",
+            json!({ "disabled": true, "accessibilityLabel": "Focus" }),
+        ),
     ];
     assert!(
         cases
@@ -739,12 +754,12 @@ fn an_error_with_a_prop_shows_it_after_the_component() {
 }
 
 #[test]
-fn only_stack_overlay_and_list_take_children() {
+fn only_stack_overlay_list_and_pressable_take_children() {
     let containers: Vec<_> = Component::NAMES
         .iter()
         .filter(|n| Component::takes_children(n))
         .collect();
-    assert_eq!(containers, [&"Stack", &"Overlay", &"List"]);
+    assert_eq!(containers, [&"Stack", &"Overlay", &"List", &"Pressable"]);
     assert!(!Component::takes_children("Chart"));
 }
 
@@ -1282,6 +1297,7 @@ fn every_component() -> Vec<(&'static str, Value)> {
         ("ProgressRing", json!({ "value": 0.25 })),
         ("TextField", json!({ "value": "" })),
         ("List", json!({})),
+        ("Pressable", json!({})),
     ]
 }
 
@@ -1421,4 +1437,33 @@ fn box_style_props_on_a_leaf_are_unknown_and_dropped() {
         parsed.unknown_props,
         ["background", "borderWidth", "radius"]
     );
+}
+
+// ---- Pressable (T-1110c) ------------------------------------------------------------------------
+
+#[test]
+fn pressable_is_enabled_unless_disabled_and_takes_a_label() {
+    let Component::Pressable(p) = parse("Pressable", json!({})) else {
+        unreachable!()
+    };
+    assert_eq!((p.disabled, p.accessibility_label), (false, None));
+    let Component::Pressable(p) = parse(
+        "Pressable",
+        json!({ "disabled": true, "accessibilityLabel": "Focus" }),
+    ) else {
+        unreachable!()
+    };
+    assert_eq!(
+        (p.disabled, p.accessibility_label.as_deref()),
+        (true, Some("Focus"))
+    );
+    rejects("Pressable", json!({ "disabled": "yes" }));
+}
+
+#[test]
+fn pressable_draws_no_box_style_of_its_own() {
+    // Its look is its children's: a Stack inside carries the box style (§10.5).
+    let parsed =
+        Component::parse("Pressable", json!({ "background": "red", "radius": 4 })).unwrap();
+    assert_eq!(parsed.unknown_props, ["background", "radius"]);
 }

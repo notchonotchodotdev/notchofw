@@ -133,7 +133,7 @@ private func structure(_ node: RenderNode) -> String {
 }
 
 @Test func everyCorpusTreeParses() throws {
-    #expect(corpus.count == 20)
+    #expect(corpus.count == 21)
     for name in corpus.keys {
         _ = try node(name)
     }

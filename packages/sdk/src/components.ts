@@ -7,6 +7,7 @@ import type {
   ImageProps,
   OverlayProps,
   PlainProps,
+  PressableProps,
   ProgressBarProps,
   ProgressRingProps,
   SliderProps,
@@ -49,6 +50,7 @@ export interface ComponentPropsMap {
   ProgressRing: ProgressRingProps & Leaf;
   TextField: TextFieldProps & Leaf & { onChange?: (value: string) => void; onSubmit?: (value: string) => void };
   List: PlainProps & Container;
+  Pressable: PressableProps & Container & { onPress?: () => void };
 }
 
 /** The JSX props of the built-in component `T`. */
@@ -70,3 +72,4 @@ export const ProgressBar = "ProgressBar";
 export const ProgressRing = "ProgressRing";
 export const TextField = "TextField";
 export const List = "List";
+export const Pressable = "Pressable";
