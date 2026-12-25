@@ -12,7 +12,8 @@ import { createNodePorts } from "../src/node-ports.ts";
 // into the repository. Real `bun install`s, so Biome and TypeScript come from the registry or bun's cache.
 const repo = fileURLToPath(new URL("../../..", import.meta.url));
 const work = mkdtempSync(join(tmpdir(), "notcho outside "));
-afterAll(() => rmSync(work, { recursive: true, force: true }));
+// Windows keeps a folder busy a moment after the processes in it exit.
+afterAll(() => rmSync(work, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }));
 
 beforeAll(() => {
   const built = spawnSync("cargo", ["build", "--quiet", "-p", "notcho-test-host", "-p", "notcho-dev-host"], {
@@ -75,7 +76,11 @@ async function simulatorPage(project: string): Promise<string> {
     });
     return await (await fetch(url)).text();
   } finally {
-    dev.kill();
+    const exited = dev.exitCode === null ? new Promise((resolve) => dev.once("exit", resolve)) : undefined;
+    // `bun run` starts `notcho`, which starts the dev host: on Windows killing bun leaves them holding the folder.
+    if (process.platform === "win32") spawnSync("taskkill", ["/pid", String(dev.pid), "/T", "/F"]);
+    else dev.kill();
+    await exited;
   }
 }
 
