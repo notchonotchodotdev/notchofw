@@ -15,10 +15,12 @@ private let external = Screen(
 
 /// A state frame as the core writes it; `frame` is in the core's top-left global space.
 private func state(
-    _ display: String, _ type: String = "idle", seq: UInt64 = 1, frame: CGRect, visible: String = #"{"compact":null,"page":null}"#
+    _ display: String, _ type: String = "idle", seq: UInt64 = 1, frame: CGRect, visible: String = #"{"compact":null,"page":null}"#,
+    openedBy: String? = nil
 ) -> Frame {
+    let value = openedBy.map { #","value":{"openedBy":"\#($0)","focused":false}"# } ?? ""
     let json = """
-        {"seq":\(seq),"state":{"type":"\(type)"},"display":"\(display)",\
+        {"seq":\(seq),"state":{"type":"\(type)"\(value)},"display":"\(display)",\
         "frame":{"x":\(frame.minX),"y":\(frame.minY),"width":\(frame.width),"height":\(frame.height)},\
         "animation":{"type":"none"},\
         "appearance":{"cornerRadius":{"compact":{"top":6,"bottom":14},"expanded":{"top":8,"bottom":32}}},\
@@ -53,6 +55,11 @@ private final class FakeHost: PanelHosting {
     var fills: [(String, PanelContent)] = []
 
     func fill(display: String, content: PanelContent) { fills.append((display, content)) }
+
+    /// What VoiceOver was told, in order.
+    var announcements: [String] = []
+
+    func announce(_ text: String) { announcements.append(text) }
 }
 
 @MainActor
@@ -294,4 +301,48 @@ private func texts(_ content: PanelContent) -> [String?] {
     panels.present(state("B", seq: 1, frame: CGRect(x: 533, y: 0, width: 446, height: 32)))
     #expect(host.looks.last?.compactSlots.leading == CGRect(x: 12, y: 0, width: 108, height: 32))
     #expect(host.looks.last?.compactSlots.trailing == CGRect(x: 326, y: 0, width: 108, height: 32))
+}
+
+/// Each alert is announced to VoiceOver (spec §9.4 item 7, §19): what its page reads, once.
+@MainActor @Test func anAlertIsAnnouncedOnceWithWhatItsPageReads() {
+    let (panels, host, _) = panels()
+    let open = CGRect(x: 516, y: 0, width: 480, height: 200)
+    let alert = #"{"compact":null,"page":"a"}"#
+    panels.present(render("a", seq: 1, "\"expanded\":\(text("Break over"))"))
+    panels.present(state("B", "expanding", seq: 2, frame: open, visible: alert, openedBy: "alert"))
+    panels.present(state("E", "expanding", seq: 3, frame: open, visible: alert, openedBy: "alert"))
+    panels.present(state("B", "expanded", seq: 4, frame: open, visible: alert, openedBy: "alert"))
+    panels.present(render("a", seq: 5, "\"expanded\":\(text("Break over!"))"))
+    #expect(host.announcements == ["Break over"], "once, on every display, for as long as it shows")
+}
+
+/// The page mounts as the alert opens (spec §9.5), so its tree can come after the state frame.
+@MainActor @Test func anAlertWhosePageHasNotDrawnYetIsAnnouncedWhenItDoes() {
+    let (panels, host, _) = panels()
+    let open = CGRect(x: 516, y: 0, width: 480, height: 200)
+    panels.present(state("B", "expanding", seq: 1, frame: open, visible: #"{"compact":null,"page":"a"}"#, openedBy: "alert"))
+    panels.present(render("a", seq: 2, "\"compactLeading\":\(text("12m"))"))
+    panels.present(render("a", seq: 3, "\"expanded\":{\"type\":\"VStack\",\"props\":{},\"children\":[]}"))
+    #expect(host.announcements.isEmpty, "nothing to read yet")
+    panels.present(render("a", seq: 4, "\"expanded\":\(text("Done"))"))
+    #expect(host.announcements == ["Done"])
+}
+
+/// An alert queued while the user's panel was open is announced when it shows; hovering an alert
+/// makes it the user's panel, which isn't announced again; the next alert is.
+@MainActor @Test func onlyAlertsAreAnnouncedEachWhenItShows() {
+    let (panels, host, _) = panels()
+    let open = CGRect(x: 516, y: 0, width: 480, height: 200)
+    let rest = CGRect(x: 653, y: 0, width: 206, height: 32)
+    panels.present(render("a", seq: 1, "\"expanded\":\(text("A"))"))
+    panels.present(render("b", seq: 2, "\"expanded\":\(text("B"))"))
+    panels.present(state("B", "expanded", seq: 3, frame: open, visible: #"{"compact":null,"page":"a"}"#, openedBy: "user"))
+    #expect(host.announcements.isEmpty, "the user opened it")
+    panels.present(state("B", "collapsing", seq: 4, frame: rest))
+    panels.present(state("B", "expanding", seq: 5, frame: open, visible: #"{"compact":null,"page":"b"}"#, openedBy: "alert"))
+    panels.present(state("B", "expanded", seq: 6, frame: open, visible: #"{"compact":null,"page":"b"}"#, openedBy: "user"))
+    panels.present(state("B", "collapsing", seq: 7, frame: rest))
+    panels.present(state("B", "expanding", seq: 8, frame: open, visible: #"{"compact":null,"page":"b"}"#, openedBy: "alert"))
+    panels.present(state("B", "expanding", seq: 9, frame: open, visible: #"{"compact":null,"page":"a"}"#, openedBy: "alert"))
+    #expect(host.announcements == ["B", "B", "A"])
 }

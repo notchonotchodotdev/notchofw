@@ -20,6 +20,8 @@ public struct StateFrame: Sendable, Equatable {
     public var isOpen: Bool { phase == .expanding || phase == .expanded }
     /// Open with the keyboard: opened by the hotkey or a click (spec §15.2).
     public let focused: Bool
+    /// Opening or open for an alert (spec §9.4), not by the user.
+    public let alert: Bool
     /// The plugins whose trees the notch shows (spec §9.1): the compact owner's compact slots and
     /// the page's expanded slot, each `nil` for none.
     public let compactPlugin: String?
@@ -41,6 +43,7 @@ public struct StateFrame: Sendable, Equatable {
         display = wire.display
         phase = wire.state.type
         focused = wire.state.value?.focused ?? false
+        alert = wire.state.value?.openedBy == "alert"
         (compactPlugin, pagePlugin) = (wire.visible?.compact, wire.visible?.page)
         frame = CGRect(x: wire.frame.x, y: wire.frame.y, width: wire.frame.width, height: wire.frame.height)
         compact = look.cornerRadius.compact
@@ -71,7 +74,10 @@ public struct StateFrame: Sendable, Equatable {
 
     private struct Wire: Decodable {
         struct State: Decodable {
-            struct Opened: Decodable { let focused: Bool }
+            struct Opened: Decodable {
+                let focused: Bool
+                let openedBy: String?
+            }
             let type: Phase
             let value: Opened?
         }

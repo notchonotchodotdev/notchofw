@@ -1,4 +1,5 @@
 import CoreGraphics
+import Foundation
 
 /// The panels the notches are drawn in, one per display (spec §15.2): an AppKit adapter.
 @MainActor
@@ -9,6 +10,8 @@ public protocol PanelHosting: AnyObject {
     func hide(display: String)
     /// Draws `content` in `display`'s notch.
     func fill(display: String, content: PanelContent)
+    /// Tells VoiceOver `text` (spec §19); nothing when VoiceOver is off.
+    func announce(_ text: String)
 }
 
 /// The trees a notch draws (spec §9.5), each slot's `nil` when it shows none.
@@ -64,6 +67,8 @@ public final class NotchPanels {
     /// How many runs each plugin started after its first.
     private var runs: [String: Int] = [:]
     private var drawn: [String: PanelContent] = [:]
+    /// The plugin whose alert shows, and whether it was announced.
+    private var alert: (plugin: String, announced: Bool)?
 
     /// `shapeChanged` gets each display's shape as it is drawn, `nil` once hidden, for `Mouse`;
     /// `icons` maps the trees' icon names; `images` hears which images each render frame shows.
@@ -87,6 +92,7 @@ public final class NotchPanels {
             frames[state.display] = state
             place(state, on: screens())
             fill(state)
+            announceAlert()
         case .render:
             guard let render = RenderFrame(json: frame.json, icons: icons) else { return }
             if let last = revisions[render.plugin], render.revision <= last {
@@ -101,7 +107,22 @@ public final class NotchPanels {
                 images.shown(plugin: render.plugin, srcs: tree?.imageSources ?? [])
             }
             for display in frames.keys.sorted() { fill(frames[display]!) }
+            announceAlert()
         }
+    }
+
+    /// Announces an alert once, with what its page reads (spec §9.4 item 7, §19), as soon as the
+    /// page has drawn something to read: it mounts as the alert opens (§9.5). Hovered into a user
+    /// panel, it isn't announced again.
+    private func announceAlert() {
+        let plugin = frames.keys.sorted().lazy.compactMap { self.frames[$0] }.first(where: \.alert)?.pagePlugin
+        if plugin != alert?.plugin { alert = plugin.map { ($0, false) } }
+        guard let alert, !alert.announced,
+            let text = trees[alert.plugin]?[.expanded]?.spokenText(
+                TextFormatter(locale: .autoupdatingCurrent, timeZone: .autoupdatingCurrent), now: Date())
+        else { return }
+        self.alert?.announced = true
+        host.announce(text)
     }
 
     /// Draws the trees `state` names, when they changed.
