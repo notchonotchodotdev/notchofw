@@ -1768,5 +1768,54 @@
         "justify": "start"
       }
     }
+  },
+  {
+    "name": "box-max-width",
+    "slot": "expanded",
+    "tree": {
+      "type": "Stack",
+      "props": {
+        "maxWidth": 150,
+        "padding": 4,
+        "background": "#2C2C2E"
+      },
+      "children": [
+        {
+          "type": "Text",
+          "props": {
+            "value": "Short"
+          }
+        }
+      ]
+    },
+    "expect": {
+      "structure": "Stack(Text)",
+      "stack": {
+        "direction": "column",
+        "spacing": 0,
+        "align": "start",
+        "justify": "start"
+      },
+      "box": {
+        "padding": 4
+      },
+      "fits": [
+        {
+          "content": 50,
+          "offered": 320,
+          "width": 50
+        },
+        {
+          "content": 200,
+          "offered": 320,
+          "width": 150
+        },
+        {
+          "content": 200,
+          "offered": 100,
+          "width": 100
+        }
+      ]
+    }
   }
 ]

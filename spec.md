@@ -567,6 +567,7 @@ Every interactive component (`Button`, `Toggle`, `Slider`, `TextField`, `Pressab
 - `padding`, `width`, `height`, `minWidth`, `maxWidth`, `grow` on every component: numbers ≥ 0, all optional, and `minWidth` at most `maxWidth`. `grow` is the component's share of its `Stack`'s free space; elsewhere it has no effect. `Image` keeps its own rule that `width` and `height` are above 0.
 - `Spacer` fills free space. `Overlay` stacks children.
 - A `Stack` with room draws each child at its own size, as the simulator's flex box does, so a `Text` with `lines` truncates only when its box is narrower than its text. So does a row inside a box with a `minWidth` or `maxWidth`.
+- A box without a `width` is as wide as its content, no wider than it is offered, held between `minWidth` and `maxWidth`, as CSS's shrink-to-fit width: `maxWidth` caps it but never grows it to the offer. A `width` is held between them the same way. Where the two bounds disagree `minWidth` wins, as in CSS, though the core rejects such a tree.
 - Units are points. No absolute positioning.
 - `row` follows the system layout direction (mirrored in right-to-left locales) in both renderers.
 

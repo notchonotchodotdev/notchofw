@@ -20,6 +20,14 @@ struct CorpusFixture: Decodable {
         let stack: Component.Stack?
         let box: Box?
         let rightToLeft: Bool?
+        /// The root's width around content `content` wide when it is `offered` a width.
+        let fits: [Fit]?
+
+        struct Fit: Decodable {
+            let content: CGFloat
+            let offered: CGFloat
+            let width: CGFloat
+        }
 
         struct Box: Decodable, Equatable {
             let padding: CGFloat?
@@ -129,11 +137,14 @@ private func structure(_ node: RenderNode) -> String {
         let box = CorpusFixture.Expect.Box(padding: root.layout.padding, width: root.layout.clampedWidth, height: root.layout.height)
         #expect(box == (fixture.expect.box ?? .init(padding: nil, width: nil, height: nil)), "\(fixture.name)")
         #expect(rightToLeft(language: fixture.locale) == (fixture.expect.rightToLeft ?? false), "\(fixture.name)")
+        for fit in fixture.expect.fits ?? [] {
+            #expect(root.layout.widthBounds.width(content: fit.content, offered: fit.offered) == fit.width, "\(fixture.name)")
+        }
     }
 }
 
 @Test func everyCorpusTreeParses() throws {
-    #expect(corpus.count == 25)
+    #expect(corpus.count == 26)
     for name in corpus.keys {
         _ = try node(name)
     }
@@ -289,17 +300,23 @@ func aStackPlacesItsChildrenByJustifyAndAlign(stack: Component.Stack, placement:
     #expect(WidthBounds(min: nil, max: nil).offer(5) == 5)
 }
 
-/// A bounded box is as wide as its content within its bounds, narrower when offered less than the
-/// content takes and, with a `maxWidth`, as wide as it is offered up to it, as SwiftUI's flexible
-/// frame sizes it.
+/// A bounded box is as wide as its content within its bounds and narrower when offered less than
+/// the content takes, as CSS's shrink-to-fit width: a `maxWidth` caps it but never grows it to the
+/// offer (spec §10.6), and `minWidth` wins over a smaller `maxWidth`.
 @Test func aBoundedBoxIsSizedByItsContentWithinItsBounds() {
     #expect(WidthBounds(min: nil, max: nil).width(content: 50, offered: 320) == 50)
+    #expect(WidthBounds(min: nil, max: nil).width(content: 50, offered: 30) == 50, "an unbounded box is its content's width")
     #expect(WidthBounds(min: 24, max: nil).width(content: 10, offered: 320) == 24)
     #expect(WidthBounds(min: 24, max: nil).width(content: 50, offered: 320) == 50)
     #expect(WidthBounds(min: 24, max: nil).width(content: 50, offered: 30) == 30)
     #expect(WidthBounds(min: 24, max: nil).width(content: 50, offered: nil) == 50)
-    #expect(WidthBounds(min: nil, max: 150).width(content: 50, offered: 320) == 150)
-    #expect(WidthBounds(min: nil, max: 150).width(content: 50, offered: 100) == 100)
+    #expect(WidthBounds(min: nil, max: 150).width(content: 50, offered: 320) == 50)
+    #expect(WidthBounds(min: nil, max: 150).width(content: 50, offered: 100) == 50)
+    #expect(WidthBounds(min: nil, max: 150).width(content: 10, offered: 320) == 10)
+    #expect(WidthBounds(min: nil, max: 150).width(content: 200, offered: 320) == 150)
+    #expect(WidthBounds(min: nil, max: 150).width(content: 200, offered: 100) == 100)
+    #expect(WidthBounds(min: 40, max: 20).width(content: 10, offered: 320) == 40)
+    #expect(WidthBounds(min: 40, max: 20).width(content: 50, offered: 320) == 40)
     #expect(WidthBounds(min: nil, max: 150).width(content: 50, offered: nil) == 50)
     #expect(WidthBounds(min: nil, max: 40).width(content: 50, offered: nil) == 40)
 }
@@ -309,6 +326,14 @@ func aStackPlacesItsChildrenByJustifyAndAlign(stack: Component.Stack, placement:
     #expect(Layout(width: 30, minWidth: 20, maxWidth: 40).clampedWidth == 30)
     #expect(Layout(width: 50, maxWidth: 40).clampedWidth == 40)
     #expect(Layout(width: 50).clampedWidth == 50)
+}
+
+/// A `minWidth` above the `maxWidth` wins, as in CSS, whether the `width` is below, between or above
+/// both. The core rejects such a tree (spec §10.6), so only a tree it never sends meets it.
+@Test func aMinWidthAboveTheMaxWidthWins() {
+    #expect(Layout(width: 10, minWidth: 40, maxWidth: 20).clampedWidth == 40)
+    #expect(Layout(width: 30, minWidth: 40, maxWidth: 20).clampedWidth == 40)
+    #expect(Layout(width: 50, minWidth: 40, maxWidth: 20).clampedWidth == 40)
 }
 
 @Test func aNodeIsSizedByAWidthOrAHeight() {

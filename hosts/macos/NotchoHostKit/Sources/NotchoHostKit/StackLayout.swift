@@ -107,9 +107,9 @@ extension RenderNode {
     }
 }
 
-/// `minWidth` and `maxWidth` as a frame applies them: sized as SwiftUI's flexible frame sizes itself,
-/// but the content is drawn with the offer it was measured with, never re-offered its own width,
-/// which a stack shares out unevenly and so truncates a one-line text that has room (NOT-425).
+/// `minWidth` and `maxWidth` as CSS applies them to a box without a `width`. The content is drawn
+/// with the offer it was measured with, never re-offered its own width, which a stack shares out
+/// unevenly and so truncates a one-line text that has room (NOT-425).
 public struct WidthBounds: Sendable, Equatable {
     public let min: CGFloat?
     public let max: CGFloat?
@@ -120,19 +120,20 @@ public struct WidthBounds: Sendable, Equatable {
         proposed.map { Swift.min(Swift.max($0, min ?? 0), max ?? .infinity) }
     }
 
-    /// The box's width around content `content` wide when it is `offered` a width.
+    /// The box's width around content `content` wide when it is `offered` a width, as CSS's
+    /// shrink-to-fit width: the content's, no wider than offered, held between the bounds (`minWidth`
+    /// winning); a `maxWidth` never grows it (spec §10.6). Unbounded, it is the content's.
     public func width(content: CGFloat, offered: CGFloat?) -> CGFloat {
-        var width = content
-        if let min { width = Swift.max(min, Swift.min(width, offered ?? width)) }
-        if let max { width = Swift.min(max, Swift.max(width, offered ?? width)) }
-        return width
+        guard min != nil || max != nil else { return content }
+        return Swift.max(min ?? 0, Swift.min(content, offered ?? content, max ?? .infinity))
     }
 }
 
 extension Layout {
-    /// The `width` held between `minWidth` and `maxWidth`, as CSS holds it; `nil` when there is none.
+    /// The `width` held between `minWidth` and `maxWidth`, as CSS holds it (`minWidth` wins over a
+    /// smaller `maxWidth`); `nil` when there is none.
     public var clampedWidth: CGFloat? {
-        width.map { Swift.min(Swift.max($0, minWidth ?? 0), maxWidth ?? .infinity) }
+        width.map { Swift.max(minWidth ?? 0, Swift.min($0, maxWidth ?? .infinity)) }
     }
 
     /// It has a `width` or a `height`; an unsized `Image` takes its pixels' size, as an `<img>` does.

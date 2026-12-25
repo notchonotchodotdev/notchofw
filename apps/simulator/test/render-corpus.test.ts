@@ -56,6 +56,10 @@ describe("render corpus parity (§17)", () => {
     const used = width === undefined ? undefined : Math.max(points(style.minWidth) ?? 0, Math.min(width, points(style.maxWidth) ?? width));
     const box = { padding: points(style.padding), width: used, height: points(style.height) };
     expect(box).toEqual({ padding: undefined, width: undefined, height: undefined, ...expected.box });
+    // CSS's shrink-to-fit width around content of a width when offered one: `maxWidth` caps it, never grows it.
+    for (const { content, offered, width } of expected.fits ?? []) {
+      expect(Math.max(points(style.minWidth) ?? 0, Math.min(content, offered, points(style.maxWidth) ?? content))).toBe(width);
+    }
     expect(root.getAttribute("dir")).toBe(expected.rightToLeft ? "rtl" : "ltr");
   });
 });
