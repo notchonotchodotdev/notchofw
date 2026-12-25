@@ -223,9 +223,22 @@ fn a_request_of_a_type_it_does_not_know_is_answered_with_an_error() {
 }
 
 #[test]
-fn messages_a_test_host_only_sends_are_refused() {
-    let ran = run(&[json!({ "v": 1, "type": "render.frame", "payload": {} })]);
-    assert_eq!(ran.out[0]["payload"]["code"], "invalid-payload");
+fn a_message_of_a_type_it_does_not_serve_is_ignored_unless_it_is_a_request() {
+    let ran = run(&[
+        json!({ "v": 1, "type": "render.frame", "payload": {} }),
+        json!({ "v": 1, "id": "5", "type": "render.frame", "payload": {} }),
+        json!({ "v": 1, "id": "6", "type": "hello", "payload": { "versions": [1] } }),
+    ]);
+    // The request is answered, so the sender doesn't wait for its timeout, and the session goes on.
+    assert_eq!(ran.types()[..2], ["error", "hello"]);
+    assert_eq!(ran.out[0]["payload"]["code"], "unserved-type");
+    assert_eq!(ran.out[0]["payload"]["requestId"], "5");
+    assert!(
+        ran.log
+            .contains("ignored a `render.frame` message: a test host doesn't take it"),
+        "{}",
+        ran.log
+    );
 }
 
 #[test]

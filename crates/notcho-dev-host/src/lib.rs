@@ -43,7 +43,7 @@ use notcho_protocol::manifest::Manifest;
 use notcho_protocol::state::PublicState;
 use notcho_protocol::wire::{
     Envelope, Incoming, MessageType, PROTOCOL_VERSIONS, PluginLoaded, PluginUnloaded, WireError,
-    request_id,
+    request_id, unserved,
 };
 use serde_json::{Value as Json, json};
 
@@ -428,14 +428,12 @@ fn read(line: &str) -> Result<Option<Load>, String> {
         |error: &WireError, id: Option<String>| envelope("error", None, &json!(error.payload(id)));
     let envelope = match Envelope::parse(line) {
         Ok(Incoming::Message(envelope)) if envelope.kind == MessageType::DevLoad => envelope,
+        // Only a request (not `cancel`) waits for an answer; the rest are ignored (§14.2).
         Ok(Incoming::Message(Envelope { kind, id, .. })) => {
-            let why = format!("the dev host takes only `dev.load`, not `{}`", kind.name());
-            return Err(refused(&WireError::InvalidPayload(why), id));
+            return unserved(&kind, id.as_deref())
+                .map_or(Ok(None), |error| Err(refused(&error, id)));
         }
-        Ok(Incoming::Ignored(kind)) => {
-            let why = format!("the dev host takes only `dev.load`, not `{kind}`");
-            return Err(refused(&WireError::InvalidPayload(why), None));
-        }
+        Ok(Incoming::Ignored(_)) => return Ok(None),
         Err(error) => return Err(refused(&error, request_id(line))),
     };
     // `dev.load` needs an id, so `Envelope::parse` has checked there is one.

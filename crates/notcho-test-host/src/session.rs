@@ -36,7 +36,7 @@ use notcho_protocol::state::PublicState;
 use notcho_protocol::tree::Mode;
 use notcho_protocol::wire::{
     Envelope, Hello, Incoming, MessageType, PROTOCOL_VERSIONS, PluginError, PluginLoaded,
-    PluginLog, WireError, host_event, negotiate, request_id,
+    PluginLog, WireError, host_event, negotiate, request_id, unserved,
 };
 use notcho_sandbox::{JobError, Outbound, ScriptEngine};
 use serde::Deserialize;
@@ -361,10 +361,13 @@ impl<W: Write, L: Write> Session<W, L> {
             // Requests are worked on one at a time, so none is in flight to cancel.
             MessageType::Cancel => {}
             other => {
-                return Err(WireError::InvalidPayload(format!(
-                    "a test host doesn't take `{}` messages",
+                if let Some(error) = unserved(&other, id.as_deref()) {
+                    return Err(error);
+                }
+                self.note(&format!(
+                    "ignored a `{}` message: a test host doesn't take it",
                     other.name()
-                )));
+                ));
             }
         }
         Ok(())

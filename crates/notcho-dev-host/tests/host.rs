@@ -240,7 +240,7 @@ fn a_refused_load_is_answered_with_why() {
 }
 
 #[test]
-fn lines_that_are_not_loads_are_answered_with_an_error_and_reading_goes_on() {
+fn requests_that_are_not_loads_are_answered_with_an_error_and_reading_goes_on() {
     let Started {
         host,
         answers,
@@ -252,6 +252,8 @@ fn lines_that_are_not_loads_are_answered_with_an_error_and_reading_goes_on() {
         r#"{"v":1,"type":"hello","payload":{"versions":[1]}}"#.to_owned(),
         r#"{"v":1,"type":"dev.unknown"}"#.to_owned(),
         r#"{"v":1,"id":"2","type":"dev.unknown"}"#.to_owned(),
+        r#"{"v":1,"id":"0","type":"cancel","payload":null}"#.to_owned(),
+        r#"{"v":1,"id":"1","type":"hello","payload":{"versions":[1]}}"#.to_owned(),
         r#"{"v":1,"id":"3","type":"dev.load","payload":{"bundle":1}}"#.to_owned(),
         String::new(),
         "\r".to_owned(),
@@ -268,20 +270,21 @@ fn lines_that_are_not_loads_are_answered_with_an_error_and_reading_goes_on() {
         codes,
         [
             json!("malformed"),
-            json!("invalid-payload"),
-            json!("invalid-payload"),
             json!("unknown-type"),
+            json!("unserved-type"),
             json!("invalid-payload"),
             Json::Null
         ]
     );
-    assert_eq!(answers[3]["payload"]["requestId"], "2");
+    // Messages without an id, and `cancel`, wait for no answer, so they get none.
+    assert_eq!(answers[1]["payload"]["requestId"], "2");
+    assert_eq!(answers[2]["payload"]["requestId"], "1");
     assert_eq!(
-        answers[1]["payload"]["message"],
-        "invalid payload: the dev host takes only `dev.load`, not `hello`"
+        answers[2]["payload"]["message"],
+        "this side doesn't serve `hello` requests"
     );
-    assert_eq!(answers[4]["payload"]["requestId"], "3");
-    assert_eq!(answers[5]["id"], "4");
+    assert_eq!(answers[3]["payload"]["requestId"], "3");
+    assert_eq!(answers[4]["id"], "4");
     assert_eq!(loads(&engine).len(), 1);
 }
 
