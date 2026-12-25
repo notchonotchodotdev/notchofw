@@ -110,6 +110,21 @@ body {
   align-items: center;
 }
 
+/* A text squeezed below its longest word breaks it, as SwiftUI's does (docs/parity.md). */
+[data-type="Text"],
+[data-type="DateText"] {
+  overflow-wrap: break-word;
+}
+
+/* A root that fills (`data-fills`) takes its slot's width or height, as SwiftUI offers it the slot (docs/parity.md). */
+[data-slot] > [data-fills~="width"] {
+  flex-grow: 1;
+}
+
+[data-slot] > [data-fills~="height"] {
+  align-self: stretch;
+}
+
 /* A compact tree is clipped to its slot's box (§10.5). */
 [data-slot="compactLeading"],
 [data-slot="compactTrailing"] {
@@ -124,10 +139,11 @@ body {
   inset: 0 12px 0 auto;
 }
 
+/* The root sits at the top start, as large as it needs, unless it fills (below), as SwiftUI places it. */
 [data-slot="expanded"] {
   inset: 0;
   padding: 16px 24px;
-  align-items: stretch;
+  align-items: flex-start;
 }
 
 /* The page dots (§9.2): 6 px dots 6 px apart, centred 5 px above the panel's bottom edge, the visible page's opaque, as on the Mac. */

@@ -1,5 +1,5 @@
 import type { TimerPort } from "../client.ts";
-import type { AccessibilityRole, Color, Node, OverlayAlign, PlainProps, TextStyle, TextWeight, UiValue } from "../protocol.ts";
+import type { AccessibilityRole, Color, Node, OverlayAlign, PlainProps, StackProps, TextStyle, TextWeight, UiValue } from "../protocol.ts";
 import { dateText, formatText, type Locale } from "./format.ts";
 import { glyph } from "./icons.ts";
 import { applyBox, applyLayout, attribute, color, px } from "./layout.ts";
@@ -105,6 +105,7 @@ export const components: Record<ComponentType, Entry> = {
       el.style.alignItems = FLEX[align ?? "start"] as string;
       el.style.justifyContent = FLEX[justify ?? "start"] as string;
       applyBox(el, props<"Stack">(node));
+      fillChildren(el, node);
     },
   },
   Overlay: {
@@ -114,7 +115,12 @@ export const components: Record<ComponentType, Entry> = {
       el.style.display = "grid";
       el.style.alignItems = vertical;
       el.style.justifyItems = horizontal;
-      for (const child of Array.from(el.children)) (child as HTMLElement).style.gridArea = "1 / 1";
+      for (const child of Array.from(el.children) as HTMLElement[]) {
+        child.style.gridArea = "1 / 1";
+        // A filling child takes the overlay's size, as SwiftUI's ZStack offers it (docs/parity.md).
+        child.style.justifySelf = fillsAxis(child, "width") ? "stretch" : "";
+        child.style.alignSelf = fillsAxis(child, "height") ? "stretch" : "";
+      }
       applyBox(el, props<"Overlay">(node));
     },
   },
@@ -122,6 +128,8 @@ export const components: Record<ComponentType, Entry> = {
     create: element("div"),
     update(el, node) {
       el.style.flexGrow = "1";
+      // Never shorter than its `minLength`, as SwiftUI's.
+      el.style.flexShrink = "0";
       el.style.flexBasis = px(props<"Spacer">(node).minLength ?? 0);
     },
   },
@@ -134,7 +142,9 @@ export const components: Record<ComponentType, Entry> = {
       list.style.flexDirection = "column";
       return list;
     },
-    update() {},
+    update(el, node) {
+      fillChildren(el, node);
+    },
   },
   Text: {
     create: element("span"),
@@ -217,6 +227,7 @@ export const components: Record<ComponentType, Entry> = {
       const enabled = node.handlers?.onPress !== undefined && !props<"Pressable">(node).disabled;
       attribute(el, "aria-disabled", enabled ? undefined : "true");
       attribute(el, "tabindex", enabled ? "0" : undefined);
+      fillChildren(el, node);
     },
   },
   Toggle: {
@@ -367,12 +378,62 @@ const ARIA_ROLES: Record<AccessibilityRole, string> = {
 /** The components that take input: their own disabled state is the one read (§19). A `Pressable` sets its own as it updates. */
 const CONTROLS = new Set<Node["type"]>(["Button", "Toggle", "Slider", "TextField"]);
 
+/** Controls with no width of their own in SwiftUI, which take what they are offered (docs/parity.md). */
+const FILLING = new Set<Node["type"]>(["TextField", "Slider", "ProgressBar"]);
+
+/** The axes along and across a stack's `direction`; a List and a Pressable lay out as a column. */
+const axes = (direction: string | undefined) => (direction === "row" ? ["width", "height"] : ["height", "width"]) as [string, string];
+
+/** Whether `el` fills `axis` (its `data-fills`). */
+const fillsAxis = (el: HTMLElement, axis: string) => el.dataset.fills?.includes(axis) ?? false;
+
+/**
+ * What a node fills when offered more than it needs, as SwiftUI lays it out, as `width`, `height` or both: a text
+ * field, slider or progress bar its width; any node what its children fill; a stack, list or pressable (laid out as
+ * a default stack) with a growing child, or spreading its children `between`, its length along it, and with a divider
+ * or under `align: stretch` its breadth across it. A set size doesn't. Its children are drawn first, so theirs are set.
+ */
+function fills(el: HTMLElement, node: Node): string | undefined {
+  const { width, height, direction, justify, align } = node.props as PlainProps & Partial<StackProps>;
+  const filling = new Set<string>();
+  if (FILLING.has(node.type)) filling.add("width");
+  for (const child of Array.from(el.children) as HTMLElement[]) {
+    for (const axis of ["width", "height"]) if (fillsAxis(child, axis)) filling.add(axis);
+  }
+  const children = node.children ?? [];
+  if (node.type !== "Overlay") {
+    const [along, across] = axes(direction);
+    const grows = children.some((child) => child.type === "Spacer" || ((child.props as PlainProps).grow ?? 0) > 0);
+    if (grows || (justify === "between" && children.length > 1)) filling.add(along);
+    // A divider runs along its stack and fills it across (shortcut: not in an Overlay, which draws it as in a column).
+    if (align === "stretch" || children.some((child) => child.type === "Divider")) filling.add(across);
+  }
+  const free = [width === undefined && filling.has("width") && "width", height === undefined && filling.has("height") && "height"];
+  return free.filter(Boolean).join(" ") || undefined;
+}
+
+/**
+ * Each filling child of a flex box laid out along `direction` takes the box's whole length as its own size along it,
+ * unless it grows, and stretches across it, as SwiftUI offers it the box's size (docs/parity.md); a Spacer keeps its
+ * own basis.
+ */
+function fillChildren(el: HTMLElement, node: Node) {
+  const [along, across] = axes((node.props as Partial<StackProps>).direction);
+  (node.children ?? []).forEach((child, i) => {
+    const item = el.children[i] as HTMLElement;
+    if (child.type === "Spacer") return;
+    item.style.flexBasis = fillsAxis(item, along) && !((child.props as PlainProps).grow ?? 0) ? "100%" : "";
+    item.style.alignSelf = fillsAxis(item, across) || child.type === "Divider" ? "stretch" : "";
+  });
+}
+
 /** The role each element was created with, given back when a plugin drops its own. */
 const ownRoles = new WeakMap<Element, string | null>();
 
 /** Props every component shares: layout and accessibility. `accessibilityHidden` wins over the role, state and value. */
 export function common(el: HTMLElement, node: Node) {
   applyLayout(el, node.props);
+  attribute(el, "data-fills", fills(el, node));
   const { accessibilityLabel, accessibilityHidden, accessibilityRole, accessibilityState, accessibilityValue } =
     node.props as PlainProps & {
       accessibilityLabel?: string;

@@ -57,12 +57,115 @@ describe("Renderer: tree and layout (§10.6)", () => {
       "2px",
       "10px",
       "12px",
-      "5px",
+      "10px",
       "20px",
       "1",
     ]);
     draw(text("a"));
     expect([el.style.padding, el.style.width, el.style.flexGrow]).toEqual(["", "", ""]);
+  });
+
+  it("a node's smallest size is its set size, or else its minWidth or nothing, as in SwiftUI (docs/parity.md)", () => {
+    const { one, draw } = setup();
+    draw(text("a", { width: 10, height: 12 }));
+    const el = one('[data-type="Text"]');
+    expect([el.style.minWidth, el.style.minHeight]).toEqual(["10px", "12px"]);
+    draw(text("a", { width: 30, minWidth: 5, maxWidth: 20 }));
+    expect(el.style.minWidth).toBe("20px");
+    draw(text("a", { width: 30, minWidth: 25, maxWidth: 20 }));
+    expect(el.style.minWidth).toBe("25px");
+    draw(text("a", { minWidth: 5 }));
+    expect([el.style.minWidth, el.style.minHeight]).toEqual(["5px", "0px"]);
+    draw(text("a"));
+    expect([el.style.minWidth, el.style.minHeight]).toEqual(["0px", "0px"]);
+  });
+
+  it.each([
+    ["a text field without a width", field("x"), "width"],
+    ["a slider without a width", slider(1), "width"],
+    ["a progress bar", { type: "ProgressBar", props: {} } as Node, "width"],
+    ["a slider with a width", slider(1, { width: 40 }), undefined],
+    ["a text", text("a"), undefined],
+    ["a row with a growing child", stack([text("a", { grow: 1 })], { direction: "row" }), "width"],
+    ["a row with a Spacer", stack([{ type: "Spacer", props: {} } as Node], { direction: "row" }), "width"],
+    ["a row spreading two children", stack([text("a"), text("b")], { direction: "row", justify: "between" }), "width"],
+    ["a row spreading one child", stack([text("a")], { direction: "row", justify: "between" }), undefined],
+    ["a row whose child doesn't grow", stack([text("a", { grow: 0 })], { direction: "row" }), undefined],
+    ["a row with a width", stack([text("a", { grow: 1 })], { direction: "row", width: 50 }), undefined],
+    ["a column with a growing child", stack([text("a", { grow: 1 })]), "height"],
+    ["a column with a height", stack([text("a", { grow: 1 })], { height: 50 }), undefined],
+    ["a column with a width", stack([text("a", { grow: 1 })], { width: 50 }), "height"],
+    ["a column that stretches", stack([text("a")], { align: "stretch" }), "width"],
+    ["a row that stretches and grows", stack([text("a", { grow: 1 })], { direction: "row", align: "stretch" }), "width height"],
+    ["a row that stretches with a height", stack([text("a")], { direction: "row", align: "stretch", height: 9 }), undefined],
+  ])("%s fills %s when offered more (docs/parity.md)", (_, node, fills) => {
+    const { root, draw } = setup();
+    draw(node);
+    expect((root.firstElementChild as HTMLElement).dataset.fills).toBe(fills);
+  });
+
+  it.each([
+    ["a list with a divider", { type: "List", props: {}, children: [text("a"), { type: "Divider", props: {} }] } as Node, "width"],
+    ["a row with a divider", stack([text("a"), { type: "Divider", props: {} } as Node], { direction: "row" }), "height"],
+    ["an overlay with a divider", { type: "Overlay", props: {}, children: [{ type: "Divider", props: {} }] } as Node, undefined],
+    ["an overlay with a growing child", { type: "Overlay", props: {}, children: [text("a", { grow: 1 })] } as Node, undefined],
+    ["a pressable with a growing child", { type: "Pressable", props: {}, children: [text("a", { grow: 1 })] } as Node, "height"],
+    ["an overlay with a slider", { type: "Overlay", props: {}, children: [slider(1)] } as Node, "width"],
+    ["a column holding a filling child", stack([stack([slider(1)])]), "width"],
+    ["a row holding a column that fills its height", stack([stack([text("a", { grow: 1 })])], { direction: "row" }), "height"],
+    ["a sized column holding a filling child", stack([slider(1)], { width: 20 }), undefined],
+    ["a pressable with a slider", { type: "Pressable", props: {}, handlers: { onPress: "1.9" }, children: [slider(1)] } as Node, "width"],
+  ])("%s fills %s, from its children (docs/parity.md)", (_, node, fills) => {
+    const { root, draw } = setup();
+    draw(node);
+    expect((root.firstElementChild as HTMLElement).dataset.fills).toBe(fills);
+  });
+
+  it("a divider stretches across its list or stack, and a filling child across an overlay", () => {
+    const { root, draw } = setup();
+    const top = () => root.firstElementChild as HTMLElement;
+    const item = (i: number) => top().children[i] as HTMLElement;
+    draw({ type: "List", props: {}, children: [{ type: "Divider", props: {} }, text("a")] } as Node);
+    expect([item(0).style.alignSelf, item(1).style.alignSelf]).toEqual(["stretch", ""]);
+    draw({ type: "Overlay", props: {}, children: [slider(1), stack([text("a", { grow: 1 })]), text("a")] } as Node);
+    expect([0, 1, 2].map((i) => [item(i).style.justifySelf, item(i).style.alignSelf])).toEqual([
+      ["stretch", ""],
+      ["", "stretch"],
+      ["", ""],
+    ]);
+    draw({ type: "Pressable", props: {}, children: [slider(1)] } as Node);
+    expect(item(0).style.alignSelf).toBe("stretch");
+  });
+
+  it("a stack's filling children take its whole length along it, and stretch across it", () => {
+    const { root, draw } = setup();
+    const children = [
+      slider(1),
+      slider(1, { grow: 1 }),
+      stack([text("a", { grow: 1 })]),
+      text("a"),
+      { type: "Spacer", props: { minLength: 4 } } as Node,
+      stack([text("a", { grow: 1 })], { direction: "row", align: "stretch" }),
+    ];
+    draw(stack(children, { direction: "row" }));
+    const items = () => Array.from((root.firstElementChild as HTMLElement).children) as HTMLElement[];
+    expect(items().map((item) => [item.style.flexBasis, item.style.alignSelf])).toEqual([
+      ["100%", ""],
+      ["", ""],
+      ["", "stretch"],
+      ["", ""],
+      ["4px", ""],
+      ["100%", "stretch"],
+    ]);
+    draw(stack(children));
+    expect(items().map((item) => [item.style.flexBasis, item.style.alignSelf])).toEqual([
+      ["", "stretch"],
+      ["", "stretch"],
+      ["100%", ""],
+      ["", ""],
+      ["4px", ""],
+      ["100%", "stretch"],
+    ]);
   });
 
   it.each(["Stack", "Overlay"])("%s draws its box style, the border inside the box, and clears it when dropped", (type) => {
@@ -168,7 +271,7 @@ describe("Renderer: tree and layout (§10.6)", () => {
     const { one, draw } = setup();
     draw({ type: "Spacer", props: { minLength: 8 } } as Node);
     const el = one('[data-type="Spacer"]');
-    expect([el.style.flexGrow, el.style.flexBasis]).toEqual(["1", "8px"]);
+    expect([el.style.flexGrow, el.style.flexBasis, el.style.flexShrink]).toEqual(["1", "8px", "0"]);
     draw({ type: "Spacer", props: {} } as Node);
     expect(el.style.flexBasis).toBe("0px");
   });

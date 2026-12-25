@@ -27,6 +27,18 @@ struct RenderSnapshotTests {
     }
 }
 
+/// Whether each corpus root fills the width of an offer wider than it needs (docs/parity.md):
+/// `NodeView` measured 1000 pt wide, as the simulator's `data-fills` says. Only the width: the
+/// AppKit-backed controls take any height offered when measured alone.
+@MainActor @Test(arguments: corpus.keys.sorted())
+func corpusRootFillsAsExpected(name: String) throws {
+    let fixture = try #require(corpus[name])
+    let node = try #require(fixture.node)
+    fixSystemLook()
+    let size = NSHostingController(rootView: NodeView(node: node)).sizeThatFits(in: CGSize(width: 1000, height: 120))
+    #expect((size.width == 1000 ? "width" : nil) == fixture.expect.fills, "\(size)")
+}
+
 /// The colour of the pixel `x`, `y` points from the top left of `image`, drawn at 1×.
 @MainActor private func pixel(_ image: NSImage, _ x: Int, _ y: Int) -> NSColor? {
     (image.representations.first as? NSBitmapImageRep)?.colorAt(x: x, y: y)
@@ -99,14 +111,19 @@ private let macOS: String = {
     return "macos-\(version.majorVersion).\(version.minorVersion)"
 }()
 
+/// Controls and label colours follow the user's Increase Contrast and Reduce Transparency, not the
+/// appearance, and read them once per process: the argument domain turns both off for this process
+/// only, before anything draws.
+@MainActor func fixSystemLook() {
+    UserDefaults.standard.setVolatileDomain(["increaseContrast": false, "reduceTransparency": false], forName: UserDefaults.argumentDomain)
+}
+
 /// `node` drawn the same on every machine: at 1×, in a fixed box per slot (the expanded slot's as
 /// in a 368 pt panel, the compact slots' as beside a 200 pt notch), on the notch's black, in the
 /// dark appearance and without Increase Contrast or Reduce Transparency whatever the system's, with
 /// English text, UTC and a fixed time.
 @MainActor private func draw(_ node: RenderNode, slot: String, locale: String?) -> NSImage {
-    // Controls and label colours follow the user's Increase Contrast and Reduce Transparency, not
-    // the appearance; the argument domain turns both off for this process only.
-    UserDefaults.standard.setVolatileDomain(["increaseContrast": false, "reduceTransparency": false], forName: UserDefaults.argumentDomain)
+    fixSystemLook()
     let size = slot == "expanded" ? CGSize(width: 320, height: 120) : CGSize(width: 84, height: 32)
     let english = Locale(identifier: "en_US_POSIX")
     let view = NSHostingView(

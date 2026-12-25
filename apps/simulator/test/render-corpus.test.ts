@@ -44,18 +44,52 @@ const sum = (values: number[]) => values.reduce((total, value) => total + value,
 
 /**
  * CSS's flexible lengths for `stack`'s children `bases` long when it is `available` long, from the flex styles the
- * renderer set: the free space shared by `flex-grow` (grows adding up to under 1 share only that much), an overflow
- * by `flex-shrink` times each base. No child here meets its minimum, so none is frozen.
+ * renderer set: a child with `flex-basis: 100%` starts the stack's length long; the free space is shared by
+ * `flex-grow` (grows adding up to under 1 share only that much of it), a child reaching its `max-width` (along a row)
+ * frozen there; an overflow by `flex-shrink` times each base, a child reaching its `min-width` or `min-height` (along
+ * the stack; a `flex-shrink: 0` child its base) frozen there.
  */
 function flexLengths(stack: HTMLElement, items: HTMLElement[], available: number, bases: number[]) {
-  const free = available - (points(stack.style.gap) ?? 0) * (items.length - 1) - sum(bases);
-  if (free >= 0) {
-    const grows = items.map((item) => Number(item.style.flexGrow || 0));
-    return bases.map((base, i) => base + (free * (grows[i] as number)) / Math.max(sum(grows), 1));
+  const row = stack.style.flexDirection === "row";
+  const starts = items.map((item, i) => (item.style.flexBasis === "100%" ? available : (bases[i] as number)));
+  const minimums = items.map((item, i) =>
+    item.style.flexShrink === "0" ? (starts[i] as number) : (points(row ? item.style.minWidth : item.style.minHeight) ?? 0),
+  );
+  const maximums = items.map((item) => (row ? points(item.style.maxWidth) : undefined) ?? Number.POSITIVE_INFINITY);
+  const free = available - (points(stack.style.gap) ?? 0) * (items.length - 1) - sum(starts);
+  const grows = items.map((item) => (free >= 0 ? Number(item.style.flexGrow || 0) : Number(item.style.flexShrink || 1) * 1));
+  const frozen = new Map<number, number>();
+  for (;;) {
+    const open = starts.map((_, i) => i).filter((i) => !frozen.has(i));
+    const left = free - sum([...frozen].map(([i, length]) => length - (starts[i] as number)));
+    let lengths: number[];
+    if (free >= 0) {
+      const grow = sum(open.map((i) => grows[i] as number));
+      const room = grow < 1 ? Math.min(left, free * grow) : left;
+      lengths = starts.map((base, i) => frozen.get(i) ?? base + (grow > 0 ? (room * (grows[i] as number)) / grow : 0));
+    } else {
+      const weight = sum(open.map((i) => (grows[i] as number) * (starts[i] as number)));
+      lengths = starts.map((base, i) => frozen.get(i) ?? base + (weight > 0 ? (left * (grows[i] as number) * base) / weight : 0));
+    }
+    const violated = open.filter((i) =>
+      free >= 0 ? (lengths[i] as number) > (maximums[i] as number) : (lengths[i] as number) < (minimums[i] as number),
+    );
+    if (violated.length === 0) return { lengths, minimums, filling: filling(items) };
+    for (const i of violated) frozen.set(i, free >= 0 ? (maximums[i] as number) : (minimums[i] as number));
   }
-  const weights = items.map((item, i) => Number(item.style.flexShrink || 1) * (bases[i] as number));
-  return bases.map((base, i) => base + (free * (weights[i] as number)) / sum(weights));
 }
+
+/** A corpus case's `shares` entry; `minimums` (0 when left out) and `filling` (none) only where they matter. */
+interface Share {
+  available: number;
+  bases: number[];
+  minimums?: number[];
+  filling?: number[];
+  lengths: number[];
+}
+
+/** The children that start the stack's length long, as SwiftUI's controls take what they are offered. */
+const filling = (items: HTMLElement[]) => items.flatMap((item, i) => (item.style.flexBasis === "100%" ? [i] : []));
 
 // The shared render corpus (spec §17): the same renderer-independent expectations NotchoHostKit's LayoutTests check.
 describe("render corpus parity (§17)", () => {
@@ -76,9 +110,12 @@ describe("render corpus parity (§17)", () => {
     const items = Array.from(top.querySelectorAll<HTMLElement>("[data-type]")).filter(
       (child) => child.parentElement?.closest("[data-type]") === top,
     );
-    for (const { available, bases, lengths } of expected.shares ?? []) {
-      expect(flexLengths(top, items, available, bases)).toEqual(lengths);
+    for (const { available, bases, minimums, filling, lengths } of (expected.shares ?? []) as Share[]) {
+      const expectation = { lengths, minimums: minimums ?? bases.map(() => 0), filling: filling ?? [] };
+      expect(flexLengths(top, items, available, bases)).toEqual(expectation);
     }
+    // A root that fills the width of a wider offer, as the stylesheet grows it in its slot.
+    expect((top.dataset.fills ?? "").split(" ").includes("width") ? "width" : undefined).toBe(expected.fills);
     if (expected.place) {
       // The one-cell grid's item alignment: `start`, `center` or `end` across (justify) and down (align).
       expect({ horizontal: style.justifyItems, vertical: style.alignItems }).toEqual(expected.place);

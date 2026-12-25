@@ -13,8 +13,10 @@ public struct StackPlan: Sendable, Equatable {
         public let gap: Gap?
         /// Its share of the free space along the stack: its `grow`, 1 for a `Spacer`.
         public let grow: CGFloat
+        /// The length it grows to at most: a row's child's `maxWidth`.
+        public let maximum: CGFloat?
         /// It fills the stack's width or height: a growing child along the stack, every child
-        /// across it under `align: stretch`.
+        /// without its own size across it under `align: stretch`.
         public let fillsWidth: Bool
         public let fillsHeight: Bool
     }
@@ -58,8 +60,9 @@ public struct StackPlan: Sendable, Equatable {
         entries = children.indices.map { [stretches] index in
             let gap = index > 0 && (stack.spacing > 0 || between) ? Gap(length: stack.spacing, flexible: between) : nil
             return Entry(
-                index: index, id: children[index].id, gap: gap, grow: grow[index], fillsWidth: row ? grows[index] : stretches,
-                fillsHeight: row ? stretches : grows[index])
+                index: index, id: children[index].id, gap: gap, grow: grow[index], maximum: row ? children[index].layout.maxWidth : nil,
+                fillsWidth: row ? grows[index] : stretches && children[index].layout.clampedWidth == nil,
+                fillsHeight: row ? stretches && children[index].layout.height == nil : grows[index])
         }
     }
 
@@ -67,21 +70,35 @@ public struct StackPlan: Sendable, Equatable {
     /// resolves them (spec §10.6), for children `bases` long at their own size and never shorter
     /// than `minimums`, in a stack `available` long. With no length (an ideal size) or an infinite
     /// one, each child keeps its size. With room, growing children share the free space by their
-    /// `grow` (grows adding up to under 1 share only that fraction, as in CSS), or else `between`'s
-    /// gaps share it equally. Short of room, each child gives up a share of the overflow in
-    /// proportion to its size, one that reaches its minimum stopping there.
+    /// `grow` (grows adding up to under 1 share only that fraction, as in CSS), one that reaches its
+    /// maximum stopping there, or else `between`'s gaps share it equally. Short of room, each child
+    /// gives up a share of the overflow in proportion to its size, one that reaches its minimum
+    /// stopping there.
     public func lengths(bases: [CGFloat], minimums: [CGFloat], available: CGFloat?) -> (children: [CGFloat], gaps: [CGFloat]) {
         var gaps = entries.map { $0.gap?.length ?? 0 }
         guard let available, available.isFinite else { return (bases, gaps) }
         let free = available - gaps.reduce(0, +) - bases.reduce(0, +)
         guard free < 0 else {
-            let grow = entries.map(\.grow).reduce(0, +)
-            if grow > 0 { return (zip(bases, entries).map { $0 + free * $1.grow / Swift.max(grow, 1) }, gaps) }
+            if entries.contains(where: { $0.grow > 0 }) { return (grown(bases, by: free), gaps) }
             let flexible = entries.indices.filter { entries[$0].gap?.flexible == true }
             for index in flexible { gaps[index] += free / CGFloat(flexible.count) }
             return (bases, gaps)
         }
         return (shrunk(bases, minimums, by: -free), gaps)
+    }
+
+    /// `bases` grown by their shares of `free`, those passing their maximum frozen there and the
+    /// rest grown again (CSS's flexible lengths): grows adding up to under 1 take no more than that
+    /// fraction of `free`.
+    private func grown(_ bases: [CGFloat], by free: CGFloat, frozen: [Int: CGFloat] = [:]) -> [CGFloat] {
+        let open = entries.indices.filter { frozen[$0] == nil }
+        let grow = open.map { entries[$0].grow }.reduce(0, +)
+        let left = free - frozen.map { $1 - bases[$0] }.reduce(0, +)
+        let room = grow < 1 ? Swift.min(left, free * grow) : left
+        let lengths = entries.indices.map { frozen[$0] ?? bases[$0] + (grow > 0 ? room * entries[$0].grow / grow : 0) }
+        let over = open.compactMap { index in entries[index].maximum.flatMap { lengths[index] > $0 ? (index, $0) : nil } }
+        guard over.isEmpty else { return grown(bases, by: free, frozen: frozen.merging(over) { $1 }) }
+        return lengths
     }
 
     /// `bases` shrunk by `overflow` in proportion to each, those reaching their minimum frozen there

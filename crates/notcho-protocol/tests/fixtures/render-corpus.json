@@ -117,7 +117,8 @@
         "spacing": 4,
         "align": "start",
         "justify": "between"
-      }
+      },
+      "fills": "width"
     }
   },
   {
@@ -182,7 +183,8 @@
         "spacing": 8,
         "align": "stretch",
         "justify": "start"
-      }
+      },
+      "fills": "width"
     }
   },
   {
@@ -231,7 +233,8 @@
           "bases": [10, 20],
           "lengths": [6, 12]
         }
-      ]
+      ],
+      "fills": "width"
     }
   },
   {
@@ -271,7 +274,8 @@
         "spacing": 0,
         "align": "start",
         "justify": "end"
-      }
+      },
+      "fills": "width"
     }
   },
   {
@@ -337,7 +341,8 @@
       ]
     },
     "expect": {
-      "structure": "List(Text,Divider,Text)"
+      "structure": "List(Text,Divider,Text)",
+      "fills": "width"
     }
   },
   {
@@ -445,7 +450,8 @@
         "spacing": 10,
         "align": "start",
         "justify": "start"
-      }
+      },
+      "fills": "width"
     }
   },
   {
@@ -485,7 +491,8 @@
         "align": "start",
         "justify": "start"
       },
-      "rightToLeft": true
+      "rightToLeft": true,
+      "fills": "width"
     }
   },
   {
@@ -1910,6 +1917,337 @@
         "horizontal": "center",
         "vertical": "center"
       }
+    }
+  },
+  {
+    "name": "row-spacer-min",
+    "slot": "expanded",
+    "tree": {
+      "type": "Stack",
+      "props": {
+        "direction": "row"
+      },
+      "children": [
+        {
+          "type": "Text",
+          "props": {
+            "value": "Left"
+          }
+        },
+        {
+          "type": "Spacer",
+          "props": {
+            "minLength": 24
+          }
+        },
+        {
+          "type": "Text",
+          "props": {
+            "value": "Right"
+          }
+        }
+      ]
+    },
+    "expect": {
+      "structure": "Stack(Text,Spacer,Text)",
+      "stack": {
+        "direction": "row",
+        "spacing": 0,
+        "align": "start",
+        "justify": "start"
+      },
+      "shares": [
+        {
+          "available": 60,
+          "bases": [40, 24, 40],
+          "minimums": [0, 24, 0],
+          "lengths": [18, 24, 18]
+        }
+      ],
+      "fills": "width"
+    }
+  },
+  {
+    "name": "row-fixed-width",
+    "slot": "expanded",
+    "tree": {
+      "type": "Stack",
+      "props": {
+        "direction": "row"
+      },
+      "children": [
+        {
+          "type": "Text",
+          "props": {
+            "value": "A label that runs long"
+          }
+        },
+        {
+          "type": "Text",
+          "props": {
+            "value": "Fixed",
+            "width": 60
+          }
+        }
+      ]
+    },
+    "expect": {
+      "structure": "Stack(Text,Text)",
+      "stack": {
+        "direction": "row",
+        "spacing": 0,
+        "align": "start",
+        "justify": "start"
+      },
+      "shares": [
+        {
+          "available": 70,
+          "bases": [80, 60],
+          "minimums": [0, 60],
+          "lengths": [10, 60]
+        }
+      ]
+    }
+  },
+  {
+    "name": "row-grow-max-width",
+    "slot": "expanded",
+    "tree": {
+      "type": "Stack",
+      "props": {
+        "direction": "row"
+      },
+      "children": [
+        {
+          "type": "Stack",
+          "props": {
+            "grow": 1,
+            "maxWidth": 30,
+            "background": "#2C2C2E"
+          },
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "value": "A"
+              }
+            }
+          ]
+        },
+        {
+          "type": "Stack",
+          "props": {
+            "grow": 1,
+            "background": "#3A3A3C"
+          },
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "value": "B"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expect": {
+      "structure": "Stack(Stack(Text),Stack(Text))",
+      "stack": {
+        "direction": "row",
+        "spacing": 0,
+        "align": "start",
+        "justify": "start"
+      },
+      "shares": [
+        {
+          "available": 100,
+          "bases": [10, 10],
+          "lengths": [30, 70]
+        }
+      ],
+      "fills": "width"
+    }
+  },
+  {
+    "name": "column-stretch-background",
+    "slot": "expanded",
+    "tree": {
+      "type": "Stack",
+      "props": {
+        "spacing": 4,
+        "align": "stretch"
+      },
+      "children": [
+        {
+          "type": "Stack",
+          "props": {
+            "padding": 4,
+            "background": "#2C2C2E"
+          },
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "value": "A wider title"
+              }
+            }
+          ]
+        },
+        {
+          "type": "Stack",
+          "props": {
+            "padding": 4,
+            "background": "#3A3A3C"
+          },
+          "children": [
+            {
+              "type": "Text",
+              "props": {
+                "value": "Short"
+              }
+            }
+          ]
+        },
+        {
+          "type": "Stack",
+          "props": {
+            "direction": "row"
+          },
+          "children": [
+            {
+              "type": "Stack",
+              "props": {
+                "grow": 1,
+                "padding": 4,
+                "background": "#2C2C2E"
+              },
+              "children": [
+                {
+                  "type": "Text",
+                  "props": {
+                    "value": "Grows"
+                  }
+                }
+              ]
+            },
+            {
+              "type": "Text",
+              "props": {
+                "value": "Fixed"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expect": {
+      "structure": "Stack(Stack(Text),Stack(Text),Stack(Stack(Text),Text))",
+      "stack": {
+        "direction": "column",
+        "spacing": 4,
+        "align": "stretch",
+        "justify": "start"
+      },
+      "fills": "width"
+    }
+  },
+  {
+    "name": "row-slider-fills",
+    "slot": "expanded",
+    "tree": {
+      "type": "Stack",
+      "props": {
+        "direction": "row",
+        "align": "center"
+      },
+      "children": [
+        {
+          "type": "Text",
+          "props": {
+            "value": "Volume"
+          }
+        },
+        {
+          "type": "Slider",
+          "props": {
+            "value": 0.5,
+            "min": 0,
+            "max": 1
+          },
+          "handlers": {
+            "onChange": "1.1"
+          }
+        }
+      ]
+    },
+    "expect": {
+      "structure": "Stack(Text,Slider)",
+      "stack": {
+        "direction": "row",
+        "spacing": 0,
+        "align": "center",
+        "justify": "start"
+      },
+      "shares": [
+        {
+          "available": 200,
+          "bases": [50, 30],
+          "filling": [1],
+          "lengths": [40, 160]
+        }
+      ],
+      "fills": "width"
+    }
+  },
+  {
+    "name": "column-controls-fill",
+    "slot": "expanded",
+    "tree": {
+      "type": "Stack",
+      "props": {
+        "spacing": 8
+      },
+      "children": [
+        {
+          "type": "TextField",
+          "props": {
+            "value": "",
+            "placeholder": "Name"
+          },
+          "handlers": {
+            "onChange": "1.1"
+          }
+        },
+        {
+          "type": "ProgressBar",
+          "props": {
+            "value": 0.25
+          }
+        },
+        {
+          "type": "Slider",
+          "props": {
+            "value": 0.5,
+            "min": 0,
+            "max": 1,
+            "width": 100
+          },
+          "handlers": {
+            "onChange": "1.2"
+          }
+        }
+      ]
+    },
+    "expect": {
+      "structure": "Stack(TextField,ProgressBar,Slider)",
+      "stack": {
+        "direction": "column",
+        "spacing": 8,
+        "align": "start",
+        "justify": "start"
+      },
+      "fills": "width"
     }
   }
 ]

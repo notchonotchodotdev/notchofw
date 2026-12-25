@@ -10,7 +10,12 @@ export function applyLayout(el: HTMLElement, props: PlainProps) {
   el.style.padding = px(props.padding);
   el.style.width = px(props.width);
   el.style.height = px(props.height);
-  el.style.minWidth = px(props.minWidth);
+  // As SwiftUI sizes it (docs/parity.md): a set size never shrinks, and nothing else has a smallest size of its own,
+  // not CSS's min-content (a text's longest word).
+  el.style.minWidth = px(
+    props.width === undefined ? (props.minWidth ?? 0) : Math.max(props.minWidth ?? 0, Math.min(props.width, props.maxWidth ?? props.width)),
+  );
+  el.style.minHeight = px(props.height ?? 0);
   el.style.maxWidth = px(props.maxWidth);
   el.style.flexGrow = props.grow === undefined ? "" : String(props.grow);
   el.style.opacity = props.opacity === undefined ? "" : String(props.opacity);

@@ -134,12 +134,17 @@ extension EnvironmentValues {
     @Entry public var fixedNow: Date?
 }
 
-/// One node and its subtree.
+/// One node and its subtree. In a stack it fills the width or height its plan gives it, so its
+/// padding box, and the background drawn over it, fills too, as a CSS flex item's does (spec §10.6).
 public struct NodeView: View {
     let node: RenderNode
+    let fillsWidth: Bool
+    let fillsHeight: Bool
     @Environment(\.nodePath) private var parent
 
-    public init(node: RenderNode) { self.node = node }
+    public init(node: RenderNode, fillsWidth: Bool = false, fillsHeight: Bool = false) {
+        (self.node, self.fillsWidth, self.fillsHeight) = (node, fillsWidth, fillsHeight)
+    }
 
     public var body: some View {
         let alignment = Alignment(node.placement)
@@ -147,6 +152,7 @@ public struct NodeView: View {
             content
                 .environment(\.nodePath, parent.map { $0 + [node.id] } ?? [])
                 .frame(width: node.layout.clampedWidth, height: node.layout.height, alignment: alignment)
+                .frame(maxWidth: fillsWidth ? .infinity : nil, maxHeight: fillsHeight ? .infinity : nil, alignment: alignment)
         }
         // CSS's content box: the padding is outside `width` and `height`.
         .padding(node.layout.padding ?? 0)
@@ -249,11 +255,7 @@ private struct StackView: View {
 
     private func items(_ plan: StackPlan) -> some View {
         ForEach(plan.entries) { entry in
-            let child = children[entry.index]
-            NodeView(node: child)
-                .frame(
-                    maxWidth: entry.fillsWidth ? .infinity : nil, maxHeight: entry.fillsHeight ? .infinity : nil,
-                    alignment: Alignment(child.placement))
+            NodeView(node: children[entry.index], fillsWidth: entry.fillsWidth, fillsHeight: entry.fillsHeight)
         }
     }
 }
