@@ -29,6 +29,13 @@ targets:
       # The icon names' SF Symbols (spec §10.5), read by `IconMap.bundled`.
       - path: ../../crates/notcho-protocol/generated/icons.json
         buildPhase: resources
+      # The licences and the third-party notices ship in the app (spec §22).
+      - path: ../../LICENSE-MIT
+        buildPhase: resources
+      - path: ../../LICENSE-APACHE
+        buildPhase: resources
+      - path: ../../THIRD_PARTY_NOTICES
+        buildPhase: resources
     # The `.notchoplugin` file type, which the app declares and opens (spec §15.6); merged into the
     # generated Info.plist. Its text, and the display name's, is localized in NotchoHost/InfoPlist.xcstrings
     # (spec §15.6): a type's name keyed by its English text.

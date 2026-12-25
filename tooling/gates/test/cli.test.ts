@@ -69,6 +69,12 @@ describe("main", () => {
     expect(fake.logs).toEqual(["code=false", "native=false", "✗ changes: missing"]);
   });
 
+  it("runs changelog with the given version", () => {
+    const fake = fakePorts();
+    expect(main(["changelog", "1.0.0"], fake.ports, "/repo", [passing])).toBe(0);
+    expect(fake.logs).toEqual(["## notcho 1.0.0\n\nNo user-facing changes.\n"]);
+  });
+
   it("runs stamp-release with the given version", () => {
     const fake = fakePorts();
     expect(main(["stamp-release", "1.0.0", "--root", "/repo"], fake.ports, "/repo", [passing])).toBe(1);
@@ -80,6 +86,7 @@ describe("main", () => {
     [["ci-ok"]],
     [["commit-msg"]],
     [["stamp-release"]],
+    [["changelog"]],
     [["commit-msg", "a", "b"]],
     [["msg", "commit-msg"]],
     [["commit-msg", "--verbose"]],
@@ -103,6 +110,7 @@ describe("main", () => {
       "commit-msg",
       "ci-changes",
       "ci-ok",
+      "changelog",
       "stamp-release",
     ])
       expect(USAGE).toMatch(new RegExp(`^  ${command} `, "m"));

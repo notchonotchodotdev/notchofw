@@ -30,6 +30,13 @@ entitlements="$(codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -
 strings="$app/Contents/Resources/en.lproj/InfoPlist.strings"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDisplayName' "$strings")" == "notcho" ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :notcho\ plugin' "$strings")" == "notcho plugin" ]]
+# The licences and the third-party notices (spec §22), as in the repository.
+for file in LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES; do
+  cmp -s "$macos/../../$file" "$app/Contents/Resources/$file" || {
+    echo "$file isn't in the app, or differs"
+    exit 1
+  }
+done
 # The bundled Focus, packed by the build (spec §15.6).
 grep -q '"id": *"dev.notcho.examples.focus"' <<<"$(unzip -p "$app/Contents/Resources/Plugins/focus.notchoplugin" notcho.json)"
 

@@ -14,6 +14,9 @@ export const PUBLISHED = [
   "packages/create-notcho-app",
 ];
 
+/** What every published package ships beside its own files (spec §22): the licences and the third-party notices. */
+export const NOTICES = ["LICENSE-MIT", "LICENSE-APACHE", "THIRD_PARTY_NOTICES"];
+
 /** Semver 2.0 without build metadata: the part of a `v*` tag after the `v`. */
 const VERSION = /^(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)\.(?:0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
 const DEPENDENCY_FIELDS = ["dependencies", "optionalDependencies", "peerDependencies", "devDependencies"];
@@ -25,10 +28,12 @@ const resolveRange = (range: string, version: string) => {
   return spec === "*" ? version : spec === "^" || spec === "~" ? `${spec}${version}` : spec;
 };
 
-/** The manifest as published: at `version`, not private, and with no `workspace:` range left. */
+/** The manifest as published: at `version`, not private, with no `workspace:` range left, and shipping the notices. */
 export function stampManifest(manifest: Record<string, unknown>, version: string): Record<string, unknown> {
   const stamped: Record<string, unknown> = { ...manifest, version };
   delete stamped.private;
+  const files = stamped.files as string[] | undefined;
+  if (files !== undefined) stamped.files = [...files.filter((file) => !NOTICES.includes(file)), ...NOTICES];
   for (const field of DEPENDENCY_FIELDS) {
     const ranges = stamped[field] as Record<string, string> | undefined;
     if (ranges === undefined) continue;
@@ -37,23 +42,25 @@ export function stampManifest(manifest: Record<string, unknown>, version: string
   return stamped;
 }
 
-/** `stamp-release <version>`: stamps every published package.json for the release; run in CI before packing. */
+/** `stamp-release <version>`: stamps every published package.json for the release and copies the notices in; run in CI before packing. */
 export function runStampRelease(ctx: Context, version: string): number {
   const { root, ports } = ctx;
   if (!VERSION.test(version)) {
     ports.log(`✗ ${JSON.stringify(version)} isn't a release version (<major>.<minor>.<patch>[-<prerelease>])`);
     return 1;
   }
-  const paths = PUBLISHED.map((dir) => `${root}/${dir}/package.json`);
-  const texts = paths.map((path) => ports.readText(path));
-  const missing = paths.find((_, i) => texts[i] === undefined);
+  const paths = [...PUBLISHED.map((dir) => `${root}/${dir}/package.json`), ...NOTICES.map((name) => `${root}/${name}`)];
+  const texts = new Map(paths.map((path) => [path, ports.readText(path)]));
+  const missing = paths.find((path) => texts.get(path) === undefined);
   if (missing !== undefined) {
     ports.log(`✗ ${missing} is missing`);
     return 1;
   }
-  paths.forEach((path, i) => {
-    ports.writeText(path, `${JSON.stringify(stampManifest(JSON.parse(texts[i] as string), version), null, 2)}\n`);
-  });
-  ports.log(`✓ stamped ${paths.length} packages with ${version}`);
+  for (const dir of PUBLISHED) {
+    const path = `${root}/${dir}/package.json`;
+    ports.writeText(path, `${JSON.stringify(stampManifest(JSON.parse(texts.get(path) as string), version), null, 2)}\n`);
+    for (const name of NOTICES) ports.writeText(`${root}/${dir}/${name}`, texts.get(`${root}/${name}`) as string);
+  }
+  ports.log(`✓ stamped ${PUBLISHED.length} packages with ${version}`);
   return 0;
 }
