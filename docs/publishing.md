@@ -15,7 +15,7 @@ notcho pack: no problems found
 notcho pack: wrote com.example.focus-1.0.0.notchoplugin (3 files)
 ```
 
-`notcho pack` first runs `notcho build`: it type-checks, bundles `src/` into `dist/`, writes the `build` section into the manifest, and runs `notcho validate`. If any of that fails, nothing is packed. Then it writes `<id>-<version>.notchoplugin` in the project folder. If that file is already there, it is replaced, and pack says so.
+`notcho pack` first runs `notcho build`: it type-checks, bundles `src/` into `dist/`, writes the `build` section into the manifest, and runs `notcho validate`. If any of that fails, nothing is packed. Then it writes `<id>-<version>.notchoplugin` in the project folder. If that file is already there, it is replaced, and pack says so. Last, the notcho core's own package reader checks the file, as install will: if it refuses it, the file is deleted and pack fails with the reason.
 
 ### What's in the package
 

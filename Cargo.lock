@@ -1239,7 +1239,11 @@ dependencies = [
 name = "notcho-cli"
 version = "0.0.0"
 dependencies = [
+ "notcho-core",
+ "notcho-protocol",
  "notcho-test-host",
+ "tempfile",
+ "zip",
 ]
 
 [[package]]

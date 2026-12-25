@@ -23,21 +23,38 @@ const MAP = '{"version":3,"sources":[],"mappings":""}';
 const PNG = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
 const MB = 1024 * 1024;
 
-/** A plugin project whose `bun build` writes the bundle and its source map, plus `files`. */
-function project(files: Record<string, string | Uint8Array> = {}, kinds: Record<string, EntryKind> = {}, buildFails = false) {
+/** Where the platform package with the native notcho is installed. */
+const NATIVE = join("/", "nm", "cli-darwin-arm64");
+const NOTCHO = join(NATIVE, "bin", "notcho");
+
+/** A plugin project whose `bun build` writes the bundle and its source map, plus `files`; the native
+ * notcho is installed (unless `native` is false) and its `verify-package` answers `verified`. */
+function project(
+  files: Record<string, string | Uint8Array> = {},
+  kinds: Record<string, EntryKind> = {},
+  buildFails = false,
+  { native = true, verified = { code: 0, stderr: "" }, platform = "darwin" as NodeJS.Platform, arch = "arm64" as NodeJS.Architecture } = {},
+) {
   const fake = fakePorts({
     cwd: root,
-    files: Object.fromEntries(
-      Object.entries({
-        "notcho.json": JSON.stringify(manifest),
-        "src/index.ts": BUNDLE,
-        "node_modules/@notcho/sdk/package.json": JSON.stringify({ version: "0.4.2" }),
-        ...files,
-      }).map(([name, data]) => [at(name), data]),
-    ),
+    platform,
+    arch,
+    packages: native ? { "@notcho/cli-darwin-arm64": NATIVE, "@notcho/cli-win32-x64": NATIVE } : {},
+    files: {
+      ...Object.fromEntries(
+        Object.entries({
+          "notcho.json": JSON.stringify(manifest),
+          "src/index.ts": BUNDLE,
+          "node_modules/@notcho/sdk/package.json": JSON.stringify({ version: "0.4.2" }),
+          ...files,
+        }).map(([name, data]) => [at(name), data]),
+      ),
+      ...(native && { [NOTCHO]: "", [`${NOTCHO}.exe`]: "" }),
+    },
     kinds: Object.fromEntries(Object.entries(kinds).map(([name, kind]) => [at(name), kind])),
     run: (call) => {
       if (call.args[0] === "--version") return { stdout: "1.4.5\n" };
+      if (call.args[0] === "verify-package") return verified;
       if (buildFails) return { code: 1, stderr: "boom" };
       fake.files.set(at("dist/index.js"), BUNDLE);
       fake.files.set(at("dist/index.js.map"), MAP);
@@ -87,6 +104,41 @@ describe("notcho pack (spec §12.1, §18)", () => {
     expect(new TextDecoder().decode(files["index.js"])).toBe(BUNDLE);
     expect(new TextDecoder().decode(files["index.js.map"])).toBe(MAP);
     expect(files["assets/logo.png"]).toEqual(PNG);
+  });
+
+  it("has the core's own reader check what it wrote, through the native notcho", async () => {
+    const fake = project();
+    expect((await pack(fake)).code).toBe(EXIT.ok);
+    expect(fake.runs.at(-1)).toEqual({ command: NOTCHO, args: ["verify-package", at(PACKAGE)], cwd: root });
+  });
+
+  it("runs notcho.exe on Windows", async () => {
+    const fake = project({}, {}, false, { platform: "win32", arch: "x64" });
+    expect((await pack(fake)).code).toBe(EXIT.ok);
+    expect(fake.runs.at(-1)?.command).toBe(`${NOTCHO}.exe`);
+  });
+
+  it("deletes the package and fails with the core's reason when the core refuses it", async () => {
+    const fake = project({}, {}, false, { verified: { code: 1, stderr: "notcho: the package has no index.js\n" } });
+    expect(await pack(fake)).toEqual({
+      code: EXIT.failure,
+      out: [...BUILT, `${PACKAGE}: error: the core refuses the package: the package has no index.js`, "notcho pack: 1 error, 0 warnings"],
+      err: [],
+    });
+    expect(fake.files.has(at(PACKAGE))).toBe(false);
+  });
+
+  it("packs with a warning when the native notcho isn't installed to check the package", async () => {
+    const fake = project({}, {}, false, { native: false });
+    const { code, out } = await pack(fake);
+    expect(code).toBe(EXIT.ok);
+    expect(out.slice(BUILT.length)).toEqual([
+      `${PACKAGE}: warning: not checked with the core's own reader: @notcho/cli-darwin-arm64 isn't installed: reinstall @notcho/cli with its optional dependencies (not --omit=optional or --no-optional)`,
+      "notcho pack: 0 errors, 1 warning",
+      `notcho pack: wrote ${PACKAGE} (3 files)`,
+    ]);
+    expect(fake.files.has(at(PACKAGE))).toBe(true);
+    expect(fake.runs.some((run) => run.args[0] === "verify-package")).toBe(false);
   });
 
   it("gives byte-identical output for the same input, with a fixed time stamp whatever the time zone", async () => {

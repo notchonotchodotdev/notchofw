@@ -11,4 +11,12 @@ name = "notcho"
 path = "src/main.rs"
 
 [dependencies]
+notcho-core = { path = "../notcho-core" }
+notcho-protocol = { path = "../notcho-protocol" }
 notcho-test-host = { path = "../notcho-test-host" }
+
+[dev-dependencies]
+tempfile = "=3.27.0"
+zip = { version = "=9.10.1", default-features = false, features = [
+  "deflate-flate2",
+] }

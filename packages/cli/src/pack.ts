@@ -4,6 +4,7 @@ import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
 import type { Finding } from "./findings.ts";
 import { RUST_SPACE } from "./manifest.ts";
+import { nativeBinary } from "./native.ts";
 import type { EntryKind, Ports } from "./ports.ts";
 import { inProject, MANIFEST, OUT_DIR, PACKAGED_MANIFEST } from "./project.ts";
 import { WINDOWS_DEVICE_NAMES } from "./protocol.ts";
@@ -11,9 +12,8 @@ import { report } from "./validate.ts";
 
 // The archive rules of spec §12.1, as notcho-core's `read_package` checks them on install, so that
 // what `notcho pack` writes installs. Names outside the allowed set are left out with a warning;
-// anything else the core would refuse stops the pack.
-// shortcut: a second copy of the core's rules; run the core's own check once the `notcho` binary
-// ships (T-1209).
+// anything else the core would refuse stops the pack, with a message for the file to fix. Then the
+// core's own reader checks what was written, through the native notcho (`verify-package`).
 
 const TITLE = "notcho pack";
 const MB = 1024 * 1024;
@@ -109,9 +109,24 @@ async function pack(project: string, ports: Ports): Promise<number> {
   const path = inProject(project, output);
   const replacing = ports.exists(path);
   ports.writeBytes(path, archive);
+  const checked = await checkWithCore(path, output, project, ports);
+  if (checked?.level === "error") {
+    ports.remove(path);
+    return report([...findings, checked], ports, TITLE);
+  }
+  if (checked) findings.push(checked);
   report(findings, ports, TITLE);
   ports.out(`${TITLE}: ${replacing ? "replaced" : "wrote"} ${output} (${files.size} files)`);
   return EXIT.ok;
+}
+
+/** The core's verdict on the package at `path`: an error when it refuses it, a warning when the native notcho isn't there to ask. */
+async function checkWithCore(path: string, output: string, project: string, ports: Ports): Promise<Finding | undefined> {
+  const native = nativeBinary(ports);
+  if ("error" in native) return { level: "warning", file: output, message: `not checked with the core's own reader: ${native.error}` };
+  const { code, stderr } = await ports.run(native.path, ["verify-package", path], project);
+  if (code === 0) return undefined;
+  return { level: "error", file: output, message: `the core refuses the package: ${stderr.trim().replace(/^notcho: /, "")}` };
 }
 
 const sorted = (entries: { name: string; kind: EntryKind }[]) => entries.sort((a, b) => (a.name < b.name ? -1 : 1));
