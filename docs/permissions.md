@@ -60,7 +60,7 @@ Installing a package with the same `id` updates the plugin. The user sees a warn
 - Storage is kept.
 - A lower version needs the user to confirm the downgrade.
 
-Cancelling the update keeps the installed version and its grants as they were. A failed update (a full disk, say) also leaves them as they were.
+Cancelling the update keeps the installed version and its grants as they were. [Publishing](publishing.md#permission-changes) has more on updates. A failed update (a full disk, say) also leaves them as they were.
 
 ### Changing their mind
 

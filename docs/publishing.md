@@ -1,0 +1,148 @@
+# Publishing a plugin
+
+When the plugin works in the simulator and its tests pass, you pack it into one file and share that file. This page covers packing, how people install it, and what happens when you ship an update. The design is in the [specification](../spec.md), §12 (package and manifest), §13 (security) and §18 (CLI).
+
+## Pack it
+
+In the plugin's folder:
+
+```bash
+bun run pack
+```
+
+```text
+notcho pack: no problems found
+notcho pack: wrote com.example.focus-1.0.0.notchoplugin (3 files)
+```
+
+`notcho pack` first runs `notcho build`: it type-checks, bundles `src/` into `dist/`, writes the `build` section into the manifest, and runs `notcho validate`. If any of that fails, nothing is packed. Then it writes `<id>-<version>.notchoplugin` in the project folder. If that file is already there, it is replaced, and pack says so.
+
+### What's in the package
+
+A `.notchoplugin` is a zip that holds:
+
+```text
+notcho.json      the manifest, with the build section
+index.js         the plugin, one ES module
+index.js.map     the source map; the app uses it only in developer mode
+assets/          the images under your project's assets/, subfolders included
+```
+
+Only PNG, JPEG, GIF and WebP images go in from `assets/`. Pack leaves out everything else with a warning, and still writes the package:
+
+```text
+assets/notes.txt: warning: not packed: assets/ holds PNG, JPEG, GIF and WebP images only
+notcho pack: 0 errors, 1 warning
+notcho pack: wrote com.example.focus-1.0.0.notchoplugin (3 files)
+```
+
+It leaves out other file types, symlinks, other files in `dist/`, and names the app would refuse: names with `\`, `:` or control characters, and names Windows can't create, such as `con.png`.
+
+### Limits
+
+The app refuses a package that breaks these rules, so pack checks them too. If one fails, pack stops with an error and writes nothing:
+
+| Rule            | Limit                                                                                             |
+| --------------- | ------------------------------------------------------------------------------------------------- |
+| Packed size     | 20 MB                                                                                             |
+| Unpacked size   | 50 MB                                                                                             |
+| Files           | 500                                                                                               |
+| Names           | No two the same once case and Unicode normalisation are ignored (`Logo.png` and `logo.png` clash) |
+| Nested archives | None: a zip, or another archive, inside the package is refused                                    |
+
+A file that would compress more than 100:1 is stored uncompressed instead, since the app refuses such entries as a zip bomb.
+
+The same project always packs to the same bytes: files go in a fixed order, with fixed time stamps. So you can check a package by packing again and comparing.
+
+### Checks before you share
+
+- **The manifest.** Bump `version` for every release, as [semver](https://semver.org). Check `engines.notcho`: it says which notcho versions can run the plugin. See [the manifest](manifest.md).
+- **Permissions.** Ask only for what you use. `notcho validate` warns about a permission you declare but never use, and fails on an API used without its permission. See [Permissions](permissions.md).
+- **Tests.** `bun run test` runs them against the real core.
+
+## Share it
+
+There is no plugin store yet, and packages aren't signed in 1.0. Signing and a plugin directory are planned for a later 1.x release (spec §2). For now, share the `.notchoplugin` file however you like: a download link, a GitHub release, a message.
+
+Tell your users what the plugin does and why it needs each permission. The app shows them the list when they install it.
+
+## How a user installs it
+
+On the Mac, the user can:
+
+- double-click the `.notchoplugin` file,
+- drag it onto notcho's menu bar item, or
+- choose **Install Plugin…** from the menu bar item. They can pick several files at once.
+
+The app checks the package again. It never trusts a package checked somewhere else. It checks the archive rules above, the manifest, `engines.notcho` against its own version, and `build.abi` against the bridge it speaks. A package without the `build` section wasn't made by `notcho build`, and is refused.
+
+If the checks pass, the app asks the user. The prompt reads like this:
+
+```text
+Install "Focus" 1.0.0?
+By Example. It asks to:
+  ☐ Show alerts in the notch
+  ☐ Keep its own data
+                                   [Cancel]  [Install]
+```
+
+Each permission is a checkbox, and none is ticked. The user grants each one they want. A permission left unticked is denied. The plugin still installs, and calls that need it fail with `PermissionDeniedError`. So make your plugin work, or say what's missing, without its optional permissions.
+
+Cancelling installs nothing. A prompt left unanswered for 10 minutes is cancelled the same way.
+
+The new plugin is enabled and starts at once, unless 32 plugins are already enabled. Then it is installed disabled.
+
+In development you don't need to pack at all: `notcho dev --app` side-loads the plugin straight into the running app. See [Run the app](developing.md#load-your-plugin-into-the-app).
+
+## Updates
+
+An update is a package with the same `id` as an installed plugin. The user installs it the same way, and the app asks again (spec §12.3). The prompt reads like this:
+
+```text
+Update "Focus" 1.0.0 to 1.1.0?
+By Example. This replaces the installed plugin and keeps its data. It asks to:
+  ☑ Show alerts in the notch
+  ☑ Keep its own data
+  ☐ Use the network
+                                   [Cancel]  [Update]
+```
+
+### Versions
+
+- A **higher** version is a normal update.
+- A **lower** version is a downgrade. The app titles it "Downgrade", and the button stays disabled until the user ticks **Install the older version anyway**.
+- The **same** version also replaces the installed one, as an update.
+- If the installed plugin's version can't be read, the update is refused. Uninstalling the old one clears it.
+
+`engines.notcho` and `build.abi` are checked again at every launch, too. If the user moves to a notcho the plugin no longer supports, it is disabled with the reason in Settings → Plugins.
+
+### Data
+
+Storage is kept across updates. Your new version starts with whatever the old version stored. If you change the shape of what you store, read the old shape too, or keep a version number in your data and migrate it.
+
+### What happens to a running plugin
+
+If the plugin is enabled, the update stops the old version (its `onUnload` gets at most 1 s) and starts the new code. If it was disabled, by the user or after crashes, it stays disabled.
+
+### If the update doesn't finish
+
+Cancelling the prompt keeps the installed version and its grants exactly as they were. So does a failed update, such as a full disk: code and grants change together, or not at all.
+
+## Permission changes
+
+On an update, the prompt shows the new version's full permission list again:
+
+| The permission is…                                | In the prompt                     |
+| ------------------------------------------------- | --------------------------------- |
+| asked for before and granted, and asked for again | ticked                            |
+| asked for before and denied, and asked for again  | not ticked                        |
+| new in this version                               | not ticked: the user must tick it |
+| no longer asked for                               | not shown; its grant is revoked   |
+
+What the user ticks replaces the old grants. So if you add a permission in an update, the user decides about it, and may say no. Treat a new permission as optional: check `usePermissions()` and explain in the UI why you need it.
+
+After the install, the user can grant or revoke any permission in Settings → Plugins at any time. A running plugin notices on its next call, and `usePermissions()` re-renders with the new grants. See [Permissions](permissions.md#changing-their-mind).
+
+## Uninstalling
+
+When the user uninstalls a plugin, the app stops it (its `onUnload` gets at most 1 s), then deletes its code and its storage, then revokes its grants. A later install of the same id starts fresh.
