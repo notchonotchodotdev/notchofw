@@ -1186,6 +1186,76 @@ pub struct TextFieldProps {
 }
 }
 
+/// How a `Sparkline` draws its values.
+#[derive(
+    Debug,
+    Clone,
+    Copy,
+    Default,
+    PartialEq,
+    Eq,
+    Serialize,
+    Deserialize,
+    ts_rs::TS,
+    schemars::JsonSchema,
+)]
+#[serde(rename_all = "camelCase")]
+pub enum SparklineKind {
+    #[default]
+    Line,
+    Bar,
+}
+
+/// The most values a `Sparkline` draws.
+pub const SPARKLINE_MAX_VALUES: usize = 256;
+
+/// At most `SPARKLINE_MAX_VALUES` numbers (JSON has no NaN or infinity: JavaScript sends them as
+/// `null`, which is refused).
+fn sparkline_values<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<f64>, D::Error> {
+    let values = Vec::<f64>::deserialize(d)?;
+    if values.len() > SPARKLINE_MAX_VALUES {
+        return Err(D::Error::custom(format!(
+            "{} values; a sparkline takes at most {SPARKLINE_MAX_VALUES}",
+            values.len()
+        )));
+    }
+    Ok(values)
+}
+
+const fn default_sparkline_width() -> f64 {
+    1.5
+}
+
+props! {
+/// A small chart of `values` (§10.5), oldest first, drawn left to right in every language.
+pub struct SparklineProps {
+    #[serde(deserialize_with = "sparkline_values")]
+    pub values: Vec<f64>,
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub kind: SparklineKind,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub color: Option<Color>,
+    /// A line's width in points.
+    #[serde(default = "default_sparkline_width", deserialize_with = "positive")]
+    #[ts(optional = nullable)]
+    pub line_width: f64,
+    /// Fills the area under a line; bars are always filled.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub fill: bool,
+    /// The value at the bottom; the lowest value when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub min: Option<f64>,
+    /// The value at the top; the highest value when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub max: Option<f64>,
+}
+}
+
 props! {
 /// An interactive container (§10.5): its children are what it looks like, and the host adds only
 /// a hover and press highlight.
@@ -1296,6 +1366,7 @@ registry! {
     TextField(TextFieldProps), expanded_only: true, children: false, handlers: ["onChange", "onSubmit"];
     List(PlainProps), expanded_only: true, children: true, handlers: [];
     Pressable(PressableProps), expanded_only: true, children: true, handlers: ["onPress"];
+    Sparkline(SparklineProps), expanded_only: false, children: false, handlers: [];
 }
 
 impl Component {
@@ -1359,6 +1430,11 @@ impl Component {
             Self::Button(b) if b.label.is_none() && b.icon.is_none() => {
                 Err(("label", "a button needs a label or an icon".into()))
             }
+            Self::Sparkline(SparklineProps {
+                min: Some(min),
+                max: Some(max),
+                ..
+            }) if min >= max => Err(("min", format!("min ({min}) must be less than max ({max})"))),
             Self::Slider(s) if s.min >= s.max => Err((
                 "min",
                 format!("min ({}) must be less than max ({})", s.min, s.max),

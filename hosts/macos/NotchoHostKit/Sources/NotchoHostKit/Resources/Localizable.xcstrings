@@ -151,6 +151,16 @@
         }
       }
     },
+    "Lowest %@, highest %@, last %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Lowest %@, highest %@, last %@"
+          }
+        }
+      }
+    },
     "No Plugins Installed" : {
       "localizations" : {
         "en" : {

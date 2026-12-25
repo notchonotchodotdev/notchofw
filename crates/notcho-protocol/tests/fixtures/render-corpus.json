@@ -2249,5 +2249,142 @@
       },
       "fills": "width"
     }
+  },
+  {
+    "name": "sparkline-kinds",
+    "slot": "expanded",
+    "tree": {
+      "type": "Stack",
+      "props": {
+        "spacing": 8
+      },
+      "children": [
+        {
+          "type": "Stack",
+          "props": {
+            "direction": "row",
+            "spacing": 12,
+            "align": "center"
+          },
+          "children": [
+            {
+              "type": "Sparkline",
+              "props": {
+                "values": [3, 5, 2, 8, 6, 9, 4],
+                "color": "green"
+              }
+            },
+            {
+              "type": "Sparkline",
+              "props": {
+                "values": [1, 4, 3, 6, 5, 8],
+                "fill": true,
+                "lineWidth": 2,
+                "width": 80,
+                "height": 24
+              }
+            },
+            {
+              "type": "Sparkline",
+              "props": {
+                "values": [2, 6, 3, 7, 4, 9, 5, 8],
+                "kind": "bar",
+                "color": "orange"
+              }
+            }
+          ]
+        },
+        {
+          "type": "Stack",
+          "props": {
+            "direction": "row",
+            "spacing": 12,
+            "align": "center"
+          },
+          "children": [
+            {
+              "type": "Sparkline",
+              "props": {
+                "values": [7]
+              }
+            },
+            {
+              "type": "Sparkline",
+              "props": {
+                "values": [2, 2, 2],
+                "kind": "bar",
+                "color": "teal"
+              }
+            },
+            {
+              "type": "Sparkline",
+              "props": {
+                "values": [],
+                "color": "red"
+              }
+            },
+            {
+              "type": "Sparkline",
+              "props": {
+                "values": [-5, 5, 15],
+                "min": 0,
+                "max": 10,
+                "color": "pink"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "expect": {
+      "structure": "Stack(Stack(Sparkline,Sparkline,Sparkline),Stack(Sparkline,Sparkline,Sparkline,Sparkline))",
+      "stack": {
+        "direction": "column",
+        "spacing": 8,
+        "align": "start",
+        "justify": "start"
+      }
+    }
+  },
+  {
+    "name": "sparkline-compact-right-to-left",
+    "slot": "compactLeading",
+    "locale": "ar",
+    "tree": {
+      "type": "Stack",
+      "props": {
+        "direction": "row",
+        "spacing": 4,
+        "align": "center"
+      },
+      "children": [
+        {
+          "type": "Icon",
+          "props": {
+            "name": "cpu",
+            "size": 12
+          }
+        },
+        {
+          "type": "Sparkline",
+          "props": {
+            "values": [20, 35, 30, 60, 45, 80],
+            "width": 40,
+            "height": 16,
+            "color": "green"
+          }
+        }
+      ]
+    },
+    "expect": {
+      "structure": "Stack(Icon,Sparkline)",
+      "stack": {
+        "direction": "row",
+        "spacing": 4,
+        "align": "center",
+        "justify": "start"
+      },
+      "rightToLeft": true
+    }
   }
 ]

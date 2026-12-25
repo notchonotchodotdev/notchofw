@@ -280,6 +280,22 @@
         "type",
         "props"
       ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "props": {
+          "$ref": "#/$defs/SparklineProps"
+        },
+        "type": {
+          "type": "string",
+          "const": "Sparkline"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ]
     }
   ],
   "required": [
@@ -1735,6 +1751,147 @@
           "format": "double"
         }
       }
+    },
+    "SparklineKind": {
+      "description": "How a `Sparkline` draws its values.",
+      "type": "string",
+      "enum": [
+        "line",
+        "bar"
+      ]
+    },
+    "SparklineProps": {
+      "description": "A small chart of `values` (§10.5), oldest first, drawn left to right in every language.",
+      "type": "object",
+      "properties": {
+        "accessibilityHidden": {
+          "type": "boolean",
+          "default": false
+        },
+        "accessibilityRole": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccessibilityRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accessibilityState": {
+          "$ref": "#/$defs/AccessibilityState"
+        },
+        "accessibilityValue": {
+          "description": "What assistive technology reads as the node's value (\"3 of 5\"); at most 4 KB, as every\nstring prop (§10.2).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "color": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/Color"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "fill": {
+          "description": "Fills the area under a line; bars are always filled.",
+          "type": "boolean",
+          "default": false
+        },
+        "grow": {
+          "description": "This component's share of a `Stack`'s free space; no effect elsewhere.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "kind": {
+          "$ref": "#/$defs/SparklineKind",
+          "default": "line"
+        },
+        "lineWidth": {
+          "description": "A line's width in points.",
+          "type": "number",
+          "format": "double",
+          "default": 1.5
+        },
+        "max": {
+          "description": "The value at the top; the highest value when left out.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "maxWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "min": {
+          "description": "The value at the bottom; the lowest value when left out.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "opacity": {
+          "description": "0 (transparent) to 1 (opaque, the default), for the component and what it holds.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "padding": {
+          "description": "Space between the edges and the content, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "values": {
+          "type": "array",
+          "items": {
+            "type": "number",
+            "format": "double"
+          }
+        },
+        "width": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "required": [
+        "values"
+      ]
     },
     "StackProps": {
       "type": "object",

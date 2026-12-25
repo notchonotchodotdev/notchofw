@@ -594,3 +594,19 @@ fn an_unknown_accessibility_role_rejects_the_frame_with_its_path() {
     assert_eq!(e.path, "expanded > Stack[0] > Text[0]");
     assert_eq!(e.prop.as_deref(), Some("accessibilityRole"));
 }
+
+// ---- Sparkline (T-1110k) ------------------------------------------------------------------------
+
+#[test]
+fn a_sparkline_draws_in_every_slot_and_takes_no_children_or_handlers() {
+    let line = json!({ "type": "Sparkline", "props": { "values": [1, 3, 2] } });
+    for slot in [Slot::CompactLeading, Slot::CompactTrailing, Slot::Expanded] {
+        assert!(ok(slot, &stack(vec![line.clone()])).warnings.is_empty());
+    }
+    let mut parent = line.clone();
+    parent["children"] = json!([text("a")]);
+    assert!(validate(Slot::Expanded, &parent.to_string(), Mode::Dev).is_err());
+    let mut pressed = line;
+    pressed["handlers"] = json!({ "onPress": "h1" });
+    assert!(validate(Slot::Expanded, &pressed.to_string(), Mode::Dev).is_err());
+}

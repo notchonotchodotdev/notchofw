@@ -258,6 +258,14 @@ body {
   filter: opacity(0.6);
 }
 
+/* A sparkline's chart fills its box; its line may reach past the edges, as SwiftUI's stroke does. */
+[data-type="Sparkline"] svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+}
+
 .indeterminate svg {
   animation: spin 1s linear infinite;
 }

@@ -3,7 +3,8 @@
 use notcho_protocol::component::{
     Align, ButtonVariant, Color, Component, DateLength, DateStyle, Direction, HandlerId, IconName,
     ImageFit, ImageSrc, Justify, Notation, NumberStyle, OverlayAlign, ProgressBarProps,
-    ProgressRingProps, RelativeUnit, TextFormat, TextStyle, TextWeight,
+    ProgressRingProps, RelativeUnit, SparklineKind, SparklineProps, TextFormat, TextStyle,
+    TextWeight,
 };
 use serde_json::{Value, json};
 
@@ -41,6 +42,7 @@ fn every_component_parses_with_only_its_required_props() {
         ("TextField", json!({ "value": "" })),
         ("List", json!({})),
         ("Pressable", json!({})),
+        ("Sparkline", json!({ "values": [] })),
     ];
     assert_eq!(
         cases.len(),
@@ -662,18 +664,7 @@ fn accessibility_label_only_on_interactive_components() {
         "not interactive, so not a Text prop"
     );
     for name in Component::NAMES {
-        let base = match *name {
-            "Text" => json!({ "value": "x" }),
-            "DateText" => json!({ "style": "clock" }),
-            "Icon" => json!({ "name": "timer" }),
-            "Image" => json!({ "src": "a.png" }),
-            "Button" => json!({ "label": "x" }),
-            "Toggle" => json!({ "value": true, "label": "x" }),
-            "Slider" => json!({ "value": 0, "min": 0, "max": 1 }),
-            "TextField" => json!({ "value": "" }),
-            _ => json!({}),
-        };
-        let mut p = base;
+        let mut p = required(name);
         p["accessibilityHidden"] = json!(true);
         assert!(parse(name, p).accessibility_hidden(), "{name}");
     }
@@ -705,6 +696,10 @@ fn components_round_trip_through_json() {
         (
             "Pressable",
             json!({ "disabled": true, "accessibilityLabel": "Focus" }),
+        ),
+        (
+            "Sparkline",
+            json!({ "values": [1, 2.5], "kind": "bar", "min": 0, "max": 3, "fill": true }),
         ),
     ];
     assert!(
@@ -793,6 +788,7 @@ fn required(name: &str) -> Value {
         "Toggle" => json!({ "value": true, "label": "x" }),
         "Slider" => json!({ "value": 0, "min": 0, "max": 1 }),
         "TextField" => json!({ "value": "" }),
+        "Sparkline" => json!({ "values": [1] }),
         _ => json!({}),
     }
 }
@@ -1313,6 +1309,7 @@ fn every_component() -> Vec<(&'static str, Value)> {
         ("TextField", json!({ "value": "" })),
         ("List", json!({})),
         ("Pressable", json!({})),
+        ("Sparkline", json!({ "values": [1] })),
     ]
 }
 
@@ -1601,4 +1598,83 @@ fn an_unknown_state_key_is_dropped_with_a_warning() {
     )
     .unwrap();
     assert_eq!(parsed.unknown_props, ["accessibilityState.expanded"]);
+}
+
+// ---- Sparkline (T-1110k) ------------------------------------------------------------------------
+
+fn sparkline(props: Value) -> SparklineProps {
+    let Component::Sparkline(s) = parse("Sparkline", props) else {
+        unreachable!()
+    };
+    s
+}
+
+#[test]
+fn a_sparkline_defaults_to_a_line_of_its_values_own_range() {
+    let s = sparkline(json!({ "values": [3, 1, 2] }));
+    assert_eq!(s.values, [3.0, 1.0, 2.0]);
+    assert_eq!(s.kind, SparklineKind::Line);
+    assert_eq!((s.line_width, s.fill), (1.5, false));
+    assert_eq!((s.min, s.max, s.color), (None, None, None));
+    let s = sparkline(
+        json!({ "values": [1], "kind": "bar", "color": "green", "lineWidth": 2,
+        "fill": true, "min": -1, "max": 1 }),
+    );
+    assert_eq!(s.kind, SparklineKind::Bar);
+    assert_eq!(
+        (s.line_width, s.fill, s.min, s.max),
+        (2.0, true, Some(-1.0), Some(1.0))
+    );
+}
+
+#[test]
+fn a_sparkline_takes_no_value_one_or_all_equal() {
+    // Each draws: nothing, a flat line, a flat line at the middle (§10.5).
+    assert!(sparkline(json!({ "values": [] })).values.is_empty());
+    assert_eq!(sparkline(json!({ "values": [7] })).values, [7.0]);
+    assert_eq!(sparkline(json!({ "values": [2, 2, 2] })).values, [2.0; 3]);
+}
+
+#[test]
+fn a_sparkline_takes_at_most_256_values() {
+    sparkline(json!({ "values": vec![0; 256] }));
+    let e = rejects("Sparkline", json!({ "values": vec![0; 257] }));
+    assert!(e.starts_with("Sparkline.values: "), "{e}");
+    assert!(e.contains("at most 256"), "{e}");
+}
+
+#[test]
+fn a_sparkline_value_that_is_not_a_number_rejects() {
+    // JavaScript's `JSON.stringify` sends NaN and Infinity as `null`.
+    for values in [json!([1, null]), json!([1, "2"]), json!(3)] {
+        let e = rejects("Sparkline", json!({ "values": values }));
+        assert!(e.starts_with("Sparkline.values"), "{e}");
+    }
+    rejects("Sparkline", json!({}));
+}
+
+#[test]
+fn a_sparkline_range_needs_min_below_max() {
+    for (min, max) in [(1, 1), (2, 1)] {
+        let e = rejects(
+            "Sparkline",
+            json!({ "values": [1], "min": min, "max": max }),
+        );
+        assert!(e.starts_with("Sparkline.min: "), "{e}");
+    }
+    // One bound alone is checked against nothing: the values give the other.
+    sparkline(json!({ "values": [1], "min": 5 }));
+    sparkline(json!({ "values": [1], "max": -5 }));
+}
+
+#[test]
+fn a_sparkline_rejects_an_unknown_kind_and_a_line_width_not_above_zero() {
+    assert!(
+        rejects("Sparkline", json!({ "values": [], "kind": "pie" })).contains("unknown variant")
+    );
+    for width in [0.0, -1.0] {
+        rejects("Sparkline", json!({ "values": [], "lineWidth": width }));
+    }
+    rejects("Sparkline", json!({ "values": [], "fill": "yes" }));
+    rejects("Sparkline", json!({ "values": [], "color": "beige" }));
 }

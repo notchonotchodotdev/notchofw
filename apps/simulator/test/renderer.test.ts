@@ -570,6 +570,77 @@ describe("Renderer: components", () => {
   });
 });
 
+describe("Renderer: Sparkline (§10.5)", () => {
+  const spark = (props: Record<string, unknown>) => ({ type: "Sparkline", props }) as Node;
+  const paths = (el: Element) => Array.from(el.querySelectorAll("path")).map((path) => path.getAttribute("d"));
+
+  it("draws a line of its values left to right, scaled to their own range, 64 × 20 pt in the accent colour", () => {
+    const { one, draw } = setup();
+    draw(spark({ values: [0, 10, 5] }));
+    const el = one('[data-type="Sparkline"]');
+    expect(paths(el)).toEqual(["", "M0 1L0.5 0L1 0.5"]);
+    expect([el.style.width, el.style.height, el.style.color]).toEqual(["64px", "20px", "var(--notcho-accent)"]);
+    const [line] = Array.from(el.querySelectorAll("path")).slice(1);
+    const look = ["stroke-width", "stroke", "fill", "vector-effect", "stroke-linecap", "stroke-linejoin"];
+    expect(look.map((name) => line?.getAttribute(name))).toEqual(["1.5", "currentColor", "none", "non-scaling-stroke", "round", "round"]);
+    expect(el.querySelector("path")?.getAttribute("fill")).toBe("currentColor");
+    const svg = el.querySelector("svg") as Element;
+    expect([svg.getAttribute("viewBox"), svg.getAttribute("preserveAspectRatio")]).toEqual(["0 0 1 1", "none"]);
+    expect([el.getAttribute("role"), el.getAttribute("aria-valuetext")]).toEqual(["img", "Lowest 0, highest 10, last 5"]);
+  });
+
+  it("takes its size, colour, line width and fill, and clamps values to its min and max", () => {
+    const { one, draw } = setup();
+    draw(spark({ values: [-5, 5, 15], min: 0, max: 10, width: 100, height: 30, color: "green", lineWidth: 3, fill: true }));
+    const el = one('[data-type="Sparkline"]');
+    expect(paths(el)).toEqual(["M0 1L0 1L0.5 0.5L1 0L1 1Z", "M0 1L0.5 0.5L1 0"]);
+    expect([el.style.width, el.style.height, el.style.color]).toEqual(["100px", "30px", "var(--notcho-green)"]);
+    expect(el.querySelector("path:last-child")?.getAttribute("stroke-width")).toBe("3");
+    expect(el.querySelector("path")?.getAttribute("fill-opacity")).toBe("0.25");
+  });
+
+  it("draws bars side by side, filled, from the bottom", () => {
+    const { one, draw } = setup();
+    draw(spark({ values: [1, 2], kind: "bar", fill: false }));
+    const el = one('[data-type="Sparkline"]');
+    expect(paths(el)).toEqual(["M0.05 1H0.45V1H0.05ZM0.55 0H0.95V1H0.55Z", ""]);
+    expect(el.querySelector("path")?.getAttribute("fill-opacity")).toBe("1");
+  });
+
+  it("draws nothing for no values, and says nothing of them", () => {
+    const { one, draw } = setup();
+    draw(spark({ values: [], fill: true }));
+    const el = one('[data-type="Sparkline"]');
+    expect(paths(el)).toEqual(["", ""]);
+    expect(el.hasAttribute("aria-valuetext")).toBe(false);
+    expect(el.style.width).toBe("64px");
+  });
+
+  it("draws one value, or values all equal, as a flat line at the middle", () => {
+    const { one, draw } = setup();
+    draw(spark({ values: [7] }));
+    const el = one('[data-type="Sparkline"]');
+    expect(paths(el)).toEqual(["", "M0 0.5L1 0.5"]);
+    expect(el.getAttribute("aria-valuetext")).toBe("Lowest 7, highest 7, last 7");
+    draw(spark({ values: [2, 2, 2], kind: "bar" }));
+    expect(paths(el)[0]?.match(/M[\d.]+ 0\.5H/g)).toHaveLength(3);
+    // One value with a bound sits at its level.
+    draw(spark({ values: [5], min: 0 }));
+    expect(paths(el)).toEqual(["", "M0 0L1 0"]);
+    draw(spark({ values: [5], min: 0, max: 20 }));
+    expect(paths(el)).toEqual(["", "M0 0.75L1 0.75"]);
+  });
+
+  it("keeps the plugin's own accessibility value, and doesn't mirror in a right-to-left language", () => {
+    const { one, draw, renderer } = setup();
+    renderer.setRightToLeft(true);
+    draw(spark({ values: [1, 2], accessibilityValue: "Rising" }));
+    const el = one('[data-type="Sparkline"]');
+    expect(el.getAttribute("aria-valuetext")).toBe("Rising");
+    expect(paths(el)).toEqual(["", "M0 1L1 0"]);
+  });
+});
+
 describe("Renderer: controlled inputs (§10.5)", () => {
   it("Toggle flips at once, sends the new value, and reconciles with the plugin's answer", () => {
     const { one, draw, fire, events } = setup();

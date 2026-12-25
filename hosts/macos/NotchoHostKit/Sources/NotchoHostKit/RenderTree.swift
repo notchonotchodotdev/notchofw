@@ -201,6 +201,7 @@ public enum Component: Sendable, Equatable {
     case textField(TextField)
     case list
     case pressable(Pressable)
+    case sparkline(Sparkline)
 
     init(type: String, props: any Decoder) throws {
         switch type {
@@ -220,6 +221,7 @@ public enum Component: Sendable, Equatable {
         case "TextField": self = .textField(try TextField(from: props))
         case "List": self = .list
         case "Pressable": self = .pressable(try Pressable(from: props))
+        case "Sparkline": self = .sparkline(try Sparkline(from: props))
         // not localized: a decoding error, which is logged
         default: throw DecodingError.dataCorrupted(.init(codingPath: props.codingPath, debugDescription: "unknown component \(type)"))
         }

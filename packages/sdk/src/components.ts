@@ -12,6 +12,7 @@ import type {
   ProgressRingProps,
   SliderProps,
   SpacerProps,
+  SparklineProps,
   StackProps,
   TextFieldProps,
   TextFormat,
@@ -51,6 +52,7 @@ export interface ComponentPropsMap {
   TextField: TextFieldProps & Leaf & { onChange?: (value: string) => void; onSubmit?: (value: string) => void };
   List: PlainProps & Container;
   Pressable: PressableProps & Container & { onPress?: () => void };
+  Sparkline: SparklineProps & Leaf;
 }
 
 /** The JSX props of the built-in component `T`. */
@@ -89,3 +91,5 @@ export const TextField = "TextField";
 export const List = "List";
 /** Makes its children one pressable control; `onPress` runs with a user gesture. */
 export const Pressable = "Pressable";
+/** A small line or bar chart of up to 256 `values`, oldest first; check `ctx.supports("component.Sparkline")`. */
+export const Sparkline = "Sparkline";

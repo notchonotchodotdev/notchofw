@@ -193,6 +193,7 @@ public struct NodeView: View {
         case .progressRing(let ring): ProgressRingView(ring: ring)
         case .list: ListView(rows: node.children)
         case .pressable: PressableView(node: node)
+        case .sparkline(let sparkline): SparklineView(sparkline: sparkline, node: node)
         }
     }
 }

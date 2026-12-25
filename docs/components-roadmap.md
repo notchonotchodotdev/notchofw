@@ -1,6 +1,6 @@
 # Components roadmap
 
-This roadmap lists the components added to the 16 built-in [Components](components.md) for 1.0, and those planned after it. The model behind it is in [ADR 0019](adr/0019-component-model.md):
+This roadmap lists the components added to the built-in [Components](components.md) for 1.0, and those planned after it. The model behind it is in [ADR 0019](adr/0019-component-model.md):
 
 - **Primitives** are protocol nodes or props. Every host draws them, and they freeze at 1.0.
 - **Composed** components are TSX in `@notcho/ui`. They are built from primitives, themed, and can be copied into a project with `notcho add <name>`.
@@ -44,7 +44,7 @@ The table uses these columns:
 | Tabs / Pages                    | C     | Several pages in one panel (for example Today, Week); tabs shipped, page dots may follow                         | SwiftUI `TabView`, Flutter `TabBar`/`PageView`             | Pre-1.0  | M    | T-1110h | Done    |
 | Component gallery               | —     | Every component and variant in the simulator, also used for snapshots                                            | Storybook, Flutter Gallery                                 | Pre-1.0  | M    | T-1110i | Done    |
 | Docs                            | —     | `components.md` updates, a `@notcho/ui` page and a "write a component" guide                                     | shadcn docs                                                | Pre-1.0  | M    | T-1110j | Done    |
-| Sparkline / mini chart          | P     | CPU, network, stocks or heart rate at a glance; drawing it from `Stack` bars costs too many nodes                | SwiftUI Charts, Expo UI                                    | Post-1.0 | L    | T-1110k | Planned |
+| Sparkline / mini chart          | P     | CPU, network, stocks or heart rate at a glance; drawing it from `Stack` bars costs too many nodes                | SwiftUI Charts, Expo UI                                    | Post-1.0 | L    | T-1110k | Done    |
 | Marquee / ticker                | P     | Long song titles in a compact slot; scrolling must be host-timed (`Text` `marquee` prop)                         | macOS Now Playing, CSS marquee                             | Post-1.0 | M    | T-1110l | Planned |
 | Menu                            | P     | Overflow actions without taking panel space; needs the native popup                                              | SwiftUI `Menu`, Expo UI `ContextMenu`                      | Post-1.0 | L    | T-1110m | Planned |
 | Animation hint (shimmer, pulse) | P     | Shimmering Skeleton and live or recording dots, without plugin frames                                            | SwiftUI `.symbolEffect`, Flutter implicit animations       | Post-1.0 | M    | T-1110n | Planned |

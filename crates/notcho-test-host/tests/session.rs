@@ -295,7 +295,7 @@ fn a_plugin_gets_the_test_platform_and_its_identity() {
     let log = ran.of("plugin.log");
     assert_eq!(
         log[0]["payload"],
-        json!({ "plugin": "dev.notcho.who", "level": "info", "message": "test dev.notcho.who 1.2.3 compact null component.Pressable" })
+        json!({ "plugin": "dev.notcho.who", "level": "info", "message": "test dev.notcho.who 1.2.3 compact null component.Pressable,component.Sparkline" })
     );
 }
 

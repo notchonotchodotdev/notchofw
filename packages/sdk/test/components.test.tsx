@@ -14,6 +14,7 @@ import {
   ProgressRing,
   Slider,
   Spacer,
+  Sparkline,
   Stack,
   Text,
   TextField,
@@ -55,13 +56,15 @@ describe("component props are typed from the generated protocol types", () => {
           <Button label="Go" onPress={() => {}} />
         </Pressable>
         <Pressable />
+        <Sparkline values={[1, 3, 2]} kind="bar" color="green" lineWidth={2} fill min={0} max={4} />
+        <Sparkline values={[]} />
       </Stack>
     );
   });
 
   it("names each component by its wire type", () => {
     expect(Object.entries(components).filter(([name, tag]) => name !== tag)).toEqual([]);
-    expect(Object.keys(components)).toHaveLength(16);
+    expect(Object.keys(components)).toHaveLength(17);
   });
 
   it("reuses the generated prop types", () => {
@@ -148,6 +151,14 @@ describe("component props are typed from the generated protocol types", () => {
     void (<ProgressBar value="half" />);
     // @ts-expect-error lineWidth is a number
     void (<ProgressRing lineWidth="3" />);
+    // @ts-expect-error a Sparkline needs its values
+    void (<Sparkline />);
+    // @ts-expect-error its values are numbers
+    void (<Sparkline values={["1"]} />);
+    // @ts-expect-error kind is line or bar
+    void (<Sparkline values={[]} kind="pie" />);
+    // @ts-expect-error a Sparkline takes no children
+    void (<Sparkline values={[]}>{<Divider />}</Sparkline>);
     // @ts-expect-error TextField needs a value
     void (<TextField placeholder="a" />);
     // @ts-expect-error TextField.onSubmit gets a string

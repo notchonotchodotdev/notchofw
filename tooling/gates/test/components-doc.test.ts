@@ -28,8 +28,8 @@ const sections = [...readFileSync(doc, "utf8").matchAll(/^### `(\w+)`\n([\s\S]*?
   }),
 );
 
-it("finds a section for each of the 16 components", () => {
-  expect(sections).toHaveLength(16);
+it("finds a section for each of the 17 components", () => {
+  expect(sections).toHaveLength(17);
 });
 
 it.each(sections)("shows $name with a recorded Mac snapshot of a corpus case that draws it", ({ name, images }) => {

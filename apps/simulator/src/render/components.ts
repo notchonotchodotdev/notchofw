@@ -3,6 +3,7 @@ import type { AccessibilityRole, Color, Node, OverlayAlign, PlainProps, StackPro
 import { dateText, formatText, type Locale } from "./format.ts";
 import { glyph } from "./icons.ts";
 import { applyBox, applyLayout, attribute, color, px } from "./layout.ts";
+import { levels, sparklinePaths, sparklineSummary } from "./sparkline.ts";
 
 /** `Slider.onChange` is throttled to 30 a second, on the trailing edge (§10.5). */
 export const THROTTLE_MS = 1000 / 30;
@@ -327,6 +328,41 @@ export const components: Record<ComponentType, Entry> = {
         circle.setAttribute("stroke-width", String(lineWidth));
       }
       (el.querySelector("circle:last-child") as SVGCircleElement).setAttribute("stroke-dasharray", `${value ?? 0.25} 1`);
+    },
+  },
+  Sparkline: {
+    // Drawn left to right in every language, as a chart of time (§10.5); the box stretches to the layout's size and the
+    // line keeps its width.
+    create(ctx) {
+      const el = ctx.document.createElement("div");
+      el.setAttribute("role", "img");
+      const svg = ctx.document.createElementNS(SVG, "svg");
+      svg.setAttribute("viewBox", "0 0 1 1");
+      svg.setAttribute("preserveAspectRatio", "none");
+      const area = ctx.document.createElementNS(SVG, "path");
+      area.setAttribute("fill", "currentColor");
+      const line = ctx.document.createElementNS(SVG, "path");
+      const stroke = { fill: "none", stroke: "currentColor", "stroke-linecap": "round", "stroke-linejoin": "round" };
+      for (const [name, value] of Object.entries(stroke)) line.setAttribute(name, value);
+      line.setAttribute("vector-effect", "non-scaling-stroke");
+      svg.append(area, line);
+      el.append(svg);
+      return el;
+    },
+    update(el, node, ctx) {
+      const { values, kind, lineWidth = 1.5, fill = false, min, max, width, height, accessibilityValue } = props<"Sparkline">(node);
+      // 64 × 20 pt unless the layout sizes it.
+      el.style.width = px(width ?? 64);
+      el.style.height = px(height ?? 20);
+      el.style.color = color(props<"Sparkline">(node).color ?? "accent");
+      const bar = kind === "bar";
+      const paths = sparklinePaths(levels(values, min, max), bar, fill);
+      const [area, line] = Array.from(el.querySelectorAll("path")) as [SVGPathElement, SVGPathElement];
+      area.setAttribute("d", paths.area);
+      area.setAttribute("fill-opacity", bar ? "1" : "0.25");
+      line.setAttribute("d", paths.line);
+      line.setAttribute("stroke-width", String(lineWidth));
+      if (accessibilityValue === undefined) attribute(el, "aria-valuetext", sparklineSummary(values, ctx.locale.locale));
     },
   },
   TextField: {

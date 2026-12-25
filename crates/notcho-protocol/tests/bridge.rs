@@ -39,7 +39,7 @@ fn load_info() -> Value {
 fn the_core_supports_each_component_added_since_the_first_release() {
     // A plugin asks `ctx.supports("component.Pressable")` before it draws one, and falls back
     // on an older core that doesn't know it (§21).
-    assert_eq!(FEATURES, ["component.Pressable"]);
+    assert_eq!(FEATURES, ["component.Pressable", "component.Sparkline"]);
     for feature in FEATURES {
         let name = feature.strip_prefix("component.").expect("a component");
         assert!(Component::NAMES.contains(&name), "{feature}");

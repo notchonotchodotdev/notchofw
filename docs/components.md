@@ -1,6 +1,6 @@
 # Components
 
-A plugin draws with 16 built-in components. Import them from `@notcho/sdk` and use them in JSX. The host draws each one with native controls. The design is in the [specification](../spec.md), §10.4–§10.6. To theme components built from these, see the [UI kit](ui.md).
+A plugin draws with 17 built-in components. Import them from `@notcho/sdk` and use them in JSX. The host draws each one with native controls. The design is in the [specification](../spec.md), §10.4–§10.6. To theme components built from these, see the [UI kit](ui.md).
 
 Every prop is optional unless it says **required**. Defaults are listed. Units are points.
 
@@ -8,10 +8,10 @@ Every prop is optional unless it says **required**. Defaults are listed. Units a
 
 The notch has three slots: `compact.leading` and `compact.trailing` beside the notch, and `expanded`, the panel it opens into. Interactive components and a few others are for `expanded` only:
 
-| Component                                                                                        | Slots    |
-| ------------------------------------------------------------------------------------------------ | -------- |
-| `Stack`, `Overlay`, `Spacer`, `Text`, `DateText`, `Icon`, `Image`, `ProgressBar`, `ProgressRing` | all      |
-| `Divider`, `Button`, `Toggle`, `Slider`, `TextField`, `List`, `Pressable`                        | expanded |
+| Component                                                                                                     | Slots    |
+| ------------------------------------------------------------------------------------------------------------- | -------- |
+| `Stack`, `Overlay`, `Spacer`, `Text`, `DateText`, `Icon`, `Image`, `ProgressBar`, `ProgressRing`, `Sparkline` | all      |
+| `Divider`, `Button`, `Toggle`, `Slider`, `TextField`, `List`, `Pressable`                                     | expanded |
 
 A component in the wrong slot rejects the frame. The compact slots are at most the notch's height; anything taller is clipped.
 
@@ -298,6 +298,52 @@ export const Download = ({ done }: { done: number }) => (
     <ProgressBar value={done} grow={1} />
   </Stack>
 );
+```
+
+### `Sparkline`
+
+A small chart of up to 256 numbers, oldest first: CPU, network, a price or a heart rate at a glance, in any slot.
+
+![Line, filled and bar sparklines, then one value, equal values, no values and values held to a range](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-sparkline-kinds.png)
+
+| Prop        | Values                                                  | Default           |
+| ----------- | ------------------------------------------------------- | ----------------- |
+| `values`    | **required**: at most 256 numbers                       |                   |
+| `kind`      | `line`, `bar`                                           | `line`            |
+| `color`     | a colour                                                | the accent colour |
+| `lineWidth` | > 0, a line's width                                     | `1.5`             |
+| `fill`      | `true` fills the area under a line at a quarter opacity | `false`           |
+| `min`       | the value at the bottom, below `max`                    | the lowest value  |
+| `max`       | the value at the top                                    | the highest value |
+
+- It is 64 × 20 unless you give it a `width` or a `height`; the chart stretches to its box and the line keeps its width.
+- Values outside `min`…`max` are held at the edge. With no range (one value, or all equal) they sit at the middle; one value draws a flat line across.
+- No values draws nothing in its box. A value that isn't a number (JavaScript sends `NaN` and `Infinity` as `null`), more than 256 values, or a `min` not below `max` rejects the frame.
+- Time runs left to right in every language: it isn't mirrored in a right-to-left one.
+- VoiceOver reads it as an image whose value is “Lowest 1, highest 9, last 4”; an `accessibilityValue` of yours replaces that.
+- notcho before `Sparkline` drops it with a warning. Check `ctx.supports("component.Sparkline")` in `onLoad`, and draw a `Text` of the last value there instead.
+
+![A CPU sparkline beside its icon in a right-to-left compact slot](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-sparkline-compact-right-to-left.png)
+
+```tsx
+import { definePlugin, Icon, Sparkline, Stack, Text } from "@notcho/sdk";
+
+let charts = true;
+const cpu = [20, 35, 30, 60, 45, 80];
+
+export default definePlugin({
+  onLoad(ctx) {
+    charts = ctx.supports("component.Sparkline");
+  },
+  compact: {
+    leading: () => (
+      <Stack direction="row" spacing={4} align="center">
+        <Icon name="cpu" size={12} />
+        {charts ? <Sparkline values={cpu} width={40} height={16} color="green" /> : <Text style="caption">{`${cpu.at(-1)}%`}</Text>}
+      </Stack>
+    ),
+  },
+});
 ```
 
 ## Controls

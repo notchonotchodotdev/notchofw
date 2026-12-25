@@ -21,6 +21,7 @@ it("exports the components, Fragment, hooks, stores, host APIs, errors and defin
       "ProgressRing",
       "Slider",
       "Spacer",
+      "Sparkline",
       "Stack",
       "Text",
       "TextField",
