@@ -79,7 +79,7 @@
           "props": { "direction": "column", "blur": 12 },
           "transition": "slide",
           "children": [
-            { "type": "Text", "props": { "value": "Now playing", "marquee": true } },
+            { "type": "Text", "props": { "value": "Now playing", "shadow": true } },
             {
               "type": "Waveform",
               "props": { "samples": [0.2, 0.8] },
@@ -114,7 +114,7 @@
         "frame: unknown slot `minimalTrailing` dropped",
         "expanded > Stack[0].blur: unknown prop dropped",
         "expanded > Stack[0]: unknown field `transition` dropped",
-        "expanded > Stack[0] > Text[0].marquee: unknown prop dropped",
+        "expanded > Stack[0] > Text[0].shadow: unknown prop dropped",
         "expanded > Stack[0] > Waveform[1]: unknown component `Waveform` dropped",
         "expanded > Stack[0] > Button[2]: unknown handler `onLongPress` dropped",
         "compactLeading > Hologram[0]: unknown component `Hologram` dropped"

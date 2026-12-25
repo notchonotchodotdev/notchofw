@@ -610,3 +610,24 @@ fn a_sparkline_draws_in_every_slot_and_takes_no_children_or_handlers() {
     pressed["handlers"] = json!({ "onPress": "h1" });
     assert!(validate(Slot::Expanded, &pressed.to_string(), Mode::Dev).is_err());
 }
+
+// ---- Text marquee (T-1110l) ---------------------------------------------------------------------
+
+#[test]
+fn a_core_older_than_the_marquee_drops_it_and_draws_the_text() {
+    // Such a core knows no `marquee`: it drops the prop as unknown (§10.2) and the text stays, cut
+    // to the plugin's `lines`, so a plugin checks `ctx.supports("prop.Text.marquee")` (§21).
+    let tree = stack(vec![
+        json!({ "type": "Text", "props": { "value": "Song", "lines": 1, "unknown": true } }),
+    ]);
+    let v = ok(Slot::CompactLeading, &tree);
+    assert_eq!(v.root.expect("a root").children.len(), 1);
+    assert_eq!(
+        v.warnings,
+        ["compactLeading > Stack[0] > Text[0].unknown: unknown prop dropped"]
+    );
+    let marquee = stack(vec![
+        json!({ "type": "Text", "props": { "value": "Song", "marquee": { "speed": 20 } } }),
+    ]);
+    assert!(ok(Slot::CompactLeading, &marquee).warnings.is_empty());
+}

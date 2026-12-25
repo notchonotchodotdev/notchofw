@@ -570,6 +570,68 @@ describe("Renderer: components", () => {
   });
 });
 
+describe("Renderer: Text marquee (§10.5)", () => {
+  const song = (marquee: unknown, extra: Record<string, unknown> = {}) =>
+    ({ type: "Text", props: { value: "A long song title", marquee, ...extra } }) as Node;
+  /** Lays the marquee out as a browser would, its text `text` wide in a box `box` wide, and draws `tree` again. */
+  function laidOut(el: HTMLElement, text: number, box: number, redraw: () => void) {
+    Object.defineProperty(el.querySelector(".marquee > span"), "offsetWidth", { configurable: true, get: () => text });
+    Object.defineProperty(el, "clientWidth", { configurable: true, get: () => box });
+    redraw();
+  }
+
+  it("draws the text on one line with a hidden copy, still while it fits", () => {
+    const { one, draw } = setup();
+    draw(song(true));
+    const el = one('[data-type="Text"]');
+    laidOut(el, 80, 80, () => draw(song(true), 2));
+    expect(el.dataset.marquee).toBe("still");
+    const [text, copy] = Array.from(el.querySelectorAll(".marquee > span"));
+    expect([text?.textContent, copy?.textContent, copy?.getAttribute("aria-hidden")]).toEqual([
+      "A long song title",
+      "A long song title",
+      "true",
+    ]);
+    expect([el.style.getPropertyValue("--marquee-speed"), el.style.getPropertyValue("--marquee-delay")]).toEqual(["30", "1.5s"]);
+  });
+
+  it("scrolls text that overflows its box, a loop being the text and the 24 px gap, at its speed after its delay", () => {
+    const { one, draw } = setup();
+    draw(song({ speed: 60, delay: 0 }));
+    const el = one('[data-type="Text"]');
+    laidOut(el, 200, 80, () => draw(song({ speed: 60, delay: 0 }), 2));
+    expect(el.dataset.marquee).toBe("scrolling");
+    expect(el.style.getPropertyValue("--marquee-distance")).toBe("224");
+    expect([el.style.getPropertyValue("--marquee-speed"), el.style.getPropertyValue("--marquee-delay")]).toEqual(["60", "0s"]);
+    // A copy of the defaults: an options object may leave either out.
+    draw(song({}, { lines: 2 }));
+    expect([el.style.getPropertyValue("--marquee-speed"), el.style.getPropertyValue("--marquee-delay")]).toEqual(["30", "1.5s"]);
+    expect(el.hasAttribute("data-lines"), "one line whatever its lines").toBe(false);
+  });
+
+  it("keeps the moving text across renders, so a new frame doesn't restart it, and takes a new value", () => {
+    const { one, draw } = setup();
+    draw(song(true));
+    const track = one(".marquee");
+    draw(song(true, { color: "red" }), 2);
+    expect(one(".marquee")).toBe(track);
+    draw({ type: "Text", props: { value: "Another song", marquee: true } } as Node, 3);
+    expect(Array.from(one(".marquee").children).map((span) => span.textContent)).toEqual(["Another song", "Another song"]);
+  });
+
+  it("draws a plain text again when the marquee goes, with its line limit", () => {
+    const { one, draw } = setup();
+    draw(song(true));
+    const el = one('[data-type="Text"]');
+    laidOut(el, 200, 80, () => draw(song(true), 2));
+    expect(el.dataset.marquee).toBe("scrolling");
+    draw(song(false, { lines: 1 }), 3);
+    expect([el.textContent, el.hasAttribute("data-marquee")]).toEqual(["A long song title", false]);
+    expect(el.querySelector(".marquee")).toBeNull();
+    expect(el.hasAttribute("data-lines")).toBe(true);
+  });
+});
+
 describe("Renderer: Sparkline (§10.5)", () => {
   const spark = (props: Record<string, unknown>) => ({ type: "Sparkline", props }) as Node;
   const paths = (el: Element) => Array.from(el.querySelectorAll("path")).map((path) => path.getAttribute("d"));

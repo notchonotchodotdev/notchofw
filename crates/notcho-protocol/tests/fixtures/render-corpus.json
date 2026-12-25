@@ -2386,5 +2386,84 @@
       },
       "rightToLeft": true
     }
+  },
+  {
+    "name": "marquee-compact",
+    "slot": "compactLeading",
+    "tree": {
+      "type": "Stack",
+      "props": {
+        "direction": "row",
+        "spacing": 4,
+        "align": "center"
+      },
+      "children": [
+        {
+          "type": "Icon",
+          "props": {
+            "name": "music",
+            "size": 12
+          }
+        },
+        {
+          "type": "Text",
+          "props": {
+            "value": "Bohemian Rhapsody · Queen",
+            "style": "caption",
+            "marquee": true
+          }
+        }
+      ]
+    },
+    "expect": {
+      "structure": "Stack(Icon,Text)",
+      "stack": {
+        "direction": "row",
+        "spacing": 4,
+        "align": "center",
+        "justify": "start"
+      }
+    }
+  },
+  {
+    "name": "marquee-right-to-left",
+    "slot": "expanded",
+    "locale": "ar",
+    "tree": {
+      "type": "Stack",
+      "props": {
+        "spacing": 6
+      },
+      "children": [
+        {
+          "type": "Text",
+          "props": {
+            "value": "Short",
+            "marquee": true
+          }
+        },
+        {
+          "type": "Text",
+          "props": {
+            "value": "A song title far too long for its box",
+            "maxWidth": 120,
+            "marquee": {
+              "speed": 20,
+              "delay": 0
+            }
+          }
+        }
+      ]
+    },
+    "expect": {
+      "structure": "Stack(Text,Text)",
+      "stack": {
+        "direction": "column",
+        "spacing": 6,
+        "align": "start",
+        "justify": "start"
+      },
+      "rightToLeft": true
+    }
   }
 ]

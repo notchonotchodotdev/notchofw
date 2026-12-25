@@ -985,6 +985,35 @@
         "between"
       ]
     },
+    "Marquee": {
+      "description": "How a `Text` that overflows its box scrolls (§10.5): the host times it, with no plugin frames.",
+      "type": "object",
+      "properties": {
+        "delay": {
+          "description": "Seconds it waits before it starts scrolling.",
+          "type": "number",
+          "format": "double",
+          "default": 1.5
+        },
+        "speed": {
+          "description": "Points a second.",
+          "type": "number",
+          "format": "double",
+          "default": 30.0
+        }
+      }
+    },
+    "MarqueeWire": {
+      "description": "`marquee`: `true` for the defaults, `false` for none, or its options.",
+      "anyOf": [
+        {
+          "type": "boolean"
+        },
+        {
+          "$ref": "#/$defs/Marquee"
+        }
+      ]
+    },
     "Notation": {
       "oneOf": [
         {
@@ -2326,6 +2355,17 @@
           ],
           "format": "uint32",
           "minimum": 1
+        },
+        "marquee": {
+          "description": "Scrolls the text on one line when it doesn't fit its box; sent as its options.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/MarqueeWire"
+            },
+            {
+              "type": "null"
+            }
+          ]
         },
         "maxWidth": {
           "type": [

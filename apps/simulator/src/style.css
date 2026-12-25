@@ -258,6 +258,65 @@ body {
   filter: opacity(0.6);
 }
 
+/* A marquee Text (§10.5): one clipped line; while it overflows (`data-marquee="scrolling"`) it waits its delay, then its track moves
+   toward its start at its speed, a copy 24 px behind, and loops where the copy takes the text's place. Toward the
+   right in a right-to-left language. Still under Reduce Motion, truncated; paused in a slot that isn't showing. */
+[data-marquee] {
+  --marquee-direction: -1;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+[dir="rtl"] [data-marquee] {
+  --marquee-direction: 1;
+}
+
+[data-marquee] > .marquee {
+  display: inline-flex;
+  gap: 24px;
+}
+
+[data-marquee] > .marquee > [aria-hidden] {
+  display: none;
+}
+
+[data-marquee="scrolling"] > .marquee > [aria-hidden] {
+  display: inline;
+}
+
+[data-marquee="scrolling"] > .marquee {
+  animation-name: marquee;
+  animation-duration: calc(var(--marquee-distance) / var(--marquee-speed) * 1s);
+  animation-timing-function: linear;
+  animation-delay: var(--marquee-delay);
+  animation-iteration-count: infinite;
+}
+
+@keyframes marquee {
+  to {
+    transform: translateX(calc(var(--marquee-distance) * var(--marquee-direction) * 1px));
+  }
+}
+
+.notch:not([data-state="expanding"], [data-state="expanded"]) [data-slot="expanded"] [data-marquee] > .marquee {
+  animation-play-state: paused;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  [data-marquee] {
+    text-overflow: ellipsis;
+  }
+
+  [data-marquee] > .marquee {
+    display: inline;
+    animation-name: none;
+  }
+
+  [data-marquee] > .marquee > [aria-hidden] {
+    display: none;
+  }
+}
+
 /* A sparkline's chart fills its box; its line may reach past the edges, as SwiftUI's stroke does. */
 [data-type="Sparkline"] svg {
   display: block;

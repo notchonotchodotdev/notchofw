@@ -993,6 +993,49 @@ pub struct PlainProps {
 }
 }
 
+const fn default_marquee_speed() -> f64 {
+    30.0
+}
+
+const fn default_marquee_delay() -> f64 {
+    1.5
+}
+
+/// How a `Text` that overflows its box scrolls (§10.5): the host times it, with no plugin frames.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema,
+)]
+#[serde(rename_all = "camelCase")]
+pub struct Marquee {
+    /// Points a second.
+    #[serde(default = "default_marquee_speed", deserialize_with = "positive")]
+    #[ts(optional = nullable)]
+    pub speed: f64,
+    /// Seconds it waits before it starts scrolling.
+    #[serde(default = "default_marquee_delay", deserialize_with = "non_negative")]
+    #[ts(optional = nullable)]
+    pub delay: f64,
+}
+
+/// `marquee`: `true` for the defaults, `false` for none, or its options.
+#[derive(Deserialize, schemars::JsonSchema)]
+#[serde(untagged)]
+enum MarqueeWire {
+    On(bool),
+    Options(Marquee),
+}
+
+fn opt_marquee<'de, D: Deserializer<'de>>(d: D) -> Result<Option<Marquee>, D::Error> {
+    Ok(match MarqueeWire::deserialize(d)? {
+        MarqueeWire::On(false) => None,
+        MarqueeWire::On(true) => Some(Marquee {
+            speed: default_marquee_speed(),
+            delay: default_marquee_delay(),
+        }),
+        MarqueeWire::Options(options) => Some(options),
+    })
+}
+
 props! {
 pub struct TextProps {
     /// The text; a `Text` has a `value` or a `format`, not both.
@@ -1018,6 +1061,11 @@ pub struct TextProps {
     #[serde(default)]
     #[ts(optional = nullable)]
     pub tabular_digits: bool,
+    /// Scrolls the text on one line when it doesn't fit its box; sent as its options.
+    #[serde(default, deserialize_with = "opt_marquee", skip_serializing_if = "Option::is_none")]
+    #[schemars(with = "Option<MarqueeWire>")]
+    #[ts(optional, type = "boolean | Marquee")]
+    pub marquee: Option<Marquee>,
 }
 }
 

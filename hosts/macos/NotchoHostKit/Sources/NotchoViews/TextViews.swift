@@ -10,15 +10,19 @@ extension TextFormatter {
     static var system: TextFormatter { TextFormatter(locale: .autoupdatingCurrent, timeZone: .autoupdatingCurrent) }
 }
 
-/// A `Text`: its value, or its format in the `textFormatter` locale, drawn as it is drawn and not redrawn.
+/// A `Text`: its value, or its format in the `textFormatter` locale, drawn as it is drawn and not
+/// redrawn; with a `marquee`, on one line that scrolls while it doesn't fit.
 struct TextView: View {
     let text: Component.Text
     @Environment(\.textFormatter) private var formatter
 
     var body: some View {
-        Text(string)
-            .textStyle(text.style, text.weight, text.color, tabularDigits: text.tabularDigits)
-            .lineLimit(text.lines)
+        let styled = Text(string).textStyle(text.style, text.weight, text.color, tabularDigits: text.tabularDigits)
+        if let marquee = text.marquee {
+            MarqueeView(text: styled, marquee: marquee)
+        } else {
+            styled.lineLimit(text.lines)
+        }
     }
 
     private var string: String {
@@ -26,6 +30,58 @@ struct TextView: View {
         case .value(let value): value
         case .format(let format): formatter.string(format)
         }
+    }
+}
+
+/// A marquee `Text` (`Component.Text.Marquee`): one line as wide as the text or its box, whichever
+/// is less, the text moving toward its start while it overflows, a copy following. It ticks only
+/// while it overflows and is drawn: the expanded slot's view leaves when the panel collapses, and
+/// starts again from its delay when it shows. Under Reduce Motion it stays still, truncated; in
+/// snapshots (`fixedNow`) it is drawn at its start. A custom layout mirrors in a right-to-left
+/// language, so there it starts at the right and moves right.
+private struct MarqueeView: View {
+    let text: Text
+    let marquee: Component.Text.Marquee
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.fixedNow) private var fixedNow
+    @State private var widths = (text: CGFloat(0), box: CGFloat(0))
+    @State private var start = Date()
+
+    var body: some View {
+        if reduceMotion {
+            text.lineLimit(1).truncationMode(.tail)
+        } else {
+            let still = fixedNow != nil || !marquee.scrolls(textWidth: widths.text, boxWidth: widths.box)
+            TimelineView(.animation(paused: still)) { context in
+                MarqueeLayout(marquee: marquee, elapsed: still ? 0 : context.date.timeIntervalSince(start)) {
+                    text.fixedSize()
+                    text.fixedSize().accessibilityHidden(true)
+                }
+            }
+            .clipped()
+            .background { text.fixedSize().hidden().onGeometryChange(for: CGFloat.self, of: \.size.width) { widths.text = $0 } }
+            .onGeometryChange(for: CGFloat.self, of: \.size.width) { widths.box = $0 }
+            .onAppear { start = Date() }
+        }
+    }
+}
+
+/// The text, then its copy `Marquee.gap` behind, moved by `Marquee.offset`; as wide as the text, at
+/// most what it is offered.
+private struct MarqueeLayout: SwiftUI.Layout {
+    let marquee: Component.Text.Marquee
+    let elapsed: TimeInterval
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let text = subviews[0].sizeThatFits(.unspecified)
+        return CGSize(width: min(text.width, proposal.width ?? text.width), height: text.height)
+    }
+
+    func placeSubviews(in bounds: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let width = subviews[0].sizeThatFits(.unspecified).width
+        let x = bounds.minX - marquee.offset(elapsed: elapsed, textWidth: width, boxWidth: bounds.width)
+        subviews[0].place(at: CGPoint(x: x, y: bounds.minY), proposal: .unspecified)
+        subviews[1].place(at: CGPoint(x: x + width + Component.Text.Marquee.gap, y: bounds.minY), proposal: .unspecified)
     }
 }
 

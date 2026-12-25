@@ -2,7 +2,7 @@
 
 use notcho_protocol::component::{
     Align, ButtonVariant, Color, Component, DateLength, DateStyle, Direction, HandlerId, IconName,
-    ImageFit, ImageSrc, Justify, Notation, NumberStyle, OverlayAlign, ProgressBarProps,
+    ImageFit, ImageSrc, Justify, Marquee, Notation, NumberStyle, OverlayAlign, ProgressBarProps,
     ProgressRingProps, RelativeUnit, SparklineKind, SparklineProps, TextFormat, TextStyle,
     TextWeight,
 };
@@ -1677,4 +1677,77 @@ fn a_sparkline_rejects_an_unknown_kind_and_a_line_width_not_above_zero() {
     }
     rejects("Sparkline", json!({ "values": [], "fill": "yes" }));
     rejects("Sparkline", json!({ "values": [], "color": "beige" }));
+}
+
+// ---- Text marquee (T-1110l) ---------------------------------------------------------------------
+
+fn marquee(value: Value) -> Option<Marquee> {
+    let Component::Text(t) = parse(
+        "Text",
+        json!({ "value": "A long song title", "marquee": value }),
+    ) else {
+        unreachable!()
+    };
+    t.marquee
+}
+
+#[test]
+fn a_text_scrolls_only_when_it_asks_to() {
+    let Component::Text(t) = parse("Text", json!({ "value": "x" })) else {
+        unreachable!()
+    };
+    assert_eq!(t.marquee, None);
+    assert_eq!(marquee(json!(false)), None);
+}
+
+#[test]
+fn a_marquee_is_true_or_its_speed_and_delay() {
+    let defaults = Marquee {
+        speed: 30.0,
+        delay: 1.5,
+    };
+    assert_eq!(marquee(json!(true)), Some(defaults));
+    assert_eq!(marquee(json!({})), Some(defaults));
+    assert_eq!(
+        marquee(json!({ "speed": 60, "delay": 0 })),
+        Some(Marquee {
+            speed: 60.0,
+            delay: 0.0
+        })
+    );
+}
+
+#[test]
+fn a_marquee_speed_is_above_zero_and_its_delay_not_below() {
+    for value in [
+        json!({ "speed": 0 }),
+        json!({ "speed": -1 }),
+        json!({ "delay": -1 }),
+        json!({ "speed": "fast" }),
+        json!("yes"),
+        json!(1),
+        json!(null),
+    ] {
+        let e = rejects("Text", json!({ "value": "x", "marquee": value }));
+        assert!(e.starts_with("Text.marquee"), "{value}: {e}");
+    }
+}
+
+#[test]
+fn a_marquee_round_trips_as_its_options_and_is_left_out_when_off() {
+    for value in [json!(true), json!({ "speed": 10, "delay": 2 })] {
+        let c = parse("Text", json!({ "value": "x", "marquee": value }));
+        let wire = serde_json::to_value(&c).unwrap();
+        assert_eq!(parse("Text", wire["props"].clone()), c);
+    }
+    let wire =
+        serde_json::to_value(parse("Text", json!({ "value": "x", "marquee": false }))).unwrap();
+    assert!(wire["props"].get("marquee").is_none());
+}
+
+#[test]
+fn only_text_takes_a_marquee() {
+    let parsed =
+        Component::parse("DateText", json!({ "style": "clock", "marquee": true })).unwrap();
+    assert_eq!(parsed.unknown_props, ["marquee"]);
 }

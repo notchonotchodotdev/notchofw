@@ -265,6 +265,10 @@ value?: string, format?: TextFormat, style?: TextStyle, color?: Color, lines?: n
  */
 tabularDigits?: boolean, 
 /**
+ * Scrolls the text on one line when it doesn't fit its box; sent as its options.
+ */
+marquee?: boolean | Marquee, 
+/**
  * Space between the edges and the content, in points.
  */
 padding?: number, width?: number, height?: number, minWidth?: number, maxWidth?: number, 
@@ -546,6 +550,16 @@ opacity?: number, accessibilityHidden?: boolean, accessibilityRole?: Accessibili
  * string prop (§10.2).
  */
 accessibilityValue?: string, };
+
+export type Marquee = { 
+/**
+ * Points a second.
+ */
+speed?: number, 
+/**
+ * Seconds it waits before it starts scrolling.
+ */
+delay?: number, };
 
 export type Manifest = { $schema?: string, schemaVersion: number, id: string, name: string, version: string, description?: string, author?: string, category: Category, presentation: Presentation, engines: Engines, permissions?: Array<Permission>, network?: Network, build?: Build, };
 

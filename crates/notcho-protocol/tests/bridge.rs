@@ -36,12 +36,22 @@ fn load_info() -> Value {
 // ---- Load info ----------------------------------------------------------------------------------
 
 #[test]
-fn the_core_supports_each_component_added_since_the_first_release() {
+fn the_core_supports_each_component_and_prop_added_since_the_first_release() {
     // A plugin asks `ctx.supports("component.Pressable")` before it draws one, and falls back
-    // on an older core that doesn't know it (§21).
-    assert_eq!(FEATURES, ["component.Pressable", "component.Sparkline"]);
+    // on an older core that doesn't know it (§21); a prop is `prop.<Component>.<prop>`.
+    assert_eq!(
+        FEATURES,
+        [
+            "component.Pressable",
+            "component.Sparkline",
+            "prop.Text.marquee"
+        ]
+    );
     for feature in FEATURES {
-        let name = feature.strip_prefix("component.").expect("a component");
+        let name = feature
+            .strip_prefix("component.")
+            .or_else(|| feature.strip_prefix("prop.")?.split('.').next())
+            .expect("a component or a prop");
         assert!(Component::NAMES.contains(&name), "{feature}");
     }
 }

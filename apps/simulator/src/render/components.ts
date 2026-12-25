@@ -1,5 +1,16 @@
 import type { TimerPort } from "../client.ts";
-import type { AccessibilityRole, Color, Node, OverlayAlign, PlainProps, StackProps, TextStyle, TextWeight, UiValue } from "../protocol.ts";
+import type {
+  AccessibilityRole,
+  Color,
+  Marquee,
+  Node,
+  OverlayAlign,
+  PlainProps,
+  StackProps,
+  TextStyle,
+  TextWeight,
+  UiValue,
+} from "../protocol.ts";
 import { dateText, formatText, type Locale } from "./format.ts";
 import { glyph } from "./icons.ts";
 import { applyBox, applyLayout, attribute, color, px } from "./layout.ts";
@@ -87,6 +98,41 @@ function textStyle(
   el.style.fontVariantNumeric = tabular ? "tabular-nums" : "";
 }
 
+/** The space between a marquee's text and the copy that follows it, in px. */
+export const MARQUEE_GAP = 24;
+
+/**
+ * A marquee `Text` (§10.5): its text then a copy for VoiceOver to skip, in a track the stylesheet moves while it
+ * overflows (`measureMarquee`, `data-marquee` `scrolling`), at `speed` px a second after `delay` seconds. The track is kept while the text stays, so
+ * a new render doesn't restart it.
+ */
+function marqueeText(el: HTMLElement, text: string, marquee: Marquee | true, ctx: Context) {
+  // `true` has none of the options, so it takes both defaults.
+  const { speed = 30, delay = 1.5 } = marquee as Marquee;
+  if (el.querySelector(":scope > .marquee > span")?.textContent !== text) {
+    const track = ctx.document.createElement("span");
+    track.className = "marquee";
+    const copy = Object.assign(ctx.document.createElement("span"), { textContent: text });
+    copy.setAttribute("aria-hidden", "true");
+    track.append(Object.assign(ctx.document.createElement("span"), { textContent: text }), copy);
+    el.replaceChildren(track);
+  }
+  el.style.setProperty("--marquee-speed", String(speed));
+  el.style.setProperty("--marquee-delay", `${delay}s`);
+  measureMarquee(el);
+}
+
+/**
+ * Scrolls a marquee whose text overflows its box, by the text and the gap each loop; stills one that fits.
+ * shortcut: measured as it is drawn, so a box that later grows or shrinks (a font loading, the notch resizing) keeps the
+ * last answer until the next render; measure on a ResizeObserver if that shows.
+ */
+function measureMarquee(el: HTMLElement) {
+  const text = el.querySelector(".marquee > span") as HTMLElement;
+  el.dataset.marquee = text.offsetWidth > el.clientWidth ? "scrolling" : "still";
+  el.style.setProperty("--marquee-distance", String(text.offsetWidth + MARQUEE_GAP));
+}
+
 function icon(ctx: Context, name: string) {
   const span = ctx.document.createElement("span");
   span.dataset.icon = name;
@@ -150,12 +196,19 @@ export const components: Record<ComponentType, Entry> = {
   Text: {
     create: element("span"),
     update(el, node, ctx) {
-      const { value, format, style, weight, lines, tabularDigits } = props<"Text">(node);
-      el.textContent = format ? formatText(format, ctx.locale) : (value ?? "");
+      const { value, format, style, weight, lines, tabularDigits, marquee } = props<"Text">(node);
+      const text = format ? formatText(format, ctx.locale) : (value ?? "");
+      if (marquee) marqueeText(el, text, marquee, ctx);
+      else {
+        el.textContent = text;
+        attribute(el, "data-marquee", undefined);
+      }
       textStyle(el, style, weight, props<"Text">(node).color, tabularDigits ?? false);
       // The stylesheet clamps `[data-lines]` to `--lines` lines.
-      attribute(el, "data-lines", lines === undefined ? undefined : "");
-      el.style.setProperty("--lines", lines === undefined ? "" : String(lines));
+      // A marquee draws one line whatever its `lines`.
+      const limit = marquee ? undefined : lines;
+      attribute(el, "data-lines", limit === undefined ? undefined : "");
+      el.style.setProperty("--lines", limit === undefined ? "" : String(limit));
     },
   },
   DateText: {

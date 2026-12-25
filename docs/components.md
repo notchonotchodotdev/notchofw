@@ -193,6 +193,7 @@ Shows text. Give it exactly one of: string children, a `value`, or a `format`.
 | `color`         | a colour                                                                                                   |           |
 | `lines`         | a whole number ≥ 1                                                                                         | no limit  |
 | `tabularDigits` | `true` draws every digit the same width, so a changing number doesn't shift                                | `false`   |
+| `marquee`       | `true`, or `{ speed, delay }`: scrolls text too long for its box                                           | `false`   |
 
 Numbers aren't text: `<Text>{count}</Text>` is an error. Write `{String(count)}`, or use a `format` to show it in the user's locale.
 
@@ -201,6 +202,32 @@ import { format, Text } from "@notcho/sdk";
 
 export const Battery = ({ level }: { level: number }) => (
   <Text style="headline" color={level < 0.2 ? "red" : "green"} format={format.number(level, { style: "percent" })} />
+);
+```
+
+#### Scrolling text
+
+`marquee` scrolls a text too long for its box, a song title in a compact slot say, on one line. notcho times it, with no renders from your plugin.
+
+![A song title scrolling beside a music icon in a compact slot](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-marquee-compact.png)
+
+- `speed` is points a second, above 0 (`30`); `delay` is the seconds it waits before it starts, 0 or more (`1.5`). `true` takes both defaults.
+- Text that fits doesn't move. Text that doesn't waits its `delay`, then moves toward its start with a copy 24 points behind, and loops where the copy takes its place.
+- It draws on one line, whatever its `lines`. In a right-to-left language it starts at the right and moves right.
+- Under Reduce Motion it doesn't move: it is cut short with an ellipsis. It runs only while it is showing, and starts again from its delay when the panel opens.
+- A new render with the same text doesn't restart it.
+- notcho before `marquee` drops the prop with a warning and wraps the text. Set `lines={1}` too, so it is cut to one line there; or check `ctx.supports("prop.Text.marquee")`.
+
+![A short text that fits and a long one cut at its box, right to left](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-marquee-right-to-left.png)
+
+```tsx
+import { Icon, Stack, Text } from "@notcho/sdk";
+
+export const NowPlaying = ({ title }: { title: string }) => (
+  <Stack direction="row" spacing={4} align="center">
+    <Icon name="music" size={12} />
+    <Text value={title} style="caption" lines={1} marquee />
+  </Stack>
 );
 ```
 

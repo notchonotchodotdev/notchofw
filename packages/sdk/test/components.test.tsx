@@ -32,6 +32,9 @@ describe("component props are typed from the generated protocol types", () => {
         </Overlay>
         <Divider />
         <Text value="a" style="headline" color="orange" lines={2} weight="bold" />
+        <Text value="A long song title" marquee />
+        <Text value="A long song title" marquee={{ speed: 20, delay: 0 }} />
+        <Text value="A long song title" marquee={{}} />
         <Text>
           a {"b"} {null} {false}
         </Text>
@@ -151,6 +154,10 @@ describe("component props are typed from the generated protocol types", () => {
     void (<ProgressBar value="half" />);
     // @ts-expect-error lineWidth is a number
     void (<ProgressRing lineWidth="3" />);
+    // @ts-expect-error marquee is true, false or its options
+    void (<Text value="a" marquee="yes" />);
+    // @ts-expect-error a marquee's speed is a number
+    void (<Text value="a" marquee={{ speed: "fast" }} />);
     // @ts-expect-error a Sparkline needs its values
     void (<Sparkline />);
     // @ts-expect-error its values are numbers

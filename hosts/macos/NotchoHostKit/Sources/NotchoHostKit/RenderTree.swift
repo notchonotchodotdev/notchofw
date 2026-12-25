@@ -323,14 +323,17 @@ public enum Component: Sendable, Equatable {
         public var weight = Weight.regular
         /// Digits of one width.
         public var tabularDigits = false
+        /// Scrolls the text on one line when it doesn't fit; `nil`: none.
+        public var marquee: Marquee?
 
         public init(
             content: Content, style: Style = .body, color: NotchColor? = nil, lines: Int? = nil, weight: Weight = .regular,
-            tabularDigits: Bool = false
+            tabularDigits: Bool = false, marquee: Marquee? = nil
         ) {
             (self.content, self.style, self.color, self.lines, self.weight, self.tabularDigits) = (
                 content, style, color, lines, weight, tabularDigits
             )
+            self.marquee = marquee
         }
 
         public init(from decoder: any Decoder) throws {
@@ -345,10 +348,16 @@ public enum Component: Sendable, Equatable {
             lines = try props.decodeIfPresent(Int.self, forKey: .lines)
             weight = try props.decodeIfPresent(Weight.self, forKey: .weight) ?? weight
             tabularDigits = try props.decodeIfPresent(Bool.self, forKey: .tabularDigits) ?? tabularDigits
+            // `true` for the defaults, `false` for none, or its options.
+            if let on = try? props.decodeIfPresent(Bool.self, forKey: .marquee) {
+                marquee = on ? Marquee() : nil
+            } else {
+                marquee = try props.decodeIfPresent(Marquee.self, forKey: .marquee)
+            }
         }
 
         private enum Keys: String, CodingKey {
-            case value, format, style, color, lines, weight, tabularDigits
+            case value, format, style, color, lines, weight, tabularDigits, marquee
         }
     }
 
