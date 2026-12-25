@@ -84,7 +84,7 @@ fn cross_name(cross: Cross) -> &'static str {
 #[test]
 fn each_corpus_tree_meets_its_expectations() {
     let cases = corpus();
-    assert_eq!(cases.len(), 34);
+    assert_eq!(cases.len(), 39);
     for case in cases {
         let name = case["name"].as_str().unwrap();
         let expect = &case["expect"];

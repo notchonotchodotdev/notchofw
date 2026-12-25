@@ -133,6 +133,7 @@ macro_rules! with_props {
             Component::TextField($p) => $e,
             Component::List($p) => $e,
             Component::Pressable($p) => $e,
+            Component::Sparkline($p) => $e,
         }
     };
 }
