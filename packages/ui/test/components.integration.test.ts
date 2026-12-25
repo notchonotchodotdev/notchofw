@@ -21,7 +21,7 @@ beforeAll(() => {
 
 const GALLERY = `/** @jsxImportSource @notcho/sdk */
 import { definePlugin, Stack, useState } from "@notcho/sdk";
-import { Avatar, Badge, Checkbox, Chip, Countdown, InlineAlert, Link, LiveDot, Radio, RadioGroup, Section, SegmentedControl, Skeleton, Spinner, Stepper, Tabs, Toast } from "@notcho/ui";
+import { Avatar, Badge, Checkbox, Chip, Countdown, Gauge, Grid, InlineAlert, Link, LiveDot, MediaControls, Radio, RadioGroup, Section, SegmentedControl, Skeleton, Spinner, Stat, Stepper, Tabs, Toast } from "@notcho/ui";
 
 function Expanded() {
   const [toast, setToast] = useState(true);
@@ -55,6 +55,12 @@ function Expanded() {
         <SegmentedControl options={[{ value: "day", label: "Day" }, { value: "week", label: "Week" }]} value={view} onChange={setView} />
         <Stepper label="Minutes" value={minutes} min={0} max={1} step={0.1} onChange={setMinutes} />
         <Tabs value={tab} onChange={setTab} pages={[{ value: "today", label: "Today", content: <Badge value="Today's page" /> }, { value: "week", label: "This week", content: <Badge value="Week's page" /> }]} />
+      </Section>
+      <Section title="Widgets">
+        <Gauge value={1.4} label="CPU" thresholds={[{ at: 0.9, tone: "danger" }]} />
+        <Stat label="Visitors" value="1,204" delta={-0.05} />
+        <MediaControls title="Song" subtitle="Artist" playing={false} onPlayPause={() => {}} onNext={() => {}} position={300} duration={200} onSeek={() => {}} />
+        <Grid columns={2}><Badge value={1} /><Badge value={2} /><Badge value={3} /></Grid>
       </Section>
     </Stack>
   );

@@ -29,15 +29,19 @@ import {
   Checkbox,
   Chip,
   Countdown,
+  Gauge,
+  Grid,
   InlineAlert,
   Link,
   LiveDot,
+  MediaControls,
   Radio,
   RadioGroup,
   Section,
   SegmentedControl,
   Skeleton,
   Spinner,
+  Stat,
   Stepper,
   Tabs,
   type ThemeOverrides,
@@ -375,6 +379,60 @@ function SelectionPage() {
   );
 }
 
+function WidgetsPage() {
+  const [playing, setPlaying] = useState(false);
+  const [position, setPosition] = useState(42);
+  return (
+    <List>
+      <Labelled key="gauges" label="Gauge: the accent, past each threshold, held at 1, and a display text">
+        <Stack direction="row" spacing={12} align="center">
+          {[0.4, 0.75, 0.95, 1.4].map((value) => (
+            <Gauge
+              key={value}
+              value={value}
+              label="CPU"
+              thresholds={[
+                { at: 0.7, tone: "warning" },
+                { at: 0.9, tone: "danger" },
+              ]}
+            />
+          ))}
+          <Gauge value={0.5} label="Battery" display="5h" size={48} />
+        </Stack>
+      </Labelled>
+      <Labelled key="stats" label="Stat: a rise, a fall and no change">
+        <Stack direction="row" spacing={16}>
+          <Stat label="Visitors" value="1,204" delta={0.12} />
+          <Stat label="Errors" value="3" delta={-2} deltaStyle="decimal" />
+          <Stat label="Uptime" value="99.9%" delta={0} />
+        </Stack>
+      </Labelled>
+      <Labelled key="media" label="MediaControls: artwork and a scrubber; none of either">
+        <MediaControls
+          title="A song title long enough to scroll in its box"
+          subtitle="The Bezels"
+          artwork={PHOTO}
+          playing={playing}
+          onPlayPause={() => setPlaying((p) => !p)}
+          onNext={() => setPosition(0)}
+          onPrevious={() => setPosition(0)}
+          position={position}
+          duration={215}
+          onSeek={setPosition}
+        />
+        <MediaControls title="A podcast" playing={false} onPlayPause={() => {}} />
+      </Labelled>
+      <Labelled key="grid" label="Grid: three columns, the last row padded">
+        <Grid columns={3} width={200}>
+          {(["mail", "calendar", "music", "settings", "globe"] as const).map((name) => (
+            <Icon key={name} name={name} size={24} />
+          ))}
+        </Grid>
+      </Labelled>
+    </List>
+  );
+}
+
 const PAGES = [
   { value: "layout", label: "Layout", content: <LayoutPage /> },
   { value: "content", label: "Content", content: <ContentPage /> },
@@ -382,6 +440,7 @@ const PAGES = [
   { value: "display", label: "Display", content: <DisplayPage /> },
   { value: "feedback", label: "Feedback", content: <FeedbackPage /> },
   { value: "selection", label: "Selection", content: <SelectionPage /> },
+  { value: "widgets", label: "Widgets", content: <WidgetsPage /> },
 ];
 
 /** The theme the switch picked, for `children`. */

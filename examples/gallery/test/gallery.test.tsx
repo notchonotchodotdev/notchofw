@@ -126,7 +126,7 @@ describe("the compact slots", () => {
 
 describe("the gallery", () => {
   it("has a page per component group", () => {
-    expect(gallery().tabs().map(text)).toEqual(["Layout", "Content", "Controls", "Display", "Feedback", "Selection"]);
+    expect(gallery().tabs().map(text)).toEqual(["Layout", "Content", "Controls", "Display", "Feedback", "Selection", "Widgets"]);
   });
 
   it("switches to the custom theme live: the toggle re-renders every page with its tokens", () => {
@@ -157,7 +157,7 @@ describe("the gallery", () => {
       .map(([page, [n]]) => [page, n] as const)
       .reduce((a, b) => (b[1] > a[1] ? b : a));
     const deepest = Math.max(...Object.values(sizes).map(([, d]) => d));
-    expect([largest, count, deepest]).toEqual(["Dark Layout", 98, 9]);
+    expect([largest, count, deepest]).toEqual(["Dark Widgets", 110, 9]);
     expect(count).toBeLessThan(2000);
     expect(deepest).toBeLessThanOrEqual(32);
   });

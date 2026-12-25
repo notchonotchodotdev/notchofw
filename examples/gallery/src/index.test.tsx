@@ -4,7 +4,7 @@ import { type Rendered, render } from "@notcho/test";
 
 // The plugin's folder, found from this file, so the tests run from any working directory.
 const plugin = fileURLToPath(new URL("..", import.meta.url));
-const PAGES = ["Layout", "Content", "Controls", "Display", "Feedback", "Selection"];
+const PAGES = ["Layout", "Content", "Controls", "Display", "Feedback", "Selection", "Widgets"];
 
 type Tree = NonNullable<ReturnType<Rendered["getTree"]>>;
 const all = (node: Tree): Tree[] => [node, ...(node.children ?? []).flatMap(all)];

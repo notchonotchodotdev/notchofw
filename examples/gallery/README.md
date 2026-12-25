@@ -22,6 +22,7 @@ bun run test      # every page in both themes, against the real core
   - **Display:** `Badge` in each tone, at 0 (hidden), past 99 and as a label; `Chip` static and pressable; `Card` raised and outlined; `Section`; `Avatar` in both sizes, with a picture, one word and no name; `Link`.
   - **Feedback:** `Spinner` in each size, `Countdown`, `Skeleton` (shimmering), `LiveDot` (pulsing), `InlineAlert` in each tone and `Toast` (shown again with a button once it dismisses).
   - **Selection:** `SegmentedControl`, `Checkbox` (also disabled), `RadioGroup`, `Stepper` and `Tabs`.
+  - **Widgets:** `Gauge` in the accent, past each threshold, held at 1 and with a display text; `Stat` rising, falling and flat; `MediaControls` with artwork and a scrubber, and with neither; a three-column `Grid` with its last row padded.
 
 Turn on right-to-left in the simulator's controls to see the gallery mirrored, and pick another display preset to see the compact slots at its notch.
 

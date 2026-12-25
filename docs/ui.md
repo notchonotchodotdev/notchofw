@@ -13,7 +13,7 @@ cd examples/gallery
 bun run dev
 ```
 
-Click the notch. The panel has a tab per group (Layout, Content, Controls, Display, Feedback, Selection), and the **Dark** and **Custom** segments at the top switch the theme live. Turn on right-to-left in the simulator's controls to see it mirrored, and pick a display preset to see the compact slots at that notch. A few of its trees are in the render corpus, so the simulator's and macOS's snapshot tests draw them too.
+Click the notch. The panel has a tab per group (Layout, Content, Controls, Display, Feedback, Selection, Widgets), and the **Dark** and **Custom** segments at the top switch the theme live. Turn on right-to-left in the simulator's controls to see it mirrored, and pick a display preset to see the compact slots at that notch. A few of its trees are in the render corpus, so the simulator's and macOS's snapshot tests draw them too.
 
 ## Theming
 
@@ -332,6 +332,90 @@ export function Agenda() {
     />
   );
 }
+```
+
+## Notch widgets
+
+Larger pieces for what a notch plugin most often shows. Each is built from the components above, like the rest of the kit.
+
+### Gauge
+
+A ring filled to `value` (0 to 1) with the value in the middle: a battery, a CPU, a goal. A value outside 0–1 is held within it, and `NaN` draws empty. The middle shows the value as a whole percent, in the user's locale, or your `display` text. `thresholds` colour it: each `{ at, tone }` applies from its `at` up, the highest one reached wins, and below them all it is the accent. `size` is its side, 40 by default. VoiceOver reads it as a progress bar with its `label` and the text in the middle.
+
+```tsx
+import { Gauge } from "@notcho/ui";
+
+export const Cpu = ({ load }: { load: number }) => (
+  <Gauge
+    value={load}
+    label="CPU"
+    thresholds={[
+      { at: 0.7, tone: "warning" },
+      { at: 0.9, tone: "danger" },
+    ]}
+  />
+);
+```
+
+### MediaControls
+
+What's playing: the `artwork` (a music note stands in without one), a `title` that scrolls when it is too long for its box (on notcho before `marquee` it stays on one line, cut off), an optional `subtitle`, play or pause, the skip buttons you give a handler for, and a scrubber when the `duration` (seconds) is above 0. The scrubber shows `position`, held within the duration, and calls `onSeek` when the user lets it go. Each button is an icon with a label VoiceOver reads: Previous, Play or Pause, Next. Expanded slot only.
+
+```tsx
+import { useState } from "@notcho/sdk";
+import { MediaControls } from "@notcho/ui";
+
+export function NowPlaying() {
+  const [playing, setPlaying] = useState(false);
+  return (
+    <MediaControls
+      title="Song of the Notch"
+      subtitle="The Bezels"
+      artwork="assets/cover.png"
+      playing={playing}
+      onPlayPause={() => setPlaying(!playing)}
+      onNext={() => {}}
+      position={42}
+      duration={215}
+      onSeek={(seconds) => console.log(seconds)}
+    />
+  );
+}
+```
+
+### Grid
+
+Its children in rows of `columns` tiles (at least 1; a fraction is rounded down), `spacing` apart both ways (the theme's `md` by default). The tiles share each row's width, so tiles of one size line up in columns, and the last row is padded with empty cells. Children that draw nothing (`null`, `false`) take no cell.
+
+```tsx
+import { Icon } from "@notcho/sdk";
+import { Grid } from "@notcho/ui";
+
+const APPS = ["mail", "calendar", "music", "settings", "globe"] as const;
+
+export const Shortcuts = () => (
+  <Grid columns={3}>
+    {APPS.map((name) => (
+      <Icon key={name} name={name} size={24} />
+    ))}
+  </Grid>
+);
+```
+
+### Stat
+
+A `label`, a large `value` you format, and its `delta`: a rise in the success colour with an up arrow, a fall in the danger colour with a down arrow, no change muted. The change shows its size, formatted by notcho in the user's locale as a percent (`0.12` is 12 %, the default) or with `deltaStyle="decimal"` a plain number; the arrow is its sign, so it reads the same in a right-to-left language. VoiceOver reads the direction as Up or Down.
+
+```tsx
+import { Stack } from "@notcho/sdk";
+import { Stat } from "@notcho/ui";
+
+export const Dashboard = () => (
+  <Stack direction="row" spacing={16}>
+    <Stat label="Visitors" value="1,204" delta={0.12} />
+    <Stat label="Errors" value="3" delta={-2} deltaStyle="decimal" />
+  </Stack>
+);
 ```
 
 ## Own a component
