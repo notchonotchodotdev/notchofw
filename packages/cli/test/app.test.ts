@@ -164,6 +164,29 @@ describe("notcho dev --app's link to notcho.app (spec §13.4)", () => {
     expect(fake.timers.size).toBe(1);
   });
 
+  it("reports what the app says about the plugins the session loaded: starts, stops, logs and errors, a startup crash included", async () => {
+    const { socket, fake } = await linked();
+    const say = (type: string, payload: unknown) => socket.write(JSON.stringify({ v: 1, type, payload }));
+    say("plugin.loaded", { plugin: "com.example.focus", version: "1.2.0" });
+    say("plugin.log", { plugin: "com.example.focus", level: "debug", message: "tick" });
+    say("plugin.log", { plugin: "com.example.focus", level: "info", message: "ready" });
+    say("plugin.log", { plugin: "com.example.focus", level: "warn", message: "slow" });
+    say("plugin.log", { plugin: "com.example.focus", level: "error", message: "lost" });
+    say("plugin.error", { plugin: "com.example.focus", message: "com.example.focus crashed: boom\n  at onLoad (src/index.tsx:3:9)" });
+    say("plugin.unloaded", { plugin: "com.example.focus" });
+    expect(fake.out).toEqual([
+      "notcho dev: com.example.focus 1.2.0 started in notcho.app",
+      "notcho dev: [notcho.app] com.example.focus debug: tick",
+      "notcho dev: [notcho.app] com.example.focus info: ready",
+      "notcho dev: com.example.focus stopped in notcho.app",
+    ]);
+    expect(fake.err).toEqual([
+      "notcho dev: [notcho.app] com.example.focus warn: slow",
+      "notcho dev: [notcho.app] com.example.focus error: lost",
+      "notcho dev: com.example.focus failed in notcho.app: com.example.focus crashed: boom\n  at onLoad (src/index.tsx:3:9)",
+    ]);
+  });
+
   it("reports an error that answers no load", async () => {
     const { socket, fake } = await linked();
     socket.write(JSON.stringify({ v: 1, type: "error", payload: { code: "no-common-version", message: "no common version" } }));

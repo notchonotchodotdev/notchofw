@@ -111,7 +111,7 @@ export class AppLink {
   }
 
   private heard(text: string) {
-    let message: { type?: unknown; id?: unknown; payload?: { message?: unknown; requestId?: unknown } };
+    let message: { type?: unknown; id?: unknown; payload?: Record<string, unknown> };
     try {
       message = JSON.parse(text);
     } catch {
@@ -125,6 +125,18 @@ export class AppLink {
       const load = this.answered(String(payload.requestId));
       if (load === undefined) this.ports.err(`${TITLE}: notcho.app refused a message: ${payload.message}`);
       else this.ports.err(`${TITLE}: ${load.project} didn't load in notcho.app: ${payload.message}`);
+    } else this.reported(type, payload);
+  }
+
+  /** What the app says about a plugin this session loaded (§13.4): it started or stopped, a console line or an error. */
+  private reported(type: unknown, { plugin, version, level, message }: Record<string, unknown>) {
+    if (type === "plugin.loaded") this.ports.out(`${TITLE}: ${plugin} ${version} started in notcho.app`);
+    else if (type === "plugin.unloaded") this.ports.out(`${TITLE}: ${plugin} stopped in notcho.app`);
+    else if (type === "plugin.error") this.ports.err(`${TITLE}: ${plugin} failed in notcho.app: ${message}`);
+    else if (type === "plugin.log") {
+      const line = `${TITLE}: [notcho.app] ${plugin} ${level}: ${message}`;
+      if (level === "warn" || level === "error") this.ports.err(line);
+      else this.ports.out(line);
     }
   }
 
