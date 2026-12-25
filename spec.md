@@ -953,6 +953,8 @@ permission.prompt { id, plugin, name, author?, version, permissions, replaces?: 
 permission.dismiss { requestId }           the core cancelled the prompt; one already answered ignores it
 host.notice       { severity: "info" | "warning" | "error", plugin?, message }
 image.ready       { plugin, src, width, height, url }   url serves the pixels as a PNG (ADR 0011); a failed image sends nothing
+dev.load          { manifest, bundle, sourceMap?, assets? }   manifest is the notcho.json object, assets each package
+                                           image's bytes in base64 by its path; a field a newer CLI adds is ignored
 ```
 
 ---

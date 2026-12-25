@@ -565,6 +565,8 @@ export type Severity = "info" | "warning" | "error";
 
 export type ImageReady = { plugin: string, src: string, width: number, height: number, url: string, };
 
+export type DevLoad = { manifest: Record<string, unknown>, bundle: string, sourceMap?: string, assets?: { [key in string]: string }, };
+
 export type PluginIdentity = { id: string, version: string, };
 
 export type Platform = "macos" | "windows" | "linux" | "simulator" | "test";

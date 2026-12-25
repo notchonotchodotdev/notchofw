@@ -21,10 +21,9 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use notcho_core::installer::{Code, parse_for_host};
 use notcho_protocol::wire::{
-    Envelope, Hello, Incoming, MAX_MESSAGE_BYTES, MessageType, PROTOCOL_VERSIONS, WireError,
-    negotiate, request_id, unserved,
+    DevLoad, Envelope, Hello, Incoming, MAX_MESSAGE_BYTES, MessageType, PROTOCOL_VERSIONS,
+    WireError, negotiate, request_id, unserved,
 };
-use serde::Deserialize;
 use serde_json::{Value as Json, json};
 use tungstenite::{Message, WebSocket};
 
@@ -72,19 +71,6 @@ pub struct Dev {
     pub assets: BTreeMap<String, Vec<u8>>,
 }
 
-/// `dev.load`'s payload: the manifest (`notcho.json`), the bundle, and the package images in
-/// base64 by their paths in the package (spec §13.4).
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct DevLoad {
-    manifest: Json,
-    bundle: String,
-    #[serde(default)]
-    source_map: Option<String>,
-    #[serde(default)]
-    assets: BTreeMap<String, String>,
-}
-
 /// Reads a `dev.load` payload; an error says what is wrong with it.
 pub fn dev_load(payload: Json) -> Result<Dev, String> {
     let load: DevLoad = serde_json::from_value(payload).map_err(|e| e.to_string())?;
@@ -96,7 +82,7 @@ pub fn dev_load(payload: Json) -> Result<Dev, String> {
         assets.insert(path, bytes);
     }
     let code = Code {
-        manifest: load.manifest.to_string(),
+        manifest: Json::Object(load.manifest).to_string(),
         bundle: load.bundle,
         source_map: load.source_map,
     };

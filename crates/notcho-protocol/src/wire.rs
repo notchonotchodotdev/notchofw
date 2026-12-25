@@ -1,10 +1,11 @@
 //! The wire protocol over WebSocket or stdio (spec §14.2), used by the simulator, the test harness
 //! and the developer connection. This layer checks envelopes and reads their typed payloads.
 
+use std::collections::BTreeMap;
 use std::fmt;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::event::{HostEvent, RequestId};
 
@@ -281,6 +282,23 @@ pub fn host_event(payload: Value) -> Result<Option<HostEvent>, WireError> {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 pub struct Hello {
     pub versions: Vec<u32>,
+}
+
+/// `dev.load`: a plugin to side-load (§13.4, §16): its manifest (the `notcho.json` object), its
+/// bundle and source map, and its package images in base64 by their paths in the package. A
+/// field a newer CLI adds is ignored.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct DevLoad {
+    #[ts(type = "Record<string, unknown>")]
+    pub manifest: Map<String, Value>,
+    pub bundle: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub source_map: Option<String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    #[ts(as = "Option<BTreeMap<String, String>>", optional)]
+    pub assets: BTreeMap<String, String>,
 }
 
 /// `plugin.loaded`.

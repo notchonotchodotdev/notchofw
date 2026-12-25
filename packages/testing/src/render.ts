@@ -4,6 +4,7 @@ import { type Alert, Connection } from "./connection.ts";
 import { nodePorts } from "./node-ports.ts";
 import type { Ports } from "./ports.ts";
 import type {
+  DevLoad,
   DisplayInfo,
   HostEvent,
   Node,
@@ -167,7 +168,7 @@ export async function render(plugin: string | string[], options: RenderOptions =
       const values = options.storage?.[manifest.id];
       if (values) await connection.request("test.setStorage", { plugin: manifest.id, values });
       await grant(manifest.id, options.permissions?.[manifest.id] ?? manifest.permissions ?? []);
-      await connection.request("dev.load", { manifest, bundle }).catch((error: Error) => {
+      await connection.request("dev.load", { manifest, bundle } satisfies DevLoad).catch((error: Error) => {
         throw new Error(`${manifest.id} failed to load: ${error.message}`);
       });
     }

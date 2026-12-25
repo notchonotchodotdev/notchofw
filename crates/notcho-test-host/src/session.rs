@@ -35,7 +35,7 @@ use notcho_protocol::permission::Permission;
 use notcho_protocol::state::PublicState;
 use notcho_protocol::tree::Mode;
 use notcho_protocol::wire::{
-    Envelope, Hello, Incoming, MessageType, PROTOCOL_VERSIONS, PluginError, PluginLoaded,
+    DevLoad, Envelope, Hello, Incoming, MessageType, PROTOCOL_VERSIONS, PluginError, PluginLoaded,
     PluginLog, WireError, host_event, negotiate, request_id, unserved,
 };
 use notcho_sandbox::{JobError, Outbound, ScriptEngine};
@@ -60,16 +60,6 @@ fn default_display() -> DisplayInfo {
         "isBuiltin": true,
     }))
     .expect("a valid display")
-}
-
-/// `dev.load`: a plugin's manifest (`notcho.json`) and its bundle.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct DevLoad {
-    manifest: Json,
-    bundle: String,
-    #[serde(default)]
-    source_map: Option<String>,
 }
 
 /// `test.setDisplays`: the displays, the main one first.
@@ -573,8 +563,11 @@ impl<W: Write, L: Write> Session<W, L> {
 
     fn load(&mut self, id: String, payload: Json) -> Result<(), WireError> {
         let load: DevLoad = parse(payload)?;
+        // The side-load checks the manifest, so it has an id once loaded.
+        let plugin = load.manifest.get("id").and_then(Json::as_str);
+        let plugin = plugin.unwrap_or_default().to_owned();
         let code = Code {
-            manifest: load.manifest.to_string(),
+            manifest: Json::Object(load.manifest).to_string(),
             bundle: load.bundle,
             source_map: load.source_map,
         };
@@ -583,8 +576,6 @@ impl<W: Write, L: Write> Session<W, L> {
             .side_load(code, &self.timers)
             .map_err(|e| WireError::InvalidPayload(e.to_string()))?;
         self.perform(calls);
-        // The side-load checked the manifest, so it has an id.
-        let plugin = load.manifest["id"].as_str().unwrap_or_default().to_owned();
         self.wait(id, MessageType::DevLoad, None, Some(plugin));
         Ok(())
     }

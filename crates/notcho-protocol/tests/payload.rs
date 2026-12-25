@@ -17,7 +17,7 @@ use notcho_protocol::permission::{Permission, PermissionDecision, PermissionRequ
 use notcho_protocol::state::{NotchState, OpenedBy};
 use notcho_protocol::tree::{Mode, Slot};
 use notcho_protocol::wire::{
-    ClipboardRead, ClipboardWrite, ErrorPayload, Hello, HostNotice, ImageReady, LogLevel,
+    ClipboardRead, ClipboardWrite, DevLoad, ErrorPayload, Hello, HostNotice, ImageReady, LogLevel,
     PermissionDismiss, PluginError, PluginLoaded, PluginLog, PluginUnloaded, Severity, UrlOpen,
     WireError, host_event,
 };
@@ -695,4 +695,55 @@ fn an_image_ready_names_its_plugin_source_size_and_where_its_pixels_are() {
         json!({ "plugin": "com.example.a", "src": "https://example.com/a.png",
                 "width": 640, "height": 480, "url": "/images/1.png?token=t" })
     );
+}
+
+// ---- dev.load -----------------------------------------------------------------------------------
+
+#[test]
+fn a_dev_load_carries_the_manifest_bundle_source_map_and_images() {
+    let load: DevLoad = from_value(json!({
+        "manifest": { "id": "com.example.a" },
+        "bundle": "code",
+        "sourceMap": "map",
+        "assets": { "assets/a.png": "AAEC" },
+    }))
+    .unwrap();
+    assert_eq!(load.manifest["id"], "com.example.a");
+    assert_eq!(load.bundle, "code");
+    assert_eq!(load.source_map.as_deref(), Some("map"));
+    assert_eq!(load.assets["assets/a.png"], "AAEC");
+    round_trip(&load);
+}
+
+#[test]
+fn a_dev_load_needs_no_source_map_or_images() {
+    let load: DevLoad = from_value(json!({ "manifest": {}, "bundle": "code" })).unwrap();
+    assert_eq!(load.source_map, None);
+    assert!(load.assets.is_empty());
+    assert_eq!(
+        round_trip(&load),
+        json!({ "manifest": {}, "bundle": "code" }),
+        "what is absent is left out"
+    );
+}
+
+#[test]
+fn a_dev_load_without_a_bundle_is_refused() {
+    let e = from_value::<DevLoad>(json!({ "manifest": {} })).unwrap_err();
+    assert!(e.to_string().contains("bundle"), "{e}");
+}
+
+#[test]
+fn a_dev_load_whose_manifest_is_not_an_object_is_refused() {
+    for manifest in [json!("notcho.json"), json!([]), json!(null)] {
+        let load = json!({ "manifest": manifest, "bundle": "code" });
+        assert!(from_value::<DevLoad>(load).is_err(), "{manifest}");
+    }
+}
+
+#[test]
+fn a_dev_load_ignores_a_field_a_newer_cli_adds() {
+    let load: DevLoad =
+        from_value(json!({ "manifest": {}, "bundle": "code", "watch": true })).unwrap();
+    assert_eq!(load.bundle, "code");
 }
