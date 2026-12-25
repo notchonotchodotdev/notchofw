@@ -3,10 +3,11 @@
 use std::fs;
 use std::path::Path;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::thread;
-use std::time::{Duration, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use notcho_core::clock::VirtualClock;
+use notcho_core::clock::{Clock, VirtualClock};
 use notcho_core::log::{FileLogger, KEPT, Level, Logger, MAX_FILE_BYTES, PLUGIN_BUDGET, Record};
 use notcho_core::sandbox::MAX_TEXT;
 
@@ -643,4 +644,72 @@ fn flushing_writes_the_summaries_still_waiting_once_and_logging_goes_on() {
         ]
     );
     assert_eq!(lines_of(&text, "a"), KB_LINES_KEPT + 2);
+}
+
+/// A clock that counts reads of the wall time, which formatting a line takes.
+struct Counting(VirtualClock, AtomicUsize);
+
+impl Clock for Counting {
+    fn monotonic(&self) -> Duration {
+        self.0.monotonic()
+    }
+
+    fn wall(&self) -> SystemTime {
+        self.1.fetch_add(1, Ordering::SeqCst);
+        self.0.wall()
+    }
+}
+
+#[test]
+fn a_plugin_past_its_budget_has_its_lines_counted_without_formatting_them() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = Arc::new(Counting(VirtualClock::new(UNIX_EPOCH), AtomicUsize::new(0)));
+    let logger = FileLogger::new(dir.path(), Level::Debug, clock.clone());
+    let formatted = || clock.1.load(Ordering::SeqCst);
+    let a = Some("com.example.a");
+    // 1,024-byte lines, then one that leaves 46 bytes: the shortest line of this plugin.
+    for _ in 0..63 {
+        log(&logger, Level::Info, a, &"x".repeat(978));
+    }
+    log(&logger, Level::Info, a, &"x".repeat(932));
+    let before = formatted();
+    log(&logger, Level::Info, a, "");
+    assert_eq!(
+        formatted(),
+        before + 1,
+        "a line that may still fit is formatted"
+    );
+    log(&logger, Level::Info, a, "");
+    log(&logger, Level::Info, a, &"x".repeat(978));
+    assert_eq!(formatted(), before + 1, "a spent budget's lines are not");
+    let text = read(&dir.path().join("notcho.log"));
+    assert_eq!(text.len() as u64, PLUGIN_BUDGET);
+    assert_eq!(
+        text.lines().last().unwrap(),
+        "1970-01-01T00:00:00.000Z INFO  com.example.a "
+    );
+    clock.0.advance(Duration::from_secs(60));
+    // The minute is over at 60 s exactly: the plugin writes again.
+    log(&logger, Level::Info, a, "again");
+    let text = read(&dir.path().join("notcho.log"));
+    let tail: Vec<&str> = text.lines().skip(65).collect();
+    assert_eq!(
+        tail,
+        [
+            "1970-01-01T00:01:00.000Z WARN  com.example.a wrote 2 lines too many to the log; dropped",
+            "1970-01-01T00:01:00.000Z INFO  com.example.a again",
+        ]
+    );
+    // 51 bytes, then 1,024-byte lines and one that leaves 30: less than the shortest line.
+    for _ in 0..63 {
+        log(&logger, Level::Info, a, &"x".repeat(978));
+    }
+    log(&logger, Level::Info, a, &"x".repeat(897));
+    let before = formatted();
+    log(&logger, Level::Info, a, "");
+    assert_eq!(
+        formatted(),
+        before,
+        "nor a line shorter than any it could write"
+    );
 }

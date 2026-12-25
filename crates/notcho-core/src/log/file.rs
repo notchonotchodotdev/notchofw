@@ -29,6 +29,9 @@ const CHECK_EVERY: Duration = Duration::from_secs(1);
 /// write under (3 MB − 640 KB) / 10 ≈ 240 KB a minute together.
 pub const PLUGIN_BUDGET: u64 = 64 * 1024;
 const BUDGET_WINDOW: Duration = Duration::from_secs(60);
+/// The bytes of a line besides its plugin id and message: the time, the level, three spaces and
+/// the line feed.
+const SHORTEST_LINE: u64 = 33;
 
 pub struct FileLogger {
     folder: PathBuf,
@@ -145,7 +148,7 @@ impl FileLogger {
     }
 
     fn append(&self, r: &Record<'_>, budgeted: bool) {
-        if r.level < self.min {
+        if r.level < self.min || r.plugin.filter(|_| budgeted).is_some_and(|p| self.spent(p)) {
             return;
         }
         let wall = self.clock.wall();
@@ -171,6 +174,24 @@ impl FileLogger {
             budget.used += len;
         }
         self.write(&mut state, now, &line);
+    }
+
+    /// Counts a drop for `plugin` before its line is formatted when its minute is still running
+    /// and has less left than the shortest line it could write; any other line is checked exactly
+    /// once formatted.
+    fn spent(&self, plugin: &str) -> bool {
+        let now = self.clock.monotonic();
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(budget) = state
+            .budgets
+            .get_mut(plugin)
+            .filter(|budget| now < budget.start + BUDGET_WINDOW)
+        else {
+            return false;
+        };
+        let spent = budget.used + SHORTEST_LINE + plugin.len() as u64 > PLUGIN_BUDGET;
+        budget.dropped += u64::from(spent);
+        spent
     }
 
     /// One warning line for each plugin of `ended` that had lines dropped.
