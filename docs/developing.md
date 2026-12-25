@@ -110,7 +110,7 @@ warn  notcho.app isn't running, or its developer connection is off (Settings →
 fail  notcho-dev-host wasn't found: put it on the PATH or set NOTCHO_DEV_HOST to it (in a checkout of the notcho repository, build it with cargo build --release -p notcho-dev-host)
 fail  set NOTCHO_TEST_HOST to a test host: this @notcho/cli comes from a checkout of the notcho repository, which has no prebuilt notcho. Build one with cargo build --release -p notcho-test-host in /path/to/notchofw, then set NOTCHO_TEST_HOST=/path/to/notchofw/target/release/notcho-test-host
 ok    the simulator UI is built, in /path/to/notchofw/apps/simulator/dist
-warn  notcho.app isn't in /Applications: engines.notcho isn't checked against it
+warn  notcho.app isn't in /Applications (set NOTCHO_APP to one built elsewhere): engines.notcho isn't checked against it
 ```
 
 ## Build and run the macOS app
@@ -159,7 +159,13 @@ Start it with:
 open hosts/macos/build/DerivedData/Build/Products/Debug/notcho.app
 ```
 
-It is a menu bar app: it has no Dock icon, and its menu and Settings are in the menu bar. To open it from Finder or Spotlight, copy it to `/Applications`; `notcho doctor` also looks for it there, to check `engines.notcho`.
+It is a menu bar app: it has no Dock icon, and its menu and Settings are in the menu bar. To open it from Finder or Spotlight, copy it to `/Applications`; `notcho doctor` also looks for it there, to check `engines.notcho`. To check the app where Xcode built it instead, point `NOTCHO_APP` at it (from the checkout's root, in the terminal you run `notcho doctor` in):
+
+```bash
+export NOTCHO_APP="$PWD/hosts/macos/build/DerivedData/Build/Products/Debug/notcho.app"
+```
+
+`NOTCHO_APP` comes ahead of `/Applications`; when the path doesn't exist, `notcho doctor` fails rather than checking another app. `notcho dev --app` doesn't need it: it talks to whichever notcho.app is running.
 
 ## Load your plugin into the app
 

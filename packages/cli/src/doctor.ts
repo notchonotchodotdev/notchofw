@@ -13,15 +13,15 @@ type Level = "ok" | "warn" | "fail";
 type Check = [Level, string];
 
 const NOT_FOUND = 127;
-// shortcut: only the usual install location is read; look the app up by its bundle id if users install it elsewhere.
-const APP_PLIST = join("/", "Applications", "notcho.app", "Contents", "Info.plist");
+// shortcut: only NOTCHO_APP and the usual install location are read; look the app up by its bundle id if users install it elsewhere.
+const INSTALLED_APP = join("/", "Applications", "notcho.app");
 const UNCHECKED = "engines.notcho isn't checked against it";
 
 /** `notcho doctor`: Bun, the CLI and SDK versions, notcho.app, the hosts and the simulator UI (§18). Only failures exit 1. */
 export function doctorCommand(ports: Ports): Command {
   return {
     name: "doctor",
-    summary: "check Bun, the package versions, the dev and test hosts, the simulator UI and notcho.app",
+    summary: "check Bun, the package versions, the dev and test hosts, the simulator UI and notcho.app (in /Applications, or NOTCHO_APP)",
     flags: {},
     async run({ project }) {
       const checks = [
@@ -103,16 +103,23 @@ function ui(ports: Ports): Check {
     : ["fail", `the simulator UI isn't built: no index.html in ${folder}; build it with: ${BUILD_UI}`];
 }
 
-/** Whether the installed notcho.app runs this plugin: its version against the manifest's `engines.notcho` (§12.2). */
+/** Whether notcho.app (`NOTCHO_APP`, else the installed one) runs this plugin: its version against the manifest's `engines.notcho` (§12.2). */
 async function engines(project: string, ports: Ports): Promise<Check> {
   const range = (parseObject(ports.readText(inProject(project, MANIFEST)))?.engines as { notcho?: unknown } | undefined)?.notcho;
   // validRange refuses what isn't a range string, a missing one or a number included.
   const valid = semver.validRange(range as string);
   if (valid === null) return ["warn", `${MANIFEST} has no valid engines.notcho: run notcho validate`];
-  if (!ports.exists(APP_PLIST)) return ["warn", `notcho.app isn't in /Applications: ${UNCHECKED}`];
-  const read = await ports.run("plutil", ["-extract", "CFBundleShortVersionString", "raw", "-o", "-", APP_PLIST], project);
+  const named = ports.env.NOTCHO_APP;
+  if (named !== undefined && !ports.exists(named)) {
+    const fix = "fix the path (bash hosts/macos/smoke.sh builds one in a checkout), or unset it to check /Applications/notcho.app";
+    return ["fail", `NOTCHO_APP is ${named}, which doesn't exist: ${fix}`];
+  }
+  const plist = join(named ?? INSTALLED_APP, "Contents", "Info.plist");
+  if (named === undefined && !ports.exists(plist))
+    return ["warn", `notcho.app isn't in /Applications (set NOTCHO_APP to one built elsewhere): ${UNCHECKED}`];
+  const read = await ports.run("plutil", ["-extract", "CFBundleShortVersionString", "raw", "-o", "-", plist], project);
   const version = read.stdout.trim();
-  if (read.code !== 0 || !semver.valid(version)) return ["warn", `notcho.app's version can't be read from ${APP_PLIST}: ${UNCHECKED}`];
+  if (read.code !== 0 || !semver.valid(version)) return ["warn", `notcho.app's version can't be read from ${plist}: ${UNCHECKED}`];
   return semver.satisfies(version, valid)
     ? ["ok", `notcho.app ${version} meets ${MANIFEST}'s engines.notcho ${range}`]
     : [

@@ -72,7 +72,9 @@ describe("notcho doctor (spec §13.4, §18)", () => {
   it("is described for --help", () => {
     const command = doctorCommand(doctor().ports);
     expect(command.name).toBe("doctor");
-    expect(command.summary).toBe("check Bun, the package versions, the dev and test hosts, the simulator UI and notcho.app");
+    expect(command.summary).toBe(
+      "check Bun, the package versions, the dev and test hosts, the simulator UI and notcho.app (in /Applications, or NOTCHO_APP)",
+    );
     expect(command.flags).toEqual({});
     expect(command.operands).toBeUndefined();
   });
@@ -312,7 +314,45 @@ describe("notcho doctor (spec §13.4, §18)", () => {
     const fake = doctor();
     fake.files.delete(plist);
     expect(await run(fake)).toBe(EXIT.ok);
-    expect(fake.out[6]).toBe("warn  notcho.app isn't in /Applications: engines.notcho isn't checked against it");
+    expect(fake.out[6]).toBe(
+      "warn  notcho.app isn't in /Applications (set NOTCHO_APP to one built elsewhere): engines.notcho isn't checked against it",
+    );
+    expect(fake.runs.map((r) => r.command)).not.toContain("plutil");
+  });
+
+  it("checks the notcho.app NOTCHO_APP names, in a path with spaces, ahead of /Applications", async () => {
+    const app = join("/", "Users", "me", "my repos", "notchofw", "hosts", "macos", "build", "Debug", "notcho.app");
+    const built = join(app, "Contents", "Info.plist");
+    const fake = doctor({ env: { NOTCHO_APP: app }, files: { [app]: "", [built]: "" }, plutil: { stdout: "1.2.0\n" } });
+    fake.files.delete(plist);
+    expect(await run(fake)).toBe(EXIT.ok);
+    expect(fake.runs.find((r) => r.command === "plutil")?.args).toEqual([
+      "-extract",
+      "CFBundleShortVersionString",
+      "raw",
+      "-o",
+      "-",
+      built,
+    ]);
+    expect(fake.out[6]).toBe("ok    notcho.app 1.2.0 meets notcho.json's engines.notcho ^1.0.0");
+  });
+
+  it("warns that the version can't be read when NOTCHO_APP names a folder that isn't an app", async () => {
+    const folder = join("/", "Users", "me", "my repos");
+    const fake = doctor({ env: { NOTCHO_APP: folder }, files: { [folder]: "" }, plutil: { code: 1, stdout: "" } });
+    expect(await run(fake)).toBe(EXIT.ok);
+    expect(fake.out[6]).toBe(
+      `warn  notcho.app's version can't be read from ${join(folder, "Contents", "Info.plist")}: engines.notcho isn't checked against it`,
+    );
+  });
+
+  it("fails when NOTCHO_APP names a path that doesn't exist, without falling back to /Applications", async () => {
+    const app = join("/", "Users", "me", "my repos", "gone", "notcho.app");
+    const fake = doctor({ env: { NOTCHO_APP: app } });
+    expect(await run(fake)).toBe(EXIT.failure);
+    expect(fake.out[6]).toBe(
+      `fail  NOTCHO_APP is ${app}, which doesn't exist: fix the path (bash hosts/macos/smoke.sh builds one in a checkout), or unset it to check /Applications/notcho.app`,
+    );
     expect(fake.runs.map((r) => r.command)).not.toContain("plutil");
   });
 
