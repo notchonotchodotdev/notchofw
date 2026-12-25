@@ -52,6 +52,9 @@ public struct SlotsView: View {
         }
         // The compact slots sit left and right of the notch whatever the language.
         .environment(\.layoutDirection, .leftToRight)
+        // The panel is key only once clicked, but the open notch is the user's focus: draw controls
+        // active, not in the inactive grey.
+        .environment(\.controlActiveState, .key)
         .frame(width: look.shape.frame.width, height: look.shape.frame.height, alignment: .topLeading)
         .offset(x: look.shape.frame.minX, y: look.shape.frame.minY)
     }
