@@ -19,19 +19,22 @@ public protocol NoticeOutlets: Sendable {
 /// Every notice the user is told, so that none is lost (an install refusal least of all): each is
 /// logged, then posted as a notification when the user allows them, or else shown in an alert
 /// (asking for notifications while the user hasn't answered). Notices go out in the order posted,
-/// one authorization asked at a time, since the system may answer out of order. Alerts show one at
-/// a time, and wait for `ready`, since a notice may come before the app is up.
+/// one authorization asked at a time, since the system may answer out of order. Alerts wait for
+/// `ready`, since a notice may come before the app is up, and for any other modal to close
+/// (`ModalQueue`); the notices waiting then show in one alert, so a burst isn't a modal each.
 @MainActor
 public final class Notices: NoticePosting {
     private let outlets: any NoticeOutlets
+    private let modals: ModalQueue
     /// Posted, waiting for the authorization: the first is asked about.
     private var posted: [NoticeText] = []
     private var alerts: [NoticeText] = []
     private var isReady = false
     private var showing = false
 
-    public init(outlets: any NoticeOutlets) {
+    public init(outlets: any NoticeOutlets, modals: ModalQueue) {
         self.outlets = outlets
+        self.modals = modals
     }
 
     public func post(_ notice: NoticeText) {
@@ -64,9 +67,14 @@ public final class Notices: NoticePosting {
     private func showNext() {
         guard isReady, !showing, !alerts.isEmpty else { return }
         showing = true
-        outlets.alert(alerts.removeFirst()) { [self] in
-            showing = false
-            showNext()
+        modals.enqueue { [self] turn in
+            let batch = NoticeText(batch: alerts)
+            alerts = []
+            outlets.alert(batch) { [self] in
+                modals.end(turn)
+                showing = false
+                showNext()
+            }
         }
     }
 }

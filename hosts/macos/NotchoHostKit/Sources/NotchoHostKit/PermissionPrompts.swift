@@ -93,26 +93,30 @@ public struct PermissionSheet: Sendable, Equatable {
 /// The prompt UI: an AppKit adapter.
 @MainActor
 public protocol PermissionSheets: Sendable {
-    /// Shows `sheet`; `answer` gets the permissions ticked, or `nil` if the user cancelled. A sheet
-    /// shown out of the caller's turn checks `ModalTurns` first.
+    /// Shows `sheet`; `answer` gets the permissions ticked, or `nil` if the user cancelled.
     func show(_ sheet: PermissionSheet, answer: @escaping @MainActor (Set<String>?) -> Void)
     /// Closes the sheet shown, without an answer.
     func close()
 }
 
-/// The permission prompts the core asks for, shown one at a time in the order asked. An answer
-/// grants what was ticked of what was asked, in the asked order; cancelling declines the install.
-/// A prompt the core dismisses closes, or leaves the queue, and a late answer to it is ignored.
+/// The permission prompts the core asks for, shown one at a time in the order asked, each once no
+/// other modal is up (`ModalQueue`). An answer grants what was ticked of what was asked, in the
+/// asked order; cancelling declines the install. A prompt the core dismisses closes, or leaves the
+/// queue, and a late answer to it is ignored.
 @MainActor
 public final class PermissionPrompts {
     private let sheets: any PermissionSheets
+    private let modals: ModalQueue
     private let send: @MainActor (String) -> Void
     private var queued: [PermissionRequest] = []
+    /// The prompt shown, or waiting for its turn, and that turn.
     private var shown: UInt64?
+    private var turn: ModalQueue.Turn?
 
     /// `send` gets each answer as the host event JSON `Core.send` takes.
-    public init(sheets: any PermissionSheets, send: @escaping @MainActor (String) -> Void) {
+    public init(sheets: any PermissionSheets, modals: ModalQueue, send: @escaping @MainActor (String) -> Void) {
         self.sheets = sheets
+        self.modals = modals
         self.send = send
     }
 
@@ -125,6 +129,7 @@ public final class PermissionPrompts {
         if shown == id {
             shown = nil
             sheets.close()
+            if let turn { modals.end(turn) }
             showNext()
         } else {
             queued.removeAll { $0.id == id }
@@ -135,29 +140,16 @@ public final class PermissionPrompts {
         guard shown == nil, !queued.isEmpty else { return }
         let request = queued.removeFirst()
         shown = request.id
-        sheets.show(PermissionSheet(request)) { [weak self] ticked in
-            guard let self, shown == request.id else { return }
-            shown = nil
-            send(
-                ticked.map { HostEvents.permissionDecision(requestId: request.id, granted: request.permissions.filter($0.contains)) }
-                    ?? HostEvents.permissionCancelled(requestId: request.id))
-            showNext()
+        turn = modals.enqueue { [self] turn in
+            sheets.show(PermissionSheet(request)) { [weak self] ticked in
+                guard let self, shown == request.id else { return }
+                shown = nil
+                modals.end(turn)
+                send(
+                    ticked.map { HostEvents.permissionDecision(requestId: request.id, granted: request.permissions.filter($0.contains)) }
+                        ?? HostEvents.permissionCancelled(requestId: request.id))
+                showNext()
+            }
         }
     }
-}
-
-/// Lets a sheet shown out of the caller's turn be closed before its turn comes: `close` cancels
-/// every show still waiting, so a prompt dismissed right after it was asked never appears.
-public struct ModalTurns: Sendable {
-    private var closes = 0
-
-    public init() {}
-
-    /// Taken when the show is asked for.
-    public func ticket() -> Int { closes }
-
-    public mutating func close() { closes += 1 }
-
-    /// Whether the show holding `ticket` may still run: nothing was closed since it was taken.
-    public func mayRun(_ ticket: Int) -> Bool { ticket == closes }
 }

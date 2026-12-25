@@ -10,14 +10,15 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSWindowDelegate, NSDraggingDe
     private let open: ([URL]) -> Void
     private let openSettings: () -> Void
     private let plugins: PluginsSettingsModel
+    private let modals: ModalQueue
     /// The latest settings the core reported.
     var settings: HostSettings?
 
     init(
         run: @escaping (CoreCommand) -> Void, open: @escaping ([URL]) -> Void, openSettings: @escaping () -> Void,
-        plugins: PluginsSettingsModel
+        plugins: PluginsSettingsModel, modals: ModalQueue
     ) {
-        (self.run, self.open, self.openSettings, self.plugins) = (run, open, openSettings, plugins)
+        (self.run, self.open, self.openSettings, self.plugins, self.modals) = (run, open, openSettings, plugins, modals)
         super.init()
         item.button?.image = NSImage(systemSymbolName: "capsule.fill", accessibilityDescription: String(localized: "notcho"))
         let menu = NSMenu()
@@ -70,9 +71,13 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSWindowDelegate, NSDraggingDe
         let panel = NSOpenPanel()
         panel.allowedContentTypes = [UTType(filenameExtension: PackageOpener.fileExtension) ?? .data]
         panel.allowsMultipleSelection = true
-        NSApp.activate()
-        guard panel.runModal() == .OK else { return }
-        open(panel.urls)
+        // Its own modal loop: it waits for a prompt or notice up to close, and they for it.
+        modals.enqueue { [modals, open] turn in
+            NSApp.activate()
+            let chosen = panel.runModal() == .OK
+            modals.end(turn)
+            if chosen { open(panel.urls) }
+        }
     }
 
     private final class Box {

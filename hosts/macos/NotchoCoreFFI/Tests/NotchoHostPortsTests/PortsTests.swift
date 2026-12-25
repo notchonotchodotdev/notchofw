@@ -248,7 +248,7 @@ private let update = PermissionPrompt(
     let link = CoreLink()
     link.connect(core)
     let system = FakeSystem()
-    let prompter = PrompterPort(core: link, sheets: system)
+    let prompter = PrompterPort(core: link, sheets: system, modals: ModalQueue { $0() })
     await fromTheCore { prompter.prompt(request: update) }
     try await eventually { system.answer != nil }
     let request = PermissionRequest(
@@ -266,7 +266,7 @@ private let update = PermissionPrompt(
     let link = CoreLink()
     link.connect(core)
     let system = FakeSystem()
-    let prompter = PrompterPort(core: link, sheets: system)
+    let prompter = PrompterPort(core: link, sheets: system, modals: ModalQueue { $0() })
     await fromTheCore { prompter.prompt(request: update) }
     try await eventually { system.answer != nil }
     system.answer?(nil)
@@ -276,7 +276,7 @@ private let update = PermissionPrompt(
 @MainActor
 @Test func aNewInstallReplacesNothing() async throws {
     let system = FakeSystem()
-    let prompter = PrompterPort(core: CoreLink(), sheets: system)
+    let prompter = PrompterPort(core: CoreLink(), sheets: system, modals: ModalQueue { $0() })
     let install = PermissionPrompt(
         id: 1, plugin: "p", name: "P", author: nil, version: "1.0.0", permissions: [], replaces: nil, preselected: [])
     await fromTheCore { prompter.prompt(request: install) }
@@ -288,7 +288,7 @@ private let update = PermissionPrompt(
 @Test func theCoreDismissingAPromptClosesIt() async throws {
     for _ in 0..<50 {
         let system = FakeSystem()
-        let prompter = PrompterPort(core: CoreLink(), sheets: system)
+        let prompter = PrompterPort(core: CoreLink(), sheets: system, modals: ModalQueue { $0() })
         await fromTheCore {
             prompter.prompt(request: update)
             prompter.dismiss(requestId: 9)
@@ -417,7 +417,7 @@ private func display() -> String {
             config: CoreConfig(dataDir: dir, hostVersion: "1.0.0", display: display()),
             presenter: PresenterPort(log: FakeLog(), images: ImageStore()) { frames.append($0) },
             clipboard: ClipboardPort(core: link, pasteboard: system),
-            urls: UrlOpenerPort(opener: system), prompter: PrompterPort(core: link, sheets: system),
+            urls: UrlOpenerPort(opener: system), prompter: PrompterPort(core: link, sheets: system, modals: ModalQueue { $0() }),
             notifier: NotifierPort(center: system), logger: SystemLog(),
             settings: SettingsPort(log: FakeLog(), applier: HostSettingsApplier(hotkey: { _ in }, hidesFromSharing: { hidden = $0 })),
             plugins: PluginsPort(log: FakeLog(), model: installed))

@@ -49,7 +49,7 @@ private let other = NoticeText(level: .warning, plugin: "com.example.a", message
 private func notices(_ status: UNAuthorizationStatus, ready: Bool = true) -> (Notices, FakeOutlets) {
     let outlets = FakeOutlets()
     outlets.status = status
-    let notices = Notices(outlets: outlets)
+    let notices = Notices(outlets: outlets, modals: ModalQueue { $0() })
     if ready { notices.ready() }
     return (notices, outlets)
 }
@@ -112,9 +112,7 @@ private func notices(_ status: UNAuthorizationStatus, ready: Bool = true) -> (No
     #expect(outlets.alerts.isEmpty)
     #expect(outlets.logged == [refused, other])
     notices.ready()
-    #expect(outlets.alerts == [refused])
-    outlets.dismiss[0]()
-    #expect(outlets.alerts == [refused, other])
+    #expect(outlets.alerts == [NoticeText(batch: [refused, other])], "in one alert")
 }
 
 @Test @MainActor func notificationsDoNotWaitForTheApp() {
@@ -134,7 +132,7 @@ private func notices(_ status: UNAuthorizationStatus, ready: Bool = true) -> (No
     let outlets = FakeOutlets()
     outlets.held = true
     outlets.status = .denied
-    let notices = Notices(outlets: outlets)
+    let notices = Notices(outlets: outlets, modals: ModalQueue { $0() })
     notices.ready()
     notices.post(refused)
     #expect(outlets.logged == [refused])
@@ -147,7 +145,7 @@ private func notices(_ status: UNAuthorizationStatus, ready: Bool = true) -> (No
     let outlets = FakeOutlets()
     outlets.held = true
     outlets.status = .denied
-    let notices = Notices(outlets: outlets)
+    let notices = Notices(outlets: outlets, modals: ModalQueue { $0() })
     notices.ready()
     notices.post(refused)
     notices.post(other)
@@ -167,4 +165,59 @@ private func notices(_ status: UNAuthorizationStatus, ready: Bool = true) -> (No
 @Test func aNoticeKeepsItsSeverity() {
     #expect(refused.level == .error)
     #expect(other.level == .warning)
+}
+
+private func warning(_ n: Int) -> NoticeText { NoticeText(level: .warning, plugin: "com.example.p\(n)", message: "disabled") }
+
+/// A burst (plugins disabled at load) is one alert, not one modal each.
+@Test @MainActor func noticesWaitingTogetherShowInOneAlert() {
+    let (notices, outlets) = notices(.denied, ready: false)
+    notices.post(other)
+    notices.post(refused)
+    notices.ready()
+    #expect(outlets.alerts == [NoticeText(batch: [other, refused])])
+    #expect(outlets.alerts.first?.title == "notcho error", "titled by the most serious")
+    #expect(outlets.alerts.first?.body == "com.example.a: b\n“a.notchoplugin” couldn't be installed")
+    #expect(outlets.alerts.first?.subtitle == nil)
+}
+
+@Test @MainActor func noticesPostedWhileAnAlertIsUpShowTogetherAfterIt() {
+    let (notices, outlets) = notices(.denied)
+    notices.post(refused)
+    notices.post(warning(1))
+    notices.post(warning(2))
+    #expect(outlets.alerts == [refused], "one notice is its own alert")
+    outlets.dismiss[0]()
+    #expect(outlets.alerts == [refused, NoticeText(batch: [warning(1), warning(2)])])
+    #expect(outlets.alerts.last?.title == "notcho warning")
+}
+
+@Test @MainActor func aLongBurstListsTheFirstTenAndCountsTheRest() {
+    let (notices, outlets) = notices(.denied, ready: false)
+    for n in 1...20 { notices.post(warning(n)) }
+    notices.ready()
+    let lines = (1...10).map { "com.example.p\($0): disabled" } + ["And 10 more, in notcho's log."]
+    #expect(outlets.alerts.map(\.body) == [lines.joined(separator: "\n")])
+    #expect(outlets.logged.count == 20, "every one is logged")
+}
+
+/// A notice that comes while a permission prompt (or the Open panel) is up waits for it to close.
+@Test @MainActor func aNoticeWaitsForAnotherModalToClose() {
+    let outlets = FakeOutlets()
+    outlets.status = .denied
+    let modals = ModalQueue { $0() }
+    let notices = Notices(outlets: outlets, modals: modals)
+    notices.ready()
+    var prompt: ModalQueue.Turn?
+    modals.enqueue { prompt = $0 }
+    notices.post(refused)
+    notices.post(other)
+    #expect(outlets.alerts.isEmpty)
+    modals.end(prompt!)
+    #expect(outlets.alerts == [NoticeText(batch: [refused, other])], "what came meanwhile shows together")
+    var next = false
+    modals.enqueue { _ in next = true }
+    #expect(!next, "the alert holds the turn while it is up")
+    outlets.dismiss[0]()
+    #expect(next)
 }

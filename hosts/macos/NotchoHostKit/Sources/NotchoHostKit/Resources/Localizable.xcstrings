@@ -11,6 +11,16 @@
         }
       }
     },
+    "And %lld more, in notcho's log." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "And %lld more, in notcho's log."
+          }
+        }
+      }
+    },
     "By %@. " : {
       "localizations" : {
         "en" : {

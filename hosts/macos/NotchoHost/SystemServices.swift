@@ -43,15 +43,13 @@ struct NoticeSystem: NoticeOutlets {
     }
 
     func alert(_ notice: NoticeText, dismissed: @escaping @MainActor () -> Void) {
-        // Out of the caller's turn: the modal loop runs until the user closes the alert.
-        DispatchQueue.main.async {
-            let alert = NSAlert()
-            alert.messageText = notice.title
-            alert.informativeText = [notice.subtitle, notice.body].compactMap { $0 }.joined(separator: "\n\n")
-            NSApp.activate()
-            _ = alert.runModal()
-            dismissed()
-        }
+        // Called in its `ModalQueue` turn, out of the caller's: the modal loop runs until the user closes the alert.
+        let alert = NSAlert()
+        alert.messageText = notice.title
+        alert.informativeText = [notice.subtitle, notice.body].compactMap { $0 }.joined(separator: "\n\n")
+        NSApp.activate()
+        _ = alert.runModal()
+        dismissed()
     }
 }
 
@@ -59,7 +57,6 @@ struct NoticeSystem: NoticeOutlets {
 /// button is enabled only while its acknowledgement is ticked.
 @MainActor
 final class AlertSheets: PermissionSheets {
-    private var turns = ModalTurns()
     private var shown: NSAlert?
 
     func show(_ sheet: PermissionSheet, answer: @escaping @MainActor (Set<String>?) -> Void) {
@@ -93,21 +90,17 @@ final class AlertSheets: PermissionSheets {
             stack.frame.size = stack.fittingSize
             alert.accessoryView = stack
         }
-        // Out of the caller's turn: the modal loop runs until the user answers or `close` stops it.
-        let ticket = turns.ticket()
-        DispatchQueue.main.async { [self] in
-            guard turns.mayRun(ticket) else { return }
-            NSApp.activate()
-            shown = alert
-            let response = withExtendedLifetime(toggle) { alert.runModal() }
-            shown = nil
-            guard response == .alertFirstButtonReturn else { return answer(nil) }
-            answer(Set(boxes.filter { $0.state == .on }.compactMap { $0.identifier?.rawValue }))
-        }
+        // Called in its `ModalQueue` turn, out of the caller's: the modal loop runs until the user
+        // answers or `close` stops it.
+        NSApp.activate()
+        shown = alert
+        let response = withExtendedLifetime(toggle) { alert.runModal() }
+        shown = nil
+        guard response == .alertFirstButtonReturn else { return answer(nil) }
+        answer(Set(boxes.filter { $0.state == .on }.compactMap { $0.identifier?.rawValue }))
     }
 
     func close() {
-        turns.close()
         // Only this prompt's alert: an Open panel may be the modal window. `abortModal` stops the
         // loop without waiting for an event, as a call from outside the alert needs.
         if let shown, NSApp.modalWindow === shown.window { NSApp.abortModal() }

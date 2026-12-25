@@ -31,8 +31,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         .appendingPathComponent("Logs", isDirectory: true)  // not localized: a folder name
         .appendingPathComponent(Bundle.main.bundleIdentifier ?? "notcho", isDirectory: true)  // not localized: a folder name
     private static let systemLog = SystemLog(file: LogFile(folder: logsFolder.path))
+    /// One modal at a time: prompts, notices' alerts and the Open panel, each after the caller's turn.
+    private static let modals = ModalQueue { show in DispatchQueue.main.async { show() } }
     /// What the user is told; alerts wait until launch finishes.
-    private let notices = Notices(outlets: NoticeSystem(systemLog: AppDelegate.systemLog))
+    private let notices = Notices(outlets: NoticeSystem(systemLog: AppDelegate.systemLog), modals: AppDelegate.modals)
     /// Packages opened, which wait for the core when opened at launch.
     private lazy var packages = PackageOpener(describe: userMessage, failed: { [notices] in notices.post($0) })
     /// Runs the app shell's commands once the core is built.
@@ -101,7 +103,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             },
             clipboard: ClipboardPort(core: link, pasteboard: SystemPasteboard()),
             urls: UrlOpenerPort(opener: Workspace()),
-            prompter: PrompterPort(core: link, sheets: AlertSheets()),
+            prompter: PrompterPort(core: link, sheets: AlertSheets(), modals: Self.modals),
             notifier: NotifierPort(center: notices),
             logger: log,
             settings: SettingsPort(log: log, applier: settings),
@@ -149,7 +151,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = StatusMenu(
             run: run,
             open: { [packages] in packages.open($0) },
-            openSettings: { window.show() }, plugins: plugins)
+            openSettings: { window.show() }, plugins: plugins, modals: Self.modals)
         let welcome = OnboardingWindow()
         let onboarding = Onboarding(show: { [weak self] in welcome.show { self?.onboarding?.gotIt() } }, run: run, done: onboarded)
         self.onboarding = onboarding

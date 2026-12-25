@@ -105,13 +105,13 @@ public final class NotifierPort: Notifier, Sendable {
     }
 }
 
-/// Prompts are queued and shown one at a time by `PermissionPrompts`.
+/// Prompts are queued and shown one at a time by `PermissionPrompts`, each once no other modal is up.
 public final class PrompterPort: PermissionPrompter, Sendable {
     private let prompts: PermissionPrompts
 
     @MainActor
-    public init(core: CoreLink, sheets: any PermissionSheets) {
-        prompts = PermissionPrompts(sheets: sheets) { core.send($0) }
+    public init(core: CoreLink, sheets: any PermissionSheets, modals: ModalQueue) {
+        prompts = PermissionPrompts(sheets: sheets, modals: modals) { core.send($0) }
     }
 
     public func prompt(request: PermissionPrompt) {

@@ -82,7 +82,9 @@ private final class FakeSheets: PermissionSheets {
 private final class Harness {
     let sheets = FakeSheets()
     var decisions: [String] = []
-    lazy var prompts = PermissionPrompts(sheets: sheets) { [unowned self] in decisions.append($0) }
+    /// Shows at once: what waits for another modal is `ModalQueue`'s.
+    let modals = ModalQueue { $0() }
+    lazy var prompts = PermissionPrompts(sheets: sheets, modals: modals) { [unowned self] in decisions.append($0) }
 }
 
 private func titled(_ id: UInt64) -> PermissionRequest {
@@ -138,14 +140,32 @@ private func titled(_ id: UInt64) -> PermissionRequest {
     #expect(h.decisions.isEmpty)
 }
 
-@Test func aClosedSheetStillWaitingForItsTurnNeverRuns() {
-    var turns = ModalTurns()
-    let early = turns.ticket()
-    #expect(turns.mayRun(early))
-    turns.close()
-    let late = turns.ticket()
-    #expect(!turns.mayRun(early), "closed before its turn came")
-    #expect(turns.mayRun(late), "shown after the close")
+@MainActor
+@Test func aPromptWaitsForAnotherModalToClose() {
+    let h = Harness()
+    var other: ModalQueue.Turn?
+    h.modals.enqueue { other = $0 }
+    h.prompts.ask(titled(1))
+    #expect(h.sheets.shown.isEmpty)
+    h.modals.end(other!)
+    #expect(h.sheets.shown == ["Install “P1” 1?"])
+    h.prompts.ask(titled(2))
+    h.sheets.answer?([])
+    #expect(h.sheets.shown.count == 2, "its answer frees the queue")
+}
+
+@MainActor
+@Test func aPromptDismissedWhileItWaitsNeverShows() {
+    let h = Harness()
+    var other: ModalQueue.Turn?
+    h.modals.enqueue { other = $0 }
+    h.prompts.ask(titled(1))
+    h.prompts.dismiss(1)
+    h.modals.end(other!)
+    #expect(h.sheets.shown.isEmpty)
+    var next = false
+    h.modals.enqueue { _ in next = true }
+    #expect(next, "the dismissed prompt holds no turn")
 }
 
 @MainActor
