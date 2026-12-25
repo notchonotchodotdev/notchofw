@@ -262,8 +262,13 @@ fn the_directory_adapter_passes_the_asset_contract() {
 }
 
 /// Ids that aren't one portable folder name, on any OS: each could name a path outside the
-/// plugins folder somewhere (spec §13.5).
-const BAD_IDS: [&str; 10] = [
+/// plugins folder somewhere (spec §13.5), or another plugin's or the adapter's own folder: its
+/// trash, an id differing only in case (one folder on a case-insensitive disk), a hidden name.
+const BAD_IDS: [&str; 14] = [
+    ".removed",
+    "COM.EXAMPLE.X",
+    "COM.EXAMPLE.FOCUS",
+    ".com.example.a",
     "..",
     "../com.example.evil",
     "com.example.a/../../b",

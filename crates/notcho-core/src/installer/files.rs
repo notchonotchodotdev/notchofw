@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use notcho_protocol::manifest::check_id;
+
 use crate::atomic::{Writer, replace, sibling};
 use crate::kv::{Entries, FileKvStore, KvError, KvStore, MemoryKvStore};
 use crate::package::{Package, is_safe};
@@ -102,18 +104,19 @@ impl DirPluginFiles {
     }
 }
 
-/// `id` if it is one portable folder name, so it can't name a path outside the plugins folder.
+/// `id` if it is a valid plugin id (lowercase, no empty segment), so it names one portable folder
+/// that is neither another plugin's (by case, on a case-insensitive disk) nor [`REMOVED`].
 fn checked_id(id: &str) -> io::Result<&str> {
-    checked("plugin id", id, !id.contains('/'))
+    checked("plugin id", id, check_id(id).is_ok())
 }
 
 /// `path` if it stays inside the plugin's folder and is portable.
 fn checked_path(path: &str) -> io::Result<&str> {
-    checked("asset path", path, true)
+    checked("asset path", path, is_safe(path))
 }
 
-fn checked<'a>(what: &str, text: &'a str, single: bool) -> io::Result<&'a str> {
-    if single && is_safe(text) {
+fn checked<'a>(what: &str, text: &'a str, safe: bool) -> io::Result<&'a str> {
+    if safe {
         return Ok(text);
     }
     Err(io::Error::new(

@@ -422,7 +422,8 @@ fn is_number(text: &str) -> bool {
         && (text == "0" || !text.starts_with('0'))
 }
 
-fn check_id(id: &str) -> Result<(), ManifestError> {
+/// Whether `id` is a valid plugin id: also what makes it one safe folder name, on any OS.
+pub fn check_id(id: &str) -> Result<(), ManifestError> {
     let fail = |message: &str| Err(error("id", message));
     if !id
         .chars()
