@@ -1,5 +1,6 @@
 # Mutation testing (spec §17): Stryker on TypeScript, cargo-mutants on Rust; a score under 90 % fails.
 # Fuzzing (spec §17): each cargo-fuzz target runs 10 minutes; a crash fails.
+# Latency (spec §20): the latency bench's budgets on Windows and macOS.
 # Too slow for every push, so they run nightly and on demand. The dependency advisory check (spec §22)
 # also runs here, so an advisory published against unchanged code shows up the next morning, and so do
 # the macOS gates: ci-ok doesn't wait for them (ADR 0017), so a macOS-only break merged by mistake fails
@@ -25,6 +26,38 @@ jobs:
     with:
       os: xcode-27
       code: true
+
+  # Core event to host frame and frame pacing (spec §20) where the hosts run: CI's bench job runs it
+  # on Linux only, and pacing turns on each OS's timers (a Windows regression once took the p50 to
+  # 27 ms). Its budgets are its check. Nightly, not per pull request: macOS runners are scarce.
+  latency:
+    name: latency (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      # The bench builds examples/hello-notch with the SDK.
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+
+      - name: Install Rust (from rust-toolchain.toml)
+        run: rustup show active-toolchain || rustup toolchain install
+
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+
+      - run: bun install --frozen-lockfile
+
+      - name: Latency against its budgets
+        run: cargo bench -p notcho-ffi --bench latency
 
   mutation:
     runs-on: ubuntu-latest
