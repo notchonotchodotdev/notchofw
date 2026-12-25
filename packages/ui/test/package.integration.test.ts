@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterAll, beforeAll, expect, it } from "vitest";
 
@@ -30,8 +30,8 @@ beforeAll(() => {
   run("bun", ["pm", "pack", "--destination", work], ui);
   const tarball = readdirSync(work).find((name) => name.endsWith(".tgz")) as string;
   mkdirSync(installed, { recursive: true });
-  // Relative paths: Windows tar reads the "C:" of an absolute path as a remote host.
-  run("tar", ["-xzf", tarball, "-C", relative(work, installed), "--strip-components=1"], work);
+  // From inside the target, with "/" only: Windows tar reads "C:" as a host, and GNU tar mangles "\\".
+  run("tar", ["-xzf", relative(installed, join(work, tarball)).split(sep).join("/"), "--strip-components=1"], installed);
   symlinkSync(sdk, join(project, "node_modules", "@notcho", "sdk"), "junction");
   writeFileSync(join(project, "package.json"), JSON.stringify({ name: "a-plugin", private: true, type: "module" }));
 });
