@@ -4,7 +4,8 @@
 //! no `Origin` (the gate), and speaks §14.2: `hello` is answered, and `dev.load` side-loads. A
 //! session is one connection; its first `dev.load` of each plugin id asks the user, and the
 //! plugin's loads wait until they allow it. Closing the session, by either side, unloads what it
-//! loaded last.
+//! loaded last. What a plugin does once it runs (it joins or leaves the stage, logs, crashes)
+//! reaches the session that loaded it last, through a [`Reporter`].
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs::{self, OpenOptions};
@@ -20,7 +21,8 @@ use std::time::Duration;
 use notcho_core::installer::{Code, parse_for_host};
 use notcho_protocol::wire::{
     DevLoad, Envelope, Hello, Incoming, MAX_MESSAGE_BYTES, MessageType, PROTOCOL_VERSIONS,
-    WireError, negotiate, request_id, unserved,
+    PluginError, PluginLoaded, PluginLog, PluginUnloaded, WireError, negotiate, request_id,
+    unserved,
 };
 use serde_json::{Value as Json, json};
 use tungstenite::{Message, WebSocket};
@@ -81,11 +83,57 @@ pub fn dev_load(payload: Json) -> Result<Dev, String> {
     Ok(Dev { code, assets })
 }
 
+/// What a side-loaded plugin did, for the session that loaded it (§13.4): the messages the dev
+/// host sends the simulator's tab (§16).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Report {
+    Loaded(PluginLoaded),
+    Unloaded(PluginUnloaded),
+    Log(PluginLog),
+    /// It crashed, or a job of it failed: what the app's error notice says.
+    Error(PluginError),
+}
+
+impl Report {
+    fn plugin(&self) -> &str {
+        match self {
+            Self::Loaded(PluginLoaded { plugin, .. })
+            | Self::Unloaded(PluginUnloaded { plugin })
+            | Self::Log(PluginLog { plugin, .. })
+            | Self::Error(PluginError { plugin, .. }) => plugin,
+        }
+    }
+
+    fn envelope(&self) -> String {
+        match self {
+            Self::Loaded(loaded) => envelope("plugin.loaded", None, loaded),
+            Self::Unloaded(unloaded) => envelope("plugin.unloaded", None, unloaded),
+            Self::Log(log) => envelope("plugin.log", None, log),
+            Self::Error(error) => envelope("plugin.error", None, error),
+        }
+    }
+}
+
+/// Hands reports to the listener, which sends each to the session that loaded its plugin last;
+/// one about a plugin no session owns is dropped. It never waits, so the core's thread can report
+/// while a session waits for the core.
+#[derive(Clone)]
+pub struct Reporter(Sender<Report>);
+
+impl Reporter {
+    pub fn report(&self, report: Report) {
+        // The listener's router outlives every reporter, so the channel is open.
+        _ = self.0.send(report);
+    }
+}
+
 /// What the app tells a session.
 enum Control {
     /// The user's answer for a plugin id.
     Answer(String, bool),
     Disconnect,
+    /// A report about a plugin the session loaded, as its envelope.
+    Report(String),
 }
 
 /// Session ids are unique in the process, so a session of an earlier run never names a later one.
@@ -118,6 +166,7 @@ impl Shared {
 /// deletes `developer.json`.
 pub struct Listener {
     shared: Arc<Shared>,
+    reports: Sender<Report>,
     address: SocketAddr,
     file: PathBuf,
     token: String,
@@ -142,8 +191,12 @@ impl Listener {
         });
         let accepting = Arc::clone(&shared);
         thread::spawn(move || accept(&listener, &accepting));
+        let (reports, received) = mpsc::channel();
+        let routing = Arc::clone(&shared);
+        thread::spawn(move || route(&received, &routing));
         Ok(Self {
             shared,
+            reports,
             address,
             file,
             token,
@@ -159,6 +212,11 @@ impl Listener {
     pub fn answer(&self, session: &str, plugin: &str, approved: bool) {
         self.shared
             .tell(session, Control::Answer(plugin.to_owned(), approved));
+    }
+
+    /// What the core reports about plugins goes through this to their sessions.
+    pub fn reporter(&self) -> Reporter {
+        Reporter(self.reports.clone())
     }
 
     /// Closes `session`, unloading what it loaded.
@@ -221,6 +279,17 @@ fn accept(listener: &TcpListener, shared: &Arc<Shared>) {
                 });
             }
             Err(_) => thread::sleep(POLL),
+        }
+    }
+}
+
+/// Sends each report to the session that loaded its plugin last, until every reporter is gone.
+/// Waiting for the owners is safe here: a session holds them only while the core runs its load.
+fn route(reports: &Receiver<Report>, shared: &Shared) {
+    for report in reports {
+        let owner = shared.owners().get(report.plugin()).cloned();
+        if let Some(owner) = owner {
+            shared.tell(&owner, Control::Report(report.envelope()));
         }
     }
 }
@@ -301,6 +370,7 @@ impl Session<'_> {
                     }
                     Control::Answer(_, false) => return self.close("denied"),
                     Control::Disconnect => return self.close("disconnected"),
+                    Control::Report(text) => self.send(text)?,
                 }
             }
             let answer = match self.socket.read() {

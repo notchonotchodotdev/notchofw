@@ -207,6 +207,8 @@ pub struct Core(
     String,
     /// `bundled.json`: the version of each bundled plugin last offered (spec §15.6).
     Arc<FileKvStore>,
+    /// The developer connection's sessions, told what the plugins they loaded do.
+    Arc<developer::DevReports>,
 );
 
 #[uniffi::export]
@@ -236,11 +238,16 @@ impl Core {
             prompter,
             notifier,
         };
-        let logger = Arc::new(ports::Log(logger));
+        let reports = Arc::new(developer::DevReports::default());
+        let logger = Arc::new(developer::DevLog {
+            inner: Arc::new(ports::Log(logger)),
+            reports: Arc::clone(&reports),
+        });
         let version = setup.host_version.clone();
         let offered = Arc::new(FileKvStore::new(setup.data.join("bundled.json")));
-        let core = root::start(setup, host, logger, network, settings.clone(), plugins);
-        Ok(Arc::new(Self(core, settings, version, offered)))
+        let observers = (settings.clone(), plugins, Arc::clone(&reports));
+        let core = root::start(setup, host, logger, network, observers);
+        Ok(Arc::new(Self(core, settings, version, offered, reports)))
     }
 
     /// Queues a host event, protocol JSON of a `host.event` payload, and returns at once. An
@@ -456,7 +463,9 @@ impl Core {
     ) -> Result<(), CoreError> {
         Ok(self.0.run(move |observed, timers| {
             let calls = work(&mut observed.driver, timers);
+            // A command may change what the registry doesn't count (the priority order): report always.
             observed.report();
+            observed.observe(&calls);
             calls
         })?)
     }

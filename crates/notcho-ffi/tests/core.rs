@@ -1393,6 +1393,110 @@ fn the_developer_connection_side_loads_into_the_core_once_allowed_and_unloads_on
     assert!(!folder.join("developer.json").exists());
 }
 
+/// Reads what `socket` hears until a message of type `kind`, which is last: each message's type
+/// and payload. Fails after 30 s.
+fn heard_until(socket: &mut DevSocket, kind: &str) -> Vec<(String, Json)> {
+    if let tungstenite::stream::MaybeTlsStream::Plain(stream) = socket.get_ref() {
+        stream
+            .set_read_timeout(Some(Duration::from_secs(30)))
+            .unwrap();
+    }
+    let mut heard = Vec::new();
+    while heard.last().is_none_or(|(k, _)| k != kind) {
+        let message = answered(socket);
+        let kind = message["type"].as_str().unwrap().to_owned();
+        heard.push((kind, message["payload"].clone()));
+    }
+    heard
+}
+
+/// Starts the developer connection and side-loads `bundle` through an allowed session.
+fn side_loaded(dir: &Path, bundle: &str) -> (Arc<Core>, Arc<DeveloperListener>, DevSocket) {
+    let (core, _host) = started(dir);
+    let (events, heard_from) = sessions();
+    let path = dir.to_string_lossy().into_owned();
+    let listener = DeveloperListener::start(path, core.clone(), events).unwrap();
+    let socket = developer_load(dir, &dev_manifest(), bundle);
+    let session = heard(&heard_from).split(' ').nth(1).unwrap().to_owned();
+    listener.answer(session, "com.example.dev".to_owned(), true);
+    (core, listener, socket)
+}
+
+#[test]
+fn a_side_loaded_plugin_s_start_logs_and_unload_reach_its_session() {
+    let dir = TempDir::new().unwrap();
+    let (core, _listener, mut socket) = side_loaded(dir.path(), &dev_bundle("a"));
+    let mut heard = heard_until(&mut socket, "plugin.loaded");
+    assert_eq!(heard[0].0, "dev.load", "answered first: {heard:?}");
+    core.unload("com.example.dev".to_owned()).unwrap();
+    heard.extend(heard_until(&mut socket, "plugin.unloaded"));
+    // The console line comes from the sandbox's thread, the others from the core's.
+    let has = |kind: &str, payload: Json| heard.contains(&(kind.to_owned(), payload));
+    let plugin = "com.example.dev";
+    assert!(has(
+        "plugin.loaded",
+        json!({ "plugin": plugin, "version": "1.0.0" })
+    ));
+    let line = json!({ "plugin": plugin, "level": "info", "message": "build a" });
+    assert!(has("plugin.log", line), "{heard:?}");
+    assert_eq!(heard.last().unwrap().1, json!({ "plugin": plugin }));
+}
+
+#[test]
+fn a_bundle_that_throws_is_a_plugin_error_for_its_session() {
+    let dir = TempDir::new().unwrap();
+    let bundle = "throw new Error('boom');";
+    let (_core, _listener, mut socket) = side_loaded(dir.path(), bundle);
+    let heard = heard_until(&mut socket, "plugin.error");
+    let (_, error) = heard.last().unwrap();
+    assert_eq!(error["plugin"], "com.example.dev");
+    assert!(
+        error["message"].as_str().unwrap().contains("boom"),
+        "{error}"
+    );
+    assert!(
+        heard.iter().all(|(kind, _)| kind != "plugin.loaded"),
+        "it never joined the stage: {heard:?}"
+    );
+}
+
+#[test]
+fn a_plugin_failing_after_its_load_is_a_plugin_error_for_its_session() {
+    let dir = TempDir::new().unwrap();
+    let bundle =
+        "export default { onLoad() { setTimeout(() => { throw new Error('later'); }, 1); } };";
+    let (_core, _listener, mut socket) = side_loaded(dir.path(), bundle);
+    heard_until(&mut socket, "plugin.loaded");
+    let heard = heard_until(&mut socket, "plugin.error");
+    let message = heard.last().unwrap().1["message"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(message.contains("later"), "{message}");
+}
+
+#[test]
+fn a_reload_that_fails_tells_its_session_the_old_copy_left_and_why() {
+    let dir = TempDir::new().unwrap();
+    let (_core, _listener, mut socket) = side_loaded(dir.path(), &dev_bundle("a"));
+    heard_until(&mut socket, "plugin.loaded");
+    let manifest: Json = serde_json::from_str(&dev_manifest()).unwrap();
+    let payload = json!({ "manifest": manifest, "bundle": "throw new Error('broken reload');" });
+    let reload = json!({ "v": 1, "id": "2", "type": "dev.load", "payload": payload });
+    socket
+        .send(tungstenite::Message::text(reload.to_string()))
+        .unwrap();
+    let heard = heard_until(&mut socket, "plugin.error");
+    let kinds: Vec<&str> = heard.iter().map(|(kind, _)| kind.as_str()).collect();
+    assert!(kinds.contains(&"plugin.unloaded"), "{kinds:?}");
+    assert!(kinds.contains(&"dev.load"), "{kinds:?}");
+    let message = heard.last().unwrap().1["message"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    assert!(message.contains("broken reload"), "{message}");
+}
+
 #[test]
 fn a_load_the_core_refuses_is_answered_load_refused() {
     let dir = TempDir::new().unwrap();

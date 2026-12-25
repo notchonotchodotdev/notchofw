@@ -8,11 +8,13 @@ use std::io::{Read, Write};
 use std::net::TcpStream;
 #[cfg(unix)]
 use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use notcho_devserver::developer::{App, Dev, FILE, Listener, MAX_CONNECTIONS, dev_load};
+use notcho_devserver::developer::{App, Dev, FILE, Listener, MAX_CONNECTIONS, Report, dev_load};
+use notcho_protocol::wire::{LogLevel, PluginError, PluginLoaded, PluginLog, PluginUnloaded};
 use serde_json::{Value as Json, json};
 use tungstenite::client::IntoClientRequest;
 use tungstenite::protocol::frame::coding::CloseCode;
@@ -21,6 +23,9 @@ use tungstenite::{Message, WebSocket};
 
 type Socket = WebSocket<MaybeTlsStream<TcpStream>>;
 const WAIT: Duration = Duration::from_secs(10);
+
+/// Lets the one load of a `hold` bundle return.
+static RELEASED: AtomicBool = AtomicBool::new(false);
 
 /// Records what the listener asks of the app, in order.
 struct Fake(Mutex<Sender<String>>);
@@ -37,6 +42,10 @@ impl App for Fake {
             return Err("the bundle threw".into());
         }
         self.record(format!("load {}", dev.code.bundle));
+        // The core is busy with it until the test releases it.
+        while dev.code.bundle == "hold" && !RELEASED.load(Ordering::SeqCst) {
+            std::thread::sleep(Duration::from_millis(10));
+        }
         Ok(())
     }
     fn unload(&self, plugin: &str) {
@@ -672,4 +681,120 @@ fn a_load_s_payload_brings_the_manifest_bundle_source_map_and_images() {
     assert_eq!((plain.code.source_map, plain.assets.len()), (None, 0));
     let bad = dev_load(json!({ "manifest": {}, "bundle": "b", "assets": { "a.png": "%" } }));
     assert!(bad.unwrap_err().starts_with("assets: a.png is not base64"));
+}
+
+// ---- Reports to the session that loaded a plugin (T-1604b) ----------------------------------------
+
+/// Connects, loads `plugin` and has the user allow it; returns the socket, answered, and the
+/// session id.
+fn loaded(running: &Running, plugin: &str, bundle: &str) -> (Socket, String) {
+    let mut socket = running.connect();
+    socket.send(load("1", plugin, bundle)).unwrap();
+    let session = asked(running);
+    running.listener.answer(&session, plugin, true);
+    assert_eq!(running.next(), format!("load {bundle}"));
+    assert_eq!(read(&mut socket)["type"], "dev.load");
+    (socket, session)
+}
+
+/// Reports a line from `plugin` and checks it is the next message `socket` hears: the router
+/// sends reports in order, so nothing reported before reached `socket` either.
+fn hears_next(running: &Running, socket: &mut Socket, plugin: &str) {
+    running.listener.reporter().report(log(plugin, "marker"));
+    let heard = read(socket);
+    assert_eq!(heard["payload"]["message"], "marker", "{heard}");
+}
+
+fn log(plugin: &str, message: &str) -> Report {
+    Report::Log(PluginLog {
+        plugin: plugin.into(),
+        level: LogLevel::Info,
+        message: message.into(),
+    })
+}
+
+#[test]
+fn what_a_plugin_does_reaches_only_the_session_that_loaded_it() {
+    let running = start();
+    let (mut one, _) = loaded(&running, "com.example.hello", "a");
+    let (mut two, _) = loaded(&running, "com.example.other", "b");
+    let reporter = running.listener.reporter();
+    let plugin = || "com.example.hello".to_owned();
+    reporter.report(Report::Loaded(PluginLoaded {
+        plugin: plugin(),
+        version: "1.0.0".into(),
+    }));
+    reporter.report(log("com.example.hello", "hi"));
+    reporter.report(Report::Error(PluginError {
+        plugin: plugin(),
+        message: "it crashed".into(),
+    }));
+    reporter.report(Report::Unloaded(PluginUnloaded { plugin: plugin() }));
+    let heard: Vec<Json> = (0..4).map(|_| read(&mut one)).collect();
+    assert_eq!(
+        heard,
+        [
+            json!({ "v": 1, "type": "plugin.loaded", "payload": { "plugin": plugin(), "version": "1.0.0" } }),
+            json!({ "v": 1, "type": "plugin.log", "payload": { "plugin": plugin(), "level": "info", "message": "hi" } }),
+            json!({ "v": 1, "type": "plugin.error", "payload": { "plugin": plugin(), "message": "it crashed" } }),
+            json!({ "v": 1, "type": "plugin.unloaded", "payload": { "plugin": plugin() } }),
+        ]
+    );
+    hears_next(&running, &mut two, "com.example.other");
+}
+
+#[test]
+fn a_report_about_a_plugin_no_session_loaded_goes_nowhere() {
+    let running = start();
+    let (mut socket, _) = loaded(&running, "com.example.hello", "a");
+    let mut waiting = running.connect();
+    waiting.send(load("1", "com.example.other", "b")).unwrap();
+    let session = asked(&running);
+    let reporter = running.listener.reporter();
+    reporter.report(log("com.example.installed", "an installed plugin's line"));
+    reporter.report(log("com.example.other", "asked about, not loaded"));
+    hears_next(&running, &mut socket, "com.example.hello");
+    // Anything sent to the waiting session would have come before its load's answer.
+    running.listener.answer(&session, "com.example.other", true);
+    assert_eq!(running.next(), "load b");
+    assert_eq!(read(&mut waiting)["type"], "dev.load");
+}
+
+#[test]
+fn a_reload_the_core_refuses_leaves_the_reports_with_the_session_that_loaded_it() {
+    let running = start();
+    let (mut one, _) = loaded(&running, "com.example.hello", "a");
+    let mut two = running.connect();
+    two.send(load("1", "com.example.hello", "refuse")).unwrap();
+    let second = asked(&running);
+    running.listener.answer(&second, "com.example.hello", true);
+    assert_eq!(read(&mut two)["payload"]["code"], "load-refused");
+    hears_next(&running, &mut one, "com.example.hello");
+    two.send(load("2", "com.example.other", "b")).unwrap();
+    let asked_again = running.next();
+    assert!(asked_again.contains("com.example.other"), "{asked_again}");
+    running.listener.answer(&second, "com.example.other", true);
+    assert_eq!(running.next(), "load b");
+    assert_eq!(read(&mut two)["id"], "2", "it heard nothing of the plugin");
+}
+
+#[test]
+fn a_session_closed_while_its_load_is_queued_unloads_what_the_load_ran() {
+    let running = start();
+    let mut socket = running.connect();
+    socket.send(load("1", "com.example.hello", "hold")).unwrap();
+    let session = asked(&running);
+    running.listener.answer(&session, "com.example.hello", true);
+    assert_eq!(running.next(), "load hold");
+    drop(socket);
+    RELEASED.store(true, Ordering::SeqCst);
+    assert_eq!(running.next(), "unload com.example.hello");
+    assert_eq!(running.next(), format!("ended {session}"));
+    // Its plugin's reports have no session left to go to.
+    running
+        .listener
+        .reporter()
+        .report(log("com.example.hello", "after the end"));
+    let (mut later, _) = loaded(&running, "com.example.other", "b");
+    hears_next(&running, &mut later, "com.example.other");
 }

@@ -2,6 +2,7 @@
 //! over the real ports — files in the data directory, the QuickJS engine, the network clients,
 //! the system clock — and the host's ports.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -28,6 +29,7 @@ use notcho_protocol::geometry::DisplayInfo;
 use notcho_protocol::state::PublicState;
 use notcho_sandbox::QuickJsEngine;
 
+use crate::developer::{DevReports, tell_sessions};
 use crate::foreign::{PluginsObserver, SettingsObserver};
 use crate::ports::Host;
 
@@ -44,6 +46,14 @@ pub(crate) struct Setup {
     pub display: DisplayInfo,
 }
 
+/// Who hears of the core's changes: the host's settings and plugins observers, and the developer
+/// connection's sessions.
+pub(crate) type Observers = (
+    Arc<dyn SettingsObserver>,
+    Arc<dyn PluginsObserver>,
+    Arc<DevReports>,
+);
+
 /// The HTTP clients plugins' `fetch` goes through (spec §13.3): public, and localhost-only.
 pub(crate) type Network = (Arc<dyn HttpClient>, Arc<dyn HttpClient>);
 
@@ -53,8 +63,7 @@ pub(crate) fn start(
     host: Host,
     logger: Arc<dyn Logger>,
     network: Network,
-    observer: Arc<dyn SettingsObserver>,
-    plugins: Arc<dyn PluginsObserver>,
+    observers: Observers,
 ) -> actor::Core<Observed> {
     let host = Arc::new(host);
     let clock: Arc<dyn Clock> = Arc::new(SystemClock);
@@ -66,7 +75,7 @@ pub(crate) fn start(
         network,
         clock.clone(),
         timers.clone(),
-        (observer, plugins),
+        observers,
     );
     actor::Core::start(
         make,
@@ -86,7 +95,7 @@ fn driver(
     (public, localhost): Network,
     clock: Arc<dyn Clock>,
     timers: Arc<ClockScheduler>,
-    (observer, plugins): (Arc<dyn SettingsObserver>, Arc<dyn PluginsObserver>),
+    (observer, plugins, reports): Observers,
 ) -> impl FnMut(&Mailbox) -> Observed + Send + 'static {
     let files = Arc::new(DirPluginFiles::new(setup.data.join("plugins")));
     let registry = Arc::new(FileKvStore::new(setup.data.join("registry.json")));
@@ -160,7 +169,7 @@ fn driver(
             &*timers,
             frames.clone(),
         );
-        Observed::new(driver, plugins.clone())
+        Observed::new(driver, plugins.clone(), reports.clone())
     }
 }
 
@@ -173,18 +182,32 @@ pub(crate) struct Observed {
     reported: Option<Vec<InstalledPlugin>>,
     /// The registry's revision when the plugins were last listed.
     listed: u64,
+    reports: Arc<DevReports>,
+    /// The plugins on the stage the developer sessions were last told of.
+    announced: BTreeSet<String>,
 }
 
 impl Observed {
-    fn new(driver: Driver, observer: Arc<dyn PluginsObserver>) -> Self {
+    fn new(driver: Driver, observer: Arc<dyn PluginsObserver>, reports: Arc<DevReports>) -> Self {
         let mut observed = Self {
             driver,
             observer,
             reported: None,
             listed: 0,
+            reports,
+            announced: BTreeSet::new(),
         };
         observed.report();
         observed
+    }
+
+    /// After an input or a command that made `calls`: tells the observer and the developer
+    /// sessions what changed.
+    pub fn observe(&mut self, calls: &[HostCall]) {
+        if self.revision() != self.listed {
+            self.report();
+        }
+        tell_sessions(&self.reports, &mut self.announced, &self.driver, calls);
     }
 
     /// Tells the observer the installed plugins if they changed since it was last told.
@@ -202,9 +225,7 @@ impl Observed {
 impl Logic for Observed {
     fn handle(&mut self, input: Input, timers: &dyn Scheduler) -> Vec<HostCall> {
         let calls = self.driver.handle(input, timers);
-        if self.revision() != self.listed {
-            self.report();
-        }
+        self.observe(&calls);
         calls
     }
 }
