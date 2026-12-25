@@ -1,4 +1,4 @@
-# 0023. The simulator's panels get messages of their own
+# 0024. The simulator's panels get messages of their own
 
 - **Status:** Accepted
 - **Date:** 2026-12-25
