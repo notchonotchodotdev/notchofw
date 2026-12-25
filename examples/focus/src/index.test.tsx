@@ -98,7 +98,8 @@ test("the wall clock moving back keeps the end the countdown shows", async () =>
   await rendered.advanceTime(10 * MINUTE + RENDER_MS);
   expect(shown(rendered).phase).toBe("Short break");
   await done(rendered);
-});
+  // 35 minutes with the panel open redraw its ring every second: over 5 s on a slow CI runner.
+}, 20_000);
 
 test("skip during a break goes to the next work session; reset starts over", async () => {
   const rendered = await open();
