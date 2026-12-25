@@ -192,6 +192,10 @@ describe("create-notcho-app (spec §18)", () => {
         "supports(feature)",
         "usePlatform()",
         "{ platform:",
+        "usePreferences()",
+        "{ preferences:",
+        "accessibilityLabel",
+        "accessibilityValue",
         "https://notchonotcho.dev/llms-full.txt",
       ]) {
         expect(agents).toContain(topic);

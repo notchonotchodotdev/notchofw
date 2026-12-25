@@ -125,8 +125,14 @@ private func keyboard() -> (Keyboard, Recorder) {
 @Test func theFocusAndAppearanceEventsAreTheProtocols() {
     #expect(HostEvents.focus(true) == #"{"type":"focus","value":true}"#)
     #expect(
-        HostEvents.appearanceChanged(reduceMotion: true, increaseContrast: false, locale: "ar-EG", rightToLeft: true)
-            == #"{"type":"appearanceChanged","value":{"increaseContrast":false,"locale":"ar-EG","reduceMotion":true,"rightToLeft":true}}"#
+        HostEvents.appearanceChanged(
+            reduceMotion: true, increaseContrast: false, locale: "ar-EG", rightToLeft: true, languages: ["ar-EG", "en"], dark: true)
+            == #"{"type":"appearanceChanged","value":{"colorScheme":"dark","increaseContrast":false,"languages":["ar-EG","en"],"locale":"ar-EG","reduceMotion":true,"rightToLeft":true}}"#
+    )
+    #expect(
+        HostEvents.appearanceChanged(
+            reduceMotion: false, increaseContrast: true, locale: "en-CA", rightToLeft: false, languages: [], dark: false)
+            == #"{"type":"appearanceChanged","value":{"colorScheme":"light","increaseContrast":true,"languages":[],"locale":"en-CA","reduceMotion":false,"rightToLeft":false}}"#
     )
 }
 

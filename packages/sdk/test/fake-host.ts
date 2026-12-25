@@ -1,5 +1,5 @@
 import type { Host, Timers } from "../src/plugin.ts";
-import type { DisplayInfo, HostApi, HostApiPermissions, Permission, RenderFrame } from "../src/protocol.ts";
+import type { DisplayInfo, HostApi, HostApiPermissions, Permission, Preferences, RenderFrame } from "../src/protocol.ts";
 
 export type Frame = Pick<RenderFrame, "revision" | "slots">;
 
@@ -35,6 +35,15 @@ export const builtIn: DisplayInfo = {
   isBuiltin: true,
 };
 
+/** The test host's fixed preferences. */
+export const english: Preferences = {
+  languages: ["en"],
+  layoutDirection: "ltr",
+  reduceMotion: false,
+  increaseContrast: false,
+  colorScheme: "light",
+};
+
 export const everyPermission: Permission[] = ["notch.alert", "storage", "network", "clipboard.read", "clipboard.write", "openUrl"];
 
 /**
@@ -57,6 +66,7 @@ export function fakeHost(options: { declared?: Permission[]; stored?: Record<str
       ? { values: { ...(options.stored ?? { visits: 4 }) }, quotaBytes: options.quotaBytes ?? 100 }
       : null,
     granted: declared,
+    preferences: english,
     state: "compact",
     display: builtIn,
     render: (frame) => frames.push(frame),

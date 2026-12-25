@@ -49,11 +49,16 @@ public enum HostEvents {
         json(type: "focus", value: focused)
     }
 
-    /// The system settings that change how the notch is drawn; `locale` is BCP 47.
-    public static func appearanceChanged(reduceMotion: Bool, increaseContrast: Bool, locale: String, rightToLeft: Bool) -> String {
+    /// The system settings that change how the notch is drawn, and the preferences plugins read; `locale` and
+    /// `languages` are BCP 47, the first preferred language first.
+    public static func appearanceChanged(
+        reduceMotion: Bool, increaseContrast: Bool, locale: String, rightToLeft: Bool, languages: [String], dark: Bool
+    ) -> String {
         json(
             type: "appearanceChanged",
-            value: Appearance(reduceMotion: reduceMotion, increaseContrast: increaseContrast, locale: locale, rightToLeft: rightToLeft))
+            value: Appearance(
+                reduceMotion: reduceMotion, increaseContrast: increaseContrast, locale: locale, rightToLeft: rightToLeft,
+                languages: languages, colorScheme: dark ? "dark" : "light"))
     }
 
     /// A control's handler fired, from the tree at `revision` (spec §10.3).
@@ -123,6 +128,8 @@ public enum HostEvents {
         let reduceMotion, increaseContrast: Bool
         let locale: String
         let rightToLeft: Bool
+        let languages: [String]
+        let colorScheme: String
     }
 
     private struct PermissionDecision: Encodable {

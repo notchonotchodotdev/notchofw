@@ -1,7 +1,7 @@
 import { layout, PRESETS, type PresetId, type SimulatedDisplay } from "./displays.ts";
-import type { DisplayInfo, HostEvent, Platform } from "./protocol.ts";
+import type { ColorScheme, DisplayInfo, HostEvent, Platform } from "./protocol.ts";
 
-/** What the controls need from outside: where host events go, and the browser's locale. */
+/** What the controls need from outside: where host events go, and the browser's locale and languages. */
 export interface ControlsPorts {
   send(event: HostEvent): void;
   /** Sets a user setting (§15.6) in the core, as the settings file spells it: the display choice. */
@@ -11,6 +11,8 @@ export interface ControlsPorts {
   /** The OS emulated until another is picked: the developer's own. */
   os: Platform;
   locale: string;
+  /** The browser's preferred languages, the languages plugins get until others are typed. */
+  languages: readonly string[];
 }
 
 /** What the controls tell the page: the displays to draw and the settings only the page uses. */
@@ -31,8 +33,8 @@ export const SLOW_MOTION = 10;
 
 /**
  * The simulator's controls (spec §16): display presets and several displays, full screen and the hotkey per display,
- * sleep and wake, the display the notch is on, the emulated OS, panel focus, Reduce Motion, right-to-left layout, the
- * wallpaper and slow motion. Each change goes to the core as the host event a Mac would send, as the setting a Mac's
+ * sleep and wake, the display the notch is on, the emulated OS, panel focus, the user's preferences (Reduce Motion,
+ * Increase Contrast, right-to-left layout, the color scheme and the languages), the wallpaper and slow motion. Each change goes to the core as the host event a Mac would send, as the setting a Mac's
  * Settings would set, or as the OS plugins run as; `sync` sends the whole setup to a core that may have restarted.
  */
 export class Controls {
@@ -43,7 +45,15 @@ export class Controls {
   private screens: SimulatedDisplay[] = [{ id: "display-1", preset: "pro14" }];
   private added = 1;
   private readonly fullScreen = new Set<string>();
-  private settings = { reduceMotion: false, rightToLeft: false, focused: false, asleep: false };
+  private settings = {
+    reduceMotion: false,
+    increaseContrast: false,
+    rightToLeft: false,
+    colorScheme: "light" as ColorScheme,
+    focused: false,
+    asleep: false,
+  };
+  private languages: string[];
   /** The display setting (§15.3): `builtIn`, `main`, `all`, or a display's id, kept when that display is removed. */
   private display = "builtIn";
   private readonly picker: HTMLSelectElement;
@@ -85,6 +95,24 @@ export class Controls {
     this.os.append(this.option("macos", "macOS"), this.option("windows", "Windows"), this.option("linux", "Linux"));
     this.os.value = ports.os;
     this.os.addEventListener("change", () => this.ports.platform(this.os.value as Platform));
+    this.languages = [...ports.languages];
+    const languages = this.element("input") as HTMLInputElement;
+    languages.name = "languages";
+    languages.value = this.languages.join(", ");
+    languages.addEventListener("change", () => {
+      const typed = languages.value.split(",").flatMap((tag) => (tag.trim() === "" ? [] : [tag.trim()]));
+      // Left empty, they are the browser's again.
+      this.languages = typed.length > 0 ? typed : [...ports.languages];
+      languages.value = this.languages.join(", ");
+      this.ports.send(this.appearance());
+    });
+    const colorScheme = this.element("select") as HTMLSelectElement;
+    colorScheme.setAttribute("name", "colorScheme");
+    colorScheme.append(this.option("light", "Light"), this.option("dark", "Dark"));
+    colorScheme.addEventListener("change", () => {
+      this.settings.colorScheme = colorScheme.value as ColorScheme;
+      this.ports.send(this.appearance());
+    });
     root.append(
       this.list,
       add,
@@ -94,6 +122,12 @@ export class Controls {
         this.settings.reduceMotion = on;
         this.ports.send(this.appearance());
       }),
+      this.checkbox("increaseContrast", "Increase Contrast", (on) => {
+        this.settings.increaseContrast = on;
+        this.ports.send(this.appearance());
+      }),
+      this.labelled("Appearance ", colorScheme),
+      this.labelled("Languages ", languages),
       this.checkbox("rightToLeft", "Right to left", (on) => {
         this.settings.rightToLeft = on;
         this.ports.send(this.appearance());
@@ -123,8 +157,12 @@ export class Controls {
   }
 
   private appearance(): HostEvent {
-    const { reduceMotion, rightToLeft } = this.settings;
-    return { type: "appearanceChanged", value: { reduceMotion, increaseContrast: false, locale: this.ports.locale, rightToLeft } };
+    const { reduceMotion, increaseContrast, rightToLeft, colorScheme } = this.settings;
+    const { locale } = this.ports;
+    return {
+      type: "appearanceChanged",
+      value: { reduceMotion, increaseContrast, locale, rightToLeft, languages: this.languages, colorScheme },
+    };
   }
 
   private update(change: Partial<ControlsView>) {

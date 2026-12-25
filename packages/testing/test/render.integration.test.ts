@@ -201,6 +201,17 @@ it("runs plugins as macOS in the test environment unless the test picks another 
   await windows.unmount();
 });
 
+it("gives plugins fixed preferences unless the test sets some, and re-renders on a change without remounting", async () => {
+  const rendered = await render(fixture("preferences"), { preferences: { languages: ["ar", "en"], layoutDirection: "rtl" } });
+  expect(() => rendered.getByText("ar,en rtl light false false mounted 1")).not.toThrow();
+  await rendered.setPreferences({ colorScheme: "dark", reduceMotion: true });
+  expect(() => rendered.getByText("ar,en rtl dark true false mounted 1")).not.toThrow();
+  await rendered.unmount();
+  const fixed = await render(fixture("preferences"));
+  expect(() => fixed.getByText("en ltr light false false mounted 1")).not.toThrow();
+  await fixed.unmount();
+});
+
 it("shows an alert once collapse() has moved the pointer off the notch", async () => {
   const rendered = await render(fixture("alarm"));
   await rendered.expand();

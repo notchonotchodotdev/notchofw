@@ -24,9 +24,13 @@ export type KeyEvent = { key: Key, modifiers: Modifiers, };
 
 export type Appearance = { reduceMotion: boolean, increaseContrast: boolean, 
 /**
- * BCP 47, e.g. `en-CA`.
+ * BCP 47, e.g. `en-CA`: the region's formats.
  */
-locale: string, rightToLeft: boolean, };
+locale: string, rightToLeft: boolean, 
+/**
+ * The user's preferred languages, BCP 47, the first preferred first.
+ */
+languages: Array<string>, colorScheme: ColorScheme, };
 
 export type SystemEvent = { "type": "willSleep" } | { "type": "didWake" } | { "type": "screenLocked" } | { "type": "screenUnlocked" } | { "type": "clockChanged" } | { "type": "fullScreenChanged", "value": { display: DisplayId, on: boolean, } };
 
@@ -707,6 +711,16 @@ export type Platform = "macos" | "windows" | "linux";
 
 export type Environment = "app" | "simulator" | "test";
 
+export type LayoutDirection = "ltr" | "rtl";
+
+export type ColorScheme = "light" | "dark";
+
+export type Preferences = { 
+/**
+ * BCP 47, the first preferred first.
+ */
+languages: Array<string>, layoutDirection: LayoutDirection, reduceMotion: boolean, increaseContrast: boolean, colorScheme: ColorScheme, };
+
 export type LoadInfo = { plugin: PluginIdentity, hostVersion: string, platform: Platform, environment: Environment, 
 /**
  * What `PluginContext.supports` reports; order doesn't matter.
@@ -726,6 +740,10 @@ storage: StorageSnapshot | null,
  * granted, in the manifest's order; the core then calls the bundle's `onPermissionsChange`.
  */
 granted: Array<Permission>, 
+/**
+ * What `usePreferences` starts from; the core then calls the bundle's `onPreferencesChange`.
+ */
+preferences: Preferences, 
 /**
  * What `useNotchState` starts from; the core then calls the bundle's `onStateChange`.
  */

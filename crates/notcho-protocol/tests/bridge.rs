@@ -4,9 +4,11 @@
 use notcho_protocol::bridge::{
     BRIDGE_ABI, CompactSize, Environment, ExpandOptions, ExpandedSize, FEATURES, FetchArgs,
     FetchReply, HostApi, HostCall, HostError, HostErrorName, HostOutcome, HostReply, LoadInfo,
-    NotchAppearance, Platform, SizePreset, StorageEntry,
+    NotchAppearance, Platform, Preferences, SizePreset, StorageEntry,
 };
+use notcho_protocol::bridge::{ColorScheme, LayoutDirection};
 use notcho_protocol::component::Component;
+use notcho_protocol::event::Appearance;
 use notcho_protocol::event::RequestId;
 use notcho_protocol::permission::Permission;
 use notcho_protocol::state::PublicState;
@@ -22,6 +24,13 @@ fn load_info() -> Value {
         "generation": 3,
         "storage": { "values": { "visits": 4 }, "quotaBytes": 5_242_880 },
         "granted": ["storage"],
+        "preferences": {
+            "languages": ["ar-EG", "en"],
+            "layoutDirection": "rtl",
+            "reduceMotion": true,
+            "increaseContrast": false,
+            "colorScheme": "dark",
+        },
         "state": "compact",
         "display": {
             "id": "built-in",
@@ -73,6 +82,7 @@ fn load_info_round_trips_in_camel_case() {
     let storage = info.storage.as_ref().unwrap();
     assert_eq!(storage.values["visits"], json!(4));
     assert_eq!(storage.quota_bytes, 5_242_880);
+    assert_eq!(info.preferences.languages, ["ar-EG", "en"]);
     assert_eq!(info.state, PublicState::Compact);
     assert_eq!(info.display.scale(), 2.0);
     assert_eq!(serde_json::to_value(&info).unwrap(), load_info());
@@ -140,6 +150,64 @@ fn an_unknown_platform_or_environment_is_refused() {
         assert!(
             serde_json::from_value::<LoadInfo>(info).is_err(),
             "{environment}"
+        );
+    }
+}
+
+#[test]
+fn preferences_come_from_the_hosts_appearance() {
+    let appearance = |right_to_left, dark| Appearance {
+        reduce_motion: true,
+        increase_contrast: true,
+        locale: "en-CA".into(),
+        right_to_left,
+        languages: vec!["he".into(), "en-CA".into()],
+        color_scheme: if dark {
+            ColorScheme::Dark
+        } else {
+            ColorScheme::Light
+        },
+    };
+    let rtl = Preferences::from(&appearance(true, true));
+    assert_eq!(
+        serde_json::to_value(&rtl).unwrap(),
+        json!({
+            "languages": ["he", "en-CA"],
+            "layoutDirection": "rtl",
+            "reduceMotion": true,
+            "increaseContrast": true,
+            "colorScheme": "dark",
+        })
+    );
+    let ltr = Preferences::from(&appearance(false, false));
+    assert_eq!(ltr.layout_direction, LayoutDirection::Ltr);
+    assert_eq!(ltr.color_scheme, ColorScheme::Light);
+}
+
+#[test]
+fn preferences_default_to_english_left_to_right_light_and_nothing_on() {
+    let defaults = json!({
+        "languages": ["en"],
+        "layoutDirection": "ltr",
+        "reduceMotion": false,
+        "increaseContrast": false,
+        "colorScheme": "light",
+    });
+    assert_eq!(
+        serde_json::to_value(Preferences::default()).unwrap(),
+        defaults
+    );
+    // A test names only what it changes; the rest keeps the defaults.
+    let some: Preferences = serde_json::from_value(json!({ "colorScheme": "dark" })).unwrap();
+    assert_eq!(some.color_scheme, ColorScheme::Dark);
+    assert_eq!(some.languages, ["en"]);
+    for wrong in [
+        json!({ "layoutDirection": "up" }),
+        json!({ "colorScheme": "sepia" }),
+    ] {
+        assert!(
+            serde_json::from_value::<Preferences>(wrong.clone()).is_err(),
+            "{wrong}"
         );
     }
 }

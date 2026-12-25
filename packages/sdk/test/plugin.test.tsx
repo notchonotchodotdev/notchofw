@@ -5,7 +5,7 @@ import { useEffect } from "../src/hooks.ts";
 import { persistedStore } from "../src/persisted.ts";
 import { createPlugin, type PluginDefinition, SDK_VERSION } from "../src/plugin.ts";
 import { store, useStore } from "../src/stores.ts";
-import { fakeHost as fake, fakeTimers } from "./fake-host.ts";
+import { english, fakeHost as fake, fakeTimers } from "./fake-host.ts";
 
 const fakeHost = () => {
   const { host, frames } = fake();
@@ -35,6 +35,19 @@ describe("onLoad", () => {
     });
     expect(ctx.supports("haptics")).toBe(true);
     expect(ctx.supports("hologram")).toBe(false);
+  });
+
+  it("gives the context the user's preferences as they are now, read-only", async () => {
+    let ctx: Parameters<NonNullable<PluginDefinition["onLoad"]>>[0] | undefined;
+    const onLoad = (c: NonNullable<typeof ctx>) => {
+      ctx = c;
+    };
+    const plugin = createPlugin({ expanded: () => null, onLoad }, fakeTimers().timers);
+    await plugin.onLoad(fakeHost());
+    expect(ctx?.preferences).toEqual(english);
+    plugin.onPreferencesChange({ ...english, colorScheme: "dark" });
+    expect(ctx?.preferences.colorScheme).toBe("dark");
+    expect(() => Object.assign(ctx as object, { preferences: english })).toThrow(TypeError);
   });
 
   it("lets a plugin fall back to a Button where the core doesn't support Pressable (§21)", async () => {

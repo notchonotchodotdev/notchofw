@@ -39,7 +39,12 @@ import { Icon, Pressable, Stack, Text, useState } from "@notcho/sdk";
 export function Task() {
   const [done, setDone] = useState(false);
   return (
-    <Pressable onPress={() => setDone(!done)} accessibilityRole="checkbox" accessibilityState={{ checked: done }}>
+    <Pressable
+      onPress={() => setDone(!done)}
+      accessibilityLabel="Water the plants"
+      accessibilityRole="checkbox"
+      accessibilityState={{ checked: done }}
+    >
       <Stack direction="row" spacing={6} align="center">
         <Icon name={done ? "circle-filled" : "circle"} accessibilityHidden />
         <Text>Water the plants</Text>
@@ -53,6 +58,8 @@ export function Task() {
 - `disabled` makes VoiceOver read the component as dimmed. It changes nothing else: a `Button`, `Toggle`, `Slider`, `TextField` or `Pressable` reads its own state instead (no handler, or a disabled `Pressable`).
 - `accessibilityHidden` wins: a hidden component's role, state and value aren't read.
 - A component that isn't a control and has a role, state or value is read as one element, with everything inside it.
+
+`notcho validate` fails a `Button` with only an icon and no `accessibilityLabel`, a `Pressable` without an `accessibilityLabel`, and an `Image` without an `accessibilityValue` saying what it shows; each may be `accessibilityHidden` instead, when it is decoration. It warns when a hex `Text` or `Icon` `color` on the hex `background` of the `Stack` or `Overlay` around it is under WCAG AA contrast: 4.5:1 for text, 3:1 for icons. Colour names, translucent colours and backgrounds it can't see aren't checked.
 
 Only `Stack`, `Overlay`, `List` and `Pressable` take children. There is no absolute positioning.
 
@@ -313,11 +320,14 @@ export const Live = () => (
 - An `https:` URL needs the `network` permission and its host in `network.hosts`. The host fetches it, not the renderer.
 - PNG, JPEG, GIF (first frame) and WebP. No SVG. At most 4096 × 4096 px.
 - While an image loads, or if it fails, a placeholder shows.
+- Say what it shows with `accessibilityValue` (and the `image` role), or hide decoration with `accessibilityHidden`; `notcho validate` fails an `Image` with neither.
 
 ```tsx
 import { Image } from "@notcho/sdk";
 
-export const Cover = () => <Image src="assets/cover.png" width={48} height={48} fit="cover" radius={8} />;
+export const Cover = () => (
+  <Image src="assets/cover.png" width={48} height={48} fit="cover" radius={8} accessibilityRole="image" accessibilityValue="Album cover" />
+);
 ```
 
 ### `ProgressBar`

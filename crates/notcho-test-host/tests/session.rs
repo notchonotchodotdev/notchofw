@@ -314,6 +314,53 @@ fn a_test_sets_the_os_plugins_run_as_and_refuses_one_that_isnt_an_os() {
 }
 
 #[test]
+fn preferences_are_fixed_until_a_test_sets_them_and_a_change_reaches_a_running_plugin() {
+    let bundle = r#"export default {
+      onLoad(host) { console.log(JSON.stringify(host.preferences)); },
+      onPreferencesChange(p) { console.log(`${p.languages} ${p.layoutDirection} ${p.colorScheme}`); },
+    };"#;
+    // An older bundle has no onPreferencesChange: the change passes it by.
+    let older = r#"export default { onLoad() {} };"#;
+    let ran = run(&[
+        load("a", "dev.notcho.prefs", bundle),
+        load("b", "dev.notcho.older", older),
+        command(
+            "p",
+            "test.setPreferences",
+            json!({ "languages": ["ar"], "layoutDirection": "rtl" }),
+        ),
+        command(
+            "q",
+            "test.setPreferences",
+            json!({ "colorScheme": "sepia" }),
+        ),
+        command("r", "test.setPreferences", json!(["dark"])),
+        command("s", "test.setPreferences", json!({ "colorScheme": "dark" })),
+    ]);
+    let log = ran.of("plugin.log");
+    let first: Json = serde_json::from_str(log[0]["payload"]["message"].as_str().unwrap()).unwrap();
+    assert_eq!(
+        first,
+        json!({ "languages": ["en"], "layoutDirection": "ltr", "reduceMotion": false, "increaseContrast": false, "colorScheme": "light" })
+    );
+    assert_eq!(log[1]["payload"]["message"], "ar rtl light");
+    assert_eq!(
+        log[2]["payload"]["message"], "ar rtl dark",
+        "what it doesn't name stays"
+    );
+    assert_eq!(log.len(), 3);
+    assert_eq!(ran.of("test.setPreferences").len(), 2);
+    assert!(ran.of("plugin.error").is_empty());
+    let refused = ran.of("error");
+    assert_eq!(refused.len(), 2, "{:?}", ran.out);
+    assert!(
+        refused
+            .iter()
+            .all(|e| e["payload"]["code"] == "invalid-payload")
+    );
+}
+
+#[test]
 fn a_plugin_declaring_storage_gets_an_empty_snapshot() {
     let bundle =
         r#"export default { onLoad(host) { console.log(JSON.stringify(host.storage)); } };"#;

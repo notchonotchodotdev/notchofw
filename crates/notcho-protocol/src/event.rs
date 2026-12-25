@@ -7,6 +7,7 @@ use serde::de::{Deserializer, Error as _};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::bridge::ColorScheme;
 use crate::component::{Component, HandlerId};
 use crate::geometry::{DisplayId, DisplayInfo, Point};
 use crate::permission::PermissionDecision;
@@ -147,15 +148,19 @@ impl fmt::Display for KeyEvent {
     }
 }
 
-/// System settings that change how the notch is drawn.
+/// System settings that change how the notch is drawn, and the preferences plugins read from them
+/// (`Preferences`, spec §11.2).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
 #[serde(rename_all = "camelCase")]
 pub struct Appearance {
     pub reduce_motion: bool,
     pub increase_contrast: bool,
-    /// BCP 47, e.g. `en-CA`.
+    /// BCP 47, e.g. `en-CA`: the region's formats.
     pub locale: String,
     pub right_to_left: bool,
+    /// The user's preferred languages, BCP 47, the first preferred first.
+    pub languages: Vec<String>,
+    pub color_scheme: ColorScheme,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]

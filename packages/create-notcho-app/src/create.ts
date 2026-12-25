@@ -263,6 +263,8 @@ A notcho plugin: a small app that runs in a sandbox and draws beside the notch a
 - \`notcho.json\` is the manifest: id, name, version and permissions.
 - The SDK's types are in \`node_modules/@notcho/sdk\`.
 - Check what the host can do with \`ctx.supports(feature)\` in \`onLoad\`, never by OS or version. Follow an OS's conventions (labels, shortcuts, look) with \`usePlatform()\` (\`isMacOS\`, \`isWindows\`, \`isLinux\`; the same fields are on \`ctx\`), and handle an OS none of them names.
+- Respect the user's preferences with \`usePreferences()\`: \`reduceMotion\`, \`increaseContrast\`, \`colorScheme\`, \`languages\` and \`layoutDirection\`.
+- Give every \`Pressable\` an \`accessibilityLabel\` and every \`Image\` an \`accessibilityValue\` (or \`accessibilityHidden\` for decoration): \`notcho validate\` fails without them, and warns when a hex text colour on a hex background is under 4.5:1.
 
 ## The sandbox
 
@@ -294,7 +296,7 @@ expect(rendered.errors).toEqual([]);
 await rendered.unmount();
 \`\`\`
 
-Plugins run as macOS in tests; \`render(plugin, { platform: "windows" })\` tests another OS.
+Plugins run as macOS in tests; \`render(plugin, { platform: "windows" })\` tests another OS, and \`render(plugin, { preferences: { colorScheme: "dark" } })\` other preferences.
 
 \`DateText\` and \`Timer\` are drawn by the host, so check their props with \`toHaveNode\`, not their text.
 

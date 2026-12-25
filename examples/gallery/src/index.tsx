@@ -212,8 +212,23 @@ function ContentPage() {
           <Icon name="bell" />
           <Icon name="heart" size={24} color="red" />
           <Icon name="circle-filled" size={8} color="green" />
-          <Image src={PHOTO} width={48} height={32} fit="contain" />
-          <Image src={PHOTO} width={48} height={32} fit="cover" radius={8} />
+          <Image
+            src={PHOTO}
+            width={48}
+            height={32}
+            fit="contain"
+            accessibilityRole="image"
+            accessibilityValue="A sample photo, contained"
+          />
+          <Image
+            src={PHOTO}
+            width={48}
+            height={32}
+            fit="cover"
+            radius={8}
+            accessibilityRole="image"
+            accessibilityValue="A sample photo, covering"
+          />
         </Stack>
       </Labelled>
       <Labelled key="progress" label="ProgressBar and ProgressRing">

@@ -48,6 +48,7 @@ it("exports the components, Fragment, hooks, stores, host APIs, errors and defin
       "useNotchState",
       "usePermissions",
       "usePlatform",
+      "usePreferences",
       "GestureRequiredError",
       "NetworkBlockedError",
       "PermissionDeniedError",

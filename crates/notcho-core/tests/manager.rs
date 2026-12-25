@@ -22,7 +22,7 @@ use notcho_core::permissions::Permissions;
 use notcho_core::registry::{MAX_ENABLED, Registry, RegistryError};
 use notcho_core::sandbox::{FakeEngine, FakeJob, JobError, Load, Outbound};
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
-use notcho_protocol::bridge::{Environment, LoadInfo, Platform};
+use notcho_protocol::bridge::{Environment, LoadInfo, Platform, Preferences};
 use notcho_protocol::event::RequestId;
 use notcho_protocol::geometry::DisplayInfo;
 use notcho_protocol::manifest::{Category, Presentation};
@@ -95,6 +95,7 @@ fn context() -> HostContext {
     HostContext {
         platform: Platform::Macos,
         environment: Environment::Test,
+        preferences: Preferences::default(),
         features: vec!["haptics".to_owned()],
         state: PublicState::Compact,
         display: display(1512.0),

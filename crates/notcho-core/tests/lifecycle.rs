@@ -38,6 +38,7 @@ fn info() -> LoadInfo {
         "generation": 0,
         "storage": null,
         "granted": [],
+        "preferences": {},
         "state": "compact",
         "display": {
             "id": "built-in",

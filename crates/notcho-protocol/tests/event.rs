@@ -1,5 +1,6 @@
 //! Events a host pushes into the core (spec §6), and the UI events a handler fires (§10.3).
 
+use notcho_protocol::bridge::ColorScheme;
 use notcho_protocol::event::{
     Appearance, HostEvent, Key, KeyEvent, Modifiers, PointerEvent, PointerKind, RequestId,
     SystemEvent, UiEvent, UiValue, check_value,
@@ -237,6 +238,8 @@ fn host_events_carry_what_the_core_needs() {
             increase_contrast: false,
             locale: "en-CA".into(),
             right_to_left: false,
+            languages: vec!["ar-EG".into(), "en".into()],
+            color_scheme: ColorScheme::Dark,
         }),
         HostEvent::ClipboardText {
             request_id: RequestId(1),

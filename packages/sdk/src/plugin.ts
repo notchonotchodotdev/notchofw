@@ -1,4 +1,4 @@
-import { hostChanged, notch, type PlatformInfo, platformOf } from "./apis.ts";
+import { hostChanged, notch, type PlatformInfo, platformOf, preferences } from "./apis.ts";
 import type { Child } from "./element.ts";
 import { HandlerTable } from "./handlers.ts";
 import { bindHost } from "./host.ts";
@@ -10,6 +10,7 @@ import type {
   LoadInfo,
   NotchAppearance,
   Permission,
+  Preferences,
   PublicState,
   RenderFrame,
   Slot,
@@ -37,6 +38,8 @@ export interface PluginContext extends PlatformInfo {
   plugin: LoadInfo["plugin"];
   sdkVersion: string;
   hostVersion: string;
+  /** The user's preferences as they are now (`usePreferences` in components). */
+  readonly preferences: Preferences;
   /** Feature detection: ask for a feature rather than compare versions. */
   supports(feature: string): boolean;
 }
@@ -99,6 +102,8 @@ export interface Plugin {
   onDisplayChange(display: DisplayInfo): void;
   /** The user changed what the plugin may use: `usePermissions` re-renders (§13.1). */
   onPermissionsChange(granted: Permission[]): void;
+  /** The user changed a preference: `usePreferences` re-renders (§11.2). */
+  onPreferencesChange(preferences: Preferences): void;
   /** Runs a UI event's handler; false when its id is unknown or expired, which the host ignores (§10.3). */
   dispatch(event: UiEvent): boolean;
 }
@@ -170,6 +175,9 @@ export function createPlugin(definition: PluginDefinition, timers: Timers): Plug
         sdkVersion: SDK_VERSION,
         hostVersion,
         ...platformOf(host),
+        get preferences() {
+          return preferences.get();
+        },
         supports: (feature) => features.includes(feature),
       };
       await within(LOAD_TIMEOUT_MS, "onLoad", () => definition.onLoad?.(ctx));
@@ -201,6 +209,7 @@ export function createPlugin(definition: PluginDefinition, timers: Timers): Plug
     onStateChange: hostChanged.state,
     onDisplayChange: hostChanged.display,
     onPermissionsChange: hostChanged.permissions,
+    onPreferencesChange: hostChanged.preferences,
     dispatch: (event) => table.dispatch(event),
   };
 }

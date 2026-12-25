@@ -72,6 +72,7 @@ A `SlotComponent` is a function with no props that returns JSX. A slot renders o
 | `environment`                     | What runs it: `"app"`, `"simulator"`, `"test"`, or one a newer notcho added.                                          |
 | `isMacOS`, `isWindows`, `isLinux` | Whether `platform` is that OS. All three are false on an OS this SDK doesn't know.                                    |
 | `isSimulator`, `isTest`           | Whether the simulator (emulating `platform`) or a test runs the plugin.                                               |
+| `preferences`                     | The user's `Preferences` as they are now (below); read-only.                                                          |
 | `supports(feature)`               | Feature detection, e.g. `component.Pressable` or `prop.Text.marquee`. Ask for a feature rather than compare versions. |
 
 Use `supports(feature)` for what the host can do, and the platform checks for an OS's conventions: labels ("Finder" or "File Explorer"), shortcuts (⌘ or Ctrl) and look. `usePlatform()` gives components the same checks. In the simulator, pick the OS to emulate under Emulated OS; in tests, pass `render(plugin, { platform })`.
@@ -119,6 +120,19 @@ The same rules as React: call hooks at the top of a component, in the same order
 | `useDisplay()`                           | `Display`: `{ width, height, scale, hasNotch }` of the plugin's screen.                                                            |
 | `usePermissions()`                       | The permissions the manifest declares that the user granted. Changes when the user edits Settings.                                 |
 | `usePlatform()`                          | `PlatformInfo`: `platform`, `environment` and the checks `isMacOS`, `isWindows`, `isLinux`, `isSimulator`, `isTest`.               |
+| `usePreferences()`                       | `Preferences`: the user's `languages`, `layoutDirection`, `reduceMotion`, `increaseContrast`, `colorScheme`. Changes re-render.    |
+
+`Preferences` are read-only; the user sets them in the OS, and a change re-renders what reads them without remounting anything:
+
+| Field              | Meaning                                                                                              |
+| ------------------ | ---------------------------------------------------------------------------------------------------- |
+| `languages`        | The user's languages, BCP 47 tags such as `"fr-CA"`, the first preferred first.                      |
+| `layoutDirection`  | `"ltr"` or `"rtl"`, from the first language. Rows already mirror in right-to-left; read it for more. |
+| `reduceMotion`     | Prefer fades to movement.                                                                            |
+| `increaseContrast` | Prefer stronger colours and borders.                                                                 |
+| `colorScheme`      | `"light"` or `"dark"`: the system's mode. The notch itself is always dark.                           |
+
+In the simulator, set them with Reduce Motion, Increase Contrast, Appearance, Languages and Right to left; in tests, pass `render(plugin, { preferences })` or call `rendered.setPreferences(...)`.
 
 `Deps` is the type of a dependency list.
 

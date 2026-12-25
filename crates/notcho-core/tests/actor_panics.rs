@@ -14,6 +14,7 @@ use notcho_core::host::{HostCall, HostNotice, RecordingHost, Severity};
 use notcho_core::log::{CapturingLogger, Level};
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::settings::{MemorySettingsRepo, SettingsRepo};
+use notcho_protocol::bridge::ColorScheme;
 use notcho_protocol::event::{Appearance, HostEvent, Key, KeyEvent, Modifiers, SystemEvent};
 use notcho_protocol::geometry::DisplayId;
 use notcho_protocol::geometry::DisplayInfo;
@@ -53,6 +54,8 @@ fn appearance(reduce_motion: bool) -> HostEvent {
         increase_contrast: false,
         locale: "en-CA".to_owned(),
         right_to_left: false,
+        languages: Vec::new(),
+        color_scheme: ColorScheme::Light,
     })
 }
 

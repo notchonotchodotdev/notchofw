@@ -1,7 +1,7 @@
 {
   "$comment": [
     "The backward-compatibility corpus (spec §21): what a newer 1.x core gives a bundle built with this SDK, the opposite direction of future-sdk.json. @notcho/sdk runs all of it (packages/sdk/test/future-host.test.tsx); tests/future_host.rs checks that `loadInfo` is a load info this version reads and that the new values are new; the sandbox answers `calls` (crates/notcho-sandbox/tests/bridge.rs).",
-    "`loadInfo`: a newer core's load info, with fields, features and display fields this version doesn't know. The plugin's context is `context`, `supports` answers as `supports` says, and `useDisplay` gives `display`.",
+    "`loadInfo`: a newer core's load info, with fields, features, display fields and preferences this version doesn't know. The plugin's context is `context`, `supports` answers as `supports` says, and `useDisplay` gives `display`.",
     "`calls`: lifecycle methods a newer core calls that this version's bundle doesn't export: each answers null and runs nothing.",
     "`slots`: slots a newer core mounts and unmounts that this version doesn't know: nothing is mounted or sent.",
     "`event`: a UI event with fields this version doesn't know: its handler runs.",
@@ -18,6 +18,14 @@
     "generation": 4,
     "storage": null,
     "granted": [],
+    "preferences": {
+      "languages": ["en"],
+      "layoutDirection": "ltr",
+      "reduceMotion": false,
+      "increaseContrast": false,
+      "colorScheme": "dark",
+      "reduceTransparency": true
+    },
     "state": "peek",
     "display": {
       "id": "built-in",

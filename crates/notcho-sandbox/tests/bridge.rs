@@ -264,6 +264,7 @@ fn load_info() -> LoadInfo {
         "generation": 2,
         "storage": null,
         "granted": [],
+        "preferences": {},
         "state": "compact",
         "display": {
             "id": "built-in",

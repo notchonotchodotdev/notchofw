@@ -28,8 +28,10 @@ use notcho_core::registry::Registry;
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::services::settings::{Setting, SettingsService, UserSettings};
 use notcho_core::settings::{MemorySettingsRepo, Settings, SettingsRepo};
-use notcho_protocol::bridge::{Environment, FEATURES, HostApi, Platform};
-use notcho_protocol::event::{HostEvent, SystemEvent};
+use notcho_protocol::bridge::{
+    Environment, FEATURES, HostApi, LayoutDirection, Platform, Preferences,
+};
+use notcho_protocol::event::{Appearance, HostEvent, SystemEvent};
 use notcho_protocol::frame::{RenderFrame, Seq, Sequencer};
 use notcho_protocol::geometry::DisplayInfo;
 use notcho_protocol::permission::Permission;
@@ -120,6 +122,7 @@ fn core(
         // Fixed, so tests are deterministic on every OS; `test.setPlatform` picks another (§17).
         platform: Platform::Macos,
         environment: Environment::Test,
+        preferences: Preferences::default(),
         features: FEATURES.iter().map(ToString::to_string).collect(),
         state: PublicState::Compact,
         display: default_display(),
@@ -418,6 +421,26 @@ impl<W: Write, L: Write> Session<W, L> {
             "setPlatform" => {
                 let PlatformSet { platform } = parse(payload)?;
                 self.driver.set_platform(platform);
+            }
+            "setPreferences" => {
+                // What the test names changes; the rest stay as they are.
+                let changes: serde_json::Map<String, Json> = parse(payload)?;
+                let mut current = serde_json::to_value(self.driver.manager().preferences())
+                    .expect("preferences are JSON");
+                current
+                    .as_object_mut()
+                    .expect("preferences are an object")
+                    .extend(changes);
+                let preferences: Preferences = parse(current)?;
+                let appearance = Appearance {
+                    reduce_motion: preferences.reduce_motion,
+                    increase_contrast: preferences.increase_contrast,
+                    locale: preferences.languages.first().cloned().unwrap_or_default(),
+                    right_to_left: preferences.layout_direction == LayoutDirection::Rtl,
+                    languages: preferences.languages,
+                    color_scheme: preferences.color_scheme,
+                };
+                self.input(Input::Host(HostEvent::AppearanceChanged(appearance)));
             }
             "setClipboard" => self.clipboard = parse::<SetClipboard>(payload)?.text,
             "setStorage" => {

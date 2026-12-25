@@ -5,7 +5,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Debug;
 
-use notcho_protocol::bridge::{NotchAppearance, Platform, Shadow};
+use notcho_protocol::bridge::{ColorScheme, NotchAppearance, Platform, Shadow};
 use notcho_protocol::component::{Color, HandlerId};
 use notcho_protocol::event::{
     Appearance, HostEvent, Key, KeyEvent, Modifiers, PointerEvent, PointerKind, RequestId,
@@ -207,6 +207,8 @@ fn every_host_event() -> Vec<HostEvent> {
             increase_contrast: false,
             locale: "ar-EG".into(),
             right_to_left: true,
+            languages: vec!["ar-EG".into(), "en".into()],
+            color_scheme: ColorScheme::Dark,
         }),
         HostEvent::System(SystemEvent::WillSleep),
         HostEvent::System(SystemEvent::DidWake),

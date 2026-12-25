@@ -21,6 +21,8 @@ export interface PagePorts {
   platform(platform: Platform): void;
   /** The OS emulated until another is picked: the developer's own. */
   os: Platform;
+  /** The browser's preferred languages, which plugins get until others are typed. */
+  languages: readonly string[];
   /** Grants a plugin exactly `granted` of what it declares (the permission toggles). */
   grant(plugin: string, granted: Permission[]): void;
   /** Stores a value (JSON text) in a plugin's storage, or deletes the key without one (the storage editor). */
@@ -104,7 +106,9 @@ export class Page {
     root.addEventListener("pointerleave", () => this.moved(undefined));
     const form = document.createElement("form");
     const { send, setting, platform, os } = ports;
-    this.controls = new Controls(form, { send, setting, platform, os, locale: ports.locale.locale }, (view) => this.setUp(view));
+    this.controls = new Controls(form, { send, setting, platform, os, locale: ports.locale.locale, languages: ports.languages }, (view) =>
+      this.setUp(view),
+    );
     root.append(this.screens, this.status, this.prompts, this.notices, form, this.errors);
     this.panels = new Panels(root, ports.locale, (moment) => {
       this.travelling = moment;

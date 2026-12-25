@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::component::Color;
-use crate::event::RequestId;
+use crate::event::{Appearance, RequestId};
 use crate::frame::Spring;
 use crate::geometry::DisplayInfo;
 use crate::permission::Permission;
@@ -41,6 +41,65 @@ pub enum Environment {
     Test,
 }
 
+/// Which way the user's language reads (`Preferences.layoutDirection`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "lowercase")]
+pub enum LayoutDirection {
+    Ltr,
+    Rtl,
+}
+
+/// Whether the system is in light or dark mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "lowercase")]
+pub enum ColorScheme {
+    Light,
+    Dark,
+}
+
+/// The user's preferences a plugin reads (`usePreferences`, `PluginContext.preferences`, spec
+/// §11.2), from the host's `appearanceChanged`. A field left out of JSON keeps its default, so a
+/// test names only what it changes (`test.setPreferences`).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Preferences {
+    /// BCP 47, the first preferred first.
+    pub languages: Vec<String>,
+    pub layout_direction: LayoutDirection,
+    pub reduce_motion: bool,
+    pub increase_contrast: bool,
+    pub color_scheme: ColorScheme,
+}
+
+/// English, left to right, light, nothing on: until a host says otherwise, and in tests.
+impl Default for Preferences {
+    fn default() -> Self {
+        Self {
+            languages: vec!["en".to_owned()],
+            layout_direction: LayoutDirection::Ltr,
+            reduce_motion: false,
+            increase_contrast: false,
+            color_scheme: ColorScheme::Light,
+        }
+    }
+}
+
+impl From<&Appearance> for Preferences {
+    fn from(appearance: &Appearance) -> Self {
+        Self {
+            languages: appearance.languages.clone(),
+            layout_direction: if appearance.right_to_left {
+                LayoutDirection::Rtl
+            } else {
+                LayoutDirection::Ltr
+            },
+            reduce_motion: appearance.reduce_motion,
+            increase_contrast: appearance.increase_contrast,
+            color_scheme: appearance.color_scheme,
+        }
+    }
+}
+
 /// What this core's `PluginContext.supports` reports (§21): each addition a plugin checks for
 /// before it uses it, so it can fall back on an older core: `component.<Name>` or
 /// `prop.<Component>.<prop>`.
@@ -72,6 +131,8 @@ pub struct LoadInfo {
     /// What `usePermissions` starts from: the permissions the manifest declares that the user
     /// granted, in the manifest's order; the core then calls the bundle's `onPermissionsChange`.
     pub granted: Vec<Permission>,
+    /// What `usePreferences` starts from; the core then calls the bundle's `onPreferencesChange`.
+    pub preferences: Preferences,
     /// What `useNotchState` starts from; the core then calls the bundle's `onStateChange`.
     pub state: PublicState,
     /// The plugin's display, for `useDisplay`; the core then calls the bundle's `onDisplayChange`.

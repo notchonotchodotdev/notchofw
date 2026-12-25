@@ -14,6 +14,7 @@ import type {
   PlatformSet,
   PluginError,
   PluginLog,
+  Preferences,
   RenderFrame,
   Slot,
   UiValue,
@@ -38,6 +39,11 @@ export interface RenderOptions {
   clock?: Date;
   /** The OS plugins run as (`usePlatform`, the context's `platform`); by default `"macos"`, whatever OS runs the test. */
   platform?: Platform;
+  /**
+   * The user's preferences (`usePreferences`); the rest keep the test host's fixed ones: English, left to right,
+   * light, Reduce Motion and Increase Contrast off.
+   */
+  preferences?: Partial<Preferences>;
 }
 
 /** The response requests to `url` get: for `method`, or any method when left out. The latest mock that matches wins. */
@@ -112,6 +118,8 @@ export interface Rendered {
   setFullScreen(on: boolean): Promise<void>;
   /** Replaces the displays, and loaded plugins hear of it; the core picks the notch's display (spec §15.3), which input then goes to. */
   setDisplays(displays: DisplayInfo[]): Promise<void>;
+  /** The user changes preferences; the rest go back to the test host's fixed ones. Plugins re-render without remounting. */
+  setPreferences(preferences: Partial<Preferences>): Promise<void>;
   mockFetch(mock: FetchMock): Promise<void>;
   /** The clipboard's text: what the test set, or a plugin last copied; `null` when empty. */
   readonly clipboard: string | null;
@@ -162,6 +170,7 @@ export async function render(plugin: string | string[], options: RenderOptions =
     await connection.request("hello", { versions: [1] });
     if (options.clock) await connection.request("test.setClock", { wall: wallTime(options.clock, "clock") });
     if (options.platform) await connection.request("test.setPlatform", { platform: options.platform } satisfies PlatformSet);
+    if (options.preferences) await connection.request("test.setPreferences", options.preferences);
     if (options.display) await connection.request("test.setDisplays", { displays: [options.display] });
     if (options.settings) await connection.request("test.setSettings", options.settings);
     for (const mock of options.fetch ?? []) await connection.request("test.mockFetch", fetchMock(mock));
@@ -263,6 +272,7 @@ export async function render(plugin: string | string[], options: RenderOptions =
       // The host refuses an empty list, so there is a first.
       first = (displays[0] as DisplayInfo).id;
     },
+    setPreferences: async (preferences) => void (await connection.request("test.setPreferences", preferences)),
     unmount: async () => void (await connection.close()),
   };
 }

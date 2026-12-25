@@ -39,6 +39,7 @@ new Page(root, store, {
   setting: (key, value) => client.setting(key, value),
   platform: (platform) => client.platform(platform),
   os: osOf(navigator.userAgent),
+  languages: navigator.languages,
   grant: (plugin, granted) => client.grant(plugin, granted),
   edit: (plugin, key, value) => client.edit(plugin, key, value),
   timers,

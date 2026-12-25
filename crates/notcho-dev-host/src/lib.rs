@@ -37,7 +37,7 @@ use notcho_devserver::developer::{Dev, dev_load};
 use notcho_devserver::gate::random_token;
 use notcho_devserver::inbound::Inbound;
 use notcho_devserver::server::{Config, DevServer};
-use notcho_protocol::bridge::{Environment, FEATURES, Platform, StorageEntry};
+use notcho_protocol::bridge::{Environment, FEATURES, Platform, Preferences, StorageEntry};
 use notcho_protocol::event::HostEvent;
 use notcho_protocol::geometry::DisplayInfo;
 use notcho_protocol::manifest::Manifest;
@@ -330,6 +330,7 @@ impl Build {
         let context = HostContext {
             platform: *lock(&self.platform),
             environment: Environment::Simulator,
+            preferences: Preferences::default(),
             features: FEATURES.iter().map(ToString::to_string).collect(),
             state: PublicState::Compact,
             display: default_display(),

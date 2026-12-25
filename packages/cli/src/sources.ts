@@ -1,8 +1,8 @@
 import { isBuiltin } from "node:module";
 import { dirname, join, relative, sep } from "node:path";
 import traverse, { type NodePath } from "@babel/traverse";
-import type { File, Identifier, JSXIdentifier, JSXOpeningElement, Node } from "@babel/types";
-import { buttonProblem, imageAsset } from "./elements.ts";
+import type { File, Identifier, JSXElement, JSXIdentifier, JSXOpeningElement, Node } from "@babel/types";
+import { buttonProblem, contrastProblem, imageAsset, nameProblem, stringProp } from "./elements.ts";
 import type { Finding } from "./findings.ts";
 import { at, parseModule } from "./parse.ts";
 import { permissionFor, type Use } from "./permissions.ts";
@@ -159,6 +159,26 @@ export function analyseSources(project: string, entry: string, read: (path: stri
     }
     return { ref, outer };
   };
+  /** The SDK component a JSX element is, through `<a.B>`; undefined for anything else. */
+  const componentOf = (element: NodePath<JSXElement>, module: Module) => {
+    let name = element.get("openingElement").get("name") as NodePath;
+    while (name.isJSXMemberExpression()) name = name.get("object");
+    const { ref } = name.isJSXIdentifier() ? refAt(name, module) : { ref: undefined };
+    return ref && "sdk" in ref ? ref.sdk.join(".") : undefined;
+  };
+  /**
+   * The background behind `element` as written: the nearest enclosing SDK component's `background`; null when it can't
+   * be known (another component, or none, so the notch's, which the user may set).
+   */
+  const backgroundOf = (element: NodePath<JSXElement>, module: Module): string | null => {
+    for (let at = element.findParent((p) => p.isJSXElement()); at; at = at.findParent((p) => p.isJSXElement())) {
+      const ancestor = at as NodePath<JSXElement>;
+      if (componentOf(ancestor, module) === undefined) return null;
+      const background = stringProp(ancestor.node.openingElement, "background");
+      if (background !== undefined) return background;
+    }
+    return null;
+  };
   /** The global `fetch` when the name isn't bound. */
   const globalFetch = (path: NodePath<Identifier | JSXIdentifier>) => path.node.name === "fetch" && !path.scope.hasBinding("fetch");
 
@@ -217,9 +237,15 @@ export function analyseSources(project: string, entry: string, read: (path: stri
         const element = outer.parentPath.node as JSXOpeningElement;
         const where = { file: display(file), ...at(element.loc) };
         const component = ref.sdk.join(".");
-        const problem = component === "Button" ? buttonProblem(element) : undefined;
+        const problem = component === "Button" ? buttonProblem(element) : nameProblem(component, element);
         const image = component === "Image" ? imageAsset(element) : undefined;
         if (problem) findings.push({ level: "error", ...where, message: problem });
+        const color = component === "Text" || component === "Icon" ? stringProp(element, "color") : undefined;
+        if (typeof color === "string") {
+          const background = backgroundOf(outer.parentPath.parentPath as NodePath<JSXElement>, module);
+          const low = contrastProblem(color, background, component === "Text");
+          if (low) findings.push({ level: "warning", ...where, message: low });
+        }
         if (image && "problem" in image) findings.push({ level: "error", ...where, message: image.problem });
         else if (image) assets.push({ src: image.asset, ...where });
       },

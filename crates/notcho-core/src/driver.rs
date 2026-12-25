@@ -9,7 +9,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::io::Read;
 use std::sync::Arc;
 
-use notcho_protocol::bridge::Platform;
+use notcho_protocol::bridge::{Platform, Preferences};
 use notcho_protocol::event::{HostEvent, Key, SystemEvent};
 use notcho_protocol::frame::{Animation, StateFrame, VisiblePlugins};
 use notcho_protocol::geometry::{DisplayId, DisplayInfo};
@@ -222,6 +222,14 @@ impl Driver {
             }
             HostEvent::AppearanceChanged(appearance) => {
                 self.reduce_motion = appearance.reduce_motion;
+                let preferences = Preferences::from(&appearance);
+                if &preferences != self.manager.preferences() {
+                    let value = serde_json::to_value(&preferences).unwrap_or(Json::Null);
+                    self.manager
+                        .lifecycle()
+                        .broadcast("onPreferencesChange", &value);
+                    self.manager.set_preferences(preferences);
+                }
             }
         }
         Vec::new()

@@ -24,7 +24,7 @@ use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::services::settings::{Setting, SettingsService};
 use notcho_core::settings::{MemorySettingsRepo, SettingsRepo};
 use notcho_core::state::DisplayChoice;
-use notcho_protocol::bridge::{Environment, HostApi, Platform};
+use notcho_protocol::bridge::{ColorScheme, Environment, HostApi, Platform, Preferences};
 use notcho_protocol::event::{
     Appearance, HostEvent, Key, KeyEvent, Modifiers, PointerEvent, PointerKind, RequestId,
     SystemEvent,
@@ -176,6 +176,7 @@ fn bare(
     let context = HostContext {
         platform: Platform::Macos,
         environment: Environment::Test,
+        preferences: Preferences::default(),
         features: Vec::new(),
         state: PublicState::Compact,
         display: laptop(),
@@ -1263,9 +1264,7 @@ fn reduce_motion_cross_fades_instead_of_springing() {
     let mut rig = two_pages();
     let appearance = Appearance {
         reduce_motion: true,
-        increase_contrast: false,
-        locale: "en-CA".to_owned(),
-        right_to_left: false,
+        ..appearance()
     };
     assert!(
         rig.send(HostEvent::AppearanceChanged(appearance))
@@ -1273,6 +1272,82 @@ fn reduce_motion_cross_fades_instead_of_springing() {
     );
     let calls = rig.send(HostEvent::Hotkey { display: id() });
     assert_eq!(states(&calls)[0].animation, Animation::CrossFade);
+}
+
+/// The host's appearance with every preference at its default.
+fn appearance() -> Appearance {
+    Appearance {
+        reduce_motion: false,
+        increase_contrast: false,
+        locale: "en-CA".to_owned(),
+        right_to_left: false,
+        languages: vec!["en".to_owned()],
+        color_scheme: ColorScheme::Light,
+    }
+}
+
+/// The preferences each `onLoad` carried, in order.
+fn loaded_preferences(rig: &Rig) -> Vec<Json> {
+    (rig.engine.jobs().into_iter())
+        .filter_map(|job| match job {
+            FakeJob::Call(method, args) if method == "onLoad" => {
+                Some(args[0]["preferences"].clone())
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn a_change_of_preferences_reaches_every_running_plugin_once() {
+    let mut rig = two_pages();
+    let from = rig.jobs();
+    let dark = Appearance {
+        languages: vec!["ar".to_owned(), "en".to_owned()],
+        right_to_left: true,
+        color_scheme: ColorScheme::Dark,
+        ..appearance()
+    };
+    rig.send(HostEvent::AppearanceChanged(dark.clone()));
+    let told = json!({
+        "languages": ["ar", "en"],
+        "layoutDirection": "rtl",
+        "reduceMotion": false,
+        "increaseContrast": false,
+        "colorScheme": "dark",
+    });
+    let hooks = rig.hooks_since(from);
+    assert_eq!(
+        hooks,
+        [
+            ("onPreferencesChange".to_owned(), vec![told.clone()]),
+            ("onPreferencesChange".to_owned(), vec![told])
+        ],
+        "A and B"
+    );
+
+    // The same preferences again, or a change only of the region's formats, tells nobody.
+    let from = rig.jobs();
+    rig.send(HostEvent::AppearanceChanged(Appearance {
+        locale: "ar-EG".to_owned(),
+        ..dark
+    }));
+    assert!(rig.hooks_since(from).is_empty());
+}
+
+#[test]
+fn a_plugin_started_after_a_change_loads_with_the_new_preferences() {
+    let mut rig = rig(&[], &[]);
+    assert_eq!(loaded_preferences(&rig), Vec::<Json>::new());
+    rig.send(HostEvent::AppearanceChanged(Appearance {
+        increase_contrast: true,
+        ..appearance()
+    }));
+    rig.driver
+        .load_dev(dev_code("a"), Default::default(), &*rig.timers)
+        .unwrap();
+    rig.pump();
+    assert_eq!(loaded_preferences(&rig)[0]["increaseContrast"], json!(true));
 }
 
 #[test]

@@ -1,7 +1,7 @@
 import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
 import { Controls, type ControlsView, osOf, SLOW_MOTION } from "../src/controls.ts";
-import type { HostEvent, Platform } from "../src/protocol.ts";
+import type { Appearance, HostEvent, Platform } from "../src/protocol.ts";
 
 function setup() {
   const window = new Window();
@@ -17,7 +17,7 @@ function setup() {
     setting: (key: string, value: unknown) => settings.push([key, value]),
     platform: (platform: Platform) => platforms.push(platform),
   };
-  const controls = new Controls(root, { ...ports, os: "windows", locale: "fr-CA" }, (view) => views.push(view));
+  const controls = new Controls(root, { ...ports, os: "windows", locale: "fr-CA", languages: ["fr-CA", "en"] }, (view) => views.push(view));
   const one = <E extends Element = HTMLInputElement>(selector: string) => {
     const found = root.querySelector(selector);
     if (!found) throw new Error(`nothing matches ${selector}: ${root.innerHTML}`);
@@ -40,6 +40,17 @@ function setup() {
   const choices = () => Array.from(one<HTMLSelectElement>('[name="notchDisplay"]').options).map((o) => [o.value, o.textContent]);
   return { root, controls, sent, settings, platforms, views, one, click, toggle, choose, rows, drain, choices };
 }
+
+/** The appearance the page sends: the browser's locale and languages, everything else off. */
+const appearance = (change: Partial<Appearance> = {}): Appearance => ({
+  reduceMotion: false,
+  increaseContrast: false,
+  locale: "fr-CA",
+  rightToLeft: false,
+  languages: ["fr-CA", "en"],
+  colorScheme: "light",
+  ...change,
+});
 
 const displaysOf = (event: HostEvent | undefined) => {
   if (event?.type !== "displaysChanged") throw new Error(`not a display change: ${event?.type}`);
@@ -69,6 +80,9 @@ describe("Controls", () => {
       'Notch on Built-in displayMain displayDisplay 1: MacBook Pro 14"All displays',
       "Emulated OS macOSWindowsLinux",
       "Reduce Motion",
+      "Increase Contrast",
+      "Appearance LightDark",
+      "Languages ",
       "Right to left",
       "Panel focused",
       "Slow motion",
@@ -76,7 +90,8 @@ describe("Controls", () => {
       "Sleep",
     ]);
     expect(Array.from(root.querySelectorAll("button")).every((b) => b.getAttribute("type") === "button")).toBe(true);
-    expect(Array.from(root.querySelectorAll("label > input")).every((i) => (i as HTMLInputElement).type === "checkbox")).toBe(true);
+    const inputs = Array.from(root.querySelectorAll<HTMLInputElement>("label > input"));
+    expect(inputs.filter((i) => i.type !== "checkbox").map((i) => i.name)).toEqual(["languages"]);
     expect(Array.from(root.querySelectorAll<HTMLOptionElement>('[name="wallpaper"] option')).map((o) => o.value)).toEqual([
       "dark",
       "light",
@@ -97,7 +112,7 @@ describe("Controls", () => {
       { type: "displaysChanged", value: controls.view.displays },
       {
         type: "appearanceChanged",
-        value: { reduceMotion: false, increaseContrast: false, locale: "fr-CA", rightToLeft: false },
+        value: appearance(),
       },
     ]);
     toggle('[name="fullScreen"]');
@@ -299,10 +314,28 @@ describe("Controls", () => {
     toggle('[name="reduceMotion"]');
     toggle('[name="rightToLeft"]');
     expect(sent).toEqual([
-      { type: "appearanceChanged", value: { reduceMotion: true, increaseContrast: false, locale: "fr-CA", rightToLeft: false } },
-      { type: "appearanceChanged", value: { reduceMotion: true, increaseContrast: false, locale: "fr-CA", rightToLeft: true } },
+      { type: "appearanceChanged", value: appearance({ reduceMotion: true }) },
+      { type: "appearanceChanged", value: appearance({ reduceMotion: true, rightToLeft: true }) },
     ]);
     expect(views.at(-1)?.rightToLeft).toBe(true);
+  });
+
+  it("sends the preferences plugins read: Increase Contrast, the color scheme and the languages", () => {
+    const { sent, toggle, choose, one } = setup();
+    toggle('[name="increaseContrast"]');
+    choose('[name="colorScheme"]', "dark");
+    const languages = one('[name="languages"]');
+    expect(languages.value).toBe("fr-CA, en");
+    choose('[name="languages"]', " ar-EG ,, en ");
+    // Left empty, the languages are the browser's again.
+    choose('[name="languages"]', " ");
+    expect(sent).toEqual([
+      { type: "appearanceChanged", value: appearance({ increaseContrast: true }) },
+      { type: "appearanceChanged", value: appearance({ increaseContrast: true, colorScheme: "dark" }) },
+      { type: "appearanceChanged", value: appearance({ increaseContrast: true, colorScheme: "dark", languages: ["ar-EG", "en"] }) },
+      { type: "appearanceChanged", value: appearance({ increaseContrast: true, colorScheme: "dark" }) },
+    ]);
+    expect(languages.value).toBe("fr-CA, en");
   });
 
   it("sends panel focus", () => {

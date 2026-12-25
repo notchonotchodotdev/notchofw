@@ -170,7 +170,7 @@ describe("notcho validate (spec §18)", () => {
   });
 
   it("refuses images the package doesn't have", async () => {
-    const source = `${goodSource}\nimport { Image } from "@notcho/sdk";\nexport const i = <><Image src="assets/logo.png" /><Image src="assets/sub/a b.png" /></>;`;
+    const source = `${goodSource}\nimport { Image } from "@notcho/sdk";\nexport const i = <><Image accessibilityHidden src="assets/logo.png" /><Image accessibilityHidden src="assets/sub/a b.png" /></>;`;
     expect((await run({ "src/index.tsx": source, "assets/sub/a b.png": "png" })).out).toEqual([
       "src/index.tsx:5:20: error: assets/logo.png is missing: an Image shows it",
       "notcho validate: 1 error, 0 warnings",
@@ -180,16 +180,16 @@ describe("notcho validate (spec §18)", () => {
 
   it("refuses images notcho pack would leave out", async () => {
     const images = ["assets", "logo.png", "assets/logo.svg", "assets/con.png", "./assets/a.png", "assets//a.png", "assets/sub./a.png"];
-    const source = `${goodSource}\nimport { Image } from "@notcho/sdk";\nexport const i = <>${images.map((src) => `<Image src="${src}" />`).join("")}</>;`;
+    const source = `${goodSource}\nimport { Image } from "@notcho/sdk";\nexport const i = <>${images.map((src) => `<Image accessibilityHidden src="${src}" />`).join("")}</>;`;
     const files = Object.fromEntries(images.map((src) => [src, "png"]));
     expect((await run({ "src/index.tsx": source, ...files })).out).toEqual([
       "src/index.tsx:5:20: error: assets won't be packed: an Image shows files under assets/ only",
-      "src/index.tsx:5:42: error: logo.png won't be packed: an Image shows files under assets/ only",
-      "src/index.tsx:5:66: error: assets/logo.svg won't be packed: assets/ holds PNG, JPEG, GIF and WebP images only",
-      "src/index.tsx:5:97: error: assets/con.png won't be packed: a reserved file name on Windows",
-      "src/index.tsx:5:127: error: ./assets/a.png won't be packed: an Image shows files under assets/ only",
-      "src/index.tsx:5:157: error: assets//a.png won't be packed: a package path has no empty, `.` or `..` segment",
-      "src/index.tsx:5:186: error: assets/sub./a.png won't be packed: a reserved file name on Windows",
+      "src/index.tsx:5:62: error: logo.png won't be packed: an Image shows files under assets/ only",
+      "src/index.tsx:5:106: error: assets/logo.svg won't be packed: assets/ holds PNG, JPEG, GIF and WebP images only",
+      "src/index.tsx:5:157: error: assets/con.png won't be packed: a reserved file name on Windows",
+      "src/index.tsx:5:207: error: ./assets/a.png won't be packed: an Image shows files under assets/ only",
+      "src/index.tsx:5:257: error: assets//a.png won't be packed: a package path has no empty, `.` or `..` segment",
+      "src/index.tsx:5:306: error: assets/sub./a.png won't be packed: a reserved file name on Windows",
       "notcho validate: 7 errors, 0 warnings",
     ]);
   });

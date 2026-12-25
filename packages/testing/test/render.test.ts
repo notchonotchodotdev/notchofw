@@ -122,6 +122,18 @@ describe("render", () => {
     expect(types(fixed)).toEqual(["hello", "test.grant", "dev.load"]);
   });
 
+  it("sets the user's preferences before the plugins load and later, leaving the test host's fixed ones by default", async () => {
+    const host = new FakeProcess();
+    const r = await render(project, { preferences: { languages: ["ar"], layoutDirection: "rtl" } }, fakePorts(files, host).ports);
+    await r.setPreferences({ colorScheme: "dark" });
+    expect(types(host)).toEqual(["hello", "test.setPreferences", "test.grant", "dev.load", "test.setPreferences"]);
+    expect(host.sent[1]?.payload).toEqual({ languages: ["ar"], layoutDirection: "rtl" });
+    expect(host.sent[4]?.payload).toEqual({ colorScheme: "dark" });
+    const fixed = new FakeProcess();
+    await render(project, {}, fakePorts(files, fixed).ports);
+    expect(types(fixed)).toEqual(["hello", "test.grant", "dev.load"]);
+  });
+
   it("refuses a start time that isn't a valid Date, and stops the host", async () => {
     const host = new FakeProcess();
     const { ports } = fakePorts(files, host);

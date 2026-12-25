@@ -9,6 +9,7 @@ import type {
   NotchAppearance,
   Permission,
   Platform,
+  Preferences,
   PublicState,
   SizePreset,
 } from "./protocol.ts";
@@ -85,6 +86,7 @@ const noSave = () => {};
 const notchState = createStore<PublicState>(() => loaded("useNotchState").state, noSave);
 const display = createStore<Display>(() => toDisplay(loaded("useDisplay").display), noSave);
 const granted = createStore<Permission[]>(() => loaded("usePermissions").granted, noSave);
+export const preferences = createStore<Preferences>(() => loaded("usePreferences").preferences, noSave);
 
 /** What the runtime calls when the core reports a change, and once at load (`loaded`). */
 export const hostChanged = {
@@ -92,12 +94,14 @@ export const hostChanged = {
     notchState.set(known(info.state) ? info.state : "compact");
     hostChanged.display(info.display);
     hostChanged.permissions(info.granted);
+    hostChanged.preferences(info.preferences);
   },
   state(state: PublicState) {
     if (known(state)) notchState.set(state);
   },
   display: (info: DisplayInfo) => display.set(toDisplay(info)),
   permissions: (permissions: Permission[]) => granted.set(permissions),
+  preferences: (changed: Preferences) => preferences.set(changed),
 };
 
 /**
@@ -141,3 +145,9 @@ export const useDisplay = (): Display => useStore(display);
 
 /** The permissions the plugin declares that the user granted, re-rendering when the user changes them (§13.1). */
 export const usePermissions = (): Permission[] => useStore(granted);
+
+/**
+ * The user's preferences (§11.2): their languages, the layout direction, Reduce Motion, Increase Contrast and light or
+ * dark mode, re-rendering when the user changes one. Read-only: the user sets them in the OS.
+ */
+export const usePreferences = (): Preferences => useStore(preferences);

@@ -72,7 +72,7 @@ fn typescript() -> String {
         ClipboardRead, ClipboardWrite, UrlOpen, PermissionRequest, Replaces, PermissionDismiss,
         HostNotice, Severity, ImageReady, DevLoad, PluginPermissions, PermissionSet, NetworkExchange, Arbitration, PluginArbitration, CompactOwnership, AlertDecision, AlertReason, PluginStorage, StorageSet, PlatformSet,
         // Plugin bridge
-        PluginIdentity, Platform, Environment, LoadInfo, StorageSnapshot, Corners, CornerRadius, NotchPosition, Offset, Border,
+        PluginIdentity, Platform, Environment, LayoutDirection, ColorScheme, Preferences, LoadInfo, StorageSnapshot, Corners, CornerRadius, NotchPosition, Offset, Border,
         Shadow, NotchAppearance, SizePreset, CompactSize, ExpandedSize, ExpandOptions,
         StorageEntry, FetchArgs, FetchReply, HostApi, HostCall, HostReply, HostOutcome, HostError,
         HostErrorName,

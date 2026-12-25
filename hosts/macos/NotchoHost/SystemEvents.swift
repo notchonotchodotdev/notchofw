@@ -45,18 +45,23 @@ func observeSystem(_ monitor: SystemMonitor, panels: NotchPanels, mouse: Mouse) 
     }
 }
 
+/// Watches light and dark mode for the app's lifetime.
+@MainActor private var colorSchemeObservation: NSKeyValueObservation?
+
 /// Sends the system's appearance (spec §15.5) now, and again whenever Reduce Motion, Increase
-/// Contrast or the locale changes, for the app's lifetime.
+/// Contrast, the locale, the languages or light and dark mode change, for the app's lifetime.
 func observeAppearance(send: @escaping @MainActor (String) -> Void) {
     let report: @MainActor @Sendable () -> Void = {
         let workspace = NSWorkspace.shared
         let locale = Locale.autoupdatingCurrent
+        let languages = Locale.preferredLanguages
         send(
             HostEvents.appearanceChanged(
                 reduceMotion: workspace.accessibilityDisplayShouldReduceMotion,
                 increaseContrast: workspace.accessibilityDisplayShouldIncreaseContrast, locale: locale.identifier(.bcp47),
                 // The renderer's rule, so the core and the trees agree on the direction.
-                rightToLeft: rightToLeft(language: Locale.preferredLanguages.first)))
+                rightToLeft: rightToLeft(language: languages.first), languages: languages,
+                dark: NSApp.effectiveAppearance.bestMatch(from: [.aqua, .darkAqua]) == .darkAqua))
     }
     report()
     let changes: [(NotificationCenter, Notification.Name)] = [
@@ -66,4 +71,6 @@ func observeAppearance(send: @escaping @MainActor (String) -> Void) {
     for (center, name) in changes {
         _ = center.addObserver(forName: name, object: nil, queue: .main) { _ in MainActor.assumeIsolated { report() } }
     }
+    // The app's appearance follows the system's once it has changed, unlike the theme notification.
+    colorSchemeObservation = NSApp.observe(\.effectiveAppearance) { _, _ in MainActor.assumeIsolated { report() } }
 }

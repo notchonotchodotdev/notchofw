@@ -18,7 +18,7 @@ use notcho_core::permissions::Permissions;
 use notcho_core::registry::Registry;
 use notcho_core::sandbox::{FakeEngine, FakeJob};
 use notcho_core::scheduler::ClockScheduler;
-use notcho_protocol::bridge::{Environment, LoadInfo, Platform};
+use notcho_protocol::bridge::{Environment, LoadInfo, Platform, Preferences};
 use notcho_protocol::permission::Permission::Storage;
 use notcho_protocol::permission::PermissionDecision;
 use notcho_protocol::state::PublicState;
@@ -94,6 +94,7 @@ impl App {
         let context = HostContext {
             platform: Platform::Macos,
             environment: Environment::Test,
+            preferences: Preferences::default(),
             features: Vec::new(),
             state: PublicState::Compact,
             display: serde_json::from_value(json!({

@@ -23,6 +23,7 @@ function setup() {
     setting: () => {},
     platform: () => {},
     os: "macos",
+    languages: ["en-US"],
     grant: (plugin, granted) => grants.push([plugin, granted]),
     edit: (plugin, key, value) => edits.push(value === undefined ? [plugin, key] : [plugin, key, value]),
     timers: new FakeTimers(),

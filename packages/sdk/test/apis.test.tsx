@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { clipboard, notch, openUrl, useDisplay, useNotchState, usePermissions, usePlatform } from "../src/apis.ts";
+import { clipboard, notch, openUrl, useDisplay, useNotchState, usePermissions, usePlatform, usePreferences } from "../src/apis.ts";
 import { Text } from "../src/components.ts";
 import { GestureRequiredError, PermissionNotDeclaredError } from "../src/errors.ts";
+import { useEffect } from "../src/hooks.ts";
 import { bindHost } from "../src/host.ts";
 import { createPlugin, type SlotComponent } from "../src/plugin.ts";
 import { builtIn, everyPermission, fakeHost, fakeTimers } from "./fake-host.ts";
@@ -173,6 +174,31 @@ describe("useNotchState, useDisplay and usePermissions", () => {
       { value: "storage" },
       { value: "" },
     ]);
+  });
+
+  it("usePreferences starts from the load info's and re-renders on a change without remounting", async () => {
+    let mounts = 0;
+    const Shown = () => {
+      useEffect(() => {
+        mounts += 1;
+      }, []);
+      const p = usePreferences();
+      return <Text value={`${p.languages.join(",")} ${p.layoutDirection} ${p.colorScheme} ${p.reduceMotion} ${p.increaseContrast}`} />;
+    };
+    const { plugin, frames, timers } = await load(Shown);
+    plugin.onPreferencesChange({
+      languages: ["he", "en"],
+      layoutDirection: "rtl",
+      reduceMotion: true,
+      increaseContrast: true,
+      colorScheme: "dark",
+    });
+    timers.nextTask();
+    expect(frames.map((f) => f.slots.expanded?.props)).toEqual([
+      { value: "en ltr light false false" },
+      { value: "he,en rtl dark true true" },
+    ]);
+    expect(mounts).toBe(1);
   });
 
   it.each([

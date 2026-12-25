@@ -213,6 +213,66 @@ describe("accessibility in the sources", () => {
     }
   });
 
+  const element = (jsx: string) =>
+    analyse({ "index.tsx": `import { Image, Pressable, Stack, Overlay, Text, Icon } from "@notcho/sdk";\nexport const x = ${jsx};` })
+      .findings;
+  const PRESSABLE = "error src/index.tsx:2:18 a Pressable needs an accessibilityLabel for VoiceOver, or accessibilityHidden";
+  const IMAGE =
+    "error src/index.tsx:2:18 an Image needs an accessibilityValue saying what it shows, for VoiceOver, or accessibilityHidden if it is decoration";
+
+  it("refuses a Pressable or an Image VoiceOver can't name", () => {
+    expect(element('<Pressable onPress={go}><Text value="Go" /></Pressable>')).toEqual([PRESSABLE]);
+    expect(element('<Pressable accessibilityLabel=" " />')).toEqual([PRESSABLE]);
+    expect(element('<Image src="assets/a.png" />')).toEqual([IMAGE]);
+    expect(element('<Image src="assets/a.png" accessibilityValue="" />')).toEqual([IMAGE]);
+  });
+
+  it("accepts a labelled Pressable, a described Image, hidden ones and props it can't see", () => {
+    for (const jsx of [
+      '<Pressable accessibilityLabel="Go" />',
+      "<Pressable accessibilityLabel={label} />",
+      "<Pressable accessibilityHidden />",
+      "<Pressable {...props} />",
+      '<Image src="assets/a.png" accessibilityValue="The logo" accessibilityRole="image" />',
+      '<Image src="assets/a.png" accessibilityHidden />',
+      '<Image src="assets/a.png" accessibilityHidden={false} />',
+      "<Image {...props} />",
+    ]) {
+      expect(element(jsx), jsx).toEqual([]);
+    }
+  });
+
+  it("warns on hex text or icon colours under WCAG AA contrast on a hex background that is known", () => {
+    expect(element('<Stack background="#777777"><Text value="a" color="#888" /></Stack>')).toEqual([
+      "warning src/index.tsx:2:46 #888 on #777777 has a contrast of 1.26:1; WCAG AA needs 4.5:1 for text",
+    ]);
+    expect(element('<Overlay background="#000000ff"><Stack><Icon name="play" color="#333" /></Stack></Overlay>')).toEqual([
+      "warning src/index.tsx:2:57 #333 on #000000ff has a contrast of 1.66:1; WCAG AA needs 3:1 for icons",
+    ]);
+    expect(element('<Stack background="#fff"><Text value="a" color="#767676" /></Stack>'), "4.54:1 passes").toEqual([]);
+    expect(element('<Stack background="#000"><Icon name="play" color="#5a5a5a" /></Stack>'), "3:1 passes").toEqual([]);
+  });
+
+  it("checks contrast only where both colours are known, opaque hex", () => {
+    for (const jsx of [
+      '<Text value="a" color="#111" />',
+      '<Stack background="#000"><Text value="a" color="secondary" /></Stack>',
+      '<Stack background="black"><Text value="a" color="#111" /></Stack>',
+      '<Stack background={bg}><Text value="a" color="#111" /></Stack>',
+      '<Stack background="#00000080"><Text value="a" color="#111" /></Stack>',
+      '<Stack background="#000"><Text value="a" color="#11111180" /></Stack>',
+      '<Stack background="#000"><Stack background={bg}><Text value="a" color="#111" /></Stack></Stack>',
+      '<Stack {...box}><Text value="a" color="#111" /></Stack>',
+      '<Stack background="#000"><Text {...props} color="#111" /></Stack>',
+      '<Card background="#000"><Text value="a" color="#111" /></Card>',
+      '<svg:g background="#000"><Text value="a" color="#111" /></svg:g>',
+      '<Stack background="#000"><Text value="a" color={fg} /></Stack>',
+      '<Stack background="#000"><Text value="a" color="#zzz" /></Stack>',
+    ]) {
+      expect(element(jsx), jsx).toEqual([]);
+    }
+  });
+
   it("finds a Button imported under another name or through a re-export", () => {
     const files = {
       "index.tsx": 'import { Btn } from "./ui";\nexport const x = <Btn icon="play" />;',
@@ -256,7 +316,7 @@ describe("what the sandbox can't load, in the sources", () => {
 
 describe("images in the sources (spec §10.5)", () => {
   const images = (jsx: string) => {
-    const code = `import { Image } from "@notcho/sdk";\nexport const x = ${jsx};`;
+    const code = `import { Image } from "@notcho/sdk";\nexport const x = ${jsx.replace("<Image", "<Image accessibilityHidden")};`;
     const result = analyseSources(project, src("index.tsx"), (path) => (path === src("index.tsx") ? code : undefined));
     return {
       assets: result.assets.map((a) => `${a.file}:${a.line}:${a.column} ${a.src}`),

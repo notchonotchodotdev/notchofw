@@ -13,7 +13,7 @@ use std::io::Read;
 use std::sync::Arc;
 use std::time::Duration;
 
-use notcho_protocol::bridge::{Environment, LoadInfo, Platform, PluginIdentity};
+use notcho_protocol::bridge::{Environment, LoadInfo, Platform, PluginIdentity, Preferences};
 use notcho_protocol::event::RequestId;
 use notcho_protocol::geometry::DisplayInfo;
 use notcho_protocol::manifest::{Manifest, Version};
@@ -52,6 +52,7 @@ fn installed_manifest(files: &dyn PluginFiles, plugin: &str) -> Option<Manifest>
 pub struct HostContext {
     pub platform: Platform,
     pub environment: Environment,
+    pub preferences: Preferences,
     pub features: Vec<String>,
     pub state: PublicState,
     pub display: DisplayInfo,
@@ -303,6 +304,17 @@ impl Manager {
         self.lifecycle.set_surroundings(state, &display);
         self.context.state = state;
         self.context.display = display;
+    }
+
+    /// The user's preferences changed (§11.2): later launches read them.
+    pub fn set_preferences(&mut self, preferences: Preferences) {
+        self.context.preferences = preferences;
+    }
+
+    /// The preferences plugins were last told.
+    #[must_use]
+    pub fn preferences(&self) -> &Preferences {
+        &self.context.preferences
     }
 
     /// The OS plugins run as changed (the simulator's choice, §16): later launches run as it.
@@ -707,6 +719,7 @@ impl Manager {
             host_version: self.installer.host_version().to_owned(),
             platform: context.platform,
             environment: context.environment,
+            preferences: context.preferences.clone(),
             features: context.features.clone(),
             generation: 0,
             storage: None,
