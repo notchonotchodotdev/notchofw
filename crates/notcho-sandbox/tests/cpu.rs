@@ -260,10 +260,14 @@ fn an_endless_promise_chain_is_interrupted() {
     );
     assert_eq!(call(&*plugin, "run"), Err(JobError::Interrupted));
     // QuickJS can't drop queued microtasks, so a chain that survives the interrupt runs on into
-    // the next job, which may be interrupted too: another strike. Either way, the job answers.
+    // the next job, which may be interrupted or, on a slow (instrumented) build, run out of memory
+    // first: another strike. Either way, the job answers.
     let next = call(&*plugin, "ping");
     assert!(
-        matches!(next, Ok(()) | Err(JobError::Interrupted)),
+        matches!(
+            next,
+            Ok(()) | Err(JobError::Interrupted | JobError::OutOfMemory)
+        ),
         "{next:?}"
     );
 }
