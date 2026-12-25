@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { DisplayInfo } from "../src/protocol.ts";
 import { render } from "../src/render.ts";
-import { FakeProcess, fakePorts } from "./fakes.ts";
+import { answerAll, FakeProcess, fakePorts } from "./fakes.ts";
 
 const project = "/work/plugin";
 const files = {
@@ -80,7 +80,37 @@ describe("time and system", () => {
     ]);
   });
 
-  it("changes the displays, and later input goes to the first", async () => {
+  it("sends input to the display the core put the notch on, whatever the list's order", async () => {
+    const builtIn: DisplayInfo = { ...external, id: "built-in", isBuiltin: true };
+    // As the core does by default: the notch goes on the built-in display, and its state frame says so.
+    const host = new FakeProcess((message, h) => {
+      if (message.type === "test.setDisplays")
+        h.write({ v: 1, type: "state.frame", payload: { seq: 1, state: { type: "idle" }, display: "built-in" } });
+      answerAll(message, h);
+    });
+    const r = await render(project, {}, fakePorts(files, host).ports);
+    for (const displays of [
+      [external, builtIn],
+      [builtIn, external],
+    ]) {
+      await r.setDisplays(displays);
+      await r.hover();
+      await r.setFullScreen(true);
+      await r.pressHotkey();
+    }
+    const events = sent(host).filter(({ type }) => type === "host.event");
+    expect(events).toEqual(
+      Array(2)
+        .fill([
+          { type: "host.event", payload: { type: "pointer", value: { display: "built-in", kind: { type: "enter" } } } },
+          system({ type: "fullScreenChanged", value: { display: "built-in", on: true } }),
+          { type: "host.event", payload: { type: "hotkey", value: { display: "built-in" } } },
+        ])
+        .flat(),
+    );
+  });
+
+  it("changes the displays, and until a state frame says where the notch is, input goes to the first", async () => {
     const host = new FakeProcess();
     const r = await render(project, {}, fakePorts(files, host).ports);
     await r.setDisplays([external]);

@@ -21,8 +21,8 @@ const expanded: Node = {
   ],
 } as Node;
 
-/** A host that renders `expanded` on load and moves to `state` on any notch input. */
-function host(state = { type: "expanding", value: { openedBy: "user", focused: true } }) {
+/** A host that renders `expanded` on load and moves to `state`, on `display`, on any notch input. */
+function host(state = { type: "expanding", value: { openedBy: "user", focused: true } }, display = "built-in") {
   return new FakeProcess((message, h) => {
     if (message.type === "dev.load")
       h.write({
@@ -43,7 +43,7 @@ function host(state = { type: "expanding", value: { openedBy: "user", focused: t
         payload: {
           seq: 2,
           state,
-          display: "built-in",
+          display,
           frame: { x: 0, y: 0, width: 1, height: 1 },
           animation: { type: "none" },
           visible: { compact: "dev.example.one", page: "dev.example.one" },
@@ -90,7 +90,7 @@ describe("queries and actions", () => {
   });
 
   it("hovers, collapses and presses the hotkey on the display it was given", async () => {
-    const h = host({ type: "peek" } as never);
+    const h = host({ type: "peek" } as never, "ext");
     const display = {
       id: "ext",
       bounds: { x: 0, y: 0, width: 100, height: 100 },

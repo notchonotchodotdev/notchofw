@@ -102,7 +102,7 @@ export interface Rendered {
   unlockScreen(): Promise<void>;
   /** A full-screen app shows on the notch's display, or stops showing. */
   setFullScreen(on: boolean): Promise<void>;
-  /** Replaces the displays; the notch and later input are on the first, and loaded plugins hear of it. */
+  /** Replaces the displays, and loaded plugins hear of it; the core picks the notch's display (spec §15.3), which input then goes to. */
   setDisplays(displays: DisplayInfo[]): Promise<void>;
   mockFetch(mock: FetchMock): Promise<void>;
   /** The clipboard's text: what the test set, or a plugin last copied; `null` when empty. */
@@ -174,11 +174,14 @@ export async function render(plugin: string | string[], options: RenderOptions =
   }
   const plugins = built.map(({ manifest }) => manifest.id);
   // The test host's own display is named "built-in" (spec §17).
-  let display = options.display?.id ?? "built-in";
+  let first = options.display?.id ?? "built-in";
+  // Input goes where the core put the notch, as its last state frame says; the first display until one does.
+  const display = () => connection.states.at(-1)?.display ?? first;
   const views = () => latest(connection.frames);
   const send = (event: HostEvent) => connection.request("host.event", event);
   const system = (value: Extract<HostEvent, { type: "system" }>["value"]) => send({ type: "system", value });
-  const pointer = (kind: Extract<HostEvent, { type: "pointer" }>["value"]["kind"]) => send({ type: "pointer", value: { display, kind } });
+  const pointer = (kind: Extract<HostEvent, { type: "pointer" }>["value"]["kind"]) =>
+    send({ type: "pointer", value: { display: display(), kind } });
   const state = () => connection.states.at(-1)?.state.type ?? "idle";
   // Before the first state frame the notch shows nobody's trees.
   const visible = () => connection.states.at(-1)?.visible ?? { compact: null, page: null };
@@ -216,7 +219,7 @@ export async function render(plugin: string | string[], options: RenderOptions =
       await pointer({ type: "exit" });
       await pointer({ type: "clickOutside" });
     },
-    pressHotkey: () => send({ type: "hotkey", value: { display } }),
+    pressHotkey: () => send({ type: "hotkey", value: { display: display() } }),
     async advanceTime(ms) {
       if (!Number.isSafeInteger(ms) || ms < 0) throw new Error(`advanceTime takes a whole number of ms, 0 or more, not ${ms}.`);
       await connection.request("test.advanceTime", { ms });
@@ -228,7 +231,7 @@ export async function render(plugin: string | string[], options: RenderOptions =
     wake: () => system({ type: "didWake" }),
     lockScreen: () => system({ type: "screenLocked" }),
     unlockScreen: () => system({ type: "screenUnlocked" }),
-    setFullScreen: (on) => system({ type: "fullScreenChanged", value: { display, on } }),
+    setFullScreen: (on) => system({ type: "fullScreenChanged", value: { display: display(), on } }),
     mockFetch: (mock) => connection.request("test.mockFetch", fetchMock(mock)),
     get clipboard() {
       return connection.clipboard;
@@ -246,7 +249,7 @@ export async function render(plugin: string | string[], options: RenderOptions =
     async setDisplays(displays) {
       await connection.request("test.setDisplays", { displays });
       // The host refuses an empty list, so there is a first.
-      display = (displays[0] as DisplayInfo).id;
+      first = (displays[0] as DisplayInfo).id;
     },
     unmount: async () => void (await connection.close()),
   };

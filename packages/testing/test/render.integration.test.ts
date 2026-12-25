@@ -95,6 +95,38 @@ it("advances virtual time through plugin timers and the notch's own", async () =
   await rendered.unmount();
 });
 
+it("sends input to the notch's display, wherever it is in the list", async () => {
+  const builtIn = {
+    id: "built-in",
+    bounds: { x: 0, y: 0, width: 1512, height: 982 },
+    scale: 2,
+    notch: { x: 662, y: 0, width: 188, height: 32 },
+    menuBarHeight: 37,
+    isBuiltin: true,
+  };
+  const ext = {
+    id: "ext",
+    bounds: { x: 1512, y: 0, width: 1920, height: 1080 },
+    scale: 1,
+    notch: null,
+    menuBarHeight: 24,
+    isBuiltin: false,
+  };
+  const rendered = await render(fixture("counter"));
+  for (const displays of [
+    [ext, builtIn],
+    [builtIn, ext],
+  ]) {
+    await rendered.setDisplays(displays);
+    await rendered.expand();
+    expect(rendered.state).toBe("expanding");
+    await rendered.collapse();
+    await rendered.advanceTime(1000);
+    expect(rendered.state).toBe("idle");
+  }
+  await rendered.unmount();
+});
+
 it("seeds the store and the clipboard, and sees what the plugin copies", async () => {
   const rendered = await render(fixture("notes"), { storage: { "dev.example.notes": { count: 40 } }, clipboard: "2" });
   await rendered.expand();
