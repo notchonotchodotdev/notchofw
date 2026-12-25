@@ -20,6 +20,15 @@ struct CorpusFixture: Decodable {
         let stack: Component.Stack?
         let box: Box?
         let rightToLeft: Bool?
+        /// Where a root `Overlay` places its children in a box larger than they need.
+        let place: Place?
+
+        /// `start`, `center` or `end`, as `StackPlan.Cross` names them.
+        struct Place: Decodable {
+            let horizontal: String
+            let vertical: String
+        }
+
         /// The root's width around content `content` wide when it is `offered` a width.
         let fits: [Fit]?
         /// A root stack's children's lengths along it, children `bases` long at their own size, when
@@ -151,6 +160,10 @@ private func structure(_ node: RenderNode) -> String {
             let lengths = plan.lengths(bases: share.bases, minimums: share.bases.map { _ in 0 }, available: share.available)
             #expect(lengths.children == share.lengths, "\(fixture.name)")
         }
+        if let place = fixture.expect.place {
+            #expect(
+                ["\(root.placement.horizontal)", "\(root.placement.vertical)"] == [place.horizontal, place.vertical], "\(fixture.name)")
+        }
         for fit in fixture.expect.fits ?? [] {
             #expect(root.layout.widthBounds.width(content: fit.content, offered: fit.offered) == fit.width, "\(fixture.name)")
         }
@@ -158,7 +171,7 @@ private func structure(_ node: RenderNode) -> String {
 }
 
 @Test func everyCorpusTreeParses() throws {
-    #expect(corpus.count == 27)
+    #expect(corpus.count == 28)
     for name in corpus.keys {
         _ = try node(name)
     }
@@ -205,9 +218,22 @@ func aStackPlacesItsChildrenByJustifyAndAlign(stack: Component.Stack, placement:
     #expect(StackPlan.placement(of: stack) == placement)
 }
 
-@Test func aNodeThatIsNotAStackSitsAtTheStart() throws {
+@Test func aNodeThatIsNotAStackOrAnOverlaySitsAtTheStart() throws {
     #expect(try node("list-with-dividers").placement == Placement(.start, .start))
-    #expect(try node("overlay-bottom-end").placement == Placement(.start, .start))
+}
+
+/// An `Overlay` places its children by its `align` in its whole box (spec §10.5), as the
+/// simulator's one-cell grid does, so a set size larger than they need keeps them there.
+@Test(arguments: [
+    (Component.Overlay.Align.topStart, Placement(.start, .start)), (.top, Placement(.center, .start)),
+    (.topEnd, Placement(.end, .start)), (.start, Placement(.start, .center)), (.center, Placement(.center, .center)),
+    (.end, Placement(.end, .center)), (.bottomStart, Placement(.start, .end)), (.bottom, Placement(.center, .end)),
+    (.bottomEnd, Placement(.end, .end)),
+])
+func anOverlayPlacesItsChildrenByItsAlign(align: Component.Overlay.Align, placement: Placement) {
+    let json = #"{"plugin":"p","revision":1,"slots":{"expanded":{"type":"Overlay","props":{"align":"\#(align.rawValue)"}}}}"#
+    let overlay = RenderFrame(json: json, icons: IconMap())?.slots[.expanded] ?? nil
+    #expect(overlay?.placement == placement)
 }
 
 /// Children are drawn by their identity, so a change of spacing, justify or grow keeps each one's

@@ -302,7 +302,11 @@
       ]
     },
     "expect": {
-      "structure": "Overlay(Image,Icon)"
+      "structure": "Overlay(Image,Icon)",
+      "place": {
+        "horizontal": "end",
+        "vertical": "end"
+      }
     }
   },
   {
@@ -1874,6 +1878,38 @@
           "lengths": [40, 80]
         }
       ]
+    }
+  },
+  {
+    "name": "overlay-sized",
+    "slot": "expanded",
+    "tree": {
+      "type": "Overlay",
+      "props": {
+        "width": 120,
+        "height": 60,
+        "background": "#2C2C2E",
+        "radius": 8
+      },
+      "children": [
+        {
+          "type": "Text",
+          "props": {
+            "value": "Centred"
+          }
+        }
+      ]
+    },
+    "expect": {
+      "structure": "Overlay(Text)",
+      "box": {
+        "width": 120,
+        "height": 60
+      },
+      "place": {
+        "horizontal": "center",
+        "vertical": "center"
+      }
     }
   }
 ]

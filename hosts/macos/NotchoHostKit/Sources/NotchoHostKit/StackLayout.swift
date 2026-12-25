@@ -128,11 +128,33 @@ public struct Placement: Sendable, Equatable {
     }
 }
 
+extension Placement {
+    /// Start and end follow the layout direction.
+    init(_ align: Component.Overlay.Align) {
+        switch align {
+        case .topStart: self.init(.start, .start)
+        case .top: self.init(.center, .start)
+        case .topEnd: self.init(.end, .start)
+        case .start: self.init(.start, .center)
+        case .center: self.init(.center, .center)
+        case .end: self.init(.end, .center)
+        case .bottomStart: self.init(.start, .end)
+        case .bottom: self.init(.center, .end)
+        case .bottomEnd: self.init(.end, .end)
+        }
+    }
+}
+
 extension RenderNode {
-    /// A stack's children by its `justify` and `align`; anything else at the top start, as CSS
-    /// puts a box's content.
+    /// A stack's children by its `justify` and `align`, an overlay's by its `align` (spec §10.5), as
+    /// the simulator's one-cell grid places them in its whole box; anything else at the top start,
+    /// as CSS puts a box's content.
     public var placement: Placement {
-        if case .stack(let stack) = component { StackPlan.placement(of: stack) } else { Placement(.start, .start) }
+        switch component {
+        case .stack(let stack): StackPlan.placement(of: stack)
+        case .overlay(let overlay): Placement(overlay.align)
+        default: Placement(.start, .start)
+        }
     }
 
     /// Its share of its stack's free space: 1 for a `Spacer`.

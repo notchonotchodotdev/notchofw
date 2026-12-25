@@ -79,6 +79,10 @@ describe("render corpus parity (§17)", () => {
     for (const { available, bases, lengths } of expected.shares ?? []) {
       expect(flexLengths(top, items, available, bases)).toEqual(lengths);
     }
+    if (expected.place) {
+      // The one-cell grid's item alignment: `start`, `center` or `end` across (justify) and down (align).
+      expect({ horizontal: style.justifyItems, vertical: style.alignItems }).toEqual(expected.place);
+    }
     // CSS's shrink-to-fit width around content of a width when offered one: `maxWidth` caps it, never grows it.
     for (const { content, offered, width } of expected.fits ?? []) {
       expect(Math.max(points(style.minWidth) ?? 0, Math.min(content, offered, points(style.maxWidth) ?? content))).toBe(width);

@@ -131,8 +131,8 @@ public struct NodeView: View {
     @ViewBuilder private var content: some View {
         switch node.component {
         case .stack(let stack): StackView(stack: stack, children: node.children)
-        case .overlay(let overlay):
-            ZStack(alignment: Alignment(overlay.align)) {
+        case .overlay:
+            ZStack(alignment: Alignment(node.placement)) {
                 ForEach(node.children) { NodeView(node: $0) }
             }
         case .spacer(let spacer): Spacer(minLength: spacer.minLength)
@@ -674,21 +674,6 @@ extension Alignment {
     /// Start is leading, so it follows the layout direction.
     fileprivate init(_ placement: Placement) {
         self.init(horizontal: placement.horizontal.horizontal, vertical: placement.vertical.vertical)
-    }
-
-    /// Leading and trailing follow the layout direction, as `start` and `end` do.
-    fileprivate init(_ align: Component.Overlay.Align) {
-        switch align {
-        case .topStart: self = .topLeading
-        case .top: self = .top
-        case .topEnd: self = .topTrailing
-        case .start: self = .leading
-        case .center: self = .center
-        case .end: self = .trailing
-        case .bottomStart: self = .bottomLeading
-        case .bottom: self = .bottom
-        case .bottomEnd: self = .bottomTrailing
-        }
     }
 }
 
