@@ -1497,6 +1497,73 @@ fn a_reload_runs_the_new_build_and_an_unload_takes_it_off_the_stage() {
     assert_eq!(rig.may_alert(DEV), None, "off the stage");
 }
 
+/// Whether `calls` open the panel for an alert.
+fn alerted(calls: &[HostCall]) -> bool {
+    states(calls).iter().any(|frame| {
+        frame.state
+            == NotchState::Expanding {
+                opened_by: OpenedBy::Alert,
+                focused: false,
+            }
+    })
+}
+
+#[test]
+fn an_alert_from_on_load_shows_once_the_first_frame_brings_the_page_and_again_after_a_reload() {
+    // The SDK runs `onLoad` before it sends its first frame, so the alert comes first.
+    let mut rig = rig(&[], &[]);
+    rig.side_load("a");
+    rig.driver
+        .grant(DEV, vec![Permission::NotchAlert], &*rig.timers)
+        .unwrap();
+    let calls = rig.call(DEV, 1, HostApi::NotchExpand, json!({ "duration": 1000 }));
+    assert!(!alerted(&calls), "no page yet: {calls:?}");
+    assert!(!replied(&rig, false), "waits for the first frame");
+    assert!(alerted(&rig.render(DEV, 1, BOTH())), "shown with its page");
+    assert!(replied(&rig, true));
+    rig.advance(Duration::from_secs(1));
+    rig.advance(SETTLE);
+
+    // A hot reload is a new build: its alert isn't held to the last build's 30 s.
+    let mut calls = rig.driver.reload(dev_code("b"), &*rig.timers).unwrap();
+    calls.extend(rig.pump());
+    rig.call(DEV, 2, HostApi::NotchExpand, json!({ "duration": 1000 }));
+    let calls = rig.render(DEV, 2, BOTH());
+    assert!(alerted(&calls), "{calls:?}");
+}
+
+#[test]
+fn an_alert_from_on_load_of_a_plugin_without_a_page_is_refused_at_its_first_frame() {
+    let mut rig = rig(&[], &[]);
+    rig.side_load("a");
+    rig.driver
+        .grant(DEV, vec![Permission::NotchAlert], &*rig.timers)
+        .unwrap();
+    rig.call(DEV, 1, HostApi::NotchExpand, json!({}));
+    rig.render(DEV, 1, json!({ "compactLeading": null }));
+    assert!(replied(&rig, false));
+}
+
+#[test]
+fn an_installed_plugin_s_restart_keeps_its_30_s_between_alerts() {
+    let mut rig = rig(&[(alerter(), true, &["notch.alert"])], &[]);
+    rig.render(B, 1, json!({ "expanded": null }));
+    assert!(alerted(&rig.call(
+        B,
+        1,
+        HostApi::NotchExpand,
+        json!({ "duration": 1000 })
+    )));
+    rig.advance(Duration::from_secs(5));
+    rig.from(B, 1, Outbound::Failed(JobError::OutOfMemory));
+    rig.advance(Duration::from_secs(5));
+    let generation = 2;
+    rig.render(B, generation, json!({ "expanded": null }));
+    let calls = rig.call(B, generation, HostApi::NotchExpand, json!({}));
+    assert!(!alerted(&calls), "{calls:?}");
+    assert!(replied(&rig, false), "the restarted copy was refused");
+}
+
 #[test]
 fn a_refused_side_load_changes_nothing() {
     let mut rig = rig(&[], &[]);

@@ -254,3 +254,38 @@ fn a_wrong_command_line_exits_2_and_says_why() {
     assert_eq!(output.status.code(), Some(2));
     assert!(String::from_utf8(output.stderr).unwrap().contains("--ui"));
 }
+
+/// Asks for an alert in `onLoad`, before its first frame, as the SDK does, and shows what it got.
+const ALERTS_ON_LOAD: &str = r#"export default { onLoad(host) {
+  const show = (value) => host.render({ revision: 2, slots: {
+    expanded: { type: "Text", props: { value: BUILD + String(value) } } } });
+  host.call("notch.expand", { duration: 1000 }).then(show);
+  host.render({ revision: 1, slots: { expanded: { type: "Text", props: { value: "page" } } } });
+} };"#;
+
+#[test]
+fn an_alert_from_on_load_shows_on_the_first_load_and_after_a_hot_reload() {
+    let mut running = run(&[]);
+    let port = running.line()["payload"]["port"].as_u64().unwrap();
+    let mut tab = open(port);
+    let manifest = json!({
+        "schemaVersion": 1, "id": "com.example.alert", "name": "Alert", "version": "1.0.0",
+        "category": "widget", "presentation": "on-demand", "engines": { "notcho": "^1.0.0" },
+        "permissions": ["notch.alert"],
+    });
+    for build in ["first", "reloaded"] {
+        let bundle = ALERTS_ON_LOAD.replace("BUILD", &format!("{build:?}"));
+        let payload = json!({ "manifest": manifest, "bundle": bundle });
+        let load = json!({ "v": 1, "id": build, "type": "dev.load", "payload": payload });
+        running.send(&load.to_string());
+        assert_eq!(running.line()["id"], build);
+        until(&mut tab, "render.frame", |frame| {
+            frame["slots"]["expanded"]["props"]["value"] == format!("{build}true")
+        });
+        // The alert's 1 s ends and the panel collapses, so the next one finds it closed.
+        until(&mut tab, "state.frame", |frame| {
+            frame["state"]["type"] == "idle"
+        });
+    }
+    assert_eq!(running.finish(), Some(0));
+}

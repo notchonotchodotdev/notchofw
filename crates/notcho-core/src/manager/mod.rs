@@ -196,6 +196,12 @@ impl Manager {
         self.manifests.get(plugin)
     }
 
+    /// Whether `plugin` runs side-loaded, in developer mode (§13.4).
+    #[must_use]
+    pub fn is_side_loaded(&self, plugin: &str) -> bool {
+        self.side_loaded.contains_key(plugin)
+    }
+
     pub fn registry(&self) -> &Registry {
         &self.registry
     }

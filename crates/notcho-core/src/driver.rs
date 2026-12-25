@@ -232,8 +232,12 @@ impl Driver {
     }
 
     /// Puts a plugin whose bundle loaded on the stage, before its `onLoad` can call `notch.*`.
-    /// Its page comes with its first frame.
+    /// Its page comes with its first frame. A side-loaded plugin loads only as a new build (it
+    /// isn't restarted after a crash), which starts afresh, so a hot reload may alert again.
     fn add(&mut self, id: String) {
+        if self.manager.is_side_loaded(&id) {
+            self.stage.forget(&id);
+        }
         let manifest = self
             .manager
             .manifest(&id)

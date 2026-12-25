@@ -500,6 +500,7 @@ fn an_alert_refused_at_once_resolves_false() {
         has_page: false,
         ..plugin(A, Category::Alert)
     });
+    rig.render(A, 1, compact("first frame"));
     let staged = rig.call(A, 1, HostApi::NotchExpand, json!({}));
     assert_eq!(answers(&staged, A), [(1, ok(json!(false)))], "no page");
 }

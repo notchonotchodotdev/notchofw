@@ -93,6 +93,8 @@ struct Entry {
     changes: VecDeque<Duration>,
     /// The [`Registry::activations`] stamp of the plugin's last activation; 0 if never.
     activated: u64,
+    /// Whether it rendered a frame since it loaded, or was added with its page.
+    rendered: bool,
 }
 
 impl Entry {
@@ -119,6 +121,7 @@ impl Registry {
     /// activated now.
     pub fn add(&mut self, plugin: Plugin) {
         let mut entry = Entry {
+            rendered: plugin.has_page,
             plugin,
             requested: false,
             pending: None,
@@ -132,11 +135,17 @@ impl Registry {
         self.plugins.insert(entry.plugin.id.clone(), entry);
     }
 
-    /// Gives a loaded plugin a page: it rendered its `expanded` slot.
-    pub(crate) fn add_page(&mut self, id: &str) {
+    /// A loaded plugin rendered a frame; one with its `expanded` slot gives it a page.
+    pub fn rendered(&mut self, id: &str, page: bool) {
         if let Some(entry) = self.plugins.get_mut(id) {
-            entry.plugin.has_page = true;
+            entry.rendered = true;
+            entry.plugin.has_page |= page;
         }
+    }
+
+    /// Whether plugin `id` rendered since it loaded, so whether it has a page is known.
+    pub(crate) fn has_rendered(&self, id: &str) -> bool {
+        self.plugins.get(id).is_some_and(|entry| entry.rendered)
     }
 
     /// The user granted or revoked `notch.alert` in Settings; a plugin not loaded reads its

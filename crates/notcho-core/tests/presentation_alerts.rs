@@ -124,16 +124,86 @@ fn an_unknown_plugin_is_refused() {
     );
 }
 
-#[test]
-fn a_plugin_without_a_page_is_refused() {
-    let registry = registry([Plugin {
+fn pageless(id: &str) -> Plugin {
+    Plugin {
         has_page: false,
-        ..alerter("a", Category::Alert)
-    }]);
+        ..alerter(id, Category::Alert)
+    }
+}
+
+#[test]
+fn a_plugin_whose_first_frame_had_no_page_is_refused() {
+    let mut registry = registry([pageless("a")]);
+    registry.rendered("a", false);
     let mut alerts = Alerts::default();
     assert_eq!(
         alerts.request(&registry, "a", None, secs(0)),
         Request::Refused(Refusal::NoPage)
+    );
+}
+
+#[test]
+fn an_alert_asked_before_the_first_frame_waits_for_it_then_shows() {
+    // `onLoad` runs before the SDK sends its first frame, which brings the page.
+    let mut registry = registry([pageless("a")]);
+    let mut alerts = Alerts::default();
+    assert_eq!(
+        alerts.request(&registry, "a", None, secs(0)),
+        queued(secs(0))
+    );
+    assert_eq!(
+        alerts.grant(&registry, idle(), secs(0)),
+        waiting(&[("a", Wait::FirstFrame)])
+    );
+    registry.rendered("a", true);
+    assert_eq!(
+        alerts.grant(&registry, idle(), secs(0)),
+        shown("a", DEFAULT)
+    );
+}
+
+#[test]
+fn an_alert_asked_before_a_first_frame_without_a_page_is_refused_then() {
+    let mut registry = registry([pageless("a")]);
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "a", None, secs(0));
+    registry.rendered("a", false);
+    assert_eq!(
+        alerts.grant(&registry, open(), secs(0)),
+        refused("a", Refusal::NoPage)
+    );
+}
+
+#[test]
+fn an_alert_waiting_for_its_first_frame_with_the_panel_open_waits_for_both() {
+    let registry = registry([pageless("a"), alerter("b", Category::Alert)]);
+    let mut alerts = Alerts::default();
+    alerts.request(&registry, "a", None, secs(0));
+    alerts.request(&registry, "b", None, secs(0));
+    assert_eq!(
+        alerts.grant(&registry, open(), secs(0)),
+        waiting(&[("b", Wait::NotchBusy), ("a", Wait::FirstFrame)])
+    );
+    assert_eq!(
+        alerts.grant(&registry, idle(), secs(0)).waiting,
+        [("a".into(), Wait::FirstFrame)]
+    );
+    assert_eq!(
+        alerts.grant(&registry, idle(), TTL),
+        refused("a", Refusal::Expired),
+        "the 60 s count while it waits"
+    );
+}
+
+#[test]
+fn a_page_rendered_later_still_counts() {
+    let mut registry = registry([pageless("a")]);
+    registry.rendered("a", false);
+    registry.rendered("a", true);
+    let mut alerts = Alerts::default();
+    assert_eq!(
+        alerts.request(&registry, "a", None, secs(0)),
+        queued(secs(0))
     );
 }
 

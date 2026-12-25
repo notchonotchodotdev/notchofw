@@ -144,9 +144,8 @@ impl Stage {
     /// frame has every slot the definition has, so one with `expanded` gives the plugin a page.
     pub fn rendered(&mut self, frame: RenderFrame, now: Duration, timers: &dyn Scheduler) {
         let plugin = frame.plugin.clone();
-        if frame.slots.contains_key(&Slot::Expanded) {
-            self.registry.add_page(&plugin);
-        }
+        let page = frame.slots.contains_key(&Slot::Expanded);
+        self.registry.rendered(&plugin, page);
         let due = self.frames.push(frame, now);
         let armed = self.armed(|d| matches!(d, Due::Send(p) if *p == plugin));
         if !armed {

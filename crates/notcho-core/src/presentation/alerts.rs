@@ -41,7 +41,7 @@ pub struct Grant {
 pub enum Refusal {
     /// The plugin isn't loaded, or unloaded while its alert waited.
     NotLoaded,
-    /// The plugin has no page to show.
+    /// The plugin's first frame had no page to show.
     NoPage,
     /// The plugin's last accepted alert came less than 30 s ago.
     TooSoon,
@@ -64,6 +64,9 @@ pub enum Wait {
     UserPointing,
     /// `by` has a higher priority, or showed in this tick.
     OutRanked { by: String },
+    /// The plugin hasn't sent its first frame, which says whether it has a page: it asked in
+    /// `onLoad`, which runs before the SDK sends it.
+    FirstFrame,
 }
 
 /// An alert's default and longest duration (§9.4).
@@ -119,7 +122,7 @@ impl Alerts {
             .last
             .get(id)
             .is_some_and(|&last| now.saturating_sub(last) < ALERT_INTERVAL);
-        let refusal = if !plugin.has_page {
+        let refusal = if registry.has_rendered(id) && !plugin.has_page {
             Refusal::NoPage
         } else if too_soon {
             Refusal::TooSoon
@@ -154,10 +157,34 @@ impl Alerts {
             .partition(|q| rank(&q.plugin).is_some());
         refused.extend(gone.into_iter().map(|q| (q.plugin, Refusal::NotLoaded)));
         let may_alert = |q: &Queued| registry.plugin(&q.plugin).is_some_and(|p| p.may_alert);
-        let (mut queue, revoked): (Vec<Queued>, Vec<Queued>) =
-            queue.into_iter().partition(may_alert);
+        let (queue, revoked): (Vec<Queued>, Vec<Queued>) = queue.into_iter().partition(may_alert);
         refused.extend(revoked.into_iter().map(|q| (q.plugin, Refusal::Revoked)));
+        let (queue, unframed): (Vec<Queued>, Vec<Queued>) = queue
+            .into_iter()
+            .partition(|q| registry.has_rendered(&q.plugin));
+        let has_page = |q: &Queued| registry.plugin(&q.plugin).is_some_and(|p| p.has_page);
+        let (mut queue, pageless): (Vec<Queued>, Vec<Queued>) =
+            queue.into_iter().partition(has_page);
+        refused.extend(pageless.into_iter().map(|q| (q.plugin, Refusal::NoPage)));
         queue.sort_by_key(|q| rank(&q.plugin));
+        let mut grant = self.weigh(registry, notch, queue, refused);
+        let first_frame = unframed
+            .iter()
+            .map(|q| (q.plugin.clone(), Wait::FirstFrame));
+        grant.waiting.extend(first_frame);
+        self.queue.extend(unframed);
+        grant
+    }
+
+    /// Picks the alert to show from `queue`, the alerts with a page in priority order, adding
+    /// those below the compact owner to `refused`, and keeps the rest queued.
+    fn weigh(
+        &mut self,
+        registry: &Registry,
+        notch: Notch,
+        mut queue: Vec<Queued>,
+        mut refused: Vec<(String, Refusal)>,
+    ) -> Grant {
         // A user pointing at the notch beats an alert (§9.4 rule 5), so it waits in the queue.
         let blocked = match notch.state {
             NotchState::Idle | NotchState::Peek if notch.pointer_inside => Some(Wait::UserPointing),
