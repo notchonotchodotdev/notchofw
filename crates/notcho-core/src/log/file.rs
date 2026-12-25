@@ -2,8 +2,11 @@
 //! `notcho.log`, moved aside to `notcho.1.log` … `notcho.<KEPT>.log` when the next line would
 //! take it past its size. A host writes it alongside the system log, so a folder that can't be
 //! written only loses the file: nothing panics and the system log still has every line. A file
-//! deleted or moved while it is open is noticed within a second and made again.
+//! deleted or moved while it is open is noticed within a second and made again. Each plugin may
+//! write [`PLUGIN_BUDGET`] a minute, so one that logs in a loop can't rotate the others' lines
+//! away; the core's lines are never dropped.
 
+use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -20,6 +23,12 @@ pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
 pub const KEPT: usize = 2;
 /// How often a write checks that `notcho.log` is still the open file, so a check costs nothing.
 const CHECK_EVERY: Duration = Duration::from_secs(1);
+/// The bytes of lines a plugin may write in a minute from its first; the rest are dropped and
+/// counted in one line when the minute ends. One plugin at its budget fills the three 1 MB files
+/// in 48 minutes, so they keep at least 10 minutes of everyone else's lines while the others
+/// write under (3 MB − 640 KB) / 10 ≈ 240 KB a minute together.
+pub const PLUGIN_BUDGET: u64 = 64 * 1024;
+const BUDGET_WINDOW: Duration = Duration::from_secs(60);
 
 pub struct FileLogger {
     folder: PathBuf,
@@ -34,6 +43,15 @@ struct State {
     file: Option<(File, u64)>,
     /// When `file` was last checked to still be `notcho.log`, on the monotonic clock.
     checked: Duration,
+    /// Each plugin that wrote this minute, by id.
+    budgets: HashMap<String, Budget>,
+}
+
+struct Budget {
+    /// When the plugin's minute started, on the monotonic clock.
+    start: Duration,
+    used: u64,
+    dropped: u64,
 }
 
 impl FileLogger {
@@ -54,6 +72,7 @@ impl FileLogger {
         let state = Mutex::new(State {
             file: open(&folder),
             checked: clock.monotonic(),
+            budgets: HashMap::new(),
         });
         Self {
             folder,
@@ -101,10 +120,48 @@ impl Logger for FileLogger {
         if r.level < self.min {
             return;
         }
-        let line = line(self.clock.wall(), r);
+        let wall = self.clock.wall();
+        let line = line(wall, r);
         let len = line.len() as u64;
         let now = self.clock.monotonic();
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let ended: Vec<_> = state
+            .budgets
+            .extract_if(|_, budget| now >= budget.start + BUDGET_WINDOW)
+            .filter(|(_, budget)| budget.dropped > 0)
+            .collect();
+        for (plugin, budget) in ended {
+            let summary = Record {
+                level: Level::Warn,
+                plugin: Some(&plugin),
+                message: &format!(
+                    "wrote {} lines too many to the log; dropped",
+                    budget.dropped
+                ),
+                fields: &[],
+            };
+            self.write(&mut state, now, &self::line(wall, &summary));
+        }
+        if let Some(plugin) = r.plugin {
+            let budget = state.budgets.entry(plugin.to_owned()).or_insert(Budget {
+                start: now,
+                used: 0,
+                dropped: 0,
+            });
+            if budget.used + len > PLUGIN_BUDGET {
+                budget.dropped += 1;
+                return;
+            }
+            budget.used += len;
+        }
+        self.write(&mut state, now, &line);
+    }
+}
+
+impl FileLogger {
+    /// Appends `line`, first making the file again if it went and rotating it if it is full.
+    fn write(&self, state: &mut State, now: Duration, line: &str) {
+        let len = line.len() as u64;
         if now >= state.checked + CHECK_EVERY {
             state.checked = now;
             let path = path(&self.folder, 0);

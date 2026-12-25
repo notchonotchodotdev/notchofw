@@ -7,7 +7,7 @@ use std::thread;
 use std::time::{Duration, UNIX_EPOCH};
 
 use notcho_core::clock::VirtualClock;
-use notcho_core::log::{FileLogger, KEPT, Level, Logger, MAX_FILE_BYTES, Record};
+use notcho_core::log::{FileLogger, KEPT, Level, Logger, MAX_FILE_BYTES, PLUGIN_BUDGET, Record};
 use notcho_core::sandbox::MAX_TEXT;
 
 fn clock(secs: u64) -> Arc<VirtualClock> {
@@ -169,6 +169,8 @@ fn a_line_longer_than_the_limit_still_goes_in_a_file_of_its_own() {
     let logger = FileLogger::with_max_bytes(dir.path(), Level::Debug, clock(0), 10);
     log(&logger, Level::Info, None, "first");
     log(&logger, Level::Info, None, "second");
+    // An empty file is never rotated, so no empty `notcho.2.log`.
+    assert_eq!(files(dir.path()), ["notcho.1.log", "notcho.log"]);
     assert!(read(&dir.path().join("notcho.1.log")).ends_with("first\n"));
     assert!(read(&dir.path().join("notcho.log")).ends_with("second\n"));
 }
@@ -176,6 +178,126 @@ fn a_line_longer_than_the_limit_still_goes_in_a_file_of_its_own() {
 #[test]
 fn the_default_limit_is_a_megabyte() {
     assert_eq!(MAX_FILE_BYTES, 1024 * 1024);
+}
+
+#[test]
+fn a_plugin_may_write_64_kb_a_minute() {
+    assert_eq!(PLUGIN_BUDGET, 64 * 1024);
+}
+
+/// A 1,000-byte message from plugin `a` makes a 1,034-byte line: 63 fit in its budget.
+const KB_LINE: usize = 1034;
+const KB_LINES_KEPT: usize = PLUGIN_BUDGET as usize / KB_LINE;
+
+fn kb(logger: &FileLogger, n: usize) {
+    for _ in 0..n {
+        log(logger, Level::Info, Some("a"), &"x".repeat(1000));
+    }
+}
+
+fn lines_of(text: &str, source: &str) -> usize {
+    text.lines()
+        .filter(|l| l[31..].starts_with(&format!("{source} ")))
+        .count()
+}
+
+#[test]
+fn a_chatty_plugin_is_cut_off_at_its_budget_and_told_once_the_minute_ends() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = clock(0);
+    let logger = FileLogger::new(dir.path(), Level::Debug, clock.clone());
+    kb(&logger, 200);
+    let text = read(&dir.path().join("notcho.log"));
+    assert_eq!(KB_LINES_KEPT, 63);
+    assert_eq!(text.len(), KB_LINES_KEPT * KB_LINE);
+    clock.advance(Duration::from_secs(60));
+    log(&logger, Level::Info, None, "next");
+    let text = read(&dir.path().join("notcho.log"));
+    let tail: Vec<&str> = text.lines().skip(KB_LINES_KEPT).collect();
+    assert_eq!(
+        tail,
+        [
+            "1970-01-01T00:01:00.000Z WARN  a wrote 137 lines too many to the log; dropped",
+            "1970-01-01T00:01:00.000Z INFO  core next",
+        ]
+    );
+}
+
+#[test]
+fn lines_that_fill_the_budget_exactly_are_all_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let logger = FileLogger::new(dir.path(), Level::Debug, clock(0));
+    // 1,024-byte lines: 64 make the budget.
+    for _ in 0..65 {
+        log(&logger, Level::Info, Some("a"), &"x".repeat(990));
+    }
+    assert_eq!(
+        read(&dir.path().join("notcho.log")).len() as u64,
+        PLUGIN_BUDGET
+    );
+}
+
+#[test]
+fn the_core_and_other_plugins_keep_every_line_while_one_is_cut_off() {
+    let dir = tempfile::tempdir().unwrap();
+    let logger = FileLogger::new(dir.path(), Level::Debug, clock(0));
+    for n in 0..200 {
+        kb(&logger, 1);
+        log(&logger, Level::Info, None, &format!("core {n}"));
+        log(&logger, Level::Info, Some("b"), &format!("b {n}"));
+    }
+    let text = read(&dir.path().join("notcho.log"));
+    assert_eq!(lines_of(&text, "a"), KB_LINES_KEPT);
+    assert_eq!(lines_of(&text, "core"), 200);
+    assert_eq!(lines_of(&text, "b"), 200);
+}
+
+#[test]
+fn the_budget_comes_back_a_minute_after_the_plugins_first_line() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = clock(0);
+    let logger = FileLogger::new(dir.path(), Level::Debug, clock.clone());
+    kb(&logger, KB_LINES_KEPT);
+    clock.advance(Duration::from_millis(59_999));
+    kb(&logger, 1);
+    clock.advance(Duration::from_millis(1));
+    kb(&logger, KB_LINES_KEPT + 1);
+    let text = read(&dir.path().join("notcho.log"));
+    // The second minute's drop is told when that minute ends.
+    assert_eq!(lines_of(&text, "a"), 2 * KB_LINES_KEPT + 1);
+    assert_eq!(
+        text.lines().nth(KB_LINES_KEPT).unwrap(),
+        "1970-01-01T00:01:00.000Z WARN  a wrote 1 lines too many to the log; dropped"
+    );
+}
+
+#[test]
+fn a_minute_without_drops_writes_no_summary() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = clock(0);
+    let logger = FileLogger::new(dir.path(), Level::Debug, clock.clone());
+    log(&logger, Level::Info, Some("a"), "one");
+    clock.advance(Duration::from_secs(60));
+    log(&logger, Level::Info, Some("a"), "two");
+    let text = read(&dir.path().join("notcho.log"));
+    assert_eq!(text.lines().count(), 2);
+}
+
+#[test]
+fn however_much_is_dropped_the_summary_is_one_short_line_a_minute() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = clock(0);
+    let logger = FileLogger::new(dir.path(), Level::Debug, clock.clone());
+    kb(&logger, KB_LINES_KEPT + 100_000);
+    clock.advance(Duration::from_secs(60));
+    log(&logger, Level::Info, None, "next");
+    log(&logger, Level::Info, None, "and next");
+    let text = read(&dir.path().join("notcho.log"));
+    let summaries: Vec<&str> = text.lines().filter(|l| l.contains("too many")).collect();
+    assert_eq!(
+        summaries,
+        ["1970-01-01T00:01:00.000Z WARN  a wrote 100000 lines too many to the log; dropped"]
+    );
 }
 
 #[test]
