@@ -261,6 +261,92 @@ fn the_directory_adapter_passes_the_asset_contract() {
     asset_contract(&DirPluginFiles::new(root(&dir)));
 }
 
+/// Ids that aren't one portable folder name, on any OS: each could name a path outside the
+/// plugins folder somewhere (spec §13.5).
+const BAD_IDS: [&str; 10] = [
+    "..",
+    "../com.example.evil",
+    "com.example.a/../../b",
+    "com.example/focus",
+    "/etc/passwd",
+    "C:\\Windows",
+    "\\\\server\\share",
+    "..\\com.example.evil",
+    "",
+    "com.example\0.focus",
+];
+
+/// Asset paths that leave the plugin's folder or aren't portable, on any OS.
+const BAD_PATHS: [&str; 9] = [
+    "../../../../../secret.png",
+    "assets/../../../../../../secret.png",
+    "/etc/passwd",
+    "C:\\secret.png",
+    "\\\\server\\share\\secret.png",
+    "assets\\..\\..\\secret.png",
+    "assets//icon.png",
+    "",
+    "assets/icon\0.png",
+];
+
+fn refused<T: std::fmt::Debug>(result: io::Result<T>, what: &str) {
+    let error = result.unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::InvalidInput, "{what}");
+    assert!(
+        error.to_string().contains("plugin's folder"),
+        "{what}: {error}"
+    );
+}
+
+/// The port itself refuses an id or asset path that isn't one safe name inside the plugin's
+/// folder, whatever its caller checked, and leaves everything as it was.
+fn refusal_contract(files: &dyn PluginFiles) {
+    files.replace(ID, &package("1.0.0")).unwrap();
+    for id in BAD_IDS {
+        refused(files.replace(id, &package("1.0.0")), id);
+        refused(files.remove(id), id);
+        refused(files.code(id), id);
+        refused(files.manifest(id), id);
+        refused(files.asset(id, "assets/icon.png"), id);
+        let store = files.store(id);
+        assert!(store.load().is_err(), "{id}");
+        assert!(store.flush(&Entries::new()).is_err(), "{id}");
+    }
+    for path in BAD_PATHS {
+        refused(files.asset(ID, path), path);
+        let mut bad = package("2.0.0");
+        bad.assets.insert(path.into(), b"\x89PNG".to_vec());
+        refused(files.replace(ID, &bad), path);
+    }
+    assert_eq!(listed(files), [ID]);
+    assert_eq!(files.code(ID).unwrap(), Some(code_of(&package("1.0.0"))));
+}
+
+#[test]
+fn the_fake_refuses_ids_and_paths_that_leave_the_plugin_folder() {
+    refusal_contract(&MemoryPluginFiles::default());
+}
+
+#[test]
+fn the_directory_adapter_refuses_ids_and_paths_that_leave_the_plugin_folder() {
+    let dir = TempDir::new().unwrap();
+    let root = root(&dir);
+    fs::create_dir_all(&root).unwrap();
+    fs::write(dir.path().join("secret.png"), b"secret").unwrap();
+    refusal_contract(&DirPluginFiles::new(&root));
+    assert_eq!(
+        names(dir.path()),
+        ["Application Support", "secret.png"],
+        "nothing written outside the root"
+    );
+    assert_eq!(names(&root), [ID]);
+    assert_eq!(
+        fs::read(dir.path().join("secret.png")).unwrap(),
+        b"secret",
+        "nothing outside touched"
+    );
+}
+
 #[test]
 fn the_fake_passes_the_list_contract() {
     list_contract(&MemoryPluginFiles::default());

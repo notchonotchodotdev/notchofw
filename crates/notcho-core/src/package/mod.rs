@@ -286,7 +286,7 @@ fn check(entry: &Entry) -> Result<(), PackageError> {
 /// Whether `path` is relative, stays inside the package, and is portable: no `.`, `..` or empty
 /// segments, no `\` (a separator on Windows), `:` (a drive or a stream) or control characters,
 /// and no segment Windows can't create.
-fn is_safe(path: &str) -> bool {
+pub(crate) fn is_safe(path: &str) -> bool {
     !path
         .chars()
         .any(|c| c == '\\' || c == ':' || c.is_control())

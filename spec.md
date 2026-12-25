@@ -868,7 +868,7 @@ The simulator's devserver follows the same rules: loopback only, a token in the 
 ### 13.5 Host app
 
 - App Sandbox with only these entitlements: `network.client`, `network.server` (developer mode), and user-selected read-only files (install). Hardened runtime. Developer ID signed and notarized.
-- Plugin code and storage live in the app container, one directory per plugin. Its name comes from the validated id, so it can't contain a path traversal.
+- Plugin code and storage live in the app container, one directory per plugin. Its name comes from the validated id, so it can't contain a path traversal. The `PluginFiles` port checks again itself: it refuses an id that isn't one portable folder name and an asset path that would leave the plugin's folder (`..`, empty segments, an absolute or drive path, `\`, `:` or control characters such as NUL), whatever its caller checked.
 - A plugin's code is in `<id>/code/<n>/`, where `current` in `<id>/code/` names `<n>`. Installing writes the next numbered folder and then replaces `current` atomically, so a crash leaves the old version or the new one; leftovers are removed by the next install. Storage lives beside `code/`, in `<id>/storage.json`, and is kept across updates. Uninstalling renames `<id>/` to `.removed/<id>/` in one step and then deletes that, so a crash leaves the plugin or nothing; a leftover is cleared by the next uninstall of that id.
 
 ---

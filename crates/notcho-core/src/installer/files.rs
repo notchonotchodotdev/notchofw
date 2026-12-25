@@ -10,8 +10,8 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use crate::atomic::{Writer, replace, sibling};
-use crate::kv::{FileKvStore, KvStore, MemoryKvStore};
-use crate::package::Package;
+use crate::kv::{Entries, FileKvStore, KvError, KvStore, MemoryKvStore};
+use crate::package::{Package, is_safe};
 
 /// The marker file naming the folder that holds the installed version.
 const CURRENT: &str = "current";
@@ -28,9 +28,12 @@ pub struct Code {
     pub source_map: Option<String>,
 }
 
+/// Every method refuses, with [`io::ErrorKind::InvalidInput`], an `id` that isn't one portable
+/// folder name or an asset path that would leave the plugin's folder, whatever its caller checked
+/// (spec §13.5); [`PluginFiles::store`] gives a store whose every call fails so.
 pub trait PluginFiles: Send + Sync {
     /// Makes `package` plugin `id`'s code, in place of any version installed before: all of it
-    /// or, on error, none of it. `id` comes from a validated manifest, so it is a safe file name.
+    /// or, on error, none of it.
     fn replace(&self, id: &str, package: &Package) -> io::Result<()>;
     /// Deletes plugin `id`'s code and storage: all of it or, on error, none of it. A plugin that
     /// isn't there is removed already.
@@ -99,6 +102,63 @@ impl DirPluginFiles {
     }
 }
 
+/// `id` if it is one portable folder name, so it can't name a path outside the plugins folder.
+fn checked_id(id: &str) -> io::Result<&str> {
+    checked("plugin id", id, !id.contains('/'))
+}
+
+/// `path` if it stays inside the plugin's folder and is portable.
+fn checked_path(path: &str) -> io::Result<&str> {
+    checked("asset path", path, true)
+}
+
+fn checked<'a>(what: &str, text: &'a str, single: bool) -> io::Result<&'a str> {
+    if single && is_safe(text) {
+        return Ok(text);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!(
+            "{what} `{}` would leave the plugin's folder or isn't portable",
+            text.escape_debug()
+        ),
+    ))
+}
+
+/// Refuses `package` for plugin `id` unless every name it writes stays in the plugin's folder.
+fn check(id: &str, package: &Package) -> io::Result<()> {
+    checked_id(id)?;
+    package
+        .assets
+        .keys()
+        .try_for_each(|path| checked_path(path).map(drop))
+}
+
+/// The store of a refused id: every call fails with why.
+#[derive(Debug)]
+struct Refused(String);
+
+impl Refused {
+    fn error(&self) -> KvError {
+        KvError::Io(io::Error::new(io::ErrorKind::InvalidInput, self.0.clone()))
+    }
+}
+
+impl KvStore for Refused {
+    fn load(&self) -> Result<Entries, KvError> {
+        Err(self.error())
+    }
+
+    fn flush(&self, _: &Entries) -> Result<(), KvError> {
+        Err(self.error())
+    }
+}
+
+/// Plugin `id`'s store from `make`, or one that refuses every call if `id` is refused.
+fn store_or_refused(id: &str, make: impl FnOnce(&str) -> Arc<dyn KvStore>) -> Arc<dyn KvStore> {
+    checked_id(id).map_or_else(|e| Arc::new(Refused(e.to_string())), make)
+}
+
 /// `Ok(None)` when the path doesn't exist; every other error passes through.
 fn unless_missing<T>(result: io::Result<T>) -> io::Result<Option<T>> {
     match result {
@@ -109,6 +169,7 @@ fn unless_missing<T>(result: io::Result<T>) -> io::Result<Option<T>> {
 
 impl PluginFiles for DirPluginFiles {
     fn replace(&self, id: &str, package: &Package) -> io::Result<()> {
+        check(id, package)?;
         let code = self.root.join(id).join("code");
         fs::create_dir_all(&code)?;
         let current = unless_missing(fs::read_to_string(code.join(CURRENT)))?
@@ -145,7 +206,7 @@ impl PluginFiles for DirPluginFiles {
     }
 
     fn remove(&self, id: &str) -> io::Result<()> {
-        let folder = self.root.join(id);
+        let folder = self.root.join(checked_id(id)?);
         if unless_missing(fs::symlink_metadata(&folder))?.is_none() {
             return Ok(());
         }
@@ -176,7 +237,7 @@ impl PluginFiles for DirPluginFiles {
     }
 
     fn code(&self, id: &str) -> io::Result<Option<Code>> {
-        let Some(dir) = committed(&self.root.join(id)) else {
+        let Some(dir) = committed(&self.root.join(checked_id(id)?)) else {
             return Ok(None);
         };
         Ok(Some(Code {
@@ -187,20 +248,23 @@ impl PluginFiles for DirPluginFiles {
     }
 
     fn manifest(&self, id: &str) -> io::Result<Option<String>> {
-        committed(&self.root.join(id))
+        committed(&self.root.join(checked_id(id)?))
             .map(|dir| fs::read_to_string(dir.join("notcho.json")))
             .transpose()
     }
 
     fn asset(&self, id: &str, path: &str) -> io::Result<Option<Vec<u8>>> {
-        let Some(dir) = committed(&self.root.join(id)) else {
+        let path = checked_path(path)?;
+        let Some(dir) = committed(&self.root.join(checked_id(id)?)) else {
             return Ok(None);
         };
         unless_missing(fs::read(dir.join(path)))
     }
 
     fn store(&self, id: &str) -> Arc<dyn KvStore> {
-        Arc::new(FileKvStore::new(self.root.join(id).join(STORAGE)))
+        store_or_refused(id, |id| {
+            Arc::new(FileKvStore::new(self.root.join(id).join(STORAGE)))
+        })
     }
 }
 
@@ -251,6 +315,7 @@ impl PluginFiles for MemoryPluginFiles {
         if self.full.load(Ordering::Relaxed) {
             return Err(io::Error::new(io::ErrorKind::StorageFull, "disk full"));
         }
+        check(id, package)?;
         self.plugins().insert(id.to_owned(), package.clone());
         Ok(())
     }
@@ -259,6 +324,7 @@ impl PluginFiles for MemoryPluginFiles {
         if self.locked.load(Ordering::Relaxed) {
             return Err(io::Error::new(io::ErrorKind::PermissionDenied, "locked"));
         }
+        checked_id(id)?;
         self.plugins().remove(id);
         lock(&self.stores).remove(id);
         Ok(())
@@ -269,7 +335,7 @@ impl PluginFiles for MemoryPluginFiles {
     }
 
     fn code(&self, id: &str) -> io::Result<Option<Code>> {
-        Ok(self.get(id).map(|package| Code {
+        Ok(self.get(checked_id(id)?).map(|package| Code {
             manifest: package.manifest,
             bundle: package.code,
             source_map: package.source_map,
@@ -277,13 +343,16 @@ impl PluginFiles for MemoryPluginFiles {
     }
 
     fn asset(&self, id: &str, path: &str) -> io::Result<Option<Vec<u8>>> {
+        let path = checked_path(path)?;
         Ok(self
-            .get(id)
+            .get(checked_id(id)?)
             .and_then(|mut package| package.assets.remove(path)))
     }
 
     fn store(&self, id: &str) -> Arc<dyn KvStore> {
-        lock(&self.stores).entry(id.to_owned()).or_default().clone()
+        store_or_refused(id, |id| {
+            lock(&self.stores).entry(id.to_owned()).or_default().clone()
+        })
     }
 }
 

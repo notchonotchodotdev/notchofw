@@ -575,7 +575,12 @@ fn an_asset_over_4096_pixels_a_side_is_not_sent() {
 fn a_name_the_core_refuses_is_never_read() {
     let mut rig = Rig::new(Arc::new(InlineDecoder));
     let refused = ["index.js", "assets/cover.txt", "assets/con.png", "assets"];
-    let files: Vec<_> = refused.iter().map(|name| (*name, png(1, 1))).collect();
+    // `assets/con.png` isn't installed: the files port itself refuses to write it.
+    let files: Vec<_> = refused
+        .iter()
+        .filter(|name| **name != "assets/con.png")
+        .map(|name| (*name, png(1, 1)))
+        .collect();
     install(&*rig.files, &files);
     for name in refused {
         rig.render(json!({ "expanded": image(name) }));
