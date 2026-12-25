@@ -128,6 +128,8 @@ expect(shown(rendered).phase).toBe("Short break");
 
 A render a timer sets off arrives in a 0 ms timer, which the sandbox clamps to 4 ms, so the example advances 4 ms more before it looks.
 
+Your plugin's CPU allowance also earns back on this clock: about a second of the plugin's CPU time with no `advanceTime` (a loop of some 180,000 presses) gets its jobs refused, as an error saying it used more than its share of CPU time. A test that long lets time pass now and then, say `advanceTime(2000)` every 10,000 events.
+
 ## Start from a known world
 
 `render`'s second argument sets up what the plugin finds when it loads:
