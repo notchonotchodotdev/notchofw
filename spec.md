@@ -57,15 +57,17 @@ The cost: plugins cannot draw arbitrary graphics. They compose the component set
 
 ### Out of scope for 1.0.0 (planned)
 
-| Item                                                                                                                                                                                                                                                                                              | Target      |
-| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
-| Windows host (floating island; Rust on `windows-rs` with DirectComposition and Direct2D, linking the core directly, [ADR 0025](docs/adr/0025-windows-host-in-rust-on-windows-rs.md))                                                                                                              | 1.1         |
-| Linux host (floating island; Rust on gtk4-rs, linking the core directly: Wayland layer-shell where the compositor has it (KDE, wlroots), an X11 override-redirect window elsewhere, GNOME through Xwayland, [ADR 0026](docs/adr/0026-linux-host-on-gtk4-with-layer-shell-and-an-x11-fallback.md)) | 1.2         |
-| Auto-update of the host app                                                                                                                                                                                                                                                                       | 1.1         |
-| Plugin signing and a plugin directory                                                                                                                                                                                                                                                             | 1.x         |
-| Media (now playing) permission                                                                                                                                                                                                                                                                    | 1.x         |
-| `Canvas` component, `Intl` in the sandbox                                                                                                                                                                                                                                                         | 1.x         |
-| Marketplace, accounts, sync, AI features, plugin-to-plugin communication, native plugin code                                                                                                                                                                                                      | Not planned |
+| Item                                                                                                                                                                                                                                                                                                                                | Target      |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
+| Windows host (floating island; Rust on `windows-rs` with DirectComposition and Direct2D, linking the core directly, [ADR 0025](docs/adr/0025-windows-host-in-rust-on-windows-rs.md))                                                                                                                                                | 1.1         |
+| Linux host (floating island; Rust on gtk4-rs, linking the core directly: Wayland layer-shell where the compositor has it (KDE, wlroots), an X11 override-redirect window elsewhere, GNOME through Xwayland, [ADR 0026](docs/adr/0026-linux-host-on-gtk4-with-layer-shell-and-an-x11-fallback.md))                                   | 1.2         |
+| Auto-update of the host app                                                                                                                                                                                                                                                                                                         | 1.1         |
+| Plugin signing and a plugin directory                                                                                                                                                                                                                                                                                               | 1.x         |
+| Media (now playing) permission                                                                                                                                                                                                                                                                                                      | 1.x         |
+| `Canvas` component, `Intl` in the sandbox                                                                                                                                                                                                                                                                                           | 1.x         |
+| Standalone notch apps: `notcho build --app` makes the developer's own signed app around one plugin; notcho apps share the notch through a hosting handoff ([ADR 0030](docs/adr/0030-standalone-apps-share-one-notch-through-a-hosting-handoff.md)). The manifest's `app` section (§12.2) ships in 1.0 so they need no schema change | M23         |
+| Marketplace selling plugins and standalone apps                                                                                                                                                                                                                                                                                     | Later       |
+| Accounts, sync, AI features, plugin-to-plugin communication, native plugin code                                                                                                                                                                                                                                                     | Not planned |
 
 Adding the Windows and Linux hosts must not change the plugin API, the protocol, or the package format (§21).
 
@@ -218,6 +220,10 @@ Plugin authors need only Bun. Contributors to this repository need Bun, Node LTS
 2. Plugins never reach a host. Every call goes through the core.
 3. Hosts never decide state. They report input and draw what the core says.
 4. The simulator and the test harness use the real core and the real sandbox.
+
+### 5.4 Hosts and guests (planned, M23)
+
+Every notcho app, notcho.app and each standalone app (§15.8), embeds the full runtime. One of them is the **host** of the user's session and draws the notch; the others are **guests** that hand their plugin to the host over a per-user channel and draw no notch. The host runs a guest's plugin as one more plugin, so §9.3 arbitrates between all of them. notcho.app hosts when it runs; otherwise the app with the newest runtime, then the first started. When the host quits or crashes, the others elect a new one ([ADR 0030](docs/adr/0030-standalone-apps-share-one-notch-through-a-hosting-handoff.md)).
 
 ---
 
@@ -844,6 +850,8 @@ Validation runs in `notcho validate`, `notcho pack`, and in the host at install.
 
 ### 12.3 Install, update, uninstall
 
+A plugin a guest app hands over (§5.4, planned for M23) isn't installed: the host checks it as an install (package, manifest, `engines.notcho`, `build.abi`, and its developer signature unless Developer Mode is on), runs it while the guest is connected, and keeps its grants and storage in the guest's container, which the guest sends with it; quitting or deleting the app removes it ([ADR 0030](docs/adr/0030-standalone-apps-share-one-notch-through-a-hosting-handoff.md)).
+
 - **Install:** validate → show name, author and every requested permission → the user grants or denies each one → copy into the app container. A plugin the app bundles asks the same way (§15.6).
   - The `PermissionRequest` carries the plugin's id, name, author, version and permissions, and for an update the version it replaces (with whether that is a downgrade) and the permissions to pre-select.
   - Validation covers the package (§12.1), the manifest (§12.2), `engines.notcho` against the host's version and `build.abi` against the host's bridge ABI (a package without `build` was not built by `notcho build` and is refused).
@@ -923,7 +931,7 @@ The simulator's devserver follows the same rules: loopback only, a token in the 
 
 ### 13.5 Host app
 
-- App Sandbox with only these entitlements: `network.client` (plugins' `fetch`), `network.server` (the developer connection's listener on `127.0.0.1`, §13.4), and user-selected read-only files (install: a package chosen in the Open panel, dropped on the menu bar item or opened from Finder, which the core then reads by its path). They are in `hosts/macos/NotchoHost/notcho.entitlements`. Everything else the app writes is in its container: the plugins, settings and `developer.json` in Application Support, the log file in Logs; the bundled Focus is read from the app. Hardened runtime (QuickJS interprets, so no JIT entitlement). Developer ID signed and notarized.
+- App Sandbox with only these entitlements: `network.client` (plugins' `fetch`), `network.server` (the developer connection's listener on `127.0.0.1`, §13.4), and user-selected read-only files (install: a package chosen in the Open panel, dropped on the menu bar item or opened from Finder, which the core then reads by its path). They are in `hosts/macos/NotchoHost/notcho.entitlements`. Everything else the app writes is in its container: the plugins, settings and `developer.json` in Application Support, the log file in Logs; the bundled Focus is read from the app. Hardened runtime (QuickJS interprets, so no JIT entitlement). Developer ID signed and notarized. Planned for M23: one more file exception, `home-relative-path.read-write` for `/Library/Application Support/dev.notchonotcho.handoff/`, the folder every notcho app shares for the hosting handoff (§15.8).
 - Plugin code and storage live in the app container, one directory per plugin. Its name comes from the validated id, so it can't contain a path traversal. The `PluginFiles` port checks again itself: it refuses an id that isn't a valid manifest id (§12.2: lowercase, so it can't name another plugin's folder on a case-insensitive disk, and no empty segment, so it can't name the adapter's `.removed` trash or a hidden folder) and an asset path that would leave the plugin's folder (`..`, empty segments, an absolute or drive path, `\`, `:` or control characters such as NUL), whatever its caller checked.
 - A plugin's code is in `<id>/code/<n>/`, where `current` in `<id>/code/` names `<n>`. Installing writes the next numbered folder and then replaces `current` atomically, so a crash leaves the old version or the new one; leftovers are removed by the next install. Storage lives beside `code/`, in `<id>/storage.json`, and is kept across updates. Uninstalling renames `<id>/` to `.removed/<id>/` in one step and then deletes that, so a crash leaves the plugin or nothing; a leftover is cleared by the next uninstall of that id.
 
@@ -1083,6 +1091,18 @@ dev.load          { manifest, bundle, sourceMap?, assets? }   manifest is the no
 ### 15.7 Requirements
 
 macOS 14 or later, Apple silicon and Intel (universal binary).
+
+### 15.8 Standalone apps and the hosting handoff (planned, M23)
+
+Per [ADR 0030](docs/adr/0030-standalone-apps-share-one-notch-through-a-hosting-handoff.md):
+
+- **Single-app mode.** `notcho build --app` makes the developer's own app from the same host: one bundled plugin and a config, its `app` name, bundle id, icon, version and copyright (§12.2) in its Info.plist, menu bar item, Settings and About; no plugin manager, Install Plugin…, bundled Focus or developer connection. Its notch settings, grants and storage are in its own container.
+- **Election.** Every notcho app shares `~/Library/Application Support/dev.notchonotcho.handoff/` (the real home folder). The host holds an exclusive `flock` on `host.lock` there, which the kernel drops when it exits or crashes, and writes `host.json` (`port`, a random `token`, runtime version, ABI, bundle id, pid; mode 0600). notcho.app hosts when it runs (a standalone app launches it, hidden, when it is installed and waits up to 3 s); otherwise the newest runtime hosts, then the first started. An app that outranks the host asks it to yield.
+- **Channel.** A WebSocket on `127.0.0.1`, protocol v1 envelopes (§14.2) with `hello`, the token in it: `handoff.register` (package bytes, grants, storage, the app's name, icon and bundle id), `handoff.unregister`, `handoff.storage`, `handoff.grants`, `handoff.yield`, `handoff.notice`. App groups can't span teams, so neither XPC nor a Unix domain socket in a group container can join apps of different developers.
+- **Trust.** Only token holders connect, and only signed packages are hosted (NOT-471); unsigned ones only in Developer Mode. A plugin id the host already runs from another source is refused.
+- **Guests** keep their menu bar item (settings, about, Quit) and show the host's refusals as their own notices. notcho.app lists a guest's plugin as "from <app name>"; it can be disabled there, not uninstalled. Grants are changed in the guest's settings. OS permissions (notifications) are the host app's.
+- **Version skew.** A plugin the host's version or ABI can't run makes the host yield to the guest when the guest's runtime is newer; a different major version can't share, and the guest says so.
+- **Updates.** Each app updates itself from a Sparkle 2 appcast with EdDSA signatures; a re-registered guest is a plugin update for the host.
 
 ---
 

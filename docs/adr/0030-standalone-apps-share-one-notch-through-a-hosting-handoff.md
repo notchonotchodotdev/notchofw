@@ -1,0 +1,97 @@
+# 0030. Standalone apps share one notch through a hosting handoff
+
+- **Status:** Accepted
+- **Date:** 2026-12-25
+- **Ticket:** NOT-460 (T-2301)
+
+## Context
+
+notcho runs plugins in a shared host, `notcho.app`, the way Raycast runs extensions. Developers also want to ship a plugin as their own signed app (`notcho build --app`, milestone M23, the way Tauri or Expo ship an app), and later sell either kind in a marketplace. A Mac has one notch. Two apps that each drew their own panel over it would cover each other and fight over hover, clicks and the hotkey. The presentation manager (§9) only arbitrates between plugins inside one core.
+
+Constraints:
+
+- Every notcho app is sandboxed (§13.5, NOT-149) and signed by a different developer team. Apple's [App Groups](https://developer.apple.com/documentation/bundleresources/entitlements/com.apple.security.application-groups) are the sanctioned way for sandboxed apps to talk (Mach/XPC names prefixed by the group, Unix domain sockets inside the group container), but ["different developer teams can't use the same app group"](https://developer.apple.com/documentation/xcode/accessing-app-group-containers). An app group can't join notcho.app and a developer's app.
+- Outside a group, a sandboxed app reaches another team's Mach service only with the `mach-lookup.global-name` temporary exception, which names each service exactly, and registers one only with `mach-register.global-name` ([App Sandbox Temporary Exception Entitlements](https://developer.apple.com/library/archive/documentation/Miscellaneous/Reference/EntitlementKeyReference/Chapters/AppSandboxTemporaryExceptionEntitlements.html)). Apple's developer technical support says the App Sandbox requires a listening Unix domain socket to be in an app group container ([Access Unix Socket from App Sandbox](https://developer.apple.com/forums/thread/788364)).
+- What the sandbox already allows notcho: `network.client` and `network.server` (the developer connection listens on `127.0.0.1`, §13.4), and file access granted by a `files.home-relative-path` temporary exception (the same reference page).
+- Package signing is designed in parallel (NOT-471, T-2401: developer Ed25519 keys, a signature file in the package, trust on first install). This ADR relies on it for "only signed apps hand over" and doesn't decide its format.
+- Within 1.x the plugin API, manifest schema v1, protocol v1 and bridge ABI 1 change only additively (§21), so a newer 1.x core runs every 1.x plugin.
+
+## Decision
+
+### One runtime, one host
+
+We will build every notcho app, notcho.app and each standalone app alike, from the same host with the full runtime (core, sandbox, macOS host). At any moment one of them is the **host** for the user's session: it draws the notch and runs plugins. The others are **guests**: they hand their plugin to the host and draw no notch. Inside the host, a guest's plugin is one more plugin, so §9.3's priority decides who owns the compact slots, as between any installed plugins.
+
+Who hosts, in this order:
+
+1. notcho.app, when it runs, unless it can't run a guest's plugin (Version skew, below). A standalone app that starts while notcho.app is installed but not running launches it (hidden, without activating it) and waits up to 3 s for it to host; then it hosts itself.
+2. Otherwise the app with the newest runtime (the notcho version it was built with) among those running, so every plugin's `engines.notcho` and `build.abi` fit (§21).
+3. On a tie, the app that started first.
+
+A newly started app that outranks the host asks it to **yield**: the old host unloads its guests' plugins (`onUnload`, §12.3), stops drawing, and becomes a guest of the new one; its guests reconnect to the new host. When the host quits or crashes, the remaining apps elect a new host by the same order. While no host has a guest's plugin (during an election, at most a few seconds), that plugin isn't shown.
+
+### Discovery and election on macOS
+
+- A folder shared by every notcho app: `~/Library/Application Support/dev.notchonotcho.handoff/` (the real home folder, from `getpwuid`, not the container's). Each app's entitlements add a `com.apple.security.temporary-exception.files.home-relative-path.read-write` exception for `/Library/Application Support/dev.notchonotcho.handoff/` and nothing else. `notcho build --app` writes it (NOT-465); notcho.app gets it too (§13.5).
+- Election is an exclusive `flock` on `host.lock` in that folder. The kernel drops the lock when its owner exits or crashes, so a dead host never blocks a new one, and of two apps starting at once exactly one gets it.
+- The host listens on a WebSocket at `127.0.0.1` on a free port and writes `host.json` (`{ port, token, runtime, abi, bundleId, pid }`, mode 0600, written atomically) next to the lock. `token` is 32 random bytes, new on every start. A guest reads `host.json`, connects, and sends the token in its `hello`; a connection without it is closed.
+- The channel speaks protocol v1's `Envelope` (§14.2) with `hello` version negotiation, so it reuses the protocol crate, its validation and its fakes. Messages (NOT-464 defines the payloads): `handoff.register` (the guest's `.notchoplugin` bytes, its grants, its storage and its app's name, icon and bundle id), `handoff.unregister`, `handoff.storage` (host → guest, each committed storage write), `handoff.grants` (guest → host, a grant changed in the guest's settings), `handoff.yield` and `handoff.notice` (host → guest: a refusal or an error, which the guest shows as its own notice).
+- A guest that loses its connection (EOF, the host crashed) tries for the lock, then reconnects to whoever won.
+
+The transport is loopback rather than XPC or a Unix domain socket because both of those need an app group across processes of different teams, and the host isn't a fixed party: XPC's exceptions name exact service names, but any standalone app may become the host. Loopback is already allowed by the entitlements notcho has, and works the same on every OS's sandbox.
+
+### Trust
+
+- Only a token holder connects: the token sits in a folder that other sandboxed apps can't read unless their entitlements name it. A process outside the sandbox running as the same user can read it, but such a process can already change the user's files and apps; the sandbox (§13.2) doesn't defend against it.
+- Only signed packages are hosted: the host checks the registered package as an install (§12.3: package, manifest, `engines.notcho`, `build.abi`) and checks its developer signature (NOT-471). An unsigned or ad hoc package (`notcho dev`, a local `notcho build --app` without `--sign`) is hosted only while the host's Developer Mode is on, as a developer connection's side-load is (§13.4); otherwise the guest is told why (`handoff.notice`) and shows its plugin nowhere.
+- A guest's plugin id must not be one the host already runs from another source (an installed plugin, or another guest); the second is refused with a notice naming the first, so a guest can't replace a plugin the user installed.
+- The host never writes into a guest's container, and a guest never reads the host's: everything crosses the channel.
+
+### Version skew
+
+- The host checks a guest's plugin as it checks any install. A plugin whose `engines.notcho` or `build.abi` the host doesn't satisfy is refused with the reason, unless the guest's own runtime outranks the host (rule 2), in which case the guest asks the host to yield. notcho.app yields only to a guest whose plugin it can't run, so an old notcho.app never hides a newer app's plugin.
+- A guest whose runtime has a different major version than the host's (2.x and 1.x) can't share: neither yields, the guest shows a notice that it needs a notcho of its major version, and its plugin isn't shown.
+- The channel's own version is negotiated by `hello` (§14.2), like every v1 envelope.
+
+### Single-app branding
+
+- A standalone app runs in single-app mode (NOT-462): the bundle carries one plugin and a config written by `notcho build --app`; there is no plugin manager, no Install Plugin…, no bundled Focus and no developer connection unless the app is a development build.
+- Its menu bar item, Settings and About use its `app` name and icon (§12.2). As a guest it keeps its menu bar item (its settings, about and Quit), so the user can still find and quit the app they installed; it draws no notch. As a host it draws the notch for everyone.
+- notcho.app lists a guest's plugin in Settings → Plugins with "from <app name>" and the app's icon. It can be disabled there but not uninstalled; deleting the app removes it. When a standalone app hosts, its menu bar item adds the other apps' plugins as toggles, and its Settings → Plugins lists them, so the user can always reorder priority (§9.3).
+
+### Permissions
+
+- notcho permissions (§13.1) are granted per providing app: the guest asks for them in its own prompt, with its name and icon, the first time it runs, and keeps the grants in its own container. It sends them with `handoff.register` and each change with `handoff.grants`. The host enforces them as sent; the host's Settings show them read-only with "change in <app name>".
+- OS permissions belong to the process that uses them. A hosted plugin's notifications, network requests and clipboard use come from the host app, so macOS shows the host's name for them. The user's notification setting for each app therefore matters, and the docs say so.
+- A guest's priority position is the host's: the host's `priorityOrder` setting (§15.6) names the guest's plugin id like any other.
+
+### Storage
+
+- The providing app owns its plugin's storage: `storage.json` stays in the guest's container. The guest sends it with `handoff.register`; the host keeps it in memory behind a `KvStore` adapter (§3.2) and sends every committed write back with `handoff.storage`; the guest writes it atomically. A host crash loses at most writes the guest hadn't yet received, as a crash of an app that hosts itself loses the write in flight.
+- A standalone app keeps its data in its own container under its own bundle id. Nothing is shared with notcho.app's plugin folders; the same plugin id installed in notcho.app and inside a standalone app are two plugins, and the second to register is refused (Trust).
+
+### Updates
+
+- Each app updates itself. notcho.app's update (planned for 1.1, §2) and a standalone app's (NOT-467) use a Sparkle 2 appcast with EdDSA signatures; a standalone app's feed URL and public key will be an additive field of the manifest's `app` section, written into its Info.plist by `notcho build --app`. Sparkle 2 supports sandboxed apps through its installer services.
+- An updated guest relaunches and registers again; the host treats that as a plugin update (§12.3: reload, storage kept). An updated host relaunches; the remaining apps elect a host, and the updated one takes over again if it outranks the winner.
+
+### Windows and Linux (NOT-470)
+
+The same roles and order, with each OS's own channel: on Windows a named pipe per user session (`\\.\pipe\notcho-handoff-<SID>`, with a DACL for that user) whose first creator is the host (`FILE_FLAG_FIRST_PIPE_INSTANCE`), the client's Authenticode signature checked through its process id; on Linux a well-known name on the session bus (`dev.notchonotcho.Host`), owned with `DBUS_NAME_FLAG_ALLOW_REPLACEMENT` so notcho.app can take it with `DBUS_NAME_FLAG_REPLACE_EXISTING`; a Flatpak build adds `--own-name`/`--talk-name` for it.
+
+## Alternatives considered
+
+- **Each standalone app draws its own notch.** Two panels over one notch fight over the pointer and the hotkey, and the user can't order them; §9.3's arbitration needs one core.
+- **Standalone apps require notcho.app.** That isn't a standalone app: users who never installed notcho would see nothing.
+- **XPC with a launch agent.** A shared agent would have to be installed by one team and looked up by others with an exact-name `mach-lookup` exception; the host changes between apps of different teams, and a guest can't register a name another team's app can find without a matching exception in that app.
+- **A Unix domain socket in the shared folder.** It would give peer identity (`LOCAL_PEERTOKEN`, then the code signature), but Apple's guidance puts a sandboxed listening socket in an app group container, which teams can't share. NOT-464 may try it under the file exception; if it works, it replaces the loopback socket without changing the roles, the order or the messages.
+- **Copy the guest's package into the host's plugin folder** (an install). Uninstall would then not follow deleting the app, grants and storage would split from the app that asked for them, and the guest would need write access to the host's container.
+- **notcho.app always hosts, launched at login by every standalone app's login item.** Without notcho.app installed there is still no host; the launch-if-installed rule above covers the case where it is.
+
+## Consequences
+
+- Spec §2 (planned M23 work), §5 (roles), §12 (the `app` section, guest plugins), §13.5 (the shared folder's exception) and §15 (single-app mode, handoff) describe this, marked as planned for M23 where not built.
+- The manifest gains the optional `app` section before the 1.0 freeze (NOT-461), so standalone builds need no schema v2.
+- NOT-462 builds single-app mode, NOT-464 the handoff (election, channel, yield, the edge cases: two apps starting at once, a host older than a guest, a host crash), NOT-465 the entitlements, NOT-467 the update feed, NOT-470 the Windows and Linux channels.
+- The host's entitlements grow by one file exception. Mac App Store review generally refuses temporary exceptions, so a standalone app sold there couldn't hand over; Developer ID distribution is the supported path.
+- Plugins can't tell whether they run hosted or standalone: `environment` stays `"app"` (ADR 0027), and nothing in the plugin API changes.
