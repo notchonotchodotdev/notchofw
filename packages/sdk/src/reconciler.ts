@@ -15,6 +15,7 @@ export interface Updates {
 export interface Instance {
   readonly type: Element["type"];
   readonly root: Updates;
+  readonly parent: Instance | undefined;
   readonly hooks: { kind: string; value: unknown }[];
   /** Effects this render queued; they run after its children's. */
   readonly pending: (() => void)[];
@@ -23,6 +24,41 @@ export interface Instance {
   children: Map<string, Instance>;
   mounted: boolean;
   rendered: boolean;
+  /** What it last rendered: the element, a component's output and the nodes, kept for a render to reuse (`memo`). */
+  last?: { element: Element; output: Child; nodes: Node[] };
+  /** Its own state changed since it last rendered. */
+  dirty: boolean;
+  /** A descendant's state changed since it last rendered. */
+  dirtyBelow: boolean;
+  /** A host node's handlers, given their ids again when its node is kept. */
+  handlers: unknown[];
+}
+
+/** Marks `instance` as needing a render for its own state, and its ancestors as holding one. */
+export function markDirty(instance: Instance): void {
+  instance.dirty = true;
+  for (let above = instance.parent; above !== undefined && !above.dirtyBelow; above = above.parent) above.dirtyBelow = true;
+}
+
+/** How each `memo` component compares its props. */
+const memos = new WeakMap<FunctionComponent<never>, (before: never, after: never) => boolean>();
+
+/** Whether `a` and `b` have the same keys with the same values (`Object.is`). */
+const shallowEqual = (a: Readonly<Record<string, unknown>>, b: Readonly<Record<string, unknown>>) => {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && Object.is(a[key], b[key]));
+};
+
+/**
+ * `component`, rendered again only when its props change (`areEqual`, by default each prop by `Object.is`), its own
+ * state changes or a context value above it changes; otherwise it keeps its last nodes (§11.8). Its children render
+ * again only if their own state changed.
+ */
+export function memo<P extends object>(component: (props: P) => Child, areEqual?: (before: P, after: P) => boolean): (props: P) => Child {
+  const memoized = (props: P) => component(props);
+  Object.defineProperty(memoized, "name", { value: component.name });
+  memos.set(memoized as FunctionComponent<never>, (areEqual ?? shallowEqual) as (before: never, after: never) => boolean);
+  return memoized;
 }
 
 type Leaf = Element | string | number;
@@ -103,7 +139,7 @@ export class Root {
         if (!this.#rendering) onUpdate();
       },
     };
-    this.#instance = mount(component, updates);
+    this.#instance = mount(component, updates, undefined);
   }
 
   /** The slot's tree now: one root node, or null for an empty slot. Runs effects, and re-renders while they set state. */
@@ -114,7 +150,7 @@ export class Root {
       for (let updates = 0; ; updates++) {
         this.#dirty = false;
         effects.length = 0;
-        const nodes = renderElement(this.#instance, jsx(this.#component, {}), this.#ids);
+        const nodes = renderElement(this.#instance, jsx(this.#component, {}), this.#ids, "render");
         if (nodes.length > 1) throw new Error(`A slot renders one root element, but got ${nodes.length}. Wrap them in a <Stack>.`);
         for (const effect of effects) effect();
         if (!this.#dirty) return nodes[0] ?? null;
@@ -138,16 +174,26 @@ export class Root {
   }
 }
 
-const mount = (type: Element["type"], root: Updates): Instance => ({
+const mount = (type: Element["type"], root: Updates, parent: Instance | undefined): Instance => ({
   type,
   root,
+  parent,
   hooks: [],
   pending: [],
   disposers: [],
   children: new Map(),
   mounted: true,
   rendered: false,
+  dirty: false,
+  dirtyBelow: false,
+  handlers: [],
 });
+
+/** Gives the handlers of `instance`'s kept subtree their ids again, so the slot's tree still holds them (§11.8). */
+function keep(instance: Instance, ids: HandlerIds): void {
+  for (const handler of instance.handlers) ids(handler);
+  for (const child of instance.children.values()) keep(child, ids);
+}
 
 function unmount(instance: Instance): void {
   instance.mounted = false;
@@ -162,7 +208,7 @@ function flatten(child: Child, at = ""): [string, Leaf][] {
 }
 
 /** Renders `child` as the children of `parent`, matching them to its previous children by key, else position. */
-function reconcile(parent: Instance, child: Child, where: string, ids: HandlerIds): Node[] {
+function reconcile(parent: Instance, child: Child, where: string, ids: HandlerIds, mode: Mode): Node[] {
   const next = new Map<string, Instance>();
   const nodes: Node[] = [];
   // A loop, not flatMap: each level of the tree costs stack, and the sandbox's holds about 500 frames (§13.2).
@@ -174,9 +220,9 @@ function reconcile(parent: Instance, child: Child, where: string, ids: HandlerId
       let id = leaf.key === undefined ? `#${at}` : `.${leaf.key}`;
       if (next.has(id)) id = `#${at}`; // a duplicate key (which the core reports, §10.2) falls back to the position
       const old = parent.children.get(id);
-      const instance = old?.type === leaf.type ? old : mount(leaf.type, parent.root);
+      const instance = old?.type === leaf.type ? old : mount(leaf.type, parent.root, parent);
       next.set(id, instance);
-      nodes.push(...renderElement(instance, leaf, ids));
+      nodes.push(...renderElement(instance, leaf, ids, mode));
     }
   } catch (error) {
     // The old children stay; the ones mounted for this failed pass would be out of reach of unmount, leaking their subscriptions.
@@ -188,56 +234,95 @@ function reconcile(parent: Instance, child: Child, where: string, ids: HandlerId
   return nodes;
 }
 
-function renderElement(instance: Instance, element: Element, ids: HandlerIds): Node[] {
-  if (typeof element.type === "string") return [hostNode(instance, element.type, element, ids)];
+/**
+ * How a render treats elements it rendered before: `render` keeps only a `memo` component whose props are equal;
+ * `kept`, under a kept component re-rendering its last output for a descendant's state, also keeps any element that is
+ * the same object as last time; `force`, under a context value that changed, keeps none, so each consumer reads it.
+ */
+type Mode = "render" | "kept" | "force";
+
+/**
+ * Renders `element` into `instance`. One kept (see `Mode`) with no state change of its own keeps its nodes, or with a
+ * descendant's state changed renders its last output again instead of calling its component.
+ */
+function renderElement(instance: Instance, element: Element, ids: HandlerIds, mode: Mode): Node[] {
+  const { last } = instance;
+  const areEqual = memos.get(element.type as FunctionComponent<never>);
+  const equal =
+    last?.element === element
+      ? mode === "kept" || areEqual !== undefined
+      : areEqual !== undefined && last !== undefined && areEqual(last.element.props as never, element.props as never);
+  const same = equal && mode !== "force" && !instance.dirty && last !== undefined;
+  if (same && !instance.dirtyBelow) {
+    keep(instance, ids);
+    return last.nodes;
+  }
+  const below: Mode = same ? "kept" : mode === "force" ? "force" : "render";
+  let nodes: Node[];
+  if (typeof element.type === "string") nodes = [hostNode(instance, element.type, element, ids, below)];
+  else {
+    const output = same ? last.output : renderComponent(instance, element);
+    const values = providing.get(element.type);
+    // A provider whose value changed renders everything under it, so each consumer reads the new value.
+    const changed = values !== undefined && last !== undefined && !Object.is(last.element.props.value, element.props.value);
+    values?.push(element.props.value);
+    try {
+      nodes = reconcile(instance, output, element.type.name || "component", ids, changed ? "force" : below);
+    } catch (error) {
+      // Rendering a child failed: this component is the next one out on the path.
+      passed(error, element.type);
+      throw error;
+    } finally {
+      values?.pop();
+    }
+    instance.root.effects.push(...instance.pending.splice(0));
+    instance.last = { element, output, nodes };
+  }
+  instance.dirty = instance.dirtyBelow = false;
+  return nodes;
+}
+
+/** Calls `element`'s component with its props in `instance`, checking its hooks. */
+function renderComponent(instance: Instance, element: Element): Child {
   const render = element.type as (props: unknown) => Child;
   current = { instance, cursor: 0 };
   instance.pending.length = 0; // effects a failed render queued; this render queues them again
-  let output: Child;
   try {
-    output = render(element.props);
+    const output = render(element.props);
     if (instance.rendered && current.cursor < instance.hooks.length) {
       throw new Error(`${subject(instance)} called fewer hooks than in its last render. ${HOOK_RULE}`);
     }
+    instance.rendered = true;
+    return output;
   } catch (error) {
     passed(error, element.type);
     throw error;
   } finally {
     current = undefined; // components never render inside one another: children render after their parent returns
   }
-  instance.rendered = true;
-  const values = providing.get(element.type);
-  values?.push(element.props.value);
-  let nodes: Node[];
-  try {
-    nodes = reconcile(instance, output, render.name || "component", ids);
-  } catch (error) {
-    // Rendering a child failed: this component is the next one out on the path.
-    passed(error, element.type);
-    throw error;
-  } finally {
-    values?.pop();
-  }
-  instance.root.effects.push(...instance.pending.splice(0));
-  return nodes;
 }
 
-function hostNode(instance: Instance, type: ComponentType, element: Element, ids: HandlerIds): Node {
+function hostNode(instance: Instance, type: ComponentType, element: Element, ids: HandlerIds, mode: Mode): Node {
   const { children, ...rest } = element.props;
   const props: Record<string, unknown> = {};
   const handlers: Record<string, HandlerId> = {};
+  instance.handlers = [];
   for (const [name, value] of Object.entries(rest)) {
-    if (typeof value === "function") handlers[name] = ids(value);
-    else if (value !== undefined) props[name] = value;
+    if (typeof value === "function") {
+      handlers[name] = ids(value);
+      instance.handlers.push(value);
+    } else if (value !== undefined) props[name] = value;
   }
-  const kids = type === "Text" ? textChild(children as Child, props) : reconcile(instance, children as Child, type, ids);
-  return {
+  const kids = type === "Text" ? textChild(children as Child, props) : reconcile(instance, children as Child, type, ids, mode);
+  const node = {
     type,
     props,
     ...(element.key !== undefined && { key: element.key }),
     ...(Object.keys(handlers).length > 0 && { handlers }),
     ...(kids.length > 0 && { children: kids }),
   } as Node;
+  instance.last = { element, output: undefined, nodes: [node] };
+  return node;
 }
 
 /** Text's string children become its `value`; it has no child nodes. */

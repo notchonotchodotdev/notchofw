@@ -1,7 +1,7 @@
 // The runtime-parity plugin (T-714): bundled with the SDK, it runs in QuickJS and in Node, driven by steps.json, and
 // both must send the same frames and calls. It touches each part of the runtime: load info, the first frame, events,
-// stores, batching, timers, host calls (resolved and rejected), notch state, format helpers, context, useReducer and a
-// deep tree.
+// stores, batching, timers, host calls (resolved and rejected), notch state, format helpers, context, useReducer, memo
+// and a deep tree.
 import {
   Button,
   type Child,
@@ -9,6 +9,7 @@ import {
   createContext,
   definePlugin,
   format,
+  memo,
   PermissionDeniedError,
   Stack,
   store,
@@ -50,6 +51,16 @@ function Labelled(): Child {
   return <Text>{useContext(Label)}</Text>;
 }
 
+/** A consumer that renders again only when the provider's value changes. */
+const MemoLabelled = memo(Labelled);
+
+let memoRenders = 0;
+/** A memo component with no props: it renders once per mount, however often its parent does. */
+const Rendered = memo(function Rendered(): Child {
+  memoRenders++;
+  return <Text>{`memo renders ${memoRenders}`}</Text>;
+});
+
 /** A reducer state given to its children through a provider, next to a consumer with no provider above it. */
 function Tally(): Child {
   const [n, add] = useReducer(
@@ -64,6 +75,10 @@ function Tally(): Child {
         <Labelled />
       </Label.Provider>
       <Labelled />
+      <Label.Provider value={`tally ${n}`}>
+        <MemoLabelled />
+      </Label.Provider>
+      <Rendered />
     </Stack>
   );
 }

@@ -1,4 +1,4 @@
-import { hookSlot } from "./reconciler.ts";
+import { hookSlot, markDirty } from "./reconciler.ts";
 
 /** A dependency list: the hook reruns when any item changes (`Object.is`) or the length changes; no list means every render. */
 export type Deps = readonly unknown[];
@@ -36,6 +36,7 @@ function reducerHook<S, A>(kind: string, reducer: (state: S, action: A) => S, in
         const value = slot.reducer(slot.value, action);
         if (Object.is(value, slot.value)) return;
         slot.value = value;
+        markDirty(instance);
         instance.root.update();
       },
     };

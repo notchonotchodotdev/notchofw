@@ -31,6 +31,7 @@ it("exports the components, Fragment, hooks, stores, host APIs, errors and defin
       "persistedStore",
       "store",
       "createContext",
+      "memo",
       "useCallback",
       "useContext",
       "useEffect",

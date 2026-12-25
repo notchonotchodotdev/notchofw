@@ -1,4 +1,4 @@
-import { hookSlot } from "./reconciler.ts";
+import { hookSlot, markDirty } from "./reconciler.ts";
 
 /** State shared outside components, e.g. between slots (§11.4). */
 export interface Store<T> {
@@ -72,7 +72,14 @@ export function createStore<T>(load: () => T, save: (value: T) => void): Store<T
 /** The store's value, re-rendering the component whenever it changes. */
 export function useStore<T>(source: Store<T>): T {
   const state = hookSlot("useStore", (instance) => {
-    const slot = { source: undefined as Store<T> | undefined, update: () => instance.root.update(), unsubscribe: () => {} };
+    const slot = {
+      source: undefined as Store<T> | undefined,
+      update: () => {
+        markDirty(instance);
+        instance.root.update();
+      },
+      unsubscribe: () => {},
+    };
     instance.disposers.push(() => slot.unsubscribe());
     return slot;
   });

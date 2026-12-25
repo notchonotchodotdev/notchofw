@@ -139,6 +139,27 @@ export function Seconds() {
 }
 ```
 
+### Skipping renders with `memo`
+
+A state change renders its component and everything that component renders. `memo(Component, areEqual?)` returns a component that skips that render when its props are unchanged (each prop by `Object.is`, or your `areEqual(before, after)` returning `true`), keeping the nodes it drew last time. It still renders when its own state or a store it reads changes, and when a context value above it changes; a component inside it whose state changed renders on its own. Effects of a skipped component don't run. Like React's `memo`, it pays off for a large list whose rows rarely change: pass rows stable props (`useCallback` for handlers), since a new function or object each render counts as a change.
+
+```tsx
+import { memo, Stack, Text, useState } from "@notcho/sdk";
+
+const Row = memo(({ label }: { label: string }) => <Text value={label} />);
+
+export function Rows({ items }: { items: string[] }) {
+  const [picked, setPicked] = useState(0);
+  return (
+    <Stack>
+      {items.map((item, i) => (
+        <Row key={item} label={i === picked ? `> ${item}` : item} />
+      ))}
+    </Stack>
+  );
+}
+```
+
 ### Context and reducers
 
 `createContext(defaultValue)` makes a `Context<T>`. Its `Provider` gives a `value` to every `useContext(context)` below it; the nearest provider wins, and with none above, `useContext` returns `defaultValue`. When the provider's value changes, its consumers render with the new one. Each slot has its own root, so a provider in `expanded` does not reach `compact`; share state across slots with a store.

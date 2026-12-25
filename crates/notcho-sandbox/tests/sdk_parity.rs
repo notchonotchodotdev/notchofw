@@ -239,6 +239,24 @@ fn the_sdk_runs_in_quickjs_as_it_does_under_node() {
     };
     assert_eq!(tally(frames[3]), (json!("tally 10"), json!("no provider")));
     assert_eq!(tally(frames[4]), (json!("tally 15"), json!("no provider")));
+    // memo: a consumer renders again when its provider's value changes, a component with no props
+    // once per mount however often its parent renders.
+    let memoized = |frame: &Json| {
+        let labels = &expanded(frame)["children"][6]["children"];
+        (
+            labels[3]["props"]["value"].clone(),
+            labels[4]["props"]["value"].clone(),
+        )
+    };
+    assert_eq!(
+        memoized(frames[3]),
+        (json!("tally 10"), json!("memo renders 1"))
+    );
+    assert_eq!(
+        memoized(frames[8]),
+        (json!("tally 15"), json!("memo renders 1"))
+    );
+    assert_eq!(memoized(frames[9]).1, json!("memo renders 2"));
     assert_eq!(
         status(frames[7]),
         "dev.notcho.parity macos app macOS true 1.0.0 haptics true; clicks 1; a 1 b 1; ticked true; copied PermissionDeniedError true; compact"
