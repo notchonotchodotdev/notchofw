@@ -23,3 +23,13 @@ export function findProject(start: string, ports: Ports): string | undefined {
     if (dirname(dir) === dir) return undefined;
   }
 }
+
+/** A JSON object (a manifest, a package.json), or undefined for anything else, for the caller to explain. */
+export function parseObject(text: string | undefined): Record<string, unknown> | undefined {
+  try {
+    const value: unknown = JSON.parse(text ?? "");
+    return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}

@@ -1,25 +1,34 @@
 import { isBuiltin } from "node:module";
 import { dirname, join, relative, sep } from "node:path";
 import traverse, { type NodePath } from "@babel/traverse";
-import type { File, JSXOpeningElement, Node } from "@babel/types";
+import type { File, Identifier, JSXIdentifier, JSXOpeningElement, Node } from "@babel/types";
 import { buttonProblem, imageAsset } from "./elements.ts";
 import type { Finding } from "./findings.ts";
 import { at, parseModule } from "./parse.ts";
 import { permissionFor, type Use } from "./permissions.ts";
+import { parseObject } from "./project.ts";
+import type { Permission } from "./protocol.ts";
 
 const SDK = "@notcho/sdk";
 const EXTENSIONS = [".tsx", ".ts", ".jsx", ".js"];
 
-/** What a name refers to: a path into the SDK's exports ([] is the SDK itself), or a project module's namespace. */
-type Ref = { sdk: readonly string[] } | { module: string };
+/**
+ * What a name refers to: a path into the SDK's exports ([] is the SDK itself), a project module's namespace, or a
+ * declaration in an installed package's module (which uses whatever that module uses).
+ */
+type Ref = { sdk: readonly string[] } | { module: string } | { library: string };
+/** A permissioned API something reaches. */
+type Reached = { api: string; permission: Permission };
 /** Where a module's name comes from: a module (the SDK, or a project file) and its export there ("*" for all of it). */
 type Origin = { from: string; name: string };
 
 interface Module {
   ast: File;
+  /** In an installed package, not the project: its problems aren't the plugin's, and only what's used counts. */
+  library: boolean;
   /** Imported bindings by local name. */
   imports: Map<string, Origin>;
-  /** Exports by exported name, of the imported or re-exported kind; local declarations aren't tracked. */
+  /** Exports by exported name; `export default` of a declaration isn't tracked. */
   exports: Map<string, Origin | { local: string }>;
   /** Modules re-exported with `export * from`. */
   stars: string[];
@@ -41,7 +50,8 @@ export interface Asset {
 }
 
 /**
- * Follows the project's modules from `entry` and finds the permissioned APIs they use, the icon-only
+ * Follows the project's modules from `entry` and finds the permissioned APIs they use (also through the components
+ * of installed packages built on the SDK, such as @notcho/ui, counted where the project uses them), the icon-only
  * Buttons without an accessibility label, the images they show (§18, §19, §10.5), through alias imports,
  * namespaces and re-exports, and what the sandbox can't load: Node built-ins and computed `import()` (§11.6).
  * shortcut: an SDK object passed around as a value (`const n = notch`) is not followed; at worst that
@@ -54,24 +64,29 @@ export function analyseSources(project: string, entry: string, read: (path: stri
 
   const loaded = new Set<string>();
   /** Parses a module on first sight and records its imports and exports; false if it doesn't exist. */
-  const load = (file: string): boolean => {
+  const load = (file: string, library: boolean): boolean => {
     if (loaded.has(file)) return true;
     const code = read(file);
     if (code === undefined) return false;
     loaded.add(file);
     const ast = parseModule(code, display(file));
     if (!("program" in ast)) {
-      findings.push(ast);
+      if (!library) findings.push(ast);
       return true;
     }
-    const module: Module = { ast, imports: new Map(), exports: new Map(), stars: [] };
+    const module: Module = { ast, library, imports: new Map(), exports: new Map(), stars: [] };
     modules.set(file, module);
-    const resolve = (specifier: string) => (specifier === SDK ? SDK : resolveFile(dirname(file), specifier, load));
+    const resolve = (specifier: string) => {
+      if (specifier === SDK) return SDK;
+      if (specifier.startsWith(".")) return resolveFile(dirname(file), specifier, (f) => load(f, library));
+      const entry = packageEntry(dirname(file), specifier, read);
+      return entry !== undefined && load(entry, true) ? entry : undefined;
+    };
     for (const statement of ast.program.body) {
       const source = "source" in statement ? statement.source : undefined;
       const typeOnly =
         "importKind" in statement ? statement.importKind === "type" : "exportKind" in statement && statement.exportKind === "type";
-      if (source && !typeOnly && isBuiltin(source.value)) {
+      if (source && !typeOnly && !library && isBuiltin(source.value)) {
         findings.push({
           level: "error",
           file: display(file),
@@ -90,6 +105,7 @@ export function analyseSources(project: string, entry: string, read: (path: stri
         const from = resolve(statement.source.value);
         if (from !== undefined) module.stars.push(from);
       } else if (statement.type === "ExportNamedDeclaration") {
+        for (const name of declaredNames(statement.declaration)) module.exports.set(name, { local: name });
         const from = statement.source ? resolve(statement.source.value) : undefined;
         for (const s of statement.specifiers) {
           const exported = exportName(s.exported);
@@ -103,7 +119,7 @@ export function analyseSources(project: string, entry: string, read: (path: stri
     }
     return true;
   };
-  load(entry);
+  load(entry, false);
 
   const origin = ({ from, name }: Origin, seen: Set<string>): Ref | undefined => {
     if (from === SDK) return { sdk: name === "*" ? [] : [name] };
@@ -118,7 +134,8 @@ export function analyseSources(project: string, entry: string, read: (path: stri
     if (e) {
       if (!("local" in e)) return origin(e, seen);
       const imported = module.imports.get(e.local);
-      return imported && origin(imported, seen);
+      if (imported) return origin(imported, seen);
+      return module.library ? { library: file } : undefined;
     }
     for (const star of module.stars) {
       const ref = origin({ from: star, name }, seen);
@@ -126,15 +143,58 @@ export function analyseSources(project: string, entry: string, read: (path: stri
     }
     return undefined;
   };
-  const member = (ref: Ref, name: string): Ref | undefined =>
-    "sdk" in ref ? { sdk: [...ref.sdk, name] } : exported(ref.module, name, new Set());
+  const member = (ref: Ref, name: string): Ref | undefined => {
+    if ("sdk" in ref) return { sdk: [...ref.sdk, name] };
+    return "module" in ref ? exported(ref.module, name, new Set()) : ref;
+  };
+
+  /** What the identifier at `path` refers to, walking out through `a.b.c` and `<a.B>`, and the outermost member. */
+  const refAt = (path: NodePath<Identifier | JSXIdentifier>, module: Module) => {
+    const imported = path.scope.getBinding(path.node.name)?.kind === "module" ? module.imports.get(path.node.name) : undefined;
+    let ref = imported && origin(imported, new Set());
+    let outer: NodePath = path;
+    for (let property = staticProperty(outer); ref && property !== undefined; property = staticProperty(outer)) {
+      ref = member(ref, property);
+      outer = outer.parentPath as NodePath;
+    }
+    return { ref, outer };
+  };
+  /** The global `fetch` when the name isn't bound. */
+  const globalFetch = (path: NodePath<Identifier | JSXIdentifier>) => path.node.name === "fetch" && !path.scope.hasBinding("fetch");
+
+  const libraryUses = new Map<string, Reached[]>();
+  /**
+   * The permissioned APIs a package's module uses (and so whatever it declares), through its own components, once each.
+   * shortcut: counted per module, not per declaration; @notcho/ui has one component a file, so split if a package doesn't.
+   */
+  const usesOf = (file: string): Reached[] => {
+    const known = libraryUses.get(file);
+    if (known) return known;
+    const found: Reached[] = [];
+    libraryUses.set(file, found); // a cycle sees what's found so far
+    const module = modules.get(file) as Module;
+    traverse(module.ast, {
+      ReferencedIdentifier(path) {
+        if (path.parentPath.isExportSpecifier()) return;
+        const { ref } = refAt(path, module);
+        const more = globalFetch(path) ? [permissionFor(["fetch"]) as Reached] : ref ? reached(ref) : [];
+        for (const r of more) if (!found.some((f) => f.api === r.api)) found.push(r);
+      },
+    });
+    return found;
+  };
+  const reached = (ref: Ref): Reached[] => {
+    if ("library" in ref) return usesOf(ref.library);
+    const api = "sdk" in ref ? permissionFor(ref.sdk) : undefined;
+    return api ? [api] : [];
+  };
 
   const uses: Use[] = [];
   const assets: Asset[] = [];
   for (const [file, module] of modules) {
-    const record = (path: readonly string[], node: Node) => {
-      const reached = permissionFor(path);
-      if (reached) uses.push({ ...reached, file: display(file), ...at(node.loc) });
+    if (module.library) continue;
+    const record = (found: readonly Reached[], node: Node) => {
+      for (const r of found) uses.push({ ...r, file: display(file), ...at(node.loc) });
     };
     traverse(module.ast, {
       ImportExpression({ node }) {
@@ -148,23 +208,11 @@ export function analyseSources(project: string, entry: string, read: (path: stri
         }
       },
       ReferencedIdentifier(path) {
-        const { name } = path.node;
         if (path.parentPath.isExportSpecifier()) return;
-        const binding = path.scope.getBinding(name);
-        if (!binding) {
-          if (name === "fetch") record(["fetch"], path.node);
-          return;
-        }
-        const imported = binding.kind === "module" ? module.imports.get(name) : undefined;
-        let ref = imported && origin(imported, new Set());
-        // Walk out through `a.b.c` and `<a.B>`, resolving each property.
-        let outer: NodePath = path;
-        for (let property = staticProperty(outer); ref && property !== undefined; property = staticProperty(outer)) {
-          ref = member(ref, property);
-          outer = outer.parentPath as NodePath;
-        }
+        if (globalFetch(path)) record([permissionFor(["fetch"]) as Reached], path.node);
+        const { ref, outer } = refAt(path, module);
+        if (ref) record(reached(ref), path.node);
         if (!ref || !("sdk" in ref)) return;
-        record(ref.sdk, path.node);
         if (!outer.parentPath.isJSXOpeningElement()) return;
         const element = outer.parentPath.node as JSXOpeningElement;
         const where = { file: display(file), ...at(element.loc) };
@@ -183,6 +231,37 @@ export function analyseSources(project: string, entry: string, read: (path: stri
 const exportName = (node: { type: string; name?: string; value?: string }) =>
   (node.type === "Identifier" ? node.name : node.value) as string;
 
+/** The names a `export <declaration>` declares (functions, classes and plain variables). */
+function declaredNames(declaration: Node | null | undefined): string[] {
+  if (declaration?.type === "VariableDeclaration") {
+    return declaration.declarations.flatMap((d) => (d.id.type === "Identifier" ? [d.id.name] : []));
+  }
+  if (declaration?.type === "FunctionDeclaration" || declaration?.type === "ClassDeclaration") {
+    return [(declaration.id as Identifier).name]; // only `export default` may leave it out
+  }
+  return [];
+}
+
+/**
+ * The entry file of an installed package built on the SDK (it depends on `@notcho/sdk`), found in node_modules
+ * from `dir` upwards as Node does; undefined for any other package or a subpath.
+ * shortcut: only a string `exports` (or its "." entry) is read; follow conditions if a package needs them.
+ */
+function packageEntry(dir: string, specifier: string, read: (path: string) => string | undefined): string | undefined {
+  for (let at = dir; ; at = dirname(at)) {
+    const folder = join(at, "node_modules", specifier);
+    const text = read(join(folder, "package.json"));
+    if (text !== undefined) {
+      const pkg = parseObject(text);
+      const field = (name: string) => (pkg?.[name] ?? {}) as Record<string, unknown>;
+      const dependsOnSdk = SDK in field("dependencies") || SDK in field("peerDependencies");
+      const entry = typeof pkg?.exports === "string" ? pkg.exports : field("exports")["."];
+      return dependsOnSdk && typeof entry === "string" ? join(folder, entry) : undefined;
+    }
+    if (dirname(at) === at) return undefined;
+  }
+}
+
 /** The property name when `path` is the object of a static member access (`a.b`, `a["b"]`, `<a.B>`). */
 function staticProperty(path: NodePath): string | undefined {
   const parent = path.parent;
@@ -194,9 +273,8 @@ function staticProperty(path: NodePath): string | undefined {
   return undefined;
 }
 
-/** The project file a relative specifier names, loaded on first sight; undefined for packages and missing files. */
+/** The file a relative specifier names, loaded on first sight; undefined when it is missing. */
 function resolveFile(dir: string, specifier: string, load: (file: string) => boolean): string | undefined {
-  if (!specifier.startsWith(".")) return undefined;
   const base = join(dir, specifier);
   const stem = base.replace(/\.[jt]sx?$/, "");
   const candidates = [base, ...EXTENSIONS.map((e) => stem + e), ...EXTENSIONS.map((e) => join(base, `index${e}`))];

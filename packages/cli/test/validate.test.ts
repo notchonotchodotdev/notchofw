@@ -78,6 +78,31 @@ describe("notcho validate (spec §18)", () => {
     });
   });
 
+  it("counts a permission @notcho/ui's Link uses for the plugin: needed where Link is used, else warned unused", async () => {
+    const ui = {
+      "node_modules/@notcho/ui/package.json": JSON.stringify({ exports: { ".": "./index.tsx" }, peerDependencies: { "@notcho/sdk": "*" } }),
+      "node_modules/@notcho/ui/index.tsx": [
+        'import { openUrl, Text } from "@notcho/sdk";',
+        'export { Badge } from "./badge.tsx";',
+        "export const Link = ({ href }) => <Text value={href} onPress={() => openUrl(href)} />;",
+      ].join("\n"),
+      "node_modules/@notcho/ui/badge.tsx": "// openUrl\nexport const Badge = () => null;",
+      "notcho.json": JSON.stringify({ ...manifest, permissions: ["openUrl"] }),
+    };
+    const link = 'import { Link } from "@notcho/ui";\nexport const a = <Link href="https://x.dev" />;';
+    expect(await run({ ...ui, "src/index.tsx": link })).toEqual({ code: EXIT.ok, out: ["notcho validate: no problems found"], err: [] });
+    const badge = 'import { Badge } from "@notcho/ui";\nexport const a = <Badge />;';
+    expect((await run({ ...ui, "src/index.tsx": badge })).out).toEqual([
+      "notcho.json: warning: the `openUrl` permission is declared but never used",
+      "notcho validate: 0 errors, 1 warning",
+    ]);
+    const undeclared = await run({ ...ui, "notcho.json": JSON.stringify({ ...manifest, permissions: [] }), "src/index.tsx": link });
+    expect(undeclared.out).toEqual([
+      "src/index.tsx:2:19: error: `openUrl` needs the `openUrl` permission: add `openUrl` to permissions in notcho.json",
+      "notcho validate: 1 error, 0 warnings",
+    ]);
+  });
+
   it("prints a JSON report for CI with --json", async () => {
     const result = await run({ "src/index.tsx": 'import { openUrl } from "@notcho/sdk";\nopenUrl("x");' }, ["--json"]);
     expect(result.code).toBe(EXIT.failure);

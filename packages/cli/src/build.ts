@@ -6,7 +6,7 @@ import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
 import type { Finding } from "./findings.ts";
 import type { Ports } from "./ports.ts";
-import { BUNDLE, ENTRIES, findEntry, inProject, MANIFEST, OUT_DIR, PACKAGED_MANIFEST } from "./project.ts";
+import { BUNDLE, ENTRIES, findEntry, inProject, MANIFEST, OUT_DIR, PACKAGED_MANIFEST, parseObject } from "./project.ts";
 import { BRIDGE_ABI } from "./protocol.ts";
 import { report, validate } from "./validate.ts";
 
@@ -88,16 +88,6 @@ export async function writeSandboxLib(project: string, ports: Ports): Promise<bo
 function fail(ports: Ports, message: string): number {
   ports.err(`${TITLE}: ${message}`);
   return EXIT.failure;
-}
-
-/** The manifest as an object, or undefined for validation to explain. */
-export function parseObject(text: string | undefined): Record<string, unknown> | undefined {
-  try {
-    const value: unknown = JSON.parse(text ?? "");
-    return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : undefined;
-  } catch {
-    return undefined;
-  }
 }
 
 /** The version of the `@notcho/sdk` the bundle includes, from the nearest node_modules up from the project. */

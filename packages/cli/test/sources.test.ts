@@ -286,3 +286,120 @@ describe("images in the sources (spec §10.5)", () => {
     }
   });
 });
+
+/** Analyses `files` named from the project folder ("../" for above it), from src/index.tsx; uses as in `analyse`. */
+function analyseInstalled(files: Record<string, string>) {
+  const contents = new Map(Object.entries(files).map(([name, code]) => [join(project, ...name.split("/")), code]));
+  const result = analyseSources(project, src("index.tsx"), (path) => contents.get(path));
+  return {
+    uses: result.uses.map((u) => `${u.file}:${u.line}:${u.column} ${u.api}→${u.permission}`),
+    findings: result.findings.map((f) => `${f.level} ${f.file}:${f.line}:${f.column} ${f.message}`),
+  };
+}
+const UI = "node_modules/@notcho/ui";
+const uiPackage = JSON.stringify({ name: "@notcho/ui", exports: { ".": "./src/index.ts" }, peerDependencies: { "@notcho/sdk": "*" } });
+/** An installed @notcho/ui whose Link opens URLs, and whose Badge and Card use nothing permissioned. */
+const ui = {
+  [`${UI}/package.json`]: uiPackage,
+  [`${UI}/src/index.ts`]: [
+    'export { Link } from "./link.tsx";',
+    'export { Badge, Card } from "./badge.tsx";',
+    'export * from "./promo.tsx";',
+    'export * from "./copy.tsx";',
+    'export { Promo as default } from "./promo.tsx";',
+    'export * from "./net.ts";',
+    'export * from "./broken.ts";',
+  ].join("\n"),
+  [`${UI}/src/net.ts`]: [
+    'import { openUrl } from "@notcho/sdk";',
+    'import { Copy } from "./copy.tsx";',
+    "export const { unseen } = {};",
+    'export const Net = () => fetch("https://x.dev").then(() => openUrl("https://x.dev"));',
+    "export { Copy as Clip };",
+  ].join("\n"),
+  [`${UI}/src/broken.ts`]: "export const = ;",
+  [`${UI}/src/link.tsx`]: [
+    'import { openUrl, Pressable, Button } from "@notcho/sdk";',
+    'import fs from "node:fs";',
+    "// storage.set is only named in this comment",
+    "export const Link = ({ href }) => <Pressable onPress={() => openUrl(href)}><Button icon='x' /></Pressable>;",
+  ].join("\n"),
+  [`${UI}/src/badge.tsx`]:
+    'import { Text } from "@notcho/sdk";\nexport function Badge() { return <Text value="1" />; }\nexport class Card {}',
+  [`${UI}/src/promo.tsx`]: 'import { Link } from "./link.tsx";\nexport const Promo = () => [<Link href="https://x.dev" />, <Link />];',
+  [`${UI}/src/copy.tsx`]: [
+    'import { clipboard } from "@notcho/sdk";',
+    'import { Loop } from "./loop.tsx";',
+    "export function Copy() { clipboard.writeText('x'); return Loop; }",
+    "export { Loop };",
+  ].join("\n"),
+  [`${UI}/src/loop.tsx`]: 'import { Copy } from "./copy.tsx";\nexport const Loop = () => Copy;',
+};
+
+describe("permission usage through installed component packages (spec §18)", () => {
+  it("counts the APIs a package's component uses where the plugin uses the component", () => {
+    const code = [
+      'import { Link, Badge } from "@notcho/ui";',
+      "export const a = <Link href='https://x.dev' />;",
+      "export const b = <Badge />;",
+    ].join("\n");
+    expect(analyseInstalled({ ...ui, "src/index.tsx": code })).toEqual({ uses: ["src/index.tsx:2:19 openUrl→openUrl"], findings: [] });
+  });
+
+  it("doesn't count what a package's other components use, nor report problems in the package's code", () => {
+    const code = 'import { Badge, Card } from "@notcho/ui";\nexport const b = [<Badge />, Card];';
+    expect(analyseInstalled({ ...ui, "src/index.tsx": code })).toEqual({ uses: [], findings: [] });
+  });
+
+  it("follows a component's own components and fetch, through namespaces, members, default exports and cycles", () => {
+    const code = [
+      'import * as ui from "@notcho/ui";',
+      'import Promo from "@notcho/ui";',
+      "export const a = <ui.Promo />;",
+      "export const b = <Promo />;",
+      "ui.Copy();",
+      "ui.Loop;",
+      "ui.Net(); ui.Link.displayName; ui;",
+    ].join("\n");
+    expect(analyseInstalled({ ...ui, "src/index.tsx": code }).uses).toEqual([
+      "src/index.tsx:3:19 openUrl→openUrl",
+      "src/index.tsx:4:19 openUrl→openUrl",
+      "src/index.tsx:5:1 clipboard.writeText→clipboard.write",
+      "src/index.tsx:6:1 clipboard.writeText→clipboard.write",
+      "src/index.tsx:7:1 fetch→network",
+      "src/index.tsx:7:1 openUrl→openUrl",
+      "src/index.tsx:7:11 openUrl→openUrl",
+    ]);
+  });
+
+  it("finds the package in a folder above the project, as Node does", () => {
+    const above = Object.fromEntries(Object.entries(ui).map(([name, code]) => [`../${name}`, code]));
+    const code = 'import { Link } from "@notcho/ui";\nexport const a = <Link href="https://x.dev" />;';
+    expect(analyseInstalled({ ...above, "src/index.tsx": code }).uses).toEqual(["src/index.tsx:2:19 openUrl→openUrl"]);
+  });
+
+  it("doesn't follow packages that aren't built on the SDK, that it can't find the entry of, or subpaths", () => {
+    const pkg = (name: string, manifest: object) => ({
+      [`node_modules/${name}/package.json`]: JSON.stringify(manifest),
+      [`node_modules/${name}/index.js`]: 'import { openUrl } from "@notcho/sdk";\nexport const Link = () => openUrl("https://x.dev");',
+    });
+    const code = [
+      'import { Link as A } from "plain";',
+      'import { Link as B } from "conditional";',
+      'import { Link as C } from "missing";',
+      'import { Link as D } from "broken";',
+      'import { Link as E } from "@notcho/ui/link";',
+      'import { Link as F } from "whole";',
+      "export const all = [A, B, C, D, E, F];",
+    ].join("\n");
+    const files = {
+      ...pkg("plain", { exports: "./index.js" }),
+      ...pkg("conditional", { exports: { ".": { import: "./index.js" } }, dependencies: { "@notcho/sdk": "*" } }),
+      ...pkg("missing", { exports: "./gone.js", dependencies: { "@notcho/sdk": "*" } }),
+      "node_modules/broken/package.json": "{",
+      ...pkg("whole", { exports: "./index.js", dependencies: { "@notcho/sdk": "*" } }),
+      "src/index.tsx": code,
+    };
+    expect(analyseInstalled(files).uses).toEqual(["src/index.tsx:7:36 openUrl→openUrl"]);
+  });
+});

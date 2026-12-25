@@ -1,12 +1,12 @@
 import { join } from "node:path";
 import semver from "semver";
 import { developerFile, NOT_RUNNING, openApp } from "./app.ts";
-import { MIN_BUN, parseObject, sdkVersion } from "./build.ts";
+import { MIN_BUN, sdkVersion } from "./build.ts";
 import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
 import { BUILD_UI, devHostMissing, simulatorUi } from "./dev.ts";
 import type { Ports } from "./ports.ts";
-import { inProject, MANIFEST } from "./project.ts";
+import { inProject, MANIFEST, parseObject } from "./project.ts";
 import { nativeTestHost } from "./test-host.ts";
 
 type Level = "ok" | "warn" | "fail";

@@ -254,6 +254,25 @@ describe("notcho build (spec §18)", () => {
     });
   });
 
+  it("counts a permission @notcho/ui's Link uses for the plugin, and warns about one no component it uses needs", async () => {
+    const ui = {
+      "node_modules/@notcho/ui/package.json": JSON.stringify({ exports: "./index.tsx", dependencies: { "@notcho/sdk": "*" } }),
+      "node_modules/@notcho/ui/index.tsx": 'export * from "./link.ts";\nexport * from "./badge.ts";',
+      "node_modules/@notcho/ui/link.ts": 'import { openUrl } from "@notcho/sdk";\nexport const Link = () => openUrl("https://x.dev");',
+      "node_modules/@notcho/ui/badge.ts": "export const Badge = () => null;",
+      "notcho.json": JSON.stringify({ ...manifest, permissions: ["openUrl"] }),
+    };
+    const wrote = "notcho build: wrote dist/index.js, dist/index.js.map and dist/notcho.json";
+    const link = project({ ...ui, "src/index.tsx": 'import { Link } from "@notcho/ui";\nexport default Link;' });
+    expect(await build(link)).toEqual({ code: EXIT.ok, out: [wrote, "notcho build: no problems found"], err: [] });
+    const badge = project({ ...ui, "src/index.tsx": 'import { Badge } from "@notcho/ui";\nexport default Badge;' });
+    expect((await build(badge)).out).toEqual([
+      wrote,
+      "notcho.json: warning: the `openUrl` permission is declared but never used",
+      "notcho build: 0 errors, 1 warning",
+    ]);
+  });
+
   it("names the bundle where it is when validation fails a build in another folder", async () => {
     const out = join("/", "var", "my temp", "notcho-fixtures-1", "compact");
     const fake = project({}, (call) => {

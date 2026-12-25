@@ -22,7 +22,7 @@ Declare them in `notcho.json`:
 }
 ```
 
-Ask only for what the plugin uses. `notcho validate` (and so `notcho build`) reports an API used without its permission as an error, and a permission declared but never used as a warning. A plugin in the `alert` category must declare `notch.alert`.
+Ask only for what the plugin uses. `notcho validate` (and so `notcho build`) reports an API used without its permission as an error, and a permission declared but never used as a warning. A component from `@notcho/ui` counts as using what it calls: a plugin that opens links only through `Link` uses `openUrl`. A plugin in the `alert` category must declare `notch.alert`.
 
 ## How a call is checked
 
