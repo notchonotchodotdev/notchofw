@@ -107,10 +107,26 @@ extension RenderNode {
     }
 }
 
-/// `minWidth` and `maxWidth` as a frame applies them.
+/// `minWidth` and `maxWidth` as a frame applies them: sized as SwiftUI's flexible frame sizes itself,
+/// but the content is drawn with the offer it was measured with, never re-offered its own width,
+/// which a stack shares out unevenly and so truncates a one-line text that has room (NOT-425).
 public struct WidthBounds: Sendable, Equatable {
     public let min: CGFloat?
     public let max: CGFloat?
+
+    /// The width offered to the content: `proposed` held between the bounds; `nil` (its ideal width)
+    /// stays `nil`.
+    public func offer(_ proposed: CGFloat?) -> CGFloat? {
+        proposed.map { Swift.min(Swift.max($0, min ?? 0), max ?? .infinity) }
+    }
+
+    /// The box's width around content `content` wide when it is `offered` a width.
+    public func width(content: CGFloat, offered: CGFloat?) -> CGFloat {
+        var width = content
+        if let min { width = Swift.max(min, Swift.min(width, offered ?? width)) }
+        if let max { width = Swift.min(max, Swift.max(width, offered ?? width)) }
+        return width
+    }
 }
 
 extension Layout {

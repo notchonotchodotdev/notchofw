@@ -63,6 +63,36 @@ struct BoxStyleDrawingTests {
     }
 }
 
+/// `Text` with `lines` truncates only when its box is too narrow (spec §10.5, §10.6): where the row
+/// has room it draws whole, as the simulator does, so the tree draws as it does with no line limit.
+@MainActor
+struct OneLineTextTests {
+    @Test(arguments: corpus.filter { $0.value.tree.json.contains(#""lines":"#) }.keys.sorted())
+    func aCorpusTreeDrawsItsOneLineTextWhole(name: String) throws {
+        let fixture = try #require(corpus[name])
+        try #expect(drawnWhole(fixture.tree.json, slot: fixture.slot, locale: fixture.locale))
+    }
+
+    /// A bounded box measures its row and draws it with the same offer, so the row keeps its widths.
+    @Test func aRowInsideAMinimumWidthKeepsItsWidths() throws {
+        let chip =
+            #"{"type":"Stack","props":{"direction":"row","spacing":2,"align":"center","height":16,"padding":4},"children":[{"type":"Icon","props":{"name":"star","size":12}},{"type":"Text","props":{"value":"Tag","lines":1}}]}"#
+        let filter = #"{"type":"Stack","props":{"padding":4},"children":[{"type":"Text","props":{"value":"Filter","lines":1}}]}"#
+        let row = #"{"type":"Stack","props":{"direction":"row","spacing":8,"minWidth":10},"children":[\#(chip),\#(filter)]}"#
+        try #expect(drawnWhole(row, slot: "expanded", locale: nil))
+    }
+
+    /// `tree` drawn the same as with its texts' line limits taken away.
+    private func drawnWhole(_ tree: String, slot: String, locale: String?) throws -> Bool {
+        let unlimited = tree.replacingOccurrences(of: #","lines":1"#, with: "").replacingOccurrences(of: #""lines":1,"#, with: "")
+        let frame = { (tree: String) in #"{"plugin":"p","revision":1,"slots":{"\#(slot)":\#(tree)}}"# }
+        let limited = try #require(RenderFrame(json: frame(tree), icons: generatedIcons)?.slots[Slot(rawValue: slot)!] ?? nil)
+        let whole = try #require(RenderFrame(json: frame(unlimited), icons: generatedIcons)?.slots[Slot(rawValue: slot)!] ?? nil)
+        #expect(limited != whole, "the tree has a line limit to take away")
+        return draw(limited, slot: slot, locale: locale).tiffRepresentation == draw(whole, slot: slot, locale: locale).tiffRepresentation
+    }
+}
+
 /// The macOS whose references apply/// The macOS whose references apply, as `macos-27.2` (`macos-27-2-` in the file names).
 private let macOS: String = {
     let version = ProcessInfo.processInfo.operatingSystemVersion

@@ -116,15 +116,16 @@ public struct NodeView: View {
 
     public var body: some View {
         let alignment = Alignment(node.placement)
-        content
-            .environment(\.nodePath, parent.map { $0 + [node.id] } ?? [])
-            .frame(width: node.layout.clampedWidth, height: node.layout.height, alignment: alignment)
-            .frame(minWidth: node.layout.widthBounds.min, maxWidth: node.layout.widthBounds.max, alignment: alignment)
-            // CSS's content box: the padding is outside `width` and `height`.
-            .padding(node.layout.padding ?? 0)
-            .modifier(Boxed(style: node.style))
-            .modifier(Described(description: node.accessibilityDescription, control: node.isControl))
-            .accessibilityHidden(node.accessibilityHidden)
+        WidthBounded(bounds: node.layout.widthBounds, alignment: alignment) {
+            content
+                .environment(\.nodePath, parent.map { $0 + [node.id] } ?? [])
+                .frame(width: node.layout.clampedWidth, height: node.layout.height, alignment: alignment)
+        }
+        // CSS's content box: the padding is outside `width` and `height`.
+        .padding(node.layout.padding ?? 0)
+        .modifier(Boxed(style: node.style))
+        .modifier(Described(description: node.accessibilityDescription, control: node.isControl))
+        .accessibilityHidden(node.accessibilityHidden)
     }
 
     @ViewBuilder private var content: some View {
@@ -152,6 +153,30 @@ public struct NodeView: View {
         case .list: ListView(rows: node.children)
         case .pressable: PressableView(node: node)
         }
+    }
+}
+
+/// `minWidth` and `maxWidth` (`WidthBounds`): SwiftUI's flexible frame offers its content its own
+/// measured width when drawing it, which a stack shares out unevenly, so this one draws the content
+/// with the offer it measured it with.
+private struct WidthBounded: SwiftUI.Layout {
+    let bounds: WidthBounds
+    let alignment: Alignment
+
+    func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
+        let content = subviews[0].sizeThatFits(offer(proposal))
+        return CGSize(width: bounds.width(content: content.width, offered: proposal.width), height: content.height)
+    }
+
+    func placeSubviews(in box: CGRect, proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) {
+        let anchor = UnitPoint(x: alignment.horizontal.fraction, y: alignment.vertical.fraction)
+        subviews[0].place(
+            at: CGPoint(x: box.minX + box.width * anchor.x, y: box.minY + box.height * anchor.y), anchor: anchor,
+            proposal: offer(proposal))
+    }
+
+    private func offer(_ proposal: ProposedViewSize) -> ProposedViewSize {
+        ProposedViewSize(width: bounds.offer(proposal.width), height: proposal.height)
     }
 }
 
@@ -566,6 +591,15 @@ extension StackPlan.Cross {
         case .end: .trailing
         }
     }
+}
+
+extension HorizontalAlignment {
+    /// Leading's share of the spare width: 0 at the leading edge.
+    fileprivate var fraction: CGFloat { self == .leading ? 0 : self == .trailing ? 1 : 0.5 }
+}
+
+extension VerticalAlignment {
+    fileprivate var fraction: CGFloat { self == .top ? 0 : self == .bottom ? 1 : 0.5 }
 }
 
 extension Alignment {

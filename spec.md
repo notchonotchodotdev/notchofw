@@ -566,6 +566,7 @@ Every interactive component (`Button`, `Toggle`, `Slider`, `TextField`, `Pressab
 - `Stack` with `direction` (`row` | `column`), `spacing`, `align` (`start` | `center` | `end` | `stretch`), `justify` (`start` | `center` | `end` | `between`).
 - `padding`, `width`, `height`, `minWidth`, `maxWidth`, `grow` on every component: numbers ≥ 0, all optional, and `minWidth` at most `maxWidth`. `grow` is the component's share of its `Stack`'s free space; elsewhere it has no effect. `Image` keeps its own rule that `width` and `height` are above 0.
 - `Spacer` fills free space. `Overlay` stacks children.
+- A `Stack` with room draws each child at its own size, as the simulator's flex box does, so a `Text` with `lines` truncates only when its box is narrower than its text. So does a row inside a box with a `minWidth` or `maxWidth`.
 - Units are points. No absolute positioning.
 - `row` follows the system layout direction (mirrored in right-to-left locales) in both renderers.
 

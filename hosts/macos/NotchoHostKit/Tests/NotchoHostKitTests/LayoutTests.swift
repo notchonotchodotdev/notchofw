@@ -278,6 +278,32 @@ func aStackPlacesItsChildrenByJustifyAndAlign(stack: Component.Stack, placement:
     #expect(Layout(width: 15, minWidth: 10, maxWidth: 20).widthBounds == WidthBounds(min: nil, max: nil))
 }
 
+/// A bounded box offers its content the width it is offered, held between its bounds; an ideal-size
+/// offer (`nil`) passes unchanged.
+@Test func aBoundedBoxOffersItsWidthHeldBetweenItsBounds() {
+    let bounds = WidthBounds(min: 24, max: 40)
+    #expect(bounds.offer(nil) == nil)
+    #expect(bounds.offer(10) == 24)
+    #expect(bounds.offer(30) == 30)
+    #expect(bounds.offer(60) == 40)
+    #expect(WidthBounds(min: nil, max: nil).offer(5) == 5)
+}
+
+/// A bounded box is as wide as its content within its bounds, narrower when offered less than the
+/// content takes and, with a `maxWidth`, as wide as it is offered up to it, as SwiftUI's flexible
+/// frame sizes it.
+@Test func aBoundedBoxIsSizedByItsContentWithinItsBounds() {
+    #expect(WidthBounds(min: nil, max: nil).width(content: 50, offered: 320) == 50)
+    #expect(WidthBounds(min: 24, max: nil).width(content: 10, offered: 320) == 24)
+    #expect(WidthBounds(min: 24, max: nil).width(content: 50, offered: 320) == 50)
+    #expect(WidthBounds(min: 24, max: nil).width(content: 50, offered: 30) == 30)
+    #expect(WidthBounds(min: 24, max: nil).width(content: 50, offered: nil) == 50)
+    #expect(WidthBounds(min: nil, max: 150).width(content: 50, offered: 320) == 150)
+    #expect(WidthBounds(min: nil, max: 150).width(content: 50, offered: 100) == 100)
+    #expect(WidthBounds(min: nil, max: 150).width(content: 50, offered: nil) == 50)
+    #expect(WidthBounds(min: nil, max: 40).width(content: 50, offered: nil) == 40)
+}
+
 @Test func widthIsHeldBetweenItsBounds() {
     #expect(Layout(width: 10, minWidth: 20).clampedWidth == 20)
     #expect(Layout(width: 30, minWidth: 20, maxWidth: 40).clampedWidth == 30)
