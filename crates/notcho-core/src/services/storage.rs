@@ -40,6 +40,8 @@ pub struct Storage {
     used: u64,
     unsaved: bool,
     flush_timer: Option<TimerId>,
+    /// Counts the writes, so a reader can tell the store changed without comparing it.
+    revision: u64,
 }
 
 impl Storage {
@@ -66,6 +68,7 @@ impl Storage {
             entries,
             unsaved: false,
             flush_timer: None,
+            revision: 0,
         })
     }
 
@@ -75,6 +78,12 @@ impl Storage {
             values: self.entries.clone().into_iter().collect(),
             quota_bytes: QUOTA_BYTES,
         }
+    }
+
+    /// How many writes the store has taken since it loaded.
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision
     }
 
     /// Stores `entry.value` under `entry.key`, unless the key's length or the quota refuses it.
@@ -130,6 +139,7 @@ impl Storage {
 
     fn written(&mut self, timers: &dyn Scheduler) {
         self.unsaved = true;
+        self.revision += 1;
         if self.flush_timer.is_none() {
             let steps = 1 + self.used / BACKOFF_STEP_BYTES;
             self.flush_timer = Some(timers.set_timeout(FLUSH_DELAY * steps as u32));

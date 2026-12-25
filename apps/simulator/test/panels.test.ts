@@ -17,10 +17,12 @@ function setup() {
   const store = new Store(() => clock.now);
   const sent: HostEvent[] = [];
   const grants: [string, string[]][] = [];
+  const edits: [string, string, string?][] = [];
   const page = new Page(root, store, {
     send: (event) => sent.push(event),
     setting: () => {},
     grant: (plugin, granted) => grants.push([plugin, granted]),
+    edit: (plugin, key, value) => edits.push(value === undefined ? [plugin, key] : [plugin, key, value]),
     timers: new FakeTimers(),
     frames: new FakeFrames(),
     now: () => clock.now,
@@ -38,7 +40,7 @@ function setup() {
   const shown = () => JSON.parse(root.querySelector(".state")?.textContent ?? "null");
   const slot = (name: string) => root.querySelector<HTMLElement>(`.notch[data-display="built-in"] [data-slot="${name}"]`);
   const travel = () => root.querySelector<HTMLElement>(".travel") as HTMLElement;
-  return { window, root, store, page, clock, sent, grants, apply, fire, panel, openPanel, events, shown, slot, travel };
+  return { window, root, store, page, clock, sent, grants, edits, apply, fire, panel, openPanel, events, shown, slot, travel };
 }
 
 describe("Panels", () => {
@@ -222,5 +224,75 @@ describe("Arbitration", () => {
     const list = root.querySelector(".arbitration li");
     apply("clipboard.write", { text: "x" });
     expect(root.querySelector(".arbitration li")).toBe(list);
+  });
+});
+
+describe("Storage editor", () => {
+  const entries = (root: HTMLElement) =>
+    Array.from(root.querySelectorAll<HTMLFormElement>(".storage form[data-key]")).map((form) => [
+      form.dataset.key,
+      form.querySelector("input")?.value,
+    ]);
+
+  it("lists each running plugin's stored values as JSON, and sets, adds and deletes keys", () => {
+    const { window, root, apply, edits, fire } = setup();
+    expect(root.querySelector(".storage summary")?.textContent).toBe("Storage");
+    expect(root.querySelector(".storage p")?.textContent).toBe("No plugin declares storage.");
+    apply("plugin.storage", { plugin: A, values: { count: 1, name: { first: "Ada" } } });
+    expect(root.querySelector(".storage legend")?.textContent).toBe(A);
+    expect(root.querySelector(".storage [role=alert]")).toBeNull();
+    expect(entries(root)).toEqual([
+      ["count", "1"],
+      ["name", '{"first":"Ada"}'],
+    ]);
+    expect(root.querySelector(".storage form[data-key] label")?.textContent).toBe("count");
+    const buttons = (form: string) =>
+      Array.from(root.querySelectorAll<HTMLButtonElement>(`.storage ${form} button`), (b) => [b.textContent, b.type]);
+    expect(buttons('form[data-key="count"]')).toEqual([
+      ["Set", "submit"],
+      ["Delete", "button"],
+    ]);
+    expect(buttons("form.add")).toEqual([["Add", "submit"]]);
+    const fields = Array.from(root.querySelectorAll<HTMLInputElement>(".storage input"), (i) => [i.name, i.value, i.placeholder]);
+    expect(fields).toEqual([
+      ["value", "1", ""],
+      ["value", '{"first":"Ada"}', ""],
+      ["key", "", "key"],
+      ["value", "", "JSON value"],
+    ]);
+    const count = root.querySelector<HTMLFormElement>('.storage form[data-key="count"]') as HTMLFormElement;
+    (count.querySelector("input") as HTMLInputElement).value = "2";
+    const submit = new window.Event("submit", { bubbles: true, cancelable: true }) as unknown as Event;
+    count.dispatchEvent(submit);
+    expect(submit.defaultPrevented).toBe(true);
+    fire(root.querySelector('.storage form[data-key="name"] button.delete'), "click");
+    const add = root.querySelector<HTMLFormElement>(".storage form.add") as HTMLFormElement;
+    (add.querySelector("input[name=key]") as HTMLInputElement).value = "flag";
+    (add.querySelector("input[name=value]") as HTMLInputElement).value = "true";
+    fire(add, "submit");
+    expect(edits).toEqual([
+      [A, "count", "2"],
+      [A, "name"],
+      [A, "flag", "true"],
+    ]);
+  });
+
+  it("shows why an edit was refused, with the old values", () => {
+    const { root, apply } = setup();
+    apply("plugin.storage", { plugin: A, values: { count: 1 }, refused: "not JSON: EOF" });
+    expect(root.querySelector(".storage [role=alert]")?.textContent).toBe("not JSON: EOF");
+    expect(entries(root)).toEqual([["count", "1"]]);
+  });
+
+  it("keeps a field being edited while other messages arrive, and redraws when the values change", () => {
+    const { root, apply } = setup();
+    apply("plugin.storage", { plugin: A, values: { count: 1 } });
+    const input = root.querySelector(".storage input");
+    apply("clipboard.write", { text: "x" });
+    expect(root.querySelector(".storage input")).toBe(input);
+    apply("plugin.storage", { plugin: A, values: { count: 2 } });
+    expect(entries(root)).toEqual([["count", "2"]]);
+    apply("plugin.unloaded", { plugin: A });
+    expect(entries(root)).toEqual([]);
   });
 });

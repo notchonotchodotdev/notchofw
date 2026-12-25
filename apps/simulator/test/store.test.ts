@@ -121,6 +121,18 @@ describe("Store", () => {
     expect(store.state.plugins["dev.notcho.other"]?.images).toEqual({ "a.png": "/images/4.png" });
   });
 
+  it("keeps each plugin's stored values and why an edit was refused until it unloads", () => {
+    const store = new Store(() => 0);
+    store.apply(envelope("plugin.storage", { plugin: "dev.notcho.demo", values: { count: 1 }, refused: "too big" }));
+    store.apply(envelope("render.frame", render(1, { expanded: text("a") })));
+    expect(store.state.plugins["dev.notcho.demo"]?.storage).toEqual({ values: { count: 1 }, refused: "too big" });
+    expect(store.state.plugins["dev.notcho.demo"]?.trees.expanded).toEqual(text("a"));
+    store.apply(envelope("plugin.storage", { plugin: "dev.notcho.demo", values: { count: 2 } }));
+    expect(store.state.plugins["dev.notcho.demo"]?.storage).toEqual({ values: { count: 2 } });
+    store.apply(envelope("plugin.unloaded", { plugin: "dev.notcho.demo" }));
+    expect(store.state.plugins).toEqual({});
+  });
+
   it("keeps each plugin's declared and granted permissions until it unloads", () => {
     const store = new Store(() => 0);
     const permissions = (granted: string[]) =>

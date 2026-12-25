@@ -20,7 +20,7 @@ use notcho_protocol::state::NotchState;
 use notcho_protocol::tree::{self, Mode, Slot};
 use notcho_protocol::wire::{
     Arbitration, CompactOwnership, LogLevel, NetworkExchange, PluginArbitration, PluginLoaded,
-    PluginLog, PluginPermissions, PluginUnloaded,
+    PluginLog, PluginPermissions, PluginStorage, PluginUnloaded,
 };
 use serde_json::{Value as Json, json};
 
@@ -749,4 +749,51 @@ fn the_arbitration_goes_to_the_tab_and_a_late_tab_gets_the_latest() {
     assert_eq!(sent.len(), 1);
     assert_eq!(sent[0].0, "arbitration");
     assert_eq!(sent[0].1["plugins"][1]["plugin"], "b");
+}
+
+// ---- storage editor (T-1106a) --------------------------------------------------------------------
+
+fn storage(plugin: &str, count: i64) -> PluginStorage {
+    let mut values = serde_json::Map::new();
+    values.insert("count".into(), json!(count));
+    PluginStorage {
+        plugin: plugin.into(),
+        values,
+        refused: None,
+    }
+}
+
+#[test]
+fn a_plugin_s_storage_goes_to_the_tab_and_a_late_tab_gets_the_latest_after_its_load() {
+    let link = Link::default();
+    let tab = Tab::default();
+    link.attach(Box::new(tab.clone()));
+    link.plugin_loaded(PluginLoaded {
+        plugin: "a".into(),
+        version: "1.0.0".into(),
+    });
+    link.permissions(permissions("a", &[]));
+    link.storage(storage("a", 1));
+    link.storage(storage("a", 2));
+    link.storage(storage("b", 3));
+    link.plugin_unloaded(PluginUnloaded { plugin: "b".into() });
+    assert_eq!(types(&tab)[3].1["values"], json!({ "count": 2 }));
+    let later = Tab::default();
+    link.attach(Box::new(later.clone()));
+    let sent: Vec<_> = types(&later)
+        .into_iter()
+        .map(|(kind, p)| (kind, p["plugin"].clone(), p["values"].clone()))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            ("plugin.loaded".to_owned(), json!("a"), Json::Null),
+            ("plugin.permissions".to_owned(), json!("a"), Json::Null),
+            (
+                "plugin.storage".to_owned(),
+                json!("a"),
+                json!({ "count": 2 })
+            ),
+        ]
+    );
 }

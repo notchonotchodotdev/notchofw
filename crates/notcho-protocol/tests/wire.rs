@@ -87,6 +87,8 @@ fn every_known_type_parses() {
         ("permission.set", MessageType::PermissionSet),
         ("network.exchange", MessageType::NetworkExchange),
         ("arbitration", MessageType::Arbitration),
+        ("plugin.storage", MessageType::PluginStorage),
+        ("storage.set", MessageType::StorageSet),
     ];
     for (name, kind) in cases {
         let e = message(json!({ "v": 1, "type": name, "payload": null }));

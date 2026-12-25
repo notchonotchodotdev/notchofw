@@ -37,14 +37,14 @@ use notcho_devserver::developer::{Dev, dev_load};
 use notcho_devserver::gate::random_token;
 use notcho_devserver::inbound::Inbound;
 use notcho_devserver::server::{Config, DevServer};
-use notcho_protocol::bridge::{FEATURES, Platform};
+use notcho_protocol::bridge::{FEATURES, Platform, StorageEntry};
 use notcho_protocol::event::HostEvent;
 use notcho_protocol::geometry::DisplayInfo;
 use notcho_protocol::manifest::Manifest;
 use notcho_protocol::state::PublicState;
 use notcho_protocol::wire::{
     Envelope, Incoming, MessageType, PROTOCOL_VERSIONS, PermissionSet, PluginLoaded,
-    PluginPermissions, PluginUnloaded, WireError, request_id, unserved,
+    PluginPermissions, PluginStorage, PluginUnloaded, StorageSet, WireError, request_id, unserved,
 };
 use serde_json::{Value as Json, json};
 
@@ -143,6 +143,7 @@ impl DevHost {
         let events = Arc::clone(&core_slot);
         let settings = Arc::clone(&core_slot);
         let grants = Arc::clone(&core_slot);
+        let edits = Arc::clone(&core_slot);
         let inbound = Inbound::new(
             // A full inbox drops the event, as the core's own hosts do.
             Arc::new(move |event| _ = events.wait().send(event)),
@@ -160,6 +161,13 @@ impl DevHost {
         .with_grants(Arc::new(move |set| {
             _ = grants.wait().run(move |dev, timers| {
                 let calls = dev.toggled(set, timers);
+                dev.pruned(calls)
+            });
+        }))
+        // The simulator's storage editor (§16).
+        .with_storage(Arc::new(move |edit| {
+            _ = edits.wait().run(move |dev, timers| {
+                let calls = dev.edited(edit, timers);
                 dev.pruned(calls)
             });
         }));
@@ -334,6 +342,7 @@ impl Build {
             announced: Arc::clone(&self.announced),
             replay: lock(&self.codes).values().cloned().collect(),
             codes: Arc::clone(&self.codes),
+            told: BTreeMap::new(),
         }
     }
 }
@@ -355,6 +364,8 @@ struct DevLogic {
     /// What a rebuilt logic loads again on its first input. The core hands it the displays it
     /// was told of first, so that input comes before any `dev.load`.
     replay: Vec<Dev>,
+    /// The revision of each running plugin's store the tab last saw, for its storage editor.
+    told: BTreeMap<String, u64>,
 }
 
 impl DevLogic {
@@ -413,10 +424,65 @@ impl DevLogic {
         });
     }
 
+    /// A storage edit: writes it into the running plugin's store, then reloads the plugin, whose
+    /// sandbox holds its own snapshot (§11.5), so its next copy loads with the edit. One that isn't
+    /// JSON, or that the store refuses (the quota, the key's length), changes nothing and tells
+    /// the tab why. A plugin that isn't running, or has no store, is left alone.
+    fn edited(&mut self, edit: StorageSet, timers: &dyn Scheduler) -> Vec<HostCall> {
+        let Some(storage) = self.driver.storage(&edit.plugin) else {
+            return Vec::new();
+        };
+        let written = match edit.value {
+            None => storage.delete(&edit.key, timers).map_err(|e| e.message),
+            Some(text) => match serde_json::from_str(&text) {
+                Ok(value) => {
+                    let entry = StorageEntry {
+                        key: edit.key,
+                        value,
+                    };
+                    storage.set(entry, timers).map_err(|e| e.message)
+                }
+                Err(e) => Err(format!("not JSON: {e}")),
+            },
+        };
+        if let Err(why) = written {
+            self.tell_storage(&edit.plugin, Some(why));
+            return Vec::new();
+        }
+        let Dev { code, assets } = lock(&self.codes)[&edit.plugin].clone();
+        let reloaded = self.driver.load_dev(code, assets, timers);
+        reloaded.expect("it side-loaded with this code before")
+    }
+
+    /// Tells the tab what `plugin` stores, and why an edit was refused if one was.
+    fn tell_storage(&mut self, plugin: &str, refused: Option<String>) {
+        let storage = self.driver.storage(plugin).expect("told only of a store");
+        let values = storage.snapshot().values;
+        self.told.insert(plugin.to_owned(), storage.revision());
+        let plugin = plugin.to_owned();
+        self.link.storage(PluginStorage {
+            plugin,
+            values,
+            refused,
+        });
+    }
+
+    /// Tells the tab each running plugin's stored values that changed since it last saw them.
+    fn tell_stores(&mut self) {
+        let running = lock(&self.announced).clone();
+        self.told.retain(|plugin, _| running.contains(plugin));
+        for plugin in running {
+            let revision = self.driver.storage(&plugin).map(|s| s.revision());
+            if revision.is_some() && self.told.get(&plugin) != revision.as_ref() {
+                self.tell_storage(&plugin, None);
+            }
+        }
+    }
+
     /// After an input or a command, tells the tab which plugins left the stage and
     /// which joined it, then passes on its host calls. Told before those calls are made, so the
     /// tab hears of a load before the plugin's first frame.
-    fn pruned(&self, calls: Vec<HostCall>) -> Vec<HostCall> {
+    fn pruned(&mut self, calls: Vec<HostCall>) -> Vec<HostCall> {
         let stage = self.driver.stage().registry();
         let on_stage: BTreeSet<String> = stage.by_priority().into_iter().map(Into::into).collect();
         let mut announced = lock(&self.announced);
@@ -439,6 +505,8 @@ impl DevLogic {
             self.tell_permissions(&plugin);
         }
         *announced = on_stage;
+        drop(announced);
+        self.tell_stores();
         calls
     }
 }

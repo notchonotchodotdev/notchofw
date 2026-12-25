@@ -144,6 +144,10 @@ pub enum MessageType {
     NetworkExchange,
     /// Devserver → simulator: who owns the compact slots and why each alert went as it did.
     Arbitration,
+    /// Devserver → simulator: a running plugin's stored values, for the storage editor.
+    PluginStorage,
+    /// Simulator → devserver: a storage edit, a key's value as JSON text or none to delete it.
+    StorageSet,
     /// `test.<command>`: test harness control.
     Test(String),
     Error,
@@ -174,6 +178,8 @@ impl MessageType {
             "permission.set" => Self::PermissionSet,
             "network.exchange" => Self::NetworkExchange,
             "arbitration" => Self::Arbitration,
+            "plugin.storage" => Self::PluginStorage,
+            "storage.set" => Self::StorageSet,
             "error" => Self::Error,
             "cancel" => Self::Cancel,
             _ => Self::Test(name.strip_prefix("test.")?.into()),
@@ -203,6 +209,8 @@ impl MessageType {
             Self::PermissionSet => "permission.set".into(),
             Self::NetworkExchange => "network.exchange".into(),
             Self::Arbitration => "arbitration".into(),
+            Self::PluginStorage => "plugin.storage".into(),
+            Self::StorageSet => "storage.set".into(),
             Self::Test(command) => format!("test.{command}"),
             Self::Error => "error".into(),
             Self::Cancel => "cancel".into(),
@@ -489,6 +497,29 @@ pub struct PluginPermissions {
 pub struct PermissionSet {
     pub plugin: String,
     pub granted: Vec<Permission>,
+}
+
+/// `plugin.storage`: a running plugin's stored values (§11.5), for the simulator's storage
+/// editor; `refused` says why the edit it answers changed nothing.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+pub struct PluginStorage {
+    pub plugin: String,
+    #[ts(type = "Record<string, unknown>")]
+    pub values: Map<String, Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub refused: Option<String>,
+}
+
+/// `storage.set`: store `value` (JSON text) under `key` in a running plugin's storage, or delete
+/// the key when there is no `value`; the plugin then reloads to read it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+pub struct StorageSet {
+    pub plugin: String,
+    pub key: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub value: Option<String>,
 }
 
 /// `network.exchange`: a plugin's `fetch` settled (§13.3), for the simulator's network log: the

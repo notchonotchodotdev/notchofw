@@ -20,7 +20,8 @@ use notcho_protocol::wire::{
     AlertDecision, AlertReason, Arbitration, ClipboardRead, ClipboardWrite, CompactOwnership,
     DevLoad, ErrorPayload, Hello, HostNotice, ImageReady, LogLevel, NetworkExchange,
     PermissionDismiss, PermissionSet, PluginArbitration, PluginError, PluginLoaded, PluginLog,
-    PluginPermissions, PluginUnloaded, Severity, UrlOpen, WireError, host_event,
+    PluginPermissions, PluginStorage, PluginUnloaded, Severity, StorageSet, UrlOpen, WireError,
+    host_event,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -725,6 +726,40 @@ fn an_image_ready_names_its_plugin_source_size_and_where_its_pixels_are() {
         round_trip(&ready),
         json!({ "plugin": "com.example.a", "src": "https://example.com/a.png",
                 "width": 640, "height": 480, "url": "/images/1.png?token=t" })
+    );
+}
+
+#[test]
+fn plugin_storage_and_storage_set_name_the_plugin_its_values_and_an_edit() {
+    let mut values = serde_json::Map::new();
+    values.insert("count".into(), json!(2));
+    let storage = PluginStorage {
+        plugin: "com.example.a".into(),
+        values: values.clone(),
+        refused: None,
+    };
+    assert_eq!(
+        round_trip(&storage),
+        json!({ "plugin": "com.example.a", "values": { "count": 2 } })
+    );
+    let refused = PluginStorage {
+        refused: Some("too big".into()),
+        ..storage
+    };
+    assert_eq!(round_trip(&refused)["refused"], "too big");
+    let set = StorageSet {
+        plugin: "com.example.a".into(),
+        key: "count".into(),
+        value: Some("3".into()),
+    };
+    assert_eq!(
+        round_trip(&set),
+        json!({ "plugin": "com.example.a", "key": "count", "value": "3" })
+    );
+    let delete = StorageSet { value: None, ..set };
+    assert_eq!(
+        round_trip(&delete),
+        json!({ "plugin": "com.example.a", "key": "count" })
     );
 }
 

@@ -648,3 +648,19 @@ fn a_direct_set_and_delete_are_the_same_service() {
     world.storage.delete("missing", timers).unwrap();
     assert_eq!(world.values(), json!({ "k": 1 }));
 }
+
+#[test]
+fn each_write_counts_a_revision_and_a_refused_one_does_not() {
+    let mut world = World::new(&[]);
+    assert_eq!(world.storage.revision(), 0);
+    world.set("a", json!(1)).unwrap();
+    world.delete("a").unwrap();
+    assert_eq!(world.storage.revision(), 2);
+    let big = "x".repeat(usize::try_from(QUOTA_BYTES).unwrap());
+    assert_eq!(
+        world.set("big", json!(big)),
+        Err(HostErrorName::StorageQuotaError)
+    );
+    assert_eq!(world.delete(""), Err(HostErrorName::TypeError));
+    assert_eq!(world.storage.revision(), 2);
+}

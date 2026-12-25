@@ -1,4 +1,4 @@
-import type { ClipboardRead, HostEvent, Permission, PermissionSet } from "./protocol.ts";
+import type { ClipboardRead, HostEvent, Permission, PermissionSet, StorageSet } from "./protocol.ts";
 import type { Envelope, Store } from "./store.ts";
 
 /** What a socket tells its owner. */
@@ -82,6 +82,12 @@ export class Client {
   grant(plugin: string, granted: Permission[]) {
     const payload: PermissionSet = { plugin, granted };
     this.live?.send(JSON.stringify({ v: 1, type: "permission.set", payload }));
+  }
+
+  /** Stores `value` (JSON text) under `key` in a plugin's storage, or deletes the key (§16's storage editor). */
+  edit(plugin: string, key: string, value?: string) {
+    const payload: StorageSet = value === undefined ? { plugin, key } : { plugin, key, value };
+    this.live?.send(JSON.stringify({ v: 1, type: "storage.set", payload }));
   }
 
   stop() {

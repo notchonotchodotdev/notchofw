@@ -302,9 +302,10 @@ body {
   color: var(--notcho-red);
 }
 
-/* The simulator's panels (§16): state and events, permission toggles, network log, arbitration. */
+/* The simulator's panels (§16): state and events, permission toggles, storage editor, network log, arbitration. */
 .panels,
 .permissions,
+.storage,
 .network,
 .arbitration {
   position: fixed;
@@ -337,6 +338,22 @@ body {
   right: 16px;
   bottom: 16px;
   max-height: 30vh;
+}
+
+.storage {
+  top: 35vh;
+  left: auto;
+  right: 16px;
+  max-height: 25vh;
+}
+
+.storage fieldset {
+  display: grid;
+  gap: 4px;
+}
+
+.storage [role="alert"] {
+  color: var(--notcho-red);
 }
 
 .network [data-failed] {

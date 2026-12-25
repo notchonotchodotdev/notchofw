@@ -10,7 +10,7 @@ use notcho_devserver::inbound::{Answer, Inbound};
 use notcho_protocol::event::HostEvent;
 use notcho_protocol::geometry::DisplayId;
 use notcho_protocol::permission::Permission;
-use notcho_protocol::wire::PermissionSet;
+use notcho_protocol::wire::{PermissionSet, StorageSet};
 use serde_json::{Value as Json, json};
 
 fn inbound() -> (Inbound, Arc<Mutex<Vec<HostEvent>>>, Arc<CapturingLogger>) {
@@ -234,6 +234,42 @@ fn without_grants_a_permission_toggle_is_not_served() {
     let (inbound, ..) = inbound();
     let text = json!({ "v": 1, "id": "p", "type": "permission.set",
         "payload": { "plugin": "com.example.a", "granted": [] } });
+    assert_eq!(
+        reply(inbound.receive(&text.to_string()))["payload"]["code"],
+        "unserved-type"
+    );
+}
+
+// ---- storage editor (T-1106a) --------------------------------------------------------------------
+
+#[test]
+fn a_storage_edit_goes_to_the_storage_closure() {
+    let (inbound, ..) = inbound();
+    let edits = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&edits);
+    let inbound = inbound.with_storage(Arc::new(move |edit| sink.lock().unwrap().push(edit)));
+    let text = json!({ "v": 1, "type": "storage.set",
+        "payload": { "plugin": "com.example.a", "key": "count", "value": "{" } });
+    assert_eq!(inbound.receive(&text.to_string()), Answer::None);
+    let edit = StorageSet {
+        plugin: "com.example.a".into(),
+        key: "count".into(),
+        value: Some("{".into()),
+    };
+    assert_eq!(*edits.lock().unwrap(), [edit]);
+
+    let bad = json!({ "v": 1, "id": "s", "type": "storage.set",
+        "payload": { "plugin": "com.example.a" } });
+    let error = reply(inbound.receive(&bad.to_string()));
+    assert_eq!(error["payload"]["code"], "invalid-payload");
+    assert_eq!(edits.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn without_storage_a_storage_edit_is_not_served() {
+    let (inbound, ..) = inbound();
+    let text = json!({ "v": 1, "id": "s", "type": "storage.set",
+        "payload": { "plugin": "com.example.a", "key": "count" } });
     assert_eq!(
         reply(inbound.receive(&text.to_string()))["payload"]["code"],
         "unserved-type"

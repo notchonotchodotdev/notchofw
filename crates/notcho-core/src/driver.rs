@@ -33,6 +33,7 @@ use crate::presentation::{self, Lifecycle as Call, Sequence, Stage, Staged, Visi
 use crate::registry::RegistryError;
 use crate::scheduler::{Scheduler, TimerId};
 use crate::services::settings::{Setting, SettingsService, UserSettings};
+use crate::services::storage::Storage;
 use crate::state::{Context, Event, Notch, Notches, notch_displays};
 
 pub struct Driver {
@@ -135,6 +136,12 @@ impl Driver {
     #[must_use]
     pub fn granted(&self, plugin: &str) -> &[Permission] {
         self.permissions.granted(plugin)
+    }
+
+    /// A running plugin's store, for the simulator's storage editor (§16); `None` when it isn't
+    /// running or doesn't declare `storage`.
+    pub fn storage(&mut self, plugin: &str) -> Option<&mut Storage> {
+        self.manager.lifecycle().storage(plugin)
     }
 
     #[must_use]

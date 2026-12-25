@@ -37,6 +37,7 @@ new Page(root, store, {
   send: (event) => client.send(event),
   setting: (key, value) => client.setting(key, value),
   grant: (plugin, granted) => client.grant(plugin, granted),
+  edit: (plugin, key, value) => client.edit(plugin, key, value),
   timers,
   frames,
   now: Date.now,

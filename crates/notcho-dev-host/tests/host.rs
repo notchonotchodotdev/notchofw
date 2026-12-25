@@ -877,3 +877,132 @@ fn the_tab_hears_who_owns_the_compact_slots() {
     drop(writer);
     assert_eq!(serving.join().unwrap(), ExitCode::SUCCESS);
 }
+
+// ---- storage editor (T-1106a) --------------------------------------------------------------------
+
+/// The next `plugin.storage`'s payload.
+fn next_storage(tab: &mut Socket) -> Json {
+    loop {
+        let message = next(tab);
+        if message["type"] == "plugin.storage" {
+            return message["payload"].clone();
+        }
+    }
+}
+
+/// Waits for a `plugin.storage` with `values`.
+fn storage_of(tab: &mut Socket, values: &Json) {
+    // The picture is sent again every second, so a missing message would never time a read out.
+    let deadline = Instant::now() + Duration::from_secs(20);
+    while next_storage(tab)["values"] != *values {
+        assert!(Instant::now() < deadline, "no plugin.storage with {values}");
+    }
+}
+
+/// The load info each copy of the plugin was handed, in order.
+fn on_loads(engine: &FakeEngine) -> Vec<Json> {
+    let infos = engine.jobs().into_iter().filter_map(|job| match job {
+        FakeJob::Call(method, args) if method == "onLoad" => Some(args[0].clone()),
+        _ => None,
+    });
+    infos.collect()
+}
+
+/// Waits for the `count`th copy of the plugin to load, and gives the storage it loaded with.
+fn loaded_storage(engine: &FakeEngine, count: usize) -> Json {
+    let info = wait_until("the reload", || on_loads(engine).get(count - 1).cloned());
+    info["storage"]["values"].clone()
+}
+
+#[test]
+fn a_storage_edit_reloads_the_plugin_which_loads_with_the_new_values() {
+    let Started { host, engine, .. } = start();
+    let mut tab = tab(&host);
+    let (reader, mut writer) = io::pipe().unwrap();
+    let serving = thread::spawn(move || host.serve(BufReader::new(reader)));
+    writer
+        .write_all(load("1", &manifest(json!(["storage"]))).as_bytes())
+        .unwrap();
+    let empty = json!({ "plugin": PLUGIN, "values": {} });
+    assert_eq!(next_storage(&mut tab), empty);
+
+    // The plugin's own write reaches the tab.
+    engine.send(Outbound::Call {
+        id: RequestId(7),
+        api: HostApi::StorageSet,
+        args: json!({ "key": "count", "value": 1 }),
+    });
+    storage_of(&mut tab, &json!({ "count": 1 }));
+
+    // One for a plugin that isn't running changes nothing; an edit, an added key and a deleted one
+    // each reload the plugin, which loads with what is stored.
+    let gone = json!({ "plugin": "com.example.gone", "key": "count", "value": "5" });
+    send(&mut tab, "storage.set", gone);
+    let edit = json!({ "plugin": PLUGIN, "key": "count", "value": "2" });
+    send(&mut tab, "storage.set", edit);
+    let edited = json!({ "count": 2 });
+    assert_eq!(loaded_storage(&engine, 2), edited);
+    storage_of(&mut tab, &edited);
+
+    let add = json!({ "plugin": PLUGIN, "key": "name", "value": "{\"first\":\"Ada\"}" });
+    send(&mut tab, "storage.set", add);
+    let added = json!({ "count": 2, "name": { "first": "Ada" } });
+    assert_eq!(loaded_storage(&engine, 3), added);
+    storage_of(&mut tab, &added);
+
+    send(
+        &mut tab,
+        "storage.set",
+        json!({ "plugin": PLUGIN, "key": "count" }),
+    );
+    let deleted = json!({ "name": { "first": "Ada" } });
+    assert_eq!(loaded_storage(&engine, 4), deleted);
+    storage_of(&mut tab, &deleted);
+    assert_eq!(on_loads(&engine).len(), 4, "each edit reloaded it once");
+    drop(writer);
+    assert_eq!(serving.join().unwrap(), ExitCode::SUCCESS);
+}
+
+#[test]
+fn a_storage_edit_that_isn_t_json_or_breaks_the_quota_is_refused_with_its_reason() {
+    let Started { host, engine, .. } = start();
+    let mut tab = tab(&host);
+    let (reader, mut writer) = io::pipe().unwrap();
+    let serving = thread::spawn(move || host.serve(BufReader::new(reader)));
+    writer
+        .write_all(load("1", &manifest(json!(["storage"]))).as_bytes())
+        .unwrap();
+    next_storage(&mut tab);
+
+    send(
+        &mut tab,
+        "storage.set",
+        json!({ "plugin": PLUGIN, "key": "count", "value": "{" }),
+    );
+    let refused = next_storage(&mut tab);
+    assert_eq!(refused["values"], json!({}), "the old values stay");
+    let why = refused["refused"].as_str().unwrap();
+    assert!(why.starts_with("not JSON: "), "{why}");
+
+    // A message holds at most 4 MB, so the plugin fills most of its store first.
+    let half = "x".repeat(3 * 1024 * 1024);
+    engine.send(Outbound::Call {
+        id: RequestId(7),
+        api: HostApi::StorageSet,
+        args: json!({ "key": "half", "value": half }),
+    });
+    storage_of(&mut tab, &json!({ "half": half }));
+    let big = Json::from(half.clone()).to_string();
+    send(
+        &mut tab,
+        "storage.set",
+        json!({ "plugin": PLUGIN, "key": "big", "value": big }),
+    );
+    let refused = next_storage(&mut tab);
+    assert_eq!(refused["values"], json!({ "half": half }));
+    let why = refused["refused"].as_str().unwrap();
+    assert!(why.contains("over the plugin's quota"), "{why}");
+    assert_eq!(on_loads(&engine).len(), 1, "nothing reloaded");
+    drop(writer);
+    assert_eq!(serving.join().unwrap(), ExitCode::SUCCESS);
+}

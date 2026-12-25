@@ -9,6 +9,7 @@ import { PermissionToggles } from "./permissions.ts";
 import type { HostEvent, HostNotice, Permission, PermissionRequest, PointerKind, Slot, VisiblePlugins } from "./protocol.ts";
 import type { Locale } from "./render/format.ts";
 import { Renderer } from "./render/renderer.ts";
+import { type Edit, StorageEditor } from "./storage.ts";
 import type { Connection, Moment, SimulatorState, Store } from "./store.ts";
 
 /** What the page needs from the browser. */
@@ -18,6 +19,8 @@ export interface PagePorts {
   setting(key: string, value: unknown): void;
   /** Grants a plugin exactly `granted` of what it declares (the permission toggles). */
   grant(plugin: string, granted: Permission[]): void;
+  /** Stores a value (JSON text) in a plugin's storage, or deletes the key without one (the storage editor). */
+  edit: Edit;
   timers: TimerPort;
   frames: FramePort;
   /** Wall-clock time, epoch ms. */
@@ -64,6 +67,7 @@ export class Page {
   private screenOf = new Map<string, HTMLElement>();
   private readonly panels: Panels;
   private readonly toggles: PermissionToggles;
+  private readonly storage: StorageEditor;
   private readonly network: NetworkLog;
   private readonly arbitration: ArbitrationPanel;
   /** The logged moment shown instead of the live picture, if any. */
@@ -104,6 +108,7 @@ export class Page {
       this.draw(this.store.state);
     });
     this.toggles = new PermissionToggles(root, ports.grant);
+    this.storage = new StorageEditor(root, ports.edit);
     this.network = new NetworkLog(root);
     this.arbitration = new ArbitrationPanel(root);
     this.setUp(this.controls.view);
@@ -131,8 +136,9 @@ export class Page {
     this.drawn = { connection: state.connection, prompts, notices, opened, errors: state.errors };
     const shown = this.travelling?.state ?? state;
     this.panels.draw(shown, this.store.moments, this.travelling);
-    // The toggles act on the core now, so they show the live grants even while travelling.
+    // The toggles and the storage editor act on the core now, so they show it live even while travelling.
     this.toggles.draw(state);
+    this.storage.draw(state);
     this.network.draw(state.network);
     // Part of the picture, so it follows the moment shown.
     this.arbitration.draw(shown.arbitration);

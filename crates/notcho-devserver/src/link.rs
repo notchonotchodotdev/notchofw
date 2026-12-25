@@ -16,7 +16,8 @@ use notcho_protocol::frame::{RenderFrame, StateFrame};
 use notcho_protocol::permission::PermissionRequest;
 use notcho_protocol::wire::{
     Arbitration, ClipboardRead, ClipboardWrite, ImageReady, NetworkExchange, PROTOCOL_VERSIONS,
-    PermissionDismiss, PluginLoaded, PluginLog, PluginPermissions, PluginUnloaded, UrlOpen,
+    PermissionDismiss, PluginLoaded, PluginLog, PluginPermissions, PluginStorage, PluginUnloaded,
+    UrlOpen,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -62,8 +63,9 @@ struct Current {
     displays: Option<BTreeSet<String>>,
     /// Each running plugin's `plugin.loaded` envelope, so a tab that attaches knows it runs.
     loaded: BTreeMap<String, String>,
-    /// Each running plugin's latest `plugin.permissions` envelope.
-    permissions: BTreeMap<String, String>,
+    /// Each running plugin's latest `plugin.permissions` and `plugin.storage` envelopes, by
+    /// plugin and type.
+    panels: BTreeMap<(String, &'static str), String>,
     /// The latest `arbitration` envelope.
     arbitration: Option<String>,
     /// Each plugin's latest error notice, the card the tab shows, until the plugin loads again.
@@ -98,7 +100,7 @@ impl Link {
             peer.send(envelope("state.frame", None, frame));
         }
         // Before the trees: a tab starts a plugin that loads with none.
-        let panels = current.permissions.values().chain(&current.arbitration);
+        let panels = current.panels.values().chain(&current.arbitration);
         for loaded in current.loaded.values().chain(panels) {
             peer.send(loaded.clone());
         }
@@ -215,19 +217,37 @@ impl Link {
         let mut current = self.current();
         current.trees.remove(&unloaded.plugin);
         current.loaded.remove(&unloaded.plugin);
-        current.permissions.remove(&unloaded.plugin);
+        current
+            .panels
+            .retain(|(plugin, _), _| *plugin != unloaded.plugin);
         Self::send_to(&current, "plugin.unloaded", unloaded);
     }
 
     /// Tells the tab what a running plugin declares and is granted, for its permission toggles;
     /// kept for a tab that attaches until the plugin unloads.
     pub fn permissions(&self, permissions: PluginPermissions) {
+        self.keep(
+            permissions.plugin.clone(),
+            "plugin.permissions",
+            &permissions,
+        );
+    }
+
+    /// Tells the tab a running plugin's stored values, for its storage editor; kept for a tab
+    /// that attaches until the plugin unloads.
+    pub fn storage(&self, storage: PluginStorage) {
+        self.keep(storage.plugin.clone(), "plugin.storage", &storage);
+    }
+
+    /// Sends a plugin's panel data to the tab and keeps it, the latest of each type, for a tab
+    /// that attaches.
+    fn keep(&self, plugin: String, kind: &'static str, payload: &impl Serialize) {
         let mut current = self.current();
-        let text = envelope("plugin.permissions", None, &permissions);
+        let text = envelope(kind, None, payload);
         if let Some((_, peer)) = &current.peer {
             peer.send(text.clone());
         }
-        current.permissions.insert(permissions.plugin, text);
+        current.panels.insert((plugin, kind), text);
     }
 
     /// Sends the tab a plugin's log line, for its console (§14.2).

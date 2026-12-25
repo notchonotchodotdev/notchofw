@@ -596,6 +596,10 @@ export type AlertDecision = { "type": "shown" } | { "type": "refused", "value": 
 
 export type AlertReason = { "type": "notLoaded" } | { "type": "noPage" } | { "type": "tooSoon" } | { "type": "alreadyQueued" } | { "type": "expired" } | { "type": "revoked" } | { "type": "belowOwner", "value": string } | { "type": "notchBusy" } | { "type": "userPointing" } | { "type": "outRanked", "value": string } | { "type": "firstFrame" };
 
+export type PluginStorage = { plugin: string, values: Record<string, unknown>, refused?: string, };
+
+export type StorageSet = { plugin: string, key: string, value?: string, };
+
 export type PluginIdentity = { id: string, version: string, };
 
 export type Platform = "macos" | "windows" | "linux" | "simulator" | "test";

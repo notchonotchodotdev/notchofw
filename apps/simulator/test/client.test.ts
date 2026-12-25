@@ -211,6 +211,20 @@ describe("Client", () => {
     expect(sockets.last.sent.slice(1)).toEqual([{ v: 1, type: "permission.set", payload: { plugin: "com.example.a", granted: [] } }]);
   });
 
+  it("sends a storage edit once open, as storage.set, without a value to delete", () => {
+    const { sockets, client } = setup();
+    client.start();
+    client.edit("com.example.a", "count", "1");
+    sockets.last.open();
+    sockets.last.receive(envelope("hello", { versions: [1] }));
+    client.edit("com.example.a", "count", "2");
+    client.edit("com.example.a", "count");
+    expect(sockets.last.sent.slice(1)).toEqual([
+      { v: 1, type: "storage.set", payload: { plugin: "com.example.a", key: "count", value: "2" } },
+      { v: 1, type: "storage.set", payload: { plugin: "com.example.a", key: "count" } },
+    ]);
+  });
+
   it("stopping closes the socket and cancels a pending reconnect", () => {
     const first = connected();
     first.client.stop();

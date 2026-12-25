@@ -12,6 +12,7 @@ import type {
   PluginLoaded,
   PluginLog,
   PluginPermissions,
+  PluginStorage,
   PluginUnloaded,
   RenderFrame,
   Severity,
@@ -36,6 +37,8 @@ export interface PluginView {
   images?: Record<string, string>;
   /** What it declares and is granted (`plugin.permissions`), for the permission toggles. */
   permissions?: Pick<PluginPermissions, "declared" | "granted">;
+  /** What it stores, and why the latest edit was refused (`plugin.storage`), for the storage editor. */
+  storage?: Omit<PluginStorage, "plugin">;
 }
 
 export interface SimulatorState {
@@ -210,6 +213,12 @@ export class Store {
         const { plugin: id, declared, granted } = payload as PluginPermissions;
         const before = state.plugins[id] ?? { id, revision: 0, trees: {} };
         const plugin = { ...before, permissions: { declared, granted } };
+        return { ...state, plugins: { ...state.plugins, [id]: plugin } };
+      }
+      case "plugin.storage": {
+        const { plugin: id, ...storage } = payload as PluginStorage;
+        const before = state.plugins[id] ?? { id, revision: 0, trees: {} };
+        const plugin = { ...before, storage };
         return { ...state, plugins: { ...state.plugins, [id]: plugin } };
       }
       case "network.exchange":

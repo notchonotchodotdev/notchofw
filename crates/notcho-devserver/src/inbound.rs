@@ -7,8 +7,8 @@ use notcho_core::log::{Level, Logger, Record};
 use notcho_core::services::settings::Setting;
 use notcho_protocol::event::HostEvent;
 use notcho_protocol::wire::{
-    Envelope, Hello, Incoming, MessageType, PROTOCOL_VERSIONS, PermissionSet, WireError,
-    host_event, negotiate, request_id, unserved,
+    Envelope, Hello, Incoming, MessageType, PROTOCOL_VERSIONS, PermissionSet, StorageSet,
+    WireError, host_event, negotiate, request_id, unserved,
 };
 use serde_json::Value as Json;
 
@@ -30,6 +30,8 @@ pub struct Inbound {
     settings: Option<Settings>,
     /// Where `permission.set` goes; without it, the message isn't served.
     grants: Option<Grants>,
+    /// Where `storage.set` goes; without it, the message isn't served.
+    storage: Option<Edits>,
     log: Arc<dyn Logger>,
 }
 
@@ -38,6 +40,9 @@ pub type Settings = Arc<dyn Fn(Setting) + Send + Sync>;
 
 /// Where a tab's permission toggles go.
 pub type Grants = Arc<dyn Fn(PermissionSet) + Send + Sync>;
+
+/// Where a tab's storage edits go.
+pub type Edits = Arc<dyn Fn(StorageSet) + Send + Sync>;
 
 /// `settings.set`'s payload.
 #[derive(serde::Deserialize)]
@@ -53,6 +58,7 @@ impl Inbound {
             events,
             settings: None,
             grants: None,
+            storage: None,
             log,
         }
     }
@@ -72,6 +78,15 @@ impl Inbound {
     pub fn with_grants(self, grants: Grants) -> Self {
         Self {
             grants: Some(grants),
+            ..self
+        }
+    }
+
+    /// Takes `storage.set`, handing each edit (§16's storage editor) to `storage`.
+    #[must_use]
+    pub fn with_storage(self, storage: Edits) -> Self {
+        Self {
+            storage: Some(storage),
             ..self
         }
     }
@@ -153,6 +168,11 @@ impl Inbound {
             MessageType::PermissionSet if self.grants.is_some() => {
                 let set = parse(payload)?;
                 (self.grants.as_ref().expect("checked by the guard"))(set);
+                Ok(Answer::None)
+            }
+            MessageType::StorageSet if self.storage.is_some() => {
+                let edit = parse(payload)?;
+                (self.storage.as_ref().expect("checked by the guard"))(edit);
                 Ok(Answer::None)
             }
             other => {

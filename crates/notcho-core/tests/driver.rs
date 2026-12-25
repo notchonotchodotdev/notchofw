@@ -2041,3 +2041,29 @@ fn an_arbitrating_driver_sends_the_arbitration_when_it_changes_and_another_sends
     let owner = &arbitrations(&calls)[0].plugins[0];
     assert_eq!(owner.compact, CompactOwnership::Owner);
 }
+
+#[test]
+fn the_driver_hands_out_a_running_plugin_s_storage_for_the_simulator_s_editor() {
+    let mut rig = rig(
+        &[
+            (manifest(A, "widget", "on-demand", &["storage"]), true, &[]),
+            (widget(B), true, &[]),
+        ],
+        &[],
+    );
+    rig.pump();
+    assert!(rig.driver.storage(B).is_none(), "B doesn't declare storage");
+    assert!(rig.driver.storage("com.example.gone").is_none());
+    let storage = rig.driver.storage(A).expect("A runs with storage");
+    storage
+        .set(
+            notcho_protocol::bridge::StorageEntry {
+                key: "count".into(),
+                value: json!(1),
+            },
+            &*rig.timers,
+        )
+        .unwrap();
+    let values = rig.driver.storage(A).unwrap().snapshot().values;
+    assert_eq!(values["count"], json!(1));
+}

@@ -22,6 +22,7 @@ function setup() {
     send: (event) => sent.push(event),
     setting: () => {},
     grant: () => {},
+    edit: () => {},
     timers,
     frames,
     now: () => 0,
@@ -278,6 +279,7 @@ describe("Page", () => {
     const ports = {
       send: (e: HostEvent) => sent.push(e),
       grant: () => {},
+      edit: () => {},
       timers: new FakeTimers(),
       frames: new FakeFrames(),
       now: () => 0,

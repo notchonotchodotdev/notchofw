@@ -221,6 +221,11 @@ impl Lifecycle {
         self.live.contains_key(plugin)
     }
 
+    /// `plugin`'s store while it runs; `None` when it isn't running or doesn't declare `storage`.
+    pub fn storage(&mut self, plugin: &str) -> Option<&mut Storage> {
+        self.live.get_mut(plugin)?.storage.as_mut()
+    }
+
     /// Starts a plugin with fresh crash and strike counts. One already started is left as it is.
     pub fn start(&mut self, start: Start, timers: &dyn Scheduler) -> Vec<Effect> {
         let id = start.load.plugin.clone();
