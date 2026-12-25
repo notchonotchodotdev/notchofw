@@ -76,8 +76,12 @@ my-plugin/
 ├── tsconfig.json        points your editor at the two below
 ├── tsconfig.src.json    the sandbox's library: no DOM, no Node
 ├── tsconfig.test.json   the tests: Bun's types and @notcho/test's matchers
+├── AGENTS.md            instructions for coding agents
+├── CLAUDE.md            imports AGENTS.md, for Claude Code
 └── README.md
 ```
+
+Working with a coding agent? Claude Code, Codex and OpenCode read `AGENTS.md` (Claude Code through `CLAUDE.md`), so they know the sandbox's rules and how to check their work before you ask. The whole of these docs is also one file for them: [`llms-full.txt`](https://notchonotcho.dev/llms-full.txt).
 
 ## 4. Run it
 

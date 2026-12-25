@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { EXIT } from "../src/cli.ts";
-import { validateCommand } from "../src/validate.ts";
+import { report, validateCommand } from "../src/validate.ts";
 import { fakePorts } from "./fakes.ts";
 
 const root = join("/", "Users", "me", "my plugin");
@@ -36,6 +36,12 @@ async function run(files: Record<string, string | undefined> = {}, flags: string
 }
 
 describe("notcho validate (spec §18)", () => {
+  it("prints a finding without a file, a tool's failure, as its level and message", () => {
+    const fake = fakePorts({ cwd: "/" });
+    expect(report([{ level: "error", message: "bun build failed" }], fake.ports, "notcho build")).toBe(EXIT.failure);
+    expect(fake.out).toEqual(["error: bun build failed", "notcho build: 1 error, 0 warnings"]);
+  });
+
   it("declares its --json flag", () => {
     const command = validateCommand(project().ports);
     expect(command.name).toBe("validate");

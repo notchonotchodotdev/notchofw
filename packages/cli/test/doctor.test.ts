@@ -75,8 +75,28 @@ describe("notcho doctor (spec §13.4, §18)", () => {
     expect(command.summary).toBe(
       "check Bun, the package versions, the dev and test hosts, the simulator UI and notcho.app (in /Applications, or NOTCHO_APP)",
     );
-    expect(command.flags).toEqual({});
+    expect(command.flags).toEqual({ "--json": "print the checks as JSON, for tools and coding agents" });
     expect(command.operands).toBeUndefined();
+  });
+
+  it("prints the checks as JSON for --json, ok only when none fails", async () => {
+    for (const [sdk, ok] of [
+      ["1.2.3", true],
+      [undefined, false],
+    ] as const) {
+      const fake = doctor({ sdk, platform: "linux" });
+      const code = await doctorCommand(fake.ports).run({ project: root, projects: [root], flags: new Set(["--json"]), operands: [] });
+      expect(code).toBe(ok ? EXIT.ok : EXIT.failure);
+      expect(fake.out).toHaveLength(1);
+      const printed = JSON.parse(fake.out[0] as string);
+      expect(printed.ok).toBe(ok);
+      expect(printed.checks[1]).toEqual(
+        ok
+          ? { level: "ok", message: "@notcho/cli and @notcho/sdk 1.2.3" }
+          : { level: "fail", message: "@notcho/sdk isn't installed in this project: run bun install" },
+      );
+      expect(printed.checks).toHaveLength(6);
+    }
   });
 
   it("passes every check when all is well, finding the sandboxed app's connection file", async () => {

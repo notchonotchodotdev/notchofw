@@ -48,7 +48,10 @@ export function validate(project: string, ports: Ports, out?: string, withBundle
 }
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;
-const where = (f: Finding) => (f.line === undefined ? f.file : `${f.file}:${f.line}:${f.column}`);
+const where = (f: Finding) => {
+  if (f.file === undefined) return "";
+  return `${f.line === undefined ? f.file : `${f.file}:${f.line}:${f.column}`}: `;
+};
 
 /** Prints the findings as text (or JSON) under `title` and returns the exit code: errors fail, warnings don't. */
 export function report(findings: readonly Finding[], ports: Ports, title: string, json = false): number {
@@ -56,7 +59,7 @@ export function report(findings: readonly Finding[], ports: Ports, title: string
   const warnings = findings.length - errors;
   if (json) ports.out(JSON.stringify({ ok: errors === 0, errors, warnings, findings }, null, 2));
   else {
-    for (const f of findings) ports.out(`${where(f)}: ${f.level}: ${f.message}`);
+    for (const f of findings) ports.out(`${where(f)}${f.level}: ${f.message}`);
     ports.out(`${title}: ${findings.length === 0 ? "no problems found" : `${count(errors, "error")}, ${count(warnings, "warning")}`}`);
   }
   return errors === 0 ? EXIT.ok : EXIT.failure;

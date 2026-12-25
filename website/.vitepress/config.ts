@@ -1,4 +1,4 @@
-import { copyFileSync, mkdirSync } from "node:fs";
+import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { defineConfig } from "vitepress";
@@ -12,9 +12,12 @@ export const MANIFEST_SCHEMA_PATH = "schema/manifest-v1.json";
 const manifestSchema = fileURLToPath(new URL("../../crates/notcho-protocol/generated/schema/manifest.schema.json", import.meta.url));
 
 const repo = "https://github.com/notchonotchodotdev/notchofw";
+/** The site's address once the custom domain (NOT-384) is set: manifests' `$schema` and the scaffold's AGENTS.md name it. */
+export const SITE_URL = "https://notchonotcho.dev";
+const docs = fileURLToPath(new URL("../../docs/", import.meta.url));
 
 /** The plugin author guides in docs/, each included by a page under website/docs/. */
-const guides = [
+export const GUIDES = [
   { text: "Getting started", link: "/docs/getting-started" },
   { text: "SDK", link: "/docs/sdk" },
   { text: "Components", link: "/docs/components" },
@@ -30,6 +33,27 @@ const guides = [
 ];
 
 const tagline = "Little apps for the top of your screen.";
+const description =
+  "Little apps for the top of your screen, built in TypeScript: notcho runs them sandboxed and draws them natively, in a real or faux notch. macOS first; Windows and Linux follow.";
+
+/** llms.txt (llmstxt.org) and llms-full.txt, every guide in one file, so a coding agent loads the docs in one fetch. */
+function writeLlmsTxt(outDir: string) {
+  const markdown = GUIDES.map(({ link }) => readFileSync(`${docs}${link.slice("/docs/".length)}.md`, "utf8"));
+  const links = GUIDES.map(({ text, link }) => `- [${text}](${SITE_URL}${link})`);
+  const index = [
+    "# notcho",
+    "",
+    `> ${description}`,
+    "",
+    `All of them in one file: ${SITE_URL}/llms-full.txt`,
+    "",
+    "## Guides",
+    "",
+    ...links,
+  ];
+  writeFileSync(join(outDir, "llms.txt"), `${index.join("\n")}\n`);
+  writeFileSync(join(outDir, "llms-full.txt"), markdown.join("\n"));
+}
 /** Absolute, as Open Graph needs; the GitHub Pages address until the custom domain (NOT-384) is set. */
 const socialPreview = "https://notchonotchodotdev.github.io/notchofw/social-preview.png";
 
@@ -77,8 +101,7 @@ const home = {
 
 export default defineConfig({
   title: "notcho",
-  description:
-    "Little apps for the top of your screen, built in TypeScript: notcho runs them sandboxed and draws them natively, in a real or faux notch. macOS first; Windows and Linux follow.",
+  description,
   base: "/notchofw/",
   cleanUrls: true,
   lastUpdated: false,
@@ -88,6 +111,7 @@ export default defineConfig({
     const target = join(outDir, MANIFEST_SCHEMA_PATH);
     mkdirSync(dirname(target), { recursive: true });
     copyFileSync(manifestSchema, target);
+    writeLlmsTxt(outDir);
   },
   transformPageData(pageData) {
     if (pageData.relativePath === "index.md") Object.assign(pageData.frontmatter, home);
@@ -121,7 +145,7 @@ export default defineConfig({
     sidebar: {
       "/spec": [{ text: "Design", items: [{ text: "Specification", link: "/spec" }] }],
       "/docs/": [
-        { text: "Guides", items: guides },
+        { text: "Guides", items: GUIDES },
         { text: "Design", items: [{ text: "Specification", link: "/spec" }] },
         { text: "Architecture decisions", items: adrs().map(({ name, title }) => ({ text: title, link: `/docs/adr/${name}` })) },
       ],

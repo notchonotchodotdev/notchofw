@@ -43,8 +43,8 @@ function project(files: Record<string, string | undefined> = {}, script: Script 
   return fake;
 }
 
-async function build(fake: ReturnType<typeof project>) {
-  const code = await buildCommand(fake.ports).run({ project: root, projects: [root], flags: new Set(), operands: [] });
+async function build(fake: ReturnType<typeof project>, flags: string[] = []) {
+  const code = await buildCommand(fake.ports).run({ project: root, projects: [root], flags: new Set(flags), operands: [] });
   return { code, out: fake.out, err: fake.err };
 }
 
@@ -53,7 +53,38 @@ describe("notcho build (spec §18)", () => {
     const command = buildCommand(project().ports);
     expect(command.name).toBe("build");
     expect(command.summary).toBe("type-check, bundle to dist/index.js with a source map, write the build section, then validate");
-    expect(command.flags).toEqual({});
+    expect(command.flags).toEqual({ "--json": "print what it finds as JSON, for tools and coding agents" });
+  });
+
+  it("prints only the report as JSON for --json, as validate does", async () => {
+    expect(await build(project(), ["--json"])).toEqual({
+      code: EXIT.ok,
+      out: [JSON.stringify({ ok: true, errors: 0, warnings: 0, findings: [] }, null, 2)],
+      err: [],
+    });
+    const failing = await build(project({ "src/index.tsx": undefined }), ["--json"]);
+    expect(failing.code).toBe(EXIT.failure);
+    expect(JSON.parse(failing.out[0] as string)).toEqual({
+      ok: false,
+      errors: 1,
+      warnings: 0,
+      findings: [{ level: "error", file: "src/index.tsx", message: "no entry point: add src/index.tsx (or .ts, .jsx, .js)" }],
+    });
+  });
+
+  it("reports a tool's failure as a finding without a file for --json", async () => {
+    const noBun = project({}, (call) => (call.args[0] === "--version" ? { code: 127 } : undefined));
+    const stderr = 'error: Could not resolve: "./missing"\n';
+    const bundling = project({}, (call) => (call.args[0] === "build" ? { code: 1, stderr } : undefined));
+    for (const [fake, message] of [
+      [noBun, "Bun is needed to build plugins: install it from https://bun.sh"],
+      [bundling, 'bun build failed: error: Could not resolve: "./missing"'],
+    ] as const) {
+      const { code, out, err } = await build(fake, ["--json"]);
+      expect(code).toBe(EXIT.failure);
+      expect(err).toEqual([]);
+      expect(JSON.parse(out[0] as string)).toEqual({ ok: false, errors: 1, warnings: 0, findings: [{ level: "error", message }] });
+    }
   });
 
   it("type-checks, bundles to one ESM file with a source map, writes the build section and validates", async () => {

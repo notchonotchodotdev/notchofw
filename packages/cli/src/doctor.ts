@@ -22,8 +22,8 @@ export function doctorCommand(ports: Ports): Command {
   return {
     name: "doctor",
     summary: "check Bun, the package versions, the dev and test hosts, the simulator UI and notcho.app (in /Applications, or NOTCHO_APP)",
-    flags: {},
-    async run({ project }) {
+    flags: { "--json": "print the checks as JSON, for tools and coding agents" },
+    async run({ project, flags }) {
       const checks = [
         await bun(project, ports),
         versions(project, ports),
@@ -34,8 +34,10 @@ export function doctorCommand(ports: Ports): Command {
         // Off macOS, the app check above already says there is no app.
         ...(ports.platform === "darwin" ? [await engines(project, ports)] : []),
       ];
-      for (const [level, message] of checks) ports.out(`${level.padEnd(6)}${message}`);
-      return checks.some(([level]) => level === "fail") ? EXIT.failure : EXIT.ok;
+      const ok = !checks.some(([level]) => level === "fail");
+      if (flags.has("--json")) ports.out(JSON.stringify({ ok, checks: checks.map(([level, message]) => ({ level, message })) }, null, 2));
+      else for (const [level, message] of checks) ports.out(`${level.padEnd(6)}${message}`);
+      return ok ? EXIT.ok : EXIT.failure;
     },
   };
 }

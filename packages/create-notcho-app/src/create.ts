@@ -243,6 +243,59 @@ Run \`bun install\` once, then:
 
 Its id, \`${id}\`, is in \`notcho.json\`: change \`com.example\` to a domain of yours before you publish it.
 `,
+    // Codex, OpenCode and most agents read AGENTS.md; Claude Code reads CLAUDE.md, which imports it.
+    "AGENTS.md": agentGuide(title),
+    "CLAUDE.md": "@AGENTS.md\n",
     ...sources,
   };
 }
+
+/** What a coding agent needs to change the plugin and check its work: the model, the sandbox's rules, the loop and the tests. */
+const agentGuide = (title: string) => `# ${title}
+
+A notcho plugin: a small app that runs in a sandbox and draws beside the notch and in the panel the notch opens into.
+
+## The plugin
+
+- \`src/index.tsx\` default-exports \`definePlugin({ compact: { leading, trailing }, expanded, onLoad })\` from \`@notcho/sdk\`. Each slot is a component that returns notcho components (\`Stack\`, \`Text\`, \`Icon\`, \`Button\`, …), not HTML.
+- Hooks work as in React. State both slots read lives in a \`store()\`, read with \`useStore\`.
+- The plugin shows beside the notch only while it is active: \`notch.setActive(true)\`.
+- \`notcho.json\` is the manifest: id, name, version and permissions.
+- The SDK's types are in \`node_modules/@notcho/sdk\`.
+
+## The sandbox
+
+- There is no DOM, Node, Bun, \`Intl\`, \`eval\` or dynamic \`import\`. There are the ES2023 built-ins, \`console\`, timers, \`fetch\`, \`URL\`, \`TextEncoder\`, \`TextDecoder\` and \`crypto.randomUUID\`. \`tsconfig.src.json\` compiles against exactly these, so anything else fails the build.
+- Each API below needs its permission in \`notcho.json\`'s \`permissions\`: \`storage\` (\`storage\`, \`persistedStore\`), \`network\` (\`fetch\`, with each host in \`network.hosts\`), \`clipboard.read\`, \`clipboard.write\`, \`openUrl\` and \`notch.alert\` (\`notch.expand\`). Declare only what the code uses: validation fails on a missing one and warns on an unused one.
+- A job gets 50 ms of CPU, the heap 64 MB, and a slot's tree at most 2,000 nodes, 32 levels deep.
+
+## Check your work
+
+1. \`bun run test\` type-checks the tests and runs \`src/index.test.tsx\` against the real core.
+2. \`bun run build\` type-checks against the sandbox, bundles and validates. \`bunx notcho build --json\` prints what it finds as JSON.
+3. \`bun run lint\` runs Biome; \`bunx biome check --write .\` fixes formatting.
+4. \`bun run pack\` makes the \`.notchoplugin\` file to share.
+
+\`bun run dev\` runs the plugin in the simulator for a person to look at. When a tool is missing, \`bunx notcho doctor --json\` says which and how to install it.
+
+## Tests
+
+Tests use \`@notcho/test\`: \`render\` loads the plugin in the real core, on virtual time.
+
+\`\`\`ts
+const rendered = await render(plugin, { fetch: [{ url: "https://api.example.com/quote", body: "Hi" }] });
+expect(rendered.getTree("compactLeading")).toMatchObject({ type: "Icon" });
+await rendered.expand();
+await rendered.press(rendered.getByText("Start"));
+await rendered.advanceTime(60_000);
+expect(rendered).toContainText("24:00");
+expect(rendered.errors).toEqual([]);
+await rendered.unmount();
+\`\`\`
+
+\`DateText\` and \`Timer\` are drawn by the host, so check their props with \`toHaveNode\`, not their text.
+
+## Docs
+
+Every guide in one file: https://notchonotcho.dev/llms-full.txt (an index: https://notchonotcho.dev/llms.txt).
+`;

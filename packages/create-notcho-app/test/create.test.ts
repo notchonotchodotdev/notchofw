@@ -57,6 +57,8 @@ describe("create-notcho-app (spec §18)", () => {
     expect([...files.keys()].sort()).toEqual(
       [
         ".gitignore",
+        "AGENTS.md",
+        "CLAUDE.md",
         "README.md",
         "biome.json",
         "notcho.json",
@@ -169,6 +171,32 @@ describe("create-notcho-app (spec §18)", () => {
       "  bun install",
       "  bun run dev",
     ]);
+  });
+
+  it("writes agent instructions: AGENTS.md, which CLAUDE.md imports, naming only scripts the project has", async () => {
+    for (const template of ["minimal", "timer", "network-widget"]) {
+      const { ports, files, json } = fake();
+      expect(await create(["egg", "--template", template], ports)).toBe(EXIT.ok);
+      const at = (path: string) => join(cwd, "egg", path);
+      // Claude Code reads CLAUDE.md, Codex and OpenCode read AGENTS.md: one text for all three.
+      expect(files.get(at("CLAUDE.md"))).toBe("@AGENTS.md\n");
+      const agents = files.get(at("AGENTS.md")) as string;
+      expect(agents).toMatch(/^# Egg\n\nA notcho plugin/);
+      for (const topic of [
+        "src/index.tsx",
+        "notcho.json",
+        "permissions",
+        "no DOM",
+        "@notcho/test",
+        "https://notchonotcho.dev/llms-full.txt",
+      ]) {
+        expect(agents).toContain(topic);
+      }
+      const scripts = Object.keys(json(at("package.json")).scripts);
+      const named = [...agents.matchAll(/`bun run (\w+)/g)].map(([, script]) => script);
+      expect(named.length).toBeGreaterThanOrEqual(4);
+      for (const script of named) expect(scripts).toContain(script);
+    }
   });
 
   it("generates each template with the permissions its code uses, and a README that says what it shows", async () => {

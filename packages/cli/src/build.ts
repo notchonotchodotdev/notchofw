@@ -22,18 +22,26 @@ export function buildCommand(ports: Ports): Command {
   return {
     name: "build",
     summary: "type-check, bundle to dist/index.js with a source map, write the build section, then validate",
-    flags: {},
-    run: (invocation) => build(invocation.project, ports),
+    flags: { "--json": "print what it finds as JSON, for tools and coding agents" },
+    run: (invocation) => build(invocation.project, ports, undefined, invocation.flags.has("--json")),
   };
 }
 
-/** Runs `notcho build` in `project`, writing to `out` (default: its dist/), and returns its exit code. */
-export async function build(project: string, ports: Ports, out?: string): Promise<number> {
+/**
+ * Runs `notcho build` in `project`, writing to `out` (default: its dist/), and returns its exit code. With `json`, it
+ * prints only the report, as JSON, a tool's failure included.
+ */
+export async function build(project: string, ports: Ports, out?: string, json = false): Promise<number> {
+  const fail = (message: string) => {
+    if (json) return report([{ level: "error", message }], ports, TITLE, true);
+    ports.err(`${TITLE}: ${message}`);
+    return EXIT.failure;
+  };
   const bun = await ports.run("bun", ["--version"], project);
-  if (bun.code === NOT_FOUND) return fail(ports, "Bun is needed to build plugins: install it from https://bun.sh");
+  if (bun.code === NOT_FOUND) return fail("Bun is needed to build plugins: install it from https://bun.sh");
   const version = bun.stdout.trim();
   if (!semver.valid(version) || semver.lt(version, MIN_BUN)) {
-    return fail(ports, `Bun ${version} is too old; notcho build needs Bun ${MIN_BUN} or later (run bun upgrade)`);
+    return fail(`Bun ${version} is too old; notcho build needs Bun ${MIN_BUN} or later (run bun upgrade)`);
   }
 
   const entry = findEntry(project, ports);
@@ -42,6 +50,7 @@ export async function build(project: string, ports: Ports, out?: string): Promis
       [{ level: "error", file: ENTRIES[0] as string, message: "no entry point: add src/index.tsx (or .ts, .jsx, .js)" }],
       ports,
       TITLE,
+      json,
     );
   }
 
@@ -53,7 +62,7 @@ export async function build(project: string, ports: Ports, out?: string): Promis
     if (tsc.code !== 0) {
       // What validate would also find in the sources, so one build shows every error; its warnings wait for a bundle.
       const errors = validate(project, ports, out, false).filter((f) => f.level === "error");
-      return report([...typeErrors(tsc.stdout, tsc.stderr, config), ...errors], ports, TITLE);
+      return report([...typeErrors(tsc.stdout, tsc.stderr, config), ...errors], ports, TITLE, json);
     }
   }
 
@@ -63,22 +72,23 @@ export async function build(project: string, ports: Ports, out?: string): Promis
     project,
   );
   if (bundled.code !== 0) {
+    if (json) return fail(`bun build failed: ${bundled.stderr.trim()}`);
     for (const line of bundled.stderr.trimEnd().split("\n")) ports.err(line);
-    return fail(ports, "bun build failed");
+    return fail("bun build failed");
   }
 
   const sdk = sdkVersion(project, ports);
   if (sdk === undefined) {
     const message = "@notcho/sdk is not installed: add it to dependencies and run bun install";
-    return report([{ level: "error", file: "package.json", message }], ports, TITLE);
+    return report([{ level: "error", file: "package.json", message }], ports, TITLE, json);
   }
   const dir = out ?? inProject(project, OUT_DIR);
   // What the messages call the outputs: project-relative in dist/, else where they are.
   const [bundle, packaged] = out === undefined ? [BUNDLE, PACKAGED_MANIFEST] : [join(out, "index.js"), join(out, MANIFEST)];
   const manifest = parseObject(ports.readText(inProject(project, MANIFEST)));
   if (manifest) ports.writeText(join(dir, MANIFEST), `${JSON.stringify({ ...manifest, build: { sdk, abi: BRIDGE_ABI } }, null, 2)}\n`);
-  ports.out(`${TITLE}: wrote ${bundle}${manifest ? `, ${bundle}.map and ${packaged}` : ` and ${bundle}.map`}`);
-  return report(validate(project, ports, out), ports, TITLE);
+  if (!json) ports.out(`${TITLE}: wrote ${bundle}${manifest ? `, ${bundle}.map and ${packaged}` : ` and ${bundle}.map`}`);
+  return report(validate(project, ports, out), ports, TITLE, json);
 }
 
 /**
@@ -89,11 +99,6 @@ export async function writeSandboxLib(project: string, ports: Ports): Promise<bo
   const lib = await ports.typescriptLib(project);
   if (lib) ports.writeText(inProject(project, SANDBOX_LIB), sandboxLib(lib));
   return lib !== undefined;
-}
-
-function fail(ports: Ports, message: string): number {
-  ports.err(`${TITLE}: ${message}`);
-  return EXIT.failure;
 }
 
 /** The version of the `@notcho/sdk` the bundle includes, from the nearest node_modules up from the project. */
