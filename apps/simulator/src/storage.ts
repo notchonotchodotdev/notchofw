@@ -11,8 +11,10 @@ export type Edit = (plugin: string, key: string, value?: string) => void;
 export class StorageEditor {
   private readonly body: HTMLElement;
   private readonly edit: Edit;
-  /** What the editor was last drawn from; redrawn only when it changes, so a field keeps focus. */
-  private drawn: string | undefined;
+  /** Each plugin's fieldset and the values it was drawn from; only a plugin whose values changed is redrawn, so a
+   * field being edited in another keeps its text and focus. */
+  private drawn = new Map<string, { from: string; set: HTMLFieldSetElement }>();
+  private readonly none: HTMLElement;
 
   constructor(root: HTMLElement, edit: Edit) {
     const document = root.ownerDocument;
@@ -22,22 +24,29 @@ export class StorageEditor {
     const summary = document.createElement("summary");
     summary.textContent = "Storage";
     this.body = document.createElement("div");
+    this.none = document.createElement("p");
+    this.none.textContent = "No plugin declares storage.";
     panel.append(summary, this.body);
     root.append(panel);
   }
 
   draw(state: SimulatorState) {
     const plugins = Object.values(state.plugins).flatMap(({ id, storage }) => (storage ? [{ id, ...storage }] : []));
-    const drawn = JSON.stringify(plugins);
-    if (drawn === this.drawn) return;
+    const drawn = new Map(
+      plugins.map((plugin) => {
+        const from = JSON.stringify(plugin);
+        const old = this.drawn.get(plugin.id);
+        return [plugin.id, old?.from === from ? old : { from, set: this.plugin(plugin) }];
+      }),
+    );
     this.drawn = drawn;
-    const document = this.body.ownerDocument;
-    if (plugins.length === 0) {
-      const none = document.createElement("p");
-      none.textContent = "No plugin declares storage.";
-      return this.body.replaceChildren(none);
-    }
-    this.body.replaceChildren(...plugins.map((plugin) => this.plugin(plugin)));
+    const sets: HTMLElement[] = drawn.size === 0 ? [this.none] : Array.from(drawn.values(), ({ set }) => set);
+    // Moving a node blurs it, so the ones kept stay where they are: the rest go, and new ones go in around them.
+    for (const child of Array.from(this.body.children)) if (!sets.includes(child as HTMLElement)) child.remove();
+    sets.forEach((set, at) => {
+      const there = this.body.children[at];
+      if (there !== set) this.body.insertBefore(set, there ?? null);
+    });
   }
 
   private plugin({ id, values, refused }: Omit<PluginStorage, "plugin"> & { id: string }) {

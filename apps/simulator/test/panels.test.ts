@@ -295,4 +295,40 @@ describe("Storage editor", () => {
     apply("plugin.unloaded", { plugin: A });
     expect(entries(root)).toEqual([]);
   });
+
+  it("redraws only the plugin whose values changed: another's form and the field being edited in it stay", () => {
+    const { root, apply } = setup();
+    const B = "com.example.b";
+    apply("plugin.storage", { plugin: A, values: { count: 1 } });
+    apply("plugin.storage", { plugin: B, values: { name: "Ada" } });
+    const [, b] = Array.from(root.querySelectorAll(".storage fieldset"));
+    const typing = b?.querySelector<HTMLInputElement>("form.add input[name=key]") as HTMLInputElement;
+    typing.focus();
+    typing.value = "fla";
+    // A real browser blurs a node that moves, even into its own place, so only A's new fieldset goes in.
+    const body = b?.parentElement as HTMLElement;
+    const inserted: Node[] = [];
+    const insertBefore = body.insertBefore.bind(body);
+    body.insertBefore = <T extends Node>(node: T, child: Node | null) => {
+      inserted.push(node);
+      return insertBefore(node, child);
+    };
+    apply("plugin.storage", { plugin: A, values: { count: 2 } });
+    expect(inserted).toEqual([root.querySelector(".storage fieldset")]);
+    expect(entries(root)).toEqual([
+      ["count", "2"],
+      ["name", '"Ada"'],
+    ]);
+    expect(root.querySelectorAll(".storage fieldset")[1]).toBe(b);
+    expect(typing.value).toBe("fla");
+    expect(root.ownerDocument.activeElement).toBe(typing);
+    apply("plugin.unloaded", { plugin: A });
+    expect(Array.from(root.querySelectorAll(".storage fieldset"))).toEqual([b]);
+    expect(root.ownerDocument.activeElement).toBe(typing);
+    apply("plugin.unloaded", { plugin: B });
+    expect(root.querySelector(".storage p")?.textContent).toBe("No plugin declares storage.");
+    apply("plugin.storage", { plugin: B, values: {} });
+    expect(root.querySelector(".storage p")).toBeNull();
+    expect(root.querySelector(".storage legend")?.textContent).toBe(B);
+  });
 });

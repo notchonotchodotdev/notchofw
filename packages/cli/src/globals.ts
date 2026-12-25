@@ -1,3 +1,28 @@
+/** The sandbox's web APIs (spec §11.6), the globals it keeps beyond ES2023. */
+export const WEB_GLOBALS: readonly string[] = [
+  "AbortController",
+  "AbortSignal",
+  "Headers",
+  "Request",
+  "Response",
+  "TextDecoder",
+  "TextEncoder",
+  "URL",
+  "URLSearchParams",
+  "atob",
+  "btoa",
+  "clearInterval",
+  "clearTimeout",
+  "console",
+  "crypto",
+  "fetch",
+  "performance",
+  "queueMicrotask",
+  "setInterval",
+  "setTimeout",
+  "structuredClone",
+];
+
 /** The globals a plugin's sandbox keeps (spec §11.6): crates/notcho-sandbox's ALLOWED_GLOBALS; a test keeps them equal. */
 export const ALLOWED_GLOBALS: ReadonlySet<string> = new Set([
   // ES2023
@@ -59,26 +84,5 @@ export const ALLOWED_GLOBALS: ReadonlySet<string> = new Set([
   "parseInt",
   "undefined",
   "unescape",
-  // Web APIs
-  "AbortController",
-  "AbortSignal",
-  "Headers",
-  "Request",
-  "Response",
-  "TextDecoder",
-  "TextEncoder",
-  "URL",
-  "URLSearchParams",
-  "atob",
-  "btoa",
-  "clearInterval",
-  "clearTimeout",
-  "console",
-  "crypto",
-  "fetch",
-  "performance",
-  "queueMicrotask",
-  "setInterval",
-  "setTimeout",
-  "structuredClone",
+  ...WEB_GLOBALS,
 ]);

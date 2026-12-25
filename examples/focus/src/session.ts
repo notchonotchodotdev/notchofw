@@ -8,6 +8,9 @@ import { type Lengths, pause, reset, restore, retime, shift, skip, start, type T
  */
 export const CHECK_MS = 1000;
 
+/** A smaller gap between the clocks is the rounding of two clocks read apart, not a clock change: the end stays. */
+export const JUMP_MS = 1000;
+
 /** The wall clock, the monotonic clock (counting sleep) and a timer on it: in the sandbox, `Date.now`, `performance.now`
  * and `setTimeout`. */
 export interface Clock {
@@ -39,7 +42,8 @@ export function focusSession(state: Store<Timer>, lengths: () => Lengths, clock:
   const update = (action: Action, byUser: boolean) => () => {
     const now = clock.now();
     const mono = clock.monotonic();
-    const jump = last === undefined ? 0 : now - last.wall - (mono - last.mono);
+    const gap = last === undefined ? 0 : now - last.wall - (mono - last.mono);
+    const jump = Math.abs(gap) < JUMP_MS ? 0 : gap;
     last = { wall: now, mono };
     const set = lengths();
     // Up to date first, so an action after a missed end (a sleep) acts on the next phase, and a stored value is checked.

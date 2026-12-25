@@ -6,6 +6,7 @@
 //! plugin stops its fetches and forgets its images.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use notcho_protocol::bridge::{HostApi, HostCall as PluginCall, HostError, HostErrorName};
 use notcho_protocol::component::{Component, ImageProps, ImageSrc};
@@ -22,7 +23,7 @@ use crate::installer::PluginFiles;
 use crate::log::{Level, Logger, Record};
 use crate::network::{
     Caller, Decoder, Exchange, FetchRequest, Fetcher, HttpClient, HttpError, HttpResponse,
-    IMAGE_CACHE_BYTES, Image, ImageError, Images, Purpose, Read,
+    IMAGE_CACHE_BYTES, Image, ImageError, Images, Purpose, Read, Stopped,
 };
 use crate::package::is_asset;
 use crate::permissions::Permissions;
@@ -85,7 +86,7 @@ impl Lifecycle {
                 fetcher
                     .fetch(&caller, permissions, tag, request)
                     .inspect_err(|error| {
-                        effects.push(exchange(plugin, method, url, Err(error), 0));
+                        effects.push(exchange(plugin, method, url, Err(&error.message), 0));
                     })
             });
             match started {
@@ -95,7 +96,7 @@ impl Lifecycle {
         } else {
             // `fetch.abort`'s argument is the id of the `fetch` call to stop.
             parse::<RequestId>(&call.args).map(|fetch| {
-                fetcher.abort(plugin, &Purpose::Call(fetch));
+                effects.extend(fetcher.abort(plugin, &Purpose::Call(fetch)).map(aborted));
                 Json::Null
             })
         };
@@ -125,8 +126,9 @@ impl Lifecycle {
         let live = &self.live[plugin];
         match finished.tag {
             Purpose::Call(id) => {
-                let ms = u64::try_from(finished.elapsed.as_millis()).unwrap_or(u64::MAX);
+                let ms = millis(finished.elapsed);
                 let status = finished.result.as_ref().map(|r| r.status);
+                let status = status.map_err(|e| e.message.as_str());
                 let entry = exchange(plugin, finished.method, finished.url, status, ms);
                 // A response is plain data, so it is always JSON.
                 let outcome = finished
@@ -223,14 +225,17 @@ impl Lifecycle {
         })
     }
 
-    /// Stops `plugin`'s fetches and forgets its images as it unloads; hosts that were handed any
-    /// are told to forget them too.
-    pub(super) fn unload_fetches(&mut self, plugin: &str) -> Option<Effect> {
-        if let Some(fetcher) = &mut self.fetcher {
-            fetcher.unload(plugin);
+    /// Stops `plugin`'s fetches and forgets its images as it unloads: its `fetch` calls go to the
+    /// network log as aborted, and hosts that were handed any images are told to forget them.
+    pub(super) fn unload_fetches(&mut self, plugin: &str) -> Vec<Effect> {
+        let stopped = self.fetcher.as_mut().map(|f| f.unload(plugin));
+        let calls = stopped.into_iter().flatten();
+        let calls = calls.filter(|stopped| matches!(stopped.tag, Purpose::Call(_)));
+        let mut effects: Vec<_> = calls.map(aborted).collect();
+        if self.images.unload(plugin) {
+            effects.push(Effect::Port(HostCall::ForgetImages(plugin.to_owned())));
         }
-        let shown = self.images.unload(plugin);
-        shown.then(|| Effect::Port(HostCall::ForgetImages(plugin.to_owned())))
+        effects
     }
 }
 
@@ -272,22 +277,34 @@ fn not_shown(logger: &dyn Logger, plugin: &str, src: &str, error: &ImageError) {
     });
 }
 
-/// A network log entry: a fetch of `plugin`'s settled with `status`, or failed.
+/// A network log entry: a fetch of `plugin`'s settled with `status`, or failed with that error.
 fn exchange(
     plugin: &str,
     method: String,
     url: String,
-    status: Result<u16, &HostError>,
+    status: Result<u16, &str>,
     ms: u64,
 ) -> Effect {
     Effect::Port(HostCall::Exchange(NetworkExchange {
         plugin: plugin.to_owned(),
         method,
         url,
-        status: status.as_ref().ok().copied(),
-        error: status.err().map(|e| e.message.clone()),
+        status: status.ok(),
+        error: status.err().map(str::to_owned),
         ms,
     }))
+}
+
+/// The network log entry of a `fetch` call stopped by `fetch.abort` or an unload: the sandbox
+/// rejected it with an `AbortError` (or a `TimeoutError`, which the core can't tell apart).
+fn aborted(stopped: Stopped<Purpose>) -> Effect {
+    let ms = millis(stopped.elapsed);
+    let error = Err("AbortError");
+    exchange(&stopped.plugin, stopped.method, stopped.url, error, ms)
+}
+
+fn millis(elapsed: Duration) -> u64 {
+    u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
 }
 
 fn parse<T: DeserializeOwned>(args: &Json) -> Result<T, HostError> {

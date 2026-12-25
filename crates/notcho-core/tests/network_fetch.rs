@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime};
 use notcho_core::clock::VirtualClock;
 use notcho_core::network::{
     Caller, Exchange, FetchRequest, FetchResponse, Fetcher, Finished, HttpError, HttpRequest,
-    HttpResponse, MAX_CONCURRENT, MAX_REDIRECTS, MAX_WAITING, MemoryHttpClient, Scope,
+    HttpResponse, MAX_CONCURRENT, MAX_REDIRECTS, MAX_WAITING, MemoryHttpClient, Scope, Stopped,
     TOTAL_TIMEOUT,
 };
 use notcho_core::permissions::Permissions;
@@ -912,6 +912,54 @@ fn unloading_aborts_every_fetch_of_that_plugin_only() {
     assert_eq!(sent.len(), 9);
     assert_eq!(sent[8].url.as_str(), "https://api.example.com/other");
     s.fetcher.unload("com.example.never");
+}
+
+#[test]
+fn an_aborted_fetch_says_what_was_asked_and_how_long_it_ran_a_waiting_one_none() {
+    let mut s = setup();
+    for tag in 0..5 {
+        s.fetch(tag, get(&format!("https://api.example.com/{tag}")))
+            .unwrap();
+    }
+    s.clock.advance(Duration::from_millis(700));
+    let running = s.fetcher.abort(PLUGIN, &1).unwrap();
+    assert_eq!(
+        running,
+        Stopped {
+            plugin: PLUGIN.into(),
+            tag: 1,
+            method: "GET".into(),
+            url: "https://api.example.com/1".into(),
+            elapsed: Duration::from_millis(700),
+        }
+    );
+    s.fetch(5, get("https://api.example.com/5")).unwrap();
+    let waiting = s.fetcher.abort(PLUGIN, &5).unwrap();
+    assert_eq!((waiting.tag, waiting.elapsed), (5, Duration::ZERO));
+    assert_eq!(s.fetcher.abort(PLUGIN, &5), None);
+}
+
+#[test]
+fn unloading_says_which_fetches_it_stopped_running_ones_with_how_long_they_ran() {
+    let mut s = setup();
+    let other = manifest(OTHER, &["network"], &["api.example.com"]);
+    s.fetch_as(&other, 9, get("https://api.example.com/other"))
+        .unwrap();
+    for tag in 0..5 {
+        s.fetch(tag, get(&format!("https://api.example.com/{tag}")))
+            .unwrap();
+    }
+    s.clock.advance(Duration::from_millis(40));
+    let mut stopped = s.fetcher.unload(PLUGIN);
+    stopped.sort_by_key(|stopped| stopped.tag);
+    let seen: Vec<_> = stopped.iter().map(|s| (s.tag, s.elapsed)).collect();
+    let ran = Duration::from_millis(40);
+    assert_eq!(
+        seen,
+        [(0, ran), (1, ran), (2, ran), (3, ran), (4, Duration::ZERO)]
+    );
+    assert!(stopped.iter().all(|s| s.plugin == PLUGIN));
+    assert!(s.fetcher.unload(PLUGIN).is_empty());
 }
 
 #[test]

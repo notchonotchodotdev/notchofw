@@ -20,7 +20,7 @@ use url::Url;
 pub use address::{FilteringResolver, LocalhostResolver, is_public};
 pub use fetch::{
     Caller, Deliver, Exchange, FetchRequest, FetchResponse, Fetcher, Finished, MAX_CONCURRENT,
-    MAX_REDIRECTS, MAX_WAITING, TOTAL_TIMEOUT,
+    MAX_REDIRECTS, MAX_WAITING, Stopped, TOTAL_TIMEOUT,
 };
 pub use image::{
     DECODE_WORKERS, Decoded, Decoder, IMAGE_CACHE_BYTES, Image, ImageCache, ImageError, Images,

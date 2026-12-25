@@ -1,5 +1,6 @@
 import { join, resolve, sep } from "node:path";
 import { describe, expect, it } from "vitest";
+import { WEB_GLOBALS } from "../../cli/src/globals.ts";
 import { create, displayName, EXIT } from "../src/create.ts";
 import type { Ports } from "../src/ports.ts";
 
@@ -192,6 +193,9 @@ describe("create-notcho-app (spec §18)", () => {
       ]) {
         expect(agents).toContain(topic);
       }
+      // Every web global the sandbox keeps (the CLI's allowlist, spec §11.6) is named, so the list can't drift.
+      for (const name of WEB_GLOBALS) expect(agents).toMatch(new RegExp(`\`${name}[\`.]`));
+      expect(agents).toContain("`crypto.getRandomValues`, `crypto.randomUUID`, `performance.now`");
       const scripts = Object.keys(json(at("package.json")).scripts);
       const named = [...agents.matchAll(/`bun run (\w+)/g)].map(([, script]) => script);
       expect(named.length).toBeGreaterThanOrEqual(4);

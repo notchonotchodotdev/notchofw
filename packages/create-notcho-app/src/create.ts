@@ -265,7 +265,7 @@ A notcho plugin: a small app that runs in a sandbox and draws beside the notch a
 
 ## The sandbox
 
-- There is no DOM, Node, Bun, \`Intl\`, \`eval\` or dynamic \`import\`. There are the ES2023 built-ins, \`console\`, timers, \`fetch\`, \`URL\`, \`TextEncoder\`, \`TextDecoder\` and \`crypto.randomUUID\`. \`tsconfig.src.json\` compiles against exactly these, so anything else fails the build.
+- There is no DOM, Node, Bun, \`Intl\`, \`eval\` or dynamic \`import\`. There are the ES2023 built-ins and these web APIs: \`console\`, \`setTimeout\`, \`clearTimeout\`, \`setInterval\`, \`clearInterval\`, \`queueMicrotask\`, \`fetch\`, \`Headers\`, \`Request\`, \`Response\`, \`AbortController\`, \`AbortSignal\`, \`URL\`, \`URLSearchParams\`, \`TextEncoder\`, \`TextDecoder\`, \`atob\`, \`btoa\`, \`structuredClone\`, \`crypto.getRandomValues\`, \`crypto.randomUUID\`, \`performance.now\`. \`tsconfig.src.json\` compiles against exactly these, so anything else fails the build.
 - Each API below needs its permission in \`notcho.json\`'s \`permissions\`: \`storage\` (\`storage\`, \`persistedStore\`), \`network\` (\`fetch\`, with each host in \`network.hosts\`), \`clipboard.read\`, \`clipboard.write\`, \`openUrl\` and \`notch.alert\` (\`notch.expand\`). Declare only what the code uses: validation fails on a missing one and warns on an unused one.
 - A job gets 50 ms of CPU, the heap 64 MB, and a slot's tree at most 2,000 nodes, 32 levels deep.
 

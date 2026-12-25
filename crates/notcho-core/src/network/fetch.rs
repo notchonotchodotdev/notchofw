@@ -57,6 +57,18 @@ pub struct Finished<T> {
     pub elapsed: Duration,
 }
 
+/// A fetch stopped before it settled (aborted, or its plugin unloaded), for the network log.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Stopped<T> {
+    pub plugin: String,
+    pub tag: T,
+    /// The method and URL the plugin asked for, before any redirect.
+    pub method: String,
+    pub url: String,
+    /// From when it was sent to when it stopped; zero for one still waiting for a slot.
+    pub elapsed: Duration,
+}
+
 struct Fetch<T> {
     plugin: String,
     tag: T,
@@ -79,6 +91,24 @@ impl<T> Fetch<T> {
             url: self.asked,
             elapsed,
         }
+    }
+
+    fn stop(self, elapsed: Duration) -> Stopped<T> {
+        Stopped {
+            plugin: self.plugin,
+            tag: self.tag,
+            method: self.request.method,
+            url: self.asked,
+            elapsed,
+        }
+    }
+}
+
+impl<T> Running<T> {
+    /// Stops the exchange at `now`.
+    fn stop(self, now: Duration) -> Stopped<T> {
+        self.in_flight.abort();
+        self.fetch.stop(now.saturating_sub(self.started))
     }
 }
 
@@ -242,27 +272,34 @@ impl<T: PartialEq> Fetcher<T> {
         }
     }
 
-    /// Stops `plugin`'s fetch tagged `tag`, running or waiting. Nothing settles it.
-    pub fn abort(&mut self, plugin: &str, tag: &T) {
+    /// Stops `plugin`'s fetch tagged `tag`, running or waiting, and returns it, if there was
+    /// one. Nothing settles it.
+    pub fn abort(&mut self, plugin: &str, tag: &T) -> Option<Stopped<T>> {
         let is_it = |f: &Fetch<T>| f.plugin == plugin && f.tag == *tag;
         if let Some(index) = self.running.iter().position(|r| is_it(&r.fetch)) {
-            self.running.swap_remove(index).in_flight.abort();
+            let now = self.sender.clock.monotonic();
+            let stopped = self.running.swap_remove(index).stop(now);
             self.start_waiting(plugin);
-        } else {
-            self.waiting.retain(|f| !is_it(f));
+            return Some(stopped);
         }
+        let index = self.waiting.iter().position(is_it)?;
+        Some(self.waiting.remove(index).stop(Duration::ZERO))
     }
 
-    /// Stops every fetch of `plugin`, as it unloads.
-    pub fn unload(&mut self, plugin: &str) {
-        self.waiting.retain(|f| f.plugin != plugin);
-        let (gone, kept) = mem::take(&mut self.running)
+    /// Stops every fetch of `plugin`, as it unloads, and returns them.
+    pub fn unload(&mut self, plugin: &str) -> Vec<Stopped<T>> {
+        let now = self.sender.clock.monotonic();
+        let (gone, kept): (Vec<_>, _) = mem::take(&mut self.running)
             .into_iter()
             .partition(|r| r.fetch.plugin == plugin);
         self.running = kept;
-        for running in gone {
-            running.in_flight.abort();
-        }
+        let (waiting, kept): (Vec<_>, _) = mem::take(&mut self.waiting)
+            .into_iter()
+            .partition(|f| f.plugin == plugin);
+        self.waiting = kept;
+        let stopped = gone.into_iter().map(|running| running.stop(now));
+        let never_sent = waiting.into_iter().map(|f| f.stop(Duration::ZERO));
+        stopped.chain(never_sent).collect()
     }
 
     fn running_for(&self, plugin: &str) -> usize {

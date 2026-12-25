@@ -1,6 +1,6 @@
 import { type Store, store } from "@notcho/sdk";
 import { describe, expect, it } from "vitest";
-import { CHECK_MS, focusSession } from "../src/session.ts";
+import { CHECK_MS, focusSession, JUMP_MS } from "../src/session.ts";
 import { DEFAULT_LENGTHS, initial, type Lengths, type Timer } from "../src/timer.ts";
 
 const MINUTE = 60_000;
@@ -103,6 +103,24 @@ describe("the Focus session (the timer model in a store, kept by a timer)", () =
     clock.pass(15 * MINUTE - 1000);
     fire();
     expect(state.get().phase).toBe("shortBreak");
+  });
+
+  it.each([1, -1, 999, -999])("ignores a %i ms jump, rounding noise between the clocks: it writes nothing", (by) => {
+    const { clock, state, session, fire } = setup();
+    session.start();
+    const started = state.get();
+    clock.setWall(clock.wall + by);
+    fire();
+    expect(state.get()).toBe(started);
+  });
+
+  it("moves the end by a jump of a second", () => {
+    expect(JUMP_MS).toBe(1000);
+    const { clock, state, session, fire } = setup();
+    session.start();
+    clock.setWall(-1000);
+    fire();
+    expect(state.get()).toMatchObject({ endsAt: 25 * MINUTE - 1000 });
   });
 
   it("moves the end by the jump before an action too", () => {

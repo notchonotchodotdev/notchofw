@@ -3,7 +3,7 @@
 //! one of a plugin's fetches when it unloads.
 
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::SystemTime;
+use std::time::{Duration, SystemTime};
 
 use notcho_core::clock::VirtualClock;
 use notcho_core::host::HostCall;
@@ -63,6 +63,7 @@ struct Rig {
     posted: Posted,
     public: Arc<MemoryHttpClient>,
     localhost: Arc<MemoryHttpClient>,
+    clock: Arc<VirtualClock>,
     timers: Arc<ClockScheduler>,
     permissions: Permissions,
     /// What the lifecycle asked of the rest of the core, since it started.
@@ -93,7 +94,8 @@ impl Rig {
             posted,
             public,
             localhost,
-            timers: Arc::new(ClockScheduler::new(clock)),
+            timers: Arc::new(ClockScheduler::new(clock.clone())),
+            clock,
             permissions,
             effects: Vec::new(),
         };
@@ -311,6 +313,17 @@ fn unloading_stops_every_fetch_in_flight_and_answers_none() {
         "the waiting one never starts"
     );
     assert!(rig.replies().is_empty());
+    let logged: Vec<_> = rig
+        .exchanges()
+        .into_iter()
+        .map(|e| (e.url, e.status, e.error))
+        .collect();
+    let aborted = (
+        "https://api.example.com/".to_owned(),
+        None,
+        Some("AbortError".to_owned()),
+    );
+    assert_eq!(logged, vec![aborted; 5], "each, the waiting one too");
 }
 
 #[test]
@@ -354,22 +367,24 @@ fn a_redirect_is_followed_before_the_fetch_answers() {
 // ---- the network log (T-1106a) -------------------------------------------------------------------
 
 #[test]
-fn each_settled_or_refused_fetch_goes_to_the_network_log_and_an_aborted_one_doesnt() {
+fn each_settled_refused_or_aborted_fetch_goes_to_the_network_log() {
     let mut rig = Rig::new(hosts(&["api.example.com"]));
     rig.fetch(1, "https://api.example.com/v1");
     rig.fetch(2, "http://api.example.com/plain");
     rig.fetch(3, "https://api.example.com/down");
     rig.fetch(4, "https://api.example.com/slow");
+    rig.clock.advance(Duration::from_millis(250));
     rig.call(5, HostApi::FetchAbort, json!(4));
+    rig.clock.advance(Duration::from_millis(50));
     rig.respond(0, ok(b"hi"));
     rig.respond(1, Err(HttpError::Failed("no route".into())));
-    let entry = |url: &str, status: Option<u16>, error: Option<&str>| NetworkExchange {
+    let entry = |url: &str, status: Option<u16>, error: Option<&str>, ms| NetworkExchange {
         plugin: PLUGIN.into(),
         method: "GET".into(),
         url: url.into(),
         status,
         error: error.map(Into::into),
-        ms: 0,
+        ms,
     };
     assert_eq!(
         rig.exchanges(),
@@ -380,12 +395,20 @@ fn each_settled_or_refused_fetch_goes_to_the_network_log_and_an_aborted_one_does
                 Some(
                     "`http://api.example.com/plain` is not https:; plugins may only fetch https: URLs"
                 ),
+                0,
             ),
-            entry("https://api.example.com/v1", Some(200), None),
+            entry(
+                "https://api.example.com/slow",
+                None,
+                Some("AbortError"),
+                250
+            ),
+            entry("https://api.example.com/v1", Some(200), None, 300),
             entry(
                 "https://api.example.com/down",
                 None,
                 Some("fetching `https://api.example.com/down` failed: no route"),
+                300,
             ),
         ]
     );
