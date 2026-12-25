@@ -1,0 +1,144 @@
+# Releases notcho (spec §22) when a `v*` tag is pushed: the universal app, Developer ID signed,
+# notarized and stapled, as notcho-<version>.dmg on the tag's GitHub Release.
+# Run by hand (workflow_dispatch) it is a dry run: it builds and packs everything, signs ad hoc and
+# publishes nothing, so it needs no secrets. Secrets used on a tag: MACOS_CERT_P12_BASE64,
+# MACOS_CERT_PASSWORD, APPLE_TEAM_ID, NOTARY_KEY_ID, NOTARY_ISSUER_ID, NOTARY_KEY_P8_BASE64.
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+
+env:
+  CARGO_TERM_COLOR: always
+  # A compiler warning fails the build.
+  RUSTFLAGS: -D warnings
+  # A tag publishes; a run by hand is a dry run.
+  PUBLISH: ${{ github.event_name == 'push' }}
+
+jobs:
+  # The version: the tag's, without the `v`; a dry run's is a prerelease of 0.0.0.
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - id: version
+        run: |
+          if [ "$PUBLISH" != true ]; then
+            echo "version=0.0.0-dryrun.$GITHUB_RUN_NUMBER" >> "$GITHUB_OUTPUT"
+          elif [[ "$GITHUB_REF_NAME" =~ ^v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$ ]]; then
+            echo "version=${BASH_REMATCH[1]}" >> "$GITHUB_OUTPUT"
+          else
+            echo "$GITHUB_REF_NAME isn't v<major>.<minor>.<patch>[-<prerelease>]"
+            exit 1
+          fi
+
+  macos-app:
+    needs: version
+    runs-on: xcode-27
+    timeout-minutes: 90
+    permissions:
+      # Creates the GitHub Release.
+      contents: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Select Xcode 27.3
+        run: sudo xcode-select -s /Applications/Xcode_27.3.app
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+
+      - name: Install Rust (from rust-toolchain.toml) with both targets
+        run: |
+          rustup show active-toolchain || rustup toolchain install
+          rustup target add aarch64-apple-darwin x86_64-apple-darwin
+
+      # The app's build packs the bundled Focus with the CLI.
+      - run: bun install --frozen-lockfile
+
+      # XcodeGen writes the Xcode project from hosts/macos/project.yml; pinned by checksum.
+      - name: Install XcodeGen
+        run: |
+          curl -sSfL -o "$RUNNER_TEMP/xcodegen.zip" https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          echo "85a9fc411a8d0c1679093b9cd56f6cc4d6b360758eb8a0819cc730e10730f63b  $RUNNER_TEMP/xcodegen.zip" | shasum -a 256 -c
+          unzip -q "$RUNNER_TEMP/xcodegen.zip" -d "$RUNNER_TEMP"
+          echo "$RUNNER_TEMP/xcodegen/bin" >> "$GITHUB_PATH"
+
+      # The Developer ID certificate in a keychain of its own, and the notarytool key in a file.
+      - name: Import the signing and notarization credentials
+        if: env.PUBLISH == 'true'
+        env:
+          CERT_P12_BASE64: ${{ secrets.MACOS_CERT_P12_BASE64 }}
+          CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          NOTARY_KEY_P8_BASE64: ${{ secrets.NOTARY_KEY_P8_BASE64 }}
+        run: |
+          keychain="$RUNNER_TEMP/release.keychain-db"
+          password="$(uuidgen)"
+          security create-keychain -p "$password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$password" "$keychain"
+          base64 --decode <<<"$CERT_P12_BASE64" >"$RUNNER_TEMP/cert.p12"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$CERT_PASSWORD" -T /usr/bin/codesign
+          rm "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$password" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain" login.keychain-db
+          base64 --decode <<<"$NOTARY_KEY_P8_BASE64" >"$RUNNER_TEMP/notary.p8"
+          {
+            echo "SIGN_IDENTITY=Developer ID Application"
+            echo "NOTARY_KEY=$RUNNER_TEMP/notary.p8"
+          } >> "$GITHUB_ENV"
+
+      - name: Build, sign and notarize the DMG
+        env:
+          APPLE_TEAM_ID: ${{ env.PUBLISH == 'true' && secrets.APPLE_TEAM_ID || '' }}
+          NOTARY_KEY_ID: ${{ env.PUBLISH == 'true' && secrets.NOTARY_KEY_ID || '' }}
+          NOTARY_ISSUER: ${{ env.PUBLISH == 'true' && secrets.NOTARY_ISSUER_ID || '' }}
+        run: bash hosts/macos/release.sh "$VERSION" "$RUNNER_TEMP/dist"
+
+      # Intel Macs run the x86_64 slice (NOT-262): it launches and reaches the core under Rosetta.
+      - name: Launch the x86_64 slice under Rosetta
+        run: |
+          softwareupdate --install-rosetta --agree-to-license >/dev/null 2>&1 || true
+          log="$RUNNER_TEMP/rosetta.log"
+          arch -x86_64 hosts/macos/build/Release/Build/Products/Release/notcho.app/Contents/MacOS/notcho >"$log" 2>&1 &
+          pid=$!
+          for _ in $(seq 300); do
+            grep -q '^notcho launched' "$log" && break
+            sleep 0.1
+          done
+          kill "$pid"
+          grep '^notcho launched' "$log" || {
+            cat "$log"
+            exit 1
+          }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notcho-dmg
+          path: ${{ runner.temp }}/dist/notcho-${{ env.VERSION }}.dmg
+          if-no-files-found: error
+
+      - name: Attach the DMG to the GitHub Release
+        if: env.PUBLISH == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          prerelease=()
+          if [[ "$VERSION" == *-* ]]; then prerelease=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/dist/notcho-$VERSION.dmg" --repo "$GITHUB_REPOSITORY" \
+            --verify-tag --title "notcho $VERSION" --notes "notcho $VERSION" "${prerelease[@]}"

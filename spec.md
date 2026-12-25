@@ -1197,7 +1197,7 @@ Benchmarks run in CI on every pull request, against `main` on the same runner: t
 
 ## 22. Release and distribution
 
-- **Host app:** a `notcho-<version>.dmg`, Developer ID signed, notarized and stapled. A GitHub Actions macOS runner builds it when a `v*` tag is pushed.
+- **Host app:** a `notcho-<version>.dmg`, Developer ID signed, notarized and stapled. A GitHub Actions macOS runner builds it when a `v*` tag is pushed (`.github/workflows/release.yml`, which runs `hosts/macos/release.sh`) and attaches it to the tag's GitHub Release; a prerelease tag (`v1.0.0-rc.1`) makes a prerelease. The app is universal (ADR 0006): the release fails unless `lipo -archs` finds arm64 and x86_64 in the app's executable and in the core library it links, and unless the x86_64 slice launches under Rosetta. Run by hand, the workflow is a dry run: it builds and signs ad hoc, and publishes nothing.
 - **npm packages:** `@notcho/sdk`, `@notcho/ui`, `@notcho/test`, `@notcho/cli` with the per-platform binaries, and `create-notcho-app`. Published from CI with provenance. The scope name is confirmed as available before 1.0.
 - **Changelog:** generated from conventional commits.
 - **No build-machine paths:** the release profile sets `trim-paths = "object"`, so panic locations and debuginfo in the shipped core library and `notcho` binaries name `./crates/…`, `/cargo/registry/…` and `/rustc/<hash>/…` instead of the builder's home folder. Release builds carry no debuginfo, so no unremap (`*.trim-paths.json`) files are written; crash reports still symbolicate from symbol names.
