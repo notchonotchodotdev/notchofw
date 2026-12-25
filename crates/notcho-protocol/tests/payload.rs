@@ -747,3 +747,24 @@ fn a_dev_load_ignores_a_field_a_newer_cli_adds() {
         from_value(json!({ "manifest": {}, "bundle": "code", "watch": true })).unwrap();
     assert_eq!(load.bundle, "code");
 }
+
+#[test]
+fn a_dev_load_decodes_its_images() {
+    let load: DevLoad = from_value(json!({
+        "manifest": {}, "bundle": "code", "assets": { "assets/a.png": "AAEC", "assets/b.png": "" },
+    }))
+    .unwrap();
+    let images = load.images().unwrap();
+    assert_eq!(images["assets/a.png"], [0, 1, 2]);
+    assert_eq!(images["assets/b.png"], [] as [u8; 0]);
+}
+
+#[test]
+fn a_dev_load_image_that_is_not_base64_names_its_path() {
+    let load: DevLoad = from_value(json!({
+        "manifest": {}, "bundle": "code", "assets": { "assets/a.png": "AAEC", "assets/b.png": "%" },
+    }))
+    .unwrap();
+    let e = load.images().unwrap_err();
+    assert!(e.starts_with("assets: assets/b.png is not base64: "), "{e}");
+}

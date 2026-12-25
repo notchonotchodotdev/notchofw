@@ -16,11 +16,12 @@ use notcho_core::actor::{Input, Logic};
 use notcho_core::clock::{Clock, VirtualClock};
 use notcho_core::driver::Driver;
 use notcho_core::host::{HostCall, RecordingHost};
-use notcho_core::installer::{Code, Installer, MemoryPluginFiles, PluginFiles};
+use notcho_core::installer::{Code, InstallError, Installer, MemoryPluginFiles, PluginFiles};
 use notcho_core::kv::MemoryKvStore;
 use notcho_core::lifecycle::{Job, Lifecycle, PluginEvent, Sent};
 use notcho_core::log::{Level, Logger, Record};
-use notcho_core::manager::{HostContext, Manager};
+use notcho_core::manager::{HostContext, Manager, SideLoadError};
+use notcho_core::network::{Decoded, Decoder, InlineDecoder, Read};
 use notcho_core::permissions::Permissions;
 use notcho_core::presentation::Sequence;
 use notcho_core::registry::Registry;
@@ -166,6 +167,17 @@ impl Logger for Forward {
     }
 }
 
+/// Decodes images at once, counting each as sent to the sandboxes: its outcome is posted behind any
+/// settle already asked, so the busy request settles again and is answered after it.
+struct Decode(Arc<Watch>);
+
+impl Decoder for Decode {
+    fn decode(&self, read: Read, done: Decoded) {
+        self.0.touch();
+        InlineDecoder.decode(read, done);
+    }
+}
+
 /// Keeps what the core logs, on the session's thread, until the session sends it on.
 #[derive(Default)]
 struct Kept(Mutex<Vec<(Option<String>, Level, String)>>);
@@ -239,7 +251,8 @@ impl<W: Write, L: Write> Session<W, L> {
             Arc::new(move |event| _ = inputs.send(Received::Plugin(event)))
         };
         let lifecycle = Lifecycle::new(sandboxes.clone(), post, clock.clone(), core_log.clone())
-            .with_network(fetches.clone(), fetches.clone());
+            .with_network(fetches.clone(), fetches.clone())
+            .with_decoder(Arc::new(Decode(sandboxes.clone())));
         let driver = core(
             lifecycle,
             files.clone(),
@@ -563,6 +576,7 @@ impl<W: Write, L: Write> Session<W, L> {
 
     fn load(&mut self, id: String, payload: Json) -> Result<(), WireError> {
         let load: DevLoad = parse(payload)?;
+        let assets = load.images().map_err(WireError::InvalidPayload)?;
         // The side-load checks the manifest, so it has an id once loaded.
         let plugin = load.manifest.get("id").and_then(Json::as_str);
         let plugin = plugin.unwrap_or_default().to_owned();
@@ -571,10 +585,15 @@ impl<W: Write, L: Write> Session<W, L> {
             bundle: load.bundle,
             source_map: load.source_map,
         };
-        let calls = self
-            .driver
-            .side_load(code, &self.timers)
-            .map_err(|e| WireError::InvalidPayload(e.to_string()))?;
+        let calls = match self.driver.side_load(code, assets, &self.timers) {
+            Ok(calls) => calls,
+            // Its images break the package rules: the payload's shape is fine, the load isn't.
+            Err(e @ SideLoadError::Invalid(InstallError::Package(_))) => {
+                self.out.failed("load-refused", &e.to_string(), &id);
+                return Ok(());
+            }
+            Err(e) => return Err(WireError::InvalidPayload(e.to_string())),
+        };
         self.perform(calls);
         self.wait(id, MessageType::DevLoad, None, Some(plugin));
         Ok(())

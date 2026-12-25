@@ -371,6 +371,67 @@ fn loading_a_plugin_id_twice_is_refused() {
     assert_eq!(errors[0]["payload"]["requestId"], "b");
 }
 
+/// A 1 × 1 PNG, in base64.
+const DOT: &str =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+
+/// A plugin showing the package image `assets/dot.png`.
+const PICTURE: &str = r#"export default { onLoad(host) { host.render({ revision: 1, slots: { expanded: { type: "Image", props: { src: "assets/dot.png", width: 8, height: 8 } } } }); } };"#;
+
+/// A `dev.load` of a plugin with its package images.
+fn load_with(id: &str, plugin: &str, bundle: &str, assets: Json) -> Json {
+    let mut load = load(id, plugin, bundle);
+    load["payload"]["assets"] = assets;
+    load
+}
+
+#[test]
+fn a_load_brings_its_package_images() {
+    let ran = run(&[load_with(
+        "a",
+        "dev.notcho.picture",
+        PICTURE,
+        json!({ "assets/dot.png": DOT }),
+    )]);
+    assert_eq!(ran.types(), ["plugin.loaded", "render.frame", "dev.load"]);
+    let ran = run(&[load("a", "dev.notcho.picture", PICTURE)]);
+    assert_eq!(
+        logged(&ran),
+        ["image `assets/dot.png` not shown: the package has no assets/dot.png"],
+        "without its images the plugin's Image has nothing to show"
+    );
+}
+
+#[test]
+fn a_package_image_that_is_not_base64_is_an_invalid_payload() {
+    let assets = json!({ "assets/dot.png": "not base64!" });
+    let ran = run(&[load_with("a", "dev.notcho.picture", PICTURE, assets)]);
+    assert_eq!(ran.types(), ["error"]);
+    assert_eq!(ran.out[0]["payload"]["code"], "invalid-payload");
+    assert_eq!(ran.out[0]["payload"]["requestId"], "a");
+    let message = ran.out[0]["payload"]["message"].as_str().unwrap();
+    assert!(message.contains("assets/dot.png"), "{message}");
+}
+
+#[test]
+fn images_that_break_the_package_rules_refuse_the_load() {
+    let assets = json!({ "assets/notes.txt": "eA==" });
+    let ran = run(&[
+        load_with("a", "dev.notcho.picture", PICTURE, assets),
+        load("b", "dev.notcho.picture", PICTURE),
+    ]);
+    let error = ran.of("error")[0];
+    assert_eq!(error["payload"]["code"], "load-refused");
+    assert_eq!(error["payload"]["requestId"], "a");
+    let message = error["payload"]["message"].as_str().unwrap();
+    assert!(message.contains("assets/notes.txt"), "{message}");
+    assert_eq!(
+        ran.of("dev.load")[0]["id"],
+        "b",
+        "nothing was loaded, so the id loads later"
+    );
+}
+
 #[test]
 fn a_ui_event_runs_its_handler_and_answers_once_the_plugin_has_settled() {
     let ran = run(&[

@@ -462,11 +462,12 @@ impl Driver {
     pub fn side_load(
         &mut self,
         code: Code,
+        assets: BTreeMap<String, Vec<u8>>,
         timers: &dyn Scheduler,
     ) -> Result<Vec<HostCall>, SideLoadError> {
         let effects = self
             .manager
-            .side_load(code, &mut self.permissions, timers)?;
+            .side_load(code, assets, &mut self.permissions, timers)?;
         Ok(self.carry_out(effects, timers))
     }
 

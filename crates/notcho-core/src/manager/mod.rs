@@ -389,14 +389,16 @@ impl Manager {
     }
 
     /// Runs `code` in developer mode without installing it, in place of any installed plugin of
-    /// its id until [`Self::unload`]. Its manifest is checked as an install checks it.
+    /// its id until [`Self::unload`], with its package images, `assets` by their paths in the
+    /// package. Its manifest and images are checked as an install checks them.
     pub fn side_load(
         &mut self,
         code: Code,
+        assets: BTreeMap<String, Vec<u8>>,
         permissions: &mut Permissions,
         timers: &dyn Scheduler,
     ) -> Result<Vec<Effect>, SideLoadError> {
-        self.put_side_loaded(code, BTreeMap::new(), Some(false), permissions, timers)
+        self.put_side_loaded(code, assets, Some(false), permissions, timers)
     }
 
     /// Replaces a side-loaded plugin's code, for hot reload: the running build unloads, then the

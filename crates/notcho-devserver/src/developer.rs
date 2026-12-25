@@ -17,8 +17,6 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD;
 use notcho_core::installer::{Code, parse_for_host};
 use notcho_protocol::wire::{
     DevLoad, Envelope, Hello, Incoming, MAX_MESSAGE_BYTES, MessageType, PROTOCOL_VERSIONS,
@@ -74,13 +72,7 @@ pub struct Dev {
 /// Reads a `dev.load` payload; an error says what is wrong with it.
 pub fn dev_load(payload: Json) -> Result<Dev, String> {
     let load: DevLoad = serde_json::from_value(payload).map_err(|e| e.to_string())?;
-    let mut assets = BTreeMap::new();
-    for (path, base64) in load.assets {
-        let bytes = STANDARD
-            .decode(base64)
-            .map_err(|e| format!("assets: {path} is not base64: {e}"))?;
-        assets.insert(path, bytes);
-    }
+    let assets = load.images()?;
     let code = Code {
         manifest: Json::Object(load.manifest).to_string(),
         bundle: load.bundle,

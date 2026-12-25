@@ -4,6 +4,8 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -299,6 +301,20 @@ pub struct DevLoad {
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     #[ts(as = "Option<BTreeMap<String, String>>", optional)]
     pub assets: BTreeMap<String, String>,
+}
+
+impl DevLoad {
+    /// The package images' bytes by their paths; an error names the first that isn't base64.
+    pub fn images(&self) -> Result<BTreeMap<String, Vec<u8>>, String> {
+        self.assets
+            .iter()
+            .map(|(path, base64)| {
+                let bytes = STANDARD.decode(base64);
+                let bytes = bytes.map_err(|e| format!("assets: {path} is not base64: {e}"))?;
+                Ok((path.clone(), bytes))
+            })
+            .collect()
+    }
 }
 
 /// `plugin.loaded`.

@@ -1273,9 +1273,9 @@ fn dev_code(id: &str, build: &str, permissions: &[&str]) -> Code {
 
 impl Rig {
     fn side_load(&mut self, code: Code) -> Result<Vec<Effect>, SideLoadError> {
-        let mut effects = self
-            .manager
-            .side_load(code, &mut self.permissions, &*self.timers)?;
+        let mut effects =
+            self.manager
+                .side_load(code, BTreeMap::new(), &mut self.permissions, &*self.timers)?;
         effects.extend(self.pump());
         Ok(effects)
     }
@@ -1599,7 +1599,12 @@ fn a_side_load_while_the_old_build_unloads_starts_once_it_has_stopped() {
         .unwrap();
     let started = rig
         .manager
-        .side_load(dev_code(DEV, "b", &[]), &mut rig.permissions, &*rig.timers)
+        .side_load(
+            dev_code(DEV, "b", &[]),
+            BTreeMap::new(),
+            &mut rig.permissions,
+            &*rig.timers,
+        )
         .unwrap();
     assert_eq!(started, [], "it waits for the old build's onUnload");
     let effects = rig.pump();
@@ -1824,6 +1829,26 @@ fn a_dev_load_is_held_to_the_package_rules() {
         rig.running(DEV),
         "500 entries with the code and the source map"
     );
+}
+
+#[test]
+fn a_side_load_is_held_to_the_package_rules_too() {
+    let mut rig = rig(&[], []);
+    let assets = BTreeMap::from([("assets/notes.txt".to_owned(), b"x".to_vec())]);
+    let refused = rig
+        .manager
+        .side_load(
+            dev_code(DEV, "a", &[]),
+            assets,
+            &mut rig.permissions,
+            &*rig.timers,
+        )
+        .unwrap_err();
+    assert!(matches!(
+        refused,
+        SideLoadError::Invalid(InstallError::Package(PackageError::UnexpectedFile(_)))
+    ));
+    assert!(!rig.running(DEV));
 }
 
 #[test]

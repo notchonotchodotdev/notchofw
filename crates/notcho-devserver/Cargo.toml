@@ -6,8 +6,6 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
-# `dev.load` carries package images as base64 (spec §13.4).
-base64 = "=0.23.1"
 getrandom = "=0.4.4"
 httparse = "=1.10.1"
 # Re-encodes the core's decoded pixels as PNG for the browser (ADR 0011).

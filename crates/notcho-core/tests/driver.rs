@@ -925,7 +925,9 @@ fn an_uninstalled_plugin_s_alert_cooldown_is_forgotten() {
         bundle: "export default {}".to_owned(),
         source_map: None,
     };
-    rig.driver.side_load(code, &*timers).unwrap();
+    rig.driver
+        .side_load(code, BTreeMap::new(), &*timers)
+        .unwrap();
     rig.pump();
     rig.driver
         .grant(B, vec![Permission::NotchAlert], &*timers)
@@ -956,7 +958,9 @@ fn an_alert_from_on_unload_is_forgotten_with_the_uninstall_too() {
         bundle: "export default {}".to_owned(),
         source_map: None,
     };
-    rig.driver.side_load(code, &*timers).unwrap();
+    rig.driver
+        .side_load(code, BTreeMap::new(), &*timers)
+        .unwrap();
     rig.pump();
     rig.driver
         .grant(B, vec![Permission::NotchAlert], &*timers)
@@ -988,7 +992,9 @@ fn an_alert_of_a_plugin_uninstalled_in_its_crash_backoff_is_forgotten() {
         bundle: "export default {}".to_owned(),
         source_map: None,
     };
-    rig.driver.side_load(code, &*timers).unwrap();
+    rig.driver
+        .side_load(code, BTreeMap::new(), &*timers)
+        .unwrap();
     rig.pump();
     rig.driver
         .grant(B, vec![Permission::NotchAlert], &*timers)
@@ -1340,7 +1346,7 @@ impl Rig {
     fn side_load(&mut self, build: &str) -> Vec<HostCall> {
         let mut calls = self
             .driver
-            .side_load(dev_code(build), &*self.timers)
+            .side_load(dev_code(build), BTreeMap::new(), &*self.timers)
             .unwrap();
         calls.extend(self.pump());
         calls
@@ -1411,7 +1417,9 @@ fn a_reload_runs_the_new_build_and_an_unload_takes_it_off_the_stage() {
 fn a_refused_side_load_changes_nothing() {
     let mut rig = rig(&[], &[]);
     rig.side_load("a");
-    let refused = rig.driver.side_load(dev_code("b"), &*rig.timers);
+    let refused = rig
+        .driver
+        .side_load(dev_code("b"), BTreeMap::new(), &*rig.timers);
     assert!(matches!(refused, Err(SideLoadError::AlreadyLoaded(_))));
     assert!(matches!(
         rig.driver.reload(
