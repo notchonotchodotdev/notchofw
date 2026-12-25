@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import curated from "../../../crates/notcho-protocol/generated/icons.json" with { type: "json" };
 import type { Node } from "../src/protocol.ts";
 import { THROTTLE_MS } from "../src/render/components.ts";
+import { menuPosition } from "../src/render/menu.ts";
 import { setup } from "./dom.ts";
 
 const text = (value: string, extra: Record<string, unknown> = {}): Node => ({ type: "Text", props: { value, ...extra } }) as Node;
@@ -326,6 +327,13 @@ describe("Renderer: reconciling", () => {
     expect(root.querySelectorAll('[data-type="Text"]')).toHaveLength(0);
     draw({ type: "Divider", props: {} } as Node, 4);
     expect(root.children).toHaveLength(1);
+  });
+
+  it("empties a container whose children all went, which the core sends with no children", () => {
+    const { root, draw } = setup();
+    draw(stack([text("a")]));
+    draw({ type: "Stack", props: {} } as Node, 2);
+    expect(root.querySelectorAll('[data-type="Text"]')).toHaveLength(0);
   });
 });
 
@@ -1112,5 +1120,184 @@ describe("Renderer: accessibility role, state and value (§19)", () => {
     expect(el.hasAttribute("aria-disabled")).toBe(false);
     el.click();
     expect(events()).toHaveLength(1);
+  });
+});
+
+describe("Renderer: Menu (§10.5)", () => {
+  const item = (label: string, extra: Record<string, unknown> = {}, onSelect: string | null = `1.${label.length}`): Node =>
+    ({ type: "MenuItem", props: { label, ...extra }, ...(onSelect ? { handlers: { onSelect } } : {}) }) as Node;
+  const menu = (items: Node[], extra: Record<string, unknown> = { label: "More" }): Node =>
+    ({ type: "Menu", props: extra, ...(items.length > 0 ? { children: items } : {}) }) as Node;
+  const items = () => [item("Copy", { icon: "copy" }), item("Archive", { disabled: true }), item("Delete", { destructive: true })];
+  // A key goes to the focused item, as in a browser.
+  const key = (window: { KeyboardEvent: unknown }, document: Document, k: string) => {
+    const Key = window.KeyboardEvent as typeof KeyboardEvent;
+    return (document.activeElement as Element).dispatchEvent(new Key("keydown", { key: k, bubbles: true, cancelable: true }));
+  };
+
+  it("draws its trigger as a secondary button, and its items, hidden, in a menu", () => {
+    const { one, draw } = setup();
+    draw(menu(items(), { label: "More", icon: "more-horizontal" }));
+    const trigger = one<HTMLButtonElement>('[data-type="Menu"] > button');
+    expect(trigger.className).toBe("button-secondary");
+    expect(trigger.textContent).toBe("More");
+    expect(trigger.querySelector('[data-icon="more-horizontal"]')).not.toBeNull();
+    expect(trigger.getAttribute("aria-haspopup")).toBe("menu");
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(trigger.disabled).toBe(false);
+    const list = one('[role="menu"]');
+    expect(list.hidden).toBe(true);
+    expect(list.className).toBe("menu");
+    const [copy, archive, remove] = Array.from(list.children) as HTMLElement[];
+    expect(copy?.getAttribute("role")).toBe("menuitem");
+    expect(copy?.textContent).toBe("Copy");
+    expect(copy?.querySelector('[data-icon="copy"]')).not.toBeNull();
+    expect(copy?.getAttribute("tabindex")).toBe("-1");
+    expect(copy?.classList.contains("destructive")).toBe(false);
+    expect(archive?.hasAttribute("tabindex")).toBe(false);
+    expect(archive?.getAttribute("aria-disabled")).toBe("true");
+    expect(remove?.classList.contains("destructive")).toBe(true);
+    expect(remove?.hasAttribute("aria-disabled")).toBe(false);
+  });
+
+  it("opens on a click with focus on the first item that can be chosen, and a choice sends onSelect and closes", () => {
+    const { one, draw, events, document } = setup();
+    draw(menu([item("Archive", { disabled: true }), ...items()]), 3);
+    const trigger = one('[data-type="Menu"] > button');
+    trigger.click();
+    const list = one('[role="menu"]');
+    expect(list.hidden).toBe(false);
+    expect(trigger.getAttribute("aria-expanded")).toBe("true");
+    expect(document.activeElement?.textContent).toBe("Copy");
+    (list.children[0] as HTMLElement).click();
+    list.click();
+    expect(events()).toEqual([]);
+    expect(list.hidden).toBe(false);
+    (list.children[3] as HTMLElement).click();
+    expect(events()).toEqual([["1.6", null, 3]]);
+    expect(list.hidden).toBe(true);
+    expect(trigger.getAttribute("aria-expanded")).toBe("false");
+    expect(document.activeElement).toBe(trigger);
+    trigger.click();
+    expect(document.activeElement?.textContent).toBe("Copy");
+    trigger.click();
+    expect(list.hidden).toBe(true);
+    expect(document.activeElement).toBe(trigger);
+  });
+
+  it("moves through the items it can choose with the arrow keys, Home and End, chooses with Return or Space, and closes on Escape", () => {
+    const { one, draw, events, window, document, root } = setup();
+    draw(menu(items()));
+    const trigger = one('[data-type="Menu"] > button');
+    trigger.click();
+    const list = one('[role="menu"]');
+    const focused = () => document.activeElement?.textContent;
+    let bubbled = 0;
+    root.addEventListener("keydown", () => bubbled++);
+    expect(key(window, document, "ArrowDown")).toBe(false);
+    expect(focused()).toBe("Delete");
+    key(window, document, "ArrowDown");
+    expect(focused()).toBe("Copy");
+    key(window, document, "ArrowUp");
+    expect(focused()).toBe("Delete");
+    key(window, document, "ArrowUp");
+    expect(focused()).toBe("Copy");
+    key(window, document, "End");
+    expect(focused()).toBe("Delete");
+    key(window, document, "Home");
+    expect(focused()).toBe("Copy");
+    key(window, document, "End");
+    expect(focused()).toBe("Delete");
+    expect(key(window, document, "a")).toBe(true);
+    expect(focused()).toBe("Delete");
+    expect(bubbled).toBe(1);
+    key(window, document, " ");
+    expect(events()).toEqual([["1.6", null, 1]]);
+    trigger.click();
+    key(window, document, "Enter");
+    expect(events()).toHaveLength(2);
+    trigger.click();
+    key(window, document, "Escape");
+    expect(list.hidden).toBe(true);
+    expect(document.activeElement).toBe(trigger);
+    expect(events()).toHaveLength(2);
+  });
+
+  it("an empty menu, or one with nothing to choose, is a dimmed trigger that doesn't open", () => {
+    const { one, draw } = setup();
+    for (const tree of [menu([]), menu([item("Archive", { disabled: true }), item("Copy", {}, null)])]) {
+      draw(tree);
+      const trigger = one<HTMLButtonElement>('[data-type="Menu"] > button');
+      expect(trigger.textContent).toBe("More");
+      expect(trigger.disabled).toBe(true);
+      trigger.click();
+      expect(one('[role="menu"]').hidden).toBe(true);
+    }
+  });
+
+  it("keeps open while the plugin removes an item, and closes when none is left to choose", () => {
+    const { one, draw, root } = setup();
+    draw(menu(items()));
+    one('[data-type="Menu"] > button').click();
+    draw(menu([item("Delete")]), 2);
+    const list = one('[role="menu"]');
+    expect(list.hidden).toBe(false);
+    expect(list.children).toHaveLength(1);
+    draw(menu([]), 3);
+    expect(list.hidden).toBe(true);
+    expect(root.querySelectorAll('[data-type="MenuItem"]')).toHaveLength(0);
+    expect(one<HTMLButtonElement>('[data-type="Menu"] > button').disabled).toBe(true);
+  });
+
+  it("closes when the focus leaves it, not when it moves inside it", () => {
+    const { one, draw, fire, document } = setup();
+    draw(stack([menu(items()), text("x")]));
+    one('[data-type="Menu"] > button').click();
+    const list = one('[role="menu"]');
+    fire(list, "focusout", { relatedTarget: list.children[2] });
+    expect(list.hidden).toBe(false);
+    fire(list, "focusout", { relatedTarget: document.body });
+    expect(list.hidden).toBe(true);
+    expect(document.activeElement?.textContent).toBe("Copy");
+  });
+
+  it("places its popup with menuPosition, at the trigger's end edge in a right-to-left language", () => {
+    const { one, draw, renderer, window } = setup();
+    renderer.setRightToLeft(true);
+    draw(menu(items()));
+    const trigger = one('[data-type="Menu"] > button');
+    const list = one('[role="menu"]');
+    trigger.getBoundingClientRect = () => ({ x: 100, y: 20, width: 60, height: 24 }) as DOMRect;
+    Object.defineProperties(list, { offsetWidth: { value: 120 }, offsetHeight: { value: 80 } });
+    Object.assign(window, { innerWidth: 400, innerHeight: 128 });
+    trigger.click();
+    expect([list.style.left, list.style.top]).toEqual(["40px", "48px"]);
+  });
+
+  it("labels its trigger with the accessibility label", () => {
+    const { one, draw } = setup();
+    draw(menu(items(), { icon: "more-horizontal", accessibilityLabel: "More" }));
+    expect(one('[data-type="Menu"] > button').getAttribute("aria-label")).toBe("More");
+    expect(one('[data-type="Menu"] > button').textContent).toBe("");
+    expect(one('[data-type="Menu"]').hasAttribute("aria-label")).toBe(false);
+  });
+});
+
+describe("menuPosition: a Menu's popup stays in the window (§10.5)", () => {
+  const trigger = { x: 100, y: 20, width: 60, height: 24 };
+  const size = { width: 120, height: 80 };
+  const view = { width: 400, height: 300 };
+
+  it("opens below the trigger at its start edge, the right one in a right-to-left language", () => {
+    expect(menuPosition(trigger, size, view, false)).toEqual({ left: 100, top: 48 });
+    expect(menuPosition(trigger, size, view, true)).toEqual({ left: 40, top: 48 });
+  });
+
+  it("opens above the trigger when there is no room below, and stays inside the window's edges", () => {
+    expect(menuPosition({ ...trigger, y: 250 }, size, view, false)).toEqual({ left: 100, top: 166 });
+    expect(menuPosition({ ...trigger, x: 350 }, size, view, false)).toEqual({ left: 280, top: 48 });
+    expect(menuPosition({ ...trigger, x: 0 }, size, view, true)).toEqual({ left: 0, top: 48 });
+    expect(menuPosition(trigger, { width: 120, height: 500 }, view, false)).toEqual({ left: 100, top: 0 });
+    expect(menuPosition(trigger, size, { ...view, height: 128 }, false)).toEqual({ left: 100, top: 48 });
   });
 });

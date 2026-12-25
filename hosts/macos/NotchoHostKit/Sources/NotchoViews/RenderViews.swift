@@ -195,6 +195,9 @@ public struct NodeView: View {
         case .list: ListView(rows: node.children)
         case .pressable: PressableView(node: node)
         case .sparkline(let sparkline): SparklineView(sparkline: sparkline, node: node)
+        case .menu(let menu): MenuView(menu: menu, node: node)
+        // Drawn by its `Menu`, in its popup.
+        case .menuItem: EmptyView()
         }
     }
 }
@@ -436,11 +439,7 @@ private struct ButtonView: View {
             guard let handler = node.handlers["onPress"] else { return }
             controls.events.send(HostEvents.uiEvent(revision: revision, handler: handler, value: .none))
         } label: {
-            switch (button.symbol, button.label) {
-            case (let symbol?, let label?): Label(label, systemImage: symbol)
-            case (let symbol?, nil): SwiftUI.Image(systemName: symbol)
-            case (nil, let label): SwiftUI.Text(label ?? "")
-            }
+            IconLabel(label: button.label, symbol: button.symbol)
         }
         .modifier(Labelled(node: node))
         // The tint fills a primary button; the other variants draw no fill, so it colours their label.
@@ -451,6 +450,53 @@ private struct ButtonView: View {
         case .secondary, .destructive: base.buttonStyle(.bordered)
         case .plain: base.buttonStyle(.plain)
         }
+    }
+}
+
+/// A button's or menu's look: its icon, its label or both.
+private struct IconLabel: View {
+    let label: String?
+    let symbol: String?
+
+    var body: some View {
+        switch (symbol, label) {
+        case (let symbol?, let label?): Label(label, systemImage: symbol)
+        case (let symbol?, nil): SwiftUI.Image(systemName: symbol)
+        case (nil, let label): SwiftUI.Text(label ?? "")
+        }
+    }
+}
+
+/// A `Menu` (spec §10.5): a secondary button that opens an `NSMenu` of its items, which keeps itself
+/// on screen over the notch's edge and takes the arrow keys, Return, Escape and VoiceOver. An item
+/// sends `onSelect` from the tree it was drawn in, so one the plugin removed while the menu was open
+/// reaches a handler the SDK still holds or is ignored (§10.3). Dimmed while no item can be chosen.
+private struct MenuView: View {
+    let menu: Component.Menu
+    let node: RenderNode
+    @Environment(\.revision) private var revision
+    @Environment(\.controls) private var controls
+
+    var body: some View {
+        SwiftUI.Menu {
+            ForEach(node.children) { item in
+                if case .menuItem(let entry) = item.component {
+                    SwiftUI.Button(role: entry.destructive ? .destructive : nil) {
+                        if let event = item.press(revision: revision) { controls.events.send(event) }
+                    } label: {
+                        IconLabel(label: entry.label, symbol: entry.symbol)
+                    }
+                    .environment(\.isEnabled, item.isEnabled)
+                }
+            }
+        } label: {
+            IconLabel(label: menu.label, symbol: menu.symbol)
+        }
+        .menuStyle(.button)
+        .buttonStyle(.bordered)
+        .menuIndicator(.hidden)
+        .fixedSize()
+        .modifier(Labelled(node: node))
     }
 }
 

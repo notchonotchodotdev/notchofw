@@ -83,7 +83,7 @@ export interface Rendered {
   getByText(text: string | RegExp): Element;
   /** The one element whose accessibility label, else label or placeholder, is `label`, or matches it. */
   getByLabel(label: string | RegExp): Element;
-  /** Each action resolves once the plugins it reached have settled. Pressing what isn't visible, or can't be pressed, rejects. */
+  /** Each action resolves once the plugins it reached have settled. Pressing what isn't visible, or can't be pressed, rejects. A `MenuItem` is chosen, as from its open menu. */
   press(element: Element): Promise<void>;
   /** Sets a `Toggle`; by default to the opposite of its value. */
   toggle(element: Element, value?: boolean): Promise<void>;
@@ -214,7 +214,7 @@ export async function render(plugin: string | string[], options: RenderOptions =
     getTree: (slot, plugin = plugins[0]) => views().find((view) => view.plugin === plugin)?.slots[slot] ?? null,
     getByText: (text) => single(byText(views(), text), `text ${shown(text)}`, views()),
     getByLabel: (label) => single(byLabel(views(), label), `label ${shown(label)}`, views()),
-    press: async (element) => fire(element, "onPress", null),
+    press: async (element) => fire(element, element.node.type === "MenuItem" ? "onSelect" : "onPress", null),
     toggle: async (element, value) => fire(element, "onChange", value ?? !(element.node.props as { value: boolean }).value),
     async slide(element, value) {
       await fire(element, "onChange", value);

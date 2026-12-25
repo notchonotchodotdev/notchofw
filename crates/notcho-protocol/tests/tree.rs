@@ -631,3 +631,81 @@ fn a_core_older_than_the_marquee_drops_it_and_draws_the_text() {
     ]);
     assert!(ok(Slot::CompactLeading, &marquee).warnings.is_empty());
 }
+
+// ---- Menu (T-1110m) -----------------------------------------------------------------------------
+
+fn item(label: &str, handler: &str) -> Value {
+    json!({ "type": "MenuItem", "props": { "label": label }, "handlers": { "onSelect": handler } })
+}
+
+fn menu(children: Vec<Value>) -> Value {
+    json!({ "type": "Menu", "props": { "label": "More" }, "children": children })
+}
+
+#[test]
+fn a_menu_holds_menu_items_with_on_select_in_the_expanded_slot() {
+    let node = root(&stack(vec![menu(vec![
+        item("Copy", "h1"),
+        item("Paste", "h2"),
+    ])]));
+    let menu = &node.children[0];
+    assert_eq!(menu.component.name(), "Menu");
+    assert_eq!(menu.children.len(), 2);
+    assert_eq!(menu.children[1].handlers["onSelect"].as_str(), "h2");
+    for slot in [Slot::CompactLeading, Slot::CompactTrailing] {
+        let e = err(slot, &menu_tree(), Mode::Dev);
+        assert!(
+            e.message.contains("only allowed in the expanded slot"),
+            "{e}"
+        );
+    }
+}
+
+fn menu_tree() -> Value {
+    menu(vec![item("Copy", "h1")])
+}
+
+#[test]
+fn an_empty_menu_is_valid() {
+    let node = root(&menu(vec![]));
+    assert!(node.children.is_empty());
+}
+
+#[test]
+fn a_menu_takes_only_menu_items_so_a_submenu_rejects() {
+    for child in [text("a"), menu(vec![item("Copy", "h1")])] {
+        let e = rejects(&menu(vec![item("Copy", "h1"), child]));
+        assert_eq!(e.path, "expanded > Menu[0]");
+        assert!(e.message.contains("takes only `MenuItem` children"), "{e}");
+    }
+    // An unknown component from a newer SDK is dropped first, as anywhere.
+    let node = root(&menu(vec![
+        json!({ "type": "MenuSection" }),
+        item("Copy", "h1"),
+    ]));
+    assert_eq!(node.children.len(), 1);
+}
+
+#[test]
+fn a_menu_item_outside_a_menu_rejects() {
+    for tree in [item("Copy", "h1"), stack(vec![item("Copy", "h1")])] {
+        let e = rejects(&tree);
+        assert!(e.message.contains("only in a `Menu`"), "{e}");
+    }
+    let e = rejects(&stack(vec![item("Copy", "h1")]));
+    assert_eq!(e.path, "expanded > Stack[0] > MenuItem[0]");
+}
+
+#[test]
+fn a_menu_takes_no_handlers_and_a_menu_item_no_children() {
+    let mut pressed = menu_tree();
+    pressed["handlers"] = json!({ "onSelect": "h1" });
+    assert!(rejects(&pressed).message.contains("takes no handlers"));
+    let mut parent = item("Copy", "h1");
+    parent["children"] = json!([text("a")]);
+    assert!(
+        rejects(&menu(vec![parent]))
+            .message
+            .contains("takes no children")
+    );
+}

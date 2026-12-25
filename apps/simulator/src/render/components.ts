@@ -14,6 +14,7 @@ import type {
 import { dateText, formatText, type Locale } from "./format.ts";
 import { glyph } from "./icons.ts";
 import { applyBox, applyLayout, attribute, color, px } from "./layout.ts";
+import { menuPosition } from "./menu.ts";
 import { levels, sparklinePaths, sparklineSummary } from "./sparkline.ts";
 
 /** `Slider.onChange` is throttled to 30 a second, on the trailing edge (§10.5). */
@@ -36,6 +37,8 @@ export interface Context {
 /** One component's renderer entry (§10.4): makes its element, then brings it up to date with each node drawn in it. */
 export interface Entry {
   create(ctx: Context): HTMLElement;
+  /** A container's element its children are drawn into; none for a component that takes no children. */
+  container?(el: HTMLElement): HTMLElement;
   /** Runs after the node's children are drawn. */
   update(el: HTMLElement, node: Node, ctx: Context): void;
 }
@@ -45,6 +48,7 @@ type Props<T extends ComponentType> = Extract<Node, { type: T }>["props"];
 const props = <T extends ComponentType>(node: Node) => node.props as Props<T>;
 
 const element = (tag: string) => (ctx: Context) => ctx.document.createElement(tag);
+const itself = (el: HTMLElement) => el;
 
 const FLEX: Record<string, string> = {
   start: "flex-start",
@@ -144,6 +148,7 @@ function icon(ctx: Context, name: string) {
 export const components: Record<ComponentType, Entry> = {
   Stack: {
     create: element("div"),
+    container: itself,
     update(el, node) {
       const { direction, spacing, align, justify } = props<"Stack">(node);
       el.style.display = "flex";
@@ -157,6 +162,7 @@ export const components: Record<ComponentType, Entry> = {
   },
   Overlay: {
     create: element("div"),
+    container: itself,
     update(el, node) {
       const [vertical, horizontal] = OVERLAY[props<"Overlay">(node).align ?? "center"];
       el.style.display = "grid";
@@ -189,6 +195,7 @@ export const components: Record<ComponentType, Entry> = {
       list.style.flexDirection = "column";
       return list;
     },
+    container: itself,
     update(el, node) {
       fillChildren(el, node);
     },
@@ -277,6 +284,7 @@ export const components: Record<ComponentType, Entry> = {
       });
       return el;
     },
+    container: itself,
     update(el, node) {
       const enabled = node.handlers?.onPress !== undefined && !props<"Pressable">(node).disabled;
       attribute(el, "aria-disabled", enabled ? undefined : "true");
@@ -418,6 +426,59 @@ export const components: Record<ComponentType, Entry> = {
       if (accessibilityValue === undefined) attribute(el, "aria-valuetext", sparklineSummary(values, ctx.locale.locale));
     },
   },
+  Menu: {
+    // A secondary button that opens its items in a popup over the panel, placed by `menuPosition`; the arrow keys,
+    // Home and End move through the items that can be chosen, Return or Space chooses, Escape or leaving closes.
+    create(ctx) {
+      const el = ctx.document.createElement("div");
+      const trigger = ctx.document.createElement("button");
+      trigger.className = "button-secondary";
+      trigger.setAttribute("aria-haspopup", "menu");
+      trigger.setAttribute("aria-expanded", "false");
+      const list = ctx.document.createElement("div");
+      list.setAttribute("role", "menu");
+      list.className = "menu";
+      list.hidden = true;
+      trigger.addEventListener("click", () => (list.hidden ? openMenu(el, ctx) : closeMenu(el, true)));
+      list.addEventListener("click", (event) => {
+        const chosen = (event.target as Element).closest<HTMLElement>('[data-type="MenuItem"]');
+        if (chosen) choose(el, chosen, ctx);
+      });
+      list.addEventListener("keydown", (event) => menuKey(el, event, ctx));
+      el.addEventListener("focusout", (event) => el.contains(event.relatedTarget as Element | null) || closeMenu(el, false));
+      el.append(trigger, list);
+      return el;
+    },
+    container: (el) => el.lastElementChild as HTMLElement,
+    update(el, node, ctx) {
+      const { label } = props<"Menu">(node);
+      const name = props<"Menu">(node).icon;
+      const trigger = el.firstElementChild as HTMLButtonElement;
+      trigger.replaceChildren(...(name ? [icon(ctx, name)] : []), label ?? "");
+      // `common` labelled the box; the trigger is what is read.
+      attribute(trigger, "aria-label", el.getAttribute("aria-label") ?? undefined);
+      el.removeAttribute("aria-label");
+      // With nothing left to choose (none sent, or the plugin removed the last while open) it is dimmed and closed.
+      trigger.disabled = choices(el).length === 0;
+      if (trigger.disabled) closeMenu(el, false);
+    },
+  },
+  MenuItem: {
+    create(ctx) {
+      const el = ctx.document.createElement("div");
+      el.setAttribute("role", "menuitem");
+      return el;
+    },
+    update(el, node, ctx) {
+      const { label, destructive } = props<"MenuItem">(node);
+      const name = props<"MenuItem">(node).icon;
+      el.replaceChildren(...(name ? [icon(ctx, name)] : []), label);
+      el.classList.toggle("destructive", destructive === true);
+      const enabled = node.handlers?.onSelect !== undefined && !props<"MenuItem">(node).disabled;
+      attribute(el, "aria-disabled", enabled ? undefined : "true");
+      attribute(el, "tabindex", enabled ? "-1" : undefined);
+    },
+  },
   TextField: {
     create(ctx) {
       const input = ctx.document.createElement("input");
@@ -450,6 +511,56 @@ export const components: Record<ComponentType, Entry> = {
 
 const SVG = "http://www.w3.org/2000/svg";
 
+/** The items of the menu `el` that can be chosen: with `onSelect`, not disabled. */
+const choices = (el: HTMLElement) => Array.from(el.querySelectorAll<HTMLElement>('[data-type="MenuItem"][tabindex]'));
+
+function openMenu(el: HTMLElement, ctx: Context) {
+  const [trigger, list] = Array.from(el.children) as [HTMLElement, HTMLElement];
+  list.hidden = false;
+  trigger.setAttribute("aria-expanded", "true");
+  const view = ctx.document.defaultView as Window;
+  const rect = trigger.getBoundingClientRect();
+  const size = { width: list.offsetWidth, height: list.offsetHeight };
+  const at = menuPosition(rect, size, { width: view.innerWidth, height: view.innerHeight }, el.closest('[dir="rtl"]') !== null);
+  list.style.left = px(at.left);
+  list.style.top = px(at.top);
+  (choices(el)[0] as HTMLElement).focus();
+}
+
+/** Closes the menu `el`, giving the focus back to its trigger when `refocus`. */
+function closeMenu(el: HTMLElement, refocus: boolean) {
+  const [trigger, list] = Array.from(el.children) as [HTMLElement, HTMLElement];
+  list.hidden = true;
+  trigger.setAttribute("aria-expanded", "false");
+  if (refocus) trigger.focus();
+}
+
+/** Sends `item`'s `onSelect`, unless it can't be chosen, and closes its menu. */
+function choose(el: HTMLElement, item: HTMLElement, ctx: Context) {
+  if (!item.hasAttribute("tabindex")) return;
+  ctx.emit(item, "onSelect", null);
+  closeMenu(el, true);
+}
+
+function menuKey(el: HTMLElement, event: KeyboardEvent, ctx: Context) {
+  const items = choices(el);
+  const at = items.indexOf(event.target as HTMLElement);
+  const next: Record<string, number> = {
+    ArrowDown: (at + 1) % items.length,
+    ArrowUp: at <= 0 ? items.length - 1 : at - 1,
+    Home: 0,
+    End: items.length - 1,
+  };
+  const to = next[event.key];
+  if (to !== undefined) (items[to] as HTMLElement).focus();
+  else if (event.key === "Enter" || event.key === " ") choose(el, event.target as HTMLElement, ctx);
+  else if (event.key === "Escape") closeMenu(el, true);
+  else return;
+  // Handled here: Space doesn't scroll the panel, and Escape doesn't reach it.
+  event.preventDefault();
+  event.stopPropagation();
+}
+
 /** The ARIA role of each accessibility role (§19). */
 const ARIA_ROLES: Record<AccessibilityRole, string> = {
   button: "button",
@@ -465,7 +576,7 @@ const ARIA_ROLES: Record<AccessibilityRole, string> = {
 };
 
 /** The components that take input: their own disabled state is the one read (§19). A `Pressable` sets its own as it updates. */
-const CONTROLS = new Set<Node["type"]>(["Button", "Toggle", "Slider", "TextField"]);
+const CONTROLS = new Set<Node["type"]>(["Button", "Toggle", "Slider", "TextField", "Menu", "MenuItem"]);
 
 /** Controls with no width of their own in SwiftUI, which take what they are offered (docs/parity.md). */
 const FILLING = new Set<Node["type"]>(["TextField", "Slider", "ProgressBar"]);

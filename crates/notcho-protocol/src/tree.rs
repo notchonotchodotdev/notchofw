@@ -9,6 +9,8 @@ use serde_json::{Map, Value};
 
 use crate::component::{Component, HandlerId};
 
+const MENU_ITEM_OUTSIDE: &str = "a `MenuItem` goes only in a `Menu`";
+
 /// Most nodes a tree may have.
 pub const MAX_NODES: usize = 2000;
 /// Most levels a tree may have; the root is level 1.
@@ -131,6 +133,14 @@ pub(crate) fn validate_value(slot: Slot, value: Value, mode: Mode) -> Result<Val
         Value::Null => None,
         node => walk.node(node, slot.name(), 0, 1)?,
     };
+    if let Some(node) = &root
+        && node.component.name() == "MenuItem"
+    {
+        return Err(error(
+            format!("{} > MenuItem[0]", slot.name()),
+            MENU_ITEM_OUTSIDE,
+        ));
+    }
     Ok(Validated {
         root,
         warnings: walk.warnings,
@@ -209,6 +219,19 @@ impl Walk {
             Some(Value::Array(children)) => self.children(children, &path, depth)?,
             Some(_) => return Err(error(path, "`children` must be an array")),
         };
+        // A `Menu` holds only `MenuItem`s, so a submenu rejects; a `MenuItem` is only in a `Menu`.
+        let menu = kind == "Menu";
+        if let Some((index, _)) = children
+            .iter()
+            .enumerate()
+            .find(|(_, child)| (child.component.name() == "MenuItem") != menu)
+        {
+            return Err(if menu {
+                error(path, "`Menu` takes only `MenuItem` children")
+            } else {
+                error(format!("{path} > MenuItem[{index}]"), MENU_ITEM_OUTSIDE)
+            });
+        }
         for field in fields.keys() {
             self.warnings
                 .push(format!("{path}: unknown field `{field}` dropped"));

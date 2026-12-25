@@ -24,7 +24,7 @@ fn node(kind: &str, props: &str) -> RenderNode {
 const LAYOUT: &str = r#""padding":4,"width":40,"height":20,"minWidth":10,"maxWidth":80,"grow":2"#;
 
 /// Every component, with the props it needs.
-const COMPONENTS: [(&str, &str); 16] = [
+const COMPONENTS: [(&str, &str); 17] = [
     ("Stack", ""),
     ("Overlay", ""),
     ("Spacer", ""),
@@ -41,6 +41,7 @@ const COMPONENTS: [(&str, &str); 16] = [
     ("TextField", r#""value":"","#),
     ("List", ""),
     ("Pressable", ""),
+    ("Menu", r#""label":"More","#),
 ];
 
 #[test]
@@ -100,6 +101,7 @@ fn the_controls_read_their_accessibility_label() {
         ("Slider", r#""value":1,"min":0,"max":2,"#),
         ("TextField", r#""value":"","#),
         ("Pressable", ""),
+        ("Menu", r#""icon":"more-horizontal","#),
     ] {
         let read = node(kind, &format!(r#"{own}"accessibilityLabel":"Start""#));
         assert_eq!(read.accessibility.label.as_deref(), Some("Start"), "{kind}");
@@ -263,4 +265,18 @@ fn rows_run_right_to_left_in_right_to_left_languages() {
 #[test]
 fn no_language_runs_left_to_right() {
     assert!(!right_to_left(None));
+}
+
+/// A `MenuItem`, which goes only in a `Menu`, reads the props every component takes too.
+#[test]
+fn a_menu_item_reads_the_layout_opacity_and_accessibility_props() {
+    let menu = tree(&format!(
+        r#"{{"type":"Menu","props":{{"label":"More"}},"children":[{{"type":"MenuItem","props":{{"label":"Copy",{LAYOUT},"opacity":0.5,"accessibilityValue":"x"}},"handlers":{{"onSelect":"1"}}}}]}}"#
+    ));
+    let item = &menu.children[0];
+    assert_eq!(item.component.name(), "MenuItem");
+    assert_eq!(item.layout.width, Some(40.0));
+    assert_eq!(item.style.opacity, 0.5);
+    assert_eq!(item.accessibility.value.as_deref(), Some("x"));
+    assert_eq!(item.accessibility.label, None);
 }

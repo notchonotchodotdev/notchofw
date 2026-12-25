@@ -154,16 +154,23 @@ public final class ControlInput<Value: UiValueConvertible> {
 }
 
 extension RenderNode {
-    /// Whether the control takes input: it has a handler, and isn't a disabled `Pressable`. The core
-    /// drops handler names a component doesn't take (spec §10.2), so any handler is one of its own.
+    /// Whether the control takes input: it has a handler, and isn't a disabled `Pressable` or
+    /// `MenuItem`; a `Menu` while it has an item that is. The core drops handler names a component
+    /// doesn't take (spec §10.2), so any handler is one of its own.
     public var isEnabled: Bool {
-        if case .pressable(let pressable) = component, pressable.disabled { return false }
-        return !handlers.isEmpty
+        switch component {
+        case .pressable(let pressable) where pressable.disabled: false
+        case .menuItem(let item) where item.disabled: false
+        case .menu: children.contains { $0.isEnabled }
+        default: !handlers.isEmpty
+        }
     }
 
-    /// The `onPress` event a press sends at `revision`; none while it isn't enabled.
+    /// The `onPress` event a press sends at `revision`, or a `MenuItem`'s `onSelect` when chosen;
+    /// none while it isn't enabled.
     public func press(revision: UInt64) -> String? {
-        guard isEnabled, let handler = handlers["onPress"] else { return nil }
+        let name = if case .menuItem = component { "onSelect" } else { "onPress" }
+        guard isEnabled, let handler = handlers[name] else { return nil }
         return HostEvents.uiEvent(revision: revision, handler: handler, value: .none)
     }
 }

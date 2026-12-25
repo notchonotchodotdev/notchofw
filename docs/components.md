@@ -1,6 +1,6 @@
 # Components
 
-A plugin draws with 17 built-in components. Import them from `@notcho/sdk` and use them in JSX. The host draws each one with native controls. The design is in the [specification](../spec.md), §10.4–§10.6. To theme components built from these, see the [UI kit](ui.md).
+A plugin draws with 19 built-in components. Import them from `@notcho/sdk` and use them in JSX. The host draws each one with native controls. The design is in the [specification](../spec.md), §10.4–§10.6. To theme components built from these, see the [UI kit](ui.md).
 
 Every prop is optional unless it says **required**. Defaults are listed. Units are points.
 
@@ -11,7 +11,7 @@ The notch has three slots: `compact.leading` and `compact.trailing` beside the n
 | Component                                                                                                     | Slots    |
 | ------------------------------------------------------------------------------------------------------------- | -------- |
 | `Stack`, `Overlay`, `Spacer`, `Text`, `DateText`, `Icon`, `Image`, `ProgressBar`, `ProgressRing`, `Sparkline` | all      |
-| `Divider`, `Button`, `Toggle`, `Slider`, `TextField`, `List`, `Pressable`                                     | expanded |
+| `Divider`, `Button`, `Toggle`, `Slider`, `TextField`, `List`, `Pressable`, `Menu`, `MenuItem`                 | expanded |
 
 A component in the wrong slot rejects the frame. The compact slots are at most the notch's height; anything taller is clipped.
 
@@ -29,7 +29,7 @@ A component in the wrong slot rejects the frame. The compact slots are at most t
 | `accessibilityState`   | `{ selected?, checked?, disabled? }`, each `true` or `false`.                        |
 | `accessibilityValue`   | Text read as its value, such as `"3 of 5"`. At most 4 KB.                            |
 
-Interactive components (`Button`, `Toggle`, `Slider`, `TextField`, `Pressable`) also take `accessibilityLabel`.
+Interactive components (`Button`, `Toggle`, `Slider`, `TextField`, `Pressable`, `Menu`) also take `accessibilityLabel`.
 
 `accessibilityRole` is one of `button`, `checkbox`, `radio`, `tab`, `link`, `header`, `image`, `progressbar`, `adjustable` or `alert`; any other value rejects the frame. Use the role, state and value to make a control you built from a `Pressable` read like the real thing:
 
@@ -532,6 +532,67 @@ export function Note() {
   const [text, setText] = useState("");
   return <TextField value={text} placeholder="Quick note" accessibilityLabel="Note" onChange={setText} onSubmit={() => setText("")} />;
 }
+```
+
+### `Menu`
+
+A button that opens a menu of actions, for what doesn't need room in the panel: sort, share, delete. On the Mac it is a native menu, which stays on screen over the notch's edge and takes the arrow keys, Return, Escape and VoiceOver; the simulator draws it as a popup that does the same.
+
+![A Sort menu, an icon-only menu and an empty one, closed](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-menu-triggers.png)
+
+| Prop                 | Values                                              |
+| -------------------- | --------------------------------------------------- |
+| `label`              | a string                                            |
+| `icon`               | an icon name                                        |
+| `accessibilityLabel` | **required** when the menu has an icon and no label |
+| children             | `MenuItem`s only                                    |
+
+- It needs a `label`, an `icon`, or both, and is drawn like a secondary `Button`.
+- It holds only `MenuItem`s: anything else in it, a `Menu` inside it included, rejects the frame. There are no submenus.
+- With no item that can be chosen (none, or all disabled or without `onSelect`) it is dimmed, doesn't open and leaves the Tab order. If the last one goes while it is open, it closes.
+- notcho before `Menu` drops it, and its items, with a warning. Check `ctx.supports("component.Menu")` in `onLoad`, and draw `Button`s there instead.
+
+### `MenuItem`
+
+One action in a `Menu`, shown only while the menu is open.
+
+![The items are in the menus above, drawn when one opens](../hosts/macos/NotchoHostKit/Tests/NotchoHostKitTests/__Snapshots__/RenderSnapshotTests/corpusTreeDrawsAsRecorded-name.macos-27-2-menu-triggers.png)
+
+| Prop          | Values                                       | Default |
+| ------------- | -------------------------------------------- | ------- |
+| `label`       | **required**: a string, what VoiceOver reads |         |
+| `icon`        | an icon name                                 |         |
+| `destructive` | `true` draws it in red                       | `false` |
+| `disabled`    | `true` dims it, and it can't be chosen       | `false` |
+| `onSelect`    | `() => void`                                 |         |
+
+- It goes only in a `Menu`; anywhere else it rejects the frame.
+- Choosing it closes the menu and runs `onSelect` with the user-gesture window. An item you remove while the menu is open stays chosen as it was drawn: its handler still runs if your plugin rendered it at most two renders ago, and is ignored after that.
+
+```tsx
+import { Button, definePlugin, Menu, MenuItem, Stack } from "@notcho/sdk";
+
+let menus = true;
+
+const Actions = ({ share, remove }: { share: () => void; remove: () => void }) =>
+  menus ? (
+    <Menu icon="more-horizontal" accessibilityLabel="More">
+      <MenuItem label="Share" icon="share" onSelect={share} />
+      <MenuItem label="Delete" icon="trash" destructive onSelect={remove} />
+    </Menu>
+  ) : (
+    <Stack direction="row" spacing={4}>
+      <Button icon="share" accessibilityLabel="Share" onPress={share} />
+      <Button icon="trash" accessibilityLabel="Delete" variant="destructive" onPress={remove} />
+    </Stack>
+  );
+
+export default definePlugin({
+  onLoad(ctx) {
+    menus = ctx.supports("component.Menu");
+  },
+  expanded: () => <Actions share={() => {}} remove={() => {}} />,
+});
 ```
 
 ## When a tree is refused

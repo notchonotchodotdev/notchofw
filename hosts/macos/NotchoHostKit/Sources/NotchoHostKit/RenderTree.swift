@@ -209,6 +209,8 @@ public enum Component: Sendable, Equatable {
     case list
     case pressable(Pressable)
     case sparkline(Sparkline)
+    case menu(Menu)
+    case menuItem(MenuItem)
 
     init(type: String, props: any Decoder) throws {
         switch type {
@@ -229,6 +231,8 @@ public enum Component: Sendable, Equatable {
         case "List": self = .list
         case "Pressable": self = .pressable(try Pressable(from: props))
         case "Sparkline": self = .sparkline(try Sparkline(from: props))
+        case "Menu": self = .menu(try Menu(from: props))
+        case "MenuItem": self = .menuItem(try MenuItem(from: props))
         // not localized: a decoding error, which is logged
         default: throw DecodingError.dataCorrupted(.init(codingPath: props.codingPath, debugDescription: "unknown component \(type)"))
         }

@@ -48,6 +48,7 @@ fn the_core_supports_each_component_and_prop_added_since_the_first_release() {
             "prop.Text.marquee",
             "prop.Stack.animation",
             "prop.Icon.animation",
+            "component.Menu",
         ]
     );
     for feature in FEATURES {

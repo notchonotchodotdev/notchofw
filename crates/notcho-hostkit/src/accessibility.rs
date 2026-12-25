@@ -34,6 +34,8 @@ impl RenderNode {
                 .or_else(|| text.format.as_ref().map(|f| formatter.format(f))),
             Component::DateText(text) => Some(date_text(text, now, formatter)),
             Component::Button(button) => button.label.clone(),
+            Component::Menu(menu) => menu.label.clone(),
+            Component::MenuItem(item) => Some(item.label.clone()),
             Component::Toggle(toggle) => Some(toggle.label.clone()),
             Component::TextField(field) => field.placeholder.clone(),
             _ => joined(self.children.iter().map(|c| c.spoken_text(formatter, now))),
@@ -87,20 +89,24 @@ impl RenderNode {
                 | Component::Slider(_)
                 | Component::TextField(_)
                 | Component::Pressable(_)
+                | Component::Menu(_)
         )
     }
 
-    /// Whether the control takes input: it has a handler, and isn't a disabled `Pressable`. The
-    /// core drops handler names a component doesn't take (spec §10.2), so any handler is its own.
+    /// Whether the control takes input: it has a handler, and isn't a disabled `Pressable` or
+    /// `MenuItem`; a `Menu` while it has an item that is. The core drops handler names a component
+    /// doesn't take (spec §10.2), so any handler is its own.
     pub fn is_enabled(&self) -> bool {
         match &self.component {
             Component::Pressable(p) if p.disabled => false,
+            Component::MenuItem(p) if p.disabled => false,
+            Component::Menu(_) => self.children.iter().any(Self::is_enabled),
             _ => !self.handlers.is_empty(),
         }
     }
 
     /// The controls Tab moves between, in tree order: each enabled `Button`, `Toggle`, `Slider`,
-    /// `TextField` and `Pressable` (before what it holds) outside an `accessibilityHidden`
+    /// `TextField`, `Menu` (not its items, which are in its popup) and `Pressable` (before what it holds) outside an `accessibilityHidden`
     /// subtree, as the identities from the root down.
     pub fn focus_order(&self) -> Vec<Vec<Identity>> {
         if self.accessibility.hidden {

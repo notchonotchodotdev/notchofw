@@ -5,6 +5,8 @@ import type {
   IconName,
   IconProps,
   ImageProps,
+  MenuItemProps,
+  MenuProps,
   OverlayProps,
   PlainProps,
   PressableProps,
@@ -53,6 +55,9 @@ export interface ComponentPropsMap {
   List: PlainProps & Container;
   Pressable: PressableProps & Container & { onPress?: () => void };
   Sparkline: SparklineProps & Leaf;
+  // A menu's trigger needs a label or an icon, as a button does.
+  Menu: MenuProps & ButtonContent & Container;
+  MenuItem: MenuItemProps & Leaf & { onSelect?: () => void };
 }
 
 /** The JSX props of the built-in component `T`. */
@@ -93,3 +98,7 @@ export const List = "List";
 export const Pressable = "Pressable";
 /** A small line or bar chart of up to 256 `values`, oldest first; check `ctx.supports("component.Sparkline")`. */
 export const Sparkline = "Sparkline";
+/** A button that opens a native menu of its `MenuItem` children; check `ctx.supports("component.Menu")`. */
+export const Menu = "Menu";
+/** One action in a `Menu`; `onSelect` runs with a user gesture. */
+export const MenuItem = "MenuItem";

@@ -78,7 +78,7 @@ Each action resolves once the plugins it reached have settled, so the next line 
 | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
 | `hover()`, `expand()`, `collapse()` | The pointer enters the notch; enters and clicks it; leaves the notch and clicks outside the open panel, so a queued alert can show (§9.4). |
 | `pressHotkey()`                     | The user's notcho hotkey.                                                                                                                  |
-| `press(element)`                    | Presses a `Button`. Rejects if it isn't visible or can't be pressed.                                                                       |
+| `press(element)`                    | Presses a `Button` or `Pressable`, or chooses a `MenuItem`. Rejects if it isn't visible or can't be pressed.                               |
 | `toggle(element, value?)`           | Sets a `Toggle`; by default to the opposite of its value.                                                                                  |
 | `slide(element, value)`             | Moves a `Slider`, then lets go (`onCommit`).                                                                                               |
 | `type(element, text)`               | Types `text` into a `TextField`, as its whole new value.                                                                                   |

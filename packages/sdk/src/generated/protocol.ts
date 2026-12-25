@@ -87,9 +87,9 @@ export type Node = {
 /**
  * `None` when absent, or in production when it repeated a sibling's key.
  */
-key?: string, handlers?: { [key in string]: HandlerId }, children?: Array<Node>, } & ({ "type": "Stack", "props": StackProps } | { "type": "Overlay", "props": OverlayProps } | { "type": "Spacer", "props": SpacerProps } | { "type": "Divider", "props": PlainProps } | { "type": "Text", "props": TextProps } | { "type": "DateText", "props": DateTextProps } | { "type": "Icon", "props": IconProps } | { "type": "Image", "props": ImageProps } | { "type": "Button", "props": ButtonProps } | { "type": "Toggle", "props": ToggleProps } | { "type": "Slider", "props": SliderProps } | { "type": "ProgressBar", "props": ProgressBarProps } | { "type": "ProgressRing", "props": ProgressRingProps } | { "type": "TextField", "props": TextFieldProps } | { "type": "List", "props": PlainProps } | { "type": "Pressable", "props": PressableProps } | { "type": "Sparkline", "props": SparklineProps });
+key?: string, handlers?: { [key in string]: HandlerId }, children?: Array<Node>, } & ({ "type": "Stack", "props": StackProps } | { "type": "Overlay", "props": OverlayProps } | { "type": "Spacer", "props": SpacerProps } | { "type": "Divider", "props": PlainProps } | { "type": "Text", "props": TextProps } | { "type": "DateText", "props": DateTextProps } | { "type": "Icon", "props": IconProps } | { "type": "Image", "props": ImageProps } | { "type": "Button", "props": ButtonProps } | { "type": "Toggle", "props": ToggleProps } | { "type": "Slider", "props": SliderProps } | { "type": "ProgressBar", "props": ProgressBarProps } | { "type": "ProgressRing", "props": ProgressRingProps } | { "type": "TextField", "props": TextFieldProps } | { "type": "List", "props": PlainProps } | { "type": "Pressable", "props": PressableProps } | { "type": "Sparkline", "props": SparklineProps } | { "type": "Menu", "props": MenuProps } | { "type": "MenuItem", "props": MenuItemProps });
 
-export type Component = { "type": "Stack", "props": StackProps } | { "type": "Overlay", "props": OverlayProps } | { "type": "Spacer", "props": SpacerProps } | { "type": "Divider", "props": PlainProps } | { "type": "Text", "props": TextProps } | { "type": "DateText", "props": DateTextProps } | { "type": "Icon", "props": IconProps } | { "type": "Image", "props": ImageProps } | { "type": "Button", "props": ButtonProps } | { "type": "Toggle", "props": ToggleProps } | { "type": "Slider", "props": SliderProps } | { "type": "ProgressBar", "props": ProgressBarProps } | { "type": "ProgressRing", "props": ProgressRingProps } | { "type": "TextField", "props": TextFieldProps } | { "type": "List", "props": PlainProps } | { "type": "Pressable", "props": PressableProps } | { "type": "Sparkline", "props": SparklineProps };
+export type Component = { "type": "Stack", "props": StackProps } | { "type": "Overlay", "props": OverlayProps } | { "type": "Spacer", "props": SpacerProps } | { "type": "Divider", "props": PlainProps } | { "type": "Text", "props": TextProps } | { "type": "DateText", "props": DateTextProps } | { "type": "Icon", "props": IconProps } | { "type": "Image", "props": ImageProps } | { "type": "Button", "props": ButtonProps } | { "type": "Toggle", "props": ToggleProps } | { "type": "Slider", "props": SliderProps } | { "type": "ProgressBar", "props": ProgressBarProps } | { "type": "ProgressRing", "props": ProgressRingProps } | { "type": "TextField", "props": TextFieldProps } | { "type": "List", "props": PlainProps } | { "type": "Pressable", "props": PressableProps } | { "type": "Sparkline", "props": SparklineProps } | { "type": "Menu", "props": MenuProps } | { "type": "MenuItem", "props": MenuItemProps };
 
 export type HandlerId = string;
 
@@ -533,6 +533,52 @@ min?: number,
  * The value at the top; the highest value when left out.
  */
 max?: number, 
+/**
+ * Space between the edges and the content, in points.
+ */
+padding?: number, width?: number, height?: number, minWidth?: number, maxWidth?: number, 
+/**
+ * This component's share of a `Stack`'s free space; no effect elsewhere.
+ */
+grow?: number, 
+/**
+ * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
+ */
+opacity?: number, accessibilityHidden?: boolean, accessibilityRole?: AccessibilityRole, accessibilityState?: AccessibilityState, 
+/**
+ * What assistive technology reads as the node's value ("3 of 5"); at most 4 KB, as every
+ * string prop (§10.2).
+ */
+accessibilityValue?: string, };
+
+export type MenuProps = { label?: string, icon?: IconName, accessibilityLabel?: string, 
+/**
+ * Space between the edges and the content, in points.
+ */
+padding?: number, width?: number, height?: number, minWidth?: number, maxWidth?: number, 
+/**
+ * This component's share of a `Stack`'s free space; no effect elsewhere.
+ */
+grow?: number, 
+/**
+ * 0 (transparent) to 1 (opaque, the default), for the component and what it holds.
+ */
+opacity?: number, accessibilityHidden?: boolean, accessibilityRole?: AccessibilityRole, accessibilityState?: AccessibilityState, 
+/**
+ * What assistive technology reads as the node's value ("3 of 5"); at most 4 KB, as every
+ * string prop (§10.2).
+ */
+accessibilityValue?: string, };
+
+export type MenuItemProps = { label: string, icon?: IconName, 
+/**
+ * Drawn in red, as an action that deletes or can't be undone.
+ */
+destructive?: boolean, 
+/**
+ * Drawn dimmed, and can't be chosen.
+ */
+disabled?: boolean, 
 /**
  * Space between the edges and the content, in points.
  */

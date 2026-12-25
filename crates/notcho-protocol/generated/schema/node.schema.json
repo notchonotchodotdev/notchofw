@@ -296,6 +296,38 @@
         "type",
         "props"
       ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "props": {
+          "$ref": "#/$defs/MenuProps"
+        },
+        "type": {
+          "type": "string",
+          "const": "Menu"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ]
+    },
+    {
+      "type": "object",
+      "properties": {
+        "props": {
+          "$ref": "#/$defs/MenuItemProps"
+        },
+        "type": {
+          "type": "string",
+          "const": "MenuItem"
+        }
+      },
+      "required": [
+        "type",
+        "props"
+      ]
     }
   ],
   "required": [
@@ -1037,6 +1069,218 @@
           "$ref": "#/$defs/Marquee"
         }
       ]
+    },
+    "MenuItemProps": {
+      "description": "One action in a `Menu`; `onSelect` runs it.",
+      "type": "object",
+      "properties": {
+        "accessibilityHidden": {
+          "type": "boolean",
+          "default": false
+        },
+        "accessibilityRole": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccessibilityRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accessibilityState": {
+          "$ref": "#/$defs/AccessibilityState"
+        },
+        "accessibilityValue": {
+          "description": "What assistive technology reads as the node's value (\"3 of 5\"); at most 4 KB, as every\nstring prop (§10.2).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "destructive": {
+          "description": "Drawn in red, as an action that deletes or can't be undone.",
+          "type": "boolean",
+          "default": false
+        },
+        "disabled": {
+          "description": "Drawn dimmed, and can't be chosen.",
+          "type": "boolean",
+          "default": false
+        },
+        "grow": {
+          "description": "This component's share of a `Stack`'s free space; no effect elsewhere.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IconName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "type": "string"
+        },
+        "maxWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "opacity": {
+          "description": "0 (transparent) to 1 (opaque, the default), for the component and what it holds.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "padding": {
+          "description": "Space between the edges and the content, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "width": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      },
+      "required": [
+        "label"
+      ]
+    },
+    "MenuProps": {
+      "description": "A button that opens a native menu of its `MenuItem` children (§10.5).",
+      "type": "object",
+      "properties": {
+        "accessibilityHidden": {
+          "type": "boolean",
+          "default": false
+        },
+        "accessibilityLabel": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "accessibilityRole": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AccessibilityRole"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "accessibilityState": {
+          "$ref": "#/$defs/AccessibilityState"
+        },
+        "accessibilityValue": {
+          "description": "What assistive technology reads as the node's value (\"3 of 5\"); at most 4 KB, as every\nstring prop (§10.2).",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "grow": {
+          "description": "This component's share of a `Stack`'s free space; no effect elsewhere.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "height": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "icon": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/IconName"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "label": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "maxWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "minWidth": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "opacity": {
+          "description": "0 (transparent) to 1 (opaque, the default), for the component and what it holds.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "padding": {
+          "description": "Space between the edges and the content, in points.",
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "width": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        }
+      }
     },
     "Notation": {
       "oneOf": [

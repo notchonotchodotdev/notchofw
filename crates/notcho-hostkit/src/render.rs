@@ -134,6 +134,8 @@ macro_rules! with_props {
             Component::List($p) => $e,
             Component::Pressable($p) => $e,
             Component::Sparkline($p) => $e,
+            Component::Menu($p) => $e,
+            Component::MenuItem($p) => $e,
         }
     };
 }
@@ -181,6 +183,7 @@ impl RenderNode {
             Component::Slider(p) => p.accessibility_label.clone(),
             Component::TextField(p) => p.accessibility_label.clone(),
             Component::Pressable(p) => p.accessibility_label.clone(),
+            Component::Menu(p) => p.accessibility_label.clone(),
             _ => None,
         };
         let accessibility = with_props!(component, p => Accessibility {

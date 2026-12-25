@@ -290,6 +290,7 @@ fn the_controls_take_input() {
         (leaf("Slider", r#""value":1,"min":0,"max":2"#), true),
         (leaf("TextField", r#""value":"""#), true),
         (leaf("Pressable", ""), true),
+        (leaf("Menu", r#""label":"More""#), true),
         (leaf("Text", r#""value":"x""#), false),
         (stack(&[]), false),
     ] {
@@ -395,4 +396,45 @@ fn tab_wraps_around_the_controls_and_shift_tab_goes_back() {
     let three = tree(&stack(&[button.clone(), button.clone(), button]));
     assert_eq!(three.next_focus(Some(&[at(1)]), true), Some(vec![at(0)]));
     assert_eq!(three.next_focus(Some(&[at(1)]), false), Some(vec![at(2)]));
+}
+
+// Menu (T-1110m).
+
+const SELECT: &str = r#""handlers":{"onSelect":"3"}"#;
+
+fn menu(items: &[String]) -> String {
+    container("Menu", r#""label":"More""#, items)
+}
+
+#[test]
+fn a_menu_reads_its_label_and_each_item_its_own() {
+    let panel = tree(&menu(&[node("MenuItem", r#""label":"Copy""#, SELECT)]));
+    assert_eq!(panel.spoken_text(&Fake, NOW).as_deref(), Some("More"));
+    assert_eq!(
+        panel.children[0].spoken_text(&Fake, NOW).as_deref(),
+        Some("Copy")
+    );
+    let icon = tree(&leaf(
+        "Menu",
+        r#""icon":"more-horizontal","accessibilityLabel":"Actions""#,
+    ));
+    assert_eq!(icon.spoken_text(&Fake, NOW).as_deref(), Some("Actions"));
+}
+
+/// A menu opens while it has an item to choose: one with `onSelect` that isn't disabled. Its items
+/// are in its popup, not the panel's Tab order.
+#[test]
+fn a_menu_is_enabled_by_an_item_that_can_be_chosen() {
+    let item = |props: &str, rest: &str| node("MenuItem", props, rest);
+    assert!(tree(&menu(&[item(r#""label":"A""#, SELECT)])).is_enabled());
+    assert!(!tree(&menu(&[])).is_enabled(), "an empty menu");
+    assert!(!tree(&menu(&[item(r#""label":"A""#, "")])).is_enabled());
+    assert!(!tree(&menu(&[item(r#""label":"A","disabled":true"#, SELECT)])).is_enabled());
+    let panel = tree(&stack(&[
+        menu(&[item(r#""label":"A""#, SELECT)]),
+        menu(&[]),
+    ]));
+    assert!(!panel.children[0].children[0].is_control());
+    assert!(panel.children[0].children[0].is_enabled());
+    assert_eq!(panel.focus_order(), [vec![at(0)]]);
 }

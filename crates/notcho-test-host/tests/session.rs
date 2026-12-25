@@ -295,7 +295,7 @@ fn a_plugin_runs_as_macos_in_the_test_environment_with_its_identity() {
     let log = ran.of("plugin.log");
     assert_eq!(
         log[0]["payload"],
-        json!({ "plugin": "dev.notcho.who", "level": "info", "message": "macos test dev.notcho.who 1.2.3 compact null component.Pressable,component.Sparkline,prop.Text.marquee,prop.Stack.animation,prop.Icon.animation" })
+        json!({ "plugin": "dev.notcho.who", "level": "info", "message": "macos test dev.notcho.who 1.2.3 compact null component.Pressable,component.Sparkline,prop.Text.marquee,prop.Stack.animation,prop.Icon.animation,component.Menu" })
     );
 }
 

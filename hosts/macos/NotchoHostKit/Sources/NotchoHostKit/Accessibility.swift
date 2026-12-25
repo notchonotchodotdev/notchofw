@@ -16,6 +16,8 @@ extension RenderNode {
             }
         case .dateText(let text): return formatter.string(text, now: now)
         case .button(let button): return button.label
+        case .menu(let menu): return menu.label
+        case .menuItem(let item): return item.label
         case .toggle(let toggle): return toggle.label
         case .textField(let field): return field.placeholder
         default: return Self.joined(children.map { $0.spokenText(formatter, now: now) })
@@ -47,13 +49,13 @@ extension RenderNode {
     /// The components that take input.
     public var isControl: Bool {
         switch component {
-        case .button, .toggle, .slider, .textField, .pressable: true
+        case .button, .toggle, .slider, .textField, .pressable, .menu: true
         default: false
         }
     }
 
     /// The controls Tab moves between, in tree order: each enabled `Button`, `Toggle`, `Slider`,
-    /// `TextField` and `Pressable` (before what it holds) outside an `accessibilityHidden` subtree, as the identities from the root down.
+    /// `TextField`, `Menu` (not its items, in its popup) and `Pressable` (before what it holds) outside an `accessibilityHidden` subtree, as the identities from the root down.
     public var focusOrder: [[Identity]] {
         if accessibilityHidden { return [] }
         let own: [[Identity]] = isControl && isEnabled ? [[]] : []

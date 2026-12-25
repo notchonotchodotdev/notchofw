@@ -258,6 +258,47 @@ body {
   filter: opacity(0.6);
 }
 
+/* A Menu's popup (§10.5): over the notch and the page, where `menuPosition` puts it, as an NSMenu. */
+.menu {
+  position: fixed;
+  z-index: 10;
+  display: flex;
+  flex-direction: column;
+  min-width: 140px;
+  padding: 4px;
+  border-radius: 8px;
+  background: #2c2c2e;
+  box-shadow: 0 6px 20px rgb(0 0 0 / 50%);
+}
+
+.menu[hidden] {
+  display: none;
+}
+
+.menu > [role="menuitem"] {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  padding: 3px 8px;
+  border-radius: 4px;
+  white-space: nowrap;
+  cursor: default;
+}
+
+.menu > [tabindex]:hover,
+.menu > [tabindex]:focus {
+  outline: none;
+  background: var(--notcho-accent);
+}
+
+.menu > .destructive {
+  color: var(--notcho-red);
+}
+
+.menu > [aria-disabled] {
+  opacity: 0.4;
+}
+
 /* A marquee Text (§10.5): one clipped line; while it overflows (`data-marquee="scrolling"`) it waits its delay, then its track moves
    toward its start at its speed, a copy 24 px behind, and loops where the copy takes the text's place. Toward the
    right in a right-to-left language. Still under Reduce Motion, truncated; paused in a slot that isn't showing. */
@@ -505,13 +546,14 @@ body {
   font-size: 12px;
 }
 
-/* Lucide glyphs (§10.4): an Icon sizes its own box; a button's icon follows its text. */
+/* Lucide glyphs (§10.4): an Icon sizes its own box; a button's or menu item's icon follows its text. */
 [data-icon] {
   display: inline-flex;
   flex: none;
 }
 
-button > [data-icon] {
+button > [data-icon],
+.menu > * > [data-icon] {
   width: 1em;
   height: 1em;
 }

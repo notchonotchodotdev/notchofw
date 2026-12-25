@@ -18,6 +18,7 @@ const expanded: Node = {
     { type: "Slider", props: { value: 0, min: 0, max: 10, accessibilityLabel: "Volume" }, handlers: { onChange: "1.3", onCommit: "1.4" } },
     { type: "Slider", props: { value: 0, min: 0, max: 10, accessibilityLabel: "Balance" }, handlers: { onChange: "1.5" } },
     { type: "TextField", props: { value: "", placeholder: "Name" }, handlers: { onChange: "1.6" } },
+    { type: "Menu", props: { label: "More" }, children: [{ type: "MenuItem", props: { label: "Copy" }, handlers: { onSelect: "1.7" } }] },
   ],
 } as Node;
 
@@ -65,7 +66,7 @@ describe("queries and actions", () => {
     expect(r.state).toBe("idle");
   });
 
-  it("expands with the pointer, then presses, toggles, slides and types", async () => {
+  it("expands with the pointer, then presses, toggles, slides, types and chooses a menu item", async () => {
     const h = host();
     const r = await render(project, {}, fakePorts(files, h).ports);
     await r.expand();
@@ -76,6 +77,7 @@ describe("queries and actions", () => {
     await r.slide(r.getByLabel("Volume"), 7);
     await r.slide(r.getByLabel("Balance"), 2);
     await r.type(r.getByLabel("Name"), "Ada");
+    await r.press(r.getByLabel("Copy"));
     expect(events(h)).toEqual([
       { type: "pointer", value: { display: "built-in", kind: { type: "enter" } } },
       { type: "pointer", value: { display: "built-in", kind: { type: "click", value: { x: 0, y: 0 } } } },
@@ -86,6 +88,7 @@ describe("queries and actions", () => {
       { type: "uiEvent", value: { revision: 1, handler: "1.4", value: 7 } },
       { type: "uiEvent", value: { revision: 1, handler: "1.5", value: 2 } },
       { type: "uiEvent", value: { revision: 1, handler: "1.6", value: "Ada" } },
+      { type: "uiEvent", value: { revision: 1, handler: "1.7", value: null } },
     ]);
   });
 

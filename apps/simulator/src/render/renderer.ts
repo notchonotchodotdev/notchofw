@@ -64,7 +64,9 @@ export class Renderer {
     target.dataset.type = node.type;
     target.dataset.key = node.key ?? "";
     this.drawn.set(target, node);
-    if (node.children) this.patchChildren(target, node.children);
+    // A container's children, none when the core sent none (an empty list is left out of the tree).
+    const container = entry.container?.(target);
+    if (container) this.patchChildren(container, node.children ?? []);
     common(target, node);
     entry.update(target, node, this.context);
     return target;

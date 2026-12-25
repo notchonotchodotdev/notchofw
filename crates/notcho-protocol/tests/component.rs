@@ -2,9 +2,9 @@
 
 use notcho_protocol::component::{
     Align, AnimationHint, ButtonVariant, Color, Component, DateLength, DateStyle, Direction,
-    HandlerId, IconName, ImageFit, ImageSrc, Justify, Marquee, Notation, NumberStyle, OverlayAlign,
-    ProgressBarProps, ProgressRingProps, RelativeUnit, SparklineKind, SparklineProps, TextFormat,
-    TextStyle, TextWeight,
+    HandlerId, IconName, ImageFit, ImageSrc, Justify, Marquee, MenuItemProps, MenuProps, Notation,
+    NumberStyle, OverlayAlign, ProgressBarProps, ProgressRingProps, RelativeUnit, SparklineKind,
+    SparklineProps, TextFormat, TextStyle, TextWeight,
 };
 use serde_json::{Value, json};
 
@@ -43,6 +43,8 @@ fn every_component_parses_with_only_its_required_props() {
         ("List", json!({})),
         ("Pressable", json!({})),
         ("Sparkline", json!({ "values": [] })),
+        ("Menu", json!({ "label": "More" })),
+        ("MenuItem", json!({ "label": "Copy" })),
     ];
     assert_eq!(
         cases.len(),
@@ -605,6 +607,7 @@ fn handlers_live_on_the_node_and_only_interactive_components_take_them() {
         ("Slider", &["onChange", "onCommit"][..]),
         ("TextField", &["onChange", "onSubmit"][..]),
         ("Pressable", &["onPress"][..]),
+        ("MenuItem", &["onSelect"][..]),
     ];
     for name in Component::NAMES {
         let want = expected
@@ -631,6 +634,8 @@ fn expanded_only_components() {
         "TextField",
         "List",
         "Pressable",
+        "Menu",
+        "MenuItem",
     ];
     for name in Component::NAMES {
         assert_eq!(
@@ -650,6 +655,7 @@ fn accessibility_label_only_on_interactive_components() {
         ("Slider", json!({ "value": 0, "min": 0, "max": 1 })),
         ("TextField", json!({ "value": "" })),
         ("Pressable", json!({})),
+        ("Menu", json!({ "icon": "more-horizontal" })),
     ] {
         let mut p = props;
         p["accessibilityLabel"] = json!("label");
@@ -700,6 +706,14 @@ fn components_round_trip_through_json() {
         (
             "Sparkline",
             json!({ "values": [1, 2.5], "kind": "bar", "min": 0, "max": 3, "fill": true }),
+        ),
+        (
+            "Menu",
+            json!({ "icon": "more-horizontal", "accessibilityLabel": "More" }),
+        ),
+        (
+            "MenuItem",
+            json!({ "label": "Delete", "icon": "trash", "destructive": true, "disabled": true }),
         ),
     ];
     assert!(
@@ -764,12 +778,15 @@ fn an_error_with_a_prop_shows_it_after_the_component() {
 }
 
 #[test]
-fn only_stack_overlay_list_and_pressable_take_children() {
+fn only_stack_overlay_list_pressable_and_menu_take_children() {
     let containers: Vec<_> = Component::NAMES
         .iter()
         .filter(|n| Component::takes_children(n))
         .collect();
-    assert_eq!(containers, [&"Stack", &"Overlay", &"List", &"Pressable"]);
+    assert_eq!(
+        containers,
+        [&"Stack", &"Overlay", &"List", &"Pressable", &"Menu"]
+    );
     assert!(!Component::takes_children("Chart"));
 }
 
@@ -789,6 +806,7 @@ fn required(name: &str) -> Value {
         "Slider" => json!({ "value": 0, "min": 0, "max": 1 }),
         "TextField" => json!({ "value": "" }),
         "Sparkline" => json!({ "values": [1] }),
+        "Menu" | "MenuItem" => json!({ "label": "x" }),
         _ => json!({}),
     }
 }
@@ -1310,6 +1328,8 @@ fn every_component() -> Vec<(&'static str, Value)> {
         ("List", json!({})),
         ("Pressable", json!({})),
         ("Sparkline", json!({ "values": [1] })),
+        ("Menu", json!({ "label": "More" })),
+        ("MenuItem", json!({ "label": "Copy" })),
     ]
 }
 
@@ -1812,4 +1832,56 @@ fn an_animation_round_trips_and_none_is_left_out() {
     assert_eq!(parse("Icon", wire["props"].clone()), c);
     let wire = serde_json::to_value(parse("Stack", json!({ "animation": "none" }))).unwrap();
     assert!(wire["props"].get("animation").is_none());
+}
+
+// ---- Menu (T-1110m) -----------------------------------------------------------------------------
+
+fn menu(props: Value) -> MenuProps {
+    let Component::Menu(m) = parse("Menu", props) else {
+        unreachable!()
+    };
+    m
+}
+
+fn menu_item(props: Value) -> MenuItemProps {
+    let Component::MenuItem(m) = parse("MenuItem", props) else {
+        unreachable!()
+    };
+    m
+}
+
+#[test]
+fn a_menu_trigger_takes_a_label_an_icon_or_both() {
+    let m = menu(json!({ "label": "More" }));
+    assert_eq!((m.label.as_deref(), m.icon), (Some("More"), None));
+    let m = menu(json!({ "icon": "more-horizontal", "accessibilityLabel": "More" }));
+    assert_eq!(
+        m.icon,
+        Some(IconName::try_from("more-horizontal".to_owned()).unwrap())
+    );
+    assert_eq!(m.accessibility_label.as_deref(), Some("More"));
+    let e = rejects("Menu", json!({}));
+    assert!(e.starts_with("Menu.label: "), "{e}");
+    rejects("Menu", json!({ "icon": "nope" }));
+}
+
+#[test]
+fn a_menu_item_needs_a_label_and_defaults_to_enabled_and_not_destructive() {
+    let i = menu_item(json!({ "label": "Copy" }));
+    assert_eq!(i.label, "Copy");
+    assert_eq!((i.icon, i.destructive, i.disabled), (None, false, false));
+    let i = menu_item(
+        json!({ "label": "Delete", "icon": "trash", "destructive": true, "disabled": true }),
+    );
+    assert_eq!((i.destructive, i.disabled), (true, true));
+    assert!(i.icon.is_some());
+    rejects("MenuItem", json!({}));
+    rejects("MenuItem", json!({ "label": "x", "destructive": "yes" }));
+    // A menu item's label is what VoiceOver reads: it takes no other.
+    let parsed = Component::parse(
+        "MenuItem",
+        json!({ "label": "x", "accessibilityLabel": "y" }),
+    )
+    .unwrap();
+    assert_eq!(parsed.unknown_props, ["accessibilityLabel"]);
 }

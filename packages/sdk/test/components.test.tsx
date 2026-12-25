@@ -8,6 +8,8 @@ import {
   Icon,
   Image,
   List,
+  Menu,
+  MenuItem,
   Overlay,
   Pressable,
   ProgressBar,
@@ -64,13 +66,19 @@ describe("component props are typed from the generated protocol types", () => {
         <Pressable />
         <Sparkline values={[1, 3, 2]} kind="bar" color="green" lineWidth={2} fill min={0} max={4} />
         <Sparkline values={[]} />
+        <Menu label="Sort">
+          <MenuItem label="Name" icon="check" onSelect={() => {}} />
+          <MenuItem label="Delete" icon="trash" destructive disabled={false} onSelect={() => {}} />
+        </Menu>
+        <Menu icon="more-horizontal" accessibilityLabel="More" />
+        <Menu label="More" icon="more-horizontal" />
       </Stack>
     );
   });
 
   it("names each component by its wire type", () => {
     expect(Object.entries(components).filter(([name, tag]) => name !== tag)).toEqual([]);
-    expect(Object.keys(components)).toHaveLength(17);
+    expect(Object.keys(components)).toHaveLength(19);
   });
 
   it("reuses the generated prop types", () => {
@@ -173,6 +181,16 @@ describe("component props are typed from the generated protocol types", () => {
     void (<Sparkline values={[]} kind="pie" />);
     // @ts-expect-error a Sparkline takes no children
     void (<Sparkline values={[]}>{<Divider />}</Sparkline>);
+    // @ts-expect-error a Menu needs a label or an icon
+    void (<Menu />);
+    // @ts-expect-error an icon-only Menu needs an accessibility label
+    void (<Menu icon="more-horizontal" />);
+    // @ts-expect-error a MenuItem needs a label
+    void (<MenuItem onSelect={() => {}} />);
+    // @ts-expect-error onSelect takes no value
+    void (<MenuItem label="a" onSelect={(n: number) => n} />);
+    // @ts-expect-error a MenuItem takes no children
+    void (<MenuItem label="a">{<Divider />}</MenuItem>);
     // @ts-expect-error TextField needs a value
     void (<TextField placeholder="a" />);
     // @ts-expect-error TextField.onSubmit gets a string

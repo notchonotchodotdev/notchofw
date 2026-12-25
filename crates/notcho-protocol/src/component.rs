@@ -1353,6 +1353,39 @@ pub struct PressableProps {
 }
 }
 
+props! {
+/// A button that opens a native menu of its `MenuItem` children (§10.5).
+pub struct MenuProps {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub icon: Option<IconName>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub accessibility_label: Option<String>,
+}
+}
+
+props! {
+/// One action in a `Menu`; `onSelect` runs it.
+pub struct MenuItemProps {
+    pub label: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub icon: Option<IconName>,
+    /// Drawn in red, as an action that deletes or can't be undone.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub destructive: bool,
+    /// Drawn dimmed, and can't be chosen.
+    #[serde(default)]
+    #[ts(optional = nullable)]
+    pub disabled: bool,
+}
+}
+
 /// A parsed component, and the props it ignored.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Parsed {
@@ -1450,6 +1483,8 @@ registry! {
     List(PlainProps), expanded_only: true, children: true, handlers: [];
     Pressable(PressableProps), expanded_only: true, children: true, handlers: ["onPress"];
     Sparkline(SparklineProps), expanded_only: false, children: false, handlers: [];
+    Menu(MenuProps), expanded_only: true, children: true, handlers: [];
+    MenuItem(MenuItemProps), expanded_only: true, children: false, handlers: ["onSelect"];
 }
 
 impl Component {
@@ -1512,6 +1547,9 @@ impl Component {
             }
             Self::Button(b) if b.label.is_none() && b.icon.is_none() => {
                 Err(("label", "a button needs a label or an icon".into()))
+            }
+            Self::Menu(m) if m.label.is_none() && m.icon.is_none() => {
+                Err(("label", "a menu needs a label or an icon".into()))
             }
             Self::Sparkline(SparklineProps {
                 min: Some(min),

@@ -71,6 +71,7 @@ fn a_value_must_have_the_type_its_handler_expects() {
     let ok = [
         ("Button", "onPress", UiValue::None),
         ("Pressable", "onPress", UiValue::None),
+        ("MenuItem", "onSelect", UiValue::None),
         ("Toggle", "onChange", UiValue::Bool(false)),
         ("Slider", "onChange", UiValue::Number(0.5)),
         ("Slider", "onCommit", UiValue::Number(1.0)),
@@ -95,6 +96,12 @@ fn a_value_must_have_the_type_its_handler_expects() {
         ("TextField", "onSubmit", UiValue::Number(1.0), "text"),
         ("Button", "onPress", UiValue::Bool(true), "no value"),
         ("Pressable", "onPress", UiValue::Number(1.0), "no value"),
+        (
+            "MenuItem",
+            "onSelect",
+            UiValue::Text("Copy".into()),
+            "no value",
+        ),
     ];
     for (component, handler, value, expected) in wrong {
         let e = check_value(component, handler, &value).unwrap_err();

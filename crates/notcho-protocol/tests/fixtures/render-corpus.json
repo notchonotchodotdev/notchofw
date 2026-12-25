@@ -2532,5 +2532,101 @@
         "justify": "start"
       }
     }
+  },
+  {
+    "name": "menu-triggers",
+    "slot": "expanded",
+    "tree": {
+      "type": "Stack",
+      "props": {
+        "direction": "row",
+        "spacing": 8,
+        "align": "center"
+      },
+      "children": [
+        {
+          "type": "Menu",
+          "props": {
+            "label": "Sort"
+          },
+          "children": [
+            {
+              "type": "MenuItem",
+              "props": {
+                "label": "Name",
+                "icon": "check"
+              },
+              "handlers": {
+                "onSelect": "1.1"
+              }
+            },
+            {
+              "type": "MenuItem",
+              "props": {
+                "label": "Date"
+              },
+              "handlers": {
+                "onSelect": "1.2"
+              }
+            }
+          ]
+        },
+        {
+          "type": "Menu",
+          "props": {
+            "icon": "more-horizontal",
+            "accessibilityLabel": "More"
+          },
+          "children": [
+            {
+              "type": "MenuItem",
+              "props": {
+                "label": "Share",
+                "icon": "share"
+              },
+              "handlers": {
+                "onSelect": "1.3"
+              }
+            },
+            {
+              "type": "MenuItem",
+              "props": {
+                "label": "Delete",
+                "icon": "trash",
+                "destructive": true
+              },
+              "handlers": {
+                "onSelect": "1.4"
+              }
+            },
+            {
+              "type": "MenuItem",
+              "props": {
+                "label": "Archive",
+                "disabled": true
+              },
+              "handlers": {
+                "onSelect": "1.5"
+              }
+            }
+          ]
+        },
+        {
+          "type": "Menu",
+          "props": {
+            "label": "Empty"
+          }
+        }
+      ]
+    },
+    "expect": {
+      "structure": "Stack(Menu(MenuItem,MenuItem),Menu(MenuItem,MenuItem,MenuItem),Menu)",
+      "stack": {
+        "direction": "row",
+        "spacing": 8,
+        "align": "center",
+        "justify": "start"
+      }
+    }
   }
 ]
