@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { loadConfig } from "../src/config.ts";
 import {
@@ -6,6 +7,9 @@ import {
   type MutationTarget,
   ReportError,
   runMutation,
+  runMutationCommand,
+  runMutationScore,
+  runMutationShard,
   strykerTarget,
   tallyCargoMutants,
   tallyStryker,
@@ -115,7 +119,16 @@ describe("strykerTarget", () => {
     );
     expect(strykerTarget.run({ root, config, ports: fake.ports })).toEqual({ detected: 1, undetected: 1 });
     expect(fake.removed).toEqual([`${root}/coverage/mutation`]);
-    expect(fake.calls).toEqual([{ command: "node", args: ["/nm/stryker.js", "run", "stryker.config.json"], cwd: root, capture: false }]);
+    // Vitest's GitHub Actions reporter would append a job summary for each of Stryker's test runs.
+    expect(fake.calls).toEqual([
+      {
+        command: "node",
+        args: ["/nm/stryker.js", "run", "stryker.config.json"],
+        cwd: root,
+        capture: false,
+        env: { GITHUB_STEP_SUMMARY: "" },
+      },
+    ]);
   });
 
   it("fails when Stryker fails", () => {
@@ -232,5 +245,115 @@ describe("runMutation", () => {
     const fake = fakePorts();
     expect(runMutation({ root, config, ports: fake.ports })).toBe(0);
     expect(fake.logs).toEqual(["- stryker skipped (no stryker.config.json)", "- cargo-mutants skipped (no Cargo.toml)"]);
+  });
+});
+
+describe("runMutationCommand", () => {
+  const target = (name: string): MutationTarget => ({ name, skipReason: () => null, run: () => ({ detected: 1, undetected: 0 }) });
+  const targets = [target("a"), target("b")];
+
+  it("runs every target without a name", () => {
+    const fake = fakePorts();
+    expect(runMutationCommand({ root, config, ports: fake.ports }, undefined, targets)).toBe(0);
+    expect(fake.logs).toEqual(["✓ a mutation score 100.0 % (1/1 mutants killed)", "✓ b mutation score 100.0 % (1/1 mutants killed)"]);
+  });
+
+  it("runs only the target named", () => {
+    const fake = fakePorts();
+    expect(runMutationCommand({ root, config, ports: fake.ports }, "b", targets)).toBe(0);
+    expect(fake.logs).toEqual(["✓ b mutation score 100.0 % (1/1 mutants killed)"]);
+  });
+
+  it("is a usage error for a name no target has", () => {
+    const fake = fakePorts();
+    expect(runMutationCommand({ root, config, ports: fake.ports }, "c", targets)).toBe(2);
+    expect(fake.logs).toEqual(["✗ no mutation target is named c (a, b)"]);
+  });
+
+  it("knows Stryker and cargo-mutants by default", () => {
+    const fake = fakePorts();
+    expect(runMutationCommand({ root, config, ports: fake.ports }, "cargo-mutants")).toBe(0);
+    expect(fake.logs).toEqual(["- cargo-mutants skipped (no Cargo.toml)"]);
+  });
+});
+
+describe("runMutationShard", () => {
+  const out = `${root}/coverage/mutants/mutants.out/outcomes.json`;
+  const shard = (code: number, written?: string) => {
+    const fake = fakePorts({ files: { [out]: "stale" } });
+    fake.on(
+      () => true,
+      () => {
+        if (written !== undefined) fake.files.set(out, written);
+        return { code, stdout: "" };
+      },
+    );
+    return { fake, code: runMutationShard({ root, config, ports: fake.ports }, "3/20") };
+  };
+
+  it("runs one shard of the workspace into a fresh folder and passes whatever its score", () => {
+    const { fake, code } = shard(2, outcomes({ caught: 1, missed: 3 }));
+    expect(code).toBe(0);
+    expect(fake.removed).toEqual([`${root}/coverage/mutants`]);
+    expect(fake.calls).toEqual([
+      { command: "cargo", args: ["mutants", "--workspace", "--shard", "3/20", "--output", "coverage/mutants"], cwd: root, capture: false },
+    ]);
+    expect(fake.logs).toEqual(["✓ cargo-mutants shard 3/20: 1 detected, 3 missed (mutation-score scores the shards together)"]);
+  });
+
+  it("passes a shard with nothing to mutate", () => {
+    expect(shard(0).code).toBe(0);
+  });
+
+  it("fails when the run fails", () => {
+    const { fake, code } = shard(4);
+    expect(code).toBe(1);
+    expect(fake.logs).toEqual(["✗ cargo-mutants shard 3/20 mutation run failed: cargo-mutants failed (exit 4)"]);
+  });
+
+  it("fails on malformed outcomes", () => {
+    const { fake, code } = shard(2, "{");
+    expect(code).toBe(1);
+    expect(fake.logs).toEqual(["✗ cargo-mutants shard 3/20 mutation report is malformed: not valid JSON"]);
+  });
+});
+
+describe("runMutationScore", () => {
+  const dir = resolve("/work", "shards");
+  const score = (shards: Record<string, string | undefined>) => {
+    const files: Record<string, string> = {};
+    for (const [name, text] of Object.entries(shards)) if (text !== undefined) files[`${dir}/${name}/outcomes.json`] = text;
+    const fake = fakePorts({ cwd: "/work", files, dirs: { [dir]: Object.keys(shards) } });
+    return { fake, code: runMutationScore({ root, config, ports: fake.ports }, "shards") };
+  };
+
+  it("scores every shard's outcomes together", () => {
+    const { fake, code } = score({ a: outcomes({ caught: 8, timeout: 1 }), b: outcomes({ caught: 9, missed: 1, unviable: 5 }) });
+    expect(code).toBe(0);
+    expect(fake.logs).toEqual(["✓ cargo-mutants mutation score 94.7 % (18/19 mutants killed)"]);
+  });
+
+  it("fails when the shards together are below the threshold, though one alone passes", () => {
+    const { fake, code } = score({ a: outcomes({ caught: 10 }), b: outcomes({ caught: 1, missed: 2 }) });
+    expect(code).toBe(1);
+    expect(fake.logs).toEqual(["✗ cargo-mutants mutation score 84.6 % (11/13 mutants killed; 90 % required)"]);
+  });
+
+  it("fails without any shard", () => {
+    const { fake, code } = score({});
+    expect(code).toBe(1);
+    expect(fake.logs).toEqual([`✗ cargo-mutants mutation run failed: no shard outcomes in ${dir}`]);
+  });
+
+  it("fails when a shard has no outcomes", () => {
+    const { fake, code } = score({ a: outcomes({ caught: 1 }), b: undefined });
+    expect(code).toBe(1);
+    expect(fake.logs).toEqual([`✗ cargo-mutants mutation run failed: no report at ${dir}/b/outcomes.json`]);
+  });
+
+  it("fails on a malformed shard", () => {
+    const { fake, code } = score({ a: outcomes({ caught: 1 }), b: "[]" });
+    expect(code).toBe(1);
+    expect(fake.logs).toEqual(["✗ cargo-mutants mutation report is malformed: b: not an object"]);
   });
 });

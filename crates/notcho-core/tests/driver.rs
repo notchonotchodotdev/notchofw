@@ -1027,6 +1027,22 @@ fn an_uninstalled_plugin_s_alert_cooldown_is_forgotten() {
 }
 
 #[test]
+fn a_plugin_being_uninstalled_keeps_its_alert_cooldown_until_it_is_gone() {
+    let mut rig = rig(&[(alerter(), true, &["notch.alert"])], &[]);
+    rig.render(B, 1, json!({ "expanded": null }));
+    rig.call(B, 1, HostApi::NotchExpand, json!({ "duration": 1000 }));
+    assert!(replied(&rig, true));
+    rig.advance(SETTLE);
+    rig.advance(SETTLE);
+    rig.advance(SETTLE);
+    let timers = Arc::clone(&rig.timers);
+    rig.driver.uninstall(B, &*timers).unwrap();
+    // Still unloading, so not yet forgotten: its `onUnload` alerts within 30 s of the last.
+    rig.call(B, 1, HostApi::NotchExpand, json!({}));
+    assert!(replied(&rig, false), "{:?}", rig.engine.jobs());
+}
+
+#[test]
 fn an_alert_from_on_unload_is_forgotten_with_the_uninstall_too() {
     let mut rig = rig(&[(alerter(), true, &["notch.alert"])], &[]);
     rig.render(B, 1, json!({ "expanded": null }));

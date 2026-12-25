@@ -1,0 +1,11 @@
+# cargo-mutants' settings (spec §17). The nightly mutation run is on Linux, so code compiled only on
+# another OS can't fail a test there: each mutant of it would be missed. Such code is left out here,
+# each entry with its reason, as coverage-allowlist.md's entries are, and adding one needs review.
+
+# Windows-only modules (`clock`'s monotonic clock, the sandbox's thread CPU time): not compiled on
+# Linux; Windows CI's tests run them.
+exclude_globs = ["crates/*/src/**/windows.rs"]
+
+# `timeBeginPeriod` and `timeEndPeriod`, called only on Windows: elsewhere both bodies are empty, so
+# deleting either changes nothing (resolution.rs's Windows wait test covers them).
+exclude_re = ["<impl TimerResolution for System>::(fine|coarse)"]

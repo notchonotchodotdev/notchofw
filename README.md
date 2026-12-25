@@ -211,6 +211,7 @@ bun run check              # skipped tests, allowlist, types, lint, format, lice
 bun run format             # fix formatting (Biome, rustfmt, swift-format)
 bun run verify-gates       # self-tests for the gates and the git hooks
 bun run mutation           # Stryker + cargo-mutants; fails below a 90 % score (nightly in CI)
+bun run mutation stryker   # only one of them (stryker or cargo-mutants); CI shards cargo-mutants
 bun run bench-compare      # fails if a criterion benchmark regressed over 10 % against its baseline
 ```
 

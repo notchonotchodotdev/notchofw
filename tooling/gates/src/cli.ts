@@ -4,7 +4,7 @@ import { runChangelog } from "./changelog.ts";
 import { runCiChanges, runCiOk } from "./ci.ts";
 import { runCommitMsg } from "./commit-msg.ts";
 import { ConfigError, loadConfig } from "./config.ts";
-import { runMutation } from "./mutation.ts";
+import { runMutationCommand, runMutationScore, runMutationShard } from "./mutation.ts";
 import type { Ports } from "./ports.ts";
 import { runStampRelease } from "./release.ts";
 import { runCheck, runCoverage, runFormat, runPreCommit, runTests } from "./run.ts";
@@ -17,7 +17,9 @@ export const USAGE = [
   "  check       no skipped tests, valid allowlist, typecheck, lint and format check",
   "  format      rewrite files into the expected format (Biome, rustfmt, swift-format)",
   "  pre-commit  lint and format-check staged files only (the git pre-commit hook)",
-  "  mutation    mutation-test with Stryker and cargo-mutants; fail below a 90 % score",
+  "  mutation [stryker|cargo-mutants]  mutation-test with Stryker and cargo-mutants, or the one named; fail below a 90 % score",
+  "  mutation-shard <k/N>  run shard k of N of cargo-mutants (the nightly matrix); fail only if the run does",
+  "  mutation-score <dir>  score the cargo-mutants outcomes of every shard folder in <dir> together; fail below 90 %",
   "  bench-compare  fail if a criterion benchmark regressed over 10 % against its baseline",
   "  commit-msg <file>  check a commit message against Conventional Commits (the git commit-msg hook)",
   "  ci-changes <file>  print CI's code and native flags for the changed files listed in <file>",
@@ -32,7 +34,9 @@ const COMMANDS = {
   check: (ctx: Context) => runCheck(ctx),
   format: (ctx: Context) => runFormat(ctx),
   "pre-commit": (ctx: Context) => runPreCommit(ctx),
-  mutation: (ctx: Context) => runMutation(ctx),
+  mutation: (ctx: Context, _suites: readonly Suite[], [target]: readonly string[]) => runMutationCommand(ctx, target),
+  "mutation-shard": (ctx: Context, _suites: readonly Suite[], [shard]: readonly string[]) => runMutationShard(ctx, shard as string),
+  "mutation-score": (ctx: Context, _suites: readonly Suite[], [dir]: readonly string[]) => runMutationScore(ctx, dir as string),
   "bench-compare": runBenchCompare,
   "commit-msg": (ctx: Context, _suites: readonly Suite[], [file]: readonly string[]) => runCommitMsg(ctx, file as string),
   "ci-changes": (ctx: Context, _suites: readonly Suite[], [file]: readonly string[]) => runCiChanges(ctx, file as string),
@@ -40,8 +44,11 @@ const COMMANDS = {
   changelog: (ctx: Context, _suites: readonly Suite[], [version]: readonly string[]) => runChangelog(ctx, version as string),
   "stamp-release": (ctx: Context, _suites: readonly Suite[], [version]: readonly string[]) => runStampRelease(ctx, version as string),
 } as const;
-/** How many positional arguments each command takes; the rest take none. */
-const ARITY: Partial<Record<keyof typeof COMMANDS, number>> = {
+/** How many positional arguments each command takes, or the least and most; the rest take none. */
+const ARITY: Partial<Record<keyof typeof COMMANDS, number | readonly [number, number]>> = {
+  mutation: [0, 1],
+  "mutation-shard": 1,
+  "mutation-score": 1,
   "commit-msg": 1,
   changelog: 1,
   "ci-changes": 1,
@@ -68,7 +75,10 @@ export function main(argv: readonly string[], ports: Ports, defaultRoot: string,
     else if (command !== undefined && !arg.startsWith("--")) args.push(arg);
     else return usage(2);
   }
-  if (command === undefined || args.length !== (ARITY[command] ?? 0)) return usage(2);
+  if (command === undefined) return usage(2);
+  const arity = ARITY[command] ?? 0;
+  const [least, most] = typeof arity === "number" ? [arity, arity] : arity;
+  if (args.length < least || args.length > most) return usage(2);
 
   try {
     const config = loadConfig(ports.readText(`${root}/gates.config.json`));

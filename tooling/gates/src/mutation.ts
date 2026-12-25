@@ -1,3 +1,4 @@
+import { resolve } from "node:path";
 import { isObject, parseJson } from "./json.ts";
 import type { Context } from "./suites.ts";
 
@@ -79,7 +80,12 @@ export const strykerTarget: MutationTarget = {
   run(ctx) {
     ctx.ports.remove(`${ctx.root}/coverage/mutation`);
     const [command, ...args] = ctx.ports.stryker;
-    const { code } = ctx.ports.exec(command, [...args, "run", "stryker.config.json"], { cwd: ctx.root });
+    // Vitest's GitHub Actions reporter appends a job summary on each of Stryker's thousands of test
+    // runs, past GitHub's 1 MB limit; an empty path turns it off.
+    const { code } = ctx.ports.exec(command, [...args, "run", "stryker.config.json"], {
+      cwd: ctx.root,
+      env: { GITHUB_STEP_SUMMARY: "" },
+    });
     if (code !== 0) return { error: `Stryker failed (exit ${code})` };
     const report = ctx.ports.readText(`${ctx.root}/${STRYKER_REPORT}`);
     return report === undefined ? { error: `no report at ${STRYKER_REPORT}` } : tallyStryker(report);
@@ -89,49 +95,110 @@ export const strykerTarget: MutationTarget = {
 const MUTANTS_DIR = "coverage/mutants";
 const OUTCOMES = `${MUTANTS_DIR}/mutants.out/outcomes.json`;
 
+/** cargo-mutants on the workspace, with `extra` arguments, into a fresh folder. */
+function runCargoMutants(ctx: Context, extra: readonly string[]): Tally | { error: string } {
+  ctx.ports.remove(`${ctx.root}/${MUTANTS_DIR}`);
+  const { code } = ctx.ports.exec("cargo", ["mutants", "--workspace", ...extra, "--output", MUTANTS_DIR], { cwd: ctx.root });
+  // 0: all caught, 2: some missed, 3: some timed out. Anything else (4: the unmutated tests fail) is an error.
+  if (code !== 0 && code !== 2 && code !== 3) return { error: `cargo-mutants failed (exit ${code})` };
+  const outcomes = ctx.ports.readText(`${ctx.root}/${OUTCOMES}`);
+  if (outcomes !== undefined) return tallyCargoMutants(outcomes);
+  // cargo-mutants writes no outcomes when the workspace has nothing to mutate.
+  return code === 0 ? { detected: 0, undetected: 0 } : { error: `no report at ${OUTCOMES}` };
+}
+
 export const cargoMutantsTarget: MutationTarget = {
   name: "cargo-mutants",
   skipReason: (ctx) => (ctx.ports.exists(`${ctx.root}/Cargo.toml`) ? null : "no Cargo.toml"),
-  run(ctx) {
-    ctx.ports.remove(`${ctx.root}/${MUTANTS_DIR}`);
-    const { code } = ctx.ports.exec("cargo", ["mutants", "--workspace", "--output", MUTANTS_DIR], { cwd: ctx.root });
-    // 0: all caught, 2: some missed, 3: some timed out. Anything else (4: the unmutated tests fail) is an error.
-    if (code !== 0 && code !== 2 && code !== 3) return { error: `cargo-mutants failed (exit ${code})` };
-    const outcomes = ctx.ports.readText(`${ctx.root}/${OUTCOMES}`);
-    if (outcomes !== undefined) return tallyCargoMutants(outcomes);
-    // cargo-mutants writes no outcomes when the workspace has nothing to mutate.
-    return code === 0 ? { detected: 0, undetected: 0 } : { error: `no report at ${OUTCOMES}` };
-  },
+  run: (ctx) => runCargoMutants(ctx, []),
 };
 
 export const TARGETS: readonly MutationTarget[] = [strykerTarget, cargoMutantsTarget];
 
+/** The tally `run` returns, or undefined after logging why there is none. */
+function attempt(ctx: Context, name: string, run: () => Tally | { error: string }): Tally | undefined {
+  let result: Tally | { error: string };
+  try {
+    result = run();
+  } catch (error) {
+    if (!(error instanceof ReportError)) throw error;
+    ctx.ports.log(`✗ ${name} mutation report is malformed: ${error.message}`);
+    return undefined;
+  }
+  if ("error" in result) {
+    ctx.ports.log(`✗ ${name} mutation run failed: ${result.error}`);
+    return undefined;
+  }
+  return result;
+}
+
+/** Logs the verdict on `tally`; 1 if it fails or there is none. */
+function verdict(ctx: Context, name: string, tally: Tally | undefined): number {
+  if (tally === undefined) return 1;
+  const { passed, message } = judge(name, tally);
+  ctx.ports.log(message);
+  return passed ? 0 : 1;
+}
+
 /** Mutation-test every applicable target; 1 if any scores below THRESHOLD or fails to run. */
 export function runMutation(ctx: Context, targets: readonly MutationTarget[] = TARGETS): number {
-  let failed = false;
+  let failed = 0;
   for (const target of targets) {
     const reason = target.skipReason(ctx);
-    if (reason !== null) {
-      ctx.ports.log(`- ${target.name} skipped (${reason})`);
-      continue;
-    }
-    let result: Tally | { error: string };
-    try {
-      result = target.run(ctx);
-    } catch (error) {
-      if (!(error instanceof ReportError)) throw error;
-      failed = true;
-      ctx.ports.log(`✗ ${target.name} mutation report is malformed: ${error.message}`);
-      continue;
-    }
-    if ("error" in result) {
-      failed = true;
-      ctx.ports.log(`✗ ${target.name} mutation run failed: ${result.error}`);
-      continue;
-    }
-    const verdict = judge(target.name, result);
-    failed ||= !verdict.passed;
-    ctx.ports.log(verdict.message);
+    if (reason === null)
+      failed |= verdict(
+        ctx,
+        target.name,
+        attempt(ctx, target.name, () => target.run(ctx)),
+      );
+    else ctx.ports.log(`- ${target.name} skipped (${reason})`);
   }
-  return failed ? 1 : 0;
+  return failed;
+}
+
+/** `mutation [target]`: every target, or only the one named; 2 for a name no target has. */
+export function runMutationCommand(ctx: Context, name: string | undefined, targets: readonly MutationTarget[] = TARGETS): number {
+  if (name === undefined) return runMutation(ctx, targets);
+  const target = targets.find((t) => t.name === name);
+  if (target !== undefined) return runMutation(ctx, [target]);
+  ctx.ports.log(`✗ no mutation target is named ${name} (${targets.map((t) => t.name).join(", ")})`);
+  return 2;
+}
+
+/**
+ * `mutation-shard <k/N>`: one of N slices of the cargo-mutants run, as the nightly matrix runs it.
+ * A slice isn't scored alone (`mutation-score` scores them together), so it fails only when the run does.
+ */
+export function runMutationShard(ctx: Context, shard: string): number {
+  const name = `cargo-mutants shard ${shard}`;
+  const tally = attempt(ctx, name, () => runCargoMutants(ctx, ["--shard", shard]));
+  if (tally === undefined) return 1;
+  ctx.ports.log(`✓ ${name}: ${tally.detected} detected, ${tally.undetected} missed (mutation-score scores the shards together)`);
+  return 0;
+}
+
+/** `mutation-score <dir>`: scores together the cargo-mutants outcomes in each folder of `dir` (one per shard). */
+export function runMutationScore(ctx: Context, dir: string): number {
+  const path = resolve(ctx.ports.cwd, dir);
+  const name = cargoMutantsTarget.name;
+  const sum = (): Tally | { error: string } => {
+    const shards = ctx.ports.listDir(path);
+    if (shards.length === 0) return { error: `no shard outcomes in ${path}` };
+    const total = { detected: 0, undetected: 0 };
+    for (const shard of shards) {
+      const outcomes = ctx.ports.readText(`${path}/${shard}/outcomes.json`);
+      if (outcomes === undefined) return { error: `no report at ${path}/${shard}/outcomes.json` };
+      let tally: Tally;
+      try {
+        tally = tallyCargoMutants(outcomes);
+      } catch (error) {
+        // tallyCargoMutants throws only ReportErrors.
+        throw new ReportError(`${shard}: ${(error as ReportError).message}`);
+      }
+      total.detected += tally.detected;
+      total.undetected += tally.undetected;
+    }
+    return total;
+  };
+  return verdict(ctx, name, attempt(ctx, name, sum));
 }

@@ -47,6 +47,26 @@ describe("main", () => {
     expect(fake.logs).toEqual(["- stryker skipped (no stryker.config.json)", "- cargo-mutants skipped (no Cargo.toml)"]);
   });
 
+  it("runs one mutation target", () => {
+    const fake = fakePorts();
+    expect(main(["mutation", "stryker"], fake.ports, "/repo", [passing])).toBe(0);
+    expect(fake.logs).toEqual(["- stryker skipped (no stryker.config.json)"]);
+    expect(main(["mutation", "nope"], fake.ports, "/repo", [passing])).toBe(2);
+  });
+
+  it("runs mutation-shard with the given shard", () => {
+    const fake = fakePorts();
+    fake.on(() => true, { code: 0, stdout: "" });
+    expect(main(["mutation-shard", "0/2"], fake.ports, "/repo", [passing])).toBe(0);
+    expect(fake.commandLines()).toEqual(["cargo mutants --workspace --shard 0/2 --output coverage/mutants"]);
+  });
+
+  it("runs mutation-score on the given folder", () => {
+    const fake = fakePorts({ cwd: "/work" });
+    expect(main(["mutation-score", "shards"], fake.ports, "/repo", [passing])).toBe(1);
+    expect(fake.logs).toEqual([`✗ cargo-mutants mutation run failed: no shard outcomes in ${resolve("/work", "shards")}`]);
+  });
+
   it("runs bench-compare", () => {
     const fake = fakePorts();
     expect(main(["bench-compare"], fake.ports, "/repo", [passing])).toBe(0);
@@ -91,6 +111,10 @@ describe("main", () => {
     [["msg", "commit-msg"]],
     [["commit-msg", "--verbose"]],
     [["test", "coverage"]],
+    [["mutation", "stryker", "cargo-mutants"]],
+    [["mutation-shard"]],
+    [["mutation-score"]],
+    [["mutation-score", "a", "b"]],
   ])("returns 2 for the wrong arguments: %j", (argv) => {
     const fake = fakePorts();
     expect(main(argv, fake.ports, "/repo", [passing])).toBe(2);
@@ -106,6 +130,8 @@ describe("main", () => {
       "format",
       "pre-commit",
       "mutation",
+      "mutation-shard",
+      "mutation-score",
       "bench-compare",
       "commit-msg",
       "ci-changes",

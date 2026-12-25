@@ -19,6 +19,8 @@
     "format": "node tooling/gates/src/bin.ts format",
     "verify-gates": "vitest run --config vitest.integration.config.ts",
     "mutation": "node tooling/gates/src/bin.ts mutation",
+    "mutation-shard": "node tooling/gates/src/bin.ts mutation-shard",
+    "mutation-score": "node tooling/gates/src/bin.ts mutation-score",
     "bench-compare": "node tooling/gates/src/bin.ts bench-compare",
     "site:dev": "bun run --cwd website dev",
     "site:build": "bun run --cwd website build"
