@@ -119,6 +119,19 @@ describe("Store", () => {
     expect(store.state.plugins["dev.notcho.other"]?.images).toEqual({ "a.png": "/images/4.png" });
   });
 
+  it("keeps each plugin's declared and granted permissions until it unloads", () => {
+    const store = new Store(() => 0);
+    const permissions = (granted: string[]) =>
+      envelope("plugin.permissions", { plugin: "dev.notcho.demo", declared: ["network", "storage"], granted });
+    store.apply(permissions(["network", "storage"]));
+    store.apply(envelope("render.frame", render(1, { expanded: text("a") })));
+    store.apply(permissions(["storage"]));
+    expect(store.state.plugins["dev.notcho.demo"]?.permissions).toEqual({ declared: ["network", "storage"], granted: ["storage"] });
+    expect(store.state.plugins["dev.notcho.demo"]?.trees.expanded).toEqual(text("a"));
+    store.apply(envelope("plugin.unloaded", { plugin: "dev.notcho.demo" }));
+    expect(store.state.plugins).toEqual({});
+  });
+
   it("a plugin loaded again starts with no trees", () => {
     const store = new Store(() => 0);
     store.apply(envelope("render.frame", render(1, { expanded: text("a") })));

@@ -121,6 +121,12 @@ impl Driver {
         &self.manager
     }
 
+    /// What `plugin` is granted, installed or not.
+    #[must_use]
+    pub fn granted(&self, plugin: &str) -> &[Permission] {
+        self.permissions.granted(plugin)
+    }
+
     #[must_use]
     pub fn stage(&self) -> &Stage {
         &self.stage

@@ -9,6 +9,8 @@ use notcho_core::state::DisplayChoice;
 use notcho_devserver::inbound::{Answer, Inbound};
 use notcho_protocol::event::HostEvent;
 use notcho_protocol::geometry::DisplayId;
+use notcho_protocol::permission::Permission;
+use notcho_protocol::wire::PermissionSet;
 use serde_json::{Value as Json, json};
 
 fn inbound() -> (Inbound, Arc<Mutex<Vec<HostEvent>>>, Arc<CapturingLogger>) {
@@ -200,5 +202,40 @@ fn without_settings_a_setting_is_not_served() {
         log.records()
             .iter()
             .any(|r| r.message.contains("`settings.set`"))
+    );
+}
+
+// ---- permission toggles (T-1106a) ----------------------------------------------------------------
+
+#[test]
+fn a_permission_toggle_goes_to_the_grants() {
+    let (inbound, ..) = inbound();
+    let sets = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&sets);
+    let inbound = inbound.with_grants(Arc::new(move |set| sink.lock().unwrap().push(set)));
+    let text = json!({ "v": 1, "type": "permission.set",
+        "payload": { "plugin": "com.example.a", "granted": ["network"] } });
+    assert_eq!(inbound.receive(&text.to_string()), Answer::None);
+    let set = PermissionSet {
+        plugin: "com.example.a".into(),
+        granted: vec![Permission::Network],
+    };
+    assert_eq!(*sets.lock().unwrap(), [set]);
+
+    let bad = json!({ "v": 1, "id": "p", "type": "permission.set",
+        "payload": { "plugin": "com.example.a", "granted": ["teleport"] } });
+    let error = reply(inbound.receive(&bad.to_string()));
+    assert_eq!(error["payload"]["code"], "invalid-payload");
+    assert_eq!(sets.lock().unwrap().len(), 1);
+}
+
+#[test]
+fn without_grants_a_permission_toggle_is_not_served() {
+    let (inbound, ..) = inbound();
+    let text = json!({ "v": 1, "id": "p", "type": "permission.set",
+        "payload": { "plugin": "com.example.a", "granted": [] } });
+    assert_eq!(
+        reply(inbound.receive(&text.to_string()))["payload"]["code"],
+        "unserved-type"
     );
 }

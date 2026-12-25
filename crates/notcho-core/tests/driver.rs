@@ -1469,6 +1469,16 @@ fn grants_made_before_a_side_load_reach_the_stage() {
 }
 
 #[test]
+fn the_driver_says_what_a_plugin_is_granted() {
+    let mut rig = rig(&[], &[]);
+    assert!(rig.driver.granted(DEV).is_empty());
+    rig.driver
+        .grant(DEV, vec![Permission::NotchAlert], &*rig.timers)
+        .unwrap();
+    assert_eq!(rig.driver.granted(DEV), [Permission::NotchAlert]);
+}
+
+#[test]
 fn grants_for_an_installed_plugin_are_stored() {
     let mut rig = rig(&[(widget(A), true, &[])], &[]);
     rig.driver

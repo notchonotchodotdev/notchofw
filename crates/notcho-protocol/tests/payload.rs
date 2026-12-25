@@ -18,8 +18,8 @@ use notcho_protocol::state::{NotchState, OpenedBy};
 use notcho_protocol::tree::{Mode, Slot};
 use notcho_protocol::wire::{
     ClipboardRead, ClipboardWrite, DevLoad, ErrorPayload, Hello, HostNotice, ImageReady, LogLevel,
-    PermissionDismiss, PluginError, PluginLoaded, PluginLog, PluginUnloaded, Severity, UrlOpen,
-    WireError, host_event,
+    PermissionDismiss, PermissionSet, PluginError, PluginLoaded, PluginLog, PluginPermissions,
+    PluginUnloaded, Severity, UrlOpen, WireError, host_event,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -724,6 +724,28 @@ fn an_image_ready_names_its_plugin_source_size_and_where_its_pixels_are() {
         round_trip(&ready),
         json!({ "plugin": "com.example.a", "src": "https://example.com/a.png",
                 "width": 640, "height": 480, "url": "/images/1.png?token=t" })
+    );
+}
+
+#[test]
+fn plugin_permissions_and_permission_set_name_the_plugin_and_its_permissions() {
+    let permissions = PluginPermissions {
+        plugin: "com.example.a".into(),
+        declared: vec![Permission::Network, Permission::NotchAlert],
+        granted: vec![Permission::Network],
+    };
+    assert_eq!(
+        round_trip(&permissions),
+        json!({ "plugin": "com.example.a", "declared": ["network", "notch.alert"],
+                "granted": ["network"] })
+    );
+    let set = PermissionSet {
+        plugin: "com.example.a".into(),
+        granted: vec![],
+    };
+    assert_eq!(
+        round_trip(&set),
+        json!({ "plugin": "com.example.a", "granted": [] })
     );
 }
 

@@ -36,6 +36,7 @@ const locale = { locale: navigator.language };
 new Page(root, store, {
   send: (event) => client.send(event),
   setting: (key, value) => client.setting(key, value),
+  grant: (plugin, granted) => client.grant(plugin, granted),
   timers,
   frames,
   now: Date.now,

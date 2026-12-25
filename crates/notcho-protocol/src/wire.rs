@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
 use crate::event::{HostEvent, RequestId};
+use crate::permission::Permission;
 
 /// Protocol versions this build speaks.
 pub const PROTOCOL_VERSIONS: &[u32] = &[1];
@@ -135,6 +136,10 @@ pub enum MessageType {
     HostNotice,
     /// An image's decoded pixels are ready to draw (simulator).
     ImageReady,
+    /// Devserver → simulator: what a plugin declares and is granted, for the permission toggles.
+    PluginPermissions,
+    /// Simulator → devserver: a permission toggle, the plugin's grants as they are to be.
+    PermissionSet,
     /// `test.<command>`: test harness control.
     Test(String),
     Error,
@@ -161,6 +166,8 @@ impl MessageType {
             "permission.dismiss" => Self::PermissionDismiss,
             "host.notice" => Self::HostNotice,
             "image.ready" => Self::ImageReady,
+            "plugin.permissions" => Self::PluginPermissions,
+            "permission.set" => Self::PermissionSet,
             "error" => Self::Error,
             "cancel" => Self::Cancel,
             _ => Self::Test(name.strip_prefix("test.")?.into()),
@@ -186,6 +193,8 @@ impl MessageType {
             Self::PermissionDismiss => "permission.dismiss".into(),
             Self::HostNotice => "host.notice".into(),
             Self::ImageReady => "image.ready".into(),
+            Self::PluginPermissions => "plugin.permissions".into(),
+            Self::PermissionSet => "permission.set".into(),
             Self::Test(command) => format!("test.{command}"),
             Self::Error => "error".into(),
             Self::Cancel => "cancel".into(),
@@ -456,6 +465,22 @@ pub struct ImageReady {
     pub width: u32,
     pub height: u32,
     pub url: String,
+}
+
+/// `plugin.permissions`: what a running plugin's manifest declares and what of it is granted
+/// (§16's permission toggles).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+pub struct PluginPermissions {
+    pub plugin: String,
+    pub declared: Vec<Permission>,
+    pub granted: Vec<Permission>,
+}
+
+/// `permission.set`: grant `plugin` exactly `granted` of what it declares, as Settings would.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+pub struct PermissionSet {
+    pub plugin: String,
+    pub granted: Vec<Permission>,
 }
 
 fn malformed(why: &str) -> WireError {

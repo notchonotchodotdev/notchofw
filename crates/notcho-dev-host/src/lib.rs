@@ -43,8 +43,8 @@ use notcho_protocol::geometry::DisplayInfo;
 use notcho_protocol::manifest::Manifest;
 use notcho_protocol::state::PublicState;
 use notcho_protocol::wire::{
-    Envelope, Incoming, MessageType, PROTOCOL_VERSIONS, PluginLoaded, PluginUnloaded, WireError,
-    request_id, unserved,
+    Envelope, Incoming, MessageType, PROTOCOL_VERSIONS, PermissionSet, PluginLoaded,
+    PluginPermissions, PluginUnloaded, WireError, request_id, unserved,
 };
 use serde_json::{Value as Json, json};
 
@@ -142,6 +142,7 @@ impl DevHost {
         let core_slot: Arc<OnceLock<Core<DevLogic>>> = Arc::default();
         let events = Arc::clone(&core_slot);
         let settings = Arc::clone(&core_slot);
+        let grants = Arc::clone(&core_slot);
         let inbound = Inbound::new(
             // A full inbox drops the event, as the core's own hosts do.
             Arc::new(move |event| _ = events.wait().send(event)),
@@ -152,6 +153,13 @@ impl DevHost {
         .with_settings(Arc::new(move |setting| {
             _ = settings.wait().run(move |dev, timers| {
                 let calls = dev.driver.set(setting, timers).unwrap_or_default();
+                dev.pruned(calls)
+            });
+        }))
+        // The simulator's permission toggles (§16).
+        .with_grants(Arc::new(move |set| {
+            _ = grants.wait().run(move |dev, timers| {
+                let calls = dev.toggled(set, timers);
                 dev.pruned(calls)
             });
         }));
@@ -373,6 +381,36 @@ impl DevLogic {
         }
     }
 
+    /// A permission toggle: grants the running plugin what it asks of what it declares, and tells
+    /// the tab. A plugin that isn't running is left alone.
+    fn toggled(&mut self, set: PermissionSet, timers: &dyn Scheduler) -> Vec<HostCall> {
+        if !lock(&self.announced).contains(&set.plugin) {
+            return Vec::new();
+        }
+        let manifest = self.driver.manager().manifest(&set.plugin);
+        let declared = manifest
+            .expect("a running plugin has a manifest")
+            .permissions();
+        let granted = declared.iter().filter(|p| set.granted.contains(p));
+        let granted = granted.copied().collect();
+        let calls = self.driver.grant(&set.plugin, granted, timers);
+        self.tell_permissions(&set.plugin);
+        calls.expect("grants are kept in memory, which can't fail")
+    }
+
+    /// Tells the tab what `plugin` declares and is granted.
+    fn tell_permissions(&self, plugin: &str) {
+        let manifest = self.driver.manager().manifest(plugin);
+        let declared = manifest
+            .expect("a running plugin has a manifest")
+            .permissions();
+        self.link.permissions(PluginPermissions {
+            plugin: plugin.to_owned(),
+            declared: declared.to_vec(),
+            granted: self.driver.granted(plugin).to_vec(),
+        });
+    }
+
     /// After an input or a command, tells the tab which plugins left the stage and
     /// which joined it, then passes on its host calls. Told before those calls are made, so the
     /// tab hears of a load before the plugin's first frame.
@@ -392,7 +430,11 @@ impl DevLogic {
                 .expect("a plugin on the stage has a manifest")
                 .version();
             let (plugin, version) = (plugin.clone(), version.to_string());
-            self.link.plugin_loaded(PluginLoaded { plugin, version });
+            self.link.plugin_loaded(PluginLoaded {
+                plugin: plugin.clone(),
+                version,
+            });
+            self.tell_permissions(&plugin);
         }
         *announced = on_stage;
         calls

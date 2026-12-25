@@ -7,8 +7,8 @@ use notcho_core::log::{Level, Logger, Record};
 use notcho_core::services::settings::Setting;
 use notcho_protocol::event::HostEvent;
 use notcho_protocol::wire::{
-    Envelope, Hello, Incoming, MessageType, PROTOCOL_VERSIONS, WireError, host_event, negotiate,
-    request_id, unserved,
+    Envelope, Hello, Incoming, MessageType, PROTOCOL_VERSIONS, PermissionSet, WireError,
+    host_event, negotiate, request_id, unserved,
 };
 use serde_json::Value as Json;
 
@@ -28,11 +28,16 @@ pub struct Inbound {
     events: Arc<dyn Fn(HostEvent) + Send + Sync>,
     /// Where `settings.set` goes; without it, the message isn't served.
     settings: Option<Settings>,
+    /// Where `permission.set` goes; without it, the message isn't served.
+    grants: Option<Grants>,
     log: Arc<dyn Logger>,
 }
 
 /// Where a tab's settings go.
 pub type Settings = Arc<dyn Fn(Setting) + Send + Sync>;
+
+/// Where a tab's permission toggles go.
+pub type Grants = Arc<dyn Fn(PermissionSet) + Send + Sync>;
 
 /// `settings.set`'s payload.
 #[derive(serde::Deserialize)]
@@ -47,6 +52,7 @@ impl Inbound {
         Self {
             events,
             settings: None,
+            grants: None,
             log,
         }
     }
@@ -57,6 +63,15 @@ impl Inbound {
     pub fn with_settings(self, settings: Settings) -> Self {
         Self {
             settings: Some(settings),
+            ..self
+        }
+    }
+
+    /// Takes `permission.set`, handing each toggle (§16's permission toggles) to `grants`.
+    #[must_use]
+    pub fn with_grants(self, grants: Grants) -> Self {
+        Self {
+            grants: Some(grants),
             ..self
         }
     }
@@ -133,6 +148,11 @@ impl Inbound {
                 let SettingsSet { key, value } = parse(payload)?;
                 let setting = Setting::parse(&key, &value).map_err(WireError::InvalidPayload)?;
                 (self.settings.as_ref().expect("checked by the guard"))(setting);
+                Ok(Answer::None)
+            }
+            MessageType::PermissionSet if self.grants.is_some() => {
+                let set = parse(payload)?;
+                (self.grants.as_ref().expect("checked by the guard"))(set);
                 Ok(Answer::None)
             }
             other => {

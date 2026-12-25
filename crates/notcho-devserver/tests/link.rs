@@ -18,7 +18,7 @@ use notcho_protocol::geometry::{DisplayId, Rect};
 use notcho_protocol::permission::{Permission, PermissionRequest};
 use notcho_protocol::state::NotchState;
 use notcho_protocol::tree::{self, Mode, Slot};
-use notcho_protocol::wire::{LogLevel, PluginLoaded, PluginLog, PluginUnloaded};
+use notcho_protocol::wire::{LogLevel, PluginLoaded, PluginLog, PluginPermissions, PluginUnloaded};
 use serde_json::{Value as Json, json};
 
 /// A tab: what it was sent, and whether it was told to close.
@@ -643,6 +643,52 @@ fn a_late_tab_hears_which_plugins_run_before_their_trees() {
                 "render.frame".to_owned(),
                 json!("dev.notcho.demo"),
                 Json::Null
+            ),
+        ]
+    );
+}
+
+// ---- permission toggles (T-1106a) ----------------------------------------------------------------
+
+fn permissions(plugin: &str, granted: &[Permission]) -> PluginPermissions {
+    PluginPermissions {
+        plugin: plugin.into(),
+        declared: vec![Permission::Network, Permission::Storage],
+        granted: granted.to_vec(),
+    }
+}
+
+#[test]
+fn a_plugin_s_permissions_go_to_the_tab_and_a_late_tab_gets_the_latest_after_its_load() {
+    let link = Link::default();
+    let tab = Tab::default();
+    link.attach(Box::new(tab.clone()));
+    link.plugin_loaded(PluginLoaded {
+        plugin: "a".into(),
+        version: "1.0.0".into(),
+    });
+    link.permissions(permissions(
+        "a",
+        &[Permission::Network, Permission::Storage],
+    ));
+    link.permissions(permissions("a", &[Permission::Storage]));
+    link.permissions(permissions("b", &[]));
+    link.plugin_unloaded(PluginUnloaded { plugin: "b".into() });
+    assert_eq!(types(&tab)[2].1["granted"], json!(["storage"]));
+    let later = Tab::default();
+    link.attach(Box::new(later.clone()));
+    let sent: Vec<_> = types(&later)
+        .into_iter()
+        .map(|(kind, p)| (kind, p["plugin"].clone(), p["granted"].clone()))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            ("plugin.loaded".to_owned(), json!("a"), Json::Null),
+            (
+                "plugin.permissions".to_owned(),
+                json!("a"),
+                json!(["storage"])
             ),
         ]
     );

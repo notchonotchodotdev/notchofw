@@ -21,6 +21,7 @@ function setup() {
   const page = new Page(root, store, {
     send: (event) => sent.push(event),
     setting: () => {},
+    grant: () => {},
     timers,
     frames,
     now: () => 0,
@@ -274,7 +275,13 @@ describe("Page", () => {
     store.setConnection("open");
     const sent: HostEvent[] = [];
     const settings: unknown[][] = [];
-    const ports = { send: (e: HostEvent) => sent.push(e), timers: new FakeTimers(), frames: new FakeFrames(), now: () => 0 };
+    const ports = {
+      send: (e: HostEvent) => sent.push(e),
+      grant: () => {},
+      timers: new FakeTimers(),
+      frames: new FakeFrames(),
+      now: () => 0,
+    };
     new Page(root, store, { ...ports, setting: (key, value) => settings.push([key, value]), locale: { locale: "en-US" } });
     expect(sent.map((e) => e.type)).toEqual(["displaysChanged", "appearanceChanged"]);
     expect(settings).toEqual([["display", "builtIn"]]);

@@ -813,3 +813,44 @@ fn the_tab_s_display_choice_reaches_the_core_all_displays_including_one_without_
         "the display without a notch gets one too"
     );
 }
+
+// ---- permission toggles (T-1106a) ----------------------------------------------------------------
+
+/// The next `plugin.permissions`' payload.
+fn next_permissions(tab: &mut Socket) -> Json {
+    loop {
+        let message = next(tab);
+        if message["type"] == "plugin.permissions" {
+            return message["payload"].clone();
+        }
+    }
+}
+
+#[test]
+fn the_tab_sees_a_plugin_s_grants_and_a_toggle_changes_them_within_what_it_declares() {
+    let Started { host, engine, .. } = start();
+    let mut tab = tab(&host);
+    let (reader, mut writer) = io::pipe().unwrap();
+    let serving = thread::spawn(move || host.serve(BufReader::new(reader)));
+    let declared = json!(["clipboard.write", "storage"]);
+    writer
+        .write_all(load("1", &manifest(declared.clone())).as_bytes())
+        .unwrap();
+    let all = json!({ "plugin": PLUGIN, "declared": declared, "granted": declared });
+    assert_eq!(next_permissions(&mut tab), all);
+
+    // One that isn't running changes nothing; `network` isn't declared, so it isn't granted, and
+    // `clipboard.write` is toggled off.
+    let gone = json!({ "plugin": "com.example.gone", "granted": [] });
+    send(&mut tab, "permission.set", gone);
+    let toggle = json!({ "plugin": PLUGIN, "granted": ["network", "storage"] });
+    send(&mut tab, "permission.set", toggle);
+    let granted = json!({ "plugin": PLUGIN, "declared": declared, "granted": ["storage"] });
+    assert_eq!(next_permissions(&mut tab), granted);
+    wait_until("the plugin hears it", || {
+        let told = FakeJob::Call("onPermissionsChange".into(), vec![json!(["storage"])]);
+        engine.jobs().contains(&told).then_some(())
+    });
+    drop(writer);
+    assert_eq!(serving.join().unwrap(), ExitCode::SUCCESS);
+}

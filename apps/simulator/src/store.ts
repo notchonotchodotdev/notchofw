@@ -9,6 +9,7 @@ import type {
   PluginError,
   PluginLoaded,
   PluginLog,
+  PluginPermissions,
   PluginUnloaded,
   RenderFrame,
   Severity,
@@ -31,6 +32,8 @@ export interface PluginView {
   trees: Partial<Record<Slot, Node | null>>;
   /** The URL of each `Image` source's pixels, once the core has them (`image.ready`). */
   images?: Record<string, string>;
+  /** What it declares and is granted (`plugin.permissions`), for the permission toggles. */
+  permissions?: Pick<PluginPermissions, "declared" | "granted">;
 }
 
 export interface SimulatorState {
@@ -193,6 +196,12 @@ export class Store {
         const { plugin: id, src, url } = payload as ImageReady;
         const before = state.plugins[id] ?? { id, revision: 0, trees: {} };
         const plugin = { ...before, images: { ...before.images, [src]: url } };
+        return { ...state, plugins: { ...state.plugins, [id]: plugin } };
+      }
+      case "plugin.permissions": {
+        const { plugin: id, declared, granted } = payload as PluginPermissions;
+        const before = state.plugins[id] ?? { id, revision: 0, trees: {} };
+        const plugin = { ...before, permissions: { declared, granted } };
         return { ...state, plugins: { ...state.plugins, [id]: plugin } };
       }
       case "url.open":

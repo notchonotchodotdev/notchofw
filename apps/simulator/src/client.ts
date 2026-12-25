@@ -1,4 +1,4 @@
-import type { ClipboardRead, HostEvent } from "./protocol.ts";
+import type { ClipboardRead, HostEvent, Permission, PermissionSet } from "./protocol.ts";
 import type { Envelope, Store } from "./store.ts";
 
 /** What a socket tells its owner. */
@@ -76,6 +76,12 @@ export class Client {
   /** Sets a user setting in the core (§15.6); dropped when not connected, and the next hello's sync sends it. */
   setting(key: string, value: unknown) {
     this.live?.send(JSON.stringify({ v: 1, type: "settings.set", payload: { key, value } }));
+  }
+
+  /** Grants a plugin exactly `granted` of what it declares (§16's permission toggles); dropped when not connected. */
+  grant(plugin: string, granted: Permission[]) {
+    const payload: PermissionSet = { plugin, granted };
+    this.live?.send(JSON.stringify({ v: 1, type: "permission.set", payload }));
   }
 
   stop() {

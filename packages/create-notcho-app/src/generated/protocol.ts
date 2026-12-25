@@ -572,6 +572,10 @@ export type ImageReady = { plugin: string, src: string, width: number, height: n
 
 export type DevLoad = { manifest: Record<string, unknown>, bundle: string, sourceMap?: string, assets?: { [key in string]: string }, };
 
+export type PluginPermissions = { plugin: string, declared: Array<Permission>, granted: Array<Permission>, };
+
+export type PermissionSet = { plugin: string, granted: Array<Permission>, };
+
 export type PluginIdentity = { id: string, version: string, };
 
 export type Platform = "macos" | "windows" | "linux" | "simulator" | "test";

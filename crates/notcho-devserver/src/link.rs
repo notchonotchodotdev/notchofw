@@ -16,7 +16,7 @@ use notcho_protocol::frame::{RenderFrame, StateFrame};
 use notcho_protocol::permission::PermissionRequest;
 use notcho_protocol::wire::{
     ClipboardRead, ClipboardWrite, ImageReady, PROTOCOL_VERSIONS, PermissionDismiss, PluginLoaded,
-    PluginLog, PluginUnloaded, UrlOpen,
+    PluginLog, PluginPermissions, PluginUnloaded, UrlOpen,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -62,6 +62,8 @@ struct Current {
     displays: Option<BTreeSet<String>>,
     /// Each running plugin's `plugin.loaded` envelope, so a tab that attaches knows it runs.
     loaded: BTreeMap<String, String>,
+    /// Each running plugin's latest `plugin.permissions` envelope.
+    permissions: BTreeMap<String, String>,
     /// Each plugin's latest error notice, the card the tab shows, until the plugin loads again.
     errors: BTreeMap<String, String>,
 }
@@ -94,7 +96,7 @@ impl Link {
             peer.send(envelope("state.frame", None, frame));
         }
         // Before the trees: a tab starts a plugin that loads with none.
-        for loaded in current.loaded.values() {
+        for loaded in current.loaded.values().chain(current.permissions.values()) {
             peer.send(loaded.clone());
         }
         for frame in current.trees.values() {
@@ -210,7 +212,19 @@ impl Link {
         let mut current = self.current();
         current.trees.remove(&unloaded.plugin);
         current.loaded.remove(&unloaded.plugin);
+        current.permissions.remove(&unloaded.plugin);
         Self::send_to(&current, "plugin.unloaded", unloaded);
+    }
+
+    /// Tells the tab what a running plugin declares and is granted, for its permission toggles;
+    /// kept for a tab that attaches until the plugin unloads.
+    pub fn permissions(&self, permissions: PluginPermissions) {
+        let mut current = self.current();
+        let text = envelope("plugin.permissions", None, &permissions);
+        if let Some((_, peer)) = &current.peer {
+            peer.send(text.clone());
+        }
+        current.permissions.insert(permissions.plugin, text);
     }
 
     /// Sends the tab a plugin's log line, for its console (§14.2).

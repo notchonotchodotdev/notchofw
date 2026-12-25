@@ -16,9 +16,11 @@ function setup() {
   const clock = { now: Date.UTC(2026, 0, 2, 3, 4, 5, 250) };
   const store = new Store(() => clock.now);
   const sent: HostEvent[] = [];
+  const grants: [string, string[]][] = [];
   const page = new Page(root, store, {
     send: (event) => sent.push(event),
     setting: () => {},
+    grant: (plugin, granted) => grants.push([plugin, granted]),
     timers: new FakeTimers(),
     frames: new FakeFrames(),
     now: () => clock.now,
@@ -36,7 +38,7 @@ function setup() {
   const shown = () => JSON.parse(root.querySelector(".state")?.textContent ?? "null");
   const slot = (name: string) => root.querySelector<HTMLElement>(`.notch[data-display="built-in"] [data-slot="${name}"]`);
   const travel = () => root.querySelector<HTMLElement>(".travel") as HTMLElement;
-  return { window, root, store, page, clock, sent, apply, fire, panel, openPanel, events, shown, slot, travel };
+  return { window, root, store, page, clock, sent, grants, apply, fire, panel, openPanel, events, shown, slot, travel };
 }
 
 describe("Panels", () => {
@@ -118,5 +120,51 @@ describe("Panels", () => {
     fire(panel(), "toggle");
     apply("clipboard.write", { text: "y" });
     expect(events()).toHaveLength(1);
+  });
+});
+
+describe("Permission toggles", () => {
+  const toggles = (root: HTMLElement) =>
+    Array.from(root.querySelectorAll<HTMLInputElement>(".permissions input[type=checkbox]")).map((box) => [
+      box.dataset.plugin,
+      box.value,
+      box.checked,
+    ]);
+
+  it("lists each running plugin's declared permissions, checked when granted, and a toggle asks the core", () => {
+    const { root, apply, grants, fire } = setup();
+    expect(root.querySelector(".permissions summary")?.textContent).toBe("Permissions");
+    expect(root.querySelector(".permissions p")?.textContent).toBe("No plugin declares a permission.");
+    apply("plugin.permissions", { plugin: A, declared: ["network", "storage"], granted: ["network"] });
+    apply("plugin.permissions", { plugin: "b", declared: [], granted: [] });
+    const legends = Array.from(root.querySelectorAll(".permissions legend"), (legend) => legend.textContent);
+    expect(legends).toEqual([A]);
+    expect(root.querySelector(".permissions label")?.textContent).toBe(" network");
+    expect(toggles(root)).toEqual([
+      [A, "network", true],
+      [A, "storage", false],
+    ]);
+    const network = root.querySelector<HTMLInputElement>(".permissions input") as HTMLInputElement;
+    network.checked = false;
+    fire(network, "change");
+    const storage = root.querySelectorAll<HTMLInputElement>(".permissions input")[1] as HTMLInputElement;
+    storage.checked = true;
+    fire(storage, "change");
+    expect(grants).toEqual([
+      [A, []],
+      [A, ["storage"]],
+    ]);
+  });
+
+  it("keeps a box being used while other messages arrive, and redraws when the grants change", () => {
+    const { root, apply } = setup();
+    apply("plugin.permissions", { plugin: A, declared: ["network"], granted: [] });
+    const box = root.querySelector(".permissions input");
+    apply("clipboard.write", { text: "x" });
+    expect(root.querySelector(".permissions input")).toBe(box);
+    apply("plugin.permissions", { plugin: A, declared: ["network"], granted: ["network"] });
+    expect(toggles(root)).toEqual([[A, "network", true]]);
+    apply("plugin.unloaded", { plugin: A });
+    expect(toggles(root)).toEqual([]);
   });
 });

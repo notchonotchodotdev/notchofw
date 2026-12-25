@@ -3,7 +3,8 @@ import { Controls, type ControlsView } from "./controls.ts";
 import { Animator, type FramePort } from "./notch/animator.ts";
 import { contains, pathOf, type Shape, shapeOf } from "./notch/shape.ts";
 import { Panels } from "./panels.ts";
-import type { HostEvent, HostNotice, PermissionRequest, PointerKind, Slot, VisiblePlugins } from "./protocol.ts";
+import { PermissionToggles } from "./permissions.ts";
+import type { HostEvent, HostNotice, Permission, PermissionRequest, PointerKind, Slot, VisiblePlugins } from "./protocol.ts";
 import type { Locale } from "./render/format.ts";
 import { Renderer } from "./render/renderer.ts";
 import type { Connection, Moment, SimulatorState, Store } from "./store.ts";
@@ -13,6 +14,8 @@ export interface PagePorts {
   send(event: HostEvent): void;
   /** Sets a user setting in the core (§15.6). */
   setting(key: string, value: unknown): void;
+  /** Grants a plugin exactly `granted` of what it declares (the permission toggles). */
+  grant(plugin: string, granted: Permission[]): void;
   timers: TimerPort;
   frames: FramePort;
   /** Wall-clock time, epoch ms. */
@@ -58,6 +61,7 @@ export class Page {
   private readonly controls: Controls;
   private screenOf = new Map<string, HTMLElement>();
   private readonly panels: Panels;
+  private readonly toggles: PermissionToggles;
   /** The logged moment shown instead of the live picture, if any. */
   private travelling: Moment | undefined;
   private readonly views = new Map<string, NotchView>();
@@ -95,6 +99,7 @@ export class Page {
       this.travelling = moment;
       this.draw(this.store.state);
     });
+    this.toggles = new PermissionToggles(root, ports.grant);
     this.setUp(this.controls.view);
     this.unsubscribe = store.subscribe((state) => this.draw(state));
     this.draw(store.state);
@@ -120,6 +125,8 @@ export class Page {
     this.drawn = { connection: state.connection, prompts, notices, opened, errors: state.errors };
     const shown = this.travelling?.state ?? state;
     this.panels.draw(shown, this.store.moments, this.travelling);
+    // The toggles act on the core now, so they show the live grants even while travelling.
+    this.toggles.draw(state);
     this.drawNotches(shown);
   }
 

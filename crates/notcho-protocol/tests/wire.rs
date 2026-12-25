@@ -83,6 +83,8 @@ fn every_known_type_parses() {
         ("host.notice", MessageType::HostNotice),
         ("image.ready", MessageType::ImageReady),
         ("settings.set", MessageType::SettingsSet),
+        ("plugin.permissions", MessageType::PluginPermissions),
+        ("permission.set", MessageType::PermissionSet),
     ];
     for (name, kind) in cases {
         let e = message(json!({ "v": 1, "type": name, "payload": null }));

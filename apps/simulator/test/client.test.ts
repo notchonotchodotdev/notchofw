@@ -201,6 +201,16 @@ describe("Client", () => {
     expect(sockets.last.sent.at(-1)).toEqual({ v: 1, type: "settings.set", payload: { key: "display", value: { id: "display-2" } } });
   });
 
+  it("sends a permission toggle once open, as permission.set", () => {
+    const { sockets, client } = setup();
+    client.start();
+    client.grant("com.example.a", ["network"]);
+    sockets.last.open();
+    sockets.last.receive(envelope("hello", { versions: [1] }));
+    client.grant("com.example.a", []);
+    expect(sockets.last.sent.slice(1)).toEqual([{ v: 1, type: "permission.set", payload: { plugin: "com.example.a", granted: [] } }]);
+  });
+
   it("stopping closes the socket and cancels a pending reconnect", () => {
     const first = connected();
     first.client.stop();

@@ -302,8 +302,9 @@ body {
   color: var(--notcho-red);
 }
 
-/* The state panel and the event log (§16). */
-.panels {
+/* The state panel and the event log, and the permission toggles (§16). */
+.panels,
+.permissions {
   position: fixed;
   top: 16px;
   left: 16px;
@@ -315,6 +316,16 @@ body {
   background: #2c2c2e;
   color: var(--notcho-primary);
   font-size: 12px;
+}
+
+.permissions {
+  left: auto;
+  right: 16px;
+}
+
+.permissions fieldset {
+  display: grid;
+  gap: 4px;
 }
 
 .panels .state {
