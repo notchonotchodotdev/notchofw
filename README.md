@@ -25,9 +25,103 @@ macOS app; the Windows and Linux hosts follow.
 </div>
 
 > [!IMPORTANT]
-> **notcho is pre-alpha and not usable yet.** The foundations are being built test-first, one
-> ticket at a time. There is no app, SDK or CLI to install today; watch the repo to follow along.
-> Screenshots and a quick start arrive with the first runnable host.
+> **notcho is pre-alpha.** The macOS app, the core, the SDK, the CLI, the simulator and the test kit
+> work from a checkout of this repository, but nothing is released yet: the packages aren't on npm
+> and notcho.app isn't signed or notarized. [Getting started](docs/getting-started.md) runs a plugin
+> from a checkout today.
+
+## See it
+
+A plugin draws into the notch's slots: the compact ones beside the notch, and the panel it opens
+into. These are the `hello-notch` example in the simulator, which runs the real core and sandbox in
+a browser:
+
+| Nothing active                                                                                                                    | Expanded                                                                                                                                                        | Pinned beside the notch                                                                                                                                  |
+| --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| <img src="docs/images/simulator-compact-idle.png" width="268" alt="The simulator's notch, plain black, with no plugin active." /> | <img src="docs/images/simulator-expanded.png" width="420" alt="The expanded panel: the headline Hello from the notch, the time, and a Pin the clock button." /> | <img src="docs/images/simulator-compact-active.png" width="428" alt="The compact notch with a yellow sun icon on the left and the time on the right." /> |
+
+Components drawn by the macOS app's SwiftUI renderer, from its snapshot tests:
+
+<p>
+  <img src="docs/images/macos-renderer-components.png" width="320" alt="Count badges in red, blue, green and orange, a Tag chip with a star icon, and a blue Filter chip, on black." />
+  <img src="docs/images/macos-renderer-controls.png" width="320" alt="An orange Start button with a play icon, a teal Skip label, and an orange slider, on black." />
+</p>
+
+## Write a plugin
+
+This is the whole of hello-notch's [`src/index.tsx`](examples/hello-notch/src/index.tsx), the plugin in
+the screenshots above:
+
+```tsx
+import { Button, DateText, definePlugin, Icon, notch, Stack, store, Text, useStore } from "@notcho/sdk";
+
+// A store, not useState: the compact and expanded slots are separate components, and both read it.
+const pinned = store(false);
+
+function Expanded() {
+  const isPinned = useStore(pinned);
+  const togglePin = () => {
+    pinned.set(!isPinned);
+    // An active plugin owns the compact slots beside the notch (spec §9.3).
+    void notch.setActive(!isPinned);
+  };
+  return (
+    <Stack spacing={8} padding={16}>
+      <Text style="headline">Hello from the notch</Text>
+      <DateText style="clock" />
+      <Button label={isPinned ? "Unpin the clock" : "Pin the clock"} onPress={togglePin} />
+    </Stack>
+  );
+}
+
+export default definePlugin({
+  compact: { leading: () => <Icon name="sun" color="yellow" />, trailing: () => <DateText style="clock" /> },
+  expanded: Expanded,
+});
+```
+
+`DateText` ticks on its own: the host redraws it, so the plugin doesn't render once a second.
+
+## Quick start
+
+You need Git, [Bun](https://bun.sh) 1.2.0 or later and [Rust](https://rustup.rs). From a checkout:
+
+```bash
+git clone https://github.com/notchonotchodotdev/notchofw.git
+cd notchofw
+bun install
+bun run --cwd apps/simulator build
+cargo build --release -p notcho-dev-host -p notcho-test-host
+export NOTCHO_DEV_HOST="$PWD/target/release/notcho-dev-host"
+export NOTCHO_TEST_HOST="$PWD/target/release/notcho-test-host"
+
+bun packages/create-notcho-app/src/bin.ts examples/my-plugin --template timer
+bun install
+cd examples/my-plugin
+bun run dev    # notcho dev: builds the plugin and serves the simulator
+bun run test   # notcho test: runs its tests against the real core
+```
+
+Open the address `notcho dev` prints, and hover or click the notch. On macOS, `bun run dev --app`
+also streams the plugin to notcho.app ([build and run it](docs/developing.md)).
+
+Read next: [Getting started](docs/getting-started.md) (Windows and outside the checkout too),
+[SDK](docs/sdk.md), [Components](docs/components.md) and [Architecture](docs/architecture.md).
+
+## Features
+
+- **Sandboxed plugins.** Each plugin runs in its own QuickJS runtime with CPU and memory limits,
+  no DOM and no Node.
+- **Permissions.** A plugin declares what it needs (`network` with its hosts, `storage`,
+  `clipboard.read`…) and the user grants it; anything else throws. See [Permissions](docs/permissions.md).
+- **Native drawing.** A plugin describes a tree of components and the host draws them with native
+  controls, SwiftUI on the Mac. No window code, no native API.
+- **The simulator.** `notcho dev` runs the real core and sandbox in a browser on macOS, Windows or
+  Linux, with displays, full screen, Reduce Motion, right-to-left and sleep to try.
+- **The test kit.** [`@notcho/test`](docs/testing.md) renders a plugin in a headless host, so a
+  test can open the notch, press buttons, let time pass and put the Mac to sleep.
+- **Multi-display.** One notch per display, or only the one you choose; a faux notch on displays
+  without one.
 
 ## Every screen
 
@@ -44,28 +138,6 @@ faux notch, a black island at the top centre that behaves the same way.
 
 A plugin is one package that runs unchanged on every one of them.
 
-## What a plugin will look like
-
-This is the target API from the [specification](spec.md). The SDK doesn't exist yet.
-
-```tsx
-/** @jsxImportSource @notcho/sdk */
-import { definePlugin, Stack, Text, DateText, Icon } from "@notcho/sdk";
-
-export default definePlugin({
-  compact: {
-    leading: () => <Icon name="clock" />,
-    trailing: () => <DateText style="clock" />, // ticks on its own; no re-render
-  },
-  expanded: () => (
-    <Stack padding={16}>
-      <Text style="headline" value="Hello, notch" />
-    </Stack>
-  ),
-  expandedSize: { width: 300, height: 80 },
-});
-```
-
 ## How it works
 
 Plugins **describe** their UI as a tree of components. The host **draws** it with native controls
@@ -77,7 +149,7 @@ flowchart LR
     P["Your plugin<br/>(TSX)"] -->|component tree| S["Sandbox<br/>(QuickJS)"]
     S -->|validated tree| C["notcho-core<br/>(Rust)"]
     C -->|state and render frames| M["macOS host<br/>(SwiftUI)"]
-    C -->|the same frames| W["Simulator<br/>(any OS)"]
+    C -->|the same frames| W["Simulator and test host<br/>(any OS)"]
     C -.->|the same frames| L["Windows and Linux hosts<br/>(planned, 1.1 and 1.2)"]
     M -->|pointer, keys, system events| C
     W -->|events| C
@@ -92,23 +164,23 @@ flowchart LR
 
 ## Where it stands
 
-| Area                                           | State          | What's there                                                                                                                                         |
-| ---------------------------------------------- | -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Quality gates                                  | ✅ done        | Coverage, mutation, lint, format, licence-notice and benchmark gates, with their own self-tests and git hooks                                        |
-| Spikes                                         | ✅ done        | Click-through, full-screen detection, timers across sleep, QuickJS sandbox, Rust-to-Swift bindings, global hotkey ([ADRs](docs/adr/))                |
-| Protocol (`notcho-protocol`)                   | ✅ done        | Geometry, host events, state and render frames, components, tree validation, manifest v1, wire protocol, generated TypeScript types and JSON Schemas |
-| Core foundations (`notcho-core`)               | 🚧 in progress | Clock, timers, ids, logging, plugin storage, settings with migrations, host ports, the core actor with crash recovery. Next: the state machine (M4)  |
-| State machine, presentation, sandbox, SDK, CLI | ⏳ planned     | Milestones M4 to M12                                                                                                                                 |
-| macOS host and simulator                       | ⏳ planned     | Milestones M11 and M13 to M16                                                                                                                        |
-| Focus sample app                               | ⏳ planned     | Milestone M17                                                                                                                                        |
+| Area                                                | State        | What's there                                                                                                        |
+| --------------------------------------------------- | ------------ | ------------------------------------------------------------------------------------------------------------------- |
+| Quality gates, spikes, protocol                     | ✅ done      | Coverage, mutation, lint and benchmark gates; the de-risking spikes ([ADRs](docs/adr/)); the shared types           |
+| Core: state machine, presentation, sandbox, plugins | ✅ done      | The notch state machine, which plugin shows where, the QuickJS sandbox, install, permissions, storage, services     |
+| SDK, UI kit, CLI, simulator, test kit               | 🚧 finishing | `@notcho/sdk`, `@notcho/ui`, `notcho dev`/`build`/`test`/`pack`, `create-notcho-app`, the simulator, `@notcho/test` |
+| macOS app                                           | 🚧 finishing | The notch panel and faux notch, animation, the native renderer, settings and the menu bar item; built from source   |
+| Samples                                             | 🚧 finishing | `hello-notch`, Focus (a focus timer) and the component gallery, under [examples/](examples/)                        |
+| Release 1.0                                         | ⏳ planned   | Signed and notarized app, packages on npm                                                                           |
+| Windows and Linux apps                              | ⏳ planned   | 1.1 and 1.2; the CLI, simulator and test host already run there                                                     |
 
-### Platforms (planned)
+### Platforms
 
-|             | Run notcho.app            | Develop plugins |
-| ----------- | ------------------------- | --------------- |
-| macOS 14+   | 1.0 (notch or faux notch) | 1.0             |
-| Windows 10+ | 1.1 (floating island)     | 1.0, simulator  |
-| Linux       | 1.2 (floating island)     | 1.0, simulator  |
+|             | Run notcho.app            | Develop plugins (CLI, simulator, test host) |
+| ----------- | ------------------------- | ------------------------------------------- |
+| macOS 14+   | 1.0 (notch or faux notch) | from a checkout today                       |
+| Windows 10+ | 1.1 (floating island)     | from a checkout today                       |
+| Linux       | 1.2 (floating island)     | from a checkout today                       |
 
 ## Quality bar
 
@@ -157,20 +229,19 @@ docs/adr                 architecture decisions
 
 ## Contributing
 
-Read [CONTRIBUTING.md](CONTRIBUTING.md) and spec §3 before your first change. Work follows the
-OpenBoard project `NOT`, one ticket at a time. Every ticket ends with a completion check: all tests
-written and passing, 100 % coverage, checks and mutation passing, then a review for gaps
+Read [CONTRIBUTING.md](CONTRIBUTING.md) and spec §3 before your first change. Work is test-first:
+a failing test for every edge case, then the code, then the refactor. Every change keeps 100 % line
+and branch coverage and a mutation score of 90 % or more, and passes `bun run check`. Work follows
+the OpenBoard project `NOT`, one ticket at a time, each ending with a review for gaps
 ([AGENTS.md](AGENTS.md), [todo.md](todo.md)). Commits follow Conventional Commits.
 
 ## Documentation
 
-- [Specification](spec.md): the full design
-- [Architecture decisions](docs/adr/)
-- [Contributing](CONTRIBUTING.md)
-
-Guides for plugin authors: [Getting started](docs/getting-started.md), [SDK](docs/sdk.md),
-[Components](docs/components.md), [Manifest](docs/manifest.md) and [Permissions](docs/permissions.md). A testing guide is written as part
-of 1.0.0.
+- Plugin authors: [Getting started](docs/getting-started.md), [SDK](docs/sdk.md),
+  [Components](docs/components.md), [UI kit](docs/ui.md), [Testing plugins](docs/testing.md),
+  [Manifest](docs/manifest.md), [Permissions](docs/permissions.md) and [Publishing](docs/publishing.md)
+- Working on notcho: [Architecture](docs/architecture.md), [Run the app](docs/developing.md),
+  the [specification](spec.md) and the [architecture decisions](docs/adr/)
 
 ## License
 
