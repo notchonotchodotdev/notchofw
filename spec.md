@@ -576,6 +576,8 @@ Every interactive component (`Button`, `Toggle`, `Slider`, `TextField`, `Pressab
 
 ## 11. Public SDK — `@notcho/sdk`
 
+Every symbol the root and `jsx-runtime` entry points export carries a TSDoc comment, so an editor explains it on hover; `packages/sdk/test/tsdoc.test.ts` fails the suite when one doesn't.
+
 ### 11.1 Example
 
 ```tsx
