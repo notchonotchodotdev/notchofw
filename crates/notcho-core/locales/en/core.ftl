@@ -1,0 +1,98 @@
+# The core's user-facing messages in English: the source and the fallback (ADR 0021).
+# Notices (`HostNotice.message`) and `CoreError` messages are rendered from here. Arguments are
+# text the core doesn't own (plugin ids, paths, errors from plugins or the OS) or another message.
+
+## Passed through: text the core doesn't own, shown as it is.
+
+text = { $text }
+
+## The core itself.
+
+core-crashed-restarted = the core crashed and restarted: { $error }
+core-crashed-stopped = the core crashed { $count } times in a minute and stopped: { $error }
+registry-unreadable = { $error }; no plugin runs until it is fixed
+
+## A running plugin.
+
+plugin-interrupted = { $plugin } was interrupted: { $error }
+plugin-failed = { $plugin } failed: { $error }
+plugin-errors-held = { $error } (and { $count } more errors since the last notice)
+plugin-crashed-dev = { $plugin } crashed: { $error }; reload it to run it again
+plugin-crashed-restarting = { $plugin } crashed: { $error }; it restarts in { $seconds } s
+plugin-crashed-disabled = { $plugin } crashed 3 times in 5 minutes and was disabled: { $error }
+plugin-suspended = { $plugin } was suspended: it ran over its CPU time 3 times in a minute
+plugin-frame-refused = { $plugin } rendered a frame that was refused: { $error }
+plugin-not-started = { $plugin } couldn't start and was disabled: { $error }
+plugin-code-unreadable = its installed code couldn't be read: { $error }
+plugin-code-missing = it is missing
+
+## The host's commands that failed on the core.
+
+command-not-installed = not installed: { $error }
+command-not-uninstalled = not uninstalled: { $error }
+command-grants-not-stored = grants not stored: { $error }
+command-not-enabled = not enabled: { $error }
+command-not-disabled = not disabled: { $error }
+command-not-loaded = not loaded: { $error }
+command-not-unloaded = not unloaded: { $error }
+
+## The host's commands the core refused (`CoreError` messages).
+
+file-refused = { $path }: { $error }
+file-not-a-file = not a file
+file-too-large = larger than { $megabytes } MB
+permission-unknown = unknown permission { $name }
+setting-refused = { $key }: { $error }
+manifest-refused = the manifest: { $error }
+config-data-not-absolute = the data folder must be absolute: { $path }
+config-display-invalid = the display: { $error }
+
+## Settings.
+
+settings-newer = settings schema version { $version } is newer than this notcho supports ({ $supported }); changes won't be saved
+settings-corrupt = corrupt settings, backed up to { $backup } and reset: { $error }
+settings-io = settings I/O failed: { $error }
+settings-read-only = settings schema version { $version } is newer than this notcho supports ({ $supported }); not saved
+settings-not-loaded = settings not loaded: { $error }
+settings-not-saved = settings not saved: { $error }
+setting-invalid = setting `{ $key }` is invalid ({ $error }); using the default
+
+## Stores and the plugin registry.
+
+store-io = store I/O failed: { $error }
+store-newer = store schema version { $version } is newer than this notcho supports ({ $supported })
+store-corrupt = corrupt store, backed up to { $backup }: { $error }
+registry-too-many-enabled = at most { $count } plugins can be enabled: disable one first
+registry-not-installed = { $plugin } isn't installed
+registry-store = the plugin registry: { $error }
+registry-files = the plugin folders: { $error }
+
+## Installing, side-loading and uninstalling.
+
+install-engines = { $plugin } needs notcho { $engines }; this is notcho { $host }
+install-abi = { $plugin } was built for bridge ABI { $abi }; this notcho supports ABI { $supported }
+install-no-build = { $plugin } has no build section: package it with `notcho build`
+install-copy = { $plugin } couldn't be copied ({ $error }); nothing was changed
+install-version-unreadable = { $plugin } is installed, but its version couldn't be read ({ $error }); uninstall it first
+install-unknown-request = no install is waiting for permission request { $request }
+install-uninstalling = { $plugin } is being uninstalled; install it again once that has finished
+side-load-already-loaded = { $plugin } is already side-loaded
+side-load-not-loaded = { $plugin } isn't side-loaded
+uninstall-remove = { $plugin } couldn't be removed ({ $error }); nothing was changed
+uninstall-not-uninstalling = { $plugin } isn't being uninstalled
+
+## Packages.
+
+package-malformed = not a valid package: { $error }
+package-compressed-too-large = the package is over 20 MB
+package-uncompressed-too-large = the package unpacks to over 50 MB
+package-too-many-entries = the package has { $count } entries, at most { $most } are allowed
+package-ratio-too-high = { $name } compresses more than { $ratio }:1
+package-encrypted = { $name } is encrypted
+package-symlink = { $name } is a symlink
+package-unsafe-path = { $name } is not a safe relative path
+package-nested-archive = { $name } is an archive
+package-duplicate = { $name } is in the package twice
+package-unexpected-file = { $name } is not allowed: a package holds notcho.json, index.js, index.js.map and assets/ images (PNG, JPEG, GIF, WebP)
+package-missing = the package has no { $name }
+package-not-utf8 = { $name } is not UTF-8 text

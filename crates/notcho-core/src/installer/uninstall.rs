@@ -8,6 +8,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use super::PluginFiles;
+use crate::l10n::{self, Message};
 use crate::permissions::Permissions;
 
 /// How long a plugin's `onUnload` may run before it is stopped anyway.
@@ -30,15 +31,24 @@ pub enum UninstallError {
     NotUninstalling(String),
 }
 
+impl UninstallError {
+    /// What went wrong, for the user (ADR 0021).
+    #[must_use]
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Remove { plugin, reason } => Message::new("uninstall-remove")
+                .arg("plugin", plugin.as_str())
+                .arg("error", reason.as_str()),
+            Self::NotUninstalling(plugin) => {
+                Message::new("uninstall-not-uninstalling").arg("plugin", plugin.as_str())
+            }
+        }
+    }
+}
+
 impl fmt::Display for UninstallError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Remove { plugin, reason } => write!(
-                f,
-                "{plugin} couldn't be removed ({reason}); nothing was changed"
-            ),
-            Self::NotUninstalling(plugin) => write!(f, "{plugin} isn't being uninstalled"),
-        }
+        f.write_str(&l10n::english(&self.message()))
     }
 }
 

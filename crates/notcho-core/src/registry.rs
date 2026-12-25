@@ -14,6 +14,7 @@ use serde_json::Value;
 
 use crate::installer::PluginFiles;
 use crate::kv::{Entries, KvError, KvStore};
+use crate::l10n::{self, Message};
 use crate::log::{Level, Logger, Record};
 use crate::permissions::{Permissions, PermissionsChanged};
 
@@ -41,17 +42,26 @@ pub enum RegistryError {
     Files(io::Error),
 }
 
+impl RegistryError {
+    /// What went wrong, for the user (ADR 0021).
+    #[must_use]
+    pub fn message(&self) -> Message {
+        match self {
+            Self::TooManyEnabled => {
+                Message::new("registry-too-many-enabled").arg("count", MAX_ENABLED as u64)
+            }
+            Self::NotInstalled(plugin) => {
+                Message::new("registry-not-installed").arg("plugin", plugin.as_str())
+            }
+            Self::Store(e) => Message::new("registry-store").arg("error", e.message()),
+            Self::Files(e) => Message::new("registry-files").arg("error", e.to_string()),
+        }
+    }
+}
+
 impl fmt::Display for RegistryError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::TooManyEnabled => write!(
-                f,
-                "at most {MAX_ENABLED} plugins can be enabled: disable one first"
-            ),
-            Self::NotInstalled(plugin) => write!(f, "{plugin} isn't installed"),
-            Self::Store(e) => write!(f, "the plugin registry: {e}"),
-            Self::Files(e) => write!(f, "the plugin folders: {e}"),
-        }
+        f.write_str(&l10n::english(&self.message()))
     }
 }
 

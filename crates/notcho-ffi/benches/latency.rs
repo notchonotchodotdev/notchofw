@@ -152,6 +152,7 @@ mod bench {
             data_dir: data.path().to_string_lossy().into_owned(),
             host_version: "1.0.0".to_owned(),
             display: display.to_string(),
+            languages: vec!["en".to_owned()],
         };
         let core = Core::new(
             config,

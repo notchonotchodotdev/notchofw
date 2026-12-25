@@ -166,6 +166,7 @@ fn config(data: &Path) -> CoreConfig {
         data_dir: data.to_string_lossy().into_owned(),
         host_version: "1.0.0".to_owned(),
         display: DISPLAY.to_owned(),
+        languages: vec!["en-CA".to_owned()],
     }
 }
 
@@ -225,6 +226,23 @@ fn a_relative_data_dir_is_refused() {
         start(config, &host).err().unwrap(),
         CoreError::InvalidConfig { .. }
     ));
+}
+
+#[test]
+fn a_language_the_core_has_no_catalog_for_renders_its_messages_in_english() {
+    let host = Arc::new(Fake::default());
+    for languages in [vec!["ja-JP".to_owned(), "de".to_owned()], Vec::new()] {
+        let config = CoreConfig {
+            languages,
+            ..config(Path::new("relative"))
+        };
+        assert_eq!(
+            start(config, &host).err().unwrap(),
+            CoreError::InvalidConfig {
+                message: "the data folder must be absolute: \u{2068}relative\u{2069}".to_owned()
+            }
+        );
+    }
 }
 
 #[test]
@@ -927,9 +945,19 @@ fn a_dev_load_a_newer_notcho_needs_names_the_engines_mismatch_before_an_unknown_
             other => panic!("{other:?}"),
         }
     };
+    // The host passed its languages, so what the core doesn't own is isolated (ADR 0021).
+    let isolated = |text: &str| format!("\u{2068}{text}\u{2069}");
     assert_eq!(
         refused("^99.0.0"),
-        "the manifest: com.example.dev needs notcho ^99.0.0; this is notcho 1.0.0"
+        format!(
+            "the manifest: {}",
+            isolated(&format!(
+                "{} needs notcho {}; this is notcho {}",
+                isolated("com.example.dev"),
+                isolated("^99.0.0"),
+                isolated("1.0.0")
+            ))
+        )
     );
     assert!(refused("^1.0.0").contains("hologram"));
 }

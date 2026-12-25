@@ -12,6 +12,7 @@ use serde_json::Value;
 
 pub use crate::atomic::Writer;
 use crate::atomic::{replace, sibling};
+use crate::l10n::{self, Message};
 
 /// The file format's version (spec §21): `{ "schemaVersion": 1, "entries": { … } }`.
 pub const SCHEMA_VERSION: u64 = 1;
@@ -31,20 +32,25 @@ pub enum KvError {
     },
 }
 
+impl KvError {
+    /// What went wrong, for the user (ADR 0021).
+    #[must_use]
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Io(e) => Message::new("store-io").arg("error", e.to_string()),
+            Self::UnsupportedVersion(v) => Message::new("store-newer")
+                .arg("version", *v)
+                .arg("supported", SCHEMA_VERSION),
+            Self::Corrupt { backup, reason } => Message::new("store-corrupt")
+                .arg("backup", backup.display().to_string())
+                .arg("error", reason.as_str()),
+        }
+    }
+}
+
 impl fmt::Display for KvError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Io(e) => write!(f, "store I/O failed: {e}"),
-            Self::UnsupportedVersion(v) => write!(
-                f,
-                "store schema version {v} is newer than this notcho supports ({SCHEMA_VERSION})"
-            ),
-            Self::Corrupt { backup, reason } => write!(
-                f,
-                "corrupt store, backed up to {}: {reason}",
-                backup.display()
-            ),
-        }
+        f.write_str(&l10n::english(&self.message()))
     }
 }
 

@@ -12,6 +12,7 @@ use std::sync::{Mutex, PoisonError};
 use serde_json::{Map, Value};
 
 use crate::atomic::{replace, sibling};
+use crate::l10n::{self, Message};
 
 pub type Settings = Map<String, Value>;
 
@@ -50,20 +51,24 @@ pub enum Warning {
     Corrupt { backup: PathBuf, reason: String },
 }
 
+impl Warning {
+    /// What the user is told (ADR 0021).
+    #[must_use]
+    pub fn message(&self) -> Message {
+        match self {
+            Self::NewerVersion(v) => Message::new("settings-newer")
+                .arg("version", *v)
+                .arg("supported", SCHEMA_VERSION),
+            Self::Corrupt { backup, reason } => Message::new("settings-corrupt")
+                .arg("backup", backup.display().to_string())
+                .arg("error", reason.as_str()),
+        }
+    }
+}
+
 impl fmt::Display for Warning {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::NewerVersion(v) => write!(
-                f,
-                "settings schema version {v} is newer than this notcho supports \
-                 ({SCHEMA_VERSION}); changes won't be saved"
-            ),
-            Self::Corrupt { backup, reason } => write!(
-                f,
-                "corrupt settings, backed up to {} and reset: {reason}",
-                backup.display()
-            ),
-        }
+        f.write_str(&l10n::english(&self.message()))
     }
 }
 
@@ -74,16 +79,22 @@ pub enum SettingsError {
     ReadOnly(u64),
 }
 
+impl SettingsError {
+    /// What went wrong, for the user (ADR 0021).
+    #[must_use]
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Io(e) => Message::new("settings-io").arg("error", e.to_string()),
+            Self::ReadOnly(v) => Message::new("settings-read-only")
+                .arg("version", *v)
+                .arg("supported", SCHEMA_VERSION),
+        }
+    }
+}
+
 impl fmt::Display for SettingsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Io(e) => write!(f, "settings I/O failed: {e}"),
-            Self::ReadOnly(v) => write!(
-                f,
-                "settings schema version {v} is newer than this notcho supports \
-                 ({SCHEMA_VERSION}); not saved"
-            ),
-        }
+        f.write_str(&l10n::english(&self.message()))
     }
 }
 

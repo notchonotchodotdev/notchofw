@@ -26,6 +26,7 @@ use crate::installer::{
     Code, InstallError, Installed, Installer, MemoryPluginFiles, PluginFiles, Uninstall,
     UninstallError, Uninstaller, check_abi, parse_for_host,
 };
+use crate::l10n::{self, Arg, Message};
 use crate::lifecycle::{Effect, Lifecycle, PluginEvent, Start};
 use crate::log::{Level, Logger, Record};
 use crate::network::Scope;
@@ -62,13 +63,21 @@ pub enum ManagerError {
     Registry(RegistryError),
 }
 
+impl ManagerError {
+    /// What went wrong, for the user (ADR 0021).
+    #[must_use]
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Install(e) => e.message(),
+            Self::Uninstall(e) => e.message(),
+            Self::Registry(e) => e.message(),
+        }
+    }
+}
+
 impl fmt::Display for ManagerError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Install(e) => e.fmt(f),
-            Self::Uninstall(e) => e.fmt(f),
-            Self::Registry(e) => e.fmt(f),
-        }
+        f.write_str(&l10n::english(&self.message()))
     }
 }
 
@@ -95,13 +104,23 @@ pub enum SideLoadError {
     NotLoaded(String),
 }
 
+impl SideLoadError {
+    /// Why it was refused, for the user (ADR 0021).
+    #[must_use]
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Invalid(e) => e.message(),
+            Self::AlreadyLoaded(id) => {
+                Message::new("side-load-already-loaded").arg("plugin", id.as_str())
+            }
+            Self::NotLoaded(id) => Message::new("side-load-not-loaded").arg("plugin", id.as_str()),
+        }
+    }
+}
+
 impl fmt::Display for SideLoadError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Invalid(e) => e.fmt(f),
-            Self::AlreadyLoaded(id) => write!(f, "{id} is already side-loaded"),
-            Self::NotLoaded(id) => write!(f, "{id} isn't side-loaded"),
-        }
+        f.write_str(&l10n::english(&self.message()))
     }
 }
 
@@ -570,7 +589,7 @@ impl Manager {
                 Effect::Stopped(plugin) if self.uninstaller.is_uninstalling(plugin) => {
                     match self.uninstaller.unloaded(plugin, permissions) {
                         Ok(()) => self.forget(plugin),
-                        Err(e) => settled.push(notice(plugin, e.to_string())),
+                        Err(e) => settled.push(notice(plugin, &e.message())),
                     }
                 }
                 Effect::Stopped(plugin) if self.restarting.remove(plugin) => {
@@ -629,9 +648,11 @@ impl Manager {
                 self.lifecycle.start(start, timers)
             }
             Err(error) => {
-                let message = format!("{plugin} couldn't start and was disabled: {error}");
+                let message = Message::new("plugin-not-started")
+                    .arg("plugin", plugin)
+                    .arg("error", error.as_str());
                 vec![
-                    notice(plugin, message),
+                    notice(plugin, &message),
                     Effect::Crashed {
                         plugin: plugin.to_owned(),
                         error,
@@ -645,18 +666,21 @@ impl Manager {
     /// `plugin`'s installed code, checked as an install checks it on every load: the host may
     /// have been downgraded since (§11.7).
     fn read(&self, plugin: &str) -> Result<(Start, Manifest), String> {
-        let unreadable = |reason: String| format!("its installed code couldn't be read: {reason}");
+        // Settings shows it beside "Re-enable" as the user's notice said it.
+        let unreadable = |reason: Arg| {
+            l10n::render(&Message::new("plugin-code-unreadable").arg("error", reason))
+        };
         let code = self
             .files
             .code(plugin)
-            .map_err(|e| unreadable(e.to_string()))?
-            .ok_or_else(|| unreadable("it is missing".to_owned()))?;
+            .map_err(|e| unreadable(e.to_string().into()))?
+            .ok_or_else(|| unreadable(Message::new("plugin-code-missing").into()))?;
         let (manifest, _) =
             parse_for_host(&code.manifest, self.installer.host_version()).map_err(|e| match e {
-                InstallError::Manifest(e) => unreadable(e.to_string()),
-                engines => engines.to_string(),
+                InstallError::Manifest(e) => unreadable(e.to_string().into()),
+                engines => l10n::render(&engines.message()),
             })?;
-        check_abi(&manifest).map_err(|e| e.to_string())?;
+        check_abi(&manifest).map_err(|e| l10n::render(&e.message()))?;
         let start = self.start_from(plugin, &manifest, code, false);
         Ok((start, manifest))
     }
@@ -718,11 +742,11 @@ impl Manager {
     }
 }
 
-fn notice(plugin: &str, message: String) -> Effect {
+fn notice(plugin: &str, message: &Message) -> Effect {
     Effect::Port(HostCall::Notify(HostNotice {
         severity: Severity::Error,
         plugin: Some(plugin.to_owned()),
-        message,
+        message: l10n::render(message),
     }))
 }
 

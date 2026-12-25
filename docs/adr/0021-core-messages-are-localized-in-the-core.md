@@ -1,6 +1,6 @@
 # 0021. The core's messages are localized in the core
 
-- **Status:** Accepted
+- **Status:** Accepted; implemented in T-1609d
 - **Date:** 2026-12-25
 - **Ticket:** NOT-365 (T-1609c)
 
@@ -32,3 +32,9 @@ We will translate the core's messages in the core, from a catalog of its own:
 - One catalog to translate for every platform's core text; the host catalogs keep only the hosts' own text.
 - `notcho-core` gains `fluent-bundle` and its catalogs, and `CoreConfig` gains `languages`; the core's tests render English.
 - Spec §15.6 (String Catalogs) says the core's messages come localized from the core. The work is filed as tickets: the catalog and `CoreConfig.languages`; moving notices to it; moving `CoreError` messages to it; the macOS host passing its languages; the catalog check.
+
+## Implementation notes (T-1609d)
+
+- `notcho_core::l10n` holds the catalog: a `Message` is an id and named arguments (text, a number, or another message rendered in the same language); `l10n::render` renders it for a notice or a `CoreError`, `l10n::english` in plain English for logs and `Display`. The core's error types (install, package, uninstall, side-load, registry, store, settings) each give their `Message`; their `Display` is its plain English.
+- The language is process-wide, set by `CoreConfig.languages` as the FFI core starts. Before that, as in the developer tools that never set it, messages are plain English with no isolation marks.
+- Details the core reports but didn't phrase for the user — a manifest field's problem, a refused frame, a setting value's problem, a JavaScript or OS error — are passed as text and stay English.

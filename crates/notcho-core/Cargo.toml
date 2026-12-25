@@ -10,6 +10,8 @@ publish.workspace = true
 flate2 = { version = "=1.1.11", default-features = false, features = [
   "rust_backend",
 ] }
+# ADR 0021: the core's messages, rendered from its Fluent catalogs.
+fluent-bundle = "=0.16.0"
 # ADR 0011: the four image formats of spec §10.5 and nothing else.
 image = { version = "=0.25.10", default-features = false, features = [
   "gif",
@@ -21,6 +23,7 @@ notcho-protocol = { path = "../notcho-protocol" }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
 tracing = { version = "=0.1.45", default-features = false, features = ["std"] }
+unic-langid = "=0.9.6"
 unicode-normalization = "=0.1.26"
 url = "=2.5.9"
 zip = { version = "=9.10.1", default-features = false, features = [

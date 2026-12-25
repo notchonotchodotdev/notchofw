@@ -24,6 +24,7 @@ pub use files::{Code, DirPluginFiles, MemoryPluginFiles, PluginFiles};
 pub use uninstall::{UNLOAD_TIMEOUT, Uninstall, UninstallError, Uninstaller};
 
 use crate::host::PermissionPrompter;
+use crate::l10n::{self, Message};
 use crate::package::{Package, PackageError, read_package_file};
 use crate::permissions::Permissions;
 
@@ -74,43 +75,48 @@ pub enum InstallError {
     Uninstalling(String),
 }
 
-impl fmt::Display for InstallError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+impl InstallError {
+    /// What went wrong, for the user (ADR 0021). A manifest's problem is the developer's text.
+    #[must_use]
+    pub fn message(&self) -> Message {
+        let plugin = |message: Message, plugin: &str| message.arg("plugin", plugin);
         match self {
-            Self::Package(e) => e.fmt(f),
-            Self::Manifest(e) => e.fmt(f),
+            Self::Package(e) => e.message(),
+            Self::Manifest(e) => Message::new("text").arg("text", e.to_string()),
             Self::Engines {
-                plugin,
+                plugin: id,
                 engines,
                 host,
-            } => write!(f, "{plugin} needs notcho {engines}; this is notcho {host}"),
+            } => plugin(Message::new("install-engines"), id)
+                .arg("engines", engines.as_str())
+                .arg("host", host.as_str()),
             Self::Abi {
-                plugin,
+                plugin: id,
                 abi: Some(abi),
-            } => write!(
-                f,
-                "{plugin} was built for bridge ABI {abi}; this notcho supports ABI {BRIDGE_ABI}"
-            ),
-            Self::Abi { plugin, abi: None } => write!(
-                f,
-                "{plugin} has no build section: package it with `notcho build`"
-            ),
-            Self::Copy { plugin, reason } => write!(
-                f,
-                "{plugin} couldn't be copied ({reason}); nothing was changed"
-            ),
-            Self::Installed { plugin, reason } => write!(
-                f,
-                "{plugin} is installed, but its version couldn't be read ({reason}); uninstall it first"
-            ),
-            Self::UnknownRequest(id) => {
-                write!(f, "no install is waiting for permission request {}", id.0)
+            } => plugin(Message::new("install-abi"), id)
+                .arg("abi", u64::from(*abi))
+                .arg("supported", u64::from(BRIDGE_ABI)),
+            Self::Abi {
+                plugin: id,
+                abi: None,
+            } => plugin(Message::new("install-no-build"), id),
+            Self::Copy { plugin: id, reason } => {
+                plugin(Message::new("install-copy"), id).arg("error", reason.as_str())
             }
-            Self::Uninstalling(plugin) => write!(
-                f,
-                "{plugin} is being uninstalled; install it again once that has finished"
-            ),
+            Self::Installed { plugin: id, reason } => {
+                plugin(Message::new("install-version-unreadable"), id).arg("error", reason.as_str())
+            }
+            Self::UnknownRequest(id) => {
+                Message::new("install-unknown-request").arg("request", id.0)
+            }
+            Self::Uninstalling(id) => plugin(Message::new("install-uninstalling"), id),
         }
+    }
+}
+
+impl fmt::Display for InstallError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(&l10n::english(&self.message()))
     }
 }
 

@@ -95,7 +95,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let plugins = PluginsSettingsModel { [weak self] in self?.runCommand?($0) }
         let data = try dataDir()
         let core = try Core(
-            config: CoreConfig(dataDir: data, hostVersion: hostVersion, display: json(first)),
+            config: CoreConfig(
+                dataDir: data, hostVersion: hostVersion, display: json(first),
+                languages: Locale.preferredLanguages),
             presenter: PresenterPort(log: log, images: images) {
                 panels.present($0)
                 keyboard.present($0)

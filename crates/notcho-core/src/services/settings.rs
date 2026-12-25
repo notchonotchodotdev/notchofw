@@ -13,6 +13,7 @@ use serde_json::{Value, json};
 
 use crate::geometry::COMPACT_WIDTH;
 use crate::host::{HostNotice, Notifier, Severity};
+use crate::l10n::{self, Message};
 use crate::settings::{Settings, SettingsRepo};
 use crate::state::DisplayChoice;
 
@@ -336,17 +337,14 @@ impl SettingsService {
         let (mut document, read_only) = match repo.load() {
             Ok(loaded) => {
                 if let Some(warning) = &loaded.warning {
-                    notify(&*notifier, Severity::Warning, warning.to_string());
+                    notify(&*notifier, Severity::Warning, &warning.message());
                 }
                 let read_only = loaded.read_only();
                 (loaded.settings, read_only)
             }
             Err(e) => {
-                notify(
-                    &*notifier,
-                    Severity::Error,
-                    format!("settings not loaded: {e}"),
-                );
+                let message = Message::new("settings-not-loaded").arg("error", e.message());
+                notify(&*notifier, Severity::Error, &message);
                 (Settings::new(), true)
             }
         };
@@ -369,7 +367,9 @@ impl SettingsService {
                 Err(reason) => notify(
                     &*notifier,
                     Severity::Warning,
-                    format!("setting `{key}` is invalid ({reason}); using the default"),
+                    &Message::new("setting-invalid")
+                        .arg("key", key)
+                        .arg("error", reason),
                 ),
             }
         }
@@ -412,19 +412,16 @@ impl SettingsService {
             return;
         }
         if let Err(e) = self.repo.save(&self.document) {
-            notify(
-                &*self.notifier,
-                Severity::Error,
-                format!("settings not saved: {e}"),
-            );
+            let message = Message::new("settings-not-saved").arg("error", e.message());
+            notify(&*self.notifier, Severity::Error, &message);
         }
     }
 }
 
-fn notify(notifier: &dyn Notifier, severity: Severity, message: String) {
+fn notify(notifier: &dyn Notifier, severity: Severity, message: &Message) {
     notifier.notify(HostNotice {
         severity,
         plugin: None,
-        message,
+        message: l10n::render(message),
     });
 }

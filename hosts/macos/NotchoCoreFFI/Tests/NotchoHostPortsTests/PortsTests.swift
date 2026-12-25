@@ -414,7 +414,7 @@ private func display() -> String {
     do {
         let dir = FileManager.default.temporaryDirectory.appendingPathComponent("notcho ports \(UUID().uuidString)").path
         let core = try Core(
-            config: CoreConfig(dataDir: dir, hostVersion: "1.0.0", display: display()),
+            config: CoreConfig(dataDir: dir, hostVersion: "1.0.0", display: display(), languages: ["en"]),
             presenter: PresenterPort(log: FakeLog(), images: ImageStore()) { frames.append($0) },
             clipboard: ClipboardPort(core: link, pasteboard: system),
             urls: UrlOpenerPort(opener: system), prompter: PrompterPort(core: link, sheets: system, modals: ModalQueue { $0() }),

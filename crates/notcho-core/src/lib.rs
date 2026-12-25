@@ -11,6 +11,7 @@ pub mod ids;
 mod inbox;
 pub mod installer;
 pub mod kv;
+pub mod l10n;
 pub mod lifecycle;
 pub mod log;
 pub mod manager;

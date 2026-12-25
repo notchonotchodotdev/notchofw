@@ -36,7 +36,7 @@ private func core() throws -> Core {
     let display =
         #"{"id":"D","bounds":{"x":0,"y":0,"width":1512,"height":982},"scale":2,"notch":null,"menuBarHeight":37,"isBuiltin":true}"#
     return try Core(
-        config: CoreConfig(dataDir: folder().path, hostVersion: "1.0.0", display: display), presenter: quiet,
+        config: CoreConfig(dataDir: folder().path, hostVersion: "1.0.0", display: display, languages: ["en"]), presenter: quiet,
         clipboard: quiet, urls: quiet, prompter: quiet, notifier: quiet, logger: quiet, settings: quiet, plugins: quiet)
 }
 

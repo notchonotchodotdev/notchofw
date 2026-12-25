@@ -30,6 +30,7 @@ use notcho_core::driver::Driver;
 use notcho_core::host::{HostCall, HostNotice};
 use notcho_core::installer::{Code, parse_for_host};
 use notcho_core::kv::FileKvStore;
+use notcho_core::l10n::{self, Message};
 use notcho_core::log::{self, FileLogger, Logger, Record};
 use notcho_core::package::MAX_COMPRESSED;
 use notcho_core::scheduler::Scheduler;
@@ -125,6 +126,9 @@ pub struct CoreConfig {
     pub host_version: String,
     /// The display plugins are loaded with until the first `displaysChanged`, as protocol JSON.
     pub display: String,
+    /// The user's preferred languages, BCP 47 tags, the first preferred first: the core's notices
+    /// and `CoreError` messages are in the first it has, else English (ADR 0021).
+    pub languages: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
@@ -182,18 +186,29 @@ impl From<Rejected> for CoreError {
 
 /// The bytes of the package file at `path`. Only a regular file is opened, so a pipe or a
 /// device can't block the caller, and at most one byte more than a package may hold is read.
-fn read_package_file(path: &str) -> Result<Vec<u8>, String> {
-    let metadata = fs::metadata(path).map_err(|e| e.to_string())?;
+fn read_package_file(path: &str) -> Result<Vec<u8>, CoreError> {
+    let refused = |error: Message| CoreError::InvalidCommand {
+        message: l10n::render(
+            &Message::new("file-refused")
+                .arg("path", path)
+                .arg("error", error),
+        ),
+    };
+    let io = |e: std::io::Error| refused(Message::new("text").arg("text", e.to_string()));
+    let metadata = fs::metadata(path).map_err(io)?;
     if !metadata.is_file() {
-        return Err("not a file".to_owned());
+        return Err(refused(Message::new("file-not-a-file")));
     }
     if metadata.len() > MAX_COMPRESSED {
-        return Err(format!("larger than {} MB", MAX_COMPRESSED / 1024 / 1024));
+        let megabytes = MAX_COMPRESSED / 1024 / 1024;
+        return Err(refused(
+            Message::new("file-too-large").arg("megabytes", megabytes),
+        ));
     }
     let mut package = Vec::new();
     fs::File::open(path)
         .and_then(|file| file.take(MAX_COMPRESSED + 1).read_to_end(&mut package))
-        .map_err(|e| e.to_string())?;
+        .map_err(io)?;
     Ok(package)
 }
 
@@ -267,14 +282,12 @@ impl Core {
     /// permissions and the install completes with their `permissionDecision` (spec §12.1). The
     /// file is read here, on the caller's thread, so the actor never waits on the disk for it.
     pub fn install(&self, path: String) -> Result<(), CoreError> {
-        let package = read_package_file(&path).map_err(|message| CoreError::InvalidCommand {
-            message: format!("{path}: {message}"),
-        })?;
+        let package = read_package_file(&path)?;
         self.command(move |driver, timers| {
             let installed = driver.install(&mut Cursor::new(package), timers);
-            installed
-                .err()
-                .map_or_else(Vec::new, |e| failed(None, &format!("not installed: {e}")))
+            installed.err().map_or_else(Vec::new, |e| {
+                failed(None, Message::new("command-not-installed"), e.message())
+            })
         })
     }
 
@@ -284,9 +297,7 @@ impl Core {
     /// §15.6). A package the core can't install is logged. The file is read here, as `install`
     /// reads it.
     pub fn install_bundled(&self, path: String) -> Result<(), CoreError> {
-        let package = read_package_file(&path).map_err(|message| CoreError::InvalidCommand {
-            message: format!("{path}: {message}"),
-        })?;
+        let package = read_package_file(&path)?;
         let offered = Arc::clone(&self.3);
         self.command(move |driver, timers| {
             driver.install_bundled(&package, offered, timers);
@@ -297,9 +308,13 @@ impl Core {
     /// Uninstalls `plugin`: it stops, then its folder is deleted (spec §12.4).
     pub fn uninstall(&self, plugin: String) -> Result<(), CoreError> {
         self.command(move |driver, timers| {
-            driver
-                .uninstall(&plugin, timers)
-                .unwrap_or_else(|e| failed(Some(plugin.clone()), &format!("not uninstalled: {e}")))
+            driver.uninstall(&plugin, timers).unwrap_or_else(|e| {
+                failed(
+                    Some(plugin.clone()),
+                    Message::new("command-not-uninstalled"),
+                    e.message(),
+                )
+            })
         })
     }
 
@@ -310,15 +325,21 @@ impl Core {
             .into_iter()
             .map(|name| {
                 serde_json::from_value::<Permission>(name.clone().into()).map_err(|_| {
+                    let unknown =
+                        Message::new("permission-unknown").arg("name", format!("{name:?}"));
                     CoreError::InvalidCommand {
-                        message: format!("unknown permission {name:?}"),
+                        message: l10n::render(&unknown),
                     }
                 })
             })
             .collect::<Result<Vec<_>, _>>()?;
         self.command(move |driver, timers| {
             driver.grant(&plugin, granted, timers).unwrap_or_else(|e| {
-                failed(Some(plugin.clone()), &format!("grants not stored: {e}"))
+                failed(
+                    Some(plugin.clone()),
+                    Message::new("command-grants-not-stored"),
+                    e.message(),
+                )
             })
         })
     }
@@ -326,18 +347,26 @@ impl Core {
     /// Enables `plugin` and starts it, or re-enables it after crashes (spec §12.3, §15.6).
     pub fn enable(&self, plugin: String) -> Result<(), CoreError> {
         self.command(move |driver, timers| {
-            driver
-                .enable(&plugin, timers)
-                .unwrap_or_else(|e| failed(Some(plugin.clone()), &format!("not enabled: {e}")))
+            driver.enable(&plugin, timers).unwrap_or_else(|e| {
+                failed(
+                    Some(plugin.clone()),
+                    Message::new("command-not-enabled"),
+                    e.message(),
+                )
+            })
         })
     }
 
     /// Disables `plugin` and stops it.
     pub fn disable(&self, plugin: String) -> Result<(), CoreError> {
         self.command(move |driver, timers| {
-            driver
-                .disable(&plugin, timers)
-                .unwrap_or_else(|e| failed(Some(plugin.clone()), &format!("not disabled: {e}")))
+            driver.disable(&plugin, timers).unwrap_or_else(|e| {
+                failed(
+                    Some(plugin.clone()),
+                    Message::new("command-not-disabled"),
+                    e.message(),
+                )
+            })
         })
     }
 
@@ -345,8 +374,13 @@ impl Core {
     /// it is saved and applied at once, and the settings observer hears it if it changed anything.
     /// Reordering plugins sets `priorityOrder`.
     pub fn set_setting(&self, key: String, value: String) -> Result<(), CoreError> {
-        let invalid = |e: &dyn fmt::Display| CoreError::InvalidCommand {
-            message: format!("{key}: {e}"),
+        let invalid = |e: &dyn fmt::Display| {
+            let refused = Message::new("setting-refused")
+                .arg("key", key.as_str())
+                .arg("error", e.to_string());
+            CoreError::InvalidCommand {
+                message: l10n::render(&refused),
+            }
         };
         let value = serde_json::from_str(&value).map_err(|e| invalid(&e))?;
         let setting = Setting::parse(&key, &value).map_err(|e| invalid(&e))?;
@@ -380,9 +414,13 @@ impl Core {
     /// Stops a side-loaded plugin; an enabled install of its id starts again.
     pub fn unload(&self, plugin: String) -> Result<(), CoreError> {
         self.command(move |driver, timers| {
-            driver
-                .unload(&plugin, timers)
-                .unwrap_or_else(|e| failed(Some(plugin.clone()), &format!("not unloaded: {e}")))
+            driver.unload(&plugin, timers).unwrap_or_else(|e| {
+                failed(
+                    Some(plugin.clone()),
+                    Message::new("command-not-unloaded"),
+                    e.message(),
+                )
+            })
         })
     }
 
@@ -401,7 +439,7 @@ fn dev_code(
     host_version: &str,
 ) -> Result<Code, CoreError> {
     parse_for_host(&manifest, host_version).map_err(|e| CoreError::InvalidCommand {
-        message: format!("the manifest: {e}"),
+        message: l10n::render(&Message::new("manifest-refused").arg("error", e.message())),
     })?;
     Ok(Code {
         manifest,
@@ -410,12 +448,12 @@ fn dev_code(
     })
 }
 
-/// The error notice of a command that failed on the core.
-fn failed(plugin: Option<String>, message: &str) -> Vec<HostCall> {
+/// The error notice `message` of a command that failed on the core with `error`.
+fn failed(plugin: Option<String>, message: Message, error: Message) -> Vec<HostCall> {
     vec![HostCall::Notify(HostNotice {
         severity: notcho_core::host::Severity::Error,
         plugin,
-        message: message.to_owned(),
+        message: l10n::render(&message.arg("error", error)),
     })]
 }
 
@@ -426,16 +464,19 @@ fn checked(
     config: CoreConfig,
     clients: impl FnOnce() -> Clients,
 ) -> Result<(root::Setup, root::Network), CoreError> {
-    let invalid = |message: String| CoreError::InvalidConfig { message };
+    l10n::use_languages(&config.languages);
+    let invalid = |message: Message| CoreError::InvalidConfig {
+        message: l10n::render(&message),
+    };
     let data = PathBuf::from(config.data_dir);
     if !data.is_absolute() {
-        return Err(invalid(format!(
-            "the data folder must be absolute: {}",
-            data.display()
-        )));
+        let path = data.display().to_string();
+        return Err(invalid(
+            Message::new("config-data-not-absolute").arg("path", path),
+        ));
     }
-    let display =
-        serde_json::from_str(&config.display).map_err(|e| invalid(format!("the display: {e}")))?;
+    let display = serde_json::from_str(&config.display)
+        .map_err(|e| invalid(Message::new("config-display-invalid").arg("error", e.to_string())))?;
     let clients = clients().map_err(|e| CoreError::Network {
         message: e.to_string(),
     })?;
@@ -487,7 +528,7 @@ impl Core {
                 }
                 Err(e) => {
                     done(Err(e.to_string()));
-                    failed(None, &format!("not loaded: {e}"))
+                    failed(None, Message::new("command-not-loaded"), e.message())
                 }
             },
         )
@@ -529,6 +570,7 @@ mod tests {
             display: r#"{"id": "A", "bounds": {"x": 0, "y": 0, "width": 1, "height": 1},
                 "scale": 1, "menuBarHeight": 0, "isBuiltin": false}"#
                 .to_owned(),
+            languages: Vec::new(),
         };
         let failed = checked(config, || Err("no trust store".into()));
         assert_eq!(

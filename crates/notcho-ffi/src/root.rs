@@ -13,6 +13,7 @@ use notcho_core::driver::Driver;
 use notcho_core::host::{HostCall, HostNotice, Notifier as _, PermissionPrompter as _, Severity};
 use notcho_core::installer::{DirPluginFiles, Installer, MemoryPluginFiles};
 use notcho_core::kv::{FileKvStore, MemoryKvStore};
+use notcho_core::l10n::{self, Message};
 use notcho_core::lifecycle::Lifecycle;
 use notcho_core::log::Logger;
 use notcho_core::manager::{HostContext, InstalledPlugin, Manager};
@@ -116,10 +117,11 @@ fn driver(
         let mut permissions = Permissions::default();
         let registry = Registry::load(registry.clone(), &*files, &*logger, &mut permissions)
             .unwrap_or_else(|e| {
+                let message = Message::new("registry-unreadable").arg("error", e.message());
                 host.notify(HostNotice {
                     severity: Severity::Error,
                     plugin: None,
-                    message: format!("{e}; no plugin runs until it is fixed"),
+                    message: l10n::render(&message),
                 });
                 // shortcut: an unreadable registry runs with none in memory, so nothing on disk is
                 // overwritten; give the registry a read-only mode, as settings have, if users hit it.

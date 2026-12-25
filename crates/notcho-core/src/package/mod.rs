@@ -13,6 +13,8 @@ use std::io::Read;
 use notcho_protocol::manifest::WINDOWS_DEVICE_NAMES;
 use unicode_normalization::UnicodeNormalization;
 
+use crate::l10n::{self, Message};
+
 pub use memory::MemoryArchive;
 pub use zip::ZipArchive;
 
@@ -152,30 +154,40 @@ pub enum PackageError {
     NotUtf8(String),
 }
 
+impl PackageError {
+    /// Why the package was refused, for the user (ADR 0021).
+    #[must_use]
+    pub fn message(&self) -> Message {
+        let named = |message: Message, name: &str| message.arg("name", name);
+        match self {
+            Self::Malformed(reason) => {
+                Message::new("package-malformed").arg("error", reason.as_str())
+            }
+            Self::CompressedTooLarge => Message::new("package-compressed-too-large"),
+            Self::UncompressedTooLarge => Message::new("package-uncompressed-too-large"),
+            Self::TooManyEntries(count) => Message::new("package-too-many-entries")
+                .arg("count", *count as u64)
+                .arg("most", MAX_ENTRIES as u64),
+            Self::RatioTooHigh(name) => {
+                named(Message::new("package-ratio-too-high"), name).arg("ratio", MAX_RATIO)
+            }
+            Self::Encrypted(name) => named(Message::new("package-encrypted"), name),
+            Self::Symlink(name) => named(Message::new("package-symlink"), name),
+            Self::UnsafePath(name) => {
+                named(Message::new("package-unsafe-path"), &format!("{name:?}"))
+            }
+            Self::NestedArchive(name) => named(Message::new("package-nested-archive"), name),
+            Self::Duplicate(name) => named(Message::new("package-duplicate"), name),
+            Self::UnexpectedFile(name) => named(Message::new("package-unexpected-file"), name),
+            Self::Missing(name) => named(Message::new("package-missing"), name),
+            Self::NotUtf8(name) => named(Message::new("package-not-utf8"), name),
+        }
+    }
+}
+
 impl fmt::Display for PackageError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Malformed(reason) => write!(f, "not a valid package: {reason}"),
-            Self::CompressedTooLarge => write!(f, "the package is over 20 MB"),
-            Self::UncompressedTooLarge => write!(f, "the package unpacks to over 50 MB"),
-            Self::TooManyEntries(count) => write!(
-                f,
-                "the package has {count} entries, at most {MAX_ENTRIES} are allowed"
-            ),
-            Self::RatioTooHigh(name) => write!(f, "{name} compresses more than {MAX_RATIO}:1"),
-            Self::Encrypted(name) => write!(f, "{name} is encrypted"),
-            Self::Symlink(name) => write!(f, "{name} is a symlink"),
-            Self::UnsafePath(name) => write!(f, "{name:?} is not a safe relative path"),
-            Self::NestedArchive(name) => write!(f, "{name} is an archive"),
-            Self::Duplicate(name) => write!(f, "{name} is in the package twice"),
-            Self::UnexpectedFile(name) => write!(
-                f,
-                "{name} is not allowed: a package holds notcho.json, index.js, index.js.map and \
-                 assets/ images (PNG, JPEG, GIF, WebP)"
-            ),
-            Self::Missing(name) => write!(f, "the package has no {name}"),
-            Self::NotUtf8(name) => write!(f, "{name} is not UTF-8 text"),
-        }
+        f.write_str(&l10n::english(&self.message()))
     }
 }
 

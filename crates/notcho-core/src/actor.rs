@@ -34,6 +34,7 @@ use crate::host::{
     UrlOpener,
 };
 use crate::inbox::{Inbox, Message};
+use crate::l10n;
 use crate::lifecycle::PluginEvent;
 use crate::log::{Level, Logger, Record};
 use crate::resolution::{Resolution, System};
@@ -435,17 +436,14 @@ impl<L: Logic, F: FnMut() -> L> Supervisor<'_, L, F> {
         let text = panic_text(panic);
         let restart = self.crashes.len() <= MAX_RESTARTS;
         let message = if restart {
-            format!("the core crashed and restarted: {text}")
+            l10n::Message::new("core-crashed-restarted")
         } else {
-            format!(
-                "the core crashed {} times in a minute and stopped: {text}",
-                self.crashes.len()
-            )
+            l10n::Message::new("core-crashed-stopped").arg("count", self.crashes.len() as u64)
         };
         let notice = HostNotice {
             severity: Severity::Error,
             plugin: None,
-            message,
+            message: l10n::render(&message.arg("error", text)),
         };
         let notifier = &self.ports.notifier;
         // A host that panics while being told about a panic is ignored.

@@ -28,6 +28,7 @@ use crate::clock::Clock;
 use crate::host::{HostCall, HostNotice, Severity};
 use crate::installer::PluginFiles;
 use crate::kv::KvStore;
+use crate::l10n::{self, Message};
 use crate::log::{Level, Logger, Record};
 use crate::network::{
     Exchange, Fetcher, HttpError, HttpResponse, IMAGE_CACHE_BYTES, Image, ImageError, Images,
@@ -519,7 +520,8 @@ impl Lifecycle {
                     vec![notice(
                         Severity::Warning,
                         id,
-                        format!("{id} was interrupted: {text}"),
+                        Message::new("plugin-interrupted"),
+                        text,
                     )]
                 })
             }
@@ -531,7 +533,12 @@ impl Lifecycle {
                 let plugin = self.plugins.get_mut(id).expect("a live plugin is started");
                 let text = plugin.errors.notice(now, &error.to_string());
                 text.map_or_else(Vec::new, |text| {
-                    vec![notice(Severity::Error, id, format!("{id} failed: {text}"))]
+                    vec![notice(
+                        Severity::Error,
+                        id,
+                        Message::new("plugin-failed"),
+                        text,
+                    )]
                 })
             }
         }
@@ -584,28 +591,25 @@ impl Lifecycle {
             // The developer reloads a fixed build; restarting the broken one would only repeat it.
             _ if developing => {
                 self.plugins.remove(id);
-                (
-                    format!("{id} crashed: {error}; reload it to run it again"),
-                    false,
-                )
+                (Message::new("plugin-crashed-dev"), false)
             }
             Some(delay) => {
                 plugin.restart = Some(timers.set_timeout(delay));
                 let secs = delay.as_secs();
-                (
-                    format!("{id} crashed: {error}; it restarts in {secs} s"),
-                    false,
-                )
+                let message = Message::new("plugin-crashed-restarting").arg("seconds", secs);
+                (message, false)
             }
             None => {
                 self.plugins.remove(id);
-                let message =
-                    format!("{id} crashed 3 times in 5 minutes and was disabled: {error}");
-                (message, true)
+                (Message::new("plugin-crashed-disabled"), true)
             }
         };
         effects.extend([
-            notice(Severity::Error, id, message),
+            plugin_notice(
+                Severity::Error,
+                id,
+                message.arg("plugin", id).arg("error", error),
+            ),
             Effect::Crashed {
                 plugin: id.to_owned(),
                 error: error.to_owned(),
@@ -622,9 +626,9 @@ impl Lifecycle {
             return effects;
         }
         self.plugins.remove(id);
-        let message = format!("{id} was suspended: it ran over its CPU time 3 times in a minute");
+        let message = Message::new("plugin-suspended").arg("plugin", id);
         effects.extend([
-            notice(Severity::Warning, id, message),
+            plugin_notice(Severity::Warning, id, message),
             Effect::Suspended(id.to_owned()),
         ]);
         effects
@@ -674,8 +678,12 @@ impl Lifecycle {
                     .expect("only a started plugin renders");
                 let text = plugin.errors.notice(now, &error);
                 text.map_or_else(Vec::new, |text| {
-                    let message = format!("{id} rendered a frame that was refused: {text}");
-                    vec![notice(Severity::Error, id, message)]
+                    vec![notice(
+                        Severity::Error,
+                        id,
+                        Message::new("plugin-frame-refused"),
+                        text,
+                    )]
                 })
             }
         }
@@ -799,7 +807,7 @@ struct Errors {
 impl Errors {
     /// The text to tell the user of an error at `now`, cut as the sandbox's console cuts lines;
     /// `None` while the last notice is under [`NOTICE_INTERVAL`] old.
-    fn notice(&mut self, now: Duration, error: &str) -> Option<String> {
+    fn notice(&mut self, now: Duration, error: &str) -> Option<Message> {
         if self
             .last
             .is_some_and(|last| now.saturating_sub(last) < NOTICE_INTERVAL)
@@ -808,19 +816,28 @@ impl Errors {
             return None;
         }
         self.last = Some(now);
-        let mut text = cut(error).into_owned();
-        let held = std::mem::take(&mut self.held);
-        if held > 0 {
-            text += &format!(" (and {held} more errors since the last notice)");
-        }
-        Some(text)
+        let text = Message::new("text").arg("text", cut(error).into_owned());
+        let held = std::mem::take(&mut self.held) as u64;
+        Some(if held > 0 {
+            Message::new("plugin-errors-held")
+                .arg("error", text)
+                .arg("count", held)
+        } else {
+            text
+        })
     }
 }
 
-fn notice(severity: Severity, plugin: &str, message: String) -> Effect {
+/// The notice `message` about `plugin`, whose error is `error`.
+fn notice(severity: Severity, plugin: &str, message: Message, error: Message) -> Effect {
+    let message = message.arg("plugin", plugin).arg("error", error);
+    plugin_notice(severity, plugin, message)
+}
+
+fn plugin_notice(severity: Severity, plugin: &str, message: Message) -> Effect {
     Effect::Port(HostCall::Notify(HostNotice {
         severity,
         plugin: Some(plugin.to_owned()),
-        message,
+        message: l10n::render(&message),
     }))
 }

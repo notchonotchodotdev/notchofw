@@ -55,7 +55,7 @@ private func dataDir() -> String {
 }
 
 private func start(_ host: FakeHost, dataDir: String = dataDir(), display: String = display) throws -> Core {
-    let config = CoreConfig(dataDir: dataDir, hostVersion: "1.0.0", display: display)
+    let config = CoreConfig(dataDir: dataDir, hostVersion: "1.0.0", display: display, languages: ["en"])
     return try Core(
         config: config, presenter: host, clipboard: host, urls: host, prompter: host, notifier: host, logger: host, settings: host,
         plugins: host)
