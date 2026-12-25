@@ -59,6 +59,11 @@ pub struct LoadInfo {
     pub state: PublicState,
     /// The plugin's display, for `useDisplay`; the core then calls the bundle's `onDisplayChange`.
     pub display: DisplayInfo,
+    /// The keyed stores' values its last copy's `onUnload` answered, when a hot reload starts it
+    /// (§11.4, §16); absent on any other load.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional, type = "Record<string, unknown>")]
+    pub stores: Option<Map<String, Value>>,
 }
 
 /// The plugin's whole store, loaded before `onLoad` (spec §11.5).

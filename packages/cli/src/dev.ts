@@ -297,16 +297,40 @@ class Session {
   private async build(plugin: Plugin) {
     plugin.building = true;
     // A fixture's build speaks only when it fails: the fixtures are summed up once they load.
+    const quiet = plugin.out !== undefined;
+    const held: string[] = [];
     const said: string[] = [];
-    const ports = plugin.out === undefined ? this.ports : { ...this.ports, out: (line: string) => void said.push(line) };
+    const ports = {
+      ...this.ports,
+      out: (line: string) => {
+        said.push(line);
+        if (quiet) held.push(line);
+        else this.ports.out(line);
+      },
+      err: (line: string) => {
+        said.push(line);
+        this.ports.err(line);
+      },
+    };
     const running = build(plugin.project, ports, plugin.out).then((code) => {
-      if (code !== EXIT.ok) for (const line of said) this.ports.out(line);
-      plugin.payload = code === EXIT.ok ? this.payload(plugin) : undefined;
+      const built = code === EXIT.ok;
+      if (!built) for (const line of held) this.ports.out(line);
+      // A save's failed build shows over the simulator; the first builds finish before it is up.
+      if (!built && this.address) this.buildFailed(plugin, said);
+      plugin.payload = built ? this.payload(plugin) : undefined;
       plugin.building = false;
     });
     this.builds.add(running);
     await running;
     this.builds.delete(running);
+  }
+
+  /** Shows a failed build's output in the simulator's error overlay, as an error about the plugin when it has an id (§16). */
+  private buildFailed(plugin: Plugin, said: string[]) {
+    const id = idOf(this.ports.readText(inProject(plugin.project, MANIFEST)));
+    const message = [`${id ?? plugin.project} didn't build; its last build keeps running`, ...said].join("\n");
+    // Without an id, `plugin` is left out of the JSON.
+    this.host.send(JSON.stringify({ v: 1, type: "host.notice", payload: { severity: "error", plugin: id, message } }));
   }
 
   /** Ctrl-C: stop watching, then let the dev host finish. */

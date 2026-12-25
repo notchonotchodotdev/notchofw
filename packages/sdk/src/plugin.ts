@@ -19,6 +19,7 @@ import type {
 import { BRIDGE_ABI } from "./protocol.ts";
 import { Root } from "./reconciler.ts";
 import { batch, type Defer } from "./scheduler.ts";
+import { keptStores, restoreStores } from "./stores.ts";
 
 /**
  * This SDK's version, as `PluginContext.sdkVersion` reports it. A literal, not an import of package.json, which every
@@ -84,8 +85,11 @@ export interface Plugin {
    * or `onLoad` throws or times out.
    */
   onLoad(host: Host): Promise<void>;
-  /** Unmounts every slot, then runs `onUnload`. Rejects if it throws or times out. */
-  onUnload(): Promise<void>;
+  /**
+   * Unmounts every slot, then runs `onUnload`; resolves with the keyed stores' values as they were before it, which a
+   * hot reload hands the next copy (§16). Rejects if it throws or times out.
+   */
+  onUnload(): Promise<Record<string, unknown>>;
   onExpand(): void;
   onCollapse(): void;
   /** `slot` became visible: mounts it if it isn't, and sends its tree, which the core dropped while it was hidden (§9.5). */
@@ -154,6 +158,7 @@ export function createPlugin(definition: PluginDefinition, timers: Timers): Plug
   return {
     async onLoad(host) {
       bindHost(host);
+      if (host.stores !== undefined) restoreStores(host.stores);
       // The core refuses only what these checks rule out, or every notch call when it has no notch (the test host).
       const { compactSize, expandedSize, appearance } = definition;
       if (compactSize !== undefined) notch.setCompactSize(compactSize).catch(ignore);
@@ -178,7 +183,9 @@ export function createPlugin(definition: PluginDefinition, timers: Timers): Plug
     async onUnload() {
       loaded = false;
       for (const root of roots.values()) root.unmount();
+      const kept = keptStores();
       await within(UNLOAD_TIMEOUT_MS, "onUnload", () => definition.onUnload?.());
+      return kept;
     },
     onExpand: () => definition.onExpand?.(),
     onCollapse: () => definition.onCollapse?.(),

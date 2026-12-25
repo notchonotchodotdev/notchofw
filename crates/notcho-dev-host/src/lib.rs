@@ -2,7 +2,8 @@
 //! simulator's devserver. The CLI sends `dev.load` envelopes (§14.2), one per line on stdin, each
 //! side-loading a plugin with every permission its manifest declares granted (the simulator may
 //! auto-grant, §13.4), or hot-reloading it when its id is loaded already. Each is answered on
-//! stdout with a `dev.load` of the same id, or an `error` naming it. Logs go to stderr, and those about a plugin to the tab too.
+//! stdout with a `dev.load` of the same id, or an `error` naming it. A `host.notice` line (a save's
+//! failed build) goes to the tab unanswered. Logs go to stderr, and those about a plugin to the tab too.
 
 mod tab_log;
 
@@ -18,7 +19,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use notcho_core::actor::{Core, Input, Logic, Mailbox, Ports};
 use notcho_core::clock::{Clock, SystemClock};
 use notcho_core::driver::Driver;
-use notcho_core::host::HostCall;
+use notcho_core::host::{HostCall, HostNotice, Notifier};
 use notcho_core::installer::{Installer, MemoryPluginFiles, parse_for_host};
 use notcho_core::kv::MemoryKvStore;
 use notcho_core::lifecycle::Lifecycle;
@@ -212,7 +213,8 @@ impl DevHost {
         let mut code = ExitCode::SUCCESS;
         for line in input.lines().map_while(Result::ok) {
             match read(&line) {
-                Ok(Some(load)) => {
+                Ok(Some(Line::Notice(notice))) => self.server.link().notify(notice),
+                Ok(Some(Line::Load(load))) => {
                     let answers = Arc::clone(&self.answers);
                     let queued = self.core.run(move |dev, timers| {
                         let calls = dev.loaded(load, &*answers, timers);
@@ -419,8 +421,15 @@ fn side_load(
     Ok(calls)
 }
 
-/// One input line: a load, nothing (a blank line), or the `error` to answer it with.
-fn read(line: &str) -> Result<Option<Load>, String> {
+/// What the CLI sends.
+enum Line {
+    Load(Load),
+    /// For the tab, as the core's notices are.
+    Notice(HostNotice),
+}
+
+/// One input line: a load or a notice, nothing (a blank line), or the `error` to answer it with.
+fn read(line: &str) -> Result<Option<Line>, String> {
     let line = line.trim_end_matches('\r');
     if line.is_empty() {
         return Ok(None);
@@ -429,6 +438,11 @@ fn read(line: &str) -> Result<Option<Load>, String> {
         |error: &WireError, id: Option<String>| envelope("error", None, &json!(error.payload(id)));
     let envelope = match Envelope::parse(line) {
         Ok(Incoming::Message(envelope)) if envelope.kind == MessageType::DevLoad => envelope,
+        Ok(Incoming::Message(envelope)) if envelope.kind == MessageType::HostNotice => {
+            return serde_json::from_value(envelope.payload)
+                .map(|notice| Some(Line::Notice(notice)))
+                .map_err(|e| refused(&WireError::InvalidPayload(e.to_string()), envelope.id));
+        }
         // Only a request (not `cancel`) waits for an answer; the rest are ignored (§14.2).
         Ok(Incoming::Message(Envelope { kind, id, .. })) => {
             return unserved(&kind, id.as_deref())
@@ -440,7 +454,7 @@ fn read(line: &str) -> Result<Option<Load>, String> {
     // `dev.load` needs an id, so `Envelope::parse` has checked there is one.
     let id = envelope.id.unwrap_or_default();
     match dev_load(envelope.payload) {
-        Ok(dev) => Ok(Some(Load { id, dev })),
+        Ok(dev) => Ok(Some(Line::Load(Load { id, dev }))),
         Err(why) => Err(refused(&WireError::InvalidPayload(why), Some(id))),
     }
 }

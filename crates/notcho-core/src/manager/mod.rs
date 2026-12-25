@@ -676,6 +676,7 @@ impl Manager {
             granted: Vec::new(),
             state: context.state,
             display: context.display.clone(),
+            stores: None,
         };
         let load = Load {
             plugin: plugin.to_owned(),

@@ -19,7 +19,7 @@ use notcho_protocol::geometry::DisplayInfo;
 use notcho_protocol::permission::Permission;
 use notcho_protocol::state::PublicState;
 use notcho_protocol::tree::{Mode, Node, Slot};
-use serde_json::{Value as Json, json};
+use serde_json::{Map, Value as Json, json};
 
 pub use crate::installer::UNLOAD_TIMEOUT;
 pub use crashes::{BACKOFF, CRASH_WINDOW, Crashes};
@@ -182,6 +182,8 @@ pub struct Lifecycle {
     generations: Arc<AtomicU32>,
     plugins: BTreeMap<String, Plugin>,
     live: BTreeMap<String, Live>,
+    /// The keyed stores' values each plugin's last `onUnload` answered, for its next load.
+    kept: BTreeMap<String, Map<String, Json>>,
 }
 
 impl Lifecycle {
@@ -202,6 +204,7 @@ impl Lifecycle {
             generations: Arc::default(),
             plugins: BTreeMap::new(),
             live: BTreeMap::new(),
+            kept: BTreeMap::new(),
         }
     }
 
@@ -417,6 +420,9 @@ impl Lifecycle {
                 info.generation = live.generation;
                 info.storage = live.storage.as_ref().map(Storage::snapshot);
                 info.granted = usable(&plugin.start, permissions);
+                // Only a hot reload carries them over: an installed copy starts from its initial values.
+                let kept = self.kept.remove(id);
+                info.stores = kept.filter(|_| plugin.start.mode == Mode::Dev);
                 live.granted.clone_from(&info.granted);
                 let answered = answered(&self.post, id, live.generation, Job::OnLoad);
                 live.sandbox.on_load(&info, answered);
@@ -433,7 +439,12 @@ impl Lifecycle {
                 self.tell_grants(id, permissions);
                 Vec::new()
             }
-            Sent::Answered(Job::OnUnload, _) => self.finish_stop(id, timers),
+            Sent::Answered(Job::OnUnload, outcome) => {
+                if let Ok(Json::Object(stores)) = outcome {
+                    self.kept.insert(id.to_owned(), stores);
+                }
+                self.finish_stop(id, timers)
+            }
             // `Fetched` and `Decoded` were handled before the plugin was looked up.
             Sent::Answered(Job::Dispatch | Job::Hook, Ok(_))
             | Sent::Fetched(..)

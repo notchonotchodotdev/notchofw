@@ -221,6 +221,45 @@ describe("onUnload", () => {
   });
 });
 
+describe("hot reload keeps keyed stores (§16)", () => {
+  it("answers onUnload with each keyed store's value, read before onUnload runs, and none of the unkeyed ones", async () => {
+    const count = store(1, { key: "reload.count" });
+    const unkeyed = store("left");
+    const plugin = createPlugin({ expanded: () => null, onUnload: () => count.set(99) }, fakeTimers().timers);
+    await plugin.onLoad(fakeHost());
+    count.set(7);
+    unkeyed.set("changed");
+    const kept = await plugin.onUnload();
+    expect(kept).toMatchObject({ "reload.count": 7 });
+    expect(Object.values(kept)).not.toContain("changed");
+  });
+
+  it("leaves out a value JSON can't hold, so the next copy starts that store from its initial value", async () => {
+    store(10n, { key: "reload.bigint" });
+    store(undefined, { key: "reload.undefined" });
+    store({ when: "now" }, { key: "reload.object" });
+    const kept = await createPlugin({ expanded: () => null }, fakeTimers().timers).onUnload();
+    expect(kept).not.toHaveProperty("reload.bigint");
+    expect(kept).not.toHaveProperty("reload.undefined");
+    expect(kept["reload.object"]).toEqual({ when: "now" });
+  });
+
+  it("gives each keyed store the value the last copy had before onLoad and the first frame, ignoring unknown keys", async () => {
+    const level = store(1, { key: "reload.level" });
+    const name = store("initial", { key: "reload.name" });
+    const seen: number[] = [];
+    const host = Object.assign(fakeHost(), { stores: { "reload.level": 5, "reload.gone": true } });
+    const plugin = createPlugin(
+      { expanded: () => <Text value={String(useStore(level))} />, onLoad: () => void seen.push(level.get()) },
+      fakeTimers().timers,
+    );
+    await plugin.onLoad(host);
+    expect(seen).toEqual([5]);
+    expect(host.frames[0]?.slots.expanded).toMatchObject({ props: { value: "5" } });
+    expect(name.get()).toBe("initial");
+  });
+});
+
 describe("mount and unmount", () => {
   const counted = (calls: string[]) => () => {
     useEffect(() => {

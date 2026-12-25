@@ -520,6 +520,65 @@ describe("notcho dev (spec §16, §18)", () => {
     expect(await stop(fake, running, child)).toBe(EXIT.ok);
   });
 
+  it("shows a save's build errors over the simulator, as an error about the plugin, while its last build keeps running", async () => {
+    let broken = false;
+    const fake = setup({ tsc: () => (broken ? 2 : 0) });
+    const running = start(fake, [focus]);
+    const child = await host(fake);
+    ready(child);
+    await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(1));
+
+    broken = true;
+    const said = fake.out.length;
+    fake.watchers.get(focus)?.("src/index.tsx");
+    fake.tick();
+    const notices = () => child.messages().filter((m) => m.type === "host.notice");
+    await vi.waitFor(() => expect(notices()).toHaveLength(1));
+    const { payload } = notices()[0] as { payload: Record<string, unknown> };
+    expect(payload).toMatchObject({ severity: "error", plugin: "com.example.focus" });
+    const [first, ...rest] = String(payload.message).split("\n");
+    expect(first).toBe("com.example.focus didn't build; its last build keeps running");
+    expect(rest).toContain(`src/index.tsx:1:1: error: TS1: broken in ${focus}`);
+    // Printed once, and the same lines the notice carries.
+    const printed = [`src/index.tsx:1:1: error: TS1: broken in ${focus}`, "notcho build: 1 error, 0 warnings"];
+    expect(fake.out.slice(said)).toEqual(printed);
+    expect(rest).toEqual(printed);
+    expect(loadsOf(child)).toHaveLength(1);
+    expect(await stop(fake, running, child)).toBe(EXIT.ok);
+  });
+
+  it("shows a failed build without a plugin id as a notice of its own", async () => {
+    const fake = setup({ tsc: () => 2 });
+    fake.files.set(join(focus, "notcho.json"), "{");
+    const running = start(fake, [focus]);
+    const child = await host(fake);
+    ready(child);
+    fake.watchers.get(focus)?.("src/index.tsx");
+    fake.tick();
+    const notices = () => child.messages().filter((m) => m.type === "host.notice");
+    await vi.waitFor(() => expect(notices()).toHaveLength(1));
+    const { payload } = notices()[0] as { payload: Record<string, unknown> };
+    expect(payload).not.toHaveProperty("plugin");
+    expect(String(payload.message).split("\n")[0]).toBe(`${focus} didn't build; its last build keeps running`);
+    expect(await stop(fake, running, child)).toBe(EXIT.ok);
+  });
+
+  it("shows nothing for the builds before the simulator is up, and a save's bundler errors with the rest", async () => {
+    const fake = setup({ readOnly: join(focus, "dist") });
+    const running = start(fake, [focus]);
+    const child = await host(fake);
+    ready(child);
+    const notices = () => child.messages().filter((m) => m.type === "host.notice");
+    expect(fake.err).toContain("notcho build: bun build failed");
+    expect(notices()).toEqual([]);
+    fake.watchers.get(focus)?.("src/index.tsx");
+    fake.tick();
+    await vi.waitFor(() => expect(notices()).toHaveLength(1));
+    const lines = String((notices()[0] as { payload: Record<string, unknown> }).payload.message).split("\n");
+    expect(lines.slice(1)).toEqual([`EACCES: permission denied, mkdir '${join(focus, "dist")}'`, "notcho build: bun build failed"]);
+    expect(await stop(fake, running, child)).toBe(EXIT.ok);
+  });
+
   it("reports a load the core refused, and ignores lines it doesn't know", async () => {
     const fake = setup();
     const running = start(fake, [focus]);

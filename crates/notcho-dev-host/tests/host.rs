@@ -705,3 +705,63 @@ fn assets_that_are_not_base64_or_a_package_cant_hold_are_refused() {
     assert!(why.contains("assets/notes.txt"), "{why}");
     assert!(loads(&engine).is_empty());
 }
+
+#[test]
+fn a_notice_line_reaches_the_tab_unanswered_and_a_malformed_one_is_refused() {
+    let Started { host, answers, .. } = start();
+    let mut tab = tab(&host);
+    let (reader, mut writer) = io::pipe().unwrap();
+    let serving = thread::spawn(move || host.serve(BufReader::new(reader)));
+    let payload = json!({ "severity": "error", "plugin": PLUGIN, "message": "didn't build\nsrc/index.tsx:1:1: error" });
+    let notice = json!({ "v": 1, "type": "host.notice", "payload": payload });
+    let bad = json!({ "v": 1, "type": "host.notice", "payload": { "severity": "loud" } });
+    writer
+        .write_all(format!("{bad}\n{notice}\n").as_bytes())
+        .unwrap();
+    let heard = loop {
+        let message = next(&mut tab);
+        if message["type"] == "host.notice" {
+            break message["payload"].clone();
+        }
+    };
+    assert_eq!(heard, payload);
+    drop(writer);
+    assert_eq!(serving.join().unwrap(), ExitCode::SUCCESS);
+    let answers = answers.lock().unwrap();
+    let [refused] = answers.as_slice() else {
+        panic!("only the malformed notice is answered: {answers:?}");
+    };
+    assert_eq!(refused["payload"]["code"], "invalid-payload");
+}
+
+#[test]
+fn a_reload_whose_manifest_declares_more_grants_it_to_the_new_copy() {
+    let Started { host, engine, .. } = start();
+    let (reader, mut writer) = io::pipe().unwrap();
+    let serving = thread::spawn(move || host.serve(BufReader::new(reader)));
+    let granted = |count: usize| {
+        wait_until("onLoad", || {
+            let infos: Vec<_> = engine
+                .jobs()
+                .into_iter()
+                .filter_map(|job| match job {
+                    FakeJob::Call(method, args) if method == "onLoad" => {
+                        Some(args[0]["granted"].clone())
+                    }
+                    _ => None,
+                })
+                .collect();
+            (infos.len() == count).then_some(infos)
+        })
+    };
+    writer
+        .write_all(load("1", &manifest(json!([]))).as_bytes())
+        .unwrap();
+    granted(1);
+    writer
+        .write_all(load("2", &manifest(json!(["clipboard.write"]))).as_bytes())
+        .unwrap();
+    assert_eq!(granted(2), [json!([]), json!(["clipboard.write"])]);
+    drop(writer);
+    assert_eq!(serving.join().unwrap(), ExitCode::SUCCESS);
+}

@@ -9,21 +9,41 @@ export interface Store<T> {
   subscribe(listener: (value: T) => void): () => void;
 }
 
-/** Every key a store has taken, so two stores can't share one. */
-const keys = new Set<string>();
+/** Every keyed store, by its key, so two stores can't share one and hot reload can carry their values over. */
+const keyed = new Map<string, Store<unknown>>();
 
 /** A store holding `initial`. A `key` lets hot reload keep its value, so it must be unique. */
 export function store<T>(initial: T, options: { key?: string } = {}): Store<T> {
   const { key } = options;
-  if (key !== undefined) {
-    if (keys.has(key))
-      throw new Error(`Two stores have the key "${key}". Give each store its own key, so hot reload keeps the right value.`);
-    keys.add(key);
-  }
-  return createStore(
+  const made = createStore(
     () => initial,
     () => {},
   );
+  if (key !== undefined) {
+    if (keyed.has(key))
+      throw new Error(`Two stores have the key "${key}". Give each store its own key, so hot reload keeps the right value.`);
+    keyed.set(key, made as Store<unknown>);
+  }
+  return made;
+}
+
+/** The keyed stores' values, for the plugin's next copy after a hot reload; one JSON can't hold is left out (§16). */
+export function keptStores(): Record<string, unknown> {
+  const kept: Record<string, unknown> = {};
+  for (const [key, made] of keyed) {
+    try {
+      // `JSON.parse` of `undefined` throws too.
+      kept[key] = JSON.parse(JSON.stringify(made.get()) as string);
+    } catch {
+      // A BigInt, a cycle or undefined: that store starts again from its initial value.
+    }
+  }
+  return kept;
+}
+
+/** Gives each keyed store the value its last copy had; keys no store has any more are ignored. */
+export function restoreStores(values: Record<string, unknown>): void {
+  for (const [key, value] of Object.entries(values)) keyed.get(key)?.set(() => value);
 }
 
 /** A store whose value `load` reads on first use, and that hands each new value to `save` before taking it, so a throw leaves it unchanged. */

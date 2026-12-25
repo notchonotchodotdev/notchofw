@@ -1552,6 +1552,48 @@ fn a_reload_stops_the_old_build_and_starts_the_new_one_with_the_next_generation(
     assert_eq!(rig.generations(), [1, 2], "handler ids never repeat");
 }
 
+/// The fake's outcomes for a side-load whose `onUnload` answers `kept`: load, `onLoad`, then it.
+fn unloads_with(kept: Json) -> Vec<Result<Json, JobError>> {
+    vec![Ok(Json::Null), Ok(Json::Null), Ok(kept)]
+}
+
+#[test]
+fn a_reload_hands_the_new_build_the_keyed_store_values_the_old_one_unloaded_with() {
+    let mut rig = rig(&[], unloads_with(json!({ "count": 3 })));
+    rig.side_load(dev_code(DEV, "a", &[])).unwrap();
+    rig.reload(dev_code(DEV, "b", &[])).unwrap();
+    let stores: Vec<_> = rig.on_loads().into_iter().map(|info| info.stores).collect();
+    let kept = json!({ "count": 3 }).as_object().cloned();
+    assert_eq!(stores, [None, kept], "a first load has none");
+    rig.reload(dev_code(DEV, "c", &[])).unwrap();
+    assert_eq!(
+        rig.on_loads()[2].stores,
+        None,
+        "each reload hands over only what the last unload answered"
+    );
+}
+
+#[test]
+fn an_unload_that_answers_no_object_hands_over_no_store_values() {
+    let mut rig = rig(&[], unloads_with(json!(null)));
+    rig.side_load(dev_code(DEV, "a", &[])).unwrap();
+    rig.reload(dev_code(DEV, "b", &[])).unwrap();
+    assert_eq!(rig.on_loads()[1].stores, None);
+}
+
+#[test]
+fn an_installed_copy_that_starts_after_an_unload_gets_no_store_values() {
+    // The installed copy loads and unloads, the side-load loads, then unloads with a value.
+    let mut outcomes = vec![Ok(Json::Null); 5];
+    outcomes.push(Ok(json!({ "count": 1 })));
+    let mut rig = rig(&[(DEV, &[], true)], outcomes);
+    rig.launch();
+    rig.side_load(dev_code(DEV, "a", &[])).unwrap();
+    rig.unload(DEV).unwrap();
+    assert!(rig.running(DEV), "the installed copy runs again");
+    assert!(rig.on_loads().iter().all(|info| info.stores.is_none()));
+}
+
 #[test]
 fn reloading_or_unloading_what_was_not_side_loaded_is_refused() {
     let mut rig = rig(&[(ID, &[], true)], []);

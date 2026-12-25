@@ -597,7 +597,12 @@ state: PublicState,
 /**
  * The plugin's display, for `useDisplay`; the core then calls the bundle's `onDisplayChange`.
  */
-display: DisplayInfo, };
+display: DisplayInfo, 
+/**
+ * The keyed stores' values its last copy's `onUnload` answered, when a hot reload starts it
+ * (§11.4, §16); absent on any other load.
+ */
+stores?: Record<string, unknown>, };
 
 export type StorageSnapshot = { values: Record<string, unknown>, 
 /**
