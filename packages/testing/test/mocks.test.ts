@@ -51,6 +51,17 @@ describe("mocks", () => {
     ]);
   });
 
+  it("reads the clipboard it was rendered with, until a plugin copies", async () => {
+    const r = await render(project, { clipboard: "old text" }, fakePorts(files, new FakeProcess()).ports);
+    expect(r.clipboard).toBe("old text");
+    const copied = new FakeProcess((message, h) => {
+      // As if the plugin copied while it loaded, after the seed.
+      if (message.type === "dev.load") h.write({ v: 1, type: "test.clipboard", payload: { text: "from the plugin" } });
+      answerAll(message, h);
+    });
+    expect((await render(project, { clipboard: "old text" }, fakePorts(files, copied).ports)).clipboard).toBe("from the plugin");
+  });
+
   it("mocks fetch and sets the clipboard later, and sees what plugins copy", async () => {
     const host = new FakeProcess((message, h) => {
       // As if a plugin copied something while the clipboard was set.

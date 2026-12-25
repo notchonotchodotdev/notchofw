@@ -142,7 +142,7 @@ A render a timer sets off arrives in a 0 ms timer, which the sandbox clamps to 4
 | `settings`    | The user's settings, as in notcho's settings file.                                                                                                       |
 | `display`     | The display; by default a 14-inch MacBook Pro.                                                                                                           |
 
-During a test, `mockFetch(mock)` adds a response and `setClipboard(text)` replaces the clipboard. `rendered.clipboard` reads what a plugin last copied.
+During a test, `mockFetch(mock)` adds a response and `setClipboard(text)` replaces the clipboard. `rendered.clipboard` reads the clipboard's text: what the test put there (with the `clipboard` option or `setClipboard`), or what a plugin last copied.
 
 From `examples/focus`, a session stored while running resumes on load:
 

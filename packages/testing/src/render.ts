@@ -156,7 +156,10 @@ export async function render(plugin: string | string[], options: RenderOptions =
     if (options.display) await connection.request("test.setDisplays", { displays: [options.display] });
     if (options.settings) await connection.request("test.setSettings", options.settings);
     for (const mock of options.fetch ?? []) await connection.request("test.mockFetch", fetchMock(mock));
-    if (options.clipboard !== undefined) await connection.request("test.setClipboard", { text: options.clipboard });
+    if (options.clipboard !== undefined) {
+      connection.clipboard = options.clipboard;
+      await connection.request("test.setClipboard", { text: options.clipboard });
+    }
     for (const { manifest, bundle } of built) {
       const values = options.storage?.[manifest.id];
       if (values) await connection.request("test.setStorage", { plugin: manifest.id, values });
