@@ -54,7 +54,7 @@ export default definePlugin({
 
 ## Walk through `src/index.test.tsx`
 
-`render(plugin)` builds the plugin, loads it into the test host and returns what it drew. `expand()` opens the notch, `press()` presses a button, and both wait until the plugin has re-rendered. `getByText` finds a `Text` or a `Button` by its text; `getTree(slot)` returns a slot's whole tree, which is how the test checks the `DateText`s, since the host formats their text. Every test ends by checking `rendered.errors` is empty and unmounting.
+`render(plugin)` builds the plugin, loads it into the test host and returns what it drew. `expand()` opens the notch, `press()` presses a button, and both wait until the plugin has re-rendered. `getByText` finds a `Text` or a `Button` by its text; `getTree(slot)` returns a slot's whole tree, which is how the test checks the `DateText`s, since the host formats their text. `rendered.visible.compact` names the plugin that owns the compact slots, so the test checks that pinning the clock makes it hello-notch, and unpinning leaves nobody. Every test ends by checking `rendered.errors` is empty and unmounting.
 
 ## The manifest
 

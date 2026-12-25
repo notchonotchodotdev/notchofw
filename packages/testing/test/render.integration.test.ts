@@ -127,6 +127,30 @@ it("sends input to the notch's display, wherever it is in the list", async () =>
   await rendered.unmount();
 });
 
+it("tells who owns the compact slots: a pinned plugin, unless a persistent one comes first", async () => {
+  const hello = join(repo, "examples", "hello-notch");
+  const ids = { greeter: "dev.example.greeter", hello: "dev.notcho.examples.hello-notch" };
+  const pin = async (rendered: Awaited<ReturnType<typeof render>>, label: string) => {
+    await rendered.expand();
+    await rendered.press(rendered.getByText(label));
+    await rendered.collapse();
+    await rendered.advanceTime(1000);
+  };
+  // A widget pinned outranks the ambient greeter, which is always active.
+  const rendered = await render([fixture("greeter"), hello]);
+  expect(rendered.visible).toEqual({ compact: ids.greeter, page: null });
+  await pin(rendered, "Pin the clock");
+  expect(rendered.visible.compact).toBe(ids.hello);
+  await pin(rendered, "Unpin the clock");
+  expect(rendered.visible.compact).toBe(ids.greeter);
+  await rendered.unmount();
+  // The user's order puts the greeter first, so pinning changes nothing.
+  const ordered = await render([fixture("greeter"), hello], { settings: { priorityOrder: [ids.greeter] } });
+  await pin(ordered, "Pin the clock");
+  expect(ordered.visible.compact).toBe(ids.greeter);
+  await ordered.unmount();
+});
+
 it("seeds the store and the clipboard, and sees what the plugin copies", async () => {
   const rendered = await render(fixture("notes"), { storage: { "dev.example.notes": { count: 40 } }, clipboard: "2" });
   await rendered.expand();

@@ -14,6 +14,7 @@ import type {
   RenderFrame,
   Slot,
   UiValue,
+  VisiblePlugins,
 } from "./protocol.ts";
 import { accessibilityWarnings, byLabel, byText, type Element, latest, single, uiEvent } from "./queries.ts";
 
@@ -67,6 +68,8 @@ export interface Rendered {
   alerts: Alert[];
   /** The notch's state, from the last state frame: `idle` until the first. */
   readonly state: NotchState["type"];
+  /** Whose compact slots and page the notch shows (spec §9.5), from the last state frame: nobody's until the first. */
+  readonly visible: VisiblePlugins;
   /** Each control in the current trees that VoiceOver has no name for (§19), with its path and plugin. */
   readonly accessibilityWarnings: string[];
   /** A slot's current tree; `plugin` defaults to the first plugin given. */
@@ -195,6 +198,9 @@ export async function render(plugin: string | string[], options: RenderOptions =
     alerts: connection.alerts,
     get state() {
       return state();
+    },
+    get visible() {
+      return visible();
     },
     get accessibilityWarnings() {
       return accessibilityWarnings(views());

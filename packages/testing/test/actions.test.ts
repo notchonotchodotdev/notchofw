@@ -167,6 +167,18 @@ describe("whose trees the notch shows", () => {
     expect(events(h)).toEqual([{ type: "uiEvent", value: { revision: 1, handler: "dev.example.one.p", value: null } }]);
   });
 
+  it("tells whose compact slots and page the notch shows: the last state frame's, nobody's before one", async () => {
+    const none = await render(project, {}, fakePorts(files, showing(undefined, { compact: null, page: null })).ports);
+    expect(none.visible).toEqual({ compact: null, page: null });
+    const h = showing("idle", { compact: "dev.example.one", page: null });
+    const r = await render(project, {}, fakePorts(files, h).ports);
+    expect(r.visible).toEqual({ compact: "dev.example.one", page: null });
+    // With a notch on each display, the one whose frame came last.
+    const visible = { compact: "dev.example.two", page: "dev.example.two" };
+    h.write({ v: 1, type: "state.frame", payload: { seq: 3, state: { type: "expanded" }, display: "ext", visible } });
+    expect(r.visible).toEqual(visible);
+  });
+
   it("presses nothing before the first state frame", async () => {
     const r = await render(project, {}, fakePorts(files, showing(undefined, { compact: null, page: null })).ports);
     await expect(r.press(r.getByText("dev.example.one"))).rejects.toThrow("but the notch shows no plugin's compact slots.");
