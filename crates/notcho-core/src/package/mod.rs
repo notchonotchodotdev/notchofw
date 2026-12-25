@@ -18,8 +18,10 @@ pub use zip::ZipArchive;
 
 /// The largest package file, in bytes.
 pub const MAX_COMPRESSED: u64 = 20 * 1024 * 1024;
-const MAX_UNCOMPRESSED: u64 = 50 * 1024 * 1024;
-const MAX_ENTRIES: usize = 500;
+/// The most a package may unpack to, in bytes.
+pub const MAX_UNCOMPRESSED: u64 = 50 * 1024 * 1024;
+/// The most entries a package may hold.
+pub const MAX_ENTRIES: usize = 500;
 const MAX_RATIO: u64 = 100;
 
 const MANIFEST: &str = "notcho.json";

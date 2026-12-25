@@ -167,6 +167,10 @@ jobs:
       - name: Rust advisories, bans and sources (deny.toml)
         run: cargo deny check advisories bans sources
 
+      # The fuzz crate is its own workspace with its own lock file (dev-only, never shipped).
+      - name: Rust advisories, bans and sources of the fuzz crate
+        run: cargo deny --manifest-path fuzz/Cargo.toml check advisories bans sources
+
       # Build-time tools too, so their advisories don't creep back (spec §22).
       - name: npm advisories
         run: bun audit
