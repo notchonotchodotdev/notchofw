@@ -8,6 +8,7 @@
 //! run, which no change to the code explains. CPU time still counts every instruction run.
 //! They're named `session_cpu/…`, so no wall-time result from before is compared with them.
 
+use std::cell::RefCell;
 use std::io::{self, BufRead, Read, Write};
 use std::sync::Arc;
 use std::sync::mpsc::{Receiver, Sender, channel};
@@ -128,6 +129,8 @@ struct Session {
     to: Option<Sender<String>>,
     from: Receiver<Json>,
     serving: Option<JoinHandle<()>>,
+    /// The last `render.frame`'s payload, taken by whoever presses its button.
+    frame: RefCell<Option<Json>>,
 }
 
 impl Session {
@@ -162,6 +165,7 @@ impl Session {
             to: Some(to),
             from,
             serving: Some(serving),
+            frame: RefCell::new(None),
         };
         session.request(
             &json!({ "v": 1, "id": "hello", "type": "hello", "payload": { "versions": [1] } }),
@@ -169,7 +173,9 @@ impl Session {
         session
     }
 
-    /// Sends `message` and waits for the answer to its `id`: the CPU time that took.
+    /// Sends `message` and waits for the answer to its `id`: the CPU time that took. Keeps the
+    /// last frame rendered meanwhile, and fails on an error or a `plugin.error`: a bench whose
+    /// plugin stopped running would time something else.
     fn request(&self, message: &Json) -> Duration {
         let id = &message["id"];
         let started = process_time();
@@ -180,11 +186,35 @@ impl Session {
             .expect("the session reads");
         loop {
             let answer = self.from.recv().expect("the session answers");
-            assert_ne!(answer["type"], "error", "{answer}");
+            assert!(
+                answer["type"] != "error" && answer["type"] != "plugin.error",
+                "{answer}"
+            );
+            if answer["type"] == "render.frame" {
+                *self.frame.borrow_mut() = Some(answer["payload"].clone());
+            }
             if answer["id"] == *id && answer["type"] == message["type"] {
                 return process_time() - started;
             }
         }
+    }
+
+    /// Presses the button of the last frame rendered, as a person would, and checks the press
+    /// rendered the next one: the CPU time that took.
+    fn press(&self) -> Duration {
+        let frame = self.frame.take().expect("the last press rendered a frame");
+        let handler = &frame["slots"]["expanded"]["handlers"]["onPress"];
+        let value = json!({ "revision": frame["revision"], "handler": handler });
+        let event = json!({ "type": "uiEvent", "value": value });
+        self.request(&json!({ "v": 1, "id": "p", "type": "host.event", "payload": event }))
+    }
+
+    /// Lets a second of virtual time pass: the plugin's CPU bank (spec §13.2) earns back on the
+    /// virtual clock only, so a long batch of presses would otherwise run it dry.
+    fn rest(&self) {
+        self.request(
+            &json!({ "v": 1, "id": "r", "type": "test.advanceTime", "payload": { "ms": 2000 } }),
+        );
     }
 
     fn load(&self, id: &str, bundle: &str) -> Duration {
@@ -215,6 +245,9 @@ fn load(c: &mut Criterion) {
     });
 }
 
+/// Presses between two rests: about 0.3 s of the plugin's CPU time, well inside its 1 s bank.
+const REST_EVERY: u64 = 10_000;
+
 /// A fresh session per batch: one kept for the whole bench stops running the plugin partway
 /// through (after about 180,000 presses), and the batches after that time only dropping the
 /// events, at a third of the cost, so where that falls moved the mean by up to 90 % (NOT-375).
@@ -224,30 +257,41 @@ fn press(c: &mut Criterion) {
             let session = Session::start();
             session.load("dev.bench.counter", COUNTER);
             (1..=iterations)
-                .map(|revision| {
-                    let value = json!({ "revision": revision, "handler": format!("1.{revision}") });
-                    let event = json!({ "type": "uiEvent", "value": value });
-                    session.request(
-                        &json!({ "v": 1, "id": "p", "type": "host.event", "payload": event }),
-                    )
+                .map(|n| {
+                    if n % REST_EVERY == 0 {
+                        session.rest();
+                    }
+                    session.press()
                 })
                 .sum()
         });
     });
 }
 
+/// Untimed moves on each fresh session before its batch is timed, so a small batch doesn't time
+/// the first moves' setup or the last session's threads winding down (NOT-418).
+const WARM_UP: u64 = 1_000;
+
 /// The hottest host input: the pointer moving over the notch, up to once per display frame.
+/// Measured for 15 s, not 5: at about 10 µs a move, the default swung ±25 % from run to run on
+/// one machine and failed the 10 % gate with no change on its path (NOT-418).
 fn pointer_move(c: &mut Criterion) {
     let point = json!({ "type": "move", "value": { "x": 10.0, "y": 5.0 } });
     let event = json!({ "type": "pointer", "value": { "display": "built-in", "kind": point } });
     let message = json!({ "v": 1, "id": "m", "type": "host.event", "payload": event });
-    c.bench_function("session_cpu/pointer_move", |b| {
+    let mut group = c.benchmark_group("session_cpu");
+    group.measurement_time(Duration::from_secs(15));
+    group.bench_function("pointer_move", |b| {
         b.iter_custom(|iterations| {
             let session = Session::start();
             session.load("dev.bench.counter", COUNTER);
+            for _ in 0..WARM_UP {
+                session.request(&message);
+            }
             (0..iterations).map(|_| session.request(&message)).sum()
         });
     });
+    group.finish();
 }
 
 fn advance(c: &mut Criterion) {
