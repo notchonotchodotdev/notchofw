@@ -21,6 +21,11 @@ env:
   CARGO_TERM_COLOR: always
   # A compiler warning fails the build.
   RUSTFLAGS: -D warnings
+  # Every rustc call goes through sccache, backed by the GitHub Actions cache.
+  RUSTC_WRAPPER: sccache
+  SCCACHE_GHA_ENABLED: "true"
+  # sccache can't cache incremental builds.
+  CARGO_INCREMENTAL: "0"
 
 jobs:
   gates:
@@ -70,7 +75,12 @@ jobs:
           go install github.com/rhysd/actionlint/cmd/actionlint@v1.7.12
           echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
 
+      # sccache caches each compiled crate in the Actions cache (NOT-374); rust-cache keeps only the cargo registry,
+      # since a cached target/ beside it would store the same build twice.
+      - uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+        with:
+          cache-targets: false
 
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -104,6 +114,11 @@ jobs:
       - name: Verify the gates themselves
         if: inputs.code
         run: bun run verify-gates
+
+      - name: sccache hit rate
+        if: always()
+        shell: bash
+        run: sccache --show-stats
 
       # XcodeGen writes the Xcode project from hosts/macos/project.yml; pinned by checksum.
       - name: Install XcodeGen
