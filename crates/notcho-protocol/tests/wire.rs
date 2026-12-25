@@ -274,3 +274,48 @@ fn a_request_without_an_id_is_rejected() {
         assert!(e.to_string().contains(kind), "{e}");
     }
 }
+
+// ---- Round trips --------------------------------------------------------------------------------
+
+/// Envelopes the fuzzer once broke (fuzz/fuzz_targets/envelope.rs); fuzz/seed.rs seeds them too.
+const ENVELOPE_CORPUS: &str = include_str!("fixtures/envelope-corpus.json");
+
+#[test]
+fn an_envelope_written_back_parses_to_the_same_envelope() {
+    let texts: Vec<String> = serde_json::from_str(ENVELOPE_CORPUS).expect("a list of envelopes");
+    assert!(!texts.is_empty());
+    for text in texts {
+        let Ok(Incoming::Message(envelope)) = parse(&text) else {
+            panic!("{text} should parse");
+        };
+        let mut written =
+            json!({ "v": envelope.v, "type": envelope.kind.name(), "payload": envelope.payload });
+        if let Some(id) = &envelope.id {
+            written["id"] = json!(id);
+        }
+        assert_eq!(
+            parse(&written.to_string()),
+            Ok(Incoming::Message(envelope)),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn a_number_parses_to_the_nearest_float_so_it_survives_a_round_trip() {
+    // Without serde_json's `float_roundtrip` both were one ulp off.
+    for text in [
+        "100000016750638727377249164",
+        "1.0000001675063873e26",
+        "0.3",
+    ] {
+        let exact: f64 = text.parse().expect("a float");
+        assert_eq!(
+            serde_json::from_str::<f64>(text).ok(),
+            Some(exact),
+            "{text}"
+        );
+        let value: serde_json::Value = serde_json::from_str(text).expect("JSON");
+        assert_eq!(value.to_string().parse::<f64>().ok(), Some(exact), "{text}");
+    }
+}

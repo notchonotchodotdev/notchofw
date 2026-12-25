@@ -1,0 +1,3 @@
+[
+  "{\"payload\":{\"trees\":{\"expanded\":{\"children\":[{\"props\":{\"name\":\"bell\",\"size\":12},\"type\":\"Icon\"},{\"props\":{\"style\":\"caption\",\"value\":\"2\"},\"type\":\"Text\"}],\"props\":{\"align\":\"center\",\"\":\"accent\",\"borderColor\":\"white\",\"n\":\"row\",\"height\":40,\"padding\":4,\"radius\":100000016750638727377249164,\"spacing\":4},\"type\":\"Stack\"}}},\"type\":\"render.frame\",\"v\":1}"
+]

@@ -99,13 +99,25 @@ fn main() {
     envelopes.extend(trees.iter().map(|tree| {
         json!({ "v": 1, "type": "render.frame", "payload": { "trees": { "expanded": tree } } })
     }));
-    write(
-        "envelope",
-        &envelopes
+    let mut seeds: Vec<Vec<u8>> = envelopes
+        .iter()
+        .map(|e| e.to_string().into_bytes())
+        .collect();
+    // Inputs that once crashed the target, as written: their numbers' text matters.
+    let regressions = fixture("envelope-corpus.json");
+    seeds.extend(
+        regressions
+            .as_array()
+            .expect("envelope texts")
             .iter()
-            .map(|e| e.to_string().into_bytes())
-            .collect::<Vec<_>>(),
+            .map(|text| {
+                text.as_str()
+                    .expect("an envelope's text")
+                    .as_bytes()
+                    .to_vec()
+            }),
     );
+    write("envelope", &seeds);
 
     let manifest = manifests[0].as_bytes();
     let code: &[u8] = b"export default {};";
