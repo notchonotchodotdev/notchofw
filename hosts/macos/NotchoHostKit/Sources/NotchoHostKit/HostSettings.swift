@@ -17,6 +17,8 @@ public struct HostSettings: Sendable, Equatable {
     public let developerConnection: Bool
     /// The `onboarded` setting (spec §15.6): off when missing, so the onboarding shows.
     public let onboarded: Bool
+    /// The `appearance` setting (spec §9.1): none when missing or not an object.
+    public let appearance: UserAppearance
 
     /// `nil` for text that isn't a settings object, or holds either setting malformed.
     public init?(json: String) {
@@ -28,6 +30,8 @@ public struct HostSettings: Sendable, Equatable {
         compactWidth = wire.compactWidth ?? 120
         hidesInFullScreen = wire.hideInFullScreen ?? true
         onboarded = wire.onboarded ?? false
+        let object = try? JSONSerialization.jsonObject(with: Data(json.utf8)) as? [String: Any]
+        appearance = UserAppearance(object?["appearance"] as? [String: Any] ?? [:])
     }
 
     /// Every setting at its default, until the core reports them.
@@ -41,6 +45,37 @@ public struct HostSettings: Sendable, Equatable {
         let compactWidth: Double?
         let hideInFullScreen: Bool?
         let onboarded: Bool?
+    }
+}
+
+/// Where the shape sits on a display without a notch (spec §9.1).
+public enum NotchPosition: String, Sendable, CaseIterable {
+    case center, left, right
+}
+
+/// The user's partial look (spec §9.1), kept whole so a change to one field keeps the others,
+/// whether set in Settings or in the settings file.
+public struct UserAppearance: Sendable, Equatable {
+    /// The partial as JSON, keys sorted.
+    public let json: String
+
+    init(_ object: [String: Any]) {
+        // A JSON object's own values serialize: it can't fail.
+        json = String(decoding: try! JSONSerialization.data(withJSONObject: object, options: [.sortedKeys]), as: UTF8.self)
+    }
+
+    private var object: [String: Any] { (try? JSONSerialization.jsonObject(with: Data(json.utf8))) as? [String: Any] ?? [:] }
+
+    /// Centred when left out or unknown.
+    public var position: NotchPosition { (object["position"] as? String).flatMap(NotchPosition.init) ?? .center }
+    /// Black when left out.
+    public var background: NotchColor { NotchColor(object["background"] as? String ?? "#000000") }
+
+    /// The partial with `key` set to `value`, as the setting's JSON.
+    func setting(_ key: String, _ value: Any) -> String {
+        var object = object
+        object[key] = value
+        return UserAppearance(object).json
     }
 }
 

@@ -170,3 +170,37 @@ func aCompactWidthOutOfRangeIsNotSent(width: Double) {
     #expect(model.launchesAtLogin)
     #expect(model.loginNote == "Launch at login couldn't be changed: refused")
 }
+
+/// The user's own look (spec §9.1): left out, the built-in one.
+@Test func theUsersAppearanceIsReadWithItsDefaults() throws {
+    #expect(HostSettings.defaults.appearance.position == .center)
+    #expect(HostSettings.defaults.appearance.background == .rgba(red: 0, green: 0, blue: 0, alpha: 1))
+    let read = try #require(HostSettings(json: #"{"appearance":{"position":"left","background":"red"}}"#))
+    #expect(read.appearance.position == .left)
+    #expect(read.appearance.background == .named("red"))
+    #expect(try #require(HostSettings(json: #"{"appearance":{"position":"up"}}"#)).appearance.position == .center)
+    #expect(try #require(HostSettings(json: #"{"appearance":3}"#)).appearance == HostSettings.defaults.appearance)
+}
+
+/// Changing one field of the look keeps the others the user set, in Settings or the file.
+@MainActor
+@Test func aChangeToTheLookKeepsItsOtherFields() throws {
+    let (model, _, sent) = model()
+    model.settings = try #require(
+        HostSettings(json: ##"{"appearance":{"background":"#FF0000","shadow":{"radius":10,"opacity":0.5}}}"##))
+    model.setPosition(.right)
+    model.setBackground(red: 1, green: 0.5, blue: 0, alpha: 1)
+    #expect(
+        sent() == [
+            .setSetting(key: "appearance", value: ##"{"background":"#FF0000","position":"right","shadow":{"opacity":0.5,"radius":10}}"##),
+            .setSetting(key: "appearance", value: ##"{"background":"#FF8000FF","shadow":{"opacity":0.5,"radius":10}}"##),
+        ], "each from the look the core reported")
+}
+
+/// The colour picker's components can fall outside sRGB (extended range): they are clamped.
+@MainActor
+@Test func aBackgroundIsSentAsHex() {
+    let (model, _, sent) = model()
+    model.setBackground(red: -0.2, green: 1.4, blue: 0.2, alpha: 0)
+    #expect(sent() == [.setSetting(key: "appearance", value: ##"{"background":"#00FF3300"}"##)])
+}

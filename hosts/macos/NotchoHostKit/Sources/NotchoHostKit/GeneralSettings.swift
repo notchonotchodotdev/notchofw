@@ -103,6 +103,15 @@ public final class GeneralSettingsModel {
 
     public func setHidesFromSharing(_ on: Bool) { set("hideFromSharing", "\(on)") }
 
+    /// Sent as the user's look with only the position changed.
+    public func setPosition(_ position: NotchPosition) { set("appearance", settings.appearance.setting("position", position.rawValue)) }
+
+    /// The colour picker's sRGB components, each clamped to 0–1, sent as `#RRGGBBAA` in the user's look.
+    public func setBackground(red: Double, green: Double, blue: Double, alpha: Double) {
+        let hex = [red, green, blue, alpha].map { String(format: "%02X", Int((min(max($0, 0), 1) * 255).rounded())) }.joined()
+        set("appearance", settings.appearance.setting("background", "#\(hex)"))
+    }
+
     /// The hotkey recorder's key press: sent as the hotkey unless it can't be one or conflicts.
     public func record(keyCode: UInt32, modifiers: KeyModifiers) {
         guard let hotkey = Hotkey(keyCode: keyCode, modifiers: modifiers) else {

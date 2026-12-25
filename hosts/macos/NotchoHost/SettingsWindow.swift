@@ -1,5 +1,6 @@
 import AppKit
 import NotchoHostKit
+import NotchoViews
 import ServiceManagement
 import SwiftUI
 
@@ -100,9 +101,31 @@ struct GeneralSettingsView: View {
             Toggle("Hide from screen sharing", isOn: Binding(get: { model.settings.hidesFromSharing }, set: model.setHidesFromSharing))
             Toggle("Launch at login", isOn: Binding(get: { model.launchesAtLogin }, set: model.setLaunchAtLogin))
             if let note = model.loginNote { Text(note).foregroundStyle(.secondary).font(.caption) }
+            Section {
+                Picker("Position", selection: Binding(get: { model.settings.appearance.position }, set: model.setPosition)) {
+                    Text("Center").tag(NotchPosition.center)
+                    Text("Left").tag(NotchPosition.left)
+                    Text("Right").tag(NotchPosition.right)
+                }
+                ColorPicker(selection: Binding(get: { Color(model.settings.appearance.background) }, set: setBackground)) {
+                    Text("Background")
+                }
+            } header: {
+                Text("Notch look")
+            } footer: {
+                Text("The position applies on displays without a notch. A plugin's own look comes first.")
+                    .foregroundStyle(.secondary).font(.caption)
+            }
         }
         .formStyle(.grouped)
         .frame(width: 460)
+    }
+
+    private func setBackground(_ color: Color) {
+        guard let rgb = NSColor(color).usingColorSpace(.sRGB) else { return }
+        model.setBackground(
+            red: Double(rgb.redComponent), green: Double(rgb.greenComponent), blue: Double(rgb.blueComponent),
+            alpha: Double(rgb.alphaComponent))
     }
 
     private var displays: [DisplayChoice] {

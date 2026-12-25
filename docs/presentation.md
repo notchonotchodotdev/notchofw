@@ -171,6 +171,7 @@ In **Settings → General**:
 - **Hotkey**: the key that opens and closes the panel.
 - **Compact width**: caps every plugin's compact slots, from 24 to 120 pt.
 - **Hide in full screen** (on by default) and **Hide from screen sharing**.
+- **Notch look**: your own position (on displays without a notch) and background colour, used where the plugin that owns the notch sets none.
 
 In **Settings → Plugins**, for each plugin:
 
