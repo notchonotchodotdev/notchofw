@@ -1,0 +1,12 @@
+[package]
+name = "notcho-hostkit"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+notcho-protocol = { path = "../notcho-protocol" }
+
+[dev-dependencies]
+serde_json = "=1.0.157"

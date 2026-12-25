@@ -174,17 +174,18 @@ The web simulator in `apps/simulator` draws what the devserver sends. A shared f
 
 Rust crates, in `crates/`:
 
-| Crate              | What it is                                                                                          |
-| ------------------ | --------------------------------------------------------------------------------------------------- |
-| `notcho-protocol`  | The shared types: host events, frames, trees, manifest, permissions. No dependencies on the others. |
-| `notcho-core`      | The actor, state machine, presentation, permissions, plugin manager and services, behind ports.     |
-| `notcho-sandbox`   | The real `ScriptEngine`: QuickJS through `rquickjs`.                                                |
-| `notcho-network`   | The real `HttpClient` and `Resolver`: `reqwest` and the OS resolver.                                |
-| `notcho-devserver` | The WebSocket transport for the simulator, and the app's developer connection.                      |
-| `notcho-dev-host`  | What `notcho dev` runs: the core and sandbox behind the devserver.                                  |
-| `notcho-test-host` | What `@notcho/test` drives: the core and sandbox on stdio, on a virtual clock.                      |
-| `notcho-ffi`       | The macOS app's way into the core, over UniFFI, and the app's composition root.                     |
-| `notcho-cli`       | The native `notcho` binary that `@notcho/cli` runs.                                                 |
+| Crate              | What it is                                                                                                                        |
+| ------------------ | --------------------------------------------------------------------------------------------------------------------------------- |
+| `notcho-protocol`  | The shared types: host events, frames, trees, manifest, permissions. No dependencies on the others.                               |
+| `notcho-core`      | The actor, state machine, presentation, permissions, plugin manager and services, behind ports.                                   |
+| `notcho-sandbox`   | The real `ScriptEngine`: QuickJS through `rquickjs`.                                                                              |
+| `notcho-network`   | The real `HttpClient` and `Resolver`: `reqwest` and the OS resolver.                                                              |
+| `notcho-devserver` | The WebSocket transport for the simulator, and the app's developer connection.                                                    |
+| `notcho-dev-host`  | What `notcho dev` runs: the core and sandbox behind the devserver.                                                                |
+| `notcho-test-host` | What `@notcho/test` drives: the core and sandbox on stdio, on a virtual clock.                                                    |
+| `notcho-ffi`       | The macOS app's way into the core, over UniFFI, and the app's composition root.                                                   |
+| `notcho-cli`       | The native `notcho` binary that `@notcho/cli` runs.                                                                               |
+| `notcho-hostkit`   | The Windows and Linux hosts' shared decisions, pure and platform free: shape, click-through, monitors, full screen, look, spring. |
 
 TypeScript packages and apps:
 
@@ -206,7 +207,7 @@ There is a macOS host today. Windows (1.1) and Linux (1.2) hosts are planned, an
 2. **Implement the five host ports.** `Presenter`, `ClipboardPort`, `UrlOpener`, `PermissionPrompter` and `Notifier`. Never block in them: hand work to your UI thread and return.
 3. **Report the world as host events.** Send `displaysChanged` with each display's bounds, scale, notch (or none) and menu bar height, in display-local points with the origin top left. Then send pointer moves, clicks and enter/exit over the shape, keys while the panel has focus, the hotkey, focus changes, sleep and wake, lock and unlock, clock changes, full-screen changes per display, and `appearanceChanged` (Reduce Motion, Increase Contrast, locale, right-to-left).
 4. **Draw what the frames say.** Drop frames older than the last applied in their stream (`FrameGate`). Draw the shape from the state frame's frame and look, animate with the spring it names (or the cross-fade under Reduce Motion), and draw the trees of the plugins its `visible` field names, one renderer per component.
-5. **Decide nothing.** No state, no priority, no timers of your own. Put the platform's own decisions (hit testing, click-through, coordinate conversion, key focus) in a pure, fully tested library, as `NotchoHostKit` does, and keep the native adapters thin. The Windows and Linux hosts share theirs, `notcho-hostkit` (NOT-431).
+5. **Decide nothing.** No state, no priority, no timers of your own. Put the platform's own decisions (hit testing, click-through, coordinate conversion, key focus) in a pure, fully tested library, as `NotchoHostKit` does, and keep the native adapters thin. The Windows and Linux hosts share theirs, the `notcho-hostkit` crate: it ports `NotchoHostKit`'s decisions with the same test cases, and adds the spring both step, checked against values sampled from SwiftUI (spec §5.2).
 6. **Pass the shared corpora.** The render corpus (`crates/notcho-protocol/tests/fixtures/render-corpus.json`) and the compatibility corpora keep renderers in step.
 
 On a display without a notch, draw the island at the top centre. The core already computes its frames.

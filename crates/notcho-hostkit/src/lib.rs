@@ -1,0 +1,16 @@
+//! notcho-hostkit — the decisions the Windows and Linux hosts share (ADR 0025, ADR 0026), pure
+//! and platform free, as `NotchoHostKit` holds the macOS host's (spec §3.3, §5.2). Everything is
+//! in the core's points, display-local with the origin top left (spec §6.1), except the physical
+//! pixels the OS reports monitors and the pointer in, which `displays` converts.
+
+pub mod click_through;
+pub mod displays;
+pub mod geometry;
+pub mod look;
+pub mod mouse;
+pub mod shape;
+pub mod spring;
+
+/// Drops a frame older than the last one applied in its stream (spec §5.1 rule 4); the protocol
+/// already defines it, so the hosts share that one.
+pub use notcho_protocol::frame::FrameGate;

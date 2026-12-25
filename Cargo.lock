@@ -1314,6 +1314,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "notcho-hostkit"
+version = "0.0.0"
+dependencies = [
+ "notcho-protocol",
+ "serde_json",
+]
+
+[[package]]
 name = "notcho-network"
 version = "0.0.0"
 dependencies = [
