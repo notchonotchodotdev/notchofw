@@ -147,7 +147,7 @@ export function createPlugin(definition: PluginDefinition, timers: Timers): Plug
   const request = batch(timers.defer, flush);
   const mount = (slot: Slot) => {
     const component = slots.find(([name]) => name === slot)?.[1];
-    if (component !== undefined && !roots.has(slot)) roots.set(slot, new Root(component, table.slot(slot), () => request(slot)));
+    if (component !== undefined && !roots.has(slot)) roots.set(slot, new Root(component, table.slot(slot), () => request(slot), slot));
   };
 
   const ignore = () => {};

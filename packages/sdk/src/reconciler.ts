@@ -34,6 +34,26 @@ const nameOf = (type: Element["type"]) => (typeof type === "string" ? type : typ
 const subject = (instance: Instance) => nameOf(instance.type) || "A component";
 const NESTED_UPDATE_LIMIT = 50;
 
+/** The components an error thrown while rendering has passed through so far, innermost first. */
+const paths = new WeakMap<Error, string[]>();
+/** Errors whose message already names their path, so one thrown again isn't named twice. */
+const named = new WeakSet<Error>();
+
+/** Notes that `error` passed through a render of `type` on its way out. */
+function passed(error: unknown, type: Element["type"]): void {
+  if (!(error instanceof Error)) return;
+  paths.set(error, [...(paths.get(error) ?? []), `<${nameOf(type) || "Anonymous"}>`]);
+}
+
+/** Ends `error`'s message with the component path it was thrown in and the slot, for the error overlay (§16). */
+function name(error: unknown, slot: string | undefined): void {
+  if (!(error instanceof Error)) return;
+  const path = paths.get(error);
+  if (path === undefined || named.has(error) || Object.isFrozen(error)) return;
+  named.add(error);
+  error.message += ` (in ${[path.join(" < "), slot].filter(Boolean).join(", ")})`;
+}
+
 /** The state of hook `kind` at the next position of the component being rendered, created on first render (the base of every hook). */
 export function hookSlot<T>(kind: string, create: (instance: Instance) => T): T {
   if (current === undefined) throw new Error(`${kind} can only be called inside a component while it renders.`);
@@ -61,13 +81,18 @@ export class Root {
   readonly #component: FunctionComponent<never>;
   readonly #ids: HandlerIds;
   readonly #instance: Instance;
+  readonly #slot: string | undefined;
   #dirty = false;
   #rendering = false;
 
-  /** `onUpdate` is called when state changes outside a render, e.g. in an event handler, so the owner can schedule one. */
-  constructor(component: FunctionComponent<never>, ids: HandlerIds, onUpdate: () => void = () => {}) {
+  /**
+   * `onUpdate` is called when state changes outside a render, e.g. in an event handler, so the owner can schedule one.
+   * An error a component throws while rendering ends with its component path and `slot` (§16).
+   */
+  constructor(component: FunctionComponent<never>, ids: HandlerIds, onUpdate: () => void = () => {}, slot?: string) {
     this.#component = component;
     this.#ids = ids;
+    this.#slot = slot;
     const updates: Updates = {
       effects: [],
       update: () => {
@@ -99,6 +124,9 @@ export class Root {
           );
         }
       }
+    } catch (error) {
+      name(error, this.#slot);
+      throw error;
     } finally {
       this.#rendering = false;
     }
@@ -171,6 +199,9 @@ function renderElement(instance: Instance, element: Element, ids: HandlerIds): N
     if (instance.rendered && current.cursor < instance.hooks.length) {
       throw new Error(`${subject(instance)} called fewer hooks than in its last render. ${HOOK_RULE}`);
     }
+  } catch (error) {
+    passed(error, element.type);
+    throw error;
   } finally {
     current = undefined; // components never render inside one another: children render after their parent returns
   }
@@ -180,6 +211,10 @@ function renderElement(instance: Instance, element: Element, ids: HandlerIds): N
   let nodes: Node[];
   try {
     nodes = reconcile(instance, output, render.name || "component", ids);
+  } catch (error) {
+    // Rendering a child failed: this component is the next one out on the path.
+    passed(error, element.type);
+    throw error;
   } finally {
     values?.pop();
   }

@@ -1,7 +1,8 @@
-import { Fragment } from "@notcho/sdk/jsx-runtime";
+import { Fragment, jsx } from "@notcho/sdk/jsx-runtime";
 import { describe, expect, it } from "vitest";
-import { List, Stack, Text } from "../src/components.ts";
+import { Button, List, Stack, Text } from "../src/components.ts";
 import type { Child } from "../src/element.ts";
+import { useEffect, useState } from "../src/hooks.ts";
 import { hookSlot, type Instance, Root } from "../src/reconciler.ts";
 
 const ids = () => "h";
@@ -251,5 +252,126 @@ describe("a render that throws", () => {
     expect(kept?.mounted).toBe(true);
     root.unmount();
     expect(kept?.mounted).toBe(false);
+  });
+});
+
+/** What rendering `root` threw. */
+function thrown(root: Root): unknown {
+  try {
+    root.render();
+  } catch (error) {
+    return error;
+  }
+  throw new Error("the render didn't throw");
+}
+
+const message = (root: Root) => (thrown(root) as Error).message;
+
+describe("an error thrown while rendering names the component path (§16)", () => {
+  function Boom(): Child {
+    throw new Error("boom");
+  }
+  const Card = () => (
+    <Stack>
+      <Boom />
+    </Stack>
+  );
+
+  it("from the innermost component out to the slot's", () => {
+    const App = () => <Card />;
+    expect(message(new Root(App, ids, undefined, "expanded"))).toBe("boom (in <Boom> < <Card> < <App>, expanded)");
+  });
+
+  it("without a slot when the root has none", () => {
+    expect(message(new Root(Boom, ids))).toBe("boom (in <Boom>)");
+  });
+
+  it("a built-in component's error names the component that rendered it", () => {
+    const Label = () => <Stack>hi</Stack>;
+    expect(message(new Root(Label, ids))).toBe('The text "hi" in <Stack> must be inside <Text>, e.g. <Text>hi</Text>. (in <Label>)');
+  });
+
+  it("a hook-order error, which names the component, gets the path too", () => {
+    let extra = false;
+    function Counter() {
+      useState(0);
+      // biome-ignore lint/correctness/useHookAtTopLevel: breaks the rule on purpose to test the runtime check
+      if (extra) useState(1);
+      return null;
+    }
+    const App = () => <Counter />;
+    const root = new Root(App, ids, undefined, "compactLeading");
+    root.render();
+    extra = true;
+    expect(message(root)).toBe(
+      "Counter called more hooks than in its last render. Call hooks in the same order every render, never inside a condition or loop. (in <Counter> < <App>, compactLeading)",
+    );
+  });
+
+  it("an anonymous component shows as <Anonymous>", () => {
+    const [anonymous] = [
+      (): Child => {
+        throw new Error("boom");
+      },
+    ];
+    expect(message(new Root(() => jsx(anonymous as () => Child, {}), ids))).toBe("boom (in <Anonymous> < <Anonymous>)");
+  });
+
+  it("an error thrown again on the next render gets the path once", () => {
+    const again = new Error("again");
+    const Again = (): Child => {
+      throw again;
+    };
+    const root = new Root(Again, ids);
+    expect(thrown(root)).toBe(again);
+    expect(message(root)).toBe("again (in <Again>)");
+  });
+
+  it("leaves what isn't an Error, or can't be changed, as it was thrown", () => {
+    const Text = (): Child => {
+      throw "plain";
+    };
+    expect(thrown(new Root(Text, ids))).toBe("plain");
+    const frozen = Object.freeze(new Error("frozen"));
+    const Frozen = (): Child => {
+      throw frozen;
+    };
+    expect(thrown(new Root(Frozen, ids))).toBe(frozen);
+    expect(frozen.message).toBe("frozen");
+  });
+
+  it("an error outside a component's render, in an effect or an event handler, has no path", () => {
+    function Late() {
+      useEffect(() => {
+        throw new Error("late");
+      });
+      return null;
+    }
+    expect(message(new Root(Late, ids, undefined, "expanded"))).toBe("late");
+    const handlers: unknown[] = [];
+    const Press = () => (
+      <Button
+        label="Go"
+        onPress={() => {
+          throw new Error("pressed");
+        }}
+      />
+    );
+    const keep = (handler: unknown) => {
+      handlers.push(handler);
+      return "h";
+    };
+    new Root(Press, keep, undefined, "expanded").render();
+    expect(() => (handlers[0] as () => void)()).toThrow(new Error("pressed"));
+  });
+
+  it("a slot's own errors, outside every component, have no path", () => {
+    const Two = () => (
+      <>
+        <Text value="a" />
+        <Text value="b" />
+      </>
+    );
+    expect(message(new Root(Two, ids, undefined, "expanded"))).toBe("A slot renders one root element, but got 2. Wrap them in a <Stack>.");
   });
 });

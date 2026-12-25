@@ -76,6 +76,14 @@ describe("onLoad", () => {
     ]);
   });
 
+  it("names the slot and the component path in an error its render throws (§16)", async () => {
+    function Page(): null {
+      throw new Error("bad");
+    }
+    const plugin = createPlugin({ expanded: Page }, fakeTimers().timers);
+    await expect(plugin.onLoad(fakeHost())).rejects.toThrow(new Error("bad (in <Page>, expanded)"));
+  });
+
   it("can read persisted stores, since the host's storage is bound first", async () => {
     const visits = persistedStore("visits", 0);
     let seen = 0;
