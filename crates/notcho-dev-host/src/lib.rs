@@ -19,7 +19,7 @@ use notcho_core::actor::{Core, Input, Logic, Mailbox, Ports};
 use notcho_core::clock::{Clock, SystemClock};
 use notcho_core::driver::Driver;
 use notcho_core::host::HostCall;
-use notcho_core::installer::{Installer, MemoryPluginFiles};
+use notcho_core::installer::{Installer, MemoryPluginFiles, parse_for_host};
 use notcho_core::kv::MemoryKvStore;
 use notcho_core::lifecycle::Lifecycle;
 use notcho_core::log::{Level, Logger, Record};
@@ -406,8 +406,9 @@ fn side_load(
 ) -> Result<Vec<HostCall>, String> {
     let Dev { code, assets } = dev;
     let mut calls = Vec::new();
-    // An invalid manifest grants nothing; the side-load says what is wrong with it.
-    if let Ok((manifest, _)) = Manifest::parse(&code.manifest) {
+    // A manifest the core would refuse (invalid, or for another notcho) grants nothing; the side-load
+    // says what is wrong with it.
+    if let Ok((manifest, _)) = parse_for_host(&code.manifest, HOST_VERSION) {
         let granted = manifest.permissions().to_vec();
         let granted = driver.grant(manifest.id(), granted, timers);
         calls.extend(granted.expect("grants are kept in memory, which can't fail"));
