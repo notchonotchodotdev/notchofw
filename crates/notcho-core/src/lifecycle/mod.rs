@@ -394,8 +394,7 @@ impl Lifecycle {
         timers: &dyn Scheduler,
     ) -> Vec<Effect> {
         if let Sent::Fetched(exchange, result) = event.sent {
-            self.fetched(exchange, result, permissions);
-            return Vec::new();
+            return self.fetched(exchange, result, permissions);
         }
         // An earlier start's decode is dropped: its pixels may be from the old version's files.
         if let Sent::Decoded(src, result) = event.sent {
@@ -684,8 +683,8 @@ impl Lifecycle {
         permissions: &Permissions,
         timers: &dyn Scheduler,
     ) -> Vec<Effect> {
-        if self.serve_fetch(id, &call, permissions) {
-            return Vec::new();
+        if let Some(effects) = self.serve_fetch(id, &call, permissions) {
+            return effects;
         }
         let live = self.live.get_mut(id).expect("only a live plugin calls");
         let plugin = services::Plugin {

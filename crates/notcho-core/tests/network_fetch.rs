@@ -542,6 +542,32 @@ fn a_redirect_to_an_allowed_host_is_followed() {
 }
 
 #[test]
+fn a_finished_fetch_says_what_was_asked_and_how_long_it_took_redirects_included() {
+    let mut s = setup();
+    s.fetch(1, get("https://api.example.com/old")).unwrap();
+    s.clock.advance(Duration::from_millis(300));
+    s.answer(0, Ok(redirect(302, "https://a.x.com/new")));
+    s.clock.advance(Duration::from_millis(200));
+    let finished = s.answer(1, Ok(response(200, &[], b""))).unwrap();
+    assert_eq!(
+        (
+            finished.method.as_str(),
+            finished.url.as_str(),
+            finished.elapsed
+        ),
+        (
+            "GET",
+            "https://api.example.com/old",
+            Duration::from_millis(500)
+        )
+    );
+    s.fetch(2, get("https://api.example.com/down")).unwrap();
+    s.clock.advance(Duration::from_millis(50));
+    let failed = s.answer(2, Err(HttpError::TimedOut)).unwrap();
+    assert_eq!(failed.elapsed, Duration::from_millis(50));
+}
+
+#[test]
 fn a_relative_location_resolves_against_the_current_url() {
     let mut s = setup();
     s.fetch(1, get("https://api.example.com/a/b")).unwrap();

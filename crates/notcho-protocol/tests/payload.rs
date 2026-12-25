@@ -18,8 +18,8 @@ use notcho_protocol::state::{NotchState, OpenedBy};
 use notcho_protocol::tree::{Mode, Slot};
 use notcho_protocol::wire::{
     ClipboardRead, ClipboardWrite, DevLoad, ErrorPayload, Hello, HostNotice, ImageReady, LogLevel,
-    PermissionDismiss, PermissionSet, PluginError, PluginLoaded, PluginLog, PluginPermissions,
-    PluginUnloaded, Severity, UrlOpen, WireError, host_event,
+    NetworkExchange, PermissionDismiss, PermissionSet, PluginError, PluginLoaded, PluginLog,
+    PluginPermissions, PluginUnloaded, Severity, UrlOpen, WireError, host_event,
 };
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -747,6 +747,30 @@ fn plugin_permissions_and_permission_set_name_the_plugin_and_its_permissions() {
         round_trip(&set),
         json!({ "plugin": "com.example.a", "granted": [] })
     );
+}
+
+#[test]
+fn a_network_exchange_has_a_status_or_an_error_and_how_long_it_took() {
+    let answered = NetworkExchange {
+        plugin: "com.example.a".into(),
+        method: "GET".into(),
+        url: "https://example.com/".into(),
+        status: Some(200),
+        error: None,
+        ms: 120,
+    };
+    assert_eq!(
+        round_trip(&answered),
+        json!({ "plugin": "com.example.a", "method": "GET", "url": "https://example.com/",
+                "status": 200, "ms": 120 })
+    );
+    let failed = NetworkExchange {
+        status: None,
+        error: Some("blocked".into()),
+        ..answered
+    };
+    assert_eq!(round_trip(&failed)["error"], "blocked");
+    assert!(round_trip(&failed).get("status").is_none());
 }
 
 // ---- dev.load -----------------------------------------------------------------------------------

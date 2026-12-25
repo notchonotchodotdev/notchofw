@@ -6,6 +6,7 @@ use std::sync::{Mutex, PoisonError};
 use notcho_protocol::event::RequestId;
 use notcho_protocol::frame::{RenderFrame, StateFrame};
 use notcho_protocol::permission::PermissionRequest;
+use notcho_protocol::wire::NetworkExchange;
 
 pub use notcho_protocol::wire::{HostNotice, Severity};
 
@@ -21,6 +22,9 @@ pub trait Presenter: Send + Sync {
     /// The core forgot `plugin`'s images (it stopped, crashed or reloaded): drop the pixels it
     /// was given for them. Its next start sends them again.
     fn forget_images(&self, _plugin: String) {}
+    /// A plugin's `fetch` settled or was refused, for a network log (the simulator's, §16). A
+    /// host that shows none ignores it.
+    fn exchange(&self, _exchange: NetworkExchange) {}
 }
 
 pub trait ClipboardPort: Send + Sync {
@@ -57,6 +61,7 @@ pub enum HostCall {
         image: Image,
     },
     ForgetImages(String),
+    Exchange(NetworkExchange),
     ReadText(RequestId),
     WriteText(String),
     Open(Url),
@@ -119,6 +124,10 @@ impl Presenter for RecordingHost {
 
     fn forget_images(&self, plugin: String) {
         self.record(HostCall::ForgetImages(plugin));
+    }
+
+    fn exchange(&self, exchange: NetworkExchange) {
+        self.record(HostCall::Exchange(exchange));
     }
 }
 

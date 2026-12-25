@@ -3,6 +3,7 @@ import type {
   HostNotice,
   ImageReady,
   LogLevel,
+  NetworkExchange,
   Node,
   PermissionDismiss,
   PermissionRequest,
@@ -51,6 +52,8 @@ export interface SimulatorState {
   opened: string[];
   /** Each plugin's latest error not yet dismissed: its message, a source-mapped stack on the lines after the first. */
   errors: Record<string, string>;
+  /** The network log: the latest fetches plugins made, at most `KEPT`, oldest first. */
+  network: NetworkExchange[];
 }
 
 /** A §14.2 envelope as the simulator reads it. */
@@ -87,6 +90,7 @@ const empty = (connection: Connection, clipboard: string | null = null): Simulat
   notices: [],
   opened: [],
   errors: {},
+  network: [],
 });
 
 /**
@@ -204,6 +208,8 @@ export class Store {
         const plugin = { ...before, permissions: { declared, granted } };
         return { ...state, plugins: { ...state.plugins, [id]: plugin } };
       }
+      case "network.exchange":
+        return { ...state, network: latest(state.network, payload as NetworkExchange) };
       case "url.open":
         return { ...state, opened: latest(state.opened, (payload as UrlOpen).url) };
     }

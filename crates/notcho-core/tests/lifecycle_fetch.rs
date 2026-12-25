@@ -6,7 +6,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::SystemTime;
 
 use notcho_core::clock::VirtualClock;
-use notcho_core::lifecycle::{Lifecycle, PluginEvent, Start};
+use notcho_core::host::HostCall;
+use notcho_core::lifecycle::{Effect, Lifecycle, PluginEvent, Start};
 use notcho_core::log::{CapturingLogger, Level};
 use notcho_core::network::{HttpError, HttpResponse, MemoryHttpClient, Scope};
 use notcho_core::permissions::Permissions;
@@ -16,6 +17,7 @@ use notcho_protocol::bridge::{HostApi, HostError, HostErrorName, LoadInfo};
 use notcho_protocol::event::RequestId;
 use notcho_protocol::permission::Permission;
 use notcho_protocol::tree::Mode;
+use notcho_protocol::wire::NetworkExchange;
 use serde_json::{Value as Json, json};
 
 const PLUGIN: &str = "com.example.weather";
@@ -63,6 +65,8 @@ struct Rig {
     localhost: Arc<MemoryHttpClient>,
     timers: Arc<ClockScheduler>,
     permissions: Permissions,
+    /// What the lifecycle asked of the rest of the core, since it started.
+    effects: Vec<Effect>,
 }
 
 impl Rig {
@@ -91,6 +95,7 @@ impl Rig {
             localhost,
             timers: Arc::new(ClockScheduler::new(clock)),
             permissions,
+            effects: Vec::new(),
         };
         rig.life.start(start(scope), &*rig.timers);
         rig.pump();
@@ -104,7 +109,8 @@ impl Rig {
                 return;
             }
             for event in events {
-                self.life.on_event(event, &self.permissions, &*self.timers);
+                let effects = self.life.on_event(event, &self.permissions, &*self.timers);
+                self.effects.extend(effects);
             }
         }
     }
@@ -138,6 +144,15 @@ impl Rig {
                 _ => None,
             })
             .collect()
+    }
+
+    /// The network log's entries so far.
+    fn exchanges(&self) -> Vec<NetworkExchange> {
+        let exchange = |effect: &Effect| match effect {
+            Effect::Port(HostCall::Exchange(exchange)) => Some(exchange.clone()),
+            _ => None,
+        };
+        self.effects.iter().filter_map(exchange).collect()
     }
 
     fn refusal(&self, id: u64) -> HostErrorName {
@@ -333,5 +348,45 @@ fn a_redirect_is_followed_before_the_fetch_answers() {
     assert_eq!(
         (&reply["url"], &reply["redirected"]),
         (&json!("https://api.example.com/new"), &json!(true))
+    );
+}
+
+// ---- the network log (T-1106a) -------------------------------------------------------------------
+
+#[test]
+fn each_settled_or_refused_fetch_goes_to_the_network_log_and_an_aborted_one_doesnt() {
+    let mut rig = Rig::new(hosts(&["api.example.com"]));
+    rig.fetch(1, "https://api.example.com/v1");
+    rig.fetch(2, "http://api.example.com/plain");
+    rig.fetch(3, "https://api.example.com/down");
+    rig.fetch(4, "https://api.example.com/slow");
+    rig.call(5, HostApi::FetchAbort, json!(4));
+    rig.respond(0, ok(b"hi"));
+    rig.respond(1, Err(HttpError::Failed("no route".into())));
+    let entry = |url: &str, status: Option<u16>, error: Option<&str>| NetworkExchange {
+        plugin: PLUGIN.into(),
+        method: "GET".into(),
+        url: url.into(),
+        status,
+        error: error.map(Into::into),
+        ms: 0,
+    };
+    assert_eq!(
+        rig.exchanges(),
+        [
+            entry(
+                "http://api.example.com/plain",
+                None,
+                Some(
+                    "`http://api.example.com/plain` is not https:; plugins may only fetch https: URLs"
+                ),
+            ),
+            entry("https://api.example.com/v1", Some(200), None),
+            entry(
+                "https://api.example.com/down",
+                None,
+                Some("fetching `https://api.example.com/down` failed: no route"),
+            ),
+        ]
     );
 }

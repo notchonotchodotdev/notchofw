@@ -302,9 +302,10 @@ body {
   color: var(--notcho-red);
 }
 
-/* The state panel and the event log, and the permission toggles (§16). */
+/* The state panel and the event log, the permission toggles and the network log (§16). */
 .panels,
-.permissions {
+.permissions,
+.network {
   position: fixed;
   top: 16px;
   left: 16px;
@@ -321,6 +322,16 @@ body {
 .permissions {
   left: auto;
   right: 16px;
+}
+
+.network {
+  top: auto;
+  bottom: 16px;
+  max-height: 30vh;
+}
+
+.network [data-failed] {
+  color: var(--notcho-red);
 }
 
 .permissions fieldset {

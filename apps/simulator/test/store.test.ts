@@ -14,6 +14,7 @@ describe("Store", () => {
       notices: [],
       opened: [],
       errors: {},
+      network: [],
     });
   });
 
@@ -130,6 +131,17 @@ describe("Store", () => {
     expect(store.state.plugins["dev.notcho.demo"]?.trees.expanded).toEqual(text("a"));
     store.apply(envelope("plugin.unloaded", { plugin: "dev.notcho.demo" }));
     expect(store.state.plugins).toEqual({});
+  });
+
+  it("keeps the latest 200 fetches for the network log, and a re-sync empties it", () => {
+    const store = new Store(() => 0);
+    const exchange = (n: number) => ({ plugin: "dev.notcho.demo", method: "GET", url: `https://example.com/${n}`, status: 200, ms: n });
+    for (let n = 0; n < 201; n++) store.apply(envelope("network.exchange", exchange(n)));
+    expect(store.state.network).toHaveLength(200);
+    expect(store.state.network[0]).toEqual(exchange(1));
+    expect(store.state.network.at(-1)).toEqual(exchange(200));
+    store.reset();
+    expect(store.state.network).toEqual([]);
   });
 
   it("a plugin loaded again starts with no trees", () => {

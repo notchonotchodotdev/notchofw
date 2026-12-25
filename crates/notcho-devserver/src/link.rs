@@ -15,8 +15,8 @@ use notcho_protocol::event::RequestId;
 use notcho_protocol::frame::{RenderFrame, StateFrame};
 use notcho_protocol::permission::PermissionRequest;
 use notcho_protocol::wire::{
-    ClipboardRead, ClipboardWrite, ImageReady, PROTOCOL_VERSIONS, PermissionDismiss, PluginLoaded,
-    PluginLog, PluginPermissions, PluginUnloaded, UrlOpen,
+    ClipboardRead, ClipboardWrite, ImageReady, NetworkExchange, PROTOCOL_VERSIONS,
+    PermissionDismiss, PluginLoaded, PluginLog, PluginPermissions, PluginUnloaded, UrlOpen,
 };
 use serde::Serialize;
 use serde_json::json;
@@ -276,6 +276,12 @@ impl Presenter for Link {
 
     fn image(&self, plugin: String, src: String, image: Image) {
         Self::image(self, &plugin, &src, &image);
+    }
+
+    /// Sends the tab a plugin's settled fetch, for its network log; a log, so a tab that attaches
+    /// later starts it empty, as its console does.
+    fn exchange(&self, exchange: NetworkExchange) {
+        self.send("network.exchange", exchange);
     }
 
     /// Stops offering the plugin's images. The tab needs no message: it dropped them with the

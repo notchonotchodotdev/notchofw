@@ -576,6 +576,12 @@ export type PluginPermissions = { plugin: string, declared: Array<Permission>, g
 
 export type PermissionSet = { plugin: string, granted: Array<Permission>, };
 
+export type NetworkExchange = { plugin: string, method: string, url: string, status?: number, error?: string, 
+/**
+ * Milliseconds from the call to its answer.
+ */
+ms: number, };
+
 export type PluginIdentity = { id: string, version: string, };
 
 export type Platform = "macos" | "windows" | "linux" | "simulator" | "test";

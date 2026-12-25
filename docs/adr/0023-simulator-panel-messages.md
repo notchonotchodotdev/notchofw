@@ -28,4 +28,5 @@ The permission toggles are the first: `plugin.permissions` `{ plugin, declared, 
 ## Consequences
 
 - §14.2 gains `plugin.permissions` and `permission.set`; §16's permission toggles are done. The arbitration, storage and network panels follow the same rules in their own commits.
+- The network log is the first panel fed by the core: `Presenter::exchange` (a default that does nothing) carries each settled or refused `fetch` as `network.exchange`. It is a log, like the console, so the devserver keeps none of it for a tab that connects later.
 - The `Driver` exposes `granted(plugin)`.

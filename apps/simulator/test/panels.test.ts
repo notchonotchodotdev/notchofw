@@ -168,3 +168,20 @@ describe("Permission toggles", () => {
     expect(toggles(root)).toEqual([]);
   });
 });
+
+describe("Network log", () => {
+  it("lists each fetch with its plugin, request, outcome and time, newest last", () => {
+    const { root, apply } = setup();
+    const entries = () => Array.from(root.querySelectorAll(".network li"), (li) => li.textContent);
+    expect(root.querySelector(".network summary")?.textContent).toBe("Network");
+    expect(entries()).toEqual([]);
+    apply("network.exchange", { plugin: A, method: "GET", url: "https://example.com/a", status: 200, ms: 12 });
+    apply("network.exchange", { plugin: A, method: "POST", url: "http://example.com/", error: "not https:", ms: 0 });
+    expect(entries()).toEqual([`${A} GET https://example.com/a 200 12 ms`, `${A} POST http://example.com/ not https: 0 ms`]);
+    const failed = Array.from(root.querySelectorAll<HTMLElement>(".network li"), (li) => li.dataset.failed);
+    expect(failed).toEqual([undefined, ""]);
+    const first = root.querySelector(".network li");
+    apply("clipboard.write", { text: "x" });
+    expect(root.querySelector(".network li")).toBe(first);
+  });
+});

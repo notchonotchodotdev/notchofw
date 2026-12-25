@@ -12,6 +12,7 @@ use notcho_protocol::component::{Component, ImageProps, ImageSrc};
 use notcho_protocol::event::RequestId;
 use notcho_protocol::frame::RenderFrame;
 use notcho_protocol::tree::Node;
+use notcho_protocol::wire::NetworkExchange;
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
 
@@ -20,8 +21,8 @@ use crate::host::HostCall;
 use crate::installer::PluginFiles;
 use crate::log::{Level, Logger, Record};
 use crate::network::{
-    Caller, Decoder, Exchange, Fetcher, HttpClient, HttpError, HttpResponse, IMAGE_CACHE_BYTES,
-    Image, ImageError, Images, Purpose, Read,
+    Caller, Decoder, Exchange, FetchRequest, Fetcher, HttpClient, HttpError, HttpResponse,
+    IMAGE_CACHE_BYTES, Image, ImageError, Images, Purpose, Read,
 };
 use crate::package::is_asset;
 use crate::permissions::Permissions;
@@ -57,21 +58,20 @@ impl Lifecycle {
         self
     }
 
-    /// Serves `call` if it is `fetch` or `fetch.abort` and the network is wired; returns whether
-    /// it did. A fetch the policy lets through is answered when it finishes.
+    /// Serves `call` if it is `fetch` or `fetch.abort` and the network is wired, with what it
+    /// asks of the core; `None` if it didn't. A fetch the policy lets through is answered when it
+    /// finishes; one it refuses goes to the network log at once.
     pub(super) fn serve_fetch(
         &mut self,
         plugin: &str,
         call: &PluginCall,
         permissions: &Permissions,
-    ) -> bool {
-        let Some(fetcher) = self
+    ) -> Option<Vec<Effect>> {
+        let fetcher = self
             .fetcher
             .as_mut()
-            .filter(|_| matches!(call.api, HostApi::Fetch | HostApi::FetchAbort))
-        else {
-            return false;
-        };
+            .filter(|_| matches!(call.api, HostApi::Fetch | HostApi::FetchAbort))?;
+        let mut effects = Vec::new();
         let outcome = if call.api == HostApi::Fetch {
             let start = &self.plugins[plugin].start;
             let caller = Caller {
@@ -79,11 +79,17 @@ impl Lifecycle {
                 declared: &start.load.declared,
                 scope: &start.network,
             };
-            let started = parse(&call.args).and_then(|request| {
-                fetcher.fetch(&caller, permissions, Purpose::Call(call.id), request)
+            let started = parse(&call.args).and_then(|request: FetchRequest| {
+                let (method, url) = (request.method.clone(), request.url.clone());
+                let tag = Purpose::Call(call.id);
+                fetcher
+                    .fetch(&caller, permissions, tag, request)
+                    .inspect_err(|error| {
+                        effects.push(exchange(plugin, method, url, Err(error), 0));
+                    })
             });
             match started {
-                Ok(()) => return true,
+                Ok(()) => return Some(effects),
                 Err(error) => Err(error),
             }
         } else {
@@ -95,34 +101,39 @@ impl Lifecycle {
         };
         let live = self.live.get(plugin).expect("only a live plugin calls");
         live.sandbox.reply(call.id, outcome);
-        true
+        Some(effects)
     }
 
-    /// An exchange answered: the fetch it finished, if any, answers its call, or goes to the
-    /// decoder if it fetched an image, whose slot goes to the plugin's next queued image.
+    /// An exchange answered: the fetch it finished, if any, answers its call and goes to the
+    /// network log, or goes to the decoder if it fetched an image, whose slot goes to the
+    /// plugin's next queued image.
     pub(super) fn fetched(
         &mut self,
-        exchange: Exchange,
+        answered: Exchange,
         result: Result<HttpResponse, HttpError>,
         permissions: &Permissions,
-    ) {
+    ) -> Vec<Effect> {
         let fetcher = self
             .fetcher
             .as_mut()
             .expect("only the fetcher's exchanges post this");
-        let Some(finished) = fetcher.on_response(exchange, result) else {
-            return;
+        let Some(finished) = fetcher.on_response(answered, result) else {
+            return Vec::new();
         };
         let plugin = finished.plugin.as_str();
         // A plugin's fetches stop when it unloads, so a finished one's plugin is live.
         let live = &self.live[plugin];
         match finished.tag {
             Purpose::Call(id) => {
+                let ms = u64::try_from(finished.elapsed.as_millis()).unwrap_or(u64::MAX);
+                let status = finished.result.as_ref().map(|r| r.status);
+                let entry = exchange(plugin, finished.method, finished.url, status, ms);
                 // A response is plain data, so it is always JSON.
                 let outcome = finished
                     .result
                     .map(|r| serde_json::to_value(r).unwrap_or_default());
                 live.sandbox.reply(id, outcome);
+                vec![entry]
             }
             Purpose::Image(src) => {
                 let post = poster(&self.post, plugin, live.generation);
@@ -140,6 +151,7 @@ impl Lifecycle {
                 for (url, error) in self.images.load_queued(fetcher, &caller, permissions) {
                     not_shown(&*self.logger, plugin, &url, &error);
                 }
+                Vec::new()
             }
         }
     }
@@ -258,6 +270,24 @@ fn not_shown(logger: &dyn Logger, plugin: &str, src: &str, error: &ImageError) {
         message: &format!("image `{src}` not shown: {error}"),
         fields: &[],
     });
+}
+
+/// A network log entry: a fetch of `plugin`'s settled with `status`, or failed.
+fn exchange(
+    plugin: &str,
+    method: String,
+    url: String,
+    status: Result<u16, &HostError>,
+    ms: u64,
+) -> Effect {
+    Effect::Port(HostCall::Exchange(NetworkExchange {
+        plugin: plugin.to_owned(),
+        method,
+        url,
+        status: status.as_ref().ok().copied(),
+        error: status.err().map(|e| e.message.clone()),
+        ms,
+    }))
 }
 
 fn parse<T: DeserializeOwned>(args: &Json) -> Result<T, HostError> {

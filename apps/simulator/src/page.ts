@@ -1,5 +1,6 @@
 import type { TimerPort } from "./client.ts";
 import { Controls, type ControlsView } from "./controls.ts";
+import { NetworkLog } from "./network-log.ts";
 import { Animator, type FramePort } from "./notch/animator.ts";
 import { contains, pathOf, type Shape, shapeOf } from "./notch/shape.ts";
 import { Panels } from "./panels.ts";
@@ -62,6 +63,7 @@ export class Page {
   private screenOf = new Map<string, HTMLElement>();
   private readonly panels: Panels;
   private readonly toggles: PermissionToggles;
+  private readonly network: NetworkLog;
   /** The logged moment shown instead of the live picture, if any. */
   private travelling: Moment | undefined;
   private readonly views = new Map<string, NotchView>();
@@ -100,6 +102,7 @@ export class Page {
       this.draw(this.store.state);
     });
     this.toggles = new PermissionToggles(root, ports.grant);
+    this.network = new NetworkLog(root);
     this.setUp(this.controls.view);
     this.unsubscribe = store.subscribe((state) => this.draw(state));
     this.draw(store.state);
@@ -127,6 +130,7 @@ export class Page {
     this.panels.draw(shown, this.store.moments, this.travelling);
     // The toggles act on the core now, so they show the live grants even while travelling.
     this.toggles.draw(state);
+    this.network.draw(state.network);
     this.drawNotches(shown);
   }
 

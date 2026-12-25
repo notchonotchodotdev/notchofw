@@ -140,6 +140,8 @@ pub enum MessageType {
     PluginPermissions,
     /// Simulator → devserver: a permission toggle, the plugin's grants as they are to be.
     PermissionSet,
+    /// Devserver → simulator: a plugin's `fetch` settled, for the network log.
+    NetworkExchange,
     /// `test.<command>`: test harness control.
     Test(String),
     Error,
@@ -168,6 +170,7 @@ impl MessageType {
             "image.ready" => Self::ImageReady,
             "plugin.permissions" => Self::PluginPermissions,
             "permission.set" => Self::PermissionSet,
+            "network.exchange" => Self::NetworkExchange,
             "error" => Self::Error,
             "cancel" => Self::Cancel,
             _ => Self::Test(name.strip_prefix("test.")?.into()),
@@ -195,6 +198,7 @@ impl MessageType {
             Self::ImageReady => "image.ready".into(),
             Self::PluginPermissions => "plugin.permissions".into(),
             Self::PermissionSet => "permission.set".into(),
+            Self::NetworkExchange => "network.exchange".into(),
             Self::Test(command) => format!("test.{command}"),
             Self::Error => "error".into(),
             Self::Cancel => "cancel".into(),
@@ -481,6 +485,23 @@ pub struct PluginPermissions {
 pub struct PermissionSet {
     pub plugin: String,
     pub granted: Vec<Permission>,
+}
+
+/// `network.exchange`: a plugin's `fetch` settled (§13.3), for the simulator's network log: the
+/// URL it asked for, the final status or why it failed, and how long it took.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+pub struct NetworkExchange {
+    pub plugin: String,
+    pub method: String,
+    pub url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub status: Option<u16>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub error: Option<String>,
+    /// Milliseconds from the call to its answer.
+    pub ms: u64,
 }
 
 fn malformed(why: &str) -> WireError {

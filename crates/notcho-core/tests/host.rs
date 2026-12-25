@@ -13,6 +13,7 @@ use notcho_protocol::frame::{Animation, RenderFrame, Seq, StateFrame};
 use notcho_protocol::geometry::{DisplayId, Rect};
 use notcho_protocol::permission::{Permission, PermissionDecision, PermissionRequest};
 use notcho_protocol::state::NotchState;
+use notcho_protocol::wire::NetworkExchange;
 
 fn state_frame() -> StateFrame {
     StateFrame {
@@ -233,9 +234,28 @@ fn a_presenter_that_draws_no_images_ignores_them() {
         pixels(),
     );
     frames.forget_images("p".to_owned());
+    frames.exchange(exchange());
     frames.apply_state(state_frame());
     frames.render(render_frame());
     assert_eq!(*frames.0.lock().unwrap(), 2);
+}
+
+fn exchange() -> NetworkExchange {
+    NetworkExchange {
+        plugin: "p".to_owned(),
+        method: "GET".to_owned(),
+        url: "https://a.example/".to_owned(),
+        status: Some(200),
+        error: None,
+        ms: 3,
+    }
+}
+
+#[test]
+fn the_fake_records_a_fetch_for_the_network_log() {
+    let host = RecordingHost::new();
+    host.exchange(exchange());
+    assert_eq!(host.calls(), [HostCall::Exchange(exchange())]);
 }
 
 #[test]

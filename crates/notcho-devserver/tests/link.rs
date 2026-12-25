@@ -18,7 +18,9 @@ use notcho_protocol::geometry::{DisplayId, Rect};
 use notcho_protocol::permission::{Permission, PermissionRequest};
 use notcho_protocol::state::NotchState;
 use notcho_protocol::tree::{self, Mode, Slot};
-use notcho_protocol::wire::{LogLevel, PluginLoaded, PluginLog, PluginPermissions, PluginUnloaded};
+use notcho_protocol::wire::{
+    LogLevel, NetworkExchange, PluginLoaded, PluginLog, PluginPermissions, PluginUnloaded,
+};
 use serde_json::{Value as Json, json};
 
 /// A tab: what it was sent, and whether it was told to close.
@@ -691,5 +693,31 @@ fn a_plugin_s_permissions_go_to_the_tab_and_a_late_tab_gets_the_latest_after_its
                 json!(["storage"])
             ),
         ]
+    );
+}
+
+// ---- the network log (T-1106a) -------------------------------------------------------------------
+
+#[test]
+fn a_fetch_goes_to_the_tab_for_its_network_log_and_isnt_kept() {
+    let link = Link::default();
+    let exchange = NetworkExchange {
+        plugin: "a".into(),
+        method: "GET".into(),
+        url: "https://example.com/".into(),
+        status: Some(404),
+        error: None,
+        ms: 7,
+    };
+    link.exchange(exchange.clone());
+    let tab = Tab::default();
+    link.attach(Box::new(tab.clone()));
+    link.exchange(exchange);
+    assert_eq!(
+        types(&tab),
+        [(
+            "network.exchange".to_owned(),
+            json!({ "plugin": "a", "method": "GET", "url": "https://example.com/", "status": 404, "ms": 7 })
+        )]
     );
 }

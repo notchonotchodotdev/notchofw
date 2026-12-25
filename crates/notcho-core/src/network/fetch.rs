@@ -50,11 +50,18 @@ pub struct Finished<T> {
     pub plugin: String,
     pub tag: T,
     pub result: Result<FetchResponse, HostError>,
+    /// The method and URL the plugin asked for, before any redirect.
+    pub method: String,
+    pub url: String,
+    /// From when it was sent to when it settled, redirects included.
+    pub elapsed: Duration,
 }
 
 struct Fetch<T> {
     plugin: String,
     tag: T,
+    /// The URL asked for.
+    asked: String,
     scope: Scope,
     route: Route,
     /// The next exchange to send.
@@ -63,11 +70,14 @@ struct Fetch<T> {
 }
 
 impl<T> Fetch<T> {
-    fn finish(self, result: Result<FetchResponse, HostError>) -> Finished<T> {
+    fn finish(self, result: Result<FetchResponse, HostError>, elapsed: Duration) -> Finished<T> {
         Finished {
             plugin: self.plugin,
             tag: self.tag,
             result,
+            method: self.request.method,
+            url: self.asked,
+            elapsed,
         }
     }
 }
@@ -158,6 +168,7 @@ impl<T: PartialEq> Fetcher<T> {
         let fetch = Fetch {
             plugin: caller.plugin.to_owned(),
             tag,
+            asked: url.to_string(),
             scope: caller.scope.clone(),
             route,
             request: HttpRequest {
@@ -197,11 +208,12 @@ impl<T: PartialEq> Fetcher<T> {
     ) -> Option<Finished<T>> {
         let index = self.running.iter().position(|r| r.exchange == exchange)?;
         let Running { fetch, started, .. } = self.running.swap_remove(index);
+        let elapsed = self.sender.clock.monotonic().saturating_sub(started);
         let response = match result {
             Ok(response) => response,
             Err(error) => {
                 let failure = failure(&fetch.request, &error);
-                return Some(self.settle(fetch, Err(failure)));
+                return Some(self.settle(fetch, Err(failure), elapsed));
             }
         };
         let Some(location) = policy::location(&response) else {
@@ -212,9 +224,8 @@ impl<T: PartialEq> Fetcher<T> {
                 headers: response.headers,
                 body: response.body,
             };
-            return Some(self.settle(fetch, Ok(done)));
+            return Some(self.settle(fetch, Ok(done), elapsed));
         };
-        let elapsed = self.sender.clock.monotonic().saturating_sub(started);
         match next_hop(&fetch, response.status, location, elapsed) {
             Ok((request, route)) => {
                 let next = Fetch {
@@ -227,7 +238,7 @@ impl<T: PartialEq> Fetcher<T> {
                 self.running.push(running);
                 None
             }
-            Err(error) => Some(self.settle(fetch, Err(error))),
+            Err(error) => Some(self.settle(fetch, Err(error), elapsed)),
         }
     }
 
@@ -262,9 +273,14 @@ impl<T: PartialEq> Fetcher<T> {
     }
 
     /// Finishes `fetch`; its slot goes to the plugin's longest-waiting fetch.
-    fn settle(&mut self, fetch: Fetch<T>, result: Result<FetchResponse, HostError>) -> Finished<T> {
+    fn settle(
+        &mut self,
+        fetch: Fetch<T>,
+        result: Result<FetchResponse, HostError>,
+        elapsed: Duration,
+    ) -> Finished<T> {
         self.start_waiting(&fetch.plugin);
-        fetch.finish(result)
+        fetch.finish(result, elapsed)
     }
 
     /// Starts `plugin`'s next waiting fetch. Only called as one of its slots frees.
