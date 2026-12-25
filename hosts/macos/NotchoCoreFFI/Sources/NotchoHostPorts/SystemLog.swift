@@ -22,7 +22,7 @@ public final class SystemLog: LogPort, Sendable {
     public func notice(_ notice: NoticeText) {
         Logger(subsystem: "dev.notchonotcho.notcho", category: notice.subtitle ?? "notices").log(
             level: notice.level.logType, "\(notice.title, privacy: .public): \(notice.body, privacy: .public)")
-        file?.log(level: Self.level(of: notice.level), plugin: notice.subtitle, message: notice.body)
+        file?.notice(level: Self.level(of: notice.level), plugin: notice.subtitle, message: notice.body)
     }
 
     static func type(of level: LogLevel) -> OSLogType {

@@ -372,6 +372,18 @@ private func logged(in folder: URL) throws -> [Substring] {
         ])
 }
 
+@MainActor
+@Test func aNoticeAboutAPluginReachesTheLogFileAfterItsLinesUsedUpTheirBudget() async throws {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent("notcho logs \(UUID().uuidString)")
+    let log = SystemLog(file: LogFile(folder: folder.path))
+    await fromTheCore {
+        // 1,024-byte lines fill the plugin's 64 KB to the byte.
+        for _ in 0..<64 { log.log(level: .info, plugin: "com.example.a", message: String(repeating: "x", count: 978)) }
+    }
+    log.notice(NoticeText(level: .error, plugin: "com.example.a", message: "crashed"))
+    #expect(try logged(in: folder).last == "ERROR com.example.a crashed")
+}
+
 private func display() -> String {
     #"{"id":"D","bounds":{"x":0,"y":0,"width":1512,"height":982},"scale":2,"notch":null,"menuBarHeight":37,"isBuiltin":true}"#
 }

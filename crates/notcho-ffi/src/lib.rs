@@ -83,19 +83,29 @@ impl LogFile {
         )))
     }
 
+    /// A log line; a plugin's lines are capped at its budget of the file.
     pub fn log(&self, level: LogLevel, plugin: Option<String>, message: String) {
-        let level = match level {
-            LogLevel::Debug => log::Level::Debug,
-            LogLevel::Info => log::Level::Info,
-            LogLevel::Warn => log::Level::Warn,
-            LogLevel::Error => log::Level::Error,
-        };
-        self.0.log(&Record {
-            level,
-            plugin: plugin.as_deref(),
-            message: &message,
-            fields: &[],
-        });
+        self.0.log(&record(level, plugin.as_deref(), &message));
+    }
+
+    /// A notice the user was told, written whatever its plugin logged.
+    pub fn notice(&self, level: LogLevel, plugin: Option<String>, message: String) {
+        self.0.notice(&record(level, plugin.as_deref(), &message));
+    }
+}
+
+fn record<'a>(level: LogLevel, plugin: Option<&'a str>, message: &'a str) -> Record<'a> {
+    let level = match level {
+        LogLevel::Debug => log::Level::Debug,
+        LogLevel::Info => log::Level::Info,
+        LogLevel::Warn => log::Level::Warn,
+        LogLevel::Error => log::Level::Error,
+    };
+    Record {
+        level,
+        plugin,
+        message,
+        fields: &[],
     }
 }
 

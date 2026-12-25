@@ -44,3 +44,17 @@ fn a_folder_that_cant_be_written_logs_nothing() {
     file.log(LogLevel::Error, None, "dropped".to_owned());
     assert_eq!(fs::read_to_string(&blocked).unwrap(), "");
 }
+
+#[test]
+fn a_notice_reaches_the_file_after_its_plugin_used_up_its_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = LogFile::new(dir.path().to_string_lossy().into_owned());
+    // 1,024-byte lines fill the plugin's 64 KB to the byte.
+    for _ in 0..64 {
+        file.log(LogLevel::Info, Some("a".to_owned()), "x".repeat(990));
+    }
+    file.notice(LogLevel::Error, Some("a".to_owned()), "crashed".to_owned());
+    file.notice(LogLevel::Debug, None, "too fine".to_owned());
+    let text = fs::read_to_string(dir.path().join("notcho.log")).unwrap();
+    assert_eq!(&text.lines().last().unwrap()[25..], "ERROR a crashed");
+}

@@ -574,3 +574,49 @@ fn a_file_put_in_its_place_is_appended_to() {
         "other\n1970-01-01T00:00:01.000Z INFO  core second\n"
     );
 }
+
+#[test]
+fn a_notice_about_a_plugin_is_never_dropped_by_its_budget() {
+    let dir = tempfile::tempdir().unwrap();
+    let logger = FileLogger::new(dir.path(), Level::Info, clock(0));
+    // 1,024-byte lines fill the budget to the byte, so not even a short line would fit.
+    for _ in 0..64 {
+        log(&logger, Level::Info, Some("a"), &"x".repeat(990));
+    }
+    logger.notice(&Record {
+        level: Level::Error,
+        plugin: Some("a"),
+        message: "crashed",
+        fields: &[],
+    });
+    logger.notice(&Record {
+        level: Level::Debug,
+        plugin: Some("a"),
+        message: "below the minimum",
+        fields: &[],
+    });
+    let text = read(&dir.path().join("notcho.log"));
+    assert_eq!(lines_of(&text, "a"), 65);
+    assert_eq!(
+        text.lines().last().unwrap(),
+        "1970-01-01T00:00:00.000Z ERROR a crashed"
+    );
+}
+
+#[test]
+fn dropping_the_logger_writes_the_summaries_still_waiting() {
+    let dir = tempfile::tempdir().unwrap();
+    let logger = FileLogger::new(dir.path(), Level::Debug, clock(0));
+    kb(&logger, 200);
+    log(&logger, Level::Info, Some("b"), "quiet");
+    drop(logger);
+    let text = read(&dir.path().join("notcho.log"));
+    let tail: Vec<&str> = text.lines().skip(KB_LINES_KEPT).collect();
+    assert_eq!(
+        tail,
+        [
+            "1970-01-01T00:00:00.000Z INFO  b quiet",
+            "1970-01-01T00:00:00.000Z WARN  a wrote 137 lines too many to the log; dropped",
+        ]
+    );
+}

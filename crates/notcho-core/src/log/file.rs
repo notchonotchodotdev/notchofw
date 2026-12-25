@@ -4,7 +4,7 @@
 //! written only loses the file: nothing panics and the system log still has every line. A file
 //! deleted or moved while it is open is noticed within a second and made again. Each plugin may
 //! write [`PLUGIN_BUDGET`] a minute, so one that logs in a loop can't rotate the others' lines
-//! away; the core's lines are never dropped.
+//! away; the core's lines and notices are never dropped.
 
 use std::collections::HashMap;
 use std::fs::{self, File, OpenOptions};
@@ -117,6 +117,29 @@ fn open(folder: &Path) -> Option<(File, u64)> {
 
 impl Logger for FileLogger {
     fn log(&self, r: &Record<'_>) {
+        self.append(r, true);
+    }
+}
+
+impl Drop for FileLogger {
+    /// Tells the drops of minutes still running, so quitting doesn't lose the count.
+    fn drop(&mut self) {
+        let now = self.clock.monotonic();
+        let wall = self.clock.wall();
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        let pending: Vec<_> = state.budgets.drain().collect();
+        self.summarise(&mut state, now, wall, pending);
+    }
+}
+
+impl FileLogger {
+    /// A notice the user was told (spec §15.6): written like a log line, but never counted
+    /// against its plugin's budget, so a crash right after a flood of lines is still in the file.
+    pub fn notice(&self, r: &Record<'_>) {
+        self.append(r, false);
+    }
+
+    fn append(&self, r: &Record<'_>, budgeted: bool) {
         if r.level < self.min {
             return;
         }
@@ -128,21 +151,9 @@ impl Logger for FileLogger {
         let ended: Vec<_> = state
             .budgets
             .extract_if(|_, budget| now >= budget.start + BUDGET_WINDOW)
-            .filter(|(_, budget)| budget.dropped > 0)
             .collect();
-        for (plugin, budget) in ended {
-            let summary = Record {
-                level: Level::Warn,
-                plugin: Some(&plugin),
-                message: &format!(
-                    "wrote {} lines too many to the log; dropped",
-                    budget.dropped
-                ),
-                fields: &[],
-            };
-            self.write(&mut state, now, &self::line(wall, &summary));
-        }
-        if let Some(plugin) = r.plugin {
+        self.summarise(&mut state, now, wall, ended);
+        if let Some(plugin) = r.plugin.filter(|_| budgeted) {
             let budget = state.budgets.entry(plugin.to_owned()).or_insert(Budget {
                 start: now,
                 used: 0,
@@ -156,9 +167,29 @@ impl Logger for FileLogger {
         }
         self.write(&mut state, now, &line);
     }
-}
 
-impl FileLogger {
+    /// One warning line for each plugin of `ended` that had lines dropped.
+    fn summarise(
+        &self,
+        state: &mut State,
+        now: Duration,
+        wall: SystemTime,
+        ended: Vec<(String, Budget)>,
+    ) {
+        for (plugin, budget) in ended.into_iter().filter(|(_, b)| b.dropped > 0) {
+            let summary = Record {
+                level: Level::Warn,
+                plugin: Some(&plugin),
+                message: &format!(
+                    "wrote {} lines too many to the log; dropped",
+                    budget.dropped
+                ),
+                fields: &[],
+            };
+            self.write(state, now, &line(wall, &summary));
+        }
+    }
+
     /// Appends `line`, first making the file again if it went and rotating it if it is full.
     fn write(&self, state: &mut State, now: Duration, line: &str) {
         let len = line.len() as u64;
