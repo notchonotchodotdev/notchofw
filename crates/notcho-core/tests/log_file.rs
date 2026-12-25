@@ -326,3 +326,129 @@ fn concurrent_writers_rotate_without_losing_lines() {
         .sum();
     assert_eq!(lines, 300);
 }
+
+/// Past the second the logger waits between checks that `notcho.log` is still its file.
+fn a_second_later(clock: &VirtualClock) {
+    clock.advance(Duration::from_secs(1));
+}
+
+#[test]
+fn a_file_still_in_place_a_second_later_is_appended_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = clock(0);
+    let logger = FileLogger::new(dir.path(), Level::Debug, clock.clone());
+    log(&logger, Level::Info, None, "first");
+    a_second_later(&clock);
+    log(&logger, Level::Info, None, "second");
+    assert_eq!(
+        read(&dir.path().join("notcho.log")),
+        "1970-01-01T00:00:00.000Z INFO  core first\n\
+         1970-01-01T00:00:01.000Z INFO  core second\n"
+    );
+}
+
+#[test]
+fn a_deleted_file_is_made_again_a_second_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = clock(0);
+    let logger = FileLogger::new(dir.path(), Level::Debug, clock.clone());
+    log(&logger, Level::Info, None, "first");
+    fs::remove_file(dir.path().join("notcho.log")).unwrap();
+    // Checked at most once a second, so this line still goes to the deleted file.
+    log(&logger, Level::Info, None, "unseen");
+    assert!(!dir.path().join("notcho.log").exists());
+    a_second_later(&clock);
+    log(&logger, Level::Info, None, "second");
+    assert_eq!(
+        read(&dir.path().join("notcho.log")),
+        "1970-01-01T00:00:01.000Z INFO  core second\n"
+    );
+    // The next check is a second after that one.
+    fs::remove_file(dir.path().join("notcho.log")).unwrap();
+    clock.advance(Duration::from_millis(999));
+    log(&logger, Level::Info, None, "unseen too");
+    assert!(!dir.path().join("notcho.log").exists());
+}
+
+#[test]
+fn a_moved_file_keeps_what_it_had_and_a_new_one_takes_its_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = clock(0);
+    let logger = FileLogger::new(dir.path(), Level::Debug, clock.clone());
+    log(&logger, Level::Info, None, "first");
+    fs::rename(dir.path().join("notcho.log"), dir.path().join("moved.log")).unwrap();
+    a_second_later(&clock);
+    log(&logger, Level::Info, None, "second");
+    assert!(read(&dir.path().join("moved.log")).ends_with("first\n"));
+    assert!(read(&dir.path().join("notcho.log")).ends_with("second\n"));
+}
+
+#[test]
+fn a_deleted_folder_is_made_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = dir.path().join("logs");
+    let clock = clock(0);
+    let logger = FileLogger::new(&folder, Level::Debug, clock.clone());
+    log(&logger, Level::Info, None, "first");
+    fs::remove_dir_all(&folder).unwrap();
+    a_second_later(&clock);
+    log(&logger, Level::Info, None, "second");
+    assert!(read(&folder.join("notcho.log")).ends_with("core second\n"));
+}
+
+#[test]
+fn a_file_that_couldnt_be_opened_is_tried_again_a_second_later() {
+    let dir = tempfile::tempdir().unwrap();
+    let blocked = dir.path().join("blocked");
+    fs::write(&blocked, "").unwrap();
+    let clock = clock(0);
+    let logger = FileLogger::new(blocked.join("logs"), Level::Debug, clock.clone());
+    log(&logger, Level::Info, None, "dropped");
+    fs::remove_file(&blocked).unwrap();
+    log(&logger, Level::Info, None, "dropped too");
+    assert!(!blocked.exists());
+    a_second_later(&clock);
+    log(&logger, Level::Info, None, "kept");
+    assert_eq!(
+        read(&blocked.join("logs").join("notcho.log")),
+        "1970-01-01T00:00:01.000Z INFO  core kept\n"
+    );
+}
+
+#[test]
+fn a_reopened_file_counts_what_it_holds_towards_rotation() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = clock(0);
+    // 40-byte lines, two to a file.
+    let logger = FileLogger::with_max_bytes(dir.path(), Level::Debug, clock.clone(), 80);
+    log(&logger, Level::Info, None, "100");
+    fs::remove_file(dir.path().join("notcho.log")).unwrap();
+    a_second_later(&clock);
+    log(&logger, Level::Info, None, "101");
+    log(&logger, Level::Info, None, "102");
+    log(&logger, Level::Info, None, "103");
+    assert!(
+        read(&dir.path().join("notcho.1.log"))
+            .ends_with("101\n1970-01-01T00:00:01.000Z INFO  core 102\n")
+    );
+    assert!(read(&dir.path().join("notcho.log")).ends_with("103\n"));
+}
+
+// Elsewhere only a missing file is noticed: std has no stable file identity on Windows.
+#[cfg(unix)]
+#[test]
+fn a_file_put_in_its_place_is_appended_to() {
+    let dir = tempfile::tempdir().unwrap();
+    let clock = clock(0);
+    let logger = FileLogger::new(dir.path(), Level::Debug, clock.clone());
+    log(&logger, Level::Info, None, "first");
+    fs::rename(dir.path().join("notcho.log"), dir.path().join("moved.log")).unwrap();
+    fs::write(dir.path().join("notcho.log"), "other\n").unwrap();
+    a_second_later(&clock);
+    log(&logger, Level::Info, None, "second");
+    assert!(read(&dir.path().join("moved.log")).ends_with("first\n"));
+    assert_eq!(
+        read(&dir.path().join("notcho.log")),
+        "other\n1970-01-01T00:00:01.000Z INFO  core second\n"
+    );
+}

@@ -1,13 +1,14 @@
 //! The rotating log file (spec §14.1): every record at or above a level, one line each, in
 //! `notcho.log`, moved aside to `notcho.1.log` … `notcho.<KEPT>.log` when the next line would
 //! take it past its size. A host writes it alongside the system log, so a folder that can't be
-//! written only loses the file: nothing panics and the system log still has every line.
+//! written only loses the file: nothing panics and the system log still has every line. A file
+//! deleted or moved while it is open is noticed within a second and made again.
 
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::{Level, Logger, Record};
 use crate::clock::Clock;
@@ -17,14 +18,22 @@ use crate::sandbox::cut;
 pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
 /// How many rotated files are kept besides the current one; older ones are overwritten.
 pub const KEPT: usize = 2;
+/// How often a write checks that `notcho.log` is still the open file, so a check costs nothing.
+const CHECK_EVERY: Duration = Duration::from_secs(1);
 
 pub struct FileLogger {
     folder: PathBuf,
     min: Level,
     clock: Arc<dyn Clock>,
     max_bytes: u64,
+    state: Mutex<State>,
+}
+
+struct State {
     /// The open file and its size, or `None` once it can't be opened.
-    file: Mutex<Option<(File, u64)>>,
+    file: Option<(File, u64)>,
+    /// When `file` was last checked to still be `notcho.log`, on the monotonic clock.
+    checked: Duration,
 }
 
 impl FileLogger {
@@ -42,13 +51,16 @@ impl FileLogger {
         max_bytes: u64,
     ) -> Self {
         let folder = folder.into();
-        let file = Mutex::new(open(&folder));
+        let state = Mutex::new(State {
+            file: open(&folder),
+            checked: clock.monotonic(),
+        });
         Self {
             folder,
             min,
             clock,
             max_bytes,
-            file,
+            state,
         }
     }
 
@@ -91,7 +103,18 @@ impl Logger for FileLogger {
         }
         let line = line(self.clock.wall(), r);
         let len = line.len() as u64;
-        let mut file = self.file.lock().unwrap_or_else(PoisonError::into_inner);
+        let now = self.clock.monotonic();
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        if now >= state.checked + CHECK_EVERY {
+            state.checked = now;
+            let path = path(&self.folder, 0);
+            if !state.file.as_ref().is_some_and(|(f, _)| is(f, &path)) {
+                // Closed first: Windows keeps a deleted file's name until its last handle closes.
+                state.file = None;
+                state.file = open(&self.folder);
+            }
+        }
+        let file = &mut state.file;
         if file
             .as_ref()
             .is_some_and(|&(_, size)| size > 0 && size + len > self.max_bytes)
@@ -106,6 +129,25 @@ impl Logger for FileLogger {
             let _ = file.write_all(line.as_bytes());
             *size += len;
         }
+    }
+}
+
+/// Whether `path` names `file`: on unix the same inode, elsewhere (std has no stable file
+/// identity on Windows) any file there.
+fn is(file: &File, path: &Path) -> bool {
+    let Ok(there) = fs::metadata(path) else {
+        return false;
+    };
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        file.metadata()
+            .is_ok_and(|open| (open.dev(), open.ino()) == (there.dev(), there.ino()))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (file, there);
+        true
     }
 }
 
