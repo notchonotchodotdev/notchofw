@@ -3,8 +3,8 @@ import NotchoHostKit
 import UniformTypeIdentifiers
 
 /// The menu bar item and its menu (spec §15.6), rebuilt from `AppMenu` each time it opens. Plugin
-/// packages dropped on it are opened: its window, the item's, forwards the drag to its delegate.
-final class StatusMenu: NSObject, NSMenuDelegate, NSWindowDelegate, NSDraggingDestination {
+/// packages dropped on it are opened, through a `DropTarget` over its button.
+final class StatusMenu: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let run: (CoreCommand) -> Void
     private let open: ([URL]) -> Void
@@ -24,21 +24,13 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSWindowDelegate, NSDraggingDe
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
-        item.button?.window?.registerForDraggedTypes([.fileURL])
-        item.button?.window?.delegate = self
-    }
-
-    func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
-        PackageOpener.accepts(files(sender)) ? .copy : []
-    }
-
-    func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
-        open(files(sender))
-        return true
-    }
-
-    private func files(_ drag: any NSDraggingInfo) -> [URL] {
-        drag.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
+        if let button = item.button {
+            // A subview of the button, which AppKit keeps across menu bar relayouts; its window,
+            // and that window's delegate, are AppKit's.
+            let target = DropTarget(frame: button.bounds, open: open)
+            target.autoresizingMask = [.width, .height]
+            button.addSubview(target)
+        }
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
@@ -77,6 +69,39 @@ final class StatusMenu: NSObject, NSMenuDelegate, NSWindowDelegate, NSDraggingDe
             let chosen = panel.runModal() == .OK
             modals.end(turn)
             if chosen { open(panel.urls) }
+        }
+    }
+
+    /// Takes the drags of files over the button; clicks go on to the button, which opens the menu.
+    private final class DropTarget: NSView {
+        private let open: ([URL]) -> Void
+
+        init(frame: NSRect, open: @escaping ([URL]) -> Void) {
+            self.open = open
+            super.init(frame: frame)
+            registerForDraggedTypes([.fileURL])
+        }
+
+        @available(*, unavailable)
+        required init?(coder: NSCoder) { nil }
+
+        // Drags find their destination by hit testing, so this view takes the clicks too and hands
+        // them to the button, whose own tracking opens the menu.
+        override func mouseDown(with event: NSEvent) { superview?.mouseDown(with: event) }
+
+        override func rightMouseDown(with event: NSEvent) { superview?.rightMouseDown(with: event) }
+
+        override func draggingEntered(_ sender: any NSDraggingInfo) -> NSDragOperation {
+            PackageOpener.accepts(files(sender)) ? .copy : []
+        }
+
+        override func performDragOperation(_ sender: any NSDraggingInfo) -> Bool {
+            open(files(sender))
+            return true
+        }
+
+        private func files(_ drag: any NSDraggingInfo) -> [URL] {
+            drag.draggingPasteboard.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL] ?? []
         }
     }
 
