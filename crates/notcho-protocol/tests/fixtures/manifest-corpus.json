@@ -991,6 +991,11 @@
       "with": { "app": { "minimumSystemVersion": "14.x" } },
       "refuse": { "field": "app.minimumSystemVersion", "message": "`14.x` is not a macOS version such as 14.0" }
     },
-    { "name": "a copyright that isn't a string", "with": { "app": { "copyright": false } }, "refuse": { "field": "app.copyright" } }
+    { "name": "a copyright that isn't a string", "with": { "app": { "copyright": false } }, "refuse": { "field": "app.copyright" } },
+    { "name": "an update that closes the page", "with": { "keepPageOnUpdate": false } },
+    { "name": "an update that keeps the page", "with": { "keepPageOnUpdate": true } },
+    { "name": "keepPageOnUpdate null", "with": { "keepPageOnUpdate": null } },
+    { "name": "keepPageOnUpdate a string", "with": { "keepPageOnUpdate": "no" }, "refuse": { "field": "keepPageOnUpdate" } },
+    { "name": "keepPageOnUpdate a number", "with": { "keepPageOnUpdate": 0 }, "refuse": { "field": "keepPageOnUpdate" } }
   ]
 }

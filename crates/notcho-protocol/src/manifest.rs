@@ -219,6 +219,9 @@ pub(crate) struct Raw {
     #[serde(default)]
     #[ts(optional = nullable)]
     localized: BTreeMap<String, Localized>,
+    /// Whether an update of the installed plugin keeps the notch open on its page (§9.5).
+    /// Default: `true`.
+    keep_page_on_update: Option<bool>,
     /// The standalone app built from the plugin (M23).
     app: Option<App>,
 }
@@ -259,6 +262,7 @@ pub struct Manifest {
     build: Option<Build>,
     default_locale: Option<String>,
     localized: BTreeMap<String, Localized>,
+    keep_page_on_update: bool,
     app: App,
 }
 
@@ -480,6 +484,7 @@ impl Manifest {
                 build: raw.build,
                 default_locale: raw.default_locale,
                 localized: raw.localized,
+                keep_page_on_update: raw.keep_page_on_update.unwrap_or(true),
                 app,
             },
             warnings,
@@ -529,6 +534,11 @@ impl Manifest {
 
     pub fn build(&self) -> Option<&Build> {
         self.build.as_ref()
+    }
+
+    /// Whether an update of the installed plugin keeps the notch open on its page (§9.5).
+    pub fn keeps_page_on_update(&self) -> bool {
+        self.keep_page_on_update
     }
 
     /// Whether a host of version `host` may load the plugin (`engines.notcho`, npm semantics: a

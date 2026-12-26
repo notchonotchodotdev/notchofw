@@ -623,6 +623,11 @@ defaultLocale?: string,
  */
 localized?: { [key in string]: Localized }, 
 /**
+ * Whether an update of the installed plugin keeps the notch open on its page (§9.5).
+ * Default: `true`.
+ */
+keepPageOnUpdate?: boolean, 
+/**
  * The standalone app built from the plugin (M23).
  */
 app?: App, };

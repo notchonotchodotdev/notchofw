@@ -160,6 +160,8 @@ export function checkManifest(text: string): ManifestCheck {
   }
   const category = oneOf("category", schema.$defs.Category.enum);
   oneOf("presentation", schema.$defs.Presentation.enum);
+  const keepPage = manifest.keepPageOnUpdate;
+  if (keepPage != null && typeof keepPage !== "boolean") error("keepPageOnUpdate", "must be true or false");
 
   if (manifest.engines === undefined || manifest.engines === null) error("engines", "engines is required");
   const enginesSection = nested("engines", "a `notcho` range");

@@ -406,6 +406,16 @@ impl Manager {
         self.installed.get(plugin).map(Manifest::version)
     }
 
+    /// Whether an update of installed `plugin` keeps the notch open on its page: its new
+    /// manifest's `keepPageOnUpdate`. A copy side-loaded over it runs, so it does (§9.5).
+    pub fn keeps_page_on_update(&self, plugin: &str) -> bool {
+        self.side_loaded.contains_key(plugin)
+            || self
+                .installed
+                .get(plugin)
+                .is_none_or(Manifest::keeps_page_on_update)
+    }
+
     /// Arms a timer for the earliest prompt deadline unless one is armed. Prompts all wait as
     /// long, so later ones are due later; one answered or cancelled first just finds none due.
     fn arm_prompt_timer(&mut self, now: Duration, timers: &dyn Scheduler) {

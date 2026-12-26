@@ -24,24 +24,25 @@ Every plugin has a `notcho.json` at the root of its project. It says who the plu
 
 ## Fields
 
-| Field           | Required | Rule                                                                                          |
-| --------------- | -------- | --------------------------------------------------------------------------------------------- |
-| `schemaVersion` | yes      | `1`. Any other value is refused, naming the supported version.                                |
-| `id`            | yes      | Lowercase reverse-DNS, at least 3 segments, at most 128 characters. See [below](#id).         |
-| `name`          | yes      | 1–40 characters. Shown in the install prompt and Settings.                                    |
-| `version`       | yes      | [Semver](https://semver.org), e.g. `1.2.0`. Pre-releases (`1.2.0-beta.1`) are allowed.        |
-| `category`      | yes      | `alert`, `media`, `progress`, `widget` or `ambient`. See [below](#category).                  |
-| `presentation`  | yes      | `persistent` or `on-demand`. See [below](#presentation).                                      |
-| `engines`       | yes      | `{ "notcho": "<range>" }`: the notcho versions the plugin runs on, in npm range syntax.       |
-| `description`   | no       | A short description.                                                                          |
-| `author`        | no       | Who made it. Shown in the install prompt.                                                     |
-| `defaultLocale` | no       | A language tag such as `en` or `pt-BR`: the catalog `t()` falls back to. Default: `en`.       |
-| `localized`     | no       | `{ "fr": { "name": "…", "description": "…" } }`: the name and description in other languages. |
-| `permissions`   | no       | What the plugin may do. Default: nothing. See [Permissions](permissions.md).                  |
-| `network`       | no       | `{ "hosts": [...] }`: the hosts `fetch` may reach. Required with the `network` permission.    |
-| `app`           | no       | The standalone app built from the plugin. See [below](#app).                                  |
-| `build`         | no       | Written by `notcho build` (`sdk`, `abi`). Don't write it yourself.                            |
-| `$schema`       | no       | The schema URL, for editors.                                                                  |
+| Field              | Required | Rule                                                                                            |
+| ------------------ | -------- | ----------------------------------------------------------------------------------------------- |
+| `schemaVersion`    | yes      | `1`. Any other value is refused, naming the supported version.                                  |
+| `id`               | yes      | Lowercase reverse-DNS, at least 3 segments, at most 128 characters. See [below](#id).           |
+| `name`             | yes      | 1–40 characters. Shown in the install prompt and Settings.                                      |
+| `version`          | yes      | [Semver](https://semver.org), e.g. `1.2.0`. Pre-releases (`1.2.0-beta.1`) are allowed.          |
+| `category`         | yes      | `alert`, `media`, `progress`, `widget` or `ambient`. See [below](#category).                    |
+| `presentation`     | yes      | `persistent` or `on-demand`. See [below](#presentation).                                        |
+| `engines`          | yes      | `{ "notcho": "<range>" }`: the notcho versions the plugin runs on, in npm range syntax.         |
+| `description`      | no       | A short description.                                                                            |
+| `author`           | no       | Who made it. Shown in the install prompt.                                                       |
+| `defaultLocale`    | no       | A language tag such as `en` or `pt-BR`: the catalog `t()` falls back to. Default: `en`.         |
+| `localized`        | no       | `{ "fr": { "name": "…", "description": "…" } }`: the name and description in other languages.   |
+| `permissions`      | no       | What the plugin may do. Default: nothing. See [Permissions](permissions.md).                    |
+| `network`          | no       | `{ "hosts": [...] }`: the hosts `fetch` may reach. Required with the `network` permission.      |
+| `keepPageOnUpdate` | no       | `false` closes the plugin's page when an update of it installs. Default: `true`, it stays open. |
+| `app`              | no       | The standalone app built from the plugin. See [below](#app).                                    |
+| `build`            | no       | Written by `notcho build` (`sdk`, `abi`). Don't write it yourself.                              |
+| `$schema`          | no       | The schema URL, for editors.                                                                    |
 
 An unknown top-level field is a warning, not an error. The install prompt and Settings show `localized`'s name for the first of the user's languages that has one (`fr-CA` reads `fr`), else `name`.
 
@@ -70,6 +71,10 @@ The category sets the plugin's default priority for the compact slots, when seve
 
 - `on-demand`: the plugin owns the compact slots only while it has called `notch.setActive(true)`. Most plugins want this.
 - `persistent`: the plugin is always active.
+
+### `keepPageOnUpdate`
+
+When an update of your installed plugin installs while its page is open, the notch stays open on that page and the new version takes it over. Set `keepPageOnUpdate` to `false` to close the page instead, as if the plugin had stopped: the new version starts afresh. Hot reload and hot restart always keep the page.
 
 ### `engines.notcho`
 

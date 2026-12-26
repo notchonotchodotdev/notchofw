@@ -58,6 +58,9 @@ pub struct Driver {
     reduce_motion: bool,
     /// Plugins being uninstalled that haven't stopped yet: the stage forgets them once gone.
     uninstalling: HashSet<String>,
+    /// Plugins updating whose manifest turns `keepPageOnUpdate` off: their next stop takes them
+    /// off the stage, until their new copy loads.
+    updating_afresh: HashSet<String>,
     /// What the current input asks of hosts so far.
     calls: Vec<HostCall>,
     /// The animations the machines presented during the current input, by display.
@@ -111,6 +114,7 @@ impl Driver {
             told: (PublicState::Compact, None),
             reduce_motion: false,
             uninstalling: HashSet::new(),
+            updating_afresh: HashSet::new(),
             calls: Vec::new(),
             presented: Vec::new(),
             offering: HashMap::new(),
@@ -208,6 +212,9 @@ impl Driver {
                 match self.manager.decide(decision, permissions, now, timers) {
                     Ok((installed, effects)) => {
                         self.answered(&installed.plugin);
+                        if !self.manager.keeps_page_on_update(&installed.plugin) {
+                            self.updating_afresh.insert(installed.plugin);
+                        }
                         return effects;
                     }
                     Err(e) => log(&*self.logger, None, &format!("install not completed: {e}")),
@@ -255,15 +262,21 @@ impl Driver {
         for effect in effects {
             match effect {
                 Effect::Port(call) => self.calls.push(call),
-                Effect::Loaded(plugin) => self.add(plugin),
+                Effect::Loaded(plugin) => {
+                    self.updating_afresh.remove(&plugin);
+                    self.add(plugin);
+                }
                 Effect::Ready(plugin) => self.ready(&plugin),
                 Effect::Rendered(frame) => self.rendered(frame, timers),
                 Effect::Notch { plugin, call } => {
                     let staged = self.stage.serve(&plugin, call, now, timers);
                     self.staged(staged, timers);
                 }
-                // Its new copy is starting: a hot reload, an update.
-                Effect::Stopped(plugin) if self.manager.lifecycle().is_running(&plugin) => {
+                // Its new copy is starting: a hot reload, an update unless it turned that off.
+                Effect::Stopped(plugin)
+                    if self.manager.lifecycle().is_running(&plugin)
+                        && !self.updating_afresh.contains(&plugin) =>
+                {
                     self.stage.replaced(&plugin);
                 }
                 Effect::Stopped(plugin)

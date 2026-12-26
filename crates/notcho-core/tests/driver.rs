@@ -1995,6 +1995,119 @@ fn a_new_copy_whose_on_load_fails_hears_nothing() {
     assert_eq!(rig.page(), None, "it crashed, so its page went");
 }
 
+// ---- An update with `keepPageOnUpdate` (NOT-507) ------------------------------------------------
+
+/// A rig with the bundled `A` 1.0.0 installed, active, owning the compact slots, its page open.
+fn installed_owner() -> (Rig, Arc<dyn KvStore>) {
+    let mut rig = rig(&[], &[]);
+    let offered = memory_store();
+    rig.install_bundled(&bundled("1.0.0"), &offered);
+    rig.approve(&[Permission::Storage]);
+    rig.call(A, 1, HostApi::NotchSetActive, json!(true));
+    rig.render(A, 1, BOTH());
+    rig.expand();
+    (rig, offered)
+}
+
+/// The bundled `A` 1.1.0 with `keepPageOnUpdate` set to `keep`.
+fn update_keeping(keep: Json) -> Vec<u8> {
+    let mut manifest = manifest(A, "widget", "on-demand", &["storage"]);
+    manifest["version"] = json!("1.1.0");
+    manifest["keepPageOnUpdate"] = keep;
+    zip(&manifest)
+}
+
+#[test]
+fn an_update_keeps_the_open_panel_on_the_plugin_s_page_by_default() {
+    for keep in [json!(null), json!(true)] {
+        let (mut rig, offered) = installed_owner();
+        rig.install_bundled(&update_keeping(keep), &offered);
+        let calls = rig.approve(&[Permission::Storage]);
+        assert_eq!(states(&calls), [], "the panel stays as it was");
+        assert_eq!(renders(&rig.render(A, 2, BOTH())), 1, "the new copy's page");
+        let frame = states(&rig.collapse())[0].clone();
+        assert_eq!(frame.state, NotchState::Collapsing, "it was still open");
+        assert_eq!(frame.visible.page.as_deref(), Some(A));
+    }
+}
+
+#[test]
+fn an_update_that_turns_it_off_leaves_the_stage_as_a_stopped_plugin_does() {
+    let (mut rig, offered) = installed_owner();
+    rig.install_bundled(&update_keeping(json!(false)), &offered);
+    let calls = rig.approve(&[Permission::Storage]);
+    assert_eq!(
+        states(&calls).last().unwrap().state,
+        NotchState::Collapsing,
+        "its page went, and with it the panel: {calls:?}"
+    );
+    let registry = rig.driver.stage().registry();
+    assert_eq!(registry.compact_owner(), None, "the new copy starts afresh");
+    assert!(registry.plugin(A).is_some(), "on the stage again");
+}
+
+#[test]
+fn turning_it_off_changes_nothing_for_a_dev_reload() {
+    let mut code = dev_code("a");
+    let mut manifest: Json = serde_json::from_str(&code.manifest).unwrap();
+    manifest["keepPageOnUpdate"] = json!(false);
+    code.manifest = manifest.to_string();
+    let mut rig = rig(&[], &[]);
+    rig.driver
+        .side_load(code.clone(), BTreeMap::new(), &*rig.timers)
+        .unwrap();
+    rig.pump();
+    rig.call(DEV, 1, HostApi::NotchSetActive, json!(true));
+    rig.render(DEV, 1, BOTH());
+    rig.expand();
+    let mut calls = rig.driver.reload(code, &*rig.timers).unwrap();
+    calls.extend(rig.pump());
+    assert_eq!(states(&calls), [], "the panel stays on its page");
+    assert_eq!(rig.driver.stage().registry().pages(), [DEV]);
+}
+
+#[test]
+fn an_update_that_turns_it_off_while_side_loaded_over_keeps_the_dev_copy_s_page() {
+    let (mut rig, offered) = installed_owner();
+    let mut code = dev_code("a");
+    let mut manifest: Json = serde_json::from_str(&code.manifest).unwrap();
+    manifest["id"] = json!(A);
+    code.manifest = manifest.to_string();
+    rig.driver
+        .side_load(code, BTreeMap::new(), &*rig.timers)
+        .unwrap();
+    rig.pump();
+    rig.render(A, 2, BOTH());
+    rig.install_bundled(&update_keeping(json!(false)), &offered);
+    let calls = rig.approve(&[Permission::Storage]);
+    assert_eq!(states(&calls), [], "a developer's copy runs: {calls:?}");
+}
+
+#[test]
+fn a_new_install_that_turns_it_off_leaves_no_mark_on_a_later_dev_reload() {
+    let mut rig = rig(&[], &[]);
+    let offered = memory_store();
+    rig.install_bundled(&update_keeping(json!(false)), &offered);
+    rig.approve(&[Permission::Storage]);
+    let timers = Arc::clone(&rig.timers);
+    rig.driver.uninstall(A, &*timers).unwrap();
+    rig.pump();
+    let mut code = dev_code("a");
+    let mut manifest: Json = serde_json::from_str(&code.manifest).unwrap();
+    manifest["id"] = json!(A);
+    code.manifest = manifest.to_string();
+    rig.driver
+        .side_load(code.clone(), BTreeMap::new(), &*rig.timers)
+        .unwrap();
+    rig.pump();
+    rig.call(A, 2, HostApi::NotchSetActive, json!(true));
+    rig.render(A, 2, BOTH());
+    rig.expand();
+    let mut calls = rig.driver.reload(code, &*rig.timers).unwrap();
+    calls.extend(rig.pump());
+    assert_eq!(states(&calls), [], "the panel stays on its page");
+}
+
 #[test]
 fn a_driver_rebuilt_after_a_core_crash_carries_on_the_frame_sequence() {
     let frames = Sequence::default();

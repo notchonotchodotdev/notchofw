@@ -58,6 +58,13 @@
     "id": {
       "type": "string"
     },
+    "keepPageOnUpdate": {
+      "description": "Whether an update of the installed plugin keeps the notch open on its page (§9.5).\nDefault: `true`.",
+      "type": [
+        "boolean",
+        "null"
+      ]
+    },
     "localized": {
       "description": "The name and description in other languages, by BCP 47 tag.",
       "type": "object",

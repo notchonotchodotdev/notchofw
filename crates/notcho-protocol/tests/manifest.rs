@@ -873,3 +873,13 @@ fn the_build_section_written_by_the_author_is_overwritten() {
         })
     );
 }
+
+#[test]
+fn an_update_keeps_the_page_unless_the_manifest_says_not_to() {
+    assert!(ok(&base()).keeps_page_on_update(), "by default");
+    let keeps = |value: Value| ok(&with("keepPageOnUpdate", value)).keeps_page_on_update();
+    assert!(keeps(json!(null)));
+    assert!(keeps(json!(true)));
+    assert!(!keeps(json!(false)));
+    rejects(&with("keepPageOnUpdate", json!("no")), "keepPageOnUpdate");
+}
