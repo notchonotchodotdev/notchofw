@@ -1,6 +1,26 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "%@ Settings" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ Settings"
+          }
+        }
+      }
+    },
+    "`notcho dev --app` wants to side-load it into notcho. It gets the storage and permissions of its id." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "`notcho dev --app` wants to side-load it into notcho. It gets the storage and permissions of its id."
+          }
+        }
+      }
+    },
     "All displays" : {
       "localizations" : {
         "en" : {
@@ -291,16 +311,6 @@
         }
       }
     },
-    "notcho" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "notcho"
-          }
-        }
-      }
-    },
     "notcho comes with Focus, a Pomodoro timer, which asks for its permissions before it installs. Turn plugins on or off, or install more, from the notcho menu in the menu bar." : {
       "localizations" : {
         "en" : {
@@ -317,26 +327,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "notcho puts small plugins in your Mac's notch. Hover over the notch, or press the hotkey, to open it."
-          }
-        }
-      }
-    },
-    "notcho Settings" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "notcho Settings"
-          }
-        }
-      }
-    },
-    "Plugins" : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Plugins"
           }
         }
       }
@@ -427,16 +417,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Uninstall…"
-          }
-        }
-      }
-    },
-    "`notcho dev --app` wants to side-load it into notcho. It gets the storage and permissions of its id." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "`notcho dev --app` wants to side-load it into notcho. It gets the storage and permissions of its id."
           }
         }
       }

@@ -25,6 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindow: SettingsWindow?
     private var developerLink: DeveloperLink?
     private var onboarding: Onboarding?
+    /// notcho.app, or a standalone app around one plugin (spec §15.8), as the bundle's config says.
+    private var mode = AppMode.shared
     /// `~/Library/Logs/<bundle id>` (in the app container under the App Sandbox), where the
     /// rotating log file goes (spec §14.1).
     private static let logsFolder = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask)[0]
@@ -42,14 +44,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
+            mode = try Self.readMode()
+        } catch {
+            // not localized: written to stderr, as the app quits
+            fail("notcho couldn't start: \(error.message)")
+        }
+        do {
             core = try startCore()
         } catch {
             // not localized: written to stderr, as the app quits
             fail("notcho couldn't start: \(userMessage(error))")
         }
         let versions = versions()
+        // not localized: stderr
+        let named = mode.managesPlugins ? "" : " as \(mode.name)"
         let line =
-            "notcho launched: host kit \(NotchoHostKit.version), core \(versions.core), "  // not localized: stderr
+            "notcho launched\(named): host kit \(NotchoHostKit.version), core \(versions.core), "  // not localized: stderr
             + "protocol \(versions.protocol), bridge ABI \(versions.bridgeAbi)\n"  // not localized: stderr
         // The smoke test (hosts/macos/smoke.sh) waits for this line; stderr isn't buffered.
         FileHandle.standardError.write(Data(line.utf8))
@@ -111,10 +121,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             settings: SettingsPort(log: log, applier: settings),
             plugins: PluginsPort(log: log, model: plugins))
         link.connect(core)
-        // The bundled plugins are offered once the user is onboarded: their prompt follows the onboarding.
+        // notcho.app offers its bundled plugins once the user is onboarded: their prompt follows the
+        // onboarding. A standalone app offers its plugin at once.
         makeShell(core: core, data: data, settings: settings, plugins: plugins, hotkeys: hotkeys) { [weak self] in
             self?.installBundled(core, log: log)
         }
+        if !mode.onboards { installBundled(core, log: log) }
         observeAppearance { link.send($0) }
         let system = SystemMonitor(readings: SystemReader(), ownPID: getpid()) { link.send($0) }
         observeSystem(system, panels: panels, mouse: mouse)
@@ -142,49 +154,78 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             login: LoginItems(), conflict: { hotkeys.conflict($0) }, run: run,
             later: { send in DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { send() } })
         runCommand = run
-        let link = DeveloperLink(core: core, folder: data, failed: failed)
-        let developer = DeveloperSettingsModel(
-            connection: link, modals: Self.modals, run: run, revealLogs: { revealLogs(in: Self.logsFolder) })
-        let window = SettingsWindow(general: general, plugins: plugins, developer: developer)
-        developer.presented = { window.show(.developer) }
-        link.asked = { developer.asked($0) }
-        link.ended = { developer.ended($0) }
-        developerLink = link
+        let developer = makeDeveloper(core: core, data: data, run: run, failed: failed)
+        let window = SettingsWindow(mode: mode, general: general, plugins: plugins, developer: developer)
+        developer?.presented = { window.show(.developer) }
         let menu = StatusMenu(
-            run: run,
+            mode: mode, run: run,
             open: { [packages] in packages.open($0) },
             openSettings: { window.show() }, plugins: plugins, modals: Self.modals)
         let welcome = OnboardingWindow()
-        let onboarding = Onboarding(show: { [weak self] in welcome.show { self?.onboarding?.gotIt() } }, run: run, done: onboarded)
+        let onboarding =
+            mode.onboards ? Onboarding(show: { [weak self] in welcome.show { self?.onboarding?.gotIt() } }, run: run, done: onboarded) : nil
         self.onboarding = onboarding
         settings.reported = { [weak menu] in
             menu?.settings = $0
             general.settings = $0
-            developer.connectionReported($0.developerConnection)
-            onboarding.reported($0)
+            developer?.connectionReported($0.developerConnection)
+            onboarding?.reported($0)
         }
         (self.menu, settingsWindow) = (menu, window)
         packages.install = { try core.install(path: $0) }
     }
 
-    /// Hands the core the Focus the app bundles (spec §15.6), which asks the user to install it unless
-    /// they had it before; a package that is missing or can't be read is logged, and the app goes on
-    /// without it.
+    /// The developer connection and its Settings pane (spec §13.4), which a standalone app has only
+    /// in a development build.
+    private func makeDeveloper(
+        core: Core, data: String, run: @escaping @MainActor (CoreCommand) -> Void, failed: @escaping @MainActor (any Error) -> Void
+    ) -> DeveloperSettingsModel? {
+        guard mode.hasDeveloperConnection else { return nil }
+        let link = DeveloperLink(core: core, folder: data, failed: failed)
+        let developer = DeveloperSettingsModel(
+            connection: link, modals: Self.modals, run: run, revealLogs: { revealLogs(in: Self.logsFolder) })
+        link.asked = { developer.asked($0) }
+        link.ended = { developer.ended($0) }
+        developerLink = link
+        return developer
+    }
+
+    /// Hands the core the plugin the app bundles (spec §15.6: Focus; §15.8: a standalone app's own),
+    /// which asks the user to install it unless they had it before; a package that is missing or
+    /// can't be read is logged, and the app goes on without it.
     private func installBundled(_ core: Core, log: SystemLog) {
-        // not localized: a resource name
-        guard let focus = Bundle.main.url(forResource: "focus", withExtension: "notchoplugin", subdirectory: "Plugins") else {
-            log.log(level: .error, plugin: nil, message: "the bundled Focus is missing")  // not localized: a log line
+        let name = mode.bundledPlugin
+        // not localized: a folder name
+        guard let package = Bundle.main.resourceURL?.appendingPathComponent("Plugins/\(name)"),
+            FileManager.default.fileExists(atPath: package.path)
+        else {
+            log.log(level: .error, plugin: nil, message: "the bundled plugin \(name) is missing")  // not localized: a log line
             return
         }
-        do { try core.installBundled(path: focus.path) } catch {
+        do { try core.installBundled(path: package.path) } catch {
             // not localized: a log line
-            log.log(level: .error, plugin: nil, message: "the bundled Focus wasn't installed: \(userMessage(error))")
+            log.log(level: .error, plugin: nil, message: "the bundled plugin \(name) wasn't installed: \(userMessage(error))")
         }
     }
 
-    /// A `.notchoplugin` double-clicked in the Finder (the app owns the file type, project.yml).
+    /// A `.notchoplugin` double-clicked in the Finder (the app owns the file type, project.yml); a
+    /// standalone app installs none.
     func application(_ application: NSApplication, open urls: [URL]) {
+        guard mode.managesPlugins else { return }
         packages.open(urls)
+    }
+
+    /// The bundle's single-app config (spec §15.8), and its display name.
+    private static func readMode() throws(AppModeError) -> AppMode {
+        // not localized: a resource name
+        let url = Bundle.main.url(forResource: "notcho-app", withExtension: "json")
+        let config: Data?
+        do { config = try url.map { try Data(contentsOf: $0) } } catch { throw .invalidConfig }
+        let info = Bundle.main.localizedInfoDictionary ?? [:]
+        let name =
+            (info["CFBundleDisplayName"] ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName")
+            ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleName")) as? String ?? ""
+        return try AppMode.read(config: config, name: name)
     }
 
     func applicationWillTerminate(_ notification: Notification) {

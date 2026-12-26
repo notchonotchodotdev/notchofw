@@ -19,39 +19,35 @@ final class LoginItems: LoginItem {
     func unregister() throws { try SMAppService.mainApp.unregister() }
 }
 
-/// The Settings window's panes.
-enum SettingsTab: Hashable {
-    case general, plugins, developer
-}
-
 /// The pane shown, which `SettingsWindow.show` can pick.
 @Observable
 final class SettingsSelection {
-    var tab = SettingsTab.general
+    var tab = SettingsPane.general
 }
 
 /// The Settings window (spec §15.6).
 final class SettingsWindow {
+    private let mode: AppMode
     private let general: GeneralSettingsModel
     private let plugins: PluginsSettingsModel
-    private let developer: DeveloperSettingsModel
+    private let developer: DeveloperSettingsModel?
     private let selection = SettingsSelection()
     private lazy var window: NSWindow = {
         let tabs = SettingsTabs(
-            selection: selection, general: general, plugins: plugins, developer: developer)
+            mode: mode, selection: selection, general: general, plugins: plugins, developer: developer)
         let window = NSWindow(contentViewController: NSHostingController(rootView: tabs))
-        window.title = String(localized: "notcho Settings")
+        window.title = String(localized: "\(mode.name) Settings")
         window.styleMask = [.titled, .closable]
         window.isReleasedWhenClosed = false
         return window
     }()
 
-    init(general: GeneralSettingsModel, plugins: PluginsSettingsModel, developer: DeveloperSettingsModel) {
-        (self.general, self.plugins, self.developer) = (general, plugins, developer)
+    init(mode: AppMode, general: GeneralSettingsModel, plugins: PluginsSettingsModel, developer: DeveloperSettingsModel?) {
+        (self.mode, self.general, self.plugins, self.developer) = (mode, general, plugins, developer)
     }
 
     /// Shows the window, on `tab` when given, else on the pane shown last.
-    func show(_ tab: SettingsTab? = nil) {
+    func show(_ tab: SettingsPane? = nil) {
         if let tab { selection.tab = tab }
         general.refreshLogin()
         NSApp.activate()
@@ -60,20 +56,24 @@ final class SettingsWindow {
     }
 }
 
-/// The panes, as tabs.
+/// The panes the app has (`AppMode.settingsPanes`), as tabs.
 struct SettingsTabs: View {
+    let mode: AppMode
     @Bindable var selection: SettingsSelection
     let general: GeneralSettingsModel
     let plugins: PluginsSettingsModel
-    let developer: DeveloperSettingsModel
+    let developer: DeveloperSettingsModel?
 
     var body: some View {
         TabView(selection: $selection.tab) {
-            GeneralSettingsView(model: general).tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsTab.general)
-            PluginsSettingsView(model: plugins).tabItem { Label("Plugins", systemImage: "puzzlepiece.extension") }
-                .tag(SettingsTab.plugins)
-            DeveloperSettingsView(model: developer).tabItem { Label("Developer", systemImage: "hammer") }
-                .tag(SettingsTab.developer)
+            GeneralSettingsView(model: general).tabItem { Label("General", systemImage: "gearshape") }.tag(SettingsPane.general)
+            PluginsSettingsView(model: plugins, manages: mode.managesPlugins)
+                .tabItem { Label(mode.pluginsPaneTitle, systemImage: "puzzlepiece.extension") }
+                .tag(SettingsPane.plugins)
+            if let developer {
+                DeveloperSettingsView(model: developer).tabItem { Label("Developer", systemImage: "hammer") }
+                    .tag(SettingsPane.developer)
+            }
         }
     }
 }
@@ -142,15 +142,17 @@ struct GeneralSettingsView: View {
     }
 }
 
-/// Settings → Plugins: raw SwiftUI, every decision in `PluginsSettingsModel`.
+/// Settings → Plugins: raw SwiftUI, every decision in `PluginsSettingsModel`. A standalone app
+/// (`manages` off) shows its plugin without reordering or uninstalling it.
 struct PluginsSettingsView: View {
     let model: PluginsSettingsModel
+    let manages: Bool
 
     var body: some View {
         Group {
             if let plugins = model.plugins, !plugins.isEmpty {
                 List {
-                    ForEach(plugins) { PluginRow(plugin: $0, model: model) }
+                    ForEach(plugins) { PluginRow(plugin: $0, model: model, manages: manages).moveDisabled(!manages) }
                         .onMove(perform: model.move)
                 }
             } else {
@@ -174,6 +176,7 @@ struct PluginsSettingsView: View {
 struct PluginRow: View {
     let plugin: InstalledPlugin
     let model: PluginsSettingsModel
+    let manages: Bool
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -183,7 +186,7 @@ struct PluginRow: View {
                     Text(verbatim: "\(plugin.id) \(plugin.version)").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Uninstall…") { model.askToUninstall(plugin) }
+                if manages { Button("Uninstall…") { model.askToUninstall(plugin) } }
             }
             ForEach(plugin.requested, id: \.self) { permission in
                 Toggle(

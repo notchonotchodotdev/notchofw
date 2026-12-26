@@ -39,7 +39,9 @@ public enum AppMenuItem: Sendable, Equatable {
     case settings
     case installPlugin
     case developerMode(on: Bool)
-    case quit
+    /// The app's About panel.
+    case about(app: String)
+    case quit(app: String)
 
     public var title: String {
         switch self {
@@ -49,7 +51,8 @@ public enum AppMenuItem: Sendable, Equatable {
         case .settings: String(localized: "Settings…", bundle: .module)
         case .installPlugin: String(localized: "Install Plugin…", bundle: .module)
         case .developerMode: String(localized: "Developer Mode", bundle: .module)
-        case .quit: String(localized: "Quit notcho", bundle: .module)
+        case .about(let app): String(localized: "About \(app)", bundle: .module)
+        case .quit(let app): String(localized: "Quit \(app)", bundle: .module)
         }
     }
 
@@ -87,10 +90,14 @@ public enum AppMenuItem: Sendable, Equatable {
 public enum AppMenu {
     /// The menu: one toggle per plugin, in the order given, then the app's items. `plugins` is
     /// `nil` while the list isn't known, which leaves the plugin section out rather than claim
-    /// there are none. A long list scrolls: AppKit scrolls a menu taller than the screen.
-    public static func items(plugins: [MenuPlugin]?, developerMode: Bool) -> [AppMenuItem] {
+    /// there are none. A long list scrolls: AppKit scrolls a menu taller than the screen. A
+    /// standalone app (spec §15.8) has no plugin section or Install Plugin…, but its About, and
+    /// Developer Mode only in a development build.
+    public static func items(plugins: [MenuPlugin]?, developerMode: Bool, mode: AppMode) -> [AppMenuItem] {
+        let developer: [AppMenuItem] = mode.hasDeveloperConnection ? [.developerMode(on: developerMode)] : []
+        guard mode.managesPlugins else { return [.settings, .about(app: mode.name)] + developer + [.separator, .quit(app: mode.name)] }
         let section: [AppMenuItem]? = plugins.map { $0.isEmpty ? [.noPlugins] : $0.map(AppMenuItem.plugin) }
-        let app: [AppMenuItem] = [.settings, .installPlugin, .developerMode(on: developerMode), .separator, .quit]
+        let app: [AppMenuItem] = [.settings, .installPlugin] + developer + [.separator, .quit(app: mode.name)]
         return (section.map { $0 + [.separator] } ?? []) + app
     }
 }

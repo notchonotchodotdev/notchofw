@@ -6,6 +6,7 @@ import UniformTypeIdentifiers
 /// packages dropped on it are opened, through a `DropTarget` over its button.
 final class StatusMenu: NSObject, NSMenuDelegate {
     private let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
+    private let mode: AppMode
     private let run: (CoreCommand) -> Void
     private let open: ([URL]) -> Void
     private let openSettings: () -> Void
@@ -15,16 +16,17 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     var settings: HostSettings?
 
     init(
-        run: @escaping (CoreCommand) -> Void, open: @escaping ([URL]) -> Void, openSettings: @escaping () -> Void,
+        mode: AppMode, run: @escaping (CoreCommand) -> Void, open: @escaping ([URL]) -> Void, openSettings: @escaping () -> Void,
         plugins: PluginsSettingsModel, modals: ModalQueue
     ) {
-        (self.run, self.open, self.openSettings, self.plugins, self.modals) = (run, open, openSettings, plugins, modals)
+        (self.mode, self.run, self.open, self.openSettings, self.plugins, self.modals) = (mode, run, open, openSettings, plugins, modals)
         super.init()
-        item.button?.image = NSImage(systemSymbolName: "capsule.fill", accessibilityDescription: String(localized: "notcho"))
+        item.button?.image = Self.icon(mode)
         let menu = NSMenu()
         menu.delegate = self
         item.menu = menu
-        if let button = item.button {
+        // Only notcho.app installs the packages dropped on it.
+        if mode.managesPlugins, let button = item.button {
             // A subview of the button, which AppKit keeps across menu bar relayouts; its window,
             // and that window's delegate, are AppKit's.
             let target = DropTarget(frame: button.bounds, open: open)
@@ -33,8 +35,19 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         }
     }
 
+    /// notcho's capsule, or a standalone app's own icon.
+    private static func icon(_ mode: AppMode) -> NSImage? {
+        guard !mode.managesPlugins, let app = NSApp.applicationIconImage?.copy() as? NSImage else {
+            return NSImage(systemSymbolName: "capsule.fill", accessibilityDescription: mode.name)
+        }
+        app.size = NSSize(width: 18, height: 18)
+        app.accessibilityDescription = mode.name
+        return app
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.items = AppMenu.items(plugins: plugins.menuPlugins, developerMode: settings?.developerConnection ?? false).map(menuItem)
+        menu.items = AppMenu.items(plugins: plugins.menuPlugins, developerMode: settings?.developerConnection ?? false, mode: mode)
+            .map(menuItem)
     }
 
     private func menuItem(_ entry: AppMenuItem) -> NSMenuItem {
@@ -54,6 +67,9 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         switch entry {
         case .settings: openSettings()
         case .installPlugin: choosePackage()
+        case .about:
+            NSApp.activate()
+            NSApp.orderFrontStandardAboutPanel(nil)
         case .quit: NSApp.terminate(nil)
         default: break
         }

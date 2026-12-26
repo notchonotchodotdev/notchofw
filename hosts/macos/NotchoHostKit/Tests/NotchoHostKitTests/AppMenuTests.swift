@@ -10,21 +10,22 @@ private func plugins(_ count: Int) -> [MenuPlugin] {
     let weather = MenuPlugin(id: "dev.weather", name: "Weather", enabled: true)
     let timer = MenuPlugin(id: "dev.timer", name: "Timer", enabled: false)
     #expect(
-        AppMenu.items(plugins: [weather, timer], developerMode: false) == [
-            .plugin(weather), .plugin(timer), .separator, .settings, .installPlugin, .developerMode(on: false), .separator, .quit,
+        AppMenu.items(plugins: [weather, timer], developerMode: false, mode: .shared) == [
+            .plugin(weather), .plugin(timer), .separator, .settings, .installPlugin, .developerMode(on: false), .separator,
+            .quit(app: "notcho"),
         ])
 }
 
 @Test func withNoPluginsInstalledTheMenuSaysSo() {
-    #expect(AppMenu.items(plugins: [], developerMode: true).prefix(2) == [.noPlugins, .separator])
+    #expect(AppMenu.items(plugins: [], developerMode: true, mode: .shared).prefix(2) == [.noPlugins, .separator])
 }
 
 @Test func anUnknownPluginListLeavesThePluginSectionOut() {
-    #expect(AppMenu.items(plugins: nil, developerMode: false).first == .settings)
+    #expect(AppMenu.items(plugins: nil, developerMode: false, mode: .shared).first == .settings)
 }
 
 @Test func thirtyTwoPluginsAreAllListedForTheMenuToScroll() {
-    let items = AppMenu.items(plugins: plugins(32), developerMode: false)
+    let items = AppMenu.items(plugins: plugins(32), developerMode: false, mode: .shared)
     #expect(items.filter { if case .plugin = $0 { true } else { false } }.count == 32)
 }
 
@@ -40,11 +41,15 @@ private func plugins(_ count: Int) -> [MenuPlugin] {
     #expect(AppMenuItem.developerMode(on: true).title == "Developer Mode")
     #expect(AppMenuItem.developerMode(on: true).isOn)
     #expect(!AppMenuItem.developerMode(on: false).isOn)
-    #expect(AppMenuItem.quit.title == "Quit notcho")
-    #expect(AppMenuItem.quit.keyEquivalent == "q")
+    #expect(AppMenuItem.quit(app: "notcho").title == "Quit notcho")
+    #expect(AppMenuItem.quit(app: "Weather").title == "Quit Weather")
+    #expect(AppMenuItem.quit(app: "notcho").keyEquivalent == "q")
+    #expect(AppMenuItem.about(app: "Weather").title == "About Weather")
+    #expect(AppMenuItem.about(app: "Weather").keyEquivalent.isEmpty)
+    #expect(!AppMenuItem.about(app: "Weather").isOn)
     #expect(AppMenuItem.separator.title.isEmpty)
     #expect(AppMenuItem.installPlugin.keyEquivalent.isEmpty)
-    #expect(!AppMenuItem.quit.isOn)
+    #expect(!AppMenuItem.quit(app: "notcho").isOn)
 }
 
 @Test func onlyPluginsAndDeveloperModeAreCoreCommands() {
@@ -52,13 +57,17 @@ private func plugins(_ count: Int) -> [MenuPlugin] {
     #expect(AppMenuItem.plugin(MenuPlugin(id: "dev.a", name: "A", enabled: false)).command == .enable(plugin: "dev.a"))
     #expect(AppMenuItem.developerMode(on: false).command == .setSetting(key: "developerConnection", value: "true"))
     #expect(AppMenuItem.developerMode(on: true).command == .setSetting(key: "developerConnection", value: "false"))
-    for item in [AppMenuItem.noPlugins, .separator, .settings, .installPlugin, .quit] { #expect(item.command == nil) }
+    for item in [AppMenuItem.noPlugins, .separator, .settings, .installPlugin, .about(app: "A"), .quit(app: "A")] {
+        #expect(item.command == nil)
+    }
 }
 
 @Test func onlyNoPluginsInstalledIsDisabled() {
     #expect(!AppMenuItem.noPlugins.isEnabled)
     let plugin = AppMenuItem.plugin(MenuPlugin(id: "dev.a", name: "A", enabled: false))
-    for item in [plugin, .separator, .settings, .installPlugin, .developerMode(on: true), .quit] { #expect(item.isEnabled) }
+    for item in [plugin, .separator, .settings, .installPlugin, .developerMode(on: true), .about(app: "A"), .quit(app: "A")] {
+        #expect(item.isEnabled)
+    }
 }
 
 @Test func theCommandHelpersNameTheCoreCommand() {
@@ -66,4 +75,21 @@ private func plugins(_ count: Int) -> [MenuPlugin] {
     #expect(CoreCommand.setEnabled(false, plugin: "dev.a") == .disable(plugin: "dev.a"))
     #expect(CoreCommand.developerConnection(true) == .setSetting(key: "developerConnection", value: "true"))
     #expect(CoreCommand.developerConnection(false) == .setSetting(key: "developerConnection", value: "false"))
+}
+
+@Test func aStandaloneAppsMenuHasItsSettingsAboutAndQuitUnderItsName() {
+    let weather = AppMode.single(name: "Weather", plugin: "w.notchoplugin", development: false)
+    let plugin = MenuPlugin(id: "dev.weather", name: "Weather", enabled: true)
+    #expect(
+        AppMenu.items(plugins: [plugin], developerMode: false, mode: weather) == [
+            .settings, .about(app: "Weather"), .separator, .quit(app: "Weather"),
+        ])
+}
+
+@Test func aStandaloneDevelopmentBuildKeepsDeveloperMode() {
+    let weather = AppMode.single(name: "Weather", plugin: "w.notchoplugin", development: true)
+    #expect(
+        AppMenu.items(plugins: nil, developerMode: true, mode: weather) == [
+            .settings, .about(app: "Weather"), .developerMode(on: true), .separator, .quit(app: "Weather"),
+        ])
 }

@@ -1,6 +1,16 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "About %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "About %@"
+          }
+        }
+      }
+    },
     "Allow notcho in System Settings → General → Login Items to launch it at login." : {
       "localizations" : {
         "en" : {
@@ -121,6 +131,16 @@
         }
       }
     },
+    "it isn't a notcho plugin (.%@)." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "it isn't a notcho plugin (.%@)."
+          }
+        }
+      }
+    },
     "Keep its own data" : {
       "localizations" : {
         "en" : {
@@ -221,12 +241,32 @@
         }
       }
     },
-    "Quit notcho" : {
+    "Plugin" : {
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Quit notcho"
+            "value" : "Plugin"
+          }
+        }
+      }
+    },
+    "Plugins" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Plugins"
+          }
+        }
+      }
+    },
+    "Quit %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Quit %@"
           }
         }
       }
@@ -267,6 +307,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "That key can't be a hotkey: use a letter, a digit or F1–F20."
+          }
+        }
+      }
+    },
+    "The app's %@ isn't valid." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The app's %@ isn't valid."
           }
         }
       }
@@ -357,16 +407,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Write to the clipboard"
-          }
-        }
-      }
-    },
-    "it isn't a notcho plugin (.%@)." : {
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "it isn't a notcho plugin (.%@)."
           }
         }
       }

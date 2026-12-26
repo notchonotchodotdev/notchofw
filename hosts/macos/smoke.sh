@@ -40,29 +40,9 @@ done
 # The bundled Focus, packed by the build (spec §15.6).
 grep -q '"id": *"dev.notcho.examples.focus"' <<<"$(unzip -p "$app/Contents/Resources/Plugins/focus.notchoplugin" notcho.json)"
 
-log="$(mktemp)"
-# The smoke app's container, emptied of what an earlier run left: a first launch past the
-# onboarding, so the app offers the bundled Focus at once.
-home="$HOME/Library/Containers/$id/Data"
-data="$home/Library/Application Support/$id"
-rm -rf "$data" "$home/Library/Logs/$id"
-mkdir -p "$data"
-echo '{"onboarded":true}' >"$data/settings.json"
-"$app/Contents/MacOS/notcho" >"$log" 2>&1 &
-pid=$!
-trap 'kill "$pid" 2>/dev/null || true; rm -rf "$log" "$data" "$home/Library/Logs/$id"' EXIT
-for _ in $(seq 300); do
-  grep -q '^notcho launched' "$log" && break
-  sleep 0.1
-done
-grep '^notcho launched' "$log" || {
-  cat "$log"
-  exit 1
-}
-# The core read the bundled Focus and asks for its permissions (spec §15.6): the permission prompt,
-# a modal panel (window level 8), is on screen within 10 s, nothing is logged against Focus, and
-# nothing is installed before the user answers, which this test can't.
-swift - "$pid" <<'SWIFT' || {
+# Whether the app with pid $1 shows a modal panel (window level 8), a permission prompt, within 10 s.
+prompted() {
+  swift - "$1" <<'SWIFT'
 import CoreGraphics
 import Foundation
 
@@ -74,6 +54,36 @@ for _ in 0..<100 {
 }
 exit(1)
 SWIFT
+}
+
+# Waits for the app logging to $1 to say it launched, and prints the line.
+launched() {
+  for _ in $(seq 300); do
+    grep -q '^notcho launched' "$1" && break
+    sleep 0.1
+  done
+  grep '^notcho launched' "$1" || {
+    cat "$1"
+    exit 1
+  }
+}
+
+log="$(mktemp)"
+# The smoke app's container, emptied of what an earlier run left: a first launch past the
+# onboarding, so the app offers the bundled Focus at once.
+home="$HOME/Library/Containers/$id/Data"
+data="$home/Library/Application Support/$id"
+rm -rf "$data" "$home/Library/Logs/$id"
+mkdir -p "$data"
+echo '{"onboarded":true}' >"$data/settings.json"
+"$app/Contents/MacOS/notcho" >"$log" 2>&1 &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true; rm -rf "$log" "$data" "$home/Library/Logs/$id"' EXIT
+launched "$log"
+# The core read the bundled Focus and asks for its permissions (spec §15.6): the permission prompt,
+# a modal panel (window level 8), is on screen within 10 s, nothing is logged against Focus, and
+# nothing is installed before the user answers, which this test can't.
+prompted "$pid" || {
   echo "no permission prompt for the bundled Focus"
   cat "$log"
   exit 1
@@ -90,3 +100,39 @@ fi
 sleep 1
 kill -0 "$pid"
 echo "the app launched and keeps running"
+kill "$pid"
+
+# A standalone app (spec §15.8): the same build with a single-app config naming its plugin, under a
+# name and bundle id of its own, signed again. It has no onboarding: with nothing in its container it
+# asks for its plugin's permissions at once, and its launch line names it.
+single="$macos/build/Pomodoro.app"
+sid=dev.notchonotcho.notcho.smoke-single
+rm -rf "$single"
+cp -R "$app" "$single"
+echo '{"plugin":"focus.notchoplugin"}' >"$single/Contents/Resources/notcho-app.json"
+plutil -replace CFBundleIdentifier -string "$sid" "$single/Contents/Info.plist"
+plutil -replace CFBundleDisplayName -string Pomodoro "$single/Contents/Resources/en.lproj/InfoPlist.strings"
+codesign -d --entitlements - --xml "$app" >"$log" 2>/dev/null
+codesign --force --sign - --entitlements "$log" "$single"
+shome="$HOME/Library/Containers/$sid/Data"
+sdata="$shome/Library/Application Support/$sid"
+rm -rf "$sdata" "$shome/Library/Logs/$sid"
+"$single/Contents/MacOS/notcho" >"$log" 2>&1 &
+pid=$!
+trap 'kill "$pid" 2>/dev/null || true; rm -rf "$log" "$data" "$home/Library/Logs/$id" "$sdata" "$shome/Library/Logs/$sid" "$single"' EXIT
+grep -q '^notcho launched as Pomodoro:' <<<"$(launched "$log")" || {
+  cat "$log"
+  exit 1
+}
+prompted "$pid" || {
+  echo "the standalone app didn't ask for its plugin's permissions"
+  cat "$log"
+  exit 1
+}
+[[ ! -e "$sdata/settings.json" ]] || ! grep -q '"onboarded": *true' "$sdata/settings.json" || {
+  echo "the standalone app was onboarded"
+  exit 1
+}
+sleep 1
+kill -0 "$pid"
+echo "the standalone app launched and keeps running"
