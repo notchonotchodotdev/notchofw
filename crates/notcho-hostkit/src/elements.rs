@@ -2,7 +2,8 @@
 //! that draws the slot itself and must tell its screen reader where each part is: each text,
 //! chart and progress view, and each node the plugin describes, read as what it holds. A control
 //! is the host's native one, read as itself (`RenderNode::spoken_text`, `accessibility_description`).
-//! The Windows host builds its AccessKit tree from the same model (`hosts/windows/src/access.rs`).
+//! A host that draws its controls too (Windows, whose AccessKit tree `hosts/windows/src/access.rs`
+//! builds from this model) reads them and its lists as elements as well (`all_elements`).
 
 use notcho_protocol::component::{AccessibilityRole, Component};
 
@@ -24,6 +25,10 @@ pub enum Role {
     Group,
     /// The plugin's `accessibilityRole`.
     Plugin(AccessibilityRole),
+    /// A control without a plugin's role, read as its component (`all_elements` only).
+    Control,
+    /// A `List`, holding the elements under it (`all_elements` only).
+    List,
 }
 
 /// One element, where its node is drawn (its padding box), slot-local.
@@ -50,7 +55,36 @@ pub fn elements(
     now: f64,
 ) -> Vec<Element> {
     let mut found = Vec::new();
-    walk(node, arranged, formatter, now, &mut Vec::new(), &mut found);
+    walk(
+        node,
+        arranged,
+        formatter,
+        now,
+        false,
+        &mut Vec::new(),
+        &mut found,
+    );
+    found
+}
+
+/// `node`'s elements in tree order with its controls and lists, for a host that draws its controls
+/// itself: each control one element read as what it holds, dimmed while it takes no input.
+pub fn all_elements(
+    node: &RenderNode,
+    arranged: &Arranged,
+    formatter: &dyn TextFormatter,
+    now: f64,
+) -> Vec<Element> {
+    let mut found = Vec::new();
+    walk(
+        node,
+        arranged,
+        formatter,
+        now,
+        true,
+        &mut Vec::new(),
+        &mut found,
+    );
     found
 }
 
@@ -59,10 +93,11 @@ fn walk(
     at: &Arranged,
     formatter: &dyn TextFormatter,
     now: f64,
+    controls: bool,
     path: &mut Vec<Identity>,
     found: &mut Vec<Element>,
 ) {
-    if node.accessibility.hidden || node.is_control() {
+    if node.accessibility.hidden || (node.is_control() && !controls) {
         return;
     }
     let element = |role, value, progress| Element {
@@ -75,17 +110,33 @@ fn walk(
         dimmed: false,
         progress,
     };
+    let control = node.is_control();
     if let Some(description) = node.accessibility_description() {
+        let own = if control { Role::Control } else { Role::Group };
         found.push(Element {
             selected: description.selected,
-            dimmed: description.dimmed,
+            dimmed: description.dimmed || (control && !node.is_enabled()),
             ..element(
-                description.role.map_or(Role::Group, Role::Plugin),
+                description.role.map_or(own, Role::Plugin),
                 description.value,
                 None,
             )
         });
         return;
+    }
+    if control {
+        found.push(Element {
+            dimmed: !node.is_enabled(),
+            ..element(Role::Control, None, None)
+        });
+        return;
+    }
+    if controls && matches!(node.component, Component::List(_)) {
+        // Its rows are read one by one, not as its name.
+        found.push(Element {
+            label: None,
+            ..element(Role::List, None, None)
+        });
     }
     match &node.component {
         Component::Text(_) | Component::DateText(_) => found.push(element(Role::Label, None, None)),
@@ -101,7 +152,7 @@ fn walk(
         _ => {
             for (child, arranged) in node.children.iter().zip(&at.children) {
                 path.push(child.id.clone());
-                walk(child, arranged, formatter, now, path, found);
+                walk(child, arranged, formatter, now, controls, path, found);
                 path.pop();
             }
         }

@@ -114,6 +114,8 @@ pub mod metrics {
     /// The ideal width of the controls that take what they are offered.
     pub const IDEAL_WIDTH: f64 = 100.0;
     pub const SLIDER_HEIGHT: f64 = 20.0;
+    /// A slider's knob; its track runs between the knob's centres at either end.
+    pub const SLIDER_KNOB: f64 = 16.0;
     pub const FIELD_HEIGHT: f64 = 24.0;
     pub const FIELD_INSET: f64 = 6.0;
     pub const BAR_HEIGHT: f64 = 6.0;

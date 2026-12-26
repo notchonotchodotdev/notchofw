@@ -1,14 +1,17 @@
 //! What UI Automation is told of an island window (spec §19, ADR 0025): the AccessKit tree.
 
-use accesskit::{HasPopup, Node, NodeId, Role, Toggled, TreeUpdate};
+use accesskit::{
+    Action, ActionData, ActionRequest, HasPopup, Node, NodeId, Role, Toggled, TreeId, TreeUpdate,
+};
 use notcho_hostkit::arrange::{Arranger, Font, Measure, Size};
 use notcho_hostkit::date_text::TextFormatter;
 use notcho_hostkit::geometry::Rect;
+use notcho_hostkit::interact::Request;
 use notcho_hostkit::layout::{Cross, Placement};
-use notcho_hostkit::render::RenderNode;
+use notcho_hostkit::render::{Identity, RenderNode};
 use notcho_protocol::component::{RelativeUnit, TextFormat};
 use notcho_protocol::tree::{Mode, Slot, validate};
-use notcho_windows::access::{COMPACT, Island, WINDOW, tree};
+use notcho_windows::access::{COMPACT, Island, WINDOW, node_id, request, tree};
 
 struct Fake;
 
@@ -57,6 +60,7 @@ fn expanded(json: &str) -> TreeUpdate {
         &Island {
             compact: None,
             expanded: Some((&root, &arranged)),
+            focus: None,
             scale: 2.0,
         },
         &Fake,
@@ -89,6 +93,7 @@ fn the_window_is_the_focused_root_scaled_to_its_pixels() {
         &Island {
             compact: None,
             expanded: None,
+            focus: None,
             scale: 1.5,
         },
         &Fake,
@@ -111,6 +116,7 @@ fn the_compact_slots_are_one_element_read_together() {
         &Island {
             compact: Some(("Focus, 12:00".into(), Rect::new(1.0, 2.0, 30.0, 10.0))),
             expanded: None,
+            focus: None,
             scale: 1.0,
         },
         &Fake,
@@ -366,4 +372,135 @@ fn a_node_with_nothing_to_read_still_tells_its_role() {
     let update = expanded(r#"{"type":"Overlay","props":{"accessibilityRole":"image"}}"#);
     let o = only(&update);
     assert_eq!((o.role(), o.label()), (Role::Image, None));
+}
+
+const CONTROLS: &str = r#"{"type":"Stack","props":{},"children":[
+    {"type":"Button","key":"go","props":{"label":"Go"},"handlers":{"onPress":"h"}},
+    {"type":"Slider","key":"v","props":{"value":3,"min":0,"max":10},"handlers":{"onChange":"h"}},
+    {"type":"TextField","key":"f","props":{"value":""},"handlers":{"onChange":"h"}},
+    {"type":"Button","key":"off","props":{"label":"Off"}},
+    {"type":"Text","key":"t","props":{"value":"Hi"}}]}"#;
+
+fn root(json: &str) -> RenderNode {
+    RenderNode::new(
+        &validate(Slot::Expanded, json, Mode::Production)
+            .unwrap()
+            .root
+            .unwrap(),
+    )
+}
+
+fn path(name: &str) -> Vec<Identity> {
+    vec![Identity::Key(name.into())]
+}
+
+/// The control with the keyboard focus is UI Automation's focus; with none, the window.
+#[test]
+fn the_focused_control_is_focused() {
+    let root = root(CONTROLS);
+    let arranged = Arranger::new(&Fake, &Fake, 0.0).arrange(
+        &root,
+        Rect::new(0.0, 0.0, 300.0, 200.0),
+        Placement::new(Cross::Start, Cross::Start),
+        false,
+    );
+    let focused = |focus: Option<&[Identity]>| {
+        tree(
+            &Island {
+                compact: None,
+                expanded: Some((&root, &arranged)),
+                focus,
+                scale: 1.0,
+            },
+            &Fake,
+            0.0,
+        )
+        .focus
+    };
+    assert_eq!(focused(Some(&path("f"))), node_id(&path("f")));
+    assert_eq!(focused(None), WINDOW);
+    assert_eq!(focused(Some(&path("gone"))), WINDOW, "not an element");
+}
+
+/// Each control that takes input offers what Narrator may do with it; one that doesn't, nothing.
+#[test]
+fn controls_offer_their_actions() {
+    let update = expanded(CONTROLS);
+    let actions = |name: &str| {
+        let n = node(&update, node_id(&path(name)));
+        [
+            Action::Click,
+            Action::Focus,
+            Action::SetValue,
+            Action::Increment,
+            Action::Decrement,
+        ]
+        .map(|a| n.supports_action(a))
+    };
+    assert_eq!(actions("go"), [true, true, false, false, false]);
+    assert_eq!(actions("v"), [true, true, true, true, true]);
+    assert_eq!(actions("f"), [true, true, true, false, false]);
+    assert_eq!(actions("off"), [false; 5]);
+    assert_eq!(actions("t"), [false; 5], "a text isn't a control");
+}
+
+fn asked(action: Action, target: &str, data: Option<ActionData>) -> ActionRequest {
+    ActionRequest {
+        action,
+        target_tree: TreeId::ROOT,
+        target_node: node_id(&path(target)),
+        data,
+    }
+}
+
+/// What Narrator asks of a control, as the controls take it.
+#[test]
+fn narrators_actions_are_the_controls_requests() {
+    let root = root(CONTROLS);
+    let ask = |action, target, data| request(&root, &asked(action, target, data));
+    assert_eq!(
+        ask(Action::Click, "go", None),
+        Some((path("go"), Request::Press))
+    );
+    assert_eq!(
+        ask(Action::Focus, "f", None),
+        Some((path("f"), Request::Focus))
+    );
+    assert_eq!(
+        ask(Action::Increment, "v", None),
+        Some((path("v"), Request::Step(true)))
+    );
+    assert_eq!(
+        ask(Action::Decrement, "v", None),
+        Some((path("v"), Request::Step(false)))
+    );
+    assert_eq!(
+        ask(Action::SetValue, "v", Some(ActionData::NumericValue(4.0))),
+        Some((path("v"), Request::Number(4.0)))
+    );
+    assert_eq!(
+        ask(Action::SetValue, "f", Some(ActionData::Value("Hi".into()))),
+        Some((path("f"), Request::Text("Hi".into())))
+    );
+    assert_eq!(
+        ask(Action::SetValue, "f", None),
+        None,
+        "a value without one"
+    );
+    assert_eq!(ask(Action::ScrollIntoView, "go", None), None);
+    assert_eq!(ask(Action::Click, "off", None), None, "takes no input");
+    assert_eq!(ask(Action::Click, "t", None), None, "not a control");
+}
+
+/// A list holds only the rows under it; what follows it is the window's again.
+#[test]
+fn what_follows_a_list_is_outside_it() {
+    let update = expanded(
+        r#"{"type":"Stack","props":{},"children":[
+            {"type":"List","key":"l","props":{},"children":[{"type":"Text","props":{"value":"A"}}]},
+            {"type":"Text","key":"after","props":{"value":"B"}}]}"#,
+    );
+    let read: Vec<_> = elements(&update).iter().map(|n| n.role()).collect();
+    assert_eq!(read, [Role::List, Role::Label]);
+    assert_eq!(node(&update, node_id(&path("after"))).label(), Some("B"));
 }

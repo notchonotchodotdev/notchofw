@@ -8,6 +8,7 @@ use notcho_protocol::event::{Key, KeyEvent, Modifiers};
 /// The virtual keys the panel names, as `WinUser.h` defines them; the shell checks each against
 /// `windows-sys` when it builds.
 pub mod vk {
+    pub const VK_BACK: u32 = 0x08;
     pub const VK_TAB: u32 = 0x09;
     pub const VK_RETURN: u32 = 0x0D;
     pub const VK_ESCAPE: u32 = 0x1B;

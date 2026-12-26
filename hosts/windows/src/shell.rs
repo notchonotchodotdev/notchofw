@@ -20,10 +20,11 @@ use std::{env, mem, process, ptr, slice};
 use accesskit::{ActionHandler, ActionRequest, ActivationHandler, TreeUpdate};
 use accesskit_windows::{Adapter, QueuedEvents};
 use notcho_ffi::{Core, CoreConfig};
-use notcho_hostkit::arrange::{Arranger, Size, SlotBoxes};
+use notcho_hostkit::arrange::{Arranged, Arranger, Size, SlotBoxes};
 use notcho_hostkit::displays::{DisplaysWatch, FullScreenWatch, Monitor, Window, monitor_at};
-use notcho_hostkit::geometry::{PixelPoint, PixelRect, Rect};
+use notcho_hostkit::geometry::{PixelPoint, PixelRect, Point, Rect};
 use notcho_hostkit::images::{ImageStore, premultiplied_bgra};
+use notcho_hostkit::interact::{Controls, InputAction, Path};
 use notcho_hostkit::keyboard::{KeyAction, Keyboard};
 use notcho_hostkit::look::{NotchColor, NotchLook};
 use notcho_hostkit::mouse::MouseAction;
@@ -42,7 +43,7 @@ use notcho_protocol::wire;
 use notcho_windows::access::{self, Island};
 use notcho_windows::direct2d::{self, Canvas, Measurer};
 use notcho_windows::format::Icu;
-use notcho_windows::keys::{Typed, give_back, key_down, took_from};
+use notcho_windows::keys::{Typed, give_back, key_down, took_from, vk::VK_BACK};
 use notcho_windows::{Change, Hotkey, appearance, change, dark, hotkey_problem, languages};
 use windows::Win32::Foundation::{HMODULE, HWND as ComWindow, POINT as ComPoint};
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -93,27 +94,32 @@ use windows_sys::Win32::UI::HiDpi::{
     SetProcessDpiAwarenessContext,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, SetFocus, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+    GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
+    VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
 };
 use windows_sys::Win32::UI::Input::{
     GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT,
     RIDEV_INPUTSINK, RIM_TYPEMOUSE, RegisterRawInputDevices,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EVENT_OBJECT_LOCATIONCHANGE,
-    EVENT_SYSTEM_FOREGROUND, EnumWindows, GWL_EXSTYLE, GetClassNameW, GetCursorPos,
-    GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, HWND_TOPMOST, IDCANCEL, IDOK,
-    IsDialogMessageW, IsIconic, IsWindow, IsWindowVisible, KillTimer, MONITORINFOF_PRIMARY, MSG,
-    OBJID_WINDOW, PM_REMOVE, PeekMessageW, RI_MOUSE_LEFT_BUTTON_DOWN, RegisterClassW,
+    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
+    DispatchMessageW, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EnumWindows,
+    GWL_EXSTYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW,
+    GetWindowThreadProcessId, HWND_TOPMOST, IDCANCEL, IDOK, IsDialogMessageW, IsIconic, IsWindow,
+    IsWindowVisible, KillTimer, MF_GRAYED, MF_STRING, MONITORINFOF_PRIMARY, MSG, OBJID_WINDOW,
+    PM_REMOVE, PeekMessageW, PostMessageW, RI_MOUSE_LEFT_BUTTON_DOWN, RegisterClassW,
     SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
     SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    SystemParametersInfoW, TranslateMessage, WA_INACTIVE, WINEVENT_OUTOFCONTEXT, WM_ACTIVATE,
-    WM_CHAR, WM_GETOBJECT, WM_HOTKEY, WM_INPUT, WM_KEYDOWN, WM_QUIT, WM_SETTINGCHANGE, WM_TIMER,
-    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WaitMessage,
+    SystemParametersInfoW, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenuEx, TranslateMessage,
+    WA_INACTIVE, WINEVENT_OUTOFCONTEXT, WM_ACTIVATE, WM_CHAR, WM_GETOBJECT, WM_HOTKEY, WM_INPUT,
+    WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_QUIT,
+    WM_SETFOCUS, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    WaitMessage,
 };
 
 use crate::ports::{self, Call, Ports, PromptWindow, Tray, WM_PORT};
+use notcho_hostkit::render::Identity;
 
 // The library decides on Win32's values by number: they are the system's.
 const _: () = {
@@ -152,7 +158,15 @@ const _: () = {
     assert!(vk::VK_RIGHT == kb::VK_RIGHT as u32);
     assert!(vk::VK_F1 == kb::VK_F1 as u32);
     assert!(vk::VK_F24 == kb::VK_F24 as u32);
+    assert!(vk::VK_BACK == kb::VK_BACK as u32);
 };
+
+/// Narrator's action requests, posted from UI Automation's threads to the window they are for.
+const WM_ACCESS: u32 = WM_PORT + 1;
+/// `WinUser.h`'s, which `windows-sys` puts in its `Win32_UI_Controls` feature.
+const WM_MOUSELEAVE: u32 = 0x02A3;
+/// The first of the timers a slider's throttle sets on the first window; `TICK` is below.
+const THROTTLES: usize = 2;
 
 /// The first window's timer for a `DateText`'s next tick.
 const TICK: usize = 1;
@@ -238,6 +252,12 @@ pub fn run() {
         keyboard: Keyboard::default(),
         typed: Typed::default(),
         took_from: None,
+        controls: HashMap::new(),
+        expanded: HashMap::new(),
+        throttles: HashMap::new(),
+        next_throttle: THROTTLES,
+        menu: None,
+        raise: Vec::new(),
     };
     if let Some(displays) = app.displays.changed(&app.monitors) {
         app.send(&HostEvent::DisplaysChanged(displays));
@@ -340,6 +360,26 @@ struct App {
     typed: Typed,
     /// The window the keyboard was taken from, which gets it back on collapse.
     took_from: Option<usize>,
+    /// Each display's expanded slot's controls (notcho-hostkit's `Controls`), and its tree as last
+    /// drawn with where it went, which the pointer is checked against.
+    controls: HashMap<DisplayId, Controls>,
+    expanded: HashMap<DisplayId, (RenderNode, Arranged)>,
+    /// The sliders' throttles waiting, by timer.
+    throttles: HashMap<usize, (DisplayId, Path, u64)>,
+    next_throttle: usize,
+    /// A menu to open once the app is free: its popup runs a modal loop of its own.
+    menu: Option<MenuAsk>,
+    /// Narrator's focus events, raised outside the app.
+    raise: Vec<QueuedEvents>,
+}
+
+/// A `Menu`'s popup to show: its items, where, and whose.
+struct MenuAsk {
+    window: HWND,
+    display: DisplayId,
+    path: Path,
+    items: Vec<(String, bool)>,
+    at: POINT,
 }
 
 impl App {
@@ -580,6 +620,7 @@ impl App {
                 &Island {
                     compact: None,
                     expanded: None,
+                    focus: None,
                     scale: 1.0,
                 },
                 &self.formatter,
@@ -633,12 +674,14 @@ impl App {
                         SetForegroundWindow(window);
                         SetFocus(window);
                     }
+                    self.focus_changed(window, true);
                 }
                 KeyAction::ResignKey(display) => {
                     let Some(window) = self.window_of(&display) else {
                         continue;
                     };
                     activates(window, false);
+                    self.focus_changed(window, false);
                     // SAFETY: no arguments.
                     let foreground = unsafe { GetForegroundWindow() } as usize;
                     let back = give_back(self.took_from.take(), foreground, window as usize);
@@ -662,6 +705,13 @@ impl App {
         let Some(display) = self.display_of(window) else {
             return false;
         };
+        if let (Some(controls), Some((tree, _))) =
+            (self.controls.get_mut(&display), self.expanded.get(&display))
+            && let Some(actions) = controls.key(tree, key)
+        {
+            self.input(&display, actions);
+            return true;
+        }
         match self.keyboard.pressed(&display, key) {
             Some(event) => {
                 self.send(&event);
@@ -669,6 +719,166 @@ impl App {
             }
             None => false,
         }
+    }
+
+    /// Backspace in island `window`: the focused text field loses its last character.
+    fn erase(&mut self, window: HWND) -> bool {
+        let Some(display) = self.display_of(window) else {
+            return false;
+        };
+        let actions = self
+            .controls
+            .get_mut(&display)
+            .map(Controls::erase)
+            .unwrap_or_default();
+        let erased = !actions.is_empty();
+        self.input(&display, actions);
+        erased
+    }
+
+    /// The pointer in island `window`, at `at` in its client pixels, or gone from it: on the
+    /// expanded slot's controls.
+    fn mouse(&mut self, window: HWND, message: u32, at: (i32, i32)) {
+        let Some(i) = self.windows.iter().position(|&w| w == window) else {
+            return;
+        };
+        let display = self.monitors[i].id().clone();
+        let scale = self.monitors[i].display_info().scale();
+        let point = Point::new(f64::from(at.0) / scale, f64::from(at.1) / scale);
+        let right_to_left = self.appearance.as_ref().is_some_and(|a| a.right_to_left);
+        let (Some(controls), Some((tree, arranged))) =
+            (self.controls.get_mut(&display), self.expanded.get(&display))
+        else {
+            return;
+        };
+        let actions = match message {
+            WM_LBUTTONDOWN => controls.down(tree, arranged, point, right_to_left),
+            WM_LBUTTONUP => controls.up(tree, arranged, point),
+            WM_MOUSELEAVE => controls.moved(tree, arranged, None, right_to_left),
+            _ => controls.moved(tree, arranged, Some(point), right_to_left),
+        };
+        self.input(&display, actions);
+        self.dirty = true;
+    }
+
+    /// A slider's throttle `timer` came.
+    fn throttled(&mut self, timer: usize) {
+        // SAFETY: the first island window, which set it.
+        unsafe { KillTimer(self.windows[0], timer) };
+        let Some((display, path, drag)) = self.throttles.remove(&timer) else {
+            return;
+        };
+        let actions = self
+            .controls
+            .get_mut(&display)
+            .map(|c| c.flush_due(&path, drag))
+            .unwrap_or_default();
+        self.input(&display, actions);
+    }
+
+    /// Narrator asked something of a control in island `window`.
+    fn access(&mut self, window: HWND, request: &ActionRequest) {
+        let Some(display) = self.display_of(window) else {
+            return;
+        };
+        let (Some(controls), Some((tree, _))) =
+            (self.controls.get_mut(&display), self.expanded.get(&display))
+        else {
+            return;
+        };
+        if let Some((path, request)) = access::request(tree, request) {
+            let actions = controls.request(tree, &path, request);
+            self.input(&display, actions);
+            self.dirty = true;
+        }
+    }
+
+    /// The item the user chose in a menu's popup, if any.
+    fn chosen(&mut self, display: &DisplayId, path: &[Identity], item: Option<usize>) {
+        let (Some(controls), Some((tree, _)), Some(item)) =
+            (self.controls.get(display), self.expanded.get(display), item)
+        else {
+            return;
+        };
+        let actions = controls.choose(tree, path, item);
+        self.input(display, actions);
+    }
+
+    /// Island `window` got or lost the keyboard: Narrator follows it.
+    fn focus_changed(&mut self, window: HWND, focused: bool) {
+        if let Some(i) = self.windows.iter().position(|&w| w == window) {
+            self.raise
+                .extend(self.adapters[i].update_window_focus_state(focused));
+            self.dirty = true;
+        }
+    }
+
+    /// What the controls of `display`'s expanded slot asked for.
+    fn input(&mut self, display: &DisplayId, actions: Vec<InputAction>) {
+        for action in actions {
+            match action {
+                InputAction::Send(event) => self.send(&event),
+                InputAction::After {
+                    seconds,
+                    path,
+                    drag,
+                } => {
+                    let timer = self.next_throttle;
+                    self.next_throttle += 1;
+                    self.throttles.insert(timer, (display.clone(), path, drag));
+                    // SAFETY: the first island window, alive while the app runs.
+                    unsafe {
+                        SetTimer(
+                            self.windows[0],
+                            timer,
+                            (seconds * 1_000.0).ceil() as u32,
+                            None,
+                        )
+                    };
+                }
+                InputAction::Menu(path) => self.ask_menu(display, path),
+                InputAction::TextField(focused) => {
+                    let actions = self.keyboard.text_field(display, focused);
+                    self.keys(actions);
+                }
+            }
+        }
+        self.dirty = true;
+    }
+
+    /// Keeps the `Menu` at `path`'s popup to open under it once the app is free.
+    fn ask_menu(&mut self, display: &DisplayId, path: Path) {
+        let Some(i) = self.monitors.iter().position(|m| m.id() == display) else {
+            return;
+        };
+        let Some((tree, arranged)) = self.expanded.get(display) else {
+            return;
+        };
+        let Some((menu, at)) = notcho_hostkit::interact::located(tree, arranged, &path) else {
+            return;
+        };
+        let scale = self.monitors[i].display_info().scale();
+        let strip = self.monitors[i].strip();
+        let items = menu
+            .children
+            .iter()
+            .map(|item| match &item.component {
+                notcho_protocol::component::Component::MenuItem(props) => {
+                    (props.label.clone(), item.is_enabled())
+                }
+                _ => (String::new(), false),
+            })
+            .collect();
+        self.menu = Some(MenuAsk {
+            window: self.windows[i],
+            display: display.clone(),
+            path,
+            items,
+            at: POINT {
+                x: strip.left + (at.frame.x * scale).round() as i32,
+                y: strip.top + (at.frame.max_y() * scale).round() as i32,
+            },
+        });
     }
 
     /// The system took the keyboard from island `window` (a click in another app).
@@ -709,10 +919,34 @@ impl App {
             .as_ref()
             .map_or((false, false), |a| (a.reduce_motion, a.right_to_left));
         let mut tick: Option<f64> = None;
-        let mut events = Vec::new();
+        let mut events = mem::take(&mut self.raise);
+        let mut input = Vec::new();
         for (i, monitor) in self.monitors.iter().enumerate() {
             let layers = self.panels.layers(monitor.id());
             let visible = self.panels.visible(monitor.id());
+            // The expanded slot as its controls show it: the values the user holds, the highlight
+            // and the focus ring.
+            let shown = match self.trees.content(&visible).expanded {
+                Some(s) => {
+                    let controls = self.controls.entry(monitor.id().clone()).or_default();
+                    let actions = controls.drawn(s.plugin, s.run, s.revision, s.tree);
+                    input.push((monitor.id().clone(), actions));
+                    Some(controls.shown(s.tree))
+                }
+                None => {
+                    // Closed: it opens afresh, and a text field that had the keyboard lets it go.
+                    if let Some(mut controls) = self.controls.remove(monitor.id()) {
+                        input.push((monitor.id().clone(), controls.blur()));
+                    }
+                    self.expanded.remove(monitor.id());
+                    None
+                }
+            };
+            let focus = self
+                .controls
+                .get(monitor.id())
+                .and_then(Controls::focused)
+                .map(Vec::as_slice);
             let since = match self.shown.get(monitor.id()) {
                 Some((shown, since)) if *shown == visible => *since,
                 _ => {
@@ -735,7 +969,7 @@ impl App {
             let mut drawn = Drawn::default();
             let result = self.scene.draw(&self.surfaces[i], &layers, |dc| {
                 drawn = match layers.last() {
-                    Some(layer) => frame.slots(dc, &layer.look, &visible)?,
+                    Some(layer) => frame.slots(dc, &layer.look, &visible, shown.as_ref(), focus)?,
                     None => Drawn::default(),
                 };
                 Ok(())
@@ -753,6 +987,7 @@ impl App {
                     &Island {
                         compact: None,
                         expanded: None,
+                        focus: None,
                         scale: frame.scale,
                     },
                     &self.formatter,
@@ -763,6 +998,12 @@ impl App {
                 events.extend(self.adapters[i].update_if_active(|| update.clone()));
                 self.accessible[i] = Some(update);
             }
+            if let (Some(tree), Some(arranged)) = (shown, drawn.arranged) {
+                self.expanded.insert(monitor.id().clone(), (tree, arranged));
+            }
+        }
+        for (display, actions) in input {
+            self.input(&display, actions);
         }
         if let Err(e) = unsafe { self.scene.device.Commit() } {
             eprintln!("notcho: the notches weren't committed: {e}");
@@ -1158,6 +1399,9 @@ unsafe extern "system" fn procedure(
         }
         WM_KEYDOWN | WM_CHAR => {
             let sent = with_app(|app| {
+                if message == WM_KEYDOWN && wparam as u32 == VK_BACK {
+                    return app.erase(window);
+                }
                 let key = if message == WM_KEYDOWN {
                     key_down(wparam as u32, modifiers())
                 } else {
@@ -1165,6 +1409,7 @@ unsafe extern "system" fn procedure(
                 };
                 key.is_some_and(|key| app.key(window, key))
             });
+            open_menu();
             if sent == Some(true) {
                 return 0;
             }
@@ -1178,6 +1423,50 @@ unsafe extern "system" fn procedure(
         WM_TIMER if wparam == TICK => {
             with_app(|app| app.dirty = true);
             0
+        }
+        WM_TIMER if wparam >= THROTTLES => {
+            with_app(|app| app.throttled(wparam));
+            0
+        }
+        WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSELEAVE => {
+            // Client pixels, signed: `GET_X_LPARAM` and `GET_Y_LPARAM`.
+            let at = (i32::from(lparam as i16), i32::from((lparam >> 16) as i16));
+            // SAFETY: an island window; a drag keeps the pointer until the button goes up.
+            unsafe {
+                match message {
+                    WM_MOUSEMOVE => {
+                        let mut track = TRACKMOUSEEVENT {
+                            cbSize: mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                            dwFlags: TME_LEAVE,
+                            hwndTrack: window,
+                            dwHoverTime: 0,
+                        };
+                        TrackMouseEvent(&mut track);
+                    }
+                    WM_LBUTTONDOWN => {
+                        SetCapture(window);
+                    }
+                    WM_LBUTTONUP => {
+                        ReleaseCapture();
+                    }
+                    _ => {}
+                }
+            }
+            with_app(|app| app.mouse(window, message, at));
+            open_menu();
+            0
+        }
+        WM_ACCESS => {
+            // SAFETY: `Actions::do_action` boxed it and gave it up.
+            let request = unsafe { Box::from_raw(lparam as *mut ActionRequest) };
+            with_app(|app| app.access(window, &request));
+            open_menu();
+            0
+        }
+        WM_SETFOCUS | WM_KILLFOCUS => {
+            with_app(|app| app.focus_changed(window, message == WM_SETFOCUS));
+            // SAFETY: the arguments as the system passed them.
+            unsafe { DefWindowProcW(window, message, wparam, lparam) }
         }
         WM_GETOBJECT => {
             // Out of the app: answering may send `WM_GETOBJECT` again.
@@ -1447,6 +1736,8 @@ struct Drawn {
     moving: bool,
     tick: Option<f64>,
     access: Option<TreeUpdate>,
+    /// Where the expanded slot's tree went.
+    arranged: Option<Arranged>,
 }
 
 impl Frame<'_> {
@@ -1457,6 +1748,8 @@ impl Frame<'_> {
         dc: &ID2D1DeviceContext,
         look: &NotchLook,
         visible: &VisiblePlugins,
+        shown: Option<&RenderNode>,
+        focus: Option<&[Identity]>,
     ) -> windows::core::Result<Drawn> {
         let content = self.trees.content(visible);
         let boxes = SlotBoxes::new(look);
@@ -1482,8 +1775,12 @@ impl Frame<'_> {
                 false,
             ),
         ];
-        for (shown, area, placement, compact) in slots {
-            let Some(shown) = shown else { continue };
+        for (slot, area, placement, compact) in slots {
+            let Some(mut slot) = slot else { continue };
+            if let (false, Some(tree)) = (compact, shown) {
+                slot.tree = tree;
+            }
+            let shown = slot;
             let size = |src: &str| self.images.image(shown.plugin, src).map(|(_, size)| *size);
             let measure = Measurer {
                 canvas: self.canvas,
@@ -1531,18 +1828,26 @@ impl Frame<'_> {
             &Island {
                 compact: summary.map(|s| (s, around)),
                 expanded: expanded.as_ref().map(|(tree, arranged)| (*tree, arranged)),
+                focus,
                 scale: self.scale,
             },
             self.formatter,
             self.now,
         ));
+        drawn.arranged = expanded.map(|(_, arranged)| arranged);
         Ok(drawn)
     }
 }
 
 /// An island window's UI Automation adapter: its tree is built on the first `WM_GETOBJECT`.
 fn adapter(window: HWND) -> Adapter {
-    Adapter::new(accesskit_windows::HWND(window.cast()), false, NoActions)
+    Adapter::new(
+        accesskit_windows::HWND(window.cast()),
+        false,
+        Actions {
+            window: window as usize,
+        },
+    )
 }
 
 /// The tree an adapter starts with.
@@ -1554,10 +1859,62 @@ impl ActivationHandler for Initial {
     }
 }
 
-// shortcut: Narrator's actions (invoke, toggle, set value, focus) do nothing, as the island takes no
-// pointer or keyboard input to its controls yet; route them with the controls' input.
-struct NoActions;
+/// Narrator's actions, which come on UI Automation's threads: posted to the island window they are
+/// for, as the ports' calls are.
+struct Actions {
+    window: usize,
+}
 
-impl ActionHandler for NoActions {
-    fn do_action(&mut self, _request: ActionRequest) {}
+impl ActionHandler for Actions {
+    fn do_action(&mut self, request: ActionRequest) {
+        let request = Box::into_raw(Box::new(request));
+        // SAFETY: the window's procedure takes the box back; if the post fails, it is freed here.
+        unsafe {
+            if PostMessageW(self.window as HWND, WM_ACCESS, 0, request as LPARAM) == 0 {
+                drop(Box::from_raw(request));
+            }
+        }
+    }
+}
+
+/// Shows a menu's popup and waits for the user's choice: outside the app, as the popup runs a
+/// modal loop that handles the windows' messages.
+fn show_menu(ask: &MenuAsk) -> Option<usize> {
+    // SAFETY: a menu made, shown and destroyed here, owned by an island window.
+    unsafe {
+        let menu = CreatePopupMenu();
+        if menu.is_null() {
+            return None;
+        }
+        for (i, (label, enabled)) in ask.items.iter().enumerate() {
+            let label: Vec<u16> = label.encode_utf16().chain([0]).collect();
+            let flags = if *enabled {
+                MF_STRING
+            } else {
+                MF_STRING | MF_GRAYED
+            };
+            AppendMenuW(menu, flags, i + 1, label.as_ptr());
+        }
+        // The popup closes on a click outside it only while its owner is the foreground window.
+        SetForegroundWindow(ask.window);
+        let chosen = TrackPopupMenuEx(
+            menu,
+            TPM_RETURNCMD | TPM_NONOTIFY,
+            ask.at.x,
+            ask.at.y,
+            ask.window,
+            ptr::null(),
+        );
+        PostMessageW(ask.window, WM_NULL, 0, 0);
+        DestroyMenu(menu);
+        usize::try_from(chosen).ok()?.checked_sub(1)
+    }
+}
+
+/// Opens the menu a control asked for, if one did, outside the app.
+fn open_menu() {
+    if let Some(ask) = with_app(|app| app.menu.take()).flatten() {
+        let item = show_menu(&ask);
+        with_app(|app| app.chosen(&ask.display, &ask.path, item));
+    }
 }

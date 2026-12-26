@@ -563,7 +563,7 @@ impl Painter<'_> {
     /// A track, filled up to the value in the slider's tint, and a knob at the value; the minimum
     /// is at the start, so on the right in a right-to-left language.
     fn slider(&self, slider: &SliderProps, r: Rect, out: &mut Painting) {
-        let knob = 16.0;
+        let knob = metrics::SLIDER_KNOB;
         let span = slider.max - slider.min;
         let fraction = ((slider.value - slider.min) / span).clamp(0.0, 1.0);
         let track = Rect::new(

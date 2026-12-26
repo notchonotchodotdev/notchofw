@@ -4,7 +4,7 @@
 mod common;
 
 use common::{Words, arranged, r, tree};
-use notcho_hostkit::elements::{Element, Role, elements};
+use notcho_hostkit::elements::{Element, Role, all_elements, elements};
 use notcho_hostkit::render::Identity;
 use notcho_protocol::component::AccessibilityRole;
 
@@ -136,5 +136,91 @@ fn a_progress_view_says_how_far_along_it_is() {
     assert_eq!(
         progress,
         [(Role::ProgressBar, Some(0.5)), (Role::ProgressBar, None)]
+    );
+}
+
+fn all(json: &str) -> Vec<Element> {
+    let node = tree(json);
+    all_elements(&node, &arranged(&node), &Words, 90.0)
+}
+
+/// A host that draws its controls itself (Windows) reads them as elements too, each one element
+/// read as what it holds, dimmed when it takes no input; a list is an element holding its rows.
+#[test]
+fn a_host_drawing_its_own_controls_reads_them_and_its_lists() {
+    let json = r#"{"type":"List","props":{},"children":[
+            {"type":"Button","key":"go","props":{"label":"Go"},"handlers":{"onPress":"1"}},
+            {"type":"Pressable","key":"p","props":{"disabled":true},"handlers":{"onPress":"2"},"children":[{"type":"Text","props":{"value":"In"}}]},
+            {"type":"Pressable","key":"c","props":{"accessibilityRole":"checkbox","accessibilityState":{"checked":true},"accessibilityValue":"on"},"handlers":{"onPress":"3"},"children":[{"type":"Text","props":{"value":"Done"}}]},
+            {"type":"Text","key":"t","props":{"value":"Row"}},
+            {"type":"Pressable","key":"d","props":{"disabled":true,"accessibilityValue":"off"},"handlers":{"onPress":"5"},"children":[{"type":"Text","props":{"value":"Old"}}]},
+            {"type":"Button","key":"gone","props":{"label":"Gone","accessibilityHidden":true},"handlers":{"onPress":"4"}}]}"#;
+    let found = all(json);
+    let node = tree(json);
+    assert_eq!(
+        found[1].rect,
+        arranged(&node).children[0].frame,
+        "where it is drawn"
+    );
+    let read: Vec<_> = found
+        .iter()
+        .map(|e| {
+            (
+                e.path.clone(),
+                e.role.clone(),
+                e.label.clone(),
+                e.value.clone(),
+                e.selected,
+                e.dimmed,
+            )
+        })
+        .collect();
+    let k = |name: &str| vec![Identity::Key(name.into())];
+    assert_eq!(
+        read,
+        [
+            (vec![], Role::List, None, None, false, false),
+            (
+                k("go"),
+                Role::Control,
+                Some("Go".into()),
+                None,
+                false,
+                false
+            ),
+            (k("p"), Role::Control, Some("In".into()), None, false, true),
+            (
+                k("c"),
+                Role::Plugin(AccessibilityRole::Checkbox),
+                Some("Done".into()),
+                Some("on".into()),
+                true,
+                false
+            ),
+            (k("t"), Role::Label, Some("Row".into()), None, false, false),
+            (
+                k("d"),
+                Role::Control,
+                Some("Old".into()),
+                Some("off".into()),
+                false,
+                true
+            ),
+        ]
+    );
+}
+
+/// The model the Linux host reads leaves controls and lists out: its controls are GTK's own.
+#[test]
+fn controls_and_lists_are_left_out_for_a_host_with_native_controls() {
+    assert_eq!(
+        found(
+            r#"{"type":"List","props":{},"children":[{"type":"Button","props":{"label":"Go"},"handlers":{"onPress":"1"}},
+                {"type":"Text","key":"t","props":{"value":"Row"}}]}"#
+        )
+        .iter()
+        .map(|e| e.role.clone())
+        .collect::<Vec<_>>(),
+        [Role::Label]
     );
 }

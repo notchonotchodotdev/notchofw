@@ -10,7 +10,7 @@ use std::f64::consts::TAU;
 
 use notcho_hostkit::arrange::{Font, Measure, Size};
 use notcho_hostkit::geometry::{Point, Rect};
-use notcho_hostkit::paint::{Layer, Op, Rgba};
+use notcho_hostkit::paint::{Layer, Op, Rgba, fitted};
 use notcho_protocol::component::{ImageFit, TextWeight};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D_SIZE_F, D2D_SIZE_U, D2D1_ALPHA_MODE_PREMULTIPLIED, D2D1_COLOR_F,
@@ -448,18 +448,7 @@ impl Canvas {
         // SAFETY: COM calls on this thread, inside the target's BeginDraw.
         unsafe {
             let D2D_SIZE_F { width, height } = bitmap.GetSize();
-            let (width, height) = (f64::from(width), f64::from(height));
-            let scale = match fit {
-                ImageFit::Contain => (rect.width / width).min(rect.height / height),
-                ImageFit::Cover => (rect.width / width).max(rect.height / height),
-            };
-            let (w, h) = (width * scale, height * scale);
-            let to = Rect::new(
-                rect.x + (rect.width - w) / 2.0,
-                rect.y + (rect.height - h) / 2.0,
-                w,
-                h,
-            );
+            let to = fitted(rect, (f64::from(width), f64::from(height)), fit);
             self.push(
                 dc,
                 &Layer {

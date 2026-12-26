@@ -440,7 +440,8 @@ fn element_widget(role: &Role) -> gtk::Widget {
         Role::Label => R::Label,
         Role::Image | Role::Plugin(AccessibilityRole::Image) => R::Img,
         Role::ProgressBar | Role::Plugin(AccessibilityRole::Progressbar) => R::ProgressBar,
-        Role::Group => R::Group,
+        // `Control` and `List` come only from `all_elements`: this host's controls are GTK's.
+        Role::Group | Role::Control | Role::List => R::Group,
         Role::Plugin(AccessibilityRole::Button) => R::Button,
         Role::Plugin(AccessibilityRole::Checkbox) => R::Checkbox,
         Role::Plugin(AccessibilityRole::Radio) => R::Radio,

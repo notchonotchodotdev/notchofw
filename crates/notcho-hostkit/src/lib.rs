@@ -12,6 +12,7 @@ pub mod displays;
 pub mod elements;
 pub mod geometry;
 pub mod images;
+pub mod interact;
 pub mod keyboard;
 pub mod layout;
 pub mod look;
