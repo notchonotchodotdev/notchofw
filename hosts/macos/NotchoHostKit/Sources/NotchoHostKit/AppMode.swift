@@ -14,33 +14,39 @@ public enum SettingsPane: Sendable, Hashable {
 
 /// How the app runs (spec §15.8): notcho.app, which hosts the plugins the user installs, or a
 /// standalone app `notcho build --app` made around one plugin, which the config it puts in the
-/// bundle's resources (`notcho-app.json`) names.
+/// bundle's resources (`notcho-app.json`, spec §15.8) names with the app's name.
 public enum AppMode: Sendable, Equatable {
     case shared
-    /// `name` is the app's, `plugin` its package's file name in the bundle's `Plugins`, and a
-    /// development build keeps the developer connection.
+    /// `name` is the app's, `plugin` its package's path in the bundle's resources
+    /// (`Plugins/<file>.notchoplugin`), and a development build keeps the developer connection.
     case single(name: String, plugin: String, development: Bool)
 
     public static let configName = "notcho-app.json"
 
+    /// `{ "plugin": "Plugins/<file>.notchoplugin", "app": { "name", … } }`, as `notcho build --app`
+    /// writes it; the rest of `app` is in the Info.plist already. `development` is optional.
     private struct Config: Decodable {
+        struct App: Decodable { let name: String }
         let plugin: String
+        let app: App
         let development: Bool?
     }
 
-    /// The mode the bundle's config says, `config` being its bytes (`nil` without one: notcho.app)
-    /// and `name` the bundle's display name.
-    public static func read(config: Data?, name: String) throws(AppModeError) -> AppMode {
+    /// The mode the bundle's config says, `config` being its bytes (`nil` without one: notcho.app).
+    public static func read(config: Data?) throws(AppModeError) -> AppMode {
         guard let config else { return .shared }
-        guard let read = try? JSONDecoder().decode(Config.self, from: config), isPackageName(read.plugin), !name.isEmpty else {
-            throw .invalidConfig
-        }
-        return .single(name: name, plugin: read.plugin, development: read.development ?? false)
+        guard let read = try? JSONDecoder().decode(Config.self, from: config), isPackagePath(read.plugin), !read.app.name.isEmpty
+        else { throw .invalidConfig }
+        return .single(name: read.app.name, plugin: read.plugin, development: read.development ?? false)
     }
 
-    /// A file name of its own in `Plugins`, so the config can't name a file elsewhere in the bundle.
-    private static func isPackageName(_ name: String) -> Bool {
+    private static let plugins = "Plugins/"  // not localized: a folder name
+
+    /// A file of its own in `Plugins`, so the config can't name a file elsewhere in the bundle.
+    private static func isPackagePath(_ path: String) -> Bool {
         let suffix = ".\(PackageOpener.fileExtension)"
+        guard path.hasPrefix(plugins) else { return false }
+        let name = path.dropFirst(plugins.count)
         return name.hasSuffix(suffix) && name.count > suffix.count && !name.contains(where: { "/\\:".contains($0) })
     }
 
@@ -58,10 +64,10 @@ public enum AppMode: Sendable, Equatable {
     /// Shows notcho's onboarding before offering its bundled plugin; a standalone app offers its own at once.
     public var onboards: Bool { managesPlugins }
 
-    /// The package the app offers at launch (`Core.installBundled`), by its file name in `Plugins`.
+    /// The package the app offers at launch (`Core.installBundled`), by its path in the bundle's resources.
     public var bundledPlugin: String {
         switch self {
-        case .shared: "focus.notchoplugin"  // not localized: a file name
+        case .shared: "Plugins/focus.notchoplugin"  // not localized: a path
         case .single(_, let plugin, _): plugin
         }
     }

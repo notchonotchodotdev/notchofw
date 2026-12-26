@@ -102,16 +102,17 @@ kill -0 "$pid"
 echo "the app launched and keeps running"
 kill "$pid"
 
-# A standalone app (spec §15.8): the same build with a single-app config naming its plugin, under a
-# name and bundle id of its own, signed again. It has no onboarding: with nothing in its container it
+# A standalone app (spec §15.8): the same build with the single-app config `notcho build --app`
+# writes, naming its plugin and its name, under a bundle id of its own, signed again. It has no onboarding: with nothing in its container it
 # asks for its plugin's permissions at once, and its launch line names it.
 single="$macos/build/Pomodoro.app"
 sid=dev.notchonotcho.notcho.smoke-single
 rm -rf "$single"
 cp -R "$app" "$single"
-echo '{"plugin":"focus.notchoplugin"}' >"$single/Contents/Resources/notcho-app.json"
+cat >"$single/Contents/Resources/notcho-app.json" <<JSON
+{"plugin":"Plugins/focus.notchoplugin","app":{"name":"Pomodoro","bundleId":"$sid","icon":null,"version":"1.0.0","copyright":null,"category":"utilities","minimumSystemVersion":"14.0"}}
+JSON
 plutil -replace CFBundleIdentifier -string "$sid" "$single/Contents/Info.plist"
-plutil -replace CFBundleDisplayName -string Pomodoro "$single/Contents/Resources/en.lproj/InfoPlist.strings"
 codesign -d --entitlements - --xml "$app" >"$log" 2>/dev/null
 codesign --force --sign - --entitlements "$log" "$single"
 shome="$HOME/Library/Containers/$sid/Data"

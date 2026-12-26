@@ -195,8 +195,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// can't be read is logged, and the app goes on without it.
     private func installBundled(_ core: Core, log: SystemLog) {
         let name = mode.bundledPlugin
-        // not localized: a folder name
-        guard let package = Bundle.main.resourceURL?.appendingPathComponent("Plugins/\(name)"),
+        guard let package = Bundle.main.resourceURL?.appendingPathComponent(name),
             FileManager.default.fileExists(atPath: package.path)
         else {
             log.log(level: .error, plugin: nil, message: "the bundled plugin \(name) is missing")  // not localized: a log line
@@ -215,17 +214,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         packages.open(urls)
     }
 
-    /// The bundle's single-app config (spec §15.8), and its display name.
+    /// The bundle's single-app config (spec §15.8); without one the app is notcho.app.
     private static func readMode() throws(AppModeError) -> AppMode {
         // not localized: a resource name
         let url = Bundle.main.url(forResource: "notcho-app", withExtension: "json")
         let config: Data?
         do { config = try url.map { try Data(contentsOf: $0) } } catch { throw .invalidConfig }
-        let info = Bundle.main.localizedInfoDictionary ?? [:]
-        let name =
-            (info["CFBundleDisplayName"] ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleDisplayName")
-            ?? Bundle.main.object(forInfoDictionaryKey: "CFBundleName")) as? String ?? ""
-        return try AppMode.read(config: config, name: name)
+        return try AppMode.read(config: config)
     }
 
     func applicationWillTerminate(_ notification: Notification) {

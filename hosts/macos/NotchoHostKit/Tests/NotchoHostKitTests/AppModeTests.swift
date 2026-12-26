@@ -3,8 +3,13 @@ import Testing
 
 @testable import NotchoHostKit
 
-private func read(_ json: String?, name: String = "Weather") throws(AppModeError) -> AppMode {
-    try AppMode.read(config: json.map { Data($0.utf8) }, name: name)
+private func read(_ json: String?) throws(AppModeError) -> AppMode {
+    try AppMode.read(config: json.map { Data($0.utf8) })
+}
+
+/// The config `notcho build --app` writes (spec §15.8), with `plugin` and `extra` fields.
+private func config(_ plugin: String = #""Plugins/weather-1.0.0.notchoplugin""#, extra: String = "") -> String {
+    #"{"plugin":\#(plugin),"app":{"name":"Weather","bundleId":"com.example.weather","icon":null,"version":"1.0.0","copyright":null,"category":"utilities","minimumSystemVersion":"14.0"}\#(extra)}"#
 }
 
 @Test func aBundleWithoutAConfigIsNotchoApp() throws {
@@ -12,23 +17,20 @@ private func read(_ json: String?, name: String = "Weather") throws(AppModeError
 }
 
 @Test func theConfigNamesTheOnePluginTheAppRuns() throws {
-    #expect(try read(#"{"plugin":"weather.notchoplugin"}"#) == .single(name: "Weather", plugin: "weather.notchoplugin", development: false))
-    #expect(
-        try read(#"{"plugin":"weather.notchoplugin","development":true,"later":1}"#)
-            == .single(name: "Weather", plugin: "weather.notchoplugin", development: true))
+    let plugin = "Plugins/weather-1.0.0.notchoplugin"
+    #expect(try read(config()) == .single(name: "Weather", plugin: plugin, development: false))
+    #expect(try read(config(extra: #","development":true,"later":1"#)) == .single(name: "Weather", plugin: plugin, development: true))
 }
 
 @Test(arguments: [
-    "", "[]", "{}", #"{"plugin":1}"#, #"{"plugin":"weather.zip"}"#, #"{"plugin":"../weather.notchoplugin"}"#,
-    #"{"plugin":"a/weather.notchoplugin"}"#, #"{"plugin":".notchoplugin"}"#, #"{"plugin":"a\\b.notchoplugin"}"#,
-    #"{"plugin":"a:b.notchoplugin"}"#, #"{"plugin":"weather.notchoplugin","development":"yes"}"#,
+    "", "[]", "{}", #"{"plugin":"Plugins/w.notchoplugin"}"#, #"{"plugin":"Plugins/w.notchoplugin","app":{}}"#,
+    #"{"plugin":"Plugins/w.notchoplugin","app":{"name":""}}"#, config("1"), config(#""Plugins/weather.zip""#),
+    config(#""weather.notchoplugin""#), config(#""Plugins/../weather.notchoplugin""#), config(#""Plugins/a/w.notchoplugin""#),
+    config(#""Plugins/.notchoplugin""#), config(#""Plugins/a\\b.notchoplugin""#), config(#""Plugins/a:b.notchoplugin""#),
+    config(extra: #","development":"yes""#),
 ])
 func aConfigThatIsntValidIsRefused(_ json: String) {
     #expect(throws: AppModeError.invalidConfig) { try read(json) }
-}
-
-@Test func anEmptyNameIsRefused() {
-    #expect(throws: AppModeError.invalidConfig) { try read(#"{"plugin":"w.notchoplugin"}"#, name: "") }
 }
 
 @Test func theErrorSaysWhichFileIsWrong() {
@@ -40,18 +42,18 @@ func aConfigThatIsntValidIsRefused(_ json: String) {
     #expect(mode.name == "notcho")
     #expect(mode.managesPlugins)
     #expect(mode.onboards)
-    #expect(mode.bundledPlugin == "focus.notchoplugin")
+    #expect(mode.bundledPlugin == "Plugins/focus.notchoplugin")
     #expect(mode.hasDeveloperConnection)
     #expect(mode.settingsPanes == [.general, .plugins, .developer])
     #expect(mode.pluginsPaneTitle == "Plugins")
 }
 
 @Test func aStandaloneAppRunsItsOwnPluginAlone() {
-    let mode = AppMode.single(name: "Weather", plugin: "weather.notchoplugin", development: false)
+    let mode = AppMode.single(name: "Weather", plugin: "Plugins/weather.notchoplugin", development: false)
     #expect(mode.name == "Weather")
     #expect(!mode.managesPlugins)
     #expect(!mode.onboards)
-    #expect(mode.bundledPlugin == "weather.notchoplugin")
+    #expect(mode.bundledPlugin == "Plugins/weather.notchoplugin")
     #expect(!mode.hasDeveloperConnection)
     #expect(mode.settingsPanes == [.general, .plugins])
     #expect(mode.pluginsPaneTitle == "Plugin")
