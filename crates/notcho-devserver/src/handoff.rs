@@ -468,7 +468,7 @@ impl Drop for Client {
 fn elect_until_hosting(folder: &HandoffFolder, me: &App, guest: &dyn Guest, shared: &GuestShared) {
     let mut told = None;
     let mut failed = 0;
-    while !shared.stopped.load(Ordering::SeqCst) {
+    loop {
         // A folder that fails (no access, a file in its place) won't heal while the app runs, and
         // to elect again after hosting alone could make a second host: it stops trying.
         let (lock, record) = match folder.try_lock() {
@@ -479,6 +479,11 @@ fn elect_until_hosting(folder: &HandoffFolder, me: &App, guest: &dyn Guest, shar
             },
             Err(error) => return guest.alone(error),
         };
+        // Checked once the lock is tried, so a client stopped before the lock came free never
+        // hosts: it lets the lock go again.
+        if shared.stopped.load(Ordering::SeqCst) {
+            return;
+        }
         match elect(me, lock.is_some(), record.as_deref()) {
             Step::Host => {
                 guest.hosting(lock.expect("elected with the lock"));
