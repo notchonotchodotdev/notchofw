@@ -339,7 +339,7 @@ fn check_manifest(package: &Package, statement: &Statement) -> Result<(), Signat
 }
 
 /// The keys `rotations` go through to `developer`, oldest first.
-pub(crate) fn check_rotations(
+pub fn check_rotations(
     rotations: &[Rotation],
     developer: PublicKey,
 ) -> Result<Vec<PublicKey>, SignatureError> {

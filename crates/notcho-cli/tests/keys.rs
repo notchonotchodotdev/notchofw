@@ -8,11 +8,11 @@ use std::time::{Duration, SystemTime};
 
 use notcho_cli::{
     DAYS_VAR, KEY_VAR, Keychain, KeychainError, MemoryKeychain, NO_KEY, NO_KEYCHAIN, Outcome,
-    PASSPHRASE_VAR, Ports, export, import, run,
+    PASSPHRASE_VAR, Ports, Signer, export, import, run,
 };
 use notcho_core::feed::{FeedFile, Release};
 use notcho_core::package::read_package_file_and_signature;
-use notcho_core::signature::{DeveloperKey, hash, sign};
+use notcho_core::signature::{DeveloperKey, SignatureFile, hash, rotate, sign};
 use notcho_core::trust::Pin;
 
 const MANIFEST: &str = r#"{"schemaVersion":1,"id":"com.example.focus","name":"Focus","version":"1.0.0","category":"widget","presentation":"on-demand","engines":{"notcho":"^1.0.0"}}"#;
@@ -33,6 +33,8 @@ struct World {
     keychain: MemoryKeychain,
     env: HashMap<&'static str, String>,
     random_calls: Cell<usize>,
+    /// What every random byte is.
+    random_byte: Cell<u8>,
 }
 
 impl World {
@@ -41,6 +43,7 @@ impl World {
             keychain: MemoryKeychain::default(),
             env: HashMap::new(),
             random_calls: Cell::new(0),
+            random_byte: Cell::new(1),
         }
     }
 
@@ -58,7 +61,7 @@ impl World {
                 env: &|name| self.env.get(name).cloned(),
                 random: &|buffer| {
                     self.random_calls.set(self.random_calls.get() + 1);
-                    buffer.fill(1);
+                    buffer.fill(self.random_byte.get());
                 },
                 now: &now,
             },
@@ -199,8 +202,10 @@ fn keys_export_writes_a_backup_sealed_with_the_passphrase() {
     let backup = std::fs::read_to_string(file).unwrap();
     assert!(!backup.contains(STORED_1), "the seed isn't in the clear");
     assert!(backup.contains(PUBLIC_1));
-    let key = import(&backup, "correct horse").unwrap();
-    assert_eq!(key.seed(), [1; 32]);
+    let signer = import(&backup, "correct horse").unwrap();
+    assert_eq!(signer.key.seed(), [1; 32]);
+    assert!(signer.rotations.is_empty());
+    assert!(!backup.contains("rotations"), "left out when empty");
 
     // An existing file is never overwritten.
     let again = world.run(&["keys", "export", file]);
@@ -235,8 +240,9 @@ fn keys_export_needs_a_key_and_a_passphrase() {
 #[test]
 fn a_backup_opens_only_with_its_passphrase_and_intact() {
     let key = DeveloperKey::from_seed([7; 32]);
-    let backup = export(&key, "pass", &[2; 16], &[3; 24]);
-    assert_eq!(import(&backup, "pass").unwrap().seed(), [7; 32]);
+    let backup = export(&Signer::from(key), "pass", &[2; 16], &[3; 24]);
+    let key = DeveloperKey::from_seed([7; 32]);
+    assert_eq!(import(&backup, "pass").unwrap().key.seed(), [7; 32]);
     let wrong = "the passphrase is wrong, or the backup is damaged".to_owned();
     assert_eq!(import(&backup, "Pass").err(), Some(wrong.clone()));
     // The public key is authenticated with the seed.
@@ -281,7 +287,8 @@ fn sign_package_prefers_an_exported_key_in_the_environment() {
     let ci = DeveloperKey::from_seed([5; 32]);
     world
         .env
-        .insert(KEY_VAR, export(&ci, "ci", &[2; 16], &[3; 24]));
+        .insert(KEY_VAR, export(&Signer::from(ci), "ci", &[2; 16], &[3; 24]));
+    let ci = DeveloperKey::from_seed([5; 32]);
     world.env.insert(PASSPHRASE_VAR, "ci".to_owned());
     let outcome = world.run(&["sign-package", &file]);
     let sig: serde_json::Value = serde_json::from_str(&outcome.stdout).unwrap();
@@ -456,7 +463,7 @@ fn keys_import_stores_a_backup_in_the_keychain() {
     std::fs::write(
         &file,
         export(
-            &DeveloperKey::from_seed([1; 32]),
+            &Signer::from(DeveloperKey::from_seed([1; 32])),
             "pass",
             &[2; 16],
             &[3; 24],
@@ -486,7 +493,7 @@ fn keys_import_needs_a_readable_backup_and_its_passphrase() {
     std::fs::write(
         &file,
         export(
-            &DeveloperKey::from_seed([1; 32]),
+            &Signer::from(DeveloperKey::from_seed([1; 32])),
             "pass",
             &[2; 16],
             &[3; 24],
@@ -724,4 +731,181 @@ fn feed_needs_a_key_and_at_least_one_package() {
         )
     );
     assert_eq!(World::with_key().run(&["feed", "feed.json", URL]).code, 2);
+}
+
+// ---- keys rotate ---------------------------------------------------------------------------------
+
+fn key(n: u8) -> DeveloperKey {
+    DeveloperKey::from_seed([n; 32])
+}
+
+/// `world`'s key rotated to key `n`.
+fn rotated(world: &World, n: u8) -> Outcome {
+    world.random_byte.set(n);
+    world.run(&["keys", "rotate"])
+}
+
+fn signed_by(world: &World) -> SignatureFile {
+    let (_dir, file) = plugin();
+    let outcome = world.run(&["sign-package", &file]);
+    assert_eq!(outcome.code, 0, "{outcome:?}");
+    SignatureFile::parse(outcome.stdout.as_bytes()).unwrap()
+}
+
+#[test]
+fn keys_rotate_makes_a_key_the_old_one_hands_over_to() {
+    let world = World::with_key();
+    let new = key(2).public();
+    assert_eq!(
+        rotated(&world, 2),
+        ok(&format!(
+            "public key: {new}\nfingerprint: {}\nrotated from 3475 0f98 bd59 fcfc: every package and feed you sign from now on carries the rotation, so the app takes them for plugins pinned to an earlier key\nexport the new key (notcho keys export) and replace NOTCHO_SIGNING_KEY in CI: earlier backups hold the old key\n",
+            new.fingerprint()
+        ))
+    );
+    assert_eq!(
+        world.run(&["keys", "show"]).stdout,
+        format!("public key: {new}\nfingerprint: {}\n", new.fingerprint())
+    );
+    let sig = signed_by(&world);
+    assert_eq!(sig.statement["developer"], new.to_string());
+    assert_eq!(sig.rotations, [rotate(&key(1), &new)]);
+
+    rotated(&world, 3);
+    let sig = signed_by(&world);
+    assert_eq!(sig.statement["developer"], key(3).public().to_string());
+    assert_eq!(
+        sig.rotations,
+        [rotate(&key(1), &new), rotate(&key(2), &key(3).public())],
+        "the chain grows from the first key"
+    );
+}
+
+#[test]
+fn a_rotated_key_s_packages_and_feed_reach_plugins_pinned_to_the_first_key() {
+    let world = World::with_key();
+    rotated(&world, 2);
+    let (_dir, file) = signed_plugin("com.example.focus", "1.1.0", None);
+    let sig = world.run(&["sign-package", &file]).stdout;
+    let (read, _) =
+        read_package_file_and_signature(&mut std::fs::File::open(&file).unwrap()).unwrap();
+    let verified = notcho_core::signature::verify(&read, sig.as_bytes(), &[]).unwrap();
+    let pin = Pin::Key(key(1).public());
+    assert!(notcho_core::trust::check(Some(&verified), &pin, &[]).is_ok());
+
+    let (_a, package) = signed_plugin("com.example.focus", "1.1.0", Some(2));
+    let out = tempfile::tempdir().unwrap();
+    let feed = out.path().join("feed.json");
+    let feed = feed.to_str().unwrap();
+    assert_eq!(world.run(&["feed", feed, URL, &package]).code, 0);
+    let file = FeedFile::parse(&std::fs::read(feed).unwrap()).unwrap();
+    assert_eq!(file.rotations, [rotate(&key(1), &key(2).public())]);
+    assert!(file.verify("com.example.focus", &pin, &[], now()).is_ok());
+}
+
+#[test]
+fn a_rotated_key_s_backup_keeps_its_chain() {
+    let mut world = World::with_key();
+    rotated(&world, 2);
+    world.env.insert(PASSPHRASE_VAR, "pass".to_owned());
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("backup.json");
+    let file = file.to_str().unwrap();
+    assert_eq!(world.run(&["keys", "export", file]).code, 0);
+    let backup = std::fs::read_to_string(file).unwrap();
+    let chain = vec![rotate(&key(1), &key(2).public())];
+    let signer = import(&backup, "pass").unwrap();
+    assert_eq!((signer.key.seed(), &signer.rotations), ([2; 32], &chain));
+
+    // In CI, and imported on another computer.
+    let mut ci = World::new();
+    ci.env.insert(KEY_VAR, backup);
+    ci.env.insert(PASSPHRASE_VAR, "pass".to_owned());
+    assert_eq!(signed_by(&ci).rotations, chain);
+    let mut other = World::new();
+    other.env.insert(PASSPHRASE_VAR, "pass".to_owned());
+    assert_eq!(other.run(&["keys", "import", file]).code, 0);
+    assert_eq!(signed_by(&other).rotations, chain);
+}
+
+#[test]
+fn a_chain_that_doesn_t_reach_its_key_doesn_t_read() {
+    let mut value: serde_json::Value = {
+        let world = World::with_key();
+        rotated(&world, 2);
+        let secret = world.keychain.secret.borrow().clone().unwrap();
+        serde_json::from_str(&secret).unwrap()
+    };
+    value["rotations"][0] = serde_json::to_value(rotate(&key(1), &key(3).public())).unwrap();
+    let world = World::new();
+    *world.keychain.secret.borrow_mut() = Some(value.to_string());
+    let outcome = world.run(&["keys", "show"]);
+    assert_eq!(
+        outcome,
+        failed(
+            1,
+            "the keychain's notcho key couldn't be read: its rotations don't lead to it"
+        )
+    );
+    let mut backup: serde_json::Value =
+        serde_json::from_str(&export(&Signer::from(key(2)), "pass", &[2; 16], &[3; 24])).unwrap();
+    backup["rotations"] = value["rotations"].clone();
+    assert_eq!(
+        import(&backup.to_string(), "pass").err().as_deref(),
+        Some("its rotations don't lead to it")
+    );
+    for broken in ["{}", r#"{"seed":"!","rotations":[]}"#] {
+        *world.keychain.secret.borrow_mut() = Some(broken.to_owned());
+        assert_eq!(
+            world.run(&["keys", "show"]),
+            failed(
+                1,
+                "the keychain's notcho key couldn't be read: not a notcho key"
+            )
+        );
+    }
+}
+
+#[test]
+fn keys_rotate_needs_a_key_and_a_keychain_that_stores_the_new_one() {
+    assert_eq!(
+        rotated(&World::new(), 2),
+        failed(1, "no key to rotate: create one with notcho keys new")
+    );
+    assert_eq!(
+        rotated(&unreachable(), 2),
+        failed(
+            1,
+            "the keychain's notcho key couldn't be read: no Secret Service"
+        )
+    );
+    struct Refusing(MemoryKeychain);
+    impl Keychain for Refusing {
+        fn load(&self) -> Result<Option<String>, KeychainError> {
+            self.0.load()
+        }
+        fn save(&self, _: &str) -> Result<(), String> {
+            Err("denied".to_owned())
+        }
+    }
+    let keychain = Refusing(MemoryKeychain::default());
+    *keychain.0.secret.borrow_mut() = Some(STORED_1.to_owned());
+    let outcome = run(
+        &["keys", "rotate"],
+        &Ports {
+            keychain: &keychain,
+            env: &|_| None,
+            random: &|buffer| buffer.fill(2),
+            now: &now,
+        },
+    );
+    assert_eq!(
+        outcome,
+        failed(1, "the key couldn't be stored in the keychain: denied")
+    );
+    assert_eq!(
+        keychain.0.secret.borrow().as_deref(),
+        Some(STORED_1),
+        "the old key stays"
+    );
 }

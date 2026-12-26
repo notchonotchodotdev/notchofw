@@ -46,6 +46,14 @@ bunx notcho keys export notcho-key.json
 
 To sign in CI, store that file's contents in the secret `NOTCHO_SIGNING_KEY` and the passphrase in `NOTCHO_SIGNING_PASSPHRASE`; pack uses them instead of the keychain. `notcho pack --sign` fails rather than write an unsigned package. On a new computer, `notcho keys import <file>` puts the backup into its keychain, with the passphrase in `NOTCHO_SIGNING_PASSPHRASE`.
 
+If your key may have leaked, or you just want a new one, rotate it:
+
+```sh
+bunx notcho keys rotate
+```
+
+This makes a new key and has the old one sign it over, then forgets the old one. Every package and feed you sign from then on carries that hand-over, so the app installs your updates for users pinned to the old key, and moves their pin to the new one. Export the new key again (earlier backups hold the old key) and replace `NOTCHO_SIGNING_KEY` in CI. A key that leaked can still sign updates until users have taken one signed by the new key.
+
 ### What's in the package
 
 A `.notchoplugin` is a zip that holds:

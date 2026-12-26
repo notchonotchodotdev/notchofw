@@ -14,7 +14,7 @@ use notcho_core::signature::{self, DeveloperKey, PublicKey};
 use notcho_protocol::manifest::Manifest;
 use url::{Host, Url};
 
-pub use backup::{export, import};
+pub use backup::{Signer, export, import};
 pub use keychain::MemoryKeychain;
 pub use os::{OsKeychain, os_random};
 
@@ -31,7 +31,7 @@ const DAYS: u64 = 30;
 const MAX_DAYS: u64 = 365;
 
 /// The usage line for a wrong command line.
-pub const USAGE: &str = "notcho: the native notcho is run by @notcho/cli; commands: --version, test-host, verify-package <file>, app-info <file>, sign-package <file>, feed <file> <url> <package>..., keys new|show|export <file>|import <file>";
+pub const USAGE: &str = "notcho: the native notcho is run by @notcho/cli; commands: --version, test-host, verify-package <file>, app-info <file>, sign-package <file>, feed <file> <url> <package>..., keys new|show|rotate|export <file>|import <file>";
 
 /// Exit code 3 of `sign-package`: there is no key to sign with.
 pub const NO_KEY: u8 = 3;
@@ -136,10 +136,12 @@ pub fn run(args: &[&str], ports: &Ports) -> Outcome {
             Err(KeychainError::Failed(reason)) => Outcome::failed(1, &reason),
         },
         ["keys", "new"] => done(new_key(ports)),
-        ["keys", "show"] => done(read_key(ports.keychain).and_then(|key| {
-            key.map(|key| describe(&key.public()))
+        ["keys", "show"] => done(read_key(ports.keychain).and_then(|signer| {
+            signer
+                .map(|signer| describe(&signer.key.public()))
                 .ok_or_else(|| "no key: create one with notcho keys new".to_owned())
         })),
+        ["keys", "rotate"] => done(rotate_key(ports)),
         ["keys", "export", file] => done(export_key(file, ports)),
         ["keys", "import", file] => done(import_key(file, ports)),
         _ => Outcome::failed(2, USAGE.trim_start_matches("notcho: ")),
@@ -174,25 +176,28 @@ fn app_info(file: &str) -> Result<String, String> {
     Ok(serde_json::to_string(&manifest.app()).unwrap_or_default() + "\n")
 }
 
-/// `notcho.sig` for the package in `file`, signed by `key`.
-fn sign_package(file: &str, key: &DeveloperKey) -> Result<String, String> {
+/// `notcho.sig` for the package in `file`, signed by `signer`'s key, with its rotations.
+fn sign_package(file: &str, signer: &Signer) -> Result<String, String> {
     let (package, _) = read(file)?;
     let (manifest, _) =
         Manifest::parse(&package.manifest).map_err(|e| format!("notcho.json: {e}"))?;
     let version = manifest.version().to_string();
-    Ok(signature::sign(&package, manifest.id(), &version, key).to_json())
+    let mut signed = signature::sign(&package, manifest.id(), &version, &signer.key);
+    signed.rotations.clone_from(&signer.rotations);
+    Ok(signed.to_json())
 }
 
-/// Writes `out`, the update feed of `packages` (§13.6), which `base` serves, signed by `key` and
-/// expiring after [`DAYS_VAR`]'s days. Each package must be one plugin's, signed by `key`, as the
-/// app checks.
+/// Writes `out`, the update feed of `packages` (§13.6), which `base` serves, signed by `signer`'s
+/// key with its rotations and expiring after [`DAYS_VAR`]'s days. Each package must be one
+/// plugin's, signed by that key, as the app checks.
 fn write_feed(
     out: &str,
     base: &str,
     packages: &[&str],
-    key: &DeveloperKey,
+    signer: &Signer,
     ports: &Ports,
 ) -> Result<String, String> {
+    let key = &signer.key;
     let days = feed_days(ports)?;
     let fingerprint = key.public().fingerprint();
     let base = Url::parse(base)
@@ -242,8 +247,9 @@ fn write_feed(
         .duration_since(SystemTime::UNIX_EPOCH)
         .map_or(0, |since| since.as_secs());
     let expires = now + days * 86_400;
-    std::fs::write(out, sign_feed(&plugin, &versions, expires, key).to_json())
-        .map_err(|e| format!("{out}: {e}"))?;
+    let mut feed = sign_feed(&plugin, &versions, expires, key);
+    feed.rotations.clone_from(&signer.rotations);
+    std::fs::write(out, feed.to_json()).map_err(|e| format!("{out}: {e}"))?;
     Ok(format!(
         "wrote {out}: {} version(s) of {plugin}, signed by {fingerprint}, expiring in {days} days\nupload the packages to {base} and the feed to the URL in notcho.json's updates; write and upload the feed again before it expires\n",
         versions.len()
@@ -268,7 +274,7 @@ fn read(file: &str) -> Result<(Package, Option<Vec<u8>>), String> {
 
 /// The key to sign with: an exported one in [`KEY_VAR`] (CI) first, else the keychain's. An
 /// unreachable keychain stays [`KeychainError::Unreachable`], so `sign-package` can say so.
-fn signing_key(ports: &Ports) -> Result<Option<DeveloperKey>, KeychainError> {
+fn signing_key(ports: &Ports) -> Result<Option<Signer>, KeychainError> {
     match (ports.env)(KEY_VAR).filter(|key| !key.is_empty()) {
         Some(backup) => import(&backup, &passphrase(ports).map_err(KeychainError::Failed)?)
             .map(Some)
@@ -277,22 +283,18 @@ fn signing_key(ports: &Ports) -> Result<Option<DeveloperKey>, KeychainError> {
     }
 }
 
-fn stored_key(keychain: &dyn Keychain) -> Result<Option<DeveloperKey>, KeychainError> {
+fn stored_key(keychain: &dyn Keychain) -> Result<Option<Signer>, KeychainError> {
     let unreadable = |e: String| format!("the keychain's notcho key couldn't be read: {e}");
     keychain
         .load()
         .map_err(|e| e.map(unreadable))?
-        .map(|text| {
-            backup::seed(&text)
-                .map(DeveloperKey::from_seed)
-                .map_err(|e| KeychainError::Failed(unreadable(e)))
-        })
+        .map(|text| backup::stored(&text).map_err(|e| KeychainError::Failed(unreadable(e))))
         .transpose()
 }
 
 /// The keychain's key for `keys`: an unreachable keychain is an error too, so a key that may be
 /// there is never replaced or taken for none.
-fn read_key(keychain: &dyn Keychain) -> Result<Option<DeveloperKey>, String> {
+fn read_key(keychain: &dyn Keychain) -> Result<Option<Signer>, String> {
     stored_key(keychain).map_err(|e| e.to_string())
 }
 
@@ -301,7 +303,30 @@ fn new_key(ports: &Ports) -> Result<String, String> {
     refuse_existing(ports.keychain)?;
     let mut seed = [0; 32];
     (ports.random)(&mut seed);
-    store(ports.keychain, &DeveloperKey::from_seed(seed))
+    store(ports.keychain, &DeveloperKey::from_seed(seed).into())
+}
+
+/// Makes a new key that the keychain's key hands over to, and stores it with the chain from the
+/// first key, so every later package and feed carries it (ADR 0031). The old key is gone after.
+fn rotate_key(ports: &Ports) -> Result<String, String> {
+    let old = read_key(ports.keychain)?
+        .ok_or_else(|| "no key to rotate: create one with notcho keys new".to_owned())?;
+    let mut seed = [0; 32];
+    (ports.random)(&mut seed);
+    let key = DeveloperKey::from_seed(seed);
+    let mut rotations = old.rotations;
+    rotations.push(signature::rotate(&old.key, &key.public()));
+    let mut text = store(ports.keychain, &Signer { key, rotations })?;
+    let _ = writeln!(
+        text,
+        "rotated from {}: every package and feed you sign from now on carries the rotation, so the app takes them for plugins pinned to an earlier key",
+        old.key.public().fingerprint()
+    );
+    let _ = writeln!(
+        text,
+        "export the new key (notcho keys export) and replace {KEY_VAR} in CI: earlier backups hold the old key"
+    );
+    Ok(text)
 }
 
 /// Stores the key in the backup `file`, opened with [`PASSPHRASE_VAR`]; refuses while a key
@@ -309,36 +334,36 @@ fn new_key(ports: &Ports) -> Result<String, String> {
 fn import_key(file: &str, ports: &Ports) -> Result<String, String> {
     refuse_existing(ports.keychain)?;
     let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
-    let key = import(&text, &passphrase(ports)?).map_err(|e| format!("{file}: {e}"))?;
-    store(ports.keychain, &key)
+    let signer = import(&text, &passphrase(ports)?).map_err(|e| format!("{file}: {e}"))?;
+    store(ports.keychain, &signer)
 }
 
 fn refuse_existing(keychain: &dyn Keychain) -> Result<(), String> {
     match read_key(keychain)? {
-        Some(key) => Err(format!(
+        Some(signer) => Err(format!(
             "a key already exists ({}); notcho keys show prints it",
-            key.public().fingerprint()
+            signer.key.public().fingerprint()
         )),
         None => Ok(()),
     }
 }
 
-fn store(keychain: &dyn Keychain, key: &DeveloperKey) -> Result<String, String> {
+fn store(keychain: &dyn Keychain, signer: &Signer) -> Result<String, String> {
     keychain
-        .save(&backup::encode(&key.seed()))
+        .save(&backup::encode(signer))
         .map_err(|e| format!("the key couldn't be stored in the keychain: {e}"))?;
-    Ok(describe(&key.public()))
+    Ok(describe(&signer.key.public()))
 }
 
 /// Writes the keychain's key to `file`, encrypted with [`PASSPHRASE_VAR`]; never over a file.
 fn export_key(file: &str, ports: &Ports) -> Result<String, String> {
-    let key = read_key(ports.keychain)?
+    let signer = read_key(ports.keychain)?
         .ok_or_else(|| "no key to export: create one with notcho keys new".to_owned())?;
     let passphrase = passphrase(ports)?;
     let (mut salt, mut nonce) = ([0; 16], [0; 24]);
     (ports.random)(&mut salt);
     (ports.random)(&mut nonce);
-    let backup = export(&key, &passphrase, &salt, &nonce);
+    let backup = export(&signer, &passphrase, &salt, &nonce);
     std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

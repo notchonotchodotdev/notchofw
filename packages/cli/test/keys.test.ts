@@ -26,18 +26,18 @@ describe("notcho keys (ADR 0031)", () => {
   it("is described for --help and runs outside a plugin project", () => {
     const command = keysCommand(world().ports);
     expect(command.name).toBe("keys");
-    expect(command.summary).toBe("make, show, export or import the key notcho pack signs packages with");
+    expect(command.summary).toBe("make, show, rotate, export or import the key notcho pack signs packages with");
     expect(command.anywhere).toBe(true);
     expect(command.flags).toEqual({});
     expect(command.operands).toEqual({
-      usage: "new | show | export <file> | import <file>",
+      usage: "new | show | rotate | export <file> | import <file>",
       summary:
-        "new makes a key in the OS keychain; show prints its public key and fingerprint; export writes it to <file>, encrypted with the passphrase in NOTCHO_SIGNING_PASSPHRASE, for a backup or for CI (NOTCHO_SIGNING_KEY); import stores such a backup in the OS keychain",
+        "new makes a key in the OS keychain; show prints its public key and fingerprint; rotate replaces it with a new key it signs over to, which every later package and feed carries; export writes it to <file>, encrypted with the passphrase in NOTCHO_SIGNING_PASSPHRASE, for a backup or for CI (NOTCHO_SIGNING_KEY); import stores such a backup in the OS keychain",
     });
   });
 
   it("has the native notcho make or show the key in the OS keychain", async () => {
-    for (const action of ["new", "show"]) {
+    for (const action of ["new", "show", "rotate"]) {
       const fake = world();
       expect(await run(fake, [action])).toBe(EXIT.ok);
       expect(fake.execs).toEqual([{ command: NOTCHO, args: ["keys", action], cwd }]);
@@ -63,13 +63,13 @@ describe("notcho keys (ADR 0031)", () => {
     ]);
   });
 
-  it.each([[[]], [["rotate"]], [["new", "x"]], [["show", "x"]], [["export"]], [["export", "a", "b"]], [["import"]]])(
+  it.each([[[]], [["spin"]], [["new", "x"]], [["show", "x"]], [["rotate", "x"]], [["export"]], [["export", "a", "b"]], [["import"]]])(
     "refuses %j as a usage error",
     async (operands) => {
       const fake = world();
       expect(await run(fake, operands)).toBe(EXIT.usage);
       expect(fake.err).toEqual([
-        `notcho keys: expected new, show, export <file> or import <file>, not "${operands.join(" ")}".`,
+        `notcho keys: expected new, show, rotate, export <file> or import <file>, not "${operands.join(" ")}".`,
         "Run notcho keys --help for its usage.",
       ]);
       expect(fake.execs).toEqual([]);

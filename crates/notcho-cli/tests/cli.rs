@@ -34,7 +34,7 @@ fn refuses_a_missing_or_unknown_command_with_exit_2() {
         &["app-info"][..],
         &["app-info", "a", "b"][..],
         &["keys"][..],
-        &["keys", "rotate"][..],
+        &["keys", "spin"][..],
         &["sign-package"][..],
     ] {
         let (code, stdout, stderr) = notcho(args);
@@ -209,8 +209,8 @@ fn signs_with_an_exported_key_from_the_environment_and_verifies_it() {
         ("notcho.json", MANIFEST),
         ("index.js", "export default {};"),
     ]);
-    let key = notcho_core::signature::DeveloperKey::from_seed([1; 32]);
-    let backup = notcho_cli::export(&key, "ci secret", &[2; 16], &[3; 24]);
+    let key = || notcho_core::signature::DeveloperKey::from_seed([1; 32]);
+    let backup = notcho_cli::export(&key().into(), "ci secret", &[2; 16], &[3; 24]);
     let output = Command::new(env!("CARGO_BIN_EXE_notcho"))
         .args(["sign-package", path.to_str().expect("a UTF-8 path")])
         .env(notcho_cli::KEY_VAR, backup)
@@ -238,8 +238,8 @@ fn signs_with_an_exported_key_from_the_environment_and_verifies_it() {
             0,
             format!(
                 "signed by {} ({})\n",
-                key.public().fingerprint(),
-                key.public()
+                key().public().fingerprint(),
+                key().public()
             ),
             String::new()
         )

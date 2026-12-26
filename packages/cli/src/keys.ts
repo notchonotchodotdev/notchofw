@@ -8,21 +8,23 @@ import type { Ports } from "./ports.ts";
 export function keysCommand(ports: Ports): Command {
   return {
     name: "keys",
-    summary: "make, show, export or import the key notcho pack signs packages with",
+    summary: "make, show, rotate, export or import the key notcho pack signs packages with",
     anywhere: true,
     flags: {},
     operands: {
-      usage: "new | show | export <file> | import <file>",
+      usage: "new | show | rotate | export <file> | import <file>",
       summary:
-        "new makes a key in the OS keychain; show prints its public key and fingerprint; export writes it to <file>, encrypted with the passphrase in NOTCHO_SIGNING_PASSPHRASE, for a backup or for CI (NOTCHO_SIGNING_KEY); import stores such a backup in the OS keychain",
+        "new makes a key in the OS keychain; show prints its public key and fingerprint; rotate replaces it with a new key it signs over to, which every later package and feed carries; export writes it to <file>, encrypted with the passphrase in NOTCHO_SIGNING_PASSPHRASE, for a backup or for CI (NOTCHO_SIGNING_KEY); import stores such a backup in the OS keychain",
     },
     async run({ project, operands }) {
       const [action, file, ...rest] = operands;
       const valid =
         rest.length === 0 &&
-        (action === "export" || action === "import" ? file !== undefined : (action === "new" || action === "show") && file === undefined);
+        (action === "export" || action === "import"
+          ? file !== undefined
+          : (action === "new" || action === "show" || action === "rotate") && file === undefined);
       if (!valid) {
-        ports.err(`notcho keys: expected new, show, export <file> or import <file>, not "${operands.join(" ")}".`);
+        ports.err(`notcho keys: expected new, show, rotate, export <file> or import <file>, not "${operands.join(" ")}".`);
         ports.err("Run notcho keys --help for its usage.");
         return EXIT.usage;
       }
