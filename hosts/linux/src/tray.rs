@@ -3,6 +3,7 @@
 //! item `i` is `i + 1`), its label and how it shows.
 
 use notcho_hostkit::app_menu::MenuItem;
+use notcho_hostkit::app_mode::AppMode;
 use notcho_hostkit::host_text::HostText;
 
 /// One item as dbusmenu's `GetLayout` lists it.
@@ -17,13 +18,14 @@ pub struct MenuEntry {
     pub enabled: bool,
 }
 
-pub fn entries(items: &[MenuItem], text: &HostText) -> Vec<MenuEntry> {
+/// The entries of the app `mode`'s menu.
+pub fn entries(items: &[MenuItem], text: &HostText, mode: &AppMode) -> Vec<MenuEntry> {
     items
         .iter()
         .zip(1..)
         .map(|(item, id)| MenuEntry {
             id,
-            label: item.title(text).replace('_', "__"),
+            label: item.title_in(text, mode).replace('_', "__"),
             separator: *item == MenuItem::Separator,
             toggle: matches!(item, MenuItem::Plugin(_)).then(|| item.is_checked()),
             enabled: item.is_enabled(),

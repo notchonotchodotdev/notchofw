@@ -5,8 +5,8 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use notcho_linux::desktop::{
-    ENTRY, ICON, MIME_PACKAGE, PACKAGE_TYPE, Places, autostart_entry, desktop_entry, exec_argument,
-    program, system_entries, tray_pixmap, xdg_home,
+    ENTRY, ICON, MIME_PACKAGE, PACKAGE_TYPE, Places, Registration, argb, autostart_entry,
+    desktop_entry, exec_argument, program, registration, system_entries, tray_pixmap, xdg_home,
 };
 
 fn os(s: &str) -> Option<OsString> {
@@ -61,10 +61,50 @@ fn the_desktop_entry_opens_packages_with_the_program() {
 
 #[test]
 fn the_autostart_entry_starts_the_program_at_login() {
-    let entry = autostart_entry("/opt/notcho");
+    let entry = autostart_entry("/opt/notcho", "notcho");
     assert!(entry.starts_with("[Desktop Entry]\nType=Application\n"));
     assert!(entry.contains("\nExec=\"/opt/notcho\"\n"));
     assert!(entry.contains("\nX-GNOME-Autostart-enabled=true\n"));
+    assert!(entry.contains("\nName=notcho\n"));
+}
+
+/// A standalone app (spec §15.8) starts at login under its own name and entry, beside notcho's.
+#[test]
+fn a_standalone_app_s_entries_are_its_own() {
+    let entry = autostart_entry("/opt/weather/Weather", "Weather");
+    assert!(entry.contains("\nName=Weather\n"));
+    let places = Places::new("/d".into(), "/c".into(), "com.example.weather");
+    assert_eq!(
+        places.autostart,
+        PathBuf::from("/c/autostart/com.example.weather.desktop")
+    );
+    assert_eq!(
+        places.entry,
+        PathBuf::from("/d/applications/com.example.weather.desktop")
+    );
+}
+
+/// A standalone app's tray icon is its own picture, which GdkPixbuf gives as RGBA rows that may be
+/// padded; StatusNotifierItem takes ARGB.
+#[test]
+fn rgba_rows_become_the_tray_s_argb() {
+    let rgba = [
+        1, 2, 3, 4, 5, 6, 7, 8, 0, 0, 9, 10, 11, 12, 13, 14, 15, 16, 0, 0,
+    ];
+    assert_eq!(
+        argb(&rgba, 2, 2, 10),
+        [4, 1, 2, 3, 8, 5, 6, 7, 12, 9, 10, 11, 16, 13, 14, 15]
+    );
+    assert_eq!(
+        argb(&rgba[..18], 2, 2, 10).len(),
+        16,
+        "the last row needs no padding"
+    );
+    assert!(
+        argb(&rgba[..17], 2, 2, 10).is_empty(),
+        "too short for its rows"
+    );
+    assert!(argb(&rgba[..9], 2, 2, 10).is_empty());
 }
 
 #[test]
@@ -75,7 +115,7 @@ fn the_mime_type_names_notchoplugin_files() {
 
 #[test]
 fn each_file_goes_under_its_xdg_folder() {
-    let places = Places::new("/d".into(), "/c".into());
+    let places = Places::new("/d".into(), "/c".into(), "notcho");
     assert_eq!(
         places.entry,
         PathBuf::from("/d/applications/notcho.desktop")
@@ -181,5 +221,38 @@ fn a_package_installs_the_entry_under_the_xdg_data_dirs() {
         system_entries(os("")),
         vec![entry("/usr/local/share"), entry("/usr/share")],
         "an empty one is unset"
+    );
+}
+
+/// notcho registers its desktop entry, MIME type and icon unless a package installed its entry
+/// (then the user's copies go); a standalone app (spec §15.8) opens no packages, so it registers
+/// nothing and removes nothing, packaged or not.
+#[test]
+fn only_notcho_registers_and_only_when_no_package_did() {
+    assert_eq!(registration(true, false), Registration::Write);
+    assert_eq!(registration(true, true), Registration::RemoveOwn);
+    assert_eq!(registration(false, false), Registration::Nothing);
+    assert_eq!(registration(false, true), Registration::Nothing);
+}
+
+/// A standalone app run from an AppImage starts at login as the AppImage, under its own name and
+/// entry, which never is notcho's packaged one.
+#[test]
+fn a_standalone_app_image_starts_at_login_as_itself() {
+    let exe = program(
+        "/tmp/.mount_x/Weather".into(),
+        Some("/apps/Weather.AppImage".into()),
+    );
+    let entry = autostart_entry(&exe.to_string_lossy(), "Weather");
+    assert!(entry.contains("\nExec=\"/apps/Weather.AppImage\"\n"));
+    assert!(entry.contains("\nName=Weather\n"));
+    let places = Places::new("/d".into(), "/c".into(), "com.example.weather");
+    assert_ne!(places.entry.file_name(), Some(ENTRY.as_ref()));
+    assert_eq!(
+        Places::new("/d".into(), "/c".into(), "notcho")
+            .entry
+            .file_name(),
+        Some(ENTRY.as_ref()),
+        "notcho's own is the one a package installs"
     );
 }

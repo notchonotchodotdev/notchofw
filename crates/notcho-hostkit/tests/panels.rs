@@ -556,3 +556,52 @@ fn a_new_monitor_layout_forgets_the_displays_that_went() {
         "the pointer is found on C, where B was"
     );
 }
+
+/// An app that is another notcho app's guest draws no notch (spec §15.8): its windows draw
+/// nothing and let the pointer through, and it draws the last frames once it hosts.
+#[test]
+fn an_app_that_doesn_t_host_draws_nothing_until_it_does() {
+    let mut panels = Panels::new(monitors());
+    let mut shown = frame(1, "A", "peek", wide(), NONE);
+    shown.visible.compact = Some("c".into());
+    panels.apply_state(&shown);
+    panels.moved(PixelPoint { x: 471 * 2, y: 20 });
+    let off = panels.set_drawing(false);
+    assert_eq!(
+        kinds(&off),
+        ["A takes false", "A Exit"],
+        "the pointer was on it"
+    );
+    assert!(panels.layers(&id("A")).is_empty());
+    assert_eq!(panels.visible(&id("A")), VisiblePlugins::default());
+    assert!(panels.input_region(&id("A"), 2.0).is_empty());
+    assert!(panels.set_drawing(false).is_empty(), "no change");
+    let held = panels.apply_state(&frame(2, "A", "idle", island(), SPRING));
+    assert!(held.is_empty(), "frames are kept, not drawn");
+    assert!(panels.layers(&id("A")).is_empty());
+    let on = panels.set_drawing(true);
+    assert!(kinds(&on).is_empty(), "the pointer isn't on the island");
+    assert_eq!(
+        drawn(&panels, "A"),
+        [(shape(island()), 1.0)],
+        "its last frame, in place"
+    );
+    assert!(panels.set_drawing(true).is_empty(), "no change");
+}
+
+#[test]
+fn a_display_that_went_while_the_app_didn_t_draw_isn_t_drawn_again() {
+    let mut panels = Panels::new(monitors());
+    panels.apply_state(&frame(
+        1,
+        "B",
+        "idle",
+        Rect::new(3804.0, 0.0, 360.0, 32.0),
+        NONE,
+    ));
+    panels.set_drawing(false);
+    panels.set_monitors(monitors()[..1].to_vec());
+    panels.set_monitors(monitors());
+    panels.set_drawing(true);
+    assert!(panels.layers(&id("B")).is_empty());
+}

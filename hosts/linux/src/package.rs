@@ -64,7 +64,7 @@ pub fn control(version: &str, arch: &str, depends: &str) -> String {
 
 /// What the .deb installs besides the app and its notices, by path under the package's root.
 pub fn deb_files(version: &str, arch: &str, depends: &str) -> Vec<(PathBuf, String)> {
-    let places = Places::new(PathBuf::from("usr/share"), PathBuf::new());
+    let places = Places::new(PathBuf::from("usr/share"), PathBuf::new(), "notcho");
     vec![
         ("DEBIAN/control".into(), control(version, arch, depends)),
         (places.entry, desktop_entry(PROGRAM)),

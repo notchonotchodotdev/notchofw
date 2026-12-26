@@ -16,7 +16,10 @@
 //! shell (spec §15.6) is the tray icon (`status_item`) and Settings (`settings_window`) over
 //! notcho-hostkit's `MenuItem` and `SettingsPane`, the plugin packages it is given or the user
 //! chooses (`packages`), the rotating log file, and the desktop entry, MIME type and autostart
-//! entry the library writes (`desktop`), in the host's own words (`HostText`).
+//! entry the library writes (`desktop`), in the host's own words (`HostText`). A standalone app
+//! (spec §15.8) is the same executable beside a `notcho-app.json`, which notcho-hostkit's `AppMode`
+//! reads; every app takes part in the hosting handoff through notcho-ffi's `Handoff`, drawing only
+//! while it hosts.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -34,11 +37,13 @@ use gtk::prelude::*;
 use gtk::{cairo, gdk, gio, glib};
 use gtk4_layer_shell::{Edge, KeyboardMode, LayerShell};
 use notcho_ffi::{
-    Clipboard, Core, CoreConfig, LogFile, LogLevel, LogPort, Notice, Notifier, PermissionPrompt,
-    PermissionPrompter, PluginsObserver, Presenter, SettingsObserver, Severity, UrlOpener,
+    Clipboard, Core, CoreConfig, Handoff, HandoffApp, HandoffEvents, LogFile, LogLevel, LogPort,
+    Notice, Notifier, PermissionPrompt, PermissionPrompter, PluginsObserver, Presenter,
+    SettingsObserver, Severity, UrlOpener,
 };
 use notcho_hostkit::alerts::Alerts;
 use notcho_hostkit::app_menu::{CoreCommand, MenuItem};
+use notcho_hostkit::app_mode::AppMode;
 use notcho_hostkit::arrange::Size;
 use notcho_hostkit::click_through::Pointer;
 use notcho_hostkit::displays::{FullScreenWatch, Monitor, STRIP_HEIGHT, Window, monitor_at};
@@ -60,8 +65,8 @@ use notcho_hostkit::trees::Trees;
 use notcho_hostkit::urls::openable_url;
 use notcho_linux::appearance::{PortalAppearance, appearance, languages};
 use notcho_linux::desktop::{
-    ICON, MIME_PACKAGE, PACKAGE_TYPE, Places, autostart_entry, desktop_entry, program,
-    system_entries, xdg_home,
+    ICON, MIME_PACKAGE, PACKAGE_TYPE, Places, Registration, autostart_entry, desktop_entry,
+    program, registration, system_entries, xdg_home,
 };
 use notcho_linux::format::{Formatter, twelve_hour};
 use notcho_linux::hotkeys::{
@@ -93,7 +98,7 @@ use x11rb::{CURRENT_TIME, NONE};
 use crate::events::{self, Shortcut, Subscriptions, Unbound};
 use crate::ports::{self, PromptWindow};
 use crate::settings_window::{Ask, SettingsWindow};
-use crate::status_item::StatusItem;
+use crate::status_item::{Pixmap, StatusItem};
 
 thread_local! {
     /// Everything GTK's handlers reach, on the main thread.
@@ -101,6 +106,12 @@ thread_local! {
 }
 
 pub fn run() {
+    // notcho, or a standalone app around one plugin, as the config beside the executable says.
+    let folder = env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| fail("the app's folder isn't known"));
+    let mode = AppMode::beside(&folder).unwrap_or_else(|e| fail(&e.to_string()));
     // Before GTK starts: X11 (Xwayland on a Wayland session) unless the compositor has
     // layer-shell (ADR 0026), so GNOME gets an override-redirect window.
     if !has_layer_shell() {
@@ -113,24 +124,27 @@ pub fn run() {
         .first()
         .map(|(_, m)| m.display_info())
         .unwrap_or_else(|| fail("no display connected"));
-    let data = notcho_linux::data_dir(env::var_os("XDG_DATA_HOME"), env::var_os("HOME"))
+    let data = notcho_linux::data_dir(env::var_os("XDG_DATA_HOME"), env::var_os("HOME"), mode.id())
         .unwrap_or_else(|| fail("HOME isn't set"));
     let xdg = |name, fallback| {
         xdg_home(env::var_os(name), env::var_os("HOME"), fallback)
             .unwrap_or_else(|| fail("HOME isn't set"))
     };
-    let logs = xdg("XDG_STATE_HOME", ".local/state").join("notcho");
+    let logs = xdg("XDG_STATE_HOME", ".local/state").join(mode.id());
     let places = Places::new(
         xdg("XDG_DATA_HOME", ".local/share"),
         xdg("XDG_CONFIG_HOME", ".config"),
+        mode.id(),
     );
     let log = LogFile::new(logs.to_string_lossy().into_owned());
     let config = CoreConfig {
         data_dir: data.to_string_lossy().into_owned(),
+        // The executable is the runtime, so its version is too, whatever the app's own (§15.8).
         host_version: env!("CARGO_PKG_VERSION").to_owned(),
         display: serde_json::to_string(&primary).expect("a display serializes"),
         languages: languages(variable),
-        held: false,
+        // Every app draws once it hosts (spec §15.8): one notch, whichever notcho apps run.
+        held: true,
     };
     let ports = Arc::new(Ports { log: log.clone() });
     let core = Core::new(
@@ -142,9 +156,10 @@ pub fn run() {
         ports.clone(),
         ports.clone(),
         ports.clone(),
-        ports,
+        ports.clone(),
     )
     .unwrap_or_else(|e| fail(&e.to_string()));
+    let handoff = start_handoff(&core, &mode, &folder, ports);
     let x11 = display.is::<X11Display>().then(X11::connect).flatten();
     let main_loop = glib::MainLoop::new(None, false);
     css(&display);
@@ -192,6 +207,10 @@ pub fn run() {
         pane: SettingsPane::default(),
         tray: None,
         settings_window: None,
+        bundled: mode.bundled_plugin(&folder),
+        icon: folder.join("icon.png"),
+        mode,
+        handoff,
     };
     app.show(monitors);
     app.register_desktop();
@@ -215,10 +234,12 @@ pub fn run() {
             let activate = || {
                 with_app(App::open_settings);
             };
-            StatusItem::new(bus, app.menu(), choose, activate)
+            let icon = (app.mode.name(), app_pixmap(&app.icon));
+            StatusItem::new(bus, app.menu(), icon, choose, activate)
         });
         // The packages the file manager opened the app with: the core is ready.
         app.open_packages(env::args_os().skip(1).map(PathBuf::from).collect());
+        app.offer_bundled();
     });
     let versions = notcho_ffi::versions();
     // not localized: stderr, which the smoke test waits on
@@ -228,6 +249,50 @@ pub fn run() {
     );
     main_loop.run();
     APP.take();
+}
+
+/// Elects among the notcho apps running (spec §15.8, ADR 0030): a standalone app hands its plugin
+/// to the host and notcho joins it, and each draws once it hosts. The shared folder is in `$HOME`.
+/// A handoff that can't start hosts alone (the core decides), and is logged.
+fn start_handoff(
+    core: &Arc<Core>,
+    mode: &AppMode,
+    folder: &Path,
+    ports: Arc<Ports>,
+) -> Option<Arc<Handoff>> {
+    let app = HandoffApp {
+        name: mode.name().to_owned(),
+        bundle_id: mode.id().to_owned(),
+        home: variable("HOME").filter(|home| !home.is_empty()),
+        package: mode
+            .bundled_plugin(folder)
+            .map(|path| path.to_string_lossy().into_owned()),
+        development: mode.is_development_build(),
+    };
+    Handoff::start(core.clone(), app, ports)
+        // not localized: stderr
+        .inspect_err(|e| eprintln!("notcho: the hosting handoff didn't start: {e}"))
+        .ok()
+}
+
+/// A standalone app's tray picture, `icon.png` beside its executable, 22 pixels square; `None`
+/// for notcho's own, or when it can't be read.
+fn app_pixmap(path: &Path) -> Option<Pixmap> {
+    let pixbuf = gtk::gdk_pixbuf::Pixbuf::from_file_at_size(path, 22, 22).ok()?;
+    let pixbuf = if pixbuf.has_alpha() {
+        pixbuf
+    } else {
+        pixbuf.add_alpha(false, 0, 0, 0).ok()?
+    };
+    let (width, height) = (pixbuf.width(), pixbuf.height());
+    let pixels = pixbuf.read_pixel_bytes();
+    let argb = notcho_linux::desktop::argb(
+        &pixels,
+        usize::try_from(width).ok()?,
+        usize::try_from(height).ok()?,
+        usize::try_from(pixbuf.rowstride()).ok()?,
+    );
+    (!argb.is_empty()).then_some((width, height, argb))
 }
 
 fn variable(name: &str) -> Option<String> {
@@ -672,6 +737,14 @@ struct App {
     tray: Option<StatusItem>,
     /// Made when first opened.
     settings_window: Option<SettingsWindow>,
+    /// notcho, or a standalone app (spec §15.8).
+    mode: AppMode,
+    /// A standalone app's own package, beside its executable.
+    bundled: Option<PathBuf>,
+    /// A standalone app's picture, beside its executable.
+    icon: PathBuf,
+    /// Who of the notcho apps running hosts the notch, until the app quits.
+    handoff: Option<Arc<Handoff>>,
 }
 
 impl App {
@@ -1059,7 +1132,7 @@ impl App {
         };
         self.log.notice(level, None, text.body.clone());
         if let Some(bus) = &self.session {
-            ports::notify(bus, text, severity);
+            ports::notify(bus, self.mode.name(), text, severity);
         }
     }
 
@@ -1074,8 +1147,8 @@ impl App {
 
     /// The tray menu's items and their dbusmenu entries.
     fn menu(&self) -> (Vec<MenuItem>, Vec<MenuEntry>) {
-        let items = MenuItem::items(self.pane.plugins());
-        let entries = entries(&items, &self.text);
+        let items = MenuItem::items_in(self.pane.plugins(), &self.mode);
+        let entries = entries(&items, &self.text, &self.mode);
         (items, entries)
     }
 
@@ -1085,7 +1158,35 @@ impl App {
             tray.set_items(self.menu());
         }
         if let Some(window) = &self.settings_window {
-            window.update(self.pane.rows(&self.text), self.places.autostart.exists());
+            let rows = self.pane.rows_in(&self.text, &self.mode);
+            window.update(rows, self.places.autostart.exists());
+        }
+    }
+
+    /// The app hosts the notch now, or no longer does (spec §15.8): it draws only while it does.
+    fn hosting(&mut self, hosting: bool) {
+        let actions = self.panels.set_drawing(hosting);
+        self.act(actions);
+        for i in 0..self.islands.len() {
+            self.input_region(i);
+        }
+        self.animate();
+        self.draw_all();
+    }
+
+    /// A standalone app's plugin, offered whenever it isn't installed, even once declined (spec
+    /// §15.8); a package that is missing or can't be read is logged.
+    fn offer_bundled(&self) {
+        let Some(package) = &self.bundled else {
+            return;
+        };
+        let path = package.to_string_lossy().into_owned();
+        if let Err(e) = self.core.install_bundled(path, true) {
+            // not localized: stderr
+            eprintln!(
+                "notcho: the bundled plugin {} wasn't offered: {e}",
+                package.display()
+            );
         }
     }
 
@@ -1098,15 +1199,18 @@ impl App {
             MenuItem::Settings => self.open_settings(),
             MenuItem::InstallPlugin => choose_packages(&self.text),
             MenuItem::About => self.about(),
+            MenuItem::EnablePlugin => self.offer_bundled(),
             MenuItem::Quit => self.quit(),
             _ => {}
         }
     }
 
     fn open_settings(&mut self) {
+        let title = self.mode.settings_title(&self.text);
         let window = self.settings_window.get_or_insert_with(|| {
             SettingsWindow::new(
                 &self.text,
+                &title,
                 Rc::new(|ask| {
                     // Later on the main loop: a control's signal can come while the app updates it.
                     glib::idle_add_local_once(move || {
@@ -1115,7 +1219,10 @@ impl App {
                 }),
             )
         });
-        window.update(self.pane.rows(&self.text), self.places.autostart.exists());
+        window.update(
+            self.pane.rows_in(&self.text, &self.mode),
+            self.places.autostart.exists(),
+        );
         window.present();
     }
 
@@ -1129,7 +1236,7 @@ impl App {
                 let done = if on {
                     write(
                         &self.places.autostart,
-                        &autostart_entry(&own_program().to_string_lossy()),
+                        &autostart_entry(&own_program().to_string_lossy(), self.mode.name()),
                     )
                 } else {
                     fs::remove_file(&self.places.autostart).or_else(|e| match e.kind() {
@@ -1186,7 +1293,7 @@ impl App {
 
     fn about(&self) {
         let about = gtk::AboutDialog::new();
-        about.set_program_name(Some("notcho"));
+        about.set_program_name(Some(self.mode.name()));
         about.set_version(Some(env!("CARGO_PKG_VERSION")));
         about.set_website(Some("https://notchonotcho.dev"));
         about.present();
@@ -1212,6 +1319,10 @@ impl App {
     /// Installs each package in turn; a file that isn't one, or one the core refuses at once, is
     /// an error notice naming it.
     fn open_packages(&self, paths: Vec<PathBuf>) {
+        // A standalone app installs none (spec §15.8).
+        if !self.mode.manages_plugins() {
+            return;
+        }
         for path in paths {
             let failed = if is_package(&path) {
                 let installed = self.core.install(path.to_string_lossy().into_owned());
@@ -1229,14 +1340,19 @@ impl App {
 
     /// The desktop entry that opens plugin packages, the MIME type that names them and the icon,
     /// written when they differ from what this build would write, and the databases told. When a
-    /// package installed them for everyone, the user's own copies, which would hide them, go.
+    /// package installed them for everyone, the user's own copies, which would hide them, go. A
+    /// standalone app does neither (`registration`).
     fn register_desktop(&self) {
         let places = [&self.places.entry, &self.places.mime, &self.places.icon];
         let mut changed = false;
-        if system_entries(env::var_os("XDG_DATA_DIRS"))
+        let packaged = system_entries(env::var_os("XDG_DATA_DIRS"))
             .iter()
-            .any(|entry| entry.exists())
-        {
+            .any(|entry| entry.exists());
+        let registration = registration(self.mode.manages_plugins(), packaged);
+        if registration == Registration::Nothing {
+            return;
+        }
+        if registration == Registration::RemoveOwn {
             for path in places {
                 changed |= fs::remove_file(path).is_ok();
             }
@@ -1270,7 +1386,11 @@ impl App {
         }
     }
 
-    fn quit(&self) {
+    fn quit(&mut self) {
+        // Hands the plugin back, or stops hosting, so the others elect at once.
+        if let Some(handoff) = self.handoff.take() {
+            handoff.stop();
+        }
         self.core.shutdown();
         self.log.flush();
         self.main_loop.quit();
@@ -1754,6 +1874,21 @@ impl Notifier for Ports {
         };
         let text = NoticeText::new(severity, notice.plugin.as_deref(), &notice.message);
         on_main(move |app| app.notice(&text, severity));
+    }
+}
+
+/// The hosting handoff (spec §15.8): whether the app draws, and the notices a guest shows as its
+/// own. An app older than the other app sharing the notch shows the notice alone: the Linux host
+/// has no updater yet.
+impl HandoffEvents for Ports {
+    fn hosting(&self, hosting: bool) {
+        on_main(move |app| app.hosting(hosting));
+    }
+    fn notice(&self, notice: Notice) {
+        self.notify(notice);
+    }
+    fn outdated(&self, notice: Notice) {
+        self.notify(notice);
     }
 }
 

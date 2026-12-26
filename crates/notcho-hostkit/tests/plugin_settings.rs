@@ -19,6 +19,7 @@ fn plugin(id: &str, enabled: bool, requested: &[&str], granted: &[&str]) -> Inst
         requested: names(requested),
         granted: names(granted),
         error: None,
+        from: None,
     }
 }
 

@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { unzipSync } from "fflate";
 import { describe, expect, it, vi } from "vitest";
 import { buildCommand } from "../src/build.ts";
 import { EXIT } from "../src/cli.ts";
@@ -460,6 +461,132 @@ describe("notcho build --app (spec §15.8, §18)", () => {
       out: [],
       err: ["notcho build: --app doesn't print JSON: leave out --json"],
     });
+  });
+});
+
+/** The external attributes of `name` in `zip`'s central directory, whose top 16 bits hold a Unix file mode. */
+function zipAttrs(zip: Uint8Array, name: string): number | undefined {
+  const view = new DataView(zip.buffer, zip.byteOffset, zip.byteLength);
+  for (let at = 0; at + 46 <= zip.length; at++) {
+    if (view.getUint32(at, true) !== 0x02014b50) continue;
+    const length = view.getUint16(at + 28, true);
+    if (new TextDecoder().decode(zip.subarray(at + 46, at + 46 + length)) === name) return view.getUint32(at + 38, true);
+  }
+  return undefined;
+}
+
+describe("notcho build --app --os windows and linux (spec §15.8, §18)", () => {
+  /** The Windows and Linux templates' folders, beside the macOS template's notcho.app. */
+  const HOSTS = { "notcho/notcho.exe": "windows binary", "notcho/notcho.pdb": "symbols" };
+  const LINUX = { "notcho/notcho": "linux binary" };
+  const host = (options: Options = {}) => project({}, { ...options, template: HOSTS });
+  const CONFIG = { plugin: `Plugins/${PACKAGE}`, app: DEFAULTS };
+
+  it("declares --os", () => {
+    const fake = project();
+    expect(withApp(buildCommand(fake.ports), fake.ports).flags["--os <os>"]).toBe(
+      "the OS --app makes the app for: macos (the default), windows or linux, as a folder with the executable, zipped",
+    );
+  });
+
+  it("makes a Windows app on any OS: the executable named for the app, its config, plugin and icon, zipped", async () => {
+    const fake = host({ platform: "linux" });
+    expect(await buildApp(fake, ["--app"], { "--os": "windows" })).toEqual({
+      code: EXIT.ok,
+      out: [
+        ...PACKED,
+        "notcho build --app: not signed: sign Focus.exe with your Authenticode certificate before you ship it",
+        "notcho build --app: wrote dist/Focus-windows and dist/Focus-windows.zip",
+      ],
+      err: [],
+    });
+    const folder = at("dist/Focus-windows");
+    expect(fake.ports.readText(join(folder, "Focus.exe"))).toBe("windows binary");
+    expect(fake.files.has(join(folder, "notcho.exe"))).toBe(false);
+    expect(fake.ports.readText(join(folder, "notcho.pdb"))).toBe("symbols");
+    expect(JSON.parse(fake.ports.readText(join(folder, "notcho-app.json")) as string)).toEqual(CONFIG);
+    expect(fake.files.get(join(folder, "Plugins", PACKAGE))).toEqual(fake.files.get(at(PACKAGE)));
+    expect(fake.files.get(join(folder, "icon.png"))).toEqual(PLACEHOLDER);
+    const zip = fake.files.get(at("dist/Focus-windows.zip")) as Uint8Array;
+    const unzipped = unzipSync(zip);
+    expect(Object.keys(unzipped).sort()).toEqual(
+      ["Focus/Focus.exe", `Focus/Plugins/${PACKAGE}`, "Focus/icon.png", "Focus/notcho-app.json", "Focus/notcho.pdb"].sort(),
+    );
+    expect(new TextDecoder().decode(unzipped["Focus/Focus.exe"])).toBe("windows binary");
+    expect((zipAttrs(zip, "Focus/Focus.exe") as number) >>> 16, "Windows has no executable bit").toBe(0o100644);
+    expect(fake.runs.some((call) => call.command === "codesign")).toBe(false);
+  });
+
+  it("makes a Linux app whose executable keeps its executable bit in the zip", async () => {
+    const fake = project({}, { template: LINUX });
+    const { code, out } = await buildApp(fake, ["--app"], { "--os": "linux" });
+    expect(code).toBe(EXIT.ok);
+    expect(out).toEqual([...PACKED, "notcho build --app: wrote dist/Focus-linux and dist/Focus-linux.zip"]);
+    expect(fake.ports.readText(at("dist/Focus-linux/Focus"))).toBe("linux binary");
+    const zip = fake.files.get(at("dist/Focus-linux.zip")) as Uint8Array;
+    expect((zipAttrs(zip, "Focus/Focus") as number) >>> 16).toBe(0o100755);
+    expect((zipAttrs(zip, "Focus/notcho-app.json") as number) >>> 16).toBe(0o100644);
+  });
+
+  it("keeps the executable of an app named notcho as it is, in any case", async () => {
+    const fake = project({}, { template: HOSTS, app: { ...DEFAULTS, name: "NOTCHO" } });
+    expect((await buildApp(fake, ["--app"], { "--os": "windows" })).code).toBe(EXIT.ok);
+    expect(fake.ports.readText(at("dist/NOTCHO-windows/notcho.exe"))).toBe("windows binary");
+    expect(Object.keys(unzipSync(fake.files.get(at("dist/NOTCHO-windows.zip")) as Uint8Array))).toContain("NOTCHO/notcho.exe");
+  });
+
+  it("keeps the executable bit of a Linux app named notcho", async () => {
+    const fake = project({}, { template: LINUX, app: { ...DEFAULTS, name: "notcho" } });
+    expect((await buildApp(fake, ["--app"], { "--os": "linux" })).code).toBe(EXIT.ok);
+    const zip = fake.files.get(at("dist/notcho-linux.zip")) as Uint8Array;
+    expect((zipAttrs(zip, "notcho/notcho") as number) >>> 16).toBe(0o100755);
+  });
+
+  it.each([[{ "dist/Focus-windows/old.txt": "old" }], [{ "dist/Focus-windows.zip": "old" }]])(
+    "replaces a folder or zip it wrote before: %j",
+    async (old) => {
+      const fake = project(old, { template: HOSTS });
+      const { out } = await buildApp(fake, ["--app"], { "--os": "windows" });
+      expect(out.at(-1)).toBe("notcho build --app: replaced dist/Focus-windows and dist/Focus-windows.zip");
+      expect(fake.files.has(at("dist/Focus-windows/old.txt"))).toBe(false);
+      expect(Object.keys(unzipSync(fake.files.get(at("dist/Focus-windows.zip")) as Uint8Array))).toContain("Focus/Focus.exe");
+    },
+  );
+
+  it("needs the OS's own template", async () => {
+    const fake = project();
+    const { code, err } = await buildApp(fake, ["--app"], { "--os": "linux" });
+    expect(code).toBe(EXIT.failure);
+    expect(err).toEqual(["notcho build --app: NOTCHO_APP_TEMPLATE: SHA256SUMS doesn't list notcho/notcho"]);
+    expect(fake.files.has(at("dist/Focus-linux"))).toBe(false);
+  });
+
+  it("stops at a build that fails, before the template", async () => {
+    const fake = host({ buildFails: true });
+    expect((await buildApp(fake, ["--app"], { "--os": "windows" })).code).toBe(EXIT.failure);
+    expect(fake.files.has(at("dist/Focus-windows"))).toBe(false);
+  });
+
+  it("refuses an OS it doesn't know, --os without --app, and the macOS-only flags with another OS", async () => {
+    const usage = async (flags: string[], values: Record<string, string>) => {
+      const fake = host();
+      const result = await buildApp(fake, flags, values);
+      expect(result.code).toBe(EXIT.usage);
+      return result.err;
+    };
+    expect(await usage(["--app"], { "--os": "android" })).toEqual(["notcho build: --os is macos, windows or linux, not android"]);
+    expect(await usage([], { "--os": "linux" })).toEqual(["notcho build: --os is for --app: add --app"]);
+    expect(await usage(["--app", "--dmg"], { "--os": "windows" })).toEqual([
+      "notcho build: --dmg is for a macOS app: leave it out with --os windows",
+    ]);
+    expect(await usage(["--app"], { "--os": "linux", "--sign": IDENTITY })).toEqual([
+      "notcho build: --sign is for a macOS app: leave it out with --os linux",
+    ]);
+  });
+
+  it("makes the macOS app with --os macos, as without it", async () => {
+    const fake = project();
+    expect((await buildApp(fake, ["--app"], { "--os": "macos" })).out.at(-1)).toBe("notcho build --app: wrote dist/Focus.app");
   });
 });
 

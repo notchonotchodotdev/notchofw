@@ -2099,6 +2099,7 @@ dependencies = [
  "notcho-core",
  "notcho-protocol",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

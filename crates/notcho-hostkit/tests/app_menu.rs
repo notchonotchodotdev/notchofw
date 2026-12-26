@@ -14,6 +14,7 @@ fn plugin(id: &str, enabled: bool) -> InstalledPlugin {
         requested: Vec::new(),
         granted: Vec::new(),
         error: None,
+        from: None,
     }
 }
 

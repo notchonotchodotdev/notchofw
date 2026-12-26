@@ -112,9 +112,33 @@ fn a_record_that_cant_be_read_is_an_error() {
 #[test]
 fn the_shared_folder_is_in_the_home_it_is_given() {
     let folder = HandoffFolder::in_home(std::path::Path::new("/Users/someone"));
+    let relative = HandoffFolder::in_home_on(std::env::consts::OS);
     assert_eq!(
         folder.dir(),
-        std::path::Path::new("/Users/someone/Library/Application Support/dev.notchonotcho.handoff")
+        std::path::Path::new("/Users/someone").join(relative)
+    );
+}
+
+/// Every notcho app of the user's on an OS finds the same folder from the home folder (spec
+/// §15.8): the per-user app data each OS has, writable by that user alone.
+#[test]
+fn each_os_keeps_the_shared_folder_in_its_per_user_app_data() {
+    assert_eq!(
+        HandoffFolder::in_home_on("macos"),
+        "Library/Application Support/dev.notchonotcho.handoff"
+    );
+    assert_eq!(
+        HandoffFolder::in_home_on("windows"),
+        "AppData/Local/dev.notchonotcho.handoff"
+    );
+    assert_eq!(
+        HandoffFolder::in_home_on("linux"),
+        ".local/state/dev.notchonotcho.handoff"
+    );
+    assert_eq!(
+        HandoffFolder::in_home_on("freebsd"),
+        ".local/state/dev.notchonotcho.handoff",
+        "any other Unix as Linux"
     );
 }
 

@@ -5,11 +5,12 @@
 //! notification-area icon is here too: the notices' toasts come from it, and its menu is the app's
 //! (`shell`).
 
+use std::path::Path;
 use std::{mem, ptr};
 
 use notcho_ffi::{
-    Clipboard, LogLevel, LogPort, Notice, Notifier, PermissionPrompt, PermissionPrompter,
-    PluginsObserver, Presenter, SettingsObserver, Severity, UrlOpener,
+    Clipboard, HandoffEvents, LogLevel, LogPort, Notice, Notifier, PermissionPrompt,
+    PermissionPrompter, PluginsObserver, Presenter, SettingsObserver, Severity, UrlOpener,
 };
 use notcho_hostkit::notices::{NoticeText, fit_utf16};
 use notcho_hostkit::prompts::{PermissionSheet, PromptRequest};
@@ -44,8 +45,9 @@ use windows_sys::Win32::UI::Shell::{
 use windows_sys::Win32::UI::Shell::{NIF_MESSAGE, NIM_SETVERSION, NOTIFYICON_VERSION_4};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     BM_GETCHECK, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, BS_PUSHBUTTON,
-    CreateWindowExW, DefWindowProcW, DestroyWindow, GetPropW, IDCANCEL, IDI_APPLICATION, IDOK,
-    LoadIconW, NONCLIENTMETRICSW, PostMessageW, RegisterClassW, RemovePropW,
+    CreateIconFromResourceEx, CreateWindowExW, DefWindowProcW, DestroyIcon, DestroyWindow,
+    GetPropW, GetSystemMetrics, HICON, IDCANCEL, IDI_APPLICATION, IDOK, LR_DEFAULTCOLOR, LoadIconW,
+    NONCLIENTMETRICSW, PostMessageW, RegisterClassW, RemovePropW, SM_CXSMICON, SM_CYSMICON,
     SPI_GETNONCLIENTMETRICS, SPI_GETWORKAREA, SW_SHOW, SW_SHOWNORMAL, SendMessageW,
     SetForegroundWindow, SetPropW, ShowWindow, SystemParametersInfoW, WM_CLOSE, WM_COMMAND,
     WM_SETFONT, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_CONTROLPARENT, WS_EX_DLGMODALFRAME,
@@ -81,6 +83,8 @@ pub enum Call {
     SettingsClosed,
     /// Files the user opened to install: dropped on the Settings window.
     Opened(Vec<String>),
+    /// The app hosts the notch now (it draws), or no longer does (spec §15.8).
+    Hosting(bool),
 }
 
 /// The host ports: each call goes to the UI thread through the first island window's queue.
@@ -178,6 +182,21 @@ impl Notifier for Ports {
         // not localized: stderr, the notice's log line
         eprintln!("{:?} {}", notice.severity, text.body);
         self.post(Call::Notice(text, notice.severity));
+    }
+}
+
+/// The hosting handoff (spec §15.8): whether the app draws, and the notices a guest shows as its
+/// own. An app older than the other app sharing the notch shows the notice alone: the Windows
+/// host has no updater yet.
+impl HandoffEvents for Ports {
+    fn hosting(&self, hosting: bool) {
+        self.post(Call::Hosting(hosting));
+    }
+    fn notice(&self, notice: Notice) {
+        self.notify(notice);
+    }
+    fn outdated(&self, notice: Notice) {
+        self.notify(notice);
     }
 }
 
@@ -337,6 +356,10 @@ pub fn set_hotkey(window: HWND, hotkey: Option<Hotkey>) -> Result<(), u32> {
 /// it. Removed when dropped.
 pub struct Tray {
     window: HWND,
+    /// The tooltip: the app's name.
+    name: String,
+    /// A standalone app's icon (`icon.png` beside its executable), else the system's.
+    icon: HICON,
 }
 
 /// `NIN_SELECT | NINF_KEY`: the icon chosen with the keyboard.
@@ -348,9 +371,14 @@ fn fill(to: &mut [u16], text: &str) {
 }
 
 impl Tray {
-    /// Adds the icon; its events come to `window` as `WM_TRAY`.
-    pub fn new(window: HWND) -> Self {
-        let tray = Self { window };
+    /// Adds the icon of the app `name`, whose executable is in `folder`; its events come to
+    /// `window` as `WM_TRAY`.
+    pub fn new(window: HWND, name: &str, folder: &Path) -> Self {
+        let tray = Self {
+            window,
+            name: name.to_owned(),
+            icon: app_icon(&folder.join("icon.png")),
+        };
         tray.add();
         tray
     }
@@ -370,11 +398,15 @@ impl Tray {
         let mut data = self.data();
         data.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
         data.uCallbackMessage = WM_TRAY;
-        // not localized: the brand
-        fill(&mut data.szTip, "notcho");
-        // SAFETY: `data` is a NOTIFYICONDATAW, as its cbSize says; the icon is the system's.
+        fill(&mut data.szTip, &self.name);
+        // SAFETY: `data` is a NOTIFYICONDATAW, as its cbSize says; the icon is the app's or the
+        // system's.
         unsafe {
-            data.hIcon = LoadIconW(ptr::null_mut(), IDI_APPLICATION);
+            data.hIcon = if self.icon.is_null() {
+                LoadIconW(ptr::null_mut(), IDI_APPLICATION)
+            } else {
+                self.icon
+            };
             if Shell_NotifyIconW(NIM_ADD, &data) == 0 {
                 // not localized: stderr
                 eprintln!("notcho: the notification-area icon wasn't added");
@@ -405,8 +437,37 @@ impl Tray {
 
 impl Drop for Tray {
     fn drop(&mut self) {
-        // SAFETY: `data` names the icon `add` added; removing one not added only fails.
-        unsafe { Shell_NotifyIconW(NIM_DELETE, &self.data()) };
+        // SAFETY: `data` names the icon `add` added; removing one not added only fails. The
+        // app's icon was made by `app_icon`, and isn't used after.
+        unsafe {
+            Shell_NotifyIconW(NIM_DELETE, &self.data());
+            if !self.icon.is_null() {
+                DestroyIcon(self.icon);
+            }
+        }
+    }
+}
+
+/// The PNG at `path` as a small icon (icon images may be PNG since Windows Vista); null when there
+/// is none or it can't be read, for the system's.
+fn app_icon(path: &Path) -> HICON {
+    let Ok(png) = std::fs::read(path) else {
+        return ptr::null_mut();
+    };
+    let Ok(size) = u32::try_from(png.len()) else {
+        return ptr::null_mut();
+    };
+    // SAFETY: `png` outlives the call, which copies the image; 0x30000 is the icon format's version.
+    unsafe {
+        CreateIconFromResourceEx(
+            png.as_ptr(),
+            size,
+            1,
+            0x0003_0000,
+            GetSystemMetrics(SM_CXSMICON),
+            GetSystemMetrics(SM_CYSMICON),
+            LR_DEFAULTCOLOR,
+        )
     }
 }
 

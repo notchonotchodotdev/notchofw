@@ -10,3 +10,6 @@ publish.workspace = true
 notcho-core = { path = "../notcho-core" }
 notcho-protocol = { path = "../notcho-protocol" }
 serde_json = "=1.0.157"
+
+[dev-dependencies]
+tempfile = "=3.27.0"

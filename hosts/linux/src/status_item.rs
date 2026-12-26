@@ -46,6 +46,9 @@ const MENU: &str = r#"<node><interface name="com.canonical.dbusmenu">
   <signal name="LayoutUpdated"><arg type="u"/><arg type="i"/></signal>
 </interface></node>"#;
 
+/// A tray picture as `IconPixmap` lists it: width, height and ARGB pixels.
+pub type Pixmap = (i32, i32, Vec<u8>);
+
 /// The menu shown, and its revision, which `LayoutUpdated` tells the tray about.
 struct Menu {
     items: Vec<MenuItem>,
@@ -62,11 +65,13 @@ pub struct StatusItem {
 }
 
 impl StatusItem {
-    /// Puts the icon in the tray, `choose` hearing each item the user picks, `activate` a click on
-    /// the icon itself (which opens Settings). A desktop without a watcher shows no icon.
+    /// Puts the icon of the app `name` in the tray, its picture `pixmap` (notcho's island
+    /// without one), `choose` hearing each item the user picks, `activate` a click on the icon
+    /// itself (which opens Settings). A desktop without a watcher shows no icon.
     pub fn new(
         bus: &gio::DBusConnection,
         (items, entries): (Vec<MenuItem>, Vec<MenuEntry>),
+        (name, pixmap): (&str, Option<Pixmap>),
         choose: impl Fn(MenuItem) + 'static,
         activate: impl Fn() + 'static,
     ) -> Option<Self> {
@@ -84,16 +89,19 @@ impl StatusItem {
             .lookup_interface("com.canonical.dbusmenu")?;
         let mut registrations = Vec::new();
         let size = 22;
-        let pixmap = (size as i32, size as i32, tray_pixmap(size));
+        let pixmap = pixmap.unwrap_or_else(|| (size as i32, size as i32, tray_pixmap(size)));
+        let title = name.to_owned();
         let registered = bus
             .register_object(ITEM_PATH, &item)
             .property(move |_, _, _, _, name| match name {
                 "Category" => "ApplicationStatus".to_variant(),
-                "Id" | "Title" => "notcho".to_variant(),
+                "Id" | "Title" => title.to_variant(),
                 "Status" => "Active".to_variant(),
                 "IconName" => "".to_variant(),
                 "IconPixmap" => vec![pixmap.clone()].to_variant(),
-                "ToolTip" => ("", Vec::<(i32, i32, Vec<u8>)>::new(), "notcho", "").to_variant(),
+                "ToolTip" => {
+                    ("", Vec::<(i32, i32, Vec<u8>)>::new(), title.as_str(), "").to_variant()
+                }
                 "ItemIsMenu" => false.to_variant(),
                 "Menu" => glib::variant::ObjectPath::try_from(MENU_PATH.to_owned())
                     .expect("a valid path")

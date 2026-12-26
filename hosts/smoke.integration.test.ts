@@ -61,7 +61,9 @@ if (process.platform === "win32")
   describe("the Windows app", () => {
     it("launches with a temporary profile, reaches the core and keeps running", async () => {
       build("notcho-windows");
-      await withProfile((profile) => keepsRunning([join(target, "debug", "notcho-windows.exe")], { LOCALAPPDATA: profile }));
+      // USERPROFILE too: the hosting handoff's shared folder is under it (spec §15.8).
+      const profile = (folder: string) => ({ LOCALAPPDATA: folder, USERPROFILE: folder });
+      await withProfile((folder) => keepsRunning([join(target, "debug", "notcho-windows.exe")], profile(folder)));
     });
   });
 

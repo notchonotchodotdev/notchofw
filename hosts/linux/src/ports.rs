@@ -39,13 +39,13 @@ pub fn open_url(url: &str) {
     });
 }
 
-/// A desktop notification (`org.freedesktop.Notifications`, which needs no installed `.desktop`
+/// A desktop notification from the app `app` (`org.freedesktop.Notifications`, which needs no installed `.desktop`
 /// file, unlike `gio::Notification`), the body escaped, since servers read it as markup.
-pub fn notify(bus: &gio::DBusConnection, text: &NoticeText, severity: Severity) {
+pub fn notify(bus: &gio::DBusConnection, app: &str, text: &NoticeText, severity: Severity) {
     let hints = glib::VariantDict::new(None);
     hints.insert_value("urgency", &urgency(severity).to_variant());
     let args = glib::Variant::tuple_from_iter([
-        "notcho".to_variant(),
+        app.to_variant(),
         0u32.to_variant(),
         "".to_variant(),
         text.title.to_variant(),

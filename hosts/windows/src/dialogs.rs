@@ -101,9 +101,9 @@ pub fn choose_packages(owner: HWND, kind: &str) -> Vec<String> {
     chosen_files(&buffer)
 }
 
-/// About: the app's version.
-pub fn about(owner: HWND, message: &str) {
-    let (text, title) = (wide(message), wide(APP));
+/// About: the app `app`, with its version.
+pub fn about(owner: HWND, app: &str, message: &str) {
+    let (text, title) = (wide(message), wide(app));
     // SAFETY: the strings outlive the call.
     unsafe {
         MessageBoxW(

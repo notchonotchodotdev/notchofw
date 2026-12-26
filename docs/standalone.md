@@ -54,6 +54,21 @@ It packs the plugin, then copies the prebuilt notcho host (`@notcho/app-macos`, 
 
 On Windows and Linux the app is made but not signed: copy it to a Mac and sign it there. Windows doesn't keep the executable bit, so run `chmod +x "dist/<app name>.app/Contents/MacOS/notcho"` on the Mac first.
 
+### Windows and Linux apps
+
+Add `--os windows` or `--os linux` to make the app for that OS instead, on any OS:
+
+```bash
+bunx notcho build --app --os windows
+```
+
+```text
+notcho build --app: not signed: sign Focus Timer.exe with your Authenticode certificate before you ship it
+notcho build --app: wrote dist/Focus Timer-windows and dist/Focus Timer-windows.zip
+```
+
+The folder holds the notcho host renamed for your app (`Focus Timer.exe`, or `Focus Timer` on Linux), your plugin, its config and its icon; the zip holds the same folder. It runs as your app: its name and icon in the notification area or tray, its own Settings and data, and it shares the notch with notcho and other notcho apps as a Mac app does. notcho doesn't make installers (MSIX, AppImage, Flatpak) or sign Windows apps yet.
+
 ## Develop in your app
 
 `notcho dev --standalone` runs your plugin in your own app while you work on it, so you see its name, icon and settings rather than notcho's:

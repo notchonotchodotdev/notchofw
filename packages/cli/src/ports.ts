@@ -44,7 +44,7 @@ export interface Ports {
   readBytes(path: string): Uint8Array | undefined;
   /** Writes bytes, making the folders the file goes in. */
   writeBytes(path: string, data: Uint8Array): void;
-  /** Copies the folder `from` whole to `to`, which must not exist, keeping file modes (the executable bit). */
+  /** Copies the file or folder `from` whole to `to`, which must not exist, keeping file modes (the executable bit). */
   copy(from: string, to: string): void;
   /** Makes a symlink at `path` to `target`, a path relative to the link's folder, and the folders it goes in; throws when it can't (Windows without Developer Mode). */
   link(target: string, path: string): void;
