@@ -721,6 +721,10 @@ impl App {
     }
 
     fn answered(&mut self, id: u64, ticked: Option<Vec<String>>) {
+        // A late answer to a prompt already gone leaves the one shown now alone.
+        if !self.prompts.shows(id) {
+            return;
+        }
         if let Some(prompt) = self.prompt.take() {
             prompt.close();
         }
