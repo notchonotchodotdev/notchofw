@@ -2247,10 +2247,14 @@ fn a_standalone_app_whose_handoff_cannot_start_hosts_its_own_plugin_alone() {
 #[test]
 fn a_standalone_app_whose_shared_folder_cannot_be_used_hosts_alone_and_says_why() {
     let dir = TempDir::new().unwrap();
-    // `Library` is a file: the shared folder can't be made.
+    // The shared folder's first part (`Library`, `AppData` or `.local`) is a file: it can't be made.
     let home = dir.path().join("home");
     std::fs::create_dir_all(&home).unwrap();
-    std::fs::write(home.join("Library"), "").unwrap();
+    let first = HandoffFolder::in_home_on(std::env::consts::OS)
+        .split('/')
+        .next()
+        .unwrap();
+    std::fs::write(home.join(first), "").unwrap();
     let data = dir.path().join("app");
     let package = standalone(&data, "^1.0.0");
     let (core, host) = app_core(&data, "1.0.0", true);
