@@ -142,6 +142,7 @@ describe("notcho dev (spec §16, §18)", () => {
     expect(command.flags).toEqual({
       "--fixtures": "also load the built-in fixture plugins: an active compact one, an alert and a persistent one",
       "--app": "also side-load the plugins into the running notcho.app, through its developer connection (macOS)",
+      "--standalone": "also run the plugin in a development build of its own app, dist/<app name>.app, reloaded on save (macOS)",
       "--port <number>": "serve the simulator on this port, if it is free (default: one the system picks)",
       "--no-open": "print the simulator's address without opening it in a browser",
       "--no-keys": "don't read the keys r, R, o, c, q and h from the terminal",
@@ -1025,6 +1026,25 @@ describe("notcho dev (spec §16, §18)", () => {
     expect(appLoads(socket)).toHaveLength(1);
     expect(await stop(fake, running, fake.processes[1] as FakeProcess)).toBe(EXIT.ok);
     expect(socket.closed).toBe(true);
+  });
+
+  it.each([
+    [[focus], ["--standalone", "--app"], "--standalone and --app both load the plugins into an app: use one"],
+    [[focus, timer], ["--standalone"], "--standalone runs one plugin in its own app: name one project, without --fixtures"],
+    [[focus], ["--standalone", "--fixtures"], "--standalone runs one plugin in its own app: name one project, without --fixtures"],
+  ])("--standalone refuses %j %j before building anything", async (projects, flags, message) => {
+    const fake = setup();
+    expect(await start(fake, projects, flags)).toBe(EXIT.usage);
+    expect(fake.err).toEqual([`notcho dev: ${message}`]);
+    expect(fake.runs).toEqual([]);
+  });
+
+  it("--standalone runs on macOS only, and fails before building anything elsewhere", async () => {
+    const fake = setup({ platform: "linux" });
+    expect(await start(fake, [focus], ["--standalone"])).toBe(EXIT.failure);
+    expect(fake.err).toEqual(["notcho dev: --standalone runs the plugin in its macOS app, so it runs on macOS only"]);
+    expect(fake.runs).toEqual([]);
+    expect(fake.processes).toEqual([]);
   });
 
   it("--app fails before building anything when it can't reach notcho.app", async () => {

@@ -1,5 +1,7 @@
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
+import type { Target } from "@notcho/test/environment";
+import { AppLink, developerFile, openApp } from "./app.ts";
 import { targetOf } from "./build.ts";
 import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
@@ -20,9 +22,10 @@ import { inProject, OUT_DIR, PACKAGED_MANIFEST } from "./project.ts";
 import { appTemplate } from "./template.ts";
 
 // `notcho build --app` (spec §15.8, §18): the plugin, packed, inside a copy of the host template
-// (@notcho/app-macos), branded with the manifest's `app` section.
+// (@notcho/app-macos), branded with the manifest's `app` section; `notcho dev --standalone` runs a development build of it.
 
 const TITLE = "notcho build --app";
+const DEV = "notcho dev";
 /** The single-app config the host reads from `Contents/Resources` (spec §15.8). */
 const APP_CONFIG = "notcho-app.json";
 /** The icon of an app whose manifest names none: a square PNG of 1024 px, shipped in @notcho/cli. */
@@ -61,13 +64,62 @@ export function withApp(build: Command, ports: Ports): Command {
   };
 }
 
-async function buildApp(project: string, ports: Ports, target: ReturnType<typeof targetOf>, distribution: Distribution): Promise<number> {
+async function buildApp(project: string, ports: Ports, target: Target, distribution: Distribution): Promise<number> {
+  const say = (line: string) => ports.out(`${TITLE}: ${line}`);
   const fail = (message: string) => {
     ports.err(`${TITLE}: ${message}`);
     return EXIT.failure;
   };
   const problem = await distributionProblem(ports, distribution);
   if (problem !== undefined) return fail(problem);
+  const built = await assemble(project, ports, target, fail, false);
+  if (typeof built === "number") return built;
+  const { output, bundle, file } = built;
+  const wrote = `${built.replacing ? "replaced" : "wrote"} ${output}`;
+  if (ports.platform !== "darwin") {
+    say(`not signed: codesign runs on macOS only, so sign ${output} on a Mac before it runs`);
+    say(wrote);
+    return EXIT.ok;
+  }
+  const shipping: Shipping = { ports, project, say, fail };
+  const { identity = "-", notary, dmg } = distribution;
+  const unsigned = await sign(shipping, bundle, identity, built.entitlements);
+  if (unsigned !== undefined) return unsigned;
+  if (identity !== "-") say(`signed ${output} as "${identity}"`);
+  say(wrote);
+  let shipped = { path: bundle, shown: output };
+  if (dmg) {
+    shipped = { path: inProject(project, `${OUT_DIR}/${file}.dmg`), shown: `${OUT_DIR}/${file}.dmg` };
+    const unmade = await makeDmg(shipping, bundle, shipped.path, file, shipped.shown);
+    if (unmade !== undefined) return unmade;
+    const unsignedDmg = identity === "-" ? undefined : await sign(shipping, shipped.path, identity);
+    if (unsignedDmg !== undefined) return unsignedDmg;
+    say(`wrote ${shipped.shown}`);
+  }
+  if (notary === undefined) return EXIT.ok;
+  return (await notarize(shipping, shipped.path, shipped.shown, notary)) ?? EXIT.ok;
+}
+
+/** An assembled, unsigned app: its fields, where it is, and the template's entitlements to sign it with. */
+interface Assembled {
+  app: AppInfo;
+  /** The app's file name, without `.app`. */
+  file: string;
+  /** Project-relative, as the output names it. */
+  output: string;
+  bundle: string;
+  replacing: boolean;
+  entitlements: string;
+}
+
+/** Packs the plugin and assembles its app from the template, a development build (§15.8) with `development`; or `fail`'s code. */
+async function assemble(
+  project: string,
+  ports: Ports,
+  target: Target,
+  fail: (message: string) => number,
+  development: boolean,
+): Promise<Assembled | number> {
   const packed = await pack(project, ports, target);
   if (packed !== EXIT.ok) return packed;
   const manifest = inProject(project, PACKAGED_MANIFEST);
@@ -96,32 +148,47 @@ async function buildApp(project: string, ports: Ports, target: ReturnType<typeof
   ports.writeText(plist, infoPlist(ports.readText(plist) as string, app));
   ports.writeBytes(join(resources, "AppIcon.icns"), icns(icon));
   ports.writeBytes(join(resources, "Plugins", plugin), ports.readBytes(inProject(project, plugin)) as Uint8Array);
-  ports.writeText(join(resources, APP_CONFIG), `${JSON.stringify({ plugin: `Plugins/${plugin}`, app }, null, 2)}\n`);
+  const config = { plugin: `Plugins/${plugin}`, app, ...(development && { development }) };
+  ports.writeText(join(resources, APP_CONFIG), `${JSON.stringify(config, null, 2)}\n`);
+  return { app, file, output, bundle, replacing, entitlements: join(template.path, "notcho.entitlements") };
+}
 
-  const say = (line: string) => ports.out(`${TITLE}: ${line}`);
-  const wrote = `${replacing ? "replaced" : "wrote"} ${output}`;
-  if (ports.platform !== "darwin") {
-    say(`not signed: codesign runs on macOS only, so sign ${output} on a Mac before it runs`);
-    say(wrote);
-    return EXIT.ok;
-  }
-  const shipping: Shipping = { ports, project, say, fail };
-  const { identity = "-", notary, dmg } = distribution;
-  const unsigned = await sign(shipping, bundle, identity, join(template.path, "notcho.entitlements"));
+/** How often `notcho dev --standalone` tries the app's developer connection while it isn't on yet. */
+export const RETRY_MS = 500;
+
+/**
+ * `notcho dev --standalone` (§18): packs the plugin into a development build of its app (§15.8), signs it ad hoc, opens it
+ * and connects to its developer connection, waiting (until Ctrl-C, which ends with 0) while it is off; or the exit code.
+ */
+export async function connectStandalone(project: string, ports: Ports, target: Target): Promise<AppLink | number> {
+  const say = (line: string) => ports.out(`${DEV}: ${line}`);
+  const fail = (message: string) => {
+    ports.err(`${DEV}: ${message}`);
+    return EXIT.failure;
+  };
+  if (ports.platform !== "darwin") return fail("--standalone runs the plugin in its macOS app, so it runs on macOS only");
+  const built = await assemble(project, ports, target, fail, true);
+  if (typeof built === "number") return built;
+  const unsigned = await sign({ ports, project, say, fail }, built.bundle, "-", built.entitlements);
   if (unsigned !== undefined) return unsigned;
-  if (identity !== "-") say(`signed ${output} as "${identity}"`);
-  say(wrote);
-  let shipped = { path: bundle, shown: output };
-  if (dmg) {
-    shipped = { path: inProject(project, `${OUT_DIR}/${file}.dmg`), shown: `${OUT_DIR}/${file}.dmg` };
-    const unmade = await makeDmg(shipping, bundle, shipped.path, file, shipped.shown);
-    if (unmade !== undefined) return unmade;
-    const unsignedDmg = identity === "-" ? undefined : await sign(shipping, shipped.path, identity);
-    if (unsignedDmg !== undefined) return unsignedDmg;
-    say(`wrote ${shipped.shown}`);
+  const opened = await ports.run("open", [built.bundle], project);
+  if (opened.code !== 0) return fail(`couldn't open ${built.output}: ${opened.stderr.trim()}`);
+  const { name, bundleId } = built.app;
+  say(`opened ${built.output}, a development build`);
+  const interrupted = ports.interrupted().then(() => false);
+  for (let tries = 0; ; tries++) {
+    const file = developerFile(ports, bundleId);
+    const socket = file === undefined ? undefined : await openApp(ports, file);
+    // A stale file (an earlier run's) or a listener not up yet is turned away: try again until the app is ready.
+    if (socket !== undefined && typeof socket !== "string") return new AppLink(socket, ports, name);
+    if (tries === 0) say(`waiting for ${name}'s developer connection: turn on Developer Mode in its menu bar item's menu`);
+    let cancel = () => {};
+    const again = new Promise<boolean>((resolve) => (cancel = ports.after(RETRY_MS, () => resolve(true))));
+    if (!(await Promise.race([again, interrupted]))) {
+      cancel();
+      return EXIT.ok;
+    }
   }
-  if (notary === undefined) return EXIT.ok;
-  return (await notarize(shipping, shipped.path, shipped.shown, notary)) ?? EXIT.ok;
 }
 
 /** The template's XML Info.plist with the app's name, bundle id, version, copyright, category, minimum macOS and icon. */

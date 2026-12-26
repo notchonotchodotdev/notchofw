@@ -8,6 +8,7 @@ import { EXIT } from "./cli.ts";
 import { readAssets } from "./pack.ts";
 import type { Ports, Process } from "./ports.ts";
 import { inProject, MANIFEST, OUT_DIR } from "./project.ts";
+import { connectStandalone } from "./standalone.ts";
 
 const TITLE = "notcho dev";
 /** The simulator page shipped in the CLI package: apps/simulator builds it there, and packing the CLI builds it first. */
@@ -55,6 +56,7 @@ export function devCommand(ports: Ports): Command {
     flags: {
       "--fixtures": "also load the built-in fixture plugins: an active compact one, an alert and a persistent one",
       "--app": "also side-load the plugins into the running notcho.app, through its developer connection (macOS)",
+      "--standalone": "also run the plugin in a development build of its own app, dist/<app name>.app, reloaded on save (macOS)",
       "--port <number>": "serve the simulator on this port, if it is free (default: one the system picks)",
       "--no-open": "print the simulator's address without opening it in a browser",
       "--no-keys": "don't read the keys r, R, o, c, q and h from the terminal",
@@ -69,8 +71,19 @@ export function devCommand(ports: Ports): Command {
         return Promise.resolve(EXIT.usage);
       }
       const all = [...new Set(flags.has("--fixtures") ? [...projects, ...FIXTURES] : projects)];
+      const standalone = flags.has("--standalone");
+      const usage = !standalone
+        ? undefined
+        : flags.has("--app")
+          ? "--standalone and --app both load the plugins into an app: use one"
+          : all.length > 1 && "--standalone runs one plugin in its own app: name one project, without --fixtures";
+      if (usage) {
+        ports.err(`${TITLE}: ${usage}`);
+        return Promise.resolve(EXIT.usage);
+      }
       const serve = { port, open: !flags.has("--no-open"), keys: !flags.has("--no-keys") };
-      return dev(all, ports, flags.has("--app"), serve, targetOf(invocation));
+      const link = standalone ? "standalone" : flags.has("--app") ? "app" : undefined;
+      return dev(all, ports, link, serve, targetOf(invocation));
     },
   };
 }
@@ -82,7 +95,10 @@ interface Serve {
   keys: boolean;
 }
 
-async function dev(projects: readonly string[], ports: Ports, toApp: boolean, serve: Serve, target: Target): Promise<number> {
+/** Which app the plugins are loaded into besides the simulator: notcho.app (`--app`) or the plugin's own (`--standalone`). */
+type Link = "app" | "standalone" | undefined;
+
+async function dev(projects: readonly string[], ports: Ports, link: Link, serve: Serve, target: Target): Promise<number> {
   const ui = simulatorUi(ports);
   if (!ports.exists(join(ui, "index.html"))) {
     ports.err(`${TITLE}: the simulator UI isn't built: no index.html in ${ui}.`);
@@ -100,8 +116,14 @@ async function dev(projects: readonly string[], ports: Ports, toApp: boolean, se
     // A missing id is the build's to report.
     if (id !== undefined) seen.set(id, project);
   }
-  const app = toApp ? await connectApp(ports) : undefined;
-  if (toApp && app === undefined) return EXIT.failure;
+  const app =
+    link === "app"
+      ? await connectApp(ports)
+      : link === "standalone"
+        ? await connectStandalone(projects[0] as string, ports, target)
+        : undefined;
+  if (typeof app === "number") return app;
+  if (link === "app" && app === undefined) return EXIT.failure;
   // The fixtures ship in the CLI's install folder, which may be read-only, so each run builds them in a folder of its own.
   const temp = projects.some((project) => FIXTURES.includes(project)) ? ports.makeTempDir("notcho-fixtures-") : undefined;
   try {
@@ -164,7 +186,7 @@ class Session {
 
   private readonly ui: string;
   private readonly ports: Ports;
-  /** notcho.app's session, with `--app`. */
+  /** The app's session: notcho.app's with `--app`, the plugin's own app's with `--standalone`. */
   private readonly app: AppLink | undefined;
   private readonly serve: Serve;
   /** The mode and flavor the plugins build in; the fixtures, which have no flavors, take only the mode. */

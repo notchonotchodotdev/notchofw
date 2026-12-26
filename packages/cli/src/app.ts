@@ -3,9 +3,14 @@ import type { Ports, Socket } from "./ports.ts";
 
 const TITLE = "notcho dev";
 const BUNDLE_ID = "dev.notchonotcho.notcho";
-const SUPPORT = ["Library", "Application Support", BUNDLE_ID, "developer.json"];
-/** Where notcho.app writes its developer connection file (§13.4), under the user's home: sandboxed, then not. */
-export const DEVELOPER_FILES: readonly (readonly string[])[] = [["Library", "Containers", BUNDLE_ID, "Data", ...SUPPORT], SUPPORT];
+const APP = "notcho.app";
+/** Where the app with `bundleId` writes its developer connection file (§13.4), under the user's home: sandboxed, then not. */
+const developerFiles = (bundleId: string) => {
+  const support = ["Library", "Application Support", bundleId, "developer.json"];
+  return [["Library", "Containers", bundleId, "Data", ...support], support];
+};
+/** notcho.app's developer connection files. */
+export const DEVELOPER_FILES: readonly (readonly string[])[] = developerFiles(BUNDLE_ID);
 export const RESTART = "turn the developer connection off and on in notcho.app";
 export const NOT_RUNNING = "notcho.app isn't running, or its developer connection is off (Settings → Developer)";
 const BUSY =
@@ -15,10 +20,14 @@ export const ANSWER_MS = 5 * 60_000;
 /** The most bytes of JSON a `dev.load` to the app may be (§14.2: room for a package's 50 MiB, its images in base64); checked before sending, so the user hears the size rather than the app's `too-large`. */
 export const MAX_MESSAGE_BYTES = 72 * 1024 * 1024;
 
-/** The app's connection file, if it has written one. */
-export function developerFile(ports: Ports): string | undefined {
+/** The connection file of notcho.app, or of the app with `bundleId`, if it has written one. */
+export function developerFile(ports: Ports, bundleId = BUNDLE_ID): string | undefined {
   const home = ports.env.HOME;
-  return home === undefined ? undefined : DEVELOPER_FILES.map((parts) => join(home, ...parts)).find((path) => ports.exists(path));
+  return home === undefined
+    ? undefined
+    : developerFiles(bundleId)
+        .map((parts) => join(home, ...parts))
+        .find((path) => ports.exists(path));
 }
 
 /** A connection file's `{ port, token }`, or undefined when it isn't one. */
@@ -70,13 +79,16 @@ export class AppLink {
   private readonly asked = new Set<string>();
   private requests = 0;
   private open = true;
+  /** The app's name in what the session reports: notcho.app, or a standalone app's (`--standalone`). */
+  private readonly name: string;
 
-  constructor(socket: Socket, ports: Ports) {
+  constructor(socket: Socket, ports: Ports, name = APP) {
     this.socket = socket;
     this.ports = ports;
+    this.name = name;
     socket.listen(
       (text) => this.heard(text),
-      (reason) => this.ended(`notcho.app closed the connection (${reason || "it quit, or the connection dropped"})`),
+      (reason) => this.ended(`${this.name} closed the connection (${reason || "it quit, or the connection dropped"})`),
     );
     socket.send(JSON.stringify({ v: 1, type: "hello", payload: { versions: [1] } }));
   }
@@ -89,14 +101,14 @@ export class AppLink {
     const bytes = Buffer.byteLength(text);
     if (bytes > MAX_MESSAGE_BYTES)
       return void this.ports.err(
-        `${TITLE}: ${project} is too big to load into notcho.app: ${bytes} bytes, over the ${MAX_MESSAGE_BYTES} a message may be`,
+        `${TITLE}: ${project} is too big to load into ${this.name}: ${bytes} bytes, over the ${MAX_MESSAGE_BYTES} a message may be`,
       );
     this.requests++;
     const plugin = String(payload.manifest.id);
-    if (!this.asked.has(plugin)) this.ports.out(`${TITLE}: allow ${plugin} in notcho.app (Settings → Developer) to load it there`);
+    if (!this.asked.has(plugin)) this.ports.out(`${TITLE}: allow ${plugin} in ${this.name} (Settings → Developer) to load it there`);
     this.asked.add(plugin);
     const cancel = this.ports.after(ANSWER_MS, () => {
-      this.ended("notcho.app didn't answer in 5 minutes");
+      this.ended(`${this.name} didn't answer in 5 minutes`);
       this.socket.close();
     });
     this.loads.set(id, { project, plugin, cancel });
@@ -120,21 +132,21 @@ export class AppLink {
     const { type, id, payload = {} } = message;
     if (type === "dev.load") {
       const load = this.answered(String(id));
-      if (load !== undefined) this.ports.out(`${TITLE}: loaded ${load.plugin} into notcho.app from ${load.project}`);
+      if (load !== undefined) this.ports.out(`${TITLE}: loaded ${load.plugin} into ${this.name} from ${load.project}`);
     } else if (type === "error") {
       const load = this.answered(String(payload.requestId));
-      if (load === undefined) this.ports.err(`${TITLE}: notcho.app refused a message: ${payload.message}`);
-      else this.ports.err(`${TITLE}: ${load.project} didn't load in notcho.app: ${payload.message}`);
+      if (load === undefined) this.ports.err(`${TITLE}: ${this.name} refused a message: ${payload.message}`);
+      else this.ports.err(`${TITLE}: ${load.project} didn't load in ${this.name}: ${payload.message}`);
     } else this.reported(type, payload);
   }
 
   /** What the app says about a plugin this session loaded (§13.4): it started or stopped, a console line or an error. */
   private reported(type: unknown, { plugin, version, level, message }: Record<string, unknown>) {
-    if (type === "plugin.loaded") this.ports.out(`${TITLE}: ${plugin} ${version} started in notcho.app`);
-    else if (type === "plugin.unloaded") this.ports.out(`${TITLE}: ${plugin} stopped in notcho.app`);
-    else if (type === "plugin.error") this.ports.err(`${TITLE}: ${plugin} failed in notcho.app: ${message}`);
+    if (type === "plugin.loaded") this.ports.out(`${TITLE}: ${plugin} ${version} started in ${this.name}`);
+    else if (type === "plugin.unloaded") this.ports.out(`${TITLE}: ${plugin} stopped in ${this.name}`);
+    else if (type === "plugin.error") this.ports.err(`${TITLE}: ${plugin} failed in ${this.name}: ${message}`);
     else if (type === "plugin.log") {
-      const line = `${TITLE}: [notcho.app] ${plugin} ${level}: ${message}`;
+      const line = `${TITLE}: [${this.name}] ${plugin} ${level}: ${message}`;
       if (level === "warn" || level === "error") this.ports.err(line);
       else this.ports.out(line);
     }

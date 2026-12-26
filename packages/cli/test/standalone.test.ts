@@ -2,12 +2,13 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { buildCommand } from "../src/build.ts";
 import { EXIT } from "../src/cli.ts";
+import { devCommand } from "../src/dev.ts";
 import type { EntryKind } from "../src/ports.ts";
-import { type AppInfo, icns, infoPlist, PLACEHOLDER_ICON, withApp } from "../src/standalone.ts";
-import { fakePorts, TEMP } from "./fakes.ts";
+import { type AppInfo, icns, infoPlist, PLACEHOLDER_ICON, RETRY_MS, withApp } from "../src/standalone.ts";
+import { type FakeSocket, fakePorts, TEMP } from "./fakes.ts";
 
 const root = join("/", "Users", "me", "my plugin");
 const at = (path: string) => join(root, ...path.split("/"));
@@ -95,6 +96,9 @@ interface Options {
   staple?: Partial<{ code: number; stdout: string; stderr: string }>;
   buildFails?: boolean;
   env?: Record<string, string>;
+  open?: { code: number; stderr: string };
+  /** Whether a WebSocket to the app opens; the default opens every one. */
+  connect?: (url: string) => boolean;
 }
 
 /** A plugin project that builds and packs, with the native notcho installed and the template in NOTCHO_APP_TEMPLATE. */
@@ -120,8 +124,10 @@ function project(files: Record<string, string | Uint8Array> = {}, options: Optio
       [PLACEHOLDER_ICON]: PLACEHOLDER,
     },
     kinds: Object.fromEntries(Object.entries(kinds).map(([name, kind]) => [at(name), kind])),
+    ...(options.connect && { connect: options.connect }),
     run: (call) => {
       if (call.command === "codesign") return options.codesign;
+      if (call.command === "open") return options.open;
       if (call.command === "security") return options.identities ?? { stdout: IDENTITIES };
       if (call.command === "hdiutil") return options.hdiutil;
       if (call.command === "ditto") return options.ditto;
@@ -552,6 +558,125 @@ describe("notcho build --app --sign, --notarize and --dmg (spec §18)", () => {
       out: [],
       err: ["notcho build --app: --sign, --notarize and --dmg use Apple's tools, so they run on macOS only"],
     });
+  });
+});
+
+describe("notcho dev --standalone (spec §18)", () => {
+  const HOME = join("/", "Users", "me");
+  const UI = join("/", "opt", "notcho ui");
+  const DEVELOPER = join(
+    HOME,
+    "Library",
+    "Containers",
+    "com.example.focus",
+    "Data",
+    "Library",
+    "Application Support",
+    "com.example.focus",
+    "developer.json",
+  );
+  const TOKEN = "00112233445566778899aabbccddeeff";
+  const env = { HOME, NOTCHO_SIMULATOR_UI: UI };
+  const standalone = (options: Options = {}, connected = true) => {
+    const fake = project({}, { ...options, env: { ...env, ...options.env } });
+    fake.files.set(join(UI, "index.html"), "<!doctype html>");
+    if (connected) fake.files.set(DEVELOPER, JSON.stringify({ port: 4321, token: TOKEN }));
+    return fake;
+  };
+  const dev = (fake: ReturnType<typeof project>) =>
+    devCommand(fake.ports).run({ project: root, projects: [root], flags: new Set(["--standalone", "--no-open"]), operands: [] });
+  const sent = (socket: FakeSocket) => socket.messages().filter((m) => m.type === "dev.load");
+
+  it("builds a development app, signs it ad hoc, opens it and loads the plugin into it on each save", async () => {
+    const fake = standalone();
+    const running = dev(fake);
+    await vi.waitFor(() => expect(fake.processes).toHaveLength(1));
+    expect(JSON.parse(text(fake, "Contents/Resources/notcho-app.json") as string)).toEqual({
+      plugin: `Plugins/${PACKAGE}`,
+      app: DEFAULTS,
+      development: true,
+    });
+    expect(fake.runs.filter((call) => ["codesign", "open"].includes(call.command)).map((call) => [call.command, ...call.args])).toEqual([
+      ["codesign", "--force", "--sign", "-", "--options", "runtime", "--entitlements", join(TEMPLATE, "notcho.entitlements"), APP],
+      ["open", APP],
+    ]);
+    expect(fake.out).toContain("notcho dev: opened dist/Focus.app, a development build");
+    const socket = fake.sockets[0] as FakeSocket;
+    expect(socket.url).toBe(`ws://127.0.0.1:4321/developer?token=${TOKEN}`);
+    expect(sent(socket)).toHaveLength(1);
+    expect(fake.out).toContain("notcho dev: allow com.example.focus in Focus (Settings → Developer) to load it there");
+    socket.write(JSON.stringify({ v: 1, type: "plugin.loaded", payload: { plugin: "com.example.focus", version: "1.0.0" } }));
+    expect(fake.out).toContain("notcho dev: com.example.focus 1.0.0 started in Focus");
+    socket.write(JSON.stringify({ v: 1, id: "1", type: "dev.load", payload: null }));
+    expect(fake.out).toContain(`notcho dev: loaded com.example.focus into Focus from ${root}`);
+
+    fake.watchers.get(root)?.("src/index.ts");
+    fake.tick();
+    await vi.waitFor(() => expect(sent(socket)).toHaveLength(2));
+    fake.interrupt();
+    const host = fake.processes[0];
+    await vi.waitFor(() => expect(host?.closed).toBe(true));
+    host?.exit(0);
+    expect(await running).toBe(EXIT.ok);
+    expect(socket.closed).toBe(true);
+  });
+
+  it("waits for the app's developer connection, saying once how to turn it on, through stale files and refusals", async () => {
+    let refuse = 1;
+    const fake = standalone({ connect: () => refuse-- <= 0 }, false);
+    const running = dev(fake);
+    await vi.waitFor(() => expect(fake.timers.size).toBe(1));
+    expect([...fake.timers][0]?.ms).toBe(RETRY_MS);
+    expect(fake.out.at(-1)).toBe(
+      "notcho dev: waiting for Focus's developer connection: turn on Developer Mode in its menu bar item's menu",
+    );
+    fake.tick();
+    await vi.waitFor(() => expect(fake.timers.size).toBe(1));
+    // The app writes its file, but an earlier run's listener is gone: turned away, so it tries again.
+    fake.files.set(DEVELOPER, JSON.stringify({ port: 4321, token: TOKEN }));
+    fake.tick();
+    await vi.waitFor(() => expect(fake.timers.size).toBe(1));
+    fake.tick();
+    await vi.waitFor(() => expect(fake.processes).toHaveLength(1));
+    expect(fake.out.filter((line) => line.includes("waiting for"))).toHaveLength(1);
+    expect(fake.sockets).toHaveLength(1);
+    fake.interrupt();
+    await vi.waitFor(() => expect(fake.processes[0]?.closed).toBe(true));
+    fake.processes[0]?.exit(0);
+    expect(await running).toBe(EXIT.ok);
+  });
+
+  it("stops waiting on Ctrl-C, with nothing started", async () => {
+    const fake = standalone({}, false);
+    const running = dev(fake);
+    await vi.waitFor(() => expect(fake.timers.size).toBe(1));
+    fake.interrupt();
+    expect(await running).toBe(EXIT.ok);
+    expect(fake.timers.size).toBe(0);
+    expect(fake.processes).toEqual([]);
+  });
+
+  it("fails when the app can't be opened", async () => {
+    const fake = standalone({ open: { code: 1, stderr: "LSOpenURLsWithRole() failed with error -10810\n" } });
+    expect(await dev(fake)).toBe(EXIT.failure);
+    expect(fake.err).toEqual(["notcho dev: couldn't open dist/Focus.app: LSOpenURLsWithRole() failed with error -10810"]);
+    expect(fake.processes).toEqual([]);
+  });
+
+  it("fails when the ad hoc signature does", async () => {
+    const fake = standalone({ codesign: { code: 1, stderr: "Focus.app: bundle format unrecognized\n" } });
+    expect(await dev(fake)).toBe(EXIT.failure);
+    expect(fake.err).toEqual(["notcho dev: codesign failed: Focus.app: bundle format unrecognized"]);
+    expect(fake.runs.some((call) => call.command === "open")).toBe(false);
+  });
+
+  it("stops at a build that fails, and at an app it can't assemble, before opening anything", async () => {
+    const broken = standalone({ buildFails: true });
+    expect(await dev(broken)).toBe(EXIT.failure);
+    const iconless = standalone({ app: { ...DEFAULTS, icon: "assets/icon.png" } });
+    expect(await dev(iconless)).toBe(EXIT.failure);
+    expect(iconless.err).toEqual(["notcho dev: the app's icon, assets/icon.png, isn't there"]);
+    for (const fake of [broken, iconless]) expect(fake.runs.some((call) => call.command === "open")).toBe(false);
   });
 });
 

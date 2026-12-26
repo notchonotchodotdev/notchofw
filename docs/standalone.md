@@ -19,6 +19,22 @@ It packs the plugin, then copies the prebuilt notcho host (`@notcho/app-macos`, 
 
 On Windows and Linux the app is made but not signed: copy it to a Mac and sign it there. Windows doesn't keep the executable bit, so run `chmod +x "dist/<app name>.app/Contents/MacOS/notcho"` on the Mac first.
 
+## Develop in your app
+
+`notcho dev --standalone` runs your plugin in your own app while you work on it, so you see its name, icon and settings rather than notcho's:
+
+```bash
+bunx notcho dev --standalone
+```
+
+```text
+notcho dev: opened dist/Focus Timer.app, a development build
+notcho dev: waiting for Focus Timer's developer connection: turn on Developer Mode in its menu bar item's menu
+notcho dev: allow com.example.focus in Focus Timer (Settings → Developer) to load it there
+```
+
+It builds a development copy of the app (it has Developer Mode and the developer connection, which a release build doesn't), signs it ad hoc and opens it. The first time, turn on Developer Mode in the app's menu bar item, and allow the plugin in its Settings → Developer; the app remembers both. Each save then reloads the plugin in the app and in the simulator, as `notcho dev --app` does with notcho.app. It runs one plugin, on a Mac only. Quit a copy of the app that's already running before you start, and quit notcho.app too: while it runs it hosts every notcho app's plugin, and the development app would hand its plugin over to it. Run `notcho build --app` before you ship: the development copy isn't for others.
+
 ## Sign it
 
 You need a **Developer ID Application** certificate in your keychain, from your Apple Developer account (Certificates, Identifiers & Profiles). To see the ones you have:

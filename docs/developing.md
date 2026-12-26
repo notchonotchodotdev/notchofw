@@ -238,3 +238,5 @@ error: script "dev" exited with code 1
 ```
 
 If it says the token is stale, turn the developer connection off and on, and run it again. `--app` is macOS only: there is no notcho app for Windows or Linux yet.
+
+To run the plugin in your own standalone app instead of notcho.app, use `notcho dev --standalone`: see [Standalone apps](standalone.md#develop-in-your-app).
