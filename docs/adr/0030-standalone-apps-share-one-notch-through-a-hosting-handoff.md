@@ -57,11 +57,11 @@ The transport is loopback rather than XPC or a Unix domain socket because both o
 
 - A standalone app runs in single-app mode (NOT-462): the bundle carries one plugin and a config written by `notcho build --app`; there is no plugin manager, no Install Plugin…, no bundled Focus and no developer connection unless the app is a development build.
 - Its menu bar item, Settings and About use its `app` name and icon (§12.2). As a guest it keeps its menu bar item (its settings, about and Quit), so the user can still find and quit the app they installed; it draws no notch. As a host it draws the notch for everyone.
-- notcho.app lists a guest's plugin in Settings → Plugins with "from <app name>" and the app's icon. It can be disabled there but not uninstalled; deleting the app removes it. When a standalone app hosts, its menu bar item adds the other apps' plugins as toggles, and its Settings → Plugins lists them, so the user can always reorder priority (§9.3).
+- notcho.app lists a guest's plugin in Settings → Plugins with `from <app name>` and the app's icon. It can be disabled there but not uninstalled; deleting the app removes it. When a standalone app hosts, its menu bar item adds the other apps' plugins as toggles, and its Settings → Plugins lists them, so the user can always reorder priority (§9.3).
 
 ### Permissions
 
-- notcho permissions (§13.1) are granted per providing app: the guest asks for them in its own prompt, with its name and icon, the first time it runs, and keeps the grants in its own container. It sends them with `handoff.register` and each change with `handoff.grants`. The host enforces them as sent; the host's Settings show them read-only with "change in <app name>".
+- notcho permissions (§13.1) are granted per providing app: the guest asks for them in its own prompt, with its name and icon, the first time it runs, and keeps the grants in its own container. It sends them with `handoff.register` and each change with `handoff.grants`. The host enforces them as sent; the host's Settings show them read-only with "change in `<app name>`".
 - OS permissions belong to the process that uses them. A hosted plugin's notifications, network requests and clipboard use come from the host app, so macOS shows the host's name for them. The user's notification setting for each app therefore matters, and the docs say so.
 - A guest's priority position is the host's: the host's `priorityOrder` setting (§15.6) names the guest's plugin id like any other.
 
