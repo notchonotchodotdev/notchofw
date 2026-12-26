@@ -13,6 +13,7 @@ uniffi::setup_scaffolding!();
 
 mod developer;
 mod foreign;
+mod handoff;
 mod ports;
 mod root;
 
@@ -22,6 +23,7 @@ use std::fmt;
 use std::fs;
 use std::io::{Cursor, Read};
 use std::path::PathBuf;
+use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, mpsc};
 
 use notcho_core::actor::{self, Rejected};
@@ -43,10 +45,11 @@ use notcho_protocol::wire::{self, PROTOCOL_VERSIONS};
 
 pub use developer::DeveloperListener;
 pub use foreign::{
-    Clipboard, DeveloperEvents, LogLevel, LogPort, Notice, Notifier, PermissionPrompt,
-    PermissionPrompter, PluginsObserver, Presenter, Replaces, SettingsObserver, Severity,
-    UrlOpener,
+    Clipboard, DeveloperEvents, HandoffEvents, LogLevel, LogPort, Notice, Notifier,
+    PermissionPrompt, PermissionPrompter, PluginsObserver, Presenter, Replaces, SettingsObserver,
+    Severity, UrlOpener,
 };
+pub use handoff::{Handoff, HandoffApp};
 
 /// What this core speaks, for the host to check against what it was built for.
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
@@ -130,6 +133,10 @@ pub struct CoreConfig {
     /// The user's preferred languages, BCP 47 tags, the first preferred first: the core's notices
     /// and `CoreError` messages are in the first it has, else English (ADR 0021).
     pub languages: Vec<String>,
+    /// Runs no plugin until `Handoff` says the app hosts: a standalone app, which may start as
+    /// another app's guest (spec §15.8).
+    #[uniffi(default = false)]
+    pub held: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, uniffi::Error)]
@@ -225,6 +232,12 @@ pub struct Core(
     Arc<FileKvStore>,
     /// The developer connection's sessions, told what the plugins they loaded do.
     Arc<developer::DevReports>,
+    /// The data folder.
+    PathBuf,
+    /// The handoff's watch on the installed plugins (spec §15.8).
+    Arc<root::PluginWatch>,
+    /// Whether plugins are held, which a rebuilt core keeps.
+    Arc<AtomicBool>,
 );
 
 #[uniffi::export]
@@ -261,9 +274,18 @@ impl Core {
         });
         let version = setup.host_version.clone();
         let offered = Arc::new(FileKvStore::new(setup.data.join("bundled.json")));
-        let observers = (settings.clone(), plugins, Arc::clone(&reports));
+        let watch = Arc::new(root::PluginWatch::default());
+        let observers = (
+            settings.clone(),
+            plugins,
+            Arc::clone(&reports),
+            Arc::clone(&watch),
+        );
+        let (data, held) = (setup.data.clone(), Arc::clone(&setup.held));
         let core = root::start(setup, host, logger, network, observers);
-        Ok(Arc::new(Self(core, settings, version, offered, reports)))
+        Ok(Arc::new(Self(
+            core, settings, version, offered, reports, data, watch, held,
+        )))
     }
 
     /// Queues a host event, protocol JSON of a `host.event` payload, and returns at once. An
@@ -485,6 +507,7 @@ fn checked(
         data,
         host_version: config.host_version,
         display,
+        held: Arc::new(AtomicBool::new(config.held)),
     };
     let network: root::Network = (Arc::new(clients.public), Arc::new(clients.localhost));
     Ok((setup, network))
@@ -496,6 +519,12 @@ impl Core {
     pub(crate) fn unload_dev(&self, plugin: String) -> Result<(), CoreError> {
         // `Driver::unload` fails only when the plugin isn't side-loaded.
         self.command(move |driver, timers| driver.unload(&plugin, timers).unwrap_or_default())
+    }
+
+    /// Holds every plugin, or lets them run again (spec §15.8); a rebuilt core starts so too.
+    pub(crate) fn hold(&self, held: bool) -> Result<(), CoreError> {
+        self.7.store(held, std::sync::atomic::Ordering::SeqCst);
+        self.command(move |driver, timers| driver.hold(held, timers))
     }
 
     /// Queues a host's command; the plugins observer hears what it changed.
@@ -580,6 +609,7 @@ mod tests {
                 "scale": 1, "menuBarHeight": 0, "isBuiltin": false}"#
                 .to_owned(),
             languages: Vec::new(),
+            held: false,
         };
         let failed = checked(config, || Err("no trust store".into()));
         assert_eq!(

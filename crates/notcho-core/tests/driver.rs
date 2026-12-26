@@ -2512,3 +2512,16 @@ fn a_guest_plugin_goes_on_the_stage_with_its_grants_and_dropping_it_or_yielding_
     assert_eq!(rig.may_alert(B), None, "a yielding host keeps none");
     assert!(rig.driver.plugins().is_empty());
 }
+
+#[test]
+fn a_held_driver_takes_its_plugins_off_the_stage_and_back() {
+    let mut rig = rig(&[(widget(A), true, &[])], &[]);
+    rig.pump();
+    assert!(rig.may_alert(A).is_some());
+    rig.driver.hold(true, &*rig.timers);
+    rig.pump();
+    assert_eq!(rig.may_alert(A), None, "a guest app draws nothing");
+    rig.driver.hold(false, &*rig.timers);
+    rig.pump();
+    assert!(rig.may_alert(A).is_some(), "it hosts again");
+}

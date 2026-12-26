@@ -25,6 +25,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var settingsWindow: SettingsWindow?
     private var developerLink: DeveloperLink?
     private var onboarding: Onboarding?
+    /// Who of the notcho apps running hosts the notch (spec §15.8).
+    private var handoff: Handoff?
     /// notcho.app, or a standalone app around one plugin (spec §15.8), as the bundle's config says.
     private var mode = AppMode.shared
     /// `~/Library/Logs/<bundle id>` (in the app container under the App Sandbox), where the
@@ -80,6 +82,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let panels = NotchPanels(
             screens: { Screen.connected }, host: windows, icons: .bundled, images: images,
             shapeChanged: { mouse.shapeChanged(display: $0, to: $1) })
+        // A standalone app draws once it hosts; notcho.app always does.
+        panels.drawing = mode.managesPlugins
         let keyboard = Keyboard(panels: windows) { link.send($0) }
         windows.keyDown = { keyboard.pressed($1, modifiers: $2, display: $0) }
         windows.resignedKey = { keyboard.resignedKey(display: $0) }
@@ -107,7 +111,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let core = try Core(
             config: CoreConfig(
                 dataDir: data, hostVersion: hostVersion, display: json(first),
-                languages: Locale.preferredLanguages),
+                languages: Locale.preferredLanguages, held: !mode.managesPlugins),
             presenter: PresenterPort(log: log, images: images) {
                 panels.present($0)
                 keyboard.present($0)
@@ -121,6 +125,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             settings: SettingsPort(log: log, applier: settings),
             plugins: PluginsPort(log: log, model: plugins))
         link.connect(core)
+        startHandoff(core: core, panels: panels, log: log)
         // notcho.app offers its bundled plugins once the user is onboarded: their prompt follows the
         // onboarding. A standalone app offers its plugin at once.
         makeShell(core: core, data: data, settings: settings, plugins: plugins, hotkeys: hotkeys) { [weak self] in
@@ -134,6 +139,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         system.start()
         self.system = system
         return core
+    }
+
+    /// Elects among the notcho apps running (spec §15.8): a standalone app hands its plugin to the
+    /// host, and draws once it hosts itself. The shared folder is in the user's real home, not the
+    /// App Sandbox's container.
+    private func startHandoff(core: Core, panels: NotchPanels, log: SystemLog) {
+        guard let entry = getpwuid(getuid()), let home = entry.pointee.pw_dir else { return }
+        let package = mode.managesPlugins ? nil : Bundle.main.resourceURL?.appendingPathComponent(mode.bundledPlugin).path
+        let managesPlugins = mode.managesPlugins
+        let events = HandoffPort(center: notices) { hosting in panels.drawing = hosting || managesPlugins }
+        let app = HandoffApp(
+            name: mode.name, bundleId: Bundle.main.bundleIdentifier ?? "notcho", home: String(cString: home), package: package)
+        do { handoff = try Handoff.start(core: core, app: app, events: events) } catch {
+            // not localized: a log line
+            log.log(level: .error, plugin: nil, message: "the hosting handoff didn't start: \(userMessage(error))")
+        }
     }
 
     /// The menu bar item, the Settings window and the developer connection, whose `developer.json`
@@ -227,6 +248,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         _ = hotkeys?.set(nil)
         // Deletes `developer.json`, so `notcho dev --app` doesn't find a stale port.
         developerLink?.stop()
+        // Hands the plugin back, or stops hosting, so the others elect at once.
+        handoff?.stop()
         // The log is static, so never deinitialised: its dropped-line summaries are written here.
         Self.systemLog.flush()
     }

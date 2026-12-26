@@ -108,3 +108,12 @@ fn a_record_that_cant_be_read_is_an_error() {
             .is_err()
     );
 }
+
+#[test]
+fn the_shared_folder_is_in_the_home_it_is_given() {
+    let folder = HandoffFolder::in_home(std::path::Path::new("/Users/someone"));
+    assert_eq!(
+        folder.dir(),
+        std::path::Path::new("/Users/someone/Library/Application Support/dev.notchonotcho.handoff")
+    );
+}

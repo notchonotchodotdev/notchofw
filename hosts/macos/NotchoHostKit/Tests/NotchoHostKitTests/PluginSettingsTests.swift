@@ -30,6 +30,19 @@ private func model() -> (PluginsSettingsModel, () -> [CoreCommand]) {
     #expect(plugins[1].error == "it crashed 3 times")
 }
 
+/// A guest app's plugin (spec §15.8) says which app it comes from; the menu's toggle keeps it.
+@MainActor
+@Test func aGuestAppsPluginIsFromItsApp() {
+    let guest = #"{"id":"dev.p","name":"P","version":"1.0.0","enabled":true,"requested":[],"granted":[],"error":null,"from":"Pomodoro"}"#
+    let plugins = InstalledPlugin.list(json: "[\(weatherJSON),\(guest)]")!
+    #expect(plugins[0].from == nil && plugins[0].source == nil)
+    #expect(plugins[1].from == "Pomodoro")
+    #expect(plugins[1].source == "from Pomodoro")
+    let model = PluginsSettingsModel { _ in }
+    model.plugins = plugins
+    #expect(model.menuPlugins?[1] == MenuPlugin(id: "dev.p", name: "P", enabled: true, from: "Pomodoro"))
+}
+
 @Test(arguments: ["", "{", "{}", #"[{"id":"x"}]"#, "null"])
 func aMalformedListDoesNotParse(json: String) {
     #expect(InstalledPlugin.list(json: json) == nil)

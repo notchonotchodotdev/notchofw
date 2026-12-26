@@ -3,8 +3,8 @@
 //! the system clock — and the host's ports.
 
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use notcho_core::actor::{self, Input, Logic, Mailbox, Ports};
 use notcho_core::clock::{Clock, SystemClock};
@@ -44,6 +44,8 @@ pub(crate) struct Setup {
     pub host_version: String,
     /// Plugins' load info carries it until the host's first displays arrive.
     pub display: DisplayInfo,
+    /// Whether plugins are held (a guest app's core, spec §15.8); a rebuilt core starts so too.
+    pub held: Arc<AtomicBool>,
 }
 
 /// Who hears of the core's changes: the host's settings and plugins observers, and the developer
@@ -52,7 +54,40 @@ pub(crate) type Observers = (
     Arc<dyn SettingsObserver>,
     Arc<dyn PluginsObserver>,
     Arc<DevReports>,
+    Arc<PluginWatch>,
 );
+
+type Watcher = Box<dyn Fn(&[InstalledPlugin]) + Send + Sync>;
+
+/// The installed plugins as last listed, for the hosting handoff (spec §15.8), which hears every
+/// new list, and the latest at once when it starts watching.
+#[derive(Default)]
+pub(crate) struct PluginWatch(Mutex<(Vec<InstalledPlugin>, Option<Watcher>)>);
+
+impl PluginWatch {
+    pub fn watch(&self, watcher: Watcher) {
+        let mut watch = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        watcher(&watch.0);
+        watch.1 = Some(watcher);
+    }
+
+    /// The latest list.
+    pub fn latest(&self) -> Vec<InstalledPlugin> {
+        self.0
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .0
+            .clone()
+    }
+
+    fn listed(&self, plugins: &[InstalledPlugin]) {
+        let mut watch = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        plugins.clone_into(&mut watch.0);
+        if let Some(watcher) = &watch.1 {
+            watcher(plugins);
+        }
+    }
+}
 
 /// The HTTP clients plugins' `fetch` goes through (spec §13.3): public, and localhost-only.
 pub(crate) type Network = (Arc<dyn HttpClient>, Arc<dyn HttpClient>);
@@ -95,7 +130,7 @@ fn driver(
     (public, localhost): Network,
     clock: Arc<dyn Clock>,
     timers: Arc<ClockScheduler>,
-    (observer, plugins, reports): Observers,
+    (observer, plugins, reports, watch): Observers,
 ) -> impl FnMut(&Mailbox) -> Observed + Send + 'static {
     let files = Arc::new(DirPluginFiles::new(setup.data.join("plugins")));
     let registry = Arc::new(FileKvStore::new(setup.data.join("registry.json")));
@@ -162,6 +197,13 @@ fn driver(
         let settings = SettingsService::load(settings.clone(), host.clone());
         // At every build, so a rebuilt core tells the host again what it loaded.
         observer.settings_changed(settings.current().to_json().to_string());
+        let mut manager = manager;
+        // Nothing runs yet, so holding stops nothing: the launch then starts nothing.
+        manager.hold(
+            setup.held.load(Ordering::SeqCst),
+            &mut permissions,
+            &*timers,
+        );
         // The launch's deadlines go on the actor's own scheduler, which fires them.
         let driver = Driver::new(
             manager,
@@ -172,7 +214,7 @@ fn driver(
             &*timers,
             frames.clone(),
         );
-        Observed::new(driver, plugins.clone(), reports.clone())
+        Observed::new(driver, plugins.clone(), reports.clone(), watch.clone())
     }
 }
 
@@ -188,10 +230,16 @@ pub(crate) struct Observed {
     reports: Arc<DevReports>,
     /// The plugins on the stage the developer sessions were last told of.
     announced: Copies,
+    watch: Arc<PluginWatch>,
 }
 
 impl Observed {
-    fn new(driver: Driver, observer: Arc<dyn PluginsObserver>, reports: Arc<DevReports>) -> Self {
+    fn new(
+        driver: Driver,
+        observer: Arc<dyn PluginsObserver>,
+        reports: Arc<DevReports>,
+        watch: Arc<PluginWatch>,
+    ) -> Self {
         let mut observed = Self {
             driver,
             observer,
@@ -199,6 +247,7 @@ impl Observed {
             listed: 0,
             reports,
             announced: Copies::new(),
+            watch,
         };
         observed.report();
         observed
@@ -220,6 +269,7 @@ impl Observed {
         if self.reported.as_ref() != Some(&plugins) {
             let json = serde_json::to_string(&plugins).expect("strings and lists serialize");
             self.observer.plugins_changed(json);
+            self.watch.listed(&plugins);
             self.reported = Some(plugins);
         }
     }

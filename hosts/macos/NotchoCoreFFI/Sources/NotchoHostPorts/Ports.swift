@@ -167,3 +167,20 @@ public final class PluginsPort: PluginsObserver, Sendable {
         onMain { [model] in model.plugins = parsed }
     }
 }
+
+/// The hosting handoff's events (spec §15.8): whether the app hosts reaches `hosting` on the main
+/// actor, and the host's refusals are posted as the app's own notices.
+public final class HandoffPort: HandoffEvents, Sendable {
+    private let notices: NotifierPort
+    private let onHosting: @MainActor @Sendable (Bool) -> Void
+
+    public init(center: any NoticePosting, hosting: @escaping @MainActor @Sendable (Bool) -> Void) {
+        (notices, onHosting) = (NotifierPort(center: center), hosting)
+    }
+
+    public func hosting(hosting: Bool) {
+        onMain { [onHosting] in onHosting(hosting) }
+    }
+
+    public func notice(notice: Notice) { notices.notify(notice: notice) }
+}

@@ -2538,3 +2538,31 @@ fn a_guest_plugin_without_storage_gets_no_store_and_a_crash_restarts_it_from_its
     rig.advance(BACKOFF[0]);
     assert_eq!(rig.loaded(), [bundle("1.0.0"), bundle("1.0.0")]);
 }
+
+#[test]
+fn a_held_manager_runs_nothing_until_it_lets_the_enabled_plugins_run() {
+    let mut rig = rig(&[(ID, &[], true), (OTHER, &[], false)], []);
+    // Held before launch, as a guest app's core starts.
+    assert_eq!(
+        rig.manager.hold(true, &mut rig.permissions, &*rig.timers),
+        []
+    );
+    assert_eq!(rig.launch(), []);
+    rig.install(&manifest("com.example.new", "1.0.0", &[]), &[]);
+    assert!(
+        rig.loaded().is_empty(),
+        "an install while held is recorded, not started"
+    );
+    assert_eq!(rig.entry("com.example.new"), Some((true, None)));
+    let store = Arc::new(MemoryKvStore::default());
+    rig.host_guest(guest("1.0.0", &store)).unwrap();
+    assert!(rig.loaded().is_empty());
+    let mut effects = rig.manager.hold(false, &mut rig.permissions, &*rig.timers);
+    effects.extend(rig.pump());
+    assert!(rig.running(ID) && rig.running("com.example.new") && rig.running(GUEST));
+    assert!(!rig.running(OTHER), "disabled stays stopped");
+    let mut effects = rig.manager.hold(true, &mut rig.permissions, &*rig.timers);
+    effects.extend(rig.pump());
+    assert!(effects.contains(&stopped(ID)), "{effects:?}");
+    assert!(!rig.running(ID) && !rig.running(GUEST));
+}

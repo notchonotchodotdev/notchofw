@@ -20,7 +20,7 @@ xcodebuild -quiet -project "$macos/notcho.xcodeproj" -scheme notcho -configurati
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" == "$id" ]]
 # The App Sandbox, with only the entitlements spec §13.5 lists (and the debugger's, in a debug build).
 entitlements="$(codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -convert json -o - - | tr -d '{}' | tr , '\n' | sort | tr '\n' ' ')"
-[[ "$entitlements" == '"com.apple.security.app-sandbox":true "com.apple.security.files.user-selected.read-only":true "com.apple.security.get-task-allow":true "com.apple.security.network.client":true "com.apple.security.network.server":true ' ]] || {
+[[ "$entitlements" == '"com.apple.security.app-sandbox":true "com.apple.security.files.user-selected.read-only":true "com.apple.security.get-task-allow":true "com.apple.security.network.client":true "com.apple.security.network.server":true "com.apple.security.temporary-exception.files.home-relative-path.read-write":["\/Library\/Application Support\/dev.notchonotcho.handoff\/"] ' ]] || {
   echo "unexpected entitlements: $entitlements"
   exit 1
 }

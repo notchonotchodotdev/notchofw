@@ -200,6 +200,8 @@ pub struct Manager {
     guests: BTreeMap<String, Hosted>,
     /// Armed for the earliest unanswered install prompt's deadline.
     prompt_timer: Option<TimerId>,
+    /// A guest app's own core (spec §15.8): it runs no plugin; the host runs its plugin.
+    held: bool,
 }
 
 impl Manager {
@@ -233,7 +235,36 @@ impl Manager {
             side_loaded: BTreeMap::new(),
             guests: BTreeMap::new(),
             prompt_timer: None,
+            held: false,
         }
+    }
+
+    /// Holds every plugin, stopping those that run, while the app is a guest (spec §15.8), or lets
+    /// them run again, starting the enabled ones, once it hosts.
+    pub fn hold(
+        &mut self,
+        held: bool,
+        permissions: &mut Permissions,
+        timers: &dyn Scheduler,
+    ) -> Vec<Effect> {
+        self.held = held;
+        let mut plugins: Vec<String> = self.side_loaded.keys().cloned().collect();
+        plugins.extend(self.guests.keys().cloned());
+        if held {
+            self.restarting.clear();
+            plugins.extend(self.registry.entries().keys().cloned());
+            let effects = plugins
+                .iter()
+                .flat_map(|id| self.lifecycle.stop(id, timers))
+                .collect();
+            return self.settle(effects, permissions, timers);
+        }
+        plugins.extend(self.registry.enabled().map(str::to_owned));
+        let effects = plugins
+            .iter()
+            .flat_map(|id| self.start(id, timers))
+            .collect();
+        self.settle(effects, permissions, timers)
     }
 
     /// Starts every enabled plugin, at launch.
@@ -822,6 +853,9 @@ impl Manager {
     /// be read, or that this host no longer runs, disables it like crashes do, so Settings shows
     /// why beside "Re-enable".
     fn start(&mut self, plugin: &str, timers: &dyn Scheduler) -> Vec<Effect> {
+        if self.held {
+            return Vec::new();
+        }
         let code = match (self.side_loaded.get(plugin), self.guests.get(plugin)) {
             (Some(side_loaded), _) => Ok(side_loaded.clone()),
             (None, Some(guest)) if !guest.enabled => return Vec::new(),

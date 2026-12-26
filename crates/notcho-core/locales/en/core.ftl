@@ -107,6 +107,8 @@ handoff-unsigned = { $app }'s plugin isn't signed; notcho hosts unsigned plugins
 handoff-refused = { $app }'s plugin wasn't hosted: { $reason }
 handoff-signature = its signature doesn't verify: { $error }
 handoff-taken = { $plugin } already runs here from { $source }, so { $app }'s copy isn't shown
+handoff-invalid = its handoff.register message is invalid
+handoff-channel = the handoff channel didn't start: { $error }
 package-signature = not a validly signed package: { $error }
 
 ## Package signatures (ADR 0031).

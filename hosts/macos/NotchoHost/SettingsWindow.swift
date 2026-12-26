@@ -184,9 +184,11 @@ struct PluginRow: View {
                 Toggle(isOn: Binding(get: { plugin.enabled }, set: { model.setEnabled($0, plugin: plugin.id) })) {
                     Text(plugin.name).font(.headline)
                     Text(verbatim: "\(plugin.id) \(plugin.version)").font(.caption).foregroundStyle(.secondary)
+                    if let source = plugin.source { Text(verbatim: source).font(.caption).foregroundStyle(.secondary) }
                 }
                 Spacer()
-                if manages { Button("Uninstall…") { model.askToUninstall(plugin) } }
+                // A guest app's plugin goes with its app, and its grants are changed there (spec §15.8).
+                if manages && plugin.from == nil { Button("Uninstall…") { model.askToUninstall(plugin) } }
             }
             ForEach(plugin.requested, id: \.self) { permission in
                 Toggle(
@@ -194,7 +196,7 @@ struct PluginRow: View {
                     isOn: Binding(
                         get: { plugin.isGranted(permission) }, set: { model.setPermission(permission, granted: $0, plugin: plugin) })
                 )
-                .toggleStyle(.checkbox).padding(.leading, 16)
+                .toggleStyle(.checkbox).padding(.leading, 16).environment(\.isEnabled, plugin.from == nil)
             }
             if let error = plugin.error {
                 HStack {

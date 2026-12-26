@@ -569,6 +569,12 @@ impl Driver {
         Ok(self.carry_out(effects, timers))
     }
 
+    /// Holds every plugin or lets them run again; see [`Manager::hold`].
+    pub fn hold(&mut self, held: bool, timers: &dyn Scheduler) -> Vec<HostCall> {
+        let effects = self.manager.hold(held, &mut self.permissions, timers);
+        self.carry_out(effects, timers)
+    }
+
     /// Stops every guest app's plugin: the host yields (spec §15.8).
     pub fn drop_guests(&mut self, timers: &dyn Scheduler) -> Vec<HostCall> {
         let mut effects = Vec::new();

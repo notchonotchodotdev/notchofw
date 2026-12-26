@@ -139,3 +139,12 @@ pub trait DeveloperEvents: Send + Sync {
     /// The session closed, by either side.
     fn ended(&self, session: String);
 }
+
+/// What the handoff tells the app, on its own threads.
+#[uniffi::export(with_foreign)]
+pub trait HandoffEvents: Send + Sync {
+    /// The app hosts now (it draws the notch and runs plugins), or no longer does.
+    fn hosting(&self, hosting: bool);
+    /// The host refused the app's plugin, or can't share with it: the app shows it as its own.
+    fn notice(&self, notice: Notice);
+}

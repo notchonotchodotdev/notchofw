@@ -71,6 +71,10 @@ public final class NotchPanels {
     private var drawn: [String: PanelContent] = [:]
     /// The plugin whose alert shows, and whether it was announced.
     private var alert: (plugin: String, announced: Bool)?
+    /// Off while the app is another app's guest (spec §15.8): it draws no notch.
+    public var drawing = true {
+        didSet { screensChanged() }
+    }
 
     /// `shapeChanged` gets each display's shape as it is drawn, `nil` once hidden, for `Mouse`;
     /// `icons` maps the trees' icon names; `images` hears which images each render frame shows.
@@ -159,7 +163,7 @@ public final class NotchPanels {
 
     private func place(_ state: StateFrame, on screens: [Screen]) {
         // Reported displays only: never Sidecar, nor a screen mirroring another (spec §15.3).
-        guard let display = Displays.report(screens).first(where: { $0.id == state.display }),
+        guard drawing, let display = Displays.report(screens).first(where: { $0.id == state.display }),
             let screen = screens.first(where: { $0.id == state.display }),
             let look = state.look(on: display.bounds, notch: display.notch)
         else {

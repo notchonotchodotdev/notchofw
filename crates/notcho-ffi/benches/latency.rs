@@ -159,6 +159,7 @@ mod bench {
             host_version: "1.0.0".to_owned(),
             display: display.to_string(),
             languages: vec!["en".to_owned()],
+            held: false,
         };
         let core = Core::new(
             config,

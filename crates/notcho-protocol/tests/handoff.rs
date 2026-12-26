@@ -131,6 +131,7 @@ fn register() -> Value {
 fn a_register_carries_the_package_grants_storage_app_and_runtime() {
     let read: Register = serde_json::from_value(register()).unwrap();
     assert_eq!(read.package().unwrap(), b"PK\x03\x04");
+    assert_eq!(Register::encode(b"PK\x03\x04"), "UEsDBA==");
     assert_eq!(
         read.grants,
         vec![Permission::Storage, Permission::NotchAlert]

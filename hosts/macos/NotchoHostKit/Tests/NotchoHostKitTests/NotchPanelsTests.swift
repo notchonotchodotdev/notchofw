@@ -120,6 +120,23 @@ private func panels(
     #expect(host.calls == [.hide("B")])
 }
 
+/// A guest app (spec §15.8) draws no notch: its panels hide, and show again once it hosts.
+@MainActor @Test func panelsThatDontDrawHideUntilTheyDrawAgain() {
+    let (panels, host, _) = panels()
+    panels.drawing = false
+    panels.present(state("B", frame: CGRect(x: 653, y: 0, width: 206, height: 32)))
+    #expect(host.calls == [.hide("B")])
+    #expect(host.targets == [nil])
+    panels.drawing = true
+    #expect(
+        host.calls.last
+            == .show(
+                "B", CGRect(x: 0, y: 982 - 424, width: 1512, height: 424),
+                NotchShape(frame: CGRect(x: 653, y: 0, width: 206, height: 32), top: 6, bottom: 14)))
+    panels.drawing = false
+    #expect(host.calls.last == .hide("B"))
+}
+
 @MainActor @Test func framesItCantReadAreIgnored() {
     let (panels, host, _) = panels()
     panels.present(Frame(render: #"{"seq":1,"plugin":"p","slots":{}}"#)!)

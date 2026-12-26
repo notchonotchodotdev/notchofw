@@ -81,6 +81,16 @@
         }
       }
     },
+    "from %@" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "from %@"
+          }
+        }
+      }
+    },
     "Install" : {
       "localizations" : {
         "en" : {

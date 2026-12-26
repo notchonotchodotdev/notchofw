@@ -1,0 +1,447 @@
+//! The hosting handoff in the app (spec §15.8, ADR 0030): the app elects through the folder every
+//! notcho app shares, in the user's real home. As the host it runs the channel's server, writes
+//! `host.json` and runs the guests' plugins in its core, admitting each as `admit` decides; as a
+//! guest it holds its own plugins and hands its bundled plugin, its grants and its storage to the
+//! host, keeping the storage the host writes back. The host tells the app whether it hosts, and the
+//! notices a guest shows as its own.
+
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
+use std::time::Duration;
+
+use notcho_core::handoff::{
+    Admission, App, GuestStore, Guests, HandoffFolder, HostLock, SignedPackages, admit, granted,
+};
+use notcho_core::installer::BRIDGE_ABI;
+use notcho_core::kv::{FileKvStore, KvStore};
+use notcho_core::l10n::{self, Message};
+use notcho_core::manager::{Guest as GuestPlugin, InstalledPlugin};
+use notcho_core::package::read_package_file as read_package;
+use notcho_devserver::handoff::{Client, Guest, Host, Server, ToGuest, new_token};
+use notcho_protocol::handoff::{Grants, GuestApp, HostRecord, Register, Runtime, StorageWrite};
+use notcho_protocol::manifest::Manifest;
+use notcho_protocol::wire::{self, HostNotice};
+
+use crate::{Core, CoreError, HandoffEvents, Notice, Severity, read_package_file};
+
+/// How long a host that yielded waits before electing again, so the guest it yielded to wins the
+/// lock first.
+const YIELD_GRACE: Duration = Duration::from_secs(1);
+
+/// The app as the handoff names it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct HandoffApp {
+    /// What a host lists the app's plugin `from`.
+    pub name: String,
+    pub bundle_id: String,
+    /// The user's real home folder (`getpwuid`): the App Sandbox gives the app its container as
+    /// `HOME`. The shared folder is in it.
+    pub home: String,
+    /// A standalone app's bundled `.notchoplugin`, which it hands to the host while it is a guest;
+    /// `None` for notcho.app.
+    pub package: Option<String>,
+}
+
+/// The running handoff; the app holds it until it quits. Stopping it, or dropping it, hands the
+/// plugin back or stops hosting.
+#[derive(uniffi::Object)]
+pub struct Handoff(Arc<Shared>);
+
+#[uniffi::export]
+impl Handoff {
+    /// Starts electing as `app`, with `core` running the plugins.
+    #[uniffi::constructor]
+    pub fn start(
+        core: Arc<Core>,
+        app: HandoffApp,
+        events: Arc<dyn HandoffEvents>,
+    ) -> Result<Arc<Self>, CoreError> {
+        let invalid = |message: String| CoreError::InvalidConfig { message };
+        let runtime = Runtime::new(&core.2, BRIDGE_ABI).map_err(invalid)?;
+        let plugin = app.package.as_deref().map(own_plugin).transpose()?;
+        let shared = Arc::new(Shared {
+            me: App::new(runtime, &app.bundle_id),
+            name: app.name,
+            folder: HandoffFolder::in_home(Path::new(&app.home)),
+            plugin,
+            core,
+            events,
+            role: Mutex::new(Role::Stopped),
+            server: Mutex::new(None),
+            guests: Mutex::new(Guests::default()),
+            registered: Mutex::new(false),
+            stopping: AtomicBool::new(false),
+        });
+        shared.elect();
+        let weak = Arc::downgrade(&shared);
+        shared.core.6.watch(Box::new(move |plugins| {
+            _ = weak.upgrade().map(|shared| shared.listed(plugins));
+        }));
+        // A core lists its plugins once it has run something: this runs nothing.
+        _ = shared.core.command(|_, _| Vec::new());
+        Ok(Arc::new(Self(shared)))
+    }
+
+    /// Hands the plugin back, or stops hosting: the app quits.
+    pub fn stop(&self) {
+        self.0.stop();
+    }
+}
+
+impl Drop for Handoff {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
+}
+
+/// The id and bytes of the package at `path`.
+fn own_plugin(path: &str) -> Result<(String, Vec<u8>), CoreError> {
+    let bytes = read_package_file(path)?;
+    let refused = |message: String| CoreError::InvalidCommand { message };
+    let package = read_package(&mut bytes.as_slice()).map_err(|e| refused(e.to_string()))?;
+    let (manifest, _) = Manifest::parse(&package.manifest).map_err(|e| refused(e.to_string()))?;
+    Ok((manifest.id().to_owned(), bytes))
+}
+
+enum Role {
+    /// Electing, or a guest of the host it found.
+    Electing(Client),
+    /// Hosting, holding the lock.
+    Hosting(#[allow(dead_code, reason = "held for its lock")] HostLock),
+    Stopped,
+}
+
+struct Shared {
+    core: Arc<Core>,
+    events: Arc<dyn HandoffEvents>,
+    me: App,
+    name: String,
+    folder: HandoffFolder,
+    /// A standalone app's own plugin: its id and package.
+    plugin: Option<(String, Vec<u8>)>,
+    role: Mutex<Role>,
+    /// The channel's server, while hosting with one.
+    server: Mutex<Option<Server>>,
+    /// The guests' plugins, while hosting.
+    guests: Mutex<Guests>,
+    /// Whether the own plugin was registered with the current client.
+    registered: Mutex<bool>,
+    /// Stopped for good: the app quits.
+    stopping: AtomicBool,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+impl Shared {
+    /// Elects (again): a guest until it wins the lock.
+    fn elect(self: &Arc<Self>) {
+        let side = Arc::new(GuestSide(Arc::clone(self)));
+        *lock(&self.registered) = false;
+        // Held while the client starts, so its win waits until it is the role it replaces.
+        *lock(&self.role) =
+            Role::Electing(Client::start(self.folder.clone(), self.me.clone(), side));
+        self.listed(&self.core.6.latest());
+    }
+
+    /// The core listed its plugins: a guest registers its own once installed, and sends its grants
+    /// as the user changes them.
+    fn listed(&self, plugins: &[InstalledPlugin]) {
+        let Some((id, package)) = &self.plugin else {
+            return;
+        };
+        let role = lock(&self.role);
+        let (Role::Electing(client), Some(listed)) = (&*role, plugins.iter().find(|p| p.id == *id))
+        else {
+            return;
+        };
+        let mut registered = lock(&self.registered);
+        // Grants sent again unchanged change nothing on the host.
+        if *registered {
+            let granted = listed.granted.clone();
+            client.grants(Grants {
+                plugin: id.clone(),
+                granted,
+            });
+        } else {
+            client.register(id, self.register(package, listed));
+        }
+        *registered = true;
+    }
+
+    fn register(&self, package: &[u8], listed: &InstalledPlugin) -> Register {
+        Register {
+            package: Register::encode(package),
+            grants: listed.granted.clone(),
+            storage: self
+                .store(&listed.id)
+                .load()
+                .unwrap_or_default()
+                .into_iter()
+                .collect(),
+            app: GuestApp {
+                name: self.name.clone(),
+                bundle_id: self.me.bundle_id.clone(),
+                icon: None,
+            },
+            runtime: self.me.runtime.version.to_string(),
+            abi: self.me.runtime.abi,
+        }
+    }
+
+    /// The own plugin's store in the app's container, as the core keeps it.
+    fn store(&self, plugin: &str) -> FileKvStore {
+        let path: PathBuf = self
+            .core
+            .5
+            .join("plugins")
+            .join(plugin)
+            .join("storage.json");
+        FileKvStore::new(path)
+    }
+
+    /// Won the lock: listens, writes `host.json`, and lets the plugins run.
+    fn host(self: &Arc<Self>, lock_held: HostLock) {
+        let mut role = lock(&self.role);
+        // Without its channel it still hosts its own plugins; guests find no host to join.
+        *lock(&self.server) = self.listen(&lock_held).map_err(|e| self.tell(&e)).ok();
+        *role = Role::Hosting(lock_held);
+        drop(role);
+        _ = self.core.hold(false);
+        self.events.hosting(true);
+    }
+
+    fn listen(self: &Arc<Self>, held: &HostLock) -> std::io::Result<Server> {
+        let token = new_token()?;
+        let server = Server::start(&token, Arc::new(HostSide(Arc::clone(self))))?;
+        let record = HostRecord {
+            port: server.port(),
+            token,
+            runtime: self.me.runtime.version.to_string(),
+            abi: self.me.runtime.abi,
+            bundle_id: self.me.bundle_id.clone(),
+            pid: std::process::id(),
+        };
+        self.folder.write_record(held, &record)?;
+        Ok(server)
+    }
+
+    fn send(&self, connection: u64, message: &ToGuest) {
+        _ = lock(&self.server)
+            .as_ref()
+            .map(|server| server.send(connection, message));
+    }
+
+    /// A guest outranks this host: it tells the guest, stops its guests' plugins, holds its own
+    /// (a standalone app's), releases the lock, and elects again once the guest has taken it.
+    fn step_down(self: &Arc<Self>, connection: u64) {
+        self.send(connection, &ToGuest::Yield);
+        let held = self.plugin.is_some();
+        _ = self.core.command(move |driver, timers| {
+            let mut calls = driver.drop_guests(timers);
+            if held {
+                calls.extend(driver.hold(true, timers));
+            }
+            calls
+        });
+        self.core.7.store(held, Ordering::SeqCst);
+        *lock(&self.guests) = Guests::default();
+        *lock(&self.server) = None;
+        *lock(&self.role) = Role::Stopped;
+        self.events.hosting(false);
+        let shared = Arc::clone(self);
+        thread::spawn(move || {
+            thread::sleep(YIELD_GRACE);
+            if !shared.stopping.load(Ordering::SeqCst) {
+                shared.elect();
+            }
+        });
+    }
+
+    fn stop(&self) {
+        self.stopping.store(true, Ordering::SeqCst);
+        *lock(&self.server) = None;
+        *lock(&self.role) = Role::Stopped;
+    }
+
+    fn tell(&self, error: &std::io::Error) {
+        let message =
+            l10n::render(&Message::new("handoff-channel").arg("error", error.to_string()));
+        let severity = Severity::Error;
+        self.events.notice(Notice {
+            severity,
+            plugin: None,
+            message,
+        });
+    }
+}
+
+/// The guest's side: what its client hears.
+struct GuestSide(Arc<Shared>);
+
+impl Guest for GuestSide {
+    fn hosting(&self, lock: HostLock) {
+        self.0.host(lock);
+    }
+
+    fn storage(&self, write: StorageWrite) {
+        // Only the own plugin's: the id names a folder in the app's container.
+        let own = self.0.plugin.iter().filter(|(id, _)| *id == write.plugin);
+        let entries = write.entries.into_iter().collect();
+        own.for_each(|(id, _)| _ = self.0.store(id).flush(&entries));
+    }
+
+    fn notice(&self, notice: HostNotice) {
+        // The same three, in the same order.
+        let severity =
+            [Severity::Info, Severity::Warning, Severity::Error][notice.severity as usize];
+        let (plugin, message) = (notice.plugin, notice.message);
+        self.0.events.notice(Notice {
+            severity,
+            plugin,
+            message,
+        });
+    }
+}
+
+/// The host's side: what its server hears from the guests.
+struct HostSide(Arc<Shared>);
+
+/// What the host decided about a `handoff.register`.
+enum Decided {
+    Hosted,
+    Yield,
+    Refused(String),
+}
+
+impl Host for HostSide {
+    fn register(&self, connection: u64, register: Register) {
+        let shared = Arc::clone(&self.0);
+        let (sender, decided) = std::sync::mpsc::sync_channel(1);
+        let queued = self.0.core.command(move |driver, timers| {
+            let (calls, decision) = shared.admit(driver, timers, connection, register);
+            _ = sender.send(decision);
+            calls
+        });
+        let decision = queued.ok().and_then(|()| decided.recv().ok());
+        match decision {
+            Some(Decided::Yield) => self.0.step_down(connection),
+            Some(Decided::Refused(message)) => {
+                let severity = wire::Severity::Warning;
+                let notice = HostNotice {
+                    severity,
+                    plugin: None,
+                    message,
+                };
+                self.0.send(connection, &ToGuest::Notice(notice));
+            }
+            Some(Decided::Hosted) | None => {}
+        }
+    }
+
+    fn unregister(&self, connection: u64, plugin: String) {
+        let shared = Arc::clone(&self.0);
+        _ = self.0.core.command(move |driver, timers| {
+            let owned = lock(&shared.guests).remove(connection, &plugin);
+            if owned {
+                driver.drop_guest(&plugin, timers).unwrap_or_default()
+            } else {
+                Vec::new()
+            }
+        });
+    }
+
+    fn grants(&self, connection: u64, grants: Grants) {
+        let shared = Arc::clone(&self.0);
+        _ = self.0.core.command(move |driver, timers| {
+            let owned = lock(&shared.guests).connection(&grants.plugin) == Some(connection);
+            let manifest = driver.manager().manifest(&grants.plugin).filter(|_| owned);
+            let held = manifest.map(|manifest| granted(manifest, &grants.granted));
+            held.map(|held| {
+                driver
+                    .grant(&grants.plugin, held, timers)
+                    .unwrap_or_default()
+            })
+            .unwrap_or_default()
+        });
+    }
+
+    fn disconnected(&self, connection: u64) {
+        let shared = Arc::clone(&self.0);
+        _ = self.0.core.command(move |driver, timers| {
+            let gone = lock(&shared.guests).disconnected(connection);
+            gone.iter()
+                .flat_map(|plugin| driver.drop_guest(plugin, timers).unwrap_or_default())
+                .collect()
+        });
+    }
+}
+
+impl Shared {
+    /// The host's answer to `register` (spec §15.8): `admit`'s, then the guest's plugin runs.
+    fn admit(
+        self: &Arc<Self>,
+        driver: &mut notcho_core::driver::Driver,
+        timers: &dyn notcho_core::scheduler::Scheduler,
+        connection: u64,
+        register: Register,
+    ) -> (Vec<notcho_core::host::HostCall>, Decided) {
+        let refused = |message: &Message| (Vec::new(), Decided::Refused(l10n::render(message)));
+        let (Ok(package), Ok(runtime)) = (register.package(), register.runtime()) else {
+            let reason = Message::new("handoff-invalid");
+            return refused(
+                &Message::new("handoff-refused")
+                    .arg("app", register.app.name)
+                    .arg("reason", reason),
+            );
+        };
+        let guest = App::new(runtime, &register.app.bundle_id);
+        let trust = SignedPackages {
+            revoked: driver.manager().registry().revoked(),
+            marketplaces: Vec::new(),
+        };
+        let developer = driver.settings().developer_connection;
+        let mut guests = lock(&self.guests);
+        let manager = driver.manager();
+        let here = |id: &str| manager.registry().get(id).is_some() || manager.is_side_loaded(id);
+        let taken = |id: &str| {
+            here(id)
+                .then(|| self.name.clone())
+                .or_else(|| guests.source(connection, id))
+        };
+        let manifest = match admit(&self.me, &guest, &package, &trust, developer, &taken) {
+            Admission::Host(manifest) => manifest,
+            Admission::Yield => return (Vec::new(), Decided::Yield),
+            Admission::Refuse(message) => return refused(&message),
+        };
+        let plugin = manifest.id().to_owned();
+        guests.add(connection, &plugin, &register.app.name);
+        drop(guests);
+        let entries = register.storage.into_iter().collect();
+        // Weak: the core keeps the store, and the handoff keeps the core.
+        let shared = Arc::downgrade(self);
+        let (writer, to) = (plugin.clone(), connection);
+        let sink = move |entries: &notcho_core::kv::Entries| {
+            let entries = entries.clone().into_iter().collect();
+            let write = StorageWrite {
+                plugin: writer.clone(),
+                entries,
+            };
+            _ = shared
+                .upgrade()
+                .map(|shared| shared.send(to, &ToGuest::Storage(write)));
+        };
+        let store = Arc::new(GuestStore::new(entries, Box::new(sink)));
+        let guest = GuestPlugin {
+            package,
+            granted: register.grants,
+            store,
+            app: register.app.name,
+        };
+        let calls = driver.host_guest(guest, timers);
+        (calls.unwrap_or_default(), Decided::Hosted)
+    }
+}

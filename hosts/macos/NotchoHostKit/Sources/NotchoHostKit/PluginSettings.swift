@@ -12,13 +12,19 @@ public struct InstalledPlugin: Sendable, Equatable, Identifiable, Decodable {
     public let granted: [String]
     /// Why crashes or code that couldn't start disabled it.
     public let error: String?
+    /// The guest app it runs from (spec §15.8); `nil` for one installed here.
+    public let from: String?
 
     public init(
-        id: String, name: String, version: String, enabled: Bool, requested: [String], granted: [String], error: String?
+        id: String, name: String, version: String, enabled: Bool, requested: [String], granted: [String], error: String?,
+        from: String? = nil
     ) {
         (self.id, self.name, self.version, self.enabled) = (id, name, version, enabled)
-        (self.requested, self.granted, self.error) = (requested, granted, error)
+        (self.requested, self.granted, self.error, self.from) = (requested, granted, error, from)
     }
+
+    /// Shown under a guest app's plugin in Settings: where it comes from.
+    public var source: String? { from.map { String(localized: "from \($0)", bundle: .module) } }
 
     /// The core's JSON array, highest priority first; `nil` when it doesn't parse.
     public static func list(json: String) -> [InstalledPlugin]? {
@@ -49,7 +55,7 @@ public final class PluginsSettingsModel {
 
     /// The menu bar item's toggles.
     public var menuPlugins: [MenuPlugin]? {
-        plugins?.map { MenuPlugin(id: $0.id, name: $0.name, enabled: $0.enabled) }
+        plugins?.map { MenuPlugin(id: $0.id, name: $0.name, enabled: $0.enabled, from: $0.from) }
     }
 
     /// Re-enable after an error is enabling too.

@@ -86,6 +86,18 @@ private func plugins(_ count: Int) -> [MenuPlugin] {
         ])
 }
 
+/// Hosting, a standalone app lists the other apps' plugins as toggles (spec §15.8), not its own.
+@Test func aHostingStandaloneAppsMenuTogglesTheGuestsPlugins() {
+    let weather = AppMode.single(name: "Weather", plugin: "w.notchoplugin", development: false)
+    let own = MenuPlugin(id: "dev.weather", name: "Weather", enabled: true)
+    let guest = MenuPlugin(id: "dev.timer", name: "Timer", enabled: false, from: "Pomodoro")
+    #expect(
+        AppMenu.items(plugins: [own, guest], developerMode: false, mode: weather) == [
+            .plugin(guest), .separator, .settings, .about(app: "Weather"), .separator, .quit(app: "Weather"),
+        ])
+    #expect(AppMenuItem.plugin(guest).command == .enable(plugin: "dev.timer"))
+}
+
 @Test func aStandaloneDevelopmentBuildKeepsDeveloperMode() {
     let weather = AppMode.single(name: "Weather", plugin: "w.notchoplugin", development: true)
     #expect(

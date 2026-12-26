@@ -113,6 +113,11 @@ pub struct Register {
 }
 
 impl Register {
+    /// `package` as `package` carries it.
+    pub fn encode(package: &[u8]) -> String {
+        STANDARD.encode(package)
+    }
+
     /// The package's bytes.
     pub fn package(&self) -> Result<Vec<u8>, String> {
         STANDARD

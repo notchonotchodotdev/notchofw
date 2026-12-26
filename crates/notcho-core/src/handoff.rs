@@ -357,6 +357,19 @@ impl HandoffFolder {
         Self { dir }
     }
 
+    /// The folder in the user's real home `home` (the host reads it with `getpwuid`: the App
+    /// Sandbox gives an app its container as `HOME`).
+    #[must_use]
+    pub fn in_home(home: &std::path::Path) -> Self {
+        Self::new(home.join("Library/Application Support/dev.notchonotcho.handoff"))
+    }
+
+    /// Where `host.lock` and `host.json` live.
+    #[must_use]
+    pub fn dir(&self) -> &std::path::Path {
+        &self.dir
+    }
+
     /// Tries for `host.lock` without waiting, making the folder when it is missing: `None` while
     /// another app holds it.
     pub fn try_lock(&self) -> io::Result<Option<HostLock>> {

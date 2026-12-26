@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
-use notcho_core::handoff::{App, HandoffFolder, HostLock, Step, elect};
+use notcho_core::handoff::{App, HandoffFolder, HostLock, Step, elect, token};
 use notcho_core::l10n;
 use notcho_protocol::handoff::{
     Grants, HandoffHello, HostRecord, MAX_REGISTER_BYTES, Register, StorageWrite, Unregister, Yield,
@@ -46,6 +46,13 @@ pub const RETRY: Duration = Duration::from_millis(250);
 /// How long a connection closed for an oversized message is read and dropped for, so the peer
 /// gets the close frame rather than a reset.
 const DRAIN: Duration = Duration::from_secs(1);
+
+/// A fresh channel token: 32 bytes from the OS's secure random source (`host.json`'s `token`).
+pub fn new_token() -> io::Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes).map_err(io::Error::other)?;
+    Ok(token(bytes))
+}
 
 /// What the host's server hands the app: what each guest connection sends once its `hello` had
 /// the token. Called on the connection's thread.

@@ -69,7 +69,8 @@ targets:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.notchonotcho.notcho
         # The App Sandbox and only the entitlements spec §13.5 lists: fetch, the developer
-        # connection's listener on 127.0.0.1, and packages the user opens or drops.
+        # connection's listener on 127.0.0.1, packages the user opens or drops, and the hosting
+        # handoff's shared folder.
         CODE_SIGN_ENTITLEMENTS: NotchoHost/notcho.entitlements
         MARKETING_VERSION: "1.0.0"
         CURRENT_PROJECT_VERSION: "1"

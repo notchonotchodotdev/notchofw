@@ -16,9 +16,10 @@ use notcho_core::installer::{DirPluginFiles, PluginFiles};
 use notcho_core::kv::{FileKvStore, KvStore};
 use notcho_core::package::Package;
 use notcho_ffi::{
-    Clipboard, Core, CoreConfig, CoreError, DeveloperEvents, DeveloperListener, LogLevel, LogPort,
-    Notice, Notifier, PermissionPrompt, PermissionPrompter, PluginsObserver, Presenter,
-    SettingsObserver, Severity, UrlOpener, versions,
+    Clipboard, Core, CoreConfig, CoreError, DeveloperEvents, DeveloperListener, Handoff,
+    HandoffApp, HandoffEvents, LogLevel, LogPort, Notice, Notifier, PermissionPrompt,
+    PermissionPrompter, PluginsObserver, Presenter, SettingsObserver, Severity, UrlOpener,
+    versions,
 };
 use serde_json::{Value as Json, json};
 use tempfile::TempDir;
@@ -167,6 +168,7 @@ fn config(data: &Path) -> CoreConfig {
         host_version: "1.0.0".to_owned(),
         display: DISPLAY.to_owned(),
         languages: vec!["en-CA".to_owned()],
+        held: false,
     }
 }
 
@@ -1686,4 +1688,423 @@ fn a_developer_connection_that_cannot_write_its_file_fails_to_start() {
     let inside = blocker.join("inside").to_string_lossy().into_owned();
     let started = DeveloperListener::start(inside, core, events);
     assert!(matches!(started.err(), Some(CoreError::Developer { .. })));
+}
+
+// ---- The hosting handoff (T-2304, spec §15.8) ------------------------------------------------
+
+impl HandoffEvents for Fake {
+    fn hosting(&self, hosting: bool) {
+        self.record(format!("hosting {hosting}"));
+    }
+
+    fn notice(&self, notice: Notice) {
+        self.record(format!("handoff notice {}", notice.message));
+    }
+}
+
+const GUEST: &str = "com.example.guest";
+
+/// A guest's plugin: it stores a count as it loads, and says so.
+fn guest_manifest(engines: &str) -> Json {
+    json!({
+        "schemaVersion": 1, "id": GUEST, "name": "Pomodoro", "version": "1.0.0",
+        "category": "widget", "presentation": "on-demand",
+        "engines": { "notcho": engines }, "permissions": ["storage"],
+        "build": { "sdk": "1.0.0", "abi": 1 }
+    })
+}
+
+const GUEST_BUNDLE: &str = r#"export default { async onLoad(host) { await host.call("storage.set", { key: "count", value: 3 }); console.log("guest ran"); } };"#;
+
+fn zipped(manifest: &Json, bundle: &str) -> Vec<u8> {
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, data) in [
+        ("notcho.json", manifest.to_string()),
+        ("index.js", bundle.to_owned()),
+    ] {
+        writer
+            .start_file(name, SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(data.as_bytes()).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+/// A standalone app's data: its plugin installed and enabled with nothing granted, and its
+/// bundled package; the package's path.
+fn standalone(data: &Path, engines: &str) -> String {
+    let manifest = guest_manifest(engines);
+    let package = Package {
+        manifest: manifest.to_string(),
+        code: GUEST_BUNDLE.to_owned(),
+        source_map: None,
+        assets: BTreeMap::new(),
+    };
+    DirPluginFiles::new(data.join("plugins"))
+        .replace(GUEST, &package)
+        .unwrap();
+    FileKvStore::new(data.join("registry.json"))
+        .flush(&BTreeMap::from([(
+            GUEST.to_owned(),
+            json!({ "enabled": true, "granted": ["storage"] }),
+        )]))
+        .unwrap();
+    let path = data.join("Pomodoro.notchoplugin");
+    std::fs::write(&path, zipped(&manifest, GUEST_BUNDLE)).unwrap();
+    path.to_string_lossy().into_owned()
+}
+
+/// An app's core in `data` (held when it is a standalone app) at runtime `version`.
+fn app_core(data: &Path, version: &str, held: bool) -> (Arc<Core>, Arc<Fake>) {
+    let host = Arc::new(Fake::default());
+    let config = CoreConfig {
+        host_version: version.to_owned(),
+        held,
+        ..config(data)
+    };
+    (start(config, &host).unwrap(), host)
+}
+
+fn handoff(
+    core: &Arc<Core>,
+    home: &Path,
+    name: &str,
+    package: Option<String>,
+    events: &Arc<Fake>,
+) -> Arc<Handoff> {
+    let app = HandoffApp {
+        name: name.to_owned(),
+        bundle_id: format!("dev.example.{name}"),
+        home: home.to_string_lossy().into_owned(),
+        package,
+    };
+    Handoff::start(core.clone(), app, events.clone()).unwrap()
+}
+
+/// notcho.app-like (no package of its own) hosting in `home`, in Developer Mode when `developer`.
+fn host_app(dir: &Path, home: &Path, developer: bool) -> (Arc<Core>, Arc<Fake>, Arc<Handoff>) {
+    let (core, host) = app_core(&dir.join("host"), "1.0.0", false);
+    developer_mode(&core, &host, developer);
+    let handoff = handoff(&core, home, "Host", None, &host);
+    host.wait_for("it hosts", |c| c == "hosting true");
+    (core, host, handoff)
+}
+
+/// Developer Mode is off at every start (spec §13.4): the user turns it on.
+fn developer_mode(core: &Core, host: &Fake, on: bool) {
+    core.set_setting("developerConnection".to_owned(), on.to_string())
+        .unwrap();
+    host.wait_for("Developer Mode", |_| {
+        reported_settings(host)
+            .last()
+            .is_some_and(|s| s["developerConnection"] == json!(on))
+    });
+}
+
+fn guest_listed(host: &Fake) -> Option<Json> {
+    let last = reported_plugins(host).pop()?;
+    last.as_array()?
+        .iter()
+        .find(|p| p["id"] == json!(GUEST))
+        .cloned()
+}
+
+#[test]
+fn a_standalone_app_alone_hosts_its_plugin_held_until_then() {
+    let dir = TempDir::new().unwrap();
+    let data = dir.path().join("app");
+    let package = standalone(&data, "^1.0.0");
+    let (core, host) = app_core(&data, "1.0.0", true);
+    synced(&core, &host, 60);
+    assert!(
+        !host.calls().iter().any(|c| c.contains("guest ran")),
+        "held"
+    );
+    let _handoff = handoff(&core, dir.path(), "Pomodoro", Some(package), &host);
+    host.wait_for("it hosts", |c| c == "hosting true");
+    host.wait_for("its plugin runs", |c| c.contains("guest ran"));
+    let folder = dir
+        .path()
+        .join("Library/Application Support/dev.notchonotcho.handoff");
+    let record: Json =
+        serde_json::from_str(&std::fs::read_to_string(folder.join("host.json")).unwrap()).unwrap();
+    assert_eq!(record["bundleId"], "dev.example.Pomodoro");
+    assert_eq!(record["pid"], std::process::id());
+    assert_eq!(record["runtime"], "1.0.0");
+}
+
+#[test]
+fn a_guest_hands_its_plugin_over_gets_its_storage_back_and_takes_over_when_the_host_quits() {
+    let dir = TempDir::new().unwrap();
+    let (_host_core, host, host_handoff) = host_app(dir.path(), dir.path(), true);
+    let data = dir.path().join("guest");
+    let package = standalone(&data, "^1.0.0");
+    let (guest_core, guest) = app_core(&data, "1.0.0", true);
+    let guest_handoff = handoff(&guest_core, dir.path(), "Pomodoro", Some(package), &guest);
+    host.wait_for("the guest's plugin runs here", |c| c.contains("guest ran"));
+    let listed = guest_listed(&host).unwrap();
+    assert_eq!(listed["from"], "Pomodoro");
+    assert_eq!(listed["granted"], json!(["storage"]));
+    // The host's committed write lands in the guest's own container.
+    let stored = data.join("plugins").join(GUEST).join("storage.json");
+    wait_for_file(&stored, |text| text.contains("\"count\""));
+    // The user takes storage back in the guest: the host holds that too.
+    guest_core.grant(GUEST.to_owned(), Vec::new()).unwrap();
+    host.wait_for("the new grants", |_| {
+        guest_listed(&host).is_some_and(|p| p["granted"] == json!([]))
+    });
+    guest_core
+        .grant(GUEST.to_owned(), vec!["storage".to_owned()])
+        .unwrap();
+    assert!(
+        !guest.calls().iter().any(|c| c.contains("guest ran")),
+        "the guest runs nothing itself"
+    );
+    // The host quits: the guest takes over and runs its plugin itself.
+    host_handoff.stop();
+    guest.wait_for("it hosts", |c| c == "hosting true");
+    guest.wait_for("its plugin runs", |c| c.contains("guest ran"));
+    drop(guest_handoff);
+}
+
+#[test]
+fn a_guest_that_quits_takes_its_plugin_back() {
+    let dir = TempDir::new().unwrap();
+    let (_host_core, host, _host_handoff) = host_app(dir.path(), dir.path(), true);
+    let data = dir.path().join("guest");
+    let package = standalone(&data, "^1.0.0");
+    let (guest_core, _guest) = app_core(&data, "1.0.0", true);
+    let guest_handoff = handoff(&guest_core, dir.path(), "Pomodoro", Some(package), &host);
+    host.wait_for("the guest's plugin runs here", |c| c.contains("guest ran"));
+    // Dropping the handoff, as the app quits, hands it back.
+    drop(guest_handoff);
+    host.wait_for("it is gone", |_| {
+        reported_plugins(&host)
+            .last()
+            .is_some_and(|p| p == &json!([]))
+    });
+}
+
+#[test]
+fn an_unsigned_plugin_outside_developer_mode_is_refused_and_the_guest_says_why() {
+    let dir = TempDir::new().unwrap();
+    let (_host_core, host, _host_handoff) = host_app(dir.path(), dir.path(), false);
+    let data = dir.path().join("guest");
+    let package = standalone(&data, "^1.0.0");
+    let (guest_core, guest) = app_core(&data, "1.0.0", true);
+    let _guest_handoff = handoff(&guest_core, dir.path(), "Pomodoro", Some(package), &guest);
+    let notice = guest.wait_for("the refusal", |c| c.starts_with("handoff notice "));
+    assert!(notice.contains("isn't signed"), "{notice}");
+    assert!(guest_listed(&host).is_none());
+}
+
+#[test]
+fn a_guest_whose_plugin_needs_a_newer_notcho_makes_the_host_yield() {
+    let dir = TempDir::new().unwrap();
+    let (host_core, host, _host_handoff) = host_app(dir.path(), dir.path(), true);
+    let data = dir.path().join("guest");
+    let package = standalone(&data, "^1.1.0");
+    let (guest_core, guest) = app_core(&data, "1.1.0", true);
+    let _guest_handoff = handoff(&guest_core, dir.path(), "Pomodoro", Some(package), &guest);
+    host.wait_for("it yields", |c| c == "hosting false");
+    guest.wait_for("the guest hosts", |c| c == "hosting true");
+    guest.wait_for("its plugin runs", |c| c.contains("guest ran"));
+    // The old host elects again after its grace, and finds the new host.
+    synced(&host_core, &host, 61);
+}
+
+#[test]
+fn a_standalone_host_that_yields_holds_its_own_plugin_again() {
+    let dir = TempDir::new().unwrap();
+    let first = dir.path().join("first");
+    let package = standalone(&first, "^1.0.0");
+    let (first_core, first_host) = app_core(&first, "1.0.0", true);
+    developer_mode(&first_core, &first_host, true);
+    let _first_handoff = handoff(&first_core, dir.path(), "Old", Some(package), &first_host);
+    first_host.wait_for("its plugin runs", |c| c.contains("guest ran"));
+    let second = dir.path().join("second");
+    let mut manifest = guest_manifest("^1.1.0");
+    manifest["id"] = "com.example.newer".into();
+    let path = second.join("Newer.notchoplugin");
+    std::fs::create_dir_all(&second).unwrap();
+    std::fs::write(&path, zipped(&manifest, GUEST_BUNDLE)).unwrap();
+    let package = Package {
+        manifest: manifest.to_string(),
+        code: GUEST_BUNDLE.to_owned(),
+        source_map: None,
+        assets: BTreeMap::new(),
+    };
+    DirPluginFiles::new(second.join("plugins"))
+        .replace("com.example.newer", &package)
+        .unwrap();
+    FileKvStore::new(second.join("registry.json"))
+        .flush(&BTreeMap::from([(
+            "com.example.newer".to_owned(),
+            json!({ "enabled": true, "granted": ["storage"] }),
+        )]))
+        .unwrap();
+    let (second_core, second_host) = app_core(&second, "1.1.0", true);
+    developer_mode(&second_core, &second_host, true);
+    let _second_handoff = handoff(
+        &second_core,
+        dir.path(),
+        "Newer",
+        Some(path.to_string_lossy().into_owned()),
+        &second_host,
+    );
+    first_host.wait_for("it yields", |c| c == "hosting false");
+    second_host.wait_for("the newer app hosts", |c| c == "hosting true");
+    // The old host's own plugin now runs in the new host, from the old app.
+    second_host.wait_for("the old app's plugin", |_| {
+        guest_listed(&second_host).is_some_and(|p| p["from"] == json!("Old"))
+    });
+}
+
+/// A raw guest connection to the host whose `host.json` is in `home`, past its `hello`.
+fn raw_guest(home: &Path) -> DevSocket {
+    let folder = home.join("Library/Application Support/dev.notchonotcho.handoff");
+    let record: Json =
+        serde_json::from_str(&std::fs::read_to_string(folder.join("host.json")).unwrap()).unwrap();
+    let (mut socket, _) =
+        tungstenite::connect(format!("ws://127.0.0.1:{}/handoff", record["port"])).unwrap();
+    let hello = json!({ "v": 1, "type": "hello", "payload": { "versions": [1], "token": record["token"] } });
+    socket
+        .send(tungstenite::Message::text(hello.to_string()))
+        .unwrap();
+    assert_eq!(answered(&mut socket)["type"], "hello");
+    socket
+}
+
+fn raw_register(socket: &mut DevSocket, id: &str, package: Option<String>) {
+    let mut manifest = guest_manifest("^1.0.0");
+    manifest["id"] = id.into();
+    let package = package.unwrap_or_else(|| {
+        notcho_protocol::handoff::Register::encode(&zipped(&manifest, GUEST_BUNDLE))
+    });
+    let payload = json!({
+        "package": package, "grants": ["storage"], "storage": {},
+        "app": { "name": "Raw", "bundleId": "dev.example.raw" }, "runtime": "1.0.0", "abi": 1
+    });
+    let register = json!({ "v": 1, "type": "handoff.register", "payload": payload });
+    socket
+        .send(tungstenite::Message::text(register.to_string()))
+        .unwrap();
+}
+
+fn notice_of(socket: &mut DevSocket) -> String {
+    loop {
+        let message = answered(socket);
+        if message["type"] == "handoff.notice" {
+            return message["payload"]["message"].as_str().unwrap().to_owned();
+        }
+    }
+}
+
+#[test]
+fn the_host_refuses_a_bad_register_and_a_plugin_another_source_runs() {
+    let dir = TempDir::new().unwrap();
+    install_hello(&dir.path().join("host"));
+    let (_core, host, _handoff) = host_app(dir.path(), dir.path(), true);
+    let mut socket = raw_guest(dir.path());
+    raw_register(&mut socket, GUEST, Some("not base64!".into()));
+    assert!(notice_of(&mut socket).contains("its handoff.register message is invalid"));
+    raw_register(&mut socket, PLUGIN, None);
+    let taken = notice_of(&mut socket);
+    assert!(
+        taken.contains("already runs here from") && taken.contains("Host"),
+        "{taken}"
+    );
+    // A plugin its connection takes back goes while the connection stays.
+    raw_register(&mut socket, "com.example.second", None);
+    host.wait_for("the second runs here", |_| {
+        reported_plugins(&host)
+            .last()
+            .is_some_and(|p| p.to_string().contains("com.example.second"))
+    });
+    let unregister = json!({ "v": 1, "type": "handoff.unregister", "payload": { "plugin": "com.example.second" } });
+    socket
+        .send(tungstenite::Message::text(unregister.to_string()))
+        .unwrap();
+    host.wait_for("the second is gone", |_| {
+        reported_plugins(&host)
+            .last()
+            .is_some_and(|p| !p.to_string().contains("com.example.second"))
+    });
+    raw_register(&mut socket, GUEST, None);
+    host.wait_for("the guest's plugin runs here", |c| c.contains("guest ran"));
+    let mut other = raw_guest(dir.path());
+    raw_register(&mut other, GUEST, None);
+    assert!(notice_of(&mut other).contains("from \u{2068}Raw\u{2069}"));
+    // Grants for a plugin another connection registered change nothing.
+    let grants =
+        json!({ "v": 1, "type": "handoff.grants", "payload": { "plugin": GUEST, "granted": [] } });
+    other
+        .send(tungstenite::Message::text(grants.to_string()))
+        .unwrap();
+    let unregister =
+        json!({ "v": 1, "type": "handoff.unregister", "payload": { "plugin": GUEST } });
+    other
+        .send(tungstenite::Message::text(unregister.to_string()))
+        .unwrap();
+    synced(&_core, &host, 62);
+    assert_eq!(guest_listed(&host).unwrap()["granted"], json!(["storage"]));
+    // The guest's own grants apply, held to what it declares.
+    let grants = json!({ "v": 1, "type": "handoff.grants", "payload": { "plugin": GUEST, "granted": ["storage", "clipboard.read"] } });
+    socket
+        .send(tungstenite::Message::text(grants.to_string()))
+        .unwrap();
+    // Its connection drops without an unregister: its plugin goes all the same.
+    drop(socket);
+    host.wait_for("it is gone", |_| {
+        guest_listed(&host).is_none() && !reported_plugins(&host).is_empty()
+    });
+}
+
+#[test]
+fn a_handoff_of_a_package_that_cannot_be_read_or_a_runtime_that_isnt_semver_is_refused() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    let app = |package: Option<String>| HandoffApp {
+        name: "Pomodoro".to_owned(),
+        bundle_id: "dev.example.pomodoro".to_owned(),
+        home: dir.path().to_string_lossy().into_owned(),
+        package,
+    };
+    let missing = dir
+        .path()
+        .join("missing.notchoplugin")
+        .to_string_lossy()
+        .into_owned();
+    assert!(Handoff::start(core.clone(), app(Some(missing)), host.clone()).is_err());
+    let not_zip = dir.path().join("bad.notchoplugin");
+    std::fs::write(&not_zip, b"not a zip").unwrap();
+    let not_zip = not_zip.to_string_lossy().into_owned();
+    assert!(Handoff::start(core.clone(), app(Some(not_zip)), host.clone()).is_err());
+    let bad_manifest = dir.path().join("manifest.notchoplugin");
+    std::fs::write(&bad_manifest, zipped(&json!({ "id": "x" }), "")).unwrap();
+    let bad_manifest = bad_manifest.to_string_lossy().into_owned();
+    assert!(Handoff::start(core, app(Some(bad_manifest)), host.clone()).is_err());
+    let (odd, odd_host) = app_core(&dir.path().join("odd"), "one", false);
+    assert!(matches!(
+        Handoff::start(odd, app(None), odd_host),
+        Err(CoreError::InvalidConfig { .. })
+    ));
+}
+
+#[test]
+fn a_host_whose_record_cannot_be_written_hosts_its_own_plugins_and_says_why() {
+    let dir = TempDir::new().unwrap();
+    let folder = dir
+        .path()
+        .join("Library/Application Support/dev.notchonotcho.handoff");
+    // `host.json` can't be replaced by a file.
+    std::fs::create_dir_all(folder.join("host.json")).unwrap();
+    let (core, host) = app_core(&dir.path().join("host"), "1.0.0", false);
+    let _handoff = handoff(&core, dir.path(), "Host", None, &host);
+    let notice = host.wait_for("why", |c| c.starts_with("handoff notice "));
+    assert!(
+        notice.contains("the handoff channel didn't start"),
+        "{notice}"
+    );
+    host.wait_for("it hosts all the same", |c| c == "hosting true");
 }

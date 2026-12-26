@@ -238,6 +238,26 @@ private func mainQueueDrained() async {
     #expect(system.onMain)
 }
 
+@MainActor
+@Test func theHandoffSaysWhetherTheAppHostsAndPostsTheHostsNotices() async throws {
+    let system = FakeSystem()
+    let heard = Heard()
+    let handoff = HandoffPort(center: system) { heard.values.append($0) }
+    await fromTheCore {
+        handoff.hosting(hosting: true)
+        handoff.notice(notice: Notice(severity: .warning, plugin: nil, message: "refused"))
+        handoff.hosting(hosting: false)
+    }
+    try await eventually { heard.values.count == 2 && system.posted.count == 1 }
+    #expect(heard.values == [true, false])
+    #expect(system.posted == [NoticeText(level: .warning, plugin: nil, message: "refused")])
+}
+
+@MainActor
+private final class Heard {
+    var values: [Bool] = []
+}
+
 private let update = PermissionPrompt(
     id: 9, plugin: "com.example.weather", name: "Weather", author: "Ada", version: "2.0.0", permissions: ["storage", "network"],
     replaces: Replaces(version: "3.0.0", downgrade: true), preselected: ["network"],

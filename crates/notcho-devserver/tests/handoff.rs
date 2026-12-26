@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
 use notcho_core::handoff::{App, HandoffFolder, HostLock};
-use notcho_devserver::handoff::{Client, FRAME_LIMIT, Guest, Host, Server, ToGuest};
+use notcho_devserver::handoff::{Client, FRAME_LIMIT, Guest, Host, Server, ToGuest, new_token};
 use notcho_protocol::handoff::{
     Grants, GuestApp, HostRecord, MAX_REGISTER_BYTES, Register, Runtime, StorageWrite,
 };
@@ -558,4 +558,11 @@ fn a_host_of_another_major_version_is_told_once_and_a_stopped_client_never_hosts
     client.stop();
     drop(lock);
     none(&calls);
+}
+
+#[test]
+fn tokens_are_fresh_and_valid_for_host_json() {
+    let (a, b) = (new_token().unwrap(), new_token().unwrap());
+    assert!(notcho_protocol::handoff::is_token(&a), "{a}");
+    assert_ne!(a, b);
 }
