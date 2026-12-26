@@ -7,12 +7,25 @@
 # may touch the real keychain. The hosts' entry points and native shells (`main.rs`, `shell.rs`): raw system
 # calls, only run by their smoke tests (coverage-allowlist.md). The Linux app's single instance
 # (`instance.rs`): raw D-Bus calls needing a second running app, decisions in the library's `relaunch`.
+# The hosts' other platform files (coverage-allowlist.md's rows: the Linux ports, events, renderer,
+# Settings window and tray; the Windows ports, dialogs, Direct2D renderer and formatter): raw toolkit
+# or system calls with their decisions in notcho-hostkit or the crate's library; the Windows ones
+# aren't compiled on Linux, and the Linux ones need a desktop session the nightly run doesn't have.
 exclude_globs = [
   "crates/*/src/**/windows.rs",
   "crates/notcho-cli/src/os.rs",
   "hosts/*/src/main.rs",
   "hosts/*/src/shell.rs",
+  "hosts/linux/src/events.rs",
   "hosts/linux/src/instance.rs",
+  "hosts/linux/src/ports.rs",
+  "hosts/linux/src/render.rs",
+  "hosts/linux/src/settings_window.rs",
+  "hosts/linux/src/status_item.rs",
+  "hosts/windows/src/dialogs.rs",
+  "hosts/windows/src/direct2d.rs",
+  "hosts/windows/src/format.rs",
+  "hosts/windows/src/ports.rs",
 ]
 
 # `timeBeginPeriod` and `timeEndPeriod`, called only on Windows: elsewhere both bodies are empty, so
