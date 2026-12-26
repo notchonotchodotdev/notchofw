@@ -15,7 +15,9 @@ use notcho_core::installer::{
 use notcho_core::kv::{Entries, KvError, KvStore, MemoryKvStore};
 use notcho_core::lifecycle::{BACKOFF, Effect, Lifecycle, PluginEvent, UNLOAD_TIMEOUT};
 use notcho_core::log::{CapturingLogger, Level};
-use notcho_core::manager::{HostContext, InstalledPlugin, Manager, ManagerError, SideLoadError};
+use notcho_core::manager::{
+    Guest, HostContext, InstalledPlugin, Manager, ManagerError, SideLoadError,
+};
 use notcho_core::network::{InlineDecoder, MemoryHttpClient};
 use notcho_core::package::{Package, PackageError};
 use notcho_core::permissions::Permissions;
@@ -2126,6 +2128,7 @@ fn the_installed_plugins_say_what_settings_shows() {
                 requested: vec![Storage, ClipboardRead],
                 granted: vec![Storage],
                 error: None,
+                from: None,
             },
             InstalledPlugin {
                 id: OTHER.to_owned(),
@@ -2135,6 +2138,7 @@ fn the_installed_plugins_say_what_settings_shows() {
                 requested: vec![],
                 granted: vec![],
                 error: None,
+                from: None,
             },
         ]
     );
@@ -2335,4 +2339,202 @@ mod signed {
             })
         );
     }
+}
+
+// A guest app's plugin (T-2304, spec §15.8): run from the package the guest sent, with the store
+// and grants it sent, never installed; listed `from` its app.
+
+const GUEST: &str = "com.example.guest";
+
+fn guest(version: &str, store: &Arc<MemoryKvStore>) -> Guest {
+    let mut manifest = manifest(GUEST, version, &["storage", "notch.alert"]);
+    manifest["name"] = "Pomodoro".into();
+    Guest {
+        package: zip(&manifest),
+        granted: vec![Storage],
+        store: store.clone(),
+        app: "Pomodoro".to_owned(),
+    }
+}
+
+impl Rig {
+    fn host_guest(&mut self, guest: Guest) -> Result<Vec<Effect>, SideLoadError> {
+        let mut effects = self
+            .manager
+            .host_guest(guest, &mut self.permissions, &*self.timers)?;
+        effects.extend(self.pump());
+        Ok(effects)
+    }
+
+    fn drop_guest(&mut self, id: &str) -> Result<Vec<Effect>, SideLoadError> {
+        let mut effects = self
+            .manager
+            .drop_guest(id, &mut self.permissions, &*self.timers)?;
+        effects.extend(self.pump());
+        Ok(effects)
+    }
+}
+
+#[test]
+fn a_guest_plugin_runs_from_its_package_with_the_store_and_grants_its_app_sent() {
+    let mut rig = rig(&[], []);
+    let store = Arc::new(MemoryKvStore::default());
+    let mut entries = Entries::new();
+    entries.insert("count".into(), json!(2));
+    store.flush(&entries).unwrap();
+    let effects = rig.host_guest(guest("1.0.0", &store)).unwrap();
+    assert_eq!(effects, [loaded(GUEST), ready(GUEST)]);
+    let [load] = rig.loads().try_into().unwrap();
+    assert_eq!(load.bundle, bundle("1.0.0"));
+    let info = &rig.on_loads()[0];
+    assert_eq!(
+        info.storage.as_ref().unwrap().values["count"],
+        json!(2),
+        "its app's store"
+    );
+    assert_eq!(
+        rig.permissions.granted(GUEST),
+        [Storage],
+        "the grants its app sent"
+    );
+    assert!(!rig.installed(GUEST), "nothing is written");
+    assert_eq!(rig.entry(GUEST), None, "nor registered");
+    assert!(rig.manager.is_guest(GUEST));
+    assert!(!rig.manager.is_guest(ID));
+    assert_eq!(rig.manager.guests(), [GUEST]);
+}
+
+#[test]
+fn a_guest_plugin_is_listed_from_its_app_and_its_toggle_stops_and_starts_it() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    rig.launch();
+    let store = Arc::new(MemoryKvStore::default());
+    rig.host_guest(guest("1.0.0", &store)).unwrap();
+    let listed = rig.manager.plugins(&[GUEST.to_owned()]);
+    assert_eq!(
+        listed[0],
+        InstalledPlugin {
+            id: GUEST.to_owned(),
+            name: "Pomodoro".to_owned(),
+            version: "1.0.0".to_owned(),
+            enabled: true,
+            requested: vec![Storage, NotchAlert],
+            granted: vec![Storage],
+            error: None,
+            from: Some("Pomodoro".to_owned()),
+        },
+        "first, as the user ordered it"
+    );
+    assert_eq!(listed[1].id, ID);
+    assert_eq!(
+        rig.manager.plugins(&[])[1].id,
+        GUEST,
+        "after the installed ones otherwise"
+    );
+    rig.disable(GUEST).unwrap();
+    assert!(!rig.running(GUEST));
+    assert!(!rig.manager.plugins(&[])[1].enabled);
+    assert_eq!(rig.entry(GUEST), None, "the toggle isn't registered");
+    rig.enable(GUEST).unwrap();
+    assert!(rig.running(GUEST));
+    assert!(rig.manager.plugins(&[])[1].enabled); // Its app changed the grants (`handoff.grants`): held in memory, listed.
+    rig.manager
+        .grant(GUEST, vec![NotchAlert], &mut rig.permissions)
+        .unwrap();
+    assert_eq!(rig.manager.plugins(&[])[1].granted, [NotchAlert]);
+    assert_eq!(rig.permissions.granted(GUEST), [NotchAlert]);
+}
+
+#[test]
+fn a_guest_plugin_registered_again_is_an_update_and_a_disabled_one_stays_stopped() {
+    let mut rig = rig(&[], []);
+    let store = Arc::new(MemoryKvStore::default());
+    rig.host_guest(guest("1.0.0", &store)).unwrap();
+    let effects = rig.host_guest(guest("1.1.0", &store)).unwrap();
+    assert_eq!(effects.first(), Some(&stopped(GUEST)), "{effects:?}");
+    assert_eq!(rig.loaded(), [bundle("1.0.0"), bundle("1.1.0")]);
+    assert_eq!(rig.manager.plugins(&[])[0].version, "1.1.0");
+    rig.disable(GUEST).unwrap();
+    rig.host_guest(guest("1.2.0", &store)).unwrap();
+    assert!(!rig.running(GUEST), "disabled by the user here");
+    assert_eq!(rig.manager.plugins(&[])[0].version, "1.2.0");
+}
+
+#[test]
+fn a_dropped_guest_plugin_stops_and_goes_and_one_not_hosted_is_refused() {
+    let mut rig = rig(&[], []);
+    let store = Arc::new(MemoryKvStore::default());
+    rig.host_guest(guest("1.0.0", &store)).unwrap();
+    let effects = rig.drop_guest(GUEST).unwrap();
+    assert!(effects.contains(&stopped(GUEST)), "{effects:?}");
+    assert!(!rig.running(GUEST));
+    assert!(rig.manager.plugins(&[]).is_empty());
+    assert!(
+        rig.permissions.granted(GUEST).is_empty(),
+        "its grants go with it"
+    );
+    assert!(rig.manager.manifest(GUEST).is_none());
+    assert!(matches!(rig.drop_guest(GUEST), Err(SideLoadError::NotLoaded(id)) if id == GUEST));
+    assert!(matches!(
+        rig.drop_guest(ID),
+        Err(SideLoadError::NotLoaded(_))
+    ));
+}
+
+#[test]
+fn a_guest_plugin_whose_id_runs_here_already_or_whose_package_is_bad_is_refused() {
+    let mut rig = rig(&[(ID, &[], true)], []);
+    rig.launch();
+    let store = Arc::new(MemoryKvStore::default());
+    let mut installed = guest("1.0.0", &store);
+    installed.package = zip(&manifest(ID, "2.0.0", &[]));
+    let refused = rig.host_guest(installed);
+    assert!(matches!(refused, Err(SideLoadError::AlreadyLoaded(id)) if id == ID));
+    rig.side_load(dev_code(DEV, "a", &[])).unwrap();
+    let mut side_loaded = guest("1.0.0", &store);
+    side_loaded.package = zip(&manifest(DEV, "2.0.0", &[]));
+    assert!(matches!(
+        rig.host_guest(side_loaded),
+        Err(SideLoadError::AlreadyLoaded(_))
+    ));
+    let mut bad = guest("1.0.0", &store);
+    bad.package = b"not a zip".to_vec();
+    assert!(matches!(
+        rig.host_guest(bad),
+        Err(SideLoadError::Invalid(InstallError::Package(_)))
+    ));
+    let mut newer = guest("1.0.0", &store);
+    let mut needs = manifest(GUEST, "1.0.0", &[]);
+    needs["engines"]["notcho"] = "^9.0.0".into();
+    newer.package = zip(&needs);
+    assert!(matches!(
+        rig.host_guest(newer),
+        Err(SideLoadError::Invalid(_))
+    ));
+    let mut abi = manifest(GUEST, "1.0.0", &[]);
+    abi["build"]["abi"] = (BRIDGE_ABI + 1).into();
+    let mut other_abi = guest("1.0.0", &store);
+    other_abi.package = zip(&abi);
+    assert!(matches!(
+        rig.host_guest(other_abi),
+        Err(SideLoadError::Invalid(_))
+    ));
+    assert!(rig.manager.guests().is_empty());
+}
+
+#[test]
+fn a_guest_plugin_without_storage_gets_no_store_and_a_crash_restarts_it_from_its_package() {
+    let mut rig = rig(&[], [Ok(Json::Null), crash()]);
+    let store = Arc::new(MemoryKvStore::default());
+    let mut plain = guest("1.0.0", &store);
+    plain.package = zip(&manifest(GUEST, "1.0.0", &[]));
+    plain.granted = vec![Storage];
+    rig.host_guest(plain).unwrap();
+    assert_eq!(rig.on_loads()[0].storage, None);
+    assert!(
+        rig.permissions.granted(GUEST).is_empty(),
+        "only what it declares"
+    );
+    rig.advance(BACKOFF[0]);
+    assert_eq!(rig.loaded(), [bundle("1.0.0"), bundle("1.0.0")]);
 }

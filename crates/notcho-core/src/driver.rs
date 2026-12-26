@@ -27,7 +27,7 @@ use crate::installer::{Code, InstallError};
 use crate::kv::KvStore;
 use crate::lifecycle::Effect;
 use crate::log::{Level, Logger, Record};
-use crate::manager::{InstalledPlugin, Manager, ManagerError, SideLoadError};
+use crate::manager::{Guest, InstalledPlugin, Manager, ManagerError, SideLoadError};
 use crate::package::read_package_file;
 use crate::permissions::Permissions;
 use crate::presentation::{self, Lifecycle as Call, Sequence, Stage, Staged, Visible};
@@ -543,6 +543,42 @@ impl Driver {
             .manager
             .side_load(code, assets, &mut self.permissions, timers)?;
         Ok(self.carry_out(effects, timers))
+    }
+
+    /// Runs a guest app's plugin, or updates it; see [`Manager::host_guest`].
+    pub fn host_guest(
+        &mut self,
+        guest: Guest,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<HostCall>, SideLoadError> {
+        let effects = self
+            .manager
+            .host_guest(guest, &mut self.permissions, timers)?;
+        Ok(self.carry_out(effects, timers))
+    }
+
+    /// Stops a guest app's plugin; see [`Manager::drop_guest`].
+    pub fn drop_guest(
+        &mut self,
+        plugin: &str,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<HostCall>, SideLoadError> {
+        let effects = self
+            .manager
+            .drop_guest(plugin, &mut self.permissions, timers)?;
+        Ok(self.carry_out(effects, timers))
+    }
+
+    /// Stops every guest app's plugin: the host yields (spec §15.8).
+    pub fn drop_guests(&mut self, timers: &dyn Scheduler) -> Vec<HostCall> {
+        let mut effects = Vec::new();
+        for plugin in self.manager.guests() {
+            let dropped = self
+                .manager
+                .drop_guest(&plugin, &mut self.permissions, timers);
+            effects.extend(dropped.expect("a guest the manager listed"));
+        }
+        self.carry_out(effects, timers)
     }
 
     /// Hot-reloads a side-loaded plugin; see [`Manager::reload`].

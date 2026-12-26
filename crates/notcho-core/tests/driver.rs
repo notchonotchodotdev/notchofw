@@ -2479,3 +2479,36 @@ fn the_driver_hands_out_a_running_plugin_s_storage_for_the_simulator_s_editor() 
     let values = rig.driver.storage(A).unwrap().snapshot().values;
     assert_eq!(values["count"], json!(1));
 }
+
+// ---- Guest apps' plugins (T-2304, spec §15.8) ---------------------------------------------------
+
+fn guest(id: &str) -> notcho_core::manager::Guest {
+    notcho_core::manager::Guest {
+        package: zip(&manifest(id, "widget", "on-demand", &["notch.alert"])),
+        granted: vec![Permission::NotchAlert],
+        store: Arc::new(MemoryKvStore::default()),
+        app: "Pomodoro".to_owned(),
+    }
+}
+
+#[test]
+fn a_guest_plugin_goes_on_the_stage_with_its_grants_and_dropping_it_or_yielding_takes_it_off() {
+    let mut rig = rig(&[], &[]);
+    rig.driver.host_guest(guest(A), &*rig.timers).unwrap();
+    rig.driver.host_guest(guest(B), &*rig.timers).unwrap();
+    rig.pump();
+    assert_eq!(rig.may_alert(A), Some(true), "the grant its app sent");
+    assert_eq!(rig.driver.plugins()[0].from.as_deref(), Some("Pomodoro"));
+    rig.driver.drop_guest(A, &*rig.timers).unwrap();
+    rig.pump();
+    assert_eq!(rig.may_alert(A), None, "off the stage");
+    let refused = rig.driver.drop_guest(A, &*rig.timers);
+    assert!(matches!(refused, Err(SideLoadError::NotLoaded(_))));
+    let mut bad = guest(A);
+    bad.package = b"x".to_vec();
+    assert!(rig.driver.host_guest(bad, &*rig.timers).is_err());
+    rig.driver.drop_guests(&*rig.timers);
+    rig.pump();
+    assert_eq!(rig.may_alert(B), None, "a yielding host keeps none");
+    assert!(rig.driver.plugins().is_empty());
+}

@@ -26,11 +26,14 @@ use crate::installer::{
     Code, InstallError, Installed, Installer, MemoryPluginFiles, PluginFiles, Uninstall,
     UninstallError, Uninstaller, check_abi, parse_for_host,
 };
+use crate::kv::KvStore;
 use crate::l10n::{self, Arg, Message};
 use crate::lifecycle::{Effect, Lifecycle, PluginEvent, Start};
 use crate::log::{Level, Logger, Record};
 use crate::network::Scope;
-use crate::package::{MemoryArchive, PackageError, is_asset, locale_of, read_package};
+use crate::package::{
+    MemoryArchive, PackageError, is_asset, locale_of, read_package, read_package_file,
+};
 use crate::permissions::Permissions;
 use crate::presentation::default_priority;
 use crate::registry::{Registry, RegistryError};
@@ -150,6 +153,30 @@ pub struct InstalledPlugin {
     pub granted: Vec<Permission>,
     /// Why crashes, or code that couldn't start, disabled it: shown beside "Re-enable".
     pub error: Option<String>,
+    /// The guest app it runs from (`from <app>`, spec §15.8); `None` for one installed here.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub from: Option<String>,
+}
+
+/// A guest app's plugin, as the host runs it (spec §15.8, ADR 0030): the package the app sent,
+/// what the user granted it there, its store (the app's entries, written back to it) and the
+/// app's name.
+pub struct Guest {
+    pub package: Vec<u8>,
+    pub granted: Vec<Permission>,
+    pub store: Arc<dyn KvStore>,
+    pub app: String,
+}
+
+/// A guest plugin the manager runs: how it starts, its manifest, its app's name, and whether the
+/// user left it on here.
+#[derive(Clone)]
+struct Hosted {
+    start: Start,
+    manifest: Manifest,
+    app: String,
+    granted: Vec<Permission>,
+    enabled: bool,
 }
 
 pub struct Manager {
@@ -169,6 +196,8 @@ pub struct Manager {
     installed: BTreeMap<String, Manifest>,
     /// Side-loaded plugins: started from this in place of any installed code, until unloaded.
     side_loaded: BTreeMap<String, (Start, Manifest)>,
+    /// Guest apps' plugins (spec §15.8), until their app takes them back.
+    guests: BTreeMap<String, Hosted>,
     /// Armed for the earliest unanswered install prompt's deadline.
     prompt_timer: Option<TimerId>,
 }
@@ -202,6 +231,7 @@ impl Manager {
             restarting: BTreeSet::new(),
             manifests: BTreeMap::new(),
             side_loaded: BTreeMap::new(),
+            guests: BTreeMap::new(),
             prompt_timer: None,
         }
     }
@@ -225,6 +255,18 @@ impl Manager {
     #[must_use]
     pub fn is_side_loaded(&self, plugin: &str) -> bool {
         self.side_loaded.contains_key(plugin)
+    }
+
+    /// Whether `plugin` is a guest app's (spec §15.8).
+    #[must_use]
+    pub fn is_guest(&self, plugin: &str) -> bool {
+        self.guests.contains_key(plugin)
+    }
+
+    /// The guest apps' plugins, by id.
+    #[must_use]
+    pub fn guests(&self) -> Vec<String> {
+        self.guests.keys().cloned().collect()
     }
 
     pub fn registry(&self) -> &Registry {
@@ -266,11 +308,33 @@ impl Manager {
                         .unwrap_or_default(),
                     granted: entry.granted.clone(),
                     error: entry.crashed.clone(),
+                    from: None,
                 };
                 // The entries come by id, and the sort is stable.
                 ((ordered.unwrap_or(usize::MAX), Reverse(category)), plugin)
             })
             .collect();
+        plugins.extend(self.guests.iter().map(|(id, guest)| {
+            let manifest = &guest.manifest;
+            let ordered = order.iter().position(|ordered| ordered == id);
+            let category = default_priority(manifest.category());
+            let plugin = InstalledPlugin {
+                id: id.clone(),
+                name: manifest
+                    .name_in(&self.context.preferences.languages)
+                    .to_owned(),
+                version: manifest.version().to_string(),
+                enabled: guest.enabled,
+                requested: manifest.permissions().to_vec(),
+                granted: guest.granted.clone(),
+                error: None,
+                from: Some(guest.app.clone()),
+            };
+            (
+                (ordered.unwrap_or(usize::MAX), Reverse(Some(category))),
+                plugin,
+            )
+        }));
         plugins.sort_by_key(|(rank, _)| *rank);
         plugins.into_iter().map(|(_, plugin)| plugin).collect()
     }
@@ -348,6 +412,11 @@ impl Manager {
         permissions: &mut Permissions,
         timers: &dyn Scheduler,
     ) -> Result<Vec<Effect>, ManagerError> {
+        if let Some(guest) = self.guests.get_mut(plugin) {
+            guest.enabled = true;
+            let effects = self.restart(plugin, timers);
+            return Ok(self.settle(effects, permissions, timers));
+        }
         let was_enabled = self.registry.get(plugin).is_some_and(|entry| entry.enabled);
         self.registry.enable(plugin)?;
         // A disabled plugin with a sandbox is still running its `onUnload`.
@@ -366,7 +435,10 @@ impl Manager {
         permissions: &mut Permissions,
         timers: &dyn Scheduler,
     ) -> Result<Vec<Effect>, ManagerError> {
-        self.registry.disable(plugin)?;
+        match self.guests.get_mut(plugin) {
+            Some(guest) => guest.enabled = false,
+            None => self.registry.disable(plugin)?,
+        }
         self.restarting.remove(plugin);
         let effects = self.lifecycle.stop(plugin, timers);
         Ok(self.settle(effects, permissions, timers))
@@ -450,6 +522,9 @@ impl Manager {
         if self.registry.get(plugin).is_some() {
             self.registry.set_grants(plugin, granted, permissions)?;
         } else {
+            if let Some(guest) = self.guests.get_mut(plugin) {
+                guest.granted.clone_from(&granted);
+            }
             permissions.set_grants(plugin, granted);
         }
         self.lifecycle.tell_grants(plugin, permissions);
@@ -511,6 +586,71 @@ impl Manager {
             self.restarting.remove(plugin);
             self.lifecycle.stop(plugin, timers)
         };
+        Ok(self.settle(effects, permissions, timers))
+    }
+
+    /// Runs a guest app's plugin from the package it sent (spec §15.8), with its store and the grants
+    /// it sent of what its manifest declares; never installed. A plugin installed or side-loaded
+    /// here isn't replaced. Registered again, it is an update: the running copy stops and the new
+    /// one starts, unless the user turned it off here.
+    pub fn host_guest(
+        &mut self,
+        guest: Guest,
+        permissions: &mut Permissions,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<Effect>, SideLoadError> {
+        let invalid = SideLoadError::Invalid;
+        let package = read_package_file(&mut guest.package.as_slice())
+            .map_err(|e| invalid(InstallError::Package(e)))?;
+        let (manifest, _) =
+            parse_for_host(&package.manifest, self.installer.host_version()).map_err(invalid)?;
+        check_abi(&manifest).map_err(invalid)?;
+        let id = manifest.id().to_owned();
+        if self.registry.get(&id).is_some() || self.side_loaded.contains_key(&id) {
+            return Err(SideLoadError::AlreadyLoaded(id));
+        }
+        let files = MemoryPluginFiles::default();
+        files
+            .replace(&id, &package)
+            .expect("a new in-memory store has room");
+        let code = Code {
+            manifest: package.manifest,
+            bundle: package.code,
+            source_map: package.source_map,
+        };
+        let mut start = self.start_from(&id, &manifest, code, false);
+        start.info.locales = catalogs(&files, &id);
+        start.assets = Some(Arc::new(files));
+        start.store = start.store.is_some().then_some(guest.store);
+        let granted = crate::handoff::granted(&manifest, &guest.granted);
+        permissions.set_grants(&id, granted.clone());
+        let enabled = self.guests.get(&id).is_none_or(|hosted| hosted.enabled);
+        let hosted = Hosted {
+            start,
+            manifest,
+            app: guest.app,
+            granted,
+            enabled,
+        };
+        self.guests.insert(id.clone(), hosted);
+        let effects = self.restart(&id, timers);
+        Ok(self.settle(effects, permissions, timers))
+    }
+
+    /// Stops a guest app's plugin and forgets it: its app took it back, or closed.
+    pub fn drop_guest(
+        &mut self,
+        plugin: &str,
+        permissions: &mut Permissions,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<Effect>, SideLoadError> {
+        if self.guests.remove(plugin).is_none() {
+            return Err(SideLoadError::NotLoaded(plugin.to_owned()));
+        }
+        self.manifests.remove(plugin);
+        permissions.forget(plugin);
+        self.restarting.remove(plugin);
+        let effects = self.lifecycle.stop(plugin, timers);
         Ok(self.settle(effects, permissions, timers))
     }
 
@@ -682,9 +822,11 @@ impl Manager {
     /// be read, or that this host no longer runs, disables it like crashes do, so Settings shows
     /// why beside "Re-enable".
     fn start(&mut self, plugin: &str, timers: &dyn Scheduler) -> Vec<Effect> {
-        let code = match self.side_loaded.get(plugin) {
-            Some(side_loaded) => Ok(side_loaded.clone()),
-            None => self.read(plugin),
+        let code = match (self.side_loaded.get(plugin), self.guests.get(plugin)) {
+            (Some(side_loaded), _) => Ok(side_loaded.clone()),
+            (None, Some(guest)) if !guest.enabled => return Vec::new(),
+            (None, Some(guest)) => Ok((guest.start.clone(), guest.manifest.clone())),
+            (None, None) => self.read(plugin),
         };
         match code {
             Ok((start, manifest)) => {
