@@ -8,6 +8,7 @@ pub mod format;
 pub mod hotkeys;
 pub mod icons;
 pub mod keys;
+pub mod package;
 #[cfg(all(target_os = "linux", not(loom)))]
 pub mod render;
 pub mod system;

@@ -60,7 +60,8 @@ use notcho_hostkit::trees::Trees;
 use notcho_hostkit::urls::openable_url;
 use notcho_linux::appearance::{PortalAppearance, appearance, languages};
 use notcho_linux::desktop::{
-    MIME_PACKAGE, PACKAGE_TYPE, Places, autostart_entry, desktop_entry, xdg_home,
+    ICON, MIME_PACKAGE, PACKAGE_TYPE, Places, autostart_entry, desktop_entry, program,
+    system_entries, xdg_home,
 };
 use notcho_linux::format::{Formatter, twelve_hour};
 use notcho_linux::hotkeys::{
@@ -1125,11 +1126,10 @@ impl App {
                 None => self.confirm_uninstall(),
             },
             Ask::LaunchAtLogin(on) => {
-                let program = env::current_exe().unwrap_or_default();
                 let done = if on {
                     write(
                         &self.places.autostart,
-                        &autostart_entry(&program.to_string_lossy()),
+                        &autostart_entry(&own_program().to_string_lossy()),
                     )
                 } else {
                     fs::remove_file(&self.places.autostart).or_else(|e| match e.kind() {
@@ -1227,23 +1227,30 @@ impl App {
         }
     }
 
-    /// The desktop entry that opens plugin packages and the MIME type that names them, written
-    /// when they differ from what this build would write, and the databases told.
+    /// The desktop entry that opens plugin packages, the MIME type that names them and the icon,
+    /// written when they differ from what this build would write, and the databases told. When a
+    /// package installed them for everyone, the user's own copies, which would hide them, go.
     fn register_desktop(&self) {
-        let program = env::current_exe().unwrap_or_default();
-        let entry = desktop_entry(&program.to_string_lossy());
+        let places = [&self.places.entry, &self.places.mime, &self.places.icon];
         let mut changed = false;
-        for (path, text) in [
-            (&self.places.entry, entry.as_str()),
-            (&self.places.mime, MIME_PACKAGE),
-        ] {
-            if fs::read_to_string(path).ok().as_deref() == Some(text) {
-                continue;
+        if system_entries(env::var_os("XDG_DATA_DIRS"))
+            .iter()
+            .any(|entry| entry.exists())
+        {
+            for path in places {
+                changed |= fs::remove_file(path).is_ok();
             }
-            match write(path, text) {
-                Ok(()) => changed = true,
-                // not localized: stderr
-                Err(e) => eprintln!("notcho: {} wasn't written: {e}", path.display()),
+        } else {
+            let entry = desktop_entry(&own_program().to_string_lossy());
+            for (path, text) in places.into_iter().zip([entry.as_str(), MIME_PACKAGE, ICON]) {
+                if fs::read_to_string(path).ok().as_deref() == Some(text) {
+                    continue;
+                }
+                match write(path, text) {
+                    Ok(()) => changed = true,
+                    // not localized: stderr
+                    Err(e) => eprintln!("notcho: {} wasn't written: {e}", path.display()),
+                }
             }
         }
         if changed {
@@ -1803,4 +1810,12 @@ fn choose_packages(text: &HostText) {
             .collect();
         with_app(|app| app.open_packages(paths));
     });
+}
+
+/// What the desktop and autostart entries start: this executable, or the AppImage it runs from.
+fn own_program() -> PathBuf {
+    program(
+        env::current_exe().unwrap_or_default(),
+        env::var_os("APPIMAGE"),
+    )
 }

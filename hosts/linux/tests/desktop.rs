@@ -5,8 +5,8 @@ use std::ffi::OsString;
 use std::path::PathBuf;
 
 use notcho_linux::desktop::{
-    MIME_PACKAGE, PACKAGE_TYPE, Places, autostart_entry, desktop_entry, exec_argument, tray_pixmap,
-    xdg_home,
+    ENTRY, ICON, MIME_PACKAGE, PACKAGE_TYPE, Places, autostart_entry, desktop_entry, exec_argument,
+    program, system_entries, tray_pixmap, xdg_home,
 };
 
 fn os(s: &str) -> Option<OsString> {
@@ -83,6 +83,10 @@ fn each_file_goes_under_its_xdg_folder() {
     assert_eq!(places.mime, PathBuf::from("/d/mime/packages/notcho.xml"));
     assert_eq!(places.mime_database, PathBuf::from("/d/mime"));
     assert_eq!(
+        places.icon,
+        PathBuf::from("/d/icons/hicolor/scalable/apps/notcho.svg")
+    );
+    assert_eq!(
         places.autostart,
         PathBuf::from("/c/autostart/notcho.desktop")
     );
@@ -129,4 +133,53 @@ fn the_tray_icon_is_a_white_outlined_black_capsule_on_clear() {
             assert_eq!(mirrored, (at, at), "symmetric at {x}, {y}");
         }
     }
+}
+
+#[test]
+fn the_desktop_entry_shows_the_apps_icon() {
+    assert!(desktop_entry("/opt/notcho").contains("\nIcon=notcho\n"));
+}
+
+#[test]
+fn the_icon_is_a_scalable_white_outlined_black_capsule() {
+    assert!(ICON.starts_with("<svg xmlns=\"http://www.w3.org/2000/svg\""));
+    assert!(ICON.contains("fill=\"#000\""));
+    assert!(ICON.contains("stroke=\"#fff\""));
+    assert!(ICON.ends_with("</svg>\n"));
+}
+
+#[test]
+fn from_an_appimage_the_program_is_the_appimage_file() {
+    let exe = PathBuf::from("/tmp/.mount_notchoX/usr/lib/notcho/notcho");
+    assert_eq!(
+        program(exe.clone(), os("/home/u/notcho-1.2.0-x86_64.AppImage")),
+        PathBuf::from("/home/u/notcho-1.2.0-x86_64.AppImage"),
+        "its mount is gone after it quits"
+    );
+    assert_eq!(program(exe.clone(), None), exe);
+    assert_eq!(program(exe.clone(), os("")), exe, "an empty one");
+    assert_eq!(
+        program(exe.clone(), os("notcho.AppImage")),
+        exe,
+        "a relative one"
+    );
+}
+
+#[test]
+fn a_package_installs_the_entry_under_the_xdg_data_dirs() {
+    let entry = |dir: &str| PathBuf::from(dir).join("applications").join(ENTRY);
+    assert_eq!(
+        system_entries(os("/usr/share:relative:/opt/x/share")),
+        vec![entry("/usr/share"), entry("/opt/x/share")],
+        "a relative one is ignored"
+    );
+    assert_eq!(
+        system_entries(None),
+        vec![entry("/usr/local/share"), entry("/usr/share")]
+    );
+    assert_eq!(
+        system_entries(os("")),
+        vec![entry("/usr/local/share"), entry("/usr/share")],
+        "an empty one is unset"
+    );
 }
