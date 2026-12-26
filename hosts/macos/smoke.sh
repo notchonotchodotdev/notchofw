@@ -7,14 +7,21 @@ macos="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 derived="$macos/build/DerivedData"
 app="$derived/Build/Products/Debug/notcho.app"
 
+# What git tracks, before the build: building mustn't change it (NOT-513).
+tracked="$(git -C "$macos" status --porcelain --untracked-files=no)"
 bash "$macos/NotchoCoreFFI/build.sh"
-xcodegen generate --quiet --spec "$macos/project.yml"
+bash "$macos/generate.sh"
 # The debug core is built for this Mac's architecture only.
 # Under a bundle id of its own: the App Sandbox gives the app its container, by bundle id, whatever
 # the home, so this leaves a user's notcho data alone.
 id=dev.notchonotcho.notcho.smoke
-xcodebuild -quiet -project "$macos/notcho.xcodeproj" -scheme notcho -configuration Debug \
+xcodebuild -quiet -project "$macos/notcho.xcodeproj" -scheme notcho -configuration Debug -onlyUsePackageVersionsFromResolvedFile \
   -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath "$derived" build PRODUCT_BUNDLE_IDENTIFIER="$id"
+[[ "$(git -C "$macos" status --porcelain --untracked-files=no)" == "$tracked" ]] || {
+  echo "the build changed tracked files:"
+  git -C "$macos" status --porcelain --untracked-files=no
+  exit 1
+}
 
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleName' "$app/Contents/Info.plist")" == "notcho" ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app/Contents/Info.plist")" == "$id" ]]

@@ -168,9 +168,9 @@ The steps it runs, to do them one at a time:
 
 ```bash
 bash hosts/macos/NotchoCoreFFI/build.sh
-xcodegen generate --quiet --spec hosts/macos/project.yml
+bash hosts/macos/generate.sh
 xcodebuild -quiet -project hosts/macos/notcho.xcodeproj -scheme notcho -configuration Debug \
-  -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath hosts/macos/build/DerivedData build
+  -onlyUsePackageVersionsFromResolvedFile -destination "platform=macOS,arch=$(uname -m)" -derivedDataPath hosts/macos/build/DerivedData build
 ```
 
 `NotchoCoreFFI/build.sh` builds the Rust core as a static library and generates its Swift bindings; run it again after the core changes. The app lands in:

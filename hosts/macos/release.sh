@@ -19,14 +19,14 @@ dmg="$out/notcho-$version.dmg"
 identity="${SIGN_IDENTITY:--}"
 
 bash "$macos/NotchoCoreFFI/build.sh" --release
-xcodegen generate --quiet --spec "$macos/project.yml"
+bash "$macos/generate.sh"
 signing=(CODE_SIGN_IDENTITY="$identity")
 if [[ "$identity" != - ]]; then
   signing+=(DEVELOPMENT_TEAM="${APPLE_TEAM_ID:?APPLE_TEAM_ID is needed to sign}" OTHER_CODE_SIGN_FLAGS=--timestamp)
 fi
 # CFBundleShortVersionString takes numbers only: a prerelease's suffix stays in the DMG's name.
 xcodebuild -quiet -project "$macos/notcho.xcodeproj" -scheme notcho -configuration Release \
-  -destination 'generic/platform=macOS' -derivedDataPath "$derived" build \
+  -onlyUsePackageVersionsFromResolvedFile -destination 'generic/platform=macOS' -derivedDataPath "$derived" build \
   ARCHS='arm64 x86_64' ONLY_ACTIVE_ARCH=NO MARKETING_VERSION="${version%%-*}" \
   CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER:-1}" "${signing[@]}"
 

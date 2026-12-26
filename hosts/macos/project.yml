@@ -1,5 +1,5 @@
-# The notcho app (spec §15.1), as an XcodeGen spec: `xcodegen generate` writes notcho.xcodeproj,
-# which git ignores. The app target is thin; logic lives in NotchoHostKit and in the core, which
+# The notcho app (spec §15.1), as an XcodeGen spec: `generate.sh` writes notcho.xcodeproj, which git
+# ignores, and gives it the app's package pins, hosts/macos/Package.resolved. The app target is thin; logic lives in NotchoHostKit and in the core, which
 # NotchoCoreFFI wraps (`NotchoCoreFFI/build.sh` builds it first).
 name: notcho
 options:
