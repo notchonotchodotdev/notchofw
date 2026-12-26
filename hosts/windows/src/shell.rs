@@ -41,6 +41,7 @@ pub fn run() {
         host_version: env!("CARGO_PKG_VERSION").to_owned(),
         display: serde_json::to_string(&monitor.display_info()).expect("a display serializes"),
         languages: Vec::new(),
+        held: false,
     };
     let ports = Arc::new(Ports);
     let core = Core::new(
