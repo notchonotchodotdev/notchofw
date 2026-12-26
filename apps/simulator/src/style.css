@@ -116,6 +116,16 @@ body {
   overflow-wrap: break-word;
 }
 
+/* A node that fills its width has none of its own, so its parent stretches it: the browser's own width for a bar or a
+   field, and a rule's auto side margins, would keep it from stretching (NOT-501). SwiftUI's divider has no margins. */
+[data-fills~="width"] {
+  inline-size: auto;
+}
+
+[data-type="Divider"] {
+  margin: 0;
+}
+
 /* A root that fills (`data-fills`) takes its slot's width or height, as SwiftUI offers it the slot (docs/parity.md). */
 [data-slot] > [data-fills~="width"] {
   flex-grow: 1;
@@ -435,6 +445,14 @@ progress:indeterminate::-webkit-progress-bar {
 
 .indeterminate svg {
   animation: spin 1s linear infinite;
+}
+
+/* Indeterminate progress holds still under Reduce Motion, as the Mac's ring does. */
+@media (prefers-reduced-motion: reduce) {
+  progress:indeterminate,
+  .indeterminate svg {
+    animation-name: none;
+  }
 }
 
 @keyframes spin {

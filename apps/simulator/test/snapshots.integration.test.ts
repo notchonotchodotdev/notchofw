@@ -73,4 +73,38 @@ describe("the render corpus as the simulator draws it (spec §17)", () => {
     await page.waitForTimeout(500);
     expect((await shot()).equals(first)).toBe(true);
   });
+
+  /** The widths of the root's children of corpus case `name`, as drawn in the 320 px expanded slot. */
+  async function childWidths(name: string) {
+    const { tree, slot } = corpus.find((c) => c.name === name) as (typeof corpus)[number];
+    await page.evaluate(([t, s]) => window.draw(t as never, s as string, false), [tree, slot]);
+    return page.evaluate(() =>
+      Array.from(document.querySelectorAll("#box > * > *"), (el) => [el.getAttribute("data-type"), el.getBoundingClientRect().width]),
+    );
+  }
+
+  it.each([
+    ["column-stretch", ["ProgressBar", "Divider", "ProgressBar"]],
+    ["column-controls-fill", ["TextField", "ProgressBar"]],
+    ["list-with-dividers", ["Divider"]],
+  ])("draws %s's bars, fields and dividers across the whole column, as SwiftUI does (NOT-501)", async (name, filling) => {
+    if (!installed) return void console.warn("not run: Chromium isn't installed; run bunx playwright install chromium");
+    const widths = await childWidths(name);
+    expect(widths.filter(([type]) => filling.includes(type as string))).toEqual(filling.map((type) => [type, 320]));
+  });
+
+  it.each([
+    ["an indeterminate bar", { type: "ProgressBar", props: {} }, "progress"],
+    ["an indeterminate ring", { type: "ProgressRing", props: {} }, ".indeterminate svg"],
+  ])("holds %s still under Reduce Motion, as the Mac does", async (_, tree, selector) => {
+    if (!installed) return void console.warn("not run: Chromium isn't installed; run bunx playwright install chromium");
+    const animation = async (reducedMotion: "reduce" | "no-preference") => {
+      await page.emulateMedia({ reducedMotion });
+      await page.evaluate((t) => window.draw(t as never, "expanded", false), tree);
+      return page.evaluate((s) => getComputedStyle(document.querySelector(s) as Element).animationName, selector);
+    };
+    expect(await animation("no-preference")).not.toBe("none");
+    expect(await animation("reduce")).toBe("none");
+    await page.emulateMedia({ reducedMotion: "no-preference" });
+  });
 });
