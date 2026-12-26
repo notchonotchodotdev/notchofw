@@ -1798,8 +1798,24 @@ fn handoff(
         bundle_id: format!("dev.example.{name}"),
         home: home.to_string_lossy().into_owned(),
         package,
+        development: false,
     };
     Handoff::start(core.clone(), app, events.clone()).unwrap()
+}
+
+/// A development build (`notcho dev --standalone`) of the standalone app whose data is `data`.
+fn development_build(data: &Path, home: &Path) -> (Arc<Core>, Arc<Fake>, Arc<Handoff>) {
+    let package = standalone(data, "^1.0.0");
+    let (core, host) = app_core(data, "1.0.0", true);
+    let app = HandoffApp {
+        name: "Pomodoro".to_owned(),
+        bundle_id: "dev.example.Pomodoro".to_owned(),
+        home: home.to_string_lossy().into_owned(),
+        package: Some(package),
+        development: true,
+    };
+    let handoff = Handoff::start(core.clone(), app, host.clone()).unwrap();
+    (core, host, handoff)
 }
 
 /// notcho.app-like (no package of its own) hosting in `home`, in Developer Mode when `developer`.
@@ -1981,6 +1997,35 @@ fn a_standalone_host_that_yields_holds_its_own_plugin_again() {
     });
 }
 
+#[test]
+fn a_development_build_hosts_its_own_plugin_while_another_app_hosts() {
+    let dir = TempDir::new().unwrap();
+    let (_host_core, host, _host_handoff) = host_app(dir.path(), dir.path(), true);
+    let (_dev_core, dev, _dev_handoff) = development_build(&dir.path().join("dev"), dir.path());
+    dev.wait_for("it draws its own notch", |c| c == "hosting true");
+    dev.wait_for("its plugin runs in its own core", |c| {
+        c.contains("guest ran")
+    });
+    synced(&_host_core, &host, 63);
+    assert!(guest_listed(&host).is_none(), "nothing handed over");
+}
+
+#[test]
+fn a_development_build_takes_no_part_so_another_app_hosts_beside_it() {
+    let dir = TempDir::new().unwrap();
+    let (_dev_core, dev, dev_handoff) = development_build(&dir.path().join("dev"), dir.path());
+    dev.wait_for("its plugin runs", |c| c.contains("guest ran"));
+    let folder = dir
+        .path()
+        .join("Library/Application Support/dev.notchonotcho.handoff");
+    assert!(!folder.join("host.json").exists(), "it announces nothing");
+    // Another app finds no host and takes the lock; the development build quitting changes nothing.
+    let (_core, host, _handoff) = host_app(dir.path(), dir.path(), true);
+    drop(dev_handoff);
+    synced(&_core, &host, 64);
+    assert!(!host.calls().contains(&"hosting false".to_owned()));
+}
+
 /// A raw guest connection to the host whose `host.json` is in `home`, past its `hello`.
 fn raw_guest(home: &Path) -> DevSocket {
     let folder = home.join("Library/Application Support/dev.notchonotcho.handoff");
@@ -2090,6 +2135,7 @@ fn a_handoff_of_a_package_that_cannot_be_read_or_a_runtime_that_isnt_semver_is_r
         bundle_id: "dev.example.pomodoro".to_owned(),
         home: dir.path().to_string_lossy().into_owned(),
         package,
+        development: false,
     };
     let missing = dir
         .path()

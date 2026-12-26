@@ -42,6 +42,9 @@ pub struct HandoffApp {
     /// A standalone app's bundled `.notchoplugin`, which it hands to the host while it is a guest;
     /// `None` for notcho.app.
     pub package: Option<String>,
+    /// A development build (`notcho dev --standalone`): it takes no part in the handoff and hosts
+    /// its own plugin, so its developer sees it whoever hosts the others.
+    pub development: bool,
 }
 
 /// The running handoff; the app holds it until it quits. Stopping it, or dropping it, hands the
@@ -61,6 +64,7 @@ impl Handoff {
         let invalid = |message: String| CoreError::InvalidConfig { message };
         let runtime = Runtime::new(&core.2, BRIDGE_ABI).map_err(invalid)?;
         let plugin = app.package.as_deref().map(own_plugin).transpose()?;
+        let development = app.development;
         let shared = Arc::new(Shared {
             me: App::new(runtime, &app.bundle_id),
             name: app.name,
@@ -74,6 +78,13 @@ impl Handoff {
             registered: Mutex::new(false),
             stopping: AtomicBool::new(false),
         });
+        if development {
+            // Never locks or writes `host.json`: no app hands its plugin to a build that
+            // comes and goes with every `notcho dev` run.
+            _ = shared.core.hold(false);
+            shared.events.hosting(true);
+            return Ok(Arc::new(Self(shared)));
+        }
         shared.elect();
         let weak = Arc::downgrade(&shared);
         shared.core.6.watch(Box::new(move |plugins| {

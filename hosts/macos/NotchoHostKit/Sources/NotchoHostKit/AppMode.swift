@@ -91,6 +91,10 @@ public enum AppMode: Sendable, Equatable {
         }
     }
 
+    /// A standalone app's development build (`notcho dev --standalone`), which hosts its own plugin
+    /// and takes no part in the hosting handoff (spec §15.8).
+    public var isDevelopmentBuild: Bool { !managesPlugins && hasDeveloperConnection }
+
     public var settingsPanes: [SettingsPane] { [.general, .plugins] + (hasDeveloperConnection ? [.developer] : []) }
 
     /// A standalone app's pane shows its one plugin: its permissions and whether it runs.

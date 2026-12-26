@@ -33,7 +33,7 @@ notcho dev: waiting for Focus Timer's developer connection: turn on Developer Mo
 notcho dev: allow com.example.focus in Focus Timer (Settings → Developer) to load it there
 ```
 
-It builds a development copy of the app (it has Developer Mode and the developer connection, which a release build doesn't), signs it ad hoc and opens it. The first time, turn on Developer Mode in the app's menu bar item, and allow the plugin in its Settings → Developer; the app remembers both. Each save then reloads the plugin in the app and in the simulator, as `notcho dev --app` does with notcho.app. It runs one plugin, on a Mac only. Quit a copy of the app that's already running before you start, and quit notcho.app too: while it runs it hosts every notcho app's plugin, and the development app would hand its plugin over to it. Run `notcho build --app` before you ship: the development copy isn't for others.
+It builds a development copy of the app (it has Developer Mode and the developer connection, which a release build doesn't), signs it ad hoc and opens it. The first time, turn on Developer Mode in the app's menu bar item, and allow the plugin in its Settings → Developer; the app remembers both. Each save then reloads the plugin in the app and in the simulator, as `notcho dev --app` does with notcho.app. It runs one plugin, on a Mac only. Quit a copy of the app that's already running before you start. The development app always runs its own plugin, even while notcho.app or another notcho app hosts the notch: it takes no part in the hosting handoff, so its notch draws beside theirs, and no other app hands its plugin to it. Run `notcho build --app` before you ship: the development copy isn't for others.
 
 ## Sign it
 

@@ -95,3 +95,7 @@ The same roles and order, with each OS's own channel: on Windows a named pipe pe
 - NOT-462 builds single-app mode, NOT-463 the handoff (election, channel, yield, the edge cases: two apps starting at once, a host older than a guest, a host crash), NOT-465 the entitlements, NOT-467 the update feed, NOT-470 the Windows and Linux channels.
 - The host's entitlements grow by one file exception. Mac App Store review generally refuses temporary exceptions, so a standalone app sold there couldn't hand over; Developer ID distribution is the supported path.
 - Plugins can't tell whether they run hosted or standalone: `environment` stays `"app"` (ADR 0027), and nothing in the plugin API changes.
+
+## Amendment: a development build hosts its own plugin (NOT-499, T-2310a)
+
+A development build (`notcho dev --standalone`, `"development": true` in `notcho-app.json`) takes no part in the handoff. It doesn't try for `host.lock`, writes no `host.json` and registers nothing; it runs its own plugin and draws its notch whoever hosts. As a guest it would hand its plugin to notcho.app, so the developer's reloads would land in a core that shows nothing. As a host it would collect the user's other apps' plugins into a build that is ad hoc signed, admits unsigned packages once Developer Mode is on, and quits with every `notcho dev` run, making the others elect again each time. Staying out, it only costs its developer a second notch drawn over the host's while both run.

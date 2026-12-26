@@ -212,3 +212,48 @@ kill "$pid"
 hosts "$gpid"
 kill -0 "$gpid"
 echo "the second app handed its plugin over, was refused unsigned, and took over from the first"
+
+# A development build (`notcho dev --standalone`, `"development": true`) takes no part in the handoff:
+# while Timer hosts, it runs its own plugin, hands nothing over and leaves `host.json` to Timer.
+dev="$macos/build/Timer Dev.app"
+did=dev.notchonotcho.notcho.smoke-dev
+rm -rf "$dev"
+cp -R "$guest" "$dev"
+echo 'export default { onLoad() { console.log("the development build runs its own plugin"); } };' >"$plugin/index.js"
+rm "$dev/Contents/Resources/Plugins/timer.notchoplugin"
+(cd "$plugin" && zip -q -X "$dev/Contents/Resources/Plugins/timer.notchoplugin" notcho.json index.js)
+cat >"$dev/Contents/Resources/notcho-app.json" <<JSON
+{"plugin":"Plugins/timer.notchoplugin","app":{"name":"Timer Dev","bundleId":"$did","icon":null,"version":"1.0.0","copyright":null,"category":"utilities","minimumSystemVersion":"14.0"},"development":true}
+JSON
+plutil -replace CFBundleIdentifier -string "$did" "$dev/Contents/Info.plist"
+dlog="$(mktemp)"
+codesign -d --entitlements - --xml "$app" >"$dlog" 2>/dev/null
+codesign --force --sign - --entitlements "$dlog" "$dev"
+dhome="$HOME/Library/Containers/$did/Data"
+ddata="$dhome/Library/Application Support/$did"
+rm -rf "$ddata" "$dhome/Library/Logs/$did"
+mkdir -p "$ddata/plugins/dev.notcho.smoke.timer/code/1"
+cp "$plugin/notcho.json" "$plugin/index.js" "$ddata/plugins/dev.notcho.smoke.timer/code/1/"
+printf 1 >"$ddata/plugins/dev.notcho.smoke.timer/code/current"
+cp "$gdata/registry.json" "$ddata/registry.json"
+"$dev/Contents/MacOS/notcho" >"$dlog" 2>&1 &
+dpid=$!
+trap 'kill "$pid" "$gpid" "$dpid" 2>/dev/null || true; rm -rf "$log" "$glog" "$dlog" "$plugin" "$data" "$home/Library/Logs/$id" "$sdata" "$shome/Library/Logs/$sid" "$single" "$gdata" "$ghome/Library/Logs/$gid" "$guest" "$ddata" "$dhome/Library/Logs/$did" "$dev"' EXIT
+grep -q '^notcho launched as Timer Dev:' <<<"$(launched "$dlog")"
+dlogged="$dhome/Library/Logs/$did/notcho.log"
+for _ in $(seq 100); do
+  grep -q "runs its own plugin" "$dlogged" 2>/dev/null && break
+  sleep 0.1
+done
+grep -q "runs its own plugin" "$dlogged" || {
+  echo "the development build didn't run its own plugin"
+  cat "$dlog" "$dlogged" 2>/dev/null
+  exit 1
+}
+! grep -q "isn't signed" "$dlogged" || {
+  echo "the development build handed its plugin over"
+  exit 1
+}
+hosts "$gpid"
+kill -0 "$dpid"
+echo "the development build ran its own plugin beside the host"

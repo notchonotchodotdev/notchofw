@@ -46,6 +46,7 @@ func aConfigThatIsntValidIsRefused(_ json: String) {
     #expect(mode.hasDeveloperConnection)
     #expect(mode.settingsPanes == [.general, .plugins, .developer])
     #expect(mode.pluginsPaneTitle == "Plugins")
+    #expect(!mode.isDevelopmentBuild)
 }
 
 @Test func aStandaloneAppRunsItsOwnPluginAlone() {
@@ -57,12 +58,15 @@ func aConfigThatIsntValidIsRefused(_ json: String) {
     #expect(!mode.hasDeveloperConnection)
     #expect(mode.settingsPanes == [.general, .plugins])
     #expect(mode.pluginsPaneTitle == "Plugin")
+    #expect(!mode.isDevelopmentBuild)
 }
 
 @Test func aDevelopmentBuildKeepsTheDeveloperConnection() {
     let mode = AppMode.single(name: "Weather", plugin: "weather.notchoplugin", development: true)
     #expect(mode.hasDeveloperConnection)
     #expect(mode.settingsPanes == [.general, .plugins, .developer])
+    // It hosts its own plugin, whichever app hosts the others (spec §15.8).
+    #expect(mode.isDevelopmentBuild)
 }
 
 /// A standalone app's Info.plist has its own version (spec §15.8); the core checks plugins and ranks

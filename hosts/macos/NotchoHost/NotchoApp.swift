@@ -150,7 +150,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let managesPlugins = mode.managesPlugins
         let events = HandoffPort(center: notices) { hosting in panels.drawing = hosting || managesPlugins }
         let app = HandoffApp(
-            name: mode.name, bundleId: Bundle.main.bundleIdentifier ?? "notcho", home: String(cString: home), package: package)
+            name: mode.name, bundleId: Bundle.main.bundleIdentifier ?? "notcho", home: String(cString: home), package: package,
+            development: mode.isDevelopmentBuild)
         do { handoff = try Handoff.start(core: core, app: app, events: events) } catch {
             // not localized: a log line
             log.log(level: .error, plugin: nil, message: "the hosting handoff didn't start: \(userMessage(error))")
