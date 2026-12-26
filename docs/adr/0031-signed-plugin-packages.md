@@ -161,7 +161,9 @@ A marketplace (M25) lists each plugin with the developer's own feed, served as i
 - A feed that stops being served leaves the plugin at its version. An attacker who can block the feed or replay an old copy holds a plugin back only until the copy expires (30 days by default); after that the log says the feed expired. Nothing tells the user in the app yet.
 - Rotations and revocations are delivered. `notcho keys rotate` (NOT-518) makes a rotation and keeps the chain with the key in the keychain and in exported backups, so every later package and feed carries it. Nothing makes a revocation yet.
 
-### Expiry (NOT-518, T-2404a)
+### Expiry and revocation consequences (NOT-518, T-2404a)
+
+Revocations now have the consequences listed under Rotation and revocation: a plugin pinned to a revoked key is listed as revoked, and macOS's Settings flags it with Uninstall…; a marketplace's revocation disables the enabled plugins pinned to the key once, when it is first kept, with a notice. The user may enable one again, since the host can't tell a false alarm from malware. Windows and Linux don't show the flag yet.
 
 The feed's `expires` was added after the amendment above (see Expiry). Nothing had shipped with feeds yet, so it is required, and the format stays version 1.
 

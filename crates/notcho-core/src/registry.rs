@@ -236,12 +236,13 @@ impl Registry {
     }
 
     /// Keeps `revocation` if the key it revokes signed it, or one of `marketplaces` did; from
-    /// then on nothing that key signed installs. A key already revoked changes nothing.
+    /// then on nothing that key signed installs. Whether it is new: a key already revoked
+    /// changes nothing.
     pub fn revoke(
         &mut self,
         revocation: Revocation,
         marketplaces: &[PublicKey],
-    ) -> Result<(), RegistryError> {
+    ) -> Result<bool, RegistryError> {
         let invalid = || RegistryError::Revocation(revocation.revoked.clone());
         let key: PublicKey = revocation.revoked.parse().map_err(|_| invalid())?;
         let signers = std::iter::once(&key).chain(marketplaces);
@@ -252,11 +253,12 @@ impl Registry {
             return Err(invalid());
         }
         if self.revoked().contains(&key) {
-            return Ok(());
+            return Ok(false);
         }
         let mut revocations = self.revocations.clone();
         revocations.push(revocation);
-        self.save_with(self.entries.clone(), revocations)
+        self.save_with(self.entries.clone(), revocations)?;
+        Ok(true)
     }
 
     /// Forgets an uninstalled plugin.

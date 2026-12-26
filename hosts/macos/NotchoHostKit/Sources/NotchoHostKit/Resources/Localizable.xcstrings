@@ -41,6 +41,16 @@
         }
       }
     },
+    "Check for Plugin Updates…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check for Plugin Updates…"
+          }
+        }
+      }
+    },
     "Check for Updates…" : {
       "localizations" : {
         "en" : {
@@ -407,6 +417,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "The installed version isn't signed; from now on, only updates signed with this key can replace it. "
+          }
+        }
+      }
+    },
+    "The key that signed it was revoked, so it may not be what its developer made. Uninstall it unless you trust this copy." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The key that signed it was revoked, so it may not be what its developer made. Uninstall it unless you trust this copy."
           }
         }
       }

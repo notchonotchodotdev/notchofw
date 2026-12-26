@@ -161,7 +161,7 @@ bunx notcho feed feed.json https://example.com/focus/ com.example.focus-1.0.0.no
 
 Upload the packages to that folder and `feed.json` to the `updates` address. The feed expires 30 days after you write it (set `NOTCHO_FEED_DAYS` to 1 to 365 days for another span), and the app refuses an expired feed: that stops anyone who can block or replay your feed from holding your users on an old version unnoticed. So write and upload it again before then, from CI on a schedule for example, even when nothing changed.
 
-The app picks the newest version above the installed one that its notcho runs (by each package's `engines.notcho`; a pre-release only for a user who runs one), downloads it, checks it is exactly the file the feed lists, and asks the user. A user who cancels isn't offered that version again, only a newer one. The feed is signed with your key, so the app takes it only for a plugin it installed from you; it is checked as an update's package is, and the package's own signature again.
+The app picks the newest version above the installed one that its notcho runs (by each package's `engines.notcho`; a pre-release only for a user who runs one), downloads it, checks it is exactly the file the feed lists, and asks the user. A user who cancels isn't offered that version again, only a newer one. On the Mac, **Check for Plugin Updates…** in the menu bar item checks at once and says when nothing is new. The feed is signed with your key, so the app takes it only for a plugin it installed from you; it is checked as an update's package is, and the package's own signature again.
 
 ### Versions
 

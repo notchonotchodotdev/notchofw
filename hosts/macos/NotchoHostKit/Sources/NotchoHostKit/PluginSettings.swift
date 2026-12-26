@@ -14,17 +14,40 @@ public struct InstalledPlugin: Sendable, Equatable, Identifiable, Decodable {
     public let error: String?
     /// The guest app it runs from (spec §15.8); `nil` for one installed here.
     public let from: String?
+    /// The key that signed it was revoked (ADR 0031); an older core's list leaves it out.
+    public let revoked: Bool
 
     public init(
         id: String, name: String, version: String, enabled: Bool, requested: [String], granted: [String], error: String?,
-        from: String? = nil
+        from: String? = nil, revoked: Bool = false
     ) {
         (self.id, self.name, self.version, self.enabled) = (id, name, version, enabled)
-        (self.requested, self.granted, self.error, self.from) = (requested, granted, error, from)
+        (self.requested, self.granted, self.error, self.from, self.revoked) = (requested, granted, error, from, revoked)
+    }
+
+    private enum CodingKeys: String, CodingKey { case id, name, version, enabled, requested, granted, error, from, revoked }
+
+    public init(from decoder: any Decoder) throws {
+        let keys = try decoder.container(keyedBy: CodingKeys.self)
+        try self.init(
+            id: keys.decode(String.self, forKey: .id), name: keys.decode(String.self, forKey: .name),
+            version: keys.decode(String.self, forKey: .version), enabled: keys.decode(Bool.self, forKey: .enabled),
+            requested: keys.decode([String].self, forKey: .requested), granted: keys.decode([String].self, forKey: .granted),
+            error: keys.decodeIfPresent(String.self, forKey: .error), from: keys.decodeIfPresent(String.self, forKey: .from),
+            revoked: keys.decodeIfPresent(Bool.self, forKey: .revoked) ?? false)
     }
 
     /// Shown under a guest app's plugin in Settings: where it comes from.
     public var source: String? { from.map { String(localized: "from \($0)", bundle: .module) } }
+
+    /// Shown in Settings beside Uninstall… for a plugin whose key was revoked.
+    public var warning: String? {
+        revoked
+            ? String(
+                localized:
+                    "The key that signed it was revoked, so it may not be what its developer made. Uninstall it unless you trust this copy.",
+                bundle: .module) : nil
+    }
 
     /// The core's JSON array, highest priority first; `nil` when it doesn't parse.
     public static func list(json: String) -> [InstalledPlugin]? {

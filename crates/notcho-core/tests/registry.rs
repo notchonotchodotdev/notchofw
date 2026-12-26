@@ -624,9 +624,8 @@ mod signing {
     fn a_self_signed_or_marketplace_revocation_is_kept_across_restarts() {
         let mut s = setup();
         let mut registry = s.with_one();
-        registry
-            .revoke(revoke(&key(1), &key(1).public()), &[])
-            .unwrap();
+        let kept = registry.revoke(revoke(&key(1), &key(1).public()), &[]);
+        assert!(kept.unwrap(), "a new one");
         let market = key(9).public();
         registry
             .revoke(revoke(&key(9), &key(2).public()), &[market])
@@ -641,9 +640,8 @@ mod signing {
         );
         // Revoking a key twice keeps one revocation.
         let revision = registry.revision();
-        registry
-            .revoke(revoke(&key(1), &key(1).public()), &[])
-            .unwrap();
+        let kept = registry.revoke(revoke(&key(1), &key(1).public()), &[]);
+        assert!(!kept.unwrap(), "not a new one");
         assert_eq!(registry.revoked(), revoked);
         assert_eq!(registry.revision(), revision);
     }

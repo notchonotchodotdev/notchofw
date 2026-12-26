@@ -159,6 +159,8 @@ pub struct InstalledPlugin {
     /// The guest app it runs from (`from <app>`, spec §15.8); `None` for one installed here.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub from: Option<String>,
+    /// Its developer's key was revoked (ADR 0031): Settings flags it and offers to uninstall it.
+    pub revoked: bool,
 }
 
 /// A guest app's plugin, as the host runs it (spec §15.8, ADR 0030): the package the app sent,
@@ -210,6 +212,19 @@ pub struct Manager {
     /// The version of each plugin its feed offered, until the user answers: one declined is
     /// remembered in the registry.
     offered: BTreeMap<String, Version>,
+    /// The check the user asked for, until every plugin in it is checked.
+    round: Option<Round>,
+}
+
+/// A check the user asked for (Check for Plugin Updates…): what it waits for and what it found.
+#[derive(Default)]
+struct Round {
+    /// The plugins whose check is still running.
+    waiting: BTreeSet<String>,
+    /// A plugin's check failed.
+    failed: bool,
+    /// An update was offered.
+    found: bool,
 }
 
 impl Manager {
@@ -246,6 +261,7 @@ impl Manager {
             held: false,
             updates: None,
             offered: BTreeMap::new(),
+            round: None,
         }
     }
 
@@ -326,10 +342,35 @@ impl Manager {
     }
 
     /// Keeps `revocation` (ADR 0031) if the key it revokes, or a marketplace the installer
-    /// knows, signed it: from then on nothing that key signed installs or updates.
-    pub fn revoke(&mut self, revocation: Revocation) -> Result<(), RegistryError> {
+    /// knows, signed it: from then on nothing that key signed installs or updates, and Settings
+    /// flags the plugins it signed. A marketplace's, which it makes for malware, also disables
+    /// them once, with a notice each.
+    pub fn revoke(
+        &mut self,
+        revocation: Revocation,
+        permissions: &mut Permissions,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<Effect>, ManagerError> {
         let marketplaces: Vec<_> = self.marketplaces().iter().map(|(_, key)| *key).collect();
-        self.registry.revoke(revocation, &marketplaces)
+        let revoked = revocation.revoked.clone();
+        let by_marketplace = revoked.parse().is_ok_and(|key| !revocation.verify_by(&key));
+        if !self.registry.revoke(revocation, &marketplaces)? || !by_marketplace {
+            return Ok(Vec::new());
+        }
+        let withdrawn: Vec<String> = (self.registry.entries().iter())
+            .filter(|(_, entry)| entry.enabled && entry.developer.as_deref() == Some(&revoked))
+            .map(|(plugin, _)| plugin.clone())
+            .collect();
+        let mut effects = Vec::new();
+        for plugin in withdrawn {
+            effects.extend(self.disable(&plugin, permissions, timers)?);
+            effects.push(Effect::Port(HostCall::Notify(HostNotice {
+                severity: Severity::Warning,
+                plugin: Some(plugin),
+                message: l10n::render(&Message::new("plugin-withdrawn")),
+            })));
+        }
+        Ok(effects)
     }
 
     /// The marketplaces the installer knows (ADR 0031), which a standalone app's handoff trusts
@@ -343,6 +384,12 @@ impl Manager {
     /// the rest by category, then by id (spec §9.3).
     #[must_use]
     pub fn plugins(&self, order: &[String]) -> Vec<InstalledPlugin> {
+        let revoked: Vec<String> = self
+            .registry
+            .revoked()
+            .iter()
+            .map(ToString::to_string)
+            .collect();
         let mut plugins: Vec<_> = self
             .registry
             .entries()
@@ -368,6 +415,10 @@ impl Manager {
                     granted: entry.granted.clone(),
                     error: entry.crashed.clone(),
                     from: None,
+                    revoked: entry
+                        .developer
+                        .as_ref()
+                        .is_some_and(|key| revoked.contains(key)),
                 };
                 // The entries come by id, and the sort is stable.
                 ((ordered.unwrap_or(usize::MAX), Reverse(category)), plugin)
@@ -388,6 +439,7 @@ impl Manager {
                 granted: guest.granted.clone(),
                 error: None,
                 from: Some(guest.app.clone()),
+                revoked: false,
             };
             (
                 (ordered.unwrap_or(usize::MAX), Reverse(Some(category))),
@@ -418,17 +470,24 @@ impl Manager {
     }
 
     /// Fetches the update feed of every installed plugin whose manifest has one (§13.6), except
-    /// those already being checked or asked about, and none while the app is a guest.
-    pub fn check_updates(&mut self) {
+    /// those already being checked or asked about, and none while the app is a guest. When the
+    /// user `asked` (Check for Plugin Updates…), a notice says once every plugin is checked that
+    /// nothing was new or that one couldn't be checked; an update found says so with its prompt.
+    pub fn check_updates(&mut self, asked: bool) -> Vec<Effect> {
         let Some(updates) = self.updates.as_mut().filter(|_| !self.held) else {
-            return;
+            return Vec::new();
         };
         let mut failed = Vec::new();
+        let mut checking = BTreeSet::new();
         for (plugin, manifest) in &self.installed {
             let Some(feed) = manifest.updates() else {
                 continue;
             };
-            if updates.is_checking(plugin) || self.installer.is_asking(plugin) {
+            if updates.is_checking(plugin) {
+                checking.insert(plugin.clone());
+                continue;
+            }
+            if self.installer.is_asking(plugin) {
                 continue;
             }
             let address = || UpdateError::Address {
@@ -437,44 +496,86 @@ impl Manager {
             let fetched = Url::parse(feed)
                 .map_err(|_| address())
                 .and_then(|url| updates.fetch(plugin, url, None));
-            failed.extend(fetched.err().map(|e| (plugin.clone(), e.message())));
+            match fetched {
+                Ok(()) => _ = checking.insert(plugin.clone()),
+                Err(e) => failed.push((plugin.clone(), e.message())),
+            }
+        }
+        if asked {
+            let round = self.round.get_or_insert_with(Round::default);
+            round.waiting.extend(checking);
+            round.failed |= !failed.is_empty();
         }
         for (plugin, error) in failed {
             self.update_failed(&plugin, error);
         }
+        self.round_over()
     }
 
-    /// Carries on with an update check's `answer`: a feed that hasn't expired by `wall` has its
-    /// newest version downloaded, and a download that matches its feed is installed through the
-    /// update prompt. A failure is logged.
+    /// Carries on with an update check's `answer`: a feed's revocations are kept, and if it
+    /// hasn't expired by `wall` its newest version is downloaded; a download that matches its
+    /// feed is installed through the update prompt. A failure is logged.
     pub fn updated(
         &mut self,
         answer: Answer,
-        permissions: &Permissions,
+        permissions: &mut Permissions,
         now: Duration,
         wall: SystemTime,
         timers: &dyn Scheduler,
-    ) {
+    ) -> Vec<Effect> {
         let answered = self.updates.as_mut().and_then(|u| u.answered(answer));
         let Some((plugin, arrived)) = answered else {
-            return;
+            return Vec::new();
         };
-        let failed = match arrived.and_then(|arrived| self.arrived(&plugin, arrived, wall)) {
+        let mut effects = Vec::new();
+        let arrived = arrived.and_then(|arrived| {
+            self.arrived(&plugin, arrived, wall, permissions, timers, &mut effects)
+        });
+        let (failed, found) = match arrived {
             Ok(Some((version, package))) => {
                 match self.install(&mut &*package, permissions, now, timers) {
                     Ok(()) => {
                         self.offered.insert(plugin.clone(), version);
-                        None
+                        (None, true)
                     }
-                    Err(e) => Some(e.message()),
+                    Err(e) => (Some(e.message()), false),
                 }
             }
-            Ok(None) => None,
-            Err(e) => Some(e.message()),
+            Ok(None) => (None, false),
+            Err(e) => (Some(e.message()), false),
         };
+        let done = !self
+            .updates
+            .as_ref()
+            .is_some_and(|u| u.is_checking(&plugin));
+        if let Some(round) = self.round.as_mut().filter(|_| done)
+            && round.waiting.remove(&plugin)
+        {
+            round.failed |= failed.is_some();
+            round.found |= found;
+        }
         if let Some(error) = failed {
             self.update_failed(&plugin, error);
         }
+        effects.extend(self.round_over());
+        effects
+    }
+
+    /// The notice that ends an on-demand check once nothing it waits for is left.
+    fn round_over(&mut self) -> Vec<Effect> {
+        let Some(round) = self.round.take_if(|round| round.waiting.is_empty()) else {
+            return Vec::new();
+        };
+        let (severity, message) = match round {
+            Round { failed: true, .. } => (Severity::Warning, Message::new("updates-failed")),
+            Round { found: true, .. } => return Vec::new(),
+            Round { .. } => (Severity::Info, Message::new("updates-none")),
+        };
+        vec![Effect::Port(HostCall::Notify(HostNotice {
+            severity,
+            plugin: None,
+            message: l10n::render(&message),
+        }))]
     }
 
     fn update_failed(&self, plugin: &str, error: Message) {
@@ -490,6 +591,9 @@ impl Manager {
         plugin: &str,
         arrived: Arrived,
         wall: SystemTime,
+        permissions: &mut Permissions,
+        timers: &dyn Scheduler,
+        effects: &mut Vec<Effect>,
     ) -> Result<Option<(Version, Vec<u8>)>, UpdateError> {
         let Some(installed) = self.installed_version(plugin).cloned() else {
             return Ok(None);
@@ -500,7 +604,10 @@ impl Manager {
                 for revocation in file.revocations.clone() {
                     // One no key it may come from signed is dropped; a store that fails is
                     // tried again by the next check, which delivers it again.
-                    _ = self.revoke(revocation);
+                    effects.extend(
+                        self.revoke(revocation, permissions, timers)
+                            .unwrap_or_default(),
+                    );
                 }
                 let pins = self.registry.pins();
                 let releases = file.verify(plugin, &pins.pin(plugin), &pins.revoked, wall)?;
@@ -948,8 +1055,7 @@ impl Manager {
         }
         if let Some(updates) = self.updates.as_mut().filter(|u| u.owns(timer)) {
             updates.arm(CHECK_EVERY, timers);
-            self.check_updates();
-            return Some(Vec::new());
+            return Some(self.check_updates(false));
         }
         let effects = self.lifecycle.on_timer(timer, timers)?;
         Some(self.settle(effects, permissions, timers))

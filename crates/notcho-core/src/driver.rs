@@ -437,17 +437,21 @@ impl Driver {
         self.manager.install(file, &self.permissions, now, timers)
     }
 
-    /// Checks installed plugins' update feeds now (§13.6): the host's Check for Updates.
-    pub fn check_updates(&mut self) {
-        self.manager.check_updates();
+    /// Checks installed plugins' update feeds now (§13.6): the host's Check for Plugin
+    /// Updates…, which a notice answers once every plugin is checked.
+    pub fn check_updates(&mut self, timers: &dyn Scheduler) -> Vec<HostCall> {
+        let effects = self.manager.check_updates(true);
+        self.carry_out(effects, timers)
     }
 
     /// Carries on with an update check's `answer`, which the core's `post` handed back.
-    pub fn updated(&mut self, answer: Answer, timers: &dyn Scheduler) {
+    pub fn updated(&mut self, answer: Answer, timers: &dyn Scheduler) -> Vec<HostCall> {
         let now = self.clock.monotonic();
         let wall = self.clock.wall();
-        self.manager
-            .updated(answer, &self.permissions, now, wall, timers);
+        let effects = self
+            .manager
+            .updated(answer, &mut self.permissions, now, wall, timers);
+        self.carry_out(effects, timers)
     }
 
     /// Offers a plugin the app bundles (spec §15.6) the first time `offered` hasn't seen its

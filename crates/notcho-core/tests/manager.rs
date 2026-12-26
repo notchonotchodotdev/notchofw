@@ -2129,6 +2129,7 @@ fn the_installed_plugins_say_what_settings_shows() {
                 granted: vec![Storage],
                 error: None,
                 from: None,
+                revoked: false,
             },
             InstalledPlugin {
                 id: OTHER.to_owned(),
@@ -2139,6 +2140,7 @@ fn the_installed_plugins_say_what_settings_shows() {
                 granted: vec![],
                 error: None,
                 from: None,
+                revoked: false,
             },
         ]
     );
@@ -2151,7 +2153,8 @@ fn the_installed_plugins_serialize_as_the_host_reads_them() {
         serde_json::to_value(rig.manager.plugins(&[])).unwrap(),
         json!([{
             "id": ID, "name": "Focus", "version": "1.0.0", "enabled": true,
-            "requested": ["clipboard.read"], "granted": ["clipboard.read"], "error": null
+            "requested": ["clipboard.read"], "granted": ["clipboard.read"], "error": null,
+            "revoked": false
         }])
     );
 }
@@ -2249,7 +2252,7 @@ mod signed {
 
     use super::*;
     use notcho_core::package::read_package_file_and_signature;
-    use notcho_core::signature::{DeveloperKey, revoke, sign};
+    use notcho_core::signature::{DeveloperKey, PublicKey, Revocation, revoke, sign};
     use notcho_core::trust::TrustError;
 
     fn key(n: u8) -> DeveloperKey {
@@ -2322,15 +2325,9 @@ mod signed {
     #[test]
     fn a_revoked_key_in_the_registry_refuses_the_install() {
         let mut rig = rig(&[], []);
-        rig.manager
-            .revoke(revoke(&key(1), &key(1).public()))
-            .unwrap();
+        rig.revoke(revoke(&key(1), &key(1).public())).unwrap();
         // A marketplace's revocation of another key, when the host knows none, is refused.
-        assert!(
-            rig.manager
-                .revoke(revoke(&key(9), &key(2).public()))
-                .is_err()
-        );
+        assert!(rig.revoke(revoke(&key(9), &key(2).public())).is_err());
         assert_eq!(
             rig.ask_signed("1.0.0", 1),
             Err(InstallError::Trust {
@@ -2340,9 +2337,8 @@ mod signed {
         );
     }
 
-    #[test]
-    fn the_installers_marketplaces_are_the_managers_and_may_revoke_any_key() {
-        let mut rig = rig(&[], []);
+    /// `rig`'s manager rebuilt with an installer that knows the marketplace of key 9.
+    fn with_market(rig: &mut Rig) -> Vec<(String, PublicKey)> {
         let market = vec![("notcho marketplace".to_owned(), key(9).public())];
         let installer = Installer::new(HOST, rig.host.clone(), rig.files.clone());
         rig.manager = Manager::new(
@@ -2364,10 +2360,108 @@ mod signed {
             context(),
             rig.logger.clone(),
         );
+        market
+    }
+
+    impl Rig {
+        fn revoke(&mut self, revocation: Revocation) -> Result<Vec<Effect>, ManagerError> {
+            self.manager
+                .revoke(revocation, &mut self.permissions, &*self.timers)
+        }
+    }
+
+    #[test]
+    fn the_installers_marketplaces_are_the_managers_and_may_revoke_any_key() {
+        let mut rig = rig(&[], []);
+        let market = with_market(&mut rig);
         assert_eq!(rig.manager.marketplaces(), market);
+        rig.revoke(revoke(&key(9), &key(2).public())).unwrap();
+    }
+
+    /// `rig` with `ID` installed signed by key `n`, enabled.
+    fn installed_signed(rig: &mut Rig, n: u8) {
+        let request = rig.ask_signed("1.0.0", n).unwrap();
+        rig.decide(request, &[]).unwrap();
+        let plugins = rig.manager.plugins(&[]);
+        let plugin = plugins.iter().find(|p| p.id == ID).unwrap();
+        assert!(plugin.enabled && !plugin.revoked);
+    }
+
+    #[test]
+    fn a_marketplace_revocation_disables_the_plugins_its_key_signed() {
+        let mut rig = rig(&[], []);
+        with_market(&mut rig);
+        installed_signed(&mut rig, 2);
+        let effects = rig.revoke(revoke(&key(9), &key(2).public())).unwrap();
+        let [plugin] = rig.manager.plugins(&[]).try_into().unwrap();
+        assert!(!plugin.enabled, "disabled");
+        assert!(plugin.revoked, "and flagged in Settings");
+        let notices: Vec<_> = effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Port(HostCall::Notify(notice)) => Some(notice.clone()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(notices.len(), 1, "{effects:?}");
+        assert_eq!(notices[0].severity, Severity::Warning);
+        assert_eq!(notices[0].plugin.as_deref(), Some(ID));
+        assert_eq!(
+            notices[0].message.replace(['\u{2068}', '\u{2069}'], ""),
+            "disabled: a marketplace revoked the key that signed it, which it does for malware; uninstall it in Settings"
+        );
+
+        // Kept once: the user may enable it again, and the same revocation changes nothing.
         rig.manager
-            .revoke(revoke(&key(9), &key(2).public()))
+            .enable(ID, &mut rig.permissions, &*rig.timers)
             .unwrap();
+        assert!(
+            rig.revoke(revoke(&key(9), &key(2).public()))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(rig.manager.plugins(&[])[0].enabled);
+    }
+
+    #[test]
+    fn a_developer_s_own_revocation_flags_its_plugins_but_leaves_them_running() {
+        let mut rig = rig(&[], []);
+        with_market(&mut rig);
+        installed_signed(&mut rig, 2);
+        assert!(
+            rig.revoke(revoke(&key(2), &key(2).public()))
+                .unwrap()
+                .is_empty()
+        );
+        let [plugin] = rig.manager.plugins(&[]).try_into().unwrap();
+        assert!(plugin.enabled && plugin.revoked);
+        let json = serde_json::to_value(&plugin).unwrap();
+        assert_eq!(json["revoked"], true);
+    }
+
+    #[test]
+    fn a_marketplace_revocation_of_another_key_or_of_a_disabled_plugin_disables_nothing() {
+        let mut rig = rig(&[(OTHER, &[], true)], []);
+        with_market(&mut rig);
+        installed_signed(&mut rig, 2);
+        assert!(
+            rig.revoke(revoke(&key(9), &key(3).public()))
+                .unwrap()
+                .is_empty()
+        );
+        rig.manager
+            .disable(ID, &mut rig.permissions, &*rig.timers)
+            .unwrap();
+        assert!(
+            rig.revoke(revoke(&key(9), &key(2).public()))
+                .unwrap()
+                .is_empty()
+        );
+        let plugins = rig.manager.plugins(&[]);
+        let unsigned = plugins.iter().find(|p| p.id == OTHER).unwrap();
+        assert!(unsigned.enabled && !unsigned.revoked);
+        let json = serde_json::to_value(unsigned).unwrap();
+        assert_eq!(json["revoked"], false, "always listed");
     }
 }
 
@@ -2452,6 +2546,7 @@ fn a_guest_plugin_is_listed_from_its_app_and_its_toggle_stops_and_starts_it() {
             granted: vec![Storage],
             error: None,
             from: Some("Pomodoro".to_owned()),
+            revoked: false,
         },
         "first, as the user ordered it"
     );

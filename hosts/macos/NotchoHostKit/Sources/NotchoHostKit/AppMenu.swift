@@ -7,6 +7,8 @@ public enum CoreCommand: Sendable, Equatable {
     case grant(plugin: String, permissions: [String])
     /// `Core.setSetting`: `value` is JSON as the settings file stores it.
     case setSetting(key: String, value: String)
+    /// `Core.checkForUpdates`: the installed plugins' update feeds, now; a notice says what came of it.
+    case checkForUpdates
 
     /// Enables or disables `plugin`.
     public static func setEnabled(_ on: Bool, plugin: String) -> CoreCommand {
@@ -40,6 +42,8 @@ public enum AppMenuItem: Sendable, Equatable {
     case separator
     case settings
     case installPlugin
+    /// Checks the installed plugins' update feeds now (spec §13.6).
+    case checkForPluginUpdates
     /// A standalone app's plugin, not installed: asks for it again (spec §15.8).
     case enablePlugin(app: String)
     case developerMode(on: Bool)
@@ -56,6 +60,7 @@ public enum AppMenuItem: Sendable, Equatable {
         case .separator: ""
         case .settings: String(localized: "Settings…", bundle: .module)
         case .installPlugin: String(localized: "Install Plugin…", bundle: .module)
+        case .checkForPluginUpdates: String(localized: "Check for Plugin Updates…", bundle: .module)
         case .enablePlugin(let app): String(localized: "Enable \(app)…", bundle: .module)
         case .developerMode: String(localized: "Developer Mode", bundle: .module)
         case .about(let app): String(localized: "About \(app)", bundle: .module)
@@ -90,6 +95,7 @@ public enum AppMenuItem: Sendable, Equatable {
         switch self {
         case .plugin(let plugin): .setEnabled(!plugin.enabled, plugin: plugin.id)
         case .developerMode(let on): .developerConnection(!on)
+        case .checkForPluginUpdates: .checkForUpdates
         default: nil
         }
     }
@@ -114,7 +120,7 @@ public enum AppMenu {
             ]
         }
         let section: [AppMenuItem]? = plugins.map { $0.isEmpty ? [.noPlugins] : $0.map(AppMenuItem.plugin) }
-        let app: [AppMenuItem] = [.settings, .installPlugin] + developer + [.separator, .quit(app: mode.name)]
+        let app: [AppMenuItem] = [.settings, .installPlugin, .checkForPluginUpdates] + developer + [.separator, .quit(app: mode.name)]
         return (section.map { $0 + [.separator] } ?? []) + app
     }
 }

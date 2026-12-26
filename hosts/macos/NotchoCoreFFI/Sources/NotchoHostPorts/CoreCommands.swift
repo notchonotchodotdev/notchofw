@@ -9,6 +9,7 @@ public protocol CoreCommands {
     func uninstall(plugin: String) throws
     func grant(plugin: String, permissions: [String]) throws
     func setSetting(key: String, value: String) throws
+    func checkForUpdates() throws
 }
 
 extension Core: CoreCommands {}
@@ -22,6 +23,7 @@ extension CoreCommands {
         case .uninstall(let plugin): try uninstall(plugin: plugin)
         case .grant(let plugin, let permissions): try grant(plugin: plugin, permissions: permissions)
         case .setSetting(let key, let value): try setSetting(key: key, value: value)
+        case .checkForUpdates: try checkForUpdates()
         }
     }
 }

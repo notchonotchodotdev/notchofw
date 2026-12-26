@@ -12,7 +12,7 @@ use notcho_core::actor::{Input, Logic};
 use notcho_core::clock::VirtualClock;
 use notcho_core::driver::Driver;
 use notcho_core::feed::{FEED_LIMIT, FeedFile, Release, sign_feed};
-use notcho_core::host::{HostCall, RecordingHost};
+use notcho_core::host::{HostCall, RecordingHost, Severity};
 use notcho_core::installer::{Installer, MemoryPluginFiles, PROMPT_TIMEOUT, PluginFiles};
 use notcho_core::kv::{Entries, KvError, KvStore, MemoryKvStore};
 use notcho_core::lifecycle::Lifecycle;
@@ -160,6 +160,8 @@ struct Rig {
     timers: Arc<ClockScheduler>,
     logger: Arc<CapturingLogger>,
     host: Arc<RecordingHost>,
+    /// What the core's answers to checks and their answers asked of hosts.
+    calls: Vec<HostCall>,
 }
 
 /// Each installed plugin: its manifest and the key it is pinned to (`None`: installed unsigned).
@@ -253,6 +255,7 @@ fn rig_with(installed: Installed, held: bool, wired: bool) -> Rig {
         timers,
         logger,
         host,
+        calls: Vec::new(),
     }
 }
 
@@ -270,8 +273,29 @@ impl Rig {
         assert!(self.client.respond(index, result), "request {index} waits");
         let answers: Vec<_> = lock(&self.answers).drain(..).collect();
         for answer in answers {
-            self.driver.updated(answer, &*self.timers);
+            let calls = self.driver.updated(answer, &*self.timers);
+            self.calls.extend(calls);
         }
+    }
+
+    /// Checks for updates now, as the host's Check for Plugin Updates… does.
+    fn check(&mut self) {
+        let calls = self.driver.check_updates(&*self.timers);
+        self.calls.extend(calls);
+    }
+
+    /// The notices hosts were asked to show, as `(severity, text)`.
+    fn notices(&self) -> Vec<(Severity, String)> {
+        self.calls
+            .iter()
+            .filter_map(|call| match call {
+                HostCall::Notify(notice) => Some((
+                    notice.severity,
+                    notice.message.replace(['\u{2068}', '\u{2069}'], ""),
+                )),
+                _ => None,
+            })
+            .collect()
     }
 
     fn advance(&mut self, by: Duration) {
@@ -360,18 +384,18 @@ fn the_first_check_runs_a_minute_after_launch_then_daily() {
 #[test]
 fn a_check_on_demand_skips_a_plugin_still_being_checked() {
     let mut rig = pinned();
-    rig.driver.check_updates();
-    rig.driver.check_updates();
+    rig.check();
+    rig.check();
     assert_eq!(rig.urls(), [FEED]);
     rig.respond(0, Err(HttpError::Failed("refused".into())));
-    rig.driver.check_updates();
+    rig.check();
     assert_eq!(rig.urls(), [FEED, FEED], "checked again once answered");
 }
 
 #[test]
 fn a_guest_app_s_core_checks_nothing() {
     let mut rig = rig_held(&[(manifest(A, "1.0.0", Some(FEED)), Some(1))], true);
-    rig.driver.check_updates();
+    rig.check();
     rig.advance(FIRST_CHECK);
     assert!(rig.requests().is_empty());
 }
@@ -379,7 +403,7 @@ fn a_guest_app_s_core_checks_nothing() {
 /// An answer to another core's check.
 fn stray_answer() -> Answer {
     let mut other = pinned();
-    other.driver.check_updates();
+    other.check();
     assert!(other.client.respond(0, ok(Vec::new())));
     lock(&other.answers).pop().unwrap()
 }
@@ -388,19 +412,24 @@ fn stray_answer() -> Answer {
 fn a_core_ignores_answers_it_didn_t_ask_for_and_without_updates_checks_nothing() {
     // A rebuilt core, say, gets its predecessor's answer.
     let mut rig = pinned();
-    rig.driver.updated(stray_answer(), &*rig.timers);
+    assert!(rig.driver.updated(stray_answer(), &*rig.timers).is_empty());
     assert!(rig.requests().is_empty() && rig.warnings().is_empty());
 
     let mut unwired = rig_with(&[(manifest(A, "1.0.0", Some(FEED)), Some(1))], false, false);
-    unwired.driver.check_updates();
+    unwired.check();
     unwired.advance(FIRST_CHECK);
-    unwired.driver.updated(stray_answer(), &*unwired.timers);
+    assert!(
+        unwired
+            .driver
+            .updated(stray_answer(), &*unwired.timers)
+            .is_empty()
+    );
     assert!(unwired.requests().is_empty() && unwired.warnings().is_empty());
 }
 
 /// Checks `rig` and answers the feed with `feed`.
 fn checked(rig: &mut Rig, feed: Vec<u8>) {
-    rig.driver.check_updates();
+    rig.check();
     rig.respond(0, ok(feed));
 }
 
@@ -433,7 +462,7 @@ fn a_newer_version_is_downloaded_with_its_own_cap_and_installed_through_the_prom
         key(1).public().fingerprint()
     );
     assert_eq!(rig.installed(A).as_deref(), Some("1.0.0"), "until approved");
-    rig.driver.check_updates();
+    rig.check();
     assert_eq!(rig.requests().len(), 2, "not checked while asking");
 
     let decision = PermissionDecision {
@@ -449,7 +478,7 @@ fn a_newer_version_is_downloaded_with_its_own_cap_and_installed_through_the_prom
 
 /// Checks `rig` again and answers the feed, request `index`, with `feed`.
 fn checked_again(rig: &mut Rig, index: usize, feed: Vec<u8>) {
-    rig.driver.check_updates();
+    rig.check();
     rig.respond(index, ok(feed));
 }
 
@@ -525,7 +554,7 @@ fn an_update_left_unanswered_is_offered_again() {
 fn declining_another_install_of_the_plugin_doesn_t_decline_the_feed_s() {
     let mut rig = pinned();
     let package = zip(&manifest(A, "1.1.0", Some(FEED)), Some(1));
-    rig.driver.check_updates();
+    rig.check();
     // The user opens another package of it while the check runs.
     let manual = zip(&manifest(A, "1.0.5", Some(FEED)), Some(1));
     rig.driver.install(&mut &*manual, &*rig.timers).unwrap();
@@ -587,7 +616,7 @@ fn a_failed_check_is_logged_and_changes_nothing() {
     ];
     for (answer, logged) in cases {
         let mut rig = pinned();
-        rig.driver.check_updates();
+        rig.check();
         rig.respond(0, answer);
         assert_eq!(rig.requests().len(), 1);
         let warnings = rig.warnings();
@@ -617,7 +646,7 @@ fn an_expired_feed_is_logged_and_nothing_is_downloaded() {
 #[test]
 fn redirects_are_followed_to_https_only_and_only_so_far() {
     let mut rig = pinned();
-    rig.driver.check_updates();
+    rig.check();
     rig.respond(0, redirect("/a/moved.json"));
     assert_eq!(rig.urls()[1], "https://example.com/a/moved.json");
     assert_eq!(rig.requests()[1].max_body, FEED_LIMIT, "still a feed");
@@ -636,7 +665,7 @@ fn redirects_are_followed_to_https_only_and_only_so_far() {
         }),
     ] {
         let mut rig = pinned();
-        rig.driver.check_updates();
+        rig.check();
         rig.respond(0, bad);
         assert_eq!(rig.requests().len(), 1);
         assert!(rig.warnings()[0].contains("or not to an https URL"));
@@ -709,7 +738,7 @@ fn a_plugin_uninstalled_meanwhile_is_left_alone() {
     assert_eq!(rig.installed(A), None);
 
     let mut rig = pinned();
-    rig.driver.check_updates();
+    rig.check();
     rig.driver.uninstall(A, &*rig.timers).unwrap();
     let feed = FeedFile::parse(&feed_of(&[release("1.1.0", b"x")], 1)).unwrap();
     rig.respond(0, ok(feed.to_json()));
@@ -724,7 +753,7 @@ fn only_https_urls_with_a_host_name_are_fetched() {
         "https://[oops/feed.json",
     ] {
         let mut rig = rig(&[(manifest(A, "1.0.0", Some(feed)), Some(1))]);
-        rig.driver.check_updates();
+        rig.check();
         assert!(rig.requests().is_empty(), "{feed}");
         let warnings = rig.warnings();
         assert!(
@@ -746,7 +775,7 @@ fn only_https_urls_with_a_host_name_are_fetched() {
     );
 
     let mut rig = pinned();
-    rig.driver.check_updates();
+    rig.check();
     rig.respond(0, redirect("https://127.0.0.1/feed.json"));
     assert_eq!(rig.requests().len(), 1, "not followed");
     assert!(
@@ -772,4 +801,105 @@ fn another_timer_starts_no_check() {
     rig.timers.set_timeout(Duration::from_secs(1));
     rig.advance(Duration::from_secs(1));
     assert!(rig.requests().is_empty());
+}
+
+// ---- Check for Plugin Updates…: what an on-demand check says once every plugin is checked ------
+
+const NOTHING_NEW: &str = "No plugin updates: every plugin with an update feed is up to date";
+const SOME_FAILED: &str = "Not every plugin could be checked for updates; the log says why";
+
+#[test]
+fn a_check_on_demand_says_when_nothing_is_new() {
+    let mut rig = pinned();
+    let package = zip(&manifest(A, "1.0.0", None), Some(1));
+    rig.check();
+    assert!(rig.notices().is_empty(), "not before the feed answers");
+    rig.respond(0, ok(feed_of(&[release("1.0.0", &package)], 1)));
+    assert_eq!(rig.notices(), [(Severity::Info, NOTHING_NEW.to_owned())]);
+}
+
+#[test]
+fn a_check_on_demand_says_when_a_plugin_couldn_t_be_checked() {
+    let super_rig = rig;
+    let mut rig = rig(&[
+        (manifest(A, "1.0.0", Some(FEED)), Some(1)),
+        (
+            manifest(B, "1.0.0", Some("https://example.com/b/feed.json")),
+            Some(1),
+        ),
+    ]);
+    rig.check();
+    rig.respond(0, Err(HttpError::TimedOut));
+    assert!(rig.notices().is_empty(), "B is still being checked");
+    rig.respond(1, ok(sign_feed(B, &[], EXPIRES, &key(1)).to_json()));
+    assert_eq!(rig.notices(), [(Severity::Warning, SOME_FAILED.to_owned())]);
+
+    let mut unaskable = super_rig(&[(manifest(A, "1.0.0", Some("https://10.0.0.1/f")), Some(1))]);
+    unaskable.check();
+    assert_eq!(
+        unaskable.notices(),
+        [(Severity::Warning, SOME_FAILED.to_owned())],
+        "a feed it can't even ask"
+    );
+}
+
+#[test]
+fn a_check_on_demand_that_finds_an_update_lets_the_prompt_say_so() {
+    let mut rig = pinned();
+    let package = zip(&manifest(A, "1.1.0", Some(FEED)), Some(1));
+    rig.check();
+    rig.respond(0, ok(feed_of(&[release("1.1.0", &package)], 1)));
+    assert!(rig.notices().is_empty(), "the download runs");
+    rig.respond(1, ok(package));
+    assert_eq!(rig.prompts().len(), 1);
+    assert!(rig.notices().is_empty());
+}
+
+#[test]
+fn a_check_on_demand_without_any_feed_says_nothing_is_new_at_once() {
+    let mut rig = rig(&[(manifest(B, "1.0.0", None), Some(1))]);
+    rig.check();
+    assert_eq!(rig.notices(), [(Severity::Info, NOTHING_NEW.to_owned())]);
+}
+
+#[test]
+fn a_check_on_demand_waits_for_one_already_running_and_says_it_once() {
+    let mut rig = pinned();
+    rig.advance(FIRST_CHECK);
+    rig.check();
+    rig.check();
+    assert_eq!(rig.requests().len(), 1, "the daily check's request serves");
+    rig.respond(0, Err(HttpError::TimedOut));
+    assert_eq!(rig.notices(), [(Severity::Warning, SOME_FAILED.to_owned())]);
+}
+
+#[test]
+fn the_daily_check_and_a_guest_app_say_nothing() {
+    let mut rig = pinned();
+    rig.advance(FIRST_CHECK);
+    rig.respond(0, Err(HttpError::TimedOut));
+    assert!(rig.notices().is_empty());
+
+    let mut guest = rig_held(&[(manifest(A, "1.0.0", Some(FEED)), Some(1))], true);
+    guest.check();
+    assert!(guest.notices().is_empty());
+}
+
+#[test]
+fn the_daily_check_meanwhile_doesn_t_end_the_user_s() {
+    let mut rig = rig(&[
+        (manifest(A, "1.0.0", Some(FEED)), Some(1)),
+        (
+            manifest(B, "1.0.0", Some("https://example.com/b/feed.json")),
+            Some(1),
+        ),
+    ]);
+    rig.check();
+    rig.respond(0, Err(HttpError::TimedOut));
+    rig.advance(FIRST_CHECK);
+    assert_eq!(rig.urls()[2], FEED, "A again, B is still being checked");
+    rig.respond(2, ok(feed_of(&[], 1)));
+    assert!(rig.notices().is_empty(), "B is still being checked");
+    rig.respond(1, ok(sign_feed(B, &[], EXPIRES, &key(1)).to_json()));
+    assert_eq!(rig.notices(), [(Severity::Warning, SOME_FAILED.to_owned())]);
 }

@@ -11,8 +11,8 @@ private func plugins(_ count: Int) -> [MenuPlugin] {
     let timer = MenuPlugin(id: "dev.timer", name: "Timer", enabled: false)
     #expect(
         AppMenu.items(plugins: [weather, timer], developerMode: false, mode: .shared) == [
-            .plugin(weather), .plugin(timer), .separator, .settings, .installPlugin, .developerMode(on: false), .separator,
-            .quit(app: "notcho"),
+            .plugin(weather), .plugin(timer), .separator, .settings, .installPlugin, .checkForPluginUpdates,
+            .developerMode(on: false), .separator, .quit(app: "notcho"),
         ])
 }
 
@@ -38,6 +38,8 @@ private func plugins(_ count: Int) -> [MenuPlugin] {
     #expect(AppMenuItem.settings.title == "Settings…")
     #expect(AppMenuItem.settings.keyEquivalent == ",")
     #expect(AppMenuItem.installPlugin.title == "Install Plugin…")
+    #expect(AppMenuItem.checkForPluginUpdates.title == "Check for Plugin Updates…")
+    #expect(AppMenuItem.checkForPluginUpdates.keyEquivalent.isEmpty && AppMenuItem.checkForPluginUpdates.isEnabled)
     #expect(AppMenuItem.developerMode(on: true).title == "Developer Mode")
     #expect(AppMenuItem.developerMode(on: true).isOn)
     #expect(!AppMenuItem.developerMode(on: false).isOn)
@@ -57,6 +59,7 @@ private func plugins(_ count: Int) -> [MenuPlugin] {
     #expect(AppMenuItem.plugin(MenuPlugin(id: "dev.a", name: "A", enabled: false)).command == .enable(plugin: "dev.a"))
     #expect(AppMenuItem.developerMode(on: false).command == .setSetting(key: "developerConnection", value: "true"))
     #expect(AppMenuItem.developerMode(on: true).command == .setSetting(key: "developerConnection", value: "false"))
+    #expect(AppMenuItem.checkForPluginUpdates.command == .checkForUpdates)
     for item in [AppMenuItem.noPlugins, .separator, .settings, .installPlugin, .about(app: "A"), .quit(app: "A")] {
         #expect(item.command == nil)
     }

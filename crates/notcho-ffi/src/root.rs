@@ -191,8 +191,7 @@ fn driver(
             .with_request_ids(request_ids.clone());
         let post: updates::Post = Arc::new(move |answer| {
             answers.run(move |observed: &mut Observed, timers| {
-                observed.driver.updated(answer, timers);
-                Vec::new()
+                observed.driver.updated(answer, timers)
             });
         });
         let manager = Manager::new(

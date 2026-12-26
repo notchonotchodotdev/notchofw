@@ -20,17 +20,19 @@ private final class FakeCommands: CoreCommands {
     func uninstall(plugin: String) throws { try call("uninstall \(plugin)") }
     func grant(plugin: String, permissions: [String]) throws { try call("grant \(plugin) \(permissions)") }
     func setSetting(key: String, value: String) throws { try call("setSetting \(key) \(value)") }
+    func checkForUpdates() throws { try call("checkForUpdates") }
 }
 
 @Test func eachCommandIsTheCoreCallOfItsName() throws {
     let core = FakeCommands()
     for command: CoreCommand in [
         .enable(plugin: "dev.a"), .disable(plugin: "dev.a"), .uninstall(plugin: "dev.a"),
-        .grant(plugin: "dev.a", permissions: ["network", "storage"]), .setSetting(key: "hotkey", value: "null"),
+        .grant(plugin: "dev.a", permissions: ["network", "storage"]), .setSetting(key: "hotkey", value: "null"), .checkForUpdates,
     ] { try core.run(command) }
     #expect(
         core.calls == [
             "enable dev.a", "disable dev.a", "uninstall dev.a", #"grant dev.a ["network", "storage"]"#, "setSetting hotkey null",
+            "checkForUpdates",
         ])
 }
 

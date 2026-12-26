@@ -204,6 +204,12 @@ struct PluginRow: View {
                     Button("Re-enable") { model.setEnabled(true, plugin: plugin.id) }
                 }
             }
+            if let warning = plugin.warning {
+                HStack {
+                    Text(verbatim: warning).foregroundStyle(.red).font(.caption)
+                    if manages { Button("Uninstall…") { model.askToUninstall(plugin) } }
+                }
+            }
         }
         .padding(.vertical, 4)
     }

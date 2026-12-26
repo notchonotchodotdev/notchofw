@@ -43,7 +43,22 @@ private func model() -> (PluginsSettingsModel, () -> [CoreCommand]) {
     #expect(model.menuPlugins?[1] == MenuPlugin(id: "dev.p", name: "P", enabled: true, from: "Pomodoro"))
 }
 
-@Test(arguments: ["", "{", "{}", #"[{"id":"x"}]"#, "null"])
+/// A plugin signed by a revoked key (ADR 0031) is flagged, with the offer to uninstall it.
+@Test func aPluginSignedByARevokedKeyIsFlagged() {
+    let revoked = #"{"id":"dev.r","name":"R","version":"1.0.0","enabled":false,"requested":[],"granted":[],"error":null,"revoked":true}"#
+    let plugins = InstalledPlugin.list(json: "[\(weatherJSON),\(revoked)]")!
+    #expect(!plugins[0].revoked && plugins[0].warning == nil, "an older core's list leaves it out")
+    #expect(plugins[1].revoked)
+    #expect(
+        plugins[1].warning
+            == "The key that signed it was revoked, so it may not be what its developer made. Uninstall it unless you trust this copy.")
+    #expect(InstalledPlugin(id: "a", name: "A", version: "1", enabled: true, requested: [], granted: [], error: nil, revoked: true).revoked)
+}
+
+@Test(arguments: [
+    "", "{", "{}", #"[{"id":"x"}]"#, "null",
+    #"[{"id":"x","name":"X","version":"1","enabled":true,"requested":[],"granted":[],"error":null,"revoked":"yes"}]"#,
+])
 func aMalformedListDoesNotParse(json: String) {
     #expect(InstalledPlugin.list(json: json) == nil)
 }
