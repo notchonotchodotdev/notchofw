@@ -251,6 +251,9 @@ impl Shared {
     }
 
     fn listen(self: &Arc<Self>, held: &HostLock) -> std::io::Result<Server> {
+        // The last host's record goes first: if anything below fails, guests wait for a record
+        // rather than keep trying a host that is gone.
+        self.folder.clear_record(held)?;
         let token = new_token()?;
         let server = Server::start(&token, Arc::new(HostSide(Arc::clone(self))))?;
         let record = HostRecord {

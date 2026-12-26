@@ -117,3 +117,23 @@ fn the_shared_folder_is_in_the_home_it_is_given() {
         std::path::Path::new("/Users/someone/Library/Application Support/dev.notchonotcho.handoff")
     );
 }
+
+#[test]
+fn a_new_host_clears_the_last_hosts_record_and_a_missing_one_is_nothing_to_clear() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = HandoffFolder::new(dir.path().join("handoff"));
+    let lock = folder.try_lock().unwrap().unwrap();
+    folder.clear_record(&lock).unwrap();
+    folder.write_record(&lock, &record(50123)).unwrap();
+    folder.clear_record(&lock).unwrap();
+    assert_eq!(folder.read_record().unwrap(), None);
+}
+
+#[test]
+fn a_record_that_cant_be_cleared_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = HandoffFolder::new(dir.path().join("handoff"));
+    let lock = folder.try_lock().unwrap().unwrap();
+    std::fs::create_dir(folder.dir().join("host.json")).unwrap();
+    assert!(folder.clear_record(&lock).is_err());
+}

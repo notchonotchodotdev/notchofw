@@ -402,6 +402,15 @@ impl HandoffFolder {
         fs::rename(temp, self.dir.join("host.json"))
     }
 
+    /// Removes `host.json`, as a new host does before it writes its own: a host that then fails
+    /// to write it leaves guests waiting for a record rather than trying the last host's.
+    pub fn clear_record(&self, _: &HostLock) -> io::Result<()> {
+        match fs::remove_file(self.dir.join("host.json")) {
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            removed => removed,
+        }
+    }
+
     /// `host.json`'s text; `None` before a host wrote one.
     pub fn read_record(&self) -> io::Result<Option<String>> {
         match fs::read_to_string(self.dir.join("host.json")) {

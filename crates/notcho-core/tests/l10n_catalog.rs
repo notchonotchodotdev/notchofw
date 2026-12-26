@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use notcho_core::l10n::{self, LOCALES, Message};
 
 /// The crates whose code makes the core's user-facing messages.
-const CRATES: &[&str] = &["notcho-core", "notcho-ffi"];
+const CRATES: &[&str] = &["notcho-core", "notcho-devserver", "notcho-ffi"];
 
 fn sources() -> Vec<(PathBuf, String)> {
     let crates = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");

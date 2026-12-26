@@ -45,6 +45,10 @@ pub const FRAME_LIMIT: usize = MAX_REGISTER_BYTES + MAX_MESSAGE_BYTES;
 /// that failed or dropped.
 pub const RETRY: Duration = Duration::from_millis(250);
 
+/// How many tries in a row a guest fails to reach the host `host.json` names (its port refuses, or
+/// it can't prove the token) before it tells its app, once a streak.
+pub const PATIENCE: u32 = 8;
+
 /// How long a connection closed for an oversized message is read and dropped for, so the peer
 /// gets the close frame rather than a reset.
 const DRAIN: Duration = Duration::from_secs(1);
@@ -459,6 +463,7 @@ impl Drop for Client {
 
 fn elect_until_hosting(folder: &HandoffFolder, me: &App, guest: &dyn Guest, shared: &GuestShared) {
     let mut told = None;
+    let mut failed = 0;
     while !shared.stopped.load(Ordering::SeqCst) {
         // A folder that fails (no access, a file in its place) won't heal while the app runs, and
         // to elect again after hosting alone could make a second host: it stops trying.
@@ -477,7 +482,22 @@ fn elect_until_hosting(folder: &HandoffFolder, me: &App, guest: &dyn Guest, shar
             }
             Step::Register(record) => {
                 told = None;
-                _ = connect(&record, guest, shared);
+                match connect(&record) {
+                    Ok(mut socket) => {
+                        failed = 0;
+                        _ = serve_guest(&mut socket, guest, shared);
+                    }
+                    Err(_) => {
+                        failed += 1;
+                        if failed == PATIENCE {
+                            guest.notice(HostNotice {
+                                severity: Severity::Warning,
+                                plugin: None,
+                                message: l10n::render(&l10n::Message::new("handoff-unreachable")),
+                            });
+                        }
+                    }
+                }
             }
             Step::CantShare(message) => {
                 let message = l10n::render(&message);
@@ -497,9 +517,8 @@ fn elect_until_hosting(folder: &HandoffFolder, me: &App, guest: &dyn Guest, shar
     }
 }
 
-/// Connects to the host `record` names and serves the connection until it drops or the client
-/// stops.
-fn connect(record: &HostRecord, guest: &dyn Guest, shared: &GuestShared) -> io::Result<()> {
+/// Connects to the host `record` names, past a `hello` in which each side proves the token.
+fn connect(record: &HostRecord) -> io::Result<WebSocket<TcpStream>> {
     let stream = TcpStream::connect(("127.0.0.1", record.port))?;
     stream.set_read_timeout(Some(HEAD_TIMEOUT))?;
     let url = format!("ws://127.0.0.1:{}{HANDOFF_PATH}", record.port);
@@ -539,6 +558,15 @@ fn connect(record: &HostRecord, guest: &dyn Guest, shared: &GuestShared) -> io::
         return Err(io::Error::other("the host didn't prove it knows the token"));
     }
     socket.get_mut().set_read_timeout(Some(POLL))?;
+    Ok(socket)
+}
+
+/// Serves the connection until it drops or the client stops.
+fn serve_guest(
+    socket: &mut WebSocket<TcpStream>,
+    guest: &dyn Guest,
+    shared: &GuestShared,
+) -> io::Result<()> {
     let (sender, outbox) = mpsc::channel();
     {
         let mut registered = shared.registered();
@@ -547,12 +575,12 @@ fn connect(record: &HostRecord, guest: &dyn Guest, shared: &GuestShared) -> io::
         }
         registered.outbox = Some(sender);
     }
-    let served = serve_guest(&mut socket, &outbox, guest, shared);
+    let served = serve_connected(socket, &outbox, guest, shared);
     shared.registered().outbox = None;
     served
 }
 
-fn serve_guest(
+fn serve_connected(
     socket: &mut WebSocket<TcpStream>,
     outbox: &Receiver<String>,
     guest: &dyn Guest,

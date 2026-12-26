@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use notcho_core::handoff::{App, HandoffFolder, HostLock};
 use notcho_devserver::handoff::{
-    Client, FRAME_LIMIT, Guest, Host, Server, Side, ToGuest, new_token, proof,
+    Client, FRAME_LIMIT, Guest, Host, PATIENCE, Server, Side, ToGuest, new_token, proof,
 };
 use notcho_protocol::handoff::{
     Grants, GuestApp, HostRecord, MAX_REGISTER_BYTES, Register, Runtime, StorageWrite,
@@ -693,6 +693,37 @@ fn a_guest_never_sends_the_token_and_refuses_a_host_that_cannot_prove_it() {
         client.stop();
         none(&calls);
     }
+}
+
+const UNREACHABLE: &str = "notice notcho can't reach the app that shares the notch, so this app's plugin isn't shown; it keeps trying";
+
+#[test]
+fn a_guest_that_keeps_failing_to_reach_its_host_says_so_once_a_streak() {
+    let (_dir, folder) = folder();
+    let (lock, heard) = impostor(&folder, |_| json!({ "versions": [1] }));
+    let (guest, calls) = recorder();
+    let client = Client::start(folder.clone(), app("1.0.0"), guest);
+    client.register("dev.example.p", register("Pomodoro"));
+    // Quiet through the tries before its patience runs out, told once, then quiet again however
+    // long it keeps trying.
+    for _ in 1..PATIENCE {
+        heard.recv_timeout(WAIT).unwrap();
+    }
+    assert!(calls.try_recv().is_err(), "told too soon");
+    for _ in 0..PATIENCE {
+        heard.recv_timeout(WAIT).unwrap();
+    }
+    assert_eq!(next(&calls), UNREACHABLE);
+    none(&calls);
+    // A host that proves it resets the streak: one that dies after it (its port refuses) and
+    // isn't replaced starts a new one, told again.
+    let (server, host_calls) = server();
+    write_record(&folder, &lock, server.port(), TOKEN);
+    assert!(next(&host_calls).starts_with("register"));
+    drop(server);
+    assert_eq!(next(&calls), UNREACHABLE);
+    none(&calls);
+    client.stop();
 }
 
 #[test]

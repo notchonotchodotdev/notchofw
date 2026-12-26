@@ -109,6 +109,7 @@ handoff-signature = its signature doesn't verify: { $error }
 handoff-taken = { $plugin } already runs here from { $source }, so { $app }'s copy isn't shown
 handoff-invalid = its handoff.register message is invalid
 handoff-channel = the handoff channel didn't start: { $error }
+handoff-unreachable = notcho can't reach the app that shares the notch, so this app's plugin isn't shown; it keeps trying
 package-signature = not a validly signed package: { $error }
 
 ## Package signatures (ADR 0031).

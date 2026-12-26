@@ -2097,6 +2097,44 @@ fn a_standalone_app_whose_shared_folder_cannot_be_used_hosts_alone_and_says_why(
     assert_eq!(notices.count(), 1, "told once");
 }
 
+#[test]
+fn a_host_that_cannot_write_host_json_leaves_no_stale_record_and_says_so_once() {
+    let folder = |home: &Path| home.join("Library/Application Support/dev.notchonotcho.handoff");
+    // The last host's record stays where the new host can't write its own (the temporary file's
+    // place is taken), or can't even be removed (a folder with something in it).
+    let blocked: [fn(&Path); 2] = [
+        |folder| {
+            std::fs::write(folder.join("host.json"), "{}").unwrap();
+            std::fs::create_dir(folder.join("host.json.tmp")).unwrap();
+        },
+        |folder| std::fs::create_dir_all(folder.join("host.json/inside")).unwrap(),
+    ];
+    for (i, block) in blocked.into_iter().enumerate() {
+        let dir = TempDir::new().unwrap();
+        let home = dir.path().join("home");
+        std::fs::create_dir_all(folder(&home)).unwrap();
+        block(&folder(&home));
+        let (core, host) = app_core(&dir.path().join("host"), "1.0.0", false);
+        let _handoff = handoff(&core, &home, "Host", None, &host);
+        let notice = host.wait_for("why", |c| c.starts_with("handoff notice "));
+        assert!(
+            notice.contains("the handoff channel didn't start"),
+            "{notice}"
+        );
+        host.wait_for("it hosts all the same", |c| c == "hosting true");
+        if i == 0 {
+            assert!(
+                !folder(&home).join("host.json").exists(),
+                "the stale record is gone"
+            );
+        }
+        synced(&core, &host, 66);
+        let calls = host.calls();
+        let notices = calls.iter().filter(|c| c.starts_with("handoff notice "));
+        assert_eq!(notices.count(), 1, "told once");
+    }
+}
+
 /// A raw guest connection to the host whose `host.json` is in `home`, past its `hello`.
 fn raw_guest(home: &Path) -> DevSocket {
     let folder = home.join("Library/Application Support/dev.notchonotcho.handoff");
