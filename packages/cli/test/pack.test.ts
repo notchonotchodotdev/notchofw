@@ -318,7 +318,7 @@ describe("notcho pack (spec §12.1, §18)", () => {
     const { code, out } = await pack(huge);
     expect(code).toBe(EXIT.failure);
     expect(out).toContain(`${PACKAGE}: error: the package would unpack to over 50 MB`);
-  });
+  }, 30_000); // Builds and checks a 51 MB catalog: seconds on a CI runner.
 
   it("packs assets/ when only something else in the project is a symlink", async () => {
     const fake = project({ "assets/logo.png": PNG }, { shared: "symlink" });
