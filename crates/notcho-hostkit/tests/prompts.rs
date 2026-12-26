@@ -345,3 +345,16 @@ fn an_answer_to_a_queued_prompt_is_ignored() {
         "and still shows"
     );
 }
+
+#[test]
+fn a_command_answers_only_the_prompt_shown() {
+    let mut prompts = PermissionPrompts::default();
+    assert!(!prompts.shows(1), "nothing shown");
+    prompts.ask(request(1));
+    prompts.ask(request(2));
+    assert!(prompts.shows(1));
+    assert!(!prompts.shows(2), "2 is queued");
+    prompts.answer(1, None);
+    assert!(!prompts.shows(1), "a stale click on 1 never answers 2");
+    assert!(prompts.shows(2));
+}

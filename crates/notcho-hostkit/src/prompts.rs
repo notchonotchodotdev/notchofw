@@ -161,8 +161,14 @@ impl PermissionPrompts {
         self.show_next()
     }
 
+    /// Whether the prompt `id` is the one shown, so a command from its window answers it; a
+    /// late one from a prompt closed since never answers the next.
+    pub fn shows(&self, id: u64) -> bool {
+        self.shown.as_ref().is_some_and(|r| r.id == id)
+    }
+
     pub fn dismiss(&mut self, id: u64) -> Vec<PromptAction> {
-        if self.shown.as_ref().is_some_and(|r| r.id == id) {
+        if self.shows(id) {
             self.shown = None;
             return [PromptAction::Close]
                 .into_iter()

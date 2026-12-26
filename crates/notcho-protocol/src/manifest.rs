@@ -270,6 +270,9 @@ fn check_name(field: &str, name: &str) -> Result<(), ManifestError> {
     if name.trim().is_empty() || chars > MAX_NAME_CHARS {
         return Err(error(field, "a name is 1 to 40 characters"));
     }
+    if name.chars().any(char::is_control) {
+        return Err(error(field, "a name holds no control characters"));
+    }
     Ok(())
 }
 

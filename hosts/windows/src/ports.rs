@@ -16,7 +16,7 @@ use notcho_protocol::permission::{Replaces, Signer};
 use notcho_protocol::wire;
 use notcho_windows::Hotkey;
 use windows_sys::Win32::Foundation::{
-    GetLastError, GlobalFree, HWND, LPARAM, LRESULT, RECT, WPARAM,
+    GetLastError, GlobalFree, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM,
 };
 use windows_sys::Win32::Graphics::Gdi::{
     COLOR_BTNFACE, CreateFontIndirectW, DT_CALCRECT, DT_WORDBREAK, DeleteObject, DrawTextW, GetDC,
@@ -40,11 +40,12 @@ use windows_sys::Win32::UI::Shell::{
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     BM_GETCHECK, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, BS_PUSHBUTTON,
-    CreateWindowExW, DefWindowProcW, DestroyWindow, IDCANCEL, IDI_APPLICATION, IDOK, LoadIconW,
-    NONCLIENTMETRICSW, PostMessageW, RegisterClassW, SPI_GETNONCLIENTMETRICS, SPI_GETWORKAREA,
-    SW_SHOW, SW_SHOWNORMAL, SendMessageW, SetForegroundWindow, ShowWindow, SystemParametersInfoW,
-    WM_CLOSE, WM_COMMAND, WM_SETFONT, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_CONTROLPARENT,
-    WS_EX_DLGMODALFRAME, WS_EX_TOPMOST, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, GetPropW, IDCANCEL, IDI_APPLICATION, IDOK,
+    LoadIconW, NONCLIENTMETRICSW, PostMessageW, RegisterClassW, RemovePropW,
+    SPI_GETNONCLIENTMETRICS, SPI_GETWORKAREA, SW_SHOW, SW_SHOWNORMAL, SendMessageW,
+    SetForegroundWindow, SetPropW, ShowWindow, SystemParametersInfoW, WM_CLOSE, WM_COMMAND,
+    WM_SETFONT, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_CONTROLPARENT, WS_EX_DLGMODALFRAME,
+    WS_EX_TOPMOST, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
 };
 
 /// A port call posted to the UI thread; its `LPARAM` owns a boxed `Call`.
@@ -59,8 +60,8 @@ pub enum Call {
     Prompt(PromptRequest),
     DismissPrompt(u64),
     Notice(NoticeText, Severity),
-    /// A control of the permission prompt was pressed, or its window closed (`IDCANCEL`).
-    PromptCommand(u16),
+    /// A control of the prompt `id` was pressed, or its window closed (`IDCANCEL`).
+    PromptCommand(u64, u16),
     /// The `hotkey` setting, in each settings report; none when it is cleared.
     Hotkey(Option<Hotkey>),
 }
@@ -346,6 +347,8 @@ impl Drop for Tray {
 
 /// The permission prompt's controls: the confirming button is `IDOK`, cancelling `IDCANCEL`.
 const ACKNOWLEDGEMENT: u16 = 100;
+/// The prompt window's property holding its prompt's id, which its commands carry.
+const PROMPT_ID: &str = "notcho prompt id";
 const FIRST_CHOICE: u16 = 200;
 /// `BST_CHECKED`, a checkbox's ticked state.
 const CHECKED: LRESULT = 1;
@@ -353,7 +356,6 @@ const CHECKED: LRESULT = 1;
 /// The permission prompt shown: a topmost window with a checkbox per permission, modeless so the
 /// notches keep moving. Its controls post their presses to `owner` as `Call::PromptCommand`.
 pub struct PromptWindow {
-    pub id: u64,
     pub window: HWND,
     sheet: PermissionSheet,
     choices: Vec<HWND>,
@@ -363,7 +365,7 @@ pub struct PromptWindow {
 }
 
 impl PromptWindow {
-    /// Shows `sheet` centred on the primary monitor's work area at `scale`.
+    /// Shows `sheet`, the prompt `id`, centred on the primary monitor's work area at `scale`.
     pub fn open(id: u64, sheet: PermissionSheet, owner: HWND, scale: f64) -> Option<Self> {
         let dpi = (scale * 96.0).round() as u32;
         let px = |dips: i32| (f64::from(dips) * scale).round() as i32;
@@ -448,6 +450,8 @@ impl PromptWindow {
                 windows_sys::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
                 owner as isize,
             );
+            // Prompt ids are the core's request ids, which fit a pointer on 64-bit Windows.
+            SetPropW(window, wide(PROMPT_ID).as_ptr(), id as usize as HANDLE);
             let control = |class: &str, text: &str, style: u32, id: u16, x, y, w, h| {
                 let (class, text) = (wide(class), wide(text));
                 let handle = CreateWindowExW(
@@ -527,7 +531,6 @@ impl PromptWindow {
             // Windows may refuse the foreground; the prompt is still topmost and in the taskbar.
             SetForegroundWindow(window);
             Some(Self {
-                id,
                 window,
                 sheet,
                 choices,
@@ -570,6 +573,7 @@ impl PromptWindow {
     pub fn close(self) {
         // SAFETY: the window and font this prompt made, not used again.
         unsafe {
+            RemovePropW(self.window, wide(PROMPT_ID).as_ptr());
             DestroyWindow(self.window);
             DeleteObject(self.font);
         }
@@ -593,14 +597,16 @@ unsafe extern "system" fn procedure(
             ) as HWND
         }
     };
+    // SAFETY: `open` stored the id here.
+    let id = || unsafe { GetPropW(window, wide(PROMPT_ID).as_ptr()) } as usize as u64;
     let (control, notification) = ((wparam & 0xffff) as u16, (wparam >> 16) as u32);
     match message {
         WM_COMMAND if notification == BN_CLICKED => {
-            post(owner(), Call::PromptCommand(control));
+            post(owner(), Call::PromptCommand(id(), control));
             0
         }
         WM_CLOSE => {
-            post(owner(), Call::PromptCommand(IDCANCEL as u16));
+            post(owner(), Call::PromptCommand(id(), IDCANCEL as u16));
             0
         }
         // SAFETY: the arguments as the system passed them.

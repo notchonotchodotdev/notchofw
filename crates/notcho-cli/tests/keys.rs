@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use std::io::Write;
 
 use notcho_cli::{
-    KEY_VAR, Keychain, MemoryKeychain, NO_KEY, Outcome, PASSPHRASE_VAR, Ports, export, import, run,
+    KEY_VAR, Keychain, KeychainError, MemoryKeychain, NO_KEY, NO_KEYCHAIN, Outcome, PASSPHRASE_VAR,
+    Ports, export, import, run,
 };
 use notcho_core::signature::DeveloperKey;
 
@@ -124,7 +125,7 @@ fn keys_show_without_a_key_says_how_to_make_one() {
 #[test]
 fn a_keychain_that_fails_or_holds_no_key_is_reported() {
     let mut world = World::new();
-    world.keychain.failing = Some("locked".to_owned());
+    world.keychain.failing = Some(KeychainError::Failed("locked".to_owned()));
     for args in [&["keys", "show"][..], &["keys", "new"]] {
         assert_eq!(
             world.run(args),
@@ -146,7 +147,7 @@ fn a_keychain_that_fails_or_holds_no_key_is_reported() {
 fn a_key_the_keychain_wont_store_is_reported() {
     struct ReadOnly;
     impl Keychain for ReadOnly {
-        fn load(&self) -> Result<Option<String>, String> {
+        fn load(&self) -> Result<Option<String>, KeychainError> {
             Ok(None)
         }
         fn save(&self, _: &str) -> Result<(), String> {
@@ -299,7 +300,7 @@ fn sign_package_without_a_key_exits_3() {
             "no signing key: create one with notcho keys new, or set NOTCHO_SIGNING_KEY"
         )
     );
-    world.keychain.failing = Some("locked".to_owned());
+    world.keychain.failing = Some(KeychainError::Failed("locked".to_owned()));
     assert_eq!(
         world.run(&["sign-package", &file]),
         failed(1, "the keychain's notcho key couldn't be read: locked")
@@ -367,9 +368,67 @@ fn the_memory_keychain_keeps_a_secret_or_fails_as_told() {
     keychain.save("s").unwrap();
     assert_eq!(keychain.load(), Ok(Some("s".to_owned())));
     let failing = MemoryKeychain {
-        failing: Some("locked".to_owned()),
+        failing: Some(KeychainError::Unreachable("no Secret Service".to_owned())),
         ..MemoryKeychain::default()
     };
-    assert_eq!(failing.save("s"), Err("locked".to_owned()));
-    assert_eq!(failing.load(), Err("locked".to_owned()));
+    assert_eq!(failing.save("s"), Err("no Secret Service".to_owned()));
+    assert_eq!(
+        failing.load(),
+        Err(KeychainError::Unreachable("no Secret Service".to_owned()))
+    );
+}
+
+/// A keychain no store answers for (a locked or absent Secret Service) may still hold the pinned key.
+fn unreachable() -> World {
+    let mut world = World::new();
+    world.keychain.failing = Some(KeychainError::Unreachable("no Secret Service".to_owned()));
+    world
+}
+
+#[test]
+fn keys_never_take_an_unreachable_keychain_for_one_without_a_key() {
+    let mut world = unreachable();
+    let (_dir, file) = plugin();
+    let backup = format!("{file}.key");
+    world.env.insert(PASSPHRASE_VAR, "pass".to_owned());
+    for args in [
+        &["keys", "new"][..],
+        &["keys", "show"],
+        &["keys", "export", &backup],
+    ] {
+        assert_eq!(
+            world.run(args),
+            failed(
+                1,
+                "the keychain's notcho key couldn't be read: no Secret Service"
+            )
+        );
+    }
+    assert_eq!(world.random_calls.get(), 0);
+    assert!(!std::path::Path::new(&backup).exists());
+}
+
+#[test]
+fn sign_package_says_an_unreachable_keychain_left_the_package_unsigned() {
+    let (_dir, file) = plugin();
+    assert_eq!(
+        unreachable().run(&["sign-package", &file]),
+        failed(
+            NO_KEYCHAIN,
+            "the keychain's notcho key couldn't be read: no Secret Service; \
+             a key in it can't sign: unlock the keychain, or set NOTCHO_SIGNING_KEY"
+        )
+    );
+}
+
+#[test]
+fn keychain_errors_read_as_their_reason() {
+    assert_eq!(
+        KeychainError::Failed("locked".to_owned()).to_string(),
+        "locked"
+    );
+    assert_eq!(
+        KeychainError::Unreachable("gone".to_owned()).to_string(),
+        "gone"
+    );
 }

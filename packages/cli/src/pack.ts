@@ -24,6 +24,8 @@ const SIGNATURE = "notcho.sig";
 const SIGN = "--sign";
 /** `sign-package`'s exit code when there is no key to sign with. */
 const NO_KEY = 3;
+/** `sign-package`'s exit code when the keychain couldn't be reached, so a key in it couldn't sign. */
+const NO_KEYCHAIN = 4;
 const MB = 1024 * 1024;
 const MAX_COMPRESSED = 20 * MB;
 const MAX_UNCOMPRESSED = 50 * MB;
@@ -81,7 +83,7 @@ export function assetProblem(path: string): string | undefined {
 
 /** Whether Windows refuses `name`, as the core's `is_windows_reserved` judges it: a device name whatever its
  * extension, case or trailing space (`con.png`, `COM1`, `con .png`), or a name ending in `.` or a space. */
-function isWindowsReserved(name: string): boolean {
+export function isWindowsReserved(name: string): boolean {
   const stem = (name.split(".")[0] as string).replace(TRAILING_SPACE, "").toLowerCase();
   return /[. ]$/.test(name) || WINDOWS_DEVICE_NAMES.includes(stem);
 }
@@ -126,6 +128,7 @@ export async function pack(project: string, ports: Ports, target: Target, mustSi
     archive = zip(files);
     ports.writeBytes(checking, archive);
   }
+  if ("warning" in signed) findings.push(signed.warning);
   const checked = "error" in signed ? { finding: signed.error } : await checkWithCore(native, checking, output, project, ports);
   ports.remove(temp);
   if (checked.finding?.level === "error") return report([...findings, checked.finding], ports, TITLE);
@@ -147,7 +150,8 @@ type Native = ReturnType<typeof nativeNotcho>;
 
 /**
  * Has the native notcho sign the package at `path` with the developer's key: its `notcho.sig`; nothing when there is no
- * key (or no native notcho to ask) and `mustSign` is off; else why it couldn't.
+ * key (or no native notcho to ask) and `mustSign` is off; a warning when the keychain a key may be in couldn't be
+ * reached and `mustSign` is off; else why it couldn't.
  */
 async function signWithCore(
   native: Native,
@@ -156,12 +160,14 @@ async function signWithCore(
   project: string,
   ports: Ports,
   mustSign: boolean,
-): Promise<{ signature: Uint8Array } | { error: Finding } | Record<string, never>> {
+): Promise<{ signature: Uint8Array } | { error: Finding } | { warning: Finding } | Record<string, never>> {
   const error = (message: string): { error: Finding } => ({ error: { level: "error", file: output, message: `not signed: ${message}` } });
   if ("error" in native) return mustSign ? error(native.error) : {};
   const { code, stdout, stderr } = await ports.run(native.path, ["sign-package", path], project);
   if (code === NO_KEY && !mustSign) return {};
-  if (code !== 0) return error(stderr.trim().replace(/^notcho: /, ""));
+  const reason = stderr.trim().replace(/^notcho: /, "");
+  if (code === NO_KEYCHAIN && !mustSign) return { warning: { level: "warning", file: output, message: `not signed: ${reason}` } };
+  if (code !== 0) return error(reason);
   return { signature: new TextEncoder().encode(stdout) };
 }
 

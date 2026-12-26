@@ -259,6 +259,21 @@ describe("notcho build --app (spec §15.8, §18)", () => {
     expect(fake.ports.readText(at("dist/A-B- C-D.app/Contents/Info.plist"))).toContain("<string>A/B: C\\D</string>");
   });
 
+  it("names the app's folder without the characters Windows refuses in a file name", async () => {
+    const fake = project({}, { app: { ...DEFAULTS, name: 'a<b>c"d|e?f*g\u0007' } });
+    expect((await buildApp(fake)).out.at(-1)).toBe("notcho build --app: wrote dist/a-b-c-d-e-f-g-.app");
+  });
+
+  it.each(["CON", "nul.app", "Com1", "Focus.", "Focus "])("refuses an app name, %j, that can't name a folder on Windows", async (name) => {
+    const fake = project({}, { app: { ...DEFAULTS, name } });
+    const { code, err } = await buildApp(fake);
+    expect(code).toBe(EXIT.failure);
+    expect(err).toEqual([
+      `notcho build --app: the app can't be named ${JSON.stringify(name)}: a reserved file name on Windows; set another app.name in notcho.json`,
+    ]);
+    expect([...fake.files.keys()].some((path) => path.startsWith(at("dist/")) && path.includes(".app"))).toBe(false);
+  });
+
   it("replaces an app it wrote before, leaving nothing of the old one", async () => {
     const fake = project({ "dist/Focus.app/Contents/Resources/old.txt": "old" });
     expect((await buildApp(fake)).out.at(-1)).toBe("notcho build --app: replaced dist/Focus.app");

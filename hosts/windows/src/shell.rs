@@ -305,7 +305,7 @@ impl App {
                 self.prompting(actions);
             }
             Call::Notice(text, severity) => self.tray.notify(&text, severity),
-            Call::PromptCommand(control) => self.prompt_command(control),
+            Call::PromptCommand(id, control) => self.prompt_command(id, control),
             Call::Hotkey(hotkey) => self.set_hotkey(hotkey),
         }
     }
@@ -399,8 +399,11 @@ impl App {
         self.dirty = true;
     }
 
-    fn prompt_command(&mut self, control: u16) {
-        let Some(prompt) = &self.prompt else { return };
+    /// A command from the prompt `id`'s window; a late one from a prompt closed since is ignored.
+    fn prompt_command(&mut self, id: u64, control: u16) {
+        let Some(prompt) = self.prompt.as_ref().filter(|_| self.prompts.shows(id)) else {
+            return;
+        };
         let answer = match i32::from(control) {
             IDOK => match prompt.ticked() {
                 Some(ticked) => Some(ticked),
@@ -411,7 +414,6 @@ impl App {
             _ if ports::is_acknowledgement(control) => return prompt.acknowledgement_changed(),
             _ => return,
         };
-        let id = prompt.id;
         if let Some(prompt) = self.prompt.take() {
             prompt.close();
         }

@@ -67,6 +67,10 @@ function templateProblem(ports: Ports, path: string): string | undefined {
   if (bad !== undefined) return `${SUMS} has a line that isn't "<sha256>  <file>": ${bad}`;
   const entries = lines.map((line) => [line.slice(0, 64), line.slice(66)] as const);
   if (!entries.some(([, file]) => file === EXECUTABLE)) return `${SUMS} doesn't list ${EXECUTABLE}`;
+  // The whole app is copied and signed, so whatever it holds must be checked.
+  const listed = new Set(entries.map(([, file]) => file));
+  const unlisted = contents(ports, path, "notcho.app").find((file) => !listed.has(file));
+  if (unlisted !== undefined) return `${unlisted} isn't listed in ${SUMS}`;
   for (const [hash, file] of entries) {
     const data = ports.readBytes(join(path, ...file.split("/")));
     if (data === undefined || createHash("sha256").update(data).digest("hex") !== hash) {
@@ -75,3 +79,9 @@ function templateProblem(ports: Ports, path: string): string | undefined {
   }
   return undefined;
 }
+
+/** The `/`-separated paths of everything under `dir` in `root` but its folders (symlinks too). */
+const contents = (ports: Ports, root: string, dir: string): string[] =>
+  ports
+    .list(join(root, ...dir.split("/")))
+    .flatMap(({ name, kind }) => (kind === "directory" ? contents(ports, root, `${dir}/${name}`) : [`${dir}/${name}`]));

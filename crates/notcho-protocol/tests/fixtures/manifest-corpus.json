@@ -310,6 +310,16 @@
       "refuse": { "field": "name", "message": "a name is 1 to 40 characters" }
     },
     {
+      "name": "a name holding a control character, which no title or file name shows",
+      "with": { "name": "Fo\u0007cus" },
+      "refuse": { "field": "name", "message": "a name holds no control characters" }
+    },
+    {
+      "name": "an app name holding a tab",
+      "with": { "app": { "name": "Fo\tcus" } },
+      "refuse": { "field": "app.name", "message": "a name holds no control characters" }
+    },
+    {
       "name": "version 1.0",
       "with": { "version": "1.0" },
       "refuse": { "field": "version", "message": "`1.0` is not a semver version such as 1.0.0" }

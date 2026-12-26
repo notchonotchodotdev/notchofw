@@ -5,7 +5,7 @@ mod backup;
 mod keychain;
 mod os;
 
-use std::fmt::Write as _;
+use std::fmt::{self, Write as _};
 
 use notcho_core::package::{Package, PackageError, read_package_file_and_signature};
 use notcho_core::signature::{self, DeveloperKey, PublicKey};
@@ -26,10 +26,39 @@ pub const USAGE: &str = "notcho: the native notcho is run by @notcho/cli; comman
 /// Exit code 3 of `sign-package`: there is no key to sign with.
 pub const NO_KEY: u8 = 3;
 
+/// Exit code 4 of `sign-package`: the keychain couldn't be reached, so a key in it can't sign.
+pub const NO_KEYCHAIN: u8 = 4;
+
+/// Why the keychain's key couldn't be read.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum KeychainError {
+    /// No credential store answered (Linux without a running or unlocked Secret Service): there
+    /// may still be a key in it, so only `sign-package` goes on, and says so.
+    Unreachable(String),
+    /// The store answered with an error.
+    Failed(String),
+}
+
+impl KeychainError {
+    fn map(self, f: impl FnOnce(String) -> String) -> Self {
+        match self {
+            Self::Unreachable(reason) => Self::Unreachable(f(reason)),
+            Self::Failed(reason) => Self::Failed(f(reason)),
+        }
+    }
+}
+
+impl fmt::Display for KeychainError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let (Self::Unreachable(reason) | Self::Failed(reason)) = self;
+        f.write_str(reason)
+    }
+}
+
 /// Where the developer's private key is kept: the OS keychain, as its seed in base64url.
 pub trait Keychain {
     /// The stored key, or `None` when there is none.
-    fn load(&self) -> Result<Option<String>, String>;
+    fn load(&self) -> Result<Option<String>, KeychainError>;
     fn save(&self, secret: &str) -> Result<(), String>;
 }
 
@@ -80,10 +109,14 @@ pub fn run(args: &[&str], ports: &Ports) -> Outcome {
                 NO_KEY,
                 "no signing key: create one with notcho keys new, or set NOTCHO_SIGNING_KEY",
             ),
-            Err(reason) => Outcome::failed(1, &reason),
+            Err(KeychainError::Unreachable(reason)) => Outcome::failed(
+                NO_KEYCHAIN,
+                &format!("{reason}; a key in it can't sign: unlock the keychain, or set {KEY_VAR}"),
+            ),
+            Err(KeychainError::Failed(reason)) => Outcome::failed(1, &reason),
         },
         ["keys", "new"] => done(new_key(ports)),
-        ["keys", "show"] => done(stored_key(ports.keychain).and_then(|key| {
+        ["keys", "show"] => done(read_key(ports.keychain).and_then(|key| {
             key.map(|key| describe(&key.public()))
                 .ok_or_else(|| "no key: create one with notcho keys new".to_owned())
         })),
@@ -134,32 +167,39 @@ fn read(file: &str) -> Result<(Package, Option<Vec<u8>>), String> {
     read_package_file_and_signature(&mut reader).map_err(|e| e.to_string())
 }
 
-/// The key to sign with: an exported one in [`KEY_VAR`] (CI) first, else the keychain's.
-fn signing_key(ports: &Ports) -> Result<Option<DeveloperKey>, String> {
+/// The key to sign with: an exported one in [`KEY_VAR`] (CI) first, else the keychain's. An
+/// unreachable keychain stays [`KeychainError::Unreachable`], so `sign-package` can say so.
+fn signing_key(ports: &Ports) -> Result<Option<DeveloperKey>, KeychainError> {
     match (ports.env)(KEY_VAR).filter(|key| !key.is_empty()) {
-        Some(backup) => import(&backup, &passphrase(ports)?)
+        Some(backup) => import(&backup, &passphrase(ports).map_err(KeychainError::Failed)?)
             .map(Some)
-            .map_err(|e| format!("{KEY_VAR}: {e}")),
+            .map_err(|e| KeychainError::Failed(format!("{KEY_VAR}: {e}"))),
         None => stored_key(ports.keychain),
     }
 }
 
-fn stored_key(keychain: &dyn Keychain) -> Result<Option<DeveloperKey>, String> {
+fn stored_key(keychain: &dyn Keychain) -> Result<Option<DeveloperKey>, KeychainError> {
     let unreadable = |e: String| format!("the keychain's notcho key couldn't be read: {e}");
     keychain
         .load()
-        .map_err(unreadable)?
+        .map_err(|e| e.map(unreadable))?
         .map(|text| {
             backup::seed(&text)
                 .map(DeveloperKey::from_seed)
-                .map_err(unreadable)
+                .map_err(|e| KeychainError::Failed(unreadable(e)))
         })
         .transpose()
 }
 
+/// The keychain's key for `keys`: an unreachable keychain is an error too, so a key that may be
+/// there is never replaced or taken for none.
+fn read_key(keychain: &dyn Keychain) -> Result<Option<DeveloperKey>, String> {
+    stored_key(keychain).map_err(|e| e.to_string())
+}
+
 /// Makes a key and stores it; refuses while one exists, so a key is never lost by accident.
 fn new_key(ports: &Ports) -> Result<String, String> {
-    if let Some(key) = stored_key(ports.keychain)? {
+    if let Some(key) = read_key(ports.keychain)? {
         return Err(format!(
             "a key already exists ({}); notcho keys show prints it",
             key.public().fingerprint()
@@ -177,7 +217,7 @@ fn new_key(ports: &Ports) -> Result<String, String> {
 
 /// Writes the keychain's key to `file`, encrypted with [`PASSPHRASE_VAR`]; never over a file.
 fn export_key(file: &str, ports: &Ports) -> Result<String, String> {
-    let key = stored_key(ports.keychain)?
+    let key = read_key(ports.keychain)?
         .ok_or_else(|| "no key to export: create one with notcho keys new".to_owned())?;
     let passphrase = passphrase(ports)?;
     let (mut salt, mut nonce) = ([0; 16], [0; 24]);

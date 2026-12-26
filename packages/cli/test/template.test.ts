@@ -91,6 +91,23 @@ describe("the prebuilt host template, @notcho/app-macos (spec §18, §22)", () =
     });
   });
 
+  it("is refused when notcho.app holds a file SHA256SUMS doesn't list, which would be copied and signed unchecked", async () => {
+    const fake = setup();
+    fake.serve({ ...template(CACHED), [join(CACHED, "notcho.app", "Contents", "Resources", "extra.dylib")]: "evil" });
+    expect(await appTemplate(fake.ports)).toEqual({
+      error: "@notcho/app-macos@1.2.3: notcho.app/Contents/Resources/extra.dylib isn't listed in SHA256SUMS",
+    });
+  });
+
+  it("is refused when notcho.app holds a symlink, which SHA256SUMS never lists", async () => {
+    const chosen = join("/", "templates", "linked");
+    const link = join(chosen, "notcho.app", "Contents", "Frameworks");
+    const fake = fakePorts({ files: template(chosen), env: { HOME, NOTCHO_APP_TEMPLATE: chosen }, kinds: { [link]: "symlink" } });
+    expect(await appTemplate(fake.ports)).toEqual({
+      error: "NOTCHO_APP_TEMPLATE: notcho.app/Contents/Frameworks isn't listed in SHA256SUMS",
+    });
+  });
+
   it("is refused without SHA256SUMS", async () => {
     const fake = setup();
     const files = template(CACHED);

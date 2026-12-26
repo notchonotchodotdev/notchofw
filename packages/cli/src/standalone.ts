@@ -16,7 +16,7 @@ import {
   sign,
 } from "./distribute.ts";
 import { nativeNotcho } from "./native.ts";
-import { pack } from "./pack.ts";
+import { isWindowsReserved, pack } from "./pack.ts";
 import type { Ports } from "./ports.ts";
 import { inProject, OUT_DIR, PACKAGED_MANIFEST } from "./project.ts";
 import { appTemplate } from "./template.ts";
@@ -134,10 +134,13 @@ async function assemble(
   const app = JSON.parse(info.stdout) as AppInfo;
   const icon = ports.readBytes(app.icon === null ? PLACEHOLDER_ICON : inProject(project, app.icon));
   if (icon === undefined) return fail(`the app's icon, ${app.icon}, isn't there`);
+  const file = app.name.replace(/[/\\:<>"|?*\p{Cc}]/gu, "-");
+  if (isWindowsReserved(file)) {
+    return fail(`the app can't be named ${JSON.stringify(app.name)}: a reserved file name on Windows; set another app.name in notcho.json`);
+  }
   const template = await appTemplate(ports);
   if ("error" in template) return fail(template.error);
 
-  const file = app.name.replace(/[/\\:]/g, "-");
   const output = `${OUT_DIR}/${file}.app`;
   const bundle = inProject(project, output);
   const replacing = ports.exists(bundle);

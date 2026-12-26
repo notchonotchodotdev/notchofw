@@ -185,6 +185,22 @@ describe("notcho pack (spec §12.1, §18)", () => {
       expect(Object.keys(contents(fake))).not.toContain("notcho.sig");
     });
 
+    it("packs unsigned but says so when the keychain couldn't be reached, as a key may be in it", async () => {
+      const unreachable = "notcho: the keychain's notcho key couldn't be read: no Secret Service; a key in it can't sign\n";
+      const fake = project({}, {}, false, { signed: { code: 4, stderr: unreachable } });
+      const { code, out } = await pack(fake);
+      expect(code).toBe(EXIT.ok);
+      expect(out.slice(-3)).toEqual([
+        `${PACKAGE}: warning: not signed: the keychain's notcho key couldn't be read: no Secret Service; a key in it can't sign`,
+        "notcho pack: 0 errors, 1 warning",
+        `notcho pack: wrote ${PACKAGE} (3 files)`,
+      ]);
+      expect(Object.keys(contents(fake))).not.toContain("notcho.sig");
+      const signing = project({}, {}, false, { signed: { code: 4, stderr: unreachable } });
+      expect((await pack(signing, undefined, ["--sign"])).code).toBe(EXIT.failure);
+      expect(signing.files.has(at(PACKAGE))).toBe(false);
+    });
+
     it("with --sign, fails without a key and writes nothing", async () => {
       const fake = project({ [PACKAGE]: "old" });
       expect(await pack(fake, undefined, ["--sign"])).toEqual({

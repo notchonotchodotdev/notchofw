@@ -51,7 +51,12 @@ export interface ManifestCheck {
 
 /** A BCP 47 language tag's shape, as the host's `is_language_tag` reads it: a 2–3 letter language, then subtags. */
 export const LANGUAGE_TAG = /^[A-Za-z]{2,3}(-[A-Za-z0-9]{1,8})*$/;
-const isName = (name: string) => !RUST_WHITESPACE.test(name) && [...name].length <= MAX_NAME_CHARS;
+/** What is wrong with a name, as the core's `check_name` judges it, or undefined. */
+function nameProblem(name: string): string | undefined {
+  if (RUST_WHITESPACE.test(name) || [...name].length > MAX_NAME_CHARS) return "a name is 1 to 40 characters";
+  if (/\p{Cc}/u.test(name)) return "a name holds no control characters";
+  return undefined;
+}
 
 type Json = Record<string, unknown>;
 const isObject = (value: unknown): value is Json => typeof value === "object" && value !== null && !Array.isArray(value);
@@ -129,7 +134,8 @@ export function checkManifest(text: string): ManifestCheck {
     if (problem) error("id", problem);
   }
   const name = required("name");
-  if (name !== undefined && !isName(name)) error("name", "a name is 1 to 40 characters");
+  const nameIssue = name === undefined ? undefined : nameProblem(name);
+  if (nameIssue) error("name", nameIssue);
   const version = required("version");
   if (version !== undefined && !isSemver(version)) error("version", `\`${version}\` is not a semver version such as 1.0.0`);
   optional("description");
@@ -148,7 +154,8 @@ export function checkManifest(text: string): ManifestCheck {
     }
     for (const key of Object.keys(entry)) if (key !== "name" && key !== "description") warn(`unknown field \`${field}.${key}\` ignored`);
     const localizedName = stringField(`${field}.name`, entry.name, false);
-    if (localizedName !== undefined && !isName(localizedName)) error(`${field}.name`, "a name is 1 to 40 characters");
+    const localizedIssue = localizedName === undefined ? undefined : nameProblem(localizedName);
+    if (localizedIssue) error(`${field}.name`, localizedIssue);
     stringField(`${field}.description`, entry.description, false);
   }
   const category = oneOf("category", schema.$defs.Category.enum);
@@ -203,7 +210,8 @@ function checkApp(
   unknown: (value: string, allowed: readonly string[]) => string,
 ): string | undefined {
   const name = field("name");
-  if (name !== undefined && !isName(name)) error("app.name", "a name is 1 to 40 characters");
+  const nameIssue = name === undefined ? undefined : nameProblem(name);
+  if (nameIssue) error("app.name", nameIssue);
   const bundleId = field("bundleId");
   const problem = bundleId === undefined ? undefined : bundleIdProblem(bundleId);
   if (problem) error("app.bundleId", problem);

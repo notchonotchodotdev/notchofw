@@ -5,7 +5,7 @@
 use keyring_core::api::CredentialStoreApi;
 use keyring_core::{Entry, Error};
 
-use crate::Keychain;
+use crate::{Keychain, KeychainError};
 
 const SERVICE: &str = "notcho signing key";
 const ACCOUNT: &str = "developer";
@@ -13,8 +13,22 @@ const ACCOUNT: &str = "developer";
 /// The OS's credential store. Nothing is opened until a command needs the key.
 pub struct OsKeychain;
 
+/// Whether the store can be out of reach while holding a key: the Secret Service (Linux and other
+/// Unixes) may be absent (CI, a server, a container) or locked. A Mac's or Windows' always answers.
+const MAY_BE_UNREACHABLE: bool = cfg!(all(unix, not(target_os = "macos")));
+
+/// `e` as a [`KeychainError`]: on Linux, an absent or locked store is unreachable.
+fn keychain_error(e: &Error) -> KeychainError {
+    match e {
+        Error::NoStorageAccess(_) | Error::PlatformFailure(_) if MAY_BE_UNREACHABLE => {
+            KeychainError::Unreachable(e.to_string())
+        }
+        _ => KeychainError::Failed(e.to_string()),
+    }
+}
+
 impl OsKeychain {
-    fn entry() -> Result<Entry, String> {
+    fn entry() -> Result<Entry, KeychainError> {
         #[cfg(target_os = "macos")]
         let store = apple_native_keyring_store::keychain::Store::new();
         #[cfg(windows)]
@@ -23,37 +37,22 @@ impl OsKeychain {
         let store = zbus_secret_service_keyring_store::Store::new();
         store
             .and_then(|store| store.build(SERVICE, ACCOUNT, None))
-            .map_err(|e| e.to_string())
+            .map_err(|e| keychain_error(&e))
     }
 }
 
-/// Whether an unreachable keychain means there is none: true where it is the Secret Service (Linux and other Unixes).
-const NO_SECRET_SERVICE_IS_NO_KEY: bool = cfg!(all(unix, not(target_os = "macos")));
-
 impl Keychain for OsKeychain {
-    fn load(&self) -> Result<Option<String>, String> {
-        let entry = match Self::entry() {
-            Ok(entry) => entry,
-            Err(_) if NO_SECRET_SERVICE_IS_NO_KEY => return Ok(None),
-            Err(e) => return Err(e),
-        };
-        match entry.get_password() {
+    fn load(&self) -> Result<Option<String>, KeychainError> {
+        match Self::entry()?.get_password() {
             Ok(secret) => Ok(Some(secret)),
             Err(Error::NoEntry) => Ok(None),
-            // A Linux machine without a Secret Service (CI, a server, a container) has no keychain, so no key: pack
-            // stays unsigned and `--sign` says there is no key. A Mac's or Windows' keychain failing stays an error,
-            // so a locked keychain never silently packs unsigned.
-            Err(Error::NoStorageAccess(_) | Error::PlatformFailure(_))
-                if NO_SECRET_SERVICE_IS_NO_KEY =>
-            {
-                Ok(None)
-            }
-            Err(e) => Err(e.to_string()),
+            Err(e) => Err(keychain_error(&e)),
         }
     }
 
     fn save(&self, secret: &str) -> Result<(), String> {
-        Self::entry()?
+        Self::entry()
+            .map_err(|e| e.to_string())?
             .set_password(secret)
             .map_err(|e| e.to_string())
     }
