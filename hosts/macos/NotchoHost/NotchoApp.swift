@@ -143,14 +143,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Elects among the notcho apps running (spec §15.8): a standalone app hands its plugin to the
     /// host, and draws once it hosts itself. The shared folder is in the user's real home, not the
-    /// App Sandbox's container.
+    /// App Sandbox's container. A handoff that can't start hosts alone (the core decides).
     private func startHandoff(core: Core, panels: NotchPanels, log: SystemLog) {
-        guard let entry = getpwuid(getuid()), let home = entry.pointee.pw_dir else { return }
+        let home = getpwuid(getuid())?.pointee.pw_dir.map { String(cString: $0) }
         let package = mode.managesPlugins ? nil : Bundle.main.resourceURL?.appendingPathComponent(mode.bundledPlugin).path
         let managesPlugins = mode.managesPlugins
         let events = HandoffPort(center: notices) { hosting in panels.drawing = hosting || managesPlugins }
         let app = HandoffApp(
-            name: mode.name, bundleId: Bundle.main.bundleIdentifier ?? "notcho", home: String(cString: home), package: package,
+            name: mode.name, bundleId: Bundle.main.bundleIdentifier ?? "notcho", home: home, package: package,
             development: mode.isDevelopmentBuild)
         do { handoff = try Handoff.start(core: core, app: app, events: events) } catch {
             // not localized: a log line

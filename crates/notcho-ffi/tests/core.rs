@@ -1796,7 +1796,7 @@ fn handoff(
     let app = HandoffApp {
         name: name.to_owned(),
         bundle_id: format!("dev.example.{name}"),
-        home: home.to_string_lossy().into_owned(),
+        home: Some(home.to_string_lossy().into_owned()),
         package,
         development: false,
     };
@@ -1810,7 +1810,7 @@ fn development_build(data: &Path, home: &Path) -> (Arc<Core>, Arc<Fake>, Arc<Han
     let app = HandoffApp {
         name: "Pomodoro".to_owned(),
         bundle_id: "dev.example.Pomodoro".to_owned(),
-        home: home.to_string_lossy().into_owned(),
+        home: Some(home.to_string_lossy().into_owned()),
         package: Some(package),
         development: true,
     };
@@ -2026,6 +2026,51 @@ fn a_development_build_takes_no_part_so_another_app_hosts_beside_it() {
     assert!(!host.calls().contains(&"hosting false".to_owned()));
 }
 
+#[test]
+fn a_standalone_app_whose_handoff_cannot_start_hosts_its_own_plugin_alone() {
+    let dir = TempDir::new().unwrap();
+    // No home folder (`getpwuid` failed), or a bundled package that can't be read.
+    let unreadable = dir.path().join("missing.notchoplugin");
+    let unreadable = Some(unreadable.to_string_lossy().into_owned());
+    for (n, (home, package)) in [(None, None), (Some(dir.path()), unreadable)]
+        .into_iter()
+        .enumerate()
+    {
+        let data = dir.path().join(format!("app {n}"));
+        let own = standalone(&data, "^1.0.0");
+        let (core, host) = app_core(&data, "1.0.0", true);
+        let homeless = home.is_none();
+        let app = HandoffApp {
+            name: "Pomodoro".to_owned(),
+            bundle_id: "dev.example.Pomodoro".to_owned(),
+            home: home.map(|h: &Path| h.to_string_lossy().into_owned()),
+            package: package.or(Some(own)),
+            development: false,
+        };
+        let Err(error) = Handoff::start(core.clone(), app, host.clone()) else {
+            panic!("the handoff started");
+        };
+        // The app logs why.
+        assert!(
+            !homeless || format!("{error:?}").contains("no home folder"),
+            "{error:?}"
+        );
+        host.wait_for("it draws its own notch", |c| c == "hosting true");
+        host.wait_for("its core is no longer held", |c| c.contains("guest ran"));
+    }
+    // A runtime that isn't semver: it draws all the same.
+    let (odd, odd_host) = app_core(&dir.path().join("odd"), "one", true);
+    let app = HandoffApp {
+        name: "Pomodoro".to_owned(),
+        bundle_id: "dev.example.Pomodoro".to_owned(),
+        home: Some(dir.path().to_string_lossy().into_owned()),
+        package: None,
+        development: false,
+    };
+    assert!(Handoff::start(odd, app, odd_host.clone()).is_err());
+    odd_host.wait_for("it draws", |c| c == "hosting true");
+}
+
 /// A raw guest connection to the host whose `host.json` is in `home`, past its `hello`.
 fn raw_guest(home: &Path) -> DevSocket {
     let folder = home.join("Library/Application Support/dev.notchonotcho.handoff");
@@ -2133,7 +2178,7 @@ fn a_handoff_of_a_package_that_cannot_be_read_or_a_runtime_that_isnt_semver_is_r
     let app = |package: Option<String>| HandoffApp {
         name: "Pomodoro".to_owned(),
         bundle_id: "dev.example.pomodoro".to_owned(),
-        home: dir.path().to_string_lossy().into_owned(),
+        home: Some(dir.path().to_string_lossy().into_owned()),
         package,
         development: false,
     };

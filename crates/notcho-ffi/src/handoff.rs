@@ -37,8 +37,8 @@ pub struct HandoffApp {
     pub name: String,
     pub bundle_id: String,
     /// The user's real home folder (`getpwuid`): the App Sandbox gives the app its container as
-    /// `HOME`. The shared folder is in it.
-    pub home: String,
+    /// `HOME`. The shared folder is in it; `None` when the system can't say.
+    pub home: Option<String>,
     /// A standalone app's bundled `.notchoplugin`, which it hands to the host while it is a guest;
     /// `None` for notcho.app.
     pub package: Option<String>,
@@ -54,21 +54,43 @@ pub struct Handoff(Arc<Shared>);
 
 #[uniffi::export]
 impl Handoff {
-    /// Starts electing as `app`, with `core` running the plugins.
+    /// Starts electing as `app`, with `core` running the plugins. An app whose handoff can't
+    /// start hosts its own plugins alone, as a development build does, and is told why.
     #[uniffi::constructor]
     pub fn start(
         core: Arc<Core>,
         app: HandoffApp,
         events: Arc<dyn HandoffEvents>,
     ) -> Result<Arc<Self>, CoreError> {
+        Self::elect_as(Arc::clone(&core), app, Arc::clone(&events)).inspect_err(|_| {
+            _ = core.hold(false);
+            events.hosting(true);
+        })
+    }
+
+    /// Hands the plugin back, or stops hosting: the app quits.
+    pub fn stop(&self) {
+        self.0.stop();
+    }
+}
+
+impl Handoff {
+    fn elect_as(
+        core: Arc<Core>,
+        app: HandoffApp,
+        events: Arc<dyn HandoffEvents>,
+    ) -> Result<Arc<Self>, CoreError> {
         let invalid = |message: String| CoreError::InvalidConfig { message };
+        let home = app
+            .home
+            .ok_or_else(|| invalid("no home folder".to_owned()))?;
         let runtime = Runtime::new(&core.2, BRIDGE_ABI).map_err(invalid)?;
         let plugin = app.package.as_deref().map(own_plugin).transpose()?;
         let development = app.development;
         let shared = Arc::new(Shared {
             me: App::new(runtime, &app.bundle_id),
             name: app.name,
-            folder: HandoffFolder::in_home(Path::new(&app.home)),
+            folder: HandoffFolder::in_home(Path::new(&home)),
             plugin,
             core,
             events,
@@ -93,11 +115,6 @@ impl Handoff {
         // A core lists its plugins once it has run something: this runs nothing.
         _ = shared.core.command(|_, _| Vec::new());
         Ok(Arc::new(Self(shared)))
-    }
-
-    /// Hands the plugin back, or stops hosting: the app quits.
-    pub fn stop(&self) {
-        self.0.stop();
     }
 }
 
