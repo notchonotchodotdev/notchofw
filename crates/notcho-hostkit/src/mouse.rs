@@ -41,13 +41,39 @@ impl Mouse {
     }
 
     pub fn moved(&mut self, at: PixelPoint) -> Vec<MouseAction> {
-        let (mut actions, over) = self.track(at);
+        let pointer = self.pointer_at(at);
+        self.moved_to(pointer)
+    }
+
+    pub fn pressed(&mut self, at: PixelPoint) -> Vec<MouseAction> {
+        let pointer = self.pointer_at(at);
+        self.pressed_to(pointer)
+    }
+
+    /// The pointer moved on a display's window, display-local: where the OS reports it only over
+    /// the host's own windows (Wayland, ADR 0026).
+    pub fn moved_on(&mut self, pointer: Pointer) -> Vec<MouseAction> {
+        self.moved_to(Some(pointer))
+    }
+
+    /// The left button went down on a display's window, display-local.
+    pub fn pressed_on(&mut self, pointer: Pointer) -> Vec<MouseAction> {
+        self.pressed_to(Some(pointer))
+    }
+
+    /// The pointer left `display`'s window; nothing when it is already on another.
+    pub fn left(&mut self, display: &DisplayId) -> Vec<MouseAction> {
+        apply(self.tracker.pointer_left(display))
+    }
+
+    fn moved_to(&mut self, pointer: Option<Pointer>) -> Vec<MouseAction> {
+        let (mut actions, over) = self.track(pointer);
         actions.extend(over.map(|p| send(p.display, PointerKind::Move(wire(p.location)))));
         actions
     }
 
-    pub fn pressed(&mut self, at: PixelPoint) -> Vec<MouseAction> {
-        let (mut actions, over) = self.track(at);
+    fn pressed_to(&mut self, pointer: Option<Pointer>) -> Vec<MouseAction> {
+        let (mut actions, over) = self.track(pointer);
         match over {
             Some(p) => actions.push(send(p.display, PointerKind::Click(wire(p.location)))),
             None => actions.extend(
@@ -74,12 +100,15 @@ impl Mouse {
         monitor_at(&self.monitors, at).map(Monitor::id)
     }
 
-    /// The switches for where `at` is, and the pointer when it is on a shape.
-    fn track(&mut self, at: PixelPoint) -> (Vec<MouseAction>, Option<Pointer>) {
-        let pointer = monitor_at(&self.monitors, at).map(|m| Pointer {
+    fn pointer_at(&self, at: PixelPoint) -> Option<Pointer> {
+        monitor_at(&self.monitors, at).map(|m| Pointer {
             display: m.id().clone(),
             location: m.local(at),
-        });
+        })
+    }
+
+    /// The switches for where the pointer is, and the pointer when it is on a shape.
+    fn track(&mut self, pointer: Option<Pointer>) -> (Vec<MouseAction>, Option<Pointer>) {
         let actions = apply(self.tracker.pointer_moved(pointer.clone()));
         let over = pointer.filter(|p| self.tracker.is_over(&p.display));
         (actions, over)

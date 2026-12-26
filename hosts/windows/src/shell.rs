@@ -671,21 +671,12 @@ impl Scene {
 }
 
 fn color(c: &NotchColor, opacity: f64) -> D2D1_COLOR_F {
-    // shortcut: a semantic colour draws black until the renderer (NOT-436) maps them to system colours.
-    let [r, g, b, a] = match *c {
-        NotchColor::Rgba {
-            red,
-            green,
-            blue,
-            alpha,
-        } => [red, green, blue, alpha],
-        NotchColor::Named(_) => [0.0, 0.0, 0.0, 1.0],
-    };
+    let [r, g, b, a] = c.components(opacity);
     D2D1_COLOR_F {
         r: r as f32,
         g: g as f32,
         b: b as f32,
-        a: (a * opacity) as f32,
+        a: a as f32,
     }
 }
 

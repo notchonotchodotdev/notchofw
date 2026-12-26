@@ -147,3 +147,25 @@ fn compact_content_and_empty_space_follow_the_shape_the_core_sent() {
         [over("A", true)]
     );
 }
+
+/// Where the OS reports the pointer only over the host's own windows (Wayland, ADR 0026), the
+/// window it leaves says so; a leave that comes after the pointer reached another display's window
+/// changes nothing.
+#[test]
+fn leaving_a_display_leaves_its_shape_unless_the_pointer_is_already_elsewhere() {
+    let mut tracker = ClickThrough::default();
+    tracker.shape_changed(&id("A"), Some(small()));
+    tracker.shape_changed(&id("B"), Some(small()));
+    assert!(tracker.pointer_left(&id("A")).is_empty(), "no pointer yet");
+    tracker.pointer_moved(on("A", 750.0, 10.0));
+    assert!(tracker.pointer_left(&id("B")).is_empty(), "not on B");
+    assert_eq!(tracker.pointer_left(&id("A")), [over("A", false)]);
+    assert!(tracker.pointer_left(&id("A")).is_empty(), "already gone");
+    tracker.pointer_moved(on("A", 750.0, 10.0));
+    assert_eq!(
+        tracker.pointer_moved(on("B", 750.0, 10.0)),
+        [over("A", false), over("B", true)]
+    );
+    assert!(tracker.pointer_left(&id("A")).is_empty(), "a late leave");
+    assert!(tracker.is_over(&id("B")));
+}

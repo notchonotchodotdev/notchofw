@@ -7,11 +7,12 @@ use std::collections::HashMap;
 use notcho_protocol::frame::{Animation, FrameGate, StateFrame};
 use notcho_protocol::geometry::DisplayId;
 
+use crate::click_through::Pointer;
 use crate::displays::Monitor;
 use crate::geometry::{PixelPoint, Rect};
 use crate::look::{NotchLook, look};
 use crate::mouse::{Mouse, MouseAction};
-use crate::shape::NotchShape;
+use crate::shape::{NotchShape, Span};
 use crate::spring::SpringMotion;
 
 /// The Reduce Motion cross-fade's length in seconds (§8.2), linear like the macOS panels'.
@@ -69,6 +70,32 @@ impl Panels {
     /// The left button went down at `at`, in physical pixels.
     pub fn pressed(&mut self, at: PixelPoint) -> Vec<MouseAction> {
         self.mouse.pressed(at)
+    }
+
+    /// The pointer moved on a display's window, display-local (Wayland, ADR 0026).
+    pub fn moved_on(&mut self, pointer: Pointer) -> Vec<MouseAction> {
+        self.mouse.moved_on(pointer)
+    }
+
+    /// The left button went down on a display's window, display-local.
+    pub fn pressed_on(&mut self, pointer: Pointer) -> Vec<MouseAction> {
+        self.mouse.pressed_on(pointer)
+    }
+
+    /// The pointer left `display`'s window.
+    pub fn left(&mut self, display: &DisplayId) -> Vec<MouseAction> {
+        self.mouse.left(display)
+    }
+
+    /// Where `display`'s window takes the pointer, in rows of its pixels at `scale` (ADR 0026):
+    /// the shape the notch is moving to, so hit testing doesn't wait for the spring; none while
+    /// hidden.
+    pub fn input_region(&self, display: &DisplayId, scale: f64) -> Vec<Span> {
+        self.islands
+            .get(display)
+            .and_then(|island| island.look.as_ref())
+            .map(|look| look.shape.spans(scale))
+            .unwrap_or_default()
     }
 
     /// Advances every notch `dt` seconds; whether one is still moving, so the clock keeps going.

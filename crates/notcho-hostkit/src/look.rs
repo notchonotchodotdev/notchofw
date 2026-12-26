@@ -53,6 +53,21 @@ impl NotchColor {
         blue: 0.0,
         alpha: 1.0,
     };
+
+    /// Red, green, blue and alpha, 0–1, at `opacity`.
+    pub fn components(&self, opacity: f64) -> [f64; 4] {
+        // shortcut: a semantic colour draws black until the renderers (NOT-436, NOT-445) map them to system colours.
+        let Self::Rgba {
+            red,
+            green,
+            blue,
+            alpha,
+        } = *self
+        else {
+            return [0.0, 0.0, 0.0, opacity];
+        };
+        [red, green, blue, alpha * opacity]
+    }
 }
 
 impl From<&Color> for NotchColor {

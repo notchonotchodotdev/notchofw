@@ -62,7 +62,7 @@ As on Windows: the host depends on `notcho-ffi` as an rlib, builds the same `not
 
 The rest of a host's job ("How to add a host", step 3):
 
-- **Spring:** a tick callback on the frame clock (`gtk::Widget::add_tick_callback`) steps `notcho-hostkit`'s spring, the same one the Windows host steps (ADR 0025), and redraws the shape with `gtk::Snapshot` paths. GTK paces the clock to each output's refresh, 120 Hz included. Reduce Motion gives the 150 ms cross-fade.
+- **Spring:** a tick callback on the frame clock (`gtk::Widget::add_tick_callback`) steps `notcho-hostkit`'s spring, the same one the Windows host steps (ADR 0025), and redraws the shape. NOT-443 draws it with cairo in a `gtk::DrawingArea`; the renderer may move it to `gtk::Snapshot` paths. GTK paces the clock to each output's refresh, 120 Hz included. Reduce Motion gives the 150 ms cross-fade.
 - **Drawing the trees:** GTK widgets, one per component:
   - `Text` → `gtk::Label`;
   - `Button` → `gtk::Button`;
@@ -137,6 +137,6 @@ One addition for Linux: **rasterizing the shape into pixel-row spans at a scale*
   - GNOME stacking and blur through Xwayland;
   - override-redirect under GTK 4;
   - keyboard focus for an unmanaged window;
-  - the link order;
+  - the link order: checked against the docs (NOT-443, 2026-12-26), it still needs `ldd` on a release binary. gtk4-layer-shell shims some libwayland-client entry points, so the dynamic linker must load it first ([linking.md](https://github.com/wmww/gtk4-layer-shell/blob/main/linking.md), the crate's README). The app links no libwayland-client of its own: the registry probe's `wayland-client` crate is the pure-Rust backend (no `system` feature), and libwayland-client comes in only as GTK's dependency, after `-lgtk4-layer-shell`;
   - GlobalShortcuts on GNOME.
 - Packaging (Flatpak needs both the Wayland and X11 sockets for the two paths) is left to the release work for 1.2.

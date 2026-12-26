@@ -1,8 +1,9 @@
 //! Hover, clicks and click-through from the pointer (ADR 0002): `NotchoHostKit`'s `MouseTests`,
 //! with physical pixels in, and what to switch and send out.
 
+use notcho_hostkit::click_through::Pointer;
 use notcho_hostkit::displays::Monitor;
-use notcho_hostkit::geometry::{PixelPoint, PixelRect, Rect};
+use notcho_hostkit::geometry::{PixelPoint, PixelRect, Point, Rect};
 use notcho_hostkit::mouse::{Mouse, MouseAction};
 use notcho_hostkit::shape::NotchShape;
 use notcho_protocol::event::PointerKind;
@@ -193,5 +194,39 @@ fn new_monitors_place_the_next_move() {
     assert_eq!(
         log(mouse.moved(PixelPoint { x: 700, y: 10 })),
         ["A takes the mouse", "A enter", "A move 700,10"]
+    );
+}
+
+fn local(display: &str, x: f64, y: f64) -> Pointer {
+    Pointer {
+        display: id(display),
+        location: Point::new(x, y),
+    }
+}
+
+/// Where the OS reports the pointer only over the host's own windows, display-local in points
+/// (Wayland, ADR 0026), it comes in as it is, with no monitor lookup.
+#[test]
+fn a_display_local_pointer_hovers_and_clicks_as_it_is() {
+    let mut mouse = mouse();
+    assert_eq!(
+        log(mouse.moved_on(local("A", 700.5, 10.25))),
+        ["A takes the mouse", "A enter", "A move 700.5,10.25"]
+    );
+    assert_eq!(
+        log(mouse.pressed_on(local("A", 701.0, 11.0))),
+        ["A click 701,11"]
+    );
+    assert_eq!(log(mouse.left(&id("B"))), Vec::<String>::new(), "not on B");
+    assert_eq!(log(mouse.left(&id("A"))), ["A ignores the mouse", "A exit"]);
+}
+
+/// The input region is rounded outward, so a press can land on the window just off the shape.
+#[test]
+fn a_display_local_press_off_the_shape_is_outside_every_notch_drawn() {
+    let mut mouse = mouse();
+    assert_eq!(
+        log(mouse.pressed_on(local("A", 599.5, 10.0))),
+        ["A clickOutside"]
     );
 }

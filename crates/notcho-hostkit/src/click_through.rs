@@ -51,6 +51,15 @@ impl ClickThrough {
         self.decide()
     }
 
+    /// The pointer left `display`'s window, where the OS reports it only over the host's own
+    /// windows (Wayland, ADR 0026): nothing when it is already on another display.
+    pub fn pointer_left(&mut self, display: &DisplayId) -> Vec<Change> {
+        if self.pointer.as_ref().is_some_and(|p| p.display == *display) {
+            return self.pointer_moved(None);
+        }
+        Vec::new()
+    }
+
     /// The shape the notch on `display` is moving to; `None` when nothing is drawn there (hidden,
     /// or the display is gone). Decided again with the last pointer location.
     pub fn shape_changed(&mut self, display: &DisplayId, shape: Option<NotchShape>) -> Vec<Change> {

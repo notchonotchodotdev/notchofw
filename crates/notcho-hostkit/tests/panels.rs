@@ -3,8 +3,9 @@
 //! (ADR 0025): the springs, the 150 ms cross-fade, and hover and clicks on the shape the notch is
 //! moving to.
 
+use notcho_hostkit::click_through::Pointer;
 use notcho_hostkit::displays::Monitor;
-use notcho_hostkit::geometry::{PixelPoint, PixelRect, Rect};
+use notcho_hostkit::geometry::{PixelPoint, PixelRect, Point, Rect};
 use notcho_hostkit::look::NotchColor;
 use notcho_hostkit::mouse::MouseAction;
 use notcho_hostkit::panels::{CROSS_FADE, Layer, Panels};
@@ -337,4 +338,47 @@ fn the_clock_runs_while_any_display_moves() {
     assert_ne!(drawn(&panels, "B")[0].0, shape(island()), "B moved too");
     panels.apply_state(&frame(3, "B", "peek", on_b(wide()), NONE));
     assert!(panels.step(0.01), "A still moving");
+}
+
+/// On Wayland the pointer comes display-local, from the window it is over (ADR 0026).
+#[test]
+fn a_display_local_pointer_hovers_clicks_and_leaves() {
+    let mut panels = Panels::new(monitors());
+    panels.apply_state(&frame(1, "A", "idle", island(), NONE));
+    let at = |x, y| Pointer {
+        display: id("A"),
+        location: Point::new(x, y),
+    };
+    assert_eq!(
+        kinds(&panels.moved_on(at(600.0, 10.0))),
+        [
+            "A takes true",
+            "A Enter",
+            "A Move(Point { x: 600.0, y: 10.0 })"
+        ]
+    );
+    assert_eq!(
+        kinds(&panels.pressed_on(at(600.0, 10.0))),
+        ["A Click(Point { x: 600.0, y: 10.0 })"]
+    );
+    assert_eq!(kinds(&panels.left(&id("A"))), ["A takes false", "A Exit"]);
+}
+
+/// The input region is the shape the notch is moving to, in rows of pixels at the window's
+/// scale; none while hidden, or for a display nothing was sent for.
+#[test]
+fn the_input_region_is_the_shape_it_moves_to() {
+    let mut panels = Panels::new(monitors());
+    assert!(panels.input_region(&id("A"), 1.0).is_empty(), "nothing yet");
+    panels.apply_state(&frame(1, "A", "idle", island(), NONE));
+    panels.apply_state(&frame(2, "A", "peek", wide(), SPRING));
+    panels.step(0.05);
+    assert_eq!(panels.input_region(&id("A"), 1.0), shape(wide()).spans(1.0));
+    assert_eq!(panels.input_region(&id("A"), 2.0), shape(wide()).spans(2.0));
+    assert!(
+        panels.input_region(&id("B"), 1.0).is_empty(),
+        "nothing sent"
+    );
+    panels.apply_state(&frame(3, "A", "hidden", wide(), NONE));
+    assert!(panels.input_region(&id("A"), 1.0).is_empty(), "hidden");
 }

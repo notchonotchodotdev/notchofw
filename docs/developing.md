@@ -205,7 +205,7 @@ It keeps its data in `%LOCALAPPDATA%\notcho`. Its smoke test, in `bun run verify
 
 ## Build and run the Linux app
 
-The Linux host (1.2, [ADR 0026](adr/0026-linux-host-on-gtk4-with-layer-shell-and-an-x11-fallback.md)) is the `notcho-linux` crate in `hosts/linux`. So far it starts the core and shows the island's empty, transparent window. It builds against GTK 4.14 or newer and gtk4-layer-shell, which every Rust build of the workspace on Linux needs (`bun run test`, `check` and `coverage` too). On Debian or Ubuntu:
+The Linux host (1.2, [ADR 0026](adr/0026-linux-host-on-gtk4-with-layer-shell-and-an-x11-fallback.md)) is the `notcho-linux` crate in `hosts/linux`. It starts the core and draws an island per monitor: a layer surface where the compositor has layer-shell (KDE, wlroots), else an override-redirect window on X11, through Xwayland on GNOME. It builds against GTK 4.14 or newer and gtk4-layer-shell, which every Rust build of the workspace on Linux needs (`bun run test`, `check` and `coverage` too). On Debian or Ubuntu:
 
 ```bash
 sudo apt-get install libgtk-4-dev libgtk4-layer-shell-dev xvfb
