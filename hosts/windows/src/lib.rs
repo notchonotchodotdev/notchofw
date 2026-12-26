@@ -31,6 +31,9 @@ pub mod win32 {
     pub const MOD_SHIFT: u32 = 0x4;
     pub const MOD_WIN: u32 = 0x8;
     pub const MOD_NOREPEAT: u32 = 0x4000;
+    pub const VK_SHIFT: usize = 0x10;
+    pub const VK_CONTROL: usize = 0x11;
+    pub const VK_MENU: usize = 0x12;
     pub const VK_F1: u32 = 0x70;
     pub const ERROR_HOTKEY_ALREADY_REGISTERED: u32 = 1409;
 }
@@ -151,6 +154,9 @@ const MODIFIERS: [(&str, u32, &str); 4] = [
     ("command", MOD_WIN, "Win"),
 ];
 
+/// Ctrl and Alt, which many layouts read as AltGr.
+const ALTGR: u32 = MOD_CONTROL | MOD_ALT;
+
 impl Hotkey {
     /// The `hotkey` setting from the settings the core reports (spec §15.6), `{ key, modifiers }`;
     /// none when it is missing or names what can't be a hotkey: a letter, a digit or F1–F20.
@@ -175,6 +181,27 @@ impl Hotkey {
         };
         Some(Self { modifiers, key })
     }
+
+    /// The keyboard state `ToUnicodeEx` reads to tell whether the hotkey types a character: on
+    /// many layouts Ctrl+Alt is AltGr (Polish AltGr+N is ń), which registering it would take
+    /// from the user. Only a hotkey of Ctrl and Alt without Win can be AltGr; Shift stays held.
+    pub fn altgr_state(&self) -> Option<[u8; 256]> {
+        if self.modifiers & MOD_WIN != 0 || self.modifiers & ALTGR != ALTGR {
+            return None;
+        }
+        let mut state = [0; 256];
+        state[VK_CONTROL] = 0x80;
+        state[VK_MENU] = 0x80;
+        if self.modifiers & MOD_SHIFT != 0 {
+            state[VK_SHIFT] = 0x80;
+        }
+        Some(state)
+    }
+}
+
+/// Whether what `ToUnicodeEx` gave types something: a character that isn't a control one.
+pub fn typed(text: &[u16]) -> bool {
+    char::decode_utf16(text.iter().copied()).any(|c| c.is_ok_and(|c| !c.is_control()))
 }
 
 /// `Ctrl+Alt+N`, as Windows shows a shortcut.
@@ -190,6 +217,22 @@ impl fmt::Display for Hotkey {
             None => write!(f, "{}", char::from_u32(self.key).unwrap_or('?')),
         }
     }
+}
+
+/// What the user is told about `hotkey`, if anything: it types a character on the keyboard
+/// layout (`typing`), so it wasn't registered, or its registration failed.
+pub fn hotkey_problem(
+    hotkey: &Hotkey,
+    typing: bool,
+    registered: Result<(), u32>,
+) -> Option<String> {
+    if typing {
+        return Some(format!(
+            "The hotkey {hotkey} types a character with AltGr on this keyboard layout, so it \
+             isn't set. Choose another in Settings."
+        ));
+    }
+    registered.err().map(|error| hotkey_conflict(hotkey, error))
 }
 
 /// What the user is told when `RegisterHotKey` fails with `error`: another app or Windows holds

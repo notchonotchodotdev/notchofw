@@ -14,7 +14,7 @@ use notcho_hostkit::prompts::{PermissionSheet, PromptRequest};
 use notcho_hostkit::urls::openable_url;
 use notcho_protocol::permission::{Replaces, Signer};
 use notcho_protocol::wire;
-use notcho_windows::Hotkey;
+use notcho_windows::{Hotkey, typed};
 use windows_sys::Win32::Foundation::{
     GetLastError, GlobalFree, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM,
 };
@@ -32,7 +32,8 @@ use windows_sys::Win32::System::Memory::{
 use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
 use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, SystemParametersInfoForDpi};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
-    EnableWindow, RegisterHotKey, UnregisterHotKey,
+    EnableWindow, GetKeyboardLayout, MAPVK_VK_TO_VSC, MapVirtualKeyExW, RegisterHotKey,
+    ToUnicodeEx, UnregisterHotKey,
 };
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_TIP, NIIF_ERROR, NIIF_INFO, NIIF_WARNING, NIM_ADD, NIM_DELETE,
@@ -272,6 +273,32 @@ pub fn open_url(url: &str) {
         // not localized: stderr
         eprintln!("notcho: a URL wasn't opened: {}", result as isize);
     }
+}
+
+/// Whether `hotkey` types a character on this thread's keyboard layout, as AltGr+key.
+pub fn types_text(hotkey: Hotkey) -> bool {
+    let Some(state) = hotkey.altgr_state() else {
+        return false;
+    };
+    let mut text = [0u16; 8];
+    // SAFETY: the state and buffer outlive the calls, the buffer's length is its own; flag 4
+    // leaves the keyboard's dead-key state as it was (Windows 10 1607 and later).
+    let count = unsafe {
+        let layout = GetKeyboardLayout(0);
+        let scan = MapVirtualKeyExW(hotkey.key, MAPVK_VK_TO_VSC, layout);
+        ToUnicodeEx(
+            hotkey.key,
+            scan,
+            state.as_ptr(),
+            text.as_mut_ptr(),
+            8,
+            4,
+            layout,
+        )
+    };
+    // A dead key gives its accent as a negative count.
+    let count = usize::try_from(count.unsigned_abs()).unwrap_or(0);
+    typed(&text[..count.min(text.len())])
 }
 
 /// Our one hotkey's id.

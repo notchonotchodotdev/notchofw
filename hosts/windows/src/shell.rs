@@ -41,7 +41,7 @@ use notcho_protocol::wire;
 use notcho_windows::access::{self, Island};
 use notcho_windows::direct2d::{self, Canvas, Measurer};
 use notcho_windows::format::Icu;
-use notcho_windows::{Change, Hotkey, appearance, change, dark, hotkey_conflict, languages};
+use notcho_windows::{Change, Hotkey, appearance, change, dark, hotkey_problem, languages};
 use windows::Win32::Foundation::{HMODULE, HWND as ComWindow, POINT as ComPoint};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
@@ -134,6 +134,9 @@ const _: () = {
     assert!(lib::MOD_WIN == kb::MOD_WIN);
     assert!(lib::MOD_NOREPEAT == kb::MOD_NOREPEAT);
     assert!(lib::VK_F1 == kb::VK_F1 as u32);
+    assert!(lib::VK_SHIFT == kb::VK_SHIFT as usize);
+    assert!(lib::VK_CONTROL == kb::VK_CONTROL as usize);
+    assert!(lib::VK_MENU == kb::VK_MENU as usize);
     assert!(lib::ERROR_HOTKEY_ALREADY_REGISTERED == f::ERROR_HOTKEY_ALREADY_REGISTERED);
 };
 
@@ -364,12 +367,11 @@ impl App {
             return;
         }
         self.hotkey = hotkey;
-        if let (Some(hotkey), Err(error)) = (hotkey, ports::set_hotkey(self.windows[0], hotkey)) {
-            let text = NoticeText::new(
-                wire::Severity::Warning,
-                None,
-                &hotkey_conflict(&hotkey, error),
-            );
+        // AltGr+key types a character on many layouts: registered, the user couldn't type it.
+        let typing = hotkey.is_some_and(ports::types_text);
+        let registered = ports::set_hotkey(self.windows[0], hotkey.filter(|_| !typing));
+        if let Some(problem) = hotkey.and_then(|h| hotkey_problem(&h, typing, registered)) {
+            let text = NoticeText::new(wire::Severity::Warning, None, &problem);
             // not localized: stderr, the notice's log line
             eprintln!("Warning {}", text.body);
             self.tray.notify(&text, notcho_ffi::Severity::Warning);

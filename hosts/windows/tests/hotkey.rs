@@ -2,7 +2,7 @@
 //! setting's key and modifiers as a virtual key and `MOD_` flags, and what the user is told when
 //! it can't be registered.
 
-use notcho_windows::{Hotkey, hotkey_conflict};
+use notcho_windows::{Hotkey, hotkey_conflict, hotkey_problem, typed};
 
 const MOD_ALT: u32 = 0x1;
 const MOD_CONTROL: u32 = 0x2;
@@ -93,4 +93,62 @@ fn a_conflict_tells_the_user_to_choose_another() {
         hotkey_conflict(&hotkey, 87),
         "The hotkey Ctrl+Alt+N couldn't be registered (error 87). Choose another in Settings."
     );
+}
+
+/// On many European layouts Ctrl+Alt is AltGr, so a hotkey of Ctrl and Alt without Win may be
+/// what types a character (Polish AltGr+N is ń): the shell asks the layout with this state held.
+#[test]
+fn ctrl_alt_without_win_is_asked_as_altgr_with_its_keys_held() {
+    let state = |modifiers: &str| {
+        let hotkey = format!(r#"{{"key":"N","modifiers":[{modifiers}]}}"#);
+        parsed(&hotkey).unwrap().altgr_state()
+    };
+    let held =
+        |state: [u8; 256]| -> Vec<usize> { (0..256).filter(|&vk| state[vk] == 0x80).collect() };
+    let ctrl_alt = state(r#""control","option""#).unwrap();
+    assert_eq!(held(ctrl_alt), [0x11, 0x12], "VK_CONTROL and VK_MENU");
+    assert_eq!(ctrl_alt.iter().filter(|&&b| b != 0).count(), 2);
+    let shifted = state(r#""control","option","shift""#).unwrap();
+    assert_eq!(held(shifted), [0x10, 0x11, 0x12], "and VK_SHIFT");
+    for other in [
+        r#""control""#,
+        r#""option""#,
+        r#""control","shift""#,
+        r#""command","option""#,
+        r#""control","option","command""#,
+    ] {
+        assert_eq!(state(other), None, "{other}");
+    }
+}
+
+/// What `ToUnicodeEx` gave counts as typed when it has a character that isn't a control one:
+/// Ctrl alone gives control characters, which type nothing; a dead key gives its accent.
+#[test]
+fn only_a_printable_character_is_typed() {
+    assert!(typed(&[0x144]), "ń");
+    assert!(typed(&[0xB4]), "a dead key's accent");
+    assert!(typed(&[0x0E, 0x144]));
+    assert!(typed(&[0xD83D, 0xDE00]), "a surrogate pair");
+    assert!(!typed(&[]), "nothing");
+    assert!(!typed(&[0x0E]), "Ctrl+N's control character");
+    assert!(!typed(&[0x7F]));
+    assert!(!typed(&[0xD83D]), "half a pair");
+}
+
+/// A hotkey that types isn't registered, and says so; otherwise a failed registration is a
+/// conflict, and a registered one says nothing.
+#[test]
+fn a_hotkey_that_types_tells_the_user_to_choose_another() {
+    let hotkey = parsed(r#"{"key":"N","modifiers":["control","option"]}"#).unwrap();
+    let typing = "The hotkey Ctrl+Alt+N types a character with AltGr on this keyboard layout, so \
+                  it isn't set. Choose another in Settings.";
+    assert_eq!(
+        hotkey_problem(&hotkey, true, Ok(())).as_deref(),
+        Some(typing)
+    );
+    assert_eq!(
+        hotkey_problem(&hotkey, false, Err(1409)),
+        Some(hotkey_conflict(&hotkey, 1409))
+    );
+    assert_eq!(hotkey_problem(&hotkey, false, Ok(())), None);
 }
