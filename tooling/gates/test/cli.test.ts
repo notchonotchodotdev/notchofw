@@ -58,7 +58,7 @@ describe("main", () => {
     const fake = fakePorts();
     fake.on(() => true, { code: 0, stdout: "" });
     expect(main(["mutation-shard", "0/2"], fake.ports, "/repo", [passing])).toBe(0);
-    expect(fake.commandLines()).toEqual(["cargo mutants --workspace --shard 0/2 --output coverage/mutants"]);
+    expect(fake.commandLines()).toEqual(["cargo mutants --workspace --shard 0/2 --timeout 20 --output coverage/mutants"]);
   });
 
   it("runs mutation-score on the given folder", () => {

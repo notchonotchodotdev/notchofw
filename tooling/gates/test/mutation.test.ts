@@ -298,7 +298,12 @@ describe("runMutationShard", () => {
     // cargo-mutants makes the output folder but not its parent, which a fresh checkout lacks.
     expect(fake.made).toEqual([`${root}/coverage`]);
     expect(fake.calls).toEqual([
-      { command: "cargo", args: ["mutants", "--workspace", "--shard", "3/20", "--output", "coverage/mutants"], cwd: root, capture: false },
+      {
+        command: "cargo",
+        args: ["mutants", "--workspace", "--shard", "3/20", "--timeout", "20", "--output", "coverage/mutants"],
+        cwd: root,
+        capture: false,
+      },
     ]);
     expect(fake.logs).toEqual(["✓ cargo-mutants shard 3/20: 1 detected, 3 missed (mutation-score scores the shards together)"]);
   });

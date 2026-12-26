@@ -171,9 +171,14 @@ export function runMutationCommand(ctx: Context, name: string | undefined, targe
  * `mutation-shard <k/N>`: one of N slices of the cargo-mutants run, as the nightly matrix runs it.
  * A slice isn't scored alone (`mutation-score` scores them together), so it fails only when the run does.
  */
+/** Seconds each CI shard lets a mutant's tests run (cargo-mutants would pick about 5x the baseline). */
+const SHARD_TIMEOUT_S = 20;
+
 export function runMutationShard(ctx: Context, shard: string): number {
   const name = `cargo-mutants shard ${shard}`;
-  const tally = attempt(ctx, name, () => runCargoMutants(ctx, ["--shard", shard]));
+  // A mutant that loops can grow its tests by gigabytes a minute; a fixed timeout (the baseline runs in under 10 s on a
+  // runner) stops it before a 16 GB runner runs out of memory and GitHub shuts the job down.
+  const tally = attempt(ctx, name, () => runCargoMutants(ctx, ["--shard", shard, "--timeout", String(SHARD_TIMEOUT_S)]));
   if (tally === undefined) return 1;
   ctx.ports.log(`✓ ${name}: ${tally.detected} detected, ${tally.undetected} missed (mutation-score scores the shards together)`);
   return 0;
