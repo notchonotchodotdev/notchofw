@@ -23,7 +23,7 @@ export interface Package {
   licence: string | undefined;
   /** Folder holding the package's files (and its licence texts). */
   dir: string;
-  source: "crates.io" | "npm";
+  source: "crates.io" | "npm" | "swiftpm";
 }
 
 class NoticesError extends Error {}
@@ -227,7 +227,7 @@ const HEADER = [
   "THIRD-PARTY SOFTWARE NOTICES",
   "",
   "notcho distributes the third-party software below, each under the licence shown.",
-  "Generated from the Cargo and npm dependency trees by `bun run format`; don't edit it by hand.",
+  "Generated from the Cargo and npm dependency trees and the app's Swift packages by `bun run format`; don't edit it by hand.",
   "Development-only tools (test runners, linters, benchmarks) are not distributed and are not listed.",
   "",
   "",
@@ -250,6 +250,22 @@ export function renderNotices(packages: readonly Package[], ports: Ports): strin
     }`;
   });
   return `${HEADER}${entries.join("\n")}`;
+}
+
+// ---- Swift packages ------------------------------------------------------------
+
+/** The app's XcodeGen spec, whose remote packages ship inside it. */
+const PROJECT_YML = "hosts/macos/project.yml";
+/** Each remote Swift package's licence: its SPDX expression in `SPDX` and its licence files, vendored, since SwiftPM fetches the package only when Xcode builds. */
+const SWIFT_LICENCES = "hosts/macos/licences";
+
+/** The app's remote Swift packages, each at the `exactVersion` project.yml pins (local ones are notcho's own). */
+export function swiftPackages(ctx: Context): Package[] {
+  const spec = ctx.ports.readText(`${ctx.root}/${PROJECT_YML}`) ?? "";
+  return [...spec.matchAll(/^ {2}([\w-]+):\n {4}url: \S+\n {4}exactVersion: "?([^"\s]+)"?$/gm)].map(([, name, version]) => {
+    const dir = `${ctx.root}/${SWIFT_LICENCES}/${name}`;
+    return { name: name as string, version: version as string, licence: ctx.ports.readText(`${dir}/SPDX`)?.trim(), dir, source: "swiftpm" };
+  });
 }
 
 // ---- Collecting and checking -------------------------------------------------
@@ -276,7 +292,7 @@ export function collectNotices(ctx: Context): { text: string; problems: string[]
   }
   const npm = npmPackages(ctx);
   problems.push(...npm.problems);
-  packages.push(...npm.packages);
+  packages.push(...npm.packages, ...swiftPackages(ctx));
 
   const unique = new Map(packages.map((p) => [`${p.source} ${p.name} ${p.version}`, p]));
   for (const p of sortPackages([...unique.values()])) {
@@ -305,7 +321,9 @@ const reportProblems = (ctx: Context, problems: readonly string[]) => {
 export const noticesLinter: Linter = {
   name: "notices",
   matches: (path) =>
-    /^(?:Cargo\.lock|bun\.lock|THIRD_PARTY_NOTICES|gates\.config\.json)$|(?:^|\/)(?:Cargo\.toml|package\.json)$/.test(path),
+    /^(?:Cargo\.lock|bun\.lock|THIRD_PARTY_NOTICES|gates\.config\.json|hosts\/macos\/project\.yml|hosts\/macos\/licences\/.*)$|(?:^|\/)(?:Cargo\.toml|package\.json)$/.test(
+      path,
+    ),
   skipReason: (ctx) =>
     ctx.ports.exists(`${ctx.root}/Cargo.toml`) || ctx.ports.exists(`${ctx.root}/package.json`) ? null : "no Cargo.toml or package.json",
   // The notices depend on the whole dependency tree, so staged files only decide whether this runs.

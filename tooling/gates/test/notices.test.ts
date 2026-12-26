@@ -10,6 +10,7 @@ import {
   type Package,
   renderNotices,
   SHIPPED_TARGETS,
+  swiftPackages,
 } from "../src/notices.ts";
 import { fakePorts } from "./fakes.ts";
 
@@ -300,6 +301,44 @@ describe("npmPackages", () => {
   });
 });
 
+describe("swiftPackages", () => {
+  const spec = `name: notcho
+packages:
+  NotchoHostKit:
+    path: NotchoHostKit
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.11.1
+  Other-Kit:
+    url: https://example.com/other
+    exactVersion: "1.0.0"
+targets: {}
+`;
+
+  it("lists the app's remote Swift packages at the versions project.yml pins, each with its vendored licence", () => {
+    const fake = fakePorts({
+      files: {
+        [`${root}/hosts/macos/project.yml`]: spec,
+        [`${root}/hosts/macos/licences/Sparkle/SPDX`]: "MIT AND BSD-2-Clause AND Zlib\n",
+      },
+    });
+    expect(swiftPackages({ root, config, ports: fake.ports })).toEqual([
+      {
+        name: "Sparkle",
+        version: "2.11.1",
+        licence: "MIT AND BSD-2-Clause AND Zlib",
+        dir: `${root}/hosts/macos/licences/Sparkle`,
+        source: "swiftpm",
+      },
+      { name: "Other-Kit", version: "1.0.0", licence: undefined, dir: `${root}/hosts/macos/licences/Other-Kit`, source: "swiftpm" },
+    ]);
+  });
+
+  it("has none without the app's project.yml", () => {
+    expect(swiftPackages({ root, config, ports: fakePorts().ports })).toEqual([]);
+  });
+});
+
 describe("renderNotices", () => {
   const a: Package = { name: "a", version: "1.0.0", licence: "MIT", dir: "/d/a", source: "npm" };
   const b: Package = { name: "b", version: "2.0.0", licence: "Apache-2.0 OR MIT", dir: "/d/b", source: "crates.io" };
@@ -310,7 +349,7 @@ describe("renderNotices", () => {
         "THIRD-PARTY SOFTWARE NOTICES",
         "",
         "notcho distributes the third-party software below, each under the licence shown.",
-        "Generated from the Cargo and npm dependency trees by `bun run format`; don't edit it by hand.",
+        "Generated from the Cargo and npm dependency trees and the app's Swift packages by `bun run format`; don't edit it by hand.",
         "Development-only tools (test runners, linters, benchmarks) are not distributed and are not listed.",
         "",
         "No third-party software is distributed yet.",
@@ -459,6 +498,13 @@ describe("collectNotices", () => {
     expect(fake.calls).toEqual([]);
   });
 
+  it("checks the app's Swift packages' licences too", () => {
+    const fake = fakePorts({
+      files: { [`${root}/hosts/macos/project.yml`]: "packages:\n  Sparkle:\n    url: https://x\n    exactVersion: 2.0.0\n" },
+    });
+    expect(collectNotices({ root, config, ports: fake.ports }).problems).toEqual(["Sparkle 2.0.0 (swiftpm) has no licence field"]);
+  });
+
   it("lets unexpected errors through", () => {
     const { ctx: c } = ctx("MIT");
     c.ports.readText = () => {
@@ -489,6 +535,8 @@ describe("noticesLinter", () => {
       "bun.lock",
       NOTICES_FILE,
       "gates.config.json",
+      "hosts/macos/project.yml",
+      "hosts/macos/licences/Sparkle/SPDX",
     ]) {
       expect(noticesLinter.matches(path)).toBe(true);
     }

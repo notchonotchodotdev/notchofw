@@ -115,6 +115,8 @@ export function fakePorts(
   const runs: Run[] = [];
   const temps: string[] = [];
   const removed: string[] = [];
+  /** The symlinks made, as `[target, path]`. */
+  const links: [string, string][] = [];
   const ports: Ports = {
     cwd: init.cwd ?? "/work/plugin",
     version: init.version ?? "1.2.3",
@@ -133,6 +135,7 @@ export function fakePorts(
     copy(from, to) {
       for (const [path, data] of [...files]) if (path.startsWith(`${from}${sep}`)) files.set(`${to}${path.slice(from.length)}`, data);
     },
+    link: (target, path) => void links.push([target, path]),
     makeTempDir(prefix) {
       const dir = join(TEMP, `${prefix}${temps.length + 1}`);
       temps.push(dir);
@@ -227,6 +230,7 @@ export function fakePorts(
     interrupt,
     temps,
     removed,
+    links,
     press,
     listening,
     clock,

@@ -119,6 +119,48 @@ It submits the DMG (or, without `--dmg`, the app zipped) with `xcrun notarytool`
 
 If Apple refuses it, the command fails with the submission's id and prints Apple's log, which names each problem. If `notarytool` can't sign in, check the key id, the issuer id and that the key hasn't been revoked.
 
+## Updates
+
+Your app can update itself with [Sparkle](https://sparkle-project.org), the update framework most Mac apps that aren't in the App Store use. notcho builds Sparkle into every app; it runs only in an app whose `notcho.json` has `app.updates`. You host two files, anywhere that serves HTTPS: the DMG, and `appcast.xml`, the feed that says which version is the latest and where to get it. The app checks the feed once a day (it asks the user whether to, on its second launch), and its menu has **Check for Updates…**. Sparkle checks that each download is signed by your key before it installs it.
+
+You need Sparkle's tools once: download `Sparkle-2.11.1.tar.xz` from [its releases](https://github.com/sparkle-project/Sparkle/releases), unpack it, and put its `bin` folder on your `PATH`. Then make your signing key:
+
+```bash
+generate_keys
+```
+
+It keeps the private key in your login keychain, and prints the public key. Put the public key, and where the feed will be, in `notcho.json`:
+
+```json
+"app": {
+  "name": "Focus Timer",
+  "updates": {
+    "feedUrl": "https://example.com/focus-timer/appcast.xml",
+    "publicKey": "J9Hb4hMebM/q1U9sSv22uRo2sfvDzOIi+QXQH9+th2U="
+  }
+}
+```
+
+Keep the private key safe, and back it up (`generate_keys -x <file>` exports it): an app can only install updates signed with the key it was built with.
+
+For each release, raise `version` (or `app.version`), and add `--appcast` to the build:
+
+```bash
+bunx notcho build --app --dmg --appcast --sign "Developer ID Application: Ann Example" \
+  --notarize --key-id ABC123DEFG --issuer 69a6de7e-1111-2222-3333-444455556666 --key ~/keys/AuthKey_ABC123DEFG.p8
+```
+
+```text
+notcho build --app: notarized dist/Focus Timer.dmg and stapled its ticket
+notcho build --app: wrote dist/appcast.xml: upload it to https://example.com/focus-timer/appcast.xml, and Focus Timer.dmg beside it, to https://example.com/focus-timer/Focus%20Timer.dmg
+```
+
+After notarizing, it signs the DMG with Sparkle's `sign_update`, which reads your private key from the keychain (notcho never sees it), and writes a feed with this one version. Upload both files where it says: the DMG goes beside the feed. The feed lists the latest version only, which is all Sparkle needs; for release notes, delta updates or a history, make the feed with Sparkle's own `generate_appcast` instead.
+
+On GitHub Actions, store the exported private key as a secret, `SPARKLE_PRIVATE_KEY`, and import it into the runner's keychain before the build: `echo "$SPARKLE_PRIVATE_KEY" >"$RUNNER_TEMP/sparkle.key" && generate_keys -f "$RUNNER_TEMP/sparkle.key" && rm "$RUNNER_TEMP/sparkle.key"`.
+
+A development build (`notcho dev --standalone`) never updates itself.
+
 ## Release from GitHub Actions
 
 Store these as repository secrets:

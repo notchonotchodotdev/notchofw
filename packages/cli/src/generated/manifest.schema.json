@@ -157,6 +157,17 @@
             "null"
           ]
         },
+        "updates": {
+          "description": "Where the app looks for its updates (Sparkle 2, ADR 0030). Default: none, so it never updates itself.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AppUpdates"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
         "version": {
           "description": "Three whole numbers, as `CFBundleShortVersionString`. Default: the plugin's `version`\nwithout a pre-release or build.",
           "type": [
@@ -191,6 +202,24 @@
         "utilities",
         "video",
         "weather"
+      ]
+    },
+    "AppUpdates": {
+      "description": "A standalone app's Sparkle 2 update feed (spec §12.2, ADR 0030), which `notcho build --app`\nwrites into its Info.plist as `SUFeedURL` and `SUPublicEDKey`.",
+      "type": "object",
+      "properties": {
+        "feedUrl": {
+          "description": "The appcast's https URL.",
+          "type": "string"
+        },
+        "publicKey": {
+          "description": "The EdDSA public key Sparkle's `generate_keys` prints: 32 bytes in base64.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "feedUrl",
+        "publicKey"
       ]
     },
     "Build": {

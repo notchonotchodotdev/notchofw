@@ -256,8 +256,8 @@ jobs:
           for package in darwin-arm64 darwin-x64 linux-arm64 linux-x64 win32-x64; do
             grep -Eq '^package/bin/notcho(\.exe)?$' <<<"$(tar -tzf "$RUNNER_TEMP/npm/notcho-cli-$package-$VERSION.tgz")"
           done
-          # The template ships the app and its checksums.
-          for file in SHA256SUMS notcho.entitlements notcho.app/Contents/MacOS/notcho; do
+          # The template ships the app, the symlinks it lists, and its checksums.
+          for file in SHA256SUMS SYMLINKS notcho.entitlements notcho.app/Contents/MacOS/notcho; do
             grep -qx "package/$file" <<<"$(tar -tzf "$RUNNER_TEMP/npm/notcho-app-macos-$VERSION.tgz")"
           done
           # A workspace: range would install from nowhere. Every package ships the licences and the notices.

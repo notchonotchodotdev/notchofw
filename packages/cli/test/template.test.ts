@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import type { RunResult } from "../src/ports.ts";
-import { appTemplate, cacheFolder, TEMPLATE_PACKAGE } from "../src/template.ts";
+import { appTemplate, cacheFolder, TEMPLATE_PACKAGE, templateLinks } from "../src/template.ts";
 import { fakePorts, type Run } from "./fakes.ts";
 
 const HOME = join("/", "Users", "me with space");
@@ -105,6 +105,49 @@ describe("the prebuilt host template, @notcho/app-macos (spec §18, §22)", () =
     const fake = fakePorts({ files: template(chosen), env: { HOME, NOTCHO_APP_TEMPLATE: chosen }, kinds: { [link]: "symlink" } });
     expect(await appTemplate(fake.ports)).toEqual({
       error: "NOTCHO_APP_TEMPLATE: notcho.app/Contents/Frameworks isn't listed in SHA256SUMS",
+    });
+  });
+
+  it("is refused when its SYMLINKS isn't listed in SHA256SUMS, so its links would go unchecked", async () => {
+    const fake = setup();
+    fake.serve({ ...template(CACHED), [join(CACHED, "SYMLINKS")]: "notcho.app/a\tb\n" });
+    expect(await appTemplate(fake.ports)).toEqual({ error: "@notcho/app-macos@1.2.3: SYMLINKS isn't listed in SHA256SUMS" });
+  });
+
+  it("lists the symlinks SYMLINKS names, none without the file", () => {
+    const links =
+      "notcho.app/Contents/Frameworks/S.framework/S\tVersions/Current/S\nnotcho.app/Contents/Frameworks/S.framework/Versions/Current\tB\n";
+    expect(templateLinks(fakePorts({ files: { [join("/t", "SYMLINKS")]: links } }).ports, "/t")).toEqual([
+      ["Contents/Frameworks/S.framework/S", "Versions/Current/S"],
+      ["Contents/Frameworks/S.framework/Versions/Current", "B"],
+    ]);
+    expect(templateLinks(fakePorts().ports, "/t")).toEqual([]);
+  });
+
+  it.each([
+    "notcho.app/a",
+    "notcho.app/Contents/a\t",
+    "notcho.app/../evil\tnotcho.app/x",
+    "notcho.app//a\tb",
+    "notcho.app/a\tb\tc",
+    "notcho.app/a\t/etc/passwd",
+    "other.app/a\tb",
+    "notcho.app/\tb",
+    "notcho.app/../a\tb",
+    "notcho.app/./a\tb",
+    "notcho.app/Contents/a\t../../b",
+    "notcho.app/a/b\t../../../x",
+  ])("refuses a SYMLINKS line that would leave notcho.app: %j", (line) => {
+    const ports = fakePorts({ files: { [join("/t", "SYMLINKS")]: `${line}\n` } }).ports;
+    expect(templateLinks(ports, "/t")).toEqual({
+      error: `SYMLINKS has a line that isn't "<link in notcho.app>\\t<target in notcho.app>": ${line}`,
+    });
+  });
+
+  it("refuses a symlink under another, which the first one's target would move", () => {
+    const ports = fakePorts({ files: { [join("/t", "SYMLINKS")]: "notcho.app/a\tContents\nnotcho.app/a/b\tc\n" } }).ports;
+    expect(templateLinks(ports, "/t")).toEqual({
+      error: `SYMLINKS has a line that isn't "<link in notcho.app>\\t<target in notcho.app>": notcho.app/a/b\tc`,
     });
   });
 

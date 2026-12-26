@@ -41,6 +41,16 @@
         }
       }
     },
+    "Check for Updates…" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Check for Updates…"
+          }
+        }
+      }
+    },
     "Checked by %@ and signed by its developer (key %@). " : {
       "localizations" : {
         "en" : {

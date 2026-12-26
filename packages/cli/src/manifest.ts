@@ -199,6 +199,8 @@ export function checkManifest(text: string): ManifestCheck {
 
   const app = nested("app", "the standalone app's fields");
   const icon = app && checkApp((key) => stringField(`app.${key}`, app[key], false), error, unknown);
+  const updates = app?.updates ?? undefined;
+  if (updates !== undefined) checkUpdates(updates, stringField, error, warn);
 
   return { findings, permissions, icon };
 }
@@ -229,6 +231,29 @@ function checkApp(
   else if (Number(minimum.split(".")[0]) < MINIMUM_MACOS)
     error("app.minimumSystemVersion", `\`${minimum}\` is older than macOS ${MINIMUM_MACOS}, the oldest notcho runs on`);
   return icon;
+}
+
+const UPDATES_FIELDS = Object.keys(schema.$defs.AppUpdates.properties);
+/** 32 bytes in standard base64, as Sparkle's `generate_keys` prints an EdDSA public key: the last character holds 2 bits, the rest 0. */
+const PUBLIC_KEY = /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/;
+const SPACE_OR_CONTROL = new RegExp(`${RUST_SPACE}|\\p{Cc}`, "u");
+
+/** Checks `app.updates` (§12.2): the Sparkle feed's https URL and EdDSA public key, both required. */
+function checkUpdates(
+  updates: unknown,
+  stringField: (field: string, value: unknown, required: boolean) => string | undefined,
+  error: (field: string, message: string) => void,
+  warn: (message: string) => void,
+) {
+  if (!isObject(updates)) return error("app.updates", "must be an object with `feedUrl` and `publicKey`");
+  for (const key of Object.keys(updates)) if (!UPDATES_FIELDS.includes(key)) warn(`unknown field \`app.updates.${key}\` ignored`);
+  const feed = stringField("app.updates.feedUrl", updates.feedUrl, true);
+  const host = feed?.startsWith("https://") ? feed.slice("https://".length) : "";
+  if (feed !== undefined && (!/^[^/?#:]/.test(host) || SPACE_OR_CONTROL.test(feed)))
+    error("app.updates.feedUrl", `\`${feed}\` is not an https URL, such as https://example.com/appcast.xml`);
+  const key = stringField("app.updates.publicKey", updates.publicKey, true);
+  if (key !== undefined && !PUBLIC_KEY.test(key))
+    error("app.updates.publicKey", `\`${key}\` is not an EdDSA public key: the 44 characters Sparkle's generate_keys prints`);
 }
 
 /** Why `id` can't be a bundle id: Apple's characters (letters, digits, `-`), reverse-DNS; case-insensitive. */

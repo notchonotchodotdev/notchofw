@@ -291,6 +291,16 @@ describe("manifest checks (spec §12.2)", () => {
     expect(messages({ network: null })).toEqual([]);
   });
 
+  it("checks app.updates' shape, saying what it holds", () => {
+    expect(errors({ app: { updates: "https://example.com/appcast.xml" } })).toEqual([
+      "error: app.updates: must be an object with `feedUrl` and `publicKey`",
+    ]);
+    expect(errors({ app: { updates: {} } })).toEqual([
+      "error: app.updates.feedUrl is required",
+      "error: app.updates.publicKey is required",
+    ]);
+  });
+
   it("checks a build section's shape, as the host reads it", () => {
     expect(errors({ build: { sdk: "1.0.0", abi: 0 } })).toEqual([]);
     expect(errors({ build: { sdk: "1.0.0", abi: 4294967295 } })).toEqual([]);

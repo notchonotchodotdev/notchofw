@@ -14,12 +14,13 @@ import {
   notarize,
   type Shipping,
   sign,
+  writeAppcast,
 } from "./distribute.ts";
 import { nativeNotcho } from "./native.ts";
 import { isWindowsReserved, pack } from "./pack.ts";
 import type { Ports } from "./ports.ts";
 import { inProject, OUT_DIR, PACKAGED_MANIFEST } from "./project.ts";
-import { appTemplate } from "./template.ts";
+import { appTemplate, LINKS, templateLinks } from "./template.ts";
 
 // `notcho build --app` (spec §15.8, §18): the plugin, packed, inside a copy of the host template
 // (@notcho/app-macos), branded with the manifest's `app` section; `notcho dev --standalone` runs a development build of it.
@@ -42,6 +43,8 @@ export interface AppInfo {
   /** `LSApplicationCategoryType` without `public.app-category.`. */
   category: string;
   minimumSystemVersion: string;
+  /** The Sparkle 2 feed the app updates from, or null when it doesn't update itself. */
+  updates: { feedUrl: string; publicKey: string } | null;
 }
 
 /** `build` with `--app`, which also makes the standalone app. */
@@ -74,7 +77,10 @@ async function buildApp(project: string, ports: Ports, target: Target, distribut
   if (problem !== undefined) return fail(problem);
   const built = await assemble(project, ports, target, fail, false);
   if (typeof built === "number") return built;
-  const { output, bundle, file } = built;
+  const { output, bundle, file, app } = built;
+  if (distribution.appcast && app.updates === null) {
+    return fail("--appcast is the feed of app.updates, which notcho.json doesn't have: add its feedUrl and publicKey");
+  }
   const wrote = `${built.replacing ? "replaced" : "wrote"} ${output}`;
   if (ports.platform !== "darwin") {
     say(`not signed: codesign runs on macOS only, so sign ${output} on a Mac before it runs`);
@@ -84,6 +90,7 @@ async function buildApp(project: string, ports: Ports, target: Target, distribut
   const shipping: Shipping = { ports, project, say, fail };
   const { identity = "-", notary, dmg } = distribution;
   const unsigned = await sign(shipping, bundle, identity, built.entitlements);
+  if (built.temp !== undefined) ports.remove(built.temp);
   if (unsigned !== undefined) return unsigned;
   if (identity !== "-") say(`signed ${output} as "${identity}"`);
   say(wrote);
@@ -96,8 +103,15 @@ async function buildApp(project: string, ports: Ports, target: Target, distribut
     if (unsignedDmg !== undefined) return unsignedDmg;
     say(`wrote ${shipped.shown}`);
   }
-  if (notary === undefined) return EXIT.ok;
-  return (await notarize(shipping, shipped.path, shipped.shown, notary)) ?? EXIT.ok;
+  if (notary !== undefined) {
+    const unnotarized = await notarize(shipping, shipped.path, shipped.shown, notary);
+    if (unnotarized !== undefined) return unnotarized;
+  }
+  if (!distribution.appcast) return EXIT.ok;
+  // Last: stapling the ticket changes the DMG the signature is of.
+  const feed = { ...app, feedUrl: (app.updates as NonNullable<AppInfo["updates"]>).feedUrl };
+  const appcast = { path: inProject(project, `${OUT_DIR}/appcast.xml`), shown: `${OUT_DIR}/appcast.xml` };
+  return (await writeAppcast(shipping, feed, { path: shipped.path, file: `${file}.dmg` }, appcast)) ?? EXIT.ok;
 }
 
 /** An assembled, unsigned app: its fields, where it is, and the template's entitlements to sign it with. */
@@ -110,6 +124,8 @@ interface Assembled {
   bundle: string;
   replacing: boolean;
   entitlements: string;
+  /** The temporary folder the entitlements are in, to delete once the app is signed. */
+  temp?: string;
 }
 
 /** Packs the plugin and assembles its app from the template, a development build (§15.8) with `development`; or `fail`'s code. */
@@ -144,8 +160,21 @@ async function assemble(
   const output = `${OUT_DIR}/${file}.app`;
   const bundle = inProject(project, output);
   const replacing = ports.exists(bundle);
+  const links = templateLinks(ports, template.path);
+  if ("error" in links) return fail(links.error);
   ports.remove(bundle);
   ports.copy(join(template.path, "notcho.app"), bundle);
+  for (const [link, target] of links) {
+    try {
+      ports.link(target, join(bundle, ...link.split("/")));
+    } catch (error) {
+      ports.remove(bundle);
+      return fail(
+        `couldn't make the symlink ${output}/${link} that the template's ${LINKS} lists (${(error as Error).message}); ` +
+          "on Windows, turn on Developer Mode, which allows symlinks",
+      );
+    }
+  }
   const resources = join(bundle, "Contents", "Resources");
   const plist = join(bundle, "Contents", "Info.plist");
   ports.writeText(plist, infoPlist(ports.readText(plist) as string, app));
@@ -153,7 +182,19 @@ async function assemble(
   ports.writeBytes(join(resources, "Plugins", plugin), ports.readBytes(inProject(project, plugin)) as Uint8Array);
   const config = { plugin: `Plugins/${plugin}`, app, ...(development && { development }) };
   ports.writeText(join(resources, APP_CONFIG), `${JSON.stringify(config, null, 2)}\n`);
-  return { app, file, output, bundle, replacing, entitlements: join(template.path, "notcho.entitlements") };
+  const entitlements = join(template.path, "notcho.entitlements");
+  const assembled = { app, file, output, bundle, replacing, entitlements };
+  // A release build that updates itself lets Sparkle's installer reach it (Sparkle's sandboxing guide), when it is signed
+  // (on a Mac); a development build never updates.
+  if (app.updates === null || development || ports.platform !== "darwin") return assembled;
+  const temp = ports.makeTempDir("notcho-entitlements-");
+  const xml = ports.readText(entitlements) as string;
+  const end = xml.lastIndexOf("</dict>");
+  const names = ["spks", "spki"].map((suffix) => `\t\t<string>${app.bundleId}-${suffix}</string>\n`).join("");
+  const key = "\t<key>com.apple.security.temporary-exception.mach-lookup.global-name</key>\n";
+  const updating = join(temp, "notcho.entitlements");
+  ports.writeText(updating, `${xml.slice(0, end)}${key}\t<array>\n${names}\t</array>\n${xml.slice(end)}`);
+  return { ...assembled, entitlements: updating, temp };
 }
 
 /** How often `notcho dev --standalone` tries the app's developer connection while it isn't on yet. */
@@ -194,9 +235,12 @@ export async function connectStandalone(project: string, ports: Ports, target: T
   }
 }
 
-/** The template's XML Info.plist with the app's name, bundle id, version, copyright, category, minimum macOS and icon. */
+/**
+ * The template's XML Info.plist with the app's name, bundle id, version, copyright, category, minimum macOS and icon, and
+ * its Sparkle feed and key with the installer Sparkle needs in the App Sandbox, when it updates itself.
+ */
 export function infoPlist(xml: string, app: AppInfo): string {
-  const values: Record<string, string | null> = {
+  const values: Record<string, string | boolean | null> = {
     CFBundleName: app.name,
     CFBundleDisplayName: app.name,
     CFBundleIdentifier: app.bundleId,
@@ -206,14 +250,18 @@ export function infoPlist(xml: string, app: AppInfo): string {
     LSApplicationCategoryType: `public.app-category.${app.category}`,
     LSMinimumSystemVersion: app.minimumSystemVersion,
     CFBundleIconFile: "AppIcon",
+    SUFeedURL: app.updates?.feedUrl ?? null,
+    SUPublicEDKey: app.updates?.publicKey ?? null,
+    SUEnableInstallerLauncherService: app.updates === null ? null : true,
   };
   let out = xml;
   for (const [key, value] of Object.entries(values)) {
     // Each key goes once, at the end of the top-level dict, whatever the template had.
-    out = out.replace(new RegExp(`\\s*<key>${key}</key>\\s*<string>[^<]*</string>`), "");
+    out = out.replace(new RegExp(`\\s*<key>${key}</key>\\s*(?:<string>[^<]*</string>|<true/>|<false/>)`), "");
     if (value === null) continue;
     const end = out.lastIndexOf("</dict>");
-    out = `${out.slice(0, end)}\t<key>${key}</key>\n\t<string>${escapeXml(value)}</string>\n${out.slice(end)}`;
+    const element = typeof value === "boolean" ? `<${value}/>` : `<string>${escapeXml(value)}</string>`;
+    out = `${out.slice(0, end)}\t<key>${key}</key>\n\t${element}\n${out.slice(end)}`;
   }
   return out;
 }

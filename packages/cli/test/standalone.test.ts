@@ -49,6 +49,8 @@ const IDENTITIES = `  1) 0123456789ABCDEF0123456789ABCDEF01234567 "Apple Develop
   2) 89ABCDEF0123456789ABCDEF0123456789ABCDEF "${IDENTITY}"
      2 valid identities found
 `;
+const SIGNATURE = "7cLALFUHSwvEJWSkV8aMreoBe4fhRa4FncC5NoThKxwThL6FDR7hTiPJh1fo2uagnPogisnQsgFgq6mGkt2RBw==";
+const SIGNED = `sparkle:edSignature="${SIGNATURE}" length="1623481"\n`;
 const SUBMISSION = "2efe2717-52ef-43a5-96dc-0797e4ca1041";
 const ACCEPTED = JSON.stringify({ id: SUBMISSION, status: "Accepted", message: "Processing complete" });
 const ICON = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
@@ -61,15 +63,35 @@ const DEFAULTS: AppInfo = {
   copyright: null,
   category: "utilities",
   minimumSystemVersion: "14.0",
+  updates: null,
+};
+const FEED = "https://example.com/focus/appcast.xml";
+const PUBLIC_KEY = "J9Hb4hMebM/q1U9sSv22uRo2sfvDzOIi+QXQH9+th2U=";
+const UPDATING: AppInfo = { ...DEFAULTS, updates: { feedUrl: FEED, publicKey: PUBLIC_KEY } };
+const ENTITLEMENTS = `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+\t<key>com.apple.security.app-sandbox</key>
+\t<true/>
+</dict>
+</plist>
+`;
+const SPARKLE = "notcho.app/Contents/Frameworks/Sparkle.framework";
+/** Sparkle.framework as the template holds it: its files, and its symlinks in SYMLINKS. */
+const SPARKLE_FILES = {
+  [`${SPARKLE}/Versions/B/Sparkle`]: "framework",
+  [`${SPARKLE}/Versions/B/Autoupdate`]: "autoupdate",
+  SYMLINKS: `${SPARKLE}/Sparkle\tVersions/Current/Sparkle\n${SPARKLE}/Versions/Current\tB\n`,
 };
 
-/** A template at the CLI's version, its checksums right (the template's own tests cover them). */
-function template(): Record<string, string> {
+/** A template at the CLI's version, its checksums right (the template's own tests cover them), with `extra` files. */
+function template(extra: Record<string, string> = {}): Record<string, string> {
   const files: Record<string, string> = {
     "notcho.app/Contents/Info.plist": PLIST,
     "notcho.app/Contents/MacOS/notcho": "binary",
     "notcho.app/Contents/Resources/Assets.car": "assets",
-    "notcho.entitlements": "<plist/>",
+    "notcho.entitlements": ENTITLEMENTS,
+    ...extra,
   };
   const sha = (text: string) => createHash("sha256").update(text).digest("hex");
   const sums = Object.entries(files).map(([file, text]) => `${sha(text)}  ${file}\n`);
@@ -99,6 +121,9 @@ interface Options {
   open?: { code: number; stderr: string };
   /** Whether a WebSocket to the app opens; the default opens every one. */
   connect?: (url: string) => boolean;
+  /** Files the template has besides notcho's own, such as SPARKLE_FILES. */
+  template?: Record<string, string>;
+  signUpdate?: Partial<{ code: number; stdout: string; stderr: string }>;
 }
 
 /** A plugin project that builds and packs, with the native notcho installed and the template in NOTCHO_APP_TEMPLATE. */
@@ -120,7 +145,7 @@ function project(files: Record<string, string | Uint8Array> = {}, options: Optio
         }).map(([name, data]) => [at(name), data]),
       ),
       ...(native && { [NOTCHO]: "", [`${NOTCHO}.exe`]: "" }),
-      ...template(),
+      ...template(options.template),
       [PLACEHOLDER_ICON]: PLACEHOLDER,
     },
     kinds: Object.fromEntries(Object.entries(kinds).map(([name, kind]) => [at(name), kind])),
@@ -134,6 +159,7 @@ function project(files: Record<string, string | Uint8Array> = {}, options: Optio
       if (call.command === "xcrun" && call.args[1] === "submit") return options.submit ?? { stdout: ACCEPTED };
       if (call.command === "xcrun" && call.args[1] === "log") return options.log;
       if (call.command === "xcrun") return options.staple;
+      if (call.command === "sign_update") return options.signUpdate ?? { stdout: SIGNED };
       if (call.args[0] === "--version") return { stdout: "1.4.5\n" };
       if (call.args[0] === "verify-package") return undefined;
       if (call.args[0] === "sign-package") return { code: 3, stderr: "notcho: no signing key\n" };
@@ -172,6 +198,7 @@ describe("notcho build --app (spec §15.8, §18)", () => {
     const command = withApp(buildCommand(fake.ports), fake.ports);
     expect(command.flags["--app"]).toBe("also pack the plugin into its standalone macOS app, dist/<app name>.app");
     expect(command.flags["--json"]).toBeDefined();
+    expect(command.flags["--appcast"]).toBeDefined();
     expect(await buildApp(fake, [])).toEqual({ code: EXIT.ok, out: PACKED.slice(0, 2), err: [] });
     expect(fake.files.has(APP)).toBe(false);
     expect((await buildApp(project(), ["--json"])).code).toBe(EXIT.ok);
@@ -226,7 +253,7 @@ describe("notcho build --app (spec §15.8, §18)", () => {
     });
     expect(fake.runs.at(-1)).toEqual({
       command: "codesign",
-      args: ["--force", "--sign", "-", "--options", "runtime", "--entitlements", join(TEMPLATE, "notcho.entitlements"), APP],
+      args: ["--force", "--sign", "-", "--entitlements", join(TEMPLATE, "notcho.entitlements"), APP],
       cwd: root,
     });
   });
@@ -331,6 +358,101 @@ describe("notcho build --app (spec §15.8, §18)", () => {
     expect(err).toEqual(["notcho build --app: codesign failed: dist/Focus.app: bundle format unrecognized"]);
   });
 
+  it("writes the app's update feed into its Info.plist, and signs it with the entitlements Sparkle's installer needs", async () => {
+    const fake = project({}, { app: UPDATING });
+    let signedWith: string | undefined;
+    const run = fake.ports.run;
+    fake.ports.run = (command, args, cwd) => {
+      if (command === "codesign") signedWith = fake.ports.readText(args.at(-2) as string);
+      return run(command, args, cwd);
+    };
+    expect((await buildApp(fake)).code).toBe(EXIT.ok);
+    expect(text(fake, "Contents/Info.plist")).toContain(
+      `\t<key>SUFeedURL</key>\n\t<string>${FEED}</string>\n\t<key>SUPublicEDKey</key>\n\t<string>${PUBLIC_KEY}</string>\n` +
+        "\t<key>SUEnableInstallerLauncherService</key>\n\t<true/>\n</dict>",
+    );
+    const entitlements = join(TEMP, "notcho-entitlements-2", "notcho.entitlements");
+    expect(fake.runs.at(-1)?.args).toEqual(["--force", "--sign", "-", "--entitlements", entitlements, APP]);
+    expect(signedWith).toBe(`<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0">
+<dict>
+\t<key>com.apple.security.app-sandbox</key>
+\t<true/>
+\t<key>com.apple.security.temporary-exception.mach-lookup.global-name</key>
+\t<array>
+\t\t<string>com.example.focus-spks</string>
+\t\t<string>com.example.focus-spki</string>
+\t</array>
+</dict>
+</plist>
+`);
+    expect(fake.removed).toContain(join(TEMP, "notcho-entitlements-2"));
+    expect(JSON.parse(text(fake, "Contents/Resources/notcho-app.json") as string).app).toEqual(UPDATING);
+  });
+
+  it("leaves the update keys out of an app without app.updates", async () => {
+    const fake = project();
+    await buildApp(fake);
+    expect(text(fake, "Contents/Info.plist")).not.toMatch(/SUFeedURL|SUPublicEDKey|SUEnableInstallerLauncherService/);
+    expect(fake.temps.filter((dir) => dir.includes("entitlements"))).toEqual([]);
+  });
+
+  it.each(["linux", "win32"] as const)("writes the feed on %s too, but no entitlements, which only a Mac signs with", async (platform) => {
+    const fake = project({}, { platform, app: UPDATING });
+    expect((await buildApp(fake)).code).toBe(EXIT.ok);
+    expect(text(fake, "Contents/Info.plist")).toContain("<key>SUFeedURL</key>");
+    expect(fake.temps.filter((dir) => dir.includes("entitlements"))).toEqual([]);
+  });
+
+  it("removes the entitlements' folder when the signature fails", async () => {
+    const fake = project({}, { app: UPDATING, codesign: { code: 1, stderr: "no\n" } });
+    expect((await buildApp(fake)).code).toBe(EXIT.failure);
+    expect(fake.removed).toContain(join(TEMP, "notcho-entitlements-2"));
+  });
+
+  it("makes the template's symlinks in the app (Sparkle.framework's), which npm can't pack", async () => {
+    const fake = project({}, { template: SPARKLE_FILES });
+    expect((await buildApp(fake)).code).toBe(EXIT.ok);
+    const framework = join(APP, "Contents", "Frameworks", "Sparkle.framework");
+    expect(fake.links).toEqual([
+      ["Versions/Current/Sparkle", join(framework, "Sparkle")],
+      ["B", join(framework, "Versions", "Current")],
+    ]);
+    expect(text(fake, "Contents/Frameworks/Sparkle.framework/Versions/B/Sparkle")).toBe("framework");
+    // Ad hoc, without the hardened runtime, which would load no framework of an ad hoc app: Sparkle keeps its signature.
+    expect(fake.runs.filter((call) => call.command === "codesign").map((call) => call.args)).toEqual([
+      ["--force", "--sign", "-", "--entitlements", join(TEMPLATE, "notcho.entitlements"), APP],
+    ]);
+  });
+
+  it("fails without an app when a symlink can't be made", async () => {
+    const fake = project({}, { template: SPARKLE_FILES, platform: "win32" });
+    fake.ports.link = () => {
+      throw new Error("EPERM: operation not permitted, symlink");
+    };
+    expect(await buildApp(fake)).toEqual({
+      code: EXIT.failure,
+      out: PACKED,
+      err: [
+        "notcho build --app: couldn't make the symlink dist/Focus.app/Contents/Frameworks/Sparkle.framework/Sparkle that the " +
+          "template's SYMLINKS lists (EPERM: operation not permitted, symlink); on Windows, turn on Developer Mode, which allows symlinks",
+      ],
+    });
+    expect(fake.files.has(join(APP, "Contents", "MacOS", "notcho"))).toBe(false);
+  });
+
+  it("refuses a template whose SYMLINKS points out of the app", async () => {
+    const fake = project({}, { template: { SYMLINKS: "notcho.app/Contents/x\t../../../secret\n" } });
+    expect(await buildApp(fake)).toEqual({
+      code: EXIT.failure,
+      out: PACKED,
+      err: [
+        'notcho build --app: SYMLINKS has a line that isn\'t "<link in notcho.app>\\t<target in notcho.app>": notcho.app/Contents/x\t../../../secret',
+      ],
+    });
+    expect(fake.files.has(APP)).toBe(false);
+  });
+
   it("doesn't take --json", async () => {
     const fake = project();
     expect(await buildApp(fake, ["--app", "--json"])).toEqual({
@@ -381,6 +503,29 @@ describe("notcho build --app --sign, --notarize and --dmg (spec §18)", () => {
         APP,
       ],
     ]);
+  });
+
+  it("signs Sparkle's code inside out with the identity, each apart, before the app", async () => {
+    const fake = project({}, { template: SPARKLE_FILES });
+    expect((await buildApp(fake, ["--app"], { "--sign": IDENTITY })).code).toBe(EXIT.ok);
+    const framework = join(APP, "Contents", "Frameworks", "Sparkle.framework");
+    const runtime = ["codesign", "--force", "--sign", IDENTITY, "--options", "runtime", "--timestamp"];
+    expect(calls(fake).slice(1)).toEqual([
+      [...runtime, join(framework, "Versions", "B", "XPCServices", "Installer.xpc")],
+      [...runtime, "--preserve-metadata=entitlements", join(framework, "Versions", "B", "XPCServices", "Downloader.xpc")],
+      [...runtime, join(framework, "Versions", "B", "Autoupdate")],
+      [...runtime, join(framework, "Versions", "B", "Updater.app")],
+      [...runtime, framework],
+      [...runtime, "--entitlements", join(TEMPLATE, "notcho.entitlements"), APP],
+    ]);
+  });
+
+  it("stops at the first of Sparkle's signatures that fails", async () => {
+    const fake = project({}, { template: SPARKLE_FILES, codesign: { code: 1, stderr: "Installer.xpc: no identity\n" } });
+    expect((await buildApp(fake, ["--app"], { "--sign": IDENTITY })).err).toEqual([
+      "notcho build --app: codesign failed: Installer.xpc: no identity",
+    ]);
+    expect(calls(fake).filter((call) => call[0] === "codesign")).toHaveLength(1);
   });
 
   it("finds the identity by its SHA-1 hash too, and past the ninth", async () => {
@@ -558,7 +703,83 @@ describe("notcho build --app --sign, --notarize and --dmg (spec §18)", () => {
     });
   });
 
+  const APPCAST = at("dist/appcast.xml");
+  const DOWNLOAD = "https://example.com/focus/Focus%20Timer.dmg";
+
+  it("writes the update feed for the DMG, signed by sign_update with the key in the keychain, after notarizing", async () => {
+    const app = { ...UPDATING, name: "Focus Timer", version: "1.4.0", minimumSystemVersion: "15.0" };
+    const fake = project(keyed(), { app });
+    const { code, out } = await buildApp(fake, ["--app", "--dmg", "--notarize", "--appcast"], { "--sign": IDENTITY, ...NOTARY });
+    expect(code).toBe(EXIT.ok);
+    const dmg = at("dist/Focus Timer.dmg");
+    expect(fake.runs.slice(-2).map((call) => [call.command, ...call.args])).toEqual([
+      ["xcrun", "stapler", "staple", dmg],
+      ["sign_update", dmg],
+    ]);
+    expect(out.at(-1)).toBe(
+      `notcho build --app: wrote dist/appcast.xml: upload it to ${FEED}, and Focus Timer.dmg beside it, to ${DOWNLOAD}`,
+    );
+    expect(fake.ports.readText(APPCAST)).toBe(`<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>Focus Timer</title>
+    <item>
+      <title>Focus Timer 1.4.0</title>
+      <sparkle:version>1.4.0</sparkle:version>
+      <sparkle:shortVersionString>1.4.0</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>15.0</sparkle:minimumSystemVersion>
+      <enclosure url="${DOWNLOAD}" length="1623481" type="application/octet-stream" sparkle:edSignature="${SIGNATURE}"/>
+    </item>
+  </channel>
+</rss>
+`);
+  });
+
+  it("escapes the app's name in the feed, and signs an ad hoc DMG too", async () => {
+    const fake = project({}, { app: { ...UPDATING, name: 'Ann & Bo\'s "<Timer>"' } });
+    expect((await buildApp(fake, ["--app", "--dmg", "--appcast"])).code).toBe(EXIT.ok);
+    expect(fake.ports.readText(APPCAST)).toContain("<title>Ann &amp; Bo's &quot;&lt;Timer&gt;&quot;</title>");
+    expect(fake.ports.readText(APPCAST)).toContain('url="https://example.com/focus/Ann%20%26%20Bo\'s%20--Timer--.dmg"');
+  });
+
+  it("needs app.updates for --appcast, and says so before signing anything", async () => {
+    const fake = project();
+    expect(await buildApp(fake, ["--app", "--dmg", "--appcast"])).toEqual({
+      code: EXIT.failure,
+      out: PACKED,
+      err: ["notcho build --app: --appcast is the feed of app.updates, which notcho.json doesn't have: add its feedUrl and publicKey"],
+    });
+    expect(calls(fake)).toEqual([]);
+  });
+
   it.each([
+    [
+      { code: 127, stderr: "" },
+      "--appcast needs Sparkle's sign_update on your PATH: download Sparkle from https://github.com/sparkle-project/Sparkle/releases and add its bin folder to PATH",
+    ],
+    [
+      { code: 1, stdout: "ERROR! Signing key not found for account ed25519. Please run generate_keys tool first\n" },
+      "sign_update couldn't sign Focus.dmg: ERROR! Signing key not found for account ed25519. Please run generate_keys tool first",
+    ],
+    [{ code: 1, stderr: "Error: Missing expected argument\n" }, "sign_update couldn't sign Focus.dmg: Error: Missing expected argument"],
+    [{ stdout: "nothing\n" }, "sign_update printed no signature for Focus.dmg: nothing"],
+  ])("fails without a feed when sign_update does: %j", async (signUpdate, message) => {
+    const fake = project({}, { app: UPDATING, signUpdate });
+    expect((await buildApp(fake, ["--app", "--dmg", "--appcast"])).err).toEqual([`notcho build --app: ${message}`]);
+    expect(fake.files.has(APPCAST)).toBe(false);
+  });
+
+  it("writes no feed when notarization fails", async () => {
+    const fake = project(keyed(), { app: UPDATING, staple: { code: 1, stderr: "no\n" } });
+    expect((await buildApp(fake, ["--app", "--dmg", "--notarize", "--appcast"], { "--sign": IDENTITY, ...NOTARY })).code).toBe(
+      EXIT.failure,
+    );
+    expect(fake.runs.some((call) => call.command === "sign_update")).toBe(false);
+  });
+
+  it.each([
+    [["--app", "--appcast"], {}, "--appcast is the update feed of the DMG: add --dmg"],
+    [["--appcast"], {}, "--appcast is for --app: add --app"],
     [["--dmg"], {}, "--dmg is for --app: add --app"],
     [[], { "--sign": IDENTITY }, "--sign is for --app: add --app"],
     [["--app", "--notarize"], NOTARY, "--notarize needs a Developer ID signature: add --sign <identity>"],
@@ -619,7 +840,7 @@ describe("notcho dev --standalone (spec §18)", () => {
       development: true,
     });
     expect(fake.runs.filter((call) => ["codesign", "open"].includes(call.command)).map((call) => [call.command, ...call.args])).toEqual([
-      ["codesign", "--force", "--sign", "-", "--options", "runtime", "--entitlements", join(TEMPLATE, "notcho.entitlements"), APP],
+      ["codesign", "--force", "--sign", "-", "--entitlements", join(TEMPLATE, "notcho.entitlements"), APP],
       ["open", APP],
     ]);
     expect(fake.out).toContain("notcho dev: opened dist/Focus.app, a development build");
@@ -678,6 +899,18 @@ describe("notcho dev --standalone (spec §18)", () => {
     expect(fake.processes).toEqual([]);
   });
 
+  it("signs a development app that has app.updates with notcho's own entitlements: it never updates", async () => {
+    const fake = standalone({ app: UPDATING });
+    const running = dev(fake);
+    await vi.waitFor(() => expect(fake.processes).toHaveLength(1));
+    expect(fake.runs.find((call) => call.command === "codesign")?.args).toContain(join(TEMPLATE, "notcho.entitlements"));
+    expect(fake.temps.filter((dir) => dir.includes("entitlements"))).toEqual([]);
+    fake.interrupt();
+    await vi.waitFor(() => expect(fake.processes[0]?.closed).toBe(true));
+    fake.processes[0]?.exit(0);
+    expect(await running).toBe(EXIT.ok);
+  });
+
   it("fails when the app can't be opened", async () => {
     const fake = standalone({ open: { code: 1, stderr: "LSOpenURLsWithRole() failed with error -10810\n" } });
     expect(await dev(fake)).toBe(EXIT.failure);
@@ -715,6 +948,18 @@ describe("the app's pieces", () => {
     expect(plist).toContain("<key>CFBundleName</key>\n\t<string>Ünïcode</string>");
     expect(plist).toContain("<key>LSUIElement</key>\n\t<true/>");
     expect(plist.endsWith("</dict>\n</plist>\n")).toBe(true);
+  });
+
+  it("sets Sparkle's keys once, a stale true or false the template had included, and drops them without updates", () => {
+    const stale = PLIST.replace(
+      "</dict>",
+      "\t<key>SUEnableInstallerLauncherService</key>\n\t<false/>\n\t<key>SUFeedURL</key>\n\t<string>old</string>\n</dict>",
+    );
+    const updating = infoPlist(stale, UPDATING);
+    expect(updating.match(/<key>SUEnableInstallerLauncherService<\/key>/g)).toHaveLength(1);
+    expect(updating).not.toContain("<false/>");
+    expect(updating).toContain(`<key>SUFeedURL</key>\n\t<string>${FEED}</string>`);
+    expect(infoPlist(stale, DEFAULTS)).not.toMatch(/SUFeedURL|SUEnableInstallerLauncherService/);
   });
 
   it("ships the placeholder icon in @notcho/cli: a square PNG of 1024 px", () => {

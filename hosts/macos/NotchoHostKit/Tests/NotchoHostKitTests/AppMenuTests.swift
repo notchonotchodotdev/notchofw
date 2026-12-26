@@ -106,6 +106,22 @@ private func plugins(_ count: Int) -> [MenuPlugin] {
         ])
 }
 
+/// A standalone app that updates itself (Sparkle 2, spec §15.8) offers Check for Updates… after About.
+@Test func aStandaloneAppThatUpdatesItselfOffersToCheckForUpdates() {
+    let weather = AppMode.single(name: "Weather", plugin: "w.notchoplugin", development: false)
+    #expect(
+        AppMenu.items(plugins: nil, developerMode: false, mode: weather, updates: true) == [
+            .settings, .about(app: "Weather"), .checkForUpdates, .separator, .quit(app: "Weather"),
+        ])
+    #expect(!AppMenu.items(plugins: nil, developerMode: false, mode: .shared, updates: true).contains(.checkForUpdates))
+    let item = AppMenuItem.checkForUpdates
+    #expect(item.title == "Check for Updates…")
+    #expect(item.command == nil)
+    #expect(item.isEnabled)
+    #expect(!item.isOn)
+    #expect(item.keyEquivalent.isEmpty)
+}
+
 /// A standalone app whose plugin the user declined offers it again (spec §15.8), once the list says
 /// it isn't installed; the app shell asks the core, so it is no core command.
 @Test func aStandaloneAppWithoutItsPluginOffersToEnableIt() {

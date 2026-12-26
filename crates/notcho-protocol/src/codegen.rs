@@ -66,7 +66,7 @@ fn typescript() -> String {
         ButtonProps, ToggleProps, SliderProps, ProgressBarProps, ProgressRingProps, TextFieldProps, PressableProps,
         SparklineKind, SparklineProps, MenuProps, MenuItemProps, Marquee, AnimationHint,
         // Manifest
-        manifest::Raw, manifest::Engines, manifest::Network, manifest::Localized, manifest::App, manifest::AppCategory, Category, Presentation, Build,
+        manifest::Raw, manifest::Engines, manifest::Network, manifest::Localized, manifest::App, manifest::AppCategory, manifest::AppUpdates, Category, Presentation, Build,
         // Wire messages
         Hello, PluginLoaded, PluginUnloaded, PluginError, LogLevel, PluginLog, ErrorPayload,
         ClipboardRead, ClipboardWrite, UrlOpen, PermissionRequest, Replaces, Signer, PermissionDismiss,

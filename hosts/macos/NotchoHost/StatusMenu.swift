@@ -12,6 +12,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private let openSettings: () -> Void
     /// Offers the bundled plugin again: Enable `<name>`… (spec §15.8).
     private let offer: () -> Void
+    /// Checks for an update now: a standalone app that updates itself; `nil` for any other.
+    private let checkForUpdates: (() -> Void)?
     private let plugins: PluginsSettingsModel
     private let modals: ModalQueue
     /// The latest settings the core reported.
@@ -19,9 +21,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     init(
         mode: AppMode, run: @escaping (CoreCommand) -> Void, open: @escaping ([URL]) -> Void, openSettings: @escaping () -> Void,
-        offer: @escaping () -> Void, plugins: PluginsSettingsModel, modals: ModalQueue
+        offer: @escaping () -> Void, checkForUpdates: (() -> Void)?, plugins: PluginsSettingsModel, modals: ModalQueue
     ) {
         (self.mode, self.run, self.open, self.openSettings, self.offer) = (mode, run, open, openSettings, offer)
+        self.checkForUpdates = checkForUpdates
         (self.plugins, self.modals) = (plugins, modals)
         super.init()
         item.button?.image = Self.icon(mode)
@@ -49,8 +52,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     }
 
     func menuNeedsUpdate(_ menu: NSMenu) {
-        menu.items = AppMenu.items(plugins: plugins.menuPlugins, developerMode: settings?.developerConnection ?? false, mode: mode)
-            .map(menuItem)
+        menu.items = AppMenu.items(
+            plugins: plugins.menuPlugins, developerMode: settings?.developerConnection ?? false, mode: mode,
+            updates: checkForUpdates != nil
+        ).map(menuItem)
     }
 
     private func menuItem(_ entry: AppMenuItem) -> NSMenuItem {
@@ -74,6 +79,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         case .about:
             NSApp.activate()
             NSApp.orderFrontStandardAboutPanel(nil)
+        case .checkForUpdates: checkForUpdates?()
         case .quit: NSApp.terminate(nil)
         default: break
         }

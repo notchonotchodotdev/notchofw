@@ -1,8 +1,8 @@
 //! Plugin manifest, schema v1 (spec §12.2): one test per rule.
 
 use notcho_protocol::manifest::{
-    AppCategory, AppInfo, Build, Category, Manifest, ManifestError, Permission, Presentation,
-    excluded_by_engines,
+    AppCategory, AppInfo, AppUpdates, Build, Category, Manifest, ManifestError, Permission,
+    Presentation, excluded_by_engines,
 };
 use serde_json::{Value, json};
 
@@ -333,6 +333,7 @@ fn without_an_app_section_the_app_comes_from_the_plugin_fields() {
             copyright: Some("Copyright © Example".into()),
             category: AppCategory::Utilities,
             minimum_system_version: "14.0".into(),
+            updates: None,
         }
     );
     assert_eq!(ok(&base()).app().copyright, None, "no author, no copyright");
@@ -350,6 +351,7 @@ fn the_app_section_overrides_each_default() {
         "copyright": "© 2026 Example Ltd",
         "category": "productivity",
         "minimumSystemVersion": "15.2",
+        "updates": { "feedUrl": FEED, "publicKey": KEY },
     });
     assert_eq!(
         ok(&app(section)).app(),
@@ -361,8 +363,75 @@ fn the_app_section_overrides_each_default() {
             copyright: Some("© 2026 Example Ltd".into()),
             category: AppCategory::Productivity,
             minimum_system_version: "15.2".into(),
+            updates: Some(AppUpdates {
+                feed_url: FEED.into(),
+                public_key: KEY.into(),
+            }),
         }
     );
+}
+
+const FEED: &str = "https://example.com/focus/appcast.xml";
+/// An EdDSA public key as Sparkle's `generate_keys` prints it: 32 bytes in base64.
+const KEY: &str = "J9Hb4hMebM/q1U9sSv22uRo2sfvDzOIi+QXQH9+th2U=";
+
+fn updates(section: Value) -> Value {
+    app(json!({ "updates": section }))
+}
+
+#[test]
+fn updates_need_an_https_feed() {
+    for good in [
+        FEED,
+        "https://example.com",
+        "https://cdn.example.com:8443/a/b.xml?x=1",
+    ] {
+        let m = ok(&updates(json!({ "feedUrl": good, "publicKey": KEY })));
+        assert_eq!(m.app().updates.map(|u| u.feed_url), Some(good.into()));
+    }
+    for bad in [
+        "http://example.com/appcast.xml",
+        "https://",
+        "https:///appcast.xml",
+        "https://example.com/app cast.xml",
+        "https://example.com/\u{7}",
+        "example.com/appcast.xml",
+        "",
+    ] {
+        let e = rejects(
+            &updates(json!({ "feedUrl": bad, "publicKey": KEY })),
+            "app.updates.feedUrl",
+        );
+        assert!(e.contains("is not an https URL"), "{bad}: {e}");
+    }
+}
+
+#[test]
+fn updates_need_an_eddsa_public_key() {
+    for bad in [
+        "",
+        "J9Hb4hMebM/q1U9sSv22uRo2sfvDzOIi+QXQH9+th2U",
+        "J9Hb4hMebM/q1U9sSv22uRo2sfvDzOIi+QXQH9+th2V=",
+        "J9Hb4hMebM/q1U9sSv22uRo2sfvDzOIi+QXQH9+th2U=A",
+        "J9Hb4hMebM_q1U9sSv22uRo2sfvDzOIi-QXQH9+th2U=",
+        "AAAA",
+    ] {
+        let e = rejects(
+            &updates(json!({ "feedUrl": FEED, "publicKey": bad })),
+            "app.updates.publicKey",
+        );
+        assert!(e.contains("is not an EdDSA public key"), "{bad}: {e}");
+    }
+}
+
+#[test]
+fn updates_need_both_fields() {
+    rejects(&updates(json!("https://example.com")), "app.updates");
+    let e = rejects(&updates(json!({ "publicKey": KEY })), "app.updates");
+    assert!(e.contains("feedUrl"), "{e}");
+    let e = rejects(&updates(json!({ "feedUrl": FEED })), "app.updates");
+    assert!(e.contains("publicKey"), "{e}");
+    assert_eq!(ok(&updates(json!(null))).app().updates, None);
 }
 
 #[test]
@@ -514,8 +583,13 @@ fn the_minimum_system_version_is_macos_14_or_later() {
 
 #[test]
 fn the_app_section_warns_about_unknown_fields_and_names_mistyped_ones() {
-    let (_, warnings) = parse(&app(json!({ "updates": "https://example.com/feed" }))).unwrap();
-    assert_eq!(warnings, ["unknown field `app.updates` ignored"]);
+    let (_, warnings) = parse(&app(json!({ "homepage": "https://example.com" }))).unwrap();
+    assert_eq!(warnings, ["unknown field `app.homepage` ignored"]);
+    let (_, warnings) = parse(&updates(
+        json!({ "feedUrl": FEED, "publicKey": KEY, "channel": "beta" }),
+    ))
+    .unwrap();
+    assert_eq!(warnings, ["unknown field `app.updates.channel` ignored"]);
     rejects(&app(json!("Focus")), "app");
     rejects(&app(json!({ "name": 1 })), "app.name");
     rejects(&app(json!({ "copyright": false })), "app.copyright");

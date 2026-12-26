@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, readlinkSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type IncomingMessage } from "node:http";
 import { createServer, type Socket as NetSocket } from "node:net";
 import { tmpdir } from "node:os";
@@ -356,6 +356,26 @@ describe("node ports", () => {
       expect(ports.readBytes(join(dir, "out dir", "c.app", "Contents", "MacOS", "a b"))).toEqual(new Uint8Array([1]));
       if (process.platform !== "win32")
         expect(statSync(join(dir, "out dir", "c.app", "Contents", "MacOS", "a b")).mode & 0o111).toBe(0o111);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("makes a relative symlink and the folders it goes in", () => {
+    const dir = mkdtempSync(join(tmpdir(), "notcho cli "));
+    try {
+      const ports = createNodePorts("1.0.0");
+      ports.writeText(join(dir, "a b.framework", "Versions", "B", "a b"), "x");
+      try {
+        ports.link("B", join(dir, "a b.framework", "Versions", "Current"));
+        ports.link("../a b.framework/Versions/Current/a b", join(dir, "new dir", "a b"));
+      } catch (error) {
+        // Windows makes symlinks only with Developer Mode on.
+        if (process.platform === "win32") return;
+        throw error;
+      }
+      expect(readlinkSync(join(dir, "a b.framework", "Versions", "Current"))).toBe("B");
+      expect(ports.readText(join(dir, "new dir", "a b"))).toBe("x");
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

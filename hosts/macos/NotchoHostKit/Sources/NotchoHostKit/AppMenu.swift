@@ -45,6 +45,8 @@ public enum AppMenuItem: Sendable, Equatable {
     case developerMode(on: Bool)
     /// The app's About panel.
     case about(app: String)
+    /// Checks the app's update feed now (a standalone app's `Updater`).
+    case checkForUpdates
     case quit(app: String)
 
     public var title: String {
@@ -57,6 +59,7 @@ public enum AppMenuItem: Sendable, Equatable {
         case .enablePlugin(let app): String(localized: "Enable \(app)…", bundle: .module)
         case .developerMode: String(localized: "Developer Mode", bundle: .module)
         case .about(let app): String(localized: "About \(app)", bundle: .module)
+        case .checkForUpdates: String(localized: "Check for Updates…", bundle: .module)
         case .quit(let app): String(localized: "Quit \(app)", bundle: .module)
         }
     }
@@ -97,15 +100,16 @@ public enum AppMenu {
     /// `nil` while the list isn't known, which leaves the plugin section out rather than claim
     /// there are none. A long list scrolls: AppKit scrolls a menu taller than the screen. A
     /// standalone app (spec §15.8) has no Install Plugin…, but its About, and Developer Mode only in
-    /// a development build; its plugin section toggles only the other apps' plugins it hosts, after
-    /// Enable `<name>`… while the list says its own isn't installed.
-    public static func items(plugins: [MenuPlugin]?, developerMode: Bool, mode: AppMode) -> [AppMenuItem] {
+    /// a development build, and Check for Updates… when it `updates` itself; its plugin section toggles
+    /// only the other apps' plugins it hosts, after Enable `<name>`… while the list says its own isn't installed.
+    public static func items(plugins: [MenuPlugin]?, developerMode: Bool, mode: AppMode, updates: Bool = false) -> [AppMenuItem] {
         let developer: [AppMenuItem] = mode.hasDeveloperConnection ? [.developerMode(on: developerMode)] : []
         guard mode.managesPlugins else {
             let declined = plugins?.allSatisfy { $0.from != nil } ?? false
             let guests = (plugins ?? []).filter { $0.from != nil }.map(AppMenuItem.plugin)
             let section = (declined ? [.enablePlugin(app: mode.name)] : []) + guests
-            return section + (section.isEmpty ? [] : [.separator]) + [.settings, .about(app: mode.name)] + developer + [
+            let check: [AppMenuItem] = updates ? [.checkForUpdates] : []
+            return section + (section.isEmpty ? [] : [.separator]) + [.settings, .about(app: mode.name)] + check + developer + [
                 .separator, .quit(app: mode.name),
             ]
         }

@@ -14,6 +14,8 @@ export const DISTRIBUTE_FLAGS = {
   "--issuer <uuid>": "your App Store Connect API key's issuer id, for --notarize",
   "--key <path>": "your App Store Connect API key's .p8 file, for --notarize (notcho never stores it)",
   "--dmg": "also put the app in dist/<app name>.dmg (macOS)",
+  "--appcast":
+    "also write dist/appcast.xml, the app's update feed (app.updates), with the DMG signed by your EdDSA key from your keychain; needs --dmg and Sparkle's sign_update",
 } as const;
 
 const NOTARY_FLAGS = ["--key-id", "--issuer", "--key"] as const;
@@ -24,6 +26,8 @@ export interface Distribution {
   identity: string | undefined;
   notary?: { keyId: string; issuer: string; key: string };
   dmg: boolean;
+  /** Write the update feed (an appcast) for the DMG. */
+  appcast: boolean;
 }
 
 /** The distribution the flags ask for, or the usage error they make. */
@@ -32,16 +36,18 @@ export function distributionOf({ flags, values }: Invocation, cwd: string): Dist
   const given = named.filter((flag) => flags.has(flag) || values?.has(flag));
   if (!flags.has("--app") && given.length > 0) return { usage: `${given[0]} is for --app: add --app` };
   const identity = values?.get("--sign");
+  const [dmg, appcast] = [flags.has("--dmg"), flags.has("--appcast")];
+  if (appcast && !dmg) return { usage: "--appcast is the update feed of the DMG: add --dmg" };
   if (!flags.has("--notarize")) {
     const stray = NOTARY_FLAGS.find((flag) => values?.has(flag));
     if (stray !== undefined) return { usage: `${stray} is for --notarize: add --notarize` };
-    return { identity, dmg: flags.has("--dmg") };
+    return { identity, dmg, appcast };
   }
   if (identity === undefined) return { usage: "--notarize needs a Developer ID signature: add --sign <identity>" };
   const missing = NOTARY_FLAGS.filter((flag) => !values?.has(flag));
   if (missing.length > 0) return { usage: `--notarize needs ${missing.join(" and ")}, of your App Store Connect API key` };
   const [keyId, issuer, key] = NOTARY_FLAGS.map((flag) => values?.get(flag) as string) as [string, string, string];
-  return { identity, notary: { keyId, issuer, key: isAbsolute(key) ? key : join(cwd, key) }, dmg: flags.has("--dmg") };
+  return { identity, notary: { keyId, issuer, key: isAbsolute(key) ? key : join(cwd, key) }, dmg, appcast };
 }
 
 /** Why the distribution can't be made here (checked before building), or undefined. */
@@ -69,13 +75,84 @@ export interface Shipping {
   fail: (message: string) => number;
 }
 
-/** `codesign`s `path` (the app, with the hardened runtime and `entitlements`, or a DMG) as `identity`, "-" for ad hoc. */
+/**
+ * Sparkle's code inside an app, inside out, as its sandboxing guide signs it: each signed apart (not `--deep`, which breaks
+ * its helpers), the Downloader keeping its own entitlements.
+ */
+const SPARKLE = "Contents/Frameworks/Sparkle.framework";
+const SPARKLE_CODE: readonly (readonly [string, readonly string[]])[] = [
+  [`${SPARKLE}/Versions/B/XPCServices/Installer.xpc`, []],
+  [`${SPARKLE}/Versions/B/XPCServices/Downloader.xpc`, ["--preserve-metadata=entitlements"]],
+  [`${SPARKLE}/Versions/B/Autoupdate`, []],
+  [`${SPARKLE}/Versions/B/Updater.app`, []],
+  [SPARKLE, []],
+];
+
+/**
+ * `codesign`s `path` as `identity`: the app, with `entitlements`, "-" for ad hoc, or a DMG, with a Developer ID only. A
+ * Developer ID signature has a secure timestamp, and an app's the hardened runtime, which notarization needs; it loads only
+ * code of the app's own team, so the app's Sparkle is signed first with the same identity. An ad hoc app has no hardened
+ * runtime, under which it would load no framework at all (an ad hoc signature has no team).
+ */
 export async function sign({ ports, project, fail }: Shipping, path: string, identity: string, entitlements?: string) {
-  const runtime = entitlements === undefined ? [] : ["--options", "runtime"];
-  const timestamp = identity === "-" ? [] : ["--timestamp"];
-  const rest = entitlements === undefined ? [] : ["--entitlements", entitlements];
-  const signed = await ports.run("codesign", ["--force", "--sign", identity, ...runtime, ...timestamp, ...rest, path], project);
-  return signed.code === 0 ? undefined : fail(`codesign failed: ${signed.stderr.trim()}`);
+  const codesign = async (file: string, rest: readonly string[]) => {
+    const signed = await ports.run("codesign", ["--force", "--sign", identity, ...rest, file], project);
+    return signed.code === 0 ? undefined : fail(`codesign failed: ${signed.stderr.trim()}`);
+  };
+  if (entitlements === undefined) return codesign(path, ["--timestamp"]);
+  if (identity === "-") return codesign(path, ["--entitlements", entitlements]);
+  const runtime = ["--options", "runtime", "--timestamp"];
+  if (ports.exists(join(path, ...SPARKLE.split("/")))) {
+    for (const [file, rest] of SPARKLE_CODE) {
+      const failed = await codesign(join(path, ...file.split("/")), [...runtime, ...rest]);
+      if (failed !== undefined) return failed;
+    }
+  }
+  return codesign(path, [...runtime, "--entitlements", entitlements]);
+}
+
+/**
+ * Signs `dmg` with Sparkle's `sign_update`, which reads the developer's EdDSA private key from their keychain (notcho never
+ * sees it), and writes `appcast`: a Sparkle 2 feed with the one item, the DMG beside the feed at `feedUrl`. shortcut: one
+ * item, no release notes or date; use Sparkle's generate_appcast for deltas or a history.
+ */
+export async function writeAppcast(
+  { ports, project, say, fail }: Shipping,
+  app: { name: string; version: string; minimumSystemVersion: string; feedUrl: string },
+  dmg: { path: string; file: string },
+  appcast: { path: string; shown: string },
+) {
+  const signed = await ports.run("sign_update", [dmg.path], project);
+  if (signed.code === 127)
+    return fail(
+      "--appcast needs Sparkle's sign_update on your PATH: download Sparkle from https://github.com/sparkle-project/Sparkle/releases " +
+        "and add its bin folder to PATH",
+    );
+  // sign_update prints its errors to standard output.
+  if (signed.code !== 0) return fail(`sign_update couldn't sign ${dmg.file}: ${`${signed.stderr}${signed.stdout}`.trim()}`);
+  const signature = /sparkle:edSignature="([A-Za-z0-9+/=]+)" length="(\d+)"/.exec(signed.stdout);
+  if (signature === null) return fail(`sign_update printed no signature for ${dmg.file}: ${signed.stdout.trim()}`);
+  const url = new URL(encodeURIComponent(dmg.file), app.feedUrl).href;
+  const text = (value: string) => value.replaceAll("&", "&amp;").replaceAll("<", "&lt;").replaceAll(">", "&gt;").replaceAll('"', "&quot;");
+  ports.writeText(
+    appcast.path,
+    `<?xml version="1.0" encoding="utf-8"?>
+<rss version="2.0" xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle">
+  <channel>
+    <title>${text(app.name)}</title>
+    <item>
+      <title>${text(app.name)} ${app.version}</title>
+      <sparkle:version>${app.version}</sparkle:version>
+      <sparkle:shortVersionString>${app.version}</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>${app.minimumSystemVersion}</sparkle:minimumSystemVersion>
+      <enclosure url="${text(url)}" length="${signature[2]}" type="application/octet-stream" sparkle:edSignature="${signature[1]}"/>
+    </item>
+  </channel>
+</rss>
+`,
+  );
+  say(`wrote ${appcast.shown}: upload it to ${app.feedUrl}, and ${dmg.file} beside it, to ${url}`);
+  return undefined;
 }
 
 /** Puts the app in a compressed DMG, `dmg`, named `volume` when mounted. shortcut: the app only, no Applications link to drag it to; add one if users ask. */

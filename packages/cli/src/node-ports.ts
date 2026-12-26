@@ -1,7 +1,7 @@
 import { spawn } from "node:child_process";
 import { randomBytes } from "node:crypto";
 import * as fs from "node:fs";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, watch, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, watch, writeFileSync } from "node:fs";
 import * as module from "node:module";
 import { createRequire } from "node:module";
 import { createConnection } from "node:net";
@@ -43,6 +43,10 @@ export function createNodePorts(version: string): Ports {
       writeFileSync(path, data);
     },
     copy: (from, to) => cpSync(from, to, { recursive: true, verbatimSymlinks: true }),
+    link: (target, path) => {
+      mkdirSync(dirname(path), { recursive: true });
+      symlinkSync(target, path);
+    },
     makeTempDir: (prefix) => mkdtempSync(join(tmpdir(), prefix)),
     remove: (path) => rmSync(path, { recursive: true, force: true }),
     list: (dir) => unlessMissing(() => readdirSync(dir, { withFileTypes: true }).map((e) => ({ name: e.name, kind: entryKind(e) }))) ?? [],

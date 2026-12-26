@@ -168,7 +168,7 @@ fn prints_the_app_with_its_defaults_from_the_plugin() {
         app_info(&manifest),
         (
             0,
-            r#"{"name":"Focus","bundleId":"com.example.focus","icon":null,"version":"1.2.0","copyright":"Copyright © Ann","category":"utilities","minimumSystemVersion":"14.0"}"#.to_owned() + "\n",
+            r#"{"name":"Focus","bundleId":"com.example.focus","icon":null,"version":"1.2.0","copyright":"Copyright © Ann","category":"utilities","minimumSystemVersion":"14.0","updates":null}"#.to_owned() + "\n",
             String::new()
         )
     );
@@ -178,13 +178,13 @@ fn prints_the_app_with_its_defaults_from_the_plugin() {
 fn prints_the_app_section_as_written() {
     let manifest = MANIFEST.replace(
         r#""category":"widget""#,
-        r#""category":"widget","app":{"name":"Focus Pro","bundleId":"com.example.FocusPro","icon":"assets/icon.png","version":"2.0.0","copyright":"© Ann","category":"developer-tools","minimumSystemVersion":"15"}"#,
+        r#""category":"widget","app":{"name":"Focus Pro","bundleId":"com.example.FocusPro","icon":"assets/icon.png","version":"2.0.0","copyright":"© Ann","category":"developer-tools","minimumSystemVersion":"15","updates":{"feedUrl":"https://example.com/appcast.xml","publicKey":"J9Hb4hMebM/q1U9sSv22uRo2sfvDzOIi+QXQH9+th2U="}}"#,
     );
     assert_eq!(
         app_info(&manifest),
         (
             0,
-            r#"{"name":"Focus Pro","bundleId":"com.example.FocusPro","icon":"assets/icon.png","version":"2.0.0","copyright":"© Ann","category":"developer-tools","minimumSystemVersion":"15"}"#.to_owned() + "\n",
+            r#"{"name":"Focus Pro","bundleId":"com.example.FocusPro","icon":"assets/icon.png","version":"2.0.0","copyright":"© Ann","category":"developer-tools","minimumSystemVersion":"15","updates":{"feedUrl":"https://example.com/appcast.xml","publicKey":"J9Hb4hMebM/q1U9sSv22uRo2sfvDzOIi+QXQH9+th2U="}}"#.to_owned() + "\n",
             String::new()
         )
     );

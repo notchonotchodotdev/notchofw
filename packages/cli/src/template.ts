@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import type { Ports } from "./ports.ts";
 import { parseObject } from "./project.ts";
 
@@ -8,6 +8,8 @@ export const TEMPLATE_PACKAGE = "@notcho/app-macos";
 /** The template's checksums, as `shasum -a 256` writes them, of every file it ships. */
 export const SUMS = "SHA256SUMS";
 const EXECUTABLE = "notcho.app/Contents/MacOS/notcho";
+/** The symlinks notcho.app holds (Sparkle.framework's), which npm can't pack: a `<link>\t<target>` line each, made again in the copy. */
+export const LINKS = "SYMLINKS";
 const NOT_FOUND = 127;
 /** A line of SHA256SUMS: the hash, a space, then a space (text mode) or `*` (binary mode), then the file. */
 const CHECKSUM = /^[0-9a-f]{64} [ *]./;
@@ -69,7 +71,9 @@ function templateProblem(ports: Ports, path: string): string | undefined {
   if (!entries.some(([, file]) => file === EXECUTABLE)) return `${SUMS} doesn't list ${EXECUTABLE}`;
   // The whole app is copied and signed, so whatever it holds must be checked.
   const listed = new Set(entries.map(([, file]) => file));
-  const unlisted = contents(ports, path, "notcho.app").find((file) => !listed.has(file));
+  const unlisted = [...contents(ports, path, "notcho.app"), ...(ports.exists(join(path, LINKS)) ? [LINKS] : [])].find(
+    (file) => !listed.has(file),
+  );
   if (unlisted !== undefined) return `${unlisted} isn't listed in ${SUMS}`;
   for (const [hash, file] of entries) {
     const data = ports.readBytes(join(path, ...file.split("/")));
@@ -78,6 +82,26 @@ function templateProblem(ports: Ports, path: string): string | undefined {
     }
   }
   return undefined;
+}
+
+/**
+ * The symlinks to make in a copy of the template's notcho.app, as `[link, target]` with the link `/`-separated under
+ * notcho.app, or why one can't be made: each stays inside the app, and none is under another (whose target would move
+ * it). A template without the file has none.
+ */
+export function templateLinks(ports: Ports, path: string): [string, string][] | { error: string } {
+  const lines = (ports.readText(join(path, LINKS)) ?? "").split("\n").filter((line) => line !== "");
+  const links: [string, string][] = [];
+  for (const line of lines) {
+    const [link = "", target = "", ...rest] = line.split("\t");
+    const resolved = posix.normalize(posix.join(posix.dirname(link), target));
+    const inside = (file: string) => /^notcho\.app\/[^/]/.test(file) && posix.normalize(file) === file;
+    const nested = lines.some((other) => link.startsWith(`${other.split("\t")[0]}/`));
+    if (rest.length > 0 || target === "" || posix.isAbsolute(target) || !inside(link) || !inside(resolved) || nested)
+      return { error: `${LINKS} has a line that isn't "<link in notcho.app>\\t<target in notcho.app>": ${line}` };
+    links.push([link.slice("notcho.app/".length), target]);
+  }
+  return links;
 }
 
 /** The `/`-separated paths of everything under `dir` in `root` but its folders (symlinks too). */

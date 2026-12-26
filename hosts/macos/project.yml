@@ -10,6 +10,10 @@ packages:
     path: NotchoHostKit
   NotchoCoreFFI:
     path: NotchoCoreFFI
+  # A standalone app's updates (spec §15.8, ADR 0030), pinned exactly; its licence is in THIRD_PARTY_NOTICES.
+  Sparkle:
+    url: https://github.com/sparkle-project/Sparkle
+    exactVersion: 2.11.1
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -68,6 +72,7 @@ targets:
         products: [NotchoHostKit, NotchoViews]
       - package: NotchoCoreFFI
         products: [NotchoCoreFFI, NotchoHostPorts]
+      - package: Sparkle
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: dev.notchonotcho.notcho

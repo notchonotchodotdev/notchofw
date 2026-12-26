@@ -6,6 +6,7 @@
   "files": [
     "notcho.app",
     "notcho.entitlements",
+    "SYMLINKS",
     "SHA256SUMS"
   ]
 }

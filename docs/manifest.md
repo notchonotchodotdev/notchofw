@@ -97,7 +97,11 @@ The app `notcho build --app` makes from your plugin: your own signed app, with y
   "version": "1.0.0",
   "copyright": "© 2026 Example Ltd",
   "category": "productivity",
-  "minimumSystemVersion": "14.0"
+  "minimumSystemVersion": "14.0",
+  "updates": {
+    "feedUrl": "https://example.com/focus-timer/appcast.xml",
+    "publicKey": "J9Hb4hMebM/q1U9sSv22uRo2sfvDzOIi+QXQH9+th2U="
+  }
 }
 ```
 
@@ -108,6 +112,7 @@ The app `notcho build --app` makes from your plugin: your own signed app, with y
 - `copyright`: any text, shown in About. Default: `Copyright © <author>`, when there's an author.
 - `category`: the Mac App Store category, one of `business`, `developer-tools`, `education`, `entertainment`, `finance`, `games`, `graphics-design`, `healthcare-fitness`, `lifestyle`, `medical`, `music`, `news`, `photography`, `productivity`, `reference`, `social-networking`, `sports`, `travel`, `utilities`, `video` and `weather`. Default: `utilities`.
 - `minimumSystemVersion`: the oldest macOS the app runs on, such as `14.0`; 14 or later, as notcho needs. Default: `14.0`.
+- `updates`: where the app updates itself from, with [Sparkle](https://sparkle-project.org): `feedUrl`, the `https://` address of your update feed (`appcast.xml`), and `publicKey`, the EdDSA public key Sparkle's `generate_keys` prints (44 characters). Both are required. Default: none, so the app doesn't update itself. See [Updates](standalone.md#updates).
 
 An unknown field in `app` is a warning. A [flavor](environments.md#flavors) can change the section: its `app` fields replace yours one by one, its `icon` sets `app.icon`, and its `idSuffix` is added to the `bundleId` you wrote, so a staging app installs beside the real one.
 

@@ -690,7 +690,8 @@
           "version": "2.0.10",
           "copyright": "© 2026 Example Ltd",
           "category": "productivity",
-          "minimumSystemVersion": "15.2"
+          "minimumSystemVersion": "15.2",
+          "updates": { "feedUrl": "https://example.com/focus/appcast.xml", "publicKey": "J9Hb4hMebM/q1U9sSv22uRo2sfvDzOIi+QXQH9+th2U=" }
         }
       }
     },
@@ -705,15 +706,119 @@
           "version": null,
           "copyright": null,
           "category": null,
-          "minimumSystemVersion": null
+          "minimumSystemVersion": null,
+          "updates": null
         }
       }
     },
     { "name": "app null", "with": { "app": null } },
     {
       "name": "an unknown field in the app section",
-      "with": { "app": { "updates": "https://example.com/feed" } },
-      "warnings": ["unknown field `app.updates` ignored"]
+      "with": { "app": { "homepage": "https://example.com" } },
+      "warnings": ["unknown field `app.homepage` ignored"]
+    },
+    {
+      "name": "an unknown field in app.updates",
+      "with": {
+        "app": {
+          "updates": {
+            "feedUrl": "https://example.com/appcast.xml",
+            "publicKey": "J9Hb4hMebM/q1U9sSv22uRo2sfvDzOIi+QXQH9+th2U=",
+            "channel": "beta"
+          }
+        }
+      },
+      "warnings": ["unknown field `app.updates.channel` ignored"]
+    },
+    {
+      "name": "app.updates a string",
+      "with": { "app": { "updates": "https://example.com/appcast.xml" } },
+      "refuse": { "field": "app.updates" }
+    },
+    {
+      "name": "app.updates without a feed",
+      "with": { "app": { "updates": { "publicKey": "J9Hb4hMebM/q1U9sSv22uRo2sfvDzOIi+QXQH9+th2U=" } } },
+      "refuse": { "field": "app.updates.feedUrl" }
+    },
+    {
+      "name": "app.updates without a public key",
+      "with": { "app": { "updates": { "feedUrl": "https://example.com/appcast.xml" } } },
+      "refuse": { "field": "app.updates.publicKey" }
+    },
+    {
+      "name": "an update feed over http",
+      "with": {
+        "app": { "updates": { "feedUrl": "http://example.com/appcast.xml", "publicKey": "J9Hb4hMebM/q1U9sSv22uRo2sfvDzOIi+QXQH9+th2U=" } }
+      },
+      "refuse": {
+        "field": "app.updates.feedUrl",
+        "message": "`http://example.com/appcast.xml` is not an https URL, such as https://example.com/appcast.xml"
+      }
+    },
+    {
+      "name": "an update feed without a host",
+      "with": { "app": { "updates": { "feedUrl": "https:///appcast.xml", "publicKey": "J9Hb4hMebM/q1U9sSv22uRo2sfvDzOIi+QXQH9+th2U=" } } },
+      "refuse": {
+        "field": "app.updates.feedUrl",
+        "message": "`https:///appcast.xml` is not an https URL, such as https://example.com/appcast.xml"
+      }
+    },
+    {
+      "name": "an update feed with a space",
+      "with": {
+        "app": { "updates": { "feedUrl": "https://example.com/app cast.xml", "publicKey": "J9Hb4hMebM/q1U9sSv22uRo2sfvDzOIi+QXQH9+th2U=" } }
+      },
+      "refuse": { "field": "app.updates.feedUrl" }
+    },
+    {
+      "name": "an update feed a number",
+      "with": { "app": { "updates": { "feedUrl": 1, "publicKey": "J9Hb4hMebM/q1U9sSv22uRo2sfvDzOIi+QXQH9+th2U=" } } },
+      "refuse": { "field": "app.updates.feedUrl" }
+    },
+    {
+      "name": "a public key one character short",
+      "with": {
+        "app": { "updates": { "feedUrl": "https://example.com/appcast.xml", "publicKey": "J9Hb4hMebM/q1U9sSv22uRo2sfvDzOIi+QXQH9+th2U" } }
+      },
+      "refuse": {
+        "field": "app.updates.publicKey",
+        "message": "`J9Hb4hMebM/q1U9sSv22uRo2sfvDzOIi+QXQH9+th2U` is not an EdDSA public key: the 44 characters Sparkle's generate_keys prints"
+      }
+    },
+    {
+      "name": "a public key after another character",
+      "with": {
+        "app": { "updates": { "feedUrl": "https://example.com/appcast.xml", "publicKey": "xJ9Hb4hMebM/q1U9sSv22uRo2sfvDzOIi+QXQH9+th2U=" } }
+      },
+      "refuse": { "field": "app.updates.publicKey" }
+    },
+    {
+      "name": "a public key before another character",
+      "with": {
+        "app": { "updates": { "feedUrl": "https://example.com/appcast.xml", "publicKey": "J9Hb4hMebM/q1U9sSv22uRo2sfvDzOIi+QXQH9+th2U=x" } }
+      },
+      "refuse": { "field": "app.updates.publicKey" }
+    },
+    {
+      "name": "an update feed with a control character",
+      "with": {
+        "app": { "updates": { "feedUrl": "https://example.com/\u0007", "publicKey": "J9Hb4hMebM/q1U9sSv22uRo2sfvDzOIi+QXQH9+th2U=" } }
+      },
+      "refuse": { "field": "app.updates.feedUrl" }
+    },
+    {
+      "name": "a public key with stray low bits",
+      "with": {
+        "app": { "updates": { "feedUrl": "https://example.com/appcast.xml", "publicKey": "J9Hb4hMebM/q1U9sSv22uRo2sfvDzOIi+QXQH9+th2V=" } }
+      },
+      "refuse": { "field": "app.updates.publicKey" }
+    },
+    {
+      "name": "a public key in URL-safe base64",
+      "with": {
+        "app": { "updates": { "feedUrl": "https://example.com/appcast.xml", "publicKey": "J9Hb4hMebM_q1U9sSv22uRo2sfvDzOIi-QXQH9-th2U=" } }
+      },
+      "refuse": { "field": "app.updates.publicKey" }
     },
     { "name": "an app section that isn't an object", "with": { "app": "Focus" }, "refuse": { "field": "app" } },
     {

@@ -27,6 +27,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     private var onboarding: Onboarding?
     /// Who of the notcho apps running hosts the notch (spec §15.8).
     private var handoff: Handoff?
+    /// A standalone app's updates (spec §15.8); `nil` for notcho.app and an app without a feed.
+    private var updater: Updater?
     /// notcho.app, or a standalone app around one plugin (spec §15.8), as the bundle's config says.
     private var mode = AppMode.shared
     /// `~/Library/Logs/<bundle id>` (in the app container under the App Sandbox), where the
@@ -179,10 +181,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let developer = makeDeveloper(core: core, data: data, run: run, failed: failed)
         let window = SettingsWindow(mode: mode, general: general, plugins: plugins, developer: developer)
         developer?.presented = { window.show(.developer) }
+        let updater = Updater(mode: mode, info: Bundle.main.infoDictionary) { SparkleUpdates() }
+        self.updater = updater
         let menu = StatusMenu(
             mode: mode, run: run,
             open: { [packages] in packages.open($0) },
-            openSettings: { window.show() }, offer: offer, plugins: plugins, modals: Self.modals)
+            openSettings: { window.show() }, offer: offer, checkForUpdates: updater.map { updater in { updater.promptToUpdate() } },
+            plugins: plugins, modals: Self.modals)
         let welcome = OnboardingWindow()
         let onboarding =
             mode.onboards ? Onboarding(show: { [weak self] in welcome.show { self?.onboarding?.gotIt() } }, run: run, done: offer) : nil

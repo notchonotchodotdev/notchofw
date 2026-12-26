@@ -162,6 +162,19 @@ pub struct App {
     category: Option<AppCategory>,
     /// The oldest macOS the app runs on, 14 or later. Default: `14.0`.
     minimum_system_version: Option<String>,
+    /// Where the app looks for its updates (Sparkle 2, ADR 0030). Default: none, so it never updates itself.
+    updates: Option<AppUpdates>,
+}
+
+/// A standalone app's Sparkle 2 update feed (spec §12.2, ADR 0030), which `notcho build --app`
+/// writes into its Info.plist as `SUFeedURL` and `SUPublicEDKey`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct AppUpdates {
+    /// The appcast's https URL.
+    pub feed_url: String,
+    /// The EdDSA public key Sparkle's `generate_keys` prints: 32 bytes in base64.
+    pub public_key: String,
 }
 
 /// The app section with its defaults applied; `notcho app-info` prints it as JSON for the CLI.
@@ -175,6 +188,7 @@ pub struct AppInfo {
     pub copyright: Option<String>,
     pub category: AppCategory,
     pub minimum_system_version: String,
+    pub updates: Option<AppUpdates>,
 }
 
 #[derive(Deserialize, ts_rs::TS, schemars::JsonSchema)]
@@ -347,9 +361,9 @@ impl Manifest {
         let raw: Raw = serde_path_to_error::deserialize(serde_ignored::Deserializer::new(
             value,
             &mut |path: serde_ignored::Path| {
-                // serde_ignored writes an `Option` section as `network.?.proxy`; the manifest
-                // nests at most one, right after the section name.
-                let field = path.to_string().replacen(".?.", ".", 1);
+                // serde_ignored writes an `Option` section as `network.?.proxy`, and one nested
+                // in another as `app.?.updates.?.channel`.
+                let field = path.to_string().replace(".?.", ".");
                 warnings.push(format!("unknown field `{field}` ignored"))
             },
         ))
@@ -544,6 +558,7 @@ impl Manifest {
             minimum_system_version: app
                 .minimum_system_version
                 .unwrap_or_else(|| format!("{MINIMUM_MACOS}.0")),
+            updates: app.updates,
         }
     }
 
@@ -592,7 +607,44 @@ fn check_app(app: &App) -> Result<(), ManifestError> {
             ));
         }
     }
+    if let Some(updates) = &app.updates {
+        if !is_https_url(&updates.feed_url) {
+            return Err(error(
+                "app.updates.feedUrl",
+                format!(
+                    "`{}` is not an https URL, such as https://example.com/appcast.xml",
+                    updates.feed_url
+                ),
+            ));
+        }
+        if !is_public_key(&updates.public_key) {
+            return Err(error(
+                "app.updates.publicKey",
+                format!(
+                    "`{}` is not an EdDSA public key: the 44 characters Sparkle's generate_keys prints",
+                    updates.public_key
+                ),
+            ));
+        }
+    }
     Ok(())
+}
+
+/// `https://`, a host, and no space or control character, as Sparkle fetches its feed.
+fn is_https_url(url: &str) -> bool {
+    url.strip_prefix("https://").is_some_and(|rest| {
+        !rest.starts_with(['/', '?', '#', ':'])
+            && !rest.is_empty()
+            && !url.chars().any(|c| c.is_whitespace() || c.is_control())
+    })
+}
+
+/// 32 bytes in standard base64, as Ed25519 public keys are.
+fn is_public_key(key: &str) -> bool {
+    use base64::Engine;
+    base64::engine::general_purpose::STANDARD
+        .decode(key)
+        .is_ok_and(|bytes| bytes.len() == 32)
 }
 
 /// Why `id` can't be a bundle id: Apple's characters (letters, digits, `-`), reverse-DNS.

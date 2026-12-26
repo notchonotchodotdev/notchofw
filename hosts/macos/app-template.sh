@@ -6,8 +6,10 @@
 #
 # <out> gets notcho.app without what only notcho.app has (the bundled Focus, the .notchoplugin
 # type it owns, its asset-catalog icon and localized display name), with an XML Info.plist the CLI
-# rewrites on any OS; notcho.entitlements, which the CLI signs the developer's app with; and
-# SHA256SUMS of both, which the CLI checks the fetched copy against.
+# rewrites on any OS, and without its symlinks (Sparkle.framework's), which npm can't pack;
+# SYMLINKS, a `<link>\t<target>` line for each, which the CLI makes again in the copy;
+# notcho.entitlements, which the CLI signs the developer's app with; and SHA256SUMS of them all,
+# which the CLI checks the fetched copy against.
 set -euo pipefail
 
 app="$1"
@@ -18,12 +20,11 @@ template="$out/notcho.app"
 mkdir -p "$out"
 rm -rf "$template"
 cp -R "$app" "$template"
-# npm packs no symlinks, so a template with one would arrive broken.
-links="$(find "$template" -type l)"
-if [[ -n "$links" ]]; then
-  echo "the template can't hold symlinks: $links"
-  exit 1
-fi
+# npm packs no symlinks, so they are listed and taken out, and the CLI makes them again.
+(cd "$out" && find notcho.app -type l | LC_ALL=C sort | while read -r link; do
+  printf '%s\t%s\n' "$link" "$(readlink "$link")"
+done) >"$out/SYMLINKS"
+find "$template" -type l -delete
 plist="$template/Contents/Info.plist"
 plutil -convert xml1 "$plist"
 for key in CFBundleIconName CFBundleDocumentTypes UTExportedTypeDeclarations; do
@@ -31,5 +32,5 @@ for key in CFBundleIconName CFBundleDocumentTypes UTExportedTypeDeclarations; do
 done
 rm -rf "$template/Contents/Resources/Plugins" "$template"/Contents/Resources/*.lproj/InfoPlist.strings
 cp "$macos/NotchoHost/notcho.entitlements" "$out/notcho.entitlements"
-(cd "$out" && find notcho.app notcho.entitlements -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 >SHA256SUMS)
+(cd "$out" && find notcho.app notcho.entitlements SYMLINKS -type f -print0 | LC_ALL=C sort -z | xargs -0 shasum -a 256 >SHA256SUMS)
 echo "$out"

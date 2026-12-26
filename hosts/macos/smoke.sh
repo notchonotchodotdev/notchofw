@@ -40,6 +40,11 @@ for file in LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES; do
     exit 1
   }
 done
+# Sparkle 2, which a standalone app updates itself with (spec §15.8), embedded with its installer service.
+[[ -d "$app/Contents/Frameworks/Sparkle.framework/Versions/B/XPCServices/Installer.xpc" ]] || {
+  echo "Sparkle.framework isn't embedded in the app"
+  exit 1
+}
 # The bundled Focus, packed by the build (spec §15.6).
 grep -q '"id": *"dev.notcho.examples.focus"' <<<"$(unzip -p "$app/Contents/Resources/Plugins/focus.notchoplugin" notcho.json)"
 

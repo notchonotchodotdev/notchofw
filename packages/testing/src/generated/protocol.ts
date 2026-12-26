@@ -662,9 +662,23 @@ category?: AppCategory,
 /**
  * The oldest macOS the app runs on, 14 or later. Default: `14.0`.
  */
-minimumSystemVersion?: string, };
+minimumSystemVersion?: string, 
+/**
+ * Where the app looks for its updates (Sparkle 2, ADR 0030). Default: none, so it never updates itself.
+ */
+updates?: AppUpdates, };
 
 export type AppCategory = "business" | "developer-tools" | "education" | "entertainment" | "finance" | "games" | "graphics-design" | "healthcare-fitness" | "lifestyle" | "medical" | "music" | "news" | "photography" | "productivity" | "reference" | "social-networking" | "sports" | "travel" | "utilities" | "video" | "weather";
+
+export type AppUpdates = { 
+/**
+ * The appcast's https URL.
+ */
+feedUrl: string, 
+/**
+ * The EdDSA public key Sparkle's `generate_keys` prints: 32 bytes in base64.
+ */
+publicKey: string, };
 
 export type Category = "alert" | "media" | "progress" | "widget" | "ambient";
 
