@@ -42,7 +42,10 @@ export interface Ports {
   writeText(path: string, text: string): void;
   /** File contents as bytes, or undefined if the file does not exist. */
   readBytes(path: string): Uint8Array | undefined;
+  /** Writes bytes, making the folders the file goes in. */
   writeBytes(path: string, data: Uint8Array): void;
+  /** Copies the folder `from` whole to `to`, which must not exist, keeping file modes (the executable bit). */
+  copy(from: string, to: string): void;
   /** Makes a new, empty folder in the OS's temporary folder, named `prefix` and something unique; returns its path. */
   makeTempDir(prefix: string): string;
   /** Deletes a file or a folder with everything in it; nothing happens if it isn't there. */

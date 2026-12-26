@@ -81,7 +81,8 @@ function isWindowsReserved(name: string): boolean {
   return /[. ]$/.test(name) || WINDOWS_DEVICE_NAMES.includes(stem);
 }
 
-async function pack(project: string, ports: Ports, target: Target): Promise<number> {
+/** Runs `notcho pack` in `project` and returns its exit code. */
+export async function pack(project: string, ports: Ports, target: Target): Promise<number> {
   const built = await build(project, ports, { target });
   if (built !== EXIT.ok) return built;
   // A successful build wrote a valid manifest, so the id and version are safe in a file name.
@@ -95,7 +96,9 @@ async function pack(project: string, ports: Ports, target: Target): Promise<numb
     const data = ports.readBytes(inProject(project, `${OUT_DIR}/${name}`));
     if (data) files.set(name, data);
   }
-  for (const { name } of sorted(ports.list(inProject(project, OUT_DIR)))) {
+  for (const { name, kind } of sorted(ports.list(inProject(project, OUT_DIR)))) {
+    // The app notcho build --app writes there is no package's.
+    if (kind === "directory" && name.endsWith(".app")) continue;
     if (!FROM_DIST.includes(name)) warn(`${OUT_DIR}/${name}`, "a package holds only notcho.json, index.js and index.js.map from dist/");
   }
   for (const [path, data] of readAssets(project, ports, warn)) files.set(path, data);
@@ -125,7 +128,7 @@ async function pack(project: string, ports: Ports, target: Target): Promise<numb
 }
 
 /** The native notcho to check with: the installed one, or in a checkout the one cargo built there (release, then debug). */
-function checker(ports: Ports): { path: string } | { error: string } {
+export function nativeNotcho(ports: Ports): { path: string } | { error: string } {
   const native = nativeBinary(ports);
   if (!("error" in native) || native.checkout === undefined) return native;
   const { error, checkout } = native;
@@ -136,7 +139,7 @@ function checker(ports: Ports): { path: string } | { error: string } {
 
 /** The core's verdict on the package at `path`: an error when it refuses it, a warning when no native notcho is there to ask. */
 async function checkWithCore(path: string, output: string, project: string, ports: Ports): Promise<Finding | undefined> {
-  const native = checker(ports);
+  const native = nativeNotcho(ports);
   if ("error" in native) return { level: "warning", file: output, message: `not checked with the core's own reader: ${native.error}` };
   const { code, stderr } = await ports.run(native.path, ["verify-package", path], project);
   if (code === 0) return undefined;

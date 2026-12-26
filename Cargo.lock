@@ -1296,6 +1296,7 @@ dependencies = [
  "notcho-core",
  "notcho-protocol",
  "notcho-test-host",
+ "serde_json",
  "tempfile",
  "zip",
 ]

@@ -31,13 +31,15 @@ fn refuses_a_missing_or_unknown_command_with_exit_2() {
         &["--nope", "x"][..],
         &["verify-package"][..],
         &["verify-package", "a", "b"][..],
+        &["app-info"][..],
+        &["app-info", "a", "b"][..],
     ] {
         let (code, stdout, stderr) = notcho(args);
         assert_eq!(code, 2, "{args:?}");
         assert_eq!(stdout, "");
         assert_eq!(
             stderr,
-            "notcho: the native notcho is run by @notcho/cli; commands: --version, test-host, verify-package <file>\n",
+            "notcho: the native notcho is run by @notcho/cli; commands: --version, test-host, verify-package <file>, app-info <file>\n",
             "{args:?}"
         );
     }
@@ -142,6 +144,62 @@ fn refuses_a_file_that_is_missing_or_not_a_zip() {
     assert_eq!(code, 1);
     assert!(
         stderr.starts_with("notcho: not a valid package: "),
+        "{stderr}"
+    );
+}
+
+/// `notcho app-info` on a manifest file holding `text`, in a folder whose name has a space.
+fn app_info(text: &str) -> (i32, String, String) {
+    let dir = tempfile::Builder::new()
+        .prefix("my plugin")
+        .tempdir()
+        .expect("a temp dir");
+    let path = dir.path().join("notcho.json");
+    std::fs::write(&path, text).expect("written");
+    notcho(&["app-info", path.to_str().expect("a UTF-8 path")])
+}
+
+#[test]
+fn prints_the_app_with_its_defaults_from_the_plugin() {
+    let manifest = MANIFEST.replace(
+        r#""version":"1.0.0""#,
+        r#""version":"1.2.0-beta.1","author":"Ann""#,
+    );
+    assert_eq!(
+        app_info(&manifest),
+        (
+            0,
+            r#"{"name":"Focus","bundleId":"com.example.focus","icon":null,"version":"1.2.0","copyright":"Copyright © Ann","category":"utilities","minimumSystemVersion":"14.0"}"#.to_owned() + "\n",
+            String::new()
+        )
+    );
+}
+
+#[test]
+fn prints_the_app_section_as_written() {
+    let manifest = MANIFEST.replace(
+        r#""category":"widget""#,
+        r#""category":"widget","app":{"name":"Focus Pro","bundleId":"com.example.FocusPro","icon":"assets/icon.png","version":"2.0.0","copyright":"© Ann","category":"developer-tools","minimumSystemVersion":"15"}"#,
+    );
+    assert_eq!(
+        app_info(&manifest),
+        (
+            0,
+            r#"{"name":"Focus Pro","bundleId":"com.example.FocusPro","icon":"assets/icon.png","version":"2.0.0","copyright":"© Ann","category":"developer-tools","minimumSystemVersion":"15"}"#.to_owned() + "\n",
+            String::new()
+        )
+    );
+}
+
+#[test]
+fn refuses_a_manifest_it_cant_read_for_the_app() {
+    let (code, stdout, stderr) = app_info(r#"{"schemaVersion":1}"#);
+    assert_eq!((code, stdout.as_str()), (1, ""));
+    assert!(stderr.starts_with("notcho: notcho.json: "), "{stderr}");
+    let (code, _, stderr) = notcho(&["app-info", "/nowhere/notcho.json"]);
+    assert_eq!(code, 1);
+    assert!(
+        stderr.starts_with("notcho: /nowhere/notcho.json: "),
         "{stderr}"
     );
 }

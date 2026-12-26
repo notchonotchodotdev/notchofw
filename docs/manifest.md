@@ -87,7 +87,7 @@ Required, and not empty, when `permissions` has `network`. Each host is:
 
 ### `app`
 
-The app `notcho build --app` makes from your plugin: your own signed app, with your name and icon, that runs the plugin in the notch without notcho installed. Standalone apps are planned for M23; the section is in the 1.0 schema so your manifest won't need to change. Every field is optional, and each defaults from the plugin's:
+The app `notcho build --app` makes from your plugin: your own signed app, with your name and icon, that runs the plugin in the notch without notcho installed. Standalone apps are planned for M23 (the hosting handoff and single-app mode are still to come); the section is in the 1.0 schema so your manifest won't need to change. `notcho build --app` already assembles `dist/<name>.app` from the plugin and the prebuilt host, signed ad hoc for local runs on a Mac; on Windows and Linux it makes the app unsigned, to sign on a Mac. Every field is optional, and each defaults from the plugin's:
 
 ```json
 "app": {

@@ -7,6 +7,7 @@ import { devCommand } from "./dev.ts";
 import { doctorCommand } from "./doctor.ts";
 import { createNodePorts } from "./node-ports.ts";
 import { packCommand } from "./pack.ts";
+import { withApp } from "./standalone.ts";
 import { testCommand } from "./test.ts";
 import { testHostCommand } from "./test-host.ts";
 import { typesCommand } from "./types.ts";
@@ -18,7 +19,7 @@ process.exitCode = await main(
   process.argv.slice(2),
   [
     addCommand(ports),
-    buildCommand(ports),
+    withApp(buildCommand(ports), ports),
     devCommand(ports),
     doctorCommand(ports),
     packCommand(ports),

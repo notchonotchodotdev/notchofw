@@ -130,6 +130,9 @@ export function fakePorts(
       return typeof data === "string" ? new TextEncoder().encode(data) : data;
     },
     writeBytes: (path, data) => void files.set(path, data),
+    copy(from, to) {
+      for (const [path, data] of [...files]) if (path.startsWith(`${from}${sep}`)) files.set(`${to}${path.slice(from.length)}`, data);
+    },
     makeTempDir(prefix) {
       const dir = join(TEMP, `${prefix}${temps.length + 1}`);
       temps.push(dir);

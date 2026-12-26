@@ -10,20 +10,35 @@ fn main() -> ExitCode {
             ExitCode::SUCCESS
         }
         ["test-host", ..] => notcho_test_host::serve_stdio(),
-        ["verify-package", file] => match verify_package(file) {
-            Ok(()) => ExitCode::SUCCESS,
-            Err(reason) => {
-                eprintln!("notcho: {reason}");
-                ExitCode::FAILURE
-            }
-        },
+        ["verify-package", file] => finish(verify_package(file)),
+        ["app-info", file] => finish(app_info(file).map(|json| println!("{json}"))),
         _ => {
             eprintln!(
-                "notcho: the native notcho is run by @notcho/cli; commands: --version, test-host, verify-package <file>"
+                "notcho: the native notcho is run by @notcho/cli; commands: --version, test-host, verify-package <file>, app-info <file>"
             );
             ExitCode::from(2)
         }
     }
+}
+
+fn finish(result: Result<(), String>) -> ExitCode {
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(reason) => {
+            eprintln!("notcho: {reason}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The standalone app of the manifest in `file`, its defaults applied (spec §12.2), as JSON:
+/// `notcho build --app` reads it, so the defaults have one source.
+fn app_info(file: &str) -> Result<String, String> {
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+    let (manifest, _) = notcho_protocol::manifest::Manifest::parse(&text)
+        .map_err(|e| format!("notcho.json: {e}"))?;
+    // Strings and a unit enum always serialize.
+    Ok(serde_json::to_string(&manifest.app()).unwrap_or_default())
 }
 
 /// Reads `file` as the core does on install (spec §12.1, §12.2): the archive, then its manifest.

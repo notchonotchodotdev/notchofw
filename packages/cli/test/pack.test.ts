@@ -254,6 +254,9 @@ describe("notcho pack (spec §12.1, §18)", () => {
         "assets/ok.gif": PNG,
         "dist/chunk-1.js": "x",
         "dist/old/index.js": "x",
+        // What notcho build --app writes is no package's.
+        "dist/Focus.app/Contents/Info.plist": "x",
+        "dist/notes.app": "x",
       },
       { "assets/link.png": "symlink", "assets/pipe": "other" },
     );
@@ -261,6 +264,7 @@ describe("notcho pack (spec §12.1, §18)", () => {
     expect(code).toBe(EXIT.ok);
     expect(out.slice(BUILT.length)).toEqual([
       "dist/chunk-1.js: warning: not packed: a package holds only notcho.json, index.js and index.js.map from dist/",
+      "dist/notes.app: warning: not packed: a package holds only notcho.json, index.js and index.js.map from dist/",
       "dist/old: warning: not packed: a package holds only notcho.json, index.js and index.js.map from dist/",
       "assets/.DS_Store: warning: not packed: assets/ holds PNG, JPEG, GIF and WebP images only",
       "assets/CON.png: warning: not packed: a reserved file name on Windows",
@@ -270,7 +274,7 @@ describe("notcho pack (spec §12.1, §18)", () => {
       "assets/logo.svg: warning: not packed: assets/ holds PNG, JPEG, GIF and WebP images only",
       "assets/notes.txt: warning: not packed: assets/ holds PNG, JPEG, GIF and WebP images only",
       "assets/pipe: warning: not packed: not a file or folder",
-      "notcho pack: 0 errors, 10 warnings",
+      "notcho pack: 0 errors, 11 warnings",
       `notcho pack: wrote ${PACKAGE} (4 files)`,
     ]);
     expect(Object.keys(contents(fake))).toEqual(["notcho.json", "index.js", "index.js.map", "assets/ok.gif"]);

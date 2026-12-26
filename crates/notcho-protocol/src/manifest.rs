@@ -164,8 +164,9 @@ pub struct App {
     minimum_system_version: Option<String>,
 }
 
-/// The app section with its defaults applied.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The app section with its defaults applied; `notcho app-info` prints it as JSON for the CLI.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct AppInfo {
     pub name: String,
     pub bundle_id: String,

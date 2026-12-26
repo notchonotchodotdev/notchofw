@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { createServer as createHttpServer, type IncomingMessage } from "node:http";
 import { createServer, type Socket as NetSocket } from "node:net";
 import { tmpdir } from "node:os";
@@ -344,6 +344,21 @@ describe("node ports", () => {
     }) as typeof process.once);
     await createNodePorts("1.0.0").interrupted();
     expect(once).toHaveBeenCalledTimes(1);
+  });
+
+  it("copies a folder whole, keeping the executable bit, and makes the folders written bytes go in", () => {
+    const dir = mkdtempSync(join(tmpdir(), "notcho cli "));
+    try {
+      const ports = createNodePorts("1.0.0");
+      ports.writeBytes(join(dir, "a b.app", "Contents", "MacOS", "a b"), new Uint8Array([1]));
+      chmodSync(join(dir, "a b.app", "Contents", "MacOS", "a b"), 0o755);
+      ports.copy(join(dir, "a b.app"), join(dir, "out dir", "c.app"));
+      expect(ports.readBytes(join(dir, "out dir", "c.app", "Contents", "MacOS", "a b"))).toEqual(new Uint8Array([1]));
+      if (process.platform !== "win32")
+        expect(statSync(join(dir, "out dir", "c.app", "Contents", "MacOS", "a b")).mode & 0o111).toBe(0o111);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   it("creates the folders a written file goes in", () => {
