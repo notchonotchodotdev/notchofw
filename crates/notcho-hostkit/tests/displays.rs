@@ -2,8 +2,9 @@
 //! point, and the full-screen rule (ADR 0003). From `NotchoHostKit`'s `CoordinatesTests`,
 //! `DisplaysTests` and `FullScreenTests`, in the top-left physical space Windows and X11 report.
 
-use notcho_hostkit::displays::{Monitor, Window, full_screen, monitor_at};
+use notcho_hostkit::displays::{FullScreenWatch, Monitor, Window, full_screen, monitor_at};
 use notcho_hostkit::geometry::{PixelPoint, PixelRect, Point, Rect};
+use notcho_protocol::event::SystemEvent;
 use notcho_protocol::geometry::{DisplayId, DisplayInfo, Rect as WireRect};
 
 fn id(name: &str) -> DisplayId {
@@ -282,6 +283,46 @@ fn each_monitor_is_judged_apart_even_at_negative_origins() {
         "in monitor order"
     );
     assert!(full(&[on_primary], &[right()]).is_empty());
+}
+
+fn watched(watch: &mut FullScreenWatch, windows: &[Window], monitors: &[Monitor]) -> Vec<String> {
+    watch
+        .changed(windows, monitors, OWN)
+        .into_iter()
+        .map(|event| match event {
+            SystemEvent::FullScreenChanged { display, on } => format!("{} {on}", display.as_str()),
+            other => panic!("only full-screen changes: {other:?}"),
+        })
+        .collect()
+}
+
+/// `SystemMonitor`'s full-screen part (spec §15.4): `fullScreenChanged` per display only when its
+/// state changes; a display that goes is forgotten, so it starts off again when it comes back.
+#[test]
+fn full_screen_is_sent_per_display_only_when_it_changes() {
+    let mut watch = FullScreenWatch::default();
+    let both = [primary(), right()];
+    assert!(
+        watch.changed(&[], &both, OWN).is_empty(),
+        "off to begin with"
+    );
+    let on_right = window(rect(3840, -200, 5760, 880));
+    let on_primary = window(rect(0, 0, 3840, 2160));
+    assert_eq!(watched(&mut watch, &[on_right], &both), ["R true"]);
+    assert!(
+        watch.changed(&[on_right], &both, OWN).is_empty(),
+        "unchanged"
+    );
+    assert_eq!(
+        watched(&mut watch, &[on_primary], &both),
+        ["P true", "R false"],
+        "in monitor order"
+    );
+    assert!(
+        watched(&mut watch, &[on_primary], &[right()]).is_empty(),
+        "P went"
+    );
+    assert_eq!(watched(&mut watch, &[on_primary], &both), ["P true"]);
 }
 
 /// Each display's window is a strip across its top, as tall as the largest expanded panel and its

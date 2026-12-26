@@ -11,6 +11,7 @@ pub mod geometry;
 pub mod layout;
 pub mod look;
 pub mod mouse;
+pub mod panels;
 pub mod render;
 pub mod shape;
 pub mod spring;

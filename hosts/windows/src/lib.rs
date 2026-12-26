@@ -11,3 +11,9 @@ pub fn data_dir(local_app_data: Option<OsString>) -> Option<PathBuf> {
         .filter(|path| !path.is_empty())
         .map(|path| PathBuf::from(path).join("notcho"))
 }
+
+/// Whether a top-level window of class `class` is the shell's desktop (`Progman`, or a
+/// `WorkerW` behind the icons), which covers every monitor but isn't a full-screen app.
+pub fn is_desktop(class: &str) -> bool {
+    matches!(class, "Progman" | "WorkerW")
+}

@@ -1,0 +1,175 @@
+//! One window per monitor, its notch moved by its state frames (spec §15.2, §15.5):
+//! `NotchoHostKit`'s `NotchPanels`, and the animation SwiftUI runs for the macOS panels, stepped
+//! here by the host's frame clock (ADR 0025).
+
+use std::collections::HashMap;
+
+use notcho_protocol::frame::{Animation, FrameGate, StateFrame};
+use notcho_protocol::geometry::DisplayId;
+
+use crate::displays::Monitor;
+use crate::geometry::{PixelPoint, Rect};
+use crate::look::{NotchLook, look};
+use crate::mouse::{Mouse, MouseAction};
+use crate::shape::NotchShape;
+use crate::spring::SpringMotion;
+
+/// The Reduce Motion cross-fade's length in seconds (§8.2), linear like the macOS panels'.
+pub const CROSS_FADE: f64 = 0.15;
+
+/// A look to draw at an opacity, back to front.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Layer {
+    pub look: NotchLook,
+    pub opacity: f64,
+}
+
+/// The state frames of every connected monitor, the notch each draws, and the pointer: the host
+/// feeds it frames, pointer moves and presses, and its frame clock's steps, and draws `layers`.
+pub struct Panels {
+    monitors: Vec<Monitor>,
+    gate: FrameGate,
+    mouse: Mouse,
+    islands: HashMap<DisplayId, Island>,
+}
+
+impl Panels {
+    pub fn new(monitors: Vec<Monitor>) -> Self {
+        Self {
+            mouse: Mouse::new(monitors.clone()),
+            monitors,
+            gate: FrameGate::default(),
+            islands: HashMap::new(),
+        }
+    }
+
+    /// A state frame from the core: one older than its display's last, or for a display not
+    /// connected, is dropped. Its shape is the one hit testing follows at once.
+    pub fn apply_state(&mut self, frame: &StateFrame) -> Vec<MouseAction> {
+        let Some(monitor) = self.monitors.iter().find(|m| *m.id() == frame.display) else {
+            return Vec::new();
+        };
+        if !self.gate.accept_state(frame) {
+            return Vec::new();
+        }
+        let next = look(frame, &monitor.display_info());
+        let shape = next.as_ref().map(|l| l.shape);
+        self.islands
+            .entry(frame.display.clone())
+            .or_default()
+            .show(next);
+        self.mouse.shape_changed(&frame.display, shape)
+    }
+
+    /// The pointer moved to `at`, in physical pixels.
+    pub fn moved(&mut self, at: PixelPoint) -> Vec<MouseAction> {
+        self.mouse.moved(at)
+    }
+
+    /// The left button went down at `at`, in physical pixels.
+    pub fn pressed(&mut self, at: PixelPoint) -> Vec<MouseAction> {
+        self.mouse.pressed(at)
+    }
+
+    /// Advances every notch `dt` seconds; whether one is still moving, so the clock keeps going.
+    pub fn step(&mut self, dt: f64) -> bool {
+        self.islands
+            .values_mut()
+            .fold(false, |moving, island| island.step(dt) | moving)
+    }
+
+    /// What `display`'s window draws now; nothing while hidden.
+    pub fn layers(&self, display: &DisplayId) -> Vec<Layer> {
+        self.islands
+            .get(display)
+            .map(Island::layers)
+            .unwrap_or_default()
+    }
+}
+
+/// One display's notch: the look it moves to, the frame and radii its spring moves, and the
+/// cross-fade from the look it last drew.
+#[derive(Default)]
+struct Island {
+    look: Option<NotchLook>,
+    motion: Option<SpringMotion<6>>,
+    fade: Option<Fade>,
+}
+
+struct Fade {
+    from: Option<NotchLook>,
+    elapsed: f64,
+}
+
+impl Island {
+    /// `none` jumps; `spring` moves from where the shape is, keeping its velocity, but appears
+    /// in place from hidden; `crossFade` jumps and fades from what was drawn (§15.5). Hidden
+    /// draws nothing at once.
+    fn show(&mut self, next: Option<NotchLook>) {
+        let Some(next) = next else {
+            *self = Self::default();
+            return;
+        };
+        let target = values(next.shape);
+        self.fade = None;
+        match (next.motion, self.motion.as_mut()) {
+            (Animation::Spring(spring), Some(motion)) => motion.animate(target, spring),
+            (Animation::CrossFade, _) => {
+                self.fade = Some(Fade {
+                    from: self.drawn(),
+                    elapsed: 0.0,
+                });
+                self.motion = Some(SpringMotion::at(target));
+            }
+            _ => self.motion = Some(SpringMotion::at(target)),
+        }
+        self.look = Some(next);
+    }
+
+    fn step(&mut self, dt: f64) -> bool {
+        let Some(motion) = self.motion.as_mut() else {
+            return false;
+        };
+        let moving = motion.step(dt);
+        if let Some(fade) = self.fade.as_mut() {
+            // `max` drops a negative or NaN step.
+            fade.elapsed += dt.max(0.0);
+        }
+        if self.fade.as_ref().is_some_and(|f| f.elapsed >= CROSS_FADE) {
+            self.fade = None;
+        }
+        moving || self.fade.is_some()
+    }
+
+    /// The look with the shape where its spring has it.
+    fn drawn(&self) -> Option<NotchLook> {
+        let (look, motion) = (self.look.as_ref()?, self.motion.as_ref()?);
+        let [x, y, width, height, top, bottom] = motion.value();
+        Some(NotchLook {
+            shape: NotchShape::new(Rect::new(x, y, width, height), top, bottom),
+            ..look.clone()
+        })
+    }
+
+    fn layers(&self) -> Vec<Layer> {
+        let Some(look) = self.drawn() else {
+            return Vec::new();
+        };
+        let Some(fade) = &self.fade else {
+            return vec![Layer { look, opacity: 1.0 }];
+        };
+        let t = fade.elapsed / CROSS_FADE;
+        let from = fade.from.clone().map(|look| Layer {
+            look,
+            opacity: 1.0 - t,
+        });
+        from.into_iter()
+            .chain([Layer { look, opacity: t }])
+            .collect()
+    }
+}
+
+fn values(shape: NotchShape) -> [f64; 6] {
+    let f = shape.frame();
+    [f.x, f.y, f.width, f.height, shape.top(), shape.bottom()]
+}

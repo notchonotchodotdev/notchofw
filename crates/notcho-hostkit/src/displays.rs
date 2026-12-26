@@ -2,6 +2,9 @@
 //! ADR 0025): `NotchoHostKit`'s `Coordinates`, `Displays`, the monitor lookup of `Mouse`, and
 //! `FullScreen` (ADR 0003).
 
+use std::collections::HashSet;
+
+use notcho_protocol::event::SystemEvent;
 use notcho_protocol::geometry::{DisplayId, DisplayInfo, Rect as WireRect};
 
 use crate::geometry::{PixelPoint, PixelRect, Point, Rect};
@@ -132,4 +135,37 @@ pub fn full_screen(windows: &[Window], monitors: &[Monitor], own_pid: u32) -> Ve
         .filter(|m| apps.iter().any(|w| w.bounds.covers(m.rect)))
         .map(|m| m.id.clone())
         .collect()
+}
+
+/// The monitors last seen full screen, so the host sends `fullScreenChanged` per display only
+/// when its state changes (spec §15.4, `NotchoHostKit`'s `SystemMonitor`).
+#[derive(Debug, Default)]
+pub struct FullScreenWatch {
+    on: HashSet<DisplayId>,
+}
+
+impl FullScreenWatch {
+    /// The changes since the last check, in monitor order. A display no longer connected is
+    /// forgotten, with nothing sent for it.
+    pub fn changed(
+        &mut self,
+        windows: &[Window],
+        monitors: &[Monitor],
+        own_pid: u32,
+    ) -> Vec<SystemEvent> {
+        let now: HashSet<DisplayId> = full_screen(windows, monitors, own_pid)
+            .into_iter()
+            .collect();
+        let changes = monitors
+            .iter()
+            .map(Monitor::id)
+            .filter(|id| now.contains(*id) != self.on.contains(*id))
+            .map(|id| SystemEvent::FullScreenChanged {
+                display: id.clone(),
+                on: now.contains(id),
+            })
+            .collect();
+        self.on = now;
+        changes
+    }
 }
