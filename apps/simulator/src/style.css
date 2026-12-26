@@ -122,8 +122,14 @@ body {
   inline-size: auto;
 }
 
+/* SwiftUI's Divider: a 1 pt line in the separator colour (dark), across a column or down a row; not a rule's 2 px inset
+   border. Half a pixel of padding each side makes it 1 px thick along either axis (its inline min sizes are 0), and the
+   stretch its stack gives it makes it long. */
 [data-type="Divider"] {
   margin: 0;
+  border: none;
+  padding: 0.5px;
+  background-color: rgb(255 255 255 / 0.1);
 }
 
 /* A root that fills (`data-fills`) takes its slot's width or height, as SwiftUI offers it the slot (docs/parity.md). */
@@ -382,6 +388,24 @@ body {
   }
 }
 
+/* Reduce Motion, from the browser's preference or the page's control (`data-reduce-motion` on the page). */
+[data-reduce-motion] [data-animation] {
+  animation-name: none;
+}
+
+[data-reduce-motion] [data-marquee] {
+  text-overflow: ellipsis;
+}
+
+[data-reduce-motion] [data-marquee] > .marquee {
+  display: inline;
+  animation-name: none;
+}
+
+[data-reduce-motion] [data-marquee] > .marquee > [aria-hidden] {
+  display: none;
+}
+
 .notch:not([data-state="expanding"], [data-state="expanded"]) [data-slot="expanded"] [data-marquee] > .marquee,
 .notch:not([data-state="expanding"], [data-state="expanded"]) [data-slot="expanded"] [data-animation] {
   animation-play-state: paused;
@@ -447,7 +471,12 @@ progress:indeterminate::-webkit-progress-bar {
   animation: spin 1s linear infinite;
 }
 
-/* Indeterminate progress holds still under Reduce Motion, as the Mac's ring does. */
+/* Indeterminate progress holds still under Reduce Motion, the browser's or the control's, as the Mac's ring does. */
+[data-reduce-motion] progress:indeterminate,
+[data-reduce-motion] .indeterminate svg {
+  animation-name: none;
+}
+
 @media (prefers-reduced-motion: reduce) {
   progress:indeterminate,
   .indeterminate svg {

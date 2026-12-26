@@ -330,7 +330,7 @@ describe("Controls", () => {
       { type: "appearanceChanged", value: appearance({ reduceMotion: true }) },
       { type: "appearanceChanged", value: appearance({ reduceMotion: true, rightToLeft: true }) },
     ]);
-    expect(views.at(-1)?.rightToLeft).toBe(true);
+    expect(views.at(-1)).toMatchObject({ reduceMotion: true, rightToLeft: true });
   });
 
   it("sends the preferences plugins read: Increase Contrast, the color scheme and the languages", () => {
@@ -363,7 +363,7 @@ describe("Controls", () => {
 
   it("keeps the wallpaper and slow motion to the page, telling the core nothing", () => {
     const { sent, views, toggle, choose, controls } = setup();
-    expect(controls.view).toMatchObject({ wallpaper: "dark", slowMotion: 1, rightToLeft: false });
+    expect(controls.view).toMatchObject({ wallpaper: "dark", slowMotion: 1, rightToLeft: false, reduceMotion: false });
     choose('[name="wallpaper"]', "light");
     expect(views.at(-1)?.wallpaper).toBe("light");
     toggle('[name="slowMotion"]');

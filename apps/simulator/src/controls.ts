@@ -21,6 +21,8 @@ export interface ControlsPorts {
 export interface ControlsView {
   displays: DisplayInfo[];
   rightToLeft: boolean;
+  /** The Reduce Motion control, which the stylesheet's motion rules follow as they do the browser's preference. */
+  reduceMotion: boolean;
   wallpaper: "dark" | "light";
   /** How many times slower animations run; 1 is real time. */
   slowMotion: number;
@@ -66,7 +68,7 @@ export class Controls {
     this.root = root;
     this.ports = ports;
     this.changed = changed;
-    this.view = { displays: layout(this.screens), rightToLeft: false, wallpaper: "dark", slowMotion: 1 };
+    this.view = { displays: layout(this.screens), rightToLeft: false, reduceMotion: false, wallpaper: "dark", slowMotion: 1 };
     root.classList.add("controls");
     this.list = this.element("div", "displays");
     const add = this.button("add", "Add display", () => {
@@ -128,6 +130,7 @@ export class Controls {
       this.checkbox("reduceMotion", "Reduce Motion", (on) => {
         this.settings.reduceMotion = on;
         this.ports.send(this.appearance());
+        this.update({ reduceMotion: on });
       }),
       this.checkbox("increaseContrast", "Increase Contrast", (on) => {
         this.settings.increaseContrast = on;

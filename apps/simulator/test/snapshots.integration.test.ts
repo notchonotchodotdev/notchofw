@@ -96,15 +96,37 @@ describe("the render corpus as the simulator draws it (spec §17)", () => {
   it.each([
     ["an indeterminate bar", { type: "ProgressBar", props: {} }, "progress"],
     ["an indeterminate ring", { type: "ProgressRing", props: {} }, ".indeterminate svg"],
-  ])("holds %s still under Reduce Motion, as the Mac does", async (_, tree, selector) => {
+  ])("holds %s still under the browser's or the page control's Reduce Motion, as the Mac does", async (_, tree, selector) => {
     if (!installed) return void console.warn("not run: Chromium isn't installed; run bunx playwright install chromium");
-    const animation = async (reducedMotion: "reduce" | "no-preference") => {
+    const animation = async (reducedMotion: "reduce" | "no-preference", control = false) => {
       await page.emulateMedia({ reducedMotion });
+      await page.evaluate((on) => document.body.toggleAttribute("data-reduce-motion", on), control);
       await page.evaluate((t) => window.draw(t as never, "expanded", false), tree);
       return page.evaluate((s) => getComputedStyle(document.querySelector(s) as Element).animationName, selector);
     };
     expect(await animation("no-preference")).not.toBe("none");
     expect(await animation("reduce")).toBe("none");
-    await page.emulateMedia({ reducedMotion: "no-preference" });
+    expect(await animation("no-preference", true)).toBe("none");
+    await page.evaluate(() => document.body.removeAttribute("data-reduce-motion"));
+  });
+
+  it("draws a Divider 1 px thick across a column and down a row, as SwiftUI's separator is", async () => {
+    if (!installed) return void console.warn("not run: Chromium isn't installed; run bunx playwright install chromium");
+    const divider = { type: "Divider", props: {} };
+    const sizes = [];
+    for (const direction of ["column", "row"]) {
+      const tree = { type: "Stack", props: { direction, height: 20 }, children: [divider] };
+      await page.evaluate((t) => window.draw(t as never, "expanded", false), tree);
+      sizes.push(
+        await page.evaluate(() => {
+          const { width, height } = (document.querySelector('[data-type="Divider"]') as Element).getBoundingClientRect();
+          return [width, height];
+        }),
+      );
+    }
+    expect(sizes).toEqual([
+      [320, 1],
+      [1, 20],
+    ]);
   });
 });

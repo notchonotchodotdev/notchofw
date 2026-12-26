@@ -396,6 +396,20 @@ describe("Page", () => {
     expect(notch("external")?.style.transition).toBe("opacity 1500ms");
   });
 
+  it("marks the page for the stylesheet's Reduce Motion rules while the control is on", () => {
+    const { root, window } = setup();
+    const input = root.querySelector<HTMLInputElement>('[name="reduceMotion"]') as HTMLInputElement;
+    const toggle = () => {
+      input.checked = !input.checked;
+      input.dispatchEvent(new window.Event("change", { bubbles: true }) as unknown as Event);
+    };
+    expect(root.hasAttribute("data-reduce-motion")).toBe(false);
+    toggle();
+    expect(root.hasAttribute("data-reduce-motion")).toBe(true);
+    toggle();
+    expect(root.hasAttribute("data-reduce-motion")).toBe(false);
+  });
+
   it("shows plugin errors over the page, one per plugin with its stack, until dismissed and again on the next", () => {
     const { apply, root, window } = setup();
     const overlay = () => root.querySelector<HTMLElement>(".errors") as HTMLElement;

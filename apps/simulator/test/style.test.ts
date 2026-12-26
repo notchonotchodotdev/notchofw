@@ -71,14 +71,15 @@ describe("stylesheet", () => {
   });
 
   /** A marquee text and its moving track, styled by the page's stylesheet, in a root of `dir`. */
-  function marquee(dir: string, scrolling: boolean, reduceMotion = false) {
-    const window = new Window({ settings: { device: { prefersReducedMotion: reduceMotion ? "reduce" : "no-preference" } } });
+  function marquee(dir: string, scrolling: boolean, reduceMotion: false | "browser" | "control" = false) {
+    const window = new Window({ settings: { device: { prefersReducedMotion: reduceMotion === "browser" ? "reduce" : "no-preference" } } });
     const { document } = window;
     const style = document.createElement("style");
     style.textContent = readFileSync(new URL("../src/style.css", import.meta.url), "utf8");
     document.head.appendChild(style);
     const root = document.createElement("div");
     root.setAttribute("dir", dir);
+    root.toggleAttribute("data-reduce-motion", reduceMotion === "control");
     const el = document.createElement("span");
     el.dataset.type = "Text";
     el.dataset.marquee = scrolling ? "scrolling" : "still";
@@ -103,8 +104,8 @@ describe("stylesheet", () => {
     expect(scrolling.el.getPropertyValue("--marquee-direction")).toBe("-1");
   });
 
-  it("keeps a marquee still and truncated under Reduce Motion", () => {
-    const still = marquee("ltr", true, true);
+  it.each(["browser", "control"] as const)("keeps a marquee still and truncated under the %s's Reduce Motion", (from) => {
+    const still = marquee("ltr", true, from);
     expect([still.track.animationName, still.track.display, still.copy.display, still.el.textOverflow]).toEqual([
       "none",
       "inline",
@@ -133,13 +134,13 @@ describe("stylesheet", () => {
   });
 
   /** An element with `animation`, styled by the page's stylesheet, in the expanded slot of a notch in `state`. */
-  function animated(animation: string, { reduceMotion = false, state = "expanded" } = {}) {
-    const window = new Window({ settings: { device: { prefersReducedMotion: reduceMotion ? "reduce" : "no-preference" } } });
+  function animated(animation: string, { reduceMotion = false as false | "browser" | "control", state = "expanded" } = {}) {
+    const window = new Window({ settings: { device: { prefersReducedMotion: reduceMotion === "browser" ? "reduce" : "no-preference" } } });
     const { document } = window;
     const style = document.createElement("style");
     style.textContent = readFileSync(new URL("../src/style.css", import.meta.url), "utf8");
     document.head.appendChild(style);
-    document.body.innerHTML = `<div class="notch" data-state="${state}"><div data-slot="expanded" data-plugin="p"><div data-animation="${animation}"></div></div></div>`;
+    document.body.innerHTML = `<main ${reduceMotion === "control" ? "data-reduce-motion" : ""}><div class="notch" data-state="${state}"><div data-slot="expanded" data-plugin="p"><div data-animation="${animation}"></div></div></div></main>`;
     return window.getComputedStyle(document.querySelector("[data-animation]") as never);
   }
 
@@ -154,8 +155,25 @@ describe("stylesheet", () => {
     expect(shimmer.getPropertyValue("mask-size")).toBe("300% 100%");
   });
 
-  it.each(["pulse", "shimmer"])("keeps a %s still under Reduce Motion", (animation) => {
-    expect(animated(animation, { reduceMotion: true }).animationName).toBe("none");
+  it.each([
+    ["pulse", "browser"],
+    ["shimmer", "browser"],
+    ["pulse", "control"],
+    ["shimmer", "control"],
+  ] as const)("keeps a %s still under the %s's Reduce Motion", (animation, reduceMotion) => {
+    expect(animated(animation, { reduceMotion }).animationName).toBe("none");
+  });
+
+  it("draws a Divider as SwiftUI's separator: a 1 px line in the separator colour, no border or margins", () => {
+    const window = new Window();
+    const { document } = window;
+    const style = document.createElement("style");
+    style.textContent = readFileSync(new URL("../src/style.css", import.meta.url), "utf8");
+    document.head.appendChild(style);
+    document.body.innerHTML = '<hr data-type="Divider">';
+    const divider = window.getComputedStyle(document.querySelector("hr") as never);
+    expect([divider.borderTopStyle, divider.borderLeftStyle, divider.margin, divider.padding]).toEqual(["none", "none", "0px", "0.5px"]);
+    expect(divider.backgroundColor).toBe("rgb(255 255 255 / 0.1)");
   });
 
   it.each([

@@ -236,9 +236,10 @@ export class Page {
     this.errors.hidden = cards.length === 0;
   }
 
-  /** Draws the simulated displays, and applies the settings only the page uses to every notch. */
-  private setUp({ displays, wallpaper }: ControlsView) {
+  /** Draws the simulated displays, marks the page for the stylesheet's Reduce Motion rules, and applies the settings only the page uses to every notch. */
+  private setUp({ displays, wallpaper, reduceMotion }: ControlsView) {
     this.root.dataset.wallpaper = wallpaper;
+    this.root.toggleAttribute("data-reduce-motion", reduceMotion);
     const document = this.root.ownerDocument;
     this.screenOf = new Map(
       displays.map(({ id, bounds }) => {
