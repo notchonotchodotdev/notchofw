@@ -11,33 +11,47 @@ use std::io::{self, ErrorKind, Write as _};
 use std::path::PathBuf;
 use std::sync::{Mutex, PoisonError};
 
-use notcho_protocol::handoff::{HostRecord, NOTCHO_APP, Runtime};
+use notcho_protocol::handoff::{HostRecord, Runtime};
 use notcho_protocol::manifest::Manifest;
 use notcho_protocol::permission::Permission;
 
-use crate::installer::{check_abi, parse_for_host};
+use crate::installer::{InstallError, check_abi, parse_for_host};
 use crate::kv::{Entries, KvError, KvStore};
 use crate::l10n::Message;
 use crate::package::{read_package_file, read_package_file_and_signature};
 use crate::signature::PublicKey;
 use crate::trust::{Pin, check_package};
 
-/// A notcho app taking part in the handoff: its runtime and its bundle id.
+/// A notcho app taking part in the handoff: its runtime, its bundle id, and whether it is notcho.app.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct App {
     pub runtime: Runtime,
     pub bundle_id: String,
+    notcho: bool,
 }
 
 impl App {
+    /// A standalone app, which hands its one plugin over.
     #[must_use]
     pub fn new(runtime: Runtime, bundle_id: &str) -> Self {
         let bundle_id = bundle_id.to_owned();
-        Self { runtime, bundle_id }
+        let notcho = false;
+        Self {
+            runtime,
+            bundle_id,
+            notcho,
+        }
     }
 
-    fn is_notcho_app(&self) -> bool {
-        self.bundle_id == NOTCHO_APP
+    /// notcho.app: it manages the user's plugins and has none of its own to hand over, so it joins
+    /// (`handoff.join`) rather than registers. Known by that, not by a bundle id anyone can claim.
+    #[must_use]
+    pub fn notcho(runtime: Runtime, bundle_id: &str) -> Self {
+        let notcho = true;
+        Self {
+            notcho,
+            ..Self::new(runtime, bundle_id)
+        }
     }
 }
 
@@ -47,27 +61,16 @@ pub fn can_share(a: &App, b: &App) -> bool {
     a.runtime.version.major() == b.runtime.version.major()
 }
 
-/// Whether `newcomer` should host in place of `host` (ADR 0030, "Who hosts"), `host_runs_plugin`
-/// saying whether `host` can run the newcomer's plugin. A newer runtime whose plugin the host can't
-/// run always outranks it; otherwise notcho.app keeps hosting, takes over from a standalone app
-/// whose runtime isn't newer than its own, and a newer runtime outranks a standalone host. On a tie
-/// the app that started first, the host, keeps hosting.
+/// Whether `newcomer` should host in place of `host` (ADR 0030, "Who hosts"): only within a major
+/// version, notcho.app before any standalone app, else the newer runtime; on a tie the app that
+/// started first, the host, keeps hosting. Whether the host can run the newcomer's plugin plays no
+/// part: the older app updates instead (2026-12-26).
 #[must_use]
-pub fn outranks(newcomer: &App, host: &App, host_runs_plugin: bool) -> bool {
-    if !can_share(newcomer, host) {
+pub fn outranks(newcomer: &App, host: &App) -> bool {
+    if !can_share(newcomer, host) || host.notcho {
         return false;
     }
-    let (new, old) = (&newcomer.runtime.version, &host.runtime.version);
-    if new > old && !host_runs_plugin {
-        return true;
-    }
-    if host.is_notcho_app() {
-        return false;
-    }
-    if newcomer.is_notcho_app() {
-        return new >= old;
-    }
-    new > old
+    newcomer.notcho || newcomer.runtime.version > host.runtime.version
 }
 
 /// What an app does after trying for `host.lock`.
@@ -79,12 +82,14 @@ pub enum Step {
     Register(HostRecord),
     /// No host to register with yet (it is still starting, or its record is bad): try again.
     Wait,
-    /// The host's major version differs: the app shows this notice and its plugin isn't shown.
-    CantShare(Message),
+    /// The host runs a newer major version: the app is the one to update, for this reason, and its
+    /// plugins aren't shown until then.
+    Outdated(Message),
 }
 
 /// The election (ADR 0030): the app that holds the lock hosts; another registers with the host
-/// `host_json` names, unless their major versions differ.
+/// `host_json` names, even one of an older major version, which learns from it to update, unless
+/// the host's major version is newer.
 #[must_use]
 pub fn elect(me: &App, locked: bool, host_json: Option<&str>) -> Step {
     if locked {
@@ -96,14 +101,17 @@ pub fn elect(me: &App, locked: bool, host_json: Option<&str>) -> Step {
     let runtime = record
         .runtime()
         .expect("HostRecord::parse checks the runtime");
-    if runtime.version.major() != me.runtime.version.major() {
-        return Step::CantShare(
-            Message::new("handoff-cant-share")
-                .arg("major", me.runtime.version.major())
-                .arg("host", runtime.version.to_string()),
-        );
+    if runtime.version.major() > me.runtime.version.major() {
+        return Step::Outdated(major(&me.runtime, &runtime));
     }
     Step::Register(record)
+}
+
+/// Why runtimes `of` and `with` don't share the notch.
+fn major(of: &Runtime, with: &Runtime) -> Message {
+    Message::new("handoff-major")
+        .arg("guest", of.version.to_string())
+        .arg("host", with.version.to_string())
 }
 
 /// A new channel token, `bytes` from the OS's random source, in lowercase hex.
@@ -183,12 +191,23 @@ pub enum Admission {
     Yield,
     /// Told to the guest (`handoff.notice`), which shows its plugin nowhere.
     Refuse(Message),
+    /// A version mismatch, for `reason`: the guest's plugin isn't shown until the older app updates,
+    /// the host (`host`) or the guest (`handoff.outdated`). Neither yields (2026-12-26).
+    Outdated { host: bool, reason: Message },
 }
 
-/// Checks a guest's plugin as an install (§12.3) for `host`, this build: its signature (an unsigned
-/// one only in `developer_mode`), its package and manifest, `engines.notcho` and `build.abi`. A
-/// guest that outranks the host makes it yield; one whose plugin it can't run otherwise is refused
-/// with why, as is a plugin id `taken` names a source of (the app or `notcho` it runs from).
+impl Admission {
+    fn outdated(host: &App, guest: &App, reason: Message) -> Self {
+        let host = host.runtime.version < guest.runtime.version;
+        Self::Outdated { host, reason }
+    }
+}
+
+/// Checks a guest's plugin as an install (§12.3) for `host`, this build: its major version, its
+/// signature (an unsigned one only in `developer_mode`), its package and manifest, `engines.notcho`
+/// and `build.abi`. A guest that outranks the host makes it yield; a plugin it can't run for a
+/// version mismatch makes the older app update; one that isn't valid is refused with why, as is a
+/// plugin id `taken` names a source of (the app or `notcho` it runs from).
 pub fn admit(
     host: &App,
     guest: &App,
@@ -199,10 +218,7 @@ pub fn admit(
 ) -> Admission {
     let app = guest.bundle_id.as_str();
     if !can_share(guest, host) {
-        let major = guest.runtime.version.major();
-        let running = host.runtime.version.to_string();
-        let message = Message::new("handoff-major").arg("app", app);
-        return Admission::Refuse(message.arg("major", major).arg("host", running));
+        return Admission::outdated(host, guest, major(&guest.runtime, &host.runtime));
     }
     let refuse = |reason: Message| {
         Admission::Refuse(
@@ -224,11 +240,14 @@ pub fn admit(
     };
     let checked = parse_for_host(&read.manifest, &host.runtime.version.to_string())
         .and_then(|(manifest, _)| check_abi(&manifest).map(|()| manifest));
-    if outranks(guest, host, checked.is_ok()) {
+    if outranks(guest, host) {
         return Admission::Yield;
     }
     let manifest = match checked {
         Ok(manifest) => manifest,
+        Err(e @ (InstallError::Engines { .. } | InstallError::Abi { .. })) => {
+            return Admission::outdated(host, guest, e.message());
+        }
         Err(e) => return refuse(e.message()),
     };
     if let Some(source) = taken(manifest.id()) {
@@ -237,6 +256,19 @@ pub fn admit(
         return Admission::Refuse(message.arg("source", source).arg("app", app));
     }
     Admission::Host(Box::new(manifest))
+}
+
+/// The host's answer to notcho.app's `handoff.join` (`joiner`): a standalone host yields; across
+/// major versions the older app updates; another notcho.app keeps hosting and says so.
+#[must_use]
+pub fn join(host: &App, joiner: &App) -> Admission {
+    if !can_share(joiner, host) {
+        return Admission::outdated(host, joiner, major(&joiner.runtime, &host.runtime));
+    }
+    if outranks(joiner, host) {
+        return Admission::Yield;
+    }
+    Admission::Refuse(Message::new("handoff-notcho-hosts"))
 }
 
 /// The guest apps' plugins a host runs, by plugin id: the connection that registered each and

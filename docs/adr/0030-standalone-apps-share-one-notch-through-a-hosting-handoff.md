@@ -24,7 +24,7 @@ We will build every notcho app, notcho.app and each standalone app alike, from t
 
 Who hosts, in this order:
 
-1. notcho.app, when it runs, unless it can't run a guest's plugin (Version skew, below). A standalone app that starts while notcho.app is installed but not running launches it (hidden, without activating it) and waits up to 3 s for it to host; then it hosts itself.
+1. notcho.app, when it runs. A standalone app never launches it (amended 2026-12-26, below).
 2. Otherwise the app with the newest runtime (the notcho version it was built with) among those running, so every plugin's `engines.notcho` and `build.abi` fit (§21).
 3. On a tie, the app that started first.
 
@@ -49,8 +49,8 @@ The transport is loopback rather than XPC or a Unix domain socket because both o
 
 ### Version skew
 
-- The host checks a guest's plugin as it checks any install. A plugin whose `engines.notcho` or `build.abi` the host doesn't satisfy is refused with the reason, unless the guest's own runtime outranks the host (rule 2), in which case the guest asks the host to yield. notcho.app yields only to a guest whose plugin it can't run, so an old notcho.app never hides a newer app's plugin.
-- A guest whose runtime has a different major version than the host's (2.x and 1.x) can't share: neither yields, the guest shows a notice that it needs a notcho of its major version, and its plugin isn't shown.
+- The host checks a guest's plugin as it checks any install. A plugin whose `engines.notcho` or `build.abi` the host doesn't satisfy isn't shown until the older of the two apps updates, and that app prompts its user to update; no host yields for it (amended 2026-12-26, below).
+- A guest whose runtime has a different major version than the host's (2.x and 1.x) can't share: neither yields, the guest's plugin isn't shown, and the older app prompts its user to update.
 - The channel's own version is negotiated by `hello` (§14.2), like every v1 envelope.
 
 ### Single-app branding
@@ -86,7 +86,7 @@ The same roles and order, with each OS's own channel: on Windows a named pipe pe
 - **XPC with a launch agent.** A shared agent would have to be installed by one team and looked up by others with an exact-name `mach-lookup` exception; the host changes between apps of different teams, and a guest can't register a name another team's app can find without a matching exception in that app.
 - **A Unix domain socket in the shared folder.** It would give peer identity (`LOCAL_PEERTOKEN`, then the code signature), but Apple's guidance puts a sandboxed listening socket in an app group container, which teams can't share. NOT-463 may try it under the file exception; if it works, it replaces the loopback socket without changing the roles, the order or the messages.
 - **Copy the guest's package into the host's plugin folder** (an install). Uninstall would then not follow deleting the app, grants and storage would split from the app that asked for them, and the guest would need write access to the host's container.
-- **notcho.app always hosts, launched at login by every standalone app's login item.** Without notcho.app installed there is still no host; the launch-if-installed rule above covers the case where it is.
+- **notcho.app always hosts, launched at login by every standalone app's login item.** Without notcho.app installed there is still no host, and the user decided a standalone app never launches notcho.app (2026-12-26).
 
 ## Consequences
 
@@ -124,3 +124,15 @@ The user confirmed on 2026-12-26 Sparkle 2 with direct download, and that on a v
 - **The template lists its symlinks.** npm packs no symlinks and Sparkle.framework is made of them, so `app-template.sh` writes them to `SYMLINKS` and the CLI makes them again; making them on Windows needs Developer Mode.
 - **A one-item feed.** `notcho build --app --dmg --appcast` signs the notarized DMG with Sparkle's `sign_update`, which reads the private key from the developer's keychain, and writes `appcast.xml` with that one version, the DMG beside the feed. Deltas, release notes and a history are left to Sparkle's `generate_appcast`.
 - **`Updater.promptToUpdate()`** checks now and shows Sparkle's prompt; the menu's Check for Updates… calls it, and NOT-506 is to call it when the other app's version doesn't match.
+
+## Amendment: the user's decisions of 2026-12-26 (NOT-460, NOT-506, T-2304b)
+
+The user answered the ADR's open questions (recorded on NOT-460, NOT-471 and NOT-493). What changed the design:
+
+- **A standalone app never launches notcho.app.** Rule 1's launch-hidden-and-wait-3-s was never built and is dropped. notcho.app hosts when the user runs it.
+- **Separate apps, one notch.** notcho.app and each standalone app install, run and update on their own, but when several run only one draws the notch, showing the others' plugins. So notcho.app now takes part as a guest too, which supersedes the NOT-505 amendment's "notcho.app draws while a standalone app hosts": every app, notcho.app included, starts with its core held and draws only once it hosts. notcho.app has no plugin of its own to hand over, so it sends `handoff.join` (its app and runtime) instead of `handoff.register`. Within a major version a standalone host yields to it at once (rule 1), and notcho.app then hosts the standalone app's plugin. notcho.app is known by that, by having no bundled plugin, not by its bundle id, which any app could claim. A second notcho.app joining one that hosts is told another one draws.
+- **No yield because a plugin doesn't run.** A host no longer yields to a newer guest whose plugin it can't run, and notcho.app no longer stays a guest of a newer standalone host: rule 1 holds whatever their minor versions. The ranking that decides who draws when every plugin runs everywhere stays as the Decision says (the user wasn't asked to change it).
+- **The older app updates.** On a version mismatch, a guest's plugin whose `engines.notcho` or `build.abi` the host doesn't satisfy, or apps of different major versions (1.x and 2.x), the plugin isn't shown until the older app (the lower runtime) updates. The host decides which (`Admission::Outdated`): when it is the older one, it prompts its own user and tells the guest why its plugin isn't shown (`handoff.notice`); when the guest is, it sends `handoff.outdated` (host → guest, a notice payload), and the guest prompts its user. A guest whose host runs a newer major version knows from `host.json` and prompts its user without connecting; a guest of a newer major version than its host connects and registers (or joins) anyway, so the older host learns it is the one to update. Every later major version must keep `hello`, `handoff.register`, `handoff.join`, `handoff.notice` and `handoff.outdated` as they are for that. Prompting is `NotchoHostKit.Updater.promptToUpdate()` (NOT-467) in a standalone app with a feed; notcho.app, which has no updater until 1.1, shows the notice alone, which says to update notcho.
+- **Trust stays.** The loopback socket and the token in the shared folder are accepted, with the package signature as the real gate: a handed-over plugin must be signed, an unsigned one hosted only in the host's Developer Mode (NOT-471, NOT-493; unchanged). Each app keeps its own menu bar item, and updates itself (Developer ID, notarized, Sparkle 2, no Mac App Store for 1.0).
+
+Considered: notcho.app handing all its plugins to a newer standalone host, as a guest like any other. It would move every installed plugin, its grants and storage, unsigned ones included, which a host refuses outside Developer Mode, into another team's app, so the user's own plugins could vanish whenever a newer standalone app ran first. notcho.app hosting within its major version, and the older app updating, keeps one notch without that.

@@ -1,7 +1,7 @@
 //! The hosting handoff's records and payloads (ADR 0030, spec §15.8).
 
 use notcho_protocol::handoff::{
-    Grants, GuestApp, HandoffHello, HostRecord, NOTCHO_APP, Register, Runtime, StorageWrite,
+    Grants, GuestApp, HandoffHello, HostRecord, Join, NOTCHO_APP, Register, Runtime, StorageWrite,
     Unregister, Yield, is_token,
 };
 use notcho_protocol::permission::Permission;
@@ -210,4 +210,17 @@ fn the_other_handoff_payloads_round_trip() {
     assert_eq!(serde_json::to_value(read).unwrap(), grants);
     let yielded: Yield = serde_json::from_value(json!({})).unwrap();
     assert_eq!(serde_json::to_value(yielded).unwrap(), json!({}));
+}
+
+#[test]
+fn a_join_carries_notcho_apps_name_bundle_id_and_runtime() {
+    let join = json!({ "app": { "name": "notcho", "bundleId": NOTCHO_APP }, "runtime": "1.3.0", "abi": 1 });
+    let read: Join = serde_json::from_value(join.clone()).unwrap();
+    assert_eq!(read.app.name, "notcho");
+    assert_eq!(read.runtime().unwrap(), Runtime::new("1.3.0", 1).unwrap());
+    assert_eq!(serde_json::to_value(&read).unwrap(), join);
+    let mut bad = join;
+    bad["runtime"] = json!("x");
+    let read: Join = serde_json::from_value(bad).unwrap();
+    assert!(read.runtime().is_err());
 }

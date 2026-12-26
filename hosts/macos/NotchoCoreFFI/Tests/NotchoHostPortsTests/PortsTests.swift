@@ -242,7 +242,7 @@ private func mainQueueDrained() async {
 @Test func theHandoffSaysWhetherTheAppHostsAndPostsTheHostsNotices() async throws {
     let system = FakeSystem()
     let heard = Heard()
-    let handoff = HandoffPort(center: system) { heard.values.append($0) }
+    let handoff = HandoffPort(center: system, hosting: { heard.values.append($0) }, outdated: {})
     await fromTheCore {
         handoff.hosting(hosting: true)
         handoff.notice(notice: Notice(severity: .warning, plugin: nil, message: "refused"))
@@ -251,6 +251,18 @@ private func mainQueueDrained() async {
     try await eventually { heard.values.count == 2 && system.posted.count == 1 }
     #expect(heard.values == [true, false])
     #expect(system.posted == [NoticeText(level: .warning, plugin: nil, message: "refused")])
+}
+
+@MainActor
+@Test func anOutdatedAppPostsWhyAndPromptsItsUserToUpdate() async throws {
+    let system = FakeSystem()
+    let heard = Heard()
+    let handoff = HandoffPort(center: system, hosting: { _ in }, outdated: { heard.values.append(true) })
+    await fromTheCore {
+        handoff.outdated(notice: Notice(severity: .warning, plugin: nil, message: "update notcho"))
+    }
+    try await eventually { heard.values.count == 1 && system.posted.count == 1 }
+    #expect(system.posted == [NoticeText(level: .warning, plugin: nil, message: "update notcho")])
 }
 
 @MainActor

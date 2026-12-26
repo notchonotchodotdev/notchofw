@@ -161,6 +161,8 @@ On GitHub Actions, store the exported private key as a secret, `SPARKLE_PRIVATE_
 
 A development build (`notcho dev --standalone`) never updates itself.
 
+When several notcho apps run, notcho or other standalone apps, only one draws the notch and shows the others' plugins. If your plugin can't run in the app that draws it (its `engines.notcho` or bridge ABI doesn't match, or the two apps are built with different major versions of notcho), it isn't shown until the older of the two apps updates, and that app asks its user to: your app with `app.updates` checks its feed and shows Sparkle's prompt. Ship updates when a new notcho comes out, so your app is never the older one for long.
+
 ## Release from GitHub Actions
 
 Store these as repository secrets:

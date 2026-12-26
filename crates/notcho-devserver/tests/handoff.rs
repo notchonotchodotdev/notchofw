@@ -13,7 +13,7 @@ use notcho_devserver::handoff::{
     Client, FRAME_LIMIT, Guest, Host, PATIENCE, Server, Side, ToGuest, new_token, proof,
 };
 use notcho_protocol::handoff::{
-    Grants, GuestApp, HostRecord, MAX_REGISTER_BYTES, Register, Runtime, StorageWrite,
+    Grants, GuestApp, HostRecord, Join, MAX_REGISTER_BYTES, Register, Runtime, StorageWrite,
 };
 use notcho_protocol::permission::Permission;
 use notcho_protocol::wire::{HostNotice, Severity};
@@ -55,6 +55,12 @@ impl Host for Calls {
         let granted = serde_json::to_string(&grants.granted).unwrap();
         self.record(format!("grants {connection} {} {granted}", grants.plugin));
     }
+    fn join(&self, connection: u64, join: Join) {
+        self.record(format!(
+            "join {connection} {} {}",
+            join.app.name, join.runtime
+        ));
+    }
     fn disconnected(&self, connection: u64) {
         self.record(format!("disconnected {connection}"));
     }
@@ -75,6 +81,9 @@ impl Guest for Calls {
     }
     fn notice(&self, notice: HostNotice) {
         self.record(format!("notice {}", notice.message));
+    }
+    fn outdated(&self, notice: HostNotice) {
+        self.record(format!("outdated {}", notice.message));
     }
     fn alone(&self, error: std::io::Error) {
         self.record(format!("alone {}", error.kind()));
@@ -306,6 +315,7 @@ fn what_the_host_sends_reads_back_and_anything_else_is_nothing() {
     };
     for message in [
         ToGuest::Yield,
+        ToGuest::Outdated(notice.clone()),
         ToGuest::Notice(notice),
         ToGuest::Storage(write),
     ] {
@@ -316,6 +326,7 @@ fn what_the_host_sends_reads_back_and_anything_else_is_nothing() {
         r#"{"v":1,"type":"hello","payload":{"versions":[1]}}"#,
         r#"{"v":1,"type":"handoff.storage","payload":{}}"#,
         r#"{"v":1,"type":"handoff.notice","payload":{}}"#,
+        r#"{"v":1,"type":"handoff.outdated","payload":{}}"#,
     ] {
         assert_eq!(ToGuest::parse(text), None, "{text}");
     }
@@ -326,6 +337,8 @@ fn bad_payloads_and_unserved_requests_are_answered_and_the_connection_stays_open
     let (server, calls) = server();
     let mut socket = greeted(server.port());
     send(&mut socket, "handoff.register", json!({ "package": 1 }));
+    assert_eq!(read(&mut socket)["payload"]["code"], "invalid-payload");
+    send(&mut socket, "handoff.join", json!({ "runtime": 1 }));
     assert_eq!(read(&mut socket)["payload"]["code"], "invalid-payload");
     let request = json!({ "v": 1, "id": "7", "type": "dev.load", "payload": {} });
     socket.send(Message::text(request.to_string())).unwrap();
@@ -386,8 +399,10 @@ fn the_host_sends_storage_notices_and_yield_to_one_connection() {
         plugin: None,
         message: "no".into(),
     };
-    server.send(connection, &ToGuest::Notice(notice));
+    server.send(connection, &ToGuest::Notice(notice.clone()));
     assert_eq!(read(&mut socket)["payload"]["message"], "no");
+    server.send(connection, &ToGuest::Outdated(notice));
+    assert_eq!(read(&mut socket)["type"], "handoff.outdated");
     server.send(connection, &ToGuest::Yield);
     assert_eq!(read(&mut socket)["type"], "handoff.yield");
     // One that closed ignores it.
@@ -618,20 +633,75 @@ fn a_guest_waits_for_a_record_and_keeps_trying_a_stale_token_until_it_is_right()
 }
 
 #[test]
-fn a_host_of_another_major_version_is_told_once_and_a_stopped_client_never_hosts() {
+fn a_newer_major_host_tells_the_guest_to_update_once_and_a_stopped_client_never_hosts() {
     let (_dir, folder) = folder();
     let (lock, _server, host_calls) = host(&folder);
     let (guest, calls) = recorder();
-    let client = Client::start(folder.clone(), app("2.0.0"), guest);
+    let client = Client::start(folder.clone(), app("0.9.0"), guest);
     assert_eq!(
         next(&calls),
-        "notice this app needs notcho 2 to share the notch; the running one is notcho 1.0.0"
+        "outdated notcho 0.9.0 can't share the notch with notcho 1.0.0"
     );
     none(&calls);
     none(&host_calls);
     client.stop();
     drop(lock);
     none(&calls);
+}
+
+#[test]
+fn a_guest_of_a_newer_major_version_still_registers_so_the_older_host_learns_to_update() {
+    let (_dir, folder) = folder();
+    let (_lock, _server, host_calls) = host(&folder);
+    let (guest, _calls) = recorder();
+    let client = Client::start(folder.clone(), app("2.0.0"), guest);
+    client.register("dev.example.p", register("Pomodoro"));
+    assert!(next(&host_calls).ends_with("Pomodoro [\"storage\"]"));
+}
+
+fn join(name: &str) -> Join {
+    Join {
+        app: GuestApp {
+            name: name.into(),
+            bundle_id: "dev.example.notcho".into(),
+            icon: None,
+        },
+        runtime: "1.3.0".into(),
+        abi: 1,
+    }
+}
+
+#[test]
+fn notcho_app_joins_on_every_connection_and_hears_it_is_outdated() {
+    let (_dir, folder) = folder();
+    let (lock, server, host_calls) = host(&folder);
+    let (guest, calls) = recorder();
+    let client = Client::start(folder.clone(), app("1.3.0"), guest);
+    client.join(join("notcho"));
+    let joined = next(&host_calls);
+    let connection: u64 = joined.split(' ').nth(1).unwrap().parse().unwrap();
+    assert_eq!(joined, format!("join {connection} notcho 1.3.0"));
+    // Joined again while connected (a later runtime): sent at once.
+    client.join(join("notcho again"));
+    assert_eq!(
+        next(&host_calls),
+        format!("join {connection} notcho again 1.3.0")
+    );
+    let notice = HostNotice {
+        severity: Severity::Warning,
+        plugin: None,
+        message: "update notcho".into(),
+    };
+    server.send(connection, &ToGuest::Outdated(notice));
+    assert_eq!(next(&calls), "outdated update notcho");
+    // The host's server restarts: it joins again. With no plugin, stopping unregisters nothing.
+    drop(server);
+    assert!(next(&host_calls).starts_with("disconnected"));
+    let (server, host_calls) = self::server();
+    write_record(&folder, &lock, server.port(), TOKEN);
+    assert!(next(&host_calls).ends_with("notcho again 1.3.0"));
+    client.stop();
+    assert!(next(&host_calls).starts_with("disconnected"));
 }
 
 /// A host at `host.json`'s port that answers each guest's `hello` with `reply` made from the

@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 
 use notcho_core::handoff::{
     Admission, App, GuestStore, Guests, PackageTrust, Signature, Step, UnsignedPackages, admit,
-    can_share, elect, granted, outranks, token,
+    can_share, elect, granted, join, outranks, token,
 };
 use notcho_core::kv::{Entries, KvStore};
 use notcho_core::l10n;
@@ -24,7 +24,7 @@ fn app(version: &str) -> App {
 }
 
 fn notcho_app(version: &str) -> App {
-    App::new(Runtime::new(version, 1).unwrap(), NOTCHO_APP)
+    App::notcho(Runtime::new(version, 1).unwrap(), NOTCHO_APP)
 }
 
 fn manifest(engines: &str, abi: u32) -> Value {
@@ -71,41 +71,44 @@ fn english(message: &l10n::Message) -> String {
 
 #[test]
 fn a_newer_runtime_outranks_a_standalone_host() {
-    assert!(outranks(&app("1.2.0"), &app("1.1.0"), true));
-    assert!(!outranks(&app("1.1.0"), &app("1.2.0"), true));
+    assert!(outranks(&app("1.2.0"), &app("1.1.0")));
+    assert!(!outranks(&app("1.1.0"), &app("1.2.0")));
 }
 
 #[test]
 fn on_a_tie_the_app_that_started_first_keeps_hosting() {
-    assert!(!outranks(&app("1.1.0"), &app("1.1.0"), true));
+    assert!(!outranks(&app("1.1.0"), &app("1.1.0")));
+    assert!(!outranks(&notcho_app("1.1.0"), &notcho_app("1.0.0")));
 }
 
 #[test]
-fn notcho_app_hosts_before_a_standalone_app_of_its_runtime_or_older() {
-    assert!(outranks(&notcho_app("1.1.0"), &app("1.1.0"), true));
-    assert!(outranks(&notcho_app("1.2.0"), &app("1.1.0"), true));
+fn notcho_app_hosts_before_any_standalone_app_of_its_major_version_older_or_newer() {
+    assert!(outranks(&notcho_app("1.1.0"), &app("1.1.0")));
+    assert!(outranks(&notcho_app("1.2.0"), &app("1.1.0")));
     assert!(
-        !outranks(&notcho_app("1.0.0"), &app("1.1.0"), true),
-        "it would hide the newer app's plugin"
+        outranks(&notcho_app("1.0.0"), &app("1.1.0")),
+        "a newer app's plugin it can't run makes it update, not step aside (2026-12-26)"
     );
 }
 
 #[test]
-fn notcho_app_yields_only_to_a_guest_whose_plugin_it_cant_run() {
-    assert!(!outranks(&app("1.3.0"), &notcho_app("1.1.0"), true));
-    assert!(outranks(&app("1.3.0"), &notcho_app("1.1.0"), false));
-    assert!(
-        !outranks(&app("1.0.0"), &notcho_app("1.1.0"), false),
-        "an older guest can't run it either"
-    );
+fn notcho_app_never_yields_to_a_standalone_app() {
+    assert!(!outranks(&app("1.3.0"), &notcho_app("1.1.0")));
+    assert!(!outranks(&app("1.0.0"), &notcho_app("1.1.0")));
+}
+
+#[test]
+fn notcho_app_is_known_by_how_it_was_made_not_by_its_bundle_id() {
+    let claims = App::new(Runtime::new("1.0.0", 1).unwrap(), NOTCHO_APP);
+    assert!(!outranks(&claims, &app("1.0.0")));
 }
 
 #[test]
 fn different_major_versions_cant_share_and_never_yield() {
     assert!(!can_share(&app("2.0.0"), &app("1.9.0")));
     assert!(can_share(&app("1.0.0"), &notcho_app("1.9.0")));
-    assert!(!outranks(&app("2.0.0"), &app("1.9.0"), false));
-    assert!(!outranks(&notcho_app("2.0.0"), &app("1.9.0"), true));
+    assert!(!outranks(&app("2.0.0"), &app("1.9.0")));
+    assert!(!outranks(&notcho_app("2.0.0"), &app("1.9.0")));
 }
 
 // ---- election -----------------------------------------------------------------------------------
@@ -139,17 +142,26 @@ fn a_host_still_starting_or_a_bad_record_means_trying_again() {
 }
 
 #[test]
-fn a_host_of_another_major_version_cant_share_and_the_guest_says_so() {
-    let Step::CantShare(message) = elect(
-        &app("2.0.0"),
+fn a_host_of_a_newer_major_version_tells_the_guest_to_update_without_connecting() {
+    let Step::Outdated(reason) = elect(
+        &app("1.4.0"),
         false,
-        Some(&record("1.4.0", "com.example.other")),
+        Some(&record("2.0.0", "com.example.other")),
     ) else {
-        panic!("expected a refusal")
+        panic!("expected the guest told to update")
     };
     assert_eq!(
-        english(&message),
-        "this app needs notcho 2 to share the notch; the running one is notcho 1.4.0"
+        english(&reason),
+        "notcho 1.4.0 can't share the notch with notcho 2.0.0"
+    );
+}
+
+#[test]
+fn a_host_of_an_older_major_version_is_joined_so_it_learns_to_update() {
+    let json = record("1.4.0", "com.example.other");
+    assert_eq!(
+        elect(&app("2.0.0"), false, Some(&json)),
+        Step::Register(HostRecord::parse(&json).unwrap())
     );
 }
 
@@ -315,20 +327,30 @@ fn a_guest_that_outranks_a_standalone_host_makes_it_yield() {
     ));
 }
 
+fn outdated(admission: Admission) -> (bool, String) {
+    match admission {
+        Admission::Outdated { host, reason } => (host, english(&reason)),
+        other => panic!("expected an update asked for, got {other:?}"),
+    }
+}
+
 #[test]
-fn notcho_app_yields_to_a_newer_guest_whose_plugin_it_cant_run() {
+fn an_older_host_that_cant_run_a_newer_guests_plugin_never_yields_it_is_the_one_to_update() {
     let needs_newer = package(&manifest("^1.2.0", 1));
-    assert!(matches!(
-        admit(
+    assert_eq!(
+        outdated(admit(
             &notcho_app("1.0.0"),
             &app("1.2.0"),
             &needs_newer,
             &Signed,
             false,
             &free
-        ),
-        Admission::Yield
-    ));
+        )),
+        (
+            true,
+            "com.example.weather needs notcho ^1.2.0; this is notcho 1.0.0".to_owned()
+        )
+    );
     let runs = package(&manifest("^1.0.0", 1));
     admitted(admit(
         &notcho_app("1.0.0"),
@@ -338,6 +360,33 @@ fn notcho_app_yields_to_a_newer_guest_whose_plugin_it_cant_run() {
         false,
         &free,
     ));
+}
+
+#[test]
+fn a_guest_older_than_the_host_whose_plugin_cant_run_there_is_the_one_to_update() {
+    let other_abi = package(&manifest("^1.0.0", 2));
+    let (host, reason) = outdated(admit(
+        &notcho_app("1.1.0"),
+        &app("1.0.0"),
+        &other_abi,
+        &Signed,
+        false,
+        &free,
+    ));
+    assert!(!host);
+    assert!(reason.contains("bridge ABI 2"), "{reason}");
+    let old_engines = package(&manifest("~1.0.0", 1));
+    assert!(
+        !outdated(admit(
+            &app("1.1.0"),
+            &app("1.1.0"),
+            &old_engines,
+            &Signed,
+            false,
+            &free
+        ))
+        .0
+    );
 }
 
 #[test]
@@ -357,36 +406,10 @@ fn a_host_never_yields_to_a_package_it_doesnt_trust() {
 }
 
 #[test]
-fn a_plugin_the_host_cant_run_from_a_guest_that_doesnt_outrank_it_is_refused_with_why() {
-    let needs_newer = package(&manifest("^1.5.0", 1));
-    assert_eq!(
-        refused(admit(
-            &notcho_app("1.1.0"),
-            &app("1.1.0"),
-            &needs_newer,
-            &Signed,
-            false,
-            &free
-        )),
-        "com.example.app's plugin wasn't hosted: com.example.weather needs notcho ^1.5.0; this is notcho 1.1.0"
-    );
-    let other_abi = package(&manifest("^1.0.0", 2));
-    let refusal = refused(admit(
-        &app("1.1.0"),
-        &app("1.1.0"),
-        &other_abi,
-        &Signed,
-        false,
-        &free,
-    ));
-    assert!(refusal.contains("bridge ABI 2"), "{refusal}");
-}
-
-#[test]
-fn a_guest_of_another_major_version_is_refused() {
+fn across_major_versions_the_older_app_is_the_one_to_update() {
     let package = package(&manifest(">=1.0.0", 1));
     assert_eq!(
-        refused(admit(
+        outdated(admit(
             &app("1.1.0"),
             &app("2.0.0"),
             &package,
@@ -394,7 +417,51 @@ fn a_guest_of_another_major_version_is_refused() {
             false,
             &free
         )),
-        "com.example.app needs notcho 2 to share the notch; the running one is notcho 1.1.0"
+        (
+            true,
+            "notcho 2.0.0 can't share the notch with notcho 1.1.0".to_owned()
+        )
+    );
+    assert!(
+        !outdated(admit(
+            &notcho_app("2.0.0"),
+            &app("1.3.0"),
+            &package,
+            &Signed,
+            false,
+            &free
+        ))
+        .0
+    );
+}
+
+// ---- notcho.app joining -------------------------------------------------------------------------
+
+#[test]
+fn notcho_app_joining_a_standalone_host_of_its_major_version_makes_it_yield() {
+    assert!(matches!(
+        join(&app("1.4.0"), &notcho_app("1.0.0")),
+        Admission::Yield
+    ));
+}
+
+#[test]
+fn notcho_app_joining_across_major_versions_is_told_which_app_to_update() {
+    assert_eq!(
+        outdated(join(&app("1.4.0"), &notcho_app("2.0.0"))),
+        (
+            true,
+            "notcho 2.0.0 can't share the notch with notcho 1.4.0".to_owned()
+        )
+    );
+    assert!(!outdated(join(&app("2.0.0"), &notcho_app("1.4.0"))).0);
+}
+
+#[test]
+fn a_second_notcho_app_joining_is_refused_with_why() {
+    assert_eq!(
+        refused(join(&notcho_app("1.0.0"), &notcho_app("1.1.0"))),
+        "another notcho draws the notch, so this one's plugins aren't shown"
     );
 }
 

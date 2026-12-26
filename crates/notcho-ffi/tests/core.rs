@@ -1722,9 +1722,18 @@ impl HandoffEvents for Fake {
     fn notice(&self, notice: Notice) {
         self.record(format!("handoff notice {}", notice.message));
     }
+
+    fn outdated(&self, notice: Notice) {
+        self.record(format!("handoff outdated {}", notice.message));
+    }
 }
 
 const GUEST: &str = "com.example.guest";
+
+/// `text` without the isolation marks Fluent puts around each argument.
+fn plain(text: &str) -> String {
+    text.replace(['\u{2068}', '\u{2069}'], "")
+}
 
 /// A guest's plugin: it stores a count as it loads, and says so.
 fn guest_manifest(engines: &str) -> Json {
@@ -1819,13 +1828,40 @@ fn development_build(data: &Path, home: &Path) -> (Arc<Core>, Arc<Fake>, Arc<Han
     (core, host, handoff)
 }
 
-/// notcho.app-like (no package of its own) hosting in `home`, in Developer Mode when `developer`.
+/// notcho.app (no package of its own) hosting in `home`, in Developer Mode when `developer`.
 fn host_app(dir: &Path, home: &Path, developer: bool) -> (Arc<Core>, Arc<Fake>, Arc<Handoff>) {
-    let (core, host) = app_core(&dir.join("host"), "1.0.0", false);
+    let started = notcho_app(dir, home, "1.0.0", developer);
+    started.1.wait_for("it hosts", |c| c == "hosting true");
+    started
+}
+
+/// notcho.app at runtime `version`, started in `home` with its core held, as the app starts it.
+fn notcho_app(
+    dir: &Path,
+    home: &Path,
+    version: &str,
+    developer: bool,
+) -> (Arc<Core>, Arc<Fake>, Arc<Handoff>) {
+    let (core, host) = app_core(&dir.join("host"), version, true);
     developer_mode(&core, &host, developer);
     let handoff = handoff(&core, home, "Host", None, &host);
-    host.wait_for("it hosts", |c| c == "hosting true");
     (core, host, handoff)
+}
+
+/// A standalone app called Pomodoro at runtime `version`, its plugin needing notcho `engines`,
+/// started in `home` with its data in `dir`/`name`.
+fn pomodoro(
+    dir: &Path,
+    home: &Path,
+    version: &str,
+    engines: &str,
+) -> (Arc<Core>, Arc<Fake>, Arc<Handoff>) {
+    let data = dir.join(format!("pomodoro {version}"));
+    let package = standalone(&data, engines);
+    let (core, app) = app_core(&data, version, true);
+    developer_mode(&core, &app, true);
+    let handoff = handoff(&core, home, "Pomodoro", Some(package), &app);
+    (core, app, handoff)
 }
 
 /// Developer Mode is off at every start (spec §13.4): the user turns it on.
@@ -1937,18 +1973,121 @@ fn an_unsigned_plugin_outside_developer_mode_is_refused_and_the_guest_says_why()
 }
 
 #[test]
-fn a_guest_whose_plugin_needs_a_newer_notcho_makes_the_host_yield() {
+fn an_older_notcho_app_never_yields_to_a_newer_guest_it_cant_run_and_is_the_one_to_update() {
     let dir = TempDir::new().unwrap();
-    let (host_core, host, _host_handoff) = host_app(dir.path(), dir.path(), true);
-    let data = dir.path().join("guest");
-    let package = standalone(&data, "^1.1.0");
-    let (guest_core, guest) = app_core(&data, "1.1.0", true);
-    let _guest_handoff = handoff(&guest_core, dir.path(), "Pomodoro", Some(package), &guest);
-    host.wait_for("it yields", |c| c == "hosting false");
-    guest.wait_for("the guest hosts", |c| c == "hosting true");
-    guest.wait_for("its plugin runs", |c| c.contains("guest ran"));
-    // The old host elects again after its grace, and finds the new host.
-    synced(&host_core, &host, 61);
+    let (_host_core, host, _host_handoff) = host_app(dir.path(), dir.path(), true);
+    let (_guest_core, guest, _guest_handoff) = pomodoro(dir.path(), dir.path(), "1.1.0", "^1.1.0");
+    let told = guest.wait_for("why", |c| c.starts_with("handoff notice "));
+    assert_eq!(
+        plain(&told),
+        "handoff notice Pomodoro isn't shown until Host is updated: com.example.guest needs notcho ^1.1.0; this is notcho 1.0.0"
+    );
+    let update = host.wait_for("the update", |c| c.starts_with("handoff outdated "));
+    assert_eq!(
+        plain(&update),
+        "handoff outdated update Host to share the notch with Pomodoro: com.example.guest needs notcho ^1.1.0; this is notcho 1.0.0"
+    );
+    synced(&_host_core, &host, 67);
+    assert!(
+        !host.calls().contains(&"hosting false".to_owned()),
+        "no yield"
+    );
+    assert!(
+        !guest.calls().iter().any(|c| c.starts_with("hosting")),
+        "one notch"
+    );
+    assert!(guest_listed(&host).is_none(), "not shown until updated");
+}
+
+#[test]
+fn a_guest_older_than_notcho_app_whose_plugin_cant_run_there_is_the_one_to_update() {
+    let dir = TempDir::new().unwrap();
+    let (_host_core, host, _host_handoff) = notcho_app(dir.path(), dir.path(), "1.1.0", true);
+    host.wait_for("it hosts", |c| c == "hosting true");
+    let (_guest_core, guest, _guest_handoff) = pomodoro(dir.path(), dir.path(), "1.0.0", "~1.0.0");
+    let update = guest.wait_for("the update", |c| c.starts_with("handoff outdated "));
+    assert_eq!(
+        plain(&update),
+        "handoff outdated update Pomodoro to share the notch: com.example.guest needs notcho ~1.0.0; this is notcho 1.1.0"
+    );
+    assert!(
+        !host
+            .calls()
+            .iter()
+            .any(|c| c.starts_with("handoff outdated"))
+    );
+}
+
+#[test]
+fn notcho_app_opened_after_a_standalone_app_takes_over_and_shows_its_plugin() {
+    let dir = TempDir::new().unwrap();
+    let (_app_core, app, app_handoff) = pomodoro(dir.path(), dir.path(), "1.2.0", "^1.0.0");
+    app.wait_for("it hosts", |c| c == "hosting true");
+    let (_notcho_core, notcho, _notcho_handoff) = notcho_app(dir.path(), dir.path(), "1.0.0", true);
+    app.wait_for("it yields", |c| c == "hosting false");
+    notcho.wait_for("notcho.app hosts", |c| c == "hosting true");
+    notcho.wait_for("the standalone app's plugin runs here", |c| {
+        c.contains("guest ran")
+    });
+    assert_eq!(guest_listed(&notcho).unwrap()["from"], "Pomodoro");
+    // notcho.app quits: the standalone app draws again, its own plugin with it.
+    drop(_notcho_handoff);
+    let calls = || app.calls().iter().filter(|c| *c == "hosting true").count();
+    app.wait_for("it hosts again", |_| calls() == 2);
+    drop(app_handoff);
+}
+
+#[test]
+fn a_standalone_app_that_quits_while_it_yields_to_notcho_app_never_elects_again() {
+    let dir = TempDir::new().unwrap();
+    let (_app_core, app, app_handoff) = pomodoro(dir.path(), dir.path(), "1.0.0", "^1.0.0");
+    app.wait_for("it hosts", |c| c == "hosting true");
+    let (notcho_core, notcho, _notcho_handoff) = notcho_app(dir.path(), dir.path(), "1.0.0", true);
+    app.wait_for("it yields", |c| c == "hosting false");
+    drop(app_handoff);
+    notcho.wait_for("notcho.app hosts", |c| c == "hosting true");
+    // Past the yield's grace: the app that quit hands nothing over.
+    thread::sleep(Duration::from_millis(1500));
+    synced(&notcho_core, &notcho, 69);
+    assert!(guest_listed(&notcho).is_none());
+}
+
+#[test]
+fn notcho_app_across_a_major_version_draws_nothing_and_says_which_app_to_update() {
+    let dir = TempDir::new().unwrap();
+    let (_app_core, app, app_handoff) = pomodoro(dir.path(), dir.path(), "1.2.0", "^1.0.0");
+    app.wait_for("it hosts", |c| c == "hosting true");
+    // A newer notcho.app joins so the older app updates; it waits, holding its plugins.
+    let (notcho_core, notcho, notcho_handoff) = notcho_app(dir.path(), dir.path(), "2.0.0", true);
+    let told = notcho.wait_for("why", |c| c.starts_with("handoff notice "));
+    assert_eq!(
+        plain(&told),
+        "handoff notice Host isn't shown until Pomodoro is updated: notcho 2.0.0 can't share the notch with notcho 1.2.0"
+    );
+    let update = app.wait_for("the update", |c| c.starts_with("handoff outdated "));
+    assert_eq!(
+        plain(&update),
+        "handoff outdated update Pomodoro to share the notch with Host: notcho 2.0.0 can't share the notch with notcho 1.2.0"
+    );
+    synced(&notcho_core, &notcho, 68);
+    assert!(
+        !notcho.calls().iter().any(|c| c.starts_with("hosting")),
+        "one notch"
+    );
+    // The drawing app quits (or crashes): notcho.app takes over.
+    drop(app_handoff);
+    notcho.wait_for("it hosts", |c| c == "hosting true");
+    drop(notcho_handoff);
+    // An older notcho.app, beside a newer major's host, is the one to update, and says so.
+    let (_new_core, new, _new_handoff) = pomodoro(dir.path(), dir.path(), "2.0.0", "^2.0.0");
+    new.wait_for("it hosts", |c| c == "hosting true");
+    let older = dir.path().join("older");
+    let (_old_core, old, _old_handoff) = notcho_app(&older, dir.path(), "1.0.0", true);
+    let update = old.wait_for("the update", |c| c.starts_with("handoff outdated "));
+    assert_eq!(
+        plain(&update),
+        "handoff outdated update Host to share the notch: notcho 1.0.0 can't share the notch with notcho 2.0.0"
+    );
 }
 
 #[test]
@@ -2184,7 +2323,18 @@ fn the_host_refuses_a_bad_register_and_a_plugin_another_source_runs() {
     let (_core, host, _handoff) = host_app(dir.path(), dir.path(), true);
     let mut socket = raw_guest(dir.path());
     raw_register(&mut socket, GUEST, Some("not base64!".into()));
-    assert!(notice_of(&mut socket).contains("its handoff.register message is invalid"));
+    assert!(notice_of(&mut socket).contains("its handoff message is invalid"));
+    // A second notcho.app joining is told another one draws; a join that isn't valid, why.
+    let join = |runtime: &str| {
+        let payload = json!({ "app": { "name": "Other", "bundleId": "dev.example.other" }, "runtime": runtime, "abi": 1 });
+        json!({ "v": 1, "type": "handoff.join", "payload": payload }).to_string()
+    };
+    socket.send(tungstenite::Message::text(join("x"))).unwrap();
+    assert!(notice_of(&mut socket).contains("its handoff message is invalid"));
+    socket
+        .send(tungstenite::Message::text(join("1.0.0")))
+        .unwrap();
+    assert!(notice_of(&mut socket).contains("another notcho draws the notch"));
     raw_register(&mut socket, PLUGIN, None);
     let taken = notice_of(&mut socket);
     assert!(

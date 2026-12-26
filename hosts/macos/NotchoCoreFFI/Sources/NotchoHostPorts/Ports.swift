@@ -169,13 +169,18 @@ public final class PluginsPort: PluginsObserver, Sendable {
 }
 
 /// The hosting handoff's events (spec §15.8): whether the app hosts reaches `hosting` on the main
-/// actor, and the host's refusals are posted as the app's own notices.
+/// actor, the host's refusals are posted as the app's own notices, and when the app is the older
+/// one, why is posted and `outdated` prompts its user to update.
 public final class HandoffPort: HandoffEvents, Sendable {
     private let notices: NotifierPort
     private let onHosting: @MainActor @Sendable (Bool) -> Void
+    private let onOutdated: @MainActor @Sendable () -> Void
 
-    public init(center: any NoticePosting, hosting: @escaping @MainActor @Sendable (Bool) -> Void) {
-        (notices, onHosting) = (NotifierPort(center: center), hosting)
+    public init(
+        center: any NoticePosting, hosting: @escaping @MainActor @Sendable (Bool) -> Void,
+        outdated: @escaping @MainActor @Sendable () -> Void
+    ) {
+        (notices, onHosting, onOutdated) = (NotifierPort(center: center), hosting, outdated)
     }
 
     public func hosting(hosting: Bool) {
@@ -183,4 +188,9 @@ public final class HandoffPort: HandoffEvents, Sendable {
     }
 
     public func notice(notice: Notice) { notices.notify(notice: notice) }
+
+    public func outdated(notice: Notice) {
+        notices.notify(notice: notice)
+        onMain { [onOutdated] in onOutdated() }
+    }
 }

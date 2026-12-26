@@ -145,6 +145,10 @@ pub trait DeveloperEvents: Send + Sync {
 pub trait HandoffEvents: Send + Sync {
     /// The app hosts now (it draws the notch and runs plugins), or no longer does.
     fn hosting(&self, hosting: bool);
-    /// The host refused the app's plugin, or can't share with it: the app shows it as its own.
+    /// The host refused the app's plugin: the app shows it as its own.
     fn notice(&self, notice: Notice);
+    /// The app is older than the other notcho app sharing the notch, so a plugin isn't shown until
+    /// it updates: it shows this and prompts its user to update (a standalone app's updater; the
+    /// notice alone for notcho.app).
+    fn outdated(&self, notice: Notice);
 }

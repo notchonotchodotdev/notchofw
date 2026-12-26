@@ -135,6 +135,22 @@ impl Register {
     }
 }
 
+/// `handoff.join` (guest → host): notcho.app, which has no plugin of its own to hand over, joins a
+/// standalone host, which yields to it, or of another major version tells which app to update.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Join {
+    pub app: GuestApp,
+    pub runtime: String,
+    pub abi: u32,
+}
+
+impl Join {
+    /// The joining app's runtime.
+    pub fn runtime(&self) -> Result<Runtime, String> {
+        Runtime::new(&self.runtime, self.abi)
+    }
+}
+
 /// `handoff.unregister` (guest → host): the guest quits; its plugin goes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Unregister {
@@ -156,8 +172,8 @@ pub struct Grants {
     pub granted: Vec<Permission>,
 }
 
-/// `handoff.yield` (host → guest): the guest's runtime outranks the host's, so the host has
-/// stopped hosting and released `host.lock` for the guest to take over (its own plugin then
-/// registers with the new host).
+/// `handoff.yield` (host → guest): the guest outranks the host (ADR 0030, "Who hosts"), so the
+/// host has stopped hosting and released `host.lock` for the guest to take over (its own plugin
+/// then registers with the new host).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub struct Yield {}

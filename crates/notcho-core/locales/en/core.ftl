@@ -101,13 +101,16 @@ package-not-utf8 = { $name } is not UTF-8 text
 
 ## The hosting handoff between notcho apps (ADR 0030).
 
-handoff-cant-share = this app needs notcho { $major } to share the notch; the running one is notcho { $host }
-handoff-major = { $app } needs notcho { $major } to share the notch; the running one is notcho { $host }
+handoff-major = notcho { $guest } can't share the notch with notcho { $host }
+handoff-update = update { $app } to share the notch: { $reason }
+handoff-update-host = update { $host } to share the notch with { $app }: { $reason }
+handoff-host-outdated = { $app } isn't shown until { $host } is updated: { $reason }
+handoff-notcho-hosts = another notcho draws the notch, so this one's plugins aren't shown
 handoff-unsigned = { $app }'s plugin isn't signed; notcho hosts unsigned plugins only in Developer Mode
 handoff-refused = { $app }'s plugin wasn't hosted: { $reason }
 handoff-signature = its signature doesn't verify: { $error }
 handoff-taken = { $plugin } already runs here from { $source }, so { $app }'s copy isn't shown
-handoff-invalid = its handoff.register message is invalid
+handoff-invalid = its handoff message is invalid
 handoff-channel = the handoff channel didn't start: { $error }
 handoff-unreachable = notcho can't reach the app that shares the notch, so this app's plugin isn't shown; it keeps trying
 package-signature = not a validly signed package: { $error }

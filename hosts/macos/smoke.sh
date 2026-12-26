@@ -262,3 +262,16 @@ grep -q "runs its own plugin" "$dlogged" || {
 hosts "$gpid"
 kill -0 "$dpid"
 echo "the development build ran its own plugin beside the host"
+
+# notcho.app opened while a standalone app hosts takes part too (spec §15.8, NOT-506): it joins,
+# Timer yields, and notcho.app draws the one notch; quit, Timer takes over again.
+nlog="$(mktemp)"
+"$app/Contents/MacOS/notcho" >"$nlog" 2>&1 &
+npid=$!
+trap 'kill "$pid" "$gpid" "$dpid" "$npid" 2>/dev/null || true; rm -rf "$log" "$glog" "$dlog" "$nlog" "$plugin" "$data" "$home/Library/Logs/$id" "$sdata" "$shome/Library/Logs/$sid" "$single" "$gdata" "$ghome/Library/Logs/$gid" "$guest" "$ddata" "$dhome/Library/Logs/$did" "$dev"' EXIT
+launched "$nlog" >/dev/null
+hosts "$npid"
+kill -0 "$gpid"
+kill "$npid"
+hosts "$gpid"
+echo "notcho.app joined the standalone host, drew the notch in its place, and handed it back"

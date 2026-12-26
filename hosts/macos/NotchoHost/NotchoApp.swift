@@ -84,8 +84,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let panels = NotchPanels(
             screens: { Screen.connected }, host: windows, icons: .bundled, images: images,
             shapeChanged: { mouse.shapeChanged(display: $0, to: $1) })
-        // A standalone app draws once it hosts; notcho.app always does.
-        panels.drawing = mode.managesPlugins
+        // Every app draws once it hosts (spec §15.8): one notch, whichever notcho apps run.
+        panels.drawing = false
         let keyboard = Keyboard(panels: windows) { link.send($0) }
         windows.keyDown = { keyboard.pressed($1, modifiers: $2, display: $0) }
         windows.resignedKey = { keyboard.resignedKey(display: $0) }
@@ -113,7 +113,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let core = try Core(
             config: CoreConfig(
                 dataDir: data, hostVersion: hostVersion, display: json(first),
-                languages: Locale.preferredLanguages, held: !mode.managesPlugins),
+                languages: Locale.preferredLanguages, held: true),
             presenter: PresenterPort(log: log, images: images) {
                 panels.present($0)
                 keyboard.present($0)
@@ -144,13 +144,16 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Elects among the notcho apps running (spec §15.8): a standalone app hands its plugin to the
-    /// host, and draws once it hosts itself. The shared folder is in the user's real home, not the
-    /// App Sandbox's container. A handoff that can't start hosts alone (the core decides).
+    /// host and notcho.app joins it, and each draws once it hosts itself. An app older than the other
+    /// prompts its user to update (notcho.app, without an updater, only says so). The shared folder
+    /// is in the user's real home, not the App Sandbox's container. A handoff that can't start hosts
+    /// alone (the core decides).
     private func startHandoff(core: Core, panels: NotchPanels, log: SystemLog) {
         let home = getpwuid(getuid())?.pointee.pw_dir.map { String(cString: $0) }
         let package = mode.managesPlugins ? nil : Bundle.main.resourceURL?.appendingPathComponent(mode.bundledPlugin).path
-        let managesPlugins = mode.managesPlugins
-        let events = HandoffPort(center: notices) { hosting in panels.drawing = hosting || managesPlugins }
+        let events = HandoffPort(
+            center: notices, hosting: { hosting in panels.drawing = hosting },
+            outdated: { [weak self] in self?.updater?.promptToUpdate() })
         let app = HandoffApp(
             name: mode.name, bundleId: Bundle.main.bundleIdentifier ?? "notcho", home: home, package: package,
             development: mode.isDevelopmentBuild)

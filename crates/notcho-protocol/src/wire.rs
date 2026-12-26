@@ -155,14 +155,17 @@ pub enum MessageType {
     /// Simulator → devserver: reload every running plugin with its latest code, or restart it.
     DevReload,
     /// The hosting handoff between notcho apps (ADR 0030): a guest hands its plugin to the host,
-    /// takes it back, changes its grants or asks the host to yield; the host sends each committed
-    /// storage write back, and its refusals and errors as notices. Payloads in [`crate::handoff`].
+    /// takes it back or changes its grants, and notcho.app, which has no plugin to hand over, joins;
+    /// the host yields, sends each committed storage write back, its refusals and errors as
+    /// notices, and tells an older guest to update. Payloads in [`crate::handoff`].
     HandoffRegister,
     HandoffUnregister,
     HandoffStorage,
     HandoffGrants,
     HandoffYield,
     HandoffNotice,
+    HandoffJoin,
+    HandoffOutdated,
     /// `test.<command>`: test harness control.
     Test(String),
     Error,
@@ -203,6 +206,8 @@ impl MessageType {
             "handoff.grants" => Self::HandoffGrants,
             "handoff.yield" => Self::HandoffYield,
             "handoff.notice" => Self::HandoffNotice,
+            "handoff.join" => Self::HandoffJoin,
+            "handoff.outdated" => Self::HandoffOutdated,
             "error" => Self::Error,
             "cancel" => Self::Cancel,
             _ => Self::Test(name.strip_prefix("test.")?.into()),
@@ -242,6 +247,8 @@ impl MessageType {
             Self::HandoffGrants => "handoff.grants".into(),
             Self::HandoffYield => "handoff.yield".into(),
             Self::HandoffNotice => "handoff.notice".into(),
+            Self::HandoffJoin => "handoff.join".into(),
+            Self::HandoffOutdated => "handoff.outdated".into(),
             Self::Test(command) => format!("test.{command}"),
             Self::Error => "error".into(),
             Self::Cancel => "cancel".into(),

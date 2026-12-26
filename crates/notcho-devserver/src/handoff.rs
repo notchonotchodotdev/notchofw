@@ -1,10 +1,11 @@
 //! The hosting handoff's loopback channel (spec §15.8, ADR 0030). The host's [`Server`] listens on
 //! `127.0.0.1` at [`HANDOFF_PATH`], lets in a guest app only once its `hello` proves it knows the
 //! token `host.json` names, proves it knows it in return, and hands what it sends (`handoff.register`, `handoff.unregister`,
-//! `handoff.grants`) to the [`Host`]; it sends back `handoff.storage`, `handoff.notice` and
-//! `handoff.yield`. A guest's [`Client`] elects through the shared [`HandoffFolder`]: it hosts once
-//! it wins `host.lock`, and otherwise registers its plugin with the host `host.json` names, again
-//! after each dropped connection, until it stops.
+//! `handoff.grants`, `handoff.join`) to the [`Host`]; it sends back `handoff.storage`, `handoff.notice`,
+//! `handoff.outdated` and `handoff.yield`. A guest's [`Client`] elects through the shared
+//! [`HandoffFolder`]: it hosts once it wins `host.lock`, and otherwise registers its plugin (or
+//! joins, as notcho.app) with the host `host.json` names, again after each dropped connection,
+//! until it stops.
 
 use std::collections::HashMap;
 use std::io::{self, ErrorKind, Read};
@@ -19,7 +20,8 @@ use hmac::{Hmac, KeyInit, Mac};
 use notcho_core::handoff::{App, HandoffFolder, HostLock, Step, elect, token};
 use notcho_core::l10n;
 use notcho_protocol::handoff::{
-    Grants, HandoffHello, HostRecord, MAX_REGISTER_BYTES, Register, StorageWrite, Unregister, Yield,
+    Grants, HandoffHello, HostRecord, Join, MAX_REGISTER_BYTES, Register, StorageWrite, Unregister,
+    Yield,
 };
 use notcho_protocol::wire::{
     Envelope, HostNotice, Incoming, MAX_MESSAGE_BYTES, MessageType, PROTOCOL_VERSIONS, Severity,
@@ -92,6 +94,8 @@ pub trait Host: Send + Sync {
     fn register(&self, connection: u64, register: Register);
     fn unregister(&self, connection: u64, plugin: String);
     fn grants(&self, connection: u64, grants: Grants);
+    /// notcho.app joins: it has no plugin to hand over.
+    fn join(&self, connection: u64, join: Join);
     /// The connection closed, by either side; only one that sent the token is reported.
     fn disconnected(&self, connection: u64);
 }
@@ -101,6 +105,8 @@ pub trait Host: Send + Sync {
 pub enum ToGuest {
     Storage(StorageWrite),
     Notice(HostNotice),
+    /// The guest's app is the older one: it is to update before its plugin is shown.
+    Outdated(HostNotice),
     Yield,
 }
 
@@ -111,6 +117,7 @@ impl ToGuest {
         match self {
             Self::Storage(write) => envelope("handoff.storage", None, write),
             Self::Notice(notice) => envelope("handoff.notice", None, notice),
+            Self::Outdated(notice) => envelope("handoff.outdated", None, notice),
             Self::Yield => envelope("handoff.yield", None, Yield {}),
         }
     }
@@ -128,6 +135,9 @@ impl ToGuest {
             MessageType::HandoffNotice => serde_json::from_value(envelope.payload)
                 .ok()
                 .map(Self::Notice),
+            MessageType::HandoffOutdated => serde_json::from_value(envelope.payload)
+                .ok()
+                .map(Self::Outdated),
             MessageType::HandoffYield => Some(Self::Yield),
             _ => None,
         }
@@ -346,6 +356,7 @@ impl Connection<'_> {
             MessageType::HandoffGrants => {
                 payload(envelope.payload).map(|g| host.grants(self.id, g))
             }
+            MessageType::HandoffJoin => payload(envelope.payload).map(|j| host.join(self.id, j)),
             other => return unserved(&other, id).map_or(Answer::None, |e| answer(&e, id)),
         };
         served.map_or_else(|error| answer(&error, id), |()| Answer::None)
@@ -377,8 +388,11 @@ pub trait Guest: Send + Sync {
     fn hosting(&self, lock: HostLock);
     /// The host committed a write to the guest's plugin's store: the guest keeps it.
     fn storage(&self, write: StorageWrite);
-    /// The host refused the plugin, or the host can't share: the guest shows it as its own.
+    /// The host refused the plugin: the guest shows it as its own.
     fn notice(&self, notice: HostNotice);
+    /// The app is older than the host and is to update before its plugin is shown: it shows this
+    /// and prompts its user to update (2026-12-26).
+    fn outdated(&self, notice: HostNotice);
     /// The shared folder failed with `error`: the app hosts alone, without the lock, and says why.
     /// The client has stopped.
     fn alone(&self, error: io::Error);
@@ -389,6 +403,8 @@ pub trait Guest: Send + Sync {
 struct Registered {
     /// The plugin id and the `handoff.register` that hands it over.
     plugin: Option<(String, Register)>,
+    /// notcho.app's `handoff.join`.
+    join: Option<Join>,
     /// The connection the client is on, while it has one.
     outbox: Option<Sender<String>>,
 }
@@ -427,6 +443,16 @@ impl Client {
         let mut registered = self.0.registered();
         let text = envelope("handoff.register", None, &register);
         registered.plugin = Some((plugin.to_owned(), register));
+        if let Some(outbox) = &registered.outbox {
+            _ = outbox.send(text);
+        }
+    }
+
+    /// Joins as notcho.app with `join`, now if connected and again on every new connection.
+    pub fn join(&self, join: Join) {
+        let mut registered = self.0.registered();
+        let text = envelope("handoff.join", None, &join);
+        registered.join = Some(join);
         if let Some(outbox) = &registered.outbox {
             _ = outbox.send(text);
         }
@@ -508,12 +534,12 @@ fn elect_until_hosting(folder: &HandoffFolder, me: &App, guest: &dyn Guest, shar
                     }
                 }
             }
-            Step::CantShare(message) => {
+            Step::Outdated(message) => {
                 let message = l10n::render(&message);
                 if told.as_ref() != Some(&message) {
                     told = Some(message.clone());
                     let severity = Severity::Warning;
-                    guest.notice(HostNotice {
+                    guest.outdated(HostNotice {
                         severity,
                         plugin: None,
                         message,
@@ -583,6 +609,9 @@ fn serve_guest(
         if let Some((_, register)) = &registered.plugin {
             _ = sender.send(envelope("handoff.register", None, register));
         }
+        if let Some(join) = &registered.join {
+            _ = sender.send(envelope("handoff.join", None, join));
+        }
         registered.outbox = Some(sender);
     }
     let served = serve_connected(socket, &outbox, guest, shared);
@@ -623,6 +652,7 @@ fn serve_connected(
                 guest.storage(write);
             }
             Some(ToGuest::Notice(notice)) => guest.notice(notice),
+            Some(ToGuest::Outdated(notice)) => guest.outdated(notice),
             // The host released the lock for this guest: the election runs again.
             Some(ToGuest::Yield) => return Ok(()),
             None => {}
