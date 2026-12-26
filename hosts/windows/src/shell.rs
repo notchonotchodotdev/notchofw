@@ -3,24 +3,23 @@
 //! mouse through except over the shape. Direct2D draws each notch into a DirectComposition
 //! surface, stepped on the compositor clock while it moves. Raw system calls only (spec §3.3):
 //! notcho-hostkit's `Panels` decides what each window draws, takes and sends, `FullScreenWatch`
-//! when a monitor shows a full-screen app. The other ports only log; NOT-434 to NOT-436 do them.
+//! when a monitor shows a full-screen app. The ports' calls arrive here from `ports`; NOT-435 and
+//! NOT-436 do the settings, plugins and render frames.
 
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::Instant;
 use std::{env, mem, process, ptr};
 
-use notcho_ffi::{
-    Clipboard, Core, CoreConfig, LogLevel, LogPort, Notice, Notifier, PermissionPrompt,
-    PermissionPrompter, PluginsObserver, Presenter, SettingsObserver, UrlOpener,
-};
+use notcho_ffi::{Core, CoreConfig};
 use notcho_hostkit::displays::{FullScreenWatch, Monitor, Window};
 use notcho_hostkit::geometry::{PixelPoint, PixelRect};
 use notcho_hostkit::look::NotchColor;
 use notcho_hostkit::mouse::MouseAction;
 use notcho_hostkit::panels::{Layer, Panels};
+use notcho_hostkit::prompts::{PermissionPrompts, PromptAction};
 use notcho_hostkit::shape::Segment;
-use notcho_protocol::event::HostEvent;
+use notcho_protocol::event::{HostEvent, RequestId};
 use notcho_protocol::frame::StateFrame;
 use notcho_protocol::geometry::DisplayId;
 use windows::Win32::Foundation::{HMODULE, HWND as ComWindow, POINT as ComPoint};
@@ -52,6 +51,9 @@ use windows_sys::Win32::Graphics::Dwm::{
 use windows_sys::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
 };
+use windows_sys::Win32::System::Com::{
+    COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
+};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Threading::INFINITE;
 use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
@@ -66,16 +68,15 @@ use windows_sys::Win32::UI::Input::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DispatchMessageW, EVENT_OBJECT_LOCATIONCHANGE,
     EVENT_SYSTEM_FOREGROUND, EnumWindows, GWL_EXSTYLE, GetClassNameW, GetCursorPos,
-    GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, IsIconic, IsWindowVisible,
-    MONITORINFOF_PRIMARY, MSG, OBJID_WINDOW, PM_REMOVE, PeekMessageW, PostMessageW,
-    RI_MOUSE_LEFT_BUTTON_DOWN, RegisterClassW, SW_SHOWNOACTIVATE, SetWindowLongPtrW, ShowWindow,
-    TranslateMessage, WINEVENT_OUTOFCONTEXT, WM_APP, WM_INPUT, WM_QUIT, WNDCLASSW, WS_EX_LAYERED,
-    WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST,
-    WS_EX_TRANSPARENT, WS_POPUP, WaitMessage,
+    GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, IDCANCEL, IDOK,
+    IsDialogMessageW, IsIconic, IsWindowVisible, MONITORINFOF_PRIMARY, MSG, OBJID_WINDOW,
+    PM_REMOVE, PeekMessageW, RI_MOUSE_LEFT_BUTTON_DOWN, RegisterClassW, SW_SHOWNOACTIVATE,
+    SetWindowLongPtrW, ShowWindow, TranslateMessage, WINEVENT_OUTOFCONTEXT, WM_INPUT, WM_QUIT,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WaitMessage,
 };
 
-/// A state frame posted from the core's thread; its `LPARAM` owns a boxed `String`.
-const WM_STATE: u32 = WM_APP;
+use crate::ports::{self, Call, Ports, PromptWindow, Tray, WM_PORT};
 
 thread_local! {
     /// Everything the UI thread's window procedure and hooks reach.
@@ -86,6 +87,14 @@ pub fn run() {
     // Before any window, so monitors and windows are in physical pixels (ADR 0025).
     // SAFETY: a constant context; a second call only fails.
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
+    // For `ShellExecuteW`, which may reach shell extensions through COM.
+    // SAFETY: once, on this thread, before any COM call.
+    unsafe {
+        CoInitializeEx(
+            ptr::null(),
+            (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
+        )
+    };
     let monitors = monitors();
     let primary = monitors
         .first()
@@ -100,7 +109,7 @@ pub fn run() {
         languages: Vec::new(),
         held: false,
     };
-    // The frames go to the first window's procedure, on this thread.
+    // The port calls go to the first window's procedure, on this thread.
     let ports = Arc::new(Ports {
         window: windows[0] as usize,
     });
@@ -131,9 +140,12 @@ pub fn run() {
         monitors,
         scene,
         surfaces,
+        tray: Tray::new(windows[0]),
         windows,
         dirty: false,
         last: None,
+        prompts: PermissionPrompts::default(),
+        prompt: None,
     };
     app.send(&HostEvent::DisplaysChanged(
         app.monitors.iter().map(Monitor::display_info).collect(),
@@ -165,6 +177,12 @@ fn run_loop() {
         while unsafe { PeekMessageW(&mut msg, ptr::null_mut(), 0, 0, PM_REMOVE) } != 0 {
             if msg.message == WM_QUIT {
                 return;
+            }
+            // Tab, Enter and Esc move through and answer the permission prompt.
+            let prompt = with_app(|app| app.prompt.as_ref().map(|p| p.window)).flatten();
+            // SAFETY: the prompt's window is alive while the app holds it.
+            if prompt.is_some_and(|window| unsafe { IsDialogMessageW(window, &msg) } != 0) {
+                continue;
             }
             unsafe {
                 TranslateMessage(&msg);
@@ -198,6 +216,10 @@ struct App {
     dirty: bool,
     /// When the last step ran, while a notch moves.
     last: Option<Instant>,
+    prompts: PermissionPrompts,
+    /// The permission prompt shown, if any.
+    prompt: Option<PromptWindow>,
+    tray: Tray,
 }
 
 impl App {
@@ -205,6 +227,72 @@ impl App {
         let json = serde_json::to_string(event).expect("a host event serializes");
         if let Err(e) = self.core.send(json) {
             eprintln!("notcho: an event wasn't sent: {e}");
+        }
+    }
+
+    /// A port's call, on this thread in the order the core made them.
+    fn call(&mut self, call: Call) {
+        match call {
+            Call::State(json) => self.state(&json),
+            Call::ReadClipboard(id) => self.send(&HostEvent::ClipboardText {
+                request_id: RequestId(id),
+                text: ports::read_clipboard(self.windows[0]),
+            }),
+            Call::WriteClipboard(text) => ports::write_clipboard(self.windows[0], &text),
+            Call::OpenUrl(url) => ports::open_url(&url),
+            Call::Prompt(request) => {
+                let actions = self.prompts.ask(request);
+                self.prompting(actions);
+            }
+            Call::DismissPrompt(id) => {
+                let actions = self.prompts.dismiss(id);
+                self.prompting(actions);
+            }
+            Call::Notice(text, severity) => self.tray.notify(&text, severity),
+            Call::PromptCommand(control) => self.prompt_command(control),
+        }
+    }
+
+    fn prompt_command(&mut self, control: u16) {
+        let Some(prompt) = &self.prompt else { return };
+        let answer = match i32::from(control) {
+            IDOK => match prompt.ticked() {
+                Some(ticked) => Some(ticked),
+                // Enter on a downgrade not acknowledged yet.
+                None => return,
+            },
+            IDCANCEL => None,
+            _ if ports::is_acknowledgement(control) => return prompt.acknowledgement_changed(),
+            _ => return,
+        };
+        let id = prompt.id;
+        if let Some(prompt) = self.prompt.take() {
+            prompt.close();
+        }
+        let actions = self.prompts.answer(id, answer);
+        self.prompting(actions);
+    }
+
+    fn prompting(&mut self, actions: Vec<PromptAction>) {
+        for action in actions {
+            match action {
+                PromptAction::Show { id, sheet } => {
+                    let scale = self.monitors[0].display_info().scale();
+                    self.prompt = PromptWindow::open(id, sheet, self.windows[0], scale);
+                    if self.prompt.is_none() {
+                        // not localized: stderr
+                        eprintln!("notcho: the permission prompt couldn't be shown");
+                        let actions = self.prompts.answer(id, None);
+                        self.prompting(actions);
+                    }
+                }
+                PromptAction::Close => {
+                    if let Some(prompt) = self.prompt.take() {
+                        prompt.close();
+                    }
+                }
+                PromptAction::Send(event) => self.send(&event),
+            }
         }
     }
 
@@ -489,10 +577,10 @@ unsafe extern "system" fn procedure(
     lparam: LPARAM,
 ) -> LRESULT {
     match message {
-        WM_STATE => {
-            // SAFETY: `Ports::apply_state` boxed it and gave it up.
-            let frame = unsafe { Box::from_raw(lparam as *mut String) };
-            with_app(|app| app.state(&frame));
+        WM_PORT => {
+            // SAFETY: `ports::post` boxed it and gave it up.
+            let call = unsafe { Box::from_raw(lparam as *mut Call) };
+            with_app(|app| app.call(*call));
             0
         }
         WM_INPUT => {
@@ -677,65 +765,5 @@ fn color(c: &NotchColor, opacity: f64) -> D2D1_COLOR_F {
         g: g as f32,
         b: b as f32,
         a: a as f32,
-    }
-}
-
-/// The host ports, until NOT-434 gives them native ones: state frames go to the UI thread, logs
-/// and notices to stderr, and nothing else is drawn, copied, opened or asked.
-struct Ports {
-    /// The window whose procedure takes the frames, as an address: a handle is not `Send`.
-    window: usize,
-}
-
-impl Presenter for Ports {
-    /// On the core's thread, which must not wait: posted to the UI thread, which owns the box.
-    fn apply_state(&self, frame: String) {
-        let frame = Box::into_raw(Box::new(frame));
-        // SAFETY: on failure nothing took the box, so it is freed here.
-        unsafe {
-            if PostMessageW(self.window as HWND, WM_STATE, 0, frame as LPARAM) == 0 {
-                drop(Box::from_raw(frame));
-            }
-        }
-    }
-    fn render(&self, _frame: String) {}
-    fn image(&self, _plugin: String, _src: String, _width: u32, _height: u32, _rgba: Vec<u8>) {}
-    fn forget_images(&self, _plugin: String) {}
-}
-
-impl Clipboard for Ports {
-    fn read_text(&self, _request_id: u64) {}
-    fn write_text(&self, _text: String) {}
-}
-
-impl UrlOpener for Ports {
-    fn open_url(&self, _url: String) {}
-}
-
-impl PermissionPrompter for Ports {
-    fn prompt(&self, _request: PermissionPrompt) {}
-    fn dismiss(&self, _request_id: u64) {}
-}
-
-impl Notifier for Ports {
-    fn notify(&self, notice: Notice) {
-        eprintln!("{:?}: {}", notice.severity, notice.message);
-    }
-}
-
-impl SettingsObserver for Ports {
-    fn settings_changed(&self, _settings: String) {}
-}
-
-impl PluginsObserver for Ports {
-    fn plugins_changed(&self, _plugins: String) {}
-}
-
-impl LogPort for Ports {
-    fn log(&self, level: LogLevel, plugin: Option<String>, message: String) {
-        eprintln!(
-            "{level:?} {}: {message}",
-            plugin.as_deref().unwrap_or("notcho")
-        );
     }
 }

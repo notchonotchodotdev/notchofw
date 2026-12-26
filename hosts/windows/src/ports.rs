@@ -1,0 +1,587 @@
+//! The host ports' Win32 side (spec §6, ADR 0025): the core calls the ports on its own thread,
+//! which must not wait, so each posts its call to the UI thread, which owns every window. Raw
+//! system calls only (spec §3.3): notcho-hostkit decides which URLs open (`urls`), what a notice
+//! says (`notices`), and what the permission prompt shows and answers (`prompts`).
+
+use std::{mem, ptr};
+
+use notcho_ffi::{
+    Clipboard, LogLevel, LogPort, Notice, Notifier, PermissionPrompt, PermissionPrompter,
+    PluginsObserver, Presenter, SettingsObserver, Severity, UrlOpener,
+};
+use notcho_hostkit::notices::{NoticeText, fit_utf16};
+use notcho_hostkit::prompts::{PermissionSheet, PromptRequest};
+use notcho_hostkit::urls::openable_url;
+use notcho_protocol::permission::{Replaces, Signer};
+use notcho_protocol::wire;
+use windows_sys::Win32::Foundation::{GlobalFree, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows_sys::Win32::Graphics::Gdi::{
+    COLOR_BTNFACE, CreateFontIndirectW, DT_CALCRECT, DT_WORDBREAK, DeleteObject, DrawTextW, GetDC,
+    HBRUSH, HFONT, ReleaseDC, SelectObject,
+};
+use windows_sys::Win32::System::DataExchange::{
+    CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
+};
+use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Memory::{
+    GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
+};
+use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
+use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, SystemParametersInfoForDpi};
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows_sys::Win32::UI::Shell::{
+    NIF_ICON, NIF_INFO, NIF_TIP, NIIF_ERROR, NIIF_INFO, NIIF_WARNING, NIM_ADD, NIM_DELETE,
+    NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW, ShellExecuteW,
+};
+use windows_sys::Win32::UI::WindowsAndMessaging::{
+    BM_GETCHECK, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, BS_PUSHBUTTON,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, IDCANCEL, IDI_APPLICATION, IDOK, LoadIconW,
+    NONCLIENTMETRICSW, PostMessageW, RegisterClassW, SPI_GETNONCLIENTMETRICS, SPI_GETWORKAREA,
+    SW_SHOW, SW_SHOWNORMAL, SendMessageW, SetForegroundWindow, ShowWindow, SystemParametersInfoW,
+    WM_CLOSE, WM_COMMAND, WM_SETFONT, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_CONTROLPARENT,
+    WS_EX_DLGMODALFRAME, WS_EX_TOPMOST, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+};
+
+/// A port call posted to the UI thread; its `LPARAM` owns a boxed `Call`.
+pub const WM_PORT: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP;
+
+/// What a port asks of the UI thread, in the order the core called.
+pub enum Call {
+    State(String),
+    ReadClipboard(u64),
+    WriteClipboard(String),
+    OpenUrl(String),
+    Prompt(PromptRequest),
+    DismissPrompt(u64),
+    Notice(NoticeText, Severity),
+    /// A control of the permission prompt was pressed, or its window closed (`IDCANCEL`).
+    PromptCommand(u16),
+}
+
+/// The host ports: each call goes to the UI thread through the first island window's queue.
+pub struct Ports {
+    /// The window whose procedure takes the calls, as an address: a handle is not `Send`.
+    pub window: usize,
+}
+
+impl Ports {
+    fn post(&self, call: Call) {
+        post(self.window as HWND, call);
+    }
+}
+
+fn post(window: HWND, call: Call) {
+    let call = Box::into_raw(Box::new(call));
+    // SAFETY: on failure nothing took the box, so it is freed here.
+    unsafe {
+        if PostMessageW(window, WM_PORT, 0, call as LPARAM) == 0 {
+            drop(Box::from_raw(call));
+            // not localized: stderr
+            eprintln!("notcho: a port call was dropped: the UI thread's queue is full");
+        }
+    }
+}
+
+impl Presenter for Ports {
+    fn apply_state(&self, frame: String) {
+        self.post(Call::State(frame));
+    }
+    // shortcut: the trees and images are dropped until the renderer (NOT-436) draws them.
+    fn render(&self, _frame: String) {}
+    fn image(&self, _plugin: String, _src: String, _width: u32, _height: u32, _rgba: Vec<u8>) {}
+    fn forget_images(&self, _plugin: String) {}
+}
+
+impl Clipboard for Ports {
+    fn read_text(&self, request_id: u64) {
+        self.post(Call::ReadClipboard(request_id));
+    }
+    fn write_text(&self, text: String) {
+        self.post(Call::WriteClipboard(text));
+    }
+}
+
+impl UrlOpener for Ports {
+    fn open_url(&self, url: String) {
+        if openable_url(&url).is_some() {
+            self.post(Call::OpenUrl(url));
+        } else {
+            // not localized: stderr
+            eprintln!("notcho: a URL that isn't https: or mailto: wasn't opened");
+        }
+    }
+}
+
+impl PermissionPrompter for Ports {
+    fn prompt(&self, r: PermissionPrompt) {
+        self.post(Call::Prompt(PromptRequest {
+            id: r.id,
+            name: r.name,
+            author: r.author,
+            version: r.version,
+            permissions: r.permissions,
+            replaces: r.replaces.map(|x| Replaces {
+                version: x.version,
+                downgrade: x.downgrade,
+            }),
+            preselected: r.preselected,
+            signer: r.signer.map(|s| Signer {
+                fingerprint: s.fingerprint,
+                marketplace: s.marketplace,
+                newly_signed: s.newly_signed,
+            }),
+        }));
+    }
+    fn dismiss(&self, request_id: u64) {
+        self.post(Call::DismissPrompt(request_id));
+    }
+}
+
+impl Notifier for Ports {
+    fn notify(&self, notice: Notice) {
+        let severity = match notice.severity {
+            Severity::Info => wire::Severity::Info,
+            Severity::Warning => wire::Severity::Warning,
+            Severity::Error => wire::Severity::Error,
+        };
+        let text = NoticeText::new(severity, notice.plugin.as_deref(), &notice.message);
+        // not localized: stderr, the notice's log line
+        eprintln!("{:?} {}", notice.severity, text.body);
+        self.post(Call::Notice(text, notice.severity));
+    }
+}
+
+impl SettingsObserver for Ports {
+    fn settings_changed(&self, _settings: String) {}
+}
+
+impl PluginsObserver for Ports {
+    fn plugins_changed(&self, _plugins: String) {}
+}
+
+impl LogPort for Ports {
+    fn log(&self, level: LogLevel, plugin: Option<String>, message: String) {
+        // not localized: stderr
+        eprintln!(
+            "{level:?} {}: {message}",
+            plugin.as_deref().unwrap_or("notcho")
+        );
+    }
+}
+
+fn wide(text: &str) -> Vec<u16> {
+    text.encode_utf16().chain([0]).collect()
+}
+
+/// The clipboard's text, or `None` when it holds none or another app has it open.
+pub fn read_clipboard(owner: HWND) -> Option<String> {
+    // SAFETY: the clipboard is open between the calls; the locked memory is read within its
+    // `GlobalSize`, up to its first NUL.
+    unsafe {
+        if OpenClipboard(owner) == 0 {
+            return None;
+        }
+        let handle = GetClipboardData(u32::from(CF_UNICODETEXT));
+        let units = if handle.is_null() {
+            ptr::null()
+        } else {
+            GlobalLock(handle).cast::<u16>().cast_const()
+        };
+        let text = (!units.is_null()).then(|| {
+            let all = std::slice::from_raw_parts(units, GlobalSize(handle) / 2);
+            let len = all.iter().position(|&u| u == 0).unwrap_or(all.len());
+            String::from_utf16_lossy(&all[..len])
+        });
+        if !units.is_null() {
+            GlobalUnlock(handle);
+        }
+        CloseClipboard();
+        text
+    }
+}
+
+/// Puts `text` on the clipboard as Unicode text.
+pub fn write_clipboard(owner: HWND, text: &str) {
+    let units = wide(text);
+    // SAFETY: the clipboard is open between the calls; the memory holds `units` and, once
+    // `SetClipboardData` takes it, belongs to the system.
+    let written = unsafe {
+        if OpenClipboard(owner) == 0 {
+            false
+        } else {
+            EmptyClipboard();
+            let memory = GlobalAlloc(GMEM_MOVEABLE, units.len() * 2);
+            let target = if memory.is_null() {
+                ptr::null_mut()
+            } else {
+                GlobalLock(memory).cast::<u16>()
+            };
+            let set = !target.is_null() && {
+                ptr::copy_nonoverlapping(units.as_ptr(), target, units.len());
+                GlobalUnlock(memory);
+                !SetClipboardData(u32::from(CF_UNICODETEXT), memory).is_null()
+            };
+            if !set && !memory.is_null() {
+                GlobalFree(memory);
+            }
+            CloseClipboard();
+            set
+        }
+    };
+    if !written {
+        // not localized: stderr
+        eprintln!("notcho: the clipboard wasn't written: another app has it open");
+    }
+}
+
+/// Opens an `https:` or `mailto:` URL in the user's browser or mail app.
+pub fn open_url(url: &str) {
+    let (verb, file) = (wide("open"), wide(url));
+    // SAFETY: the strings outlive the call; COM is initialized on this thread.
+    let result = unsafe {
+        ShellExecuteW(
+            ptr::null_mut(),
+            verb.as_ptr(),
+            file.as_ptr(),
+            ptr::null(),
+            ptr::null(),
+            SW_SHOWNORMAL,
+        )
+    };
+    // It returns a value above 32 on success.
+    if result as isize <= 32 {
+        // not localized: stderr
+        eprintln!("notcho: a URL wasn't opened: {}", result as isize);
+    }
+}
+
+/// The notification-area icon the notices show as toasts from: added with the first notice,
+/// removed when dropped.
+pub struct Tray {
+    window: HWND,
+    added: bool,
+}
+
+impl Tray {
+    pub fn new(window: HWND) -> Self {
+        Self {
+            window,
+            added: false,
+        }
+    }
+
+    fn data(&self) -> NOTIFYICONDATAW {
+        NOTIFYICONDATAW {
+            cbSize: mem::size_of::<NOTIFYICONDATAW>() as u32,
+            hWnd: self.window,
+            uID: 1,
+            ..Default::default()
+        }
+    }
+
+    pub fn notify(&mut self, text: &NoticeText, severity: Severity) {
+        let mut data = self.data();
+        data.uFlags = NIF_ICON | NIF_TIP | NIF_INFO;
+        data.dwInfoFlags = match severity {
+            Severity::Info => NIIF_INFO,
+            Severity::Warning => NIIF_WARNING,
+            Severity::Error => NIIF_ERROR,
+        };
+        let copy = |to: &mut [u16], text: &str| {
+            let units = fit_utf16(text, to.len());
+            to[..units.len()].copy_from_slice(&units);
+        };
+        copy(&mut data.szTip, "notcho");
+        copy(&mut data.szInfoTitle, text.title);
+        copy(&mut data.szInfo, &text.body);
+        // SAFETY: `data` is a NOTIFYICONDATAW, as its cbSize says; the icon is the system's.
+        unsafe {
+            data.hIcon = LoadIconW(ptr::null_mut(), IDI_APPLICATION);
+            let message = if self.added { NIM_MODIFY } else { NIM_ADD };
+            if Shell_NotifyIconW(message, &data) != 0 {
+                self.added = true;
+            } else {
+                // not localized: stderr; the notice is in the log already
+                eprintln!("notcho: a notice wasn't shown");
+            }
+        }
+    }
+}
+
+impl Drop for Tray {
+    fn drop(&mut self) {
+        if self.added {
+            // SAFETY: `data` names the icon `notify` added.
+            unsafe { Shell_NotifyIconW(NIM_DELETE, &self.data()) };
+        }
+    }
+}
+
+/// The permission prompt's controls: the confirming button is `IDOK`, cancelling `IDCANCEL`.
+const ACKNOWLEDGEMENT: u16 = 100;
+const FIRST_CHOICE: u16 = 200;
+/// `BST_CHECKED`, a checkbox's ticked state.
+const CHECKED: LRESULT = 1;
+
+/// The permission prompt shown: a topmost window with a checkbox per permission, modeless so the
+/// notches keep moving. Its controls post their presses to `owner` as `Call::PromptCommand`.
+pub struct PromptWindow {
+    pub id: u64,
+    pub window: HWND,
+    sheet: PermissionSheet,
+    choices: Vec<HWND>,
+    acknowledgement: Option<HWND>,
+    confirm: HWND,
+    font: HFONT,
+}
+
+impl PromptWindow {
+    /// Shows `sheet` centred on the primary monitor's work area at `scale`.
+    pub fn open(id: u64, sheet: PermissionSheet, owner: HWND, scale: f64) -> Option<Self> {
+        let dpi = (scale * 96.0).round() as u32;
+        let px = |dips: i32| (f64::from(dips) * scale).round() as i32;
+        let (margin, row, width) = (px(16), px(24), px(420));
+        let class = wide("notcho prompt");
+        let style = WS_CAPTION | WS_SYSMENU;
+        let ex_style = WS_EX_TOPMOST | WS_EX_CONTROLPARENT | WS_EX_DLGMODALFRAME;
+        // SAFETY: the strings and structures outlive the calls; `procedure` is a valid window
+        // procedure; every handle made here is the window's or freed in `close`.
+        unsafe {
+            let instance = GetModuleHandleW(ptr::null());
+            // A second prompt finds the class already registered.
+            RegisterClassW(&WNDCLASSW {
+                lpfnWndProc: Some(procedure),
+                hInstance: instance,
+                lpszClassName: class.as_ptr(),
+                hbrBackground: (COLOR_BTNFACE + 1) as usize as HBRUSH,
+                ..Default::default()
+            });
+            let mut metrics = NONCLIENTMETRICSW {
+                cbSize: mem::size_of::<NONCLIENTMETRICSW>() as u32,
+                ..Default::default()
+            };
+            SystemParametersInfoForDpi(
+                SPI_GETNONCLIENTMETRICS,
+                metrics.cbSize,
+                (&raw mut metrics).cast(),
+                0,
+                dpi,
+            );
+            let font = CreateFontIndirectW(&metrics.lfMessageFont);
+            // The message wraps to the window's width; measure how tall it is.
+            let message = wide(&sheet.message);
+            let mut bounds = RECT {
+                right: width - 2 * margin,
+                ..Default::default()
+            };
+            let dc = GetDC(ptr::null_mut());
+            let previous = SelectObject(dc, font);
+            DrawTextW(
+                dc,
+                message.as_ptr(),
+                -1,
+                &mut bounds,
+                DT_CALCRECT | DT_WORDBREAK,
+            );
+            SelectObject(dc, previous);
+            ReleaseDC(ptr::null_mut(), dc);
+            let rows = sheet.choices.len() + usize::from(sheet.acknowledgement.is_some());
+            let buttons_top = margin + bounds.bottom + margin + rows as i32 * row + margin;
+            let mut frame = RECT {
+                right: width,
+                bottom: buttons_top + px(28) + margin,
+                ..Default::default()
+            };
+            AdjustWindowRectExForDpi(&mut frame, style, 0, ex_style, dpi);
+            let mut work = RECT::default();
+            SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut work).cast(), 0);
+            let (w, h) = (frame.right - frame.left, frame.bottom - frame.top);
+            let title = wide(&sheet.title);
+            let window = CreateWindowExW(
+                ex_style,
+                class.as_ptr(),
+                title.as_ptr(),
+                style,
+                work.left + (work.right - work.left - w) / 2,
+                work.top + (work.bottom - work.top - h) / 2,
+                w,
+                h,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                instance,
+                ptr::null(),
+            );
+            if window.is_null() {
+                DeleteObject(font);
+                return None;
+            }
+            // Where the controls post their presses.
+            windows_sys::Win32::UI::WindowsAndMessaging::SetWindowLongPtrW(
+                window,
+                windows_sys::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
+                owner as isize,
+            );
+            let control = |class: &str, text: &str, style: u32, id: u16, x, y, w, h| {
+                let (class, text) = (wide(class), wide(text));
+                let handle = CreateWindowExW(
+                    0,
+                    class.as_ptr(),
+                    text.as_ptr(),
+                    WS_CHILD | WS_VISIBLE | style,
+                    x,
+                    y,
+                    w,
+                    h,
+                    window,
+                    usize::from(id) as _,
+                    instance,
+                    ptr::null(),
+                );
+                SendMessageW(handle, WM_SETFONT, font as WPARAM, 0);
+                handle
+            };
+            let inner = width - 2 * margin;
+            control(
+                "STATIC",
+                &sheet.message,
+                0,
+                0,
+                margin,
+                margin,
+                inner,
+                bounds.bottom,
+            );
+            let mut y = margin + bounds.bottom + margin;
+            let mut choices = Vec::new();
+            for (i, choice) in sheet.choices.iter().enumerate() {
+                let checkbox = BS_AUTOCHECKBOX as u32 | WS_TABSTOP;
+                let id = FIRST_CHOICE + i as u16;
+                let handle = control("BUTTON", &choice.label, checkbox, id, margin, y, inner, row);
+                SendMessageW(handle, BM_SETCHECK, WPARAM::from(choice.checked), 0);
+                choices.push(handle);
+                y += row;
+            }
+            let acknowledgement = sheet.acknowledgement.map(|text| {
+                let checkbox = BS_AUTOCHECKBOX as u32 | WS_TABSTOP;
+                control(
+                    "BUTTON",
+                    text,
+                    checkbox,
+                    ACKNOWLEDGEMENT,
+                    margin,
+                    y,
+                    inner,
+                    row,
+                )
+            });
+            let (button, gap) = (px(88), px(8));
+            let confirm = control(
+                "BUTTON",
+                sheet.confirm,
+                BS_DEFPUSHBUTTON as u32 | WS_TABSTOP,
+                IDOK as u16,
+                width - margin - 2 * button - gap,
+                buttons_top,
+                button,
+                px(28),
+            );
+            control(
+                "BUTTON",
+                "Cancel",
+                BS_PUSHBUTTON as u32 | WS_TABSTOP,
+                IDCANCEL as u16,
+                width - margin - button,
+                buttons_top,
+                button,
+                px(28),
+            );
+            EnableWindow(confirm, i32::from(sheet.may_confirm(false)));
+            ShowWindow(window, SW_SHOW);
+            // Windows may refuse the foreground; the prompt is still topmost and in the taskbar.
+            SetForegroundWindow(window);
+            Some(Self {
+                id,
+                window,
+                sheet,
+                choices,
+                acknowledgement,
+                confirm,
+                font,
+            })
+        }
+    }
+
+    fn checked(handle: HWND) -> bool {
+        // SAFETY: one of this window's checkboxes.
+        unsafe { SendMessageW(handle, BM_GETCHECK, 0, 0) == CHECKED }
+    }
+
+    fn acknowledged(&self) -> bool {
+        self.acknowledgement.is_some_and(Self::checked)
+    }
+
+    /// The acknowledgement was ticked or unticked: the confirming button follows it.
+    pub fn acknowledgement_changed(&self) {
+        let enabled = self.sheet.may_confirm(self.acknowledged());
+        // SAFETY: this window's button.
+        unsafe { EnableWindow(self.confirm, i32::from(enabled)) };
+    }
+
+    /// The permissions ticked if the user may confirm, else `None`.
+    pub fn ticked(&self) -> Option<Vec<String>> {
+        self.sheet.may_confirm(self.acknowledged()).then(|| {
+            self.sheet
+                .choices
+                .iter()
+                .zip(&self.choices)
+                .filter(|&(_, &handle)| Self::checked(handle))
+                .map(|(choice, _)| choice.permission.clone())
+                .collect()
+        })
+    }
+
+    pub fn close(self) {
+        // SAFETY: the window and font this prompt made, not used again.
+        unsafe {
+            DestroyWindow(self.window);
+            DeleteObject(self.font);
+        }
+    }
+}
+
+/// The prompt window's procedure: a press of one of its buttons, or closing it, goes to the
+/// owner's queue, so the app handles it outside any message the system sends here.
+unsafe extern "system" fn procedure(
+    window: HWND,
+    message: u32,
+    wparam: WPARAM,
+    lparam: LPARAM,
+) -> LRESULT {
+    let owner = || {
+        // SAFETY: `open` stored the owner window here.
+        unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::GetWindowLongPtrW(
+                window,
+                windows_sys::Win32::UI::WindowsAndMessaging::GWLP_USERDATA,
+            ) as HWND
+        }
+    };
+    let (control, notification) = ((wparam & 0xffff) as u16, (wparam >> 16) as u32);
+    match message {
+        WM_COMMAND if notification == BN_CLICKED => {
+            post(owner(), Call::PromptCommand(control));
+            0
+        }
+        WM_CLOSE => {
+            post(owner(), Call::PromptCommand(IDCANCEL as u16));
+            0
+        }
+        // SAFETY: the arguments as the system passed them.
+        _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
+    }
+}
+
+/// Whether `control` is the prompt's acknowledgement checkbox.
+pub fn is_acknowledgement(control: u16) -> bool {
+    control == ACKNOWLEDGEMENT
+}

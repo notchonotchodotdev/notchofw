@@ -11,10 +11,13 @@ pub mod geometry;
 pub mod layout;
 pub mod look;
 pub mod mouse;
+pub mod notices;
 pub mod panels;
+pub mod prompts;
 pub mod render;
 pub mod shape;
 pub mod spring;
+pub mod urls;
 
 /// Drops a frame older than the last one applied in its stream (spec §5.1 rule 4); the protocol
 /// already defines it, so the hosts share that one.

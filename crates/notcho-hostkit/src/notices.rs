@@ -1,0 +1,43 @@
+//! What a notice shows (the `Notifier` port, spec §6): `NotchoHostKit`'s `NoticeText`.
+
+use notcho_protocol::wire::Severity;
+
+/// A notice as the host shows it: titled by how serious it is, the plugin it is about before
+/// its message.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NoticeText {
+    pub title: &'static str,
+    pub body: String,
+}
+
+impl NoticeText {
+    pub fn new(severity: Severity, plugin: Option<&str>, message: &str) -> Self {
+        let title = match severity {
+            Severity::Info => "notcho",
+            Severity::Warning => "notcho warning",
+            Severity::Error => "notcho error",
+        };
+        let body = plugin.map_or_else(|| message.to_owned(), |p| format!("{p}: {message}"));
+        Self { title, body }
+    }
+}
+
+/// `text` as NUL-terminated UTF-16 in at most `capacity` units, for a fixed Win32 buffer: whole,
+/// or cut at a character with `…`.
+pub fn fit_utf16(text: &str, capacity: usize) -> Vec<u16> {
+    let Some(room) = capacity.checked_sub(1) else {
+        return Vec::new();
+    };
+    let mut units: Vec<u16> = text.encode_utf16().collect();
+    if units.len() > room {
+        let mut keep = room.saturating_sub(1);
+        // Not between the two halves of a surrogate pair.
+        if keep > 0 && (0xD800..0xDC00).contains(&units[keep - 1]) {
+            keep -= 1;
+        }
+        units.truncate(keep);
+        units.extend((room > 0).then_some(0x2026));
+    }
+    units.push(0);
+    units
+}

@@ -83,8 +83,9 @@ The rest of a host's job ("How to add a host", step 3), with the API each uses:
 - **Accessibility:** AccessKit's UI Automation adapter. The tree and focus order come from `notcho-hostkit`'s accessibility model.
 - **Ports:**
   - clipboard: `OpenClipboard`, `SetClipboardData(CF_UNICODETEXT)`;
-  - URLs: `ShellExecuteW` on an `http`/`https` URL `notcho-hostkit` already accepted (`OpenableURL`);
-  - notifications: a notification-area balloon, or the Windows App SDK's `AppNotificationManager` (it needs no package for an unpackaged app). The notifier ticket chooses.
+  - URLs: `ShellExecuteW` on an `https`/`mailto` URL `notcho-hostkit` already accepted (`urls::openable_url`, as `OpenableURL`);
+  - notifications: a notification-area balloon, which Windows shows as a toast, from an icon added with the first notice (NOT-434 chose it over the Windows App SDK's `AppNotificationManager`, which needs the SDK's runtime); each notice is logged too;
+  - permission prompt: a modeless topmost window with a checkbox per permission (`notcho-hostkit`'s `prompts`, the Mac's rules), so the notches keep moving; it needs the common controls 6 manifest to look current.
 - **Hide from screen sharing:** `SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)`.
 
 ### What the prototype must prove on real hardware
