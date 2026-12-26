@@ -1,27 +1,33 @@
 //! The Win32 shell (ADR 0025): starts the core through notcho-ffi and shows one island window per
 //! monitor, a topmost tool window across its top with no taskbar or Alt-Tab entry, that lets the
 //! mouse through except over the shape. Direct2D draws each notch into a DirectComposition
-//! surface, stepped on the compositor clock while it moves. Raw system calls only (spec §3.3):
-//! notcho-hostkit's `Panels` decides what each window draws, takes and sends, `FullScreenWatch`
-//! when a monitor shows a full-screen app. The ports' calls arrive here from `ports`; NOT-435 and
-//! NOT-436 do the settings, plugins and render frames.
+//! surface, stepped on the compositor clock while it moves. The system's messages (sleep and wake,
+//! lock and unlock, the clock, the monitors, the appearance, the hotkey) come to the windows.
+//! Raw system calls only (spec §3.3): notcho-hostkit's `Panels` decides what each window draws,
+//! takes and sends, `FullScreenWatch` when a monitor shows a full-screen app and `DisplaysWatch`
+//! when the displays changed; the crate's library what each message means (`change`), the
+//! appearance and the hotkey. The ports' calls arrive here from `ports`; NOT-436 does the render
+//! frames.
 
 use std::cell::RefCell;
 use std::sync::Arc;
 use std::time::Instant;
-use std::{env, mem, process, ptr};
+use std::{env, mem, process, ptr, slice};
 
 use notcho_ffi::{Core, CoreConfig};
-use notcho_hostkit::displays::{FullScreenWatch, Monitor, Window};
+use notcho_hostkit::displays::{DisplaysWatch, FullScreenWatch, Monitor, Window, monitor_at};
 use notcho_hostkit::geometry::{PixelPoint, PixelRect};
 use notcho_hostkit::look::NotchColor;
 use notcho_hostkit::mouse::MouseAction;
+use notcho_hostkit::notices::NoticeText;
 use notcho_hostkit::panels::{Layer, Panels};
 use notcho_hostkit::prompts::{PermissionPrompts, PromptAction};
 use notcho_hostkit::shape::Segment;
-use notcho_protocol::event::{HostEvent, RequestId};
+use notcho_protocol::event::{Appearance, HostEvent, RequestId};
 use notcho_protocol::frame::StateFrame;
 use notcho_protocol::geometry::DisplayId;
+use notcho_protocol::wire;
+use notcho_windows::{Change, Hotkey, appearance, change, dark, hotkey_conflict, languages};
 use windows::Win32::Foundation::{HMODULE, HWND as ComWindow, POINT as ComPoint};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
@@ -45,6 +51,9 @@ use windows::Win32::Graphics::Dxgi::IDXGIDevice;
 use windows::core::Interface;
 use windows_numerics::{Matrix3x2, Vector2};
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Globalization::{
+    GetUserDefaultLocaleName, GetUserPreferredUILanguages, MUI_LANGUAGE_NAME,
+};
 use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
 };
@@ -55,8 +64,14 @@ use windows_sys::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
 };
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+use windows_sys::Win32::System::RemoteDesktop::{
+    NOTIFY_FOR_THIS_SESSION, WTSRegisterSessionNotification,
+};
 use windows_sys::Win32::System::Threading::INFINITE;
-use windows_sys::Win32::UI::Accessibility::{HWINEVENTHOOK, SetWinEventHook};
+use windows_sys::Win32::UI::Accessibility::{
+    HCF_HIGHCONTRASTON, HIGHCONTRASTW, HWINEVENTHOOK, SetWinEventHook,
+};
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
     SetProcessDpiAwarenessContext,
@@ -66,17 +81,47 @@ use windows_sys::Win32::UI::Input::{
     RIDEV_INPUTSINK, RIM_TYPEMOUSE, RegisterRawInputDevices,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DispatchMessageW, EVENT_OBJECT_LOCATIONCHANGE,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EVENT_OBJECT_LOCATIONCHANGE,
     EVENT_SYSTEM_FOREGROUND, EnumWindows, GWL_EXSTYLE, GetClassNameW, GetCursorPos,
-    GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, IDCANCEL, IDOK,
+    GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, HWND_TOPMOST, IDCANCEL, IDOK,
     IsDialogMessageW, IsIconic, IsWindowVisible, MONITORINFOF_PRIMARY, MSG, OBJID_WINDOW,
-    PM_REMOVE, PeekMessageW, RI_MOUSE_LEFT_BUTTON_DOWN, RegisterClassW, SW_SHOWNOACTIVATE,
-    SetWindowLongPtrW, ShowWindow, TranslateMessage, WINEVENT_OUTOFCONTEXT, WM_INPUT, WM_QUIT,
-    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WaitMessage,
+    PM_REMOVE, PeekMessageW, RI_MOUSE_LEFT_BUTTON_DOWN, RegisterClassW, SPI_GETCLIENTAREAANIMATION,
+    SPI_GETHIGHCONTRAST, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetWindowLongPtrW, SetWindowPos,
+    ShowWindow, SystemParametersInfoW, TranslateMessage, WINEVENT_OUTOFCONTEXT, WM_HOTKEY,
+    WM_INPUT, WM_QUIT, WM_SETTINGCHANGE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    WaitMessage,
 };
 
 use crate::ports::{self, Call, Ports, PromptWindow, Tray, WM_PORT};
+
+// The library decides on Win32's values by number: they are the system's.
+const _: () = {
+    use notcho_windows::win32 as lib;
+    use windows_sys::Win32::Foundation as f;
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse as kb;
+    use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+    assert!(lib::WM_SETTINGCHANGE == wm::WM_SETTINGCHANGE);
+    assert!(lib::WM_TIMECHANGE == wm::WM_TIMECHANGE);
+    assert!(lib::WM_DISPLAYCHANGE == wm::WM_DISPLAYCHANGE);
+    assert!(lib::WM_POWERBROADCAST == wm::WM_POWERBROADCAST);
+    assert!(lib::WM_WTSSESSION_CHANGE == wm::WM_WTSSESSION_CHANGE);
+    assert!(lib::WM_DPICHANGED == wm::WM_DPICHANGED);
+    assert!(lib::PBT_APMSUSPEND == wm::PBT_APMSUSPEND);
+    assert!(lib::PBT_APMRESUMEAUTOMATIC == wm::PBT_APMRESUMEAUTOMATIC);
+    assert!(lib::WTS_SESSION_LOCK == wm::WTS_SESSION_LOCK);
+    assert!(lib::WTS_SESSION_UNLOCK == wm::WTS_SESSION_UNLOCK);
+    assert!(lib::SPI_SETWORKAREA == wm::SPI_SETWORKAREA);
+    assert!(lib::SPI_SETHIGHCONTRAST == wm::SPI_SETHIGHCONTRAST);
+    assert!(lib::SPI_SETCLIENTAREAANIMATION == wm::SPI_SETCLIENTAREAANIMATION);
+    assert!(lib::MOD_ALT == kb::MOD_ALT);
+    assert!(lib::MOD_CONTROL == kb::MOD_CONTROL);
+    assert!(lib::MOD_SHIFT == kb::MOD_SHIFT);
+    assert!(lib::MOD_WIN == kb::MOD_WIN);
+    assert!(lib::MOD_NOREPEAT == kb::MOD_NOREPEAT);
+    assert!(lib::VK_F1 == kb::VK_F1 as u32);
+    assert!(lib::ERROR_HOTKEY_ALREADY_REGISTERED == f::ERROR_HOTKEY_ALREADY_REGISTERED);
+};
 
 thread_local! {
     /// Everything the UI thread's window procedure and hooks reach.
@@ -106,7 +151,7 @@ pub fn run() {
         data_dir: data.to_string_lossy().into_owned(),
         host_version: env!("CARGO_PKG_VERSION").to_owned(),
         display: serde_json::to_string(&primary.display_info()).expect("a display serializes"),
-        languages: Vec::new(),
+        languages: preferred_languages(),
         held: false,
     };
     // The port calls go to the first window's procedure, on this thread.
@@ -137,6 +182,9 @@ pub fn run() {
         core,
         panels: Panels::new(monitors.clone()),
         full_screen: FullScreenWatch::default(),
+        displays: DisplaysWatch::default(),
+        appearance: None,
+        hotkey: None,
         monitors,
         scene,
         surfaces,
@@ -147,10 +195,11 @@ pub fn run() {
         prompts: PermissionPrompts::default(),
         prompt: None,
     };
-    app.send(&HostEvent::DisplaysChanged(
-        app.monitors.iter().map(Monitor::display_info).collect(),
-    ));
+    if let Some(displays) = app.displays.changed(&app.monitors) {
+        app.send(&HostEvent::DisplaysChanged(displays));
+    }
     app.check_full_screen();
+    app.check_appearance();
     APP.set(Some(app));
     let versions = notcho_ffi::versions();
     // not localized: stderr, which the smoke test waits on
@@ -199,14 +248,21 @@ fn run_loop() {
     }
 }
 
+/// None before the app starts, and for a message sent while it is busy, such as a window's
+/// `WM_DPICHANGED` as a re-layout moves it: that re-layout reads every monitor anyway.
 fn with_app<T>(f: impl FnOnce(&mut App) -> T) -> Option<T> {
-    APP.with_borrow_mut(|app| app.as_mut().map(f))
+    APP.with(|app| app.try_borrow_mut().ok()?.as_mut().map(f))
 }
 
 struct App {
     core: Arc<Core>,
     panels: Panels,
     full_screen: FullScreenWatch,
+    displays: DisplaysWatch,
+    /// The appearance last sent.
+    appearance: Option<Appearance>,
+    /// The `hotkey` setting last reported.
+    hotkey: Option<Hotkey>,
     monitors: Vec<Monitor>,
     scene: Scene,
     /// One per monitor, in the same order as `windows` and `monitors`.
@@ -250,7 +306,97 @@ impl App {
             }
             Call::Notice(text, severity) => self.tray.notify(&text, severity),
             Call::PromptCommand(control) => self.prompt_command(control),
+            Call::Hotkey(hotkey) => self.set_hotkey(hotkey),
         }
+    }
+
+    /// Registers the `hotkey` setting when it changed, so an unchanged one isn't registered
+    /// again, nor its conflict reported again (`HostSettingsApplier` on macOS).
+    fn set_hotkey(&mut self, hotkey: Option<Hotkey>) {
+        if hotkey == self.hotkey {
+            return;
+        }
+        self.hotkey = hotkey;
+        if let (Some(hotkey), Err(error)) = (hotkey, ports::set_hotkey(self.windows[0], hotkey)) {
+            let text = NoticeText::new(
+                wire::Severity::Warning,
+                None,
+                &hotkey_conflict(&hotkey, error),
+            );
+            // not localized: stderr, the notice's log line
+            eprintln!("Warning {}", text.body);
+            self.tray.notify(&text, notcho_ffi::Severity::Warning);
+        }
+    }
+
+    /// The hotkey was pressed: the notch opens on the display the pointer is on (§15.3).
+    fn hotkey_pressed(&self) {
+        let mut at = POINT::default();
+        // SAFETY: `at` outlives the call.
+        if unsafe { GetCursorPos(&mut at) } == 0 {
+            return;
+        }
+        if let Some(monitor) = monitor_at(&self.monitors, PixelPoint { x: at.x, y: at.y }) {
+            self.send(&HostEvent::Hotkey {
+                display: monitor.id().clone(),
+            });
+        }
+    }
+
+    fn changed(&mut self, change: Change) {
+        match change {
+            Change::System(event) => self.send(&HostEvent::System(event)),
+            Change::Displays => self.relayout(),
+            Change::Appearance => self.check_appearance(),
+        }
+    }
+
+    fn check_appearance(&mut self) {
+        let now = read_appearance();
+        if self.appearance.as_ref() != Some(&now) {
+            self.send(&HostEvent::AppearanceChanged(now.clone()));
+            self.appearance = Some(now);
+        }
+    }
+
+    /// Reads the monitors again; when the displays changed, a window per monitor across its top,
+    /// keeping the first (the ports' and the tray's), and tells the core.
+    fn relayout(&mut self) {
+        let monitors = monitors();
+        let Some(displays) = self.displays.changed(&monitors) else {
+            return;
+        };
+        self.surfaces.truncate(monitors.len());
+        for window in self.windows.split_off(monitors.len()) {
+            // SAFETY: an island window, its surface dropped above.
+            unsafe { DestroyWindow(window) };
+        }
+        for (i, monitor) in monitors.iter().enumerate() {
+            let strip = monitor.strip();
+            match self.windows.get(i) {
+                Some(&window) => {
+                    place(window, strip);
+                    if let Err(e) = self.scene.resize(&mut self.surfaces[i], monitor) {
+                        eprintln!("notcho: a notch's surface wasn't resized: {e}");
+                    }
+                }
+                None => {
+                    let window = island(strip);
+                    let surface = self
+                        .scene
+                        .surface(monitor, window)
+                        .unwrap_or_else(|e| fail(&format!("no composition surface: {e}")));
+                    self.windows.push(window);
+                    self.surfaces.push(surface);
+                }
+            }
+        }
+        let actions = self.panels.set_monitors(monitors.clone());
+        self.monitors = monitors;
+        self.act(actions);
+        self.send(&HostEvent::DisplaysChanged(displays));
+        self.check_full_screen();
+        self.dirty = true;
     }
 
     fn prompt_command(&mut self, control: u16) {
@@ -361,6 +507,90 @@ impl App {
         for event in events {
             self.send(&HostEvent::System(event));
         }
+    }
+}
+
+/// The system's appearance (spec §15.5): client area animations, high contrast, the regional
+/// format, the preferred languages and whether apps are dark.
+fn read_appearance() -> Appearance {
+    let mut animations = 1i32;
+    let mut contrast = HIGHCONTRASTW {
+        cbSize: mem::size_of::<HIGHCONTRASTW>() as u32,
+        ..Default::default()
+    };
+    // `LOCALE_NAME_MAX_LENGTH`.
+    let mut locale = [0u16; 85];
+    let mut light = 0u32;
+    let mut size = mem::size_of::<u32>() as u32;
+    let key: Vec<u16> = r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"
+        .encode_utf16()
+        .chain([0])
+        .collect();
+    let value: Vec<u16> = "AppsUseLightTheme".encode_utf16().chain([0]).collect();
+    // SAFETY: each out-pointer outlives its call and holds what the call says; a failed read
+    // leaves its default (animations on, no high contrast, no locale, light).
+    let (animations, high_contrast, locale, light) = unsafe {
+        SystemParametersInfoW(
+            SPI_GETCLIENTAREAANIMATION,
+            0,
+            (&raw mut animations).cast(),
+            0,
+        );
+        let contrast_read = SystemParametersInfoW(
+            SPI_GETHIGHCONTRAST,
+            contrast.cbSize,
+            (&raw mut contrast).cast(),
+            0,
+        ) != 0;
+        // The length with its NUL, or 0.
+        let len = GetUserDefaultLocaleName(locale.as_mut_ptr(), locale.len() as i32);
+        let read = RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            value.as_ptr(),
+            RRF_RT_REG_DWORD,
+            ptr::null_mut(),
+            (&raw mut light).cast(),
+            &mut size,
+        ) == 0;
+        (
+            animations != 0,
+            contrast_read && contrast.dwFlags & HCF_HIGHCONTRASTON != 0,
+            String::from_utf16_lossy(&locale[..(len.max(1) - 1) as usize]),
+            read.then_some(light),
+        )
+    };
+    appearance(
+        animations,
+        high_contrast,
+        locale,
+        preferred_languages(),
+        dark(light),
+    )
+}
+
+/// The user's preferred display languages, BCP 47, the first preferred first; none when they
+/// can't be read.
+fn preferred_languages() -> Vec<String> {
+    let (mut count, mut size) = (0u32, 0u32);
+    // SAFETY: the first call only measures; the second fills `size` units of `buffer`.
+    unsafe {
+        if GetUserPreferredUILanguages(MUI_LANGUAGE_NAME, &mut count, ptr::null_mut(), &mut size)
+            == 0
+        {
+            return Vec::new();
+        }
+        let mut buffer = vec![0u16; size as usize];
+        if GetUserPreferredUILanguages(
+            MUI_LANGUAGE_NAME,
+            &mut count,
+            buffer.as_mut_ptr(),
+            &mut size,
+        ) == 0
+        {
+            return Vec::new();
+        }
+        languages(&buffer)
     }
 }
 
@@ -512,6 +742,22 @@ fn island(strip: PixelRect) -> HWND {
     }
 }
 
+/// Moves an island window over its monitor's new strip, topmost, without activating it.
+fn place(window: HWND, strip: PixelRect) {
+    // SAFETY: `window` is one of the island's windows.
+    unsafe {
+        SetWindowPos(
+            window,
+            HWND_TOPMOST,
+            strip.left,
+            strip.top,
+            strip.right - strip.left,
+            strip.bottom - strip.top,
+            SWP_NOACTIVATE,
+        )
+    };
+}
+
 /// Sets or clears `WS_EX_TRANSPARENT`: the window lets the mouse through, or takes it.
 fn click_through(window: HWND, through: bool) {
     let flag = WS_EX_TRANSPARENT as isize;
@@ -524,7 +770,8 @@ fn click_through(window: HWND, through: bool) {
 }
 
 /// The pointer everywhere, through Raw Input even while another app has the foreground (ADR
-/// 0025), and the foreground window, for the full-screen rule (ADR 0003).
+/// 0025), the foreground window, for the full-screen rule (ADR 0003), and the session's lock and
+/// unlock. The other system messages come to every top-level window unasked.
 fn listen(window: HWND) {
     let mouse = RAWINPUTDEVICE {
         // The generic desktop page's mouse (HID usage tables).
@@ -537,6 +784,10 @@ fn listen(window: HWND) {
     unsafe {
         if RegisterRawInputDevices(&mouse, 1, mem::size_of::<RAWINPUTDEVICE>() as u32) == 0 {
             fail("the pointer can't be followed");
+        }
+        if WTSRegisterSessionNotification(window, NOTIFY_FOR_THIS_SESSION) == 0 {
+            // not localized: stderr
+            eprintln!("notcho: screen lock and unlock won't be seen");
         }
         for event in [EVENT_SYSTEM_FOREGROUND, EVENT_OBJECT_LOCATIONCHANGE] {
             SetWinEventHook(
@@ -593,8 +844,35 @@ unsafe extern "system" fn procedure(
             // SAFETY: the system frees the input here.
             unsafe { DefWindowProcW(window, message, wparam, lparam) }
         }
-        // SAFETY: the arguments as the system passed them.
-        _ => unsafe { DefWindowProcW(window, message, wparam, lparam) },
+        WM_HOTKEY => {
+            with_app(|app| app.hotkey_pressed());
+            0
+        }
+        _ => {
+            let area = (message == WM_SETTINGCHANGE && lparam != 0)
+                // SAFETY: `WM_SETTINGCHANGE`'s `lParam`, when set, is a NUL-terminated name.
+                .then(|| unsafe { wide_str(lparam as *const u16) });
+            with_app(|app| {
+                let first = app.windows[0] == window;
+                if let Some(change) = change(message, wparam, area.as_deref(), first) {
+                    app.changed(change);
+                }
+            });
+            // SAFETY: the arguments as the system passed them.
+            unsafe { DefWindowProcW(window, message, wparam, lparam) }
+        }
+    }
+}
+
+/// A NUL-terminated UTF-16 string.
+///
+/// # Safety
+/// `p` points to one.
+unsafe fn wide_str(p: *const u16) -> String {
+    // SAFETY: the caller's.
+    unsafe {
+        let len = (0..).take_while(|&i| *p.add(i) != 0).count();
+        String::from_utf16_lossy(slice::from_raw_parts(p, len))
     }
 }
 
@@ -632,7 +910,7 @@ struct Surface {
     width: u32,
     height: u32,
     _target: IDCompositionTarget,
-    _visual: IDCompositionVisual2,
+    visual: IDCompositionVisual2,
 }
 
 impl Scene {
@@ -666,15 +944,44 @@ impl Scene {
     }
 
     fn surface(&self, monitor: &Monitor, window: HWND) -> windows::core::Result<Surface> {
+        // SAFETY: COM calls on this thread; `window` is alive until it is destroyed, after the
+        // surface is dropped.
+        unsafe {
+            let target = self.device.CreateTargetForHwnd(ComWindow(window), true)?;
+            let visual = self.device.CreateVisual()?;
+            target.SetRoot(&visual)?;
+            let (surface, width, height) = self.content(monitor, &visual)?;
+            Ok(Surface {
+                surface,
+                scale: monitor.display_info().scale(),
+                width,
+                height,
+                _target: target,
+                visual,
+            })
+        }
+    }
+
+    /// A new surface for a window whose monitor changed: its strip's size, at its scale.
+    fn resize(&self, s: &mut Surface, monitor: &Monitor) -> windows::core::Result<()> {
+        (s.surface, s.width, s.height) = self.content(monitor, &s.visual)?;
+        s.scale = monitor.display_info().scale();
+        Ok(())
+    }
+
+    /// A surface the size of `monitor`'s strip, shown by `visual`.
+    fn content(
+        &self,
+        monitor: &Monitor,
+        visual: &IDCompositionVisual2,
+    ) -> windows::core::Result<(IDCompositionSurface, u32, u32)> {
         let strip = monitor.strip();
         let (width, height) = (
             (strip.right - strip.left) as u32,
             (strip.bottom - strip.top) as u32,
         );
-        // SAFETY: COM calls on this thread; `window` is alive until the process ends.
+        // SAFETY: COM calls on this thread.
         unsafe {
-            let target = self.device.CreateTargetForHwnd(ComWindow(window), true)?;
-            let visual = self.device.CreateVisual()?;
             let surface = self.device.CreateSurface(
                 width,
                 height,
@@ -682,15 +989,7 @@ impl Scene {
                 DXGI_ALPHA_MODE_PREMULTIPLIED,
             )?;
             visual.SetContent(&surface)?;
-            target.SetRoot(&visual)?;
-            Ok(Surface {
-                surface,
-                scale: monitor.display_info().scale(),
-                width,
-                height,
-                _target: target,
-                _visual: visual,
-            })
+            Ok((surface, width, height))
         }
     }
 

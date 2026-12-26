@@ -169,3 +169,23 @@ impl FullScreenWatch {
         changes
     }
 }
+
+/// The displays last reported, so the host sends `displaysChanged` at launch and then only when
+/// what the core is told changes (spec §15.4, `NotchoHostKit`'s `SystemMonitor`).
+#[derive(Debug, Default)]
+pub struct DisplaysWatch {
+    reported: Option<Vec<DisplayInfo>>,
+}
+
+impl DisplaysWatch {
+    /// The displays to report, if they changed. None are never reported, as while the monitors
+    /// are off: the last ones stand.
+    pub fn changed(&mut self, monitors: &[Monitor]) -> Option<Vec<DisplayInfo>> {
+        let now: Vec<DisplayInfo> = monitors.iter().map(Monitor::display_info).collect();
+        if now.is_empty() || self.reported.as_ref() == Some(&now) {
+            return None;
+        }
+        self.reported = Some(now.clone());
+        Some(now)
+    }
+}

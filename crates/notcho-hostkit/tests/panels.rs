@@ -382,3 +382,69 @@ fn the_input_region_is_the_shape_it_moves_to() {
     panels.apply_state(&frame(3, "A", "hidden", wide(), NONE));
     assert!(panels.input_region(&id("A"), 1.0).is_empty(), "hidden");
 }
+
+/// The monitors change (Windows' `WM_DISPLAYCHANGE`, `WM_DPICHANGED`, a taskbar moved): a display
+/// that goes is forgotten with its notch, letting the pointer go; one that comes takes frames.
+#[test]
+fn a_display_that_goes_drops_its_notch_and_lets_the_pointer_go() {
+    let mut panels = Panels::new(monitors());
+    panels.apply_state(&frame(1, "A", "idle", island(), NONE));
+    let on_b = Rect::new(3024.0 + 780.0, 0.0, 360.0, 32.0);
+    panels.apply_state(&frame(1, "B", "idle", on_b, NONE));
+    let over_b = PixelPoint {
+        x: 3024 + 790,
+        y: 10,
+    };
+    assert_eq!(
+        kinds(&panels.moved(over_b)),
+        [
+            "B takes true",
+            "B Enter",
+            "B Move(Point { x: 790.0, y: 10.0 })"
+        ]
+    );
+    let only_a = vec![monitors().remove(0)];
+    assert_eq!(
+        kinds(&panels.set_monitors(only_a)),
+        ["B takes false", "B Exit"]
+    );
+    assert!(panels.layers(&id("B")).is_empty(), "B's notch is gone");
+    assert_eq!(drawn(&panels, "A"), [(shape(island()), 1.0)], "A keeps its");
+    assert!(
+        panels.moved(over_b).is_empty(),
+        "the pointer is on no display"
+    );
+    assert!(
+        panels
+            .apply_state(&frame(2, "B", "peek", on_b, NONE))
+            .is_empty()
+            && panels.layers(&id("B")).is_empty(),
+        "a frame for B is dropped while it is gone"
+    );
+}
+
+#[test]
+fn a_display_that_comes_takes_frames() {
+    let mut panels = Panels::new(vec![monitors().remove(0)]);
+    let on_b = Rect::new(3024.0 + 780.0, 0.0, 360.0, 32.0);
+    panels.apply_state(&frame(1, "B", "idle", on_b, NONE));
+    assert!(panels.set_monitors(monitors()).is_empty(), "nothing drawn");
+    panels.apply_state(&frame(2, "B", "idle", on_b, NONE));
+    assert_eq!(
+        drawn(&panels, "B"),
+        [(shape(Rect::new(780.0, 0.0, 360.0, 32.0)), 1.0)]
+    );
+    let over_b = PixelPoint {
+        x: 3024 + 790,
+        y: 10,
+    };
+    assert_eq!(
+        kinds(&panels.moved(over_b)),
+        [
+            "B takes true",
+            "B Enter",
+            "B Move(Point { x: 790.0, y: 10.0 })"
+        ],
+        "the pointer finds the new display"
+    );
+}

@@ -44,6 +44,25 @@ impl Panels {
         }
     }
 
+    /// The monitors connected now (spec §15.4): a display that went is forgotten with its notch,
+    /// letting the pointer go; one that came takes frames.
+    pub fn set_monitors(&mut self, monitors: Vec<Monitor>) -> Vec<MouseAction> {
+        self.mouse.set_monitors(monitors.clone());
+        let gone: Vec<DisplayId> = self
+            .islands
+            .keys()
+            .filter(|id| !monitors.iter().any(|m| m.id() == *id))
+            .cloned()
+            .collect();
+        self.monitors = monitors;
+        gone.iter()
+            .flat_map(|id| {
+                self.islands.remove(id);
+                self.mouse.shape_changed(id, None)
+            })
+            .collect()
+    }
+
     /// A state frame from the core: one older than its display's last, or for a display not
     /// connected, is dropped. Its shape is the one hit testing follows at once.
     pub fn apply_state(&mut self, frame: &StateFrame) -> Vec<MouseAction> {

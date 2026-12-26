@@ -66,14 +66,15 @@ The host links the core in process as an ordinary Rust dependency. It doesn't us
 The rest of a host's job ("How to add a host", step 3), with the API each uses:
 
 - **Keys and focus:** the window activates on a click inside the shape, and when the hotkey or a focused `TextField` asks (`SetForegroundWindow`). The process that gets `WM_HOTKEY` may take the foreground. Esc and the arrows go to the core as `Key` events. Collapsing gives focus back to the previous foreground window. _Risk: medium._ Foreground rules may refuse activation in other cases; prove it on hardware.
-- **Hotkey:** `RegisterHotKey`. A conflict is a registration that fails with `ERROR_HOTKEY_ALREADY_REGISTERED`. That catches more than macOS can, which only sees its own registrations and the system's shortcuts.
+- **Hotkey:** `RegisterHotKey` on the first island window, with `MOD_NOREPEAT`, whenever the settings report changes the `hotkey` setting (the crate's `Hotkey`: control, option, shift and command as `MOD_CONTROL`, `MOD_ALT`, `MOD_SHIFT` and `MOD_WIN`; a letter or digit as its own virtual key, F1–F20 as `VK_F1`…). A conflict is a registration that fails, shown as a warning notice: `ERROR_HOTKEY_ALREADY_REGISTERED` says Windows or another app has it. That catches more than macOS can, which only sees its own registrations and the system's shortcuts. `WM_HOTKEY` sends `hotkey` with the display the pointer is on.
 - **Full screen:** the window-bounds rule of ADR 0003, decided by `notcho-hostkit`'s `FullScreen`. The input is the foreground window and its monitor (`GetForegroundWindow`, `MonitorFromWindow`, `DwmGetWindowAttribute(DWMWA_EXTENDED_FRAME_BOUNDS)`), checked again on `EVENT_SYSTEM_FOREGROUND` and `EVENT_OBJECT_LOCATIONCHANGE` of that window. There is no polling.
 - **System events:**
   - sleep and wake: `WM_POWERBROADCAST` (`PBT_APMSUSPEND`, `PBT_APMRESUMEAUTOMATIC`);
   - lock and unlock: `WTSRegisterSessionNotification` (`WTS_SESSION_LOCK`, `WTS_SESSION_UNLOCK`);
   - clock: `WM_TIMECHANGE`;
-  - appearance: `SPI_GETCLIENTAREAANIMATION` for Reduce Motion, `SPI_GETHIGHCONTRAST` for Increase Contrast, `GetUserDefaultLocaleName` for the locale, and whether it is right-to-left from `GetLocaleInfoEx(LOCALE_IREADINGLAYOUT)`;
-  - all forwarded through `notcho-hostkit`'s `SystemMonitor`.
+  - displays: `WM_DISPLAYCHANGE`, `WM_DPICHANGED` and `WM_SETTINGCHANGE` (`SPI_SETWORKAREA`) read the monitors again; `notcho-hostkit`'s `DisplaysWatch` sends `displaysChanged` only when what the core is told changed (never with no monitor), and then the windows are placed again (one per monitor, the first kept) and `Panels::set_monitors` forgets a display that went;
+  - appearance: `SPI_GETCLIENTAREAANIMATION` off for Reduce Motion (so the core asks for `crossFade`), `SPI_GETHIGHCONTRAST` for Increase Contrast, `GetUserDefaultLocaleName` for the locale, `GetUserPreferredUILanguages` for the languages, and `AppsUseLightTheme` for light or dark. Right to left is the renderer's rule on the first preferred language, as on macOS, not `LOCALE_IREADINGLAYOUT`, so the core and the trees agree. It is read at launch and on `WM_SETTINGCHANGE` for those settings, `intl` and `ImmersiveColorSet`, and sent when it changed;
+  - every top-level window gets these broadcasts, so the crate's `change` decides what each message means and counts only the first island window's sleep, wake, lock, unlock and clock.
 - **Drawing the trees:** one Direct2D/DirectWrite renderer per component. Layout comes from `notcho-hostkit` (`StackPlan`, §10.6). Icons map to Segoe Fluent Icons through a Windows column in the generated icon map.
 - **`TextField`:**
   - a single-line editor on DirectWrite hit testing;

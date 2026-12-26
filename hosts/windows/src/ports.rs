@@ -14,7 +14,10 @@ use notcho_hostkit::prompts::{PermissionSheet, PromptRequest};
 use notcho_hostkit::urls::openable_url;
 use notcho_protocol::permission::{Replaces, Signer};
 use notcho_protocol::wire;
-use windows_sys::Win32::Foundation::{GlobalFree, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use notcho_windows::Hotkey;
+use windows_sys::Win32::Foundation::{
+    GetLastError, GlobalFree, HWND, LPARAM, LRESULT, RECT, WPARAM,
+};
 use windows_sys::Win32::Graphics::Gdi::{
     COLOR_BTNFACE, CreateFontIndirectW, DT_CALCRECT, DT_WORDBREAK, DeleteObject, DrawTextW, GetDC,
     HBRUSH, HFONT, ReleaseDC, SelectObject,
@@ -28,7 +31,9 @@ use windows_sys::Win32::System::Memory::{
 };
 use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
 use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, SystemParametersInfoForDpi};
-use windows_sys::Win32::UI::Input::KeyboardAndMouse::EnableWindow;
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    EnableWindow, RegisterHotKey, UnregisterHotKey,
+};
 use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_TIP, NIIF_ERROR, NIIF_INFO, NIIF_WARNING, NIM_ADD, NIM_DELETE,
     NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW, ShellExecuteW,
@@ -56,6 +61,8 @@ pub enum Call {
     Notice(NoticeText, Severity),
     /// A control of the permission prompt was pressed, or its window closed (`IDCANCEL`).
     PromptCommand(u16),
+    /// The `hotkey` setting, in each settings report; none when it is cleared.
+    Hotkey(Option<Hotkey>),
 }
 
 /// The host ports: each call goes to the UI thread through the first island window's queue.
@@ -152,7 +159,9 @@ impl Notifier for Ports {
 }
 
 impl SettingsObserver for Ports {
-    fn settings_changed(&self, _settings: String) {}
+    fn settings_changed(&self, settings: String) {
+        self.post(Call::Hotkey(Hotkey::from_settings(&settings)));
+    }
 }
 
 impl PluginsObserver for Ports {
@@ -253,6 +262,24 @@ pub fn open_url(url: &str) {
         // not localized: stderr
         eprintln!("notcho: a URL wasn't opened: {}", result as isize);
     }
+}
+
+/// Our one hotkey's id.
+const HOTKEY: i32 = 1;
+
+/// Replaces the global hotkey on `window`, whose queue gets its `WM_HOTKEY`, with `hotkey`, or
+/// with none. The old one goes first, so a conflict leaves none; `Err` holds `GetLastError`.
+pub fn set_hotkey(window: HWND, hotkey: Option<Hotkey>) -> Result<(), u32> {
+    // SAFETY: `window` is the first island window, alive until the process ends; unregistering
+    // a hotkey not registered only fails.
+    unsafe {
+        UnregisterHotKey(window, HOTKEY);
+        let Some(h) = hotkey else { return Ok(()) };
+        if RegisterHotKey(window, HOTKEY, h.modifiers, h.key) == 0 {
+            return Err(GetLastError());
+        }
+    }
+    Ok(())
 }
 
 /// The notification-area icon the notices show as toasts from: added with the first notice,

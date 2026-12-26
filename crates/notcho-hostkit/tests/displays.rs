@@ -2,7 +2,9 @@
 //! point, and the full-screen rule (ADR 0003). From `NotchoHostKit`'s `CoordinatesTests`,
 //! `DisplaysTests` and `FullScreenTests`, in the top-left physical space Windows and X11 report.
 
-use notcho_hostkit::displays::{FullScreenWatch, Monitor, Window, full_screen, monitor_at};
+use notcho_hostkit::displays::{
+    DisplaysWatch, FullScreenWatch, Monitor, Window, full_screen, monitor_at,
+};
 use notcho_hostkit::geometry::{PixelPoint, PixelRect, Point, Rect};
 use notcho_protocol::event::SystemEvent;
 use notcho_protocol::geometry::{DisplayId, DisplayInfo, Rect as WireRect};
@@ -352,4 +354,79 @@ fn the_window_strip_spans_the_top_of_the_monitor() {
         false,
     );
     assert_eq!(short.unwrap().strip(), rect(0, 0, 800, 300));
+}
+
+fn reported(watch: &mut DisplaysWatch, monitors: &[Monitor]) -> Option<Vec<String>> {
+    watch.changed(monitors).map(|displays| {
+        displays
+            .iter()
+            .map(|d| d.id().as_str().to_owned())
+            .collect()
+    })
+}
+
+/// `SystemMonitor`'s displays part (spec §15.4): `displaysChanged` at launch and then only when
+/// what the core is told changes, so each island window's copy of a broadcast sends it once.
+#[test]
+fn the_displays_are_reported_only_when_they_change() {
+    let mut watch = DisplaysWatch::default();
+    let both = [primary(), right()];
+    assert_eq!(
+        reported(&mut watch, &both),
+        Some(vec!["P".into(), "R".into()])
+    );
+    assert_eq!(reported(&mut watch, &both), None, "unchanged");
+    let taskbar_moved = Monitor::new(
+        id("R"),
+        rect(3840, -200, 5760, 880),
+        rect(3840, -200, 5760, 840),
+        1.0,
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        reported(&mut watch, &[primary(), taskbar_moved.clone()]),
+        Some(vec!["P".into(), "R".into()]),
+        "the taskbar left the top: no menu bar"
+    );
+    let bottom_taskbar_grew = Monitor::new(
+        id("R"),
+        rect(3840, -200, 5760, 880),
+        rect(3840, -200, 5760, 800),
+        1.0,
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        reported(&mut watch, &[primary(), bottom_taskbar_grew]),
+        None,
+        "a work area change below the top tells the core nothing new"
+    );
+    let rescaled = Monitor::new(
+        id("P"),
+        rect(0, 0, 3840, 2160),
+        rect(0, 0, 3840, 2112),
+        1.5,
+        true,
+    );
+    assert_eq!(
+        reported(&mut watch, &[rescaled.unwrap(), taskbar_moved]),
+        Some(vec!["P".into(), "R".into()]),
+        "a new scale"
+    );
+    assert_eq!(
+        reported(&mut watch, &[right()]),
+        Some(vec!["R".into()]),
+        "P went"
+    );
+}
+
+/// While the monitors are off (asleep, between modes) none may be reported: the last ones stand.
+#[test]
+fn no_monitors_report_nothing() {
+    let mut watch = DisplaysWatch::default();
+    assert_eq!(reported(&mut watch, &[]), None);
+    reported(&mut watch, &[primary()]);
+    assert_eq!(reported(&mut watch, &[]), None);
+    assert_eq!(reported(&mut watch, &[primary()]), None, "still the same");
 }
