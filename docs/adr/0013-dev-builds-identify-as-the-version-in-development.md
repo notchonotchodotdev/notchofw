@@ -28,3 +28,9 @@ Separately, a refusal is never silent: every host notice is written to the syste
 - A plugin made with `create-notcho-app` installs in an app built from the repository, the dev host and the 1.0 release alike.
 - A development build reports a version that hasn't shipped yet; that is the version the plugins it runs are written for.
 - Starting work on 2.0 means bumping `MARKETING_VERSION` (and the dev host's and test host's `HOST_VERSION`, which a test in `notcho-dev-host` and in `notcho-test-host` holds equal to it) to `2.0.0`, at which point `^1.0.0` plugins are refused, as they would be by the 2.0 release.
+
+## Amendment: the Windows and Linux apps too (NOT-524, T-2206d)
+
+The Windows and Linux apps, the core and the native `notcho` report the crates' version (`CARGO_PKG_VERSION`), and the workspace's was `0.0.0`, which only the release pipeline replaced (`stamp-release`). So a Windows or Linux app built from the repository refused every plugin (`needs notcho ^1.0.0; this is notcho 0.0.0`), and two such builds compared runtimes in the handoff (ADR 0030) as `0.0.0`. The workspace's version (`[workspace.package]` in `Cargo.toml`) is now the version in development too, `1.0.0` until 1.0 ships; a test in `notcho-dev-host` holds it equal to the dev host's `HOST_VERSION`, and so to `MARKETING_VERSION`. A release still stamps the released version over it, so the engines check of a release is unchanged.
+
+Treating an unstamped `0.0.0` as a development build that satisfies every `engines.notcho` was rejected for the reason above (a second path for the check), and because a build that reported `0.0.0` would still rank below every release in the handoff.

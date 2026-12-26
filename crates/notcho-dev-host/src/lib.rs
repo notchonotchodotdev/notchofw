@@ -732,4 +732,11 @@ mod tests {
             .collect();
         assert_eq!(versions, [HOST_VERSION]);
     }
+
+    /// ADR 0013: the Windows and Linux apps and the core report the workspace's version, so a
+    /// build from the repository is the version in development too, not an unstamped 0.0.0.
+    #[test]
+    fn the_workspace_version_is_the_host_version() {
+        assert_eq!(env!("CARGO_PKG_VERSION"), HOST_VERSION);
+    }
 }

@@ -160,7 +160,7 @@ bash hosts/macos/smoke.sh
 ```
 
 ```text
-notcho launched: host kit 0.0.0, core 0.0.0, protocol [1], bridge ABI 1
+notcho launched: host kit 0.0.0, core 1.0.0, protocol [1], bridge ABI 1
 the app launched and keeps running
 ```
 
