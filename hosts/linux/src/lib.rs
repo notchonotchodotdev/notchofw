@@ -2,7 +2,13 @@
 //! on every OS; the GTK shell in `shell.rs` only calls the system.
 
 pub mod appearance;
+pub mod fields;
+pub mod format;
 pub mod hotkeys;
+pub mod icons;
+pub mod keys;
+#[cfg(all(target_os = "linux", not(loom)))]
+pub mod render;
 pub mod system;
 
 use std::ffi::OsString;

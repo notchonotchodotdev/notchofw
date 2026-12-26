@@ -6,8 +6,10 @@
 pub mod accessibility;
 pub mod arrange;
 pub mod click_through;
+pub mod controls;
 pub mod date_text;
 pub mod displays;
+pub mod elements;
 pub mod geometry;
 pub mod images;
 pub mod keyboard;

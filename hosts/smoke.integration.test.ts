@@ -65,22 +65,46 @@ if (process.platform === "win32")
     });
   });
 
+/** Runs `run` with the display of a headless X server, which picks a free display and writes its number to fd 3. */
+async function withXvfb(run: (display: string) => Promise<void>) {
+  const xvfb = spawn("Xvfb", ["-displayfd", "3", "-nolisten", "tcp"], { stdio: ["ignore", "ignore", "inherit", "pipe"] });
+  const exited = once(xvfb, "exit");
+  try {
+    const started = await Promise.race([once(xvfb.stdio[3] as NodeJS.ReadableStream, "data"), exited.then(() => undefined)]);
+    if (started === undefined) throw new Error("Xvfb quit before it started");
+    const [number] = started as [Buffer];
+    await run(`:${number.toString().trim()}`);
+  } finally {
+    xvfb.kill();
+    await exited;
+  }
+}
+
 if (process.platform === "linux")
   describe("the Linux app", () => {
     it("launches on a headless X server with a temporary home, reaches the core and keeps running", async () => {
       build("notcho-linux");
-      // Xvfb picks a free display and writes its number to fd 3.
-      const xvfb = spawn("Xvfb", ["-displayfd", "3", "-nolisten", "tcp"], { stdio: ["ignore", "ignore", "inherit", "pipe"] });
-      const exited = once(xvfb, "exit");
-      try {
-        const started = await Promise.race([once(xvfb.stdio[3] as NodeJS.ReadableStream, "data"), exited.then(() => undefined)]);
-        if (started === undefined) throw new Error("Xvfb quit before it started");
-        const [number] = started as [Buffer];
-        const env = { XDG_DATA_HOME: undefined, WAYLAND_DISPLAY: undefined, DISPLAY: `:${number.toString().trim()}` };
+      await withXvfb(async (display) => {
+        const env = { XDG_DATA_HOME: undefined, WAYLAND_DISPLAY: undefined, DISPLAY: display };
         await withProfile((home) => keepsRunning([join(target, "debug", "notcho-linux")], { ...env, HOME: home }));
-      } finally {
-        xvfb.kill();
-        await exited;
-      }
+      });
+    });
+
+    // The render corpus as the Linux renderer draws it, against hosts/linux/snapshots (spec §17). Differing images go to
+    // $SNAPSHOT_ARTIFACTS, which CI uploads as `linux-snapshot-failures`; with no reference recorded yet, every image goes
+    // there and the test passes, saying so (hosts/linux/examples/corpus.rs).
+    it("draws the render corpus as recorded", async () => {
+      expect(
+        spawnSync("cargo", ["build", "--locked", "-p", "notcho-linux", "--example", "corpus"], { cwd: repo, stdio: "inherit" }).status,
+      ).toBe(0);
+      const artifacts = process.env.SNAPSHOT_ARTIFACTS ?? join(tmpdir(), "notcho-linux-snapshots");
+      await withXvfb(async (display) => {
+        const references = join(repo, "hosts", "linux", "snapshots");
+        // X11 and the cairo renderer: the same pixels on every runner, with no GPU.
+        const vars = { ...process.env, WAYLAND_DISPLAY: undefined, DISPLAY: display, GDK_BACKEND: "x11", GSK_RENDERER: "cairo" };
+        const env = Object.fromEntries(Object.entries(vars).filter((entry): entry is [string, string] => entry[1] !== undefined));
+        const run = spawnSync(join(target, "debug", "examples", "corpus"), [references, artifacts], { env, encoding: "utf8" });
+        expect(run.status, run.stderr).toBe(0);
+      });
     });
   });

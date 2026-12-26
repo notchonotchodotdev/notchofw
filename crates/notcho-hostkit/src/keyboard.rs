@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use notcho_protocol::event::HostEvent;
+use notcho_protocol::event::{HostEvent, Key, KeyEvent};
 use notcho_protocol::frame::{FrameGate, StateFrame};
 use notcho_protocol::geometry::DisplayId;
 use notcho_protocol::state::NotchState;
@@ -31,6 +31,8 @@ pub struct Keyboard {
 #[derive(Debug, Default)]
 struct KeyFocus {
     is_key: bool,
+    /// A text field has the keyboard: its keys are its own.
+    editing: bool,
     /// The system took the keyboard; focused frames the core sent before it heard are stale
     /// until one says unfocused or closed.
     yielded: bool,
@@ -60,7 +62,7 @@ impl Keyboard {
         if open || !focus.is_key {
             return Vec::new();
         }
-        focus.is_key = false;
+        (focus.is_key, focus.editing) = (false, false);
         vec![KeyAction::ResignKey(display)]
     }
 
@@ -69,8 +71,35 @@ impl Keyboard {
         let Some(focus) = self.focus.get_mut(display).filter(|f| f.is_key) else {
             return Vec::new();
         };
-        focus.is_key = false;
+        (focus.is_key, focus.editing) = (false, false);
         focus.yielded = true;
         vec![KeyAction::Send(HostEvent::Focus(false))]
+    }
+
+    /// A text field in `display`'s panel took the keyboard or let it go. Taking it in a panel
+    /// that isn't key makes it key, reported as focus (`NotchoHostKit`'s `KeyFocus.textField`).
+    pub fn text_field(&mut self, display: &DisplayId, focused: bool) -> Vec<KeyAction> {
+        let focus = self.focus.entry(display.clone()).or_default();
+        focus.editing = focused;
+        if !focused || focus.is_key {
+            return Vec::new();
+        }
+        focus.is_key = true;
+        vec![
+            KeyAction::BecomeKey(display.clone()),
+            KeyAction::Send(HostEvent::Focus(true)),
+        ]
+    }
+
+    /// A key `display`'s panel got: the event for the core, or `None` to leave it to the panel:
+    /// Tab, which moves focus, and while a text field edits, any key but Escape.
+    pub fn pressed(&self, display: &DisplayId, key: KeyEvent) -> Option<HostEvent> {
+        let focus = self.focus.get(display).filter(|f| f.is_key)?;
+        let core = match key.key {
+            Key::Escape => true,
+            Key::Tab => false,
+            _ => !focus.editing,
+        };
+        core.then_some(HostEvent::Key(key))
     }
 }

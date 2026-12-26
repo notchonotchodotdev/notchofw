@@ -2107,6 +2107,7 @@ dependencies = [
  "glib-unix",
  "gtk4",
  "gtk4-layer-shell",
+ "libc",
  "notcho-ffi",
  "notcho-hostkit",
  "notcho-protocol",

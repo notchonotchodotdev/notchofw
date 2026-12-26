@@ -634,3 +634,25 @@ fn stroke_inside(rect: Rect, radius: f64, width: f64, color: Rgba) -> Op {
         color,
     }
 }
+
+/// Where an image's `pixels` (its width and height) go in an `Op::Image`'s `rect`: `contain`
+/// scales them to fit inside, `cover` to fill it (the op's clip crops them), both centred, as CSS's
+/// `object-fit`. An image without pixels fills the rect.
+pub fn fitted(rect: Rect, pixels: (f64, f64), fit: ImageFit) -> Rect {
+    let (width, height) = pixels;
+    if width <= 0.0 || height <= 0.0 {
+        return rect;
+    }
+    let (x, y) = (rect.width / width, rect.height / height);
+    let scale = match fit {
+        ImageFit::Contain => x.min(y),
+        ImageFit::Cover => x.max(y),
+    };
+    let (w, h) = (width * scale, height * scale);
+    Rect::new(
+        rect.x + (rect.width - w) / 2.0,
+        rect.y + (rect.height - h) / 2.0,
+        w,
+        h,
+    )
+}

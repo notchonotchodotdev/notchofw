@@ -869,3 +869,24 @@ fn children_draw_after_their_parent_in_order() {
         .collect();
     assert_eq!(names, ["fill", "play", "stop"]);
 }
+
+#[test]
+fn contain_fits_the_pixels_inside_and_cover_fills_the_box_both_centred() {
+    use notcho_hostkit::paint::fitted;
+    let r = |x, y, w, h| Rect::new(x, y, w, h);
+    let image = r(0.0, 0.0, 100.0, 50.0);
+    assert_eq!(
+        fitted(image, (20.0, 20.0), ImageFit::Contain),
+        r(25.0, 0.0, 50.0, 50.0)
+    );
+    assert_eq!(
+        fitted(image, (20.0, 20.0), ImageFit::Cover),
+        r(0.0, -25.0, 100.0, 100.0)
+    );
+    assert_eq!(
+        fitted(image, (40.0, 10.0), ImageFit::Contain),
+        r(0.0, 12.5, 100.0, 25.0)
+    );
+    assert_eq!(fitted(image, (0.0, 10.0), ImageFit::Cover), image);
+    assert_eq!(fitted(image, (10.0, 0.0), ImageFit::Cover), image);
+}

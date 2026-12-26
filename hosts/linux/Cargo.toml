@@ -8,6 +8,8 @@ publish.workspace = true
 [dependencies]
 notcho-hostkit = { path = "../../crates/notcho-hostkit" }
 notcho-protocol = { path = "../../crates/notcho-protocol" }
+# The bundled icons' SVG elements (`icons`).
+serde_json = "=1.0.157"
 
 # The app (ADR 0026): its GTK shell builds only on Linux, against GTK 4.14+ and gtk4-layer-shell
 # (`docs/developing.md` has the packages), and not under `--cfg loom` (the core's loom models),
@@ -17,10 +19,11 @@ gtk = { package = "gtk4", version = "=0.11.5", features = ["v4_14"] }
 gdk4-x11 = "=0.11.5"
 glib-unix = "=0.22.8"
 gtk4-layer-shell = "=0.9.0"
+# nl_langinfo, for the locale's number marks and clock (`format`); already in the tree.
+libc = "=0.2.192"
 notcho-ffi = { path = "../../crates/notcho-ffi" }
 # timerfd, for the clock being set (ADR 0026); already in the tree through x11rb.
 rustix = { version = "=1.1.7", features = ["time"] }
-serde_json = "=1.0.157"
 wayland-client = "=0.31.15"
 x11rb = "=0.14.0"
 

@@ -19,6 +19,8 @@ pub struct Trees {
 #[derive(Default)]
 struct Rendered {
     revision: u64,
+    /// How many runs (loads) of the plugin came after its first.
+    run: u32,
     slots: BTreeMap<Slot, RenderNode>,
 }
 
@@ -27,6 +29,9 @@ struct Rendered {
 pub struct Shown<'a> {
     pub plugin: &'a str,
     pub revision: u64,
+    /// The plugin's run that drew it: a new run draws the slot afresh, its controls' state
+    /// dropped (`NotchoHostKit`'s `SlotOwner`).
+    pub run: u32,
     pub tree: &'a RenderNode,
 }
 
@@ -60,7 +65,13 @@ impl Trees {
         if !self.gate.accept_render(&frame) {
             return Ok(None);
         }
+        let known = self.plugins.contains_key(&plugin);
         let rendered = self.plugins.entry(plugin.clone()).or_default();
+        // A revision not above the last starts a new run (spec §10.1): the old run's trees go.
+        if known && frame.revision <= rendered.revision {
+            rendered.slots.clear();
+            rendered.run += 1;
+        }
         rendered.revision = frame.revision;
         for (slot, root) in frame.slots {
             match root {
@@ -88,6 +99,7 @@ impl Trees {
             Some(Shown {
                 plugin,
                 revision: rendered.revision,
+                run: rendered.run,
                 tree: rendered.slots.get(&slot)?,
             })
         };

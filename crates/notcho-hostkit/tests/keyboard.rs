@@ -4,7 +4,7 @@
 //! which is how a Wayland host sees a click outside every surface (ADR 0026).
 
 use notcho_hostkit::keyboard::{KeyAction, Keyboard};
-use notcho_protocol::event::HostEvent;
+use notcho_protocol::event::{HostEvent, Key, KeyEvent, Modifiers};
 use notcho_protocol::frame::StateFrame;
 use notcho_protocol::geometry::DisplayId;
 
@@ -121,4 +121,80 @@ fn focus_is_the_protocol_s() {
         k.resigned(&id("A")),
         [KeyAction::Send(HostEvent::Focus(false))]
     );
+}
+
+fn key(key: Key) -> KeyEvent {
+    KeyEvent {
+        key,
+        modifiers: Modifiers::default(),
+    }
+}
+
+/// Keys of the key panel go to the core (spec §19): Escape collapses, Return and the arrows act;
+/// Tab stays in the panel to move focus.
+#[test]
+fn keys_of_the_key_panel_go_to_the_core_but_tab() {
+    let mut keyboard = Keyboard::default();
+    assert_eq!(
+        keyboard.pressed(&id("D"), key(Key::Escape)),
+        None,
+        "no panel is key"
+    );
+    keyboard.state(&state(1, "D", "expanded", true));
+    for k in [Key::Escape, Key::Return, Key::Left, Key::Right] {
+        assert_eq!(
+            keyboard.pressed(&id("D"), key(k)),
+            Some(HostEvent::Key(key(k)))
+        );
+    }
+    assert_eq!(keyboard.pressed(&id("D"), key(Key::Tab)), None);
+    assert_eq!(keyboard.pressed(&id("E"), key(Key::Escape)), None);
+}
+
+/// While a text field edits, its keys are its own, Escape aside.
+#[test]
+fn a_text_field_keeps_its_keys_but_escape() {
+    let mut keyboard = Keyboard::default();
+    keyboard.state(&state(1, "D", "expanded", true));
+    assert!(
+        keyboard.text_field(&id("D"), true).is_empty(),
+        "already key"
+    );
+    assert_eq!(keyboard.pressed(&id("D"), key(Key::Return)), None);
+    assert_eq!(keyboard.pressed(&id("D"), key(Key::Left)), None);
+    assert_eq!(
+        keyboard.pressed(&id("D"), key(Key::Escape)),
+        Some(HostEvent::Key(key(Key::Escape)))
+    );
+    assert!(keyboard.text_field(&id("D"), false).is_empty());
+    assert!(keyboard.pressed(&id("D"), key(Key::Return)).is_some());
+}
+
+/// A click into a text field of an unfocused panel takes the keyboard, reported as focus.
+#[test]
+fn a_text_field_taking_focus_makes_the_panel_key() {
+    let mut keyboard = Keyboard::default();
+    keyboard.state(&state(1, "D", "expanded", false));
+    assert_eq!(
+        log(keyboard.text_field(&id("D"), true)),
+        ["D key", r#"{"type":"focus","value":true}"#]
+    );
+    assert_eq!(
+        keyboard.pressed(&id("D"), key(Key::Return)),
+        None,
+        "editing"
+    );
+    // Collapsing gives the keyboard back and ends the editing.
+    assert_eq!(
+        log(keyboard.state(&state(2, "D", "collapsing", false))),
+        ["D resigns"]
+    );
+    keyboard.state(&state(3, "D", "expanded", true));
+    assert!(keyboard.pressed(&id("D"), key(Key::Return)).is_some());
+    // So does the system taking the keyboard.
+    keyboard.text_field(&id("D"), true);
+    keyboard.resigned(&id("D"));
+    keyboard.state(&state(4, "D", "collapsing", false));
+    keyboard.state(&state(5, "D", "expanded", true));
+    assert!(keyboard.pressed(&id("D"), key(Key::Return)).is_some());
 }

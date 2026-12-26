@@ -152,3 +152,41 @@ fn a_notch_shows_the_compact_owners_compact_slots_and_the_pages_expanded_slot() 
     });
     assert!(unknown.compact_leading.is_none() && unknown.expanded.is_none());
 }
+
+#[test]
+fn a_revision_not_above_the_last_starts_a_new_run_without_the_old_trees() {
+    let mut trees = Trees::default();
+    let both = format!(r#""expanded":{},"compactLeading":{}"#, text("a"), text("b"));
+    // A first revision of 0 is a run's start, not a new run.
+    trees.apply(&frame(1, "q", 0, &both)).unwrap();
+    let q = VisiblePlugins {
+        compact: None,
+        page: Some("q".into()),
+        pages: Vec::new(),
+    };
+    assert_eq!(trees.content(&q).expanded.unwrap().run, 0);
+    trees.apply(&frame(1, "p", 5, &both)).unwrap();
+    let visible = VisiblePlugins {
+        compact: Some("p".into()),
+        page: Some("p".into()),
+        pages: Vec::new(),
+    };
+    assert_eq!(trees.content(&visible).expanded.unwrap().run, 0);
+    trees.apply(&frame(2, "p", 6, "")).unwrap();
+    assert_eq!(
+        trees.content(&visible).expanded.unwrap().run,
+        0,
+        "a later revision"
+    );
+    trees
+        .apply(&frame(3, "p", 6, &format!(r#""expanded":{}"#, text("c"))))
+        .unwrap();
+    let content = trees.content(&visible);
+    assert!(
+        content.compact_leading.is_none(),
+        "the old run's trees went"
+    );
+    let expanded = content.expanded.unwrap();
+    assert_eq!((expanded.run, expanded.revision), (1, 6));
+    assert_eq!(value(Some(expanded.tree)), Some("c".into()));
+}

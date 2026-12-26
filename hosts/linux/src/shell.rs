@@ -10,13 +10,18 @@
 //! `Keyboard` when a panel takes the keyboard, and `SettingsApplier` what the settings change. The
 //! ports' calls arrive here on GTK's main thread and go to `ports`, the system's events come from
 //! `events`; the crate's library decides the hotkey's grabs and display, the appearance, the lock
-//! and sleep events. NOT-445 does the render frames.
+//! and sleep events, a panel's keys and the locale's words. The render frames fold into
+//! notcho-hostkit's `Trees`, and the library's renderer (`render`) draws the trees each notch shows
+//! over it, the plugins' images kept in an `ImageStore`.
 
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
+use std::ffi::CStr;
 use std::os::fd::AsRawFd;
 use std::process;
 use std::rc::Rc;
 use std::sync::Arc;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{env, iter};
 
 use gdk4_x11::{X11Display, X11Surface};
@@ -27,27 +32,35 @@ use notcho_ffi::{
     Clipboard, Core, CoreConfig, LogLevel, LogPort, Notice, Notifier, PermissionPrompt,
     PermissionPrompter, PluginsObserver, Presenter, SettingsObserver, Severity, UrlOpener,
 };
+use notcho_hostkit::arrange::Size;
 use notcho_hostkit::click_through::Pointer;
 use notcho_hostkit::displays::{FullScreenWatch, Monitor, STRIP_HEIGHT, Window, monitor_at};
 use notcho_hostkit::geometry::{PixelPoint, PixelRect, Point, Rect};
+use notcho_hostkit::images::{ImageStore, premultiplied_bgra};
 use notcho_hostkit::keyboard::{KeyAction, Keyboard};
 use notcho_hostkit::mouse::MouseAction;
 use notcho_hostkit::notices::NoticeText;
 use notcho_hostkit::panels::{Layer, Panels};
 use notcho_hostkit::prompts::{PermissionPrompts, PromptAction, PromptRequest};
+use notcho_hostkit::render::right_to_left;
 use notcho_hostkit::settings::{HostSettings, Hotkey, SettingChange, SettingsApplier};
 use notcho_hostkit::shape::Segment;
+use notcho_hostkit::trees::Trees;
 use notcho_hostkit::urls::openable_url;
 use notcho_linux::appearance::{PortalAppearance, appearance, languages};
+use notcho_linux::format::{Formatter, twelve_hour};
 use notcho_linux::hotkeys::{
     HotkeyConflict, HotkeyRoute, hotkey_display, hotkey_route, keycode, keysym, portal_trigger,
     x11_grabs,
 };
+use notcho_linux::keys::key_event;
+use notcho_linux::render::{self, Context, Image, IslandView, RenderEvent};
 use notcho_linux::system::{ScreenLock, session_lookup, sleep};
-use notcho_protocol::event::{HostEvent, RequestId, SystemEvent};
-use notcho_protocol::frame::StateFrame;
+use notcho_protocol::event::{HostEvent, Modifiers, RequestId, SystemEvent};
+use notcho_protocol::frame::{StateFrame, VisiblePlugins};
 use notcho_protocol::geometry::{DisplayId, DisplayInfo};
 use notcho_protocol::permission::{Replaces, Signer};
+use notcho_protocol::tree::Slot;
 use notcho_protocol::wire;
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::{Connection as Wayland, Dispatch, QueueHandle};
@@ -134,6 +147,13 @@ pub fn run() {
         session: bus(gio::BusType::Session),
         system: bus(gio::BusType::System),
         subscriptions: Subscriptions::default(),
+        trees: Trees::default(),
+        images: ImageStore::default(),
+        shown: HashMap::new(),
+        formatter: formatter(),
+        // Read once from the environment: a change of language needs a restart.
+        right_to_left: right_to_left(languages(variable).first().map(String::as_str)),
+        ticks: HashMap::new(),
     };
     app.show(monitors);
     if let Some(x11) = app.x11.clone() {
@@ -285,9 +305,46 @@ fn monitors(display: &gdk::Display) -> Vec<(gdk::Monitor, Monitor)> {
         .collect()
 }
 
+/// The locale's number marks and clock (`nl_langinfo`, after GTK set the locale from the
+/// environment), and GLib's `strftime` in the local time zone, read again at each draw.
+fn formatter() -> Formatter {
+    // SAFETY: nl_langinfo returns a NUL-terminated string the C library owns, valid until the
+    // next call on this thread; it is copied at once.
+    let info = |item| {
+        unsafe { CStr::from_ptr(libc::nl_langinfo(item)) }
+            .to_string_lossy()
+            .into_owned()
+    };
+    Formatter {
+        decimal: info(libc::RADIXCHAR),
+        group: info(libc::THOUSEP),
+        twelve_hour: twelve_hour(&info(libc::T_FMT)),
+        strftime: Box::new(|at, pattern| {
+            glib::DateTime::from_unix_local(at.floor() as i64)
+                .and_then(|time| time.format(pattern))
+                .map(|text| text.to_string())
+                .unwrap_or_default()
+        }),
+    }
+}
+
+/// The wall clock, in epoch seconds.
+fn now() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0.0, |d| d.as_secs_f64())
+}
+
+/// The notch is always dark (spec §10.5): its controls take GTK's dark style.
 fn css(display: &gdk::Display) {
+    if let Some(settings) = gtk::Settings::default() {
+        settings.set_gtk_application_prefer_dark_theme(true);
+    }
     let css = gtk::CssProvider::new();
-    css.load_from_string("window { background: transparent; }");
+    css.load_from_string(&format!(
+        "window {{ background: transparent; }}\n{}",
+        render::CSS
+    ));
     gtk::style_context_add_provider_for_display(
         display,
         &css,
@@ -295,10 +352,11 @@ fn css(display: &gdk::Display) {
     );
 }
 
-/// One monitor's window and what it draws in.
+/// One monitor's window and what it draws in: the notch in `area`, and over it the trees it shows.
 struct Island {
     window: gtk::Window,
     area: gtk::DrawingArea,
+    view: IslandView,
 }
 
 impl Island {
@@ -399,9 +457,24 @@ fn island(gdk: &gdk::Monitor, monitor: &Monitor, x11: Option<Rc<X11>>, hides: bo
             draw(cr, &layers);
         }
     });
-    window.set_child(Some(&area));
+    let events: render::Events = {
+        let display = monitor.id().clone();
+        Rc::new(move |event| {
+            // Later on the main loop: a control's signal can come while the app draws it.
+            let display = display.clone();
+            glib::idle_add_local_once(move || {
+                with_app(|app| app.render_event(&display, event));
+            });
+        })
+    };
+    let view = IslandView::new(events);
+    let overlay = gtk::Overlay::new();
+    overlay.set_child(Some(&area));
+    overlay.add_overlay(&view.fixed);
+    window.set_child(Some(&overlay));
     pointer(&window, monitor.id());
-    let island = Island { window, area };
+    keys(&window, monitor.id());
+    let island = Island { window, area, view };
     island.hide_in_full_screen(hides);
     island.window.present();
     island
@@ -416,7 +489,9 @@ fn pointer(window: &gtk::Window, display: &DisplayId) {
             location: Point::new(x, y),
         }
     };
+    // In the capture phase, so the core hears what the slots' controls take too.
     let motion = gtk::EventControllerMotion::new();
+    motion.set_propagation_phase(gtk::PropagationPhase::Capture);
     let (enter, moved) = (at.clone(), at.clone());
     motion.connect_enter(move |_, x, y| {
         with_app(|app| {
@@ -433,10 +508,56 @@ fn pointer(window: &gtk::Window, display: &DisplayId) {
     });
     window.add_controller(motion);
     let click = gtk::GestureClick::new();
+    click.set_propagation_phase(gtk::PropagationPhase::Capture);
     click.connect_pressed(move |_, _, x, y| {
         with_app(|app| app.pointer(|p| p.pressed_on(at(x, y))));
     });
     window.add_controller(click);
+}
+
+/// The panel's keys: Tab and Shift-Tab move between the expanded slot's controls in tree order
+/// (before GTK's own focus moves), and Escape, Return and the arrows a control doesn't take go to
+/// the core while the panel holds the keyboard.
+fn keys(window: &gtk::Window, display: &DisplayId) {
+    let tabs = gtk::EventControllerKey::new();
+    tabs.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let id = display.clone();
+    tabs.connect_key_pressed(move |_, key, _, state| {
+        let backward =
+            key == gdk::Key::ISO_Left_Tab || state.contains(gdk::ModifierType::SHIFT_MASK);
+        let tab = matches!(
+            key,
+            gdk::Key::Tab | gdk::Key::ISO_Left_Tab | gdk::Key::KP_Tab
+        );
+        let moved = tab && with_app(|app| app.tab(&id, backward)).unwrap_or(false);
+        if moved {
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    window.add_controller(tabs);
+    let keys = gtk::EventControllerKey::new();
+    let id = display.clone();
+    keys.connect_key_pressed(move |_, key, _, state| {
+        let modifiers = Modifiers {
+            control: state.contains(gdk::ModifierType::CONTROL_MASK),
+            option: state.contains(gdk::ModifierType::ALT_MASK),
+            shift: state.contains(gdk::ModifierType::SHIFT_MASK),
+            command: state.contains(gdk::ModifierType::SUPER_MASK),
+        };
+        let sent = key
+            .name()
+            .and_then(|name| key_event(&name, modifiers))
+            .and_then(|event| with_app(|app| app.key(&id, event)))
+            .unwrap_or(false);
+        if sent {
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    window.add_controller(keys);
 }
 
 /// Fills and strokes each layer's shape, back to front, in points: GTK scales to the output.
@@ -499,6 +620,14 @@ struct App {
     session: Option<gio::DBusConnection>,
     system: Option<gio::DBusConnection>,
     subscriptions: Subscriptions,
+    trees: Trees,
+    images: ImageStore<Image>,
+    /// What each display's notch shows, and since when: its animations count from then.
+    shown: HashMap<DisplayId, (VisiblePlugins, Instant)>,
+    formatter: Formatter,
+    right_to_left: bool,
+    /// Each display's next `DateText` tick.
+    ticks: HashMap<DisplayId, glib::SourceId>,
 }
 
 impl App {
@@ -522,6 +651,156 @@ impl App {
             self.input_region(i);
         }
         self.animate();
+        self.draw_all();
+    }
+
+    /// A render frame: its plugin's trees replace the last, and the images they show are now the
+    /// most recently used.
+    fn render(&mut self, json: &str) {
+        match self.trees.apply(json) {
+            Ok(Some(plugin)) => {
+                for slot in Slot::ALL {
+                    if let Some(tree) = self.trees.tree(&plugin, slot) {
+                        self.images.shown(&plugin, &tree.image_sources());
+                    }
+                }
+                self.draw_all();
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("notcho: a render frame didn't parse: {e}"),
+        }
+    }
+
+    /// The decoded pixels of `plugin`'s image `src`, kept for its `Image` nodes.
+    fn image(&mut self, plugin: &str, src: &str, width: u32, height: u32, rgba: &[u8]) {
+        let Some(bgra) = premultiplied_bgra(width, height, rgba) else {
+            return eprintln!("notcho: an image's pixels don't match its size");
+        };
+        let bytes = bgra.len();
+        let texture = gdk::MemoryTexture::new(
+            width as i32,
+            height as i32,
+            gdk::MemoryFormat::B8g8r8a8Premultiplied,
+            &glib::Bytes::from_owned(bgra),
+            width as usize * 4,
+        );
+        let image = Image {
+            texture: texture.upcast(),
+            size: Size::new(f64::from(width), f64::from(height)),
+        };
+        self.images.put(plugin, src, image, bytes);
+        self.draw_all();
+    }
+
+    fn forget_images(&mut self, plugin: &str) {
+        self.images.forget(plugin);
+        self.draw_all();
+    }
+
+    /// Draws every display's trees, stepping on the frame clock while any of them moves; true
+    /// while one does.
+    fn draw_all(&mut self) -> bool {
+        let mut moving = false;
+        for i in 0..self.islands.len() {
+            moving |= self.draw_slots(i);
+        }
+        if moving {
+            self.animate();
+        }
+        moving
+    }
+
+    /// Draws what the `i`th display's notch shows where the notch is now, and again at its next
+    /// `DateText` tick; true while something in it moves.
+    fn draw_slots(&mut self, i: usize) -> bool {
+        let id = self.monitors[i].id().clone();
+        let visible = self.panels.visible(&id);
+        let since = match self.shown.get(&id) {
+            Some((shown, since)) if *shown == visible => *since,
+            _ => {
+                let now = Instant::now();
+                self.shown.insert(id.clone(), (visible.clone(), now));
+                now
+            }
+        };
+        let look = self.panels.layers(&id).last().map(|l| l.look.clone());
+        let reduce_motion = !gtk::Settings::default().is_none_or(|s| s.is_gtk_enable_animations());
+        let context = Context {
+            images: &self.images,
+            formatter: &self.formatter,
+            now: now(),
+            elapsed: since.elapsed().as_secs_f64(),
+            reduce_motion,
+            right_to_left: self.right_to_left,
+        };
+        let island = &mut self.islands[i];
+        let size = (
+            f64::from(island.window.width()),
+            f64::from(island.window.height()),
+        );
+        let content = self.trees.content(&visible);
+        let slots = look
+            .as_ref()
+            .map(|look| render::slot_trees(look, &content, self.right_to_left))
+            .unwrap_or_default();
+        let shape = look.as_ref().map(|look| look.shape.frame());
+        let drawn = island.view.show(&slots, shape, size, &context);
+        if let Some(tick) = self.ticks.remove(&id) {
+            tick.remove();
+        }
+        if let Some(seconds) = drawn.tick {
+            let display = id.clone();
+            let source =
+                glib::timeout_add_local_once(Duration::from_secs_f64(seconds), move || {
+                    with_app(|app| {
+                        app.ticks.remove(&display);
+                        if let Some(i) = app.monitors.iter().position(|m| *m.id() == display) {
+                            app.draw_slots(i);
+                        }
+                    });
+                });
+            self.ticks.insert(id, source);
+        }
+        drawn.moving
+    }
+
+    fn render_event(&mut self, display: &DisplayId, event: RenderEvent) {
+        match event {
+            RenderEvent::Send(event) => self.send(&event),
+            RenderEvent::TextField(focused) => {
+                let actions = self.keyboard.text_field(display, focused);
+                self.keys(actions);
+            }
+        }
+    }
+
+    /// Tab in `display`'s panel: focus moves to the expanded slot's next control in tree order.
+    fn tab(&mut self, display: &DisplayId, backward: bool) -> bool {
+        let Some(i) = self.monitors.iter().position(|m| m.id() == display) else {
+            return false;
+        };
+        let visible = self.panels.visible(display);
+        let Some(shown) = self.trees.content(&visible).expanded else {
+            return false;
+        };
+        let tree = shown.tree;
+        let view = &self.islands[i].view;
+        let Some(next) = tree.next_focus(view.focused().as_deref(), backward) else {
+            return false;
+        };
+        view.focus(&next);
+        true
+    }
+
+    /// A key the panel's controls left: to the core while the panel holds the keyboard.
+    fn key(&mut self, display: &DisplayId, event: notcho_protocol::event::KeyEvent) -> bool {
+        match self.keyboard.pressed(display, event) {
+            Some(event) => {
+                self.send(&event);
+                true
+            }
+            None => false,
+        }
     }
 
     /// A window per monitor, made again for a new layout, and the displays reported when they
@@ -543,6 +822,7 @@ impl App {
         // The old windows' tick callback went with them.
         self.ticking = false;
         self.animate();
+        self.draw_all();
         let reported: Vec<DisplayInfo> = self.monitors.iter().map(Monitor::display_info).collect();
         if reported != self.reported {
             self.send(&HostEvent::DisplaysChanged(reported.clone()));
@@ -776,10 +1056,12 @@ impl App {
 
     fn tick(&mut self, time: i64) -> glib::ControlFlow {
         let dt = self.last.map_or(0.0, |last| (time - last) as f64 / 1e6);
-        let moving = self.panels.step(dt);
+        let mut moving = self.panels.step(dt);
         for island in &self.islands {
             island.area.queue_draw();
         }
+        // The trees follow the shape as it moves and grows, and their animations step.
+        moving |= self.draw_all();
         self.last = Some(time);
         self.ticking = moving;
         if moving {
@@ -1094,10 +1376,15 @@ impl Presenter for Ports {
     fn apply_state(&self, frame: String) {
         on_main(move |app| app.state(&frame));
     }
-    // shortcut: the trees and images are dropped until the renderer (NOT-445) draws them.
-    fn render(&self, _frame: String) {}
-    fn image(&self, _plugin: String, _src: String, _width: u32, _height: u32, _rgba: Vec<u8>) {}
-    fn forget_images(&self, _plugin: String) {}
+    fn render(&self, frame: String) {
+        on_main(move |app| app.render(&frame));
+    }
+    fn image(&self, plugin: String, src: String, width: u32, height: u32, rgba: Vec<u8>) {
+        on_main(move |app| app.image(&plugin, &src, width, height, &rgba));
+    }
+    fn forget_images(&self, plugin: String) {
+        on_main(move |app| app.forget_images(&plugin));
+    }
 }
 
 impl Clipboard for Ports {

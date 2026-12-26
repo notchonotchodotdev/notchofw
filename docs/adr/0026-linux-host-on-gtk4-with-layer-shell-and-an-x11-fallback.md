@@ -144,3 +144,13 @@ One addition for Linux: **rasterizing the shape into pixel-row spans at a scale*
   - the link order: checked against the docs (NOT-443, 2026-12-26), it still needs `ldd` on a release binary. gtk4-layer-shell shims some libwayland-client entry points, so the dynamic linker must load it first ([linking.md](https://github.com/wmww/gtk4-layer-shell/blob/main/linking.md), the crate's README). The app links no libwayland-client of its own: the registry probe's `wayland-client` crate is the pure-Rust backend (no `system` feature), and libwayland-client comes in only as GTK's dependency, after `-lgtk4-layer-shell`;
   - GlobalShortcuts on GNOME.
 - Packaging (Flatpak needs both the Wayland and X11 sockets for the two paths) is left to the release work for 1.2.
+
+## Amendment: the native renderer (NOT-445, T-2205)
+
+The Linux host draws the trees as the Windows host does (ADR 0025), from notcho-hostkit's shared steps: `arrange` lays a slot out as the Mac's `NodeView` does, its text measured in Pango, and `paint` lists what to draw. A `gtk::Snapshot` carries the list out into one picture over the notch, with Pango for the text and GSK paths for shapes, so no cairo text binding is needed. Each control is also a native GTK widget where `arrange` put it, so input, focus, IME and AT-SPI stay GTK's. Those widgets are invisible, since the painting draws the controls, except a text field's entry. The entry draws its own text, caret and IME preedit over the painted field, and the painting's text there is left out. While the user interacts, the painting draws the value the control holds (`ControlInput`). The parts a screen reader reads that aren't controls become invisible elements with roles (`elements`). A new run of a plugin starts its controls afresh (`Trees`' `run`).
+
+Icons are Lucide's outlines, the version the simulator uses, bundled in `hosts/linux` and parsed from their SVG elements. That avoids librsvg and an icon theme the desktop may lack. Lucide's ISC licence is already in `THIRD_PARTY_NOTICES` through the simulator.
+
+Corpus snapshots run on CI's Linux runner under Xvfb with GSK's cairo renderer, which needs no GPU. References can only be drawn on Linux. Until `hosts/linux/snapshots/` holds a PNG, the test writes every image to the `linux-snapshot-failures` artifact and passes with a message; reviewed images copied there become the set. From then on, a missing or differing image fails, with 99.5 % of pixels required within 24 of 255 per channel.
+
+Still to come: a pressable's hover and press highlight; the controls' focus ring, which the invisible widgets don't show; alert announcements; relative times in the locale's words; following a change of locale, which needs a restart.

@@ -120,6 +120,18 @@ jobs:
       - name: Verify the gates themselves
         if: inputs.code
         run: bun run verify-gates
+        env:
+          # The Linux renderer's corpus snapshots write each differing image here, and every image while
+          # hosts/linux/snapshots has none (hosts/linux/examples/corpus.rs).
+          SNAPSHOT_ARTIFACTS: ${{ runner.temp }}/linux-snapshots
+
+      - name: Upload the Linux corpus snapshots that differ or have no reference
+        if: ${{ !cancelled() && inputs.code && runner.os == 'Linux' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: linux-snapshot-failures
+          path: ${{ runner.temp }}/linux-snapshots
+          if-no-files-found: ignore
 
       # XcodeGen writes the Xcode project from hosts/macos/project.yml; pinned by checksum.
       - name: Install XcodeGen
