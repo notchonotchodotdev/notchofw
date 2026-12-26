@@ -16,9 +16,9 @@ export function createNodePorts(version: string): Ports {
       }
     },
     mkdir: (dir) => void mkdirSync(dir, { recursive: true }),
-    writeText(path, text) {
+    writeFile(path, data) {
       mkdirSync(dirname(path), { recursive: true });
-      writeFileSync(path, text);
+      writeFileSync(path, data);
     },
     out: (line) => void process.stdout.write(`${line}\n`),
     err: (line) => void process.stderr.write(`${line}\n`),

@@ -7,8 +7,8 @@ export interface Ports {
   entries(dir: string): string[] | undefined;
   /** Makes a folder and any missing parents. */
   mkdir(dir: string): void;
-  /** Writes a file, making its folder first. */
-  writeText(path: string, text: string): void;
+  /** Writes a file, text or bytes, making its folder first. */
+  writeFile(path: string, data: string | Uint8Array): void;
   out(line: string): void;
   err(line: string): void;
 }

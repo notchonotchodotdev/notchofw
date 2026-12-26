@@ -1,5 +1,6 @@
 import { basename, join, relative, resolve, sep } from "node:path";
 import { WINDOWS_DEVICE_NAMES } from "./generated/protocol.ts";
+import { placeholderIcon } from "./icon.ts";
 import type { Ports } from "./ports.ts";
 import { TEMPLATES, type TemplateName } from "./templates.ts";
 
@@ -7,7 +8,7 @@ const TITLE = "create-notcho-app";
 /** Exit codes, as the notcho command's: 0 success, 1 failed, 2 a wrong command line. */
 export const EXIT = { ok: 0, failure: 1, usage: 2 } as const;
 const NAMES = Object.keys(TEMPLATES) as TemplateName[];
-const USAGE = `Usage: ${TITLE} <name> [--template ${NAMES.join("|")}] [--local <repo>]`;
+const USAGE = `Usage: ${TITLE} <name> [--template ${NAMES.join("|")}] [--standalone] [--local <repo>]`;
 /** A name that is a valid npm package name and, after `com.example.`, a manifest id segment (§12.2) of 40 characters at most (the manifest's `name` limit). */
 const NAME = /^(?=.{1,40}$)[a-z0-9]+(?:-[a-z0-9]+)*$/;
 // Pinned, as the repository pins them: the Biome whose rules biome.json names and the TypeScript the sandbox lib is tested with.
@@ -25,6 +26,8 @@ export async function create(argv: readonly string[], ports: Ports): Promise<num
     ports.out("  timer           a countdown with Start, Pause and Reset");
     ports.out("  network-widget  a widget that fetches from a server");
     ports.out("");
+    ports.out("--standalone also makes it a standalone Mac app of its own: an app section, an icon to replace, and scripts");
+    ports.out("to develop, build, sign and notarize it.");
     ports.out("--local <repo> takes @notcho/sdk, @notcho/ui, @notcho/cli and @notcho/test from a checkout of the notcho repository");
     ports.out("(one you have run `bun install` in) instead of npm.");
     return EXIT.ok;
@@ -68,12 +71,13 @@ export async function create(argv: readonly string[], ports: Ports): Promise<num
   const title = displayName(name);
   // Only a checkout adds @notcho/ui: no template uses it yet (NOT-402).
   const ui = packages === undefined ? {} : { "@notcho/ui": spec("ui") };
-  for (const [path, text] of Object.entries(files(name, id, title, args.template, spec, ui))) {
-    ports.writeText(join(folder, ...path.split("/")), text);
+  for (const [path, data] of Object.entries(files(name, id, title, args, spec, ui))) {
+    ports.writeFile(join(folder, ...path.split("/")), data);
   }
   ports.mkdir(join(folder, "assets"));
   const from = repo === undefined ? "" : `, with the packages of ${repo}`;
-  ports.out(`${TITLE}: created ${title} (${id}) from the ${args.template} template in ${folder}${from}`);
+  const app = args.standalone ? ", as a standalone app" : "";
+  ports.out(`${TITLE}: created ${title} (${id}) from the ${args.template} template in ${folder}${from}${app}`);
   const where = relative(ports.cwd, folder);
   for (const line of ["Next:", `  cd ${where.includes(" ") ? `"${where}"` : where}`, "  bun install", "  bun run dev"]) ports.out(line);
   return EXIT.ok;
@@ -81,19 +85,22 @@ export async function create(argv: readonly string[], ports: Ports): Promise<num
 
 const LOCAL_PACKAGES = ["sdk", "cli", "testing", "ui"];
 
-type Args = { path: string; template: TemplateName; local: string | undefined } | { error: string; usage?: true };
+type Options = { path: string; template: TemplateName; standalone: boolean; local: string | undefined };
+type Args = Options | { error: string; usage?: true };
 
 function parse(argv: readonly string[]): Args {
   let path: string | undefined;
   let template: string = "minimal";
   let local: string | undefined;
+  let standalone = false;
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] as string;
     if (arg === "--template") {
       const value = argv[++i];
       if (value === undefined) return { error: "--template needs a template name.", usage: true };
       template = value;
-    } else if (arg === "--local") {
+    } else if (arg === "--standalone") standalone = true;
+    else if (arg === "--local") {
       local = argv[++i];
       if (local === undefined) return { error: "--local needs the path of a notcho checkout.", usage: true };
     } else if (arg.startsWith("-")) return { error: `unknown option "${arg}".`, usage: true };
@@ -105,7 +112,7 @@ function parse(argv: readonly string[]): Args {
     const list = `${NAMES.slice(0, -1).join(", ")} and ${NAMES.at(-1)}`;
     return { error: `unknown template "${template}"; the templates are ${list}.` };
   }
-  return { path, template: template as TemplateName, local };
+  return { path, template: template as TemplateName, standalone, local };
 }
 
 /** `my-plugin` → `My Plugin`. */
@@ -135,11 +142,13 @@ function files(
   name: string,
   id: string,
   title: string,
-  template: TemplateName,
+  { template, standalone }: Options,
   spec: (folder: string) => string,
   ui: Record<string, string>,
-): Record<string, string> {
+): Record<string, string | Uint8Array> {
   const { about, manifest, files: sources } = TEMPLATES[template];
+  // A standalone app's (spec §15.8): the manifest's `app` section names its icon, which the developer replaces.
+  const app = standalone ? { app: { name: title, bundleId: id, icon: "assets/icon.png" } } : {};
   return {
     "notcho.json": json({
       $schema: "https://notchonotcho.dev/schema/manifest-v1.json",
@@ -152,6 +161,7 @@ function files(
       presentation: "on-demand",
       engines: { notcho: "^1.0.0" },
       ...manifest,
+      ...app,
     }),
     "package.json": json({
       name,
@@ -166,6 +176,7 @@ function files(
         test: "tsc -p tsconfig.test.json && notcho test",
         pack: "notcho pack",
         lint: "biome check .",
+        ...(standalone ? APP_SCRIPTS : {}),
       },
       dependencies: { "@notcho/sdk": spec("sdk"), ...ui },
       devDependencies: {
@@ -257,13 +268,48 @@ Run \`bun install\` once, then:
 - \`bun run build\` type-checks, bundles and validates it; \`bun run pack\` makes \`${id}-0.1.0.notchoplugin\`.
 
 Its id, \`${id}\`, is in \`notcho.json\`: change \`com.example\` to a domain of yours before you publish it.
-`,
+${standalone ? appReadme(title) : ""}`,
     // Codex, OpenCode and most agents read AGENTS.md; Claude Code reads CLAUDE.md, which imports it.
-    "AGENTS.md": agentGuide(title),
+    "AGENTS.md": agentGuide(title) + (standalone ? APP_GUIDE : ""),
     "CLAUDE.md": "@AGENTS.md\n",
     ...sources,
+    ...(standalone ? { "assets/icon.png": placeholderIcon() } : {}),
   };
 }
+
+/** A standalone app's scripts (spec §18): its development build, its release build, and the release signed, notarized and in a DMG. */
+const APP_SCRIPTS = {
+  "dev:standalone": "notcho dev --standalone",
+  "build:app": "notcho build --app",
+  // The credentials come from the environment, so none is written in the project (docs/standalone.md).
+  sign: 'notcho build --app --dmg --sign "$DEVELOPER_ID" --notarize --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER" --key "$ASC_KEY_PATH"',
+};
+
+const appReadme = (title: string) => `
+## The standalone app
+
+It also ships as a Mac app of its own, \`${title}.app\`. Its name, bundle id and icon are in \`notcho.json\`'s \`app\` section; replace \`assets/icon.png\` with your own square PNG of 1024 px.
+
+- \`bun run dev:standalone\` runs it in a development build of the app and reloads it when you save.
+- \`bun run build:app\` makes \`dist/${title}.app\`, signed to run on your own Mac.
+- \`bun run sign\` signs it with your Developer ID, notarizes it with Apple and puts it in \`dist/${title}.dmg\`. It reads \`DEVELOPER_ID\` (your Developer ID Application identity), \`ASC_KEY_ID\`, \`ASC_ISSUER\` and \`ASC_KEY_PATH\` (an App Store Connect API key) from the environment.
+
+The guide, from here to a notarized DMG and a release from GitHub Actions: https://notchonotcho.dev/docs/standalone
+`;
+
+/** What a coding agent needs to know of the standalone app. */
+const APP_GUIDE = `
+## The standalone app
+
+The plugin also ships as a Mac app of its own (\`notcho build --app\`), which runs it without notcho installed.
+
+- Its name, bundle id and icon are in \`notcho.json\`'s \`app\` section (also \`version\`, \`copyright\`, \`category\` and \`minimumSystemVersion\`; each defaults from the plugin's fields). The icon, \`assets/icon.png\`, must be a square PNG of at least 1024 px: \`notcho validate\` checks it.
+- \`bun run dev:standalone\` runs a development build of the app that reloads on save (macOS only; the first time, the user turns on Developer Mode in its menu bar item). \`bun run build:app\` makes the release app in \`dist/\`.
+- \`bun run sign\` signs, notarizes and packs it into a DMG with credentials from \`DEVELOPER_ID\`, \`ASC_KEY_ID\`, \`ASC_ISSUER\` and \`ASC_KEY_PATH\`. Never write them into the project.
+- The plugin can't tell whether it runs in notcho.app or its own app: write it the same way.
+
+The guide: https://notchonotcho.dev/docs/standalone
+`;
 
 /** What a coding agent needs to change the plugin and check its work: the model, the sandbox's rules, the loop and the tests. */
 const agentGuide = (title: string) => `# ${title}

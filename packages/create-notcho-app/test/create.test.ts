@@ -1,7 +1,9 @@
 import { join, resolve, sep } from "node:path";
+import { crc32, inflateSync } from "node:zlib";
 import { describe, expect, it } from "vitest";
 import { WEB_GLOBALS } from "../../cli/src/globals.ts";
 import { create, displayName, EXIT } from "../src/create.ts";
+import { placeholderIcon } from "../src/icon.ts";
 import type { Ports } from "../src/ports.ts";
 
 // Absolute on every OS (with the drive on Windows), as a real working directory is.
@@ -9,7 +11,7 @@ const cwd = resolve("/", "Users", "me", "my plugins");
 
 /** In-memory ports: `folders` exist with the entries given; written files and made folders are recorded. */
 function fake(folders: Record<string, string[]> = {}) {
-  const files = new Map<string, string>();
+  const files = new Map<string, string | Uint8Array>();
   const made: string[] = [];
   const out: string[] = [];
   const err: string[] = [];
@@ -18,7 +20,7 @@ function fake(folders: Record<string, string[]> = {}) {
     version: "0.7.0",
     entries: (dir) => folders[dir],
     mkdir: (dir) => void made.push(dir),
-    writeText: (path, text) => void files.set(path, text),
+    writeFile: (path, data) => void files.set(path, data),
     out: (line) => void out.push(line),
     err: (line) => void err.push(line),
   };
@@ -32,13 +34,15 @@ describe("create-notcho-app (spec §18)", () => {
       const { ports, out } = fake();
       expect(await create(argv, ports)).toBe(EXIT.ok);
       expect(out).toEqual([
-        "Usage: create-notcho-app <name> [--template minimal|timer|network-widget] [--local <repo>]",
+        "Usage: create-notcho-app <name> [--template minimal|timer|network-widget] [--standalone] [--local <repo>]",
         "",
         "Creates a notcho plugin project in the folder <name>. Templates:",
         "  minimal         a plugin that says hello (the default)",
         "  timer           a countdown with Start, Pause and Reset",
         "  network-widget  a widget that fetches from a server",
         "",
+        "--standalone also makes it a standalone Mac app of its own: an app section, an icon to replace, and scripts",
+        "to develop, build, sign and notarize it.",
         "--local <repo> takes @notcho/sdk, @notcho/ui, @notcho/cli and @notcho/test from a checkout of the notcho repository",
         "(one you have run `bun install` in) instead of npm.",
       ]);
@@ -47,7 +51,7 @@ describe("create-notcho-app (spec §18)", () => {
     expect(await create([], ports)).toBe(EXIT.usage);
     expect(err).toEqual([
       "create-notcho-app: name the plugin: create-notcho-app my-plugin",
-      "Usage: create-notcho-app <name> [--template minimal|timer|network-widget] [--local <repo>]",
+      "Usage: create-notcho-app <name> [--template minimal|timer|network-widget] [--standalone] [--local <repo>]",
     ]);
   });
 
@@ -183,9 +187,9 @@ describe("create-notcho-app (spec §18)", () => {
   });
 
   it("writes agent instructions: AGENTS.md, which CLAUDE.md imports, naming only scripts the project has", async () => {
-    for (const template of ["minimal", "timer", "network-widget"]) {
+    for (const argv of [["--template", "minimal"], ["--template", "timer"], ["--template", "network-widget"], ["--standalone"]]) {
       const { ports, files, json } = fake();
-      expect(await create(["egg", "--template", template], ports)).toBe(EXIT.ok);
+      expect(await create(["egg", ...argv], ports)).toBe(EXIT.ok);
       const at = (path: string) => join(cwd, "egg", path);
       // Claude Code reads CLAUDE.md, Codex and OpenCode read AGENTS.md: one text for all three.
       expect(files.get(at("CLAUDE.md"))).toBe("@AGENTS.md\n");
@@ -217,10 +221,70 @@ describe("create-notcho-app (spec §18)", () => {
       for (const name of WEB_GLOBALS) expect(agents).toMatch(new RegExp(`\`${name}[\`.]`));
       expect(agents).toContain("`crypto.getRandomValues`, `crypto.randomUUID`, `performance.now`");
       const scripts = Object.keys(json(at("package.json")).scripts);
-      const named = [...agents.matchAll(/`bun run (\w+)/g)].map(([, script]) => script);
+      const named = [...agents.matchAll(/`bun run ([\w:]+)/g)].map(([, script]) => script);
       expect(named.length).toBeGreaterThanOrEqual(4);
       for (const script of named) expect(scripts).toContain(script);
     }
+  });
+
+  it("with --standalone, adds the app section, a placeholder icon, the app's scripts and how to ship it (spec §15.8)", async () => {
+    const { ports, files, made, json, out } = fake();
+    expect(await create(["focus-timer", "--standalone", "--template", "timer"], ports)).toBe(EXIT.ok);
+    const at = (path: string) => join(cwd, "focus-timer", ...path.split("/"));
+    expect(json(at("notcho.json")).app).toEqual({ name: "Focus Timer", bundleId: "com.example.focus-timer", icon: "assets/icon.png" });
+    expect(files.get(at("assets/icon.png"))).toEqual(placeholderIcon());
+    expect(made).toEqual([at("assets")]);
+    expect(json(at("package.json")).scripts).toMatchObject({
+      "dev:standalone": "notcho dev --standalone",
+      "build:app": "notcho build --app",
+      sign: 'notcho build --app --dmg --sign "$DEVELOPER_ID" --notarize --key-id "$ASC_KEY_ID" --issuer "$ASC_ISSUER" --key "$ASC_KEY_PATH"',
+    });
+    const readme = files.get(at("README.md")) as string;
+    for (const text of ["bun run dev:standalone", "bun run build:app", "bun run sign", "assets/icon.png", "DEVELOPER_ID", "ASC_KEY_PATH"]) {
+      expect(readme).toContain(text);
+    }
+    const agents = files.get(at("AGENTS.md")) as string;
+    for (const text of [
+      "## The standalone app",
+      "`app` section",
+      "assets/icon.png",
+      "1024",
+      "bun run dev:standalone",
+      "bun run build:app",
+    ]) {
+      expect(agents).toContain(text);
+    }
+    expect(out[0]).toBe(
+      `create-notcho-app: created Focus Timer (com.example.focus-timer) from the timer template in ${join(cwd, "focus-timer")}, as a standalone app`,
+    );
+    // Without it, a plugin for notcho.app: no app section, icon or app scripts, and AGENTS.md doesn't mention them.
+    const plain = fake();
+    expect(await create(["focus-timer"], plain.ports)).toBe(EXIT.ok);
+    expect(plain.json(at("notcho.json")).app).toBeUndefined();
+    expect(plain.files.has(at("assets/icon.png"))).toBe(false);
+    expect(plain.files.get(at("AGENTS.md"))).toMatch(/\(an index: https:\/\/notchonotcho\.dev\/llms\.txt\)\.\n$/);
+    expect(plain.files.get(at("README.md"))).toMatch(/before you publish it\.\n$/);
+  });
+
+  it("draws the placeholder icon as a 1024 px square PNG, which notcho validate takes as an app icon", () => {
+    const png = Buffer.from(placeholderIcon());
+    expect([...png.subarray(0, 8)]).toEqual([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+    const chunks: { type: string; data: Buffer }[] = [];
+    for (let at = 8; at < png.length; ) {
+      const length = png.readUInt32BE(at);
+      const body = png.subarray(at + 4, at + 8 + length);
+      expect(png.readUInt32BE(at + 8 + length), "its CRC").toBe(crc32(body));
+      chunks.push({ type: body.subarray(0, 4).toString("latin1"), data: body.subarray(4) });
+      at += 12 + length;
+    }
+    expect(chunks.map((c) => c.type)).toEqual(["IHDR", "IDAT", "IEND"]);
+    const header = chunks[0]?.data as Buffer;
+    // 1024 × 1024, 8 bits a channel, RGB, no interlace.
+    expect([header.readUInt32BE(0), header.readUInt32BE(4), ...header.subarray(8)]).toEqual([1024, 1024, 8, 2, 0, 0, 0]);
+    const pixels = inflateSync(chunks[1]?.data as Buffer);
+    const row = Buffer.concat([Buffer.from([0]), Buffer.alloc(1024 * 3, Buffer.from([0x1c, 0x1c, 0x1e]))]);
+    expect(pixels.equals(Buffer.concat(Array.from({ length: 1024 }, () => row)))).toBe(true);
+    expect(chunks[2]?.data.length).toBe(0);
   });
 
   it("generates each template with the permissions its code uses, and a README that says what it shows", async () => {
@@ -263,7 +327,7 @@ describe("create-notcho-app (spec §18)", () => {
       expect(await create(argv, ports), argv.join(" ")).toBe(EXIT.usage);
       expect(err).toEqual([
         `create-notcho-app: ${message}.`,
-        "Usage: create-notcho-app <name> [--template minimal|timer|network-widget] [--local <repo>]",
+        "Usage: create-notcho-app <name> [--template minimal|timer|network-widget] [--standalone] [--local <repo>]",
       ]);
     }
   });

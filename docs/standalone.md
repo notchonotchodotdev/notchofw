@@ -2,6 +2,41 @@
 
 `notcho build --app` turns your plugin into your own Mac app: your name, your icon, your bundle id, and the plugin in the notch, without notcho installed. The fields come from the manifest's [`app` section](manifest.md#app). The design is in the [specification](../spec.md), §15.8 (single-app mode) and §18 (CLI), and [ADR 0030](adr/0030-standalone-apps-share-one-notch-through-a-hosting-handoff.md) (how several notcho apps share one notch).
 
+## Start from the template
+
+`create-notcho-app --standalone` makes a plugin project that is ready to be an app:
+
+```bash
+bunx create-notcho-app focus-timer --template timer --standalone
+cd focus-timer
+bun install
+```
+
+It adds to the usual project:
+
+- an `app` section in `notcho.json` with the app's name, bundle id and icon. Change the bundle id's `com.example` to a domain of yours;
+- `assets/icon.png`, a plain placeholder: replace it with your own square PNG of at least 1024 px (`notcho validate` checks it);
+- three scripts: `bun run dev:standalone` ([Develop in your app](#develop-in-your-app)), `bun run build:app` ([Build the app](#build-the-app)) and `bun run sign`, which signs the app with your Developer ID, notarizes it and puts it in a DMG in one step ([Sign it](#sign-it) to [Notarize it](#notarize-it)).
+
+`bun run sign` takes your credentials from the environment, so none is written in the project:
+
+```bash
+export DEVELOPER_ID="Developer ID Application: Ann Example (AB12CD34EF)"
+export ASC_KEY_ID=ABC123DEFG ASC_ISSUER=69a6de7e-1111-2222-3333-444455556666 ASC_KEY_PATH=~/keys/AuthKey_ABC123DEFG.p8
+bun run sign
+```
+
+```text
+notcho pack: wrote com.example.focus-timer-0.1.0.notchoplugin (3 files)
+notcho build --app: signed dist/Focus Timer.app as "Developer ID Application: Ann Example (AB12CD34EF)"
+notcho build --app: wrote dist/Focus Timer.app
+notcho build --app: wrote dist/Focus Timer.dmg
+notcho build --app: notarizing dist/Focus Timer.dmg with Apple, which takes a few minutes
+notcho build --app: notarized dist/Focus Timer.dmg and stapled its ticket
+```
+
+`dist/Focus Timer.dmg` is what you give people. The sections below say what each step does and where the certificate and the key come from.
+
 ## Build the app
 
 In the plugin's folder:
@@ -135,6 +170,12 @@ jobs:
         with:
           name: app
           path: dist/*.dmg
+```
+
+In a project from the template, the step's `bunx notcho build …` line can be `bun run sign`, which reads the same variables:
+
+```bash
+ASC_KEY_PATH="$RUNNER_TEMP/AuthKey.p8" bun run sign
 ```
 
 The runner is thrown away after the job, keychain and key with it. Pin the actions to commit hashes once it works, as for any workflow that handles secrets.

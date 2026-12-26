@@ -85,6 +85,20 @@ describe("create-notcho-app's templates (spec §18)", () => {
     });
   }
 
+  it("generates a standalone app whose app section and placeholder icon validate, and builds and lints", async () => {
+    const ports = { ...createNodePorts("0.0.0"), cwd: work };
+    expect(await create(["my-app", "--standalone"], ports)).toBe(0);
+    const project = join(work, "my-app");
+    install(project);
+    const build = run("bun", [notcho, "build"], project);
+    expect(build.code, build.output).toBe(0);
+    const validate = run("bun", [notcho, "validate"], project);
+    expect(validate.code, validate.output).toBe(0);
+    expect(validate.output).toContain("no problems found");
+    const lint = run("bun", [biome, "check", "."], project);
+    expect(lint.code, lint.output).toBe(0);
+  });
+
   it("inlines a mode's NOTCHO_PUBLIC_ variables, typed, and builds and tests a flavor of notcho.config.ts", async () => {
     const ports = { ...createNodePorts("0.0.0"), cwd: work };
     expect(await create(["flavored"], ports)).toBe(0);
