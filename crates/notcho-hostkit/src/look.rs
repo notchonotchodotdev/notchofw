@@ -8,6 +8,7 @@ use notcho_protocol::geometry::DisplayInfo;
 use notcho_protocol::state::NotchState;
 
 use crate::geometry::Rect;
+use crate::palette;
 use crate::shape::NotchShape;
 
 /// What a window draws for one state frame and how it gets there.
@@ -32,8 +33,8 @@ pub struct Border {
     pub color: NotchColor,
 }
 
-/// A protocol colour: hex as components 0–1, or a semantic name for the host to map to a system
-/// colour (one it doesn't know draws black).
+/// A protocol colour: hex as components 0–1, or a semantic name (`palette`; one it doesn't know
+/// draws black).
 #[derive(Debug, Clone, PartialEq)]
 pub enum NotchColor {
     Rgba {
@@ -56,15 +57,15 @@ impl NotchColor {
 
     /// Red, green, blue and alpha, 0–1, at `opacity`.
     pub fn components(&self, opacity: f64) -> [f64; 4] {
-        // shortcut: a semantic colour draws black until the renderers (NOT-436, NOT-445) map them to system colours.
-        let Self::Rgba {
-            red,
-            green,
-            blue,
-            alpha,
-        } = *self
-        else {
-            return [0.0, 0.0, 0.0, opacity];
+        let [red, green, blue, alpha] = match self {
+            Self::Rgba {
+                red,
+                green,
+                blue,
+                alpha,
+            } => [*red, *green, *blue, *alpha],
+            // A name the protocol doesn't have draws black.
+            Self::Named(name) => palette::named(name).unwrap_or([0.0, 0.0, 0.0, 1.0]),
         };
         [red, green, blue, alpha * opacity]
     }

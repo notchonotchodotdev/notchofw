@@ -75,7 +75,7 @@ The rest of a host's job ("How to add a host", step 3), with the API each uses:
   - displays: `WM_DISPLAYCHANGE`, `WM_DPICHANGED` and `WM_SETTINGCHANGE` (`SPI_SETWORKAREA`) read the monitors again; `notcho-hostkit`'s `DisplaysWatch` sends `displaysChanged` only when what the core is told changed (never with no monitor), and then the windows are placed again (one per monitor, the first kept) and `Panels::set_monitors` forgets a display that went;
   - appearance: `SPI_GETCLIENTAREAANIMATION` off for Reduce Motion (so the core asks for `crossFade`), `SPI_GETHIGHCONTRAST` for Increase Contrast, `GetUserDefaultLocaleName` for the locale, `GetUserPreferredUILanguages` for the languages, and `AppsUseLightTheme` for light or dark. Right to left is the renderer's rule on the first preferred language, as on macOS, not `LOCALE_IREADINGLAYOUT`, so the core and the trees agree. It is read at launch and on `WM_SETTINGCHANGE` for those settings, `intl` and `ImmersiveColorSet`, and sent when it changed;
   - every top-level window gets these broadcasts, so the crate's `change` decides what each message means and counts only the first island window's sleep, wake, lock, unlock and clock.
-- **Drawing the trees:** one Direct2D/DirectWrite renderer per component. Layout comes from `notcho-hostkit` (`StackPlan`, §10.6). Icons map to Segoe Fluent Icons through a Windows column in the generated icon map.
+- **Drawing the trees:** one Direct2D/DirectWrite renderer per component. Layout comes from `notcho-hostkit` (`StackPlan`, §10.6). Icons map to Segoe Fluent Icons through a table in the Windows crate (amended below).
 - **`TextField`:**
   - a single-line editor on DirectWrite hit testing;
   - IME composition through IMM32 (`WM_IME_STARTCOMPOSITION`, `ImmSetCompositionWindow`);
@@ -142,3 +142,11 @@ One addition: **the spring** (SwiftUI's curve, stepped per frame and retargetabl
   - foreground activation on the hotkey;
   - the `TextField` IME.
 - Spec §2 and `docs/architecture.md` record the stack.
+
+## Amendment: the renderer (NOT-436, T-2107)
+
+- **Layout and look in `notcho-hostkit`.** `arrange` places every node as the Mac's `NodeView` does (padding, `minWidth`/`maxWidth`, filling a stack, `width`/`height`, then the component, each stack over `StackPlan`), measuring text through a `Measure` port; `paint` turns the arranged tree into platform-neutral steps (fills, strokes, text, icons, images, paths, arcs, and layers for opacity, rounded clips and the shimmer), which Direct2D here and cairo on Linux carry out. The colour names take the simulator's dark values (`palette`), the notch's background animates with the shape's spring, and `Trees`, `ImageStore` (the core's 24 MiB, least recently used first) and the Sparkline's geometry and summary are shared too. The controls are drawn by `paint`, not by the system: a Fluent-like look of our own, the same on Windows and Linux.
+- **Icons** are a table in the Windows crate (`icons.rs`), not a column of the generated `icons.json`: only this host reads it, and it compiles in; 20 of the 125 have no Segoe Fluent glyph and take the closest one.
+- **Text formatting** uses the ICU that Windows ships (`icu.dll`, Windows 10 1903 and later) through `windows-sys`, in the appearance's locale.
+- **UI Automation** goes through AccessKit's adapter, as decided; its actions do nothing until the island's controls take input.
+- **Snapshots.** `hosts/windows/tests/render_snapshots.rs` draws the corpus on WARP into PNGs, one reference set per Windows build (`tests/snapshots/windows-<build>/`), as ADR 0015 does per macOS version. References can be recorded only on Windows, so a build with no set at all only warns and uploads what it drew (`windows-snapshots`); review it and commit it. Once a set exists, a missing or different image fails the gates job, which uploads the images it drew.

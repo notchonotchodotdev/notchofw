@@ -269,8 +269,7 @@ fn colours_are_hex_or_named() {
     }
 }
 
-/// What a window fills with, at a layer's opacity: a semantic colour draws black until the hosts
-/// map them to system colours.
+/// What a window fills with, at a layer's opacity; a semantic colour draws its palette value.
 #[test]
 fn a_colour_is_drawn_as_its_components_at_an_opacity() {
     let red = NotchColor::Rgba {
@@ -282,7 +281,7 @@ fn a_colour_is_drawn_as_its_components_at_an_opacity() {
     assert_eq!(red.components(0.5), [1.0, 0.25, 0.5, 0.25]);
     assert_eq!(red.components(1.0), [1.0, 0.25, 0.5, 0.5]);
     assert_eq!(
-        NotchColor::Named("accent".into()).components(0.5),
+        NotchColor::Named("black".into()).components(0.5),
         [0.0, 0.0, 0.0, 0.5]
     );
 }

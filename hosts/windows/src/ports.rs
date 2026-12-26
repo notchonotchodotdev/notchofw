@@ -54,6 +54,10 @@ pub const WM_PORT: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP;
 /// What a port asks of the UI thread, in the order the core called.
 pub enum Call {
     State(String),
+    Render(String),
+    /// A plugin's decoded image: its plugin, `src`, width, height and RGBA pixels.
+    Image(String, String, u32, u32, Vec<u8>),
+    ForgetImages(String),
     ReadClipboard(u64),
     WriteClipboard(String),
     OpenUrl(String),
@@ -94,10 +98,15 @@ impl Presenter for Ports {
     fn apply_state(&self, frame: String) {
         self.post(Call::State(frame));
     }
-    // shortcut: the trees and images are dropped until the renderer (NOT-436) draws them.
-    fn render(&self, _frame: String) {}
-    fn image(&self, _plugin: String, _src: String, _width: u32, _height: u32, _rgba: Vec<u8>) {}
-    fn forget_images(&self, _plugin: String) {}
+    fn render(&self, frame: String) {
+        self.post(Call::Render(frame));
+    }
+    fn image(&self, plugin: String, src: String, width: u32, height: u32, rgba: Vec<u8>) {
+        self.post(Call::Image(plugin, src, width, height, rgba));
+    }
+    fn forget_images(&self, plugin: String) {
+        self.post(Call::ForgetImages(plugin));
+    }
 }
 
 impl Clipboard for Ports {

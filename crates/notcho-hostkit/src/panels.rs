@@ -4,13 +4,13 @@
 
 use std::collections::HashMap;
 
-use notcho_protocol::frame::{Animation, FrameGate, StateFrame};
+use notcho_protocol::frame::{Animation, FrameGate, StateFrame, VisiblePlugins};
 use notcho_protocol::geometry::DisplayId;
 
 use crate::click_through::Pointer;
 use crate::displays::Monitor;
 use crate::geometry::{PixelPoint, Rect};
-use crate::look::{NotchLook, look};
+use crate::look::{NotchColor, NotchLook, look};
 use crate::mouse::{Mouse, MouseAction};
 use crate::shape::{NotchShape, Span};
 use crate::spring::SpringMotion;
@@ -74,10 +74,11 @@ impl Panels {
         }
         let next = look(frame, &monitor.display_info());
         let shape = next.as_ref().map(|l| l.shape);
-        self.islands
-            .entry(frame.display.clone())
-            .or_default()
-            .show(next);
+        let island = self.islands.entry(frame.display.clone()).or_default();
+        island.show(next);
+        if island.look.is_some() {
+            island.visible = frame.visible.clone();
+        }
         self.mouse.shape_changed(&frame.display, shape)
     }
 
@@ -124,6 +125,15 @@ impl Panels {
             .fold(false, |moving, island| island.step(dt) | moving)
     }
 
+    /// Whose trees `display`'s notch shows (§9.5), as its last state frame says; none while
+    /// hidden.
+    pub fn visible(&self, display: &DisplayId) -> VisiblePlugins {
+        self.islands
+            .get(display)
+            .map(|island| island.visible.clone())
+            .unwrap_or_default()
+    }
+
     /// What `display`'s window draws now; nothing while hidden.
     pub fn layers(&self, display: &DisplayId) -> Vec<Layer> {
         self.islands
@@ -133,13 +143,15 @@ impl Panels {
     }
 }
 
-/// One display's notch: the look it moves to, the frame and radii its spring moves, and the
-/// cross-fade from the look it last drew.
+/// One display's notch: the look it moves to, the frame, radii and background colour its spring
+/// moves (SwiftUI animates the fill with the shape), the cross-fade from the look it last drew, and
+/// whose trees it shows.
 #[derive(Default)]
 struct Island {
     look: Option<NotchLook>,
-    motion: Option<SpringMotion<6>>,
+    motion: Option<SpringMotion<10>>,
     fade: Option<Fade>,
+    visible: VisiblePlugins,
 }
 
 struct Fade {
@@ -156,7 +168,7 @@ impl Island {
             *self = Self::default();
             return;
         };
-        let target = values(next.shape);
+        let target = values(&next);
         self.fade = None;
         match (next.motion, self.motion.as_mut()) {
             (Animation::Spring(spring), Some(motion)) => motion.animate(target, spring),
@@ -190,9 +202,17 @@ impl Island {
     /// The look with the shape where its spring has it.
     fn drawn(&self) -> Option<NotchLook> {
         let (look, motion) = (self.look.as_ref()?, self.motion.as_ref()?);
-        let [x, y, width, height, top, bottom] = motion.value();
+        let [x, y, width, height, top, bottom, red, green, blue, alpha] = motion.value();
+        // An underdamped spring overshoots; a colour can't.
+        let [red, green, blue, alpha] = [red, green, blue, alpha].map(|c| c.clamp(0.0, 1.0));
         Some(NotchLook {
             shape: NotchShape::new(Rect::new(x, y, width, height), top, bottom),
+            background: NotchColor::Rgba {
+                red,
+                green,
+                blue,
+                alpha,
+            },
             ..look.clone()
         })
     }
@@ -215,7 +235,19 @@ impl Island {
     }
 }
 
-fn values(shape: NotchShape) -> [f64; 6] {
-    let f = shape.frame();
-    [f.x, f.y, f.width, f.height, shape.top(), shape.bottom()]
+fn values(look: &NotchLook) -> [f64; 10] {
+    let (shape, f) = (look.shape, look.shape.frame());
+    let [red, green, blue, alpha] = look.background.components(1.0);
+    [
+        f.x,
+        f.y,
+        f.width,
+        f.height,
+        shape.top(),
+        shape.bottom(),
+        red,
+        green,
+        blue,
+        alpha,
+    ]
 }

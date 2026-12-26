@@ -6,34 +6,48 @@
 //! Raw system calls only (spec §3.3): notcho-hostkit's `Panels` decides what each window draws,
 //! takes and sends, `FullScreenWatch` when a monitor shows a full-screen app and `DisplaysWatch`
 //! when the displays changed; the crate's library what each message means (`change`), the
-//! appearance and the hotkey. The ports' calls arrive here from `ports`; NOT-436 does the render
-//! frames.
+//! appearance and the hotkey. The ports' calls arrive here from `ports`. The plugins' trees are
+//! kept by notcho-hostkit's `Trees` and their images by its `ImageStore`, arranged and painted by
+//! its `Arranger` and `Painter`, drawn by the crate's `direct2d` and told to Narrator through
+//! AccessKit (`access`).
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use std::{env, mem, process, ptr, slice};
 
+use accesskit::{ActionHandler, ActionRequest, ActivationHandler, TreeUpdate};
+use accesskit_windows::{Adapter, QueuedEvents};
 use notcho_ffi::{Core, CoreConfig};
+use notcho_hostkit::arrange::{Arranger, Size, SlotBoxes};
 use notcho_hostkit::displays::{DisplaysWatch, FullScreenWatch, Monitor, Window, monitor_at};
-use notcho_hostkit::geometry::{PixelPoint, PixelRect};
-use notcho_hostkit::look::NotchColor;
+use notcho_hostkit::geometry::{PixelPoint, PixelRect, Rect};
+use notcho_hostkit::images::{ImageStore, premultiplied_bgra};
+use notcho_hostkit::look::{NotchColor, NotchLook};
 use notcho_hostkit::mouse::MouseAction;
 use notcho_hostkit::notices::NoticeText;
+use notcho_hostkit::paint::Painter;
 use notcho_hostkit::panels::{Layer, Panels};
 use notcho_hostkit::prompts::{PermissionPrompts, PromptAction};
+use notcho_hostkit::render::RenderNode;
 use notcho_hostkit::shape::Segment;
+use notcho_hostkit::trees::Trees;
 use notcho_protocol::event::{Appearance, HostEvent, RequestId};
-use notcho_protocol::frame::StateFrame;
+use notcho_protocol::frame::{StateFrame, VisiblePlugins};
 use notcho_protocol::geometry::DisplayId;
+use notcho_protocol::tree::Slot;
 use notcho_protocol::wire;
+use notcho_windows::access::{self, Island};
+use notcho_windows::direct2d::{self, Canvas, Measurer};
+use notcho_windows::format::Icu;
 use notcho_windows::{Change, Hotkey, appearance, change, dark, hotkey_conflict, languages};
 use windows::Win32::Foundation::{HMODULE, HWND as ComWindow, POINT as ComPoint};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
 };
 use windows::Win32::Graphics::Direct2D::{
-    D2D1_ANTIALIAS_MODE_ALIASED, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1CreateFactory,
+    D2D1_ANTIALIAS_MODE_ALIASED, D2D1_FACTORY_TYPE_SINGLE_THREADED, D2D1CreateFactory, ID2D1Bitmap,
     ID2D1DeviceContext, ID2D1Factory1,
 };
 use windows::Win32::Graphics::Direct3D::{D3D_DRIVER_TYPE_HARDWARE, D3D_DRIVER_TYPE_WARP};
@@ -84,13 +98,13 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EVENT_OBJECT_LOCATIONCHANGE,
     EVENT_SYSTEM_FOREGROUND, EnumWindows, GWL_EXSTYLE, GetClassNameW, GetCursorPos,
     GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, HWND_TOPMOST, IDCANCEL, IDOK,
-    IsDialogMessageW, IsIconic, IsWindowVisible, MONITORINFOF_PRIMARY, MSG, OBJID_WINDOW,
-    PM_REMOVE, PeekMessageW, RI_MOUSE_LEFT_BUTTON_DOWN, RegisterClassW, SPI_GETCLIENTAREAANIMATION,
-    SPI_GETHIGHCONTRAST, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetWindowLongPtrW, SetWindowPos,
-    ShowWindow, SystemParametersInfoW, TranslateMessage, WINEVENT_OUTOFCONTEXT, WM_HOTKEY,
-    WM_INPUT, WM_QUIT, WM_SETTINGCHANGE, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
-    WaitMessage,
+    IsDialogMessageW, IsIconic, IsWindowVisible, KillTimer, MONITORINFOF_PRIMARY, MSG,
+    OBJID_WINDOW, PM_REMOVE, PeekMessageW, RI_MOUSE_LEFT_BUTTON_DOWN, RegisterClassW,
+    SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage,
+    WINEVENT_OUTOFCONTEXT, WM_GETOBJECT, WM_HOTKEY, WM_INPUT, WM_QUIT, WM_SETTINGCHANGE, WM_TIMER,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WaitMessage,
 };
 
 use crate::ports::{self, Call, Ports, PromptWindow, Tray, WM_PORT};
@@ -122,6 +136,9 @@ const _: () = {
     assert!(lib::VK_F1 == kb::VK_F1 as u32);
     assert!(lib::ERROR_HOTKEY_ALREADY_REGISTERED == f::ERROR_HOTKEY_ALREADY_REGISTERED);
 };
+
+/// The first window's timer for a `DateText`'s next tick.
+const TICK: usize = 1;
 
 thread_local! {
     /// Everything the UI thread's window procedure and hooks reach.
@@ -178,6 +195,7 @@ pub fn run() {
         .collect::<windows::core::Result<_>>()
         .unwrap_or_else(|e| fail(&format!("no composition surface: {e}")));
     listen(windows[0]);
+    let adapters = windows.iter().map(|&w| adapter(w)).collect();
     let mut app = App {
         core,
         panels: Panels::new(monitors.clone()),
@@ -189,7 +207,13 @@ pub fn run() {
         scene,
         surfaces,
         tray: Tray::new(windows[0]),
+        accessible: vec![None; windows.len()],
         windows,
+        adapters,
+        trees: Trees::default(),
+        images: ImageStore::default(),
+        formatter: Icu::new(""),
+        shown: HashMap::new(),
         dirty: false,
         last: None,
         prompts: PermissionPrompts::default(),
@@ -238,7 +262,12 @@ fn run_loop() {
                 DispatchMessageW(&msg);
             }
         }
-        if with_app(App::tick).unwrap_or(false) {
+        let (moving, events) = with_app(App::tick).unwrap_or_default();
+        // Outside the app: Narrator may ask for the tree again as they are raised.
+        for events in events {
+            events.raise();
+        }
+        if moving {
             // SAFETY: no handles; returns on the next compositor frame.
             unsafe { DCompositionWaitForCompositorClock(None, INFINITE) };
         } else {
@@ -276,6 +305,16 @@ struct App {
     /// The permission prompt shown, if any.
     prompt: Option<PromptWindow>,
     tray: Tray,
+    /// One per window: what Narrator reads of it, and the tree it was last told.
+    adapters: Vec<Adapter>,
+    accessible: Vec<Option<TreeUpdate>>,
+    trees: Trees,
+    /// The plugins' images as bitmaps with their size, within the core's budget (§20).
+    images: ImageStore<(ID2D1Bitmap, Size)>,
+    /// The locale's words and digits, made again when the locale changes.
+    formatter: Icu,
+    /// What each notch shows and since when: its animations count from then.
+    shown: HashMap<DisplayId, (VisiblePlugins, Instant)>,
 }
 
 impl App {
@@ -290,6 +329,14 @@ impl App {
     fn call(&mut self, call: Call) {
         match call {
             Call::State(json) => self.state(&json),
+            Call::Render(json) => self.render(&json),
+            Call::Image(plugin, src, width, height, rgba) => {
+                self.image(&plugin, &src, width, height, &rgba);
+            }
+            Call::ForgetImages(plugin) => {
+                self.images.forget(&plugin);
+                self.dirty = true;
+            }
             Call::ReadClipboard(id) => self.send(&HostEvent::ClipboardText {
                 request_id: RequestId(id),
                 text: ports::read_clipboard(self.windows[0]),
@@ -354,6 +401,8 @@ impl App {
     fn check_appearance(&mut self) {
         let now = read_appearance();
         if self.appearance.as_ref() != Some(&now) {
+            self.formatter = Icu::new(&now.locale);
+            self.dirty = true;
             self.send(&HostEvent::AppearanceChanged(now.clone()));
             self.appearance = Some(now);
         }
@@ -367,6 +416,8 @@ impl App {
             return;
         };
         self.surfaces.truncate(monitors.len());
+        self.adapters.truncate(monitors.len());
+        self.accessible.truncate(monitors.len());
         for window in self.windows.split_off(monitors.len()) {
             // SAFETY: an island window, its surface dropped above.
             unsafe { DestroyWindow(window) };
@@ -388,6 +439,8 @@ impl App {
                         .unwrap_or_else(|e| fail(&format!("no composition surface: {e}")));
                     self.windows.push(window);
                     self.surfaces.push(surface);
+                    self.adapters.push(adapter(window));
+                    self.accessible.push(None);
                 }
             }
         }
@@ -455,6 +508,65 @@ impl App {
         }
     }
 
+    /// A render frame: its plugin's trees replace the last, and the images they show are now the
+    /// most recently used.
+    fn render(&mut self, json: &str) {
+        match self.trees.apply(json) {
+            Ok(Some(plugin)) => {
+                for slot in Slot::ALL {
+                    if let Some(tree) = self.trees.tree(&plugin, slot) {
+                        self.images.shown(&plugin, &tree.image_sources());
+                    }
+                }
+                self.dirty = true;
+            }
+            Ok(None) => {}
+            Err(e) => eprintln!("notcho: a render frame didn't parse: {e}"),
+        }
+    }
+
+    /// A plugin's decoded image, kept as a bitmap within the budget.
+    fn image(&mut self, plugin: &str, src: &str, width: u32, height: u32, rgba: &[u8]) {
+        let Some(bgra) = premultiplied_bgra(width, height, rgba) else {
+            eprintln!("notcho: an image's pixels don't match its size");
+            return;
+        };
+        match self.scene.canvas.bitmap(width, height, &bgra) {
+            Ok(bitmap) => {
+                let size = Size::new(f64::from(width), f64::from(height));
+                self.images.put(plugin, src, (bitmap, size), bgra.len());
+                self.dirty = true;
+            }
+            Err(e) => eprintln!("notcho: an image wasn't kept: {e}"),
+        }
+    }
+
+    /// `WM_GETOBJECT` on island `window`: its tree for UI Automation, built when first asked.
+    fn get_object(
+        &mut self,
+        window: HWND,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> Option<impl Into<accesskit_windows::LRESULT> + use<>> {
+        let i = self.windows.iter().position(|&w| w == window)?;
+        let mut initial = Initial(Some(self.accessible[i].clone().unwrap_or_else(|| {
+            access::tree(
+                &Island {
+                    compact: None,
+                    expanded: None,
+                    scale: 1.0,
+                },
+                &self.formatter,
+                0.0,
+            )
+        })));
+        self.adapters[i].handle_wm_getobject(
+            accesskit_windows::WPARAM(wparam),
+            accesskit_windows::LPARAM(lparam),
+            &mut initial,
+        )
+    }
+
     fn pointer(&mut self, at: PixelPoint, pressed: bool) {
         let actions = if pressed {
             self.panels.pressed(at)
@@ -477,26 +589,96 @@ impl App {
         }
     }
 
-    /// Steps the springs by the time since the last step and draws; whether a notch still moves.
-    fn tick(&mut self) -> bool {
+    /// Steps the springs by the time since the last step and draws the notches and their trees;
+    /// whether anything still moves, and Narrator's events for the trees that changed.
+    fn tick(&mut self) -> (bool, Vec<QueuedEvents>) {
         if !self.dirty && self.last.is_none() {
-            return false;
+            return (false, Vec::new());
         }
         let now = Instant::now();
         let dt = self.last.map_or(0.0, |last| (now - last).as_secs_f64());
-        let moving = self.panels.step(dt);
-        for (surface, monitor) in self.surfaces.iter().zip(&self.monitors) {
+        let mut moving = self.panels.step(dt);
+        let wall = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64());
+        let (reduce_motion, right_to_left) = self
+            .appearance
+            .as_ref()
+            .map_or((false, false), |a| (a.reduce_motion, a.right_to_left));
+        let mut tick: Option<f64> = None;
+        let mut events = Vec::new();
+        for (i, monitor) in self.monitors.iter().enumerate() {
             let layers = self.panels.layers(monitor.id());
-            if let Err(e) = self.scene.draw(surface, &layers) {
+            let visible = self.panels.visible(monitor.id());
+            let since = match self.shown.get(monitor.id()) {
+                Some((shown, since)) if *shown == visible => *since,
+                _ => {
+                    self.shown
+                        .insert(monitor.id().clone(), (visible.clone(), now));
+                    now
+                }
+            };
+            let frame = Frame {
+                canvas: &self.scene.canvas,
+                trees: &self.trees,
+                images: &self.images,
+                formatter: &self.formatter,
+                now: wall,
+                elapsed: (now - since).as_secs_f64(),
+                reduce_motion,
+                right_to_left,
+                scale: monitor.display_info().scale(),
+            };
+            let mut drawn = Drawn::default();
+            let result = self.scene.draw(&self.surfaces[i], &layers, |dc| {
+                drawn = match layers.last() {
+                    Some(layer) => frame.slots(dc, &layer.look, &visible)?,
+                    None => Drawn::default(),
+                };
+                Ok(())
+            });
+            if let Err(e) = result {
                 eprintln!("notcho: a notch wasn't drawn: {e}");
+            }
+            moving |= drawn.moving;
+            tick = match (tick, drawn.tick) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            let update = drawn.access.unwrap_or_else(|| {
+                access::tree(
+                    &Island {
+                        compact: None,
+                        expanded: None,
+                        scale: frame.scale,
+                    },
+                    &self.formatter,
+                    wall,
+                )
+            });
+            if self.accessible[i].as_ref() != Some(&update) {
+                events.extend(self.adapters[i].update_if_active(|| update.clone()));
+                self.accessible[i] = Some(update);
             }
         }
         if let Err(e) = unsafe { self.scene.device.Commit() } {
             eprintln!("notcho: the notches weren't committed: {e}");
         }
+        // SAFETY: the first island window, alive while the app runs; a later call replaces it.
+        unsafe {
+            KillTimer(self.windows[0], TICK);
+            if let Some(seconds) = tick {
+                SetTimer(
+                    self.windows[0],
+                    TICK,
+                    (seconds * 1_000.0).ceil() as u32,
+                    None,
+                );
+            }
+        }
         self.dirty = false;
         self.last = moving.then_some(now);
-        moving
+        (moving, events)
     }
 
     fn check_full_screen(&mut self) {
@@ -850,6 +1032,18 @@ unsafe extern "system" fn procedure(
             with_app(|app| app.hotkey_pressed());
             0
         }
+        WM_TIMER if wparam == TICK => {
+            with_app(|app| app.dirty = true);
+            0
+        }
+        WM_GETOBJECT => {
+            // Out of the app: answering may send `WM_GETOBJECT` again.
+            match with_app(|app| app.get_object(window, wparam, lparam)).flatten() {
+                Some(result) => result.into().0,
+                // SAFETY: the arguments as the system passed them.
+                None => unsafe { DefWindowProcW(window, message, wparam, lparam) },
+            }
+        }
         _ => {
             let area = (message == WM_SETTINGCHANGE && lparam != 0)
                 // SAFETY: `WM_SETTINGCHANGE`'s `lParam`, when set, is a NUL-terminated name.
@@ -903,6 +1097,7 @@ fn left_pressed(input: HRAWINPUT) -> bool {
 struct Scene {
     factory: ID2D1Factory1,
     device: IDCompositionDesktopDevice,
+    canvas: Canvas,
 }
 
 /// A window's composition surface, the size of its strip, and what keeps it on screen.
@@ -941,7 +1136,12 @@ impl Scene {
                 D2D1CreateFactory(D2D1_FACTORY_TYPE_SINGLE_THREADED, None)?;
             let d2d = factory.CreateDevice(&dxgi)?;
             let device = DCompositionCreateDevice2(&d2d)?;
-            Ok(Self { factory, device })
+            let canvas = Canvas::new(&factory, &d2d)?;
+            Ok(Self {
+                factory,
+                device,
+                canvas,
+            })
         }
     }
 
@@ -995,9 +1195,14 @@ impl Scene {
         }
     }
 
-    /// Clears the surface and fills and strokes each layer's shape, back to front, in points at
-    /// the monitor's scale.
-    fn draw(&self, s: &Surface, layers: &[Layer]) -> windows::core::Result<()> {
+    /// Clears the surface, fills and strokes each layer's shape back to front, then draws `slots`,
+    /// in points at the monitor's scale.
+    fn draw(
+        &self,
+        s: &Surface,
+        layers: &[Layer],
+        slots: impl FnOnce(&ID2D1DeviceContext) -> windows::core::Result<()>,
+    ) -> windows::core::Result<()> {
         let mut offset = ComPoint::default();
         // SAFETY: COM calls on this thread, between the surface's BeginDraw and EndDraw.
         unsafe {
@@ -1018,12 +1223,13 @@ impl Scene {
             for layer in layers {
                 self.fill(&dc, layer)?;
             }
+            slots(&dc)?;
             dc.PopAxisAlignedClip();
             s.surface.EndDraw()
         }
     }
 
-    // shortcut: no shadow under the expanded panel yet; the renderer (NOT-436) adds it.
+    /// The layer's shape: its shadow (only the expanded panel casts one), fill and border.
     fn fill(&self, dc: &ID2D1DeviceContext, layer: &Layer) -> windows::core::Result<()> {
         let point = |p: notcho_hostkit::geometry::Point| Vector2 {
             x: p.x as f32,
@@ -1046,6 +1252,14 @@ impl Scene {
                 }
             }
             sink.Close()?;
+            if let Some(shadow) = layer.look.shadow {
+                self.canvas.shadow(
+                    dc,
+                    &path.cast()?,
+                    shadow.radius,
+                    shadow.opacity * layer.opacity,
+                )?;
+            }
             let fill =
                 dc.CreateSolidColorBrush(&color(&layer.look.background, layer.opacity), None)?;
             dc.FillGeometry(&path, &fill, None);
@@ -1067,4 +1281,140 @@ fn color(c: &NotchColor, opacity: f64) -> D2D1_COLOR_F {
         b: b as f32,
         a: a as f32,
     }
+}
+
+/// What a frame's trees are drawn with on one display.
+struct Frame<'a> {
+    canvas: &'a Canvas,
+    trees: &'a Trees,
+    images: &'a ImageStore<(ID2D1Bitmap, Size)>,
+    formatter: &'a Icu,
+    /// The wall clock, epoch seconds, for `DateText`.
+    now: f64,
+    /// Since the notch started showing what it shows.
+    elapsed: f64,
+    reduce_motion: bool,
+    right_to_left: bool,
+    scale: f64,
+}
+
+/// What drawing a display's trees left to do.
+#[derive(Default)]
+struct Drawn {
+    moving: bool,
+    tick: Option<f64>,
+    access: Option<TreeUpdate>,
+}
+
+impl Frame<'_> {
+    /// The trees `visible` names, in the slots of `look` (spec §9.1): each compact slot clipped to
+    /// its box (§10.5), the expanded slot to the shape's frame.
+    fn slots(
+        &self,
+        dc: &ID2D1DeviceContext,
+        look: &NotchLook,
+        visible: &VisiblePlugins,
+    ) -> windows::core::Result<Drawn> {
+        let content = self.trees.content(visible);
+        let boxes = SlotBoxes::new(look);
+        let mut drawn = Drawn::default();
+        let mut expanded = None;
+        let slots = [
+            (
+                content.compact_leading,
+                boxes.compact_leading,
+                SlotBoxes::COMPACT_LEADING,
+                true,
+            ),
+            (
+                content.compact_trailing,
+                boxes.compact_trailing,
+                SlotBoxes::COMPACT_TRAILING,
+                true,
+            ),
+            (
+                content.expanded,
+                boxes.expanded,
+                SlotBoxes::expanded_placement(self.right_to_left),
+                false,
+            ),
+        ];
+        for (shown, area, placement, compact) in slots {
+            let Some(shown) = shown else { continue };
+            let size = |src: &str| self.images.image(shown.plugin, src).map(|(_, size)| *size);
+            let measure = Measurer {
+                canvas: self.canvas,
+                images: &size,
+            };
+            let arranged = Arranger::new(&measure, self.formatter, self.now).arrange(
+                shown.tree,
+                area,
+                placement,
+                self.right_to_left,
+            );
+            let painting = Painter {
+                measure: &measure,
+                formatter: self.formatter,
+                now: self.now,
+                elapsed: self.elapsed,
+                reduce_motion: self.reduce_motion,
+                right_to_left: self.right_to_left,
+            }
+            .paint(shown.tree, &arranged);
+            drawn.moving |= painting.moving;
+            drawn.tick = match (drawn.tick, painting.tick) {
+                (Some(a), Some(b)) => Some(a.min(b)),
+                (a, b) => a.or(b),
+            };
+            direct2d::push_clip(dc, if compact { area } else { look.shape.frame() });
+            let bitmap = |src: &str| self.images.image(shown.plugin, src).map(|(b, _)| b.clone());
+            let result = self.canvas.draw(dc, &painting.ops, &bitmap);
+            // SAFETY: pushed above, inside the surface's BeginDraw.
+            unsafe { dc.PopAxisAlignedClip() };
+            result?;
+            if !compact {
+                expanded = Some((shown.tree, arranged));
+            }
+        }
+        let summary = RenderNode::compact_summary(
+            content.compact_leading.map(|s| s.tree),
+            content.compact_trailing.map(|s| s.tree),
+            self.formatter,
+            self.now,
+        );
+        let (l, t) = (boxes.compact_leading, boxes.compact_trailing);
+        let around = Rect::new(l.x, l.y, t.max_x() - l.x, l.height.max(t.height));
+        drawn.access = Some(access::tree(
+            &Island {
+                compact: summary.map(|s| (s, around)),
+                expanded: expanded.as_ref().map(|(tree, arranged)| (*tree, arranged)),
+                scale: self.scale,
+            },
+            self.formatter,
+            self.now,
+        ));
+        Ok(drawn)
+    }
+}
+
+/// An island window's UI Automation adapter: its tree is built on the first `WM_GETOBJECT`.
+fn adapter(window: HWND) -> Adapter {
+    Adapter::new(accesskit_windows::HWND(window.cast()), false, NoActions)
+}
+
+/// The tree an adapter starts with.
+struct Initial(Option<TreeUpdate>);
+
+impl ActivationHandler for Initial {
+    fn request_initial_tree(&mut self) -> Option<TreeUpdate> {
+        self.0.take()
+    }
+}
+
+// shortcut: Narrator's actions (invoke, toggle, set value, focus) do nothing, as the island takes no
+// pointer or keyboard input to its controls yet; route them with the controls' input.
+struct NoActions;
+
+impl ActionHandler for NoActions {
+    fn do_action(&mut self, _request: ActionRequest) {}
 }

@@ -37,6 +37,13 @@ pub mod win32 {
 
 use win32::*;
 
+pub mod access;
+#[cfg(all(windows, not(loom)))]
+pub mod direct2d;
+#[cfg(all(windows, not(loom)))]
+pub mod format;
+pub mod icons;
+
 /// The app's data folder, `notcho` under `%LOCALAPPDATA%` (`local_app_data`); none when that
 /// isn't set. The core refuses a relative one.
 pub fn data_dir(local_app_data: Option<OsString>) -> Option<PathBuf> {

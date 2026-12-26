@@ -6,12 +6,11 @@
 use notcho_hostkit::click_through::Pointer;
 use notcho_hostkit::displays::Monitor;
 use notcho_hostkit::geometry::{PixelPoint, PixelRect, Point, Rect};
-use notcho_hostkit::look::NotchColor;
 use notcho_hostkit::mouse::MouseAction;
 use notcho_hostkit::panels::{CROSS_FADE, Layer, Panels};
 use notcho_hostkit::shape::NotchShape;
 use notcho_protocol::event::PointerKind;
-use notcho_protocol::frame::StateFrame;
+use notcho_protocol::frame::{StateFrame, VisiblePlugins};
 use notcho_protocol::geometry::DisplayId;
 
 fn id(name: &str) -> DisplayId {
@@ -186,16 +185,89 @@ fn a_look_change_arrives_with_the_moving_shape() {
     panels.apply_state(&frame_in(2, "A", "peek", wide(), SPRING, "#FF0000"));
     panels.step(0.05);
     let layer = panels.layers(&id("A")).remove(0);
-    assert_eq!(
-        layer.look.background,
-        NotchColor::Rgba {
-            red: 1.0,
-            green: 0.0,
-            blue: 0.0,
-            alpha: 1.0
-        }
-    );
+    assert_eq!(layer.look.border, None);
     assert_ne!(layer.look.shape, shape(wide()), "the shape still moving");
+}
+
+/// The background moves to its new colour with the shape's spring, as SwiftUI animates it.
+#[test]
+fn a_colour_change_animates_with_the_spring() {
+    let mut panels = Panels::new(monitors());
+    panels.apply_state(&frame(1, "A", "idle", island(), NONE));
+    panels.apply_state(&frame_in(2, "A", "peek", wide(), SPRING, "#FF0000"));
+    let [red, green, blue, alpha] = background(&panels);
+    assert_eq!(
+        [red, green, blue, alpha],
+        [0.0, 0.0, 0.0, 1.0],
+        "from where it was"
+    );
+    panels.step(0.05);
+    let [red, ..] = background(&panels);
+    assert!(red > 0.0 && red < 1.0, "on the way: {red}");
+    while panels.step(1.0 / 60.0) {}
+    assert_eq!(background(&panels), [1.0, 0.0, 0.0, 1.0]);
+}
+
+/// An underdamped spring overshoots; a colour stays within 0–1.
+#[test]
+fn an_animated_colour_stays_within_its_range() {
+    let bouncy = r#"{"type":"spring","value":{"response":0.5,"dampingFraction":0.5}}"#;
+    let mut panels = Panels::new(monitors());
+    panels.apply_state(&frame(1, "A", "idle", island(), NONE));
+    panels.apply_state(&frame_in(2, "A", "peek", wide(), bouncy, "#FFFFFF80"));
+    let mut peak: f64 = 0.0;
+    while panels.step(1.0 / 120.0) {
+        let c = background(&panels);
+        assert!(c.iter().all(|v| (0.0..=1.0).contains(v)), "{c:?}");
+        peak = peak.max(c[0]);
+    }
+    assert_eq!(peak, 1.0, "it reached the top, held there");
+    assert_eq!(background(&panels), [1.0, 1.0, 1.0, 128.0 / 255.0]);
+}
+
+/// A semantic background (spec §10.5) animates as its palette value.
+#[test]
+fn a_named_colour_animates_as_its_value() {
+    let mut panels = Panels::new(monitors());
+    panels.apply_state(&frame(1, "A", "idle", island(), NONE));
+    panels.apply_state(&frame_in(2, "A", "peek", wide(), NONE, "white"));
+    assert_eq!(background(&panels), [1.0, 1.0, 1.0, 1.0]);
+}
+
+#[test]
+fn without_a_spring_a_colour_jumps() {
+    let mut panels = Panels::new(monitors());
+    panels.apply_state(&frame(1, "A", "idle", island(), NONE));
+    panels.apply_state(&frame_in(2, "A", "peek", wide(), NONE, "#00FF00"));
+    assert_eq!(background(&panels), [0.0, 1.0, 0.0, 1.0]);
+    panels.apply_state(&frame_in(3, "A", "idle", island(), FADE, "#0000FF"));
+    let layers = panels.layers(&id("A"));
+    assert_eq!(
+        layers[1].look.background.components(1.0),
+        [0.0, 0.0, 1.0, 1.0]
+    );
+}
+
+/// Whose trees each notch shows (spec §9.5) comes with its state frames.
+#[test]
+fn each_notch_shows_the_plugins_its_last_frame_names() {
+    let mut panels = Panels::new(monitors());
+    assert_eq!(panels.visible(&id("A")), VisiblePlugins::default());
+    let mut shown = frame(1, "A", "idle", island(), NONE);
+    shown.visible.compact = Some("c".into());
+    panels.apply_state(&shown);
+    assert_eq!(panels.visible(&id("A")).compact.as_deref(), Some("c"));
+    assert_eq!(panels.visible(&id("B")), VisiblePlugins::default());
+    panels.apply_state(&frame(2, "A", "hidden", island(), NONE));
+    assert_eq!(
+        panels.visible(&id("A")),
+        VisiblePlugins::default(),
+        "hidden shows none"
+    );
+}
+
+fn background(panels: &Panels) -> [f64; 4] {
+    panels.layers(&id("A"))[0].look.background.components(1.0)
 }
 
 #[test]

@@ -4,21 +4,27 @@
 //! pixels the OS reports monitors and the pointer in, which `displays` converts.
 
 pub mod accessibility;
+pub mod arrange;
 pub mod click_through;
 pub mod date_text;
 pub mod displays;
 pub mod geometry;
+pub mod images;
 pub mod keyboard;
 pub mod layout;
 pub mod look;
 pub mod mouse;
 pub mod notices;
+pub mod paint;
+pub mod palette;
 pub mod panels;
 pub mod prompts;
 pub mod render;
 pub mod settings;
 pub mod shape;
+pub mod sparkline;
 pub mod spring;
+pub mod trees;
 pub mod urls;
 
 /// Drops a frame older than the last one applied in its stream (spec §5.1 rule 4); the protocol

@@ -15,7 +15,7 @@ impl Point {
 }
 
 /// A rect, origin top left; half-open where it contains points.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct Rect {
     pub x: f64,
     pub y: f64,

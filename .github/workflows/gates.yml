@@ -102,6 +102,17 @@ jobs:
           path: ${{ runner.temp }}/snapshots
           if-no-files-found: ignore
 
+      # What Direct2D drew where it differed from the references, or every image when this Windows
+      # build has no reference set yet (the test then only warns): review, then commit them under
+      # hosts/windows/tests/snapshots/ (ADR 0025).
+      - name: Upload Windows render snapshots
+        if: always() && runner.os == 'Windows'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-snapshots
+          path: ${{ runner.temp }}/snapshots/windows
+          if-no-files-found: ignore
+
       - name: Coverage (100 % line and branch)
         if: inputs.code
         run: bun run coverage

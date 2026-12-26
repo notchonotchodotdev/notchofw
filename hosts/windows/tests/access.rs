@@ -1,0 +1,369 @@
+//! What UI Automation is told of an island window (spec §19, ADR 0025): the AccessKit tree.
+
+use accesskit::{HasPopup, Node, NodeId, Role, Toggled, TreeUpdate};
+use notcho_hostkit::arrange::{Arranger, Font, Measure, Size};
+use notcho_hostkit::date_text::TextFormatter;
+use notcho_hostkit::geometry::Rect;
+use notcho_hostkit::layout::{Cross, Placement};
+use notcho_hostkit::render::RenderNode;
+use notcho_protocol::component::{RelativeUnit, TextFormat};
+use notcho_protocol::tree::{Mode, Slot, validate};
+use notcho_windows::access::{COMPACT, Island, WINDOW, tree};
+
+struct Fake;
+
+impl Measure for Fake {
+    fn text(&self, text: &str, font: &Font, _: Option<f64>, _: Option<u32>) -> Size {
+        Size::new(text.chars().count() as f64 * font.size / 2.0, font.size)
+    }
+
+    fn image(&self, _: &str) -> Option<Size> {
+        None
+    }
+}
+
+impl TextFormatter for Fake {
+    fn format(&self, format: &TextFormat) -> String {
+        match format {
+            TextFormat::Number { value, .. } => value.to_string(),
+            _ => "formatted".into(),
+        }
+    }
+
+    fn time(&self, _: f64) -> String {
+        "12:00".into()
+    }
+
+    fn relative(&self, _: i64, _: RelativeUnit) -> String {
+        "soon".into()
+    }
+}
+
+/// The tree for an island whose expanded slot shows `json`.
+fn expanded(json: &str) -> TreeUpdate {
+    let root = RenderNode::new(
+        &validate(Slot::Expanded, json, Mode::Production)
+            .unwrap()
+            .root
+            .unwrap(),
+    );
+    let arranged = Arranger::new(&Fake, &Fake, 0.0).arrange(
+        &root,
+        Rect::new(10.0, 20.0, 300.0, 100.0),
+        Placement::new(Cross::Start, Cross::Start),
+        false,
+    );
+    tree(
+        &Island {
+            compact: None,
+            expanded: Some((&root, &arranged)),
+            scale: 2.0,
+        },
+        &Fake,
+        0.0,
+    )
+}
+
+fn node(update: &TreeUpdate, id: NodeId) -> &Node {
+    &update.nodes.iter().find(|(i, _)| *i == id).unwrap().1
+}
+
+/// The window's elements, in order.
+fn elements(update: &TreeUpdate) -> Vec<&Node> {
+    node(update, WINDOW)
+        .children()
+        .iter()
+        .map(|&id| node(update, id))
+        .collect()
+}
+
+fn only(update: &TreeUpdate) -> &Node {
+    let elements = elements(update);
+    assert_eq!(elements.len(), 1, "{:?}", update.nodes);
+    elements[0]
+}
+
+#[test]
+fn the_window_is_the_focused_root_scaled_to_its_pixels() {
+    let update = tree(
+        &Island {
+            compact: None,
+            expanded: None,
+            scale: 1.5,
+        },
+        &Fake,
+        0.0,
+    );
+    assert_eq!(update.tree.as_ref().unwrap().root, WINDOW);
+    assert_eq!(update.focus, WINDOW);
+    let window = node(&update, WINDOW);
+    assert_eq!(window.role(), Role::Window);
+    assert_eq!(
+        window.transform().unwrap().as_coeffs(),
+        [1.5, 0.0, 0.0, 1.5, 0.0, 0.0]
+    );
+    assert!(window.children().is_empty());
+}
+
+#[test]
+fn the_compact_slots_are_one_element_read_together() {
+    let update = tree(
+        &Island {
+            compact: Some(("Focus, 12:00".into(), Rect::new(1.0, 2.0, 30.0, 10.0))),
+            expanded: None,
+            scale: 1.0,
+        },
+        &Fake,
+        0.0,
+    );
+    let compact = node(&update, COMPACT);
+    assert_eq!(node(&update, WINDOW).children(), [COMPACT]);
+    assert_eq!(
+        (compact.role(), compact.label()),
+        (Role::Group, Some("Focus, 12:00"))
+    );
+    let b = compact.bounds().unwrap();
+    assert_eq!((b.x0, b.y0, b.x1, b.y1), (1.0, 2.0, 31.0, 12.0));
+}
+
+#[test]
+fn the_expanded_slot_is_read_element_by_element_through_its_containers() {
+    let update = expanded(
+        r#"{"type":"Stack","props":{"padding":4},"children":[
+            {"type":"Text","props":{"value":"Focus"}},
+            {"type":"Icon","props":{"name":"play"}},
+            {"type":"Stack","props":{},"children":[{"type":"Text","props":{"format":{"number":{"value":3}}}}]}]}"#,
+    );
+    let elements = elements(&update);
+    let read: Vec<_> = elements.iter().map(|n| (n.role(), n.label())).collect();
+    assert_eq!(
+        read,
+        [(Role::Label, Some("Focus")), (Role::Label, Some("3"))]
+    );
+    let b = elements[0].bounds().unwrap();
+    assert_eq!((b.x0, b.y0), (14.0, 24.0), "where it was arranged");
+}
+
+#[test]
+fn a_hidden_subtree_isnt_read() {
+    let update = expanded(
+        r#"{"type":"Stack","props":{"accessibilityHidden":true},"children":[{"type":"Text","props":{"value":"secret"}}]}"#,
+    );
+    assert!(elements(&update).is_empty());
+}
+
+#[test]
+fn ids_follow_the_node_from_tree_to_tree_and_differ_between_nodes() {
+    let json = r#"{"type":"Stack","props":{},"children":[{"type":"Text","key":"a","props":{"value":"A"}},{"type":"Text","key":"b","props":{"value":"B"}}]}"#;
+    let ids = |update: &TreeUpdate| node(update, WINDOW).children().to_vec();
+    let first = ids(&expanded(json));
+    assert_eq!(first, ids(&expanded(json)));
+    assert_ne!(first[0], first[1]);
+    assert!(
+        first.iter().all(|id| id.0 > 1),
+        "not the window's or the compact slots'"
+    );
+    let moved = r#"{"type":"Stack","props":{},"children":[{"type":"Text","key":"b","props":{"value":"B"}},{"type":"Text","key":"a","props":{"value":"A"}}]}"#;
+    assert_eq!(
+        ids(&expanded(moved)),
+        [first[1], first[0]],
+        "a keyed node keeps its id"
+    );
+}
+
+#[test]
+fn controls_take_their_roles_names_and_values() {
+    let toggle = expanded(
+        r#"{"type":"Toggle","props":{"value":true,"label":"Wifi"},"handlers":{"onChange":"h"}}"#,
+    );
+    let t = only(&toggle);
+    assert_eq!(
+        (t.role(), t.label(), t.toggled()),
+        (Role::Switch, Some("Wifi"), Some(Toggled::True))
+    );
+    assert!(!t.is_disabled());
+
+    let slider = expanded(
+        r#"{"type":"Slider","props":{"value":3,"min":0,"max":10,"step":1,"accessibilityLabel":"Volume"},"handlers":{"onChange":"h"}}"#,
+    );
+    let s = only(&slider);
+    assert_eq!((s.role(), s.label()), (Role::Slider, Some("Volume")));
+    assert_eq!(
+        (
+            s.numeric_value(),
+            s.min_numeric_value(),
+            s.max_numeric_value(),
+            s.numeric_value_step()
+        ),
+        (Some(3.0), Some(0.0), Some(10.0), Some(1.0))
+    );
+    let continuous = expanded(r#"{"type":"Slider","props":{"value":3,"min":0,"max":10}}"#);
+    assert_eq!(only(&continuous).numeric_value_step(), None);
+
+    let field = expanded(
+        r#"{"type":"TextField","props":{"value":"Ada","placeholder":"Name"},"handlers":{"onChange":"h"}}"#,
+    );
+    let f = only(&field);
+    assert_eq!(
+        (f.role(), f.label(), f.value()),
+        (Role::TextInput, Some("Name"), Some("Ada"))
+    );
+    let valued =
+        expanded(r#"{"type":"TextField","props":{"value":"Ada","accessibilityValue":"Ada L."}}"#);
+    assert_eq!(only(&valued).value(), Some("Ada L."));
+
+    let menu = expanded(
+        r#"{"type":"Menu","props":{"label":"More"},"children":[{"type":"MenuItem","props":{"label":"A"},"handlers":{"onSelect":"h"}}]}"#,
+    );
+    let m = only(&menu);
+    assert_eq!(
+        (m.role(), m.label(), m.children().len()),
+        (Role::Button, Some("More"), 0)
+    );
+    assert_eq!(m.has_popup(), Some(HasPopup::Menu));
+}
+
+#[test]
+fn a_control_that_takes_no_input_is_disabled() {
+    let button = expanded(r#"{"type":"Button","props":{"label":"Go"}}"#);
+    let b = only(&button);
+    assert_eq!(
+        (b.role(), b.label(), b.is_disabled()),
+        (Role::Button, Some("Go"), true)
+    );
+    let enabled =
+        expanded(r#"{"type":"Button","props":{"label":"Go"},"handlers":{"onPress":"h"}}"#);
+    assert!(!only(&enabled).is_disabled());
+}
+
+#[test]
+fn a_pressable_is_one_button_read_as_what_it_holds() {
+    let update = expanded(
+        r#"{"type":"Pressable","props":{},"handlers":{"onPress":"h"},"children":[{"type":"Text","props":{"value":"Open"}},{"type":"Text","props":{"value":"now"}}]}"#,
+    );
+    let p = only(&update);
+    assert_eq!(
+        (p.role(), p.label(), p.children().len()),
+        (Role::Button, Some("Open, now"), 0)
+    );
+}
+
+#[test]
+fn a_list_holds_its_rows() {
+    let update = expanded(
+        r#"{"type":"List","props":{},"children":[{"type":"Text","props":{"value":"A"}},{"type":"Divider","props":{}}]}"#,
+    );
+    let list = only(&update);
+    assert_eq!((list.role(), list.children().len()), (Role::List, 1));
+    assert_eq!(node(&update, list.children()[0]).label(), Some("A"));
+}
+
+#[test]
+fn progress_reads_its_share_unless_indeterminate() {
+    let bar = expanded(r#"{"type":"ProgressBar","props":{"value":0.25}}"#);
+    let b = only(&bar);
+    assert_eq!(
+        (
+            b.role(),
+            b.numeric_value(),
+            b.min_numeric_value(),
+            b.max_numeric_value()
+        ),
+        (Role::ProgressIndicator, Some(0.25), Some(0.0), Some(1.0))
+    );
+    let ring = expanded(r#"{"type":"ProgressRing","props":{"value":0.5}}"#);
+    assert_eq!(only(&ring).numeric_value(), Some(0.5));
+    let spinning = expanded(r#"{"type":"ProgressRing","props":{}}"#);
+    assert_eq!(only(&spinning).numeric_value(), None);
+}
+
+#[test]
+fn a_sparkline_is_an_image_read_as_its_summary() {
+    let update = expanded(r#"{"type":"Sparkline","props":{"values":[3,9,1,4]}}"#);
+    let s = only(&update);
+    assert_eq!(
+        (s.role(), s.value()),
+        (Role::Image, Some("Lowest 1, highest 9, last 4"))
+    );
+}
+
+#[test]
+fn the_plugins_role_state_and_value_are_told() {
+    let checkbox = expanded(
+        r#"{"type":"Stack","props":{"accessibilityRole":"checkbox","accessibilityState":{"checked":true}},"children":[{"type":"Text","props":{"value":"Done"}}]}"#,
+    );
+    let c = only(&checkbox);
+    assert_eq!(
+        (c.role(), c.label(), c.toggled(), c.is_selected()),
+        (
+            Role::CheckBox,
+            Some("Done"),
+            Some(Toggled::True),
+            Some(true)
+        )
+    );
+    let radio = expanded(
+        r#"{"type":"Stack","props":{"accessibilityRole":"radio","accessibilityState":{"checked":false}}}"#,
+    );
+    assert_eq!(only(&radio).toggled(), Some(Toggled::False));
+    let unchecked = expanded(r#"{"type":"Stack","props":{"accessibilityRole":"checkbox"}}"#);
+    assert_eq!(only(&unchecked).toggled(), None);
+    let tab = expanded(
+        r#"{"type":"Stack","props":{"accessibilityRole":"tab","accessibilityState":{"selected":true,"disabled":true},"accessibilityValue":"1 of 3"}}"#,
+    );
+    let t = only(&tab);
+    assert_eq!(
+        (t.role(), t.is_selected(), t.is_disabled(), t.value()),
+        (Role::Tab, Some(true), true, Some("1 of 3"))
+    );
+    let checked_link = expanded(
+        r#"{"type":"Text","props":{"value":"x","accessibilityRole":"link","accessibilityState":{"checked":true}}}"#,
+    );
+    assert_eq!(
+        only(&checked_link).toggled(),
+        None,
+        "checked only with checkbox or radio"
+    );
+    let roles = [
+        ("button", Role::Button),
+        ("header", Role::Heading),
+        ("image", Role::Image),
+        ("progressbar", Role::ProgressIndicator),
+        ("adjustable", Role::Slider),
+        ("alert", Role::Alert),
+        ("link", Role::Link),
+    ];
+    for (name, role) in roles {
+        let update = expanded(&format!(
+            r#"{{"type":"Stack","props":{{"accessibilityRole":"{name}"}}}}"#
+        ));
+        assert_eq!(only(&update).role(), role, "{name}");
+    }
+    let image =
+        expanded(r#"{"type":"Image","props":{"src":"assets/a.png","accessibilityValue":"A cat"}}"#);
+    assert_eq!(
+        (only(&image).role(), only(&image).value()),
+        (Role::Image, Some("A cat"))
+    );
+    let date = expanded(r#"{"type":"DateText","props":{"style":"clock"}}"#);
+    assert_eq!(only(&date).label(), Some("12:00"));
+}
+
+#[test]
+fn a_node_with_a_state_or_value_but_no_role_is_a_group_read_as_what_it_holds() {
+    let update = expanded(
+        r#"{"type":"Stack","props":{"accessibilityValue":"3 of 5"},"children":[{"type":"Text","props":{"value":"Step"}}]}"#,
+    );
+    let g = only(&update);
+    assert_eq!(
+        (g.role(), g.label(), g.value(), g.children().len()),
+        (Role::Group, Some("Step"), Some("3 of 5"), 0)
+    );
+}
+
+#[test]
+fn a_node_with_nothing_to_read_still_tells_its_role() {
+    let update = expanded(r#"{"type":"Overlay","props":{"accessibilityRole":"image"}}"#);
+    let o = only(&update);
+    assert_eq!((o.role(), o.label()), (Role::Image, None));
+}
