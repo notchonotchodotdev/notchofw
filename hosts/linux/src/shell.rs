@@ -12,37 +12,46 @@
 //! `events`; the crate's library decides the hotkey's grabs and display, the appearance, the lock
 //! and sleep events, a panel's keys and the locale's words. The render frames fold into
 //! notcho-hostkit's `Trees`, and the library's renderer (`render`) draws the trees each notch shows
-//! over it, the plugins' images kept in an `ImageStore`; `Alerts` says what to announce.
+//! over it, the plugins' images kept in an `ImageStore`; `Alerts` says what to announce. The app
+//! shell (spec §15.6) is the tray icon (`status_item`) and Settings (`settings_window`) over
+//! notcho-hostkit's `MenuItem` and `SettingsPane`, the plugin packages it is given or the user
+//! chooses (`packages`), the rotating log file, and the desktop entry, MIME type and autostart
+//! entry the library writes (`desktop`), in the host's own words (`HostText`).
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::ffi::CStr;
 use std::os::fd::AsRawFd;
-use std::process;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use std::{env, iter};
+use std::{fs, io, process, thread};
 
 use gdk4_x11::{X11Display, X11Surface};
 use gtk::prelude::*;
 use gtk::{cairo, gdk, gio, glib};
 use gtk4_layer_shell::{Edge, KeyboardMode, LayerShell};
 use notcho_ffi::{
-    Clipboard, Core, CoreConfig, LogLevel, LogPort, Notice, Notifier, PermissionPrompt,
+    Clipboard, Core, CoreConfig, LogFile, LogLevel, LogPort, Notice, Notifier, PermissionPrompt,
     PermissionPrompter, PluginsObserver, Presenter, SettingsObserver, Severity, UrlOpener,
 };
 use notcho_hostkit::alerts::Alerts;
+use notcho_hostkit::app_menu::{CoreCommand, MenuItem};
 use notcho_hostkit::arrange::Size;
 use notcho_hostkit::click_through::Pointer;
 use notcho_hostkit::displays::{FullScreenWatch, Monitor, STRIP_HEIGHT, Window, monitor_at};
 use notcho_hostkit::geometry::{PixelPoint, PixelRect, Point, Rect};
+use notcho_hostkit::host_text::{HostText, Message};
 use notcho_hostkit::images::{ImageStore, premultiplied_bgra};
 use notcho_hostkit::keyboard::{KeyAction, Keyboard};
 use notcho_hostkit::mouse::MouseAction;
 use notcho_hostkit::notices::NoticeText;
+use notcho_hostkit::packages::{is_package, not_a_package, not_installed};
 use notcho_hostkit::page_dots::PageDots;
 use notcho_hostkit::panels::Panels;
+use notcho_hostkit::plugin_settings::{InstalledPlugin, SettingsPane};
 use notcho_hostkit::prompts::{PermissionPrompts, PromptAction, PromptRequest};
 use notcho_hostkit::render::right_to_left;
 use notcho_hostkit::scroll::WHEEL_STEP;
@@ -50,6 +59,9 @@ use notcho_hostkit::settings::{HostSettings, Hotkey, SettingChange, SettingsAppl
 use notcho_hostkit::trees::Trees;
 use notcho_hostkit::urls::openable_url;
 use notcho_linux::appearance::{PortalAppearance, appearance, languages};
+use notcho_linux::desktop::{
+    MIME_PACKAGE, PACKAGE_TYPE, Places, autostart_entry, desktop_entry, xdg_home,
+};
 use notcho_linux::format::{Formatter, twelve_hour};
 use notcho_linux::hotkeys::{
     HotkeyConflict, HotkeyRoute, hotkey_display, hotkey_route, keycode, keysym, portal_trigger,
@@ -58,6 +70,7 @@ use notcho_linux::hotkeys::{
 use notcho_linux::keys::key_event;
 use notcho_linux::render::{self, Context, Image, IslandView, RenderEvent};
 use notcho_linux::system::{ScreenLock, session_lookup, sleep};
+use notcho_linux::tray::{MenuEntry, entries};
 use notcho_protocol::event::{HostEvent, Modifiers, RequestId, SystemEvent};
 use notcho_protocol::frame::{StateFrame, VisiblePlugins};
 use notcho_protocol::geometry::{DisplayId, DisplayInfo};
@@ -78,6 +91,8 @@ use x11rb::{CURRENT_TIME, NONE};
 
 use crate::events::{self, Shortcut, Subscriptions, Unbound};
 use crate::ports::{self, PromptWindow};
+use crate::settings_window::{Ask, SettingsWindow};
+use crate::status_item::StatusItem;
 
 thread_local! {
     /// Everything GTK's handlers reach, on the main thread.
@@ -99,6 +114,16 @@ pub fn run() {
         .unwrap_or_else(|| fail("no display connected"));
     let data = notcho_linux::data_dir(env::var_os("XDG_DATA_HOME"), env::var_os("HOME"))
         .unwrap_or_else(|| fail("HOME isn't set"));
+    let xdg = |name, fallback| {
+        xdg_home(env::var_os(name), env::var_os("HOME"), fallback)
+            .unwrap_or_else(|| fail("HOME isn't set"))
+    };
+    let logs = xdg("XDG_STATE_HOME", ".local/state").join("notcho");
+    let places = Places::new(
+        xdg("XDG_DATA_HOME", ".local/share"),
+        xdg("XDG_CONFIG_HOME", ".config"),
+    );
+    let log = LogFile::new(logs.to_string_lossy().into_owned());
     let config = CoreConfig {
         data_dir: data.to_string_lossy().into_owned(),
         host_version: env!("CARGO_PKG_VERSION").to_owned(),
@@ -106,7 +131,7 @@ pub fn run() {
         languages: languages(variable),
         held: false,
     };
-    let ports = Arc::new(Ports);
+    let ports = Arc::new(Ports { log: log.clone() });
     let core = Core::new(
         config,
         ports.clone(),
@@ -120,6 +145,7 @@ pub fn run() {
     )
     .unwrap_or_else(|e| fail(&e.to_string()));
     let x11 = display.is::<X11Display>().then(X11::connect).flatten();
+    let main_loop = glib::MainLoop::new(None, false);
     css(&display);
     let bus = |kind| {
         gio::bus_get_sync(kind, None::<&gio::Cancellable>)
@@ -157,8 +183,17 @@ pub fn run() {
         // Read once from the environment: a change of language needs a restart.
         right_to_left: right_to_left(languages(variable).first().map(String::as_str)),
         ticks: HashMap::new(),
+        main_loop: main_loop.clone(),
+        log,
+        logs,
+        places,
+        text: HostText::new(&languages(variable)),
+        pane: SettingsPane::default(),
+        tray: None,
+        settings_window: None,
     };
     app.show(monitors);
+    app.register_desktop();
     if let Some(x11) = app.x11.clone() {
         x11.listen();
         app.x11_check(&x11);
@@ -171,13 +206,26 @@ pub fn run() {
     );
     APP.set(Some(app));
     follow(&display, system.as_ref(), session.as_ref(), &keep);
+    with_app(|app| {
+        app.tray = app.session.as_ref().and_then(|bus| {
+            let choose = |item| {
+                with_app(|app| app.chose(item));
+            };
+            let activate = || {
+                with_app(App::open_settings);
+            };
+            StatusItem::new(bus, app.menu(), choose, activate)
+        });
+        // The packages the file manager opened the app with: the core is ready.
+        app.open_packages(env::args_os().skip(1).map(PathBuf::from).collect());
+    });
     let versions = notcho_ffi::versions();
     // not localized: stderr, which the smoke test waits on
     eprintln!(
         "notcho launched: core {}, protocol {:?}, bridge ABI {}",
         versions.core, versions.protocol, versions.bridge_abi
     );
-    glib::MainLoop::new(None, false).run();
+    main_loop.run();
     APP.take();
 }
 
@@ -612,6 +660,17 @@ struct App {
     right_to_left: bool,
     /// Each display's next `DateText` tick.
     ticks: HashMap<DisplayId, glib::SourceId>,
+    main_loop: glib::MainLoop,
+    log: Arc<LogFile>,
+    /// The log file's folder.
+    logs: PathBuf,
+    places: Places,
+    text: HostText,
+    /// Settings' rows, from the settings and plugins the core reported last.
+    pane: SettingsPane,
+    tray: Option<StatusItem>,
+    /// Made when first opened.
+    settings_window: Option<SettingsWindow>,
 }
 
 impl App {
@@ -918,6 +977,8 @@ impl App {
         let Some(settings) = HostSettings::from_json(json) else {
             return eprintln!("notcho: the settings didn't parse");
         };
+        self.pane.set_settings(&settings);
+        self.shell_changed();
         for change in self.settings.apply(settings) {
             match change {
                 SettingChange::Hotkey(hotkey) => self.set_hotkey(hotkey),
@@ -986,13 +1047,226 @@ impl App {
         }
     }
 
-    /// A notice's log line, and a desktop notification.
+    /// A notice's log lines, and a desktop notification.
     fn notice(&self, text: &NoticeText, severity: wire::Severity) {
         // not localized: stderr, the notice's log line
         eprintln!("{severity:?} {}", text.body);
+        let level = match severity {
+            wire::Severity::Info => LogLevel::Info,
+            wire::Severity::Warning => LogLevel::Warn,
+            wire::Severity::Error => LogLevel::Error,
+        };
+        self.log.notice(level, None, text.body.clone());
         if let Some(bus) = &self.session {
             ports::notify(bus, text, severity);
         }
+    }
+
+    /// The core's list of installed plugins; one that doesn't parse is logged and dropped.
+    fn plugins_changed(&mut self, json: &str) {
+        let Some(plugins) = InstalledPlugin::list(json) else {
+            return eprintln!("notcho: the plugin list didn't parse");
+        };
+        self.pane.set_plugins(plugins);
+        self.shell_changed();
+    }
+
+    /// The tray menu's items and their dbusmenu entries.
+    fn menu(&self) -> (Vec<MenuItem>, Vec<MenuEntry>) {
+        let items = MenuItem::items(self.pane.plugins());
+        let entries = entries(&items, &self.text);
+        (items, entries)
+    }
+
+    /// The tray menu and Settings show the plugins and settings as the core reports them.
+    fn shell_changed(&self) {
+        if let Some(tray) = &self.tray {
+            tray.set_items(self.menu());
+        }
+        if let Some(window) = &self.settings_window {
+            window.update(self.pane.rows(&self.text), self.places.autostart.exists());
+        }
+    }
+
+    /// An item of the tray menu.
+    fn chose(&mut self, item: MenuItem) {
+        if let Some(command) = item.command() {
+            return self.run(command);
+        }
+        match item {
+            MenuItem::Settings => self.open_settings(),
+            MenuItem::InstallPlugin => choose_packages(&self.text),
+            MenuItem::About => self.about(),
+            MenuItem::Quit => self.quit(),
+            _ => {}
+        }
+    }
+
+    fn open_settings(&mut self) {
+        let window = self.settings_window.get_or_insert_with(|| {
+            SettingsWindow::new(
+                &self.text,
+                Rc::new(|ask| {
+                    // Later on the main loop: a control's signal can come while the app updates it.
+                    glib::idle_add_local_once(move || {
+                        with_app(|app| app.asked(ask));
+                    });
+                }),
+            )
+        });
+        window.update(self.pane.rows(&self.text), self.places.autostart.exists());
+        window.present();
+    }
+
+    fn asked(&mut self, ask: Ask) {
+        match ask {
+            Ask::Pane(action) => match self.pane.act(&action) {
+                Some(command) => self.run(command),
+                None => self.confirm_uninstall(),
+            },
+            Ask::LaunchAtLogin(on) => {
+                let program = env::current_exe().unwrap_or_default();
+                let done = if on {
+                    write(
+                        &self.places.autostart,
+                        &autostart_entry(&program.to_string_lossy()),
+                    )
+                } else {
+                    fs::remove_file(&self.places.autostart).or_else(|e| match e.kind() {
+                        io::ErrorKind::NotFound => Ok(()),
+                        _ => Err(e),
+                    })
+                };
+                if let Err(e) = done {
+                    let message =
+                        Message::new("settings-launch-at-login-failed").arg("error", e.to_string());
+                    let text =
+                        NoticeText::new(wire::Severity::Error, None, &self.text.render(&message));
+                    self.notice(&text, wire::Severity::Error);
+                }
+                self.shell_changed();
+            }
+            Ask::RevealLogs => {
+                let file = gio::File::for_path(self.logs.join("notcho.log"));
+                gtk::FileLauncher::new(Some(&file)).open_containing_folder(
+                    None::<&gtk::Window>,
+                    None::<&gio::Cancellable>,
+                    |opened| {
+                        if let Err(e) = opened {
+                            // not localized: stderr
+                            eprintln!("notcho: the logs weren't shown: {e}");
+                        }
+                    },
+                );
+            }
+        }
+    }
+
+    /// Asks before an uninstall Settings started; the answer goes to the pane.
+    fn confirm_uninstall(&self) {
+        let (Some(window), Some(question)) = (
+            &self.settings_window,
+            self.pane.uninstall_question(&self.text),
+        ) else {
+            return;
+        };
+        let detail = self.text.say("settings-uninstall-detail");
+        let buttons = [self.text.say("cancel"), self.text.say("settings-uninstall")];
+        window.confirm(&question, &detail, buttons, |confirmed| {
+            with_app(|app| {
+                if !confirmed {
+                    return app.pane.cancel_uninstall();
+                }
+                if let Some(command) = app.pane.confirm_uninstall() {
+                    app.run(command);
+                }
+            });
+        });
+    }
+
+    fn about(&self) {
+        let about = gtk::AboutDialog::new();
+        about.set_program_name(Some("notcho"));
+        about.set_version(Some(env!("CARGO_PKG_VERSION")));
+        about.set_website(Some("https://notchonotcho.dev"));
+        about.present();
+    }
+
+    /// Asks the core; a refusal is logged (the core reports its own notices).
+    fn run(&self, command: CoreCommand) {
+        let done = match command {
+            CoreCommand::Enable(plugin) => self.core.enable(plugin),
+            CoreCommand::Disable(plugin) => self.core.disable(plugin),
+            CoreCommand::Uninstall(plugin) => self.core.uninstall(plugin),
+            CoreCommand::Grant {
+                plugin,
+                permissions,
+            } => self.core.grant(plugin, permissions),
+            CoreCommand::SetSetting { key, value } => self.core.set_setting(key, value),
+        };
+        if let Err(e) = done {
+            eprintln!("notcho: the core refused a change: {e}");
+        }
+    }
+
+    /// Installs each package in turn; a file that isn't one, or one the core refuses at once, is
+    /// an error notice naming it.
+    fn open_packages(&self, paths: Vec<PathBuf>) {
+        for path in paths {
+            let failed = if is_package(&path) {
+                let installed = self.core.install(path.to_string_lossy().into_owned());
+                installed
+                    .err()
+                    .map(|e| not_installed(&path, &e.to_string(), &self.text))
+            } else {
+                Some(not_a_package(&path, &self.text))
+            };
+            if let Some(text) = failed {
+                self.notice(&text, wire::Severity::Error);
+            }
+        }
+    }
+
+    /// The desktop entry that opens plugin packages and the MIME type that names them, written
+    /// when they differ from what this build would write, and the databases told.
+    fn register_desktop(&self) {
+        let program = env::current_exe().unwrap_or_default();
+        let entry = desktop_entry(&program.to_string_lossy());
+        let mut changed = false;
+        for (path, text) in [
+            (&self.places.entry, entry.as_str()),
+            (&self.places.mime, MIME_PACKAGE),
+        ] {
+            if fs::read_to_string(path).ok().as_deref() == Some(text) {
+                continue;
+            }
+            match write(path, text) {
+                Ok(()) => changed = true,
+                // not localized: stderr
+                Err(e) => eprintln!("notcho: {} wasn't written: {e}", path.display()),
+            }
+        }
+        if changed {
+            let database = self.places.mime_database.clone();
+            let applications = self.places.entry.parent().map(Path::to_path_buf);
+            // Off the main thread: the tools may take a moment, and may be missing.
+            thread::spawn(move || {
+                let _ = process::Command::new("update-mime-database")
+                    .arg(&database)
+                    .status();
+                if let Some(applications) = applications {
+                    let _ = process::Command::new("update-desktop-database")
+                        .arg(applications)
+                        .status();
+                }
+            });
+        }
+    }
+
+    fn quit(&self) {
+        self.core.shutdown();
+        self.log.flush();
+        self.main_loop.quit();
     }
 
     fn read_clipboard(&self, id: u64) {
@@ -1385,8 +1659,11 @@ impl X11 {
 }
 
 /// The host ports. The core calls them on its own thread, which must not wait: each call goes to
-/// GTK's main context, in the order called, where the app carries it out.
-struct Ports;
+/// GTK's main context, in the order called, where the app carries it out; log lines go straight
+/// to the log file, which takes them from any thread.
+struct Ports {
+    log: Arc<LogFile>,
+}
 
 fn on_main(call: impl FnOnce(&mut App) + Send + 'static) {
     glib::MainContext::default().invoke(move || {
@@ -1480,14 +1757,50 @@ impl SettingsObserver for Ports {
 }
 
 impl PluginsObserver for Ports {
-    fn plugins_changed(&self, _plugins: String) {}
+    fn plugins_changed(&self, plugins: String) {
+        on_main(move |app| app.plugins_changed(&plugins));
+    }
 }
 
 impl LogPort for Ports {
     fn log(&self, level: LogLevel, plugin: Option<String>, message: String) {
+        if level != LogLevel::Debug {
+            self.log.log(level, plugin.clone(), message.clone());
+        }
         eprintln!(
             "{level:?} {}: {message}",
             plugin.as_deref().unwrap_or("notcho")
         );
     }
+}
+
+/// Writes `text` to `path`, making its folder.
+fn write(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(folder) = path.parent() {
+        fs::create_dir_all(folder)?;
+    }
+    fs::write(path, text)
+}
+
+/// Install Plugin…: the packages the user picks are installed.
+fn choose_packages(text: &HostText) {
+    let filter = gtk::FileFilter::new();
+    filter.set_name(Some(&text.say("package-filter")));
+    filter.add_pattern("*.notchoplugin");
+    filter.add_mime_type(PACKAGE_TYPE);
+    let filters = gio::ListStore::new::<gtk::FileFilter>();
+    filters.append(&filter);
+    let dialog = gtk::FileDialog::builder()
+        .title(text.say("menu-install-plugin"))
+        .filters(&filters)
+        .default_filter(&filter)
+        .build();
+    dialog.open_multiple(None::<&gtk::Window>, None::<&gio::Cancellable>, |chosen| {
+        let Ok(files) = chosen else { return };
+        let paths: Vec<PathBuf> = files
+            .iter::<gio::File>()
+            .filter_map(|f| f.ok()?.path())
+            .collect();
+        with_app(|app| app.open_packages(paths));
+    });
 }

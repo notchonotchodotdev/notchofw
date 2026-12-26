@@ -26,6 +26,9 @@ settings-uninstall = Uninstall…
 settings-re-enable = Re-enable
 settings-uninstall-question = Uninstall { $name }?
 settings-uninstall-detail = Its code, its stored data and its permissions are removed.
+settings-launch-at-login = Launch at login
+settings-launch-at-login-failed = Launch at login couldn't be changed: { $error }
+settings-reveal-logs = Reveal Logs
 cancel = Cancel
 
 ## Installing a package the user opened.

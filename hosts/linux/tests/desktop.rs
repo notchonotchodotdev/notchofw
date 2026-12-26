@@ -1,0 +1,132 @@
+//! The app's place on the desktop (spec §15.6): its desktop entry and MIME type, which open plugin
+//! packages, its autostart entry, where each goes, and the tray icon's picture.
+
+use std::ffi::OsString;
+use std::path::PathBuf;
+
+use notcho_linux::desktop::{
+    MIME_PACKAGE, PACKAGE_TYPE, Places, autostart_entry, desktop_entry, exec_argument, tray_pixmap,
+    xdg_home,
+};
+
+fn os(s: &str) -> Option<OsString> {
+    Some(s.into())
+}
+
+#[test]
+fn an_xdg_folder_is_its_variable_when_absolute_else_under_home() {
+    assert_eq!(
+        xdg_home(os("/x/state"), os("/home/u"), ".local/state"),
+        Some(PathBuf::from("/x/state"))
+    );
+    assert_eq!(
+        xdg_home(os("relative"), os("/home/u"), ".local/state"),
+        Some(PathBuf::from("/home/u/.local/state")),
+        "a relative one is ignored"
+    );
+    assert_eq!(
+        xdg_home(None, os("/home/u"), ".config"),
+        Some(PathBuf::from("/home/u/.config"))
+    );
+    assert_eq!(xdg_home(None, os(""), ".config"), None, "an empty home");
+    assert_eq!(xdg_home(None, None, ".config"), None);
+}
+
+#[test]
+fn a_program_is_one_quoted_exec_argument() {
+    assert_eq!(
+        exec_argument("/opt/notcho/notcho"),
+        r#""/opt/notcho/notcho""#
+    );
+    assert_eq!(
+        exec_argument("/home/a b/notcho"),
+        r#""/home/a b/notcho""#,
+        "a space stays inside the quotes"
+    );
+    assert_eq!(
+        exec_argument(r#"/x/"q"/`b`/$v/\s/100%"#),
+        r#""/x/\\"q\\"/\\`b\\`/\\$v/\\\s/100%%""#,
+        "reserved characters escaped, the backslash written twice, % doubled"
+    );
+}
+
+#[test]
+fn the_desktop_entry_opens_packages_with_the_program() {
+    let entry = desktop_entry("/opt/n b/notcho");
+    assert!(entry.starts_with("[Desktop Entry]\nType=Application\n"));
+    assert!(entry.contains("\nName=notcho\n"));
+    assert!(entry.contains("\nExec=\"/opt/n b/notcho\" %F\n"));
+    assert!(entry.contains(&format!("\nMimeType={PACKAGE_TYPE};\n")));
+}
+
+#[test]
+fn the_autostart_entry_starts_the_program_at_login() {
+    let entry = autostart_entry("/opt/notcho");
+    assert!(entry.starts_with("[Desktop Entry]\nType=Application\n"));
+    assert!(entry.contains("\nExec=\"/opt/notcho\"\n"));
+    assert!(entry.contains("\nX-GNOME-Autostart-enabled=true\n"));
+}
+
+#[test]
+fn the_mime_type_names_notchoplugin_files() {
+    assert!(MIME_PACKAGE.contains(&format!(r#"<mime-type type="{PACKAGE_TYPE}">"#)));
+    assert!(MIME_PACKAGE.contains(r#"<glob pattern="*.notchoplugin"/>"#));
+}
+
+#[test]
+fn each_file_goes_under_its_xdg_folder() {
+    let places = Places::new("/d".into(), "/c".into());
+    assert_eq!(
+        places.entry,
+        PathBuf::from("/d/applications/notcho.desktop")
+    );
+    assert_eq!(places.mime, PathBuf::from("/d/mime/packages/notcho.xml"));
+    assert_eq!(places.mime_database, PathBuf::from("/d/mime"));
+    assert_eq!(
+        places.autostart,
+        PathBuf::from("/c/autostart/notcho.desktop")
+    );
+}
+
+/// The pixel at `(x, y)` of a `size`-square ARGB picture.
+fn pixel(pixels: &[u8], size: usize, x: usize, y: usize) -> [u8; 4] {
+    let at = (y * size + x) * 4;
+    pixels[at..at + 4].try_into().unwrap()
+}
+
+#[test]
+fn the_tray_icon_is_a_white_outlined_black_capsule_on_clear() {
+    let pixels = tray_pixmap(22);
+    assert_eq!(pixels.len(), 22 * 22 * 4);
+    assert_eq!(pixel(&pixels, 22, 0, 0), [0, 0, 0, 0], "clear corner");
+    assert_eq!(pixel(&pixels, 22, 11, 2), [0, 0, 0, 0], "clear above it");
+    assert_eq!(pixel(&pixels, 22, 11, 11), [255, 0, 0, 0], "black inside");
+    assert_eq!(
+        pixel(&pixels, 22, 11, 6),
+        [255, 255, 255, 255],
+        "its top edge white"
+    );
+    assert_eq!(
+        pixel(&pixels, 22, 2, 11),
+        [255, 255, 255, 255],
+        "its left edge white"
+    );
+    assert_eq!(pixel(&pixels, 22, 0, 11), [0, 0, 0, 0], "clear beside it");
+    assert_eq!(
+        pixel(&pixels, 22, 11, 5),
+        [255, 255, 255, 255],
+        "its edge is in"
+    );
+    assert_eq!(
+        pixel(&pixels, 22, 11, 7),
+        [255, 0, 0, 0],
+        "the line ends inside"
+    );
+    for y in 0..22 {
+        for x in 0..22 {
+            let mirrored = (pixel(&pixels, 22, 21 - x, y), pixel(&pixels, 22, x, 21 - y));
+            let at = pixel(&pixels, 22, x, y);
+            assert_eq!(mirrored, (at, at), "symmetric at {x}, {y}");
+        }
+    }
+}
