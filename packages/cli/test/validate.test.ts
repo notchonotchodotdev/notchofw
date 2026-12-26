@@ -18,18 +18,18 @@ const manifest = {
 const goodSource =
   'import { storage, Button } from "@notcho/sdk";\nstorage.set("k", 1);\nexport const b = <Button icon="play" accessibilityLabel="Play" />;';
 
-function project(files: Record<string, string | undefined> = {}) {
-  const all: Record<string, string | undefined> = {
+function project(files: Record<string, string | Uint8Array | undefined> = {}) {
+  const all: Record<string, string | Uint8Array | undefined> = {
     "notcho.json": JSON.stringify(manifest),
     "dist/index.js": "export default {};",
     "src/index.tsx": goodSource,
     ...files,
   };
-  const entries = Object.entries(all).filter((e): e is [string, string] => e[1] !== undefined);
+  const entries = Object.entries(all).filter((e): e is [string, string | Uint8Array] => e[1] !== undefined);
   return fakePorts({ cwd: root, files: Object.fromEntries(entries.map(([name, code]) => [join(root, ...name.split("/")), code])) });
 }
 
-async function run(files: Record<string, string | undefined> = {}, flags: string[] = []) {
+async function run(files: Record<string, string | Uint8Array | undefined> = {}, flags: string[] = []) {
   const fake = project(files);
   const code = await validateCommand(fake.ports).run({ project: root, projects: [root], flags: new Set(flags), operands: [] });
   return { code, out: fake.out, err: fake.err };
@@ -200,5 +200,73 @@ describe("notcho validate (spec §18)", () => {
       "notcho validate: 1 error, 0 warnings",
     ]);
     expect((await run({ "notcho.json": undefined })).out[0]).toBe("notcho.json:1:1: error: not valid JSON: Unexpected end of JSON input");
+  });
+});
+
+/** A PNG's signature and IHDR chunk header, `width` × `height` px; `type` replaces the chunk type. */
+function png(width: number, height: number, type = "IHDR"): Uint8Array {
+  const bytes = new Uint8Array(33);
+  bytes.set([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 13]);
+  bytes.set(new TextEncoder().encode(type), 12);
+  const view = new DataView(bytes.buffer);
+  view.setUint32(16, width);
+  view.setUint32(20, height);
+  return bytes;
+}
+
+describe("notcho validate checks the standalone app's icon (spec §12.2)", () => {
+  const withIcon = (icon: string) => JSON.stringify({ ...manifest, app: { icon } });
+  const findings = async (files: Record<string, string | Uint8Array | undefined>) => (await run(files)).out.slice(0, -1);
+
+  it("passes a square PNG of at least 1024 px", async () => {
+    expect(await run({ "notcho.json": withIcon("assets/icon.png"), "assets/icon.png": png(1024, 1024) })).toMatchObject({ code: EXIT.ok });
+    // The signature and IHDR's width and height are all it reads: 24 bytes.
+    expect(await run({ "notcho.json": withIcon("assets/icon.png"), "assets/icon.png": png(1024, 1024).slice(0, 24) })).toMatchObject({
+      code: EXIT.ok,
+    });
+    expect(await run({ "notcho.json": withIcon("assets/app/Icon.PNG"), "assets/app/Icon.PNG": png(2048, 2048) })).toMatchObject({
+      code: EXIT.ok,
+    });
+  });
+
+  it("reports a missing icon", async () => {
+    expect(await findings({ "notcho.json": withIcon("assets/icon.png") })).toEqual([
+      "notcho.json: error: app.icon: assets/icon.png is missing",
+    ]);
+  });
+
+  it("reports a file that isn't a PNG", async () => {
+    const notPng = "notcho.json: error: app.icon: assets/icon.png is not a PNG image";
+    for (const data of [
+      "a JPEG, say",
+      png(1024, 1024).slice(0, 23),
+      png(1024, 1024, "IDAT"),
+      (() => {
+        const b = png(1024, 1024);
+        b[0] = 0;
+        return b;
+      })(),
+    ]) {
+      expect(await findings({ "notcho.json": withIcon("assets/icon.png"), "assets/icon.png": data })).toEqual([notPng]);
+    }
+  });
+
+  it("reports an icon that is too small or not square", async () => {
+    for (const [width, height] of [
+      [512, 512],
+      [1023, 1023],
+      [1024, 512],
+      [1024, 2048],
+    ] as const) {
+      expect(await findings({ "notcho.json": withIcon("assets/icon.png"), "assets/icon.png": png(width, height) })).toEqual([
+        `notcho.json: error: app.icon: assets/icon.png is ${width} × ${height} px; an app icon is a square PNG of at least 1024 × 1024 px`,
+      ]);
+    }
+  });
+
+  it("doesn't look for an icon the manifest refuses", async () => {
+    expect(await findings({ "notcho.json": withIcon("icon.png") })).toEqual([
+      "notcho.json: error: app.icon: the icon is a PNG under assets/, e.g. assets/icon.png",
+    ]);
   });
 });

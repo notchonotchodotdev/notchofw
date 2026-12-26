@@ -39,6 +39,7 @@ Every plugin has a `notcho.json` at the root of its project. It says who the plu
 | `localized`     | no       | `{ "fr": { "name": "…", "description": "…" } }`: the name and description in other languages. |
 | `permissions`   | no       | What the plugin may do. Default: nothing. See [Permissions](permissions.md).                  |
 | `network`       | no       | `{ "hosts": [...] }`: the hosts `fetch` may reach. Required with the `network` permission.    |
+| `app`           | no       | The standalone app built from the plugin. See [below](#app).                                  |
 | `build`         | no       | Written by `notcho build` (`sdk`, `abi`). Don't write it yourself.                            |
 | `$schema`       | no       | The schema URL, for editors.                                                                  |
 
@@ -83,6 +84,32 @@ Required, and not empty, when `permissions` has `network`. Each host is:
 - No IP addresses, ports, schemes or paths. International names in punycode (`xn--…`).
 
 `network.hosts` without the `network` permission is a warning.
+
+### `app`
+
+The app `notcho build --app` makes from your plugin: your own signed app, with your name and icon, that runs the plugin in the notch without notcho installed. Standalone apps are planned for M23; the section is in the 1.0 schema so your manifest won't need to change. Every field is optional, and each defaults from the plugin's:
+
+```json
+"app": {
+  "name": "Focus Timer",
+  "bundleId": "com.example.FocusTimer",
+  "icon": "assets/app-icon.png",
+  "version": "1.0.0",
+  "copyright": "© 2026 Example Ltd",
+  "category": "productivity",
+  "minimumSystemVersion": "14.0"
+}
+```
+
+- `name`: 1–40 characters. Default: `name`.
+- `bundleId`: reverse-DNS, letters, digits and `-` in at least 2 dot-separated segments, at most 155 characters; `dev.notchonotcho.` and `com.apple.` are reserved, in any case. Default: `id`.
+- `icon`: a square PNG of at least 1024 × 1024 px under `assets/`; `notcho validate` reads the file and checks its size. Default: notcho's placeholder icon.
+- `version`: three whole numbers, such as `1.2.0` (macOS has no pre-releases). Default: `version` without its pre-release or build.
+- `copyright`: any text, shown in About. Default: `Copyright © <author>`, when there's an author.
+- `category`: the Mac App Store category, one of `business`, `developer-tools`, `education`, `entertainment`, `finance`, `games`, `graphics-design`, `healthcare-fitness`, `lifestyle`, `medical`, `music`, `news`, `photography`, `productivity`, `reference`, `social-networking`, `sports`, `travel`, `utilities`, `video` and `weather`. Default: `utilities`.
+- `minimumSystemVersion`: the oldest macOS the app runs on, such as `14.0`; 14 or later, as notcho needs. Default: `14.0`.
+
+An unknown field in `app` is a warning. A [flavor](environments.md#flavors) can change the section: its `app` fields replace yours one by one, its `icon` sets `app.icon`, and its `idSuffix` is added to the `bundleId` you wrote, so a staging app installs beside the real one.
 
 ## Where it's checked
 

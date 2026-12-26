@@ -72,14 +72,15 @@ export default {
 
 Build one with `--flavor <name>` on `notcho build`, `notcho dev`, `notcho pack` and `notcho test`. Each field is optional:
 
-| Field           | What it does                                                                                         |
-| --------------- | ---------------------------------------------------------------------------------------------------- |
-| `idSuffix`      | Added to the manifest's `id`. A different id is a different plugin, with its own storage and grants. |
-| `name`          | Replaces the manifest's `name`.                                                                      |
-| `versionSuffix` | Added to the manifest's `version`, e.g. `1.0.0-staging`.                                             |
-| `network`       | Replaces the manifest's `network`, so a flavor can reach its own hosts.                              |
-| `mode`          | The mode it builds in, whose `.env` files it reads; `--mode` still wins.                             |
-| `icon`, `app`   | Reserved for standalone apps (a plugin's manifest has no icon); nothing reads them yet.              |
+| Field           | What it does                                                                                  |
+| --------------- | --------------------------------------------------------------------------------------------- |
+| `idSuffix`      | Added to `id` (and your `app.bundleId`): a different plugin, with its own storage and grants. |
+| `name`          | Replaces the manifest's `name`.                                                               |
+| `versionSuffix` | Added to the manifest's `version`, e.g. `1.0.0-staging`.                                      |
+| `network`       | Replaces the manifest's `network`, so a flavor can reach its own hosts.                       |
+| `mode`          | The mode it builds in, whose `.env` files it reads; `--mode` still wins.                      |
+| `icon`          | Sets the standalone app's icon, the manifest's `app.icon`.                                    |
+| `app`           | Merged over the manifest's [`app` section](manifest.md#app), field by field; its `icon` wins. |
 
 The flavor changes only the built manifest, `dist/notcho.json`, never your `notcho.json`, and `notcho build` validates the flavor's manifest, so a suffix that makes the id or version invalid is reported there. `notcho pack --flavor staging` names the package after the flavor's id and version.
 

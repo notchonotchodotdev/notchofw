@@ -182,7 +182,7 @@ describe("checkConfig", () => {
       icon: "assets/icon-staging.png",
       network: { hosts: ["staging.example.com"] },
       mode: "staging",
-      app: { title: "Focus Staging" },
+      app: { name: "Focus Staging" },
     };
     expect(checkConfig({ flavors: { staging: flavor, prod: {} } })).toEqual({ flavors: { staging: flavor, prod: {} } });
     expect(checkConfig({})).toEqual({});
@@ -231,6 +231,43 @@ describe("flavored", () => {
     expect(flavored(manifest, {})).toEqual(manifest);
     expect(flavored(manifest, undefined)).toBe(manifest);
     expect(flavored({ id: 1, version: null }, { idSuffix: ".x", versionSuffix: "-x" })).toEqual({ id: 1, version: null });
+  });
+});
+
+describe("flavored merges into the manifest's app section (spec §12.2)", () => {
+  const manifest = { id: "com.example.focus", version: "1.0.0" };
+  const app = { name: "Focus", bundleId: "com.example.FocusApp", icon: "assets/icon.png", category: "productivity" };
+
+  it("merges the flavor's app fields over the manifest's, field by field", () => {
+    expect(flavored({ ...manifest, app }, { app: { name: "Focus Beta", category: "utilities" } })).toEqual({
+      ...manifest,
+      app: { name: "Focus Beta", bundleId: "com.example.FocusApp", icon: "assets/icon.png", category: "utilities" },
+    });
+  });
+
+  it("puts the flavor's icon in the app section, under an app icon of its own", () => {
+    expect(flavored({ ...manifest, app }, { icon: "assets/icon-beta.png" }).app).toEqual({ ...app, icon: "assets/icon-beta.png" });
+    expect(flavored(manifest, { icon: "assets/icon-beta.png" }).app).toEqual({ icon: "assets/icon-beta.png" });
+    expect(flavored(manifest, { icon: "assets/a.png", app: { icon: "assets/b.png" } }).app).toEqual({ icon: "assets/b.png" });
+  });
+
+  it("creates the section from a flavor when the manifest has none, or null", () => {
+    expect(flavored(manifest, { app: { name: "Beta" } })).toEqual({ ...manifest, app: { name: "Beta" } });
+    expect(flavored({ ...manifest, app: null }, { app: { name: "Beta" } })).toEqual({ ...manifest, app: { name: "Beta" } });
+  });
+
+  it("suffixes the app's own bundle id as it does the id, so the flavor's app installs beside the others", () => {
+    expect(flavored({ ...manifest, app }, { idSuffix: ".beta" }).app).toEqual({ ...app, bundleId: "com.example.FocusApp.beta" });
+    expect(flavored({ ...manifest, app }, { idSuffix: ".beta", app: { bundleId: "com.example.Beta" } }).app).toEqual({
+      ...app,
+      bundleId: "com.example.Beta",
+    });
+  });
+
+  it("leaves the section alone when the flavor doesn't touch it, or it isn't an object for the manifest check to report", () => {
+    expect(flavored(manifest, { name: "Beta" })).not.toHaveProperty("app");
+    expect(flavored({ ...manifest, app: "Focus" }, { app: { name: "Beta" } }).app).toBe("Focus");
+    expect(flavored({ ...manifest, app: { bundleId: 7 } }, { idSuffix: ".beta" }).app).toEqual({ bundleId: 7 });
   });
 });
 

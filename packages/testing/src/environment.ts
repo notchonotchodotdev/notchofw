@@ -18,19 +18,19 @@ export interface EnvPorts {
 
 /** One variant of the plugin, built side by side with the others (dev, staging, prod); every field is optional. */
 export interface Flavor {
-  /** Added to the manifest's id, so the flavor installs beside the others with its own storage and grants. */
+  /** Added to the manifest's id (and the app section's own `bundleId`), so the flavor installs beside the others with its own storage and grants. */
   idSuffix?: string;
   /** Replaces the manifest's name. */
   name?: string;
   /** Added to the manifest's version, e.g. `-staging`. */
   versionSuffix?: string;
-  /** The icon of a standalone app built from the plugin (M23); a plugin's manifest has none. */
+  /** Replaces the standalone app's icon, the manifest's `app.icon` (§12.2). */
   icon?: string;
   /** Replaces the manifest's `network` (its `hosts`). */
   network?: Record<string, unknown>;
   /** The mode it builds in, whose .env files it reads; else the command's. */
   mode?: string;
-  /** The standalone app section (M23), reserved: nothing reads it yet. */
+  /** Merged over the manifest's `app` section (§12.2), field by field; its `icon` wins over the flavor's. */
   app?: Record<string, unknown>;
 }
 
@@ -191,16 +191,32 @@ export function checkConfig(value: unknown): NotchoConfig {
   return value;
 }
 
-/** The manifest as `flavor` builds it: its id and version suffixed, its name and network replaced. */
+/** The manifest as `flavor` builds it: its id, version and app bundle id suffixed, its name and network replaced, its app section merged. */
 export function flavored(manifest: Record<string, unknown>, flavor: Flavor | undefined): Record<string, unknown> {
   if (flavor === undefined) return manifest;
   const { id, version } = manifest;
+  const app = flavoredApp(manifest.app ?? undefined, flavor);
   return {
     ...manifest,
     ...(typeof id === "string" && flavor.idSuffix !== undefined && { id: id + flavor.idSuffix }),
     ...(flavor.name !== undefined && { name: flavor.name }),
     ...(typeof version === "string" && flavor.versionSuffix !== undefined && { version: version + flavor.versionSuffix }),
     ...(flavor.network !== undefined && { network: flavor.network }),
+    ...(app !== undefined && { app }),
+  };
+}
+
+/** The app section as `flavor` builds it, or undefined when it adds none; one that isn't an object is the manifest check's to report. */
+function flavoredApp(app: unknown, flavor: Flavor): unknown {
+  if (app === undefined && flavor.icon === undefined && flavor.app === undefined) return undefined;
+  if (app !== undefined && !isObject(app)) return app;
+  const section = app as Record<string, unknown> | undefined;
+  const bundleId = section?.bundleId;
+  return {
+    ...section,
+    ...(typeof bundleId === "string" && flavor.idSuffix !== undefined && { bundleId: bundleId + flavor.idSuffix }),
+    ...(flavor.icon !== undefined && { icon: flavor.icon }),
+    ...flavor.app,
   };
 }
 

@@ -9,6 +9,17 @@
         "null"
       ]
     },
+    "app": {
+      "description": "The standalone app built from the plugin (M23).",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/App"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "author": {
       "type": [
         "string",
@@ -96,6 +107,92 @@
     "engines"
   ],
   "$defs": {
+    "App": {
+      "description": "The standalone app `notcho build --app` makes from the plugin (spec §12.2, M23); every field\ndefaults from the plugin's.",
+      "type": "object",
+      "properties": {
+        "bundleId": {
+          "description": "Reverse-DNS of letters, digits and `-`. Default: the plugin's `id`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "category": {
+          "description": "Default: `utilities`.",
+          "anyOf": [
+            {
+              "$ref": "#/$defs/AppCategory"
+            },
+            {
+              "type": "null"
+            }
+          ]
+        },
+        "copyright": {
+          "description": "Default: `Copyright © <author>` when the plugin has an `author`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "icon": {
+          "description": "A square PNG of at least 1024 px, under `assets/`. Default: notcho's placeholder icon.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "minimumSystemVersion": {
+          "description": "The oldest macOS the app runs on, 14 or later. Default: `14.0`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "name": {
+          "description": "The app's name, 1–40 characters. Default: the plugin's `name`.",
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "version": {
+          "description": "Three whole numbers, as `CFBundleShortVersionString`. Default: the plugin's `version`\nwithout a pre-release or build.",
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      }
+    },
+    "AppCategory": {
+      "description": "A standalone app's category: `LSApplicationCategoryType` without its `public.app-category.`.",
+      "type": "string",
+      "enum": [
+        "business",
+        "developer-tools",
+        "education",
+        "entertainment",
+        "finance",
+        "games",
+        "graphics-design",
+        "healthcare-fitness",
+        "lifestyle",
+        "medical",
+        "music",
+        "news",
+        "photography",
+        "productivity",
+        "reference",
+        "social-networking",
+        "sports",
+        "travel",
+        "utilities",
+        "video",
+        "weather"
+      ]
+    },
     "Build": {
       "description": "What `notcho build` records about the bundle.",
       "type": "object",

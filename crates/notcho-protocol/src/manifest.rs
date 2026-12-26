@@ -6,7 +6,7 @@ use std::fmt;
 
 use nodejs_semver::Range;
 pub use nodejs_semver::Version;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 pub use crate::permission::Permission;
@@ -16,6 +16,10 @@ pub const SCHEMA_VERSION: u64 = 1;
 const MAX_ID_CHARS: usize = 128;
 const MAX_NAME_CHARS: usize = 40;
 const RESERVED_ID_PREFIXES: [&str; 2] = ["dev.notchonotcho.", "com.apple."];
+/// App Store Connect's limit on a bundle id.
+const MAX_BUNDLE_ID_CHARS: usize = 155;
+/// The oldest macOS notcho runs on (spec §15.7), and a standalone app's default minimum.
+const MINIMUM_MACOS: u64 = 14;
 
 /// The device names Windows reserves in every folder, lowercase. A name is the device whatever
 /// its case or extension, so `con.example.app` can't be a folder there.
@@ -99,6 +103,79 @@ pub struct Build {
     pub abi: u32,
 }
 
+/// A standalone app's category: `LSApplicationCategoryType` without its `public.app-category.`.
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS, schemars::JsonSchema,
+)]
+#[serde(rename_all = "kebab-case")]
+pub enum AppCategory {
+    Business,
+    DeveloperTools,
+    Education,
+    Entertainment,
+    Finance,
+    Games,
+    GraphicsDesign,
+    HealthcareFitness,
+    Lifestyle,
+    Medical,
+    Music,
+    News,
+    Photography,
+    Productivity,
+    Reference,
+    SocialNetworking,
+    Sports,
+    Travel,
+    Utilities,
+    Video,
+    Weather,
+}
+
+impl AppCategory {
+    /// The `LSApplicationCategoryType` value, e.g. `public.app-category.developer-tools`.
+    #[must_use]
+    pub fn uti(self) -> String {
+        let name = serde_json::to_value(self).unwrap_or_default();
+        format!("public.app-category.{}", name.as_str().unwrap_or_default())
+    }
+}
+
+/// The standalone app `notcho build --app` makes from the plugin (spec §12.2, M23); every field
+/// defaults from the plugin's.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize, ts_rs::TS, schemars::JsonSchema)]
+#[serde(rename_all = "camelCase")]
+#[ts(optional_fields)]
+pub struct App {
+    /// The app's name, 1–40 characters. Default: the plugin's `name`.
+    name: Option<String>,
+    /// Reverse-DNS of letters, digits and `-`. Default: the plugin's `id`.
+    bundle_id: Option<String>,
+    /// A square PNG of at least 1024 px, under `assets/`. Default: notcho's placeholder icon.
+    icon: Option<String>,
+    /// Three whole numbers, as `CFBundleShortVersionString`. Default: the plugin's `version`
+    /// without a pre-release or build.
+    version: Option<String>,
+    /// Default: `Copyright © <author>` when the plugin has an `author`.
+    copyright: Option<String>,
+    /// Default: `utilities`.
+    category: Option<AppCategory>,
+    /// The oldest macOS the app runs on, 14 or later. Default: `14.0`.
+    minimum_system_version: Option<String>,
+}
+
+/// The app section with its defaults applied.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppInfo {
+    pub name: String,
+    pub bundle_id: String,
+    pub icon: Option<String>,
+    pub version: String,
+    pub copyright: Option<String>,
+    pub category: AppCategory,
+    pub minimum_system_version: String,
+}
+
 #[derive(Deserialize, ts_rs::TS, schemars::JsonSchema)]
 #[serde(rename_all = "camelCase")]
 #[ts(rename = "Manifest", optional_fields)]
@@ -127,6 +204,8 @@ pub(crate) struct Raw {
     #[serde(default)]
     #[ts(optional = nullable)]
     localized: BTreeMap<String, Localized>,
+    /// The standalone app built from the plugin (M23).
+    app: Option<App>,
 }
 
 /// A manifest's name and description in one language.
@@ -165,6 +244,7 @@ pub struct Manifest {
     build: Option<Build>,
     default_locale: Option<String>,
     localized: BTreeMap<String, Localized>,
+    app: App,
 }
 
 /// Whether `tag` is shaped like a BCP 47 language tag: a 2–3 letter language, then subtags of
@@ -307,6 +387,8 @@ impl Manifest {
                 check_name(&format!("localized.{tag}.name"), name)?;
             }
         }
+        let app = raw.app.unwrap_or_default();
+        check_app(&app)?;
         let version = Version::parse(&raw.version)
             .ok()
             .filter(|v| v.to_string() == raw.version)
@@ -380,6 +462,7 @@ impl Manifest {
                 build: raw.build,
                 default_locale: raw.default_locale,
                 localized: raw.localized,
+                app,
             },
             warnings,
         ))
@@ -436,6 +519,30 @@ impl Manifest {
         includes(&self.engines, host)
     }
 
+    /// The standalone app, each field the app section's or else its default: the plugin's name,
+    /// id and version (without a pre-release or build), `Copyright © <author>`, `utilities` and
+    /// macOS 14.0.
+    #[must_use]
+    pub fn app(&self) -> AppInfo {
+        let app = self.app.clone();
+        let v = &self.version;
+        AppInfo {
+            name: app.name.unwrap_or_else(|| self.name.clone()),
+            bundle_id: app.bundle_id.unwrap_or_else(|| self.id.clone()),
+            icon: app.icon,
+            version: app
+                .version
+                .unwrap_or_else(|| format!("{}.{}.{}", v.major(), v.minor(), v.patch())),
+            copyright: app
+                .copyright
+                .or_else(|| self.author.as_ref().map(|a| format!("Copyright © {a}"))),
+            category: app.category.unwrap_or(AppCategory::Utilities),
+            minimum_system_version: app
+                .minimum_system_version
+                .unwrap_or_else(|| format!("{MINIMUM_MACOS}.0")),
+        }
+    }
+
     /// The manifest with `notcho build`'s section in place of whatever the author wrote.
     pub fn with_build(self, build: Build) -> Self {
         Self {
@@ -443,6 +550,93 @@ impl Manifest {
             ..self
         }
     }
+}
+
+fn check_app(app: &App) -> Result<(), ManifestError> {
+    if let Some(name) = &app.name {
+        check_name("app.name", name)?;
+    }
+    if let Some(problem) = app.bundle_id.as_deref().and_then(bundle_id_problem) {
+        return Err(error("app.bundleId", problem));
+    }
+    if app.icon.as_deref().is_some_and(|icon| !is_icon_path(icon)) {
+        return Err(error(
+            "app.icon",
+            "the icon is a PNG under assets/, e.g. assets/icon.png",
+        ));
+    }
+    if let Some(version) = app.version.as_deref().filter(|v| !is_numbers(v, 3..=3)) {
+        return Err(error(
+            "app.version",
+            format!("`{version}` is not three whole numbers such as 1.0.0"),
+        ));
+    }
+    if let Some(minimum) = &app.minimum_system_version {
+        if !is_numbers(minimum, 1..=3) {
+            return Err(error(
+                "app.minimumSystemVersion",
+                format!("`{minimum}` is not a macOS version such as 14.0"),
+            ));
+        }
+        let major = minimum.split('.').next().unwrap_or_default();
+        if major.parse::<u64>().is_ok_and(|m| m < MINIMUM_MACOS) {
+            return Err(error(
+                "app.minimumSystemVersion",
+                format!(
+                    "`{minimum}` is older than macOS {MINIMUM_MACOS}, the oldest notcho runs on"
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// Why `id` can't be a bundle id: Apple's characters (letters, digits, `-`), reverse-DNS.
+fn bundle_id_problem(id: &str) -> Option<&'static str> {
+    if !id
+        .chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+    {
+        return Some("use letters, digits, `-` and `.` only");
+    }
+    if id.len() > MAX_BUNDLE_ID_CHARS {
+        return Some("a bundle id is at most 155 characters");
+    }
+    let segments: Vec<&str> = id.split('.').collect();
+    if segments.contains(&"") {
+        return Some("a bundle id has no empty segment (no leading, trailing or double dot)");
+    }
+    if segments.len() < 2 {
+        return Some("a bundle id is reverse-DNS with at least 2 segments, e.g. com.example.focus");
+    }
+    // Bundle ids are case-insensitive.
+    let lower = id.to_ascii_lowercase();
+    if RESERVED_ID_PREFIXES.iter().any(|p| lower.starts_with(p)) {
+        return Some("bundle ids starting with `dev.notchonotcho.` or `com.apple.` are reserved");
+    }
+    None
+}
+
+/// `assets/…/<name>.png`: no empty, `.` or `..` segment, and no `\`, `:` or control character.
+fn is_icon_path(path: &str) -> bool {
+    let Some(rest) = path.strip_prefix("assets/") else {
+        return false;
+    };
+    let file = rest.rsplit('/').next().unwrap_or_default();
+    file.len() > ".png".len()
+        && file.to_ascii_lowercase().ends_with(".png")
+        && rest
+            .split('/')
+            .all(|s| !s.is_empty() && s != "." && s != "..")
+        && !path
+            .chars()
+            .any(|c| c == '\\' || c == ':' || c.is_control())
+}
+
+/// `count` dot-separated whole numbers without leading zeros, e.g. `14.0`.
+fn is_numbers(text: &str, count: std::ops::RangeInclusive<usize>) -> bool {
+    let parts: Vec<&str> = text.split('.').collect();
+    count.contains(&parts.len()) && parts.iter().all(|p| is_number(p))
 }
 
 fn includes(range: &Range, host: &str) -> bool {

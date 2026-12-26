@@ -669,6 +669,213 @@
       "name": "a range ending in an operator",
       "with": { "engines": { "notcho": ">1.0.0 <=" } },
       "refuse": { "field": "engines.notcho" }
-    }
+    },
+    {
+      "name": "an app section with every field",
+      "with": {
+        "app": {
+          "name": "Focus Timer",
+          "bundleId": "com.Example.FocusTimer",
+          "icon": "assets/app/Icon.PNG",
+          "version": "2.0.10",
+          "copyright": "© 2026 Example Ltd",
+          "category": "productivity",
+          "minimumSystemVersion": "15.2"
+        }
+      }
+    },
+    { "name": "an empty app section", "with": { "app": {} } },
+    {
+      "name": "an app section of nulls",
+      "with": {
+        "app": {
+          "name": null,
+          "bundleId": null,
+          "icon": null,
+          "version": null,
+          "copyright": null,
+          "category": null,
+          "minimumSystemVersion": null
+        }
+      }
+    },
+    { "name": "app null", "with": { "app": null } },
+    {
+      "name": "an unknown field in the app section",
+      "with": { "app": { "updates": "https://example.com/feed" } },
+      "warnings": ["unknown field `app.updates` ignored"]
+    },
+    { "name": "an app section that isn't an object", "with": { "app": "Focus" }, "refuse": { "field": "app" } },
+    {
+      "name": "an app name of 41 characters",
+      "with": { "app": { "name": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx" } },
+      "refuse": { "field": "app.name", "message": "a name is 1 to 40 characters" }
+    },
+    {
+      "name": "a blank app name",
+      "with": { "app": { "name": "  " } },
+      "refuse": { "field": "app.name", "message": "a name is 1 to 40 characters" }
+    },
+    { "name": "an app name that isn't a string", "with": { "app": { "name": 1 } }, "refuse": { "field": "app.name" } },
+    {
+      "name": "a bundle id with an underscore",
+      "with": { "app": { "bundleId": "com.example.my_app" } },
+      "refuse": { "field": "app.bundleId", "message": "use letters, digits, `-` and `.` only" }
+    },
+    {
+      "name": "a bundle id with a non-ASCII letter",
+      "with": { "app": { "bundleId": "com.example.café" } },
+      "refuse": { "field": "app.bundleId", "message": "use letters, digits, `-` and `.` only" }
+    },
+    {
+      "name": "a bundle id of 155 characters",
+      "with": {
+        "app": {
+          "bundleId": "com.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      }
+    },
+    {
+      "name": "a bundle id of 156 characters",
+      "with": {
+        "app": {
+          "bundleId": "com.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+        }
+      },
+      "refuse": { "field": "app.bundleId", "message": "a bundle id is at most 155 characters" }
+    },
+    {
+      "name": "a bundle id with an empty segment",
+      "with": { "app": { "bundleId": "com..example" } },
+      "refuse": { "field": "app.bundleId", "message": "a bundle id has no empty segment (no leading, trailing or double dot)" }
+    },
+    {
+      "name": "a bundle id of one segment",
+      "with": { "app": { "bundleId": "example" } },
+      "refuse": { "field": "app.bundleId", "message": "a bundle id is reverse-DNS with at least 2 segments, e.g. com.example.focus" }
+    },
+    {
+      "name": "a reserved bundle id in another case",
+      "with": { "app": { "bundleId": "Com.Apple.Mine" } },
+      "refuse": { "field": "app.bundleId", "message": "bundle ids starting with `dev.notchonotcho.` or `com.apple.` are reserved" }
+    },
+    {
+      "name": "an icon outside assets/",
+      "with": { "app": { "icon": "icon.png" } },
+      "refuse": { "field": "app.icon", "message": "the icon is a PNG under assets/, e.g. assets/icon.png" }
+    },
+    {
+      "name": "an icon that isn't a PNG",
+      "with": { "app": { "icon": "assets/icon.jpg" } },
+      "refuse": { "field": "app.icon", "message": "the icon is a PNG under assets/, e.g. assets/icon.png" }
+    },
+    {
+      "name": "an icon path that leaves assets/",
+      "with": { "app": { "icon": "assets/../icon.png" } },
+      "refuse": { "field": "app.icon", "message": "the icon is a PNG under assets/, e.g. assets/icon.png" }
+    },
+    {
+      "name": "an icon path with a backslash",
+      "with": { "app": { "icon": "assets\\icon.png" } },
+      "refuse": { "field": "app.icon", "message": "the icon is a PNG under assets/, e.g. assets/icon.png" }
+    },
+    {
+      "name": "an icon path with a backslash under assets/",
+      "with": { "app": { "icon": "assets/app\\icon.png" } },
+      "refuse": { "field": "app.icon", "message": "the icon is a PNG under assets/, e.g. assets/icon.png" }
+    },
+    {
+      "name": "an icon name of multibyte characters without an extension",
+      "with": { "app": { "icon": "assets/€€" } },
+      "refuse": { "field": "app.icon", "message": "the icon is a PNG under assets/, e.g. assets/icon.png" }
+    },
+    {
+      "name": "an icon in another folder",
+      "with": { "app": { "icon": "images/icon.png" } },
+      "refuse": { "field": "app.icon", "message": "the icon is a PNG under assets/, e.g. assets/icon.png" }
+    },
+    {
+      "name": "an icon path starting with a slash",
+      "with": { "app": { "icon": "/assets/icon.png" } },
+      "refuse": { "field": "app.icon", "message": "the icon is a PNG under assets/, e.g. assets/icon.png" }
+    },
+    {
+      "name": "an icon without an extension",
+      "with": { "app": { "icon": "assets/icon" } },
+      "refuse": { "field": "app.icon", "message": "the icon is a PNG under assets/, e.g. assets/icon.png" }
+    },
+    {
+      "name": "an icon that is the assets folder",
+      "with": { "app": { "icon": "assets/" } },
+      "refuse": { "field": "app.icon", "message": "the icon is a PNG under assets/, e.g. assets/icon.png" }
+    },
+    {
+      "name": "an icon path with an empty segment",
+      "with": { "app": { "icon": "assets//icon.png" } },
+      "refuse": { "field": "app.icon", "message": "the icon is a PNG under assets/, e.g. assets/icon.png" }
+    },
+    {
+      "name": "an icon path with a . segment",
+      "with": { "app": { "icon": "assets/./icon.png" } },
+      "refuse": { "field": "app.icon", "message": "the icon is a PNG under assets/, e.g. assets/icon.png" }
+    },
+    {
+      "name": "an icon with .png inside its name",
+      "with": { "app": { "icon": "assets/icon.png.txt" } },
+      "refuse": { "field": "app.icon", "message": "the icon is a PNG under assets/, e.g. assets/icon.png" }
+    },
+    {
+      "name": "a folder named like an icon",
+      "with": { "app": { "icon": "assets/icon.png/" } },
+      "refuse": { "field": "app.icon", "message": "the icon is a PNG under assets/, e.g. assets/icon.png" }
+    },
+    {
+      "name": "an app version of four numbers",
+      "with": { "app": { "version": "1.0.0.0" } },
+      "refuse": { "field": "app.version", "message": "`1.0.0.0` is not three whole numbers such as 1.0.0" }
+    },
+    {
+      "name": "a minimum system version of four numbers",
+      "with": { "app": { "minimumSystemVersion": "14.0.0.1" } },
+      "refuse": { "field": "app.minimumSystemVersion", "message": "`14.0.0.1` is not a macOS version such as 14.0" }
+    },
+    {
+      "name": "an icon path with a control character",
+      "with": { "app": { "icon": "assets/icon\u0000.png" } },
+      "refuse": { "field": "app.icon", "message": "the icon is a PNG under assets/, e.g. assets/icon.png" }
+    },
+    {
+      "name": "an icon named only .png",
+      "with": { "app": { "icon": "assets/.png" } },
+      "refuse": { "field": "app.icon", "message": "the icon is a PNG under assets/, e.g. assets/icon.png" }
+    },
+    {
+      "name": "an app version with a pre-release",
+      "with": { "app": { "version": "1.0.0-beta.1" } },
+      "refuse": { "field": "app.version", "message": "`1.0.0-beta.1` is not three whole numbers such as 1.0.0" }
+    },
+    {
+      "name": "an app version of two numbers",
+      "with": { "app": { "version": "1.0" } },
+      "refuse": { "field": "app.version", "message": "`1.0` is not three whole numbers such as 1.0.0" }
+    },
+    {
+      "name": "an app version with a leading zero",
+      "with": { "app": { "version": "01.0.0" } },
+      "refuse": { "field": "app.version", "message": "`01.0.0` is not three whole numbers such as 1.0.0" }
+    },
+    { "name": "an unknown app category", "with": { "app": { "category": "notches" } }, "refuse": { "field": "app.category" } },
+    { "name": "a minimum system version of 14", "with": { "app": { "minimumSystemVersion": "14" } } },
+    {
+      "name": "a minimum system version older than macOS 14",
+      "with": { "app": { "minimumSystemVersion": "13.6" } },
+      "refuse": { "field": "app.minimumSystemVersion", "message": "`13.6` is older than macOS 14, the oldest notcho runs on" }
+    },
+    {
+      "name": "a minimum system version that isn't a version",
+      "with": { "app": { "minimumSystemVersion": "14.x" } },
+      "refuse": { "field": "app.minimumSystemVersion", "message": "`14.x` is not a macOS version such as 14.0" }
+    },
+    { "name": "a copyright that isn't a string", "with": { "app": { "copyright": false } }, "refuse": { "field": "app.copyright" } }
   ]
 }

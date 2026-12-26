@@ -621,13 +621,50 @@ defaultLocale?: string,
 /**
  * The name and description in other languages, by BCP 47 tag.
  */
-localized?: { [key in string]: Localized }, };
+localized?: { [key in string]: Localized }, 
+/**
+ * The standalone app built from the plugin (M23).
+ */
+app?: App, };
 
 export type Engines = { notcho: string, };
 
 export type Network = { hosts?: Array<string>, };
 
 export type Localized = { name?: string, description?: string, };
+
+export type App = { 
+/**
+ * The app's name, 1–40 characters. Default: the plugin's `name`.
+ */
+name?: string, 
+/**
+ * Reverse-DNS of letters, digits and `-`. Default: the plugin's `id`.
+ */
+bundleId?: string, 
+/**
+ * A square PNG of at least 1024 px, under `assets/`. Default: notcho's placeholder icon.
+ */
+icon?: string, 
+/**
+ * Three whole numbers, as `CFBundleShortVersionString`. Default: the plugin's `version`
+ * without a pre-release or build.
+ */
+version?: string, 
+/**
+ * Default: `Copyright © <author>` when the plugin has an `author`.
+ */
+copyright?: string, 
+/**
+ * Default: `utilities`.
+ */
+category?: AppCategory, 
+/**
+ * The oldest macOS the app runs on, 14 or later. Default: `14.0`.
+ */
+minimumSystemVersion?: string, };
+
+export type AppCategory = "business" | "developer-tools" | "education" | "entertainment" | "finance" | "games" | "graphics-design" | "healthcare-fitness" | "lifestyle" | "medical" | "music" | "news" | "photography" | "productivity" | "reference" | "social-networking" | "sports" | "travel" | "utilities" | "video" | "weather";
 
 export type Category = "alert" | "media" | "progress" | "widget" | "ambient";
 

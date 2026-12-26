@@ -1,7 +1,8 @@
 //! Plugin manifest, schema v1 (spec §12.2): one test per rule.
 
 use notcho_protocol::manifest::{
-    Build, Category, Manifest, ManifestError, Permission, Presentation, excluded_by_engines,
+    AppCategory, AppInfo, Build, Category, Manifest, ManifestError, Permission, Presentation,
+    excluded_by_engines,
 };
 use serde_json::{Value, json};
 
@@ -310,6 +311,214 @@ fn every_category_and_presentation_parses() {
 fn category_alert_requires_the_notch_alert_permission() {
     let e = rejects(&with("category", json!("alert")), "category");
     assert!(e.contains("notch.alert"), "{e}");
+}
+
+// ---- app (standalone builds, M23) -------------------------------------------------------------
+
+fn app(section: Value) -> Value {
+    with("app", section)
+}
+
+#[test]
+fn without_an_app_section_the_app_comes_from_the_plugin_fields() {
+    let mut m = with("version", json!("1.2.3-beta.1+build.7"));
+    m["author"] = json!("Example");
+    assert_eq!(
+        ok(&m).app(),
+        AppInfo {
+            name: "Focus".into(),
+            bundle_id: "com.example.focus".into(),
+            icon: None,
+            version: "1.2.3".into(),
+            copyright: Some("Copyright © Example".into()),
+            category: AppCategory::Utilities,
+            minimum_system_version: "14.0".into(),
+        }
+    );
+    assert_eq!(ok(&base()).app().copyright, None, "no author, no copyright");
+    assert_eq!(ok(&app(json!(null))).app(), ok(&base()).app());
+    assert_eq!(ok(&app(json!({}))).app(), ok(&base()).app());
+}
+
+#[test]
+fn the_app_section_overrides_each_default() {
+    let section = json!({
+        "name": "Focus Timer",
+        "bundleId": "com.Example.FocusTimer",
+        "icon": "assets/app/Icon.PNG",
+        "version": "2.0.10",
+        "copyright": "© 2026 Example Ltd",
+        "category": "productivity",
+        "minimumSystemVersion": "15.2",
+    });
+    assert_eq!(
+        ok(&app(section)).app(),
+        AppInfo {
+            name: "Focus Timer".into(),
+            bundle_id: "com.Example.FocusTimer".into(),
+            icon: Some("assets/app/Icon.PNG".into()),
+            version: "2.0.10".into(),
+            copyright: Some("© 2026 Example Ltd".into()),
+            category: AppCategory::Productivity,
+            minimum_system_version: "15.2".into(),
+        }
+    );
+}
+
+#[test]
+fn every_app_category_parses_and_an_unknown_one_may_need_a_newer_notcho() {
+    for (name, category) in [
+        ("business", AppCategory::Business),
+        ("developer-tools", AppCategory::DeveloperTools),
+        ("education", AppCategory::Education),
+        ("entertainment", AppCategory::Entertainment),
+        ("finance", AppCategory::Finance),
+        ("games", AppCategory::Games),
+        ("graphics-design", AppCategory::GraphicsDesign),
+        ("healthcare-fitness", AppCategory::HealthcareFitness),
+        ("lifestyle", AppCategory::Lifestyle),
+        ("medical", AppCategory::Medical),
+        ("music", AppCategory::Music),
+        ("news", AppCategory::News),
+        ("photography", AppCategory::Photography),
+        ("productivity", AppCategory::Productivity),
+        ("reference", AppCategory::Reference),
+        ("social-networking", AppCategory::SocialNetworking),
+        ("sports", AppCategory::Sports),
+        ("travel", AppCategory::Travel),
+        ("utilities", AppCategory::Utilities),
+        ("video", AppCategory::Video),
+        ("weather", AppCategory::Weather),
+    ] {
+        let parsed = ok(&app(json!({ "category": name }))).app().category;
+        assert_eq!(parsed, category);
+        assert_eq!(
+            parsed.uti(),
+            format!("public.app-category.{name}"),
+            "the Info.plist value"
+        );
+    }
+    let e = rejects(&app(json!({ "category": "notches" })), "app.category");
+    assert!(e.contains("may need a newer notcho"), "{e}");
+}
+
+#[test]
+fn the_app_name_is_1_to_40_characters() {
+    ok(&app(json!({ "name": "x".repeat(40) })));
+    for bad in [String::new(), "  ".into(), "x".repeat(41)] {
+        let e = rejects(&app(json!({ "name": bad })), "app.name");
+        assert!(e.contains("1 to 40"), "{e}");
+    }
+}
+
+#[test]
+fn the_bundle_id_is_reverse_dns_of_letters_digits_and_dashes() {
+    for good in [
+        "com.example",
+        "com.Example.My-App2",
+        &format!("com.{}", "a".repeat(151)),
+    ] {
+        assert_eq!(ok(&app(json!({ "bundleId": good }))).app().bundle_id, good);
+    }
+    for (bad, why) in [
+        ("com.example.my_app", "letters, digits"),
+        ("com.example.café", "letters, digits"),
+        ("com.example.my app", "letters, digits"),
+        (&format!("com.{}", "a".repeat(152)), "155"),
+        ("com..example", "empty segment"),
+        (".com.example", "empty segment"),
+        ("com.example.", "empty segment"),
+        ("example", "2 segments"),
+        ("dev.notchonotcho.app", "reserved"),
+        ("Com.Apple.Mine", "reserved"),
+    ] {
+        let e = rejects(&app(json!({ "bundleId": bad })), "app.bundleId");
+        assert!(e.contains(why), "{bad}: {e}");
+    }
+}
+
+#[test]
+fn the_icon_is_a_png_under_assets() {
+    for good in ["assets/icon.png", "assets/app/icon@2x.PNG"] {
+        assert_eq!(
+            ok(&app(json!({ "icon": good }))).app().icon.as_deref(),
+            Some(good)
+        );
+    }
+    for bad in [
+        "icon.png",
+        "/assets/icon.png",
+        "assets/icon.jpg",
+        "assets/icon",
+        "assets/",
+        "assets/.png",
+        "assets//icon.png",
+        "assets/./icon.png",
+        "assets/../icon.png",
+        "assets\\icon.png",
+        "assets/app\\icon.png",
+        "assets/€€",
+        "assets/c:icon.png",
+        "assets/icon\u{0}.png",
+    ] {
+        let e = rejects(&app(json!({ "icon": bad })), "app.icon");
+        assert!(e.contains("PNG under assets/"), "{bad}: {e}");
+    }
+}
+
+#[test]
+fn the_app_version_is_three_whole_numbers() {
+    for good in ["1.0.0", "0.0.1", "10.20.30"] {
+        assert_eq!(ok(&app(json!({ "version": good }))).app().version, good);
+    }
+    for bad in [
+        "1.0",
+        "1.0.0.0",
+        "1.0.0-beta.1",
+        "1.0.0+7",
+        "01.0.0",
+        "v1.0.0",
+        "1.x.0",
+        "",
+    ] {
+        let e = rejects(&app(json!({ "version": bad })), "app.version");
+        assert!(e.contains("three whole numbers"), "{bad}: {e}");
+    }
+}
+
+#[test]
+fn the_minimum_system_version_is_macos_14_or_later() {
+    for good in ["14", "14.0", "14.6.1", "26.0"] {
+        assert_eq!(
+            ok(&app(json!({ "minimumSystemVersion": good })))
+                .app()
+                .minimum_system_version,
+            good
+        );
+    }
+    for (bad, why) in [
+        ("13.6", "macOS 14"),
+        ("10.15", "macOS 14"),
+        ("14.0.0.1", "such as 14.0"),
+        ("14.x", "such as 14.0"),
+        ("014.0", "such as 14.0"),
+        ("", "such as 14.0"),
+    ] {
+        let e = rejects(
+            &app(json!({ "minimumSystemVersion": bad })),
+            "app.minimumSystemVersion",
+        );
+        assert!(e.contains(why), "{bad}: {e}");
+    }
+}
+
+#[test]
+fn the_app_section_warns_about_unknown_fields_and_names_mistyped_ones() {
+    let (_, warnings) = parse(&app(json!({ "updates": "https://example.com/feed" }))).unwrap();
+    assert_eq!(warnings, ["unknown field `app.updates` ignored"]);
+    rejects(&app(json!("Focus")), "app");
+    rejects(&app(json!({ "name": 1 })), "app.name");
+    rejects(&app(json!({ "copyright": false })), "app.copyright");
 }
 
 // ---- engines ------------------------------------------------------------------------------------

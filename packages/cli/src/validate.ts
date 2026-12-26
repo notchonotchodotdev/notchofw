@@ -29,6 +29,10 @@ export function validate(
   const manifest = checkManifest(built?.text ?? read(MANIFEST) ?? "");
   const located = built ? manifest.findings.map((f) => ({ ...f, file: built.file })) : manifest.findings;
   const findings = [...located, ...envFindings(project, ports)];
+  if (manifest.icon !== undefined) {
+    const problem = iconProblem(ports.readBytes(inProject(project, manifest.icon)));
+    if (problem) findings.push({ level: "error", file: built?.file ?? MANIFEST, message: `app.icon: ${manifest.icon} ${problem}` });
+  }
 
   // Findings name the bundle project-relative in dist/, else where it is.
   const name = out === undefined ? BUNDLE : join(out, "index.js");
@@ -56,6 +60,22 @@ export function validate(
     findings.push(...checkTranslations(project, ports, read(MANIFEST), sources.translations));
   }
   return findings;
+}
+
+const MIN_ICON_PX = 1024;
+const PNG_SIGNATURE = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
+
+/** What is wrong with the app icon's bytes: none, not a PNG, or not a square of at least 1024 px. */
+function iconProblem(data: Uint8Array | undefined): string | undefined {
+  if (data === undefined) return "is missing";
+  // A PNG starts with its signature, then the IHDR chunk: length, type, width and height, big-endian.
+  const isPng =
+    data.length >= 24 && PNG_SIGNATURE.every((b, i) => data[i] === b) && new TextDecoder().decode(data.subarray(12, 16)) === "IHDR";
+  if (!isPng) return "is not a PNG image";
+  const view = new DataView(data.buffer, data.byteOffset);
+  const [width, height] = [view.getUint32(16), view.getUint32(20)];
+  if (width === height && width >= MIN_ICON_PX) return undefined;
+  return `is ${width} × ${height} px; an app icon is a square PNG of at least ${MIN_ICON_PX} × ${MIN_ICON_PX} px`;
 }
 
 const count = (n: number, noun: string) => `${n} ${noun}${n === 1 ? "" : "s"}`;

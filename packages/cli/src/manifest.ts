@@ -14,6 +14,10 @@ const SCHEMA_VERSION = 1;
 const MAX_ID_CHARS = 128;
 const MAX_NAME_CHARS = 40;
 const RESERVED_ID_PREFIXES = ["dev.notchonotcho.", "com.apple."];
+const MAX_BUNDLE_ID_CHARS = 155;
+/** The oldest macOS notcho runs on (spec §15.7). */
+const MINIMUM_MACOS = 14;
+const APP_CATEGORIES = schema.$defs.AppCategory.enum;
 const PERMISSIONS = schema.$defs.Permission.enum as Permission[];
 // semver.org's pattern, as the host's nodejs-semver reads it: no leading zeros in numeric build
 // identifiers either, at most 256 characters, numbers no larger than JavaScript's safe integers.
@@ -25,7 +29,12 @@ const SEMVER = new RegExp(
 );
 const MAX_VERSION_CHARS = 256;
 const MAX_ABI = 0xffff_ffff;
-const NESTED_FIELDS: Record<string, readonly string[]> = { engines: ["notcho"], network: ["hosts"], build: ["sdk", "abi"] };
+const NESTED_FIELDS: Record<string, readonly string[]> = {
+  engines: ["notcho"],
+  network: ["hosts"],
+  build: ["sdk", "abi"],
+  app: Object.keys(schema.$defs.App.properties),
+};
 /** What Rust's `str::trim` removes (Unicode White_Space); JavaScript's `trim` also removes U+FEFF and keeps U+0085. */
 export const RUST_SPACE = "[\\t\\n\\v\\f\\r \\u0085\\u00a0\\u1680\\u2000-\\u200a\\u2028\\u2029\\u202f\\u205f\\u3000]";
 const RUST_WHITESPACE = new RegExp(`^${RUST_SPACE}*$`);
@@ -36,6 +45,8 @@ export interface ManifestCheck {
   findings: Finding[];
   /** The declared permissions that are valid, or undefined when the manifest can't be read that far. */
   permissions: Permission[] | undefined;
+  /** The standalone app's icon, when the manifest names a valid path; `notcho validate` checks the file. */
+  icon?: string | undefined;
 }
 
 /** A BCP 47 language tag's shape, as the host's `is_language_tag` reads it: a 2–3 letter language, then subtags. */
@@ -179,7 +190,69 @@ export function checkManifest(text: string): ManifestCheck {
       error("build.abi", `must be a whole number from 0 to ${MAX_ABI}`);
   }
 
-  return { findings, permissions };
+  const app = nested("app", "the standalone app's fields");
+  const icon = app && checkApp((key) => stringField(`app.${key}`, app[key], false), error, unknown);
+
+  return { findings, permissions, icon };
+}
+
+/** Checks the `app` section (§12.2), each field optional, defaulting from the plugin's; returns its valid icon. */
+function checkApp(
+  field: (key: string) => string | undefined,
+  error: (field: string, message: string) => void,
+  unknown: (value: string, allowed: readonly string[]) => string,
+): string | undefined {
+  const name = field("name");
+  if (name !== undefined && !isName(name)) error("app.name", "a name is 1 to 40 characters");
+  const bundleId = field("bundleId");
+  const problem = bundleId === undefined ? undefined : bundleIdProblem(bundleId);
+  if (problem) error("app.bundleId", problem);
+  const given = field("icon");
+  const icon = given !== undefined && isIconPath(given) ? given : undefined;
+  if (given !== undefined && icon === undefined) error("app.icon", "the icon is a PNG under assets/, e.g. assets/icon.png");
+  const version = field("version");
+  if (version !== undefined && !isNumbers(version, 3, 3)) error("app.version", `\`${version}\` is not three whole numbers such as 1.0.0`);
+  field("copyright");
+  const category = field("category");
+  if (category !== undefined && !APP_CATEGORIES.includes(category)) error("app.category", unknown(category, APP_CATEGORIES));
+  const minimum = field("minimumSystemVersion");
+  if (minimum === undefined) return icon;
+  if (!isNumbers(minimum, 1, 3)) error("app.minimumSystemVersion", `\`${minimum}\` is not a macOS version such as 14.0`);
+  else if (Number(minimum.split(".")[0]) < MINIMUM_MACOS)
+    error("app.minimumSystemVersion", `\`${minimum}\` is older than macOS ${MINIMUM_MACOS}, the oldest notcho runs on`);
+  return icon;
+}
+
+/** Why `id` can't be a bundle id: Apple's characters (letters, digits, `-`), reverse-DNS; case-insensitive. */
+function bundleIdProblem(id: string): string | undefined {
+  if (!/^[A-Za-z0-9.-]*$/.test(id)) return "use letters, digits, `-` and `.` only";
+  if (id.length > MAX_BUNDLE_ID_CHARS) return "a bundle id is at most 155 characters";
+  const segments = id.split(".");
+  if (segments.includes("")) return "a bundle id has no empty segment (no leading, trailing or double dot)";
+  if (segments.length < 2) return "a bundle id is reverse-DNS with at least 2 segments, e.g. com.example.focus";
+  const lower = id.toLowerCase();
+  if (RESERVED_ID_PREFIXES.some((p) => lower.startsWith(p)))
+    return "bundle ids starting with `dev.notchonotcho.` or `com.apple.` are reserved";
+  return undefined;
+}
+
+/** `assets/…/<name>.png`: no empty, `.` or `..` segment, and no `\\`, `:` or control character. */
+function isIconPath(path: string): boolean {
+  if (!path.startsWith("assets/")) return false;
+  const segments = path.slice("assets/".length).split("/");
+  const file = segments.at(-1) as string;
+  return (
+    file.length > ".png".length &&
+    /\.png$/i.test(file) &&
+    segments.every((s) => s !== "" && s !== "." && s !== "..") &&
+    !/[\\:\p{Cc}]/u.test(path)
+  );
+}
+
+/** `min` to `max` dot-separated whole numbers without leading zeros, e.g. `14.0`. */
+function isNumbers(text: string, min: number, max: number): boolean {
+  const parts = text.split(".");
+  return parts.length >= min && parts.length <= max && parts.every((p) => /^(?:0|[1-9]\d*)$/.test(p));
 }
 
 /** The valid declared permissions, after reporting the invalid and repeated ones; undefined if not a list. */
