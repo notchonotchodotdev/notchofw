@@ -1,0 +1,526 @@
+//! The hosting handoff's loopback channel (spec §15.8, ADR 0030). The host's [`Server`] listens on
+//! `127.0.0.1` at [`HANDOFF_PATH`], lets in a guest app only once its `hello` carries the token
+//! `host.json` names, and hands what it sends (`handoff.register`, `handoff.unregister`,
+//! `handoff.grants`) to the [`Host`]; it sends back `handoff.storage`, `handoff.notice` and
+//! `handoff.yield`. A guest's [`Client`] elects through the shared [`HandoffFolder`]: it hosts once
+//! it wins `host.lock`, and otherwise registers its plugin with the host `host.json` names, again
+//! after each dropped connection, until it stops.
+
+use std::collections::HashMap;
+use std::io::{self, ErrorKind, Read};
+use std::net::{TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, PoisonError};
+use std::thread;
+use std::time::Duration;
+
+use notcho_core::handoff::{App, HandoffFolder, HostLock, Step, elect};
+use notcho_core::l10n;
+use notcho_protocol::handoff::{
+    Grants, HandoffHello, HostRecord, MAX_REGISTER_BYTES, Register, StorageWrite, Unregister, Yield,
+};
+use notcho_protocol::wire::{
+    Envelope, Hello, HostNotice, Incoming, MAX_MESSAGE_BYTES, MessageType, PROTOCOL_VERSIONS,
+    Severity, WireError, negotiate, request_id, unserved,
+};
+use serde::de::DeserializeOwned;
+use serde_json::Value as Json;
+use tungstenite::protocol::WebSocketConfig;
+use tungstenite::{Message, WebSocket};
+
+use crate::bind::bind_loopback;
+use crate::gate::{Gate, HANDOFF_PATH, same};
+use crate::inbound::{Answer, answer};
+use crate::link::envelope;
+use crate::server::{HEAD_TIMEOUT, POLL, close, read_head, respond, upgrade};
+
+/// The most bytes a handoff socket reads as one message: a `handoff.register` at its cap and then
+/// some, so one just over it is read and answered `too-large`.
+pub const FRAME_LIMIT: usize = MAX_REGISTER_BYTES + MAX_MESSAGE_BYTES;
+
+/// How long a guest waits before trying again: for a host that is starting, or after a connection
+/// that failed or dropped.
+pub const RETRY: Duration = Duration::from_millis(250);
+
+/// How long a connection closed for an oversized message is read and dropped for, so the peer
+/// gets the close frame rather than a reset.
+const DRAIN: Duration = Duration::from_secs(1);
+
+/// What the host's server hands the app: what each guest connection sends once its `hello` had
+/// the token. Called on the connection's thread.
+pub trait Host: Send + Sync {
+    fn register(&self, connection: u64, register: Register);
+    fn unregister(&self, connection: u64, plugin: String);
+    fn grants(&self, connection: u64, grants: Grants);
+    /// The connection closed, by either side; only one that sent the token is reported.
+    fn disconnected(&self, connection: u64);
+}
+
+/// What the host sends a guest.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ToGuest {
+    Storage(StorageWrite),
+    Notice(HostNotice),
+    Yield,
+}
+
+impl ToGuest {
+    /// The envelope that carries it.
+    #[must_use]
+    pub fn envelope(&self) -> String {
+        match self {
+            Self::Storage(write) => envelope("handoff.storage", None, write),
+            Self::Notice(notice) => envelope("handoff.notice", None, notice),
+            Self::Yield => envelope("handoff.yield", None, Yield {}),
+        }
+    }
+
+    /// Reads what the host sent; anything else, or a payload of the wrong shape, is `None`.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        let Ok(Incoming::Message(envelope)) = Envelope::parse(text) else {
+            return None;
+        };
+        match envelope.kind {
+            MessageType::HandoffStorage => serde_json::from_value(envelope.payload)
+                .ok()
+                .map(Self::Storage),
+            MessageType::HandoffNotice => serde_json::from_value(envelope.payload)
+                .ok()
+                .map(Self::Notice),
+            MessageType::HandoffYield => Some(Self::Yield),
+            _ => None,
+        }
+    }
+}
+
+/// Connection ids are unique in the process, so a connection of an earlier server never names a
+/// later one.
+static CONNECTIONS: AtomicU64 = AtomicU64::new(1);
+
+struct Shared {
+    gate: Gate,
+    token: String,
+    host: Arc<dyn Host>,
+    stopped: AtomicBool,
+    /// Each guest connection past its `hello`, by id.
+    guests: Mutex<HashMap<u64, Sender<String>>>,
+}
+
+/// The host's end of the channel. Stopping it, or dropping it, closes every connection.
+pub struct Server {
+    shared: Arc<Shared>,
+    port: u16,
+}
+
+impl Server {
+    /// Listens on `127.0.0.1`, on a port the OS picks, for guests sending `token`.
+    pub fn start(token: &str, host: Arc<dyn Host>) -> io::Result<Self> {
+        let listener = bind_loopback(0)?;
+        let port = listener.local_addr()?.port();
+        listener.set_nonblocking(true)?;
+        let shared = Arc::new(Shared {
+            gate: Gate::new(port, token),
+            token: token.to_owned(),
+            host,
+            stopped: AtomicBool::new(false),
+            guests: Mutex::new(HashMap::new()),
+        });
+        let accepting = Arc::clone(&shared);
+        thread::spawn(move || accept(&listener, &accepting));
+        Ok(Self { shared, port })
+    }
+
+    /// The port `host.json` names.
+    pub fn port(&self) -> u16 {
+        self.port
+    }
+
+    /// Sends `message` to `connection`; one that closed ignores it.
+    pub fn send(&self, connection: u64, message: &ToGuest) {
+        let guests = self.shared.guests.lock();
+        let guests = guests.unwrap_or_else(PoisonError::into_inner);
+        if let Some(guest) = guests.get(&connection) {
+            _ = guest.send(message.envelope());
+        }
+    }
+
+    /// Stops listening and closes every connection.
+    pub fn stop(&self) {
+        self.shared.stopped.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+// shortcut: no cap on connections waiting for their `hello`, each a thread for at most
+// HEAD_TIMEOUT twice; cap them as the developer connection does if a local flood ever matters.
+fn accept(listener: &TcpListener, shared: &Arc<Shared>) {
+    while !shared.stopped.load(Ordering::SeqCst) {
+        match listener.accept() {
+            Ok((stream, _)) => {
+                let shared = Arc::clone(shared);
+                thread::spawn(move || _ = serve(stream, &shared));
+            }
+            Err(_) => thread::sleep(POLL),
+        }
+    }
+}
+
+fn serve(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
+    // An accepted socket inherits the listener's non-blocking mode on some systems.
+    stream.set_nonblocking(false)?;
+    let Some(head) = read_head(&mut stream, HEAD_TIMEOUT)? else {
+        return Ok(());
+    };
+    let accept = match head.and_then(|head| shared.gate.handoff(&head)) {
+        Ok(accept) => accept,
+        Err(refusal) => return respond(&mut stream, refusal.status(), "text/plain", &[]),
+    };
+    let mut socket = upgrade(stream, &accept, FRAME_LIMIT)?;
+    match hello(&mut socket, &shared.token)? {
+        Ok(reply) => socket
+            .send(Message::text(reply))
+            .map_err(io::Error::other)?,
+        Err(reason) => return close(&mut socket, reason).map_err(io::Error::other),
+    }
+    let connection = CONNECTIONS.fetch_add(1, Ordering::SeqCst);
+    let (sender, outbox) = mpsc::channel();
+    let guests = || shared.guests.lock().unwrap_or_else(PoisonError::into_inner);
+    guests().insert(connection, sender);
+    let mut guest = Connection {
+        id: connection,
+        socket,
+        shared,
+    };
+    let ended = guest.run(&outbox);
+    guests().remove(&connection);
+    shared.host.disconnected(connection);
+    ended
+}
+
+/// Waits up to `HEAD_TIMEOUT` for the guest's `hello`: the reply when it carries the token and
+/// shares a version, else why the connection closes.
+fn hello(
+    socket: &mut WebSocket<TcpStream>,
+    token: &str,
+) -> io::Result<Result<String, &'static str>> {
+    socket.get_mut().set_read_timeout(Some(HEAD_TIMEOUT))?;
+    let read = socket.read().map_err(io::Error::other)?;
+    socket.get_mut().set_read_timeout(Some(POLL))?;
+    let hello = match read {
+        Message::Text(text) => match Envelope::parse(&text) {
+            Ok(Incoming::Message(Envelope {
+                kind: MessageType::Hello,
+                payload,
+                ..
+            })) => serde_json::from_value::<HandoffHello>(payload).ok(),
+            _ => None,
+        },
+        _ => None,
+    };
+    let Some(hello) = hello else {
+        return Ok(Err("hello first"));
+    };
+    if !hello
+        .token
+        .is_some_and(|sent| same(sent.as_bytes(), token.as_bytes()))
+    {
+        return Ok(Err("wrong token"));
+    }
+    if negotiate(PROTOCOL_VERSIONS, &hello.versions).is_err() {
+        return Ok(Err("no common version"));
+    }
+    let versions = PROTOCOL_VERSIONS.to_vec();
+    Ok(Ok(envelope("hello", None, Hello { versions })))
+}
+
+/// Whether a read only found nothing to read within the socket's timeout.
+fn idle(error: &tungstenite::Error) -> bool {
+    let kind = match error {
+        tungstenite::Error::Io(e) => Some(e.kind()),
+        _ => None,
+    };
+    matches!(kind, Some(ErrorKind::WouldBlock | ErrorKind::TimedOut))
+}
+
+struct Connection<'a> {
+    id: u64,
+    socket: WebSocket<TcpStream>,
+    shared: &'a Shared,
+}
+
+impl Connection<'_> {
+    fn run(&mut self, outbox: &Receiver<String>) -> io::Result<()> {
+        loop {
+            if self.shared.stopped.load(Ordering::SeqCst) {
+                return close(&mut self.socket, "the host stopped").map_err(io::Error::other);
+            }
+            for text in outbox.try_iter() {
+                self.send(text)?;
+            }
+            let answer = match self.socket.read() {
+                Ok(Message::Text(text)) => self.receive(&text),
+                Ok(Message::Binary(_)) => {
+                    answer(&WireError::Malformed("a binary message".into()), None)
+                }
+                Ok(_) => Answer::None,
+                Err(tungstenite::Error::Capacity(_)) => return self.drop_oversized(),
+                Err(e) if idle(&e) => Answer::None,
+                Err(error) => return Err(io::Error::other(error)),
+            };
+            match answer {
+                Answer::None => {}
+                Answer::Reply(text) => self.send(text)?,
+                Answer::Close(text) => {
+                    self.send(text)?;
+                    return close(&mut self.socket, "malformed message").map_err(io::Error::other);
+                }
+            }
+        }
+    }
+
+    fn receive(&self, text: &str) -> Answer {
+        let envelope = match Envelope::parse(text) {
+            Ok(Incoming::Message(envelope)) => envelope,
+            Ok(Incoming::Ignored(_)) => return Answer::None,
+            Err(error) => return answer(&error, request_id(text).as_deref()),
+        };
+        let id = envelope.id.as_deref();
+        let host = &self.shared.host;
+        let served = match envelope.kind {
+            MessageType::HandoffRegister => {
+                payload(envelope.payload).map(|r| host.register(self.id, r))
+            }
+            MessageType::HandoffUnregister => payload(envelope.payload)
+                .map(|Unregister { plugin }| host.unregister(self.id, plugin)),
+            MessageType::HandoffGrants => {
+                payload(envelope.payload).map(|g| host.grants(self.id, g))
+            }
+            other => return unserved(&other, id).map_or(Answer::None, |e| answer(&e, id)),
+        };
+        served.map_or_else(|error| answer(&error, id), |()| Answer::None)
+    }
+
+    fn send(&mut self, text: String) -> io::Result<()> {
+        self.socket
+            .send(Message::text(text))
+            .map_err(io::Error::other)
+    }
+
+    /// Closes for a message over the socket's limit, then reads and drops what the peer still
+    /// sends of it, so it reads the close frame: a socket closed with unread bytes is reset.
+    fn drop_oversized(&mut self) -> io::Result<()> {
+        close(&mut self.socket, "message too large").map_err(io::Error::other)?;
+        let stream = self.socket.get_mut();
+        stream.set_read_timeout(Some(DRAIN))?;
+        io::copy(&mut stream.take(FRAME_LIMIT as u64), &mut io::sink()).map(drop)
+    }
+}
+
+fn payload<T: DeserializeOwned>(payload: Json) -> Result<T, WireError> {
+    serde_json::from_value(payload).map_err(|e| WireError::InvalidPayload(e.to_string()))
+}
+
+/// What a guest's client hands the app, on the client's thread.
+pub trait Guest: Send + Sync {
+    /// It won `host.lock`: the app hosts now, holding `lock`. The client has stopped.
+    fn hosting(&self, lock: HostLock);
+    /// The host committed a write to the guest's plugin's store: the guest keeps it.
+    fn storage(&self, write: StorageWrite);
+    /// The host refused the plugin, or the host can't share: the guest shows it as its own.
+    fn notice(&self, notice: HostNotice);
+}
+
+/// What the client registers, and a message for the connection it is on.
+#[derive(Default)]
+struct Registered {
+    /// The plugin id and the `handoff.register` that hands it over.
+    plugin: Option<(String, Register)>,
+    /// The connection the client is on, while it has one.
+    outbox: Option<Sender<String>>,
+}
+
+struct GuestShared {
+    registered: Mutex<Registered>,
+    stopped: AtomicBool,
+}
+
+impl GuestShared {
+    fn registered(&self) -> std::sync::MutexGuard<'_, Registered> {
+        self.registered
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A guest's end of the channel: it runs the election on its own thread until it hosts or stops.
+pub struct Client(Arc<GuestShared>);
+
+impl Client {
+    /// Elects through `folder` as `me`, telling `guest` what happens.
+    pub fn start(folder: HandoffFolder, me: App, guest: Arc<dyn Guest>) -> Self {
+        let shared = Arc::new(GuestShared {
+            registered: Mutex::new(Registered::default()),
+            stopped: AtomicBool::new(false),
+        });
+        let running = Arc::clone(&shared);
+        thread::spawn(move || elect_until_hosting(&folder, &me, &*guest, &running));
+        Self(shared)
+    }
+
+    /// Hands `plugin` over with `register`, now if connected and again on every new connection; a
+    /// later call replaces it, which the host takes as an update.
+    pub fn register(&self, plugin: &str, register: Register) {
+        let mut registered = self.0.registered();
+        let text = envelope("handoff.register", None, &register);
+        registered.plugin = Some((plugin.to_owned(), register));
+        if let Some(outbox) = &registered.outbox {
+            _ = outbox.send(text);
+        }
+    }
+
+    /// The user changed the plugin's grants: told to the host now, and sent with every later
+    /// register.
+    pub fn grants(&self, grants: Grants) {
+        let mut registered = self.0.registered();
+        let Some((plugin, register)) = &mut registered.plugin else {
+            return;
+        };
+        if *plugin != grants.plugin {
+            return;
+        }
+        register.grants.clone_from(&grants.granted);
+        if let Some(outbox) = &registered.outbox {
+            _ = outbox.send(envelope("handoff.grants", None, &grants));
+        }
+    }
+
+    /// Takes the plugin back (`handoff.unregister`) and closes the connection; the client stops.
+    pub fn stop(&self) {
+        let registered = self.0.registered();
+        if let (Some(outbox), Some((plugin, _))) = (&registered.outbox, &registered.plugin) {
+            let plugin = plugin.clone();
+            _ = outbox.send(envelope("handoff.unregister", None, Unregister { plugin }));
+        }
+        self.0.stopped.store(true, Ordering::SeqCst);
+    }
+}
+
+impl Drop for Client {
+    fn drop(&mut self) {
+        self.stop();
+    }
+}
+
+fn elect_until_hosting(folder: &HandoffFolder, me: &App, guest: &dyn Guest, shared: &GuestShared) {
+    let mut told = None;
+    while !shared.stopped.load(Ordering::SeqCst) {
+        let lock = folder.try_lock().ok().flatten();
+        let record = folder.read_record().ok().flatten();
+        match elect(me, lock.is_some(), record.as_deref()) {
+            Step::Host => {
+                guest.hosting(lock.expect("elected with the lock"));
+                return;
+            }
+            Step::Register(record) => {
+                told = None;
+                _ = connect(&record, guest, shared);
+            }
+            Step::CantShare(message) => {
+                let message = l10n::render(&message);
+                if told.as_ref() != Some(&message) {
+                    told = Some(message.clone());
+                    let severity = Severity::Warning;
+                    guest.notice(HostNotice {
+                        severity,
+                        plugin: None,
+                        message,
+                    });
+                }
+            }
+            Step::Wait => {}
+        }
+        thread::sleep(RETRY);
+    }
+}
+
+/// Connects to the host `record` names and serves the connection until it drops or the client
+/// stops.
+fn connect(record: &HostRecord, guest: &dyn Guest, shared: &GuestShared) -> io::Result<()> {
+    let stream = TcpStream::connect(("127.0.0.1", record.port))?;
+    stream.set_read_timeout(Some(HEAD_TIMEOUT))?;
+    let url = format!("ws://127.0.0.1:{}{HANDOFF_PATH}", record.port);
+    let config = WebSocketConfig::default()
+        .max_message_size(Some(FRAME_LIMIT))
+        .max_frame_size(Some(FRAME_LIMIT));
+    let (mut socket, _) = tungstenite::client::client_with_config(url, stream, Some(config))
+        .map_err(io::Error::other)?;
+    let versions = PROTOCOL_VERSIONS.to_vec();
+    let token = Some(record.token.clone());
+    let hello = envelope("hello", None, HandoffHello { versions, token });
+    socket
+        .send(Message::text(hello))
+        .map_err(io::Error::other)?;
+    let answered = match socket.read().map_err(io::Error::other)? {
+        Message::Text(text) => Envelope::parse(&text).ok(),
+        _ => None,
+    };
+    if !matches!(
+        answered,
+        Some(Incoming::Message(Envelope {
+            kind: MessageType::Hello,
+            ..
+        }))
+    ) {
+        return Err(io::Error::other("the host refused the hello"));
+    }
+    socket.get_mut().set_read_timeout(Some(POLL))?;
+    let (sender, outbox) = mpsc::channel();
+    {
+        let mut registered = shared.registered();
+        if let Some((_, register)) = &registered.plugin {
+            _ = sender.send(envelope("handoff.register", None, register));
+        }
+        registered.outbox = Some(sender);
+    }
+    let served = serve_guest(&mut socket, &outbox, guest, shared);
+    shared.registered().outbox = None;
+    served
+}
+
+fn serve_guest(
+    socket: &mut WebSocket<TcpStream>,
+    outbox: &Receiver<String>,
+    guest: &dyn Guest,
+    shared: &GuestShared,
+) -> io::Result<()> {
+    loop {
+        // Read before the outbox: `stop` queues the unregister before it sets `stopped`.
+        let stopping = shared.stopped.load(Ordering::SeqCst);
+        for text in outbox.try_iter() {
+            socket.send(Message::text(text)).map_err(io::Error::other)?;
+        }
+        if stopping {
+            _ = socket.close(None);
+            _ = socket.flush();
+            return Ok(());
+        }
+        let read = match socket.read() {
+            Err(e) if idle(&e) => continue,
+            read => read.map_err(io::Error::other)?,
+        };
+        match read.into_text().ok().as_deref().and_then(ToGuest::parse) {
+            Some(ToGuest::Storage(write)) => guest.storage(write),
+            Some(ToGuest::Notice(notice)) => guest.notice(notice),
+            // The host released the lock for this guest: the election runs again.
+            Some(ToGuest::Yield) => return Ok(()),
+            None => {}
+        }
+    }
+}

@@ -336,3 +336,29 @@ fn the_developer_socket_is_only_at_its_path_and_needs_get_an_upgrade_and_a_key()
             .unwrap();
     assert_eq!(gate().developer(&post), Err(Refusal::MethodNotAllowed));
 }
+
+/// The handoff channel (spec §15.8): a guest app sends its token in `hello`, not in the URL.
+fn handoff(target: &str, headers: &[(&str, &str)]) -> Result<String, Refusal> {
+    gate().handoff(&head(target, headers))
+}
+
+#[test]
+fn the_handoff_socket_opens_at_its_path_with_a_loopback_host_and_no_origin_or_token() {
+    assert_eq!(
+        handoff("/handoff", &[HOST, UPGRADE, KEY]),
+        Ok("s3pPLMBiTxaQ9kYGzzhZRbK+xOo=".into())
+    );
+    assert_eq!(
+        handoff("/developer", &[HOST, UPGRADE, KEY]),
+        Err(Refusal::NotFound)
+    );
+    assert_eq!(handoff("/handoff", &[HOST, KEY]), Err(Refusal::BadRequest));
+}
+
+#[test]
+fn a_handoff_socket_from_a_browser_or_a_rebinding_host_is_refused() {
+    let browser = [HOST, ("Origin", "https://evil.example"), UPGRADE, KEY];
+    assert_eq!(handoff("/handoff", &browser), Err(Refusal::ForeignOrigin));
+    let rebound = [("Host", "evil.example:5173"), UPGRADE, KEY];
+    assert_eq!(handoff("/handoff", &rebound), Err(Refusal::ForeignHost));
+}

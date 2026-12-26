@@ -15,6 +15,8 @@ pub const SOCKET_PATH: &str = "/ws";
 pub const IMAGES_PATH: &str = "/images/";
 /// Where `notcho dev --app` opens the app's developer connection (spec §13.4).
 pub const DEVELOPER_PATH: &str = "/developer";
+/// Where a guest app opens the host's handoff channel (spec §15.8); its token comes in `hello`.
+pub const HANDOFF_PATH: &str = "/handoff";
 
 /// Why a request is turned away.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -141,6 +143,20 @@ impl Gate {
         self.upgrade(head, query)
     }
 
+    /// The handoff channel (spec §15.8), with the `Sec-WebSocket-Accept` value to answer. Its
+    /// token comes in `hello`, so only the path, the `Host` and the upgrade are checked here; a
+    /// guest app isn't a browser, so a request with any `Origin` is from one.
+    pub fn handoff(&self, head: &Head) -> Result<String, Refusal> {
+        let (path, _) = self.get(head)?;
+        if path != HANDOFF_PATH {
+            return Err(Refusal::NotFound);
+        }
+        if head.headers.iter().any(|(name, _)| name == "origin") {
+            return Err(Refusal::ForeignOrigin);
+        }
+        accept(head)
+    }
+
     /// A `GET` naming this server by a loopback `Host`: its path and query.
     fn get<'a>(&self, head: &'a Head) -> Result<(&'a str, &'a str), Refusal> {
         if !head
@@ -174,13 +190,7 @@ impl Gate {
         if !self.has_token(query) {
             return Err(Refusal::BadToken);
         }
-        let upgrade = head
-            .header("upgrade")
-            .is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
-        match head.header("sec-websocket-key") {
-            Some(key) if upgrade => Ok(derive_accept_key(key.as_bytes())),
-            _ => Err(Refusal::BadRequest),
-        }
+        accept(head)
     }
 
     /// Whether `authority` is this server: `127.0.0.1` or `localhost`, with our port.
@@ -201,6 +211,17 @@ impl Gate {
     }
 }
 
+/// A WebSocket upgrade: the `Sec-WebSocket-Accept` value to answer.
+fn accept(head: &Head) -> Result<String, Refusal> {
+    let upgrade = head
+        .header("upgrade")
+        .is_some_and(|u| u.eq_ignore_ascii_case("websocket"));
+    match head.header("sec-websocket-key") {
+        Some(key) if upgrade => Ok(derive_accept_key(key.as_bytes())),
+        _ => Err(Refusal::BadRequest),
+    }
+}
+
 /// The UI file `path` names: plain segments only, never leaving the UI's folder. Nothing is
 /// percent-decoded, so an encoded name just isn't found.
 fn page(path: &str) -> Option<Route> {
@@ -214,7 +235,7 @@ fn page(path: &str) -> Option<Route> {
 }
 
 /// Compares in time that depends only on the lengths, so the token can't be guessed byte by byte.
-fn same(a: &[u8], b: &[u8]) -> bool {
+pub(crate) fn same(a: &[u8], b: &[u8]) -> bool {
     a.len() == b.len() && a.iter().zip(b).fold(0, |diff, (x, y)| diff | (x ^ y)) == 0
 }
 
