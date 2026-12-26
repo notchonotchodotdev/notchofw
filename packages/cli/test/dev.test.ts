@@ -500,6 +500,27 @@ describe("notcho dev (spec §16, §18)", () => {
     expect(await stop(fake, running, child)).toBe(EXIT.ok);
   });
 
+  it("rebuilds when a .env file changes, as the build reads them, but not for .notcho/ or other hidden files", async () => {
+    const fake = setup();
+    const running = start(fake);
+    const child = await host(fake);
+    ready(child);
+    await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(2));
+
+    const onChange = fake.watchers.get(focus) as (path: string) => void;
+    for (const path of [".notcho/env.d.ts", ".DS_Store", ".envrc", ".env/x", ".git/index"]) onChange(path);
+    expect(fake.timers.size).toBe(0);
+    let loads = 2;
+    for (const path of [".env", ".env.local", ".env.production.local"]) {
+      onChange(path);
+      expect(fake.timers.size, path).toBe(1);
+      fake.tick();
+      loads++;
+      await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(loads));
+    }
+    expect(await stop(fake, running, child)).toBe(EXIT.ok);
+  });
+
   describe("keys on a terminal (§16, ADR 0029)", () => {
     const HINT = "notcho dev: press r to hot reload, R to hot restart, o to open the simulator, c to clear, q to quit, h for help";
 
@@ -730,6 +751,25 @@ describe("notcho dev (spec §16, §18)", () => {
     expect(fake.out.slice(said)).toEqual(printed);
     expect(rest).toEqual(printed);
     expect(loadsOf(child)).toHaveLength(1);
+    expect(await stop(fake, running, child)).toBe(EXIT.ok);
+  });
+
+  it("names a --flavor's failed build by the id its last build loaded as", async () => {
+    let broken = false;
+    const fake = setup({ tsc: () => (broken ? 2 : 0), focusFiles: { "notcho.config.ts": "" } });
+    const running = start(fake, [focus], [], { "--flavor": "beta" });
+    const child = await host(fake);
+    ready(child);
+    await vi.waitFor(() => expect(loadsOf(child)).toHaveLength(1));
+
+    broken = true;
+    fake.watchers.get(focus)?.("src/index.tsx");
+    fake.tick();
+    const notices = () => child.messages().filter((m) => m.type === "host.notice");
+    await vi.waitFor(() => expect(notices()).toHaveLength(1));
+    const { payload } = notices()[0] as { payload: Record<string, unknown> };
+    expect(payload).toMatchObject({ severity: "error", plugin: "com.example.focus.beta" });
+    expect(String(payload.message).split("\n")[0]).toBe("com.example.focus.beta didn't build; its last build keeps running");
     expect(await stop(fake, running, child)).toBe(EXIT.ok);
   });
 

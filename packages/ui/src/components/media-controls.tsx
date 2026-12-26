@@ -14,9 +14,9 @@ export interface MediaControlsProps extends LayoutProps {
   /** The skip buttons show only with their handler. */
   onNext?: () => void;
   onPrevious?: () => void;
-  /** Where it is, in seconds; held within the duration. */
+  /** Where it is, in seconds; held within the duration, and 0 when it isn't a finite number. */
   position?: number;
-  /** The length, in seconds; the scrubber shows only above 0. */
+  /** The length, in seconds; the scrubber shows only for a finite one above 0 (not a live stream's `Infinity`). */
   duration?: number;
   /** Called with the position the user let the scrubber go at. */
   onSeek?: (position: number) => void;
@@ -80,9 +80,10 @@ export function MediaControls({
         />
         {onNext && <Button icon="skip-forward" accessibilityLabel="Next" variant="plain" onPress={onNext} />}
       </Stack>
-      {duration > 0 && (
+      {/* JSON sends NaN and Infinity as null, which the core refuses. */}
+      {Number.isFinite(duration) && duration > 0 && (
         <Slider
-          value={Math.min(duration, Math.max(0, position))}
+          value={Number.isFinite(position) ? Math.min(duration, Math.max(0, position)) : 0}
           min={0}
           max={duration}
           accessibilityLabel="Position"

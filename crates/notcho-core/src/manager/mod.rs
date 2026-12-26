@@ -313,9 +313,10 @@ impl Manager {
         self.context.display = display;
     }
 
-    /// The user's preferences changed (§11.2): later launches read them.
+    /// The user's preferences changed (§11.2): later launches, crash restarts included, read them.
     pub fn set_preferences(&mut self, preferences: Preferences) {
         self.installer.set_languages(preferences.languages.clone());
+        self.lifecycle.set_preferences(&preferences);
         self.context.preferences = preferences;
     }
 

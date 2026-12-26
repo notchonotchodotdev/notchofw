@@ -16,18 +16,23 @@ function literal(value: Node | null | undefined): string | undefined {
   return node?.type === "StringLiteral" ? node.value : undefined;
 }
 
-/** Why a `Button` fails §19: an `icon` without a non-empty `label` or `accessibilityLabel`. */
-export function buttonProblem(element: JSXOpeningElement): string | undefined {
+/** Why a `Button` or a `Menu` fails §19: an `icon` without a non-empty `label` or `accessibilityLabel`. */
+export function buttonProblem(component: string, element: JSXOpeningElement): string | undefined {
   const byName = props(element);
   const given = (name: string) => byName?.has(name) && literal(byName.get(name))?.trim() !== "";
   if (!byName?.has("icon") || given("label") || given("accessibilityLabel")) return undefined;
-  return "an icon-only Button needs an accessibilityLabel for VoiceOver";
+  return `an icon-only ${component} needs an accessibilityLabel for VoiceOver`;
 }
 
-/** Why a `Pressable` or an `Image` fails §19: VoiceOver has no name for it, and it isn't hidden. */
+/** Whether a prop is written `{false}`. */
+function isFalse(value: Node | null | undefined): boolean {
+  return value?.type === "JSXExpressionContainer" && value.expression.type === "BooleanLiteral" && !value.expression.value;
+}
+
+/** Why a `Pressable` or an `Image` fails §19: VoiceOver has no name for it, and it isn't hidden (`{false}` shows it). */
 export function nameProblem(component: string, element: JSXOpeningElement): string | undefined {
   const byName = props(element);
-  if (byName === undefined || byName.has("accessibilityHidden")) return undefined;
+  if (byName === undefined || (byName.has("accessibilityHidden") && !isFalse(byName.get("accessibilityHidden")))) return undefined;
   const given = (name: string) => byName.has(name) && literal(byName.get(name))?.trim() !== "";
   if (component === "Pressable" && !given("accessibilityLabel")) {
     return "a Pressable needs an accessibilityLabel for VoiceOver, or accessibilityHidden";

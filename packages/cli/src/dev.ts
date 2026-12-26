@@ -19,8 +19,8 @@ const QUIET_MS = 100;
 /** Dev host stops in a row (without becoming ready in between) that are restarted. */
 const RESTARTS = 3;
 const NOT_FOUND = 127;
-/** Folders whose changes don't touch the plugin's sources: the build's output, dependencies, and hidden ones. */
-const IGNORED = /^(?:dist|node_modules|\.[^/]*)(?:\/|$)/;
+/** What doesn't touch the plugin's build: its output, dependencies, and hidden files and folders but the `.env` files it reads. */
+const IGNORED = /^(?:dist|node_modules|\.(?!env(?:\.[^/]*)?$)[^/]*)(?:\/|$)/;
 
 /** Clears the terminal and its scrollback, then puts the cursor at the top. */
 const CLEAR = "\u001b[2J\u001b[3J\u001b[H";
@@ -401,9 +401,12 @@ class Session {
     this.builds.delete(running);
   }
 
-  /** Shows a failed build's output in the simulator's error overlay, as an error about the plugin when it has an id (§16). */
+  /**
+   * Shows a failed build's output in the simulator's error overlay, as an error about the plugin when it has an id (§16):
+   * the id its last build loaded as (a flavor's has its suffix), else its manifest's.
+   */
   private buildFailed(plugin: Plugin, said: string[]) {
-    const id = idOf(this.ports.readText(inProject(plugin.project, MANIFEST)));
+    const id: string | undefined = plugin.payload?.manifest.id ?? idOf(this.ports.readText(inProject(plugin.project, MANIFEST)));
     const message = [`${id ?? plugin.project} didn't build; its last build keeps running`, ...said].join("\n");
     // Without an id, `plugin` is left out of the JSON.
     this.host.send(JSON.stringify({ v: 1, type: "host.notice", payload: { severity: "error", plugin: id, message } }));

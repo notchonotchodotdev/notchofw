@@ -943,6 +943,17 @@ fn a_crash_restart_gets_the_state_and_display_of_its_own_launch() {
 }
 
 #[test]
+fn a_crash_restart_after_a_preferences_change_loads_with_the_new_ones() {
+    let mut rig = rig(&[(ID, &[], true)], [Ok(Json::Null), crash()]);
+    rig.launch();
+    rig.manager.set_preferences(reading(&["fr"]));
+    rig.advance(BACKOFF[0]);
+    let infos = rig.on_loads();
+    assert_eq!(infos.len(), 2, "{infos:?}");
+    assert_eq!(infos[1].preferences, reading(&["fr"]));
+}
+
+#[test]
 fn a_start_after_the_platform_changes_runs_as_the_new_os() {
     let mut rig = rig(&[(ID, &[], true)], []);
     rig.launch();
@@ -1727,6 +1738,18 @@ fn an_installed_copy_that_starts_after_an_unload_gets_no_store_values() {
     rig.unload(DEV).unwrap();
     assert!(rig.running(DEV), "the installed copy runs again");
     assert!(rig.on_loads().iter().all(|info| info.stores.is_none()));
+}
+
+#[test]
+fn what_an_installed_copy_unloads_with_is_not_kept_for_a_side_load_that_takes_its_place() {
+    let mut outcomes = vec![Ok(Json::Null); 2];
+    outcomes.push(Ok(json!({ "count": 1 })));
+    let mut rig = rig(&[(DEV, &[], true)], outcomes);
+    rig.launch();
+    rig.side_load(dev_code(DEV, "a", &[])).unwrap();
+    let infos = rig.on_loads();
+    assert_eq!(infos.len(), 2, "{infos:?}");
+    assert_eq!(infos[1].stores, None);
 }
 
 #[test]

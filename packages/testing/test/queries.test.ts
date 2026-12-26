@@ -176,6 +176,15 @@ describe("accessibilityWarnings", () => {
     ]);
   });
 
+  it("names an icon-only Menu with no label, whose items aren't its name", () => {
+    const item = { type: "MenuItem", props: { label: "Share" } } as Node;
+    const menu = (props: Record<string, unknown>): Node => ({ type: "Menu", props, children: [item] }) as Node;
+    const tree = stack(menu({ icon: "more" }), menu({ icon: "more", accessibilityLabel: "More" }), menu({ label: "More" }));
+    expect(accessibilityWarnings(latest([frame("a.b.c", 1, { expanded: tree })]))).toEqual([
+      "expanded > Stack[0] > Menu[0] (a.b.c): a Menu with no label needs an accessibilityLabel for VoiceOver to read.",
+    ]);
+  });
+
   it("names a Pressable with no label and no text inside it that VoiceOver reads", () => {
     const pressable = (props: Record<string, unknown>, ...children: Node[]): Node => ({ type: "Pressable", props, children }) as Node;
     const icon = { type: "Icon", props: { name: "play" } } as Node;

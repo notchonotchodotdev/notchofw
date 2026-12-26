@@ -248,7 +248,8 @@ export function analyseSources(project: string, entry: string, read: (path: stri
         const element = outer.parentPath.node as JSXOpeningElement;
         const where = { file: display(file), ...at(element.loc) };
         const component = ref.sdk.join(".");
-        const problem = component === "Button" ? buttonProblem(element) : nameProblem(component, element);
+        const problem =
+          component === "Button" || component === "Menu" ? buttonProblem(component, element) : nameProblem(component, element);
         const image = component === "Image" ? imageAsset(element) : undefined;
         if (problem) findings.push({ level: "error", ...where, message: problem });
         const color = component === "Text" || component === "Icon" ? stringProp(element, "color") : undefined;

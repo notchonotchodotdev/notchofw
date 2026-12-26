@@ -7,12 +7,15 @@ import type { Instance, Root } from "./reconciler.ts";
 export const HOT_STATE = "$notcho.hot";
 /** Where a development build's `$RefreshSig$` (React Fast Refresh, `bun build --react-fast-refresh`) leaves a component's signature. */
 export const SIGNATURE = "__notchoSignature";
+/** The global a development build's banner sets, so only a hot-reloaded build saves component state at unload. */
+export const HOT_BUILD = "__notchoHot";
 
 /**
  * What a development build puts before the bundle (`bun build --react-fast-refresh --banner`): the `$RefreshSig$` and
- * `$RefreshReg$` that Bun's Fast Refresh transform calls, which leave each component's signature on it for hot reload.
+ * `$RefreshReg$` that Bun's Fast Refresh transform calls, which leave each component's signature on it for hot reload,
+ * and the `HOT_BUILD` flag.
  */
-export const REFRESH_BANNER = `var $RefreshReg$ = function () {}, $RefreshSig$ = function () { return function (type, key, forceReset, getCustomHooks) { if (typeof type === "function") type.${SIGNATURE} = { key: key, forceReset: forceReset === true, getCustomHooks: getCustomHooks }; return type; }; };`;
+export const REFRESH_BANNER = `globalThis.${HOT_BUILD} = true; var $RefreshReg$ = function () {}, $RefreshSig$ = function () { return function (type, key, forceReset, getCustomHooks) { if (typeof type === "function") type.${SIGNATURE} = { key: key, forceReset: forceReset === true, getCustomHooks: getCustomHooks }; return type; }; };`;
 
 /** What the build's `$RefreshSig$` records: a hash of the component's hook calls, and the custom hooks it calls. */
 interface Refresh {
@@ -91,8 +94,9 @@ function save(instance: Instance): SavedHook[] {
   });
 }
 
-/** The state of every mounted component with hooks in `roots`, or undefined when there is none. */
+/** The state of every mounted component with hooks in `roots`, or undefined when there is none or this isn't a hot build. */
 export function snapshot(roots: Iterable<Root>): HotState | undefined {
+  if ((globalThis as Record<string, unknown>)[HOT_BUILD] !== true) return undefined;
   const components: Record<string, Saved> = {};
   for (const root of roots) {
     for (const instance of root.instances()) {

@@ -1,15 +1,23 @@
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { Stack, Text } from "../src/components.ts";
 import type { Child } from "../src/element.ts";
 import { jsx } from "../src/element.ts";
 import { useEffect, useMemo, useReducer, useRef, useState } from "../src/hooks.ts";
-import { HOT_STATE, REFRESH_BANNER, SIGNATURE, signatureOf } from "../src/hot.ts";
+import { HOT_BUILD, HOT_STATE, REFRESH_BANNER, SIGNATURE, signatureOf } from "../src/hot.ts";
 import { createPlugin, type PluginDefinition } from "../src/plugin.ts";
 import { memo } from "../src/reconciler.ts";
 import { store, useStore as useStoreOf } from "../src/stores.ts";
 import { fakeHost, fakeTimers } from "./fake-host.ts";
 
-afterEach(() => vi.restoreAllMocks());
+const flags = globalThis as Record<string, unknown>;
+// The tests stand for a development build, which the banner marks hot, unless one says otherwise.
+beforeEach(() => {
+  flags[HOT_BUILD] = true;
+});
+afterEach(() => {
+  delete flags[HOT_BUILD];
+  vi.restoreAllMocks();
+});
 
 /** `fn` with the signature a development build gives it, as React Fast Refresh does (`$RefreshSig$`). */
 function signed<T extends object>(fn: T, key: string, hooks?: () => unknown[], forceReset = false): T {
@@ -358,6 +366,19 @@ describe("hot reload keeps hook state (spec §16, ADR 0029)", () => {
     expect(kept).not.toHaveProperty(HOT_STATE);
   });
 
+  it("saves no component state, and warns of none, in a build that isn't hot (an installed plugin)", async () => {
+    delete flags[HOT_BUILD];
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const Holder = signed(function Holder(): Child {
+      useState(() => () => {});
+      useState(1);
+      return <Text value="x" />;
+    }, "holder");
+    const kept = await (await load({ expanded: Holder })).unload();
+    expect(kept).not.toHaveProperty(HOT_STATE);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it("refuses a store key hot reload keeps for itself", () => {
     expect(() => store(1, { key: HOT_STATE })).toThrow(`The store key "${HOT_STATE}" is notcho's: start keys with anything but $notcho.`);
   });
@@ -365,6 +386,7 @@ describe("hot reload keeps hook state (spec §16, ADR 0029)", () => {
 
 describe("REFRESH_BANNER", () => {
   it("defines the Fast Refresh functions a development bundle calls, which sign each component as signatureOf reads it", () => {
+    delete flags[HOT_BUILD];
     const [sig, reg] = new Function(`${REFRESH_BANNER}\nreturn [$RefreshSig$, $RefreshReg$];`)() as [
       () => (type?: unknown, key?: string, force?: boolean, hooks?: () => unknown[]) => unknown,
       (type: unknown, id: string) => void,
@@ -380,6 +402,7 @@ describe("REFRESH_BANNER", () => {
     sig()(Counter, "abc", true);
     expect(signatureOf(Counter)).toBeNull();
     expect(() => sig()("not a function", "x")).not.toThrow();
+    expect(flags[HOT_BUILD]).toBe(true);
   });
 });
 

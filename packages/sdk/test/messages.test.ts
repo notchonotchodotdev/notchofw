@@ -15,6 +15,8 @@ describe("messages: ICU-lite (spec §11.2)", () => {
 
   it("keeps an argument it wasn't given as written", () => {
     expect(format("Hi {name}")).toBe("Hi {name}");
+    // Only the arguments' own names count, not ones every object inherits.
+    expect(format("{toString} {constructor} {__proto__}")).toBe("{toString} {constructor} {__proto__}");
   });
 
   it("picks a plural branch by an exact value, then the host's category, then other", () => {

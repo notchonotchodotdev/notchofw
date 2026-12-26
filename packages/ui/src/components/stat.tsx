@@ -7,15 +7,17 @@ export interface StatProps extends LayoutProps {
   label: string;
   /** The figure, formatted as you want it shown. */
   value: string;
-  /** The change since last time: a rise is green with an up arrow, a fall red with a down arrow, 0 muted. */
+  /** The change since last time: a rise is green with an up arrow, a fall red with a down arrow, 0 muted; none shows unless finite. */
   delta?: number;
   /** How the change reads: a percent (0.12 is 12 %), the default, or a plain number. */
   deltaStyle?: "percent" | "decimal";
 }
 
 /** A label, a large figure and its change, for dashboard-style plugins. */
-export function Stat({ label, value, delta, deltaStyle = "percent", ...layout }: StatProps): Child {
+export function Stat({ label, value, delta: given, deltaStyle = "percent", ...layout }: StatProps): Child {
   const t = useTheme();
+  // JSON sends NaN and Infinity as null, which the core refuses.
+  const delta = Number.isFinite(given) ? given : undefined;
   const direction = delta === undefined || delta === 0 ? undefined : delta > 0 ? "up" : "down";
   const color = direction === undefined ? t.colors.muted : direction === "up" ? t.colors.success : t.colors.danger;
   return (

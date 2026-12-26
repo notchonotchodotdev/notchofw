@@ -182,8 +182,9 @@ describe("permission usage in the sources (spec §18)", () => {
 
 describe("accessibility in the sources", () => {
   const button = (jsx: string) =>
-    analyse({ "index.tsx": `import { Button, Icon } from "@notcho/sdk";\nimport * as sdk from "@notcho/sdk";\nexport const x = ${jsx};` })
-      .findings;
+    analyse({
+      "index.tsx": `import { Button, Icon, Menu } from "@notcho/sdk";\nimport * as sdk from "@notcho/sdk";\nexport const x = ${jsx};`,
+    }).findings;
 
   it("refuses an icon-only Button without an accessibilityLabel", () => {
     expect(button('<Button icon="play" />')).toEqual([
@@ -193,6 +194,15 @@ describe("accessibility in the sources", () => {
     expect(button('<Button icon="play" accessibilityLabel={""} />')).toHaveLength(1);
     expect(button('<sdk.Button icon="play"></sdk.Button>')).toHaveLength(1);
     expect(button('<Button icon="play" xlink:label="Start" />')).toHaveLength(1);
+  });
+
+  it("refuses an icon-only Menu without a label, as a Button", () => {
+    expect(button('<Menu icon="more"><MenuItem label="Share" /></Menu>')).toEqual([
+      "error src/index.tsx:3:18 an icon-only Menu needs an accessibilityLabel for VoiceOver",
+    ]);
+    expect(button('<sdk.Menu icon="more" accessibilityLabel="" />')).toHaveLength(1);
+    expect(button('<Menu icon="more" accessibilityLabel="More" />')).toEqual([]);
+    expect(button('<Menu label="More" />')).toEqual([]);
   });
 
   it("accepts a labelled Button, a Button with an accessibilityLabel, and props it can't see", () => {
@@ -225,6 +235,9 @@ describe("accessibility in the sources", () => {
     expect(element('<Pressable accessibilityLabel=" " />')).toEqual([PRESSABLE]);
     expect(element('<Image src="assets/a.png" />')).toEqual([IMAGE]);
     expect(element('<Image src="assets/a.png" accessibilityValue="" />')).toEqual([IMAGE]);
+    // `{false}` shows it to VoiceOver, so it still needs its name.
+    expect(element('<Image src="assets/a.png" accessibilityHidden={false} />')).toEqual([IMAGE]);
+    expect(element("<Pressable accessibilityHidden={false} />")).toEqual([PRESSABLE]);
   });
 
   it("accepts a labelled Pressable, a described Image, hidden ones and props it can't see", () => {
@@ -235,7 +248,8 @@ describe("accessibility in the sources", () => {
       "<Pressable {...props} />",
       '<Image src="assets/a.png" accessibilityValue="The logo" accessibilityRole="image" />',
       '<Image src="assets/a.png" accessibilityHidden />',
-      '<Image src="assets/a.png" accessibilityHidden={false} />',
+      '<Image src="assets/a.png" accessibilityHidden={true} />',
+      '<Image src="assets/a.png" accessibilityHidden={decorative} />',
       "<Image {...props} />",
     ]) {
       expect(element(jsx), jsx).toEqual([]);

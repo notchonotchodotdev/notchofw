@@ -8,6 +8,15 @@ import { find, nodes, render, texts, warnings } from "./render.ts";
 const t = defaultTheme;
 const props = (node: Node | null | undefined) => node?.props as Record<string, unknown>;
 const all = (node: Node | null, type: string) => nodes(node).filter((n) => n.type === type);
+/** The numbers in `tree` JSON can't carry (NaN, ±Infinity): it sends them as null, and the core refuses the frame. */
+const unsendable = (tree: Node | null) => {
+  const found: number[] = [];
+  JSON.stringify(tree, (_, value) => {
+    if (typeof value === "number" && !Number.isFinite(value)) found.push(value);
+    return value;
+  });
+  return found;
+};
 
 describe("Gauge", () => {
   const ring = (ui: () => ReturnType<typeof Gauge>) => props(find(render(ui).tree, "ProgressRing"));
@@ -79,6 +88,14 @@ describe("Stat", () => {
     expect(props(find(delta(fall), "Text")).format).toEqual({ number: { value: 0.05, style: "percent", maximumFractionDigits: 1 } });
     const points = render(() => <Stat label="Score" value="88" delta={-3} deltaStyle="decimal" />).tree;
     expect(props(find(delta(points), "Text")).format).toEqual({ number: { value: 3, style: "decimal", maximumFractionDigits: 1 } });
+  });
+
+  it("shows no delta row for a delta that isn't a finite number", () => {
+    for (const delta of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const { tree } = render(() => <Stat label="Visitors" value="1,204" delta={delta} />);
+      expect(texts(tree)).toEqual(["Visitors", "1,204"]);
+      expect(unsendable(tree)).toEqual([]);
+    }
   });
 });
 
@@ -167,5 +184,18 @@ describe("MediaControls", () => {
   it("has no scrubber without a duration above 0", () => {
     expect(find(media().view.tree, "Slider")).toBeUndefined();
     expect(find(media({ duration: 0, position: 0 }).view.tree, "Slider")).toBeUndefined();
+  });
+
+  it("has no scrubber for a live stream's endless or unknown duration, and starts it at 0 for an unknown position", () => {
+    for (const duration of [Number.POSITIVE_INFINITY, Number.NaN]) {
+      const { tree } = media({ duration, position: 3 }).view;
+      expect(find(tree, "Slider")).toBeUndefined();
+      expect(unsendable(tree)).toEqual([]);
+    }
+    for (const position of [Number.NaN, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+      const { tree } = media({ duration: 200, position }).view;
+      expect(props(find(tree, "Slider")).value).toBe(0);
+      expect(unsendable(tree)).toEqual([]);
+    }
   });
 });

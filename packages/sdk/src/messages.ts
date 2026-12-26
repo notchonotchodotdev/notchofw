@@ -89,7 +89,7 @@ export function formatMessage(parts: Part[], args: MessageArgs, category: (n: nu
   for (const part of parts) {
     if (typeof part === "string") out += part;
     else if ("number" in part) out += String(count);
-    else if (!(part.arg in args)) out += `{${part.arg}}`;
+    else if (!Object.hasOwn(args, part.arg)) out += `{${part.arg}}`;
     else if ("plural" in part) {
       const n = Number(args[part.arg]);
       const branch = part.plural[`=${n}`] ?? part.plural[category(n)] ?? (part.plural.other as Part[]);

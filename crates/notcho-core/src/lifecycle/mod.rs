@@ -12,7 +12,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 use notcho_protocol::bridge::{HostCall as PluginCall, HostError, HostErrorName, HostOutcome};
-use notcho_protocol::bridge::{HostReply, LoadInfo};
+use notcho_protocol::bridge::{HostReply, LoadInfo, Preferences};
 use notcho_protocol::event::{RequestId, UiEvent};
 use notcho_protocol::frame::{RenderFrame, Seq};
 use notcho_protocol::geometry::DisplayInfo;
@@ -295,6 +295,13 @@ impl Lifecycle {
         }
     }
 
+    /// The preferences every started plugin's next launch, a crash restart included, reads.
+    pub fn set_preferences(&mut self, preferences: &Preferences) {
+        for plugin in self.plugins.values_mut() {
+            plugin.start.info.preferences = preferences.clone();
+        }
+    }
+
     /// Calls a running plugin's `dispatch` with a UI event; its handler starts a user gesture.
     pub fn dispatch(&mut self, plugin: &str, event: &UiEvent, permissions: &mut Permissions) {
         let Some(live) = self.live.get(plugin).filter(|l| l.phase == Phase::Running) else {
@@ -455,7 +462,10 @@ impl Lifecycle {
                 Vec::new()
             }
             Sent::Answered(Job::OnUnload, outcome) => {
-                if let Ok(Json::Object(stores)) = outcome {
+                // Only a development copy's state is for a hot reload; an installed one's is dropped.
+                if let Ok(Json::Object(stores)) = outcome
+                    && self.plugins[id].start.mode == Mode::Dev
+                {
                     self.kept.insert(id.to_owned(), stores);
                 }
                 self.finish_stop(id, timers)
