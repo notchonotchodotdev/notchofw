@@ -159,7 +159,8 @@ pub fn hand_to_running(class: &str, files: &[String]) -> bool {
     true
 }
 
-/// A second launch's files, from a `WM_COPYDATA`'s `lparam`; none for another sender's data.
+/// A second launch's files, from a `WM_COPYDATA`'s `lparam`: none for data without its tag, and
+/// only the packages' paths of data with it.
 ///
 /// # Safety
 /// `lparam` is a `WM_COPYDATA`'s.
@@ -171,7 +172,7 @@ pub unsafe fn handed(lparam: LPARAM) -> Option<Vec<String>> {
             return None;
         }
         let units = std::slice::from_raw_parts(data.lpData.cast::<u16>(), data.cbData as usize / 2);
-        Some(notcho_windows::multi_string(units))
+        Some(notcho_windows::handed_files(units))
     }
 }
 

@@ -30,9 +30,7 @@ impl Formatter {
     /// `value` rounded to at most `max` fraction digits, showing at least `min`, grouped.
     fn number(&self, value: f64, min: usize, max: usize) -> String {
         let max = max.max(min);
-        // Halves away from zero, as `Intl` rounds.
-        let scale = 10f64.powi(max as i32);
-        let fixed = format!("{:.max$}", (value.abs() * scale).round() / scale);
+        let fixed = format!("{:.max$}", rounded(value.abs(), max));
         let (whole, fraction) = fixed.split_once('.').unwrap_or((&fixed, ""));
         let kept = fraction.trim_end_matches('0');
         let fraction = if kept.len() < min {
@@ -68,28 +66,34 @@ impl TextFormatter for Formatter {
                 maximum_fraction_digits,
                 notation,
             } => {
-                let (min, max) = (
-                    minimum_fraction_digits.map(usize::from),
-                    maximum_fraction_digits.map(usize::from),
-                );
+                // The fraction digits shown of `value`: at least and at most.
+                let digits = |value: f64| {
+                    let (min, max) = match style {
+                        // Two significant digits under ten, as `Intl`'s compact notation.
+                        NumberStyle::Decimal if *notation == Notation::Compact => {
+                            (0, usize::from(value.abs() < 10.0))
+                        }
+                        NumberStyle::Decimal => (0, 3),
+                        NumberStyle::Percent => (0, 0),
+                        NumberStyle::Currency => (2, 2),
+                    };
+                    let min = minimum_fraction_digits.map_or(min, usize::from);
+                    (
+                        min,
+                        maximum_fraction_digits.map_or(max, usize::from).max(min),
+                    )
+                };
                 let (value, suffix) = match notation {
-                    Notation::Compact => compact(*value),
+                    Notation::Compact => compact(*value, |v| digits(v).1),
                     Notation::Standard => (*value, ""),
                 };
-                let (scaled, default_min, default_max) = match style {
-                    // Two significant digits under ten, as `Intl`'s compact notation.
-                    NumberStyle::Decimal if *notation == Notation::Compact => {
-                        (value, 0, usize::from(value.abs() < 10.0))
-                    }
-                    NumberStyle::Decimal => (value, 0, 3),
-                    NumberStyle::Percent => (value * 100.0, 0, 0),
-                    NumberStyle::Currency => (value, 2, 2),
+                let scaled = if *style == NumberStyle::Percent {
+                    value * 100.0
+                } else {
+                    value
                 };
-                let text = self.number(
-                    scaled,
-                    min.unwrap_or(default_min),
-                    max.unwrap_or(default_max),
-                );
+                let (min, max) = digits(value);
+                let text = self.number(scaled, min, max);
                 match (style, currency) {
                     (NumberStyle::Percent, _) => format!("{text}{suffix}%"),
                     // shortcut: the ISO code, not the locale's symbol and placement.
@@ -144,13 +148,26 @@ impl TextFormatter for Formatter {
     }
 }
 
+/// `value` rounded to `digits` fraction digits, halves away from zero, as `Intl` rounds.
+fn rounded(value: f64, digits: usize) -> f64 {
+    let scale = 10f64.powi(digits as i32);
+    (value * scale).round() / scale
+}
+
 /// `value` in thousands, millions, billions or trillions, with the suffix, as `Intl`'s compact
-/// notation in English writes it.
-fn compact(value: f64) -> (f64, &'static str) {
-    [(1e12, "T"), (1e9, "B"), (1e6, "M"), (1e3, "K")]
-        .into_iter()
-        .find(|(scale, _)| value.abs() >= *scale)
-        .map_or((value, ""), |(scale, suffix)| (value / scale, suffix))
+/// notation in English writes it: the unit picked after rounding to the `digits` a value in it
+/// shows, so 999,999 is 1M, not 1000K.
+fn compact(value: f64, digits: impl Fn(f64) -> usize) -> (f64, &'static str) {
+    let units = [(1.0, ""), (1e3, "K"), (1e6, "M"), (1e9, "B"), (1e12, "T")];
+    let in_unit = |unit: usize| value / units[unit].0;
+    let mut unit = units
+        .iter()
+        .rposition(|(scale, _)| value.abs() >= *scale)
+        .unwrap_or(0);
+    while unit + 1 < units.len() && rounded(in_unit(unit).abs(), digits(in_unit(unit))) >= 1e3 {
+        unit += 1;
+    }
+    (in_unit(unit), units[unit].1)
 }
 
 /// Whether a locale's time pattern (`nl_langinfo(T_FMT)`) shows a 12-hour clock.

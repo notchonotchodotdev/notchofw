@@ -132,6 +132,7 @@ describe("the prebuilt host template, @notcho/app-macos (spec §18, §22)", () =
     "notcho.app/a\tb\tc",
     "notcho.app/a\t/etc/passwd",
     "other.app/a\tb",
+    "other/notcho.app/a\tb",
     "notcho.app/\tb",
     "notcho.app/../a\tb",
     "notcho.app/./a\tb",
@@ -149,6 +150,30 @@ describe("the prebuilt host template, @notcho/app-macos (spec §18, §22)", () =
     expect(templateLinks(ports, "/t")).toEqual({
       error: `SYMLINKS has a line that isn't "<link in notcho.app>\\t<target in notcho.app>": notcho.app/a/b\tc`,
     });
+  });
+
+  it.each([
+    // z is a link to notcho.app/Contents, so its `..` is notcho.app and the next ones climb out of it.
+    "notcho.app/Contents/Frameworks/z\t../../Contents\nnotcho.app/w\tContents/Frameworks/z/../../../Contents",
+    "notcho.app/Contents/Frameworks/z\t../../Contents\nnotcho.app/Contents/w\t../Contents/Frameworks/z/../../../x",
+    "notcho.app/Contents/a\tb/../c",
+    "notcho.app/Contents/a\t../b/./../c",
+    // A link to a folder it is in: a loop.
+    "notcho.app/Contents/a/b\t../..",
+  ])("refuses a target that climbs after a name, which may be another link, or only climbs: %j", (lines) => {
+    const ports = fakePorts({ files: { [join("/t", "SYMLINKS")]: `${lines}\n` } }).ports;
+    expect(templateLinks(ports, "/t")).toEqual({
+      error: `SYMLINKS has a line that isn't "<link in notcho.app>\\t<target in notcho.app>": ${lines.split("\n").at(-1)}`,
+    });
+  });
+
+  it("takes a target that climbs first, then goes through another link", () => {
+    const links =
+      "notcho.app/Contents/Frameworks/S.framework/Versions/Current\tB\nnotcho.app/Contents/MacOS/s\t../Frameworks/S.framework/Versions/Current/S\n";
+    expect(templateLinks(fakePorts({ files: { [join("/t", "SYMLINKS")]: links } }).ports, "/t")).toEqual([
+      ["Contents/Frameworks/S.framework/Versions/Current", "B"],
+      ["Contents/MacOS/s", "../Frameworks/S.framework/Versions/Current/S"],
+    ]);
   });
 
   it("is refused without SHA256SUMS", async () => {

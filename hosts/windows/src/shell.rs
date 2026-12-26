@@ -64,7 +64,8 @@ use notcho_windows::direct2d::{self, Canvas, Measurer};
 use notcho_windows::format::Icu;
 use notcho_windows::keys::{Typed, edit_key, give_back, key_down, took_from};
 use notcho_windows::{
-    Change, Hotkey, appearance, change, dark, hotkey_problem, multi_string, raises_over_full_screen,
+    Change, Hotkey, appearance, change, dark, hotkey_problem, multi_string, opened_files,
+    raises_over_full_screen,
 };
 use windows::Win32::Foundation::{HMODULE, HWND as ComWindow, POINT as ComPoint};
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -220,10 +221,7 @@ pub fn run() {
     let mode = AppMode::beside(&folder).unwrap_or_else(|e| fail(&e.to_string()));
 
     // The files opened (a `.notchoplugin` double-clicked) go to the app if it is running already.
-    let opened: Vec<String> = env::args_os()
-        .skip(1)
-        .map(|file| file.to_string_lossy().into_owned())
-        .collect();
+    let opened = opened_files(env::args_os().skip(1));
     // The island windows' class is the app's id, which its second launch finds it by.
     if dialogs::hand_to_running(mode.id(), &opened) {
         return;

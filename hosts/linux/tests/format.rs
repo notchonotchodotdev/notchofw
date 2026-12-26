@@ -113,6 +113,42 @@ fn compact_notation_counts_in_thousands_millions_billions_and_trillions() {
     );
 }
 
+/// The unit is picked after rounding, as `Intl` picks it: a number that rounds up to a thousand
+/// of one unit is one of the next.
+#[test]
+fn compact_notation_picks_the_unit_after_rounding() {
+    let f = english();
+    let compact = |v: &str| f.format(&number(&format!(r#"{{"value":{v},"notation":"compact"}}"#)));
+    assert_eq!(compact("999.4"), "999");
+    assert_eq!(compact("999.5"), "1K");
+    assert_eq!(compact("-999.5"), "-1K");
+    assert_eq!(compact("999499"), "999K");
+    assert_eq!(compact("999500"), "1M");
+    assert_eq!(compact("999999"), "1M");
+    assert_eq!(compact("999499999"), "999M");
+    assert_eq!(compact("999999999"), "1B");
+    assert_eq!(compact("999999999999"), "1T");
+    assert_eq!(
+        compact("999999999999999"),
+        "1,000T",
+        "no unit after trillions"
+    );
+    let digits = |v: &str| {
+        f.format(&number(&format!(
+            r#"{{"value":{v},"notation":"compact","maximumFractionDigits":2}}"#
+        )))
+    };
+    assert_eq!(digits("999990"), "999.99K");
+    assert_eq!(digits("999995"), "1M");
+    assert_eq!(
+        f.format(&number(
+            r#"{"value":999600,"notation":"compact","minimumFractionDigits":1}"#
+        )),
+        "999.6K",
+        "rounded to the digits the minimum asks"
+    );
+}
+
 #[test]
 fn times_take_the_locales_clock() {
     assert_eq!(english().time(60.0), "%-I:%M %p@60");

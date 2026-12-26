@@ -6,6 +6,7 @@ use std::fmt;
 use std::path::PathBuf;
 
 use notcho_hostkit::host_text::{HostText, Message};
+use notcho_hostkit::packages::is_package;
 use notcho_hostkit::render::right_to_left;
 use notcho_hostkit::settings;
 use notcho_protocol::bridge::ColorScheme;
@@ -262,6 +263,30 @@ pub fn chosen_files(buffer: &[u16]) -> Vec<String> {
     names
         .iter()
         .map(|name| format!("{folder}\\{name}"))
+        .collect()
+}
+
+/// The files a launch was given (its arguments after the program), absolute from its own working
+/// folder, since the app already running that it hands them to has its own.
+pub fn opened_files(args: impl IntoIterator<Item = OsString>) -> Vec<String> {
+    args.into_iter()
+        .map(|file| {
+            std::path::absolute(&file)
+                .map_or(file, PathBuf::into_os_string)
+                .to_string_lossy()
+                .into_owned()
+        })
+        .collect()
+}
+
+/// The files a later launch handed the running app, from its `WM_COPYDATA`'s units, which any
+/// process could have sent: only the well-formed packages' paths.
+pub fn handed_files(units: &[u16]) -> Vec<String> {
+    units
+        .split(|&c| c == 0)
+        .take_while(|name| !name.is_empty())
+        .filter_map(|name| String::from_utf16(name).ok())
+        .filter(|name| is_package(std::path::Path::new(name)))
         .collect()
 }
 

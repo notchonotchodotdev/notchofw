@@ -94,6 +94,12 @@ fn the_bundle_id_is_reverse_dns_so_it_names_a_folder() {
         "com.ex ample",
         "..",
         "com.é",
+        // One part: notcho's own id, its folders and window class, in either case.
+        "notcho",
+        "N\u{6f}tcho",
+        "dev.notchonotcho.x",
+        "Dev.NotchoNotcho.x",
+        "com.apple.x",
     ] {
         assert_eq!(read(&with(id)), Err(InvalidConfig), "{id:?}");
     }

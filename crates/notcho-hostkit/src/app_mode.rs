@@ -7,6 +7,7 @@ use std::fmt;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
+use notcho_protocol::manifest::bundle_id_problem;
 use serde_json::Value;
 
 use crate::host_text::{HostText, Message};
@@ -141,9 +142,8 @@ fn is_package_path(path: &str) -> bool {
         .is_some_and(|stem| !stem.is_empty() && !stem.contains(['/', '\\', ':']))
 }
 
-/// Reverse DNS, as the manifest's `app.bundleId` is: dot-separated parts of letters, digits and
-/// hyphens, so it is safe as a folder name.
+/// A bundle id the manifest's `app.bundleId` would take: reverse DNS of letters, digits and
+/// hyphens, so it is safe as a folder name, and none of notcho's or Apple's.
 fn is_bundle_id(id: &str) -> bool {
-    id.split('.')
-        .all(|part| !part.is_empty() && part.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+    bundle_id_problem(id).is_none()
 }

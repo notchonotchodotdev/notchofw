@@ -93,8 +93,9 @@ function templateProblem(ports: Ports, path: string, os: AppOs): string | undefi
 
 /**
  * The symlinks to make in a copy of the template's notcho.app, as `[link, target]` with the link `/`-separated under
- * notcho.app, or why one can't be made: each stays inside the app, and none is under another (whose target would move
- * it). A template without the file has none.
+ * notcho.app, or why one can't be made: each stays inside the app, none is under another (whose target would move
+ * it), and a target climbs (`..`) only before its first name, which may be another link: from there it only descends,
+ * so a chain of links stays where each link's own check put it (and one that only climbs, to a folder it is in, is a loop). A template without the file has none.
  */
 export function templateLinks(ports: Ports, path: string): [string, string][] | { error: string } {
   const lines = (ports.readText(join(path, LINKS)) ?? "").split("\n").filter((line) => line !== "");
@@ -104,7 +105,9 @@ export function templateLinks(ports: Ports, path: string): [string, string][] | 
     const resolved = posix.normalize(posix.join(posix.dirname(link), target));
     const inside = (file: string) => /^notcho\.app\/[^/]/.test(file) && posix.normalize(file) === file;
     const nested = lines.some((other) => link.startsWith(`${other.split("\t")[0]}/`));
-    if (rest.length > 0 || target === "" || posix.isAbsolute(target) || !inside(link) || !inside(resolved) || nested)
+    const parts = target.split("/");
+    const climbsAfterName = parts.slice(parts.findIndex((part) => part !== "..")).includes("..");
+    if (rest.length > 0 || target === "" || posix.isAbsolute(target) || !inside(link) || !inside(resolved) || nested || climbsAfterName)
       return { error: `${LINKS} has a line that isn't "<link in notcho.app>\\t<target in notcho.app>": ${line}` };
     links.push([link.slice("notcho.app/".length), target]);
   }

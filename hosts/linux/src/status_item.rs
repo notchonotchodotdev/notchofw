@@ -322,14 +322,14 @@ mod tests {
         assert_eq!(children.n_children(), 2);
         let child = children.child_value(1).as_variant().expect("a boxed child");
         assert_eq!(type_of(&child), "(ia{sv}av)");
-        assert_eq!(child.child_value(0).get::<i32>(), Some(2));
+        assert_eq!(child.child_value(0).get::<i32>(), Some(6), "Quit's");
     }
 
     #[test]
     fn get_group_properties_lists_the_ids_asked_or_all_for_none() {
         let some = reply(
             "GetGroupProperties",
-            &(vec![2i32], Vec::<String>::new()).to_variant(),
+            &(vec![6i32], Vec::<String>::new()).to_variant(),
         );
         assert_eq!(type_of(&some), "(a(ia{sv}))");
         assert_eq!(some.child_value(0).n_children(), 1);
@@ -372,8 +372,9 @@ mod tests {
                 &(id, kind, "".to_variant(), 0u32).to_variant(),
             )
         };
-        assert_eq!(click(2, "clicked"), (None, Some(MenuItem::Quit)));
-        assert_eq!(click(2, "hovered"), (None, None));
+        assert_eq!(click(6, "clicked"), (None, Some(MenuItem::Quit)));
+        assert_eq!(click(6, "hovered"), (None, None));
+        assert_eq!(click(16, "clicked"), (None, None), "the separator");
         assert_eq!(click(9, "clicked"), (None, None));
     }
 

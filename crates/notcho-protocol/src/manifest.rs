@@ -672,8 +672,9 @@ fn is_public_key(key: &str) -> bool {
         .is_ok_and(|bytes| bytes.len() == 32)
 }
 
-/// Why `id` can't be a bundle id: Apple's characters (letters, digits, `-`), reverse-DNS.
-fn bundle_id_problem(id: &str) -> Option<&'static str> {
+/// Why `id` can't be a bundle id: Apple's characters (letters, digits, `-`), reverse-DNS, and
+/// not a reserved prefix. The hosts check a standalone app's config with it too.
+pub fn bundle_id_problem(id: &str) -> Option<&'static str> {
     if !id
         .chars()
         .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
