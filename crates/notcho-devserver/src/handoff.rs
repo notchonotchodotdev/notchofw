@@ -398,8 +398,8 @@ pub trait Guest: Send + Sync {
     fn alone(&self, error: io::Error);
     /// Whether the client reaches a host (NOT-512): `false` once `PATIENCE` tries in a row reach
     /// none (another app holds the lock but no `host.json` names it, its port refuses, or it can't
-    /// prove the token), and `true` when that streak ends with a host that proves it. The client
-    /// keeps electing either way.
+    /// prove the token), and `true` when that streak ends with a host that proves it, or with a
+    /// newer major version's record, before `outdated`. The client keeps electing either way.
     fn reachable(&self, reachable: bool);
 }
 
@@ -513,7 +513,8 @@ impl Streak {
         }
     }
 
-    /// A host proved the token: the streak ends, told to an app that was told it began.
+    /// A host proved the token, or names a newer major version: the streak ends, told to an app
+    /// that was told it began.
     fn reached(&mut self, guest: &dyn Guest) {
         if std::mem::take(self).told {
             guest.reachable(true);
@@ -556,6 +557,9 @@ fn elect_until_hosting(folder: &HandoffFolder, me: &App, guest: &dyn Guest, shar
                 }
             }
             Step::Outdated(message) => {
+                // An outdated app shows nothing until it updates (ADR 0030): one drawing alone
+                // past its patience leaves the notch to the host before it is told.
+                streak.reached(guest);
                 let message = l10n::render(&message);
                 if told.as_ref() != Some(&message) {
                     told = Some(message.clone());

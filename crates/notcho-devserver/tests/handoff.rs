@@ -656,6 +656,26 @@ fn a_newer_major_host_tells_the_guest_to_update_once_and_a_stopped_client_never_
 }
 
 #[test]
+fn a_guest_drawing_alone_stops_before_it_hears_a_newer_major_host_wants_it_to_update() {
+    // Past its patience the guest draws alone; then a newer major version names itself.
+    let (_dir, folder) = folder();
+    let lock = folder.try_lock().unwrap().unwrap();
+    let (guest, calls) = recorder();
+    let client = Client::start(folder.clone(), app("0.9.0"), guest);
+    assert_eq!(next(&calls), "reachable false");
+    let (server, _host_calls) = server();
+    write_record(&folder, &lock, server.port(), TOKEN);
+    // It leaves the notch to the host first (an outdated app shows nothing), then is told.
+    assert_eq!(next(&calls), "reachable true");
+    assert_eq!(
+        next(&calls),
+        "outdated notcho 0.9.0 can't share the notch with notcho 1.0.0"
+    );
+    none(&calls);
+    client.stop();
+}
+
+#[test]
 fn a_guest_of_a_newer_major_version_still_registers_so_the_older_host_learns_to_update() {
     let (_dir, folder) = folder();
     let (_lock, _server, host_calls) = host(&folder);

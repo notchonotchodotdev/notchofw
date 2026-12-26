@@ -44,7 +44,9 @@ impl App {
     }
 
     /// notcho.app: it manages the user's plugins and has none of its own to hand over, so it joins
-    /// (`handoff.join`) rather than registers. Known by that, not by a bundle id anyone can claim.
+    /// (`handoff.join`) rather than registers. Known only by saying so: any process of the user's
+    /// that knows the token can join as notcho.app, so the role is trusted no more than the token
+    /// (ADR 0030); package signatures are what gate the plugins it hosts.
     #[must_use]
     pub fn notcho(runtime: Runtime, bundle_id: &str) -> Self {
         let notcho = true;
