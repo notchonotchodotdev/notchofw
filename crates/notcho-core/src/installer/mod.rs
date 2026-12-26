@@ -454,6 +454,11 @@ impl Installer {
     }
 
     /// Whether a prompt to install `plugin` is up (others wait behind it).
+    /// The manifest of the install request `id` asks the user about, while it does.
+    pub fn asking(&self, id: RequestId) -> Option<&Manifest> {
+        self.asked.get(&id.0).map(|asked| &asked.install.manifest)
+    }
+
     pub fn is_asking(&self, plugin: &str) -> bool {
         self.asked
             .values()

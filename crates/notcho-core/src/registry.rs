@@ -37,6 +37,10 @@ pub struct Entry {
     /// The developer key its package was signed with (`ed25519:…`); `None` if it was unsigned.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub developer: Option<String>,
+    /// The version its update feed offered that the user declined: not offered again, nor any
+    /// older one (§13.6).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub declined: Option<String>,
 }
 
 #[derive(Debug)]
@@ -201,6 +205,7 @@ impl Registry {
             granted: Vec::new(),
             crashed: None,
             developer: None,
+            declined: None,
         });
         entry.granted = granted;
         entry.developer = developer;
@@ -275,6 +280,11 @@ impl Registry {
 
     pub fn disable(&mut self, plugin: &str) -> Result<(), RegistryError> {
         self.update(plugin, |entry| entry.enabled = false)
+    }
+
+    /// The user declined `version` of `plugin`, which its update feed offered.
+    pub fn decline(&mut self, plugin: &str, version: String) -> Result<(), RegistryError> {
+        self.update(plugin, |entry| entry.declined = Some(version))
     }
 
     /// Crashes disabled `plugin` with `error` (spec §13.2: 3 in 5 minutes).

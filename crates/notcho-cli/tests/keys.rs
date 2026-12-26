@@ -4,10 +4,11 @@
 use std::cell::Cell;
 use std::collections::HashMap;
 use std::io::Write;
+use std::time::{Duration, SystemTime};
 
 use notcho_cli::{
-    KEY_VAR, Keychain, KeychainError, MemoryKeychain, NO_KEY, NO_KEYCHAIN, Outcome, PASSPHRASE_VAR,
-    Ports, export, import, run,
+    DAYS_VAR, KEY_VAR, Keychain, KeychainError, MemoryKeychain, NO_KEY, NO_KEYCHAIN, Outcome,
+    PASSPHRASE_VAR, Ports, export, import, run,
 };
 use notcho_core::feed::{FeedFile, Release};
 use notcho_core::package::read_package_file_and_signature;
@@ -19,6 +20,13 @@ const PUBLIC_1: &str = "ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w";
 const SHOWN_1: &str = "public key: ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w\nfingerprint: 3475 0f98 bd59 fcfc\n";
 /// Seed [1; 32] as the keychain stores it.
 const STORED_1: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+
+/// What the clock says, in seconds since 1970.
+const NOW: u64 = 1_000_000_000;
+
+fn now() -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(NOW)
+}
 
 /// The environment, keychain and random bytes a command sees; every random byte is `1`.
 struct World {
@@ -52,6 +60,7 @@ impl World {
                     self.random_calls.set(self.random_calls.get() + 1);
                     buffer.fill(1);
                 },
+                now: &now,
             },
         )
     }
@@ -164,6 +173,7 @@ fn a_key_the_keychain_wont_store_is_reported() {
             keychain: &ReadOnly,
             env: &|_| None,
             random: &|buffer| buffer.fill(1),
+            now: &now,
         },
     );
     assert_eq!(
@@ -544,12 +554,13 @@ fn feed_writes_the_signed_feed_of_the_packages() {
     assert_eq!(
         outcome,
         ok(&format!(
-            "wrote {feed}: 2 version(s) of com.example.focus, signed by 3475 0f98 bd59 fcfc\nupload the packages to {URL} and the feed to the URL in notcho.json's updates\n"
+            "wrote {feed}: 2 version(s) of com.example.focus, signed by 3475 0f98 bd59 fcfc, expiring in 30 days\nupload the packages to {URL} and the feed to the URL in notcho.json's updates; write and upload the feed again before it expires\n"
         ))
     );
     let file = FeedFile::parse(&std::fs::read(feed).unwrap()).unwrap();
+    assert_eq!(file.feed["expires"], NOW + 30 * 86_400);
     let pin = Pin::Key(DeveloperKey::from_seed([1; 32]).public());
-    let releases = file.verify("com.example.focus", &pin, &[]).unwrap();
+    let releases = file.verify("com.example.focus", &pin, &[], now()).unwrap();
     let bytes = std::fs::read(&first).unwrap();
     assert_eq!(
         releases[0],
@@ -562,6 +573,38 @@ fn feed_writes_the_signed_feed_of_the_packages() {
         }
     );
     assert_eq!(releases[1].version, "1.1.0");
+}
+
+#[test]
+fn feed_expires_after_the_days_the_environment_gives() {
+    let (_a, focus) = signed_plugin("com.example.focus", "1.0.0", Some(1));
+    let out = tempfile::tempdir().unwrap();
+    let feed = out.path().join("feed.json");
+    let feed = feed.to_str().unwrap();
+    for (days, expires) in [("1", NOW + 86_400), ("365", NOW + 365 * 86_400)] {
+        let mut world = World::with_key();
+        world.env.insert(DAYS_VAR, days.to_owned());
+        let outcome = world.run(&["feed", feed, URL, &focus]);
+        assert!(
+            outcome.stdout.contains(&format!("expiring in {days} days")),
+            "{outcome:?}"
+        );
+        let file = FeedFile::parse(&std::fs::read(feed).unwrap()).unwrap();
+        assert_eq!(file.feed["expires"], expires);
+    }
+    std::fs::remove_file(feed).unwrap();
+    for days in ["0", "366", "30.5", "a month", "-1"] {
+        let mut world = World::with_key();
+        world.env.insert(DAYS_VAR, days.to_owned());
+        assert_eq!(
+            world.run(&["feed", feed, URL, &focus]),
+            failed(
+                1,
+                &format!("NOTCHO_FEED_DAYS is {days}, not a number of days from 1 to 365")
+            )
+        );
+    }
+    assert!(!std::path::Path::new(feed).exists(), "nothing written");
 }
 
 #[test]

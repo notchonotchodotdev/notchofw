@@ -2,12 +2,15 @@
 //! with packages, picking the newest version this notcho runs, and checking a download.
 
 use std::io::{Cursor, Write};
+use std::time::{Duration, SystemTime};
 
 use notcho_core::feed::{
     FEED_LIMIT, FeedError, FeedFile, Release, check_download, newest, sign_feed,
 };
 use notcho_core::package::PackageError;
-use notcho_core::signature::{DeveloperKey, PublicKey, SignatureError, hash, revoke, rotate};
+use notcho_core::signature::{
+    DeveloperKey, PublicKey, SignatureError, canonical, hash, revoke, rotate,
+};
 use notcho_core::trust::{Pin, TrustError};
 use notcho_protocol::manifest::Version;
 use serde_json::{Value, json};
@@ -15,6 +18,17 @@ use zip::ZipWriter;
 use zip::write::SimpleFileOptions;
 
 const FOCUS: &str = "com.example.focus";
+/// When the test feeds expire, in seconds since 1970 (UTC).
+const EXPIRES: u64 = 2_000_000_000;
+
+/// A second before the test feeds expire.
+fn now() -> SystemTime {
+    at(EXPIRES - 1)
+}
+
+fn at(seconds: u64) -> SystemTime {
+    SystemTime::UNIX_EPOCH + Duration::from_secs(seconds)
+}
 
 fn key(n: u8) -> DeveloperKey {
     DeveloperKey::from_seed([n; 32])
@@ -35,11 +49,11 @@ fn release(version: &str) -> Release {
 }
 
 fn feed(versions: &[Release], n: u8) -> FeedFile {
-    sign_feed(FOCUS, versions, &key(n))
+    sign_feed(FOCUS, versions, EXPIRES, &key(n))
 }
 
 fn read(file: &FeedFile) -> Result<Vec<Release>, FeedError> {
-    FeedFile::parse(file.to_json().as_bytes())?.verify(FOCUS, &Pin::Key(public(1)), &[])
+    FeedFile::parse(file.to_json().as_bytes())?.verify(FOCUS, &Pin::Key(public(1)), &[], now())
 }
 
 #[test]
@@ -50,6 +64,7 @@ fn a_signed_feed_reads_back_and_verifies_with_the_pinned_key() {
     let json: Value = serde_json::from_str(&file.to_json()).unwrap();
     assert_eq!(json["v"], 1);
     assert_eq!(json["feed"]["developer"], public(1).to_string());
+    assert_eq!(json["feed"]["expires"], EXPIRES, "inside the signed object");
     assert!(json.get("rotations").is_none(), "left out when empty");
 }
 
@@ -90,7 +105,7 @@ fn a_feed_body_that_doesn_t_read_is_refused() {
 
 #[test]
 fn a_feed_for_another_plugin_is_refused() {
-    let file = sign_feed("com.example.other", &[], &key(1));
+    let file = sign_feed("com.example.other", &[], EXPIRES, &key(1));
     assert_eq!(
         read(&file),
         Err(FeedError::OtherPlugin("com.example.other".into()))
@@ -150,7 +165,7 @@ fn a_feed_by_another_key_is_refused_unless_a_rotation_reaches_it() {
 fn a_feed_signed_by_a_revoked_key_is_refused() {
     let file = FeedFile::parse(feed(&[], 1).to_json().as_bytes()).unwrap();
     assert_eq!(
-        file.verify(FOCUS, &Pin::Key(public(1)), &[public(1)]),
+        file.verify(FOCUS, &Pin::Key(public(1)), &[public(1)], now()),
         Err(FeedError::Untrusted(TrustError::Revoked(public(1))))
     );
 }
@@ -159,7 +174,7 @@ fn a_feed_signed_by_a_revoked_key_is_refused() {
 fn a_plugin_installed_unsigned_trusts_the_feed_s_key() {
     let file = feed(&[release("1.1.0")], 2);
     assert_eq!(
-        file.verify(FOCUS, &Pin::Unsigned, &[]),
+        file.verify(FOCUS, &Pin::Unsigned, &[], now()),
         Ok(vec![release("1.1.0")])
     );
 }
@@ -171,8 +186,40 @@ fn revocations_ride_outside_the_signature() {
     let read_back = FeedFile::parse(file.to_json().as_bytes()).unwrap();
     assert_eq!(read_back.revocations, file.revocations);
     assert_eq!(
-        read_back.verify(FOCUS, &Pin::Key(public(1)), &[]),
+        read_back.verify(FOCUS, &Pin::Key(public(1)), &[], now()),
         Ok(vec![])
+    );
+}
+
+#[test]
+fn an_expired_feed_is_refused_so_an_old_copy_can_t_hold_a_plugin_back() {
+    let file = feed(&[release("1.1.0")], 1);
+    let verify = |when| file.verify(FOCUS, &Pin::Key(public(1)), &[], at(when));
+    assert_eq!(verify(EXPIRES - 1), Ok(vec![release("1.1.0")]));
+    assert_eq!(verify(EXPIRES), Err(FeedError::Expired(EXPIRES)));
+    assert_eq!(verify(EXPIRES + 86_400), Err(FeedError::Expired(EXPIRES)));
+    // A clock before 1970 reads as 1970.
+    let before = SystemTime::UNIX_EPOCH - Duration::from_secs(1);
+    assert!(
+        file.verify(FOCUS, &Pin::Key(public(1)), &[], before)
+            .is_ok()
+    );
+}
+
+#[test]
+fn a_feed_without_an_expiry_or_with_its_expiry_moved_is_refused() {
+    let mut file = feed(&[], 1);
+    file.feed["expires"] = json!(EXPIRES + 1);
+    assert_eq!(read(&file), Err(FeedError::BadSignature));
+    let key = key(1);
+    let mut unexpiring = feed(&[], 1);
+    unexpiring.feed.as_object_mut().unwrap().remove("expires");
+    let signed = format!("notcho-feed-v1\n{}", canonical(&unexpiring.feed));
+    unexpiring.signature = key.sign_raw(signed.as_bytes());
+    assert!(
+        matches!(read(&unexpiring), Err(FeedError::Malformed(ref e)) if e.contains("expires")),
+        "{:?}",
+        read(&unexpiring)
     );
 }
 
@@ -181,7 +228,7 @@ type Spoil = fn(&mut Release);
 
 #[test]
 fn every_version_must_read_or_the_feed_is_refused() {
-    let cases: [(Spoil, &str); 9] = [
+    let cases: [(Spoil, &str); 11] = [
         (
             |r| r.version = "1.2".into(),
             "`1.2` is not a semver version",
@@ -199,6 +246,14 @@ fn every_version_must_read_or_the_feed_is_refused() {
             "is not an https URL",
         ),
         (|r| r.url = "not a url".into(), "is not an https URL"),
+        (
+            |r| r.url = "https://192.168.1.2/f".into(),
+            "is not an https URL with a host name",
+        ),
+        (
+            |r| r.url = "https://[::1]/f".into(),
+            "is not an https URL with a host name",
+        ),
         (
             |r| r.sha256 = format!("sha256:{}", "A".repeat(64)),
             "is not a sha256: hash",
@@ -357,6 +412,10 @@ fn each_refusal_says_what_went_wrong() {
                 "the update feed isn't trusted: the key {} was revoked: nothing it signed can be installed",
                 public(1).fingerprint()
             ),
+        ),
+        (
+            FeedError::Expired(1_767_225_600),
+            "the update feed expired at 1767225600 (seconds since 1970, UTC): it may be an old copy kept to hold the plugin back",
         ),
         (
             FeedError::WrongSize {

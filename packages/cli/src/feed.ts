@@ -14,7 +14,7 @@ export function feedCommand(ports: Ports): Command {
     operands: {
       usage: "<file> <url> <packages...>",
       summary:
-        "writes <file>, the feed listing each package (signed with your key, notcho keys) as served from the folder at <url>, signed with the same key; serve the feed at notcho.json's updates URL",
+        "writes <file>, the feed listing each package (signed with your key, notcho keys) as served from the folder at <url>, signed with the same key; serve the feed at notcho.json's updates URL, and write it again before it expires: after 30 days, or NOTCHO_FEED_DAYS (1 to 365)",
     },
     async run({ project, operands }) {
       const [file, url, ...packages] = operands;

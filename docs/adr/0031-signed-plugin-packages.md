@@ -123,6 +123,7 @@ A plugin opts in with the manifest's `updates`: the `https://` URL of its feed (
   "feed": {
     "plugin": "com.example.focus",
     "developer": "ed25519:2b4x…",
+    "expires": 1769904000,
     "versions": [
       {
         "version": "1.3.0",
@@ -141,7 +142,8 @@ A plugin opts in with the manifest's `updates`: the `https://` URL of its feed (
 
 - **Signed like a package.** `signature` is `developer`'s over `notcho-feed-v1\n` and the `feed` object in RFC 8785 canonical JSON: a fifth prefix, so a feed signature can't be replayed as any other. `notcho feed` writes it from built packages with the developer's key (§18).
 - **Trusted like a package.** The feed must name the installed plugin, and its key must pass §13.6's rules against the plugin's pin, as an update's package would: the pinned key or one `rotations` reaches from it, and no revoked key on the way. A plugin installed unsigned takes the feed's key as a signed update would, so its feed can move it to signing. A feed is never trusted for a plugin it doesn't name.
-- **Each version** gives its `version`, the manifest's `engines.notcho` range as `notcho`, the package's `url` (`https://`), its `sha256` (`sha256:` and 64 lowercase hex digits) and `size` in bytes (1 to 20 MB, §12.1's limit). The host picks the newest version above the installed one whose `notcho` range takes the host's version; a pre-release only when the installed version is one. A feed whose `v` isn't 1, or any field of which doesn't read, is refused whole.
+- **Expiry.** `expires`, inside the signed object, is when the feed stops being trusted, in seconds since 1970 (UTC). Once the host's clock reaches it, the feed is refused and the log says it expired. Without it, anyone who can block the feed, or serve an old copy of it, could hold a plugin at an old version forever, unnoticed: TUF's freeze attack ([TUF](https://theupdateframework.io/docs/security/)). `notcho feed` sets it 30 days ahead, or 1 to 365 days with `NOTCHO_FEED_DAYS`, so a developer re-signs the feed on a schedule even when nothing changed. A feed without `expires` is refused whole, like any field that doesn't read. A host whose clock runs wrong refuses fresh feeds or takes stale ones; it still installs nothing without the package's own checks and the prompt.
+- **Each version** gives its `version`, the manifest's `engines.notcho` range as `notcho`, the package's `url` (`https://` with a host name, so a feed listing an address is refused whole), its `sha256` (`sha256:` and 64 lowercase hex digits) and `size` in bytes (1 to 20 MB, §12.1's limit). The host picks the newest version above the installed one whose `notcho` range takes the host's version; a pre-release only when the installed version is one. A feed whose `v` isn't 1, or any field of which doesn't read, is refused whole.
 - **The download** must be exactly `size` bytes with that `sha256`, and a package of the same `id` and `version`. It then goes through the install path unchanged (§12.3): its own `notcho.sig` is verified and the trust rules applied again, and the user sees the update prompt with the permission changes. Nothing installs without that prompt; `keepPageOnUpdate` applies as to any update.
 - **Revocations** sit beside `feed`, outside its signature, since each carries its own: the revoked key's or a known marketplace's. So a feed signed by a key that has since leaked, or a mirror, can still deliver one, and nobody can forge one. Each is passed to the registry (`Manager::revoke`), which keeps it only if it verifies, before the feed's own signature is checked, so a feed signed by a key it revokes is refused.
 
@@ -156,8 +158,12 @@ A marketplace (M25) lists each plugin with the developer's own feed, served as i
 ### Limits
 
 - The feed proves which package the developer released, not that the user wants it: the prompt still asks.
-- A feed that stops being served leaves the plugin at its version; there is no expiry, so an attacker who can block the feed can hold a plugin back, as with any update channel without timestamps (TUF's freeze attack). An `expires` field can be added later.
+- A feed that stops being served leaves the plugin at its version. An attacker who can block the feed or replay an old copy holds a plugin back only until the copy expires (30 days by default); after that the log says the feed expired. Nothing tells the user in the app yet.
 - Rotations and revocations are delivered; `notcho keys rotate`, which makes them, is a later ticket.
+
+### Expiry (NOT-518, T-2404a)
+
+The feed's `expires` was added after the amendment above (see Expiry). Nothing had shipped with feeds yet, so it is required, and the format stays version 1.
 
 ## Alternatives considered
 

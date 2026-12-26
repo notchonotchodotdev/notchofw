@@ -445,7 +445,9 @@ impl Driver {
     /// Carries on with an update check's `answer`, which the core's `post` handed back.
     pub fn updated(&mut self, answer: Answer, timers: &dyn Scheduler) {
         let now = self.clock.monotonic();
-        self.manager.updated(answer, &self.permissions, now, timers);
+        let wall = self.clock.wall();
+        self.manager
+            .updated(answer, &self.permissions, now, wall, timers);
     }
 
     /// Offers a plugin the app bundles (spec §15.6) the first time `offered` hasn't seen its

@@ -95,6 +95,7 @@ fn an_added_plugin_is_enabled_with_its_grants_and_stored() {
         granted: vec![Storage],
         crashed: None,
         developer: None,
+        declined: None,
     };
     assert_eq!(registry.get(ID), Some(&entry));
     assert_eq!(registry.enabled().collect::<Vec<_>>(), [ID]);
@@ -129,6 +130,7 @@ fn adding_again_replaces_the_grants_and_keeps_the_rest() {
             granted: vec![Network],
             crashed: Some("boom".into()),
             developer: None,
+            declined: None,
         })
     );
 }
@@ -541,6 +543,7 @@ fn a_grant_this_build_does_not_know_is_dropped_and_logged_and_the_entry_kept() {
             granted: vec![Storage, Network],
             crashed: Some("boom".into()),
             developer: None,
+            declined: None,
         })
     );
     assert_eq!(s.permissions.granted(ID), [Storage, Network]);

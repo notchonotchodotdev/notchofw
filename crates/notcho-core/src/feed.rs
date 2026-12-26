@@ -6,6 +6,7 @@
 //! [`newest`] and [`check_download`] are what the core checks.
 
 use std::fmt;
+use std::time::SystemTime;
 
 use notcho_protocol::manifest::{Version, engines_include, is_semver_range};
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,7 @@ use crate::signature::{
     self, DeveloperKey, PublicKey, Revocation, Rotation, SignatureError, Verified, canonical,
 };
 use crate::trust::{self, Pin, TrustError};
+use crate::updates::reachable;
 
 /// The largest feed, in bytes.
 pub const FEED_LIMIT: usize = 256 * 1024;
@@ -43,6 +45,9 @@ pub struct Release {
 struct Body {
     plugin: String,
     developer: String,
+    /// When the feed stops being trusted, in seconds since 1970 (UTC): an old copy served to hold
+    /// a plugin back (TUF's freeze attack) is refused once it expires.
+    expires: u64,
     versions: Vec<Release>,
 }
 
@@ -88,12 +93,13 @@ impl FeedFile {
 
     /// The versions of `plugin` this feed releases, once it names `plugin`, is signed by its
     /// `developer` key, its rotations chain to that key, the trust rules accept it for a plugin
-    /// pinned as `pin` with `revoked` keys, and every version reads.
+    /// pinned as `pin` with `revoked` keys, it hasn't expired by `now`, and every version reads.
     pub fn verify(
         &self,
         plugin: &str,
         pin: &Pin,
         revoked: &[PublicKey],
+        now: SystemTime,
     ) -> Result<Vec<Release>, FeedError> {
         let body: Body = serde_json::from_value(self.feed.clone())
             .map_err(|e| FeedError::Malformed(format!("feed: {e}")))?;
@@ -113,6 +119,12 @@ impl FeedFile {
             unknown_countersigner: None,
         };
         trust::check(Some(&verified), pin, revoked).map_err(FeedError::Untrusted)?;
+        let now = now
+            .duration_since(SystemTime::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs());
+        if now >= body.expires {
+            return Err(FeedError::Expired(body.expires));
+        }
         for (index, release) in body.versions.iter().enumerate() {
             check_release(release)
                 .map_err(|why| FeedError::Malformed(format!("versions[{index}]: {why}")))?;
@@ -128,9 +140,13 @@ fn check_release(release: &Release) -> Result<(), String> {
     if !is_semver_range(&release.notcho) {
         return Err(format!("`{}` is not a semver range", release.notcho));
     }
-    // `https` is a special scheme: a URL of it that parses has a host.
-    if !Url::parse(&release.url).is_ok_and(|url| url.scheme() == "https") {
-        return Err(format!("`{}` is not an https URL", release.url));
+    // An address would bypass the network port's filtering resolver: refused here, before any
+    // download is tried, as [`crate::updates`] refuses it.
+    if !Url::parse(&release.url).is_ok_and(|url| reachable(&url)) {
+        return Err(format!(
+            "`{}` is not an https URL with a host name",
+            release.url
+        ));
     }
     let hex = release.sha256.strip_prefix("sha256:").unwrap_or_default();
     if hex.len() != 64 || !hex.bytes().all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')) {
@@ -185,12 +201,14 @@ pub fn check_download(release: &Release, plugin: &str, bytes: &[u8]) -> Result<(
     Ok(())
 }
 
-/// A feed of `plugin`'s `versions`, signed by `key` (`notcho feed`).
+/// A feed of `plugin`'s `versions` that `expires` (seconds since 1970, UTC), signed by `key`
+/// (`notcho feed`).
 #[must_use]
-pub fn sign_feed(plugin: &str, versions: &[Release], key: &DeveloperKey) -> FeedFile {
+pub fn sign_feed(plugin: &str, versions: &[Release], expires: u64, key: &DeveloperKey) -> FeedFile {
     let feed = json!({
         "plugin": plugin,
         "developer": key.public().to_string(),
+        "expires": expires,
         "versions": versions,
     });
     FeedFile {
@@ -215,6 +233,8 @@ pub enum FeedError {
     Signature(SignatureError),
     BadSignature,
     Untrusted(TrustError),
+    /// It expired at this time, in seconds since 1970 (UTC).
+    Expired(u64),
     WrongSize {
         expected: u64,
         got: u64,
@@ -242,6 +262,7 @@ impl FeedError {
             Self::Signature(e) => Message::new("feed-signature").arg("error", e.message()),
             Self::BadSignature => Message::new("feed-bad-signature"),
             Self::Untrusted(e) => Message::new("feed-untrusted").arg("error", e.message()),
+            Self::Expired(at) => Message::new("feed-expired").arg("expires", at.to_string()),
             Self::WrongSize { expected, got } => Message::new("feed-wrong-size")
                 .arg("expected", *expected)
                 .arg("got", *got),

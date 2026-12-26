@@ -177,7 +177,8 @@ impl Updates {
     }
 }
 
-fn reachable(url: &Url) -> bool {
+/// Whether `url` may be fetched: `https://` with a host name.
+pub(crate) fn reachable(url: &Url) -> bool {
     url.scheme() == "https" && matches!(url.host(), Some(Host::Domain(_)))
 }
 

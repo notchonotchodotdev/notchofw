@@ -143,6 +143,7 @@ feed-other-plugin = the update feed is for plugin { $plugin }
 feed-signature = the update feed's signature doesn't verify: { $error }
 feed-bad-signature = the developer's signature doesn't match the update feed
 feed-untrusted = the update feed isn't trusted: { $error }
+feed-expired = the update feed expired at { $expires } (seconds since 1970, UTC): it may be an old copy kept to hold the plugin back
 feed-wrong-size = the update is { $got } bytes, but its feed says { $expected }
 feed-wrong-hash = the update's SHA-256 isn't the one its feed gives
 feed-package = the update isn't a valid package: { $error }

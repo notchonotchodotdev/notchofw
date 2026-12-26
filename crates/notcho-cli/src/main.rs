@@ -21,6 +21,7 @@ fn main() -> ExitCode {
                     keychain: &OsKeychain,
                     env: &|name| std::env::var(name).ok(),
                     random: &os_random,
+                    now: &std::time::SystemTime::now,
                 },
             );
             print!("{}", outcome.stdout);

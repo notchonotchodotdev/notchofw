@@ -6,6 +6,7 @@ mod keychain;
 mod os;
 
 use std::fmt::{self, Write as _};
+use std::time::SystemTime;
 
 use notcho_core::feed::{Release, sign_feed};
 use notcho_core::package::{Package, PackageError, read_package_file_and_signature};
@@ -21,6 +22,13 @@ pub use os::{OsKeychain, os_random};
 pub const KEY_VAR: &str = "NOTCHO_SIGNING_KEY";
 /// The environment variable holding the passphrase of an exported key.
 pub const PASSPHRASE_VAR: &str = "NOTCHO_SIGNING_PASSPHRASE";
+
+/// The environment variable giving how many days a feed `notcho feed` writes stays valid.
+pub const DAYS_VAR: &str = "NOTCHO_FEED_DAYS";
+/// How many days a feed stays valid when [`DAYS_VAR`] isn't set.
+const DAYS: u64 = 30;
+/// The most days [`DAYS_VAR`] may give: a feed must be signed again at least yearly.
+const MAX_DAYS: u64 = 365;
 
 /// The usage line for a wrong command line.
 pub const USAGE: &str = "notcho: the native notcho is run by @notcho/cli; commands: --version, test-host, verify-package <file>, app-info <file>, sign-package <file>, feed <file> <url> <package>..., keys new|show|export <file>|import <file>";
@@ -70,6 +78,8 @@ pub struct Ports<'a> {
     pub env: &'a dyn Fn(&str) -> Option<String>,
     /// Fills a buffer with secure random bytes.
     pub random: &'a dyn Fn(&mut [u8]),
+    /// The wall clock.
+    pub now: &'a dyn Fn() -> SystemTime,
 }
 
 /// A finished command: its exit code and what it printed.
@@ -106,7 +116,7 @@ pub fn run(args: &[&str], ports: &Ports) -> Outcome {
         ["verify-package", file] => done(verify_package(file)),
         ["app-info", file] => done(app_info(file)),
         ["feed", out, base, packages @ ..] if !packages.is_empty() => match signing_key(ports) {
-            Ok(Some(key)) => done(write_feed(out, base, packages, &key)),
+            Ok(Some(key)) => done(write_feed(out, base, packages, &key, ports)),
             Ok(None) => Outcome::failed(
                 NO_KEY,
                 "no signing key: create one with notcho keys new, or set NOTCHO_SIGNING_KEY",
@@ -173,14 +183,17 @@ fn sign_package(file: &str, key: &DeveloperKey) -> Result<String, String> {
     Ok(signature::sign(&package, manifest.id(), &version, key).to_json())
 }
 
-/// Writes `out`, the update feed of `packages` (§13.6), which `base` serves, signed by `key`. Each
-/// package must be one plugin's, signed by `key`, as the app checks.
+/// Writes `out`, the update feed of `packages` (§13.6), which `base` serves, signed by `key` and
+/// expiring after [`DAYS_VAR`]'s days. Each package must be one plugin's, signed by `key`, as the
+/// app checks.
 fn write_feed(
     out: &str,
     base: &str,
     packages: &[&str],
     key: &DeveloperKey,
+    ports: &Ports,
 ) -> Result<String, String> {
+    let days = feed_days(ports)?;
     let fingerprint = key.public().fingerprint();
     let base = Url::parse(base)
         .ok()
@@ -225,12 +238,27 @@ fn write_feed(
         });
     }
     let plugin = plugin.expect("a feed is written for at least one package");
-    std::fs::write(out, sign_feed(&plugin, &versions, key).to_json())
+    let now = (ports.now)()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .map_or(0, |since| since.as_secs());
+    let expires = now + days * 86_400;
+    std::fs::write(out, sign_feed(&plugin, &versions, expires, key).to_json())
         .map_err(|e| format!("{out}: {e}"))?;
     Ok(format!(
-        "wrote {out}: {} version(s) of {plugin}, signed by {fingerprint}\nupload the packages to {base} and the feed to the URL in notcho.json's updates\n",
+        "wrote {out}: {} version(s) of {plugin}, signed by {fingerprint}, expiring in {days} days\nupload the packages to {base} and the feed to the URL in notcho.json's updates; write and upload the feed again before it expires\n",
         versions.len()
     ))
+}
+
+/// How many days a feed stays valid: [`DAYS_VAR`], 1 to [`MAX_DAYS`], else [`DAYS`].
+fn feed_days(ports: &Ports) -> Result<u64, String> {
+    let Some(text) = (ports.env)(DAYS_VAR).filter(|text| !text.is_empty()) else {
+        return Ok(DAYS);
+    };
+    text.parse()
+        .ok()
+        .filter(|days| (1..=MAX_DAYS).contains(days))
+        .ok_or_else(|| format!("{DAYS_VAR} is {text}, not a number of days from 1 to {MAX_DAYS}"))
 }
 
 fn read(file: &str) -> Result<(Package, Option<Vec<u8>>), String> {

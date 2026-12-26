@@ -4,7 +4,7 @@
 
 use std::collections::BTreeMap;
 use std::io::{Cursor, Write};
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
@@ -13,8 +13,8 @@ use notcho_core::clock::VirtualClock;
 use notcho_core::driver::Driver;
 use notcho_core::feed::{FEED_LIMIT, FeedFile, Release, sign_feed};
 use notcho_core::host::{HostCall, RecordingHost};
-use notcho_core::installer::{Installer, MemoryPluginFiles, PluginFiles};
-use notcho_core::kv::{Entries, KvStore, MemoryKvStore};
+use notcho_core::installer::{Installer, MemoryPluginFiles, PROMPT_TIMEOUT, PluginFiles};
+use notcho_core::kv::{Entries, KvError, KvStore, MemoryKvStore};
 use notcho_core::lifecycle::Lifecycle;
 use notcho_core::log::{CapturingLogger, Level};
 use notcho_core::manager::{HostContext, Manager};
@@ -43,6 +43,8 @@ use zip::write::SimpleFileOptions;
 const A: &str = "com.example.a";
 const B: &str = "com.example.b";
 const FEED: &str = "https://example.com/a/feed.json";
+/// When the test feeds expire: a day after the rig's clock starts, at 1970.
+const EXPIRES: u64 = 86_400;
 
 fn key(n: u8) -> DeveloperKey {
     DeveloperKey::from_seed([n; 32])
@@ -129,7 +131,28 @@ fn laptop() -> DisplayInfo {
     .unwrap()
 }
 
+/// The registry's store, which fails to save while `unwritable`.
+#[derive(Default)]
+struct Store {
+    inner: MemoryKvStore,
+    unwritable: AtomicBool,
+}
+
+impl KvStore for Store {
+    fn load(&self) -> Result<Entries, KvError> {
+        self.inner.load()
+    }
+
+    fn flush(&self, entries: &Entries) -> Result<(), KvError> {
+        if self.unwritable.load(Ordering::Relaxed) {
+            return Err(KvError::Io(std::io::ErrorKind::PermissionDenied.into()));
+        }
+        self.inner.flush(entries)
+    }
+}
+
 struct Rig {
+    store: Arc<Store>,
     driver: Driver,
     client: Arc<MemoryHttpClient>,
     answers: Arc<Mutex<Vec<Answer>>>,
@@ -169,14 +192,14 @@ fn rig_with(installed: Installed, held: bool, wired: bool) -> Rig {
             json!({ "enabled": false, "granted": [], "developer": developer }),
         );
     }
-    let store = Arc::new(MemoryKvStore::default());
+    let store = Arc::new(Store::default());
     store.flush(&stored).unwrap();
     let clock = Arc::new(VirtualClock::new(SystemTime::UNIX_EPOCH));
     let timers = Arc::new(ClockScheduler::new(clock.clone()));
     let logger = Arc::new(CapturingLogger::new(Level::Debug));
     let host = Arc::new(RecordingHost::new());
     let mut permissions = Permissions::default();
-    let registry = Registry::load(store, &*files, &*logger, &mut permissions).unwrap();
+    let registry = Registry::load(store.clone(), &*files, &*logger, &mut permissions).unwrap();
     let lifecycle = Lifecycle::new(
         Arc::new(FakeEngine::new([])),
         Arc::new(|_| {}),
@@ -222,6 +245,7 @@ fn rig_with(installed: Installed, held: bool, wired: bool) -> Rig {
         Sequence::default(),
     );
     Rig {
+        store,
         driver,
         client,
         answers,
@@ -279,6 +303,18 @@ impl Rig {
             .collect()
     }
 
+    fn cancel(&mut self, request: &PermissionRequest) {
+        let cancelled = HostEvent::PermissionCancelled {
+            request_id: request.id,
+        };
+        self.driver.handle(Input::Host(cancelled), &*self.timers);
+    }
+
+    fn declined(&self, plugin: &str) -> Option<String> {
+        let entry = self.driver.manager().registry().get(plugin);
+        entry.and_then(|entry| entry.declined.clone())
+    }
+
     fn installed(&self, plugin: &str) -> Option<String> {
         self.driver
             .manager()
@@ -296,7 +332,9 @@ fn pinned() -> Rig {
 }
 
 fn feed_of(versions: &[Release], n: u8) -> Vec<u8> {
-    sign_feed(A, versions, &key(n)).to_json().into_bytes()
+    sign_feed(A, versions, EXPIRES, &key(n))
+        .to_json()
+        .into_bytes()
 }
 
 #[test]
@@ -409,6 +447,99 @@ fn a_newer_version_is_downloaded_with_its_own_cap_and_installed_through_the_prom
     assert_eq!(rig.installed(A).as_deref(), Some("1.1.0"));
 }
 
+/// Checks `rig` again and answers the feed, request `index`, with `feed`.
+fn checked_again(rig: &mut Rig, index: usize, feed: Vec<u8>) {
+    rig.driver.check_updates();
+    rig.respond(index, ok(feed));
+}
+
+#[test]
+fn a_declined_update_isn_t_offered_again_until_a_newer_version_appears() {
+    let mut rig = pinned();
+    let package = zip(&manifest(A, "1.1.0", Some(FEED)), Some(1));
+    let feed = feed_of(&[release("1.1.0", &package)], 1);
+    checked(&mut rig, feed.clone());
+    rig.respond(1, ok(package.clone()));
+    rig.cancel(&rig.prompts()[0]);
+    assert_eq!(rig.declined(A).as_deref(), Some("1.1.0"), "remembered");
+
+    checked_again(&mut rig, 2, feed);
+    assert_eq!(rig.requests().len(), 3, "1.1.0 isn't downloaded again");
+    assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
+
+    let newer = zip(&manifest(A, "1.2.0", Some(FEED)), Some(1));
+    let both = [release("1.1.0", &package), release("1.2.0", &newer)];
+    checked_again(&mut rig, 3, feed_of(&both, 1));
+    assert_eq!(rig.urls()[4], both[1].url, "a newer one is");
+    rig.respond(4, ok(newer));
+    assert_eq!(rig.prompts()[1].version, "1.2.0");
+}
+
+#[test]
+fn a_declined_version_is_kept_in_the_registry_across_launches() {
+    let mut rig = pinned();
+    let package = zip(&manifest(A, "1.1.0", Some(FEED)), Some(1));
+    checked(&mut rig, feed_of(&[release("1.1.0", &package)], 1));
+    rig.respond(1, ok(package));
+    rig.cancel(&rig.prompts()[0]);
+    let stored = rig.driver.manager().registry().get(A).unwrap();
+    let json = serde_json::to_value(stored).unwrap();
+    assert_eq!(json["declined"], "1.1.0");
+    let read: notcho_core::registry::Entry = serde_json::from_value(json!({
+        "enabled": true, "granted": []
+    }))
+    .unwrap();
+    assert_eq!(read.declined, None, "an entry from before reads");
+}
+
+#[test]
+fn a_declined_version_the_registry_can_t_save_is_logged() {
+    let mut rig = pinned();
+    let package = zip(&manifest(A, "1.1.0", Some(FEED)), Some(1));
+    checked(&mut rig, feed_of(&[release("1.1.0", &package)], 1));
+    rig.respond(1, ok(package));
+    rig.store.unwritable.store(true, Ordering::Relaxed);
+    rig.cancel(&rig.prompts()[0]);
+    assert_eq!(rig.declined(A), None);
+    assert!(
+        rig.warnings()[0].starts_with("declined update not remembered: "),
+        "{:?}",
+        rig.warnings()
+    );
+}
+
+#[test]
+fn an_update_left_unanswered_is_offered_again() {
+    let mut rig = pinned();
+    let package = zip(&manifest(A, "1.1.0", Some(FEED)), Some(1));
+    let feed = feed_of(&[release("1.1.0", &package)], 1);
+    checked(&mut rig, feed.clone());
+    rig.respond(1, ok(package));
+    rig.advance(PROMPT_TIMEOUT);
+    assert_eq!(rig.declined(A), None, "not answered, not declined");
+    checked_again(&mut rig, 2, feed);
+    assert_eq!(rig.requests().len(), 4, "downloaded again");
+}
+
+#[test]
+fn declining_another_install_of_the_plugin_doesn_t_decline_the_feed_s() {
+    let mut rig = pinned();
+    let package = zip(&manifest(A, "1.1.0", Some(FEED)), Some(1));
+    rig.driver.check_updates();
+    // The user opens another package of it while the check runs.
+    let manual = zip(&manifest(A, "1.0.5", Some(FEED)), Some(1));
+    rig.driver.install(&mut &*manual, &*rig.timers).unwrap();
+    rig.respond(0, ok(feed_of(&[release("1.1.0", &package)], 1)));
+    rig.respond(1, ok(package));
+    assert_eq!(rig.prompts().len(), 1, "the feed's waits behind it");
+    rig.cancel(&rig.prompts()[0]);
+    assert_eq!(rig.declined(A), None);
+    let feed_prompt = rig.prompts()[1].clone();
+    assert_eq!(feed_prompt.version, "1.1.0");
+    rig.cancel(&feed_prompt);
+    assert_eq!(rig.declined(A).as_deref(), Some("1.1.0"));
+}
+
 #[test]
 fn a_plugin_installed_unsigned_takes_a_signed_update_from_its_feed() {
     let mut rig = rig(&[(manifest(A, "1.0.0", Some(FEED)), None)]);
@@ -469,6 +600,21 @@ fn a_failed_check_is_logged_and_changes_nothing() {
 }
 
 #[test]
+fn an_expired_feed_is_logged_and_nothing_is_downloaded() {
+    let mut rig = pinned();
+    let package = zip(&manifest(A, "1.1.0", Some(FEED)), Some(1));
+    rig.clock
+        .set_wall(SystemTime::UNIX_EPOCH + Duration::from_secs(EXPIRES));
+    checked(&mut rig, feed_of(&[release("1.1.0", &package)], 1));
+    assert_eq!(rig.requests().len(), 1, "no download");
+    assert!(
+        rig.warnings()[0].contains("the update feed expired at 86400"),
+        "{:?}",
+        rig.warnings()
+    );
+}
+
+#[test]
 fn redirects_are_followed_to_https_only_and_only_so_far() {
     let mut rig = pinned();
     rig.driver.check_updates();
@@ -500,7 +646,7 @@ fn redirects_are_followed_to_https_only_and_only_so_far() {
 #[test]
 fn a_feed_s_revocations_reach_the_registry_before_its_signature_is_trusted() {
     let mut rig = pinned();
-    let mut file = sign_feed(A, &[], &key(1));
+    let mut file = sign_feed(A, &[], EXPIRES, &key(1));
     file.revocations = vec![
         revoke(&key(1), &key(1).public()),
         revoke(&key(3), &key(4).public()),
@@ -594,7 +740,7 @@ fn only_https_urls_with_a_host_name_are_fetched() {
     checked(&mut rig, feed_of(&[newer], 1));
     assert_eq!(rig.requests().len(), 1, "no download");
     assert!(
-        rig.warnings()[0].contains("192.168.1.2"),
+        rig.warnings()[0].contains("the update feed is not valid: versions[0]: `https://192.168.1.2/a.notchoplugin` is not an https URL with a host name"),
         "{:?}",
         rig.warnings()
     );

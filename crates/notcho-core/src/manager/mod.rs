@@ -11,7 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 use std::io::Read;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use notcho_protocol::bridge::{Environment, LoadInfo, Platform, PluginIdentity, Preferences};
 use notcho_protocol::event::RequestId;
@@ -207,6 +207,9 @@ pub struct Manager {
     held: bool,
     /// The update feeds' checks (§13.6); `None` checks nothing.
     updates: Option<Updates>,
+    /// The version of each plugin its feed offered, until the user answers: one declined is
+    /// remembered in the registry.
+    offered: BTreeMap<String, Version>,
 }
 
 impl Manager {
@@ -242,6 +245,7 @@ impl Manager {
             prompt_timer: None,
             held: false,
             updates: None,
+            offered: BTreeMap::new(),
         }
     }
 
@@ -440,24 +444,31 @@ impl Manager {
         }
     }
 
-    /// Carries on with an update check's `answer`: a feed's newest version is downloaded, and a
-    /// download that matches its feed is installed through the update prompt. A failure is logged.
+    /// Carries on with an update check's `answer`: a feed that hasn't expired by `wall` has its
+    /// newest version downloaded, and a download that matches its feed is installed through the
+    /// update prompt. A failure is logged.
     pub fn updated(
         &mut self,
         answer: Answer,
         permissions: &Permissions,
         now: Duration,
+        wall: SystemTime,
         timers: &dyn Scheduler,
     ) {
         let answered = self.updates.as_mut().and_then(|u| u.answered(answer));
         let Some((plugin, arrived)) = answered else {
             return;
         };
-        let failed = match arrived.and_then(|arrived| self.arrived(&plugin, arrived)) {
-            Ok(Some(package)) => self
-                .install(&mut &*package, permissions, now, timers)
-                .err()
-                .map(|e| e.message()),
+        let failed = match arrived.and_then(|arrived| self.arrived(&plugin, arrived, wall)) {
+            Ok(Some((version, package))) => {
+                match self.install(&mut &*package, permissions, now, timers) {
+                    Ok(()) => {
+                        self.offered.insert(plugin.clone(), version);
+                        None
+                    }
+                    Err(e) => Some(e.message()),
+                }
+            }
             Ok(None) => None,
             Err(e) => Some(e.message()),
         };
@@ -472,9 +483,14 @@ impl Manager {
     }
 
     /// What arrived for `plugin`, checked: a feed's revocations are kept and its newest version
-    /// fetched; a package that matches its feed is returned to install. Nothing is done for a
-    /// plugin uninstalled meanwhile.
-    fn arrived(&mut self, plugin: &str, arrived: Arrived) -> Result<Option<Vec<u8>>, UpdateError> {
+    /// fetched, unless the user declined it or a newer one; a package that matches its feed is
+    /// returned to install, with its version. Nothing is done for a plugin uninstalled meanwhile.
+    fn arrived(
+        &mut self,
+        plugin: &str,
+        arrived: Arrived,
+        wall: SystemTime,
+    ) -> Result<Option<(Version, Vec<u8>)>, UpdateError> {
         let Some(installed) = self.installed_version(plugin).cloned() else {
             return Ok(None);
         };
@@ -487,9 +503,19 @@ impl Manager {
                     _ = self.revoke(revocation);
                 }
                 let pins = self.registry.pins();
-                let releases = file.verify(plugin, &pins.pin(plugin), &pins.revoked)?;
+                let releases = file.verify(plugin, &pins.pin(plugin), &pins.revoked, wall)?;
                 let host = self.installer.host_version();
-                if let Some(release) = newest(&releases, &installed, host) {
+                let declined = self
+                    .registry
+                    .get(plugin)
+                    .and_then(|e| e.declined.as_deref());
+                let declined = declined.and_then(|text| Version::parse(text).ok());
+                let offer = newest(&releases, &installed, host).filter(|release| {
+                    declined.as_ref().is_none_or(|declined| {
+                        Version::parse(&release.version).is_ok_and(|v| v > *declined)
+                    })
+                });
+                if let Some(release) = offer {
                     let url = Url::parse(&release.url).expect("a verified feed's URLs parse");
                     let updates = self.updates.as_mut().expect("only updates answer");
                     updates.fetch(plugin, url, Some(release.clone()))?;
@@ -498,7 +524,9 @@ impl Manager {
             }
             Arrived::Package(release, bytes) => {
                 check_download(&release, plugin, &bytes)?;
-                Ok(Some(bytes))
+                let version =
+                    Version::parse(&release.version).expect("a verified feed's versions parse");
+                Ok(Some((version, bytes)))
             }
         }
     }
@@ -665,9 +693,21 @@ impl Manager {
         now: Duration,
         timers: &dyn Scheduler,
     ) -> Result<String, InstallError> {
+        let version = self
+            .installer
+            .asking(request_id)
+            .map(|m| m.version().clone());
         let plugin = self.installer.decline(request_id, now)?;
         // Declining asks the next install of the same plugin that waited, if any.
         self.arm_prompt_timer(now, timers);
+        // The request was asked, so it had a version: only the feed's own offer is remembered.
+        if let Some(version) = version.filter(|v| self.offered.get(&plugin) == Some(v)) {
+            self.offered.remove(&plugin);
+            if let Err(e) = self.registry.decline(&plugin, version.to_string()) {
+                let message = format!("declined update not remembered: {e}");
+                self.log(Level::Warn, &plugin, &message);
+            }
+        }
         Ok(plugin)
     }
 
