@@ -137,3 +137,64 @@ prompted "$pid" || {
 sleep 1
 kill -0 "$pid"
 echo "the standalone app launched and keeps running"
+
+# The hosting handoff (spec §15.8) between two standalone apps, in the shared folder of the real home.
+# Pomodoro, started first, hosts: `host.json` names it. A second app, Timer, starts as its guest
+# and hands its plugin over; Developer Mode is off at every start (spec §13.4), so Pomodoro refuses
+# the unsigned package and Timer logs why. Killed, Pomodoro lets Timer take over.
+shared="$HOME/Library/Application Support/dev.notchonotcho.handoff"
+host_pid() { plutil -extract pid raw -o - "$shared/host.json" 2>/dev/null || true; }
+# Waits up to 10 s for `host.json` to name the app with pid $1.
+hosts() {
+  for _ in $(seq 100); do
+    [[ "$(host_pid)" == "$1" ]] && return 0
+    sleep 0.1
+  done
+  echo "host.json names $(host_pid), not $1 (does another notcho app hold the lock?)"
+  return 1
+}
+hosts "$pid"
+guest="$macos/build/Timer.app"
+gid=dev.notchonotcho.notcho.smoke-guest
+plugin="$(mktemp -d)"
+glog="$(mktemp)"
+rm -rf "$guest"
+cp -R "$app" "$guest"
+cat >"$plugin/notcho.json" <<'JSON'
+{"schemaVersion":1,"id":"dev.notcho.smoke.timer","name":"Timer","version":"1.0.0","category":"widget","presentation":"on-demand","engines":{"notcho":"^1.0.0"},"permissions":[],"build":{"sdk":"1.0.0","abi":1}}
+JSON
+echo 'export default {};' >"$plugin/index.js"
+(cd "$plugin" && zip -q -X "$guest/Contents/Resources/Plugins/timer.notchoplugin" notcho.json index.js)
+cat >"$guest/Contents/Resources/notcho-app.json" <<JSON
+{"plugin":"Plugins/timer.notchoplugin","app":{"name":"Timer","bundleId":"$gid","icon":null,"version":"1.0.0","copyright":null,"category":"utilities","minimumSystemVersion":"14.0"}}
+JSON
+plutil -replace CFBundleIdentifier -string "$gid" "$guest/Contents/Info.plist"
+codesign -d --entitlements - --xml "$app" >"$glog" 2>/dev/null
+codesign --force --sign - --entitlements "$glog" "$guest"
+# Its plugin is installed already, as after its first run, so it hands it over at once.
+ghome="$HOME/Library/Containers/$gid/Data"
+gdata="$ghome/Library/Application Support/$gid"
+rm -rf "$gdata" "$ghome/Library/Logs/$gid"
+mkdir -p "$gdata/plugins/dev.notcho.smoke.timer/code/1"
+cp "$plugin/notcho.json" "$plugin/index.js" "$gdata/plugins/dev.notcho.smoke.timer/code/1/"
+printf 1 >"$gdata/plugins/dev.notcho.smoke.timer/code/current"
+echo '{"schemaVersion":1,"entries":{"dev.notcho.smoke.timer":{"enabled":true,"granted":[]}}}' >"$gdata/registry.json"
+"$guest/Contents/MacOS/notcho" >"$glog" 2>&1 &
+gpid=$!
+trap 'kill "$pid" "$gpid" 2>/dev/null || true; rm -rf "$log" "$glog" "$plugin" "$data" "$home/Library/Logs/$id" "$sdata" "$shome/Library/Logs/$sid" "$single" "$gdata" "$ghome/Library/Logs/$gid" "$guest"' EXIT
+grep -q '^notcho launched as Timer:' <<<"$(launched "$glog")"
+glogged="$ghome/Library/Logs/$gid/notcho.log"
+for _ in $(seq 100); do
+  grep -q "isn't signed" "$glogged" 2>/dev/null && break
+  sleep 0.1
+done
+grep -q "isn't signed" "$glogged" || {
+  echo "the guest wasn't told why its plugin wasn't hosted"
+  cat "$glog" "$glogged" 2>/dev/null
+  exit 1
+}
+hosts "$pid"
+kill "$pid"
+hosts "$gpid"
+kill -0 "$gpid"
+echo "the second app handed its plugin over, was refused unsigned, and took over from the first"
