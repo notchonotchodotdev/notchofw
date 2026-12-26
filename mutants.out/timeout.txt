@@ -1,2 +1,0 @@
-crates/notcho-ffi/src/lib.rs:525:9: replace Core::queue_dev -> Result<(), CoreError> with Ok(())
-crates/notcho-ffi/src/lib.rs:548:9: replace Core::load_dev_waiting -> Result<(), String> with Ok(())

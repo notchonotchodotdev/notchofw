@@ -19,3 +19,6 @@ hosts/macos/NotchoCoreFFI/Sources/NotchoCoreFFI/generated/
 hosts/macos/notcho.xcodeproj/
 hosts/macos/build/
 packaging/npm/*/bin/
+# cargo-mutants output when run without --output (the gates write to coverage/mutants)
+mutants.out/
+mutants.out.old/
