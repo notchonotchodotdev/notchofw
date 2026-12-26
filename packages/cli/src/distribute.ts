@@ -1,4 +1,4 @@
-import { basename, join, resolve } from "node:path";
+import { basename, isAbsolute, join } from "node:path";
 import type { Invocation } from "./cli.ts";
 import type { Ports } from "./ports.ts";
 import { parseObject } from "./project.ts";
@@ -41,7 +41,7 @@ export function distributionOf({ flags, values }: Invocation, cwd: string): Dist
   const missing = NOTARY_FLAGS.filter((flag) => !values?.has(flag));
   if (missing.length > 0) return { usage: `--notarize needs ${missing.join(" and ")}, of your App Store Connect API key` };
   const [keyId, issuer, key] = NOTARY_FLAGS.map((flag) => values?.get(flag) as string) as [string, string, string];
-  return { identity, notary: { keyId, issuer, key: resolve(cwd, key) }, dmg: flags.has("--dmg") };
+  return { identity, notary: { keyId, issuer, key: isAbsolute(key) ? key : join(cwd, key) }, dmg: flags.has("--dmg") };
 }
 
 /** Why the distribution can't be made here (checked before building), or undefined. */

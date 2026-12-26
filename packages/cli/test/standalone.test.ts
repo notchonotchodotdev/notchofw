@@ -464,6 +464,13 @@ describe("notcho build --app --sign, --notarize and --dmg (spec §18)", () => {
     ]);
   });
 
+  it("takes an absolute --key path as it is", async () => {
+    const fake = project(keyed());
+    const { code } = await buildApp(fake, ["--app", "--dmg", "--notarize"], { "--sign": IDENTITY, ...NOTARY, "--key": KEY });
+    expect(code).toBe(EXIT.ok);
+    expect(calls(fake).at(-2)).toEqual(["xcrun", "notarytool", "submit", DMG, ...AUTH, "--wait", "--output-format", "json"]);
+  });
+
   it("notarizes the app alone as a zip, then staples the app, and deletes the zip", async () => {
     const fake = project(keyed());
     const { code, out } = await buildApp(fake, ["--app", "--notarize"], { "--sign": IDENTITY, ...NOTARY });
