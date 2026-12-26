@@ -1,0 +1,41 @@
+# The Windows and Linux hosts' own text in English: the source and the fallback (spec §15.6,
+# ADR 0021). Arguments are text the host doesn't own (plugin names, file names, errors, the
+# hotkey as the OS names it) and are never translated.
+
+## The notification-area icon's menu.
+
+menu-no-plugins = No Plugins Installed
+menu-settings = Settings…
+menu-install-plugin = Install Plugin…
+menu-about = About notcho
+menu-quit = Quit notcho
+
+## About.
+
+about-version = Version { $version }
+
+## Settings.
+
+settings-title = notcho Settings
+settings-general = General
+settings-hide-in-full-screen = Hide in full screen
+settings-plugins = Plugins
+settings-loading-plugins = Loading plugins…
+settings-no-plugins = No plugins installed
+settings-uninstall = Uninstall…
+settings-re-enable = Re-enable
+settings-uninstall-question = Uninstall { $name }?
+settings-uninstall-detail = Its code, its stored data and its permissions are removed.
+cancel = Cancel
+
+## Installing a package the user opened.
+
+package-filter = notcho plugin
+package-not-a-package = it isn't a notcho plugin (.notchoplugin).
+package-not-installed = “{ $file }” couldn't be installed: { $reason }
+
+## The global hotkey (Windows).
+
+hotkey-types = The hotkey { $hotkey } types a character with AltGr on this keyboard layout, so it isn't set. Choose another in Settings.
+hotkey-taken = The hotkey { $hotkey } is taken by Windows or another app. Choose another in Settings.
+hotkey-failed = The hotkey { $hotkey } couldn't be registered (error { $error }). Choose another in Settings.

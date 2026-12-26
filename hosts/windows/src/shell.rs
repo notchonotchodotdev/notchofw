@@ -9,7 +9,9 @@
 //! appearance and the hotkey. The ports' calls arrive here from `ports`. The plugins' trees are
 //! kept by notcho-hostkit's `Trees` and their images by its `ImageStore`, arranged and painted by
 //! its `Arranger` and `Painter`, drawn by the crate's `direct2d` and told to Narrator through
-//! AccessKit (`access`).
+//! AccessKit (`access`). The app shell (spec §15.6) is the notification-area icon's menu, the
+//! Settings window and the files the user opens, in `dialogs`, decided by notcho-hostkit's
+//! `MenuItem`, `SettingsPane` and `packages`, and applied settings by its `SettingsApplier`.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -19,20 +21,25 @@ use std::{env, mem, process, ptr, slice};
 
 use accesskit::{ActionHandler, ActionRequest, ActivationHandler, TreeUpdate};
 use accesskit_windows::{Adapter, QueuedEvents};
-use notcho_ffi::{Core, CoreConfig};
+use notcho_ffi::{Core, CoreConfig, CoreError};
+use notcho_hostkit::app_menu::{CoreCommand, MenuItem};
 use notcho_hostkit::arrange::{Arranged, Arranger, Size, SlotBoxes};
 use notcho_hostkit::displays::{DisplaysWatch, FullScreenWatch, Monitor, Window, monitor_at};
 use notcho_hostkit::geometry::{PixelPoint, PixelRect, Point, Rect};
+use notcho_hostkit::host_text::{HostText, Message};
 use notcho_hostkit::images::{ImageStore, premultiplied_bgra};
 use notcho_hostkit::interact::{Controls, InputAction, Path};
 use notcho_hostkit::keyboard::{KeyAction, Keyboard};
 use notcho_hostkit::look::{NotchColor, NotchLook};
 use notcho_hostkit::mouse::MouseAction;
 use notcho_hostkit::notices::NoticeText;
+use notcho_hostkit::packages::{is_package, not_a_package, not_installed};
 use notcho_hostkit::paint::Painter;
 use notcho_hostkit::panels::{Layer, Panels};
+use notcho_hostkit::plugin_settings::{InstalledPlugin, Row, RowKind, SettingsPane};
 use notcho_hostkit::prompts::{PermissionPrompts, PromptAction};
 use notcho_hostkit::render::RenderNode;
+use notcho_hostkit::settings::{HostSettings, SettingChange, SettingsApplier};
 use notcho_hostkit::shape::Segment;
 use notcho_hostkit::trees::Trees;
 use notcho_protocol::event::{Appearance, HostEvent, KeyEvent, Modifiers, RequestId};
@@ -44,7 +51,9 @@ use notcho_windows::access::{self, Island};
 use notcho_windows::direct2d::{self, Canvas, Measurer};
 use notcho_windows::format::Icu;
 use notcho_windows::keys::{Typed, give_back, key_down, took_from, vk::VK_BACK};
-use notcho_windows::{Change, Hotkey, appearance, change, dark, hotkey_problem, languages};
+use notcho_windows::{
+    Change, Hotkey, appearance, change, dark, hotkey_problem, multi_string, raises_over_full_screen,
+};
 use windows::Win32::Foundation::{HMODULE, HWND as ComWindow, POINT as ComPoint};
 use windows::Win32::Graphics::Direct2D::Common::{
     D2D_RECT_F, D2D1_BEZIER_SEGMENT, D2D1_COLOR_F, D2D1_FIGURE_BEGIN_FILLED, D2D1_FIGURE_END_CLOSED,
@@ -107,18 +116,21 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GWL_EXSTYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW,
     GetWindowThreadProcessId, HWND_TOPMOST, IDCANCEL, IDOK, IsDialogMessageW, IsIconic, IsWindow,
     IsWindowVisible, KillTimer, MF_GRAYED, MF_STRING, MONITORINFOF_PRIMARY, MSG, OBJID_WINDOW,
-    PM_REMOVE, PeekMessageW, PostMessageW, RI_MOUSE_LEFT_BUTTON_DOWN, RegisterClassW,
-    SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
-    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
-    SystemParametersInfoW, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenuEx, TranslateMessage,
-    WA_INACTIVE, WINEVENT_OUTOFCONTEXT, WM_ACTIVATE, WM_CHAR, WM_GETOBJECT, WM_HOTKEY, WM_INPUT,
-    WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_QUIT,
-    WM_SETFOCUS, WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
-    WaitMessage,
+    PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage, RI_MOUSE_LEFT_BUTTON_DOWN,
+    RegisterClassW, RegisterWindowMessageW, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST,
+    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
+    SetWindowPos, ShowWindow, SystemParametersInfoW, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenuEx,
+    TranslateMessage, WA_INACTIVE, WINEVENT_OUTOFCONTEXT, WM_ACTIVATE, WM_CHAR, WM_CONTEXTMENU,
+    WM_COPYDATA, WM_GETOBJECT, WM_HOTKEY, WM_INPUT, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN,
+    WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_QUIT, WM_SETFOCUS, WM_SETTINGCHANGE, WM_TIMER,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WaitMessage,
 };
 
-use crate::ports::{self, Call, Ports, PromptWindow, Tray, WM_PORT};
+use windows_sys::Win32::UI::Shell::NIN_SELECT;
+
+use crate::dialogs::{self, SettingsWindow};
+use crate::ports::{self, Call, NIN_KEYSELECT, Ports, PromptWindow, Tray, WM_PORT, WM_TRAY};
 use notcho_hostkit::render::Identity;
 
 // The library decides on Win32's values by number: they are the system's.
@@ -127,6 +139,7 @@ const _: () = {
     use windows_sys::Win32::Foundation as f;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse as kb;
     use windows_sys::Win32::UI::WindowsAndMessaging as wm;
+    assert!(WM_TRAY != WM_ACCESS);
     assert!(lib::WM_SETTINGCHANGE == wm::WM_SETTINGCHANGE);
     assert!(lib::WM_TIMECHANGE == wm::WM_TIMECHANGE);
     assert!(lib::WM_DISPLAYCHANGE == wm::WM_DISPLAYCHANGE);
@@ -176,7 +189,18 @@ thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
 }
 
+/// The island windows' class, which a second launch finds the running app by.
+const ISLAND: &str = "notcho";
+
 pub fn run() {
+    // The files opened (a `.notchoplugin` double-clicked) go to the app if it is running already.
+    let opened: Vec<String> = env::args_os()
+        .skip(1)
+        .map(|file| file.to_string_lossy().into_owned())
+        .collect();
+    if dialogs::hand_to_running(ISLAND, &opened) {
+        return;
+    }
     // Before any window, so monitors and windows are in physical pixels (ADR 0025).
     // SAFETY: a constant context; a second call only fails.
     unsafe { SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
@@ -195,11 +219,13 @@ pub fn run() {
     let data = notcho_windows::data_dir(env::var_os("LOCALAPPDATA"))
         .unwrap_or_else(|| fail("LOCALAPPDATA isn't set"));
     let windows: Vec<HWND> = monitors.iter().map(|m| island(m.strip())).collect();
+    let languages = preferred_languages();
+    let text = HostText::new(&languages);
     let config = CoreConfig {
         data_dir: data.to_string_lossy().into_owned(),
         host_version: env!("CARGO_PKG_VERSION").to_owned(),
         display: serde_json::to_string(&primary.display_info()).expect("a display serializes"),
-        languages: preferred_languages(),
+        languages,
         held: false,
     };
     // The port calls go to the first window's procedure, on this thread.
@@ -233,7 +259,16 @@ pub fn run() {
         full_screen: FullScreenWatch::default(),
         displays: DisplaysWatch::default(),
         appearance: None,
-        hotkey: None,
+        settings: SettingsApplier::default(),
+        hides_in_full_screen: HostSettings::default().hides_in_full_screen,
+        text,
+        pane: SettingsPane::default(),
+        settings_window: None,
+        rows: Vec::new(),
+        generation: 0,
+        ask_uninstall: None,
+        // SAFETY: a NUL-terminated name.
+        taskbar_created: unsafe { RegisterWindowMessageW(ports::wide("TaskbarCreated").as_ptr()) },
         monitors,
         scene,
         surfaces,
@@ -264,6 +299,7 @@ pub fn run() {
     }
     app.check_full_screen();
     app.check_appearance();
+    app.open_packages(opened);
     APP.set(Some(app));
     let versions = notcho_ffi::versions();
     // not localized: stderr, which the smoke test waits on
@@ -291,10 +327,19 @@ fn run_loop() {
             if msg.message == WM_QUIT {
                 return;
             }
-            // Tab, Enter and Esc move through and answer the permission prompt.
-            let prompt = with_app(|app| app.prompt.as_ref().map(|p| p.window)).flatten();
-            // SAFETY: the prompt's window is alive while the app holds it.
-            if prompt.is_some_and(|window| unsafe { IsDialogMessageW(window, &msg) } != 0) {
+            // Tab, Enter and Esc move through and answer the permission prompt, and Tab and Space
+            // through Settings.
+            let dialogs = with_app(|app| {
+                let prompt = app.prompt.as_ref().map(|p| p.window);
+                [prompt, app.settings_window.as_ref().map(|s| s.window)]
+            });
+            // SAFETY: each window is alive while the app holds it.
+            if dialogs
+                .into_iter()
+                .flatten()
+                .flatten()
+                .any(|window| unsafe { IsDialogMessageW(window, &msg) } != 0)
+            {
                 continue;
             }
             unsafe {
@@ -330,8 +375,22 @@ struct App {
     displays: DisplaysWatch,
     /// The appearance last sent.
     appearance: Option<Appearance>,
-    /// The `hotkey` setting last reported.
-    hotkey: Option<Hotkey>,
+    /// Which settings the host applies changed (the hotkey, hide in full screen).
+    settings: SettingsApplier,
+    hides_in_full_screen: bool,
+    /// The app shell's text, in the user's language.
+    text: HostText,
+    /// Settings' rows, and the plugins the icon's menu lists.
+    pane: SettingsPane,
+    settings_window: Option<SettingsWindow>,
+    /// The rows the Settings window shows, and their generation, which a press carries: one from
+    /// rows made again since is ignored.
+    rows: Vec<Row>,
+    generation: u64,
+    /// The uninstall question to ask once the app is free: its message box runs a modal loop.
+    ask_uninstall: Option<String>,
+    /// Explorer's message that it restarted, which drops the icon.
+    taskbar_created: u32,
     monitors: Vec<Monitor>,
     scene: Scene,
     /// One per monitor, in the same order as `windows` and `monitors`.
@@ -418,26 +477,179 @@ impl App {
             }
             Call::Notice(text, severity) => self.tray.notify(&text, severity),
             Call::PromptCommand(id, control) => self.prompt_command(id, control),
-            Call::Hotkey(hotkey) => self.set_hotkey(hotkey),
+            Call::Settings(json) => self.settings(&json),
+            Call::Plugins(json) => match InstalledPlugin::list(&json) {
+                Some(plugins) => {
+                    self.pane.set_plugins(plugins);
+                    self.show_settings();
+                }
+                // not localized: stderr
+                None => eprintln!("notcho: the plugin list didn't parse"),
+            },
+            Call::SettingsRow(generation, row) => self.settings_row(generation, row),
+            Call::SettingsClosed => {
+                if let Some(window) = self.settings_window.take() {
+                    window.close();
+                }
+            }
+            Call::Opened(files) => self.open_packages(files),
         }
     }
 
-    /// Registers the `hotkey` setting when it changed, so an unchanged one isn't registered
-    /// again, nor its conflict reported again (`HostSettingsApplier` on macOS).
-    fn set_hotkey(&mut self, hotkey: Option<Hotkey>) {
-        if hotkey == self.hotkey {
-            return;
+    /// The settings the core reports: each the host applies itself the first time, then when it
+    /// changes (notcho-hostkit's `SettingsApplier`).
+    fn settings(&mut self, json: &str) {
+        let Some(settings) = HostSettings::from_json(json) else {
+            // not localized: stderr
+            return eprintln!("notcho: the settings didn't parse");
+        };
+        self.pane.set_settings(&settings);
+        for change in self.settings.apply(settings) {
+            match change {
+                SettingChange::Hotkey(hotkey) => {
+                    self.set_hotkey(hotkey.as_ref().and_then(Hotkey::from_setting));
+                }
+                SettingChange::HidesInFullScreen(hides) => {
+                    self.hides_in_full_screen = hides;
+                    if !hides {
+                        self.raise_islands();
+                    }
+                }
+            }
         }
-        self.hotkey = hotkey;
+        self.show_settings();
+    }
+
+    /// Replaces the global hotkey; a problem is a warning notice.
+    fn set_hotkey(&mut self, hotkey: Option<Hotkey>) {
         // AltGr+key types a character on many layouts: registered, the user couldn't type it.
         let typing = hotkey.is_some_and(ports::types_text);
         let registered = ports::set_hotkey(self.windows[0], hotkey.filter(|_| !typing));
-        if let Some(problem) = hotkey.and_then(|h| hotkey_problem(&h, typing, registered)) {
+        if let Some(problem) =
+            hotkey.and_then(|h| hotkey_problem(&h, typing, registered, &self.text))
+        {
             let text = NoticeText::new(wire::Severity::Warning, None, &problem);
             // not localized: stderr, the notice's log line
             eprintln!("Warning {}", text.body);
             self.tray.notify(&text, notcho_ffi::Severity::Warning);
         }
+    }
+
+    /// Raises the islands over everything again: a full-screen app may be topmost itself.
+    fn raise_islands(&self) {
+        for (&window, monitor) in self.windows.iter().zip(&self.monitors) {
+            place(window, monitor.strip());
+        }
+    }
+
+    /// Asks the core for a change the app shell made; one it refuses at once is an error notice.
+    fn run(&mut self, command: CoreCommand) {
+        let core = &self.core;
+        let result = match command {
+            CoreCommand::Enable(plugin) => core.enable(plugin),
+            CoreCommand::Disable(plugin) => core.disable(plugin),
+            CoreCommand::Uninstall(plugin) => core.uninstall(plugin),
+            CoreCommand::Grant {
+                plugin,
+                permissions,
+            } => core.grant(plugin, permissions),
+            CoreCommand::SetSetting { key, value } => core.set_setting(key, value),
+        };
+        if let Err(e) = result {
+            let text = NoticeText::new(wire::Severity::Error, None, &describe(&e));
+            self.notify_error(&text);
+        }
+    }
+
+    fn notify_error(&mut self, text: &NoticeText) {
+        // not localized: stderr, the notice's log line
+        eprintln!("Error {}", text.body);
+        self.tray.notify(text, notcho_ffi::Severity::Error);
+    }
+
+    /// Installs each file the user opened, in order; one that isn't a package, or that the core
+    /// refuses at once, is an error notice naming it. The prompts come in the same order.
+    fn open_packages(&mut self, files: Vec<String>) {
+        for file in files {
+            let path = std::path::Path::new(&file);
+            let refused = if is_package(path) {
+                let installed = self.core.install(file.clone());
+                installed
+                    .err()
+                    .map(|e| not_installed(path, &describe(&e), &self.text))
+            } else {
+                Some(not_a_package(path, &self.text))
+            };
+            if let Some(notice) = refused {
+                self.notify_error(&notice);
+            }
+        }
+    }
+
+    /// The icon's menu, each item with its title.
+    fn menu_entries(&self) -> Vec<(String, MenuItem)> {
+        MenuItem::items(self.pane.plugins())
+            .into_iter()
+            .map(|item| (item.title(&self.text), item))
+            .collect()
+    }
+
+    /// Opens Settings, or brings it forward.
+    fn open_settings(&mut self) {
+        if let Some(settings) = &self.settings_window {
+            // SAFETY: the Settings window, alive while the app holds it.
+            unsafe { SetForegroundWindow(settings.window) };
+            return;
+        }
+        self.rows = self.pane.rows(&self.text);
+        self.generation += 1;
+        let scale = self.monitors[0].display_info().scale();
+        let title = self.text.say("settings-title");
+        self.settings_window =
+            SettingsWindow::open(&title, &self.rows, self.generation, self.windows[0], scale);
+    }
+
+    /// Shows the settings and plugins as last reported, while Settings is open.
+    fn show_settings(&mut self) {
+        let Some(settings) = &mut self.settings_window else {
+            return;
+        };
+        self.rows = self.pane.rows(&self.text);
+        self.generation += 1;
+        settings.show(&self.rows, self.generation);
+    }
+
+    /// A press in Settings; one from rows made again since is ignored.
+    fn settings_row(&mut self, generation: u64, row: usize) {
+        let action = match self.rows.get(row).map(|r| &r.kind) {
+            Some(RowKind::Check { action, .. } | RowKind::Button(action))
+                if generation == self.generation =>
+            {
+                action.clone()
+            }
+            _ => return,
+        };
+        match self.pane.act(&action) {
+            Some(command) => self.run(command),
+            None => self.ask_uninstall = self.pane.uninstall_question(&self.text),
+        }
+    }
+
+    /// The user answered the uninstall question.
+    fn uninstall_answered(&mut self, confirmed: bool) {
+        if !confirmed {
+            return self.pane.cancel_uninstall();
+        }
+        if let Some(command) = self.pane.confirm_uninstall() {
+            self.run(command);
+        }
+    }
+
+    /// The window the app shell's dialogs belong to: Settings while it is open.
+    fn dialog_owner(&self) -> HWND {
+        self.settings_window
+            .as_ref()
+            .map_or(self.windows[0], |s| s.window)
     }
 
     /// The hotkey was pressed: the notch opens on the display the pointer is on (§15.3).
@@ -543,7 +755,8 @@ impl App {
             match action {
                 PromptAction::Show { id, sheet } => {
                     let scale = self.monitors[0].display_info().scale();
-                    self.prompt = PromptWindow::open(id, sheet, self.windows[0], scale);
+                    let cancel = self.text.say("cancel");
+                    self.prompt = PromptWindow::open(id, sheet, self.windows[0], scale, &cancel);
                     if self.prompt.is_none() {
                         // not localized: stderr
                         eprintln!("notcho: the permission prompt couldn't be shown");
@@ -1032,9 +1245,20 @@ impl App {
         let events = self
             .full_screen
             .changed(&windows, &self.monitors, process::id());
+        if raises_over_full_screen(&events, self.hides_in_full_screen) {
+            self.raise_islands();
+        }
         for event in events {
             self.send(&HostEvent::System(event));
         }
+    }
+}
+
+/// Why the core refused a command, for the user: its message, localized, when it has one.
+fn describe(error: &CoreError) -> String {
+    match error {
+        CoreError::InvalidCommand { message } => message.clone(),
+        other => other.to_string(),
     }
 }
 
@@ -1118,7 +1342,7 @@ fn preferred_languages() -> Vec<String> {
         {
             return Vec::new();
         }
-        languages(&buffer)
+        multi_string(&buffer)
     }
 }
 
@@ -1231,7 +1455,7 @@ unsafe extern "system" fn collect_window(window: HWND, windows: LPARAM) -> i32 {
 /// the pointer is on the shape, drawn by DirectComposition (no redirection bitmap), and a tool
 /// window, so not in the taskbar or Alt-Tab.
 fn island(strip: PixelRect) -> HWND {
-    let name: Vec<u16> = "notcho".encode_utf16().chain([0]).collect();
+    let name = ports::wide(ISLAND);
     // SAFETY: `name` outlives the calls; `procedure` is a valid window procedure.
     unsafe {
         let instance = GetModuleHandleW(ptr::null());
@@ -1381,7 +1605,19 @@ unsafe extern "system" fn procedure(
             // SAFETY: `ports::post` boxed it and gave it up.
             let call = unsafe { Box::from_raw(lparam as *mut Call) };
             with_app(|app| app.call(*call));
+            ask_uninstall();
             0
+        }
+        WM_TRAY => {
+            tray_event(window, wparam, lparam);
+            0
+        }
+        WM_COPYDATA => {
+            // SAFETY: a `WM_COPYDATA`'s `lParam`.
+            if let Some(files) = unsafe { dialogs::handed(lparam) } {
+                with_app(|app| app.open_packages(files));
+            }
+            1
         }
         WM_INPUT => {
             let pressed = left_pressed(lparam as HRAWINPUT);
@@ -1481,6 +1717,9 @@ unsafe extern "system" fn procedure(
                 // SAFETY: `WM_SETTINGCHANGE`'s `lParam`, when set, is a NUL-terminated name.
                 .then(|| unsafe { wide_str(lparam as *const u16) });
             with_app(|app| {
+                if message == app.taskbar_created {
+                    app.tray.add();
+                }
                 let first = app.windows[0] == window;
                 if let Some(change) = change(message, wparam, area.as_deref(), first) {
                     app.changed(change);
@@ -1908,6 +2147,67 @@ fn show_menu(ask: &MenuAsk) -> Option<usize> {
         PostMessageW(ask.window, WM_NULL, 0, 0);
         DestroyMenu(menu);
         usize::try_from(chosen).ok()?.checked_sub(1)
+    }
+}
+
+/// The icon's event: a click, the keyboard or its context menu opens the menu, where it says.
+fn tray_event(window: HWND, wparam: WPARAM, lparam: LPARAM) {
+    let event = (lparam & 0xFFFF) as u32;
+    if !matches!(event, WM_CONTEXTMENU | NIN_SELECT | NIN_KEYSELECT) {
+        return;
+    }
+    // `GET_X_LPARAM` and `GET_Y_LPARAM` of `wParam`: screen pixels, signed.
+    let at = POINT {
+        x: i32::from(wparam as i16),
+        y: i32::from((wparam >> 16) as i16),
+    };
+    let Some(entries) = with_app(|app| app.menu_entries()) else {
+        return;
+    };
+    let chosen = dialogs::tray_menu(window, &entries, at);
+    if let Some((_, item)) = chosen.and_then(|i| entries.into_iter().nth(i)) {
+        menu_chosen(window, item);
+    }
+}
+
+/// Does what the menu's `item` says, its dialogs outside the app.
+fn menu_chosen(window: HWND, item: MenuItem) {
+    match item {
+        MenuItem::Settings => {
+            with_app(App::open_settings);
+        }
+        MenuItem::InstallPlugin => {
+            if let Some(kind) = with_app(|app| app.text.say("package-filter")) {
+                let files = dialogs::choose_packages(window, &kind);
+                with_app(|app| app.open_packages(files));
+            }
+        }
+        MenuItem::About => {
+            let version = Message::new("about-version").arg("version", env!("CARGO_PKG_VERSION"));
+            if let Some(message) = with_app(|app| app.text.render(&version)) {
+                dialogs::about(window, &message);
+            }
+        }
+        // SAFETY: no handles.
+        MenuItem::Quit => unsafe { PostQuitMessage(0) },
+        item => {
+            if let Some(command) = item.command() {
+                with_app(|app| app.run(command));
+            }
+        }
+    }
+}
+
+/// Asks the uninstall question Settings asked for, if it did, outside the app.
+fn ask_uninstall() {
+    let ask = with_app(|app| {
+        let question = app.ask_uninstall.take()?;
+        let detail = app.text.say("settings-uninstall-detail");
+        Some((app.dialog_owner(), question, detail))
+    });
+    if let Some((owner, question, detail)) = ask.flatten() {
+        let confirmed = dialogs::confirm(owner, &question, &detail);
+        with_app(|app| app.uninstall_answered(confirmed));
     }
 }
 

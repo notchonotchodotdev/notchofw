@@ -1,0 +1,281 @@
+//! Settings as the Windows and Linux hosts lay it out (spec §15.6, `NotchoHostKit`'s
+//! `PluginsSettingsModel`): General's hide in full screen, then the plugins the core last reported,
+//! each with its toggle, permissions, last error with Re-enable, and Uninstall… asking first.
+
+use notcho_hostkit::app_menu::CoreCommand;
+use notcho_hostkit::host_text::HostText;
+use notcho_hostkit::plugin_settings::{InstalledPlugin, PaneAction, Row, RowKind, SettingsPane};
+use notcho_hostkit::settings::HostSettings;
+
+const ISOLATED: fn(&str) -> String = |text| format!("\u{2068}{text}\u{2069}");
+
+fn plugin(id: &str, enabled: bool, requested: &[&str], granted: &[&str]) -> InstalledPlugin {
+    let names = |list: &[&str]| list.iter().map(|&p| p.to_owned()).collect();
+    InstalledPlugin {
+        id: id.to_owned(),
+        name: format!("{id} name"),
+        version: "1.2.0".to_owned(),
+        enabled,
+        requested: names(requested),
+        granted: names(granted),
+        error: None,
+    }
+}
+
+fn pane(plugins: Vec<InstalledPlugin>) -> SettingsPane {
+    let mut pane = SettingsPane::default();
+    pane.set_plugins(plugins);
+    pane
+}
+
+#[test]
+fn the_core_s_list_parses_highest_priority_first() {
+    let json = r#"[
+        {"id":"com.example.a","name":"A","version":"1.0.0","enabled":true,
+         "requested":["storage","network"],"granted":["storage"],"error":null},
+        {"id":"com.example.b","name":"B","version":"","enabled":false,
+         "requested":[],"granted":[],"error":"it crashed","from":"Guest"}
+    ]"#;
+    let list = InstalledPlugin::list(json).unwrap();
+    assert_eq!(list.len(), 2);
+    assert_eq!(list[0], {
+        let mut a = plugin("com.example.a", true, &["storage", "network"], &["storage"]);
+        (a.name, a.version) = ("A".into(), "1.0.0".into());
+        a
+    });
+    assert_eq!(list[1].error.as_deref(), Some("it crashed"));
+    assert_eq!(InstalledPlugin::list("[]"), Some(Vec::new()));
+}
+
+#[test]
+fn a_list_that_doesn_t_parse_is_none() {
+    for json in [
+        "not json",
+        "{}",
+        r#"[{"id":"a"}]"#,
+        r#"[{"id":"a","name":"A","version":"1","enabled":"yes","requested":[],"granted":[]}]"#,
+        r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[1],"granted":[]}]"#,
+        r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[],"granted":[],"error":3}]"#,
+    ] {
+        assert_eq!(InstalledPlugin::list(json), None, "{json}");
+    }
+}
+
+fn kinds(rows: &[Row]) -> Vec<(&RowKind, &str, bool)> {
+    rows.iter()
+        .map(|r| (&r.kind, r.label.as_str(), r.indent))
+        .collect()
+}
+
+#[test]
+fn general_comes_first_then_the_plugins_while_loading() {
+    let text = HostText::new(&[]);
+    let mut pane = SettingsPane::default();
+    assert_eq!(pane.plugins(), None);
+    let check = RowKind::Check {
+        on: true,
+        action: PaneAction::HideInFullScreen,
+    };
+    assert_eq!(
+        kinds(&pane.rows(&text)),
+        [
+            (&RowKind::Heading, "General", false),
+            (&check, "Hide in full screen", false),
+            (&RowKind::Heading, "Plugins", false),
+            (&RowKind::Text, "Loading plugins…", false),
+        ]
+    );
+    pane.set_settings(&HostSettings::from_json(r#"{"hideInFullScreen":false}"#).unwrap());
+    let off = RowKind::Check {
+        on: false,
+        action: PaneAction::HideInFullScreen,
+    };
+    assert_eq!(pane.rows(&text)[1].kind, off);
+    pane.set_plugins(Vec::new());
+    assert_eq!(pane.plugins(), Some(&[][..]));
+    assert_eq!(pane.rows(&text)[3].label, "No plugins installed");
+}
+
+#[test]
+fn each_plugin_has_its_toggle_permissions_and_uninstall() {
+    let text = HostText::new(&[]);
+    let a = plugin("com.example.a", true, &["storage", "openUrl"], &["openUrl"]);
+    let pane = pane(vec![a]);
+    let id = || "com.example.a".to_owned();
+    let permission = |p: &str| PaneAction::Permission {
+        plugin: id(),
+        permission: p.to_owned(),
+    };
+    let rows = pane.rows(&text);
+    let expected = [
+        (
+            RowKind::Check {
+                on: true,
+                action: PaneAction::Enabled(id()),
+            },
+            "com.example.a name",
+            false,
+        ),
+        (RowKind::Text, "com.example.a 1.2.0", true),
+        (
+            RowKind::Check {
+                on: false,
+                action: permission("storage"),
+            },
+            "Keep its own data",
+            true,
+        ),
+        (
+            RowKind::Check {
+                on: true,
+                action: permission("openUrl"),
+            },
+            "Open links",
+            true,
+        ),
+        (
+            RowKind::Button(PaneAction::Uninstall(id())),
+            "Uninstall…",
+            true,
+        ),
+    ];
+    let got: Vec<_> = rows[3..]
+        .iter()
+        .map(|r| (r.kind.clone(), r.label.as_str(), r.indent))
+        .collect();
+    assert_eq!(got, expected);
+}
+
+#[test]
+fn a_plugin_s_last_error_shows_with_re_enable() {
+    let text = HostText::new(&[]);
+    let mut a = plugin("com.example.a", false, &[], &[]);
+    a.error = Some("it crashed 3 times".into());
+    let rows = pane(vec![a]).rows(&text);
+    let id = "com.example.a".to_owned();
+    assert_eq!(
+        kinds(&rows[5..7]),
+        [
+            (&RowKind::Error, "it crashed 3 times", true),
+            (&RowKind::Button(PaneAction::Enabled(id)), "Re-enable", true),
+        ]
+    );
+}
+
+#[test]
+fn each_action_asks_the_core_for_its_change() {
+    let a = plugin(
+        "com.example.a",
+        true,
+        &["storage", "network", "openUrl"],
+        &["openUrl"],
+    );
+    let b = plugin("com.example.b", false, &[], &[]);
+    let mut pane = pane(vec![a, b]);
+    let id = |s: &str| s.to_owned();
+    assert_eq!(
+        pane.act(&PaneAction::HideInFullScreen),
+        Some(CoreCommand::SetSetting {
+            key: id("hideInFullScreen"),
+            value: id("false"),
+        })
+    );
+    pane.set_settings(&HostSettings::from_json(r#"{"hideInFullScreen":false}"#).unwrap());
+    assert_eq!(
+        pane.act(&PaneAction::HideInFullScreen),
+        Some(CoreCommand::SetSetting {
+            key: id("hideInFullScreen"),
+            value: id("true"),
+        })
+    );
+    assert_eq!(
+        pane.act(&PaneAction::Enabled(id("com.example.a"))),
+        Some(CoreCommand::Disable(id("com.example.a")))
+    );
+    assert_eq!(
+        pane.act(&PaneAction::Enabled(id("com.example.b"))),
+        Some(CoreCommand::Enable(id("com.example.b")))
+    );
+    // The whole granted set, in the requested order.
+    let grant = |permission: &str| {
+        pane.clone().act(&PaneAction::Permission {
+            plugin: id("com.example.a"),
+            permission: id(permission),
+        })
+    };
+    assert_eq!(
+        grant("storage"),
+        Some(CoreCommand::Grant {
+            plugin: id("com.example.a"),
+            permissions: vec![id("storage"), id("openUrl")],
+        })
+    );
+    assert_eq!(
+        grant("openUrl"),
+        Some(CoreCommand::Grant {
+            plugin: id("com.example.a"),
+            permissions: Vec::new(),
+        })
+    );
+}
+
+#[test]
+fn an_action_on_a_plugin_no_longer_listed_does_nothing() {
+    let mut pane = pane(vec![plugin("com.example.a", true, &["storage"], &[])]);
+    let gone = "com.example.gone".to_owned();
+    assert_eq!(pane.act(&PaneAction::Enabled(gone.clone())), None);
+    let permission = PaneAction::Permission {
+        plugin: gone.clone(),
+        permission: "storage".into(),
+    };
+    assert_eq!(pane.act(&permission), None);
+    assert_eq!(pane.act(&PaneAction::Uninstall(gone)), None);
+    assert_eq!(pane.uninstalling(), None);
+    assert_eq!(
+        SettingsPane::default().act(&PaneAction::Enabled("x.y.z".into())),
+        None
+    );
+}
+
+#[test]
+fn uninstall_asks_first_and_runs_on_confirmation() {
+    let text = HostText::new(&[]);
+    let a = plugin("com.example.a", true, &[], &[]);
+    let mut pane = pane(vec![a.clone()]);
+    assert_eq!(pane.uninstall_question(&text), None);
+    assert_eq!(
+        pane.act(&PaneAction::Uninstall("com.example.a".into())),
+        None
+    );
+    assert_eq!(pane.uninstalling(), Some(&a));
+    assert_eq!(
+        pane.uninstall_question(&text),
+        Some(format!("Uninstall {}?", ISOLATED("com.example.a name")))
+    );
+    assert_eq!(
+        pane.confirm_uninstall(),
+        Some(CoreCommand::Uninstall("com.example.a".into()))
+    );
+    assert_eq!(pane.uninstalling(), None);
+    assert_eq!(pane.confirm_uninstall(), None, "asked once");
+}
+
+#[test]
+fn a_cancelled_uninstall_does_nothing() {
+    let mut pane = pane(vec![plugin("com.example.a", true, &[], &[])]);
+    pane.act(&PaneAction::Uninstall("com.example.a".into()));
+    pane.cancel_uninstall();
+    assert_eq!(pane.confirm_uninstall(), None);
+}
+
+#[test]
+fn the_question_goes_away_if_the_plugin_does() {
+    let a = plugin("com.example.a", true, &[], &[]);
+    let b = plugin("com.example.b", true, &[], &[]);
+    let mut pane = pane(vec![a.clone(), b.clone()]);
+    pane.act(&PaneAction::Uninstall("com.example.a".into()));
+    pane.set_plugins(vec![b.clone(), a]);
+    assert!(pane.uninstalling().is_some(), "still listed");
+    pane.set_plugins(vec![b]);
+    assert_eq!(pane.confirm_uninstall(), None);
+}

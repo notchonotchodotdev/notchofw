@@ -5,10 +5,11 @@ use std::ffi::OsString;
 use std::fmt;
 use std::path::PathBuf;
 
+use notcho_hostkit::host_text::{HostText, Message};
 use notcho_hostkit::render::right_to_left;
+use notcho_hostkit::settings;
 use notcho_protocol::bridge::ColorScheme;
 use notcho_protocol::event::{Appearance, SystemEvent};
-use serde_json::Value;
 
 /// The Win32 messages and values the host decides on, as `WinUser.h` defines them; the shell
 /// checks each against `windows-sys` when it builds.
@@ -125,8 +126,9 @@ pub fn appearance(
     }
 }
 
-/// `GetUserPreferredUILanguages`' list: names each ended by a NUL, up to an empty one.
-pub fn languages(multi: &[u16]) -> Vec<String> {
+/// A list of strings each ended by a NUL, up to an empty one: `GetUserPreferredUILanguages`' and
+/// the Open dialog's.
+pub fn multi_string(multi: &[u16]) -> Vec<String> {
     multi
         .split(|&c| c == 0)
         .take_while(|name| !name.is_empty())
@@ -147,29 +149,28 @@ pub struct Hotkey {
     pub key: u32,
 }
 
-/// The `hotkey` setting's modifiers, in the order Windows shows them; command is the Windows key.
-const MODIFIERS: [(&str, u32, &str); 4] = [
-    ("control", MOD_CONTROL, "Ctrl"),
-    ("option", MOD_ALT, "Alt"),
-    ("shift", MOD_SHIFT, "Shift"),
-    ("command", MOD_WIN, "Win"),
+/// The modifiers' flags and names, in the order Windows shows them; command is the Windows key.
+const MODIFIERS: [(u32, &str); 4] = [
+    (MOD_CONTROL, "Ctrl"),
+    (MOD_ALT, "Alt"),
+    (MOD_SHIFT, "Shift"),
+    (MOD_WIN, "Win"),
 ];
 
 /// Ctrl and Alt, which many layouts read as AltGr.
 const ALTGR: u32 = MOD_CONTROL | MOD_ALT;
 
 impl Hotkey {
-    /// The `hotkey` setting from the settings the core reports (spec §15.6), `{ key, modifiers }`;
-    /// none when it is missing or names what can't be a hotkey: a letter, a digit or F1–F20.
-    pub fn from_settings(settings: &str) -> Option<Self> {
-        let settings: Value = serde_json::from_str(settings).ok()?;
-        let hotkey = settings.get("hotkey")?;
-        let key = hotkey.get("key")?.as_str()?.to_ascii_uppercase();
-        let mut modifiers = MOD_NOREPEAT;
-        for name in hotkey.get("modifiers")?.as_array()? {
-            let name = name.as_str()?;
-            modifiers |= MODIFIERS.iter().find(|(n, ..)| *n == name)?.1;
-        }
+    /// The `hotkey` setting as notcho-hostkit's `HostSettings` read it; none when its key can't be
+    /// a hotkey: a letter, a digit or F1–F20.
+    pub fn from_setting(hotkey: &settings::Hotkey) -> Option<Self> {
+        let key = hotkey.key.to_ascii_uppercase();
+        let m = hotkey.modifiers;
+        let modifiers = [m.control, m.option, m.shift, m.command]
+            .into_iter()
+            .zip(MODIFIERS)
+            .filter(|(held, _)| *held)
+            .fold(MOD_NOREPEAT, |flags, (_, (flag, _))| flags | flag);
         let function = key
             .strip_prefix('F')
             .and_then(|n| n.parse::<u32>().ok())
@@ -208,7 +209,7 @@ pub fn typed(text: &[u16]) -> bool {
 /// `Ctrl+Alt+N`, as Windows shows a shortcut.
 impl fmt::Display for Hotkey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        for (_, flag, name) in MODIFIERS {
+        for (flag, name) in MODIFIERS {
             if self.modifiers & flag != 0 {
                 write!(f, "{name}+")?;
             }
@@ -226,26 +227,48 @@ pub fn hotkey_problem(
     hotkey: &Hotkey,
     typing: bool,
     registered: Result<(), u32>,
+    text: &HostText,
 ) -> Option<String> {
     if typing {
-        return Some(format!(
-            "The hotkey {hotkey} types a character with AltGr on this keyboard layout, so it \
-             isn't set. Choose another in Settings."
-        ));
+        let message = Message::new("hotkey-types").arg("hotkey", hotkey.to_string());
+        return Some(text.render(&message));
     }
-    registered.err().map(|error| hotkey_conflict(hotkey, error))
+    registered
+        .err()
+        .map(|error| hotkey_conflict(hotkey, error, text))
 }
 
 /// What the user is told when `RegisterHotKey` fails with `error`: another app or Windows holds
 /// it (which macOS can't tell), or anything else, with its code.
-pub fn hotkey_conflict(hotkey: &Hotkey, error: u32) -> String {
-    if error == ERROR_HOTKEY_ALREADY_REGISTERED {
-        format!(
-            "The hotkey {hotkey} is taken by Windows or another app. Choose another in Settings."
-        )
+pub fn hotkey_conflict(hotkey: &Hotkey, error: u32, text: &HostText) -> String {
+    let message = if error == ERROR_HOTKEY_ALREADY_REGISTERED {
+        Message::new("hotkey-taken")
     } else {
-        format!(
-            "The hotkey {hotkey} couldn't be registered (error {error}). Choose another in Settings."
-        )
+        Message::new("hotkey-failed").arg("error", error.to_string())
+    };
+    text.render(&message.arg("hotkey", hotkey.to_string()))
+}
+
+/// The files Install Plugin…'s Open dialog chose, from its buffer: one file's whole path, or the
+/// folder then each name chosen in it.
+pub fn chosen_files(buffer: &[u16]) -> Vec<String> {
+    let mut names = multi_string(buffer);
+    if names.len() < 2 {
+        return names;
     }
+    let folder = names.remove(0);
+    let folder = folder.trim_end_matches('\\');
+    names
+        .iter()
+        .map(|name| format!("{folder}\\{name}"))
+        .collect()
+}
+
+/// Whether the islands are raised over a monitor's full-screen app, which may be topmost itself:
+/// while hide in full screen is off. While it is on, the core hides the notch.
+pub fn raises_over_full_screen(events: &[SystemEvent], hides: bool) -> bool {
+    !hides
+        && events
+            .iter()
+            .any(|e| matches!(e, SystemEvent::FullScreenChanged { on: true, .. }))
 }

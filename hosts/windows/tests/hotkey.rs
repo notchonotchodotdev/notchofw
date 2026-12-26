@@ -2,6 +2,8 @@
 //! setting's key and modifiers as a virtual key and `MOD_` flags, and what the user is told when
 //! it can't be registered.
 
+use notcho_hostkit::host_text::HostText;
+use notcho_hostkit::settings::HostSettings;
 use notcho_windows::{Hotkey, hotkey_conflict, hotkey_problem, typed};
 
 const MOD_ALT: u32 = 0x1;
@@ -10,10 +12,14 @@ const MOD_SHIFT: u32 = 0x4;
 const MOD_WIN: u32 = 0x8;
 const MOD_NOREPEAT: u32 = 0x4000;
 
+/// The hotkey in the settings the core reports, read by notcho-hostkit's `HostSettings`.
 fn parsed(hotkey: &str) -> Option<Hotkey> {
-    Hotkey::from_settings(&format!(
-        r#"{{"display":"main","hotkey":{hotkey},"onboarded":true}}"#
-    ))
+    let settings = format!(r#"{{"display":"main","hotkey":{hotkey},"onboarded":true}}"#);
+    Hotkey::from_setting(&HostSettings::from_json(&settings)?.hotkey?)
+}
+
+fn isolated(text: &str) -> String {
+    format!("\u{2068}{text}\u{2069}")
 }
 
 /// `⌃⌥N`, the default, is Ctrl+Alt+N; holding it down doesn't fire again.
@@ -76,8 +82,6 @@ fn what_cant_be_a_hotkey_is_none() {
     ] {
         assert_eq!(parsed(hotkey), None, "{hotkey}");
     }
-    assert_eq!(Hotkey::from_settings("{}"), None, "no hotkey setting");
-    assert_eq!(Hotkey::from_settings("not json"), None);
 }
 
 /// A conflict is a registration that fails: `ERROR_HOTKEY_ALREADY_REGISTERED` when another app or
@@ -85,13 +89,18 @@ fn what_cant_be_a_hotkey_is_none() {
 #[test]
 fn a_conflict_tells_the_user_to_choose_another() {
     let hotkey = parsed(r#"{"key":"N","modifiers":["control","option"]}"#).unwrap();
+    let text = HostText::new(&[]);
+    let n = isolated("Ctrl+Alt+N");
     assert_eq!(
-        hotkey_conflict(&hotkey, 1409),
-        "The hotkey Ctrl+Alt+N is taken by Windows or another app. Choose another in Settings."
+        hotkey_conflict(&hotkey, 1409, &text),
+        format!("The hotkey {n} is taken by Windows or another app. Choose another in Settings.")
     );
     assert_eq!(
-        hotkey_conflict(&hotkey, 87),
-        "The hotkey Ctrl+Alt+N couldn't be registered (error 87). Choose another in Settings."
+        hotkey_conflict(&hotkey, 87, &text),
+        format!(
+            "The hotkey {n} couldn't be registered (error {}). Choose another in Settings.",
+            isolated("87")
+        )
     );
 }
 
@@ -140,15 +149,16 @@ fn only_a_printable_character_is_typed() {
 #[test]
 fn a_hotkey_that_types_tells_the_user_to_choose_another() {
     let hotkey = parsed(r#"{"key":"N","modifiers":["control","option"]}"#).unwrap();
-    let typing = "The hotkey Ctrl+Alt+N types a character with AltGr on this keyboard layout, so \
-                  it isn't set. Choose another in Settings.";
-    assert_eq!(
-        hotkey_problem(&hotkey, true, Ok(())).as_deref(),
-        Some(typing)
+    let text = HostText::new(&[]);
+    let typing = format!(
+        "The hotkey {} types a character with AltGr on this keyboard layout, so it isn't set. \
+         Choose another in Settings.",
+        isolated("Ctrl+Alt+N")
     );
+    assert_eq!(hotkey_problem(&hotkey, true, Ok(()), &text), Some(typing));
     assert_eq!(
-        hotkey_problem(&hotkey, false, Err(1409)),
-        Some(hotkey_conflict(&hotkey, 1409))
+        hotkey_problem(&hotkey, false, Err(1409), &text),
+        Some(hotkey_conflict(&hotkey, 1409, &text))
     );
-    assert_eq!(hotkey_problem(&hotkey, false, Ok(())), None);
+    assert_eq!(hotkey_problem(&hotkey, false, Ok(()), &text), None);
 }

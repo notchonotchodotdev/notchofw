@@ -1,7 +1,9 @@
 //! The host ports' Win32 side (spec §6, ADR 0025): the core calls the ports on its own thread,
 //! which must not wait, so each posts its call to the UI thread, which owns every window. Raw
 //! system calls only (spec §3.3): notcho-hostkit decides which URLs open (`urls`), what a notice
-//! says (`notices`), and what the permission prompt shows and answers (`prompts`).
+//! says (`notices`), and what the permission prompt shows and answers (`prompts`). The
+//! notification-area icon is here too: the notices' toasts come from it, and its menu is the app's
+//! (`shell`).
 
 use std::{mem, ptr};
 
@@ -39,6 +41,7 @@ use windows_sys::Win32::UI::Shell::{
     NIF_ICON, NIF_INFO, NIF_TIP, NIIF_ERROR, NIIF_INFO, NIIF_WARNING, NIM_ADD, NIM_DELETE,
     NIM_MODIFY, NOTIFYICONDATAW, Shell_NotifyIconW, ShellExecuteW,
 };
+use windows_sys::Win32::UI::Shell::{NIF_MESSAGE, NIM_SETVERSION, NOTIFYICON_VERSION_4};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     BM_GETCHECK, BM_SETCHECK, BN_CLICKED, BS_AUTOCHECKBOX, BS_DEFPUSHBUTTON, BS_PUSHBUTTON,
     CreateWindowExW, DefWindowProcW, DestroyWindow, GetPropW, IDCANCEL, IDI_APPLICATION, IDOK,
@@ -51,6 +54,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 /// A port call posted to the UI thread; its `LPARAM` owns a boxed `Call`.
 pub const WM_PORT: u32 = windows_sys::Win32::UI::WindowsAndMessaging::WM_APP;
+/// The notification-area icon's events, to the first island window (`WM_PORT + 1` is the shell's).
+pub const WM_TRAY: u32 = WM_PORT + 2;
 
 /// What a port asks of the UI thread, in the order the core called.
 pub enum Call {
@@ -67,8 +72,15 @@ pub enum Call {
     Notice(NoticeText, Severity),
     /// A control of the prompt `id` was pressed, or its window closed (`IDCANCEL`).
     PromptCommand(u64, u16),
-    /// The `hotkey` setting, in each settings report; none when it is cleared.
-    Hotkey(Option<Hotkey>),
+    /// The settings the core reports, every one of them, as JSON.
+    Settings(String),
+    /// The installed plugins the core reports, as JSON.
+    Plugins(String),
+    /// A control of the Settings window was pressed: its rows' generation and its row.
+    SettingsRow(u64, usize),
+    SettingsClosed,
+    /// Files the user opened to install: dropped on the Settings window.
+    Opened(Vec<String>),
 }
 
 /// The host ports: each call goes to the UI thread through the first island window's queue.
@@ -83,7 +95,7 @@ impl Ports {
     }
 }
 
-fn post(window: HWND, call: Call) {
+pub fn post(window: HWND, call: Call) {
     let call = Box::into_raw(Box::new(call));
     // SAFETY: on failure nothing took the box, so it is freed here.
     unsafe {
@@ -171,12 +183,14 @@ impl Notifier for Ports {
 
 impl SettingsObserver for Ports {
     fn settings_changed(&self, settings: String) {
-        self.post(Call::Hotkey(Hotkey::from_settings(&settings)));
+        self.post(Call::Settings(settings));
     }
 }
 
 impl PluginsObserver for Ports {
-    fn plugins_changed(&self, _plugins: String) {}
+    fn plugins_changed(&self, plugins: String) {
+        self.post(Call::Plugins(plugins));
+    }
 }
 
 impl LogPort for Ports {
@@ -189,7 +203,7 @@ impl LogPort for Ports {
     }
 }
 
-fn wide(text: &str) -> Vec<u16> {
+pub fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
@@ -319,19 +333,26 @@ pub fn set_hotkey(window: HWND, hotkey: Option<Hotkey>) -> Result<(), u32> {
     Ok(())
 }
 
-/// The notification-area icon the notices show as toasts from: added with the first notice,
-/// removed when dropped.
+/// The notification-area icon: the app's menu opens from it, and the notices show as toasts from
+/// it. Removed when dropped.
 pub struct Tray {
     window: HWND,
-    added: bool,
+}
+
+/// `NIN_SELECT | NINF_KEY`: the icon chosen with the keyboard.
+pub const NIN_KEYSELECT: u32 = windows_sys::Win32::UI::Shell::NIN_SELECT | 1;
+
+fn fill(to: &mut [u16], text: &str) {
+    let units = fit_utf16(text, to.len());
+    to[..units.len()].copy_from_slice(&units);
 }
 
 impl Tray {
+    /// Adds the icon; its events come to `window` as `WM_TRAY`.
     pub fn new(window: HWND) -> Self {
-        Self {
-            window,
-            added: false,
-        }
+        let tray = Self { window };
+        tray.add();
+        tray
     }
 
     fn data(&self) -> NOTIFYICONDATAW {
@@ -343,41 +364,49 @@ impl Tray {
         }
     }
 
+    /// Adds the icon, at launch and again when Explorer restarts (`TaskbarCreated`), with the
+    /// events of version 4: the keyboard's too, and where to open the menu.
+    pub fn add(&self) {
+        let mut data = self.data();
+        data.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
+        data.uCallbackMessage = WM_TRAY;
+        // not localized: the brand
+        fill(&mut data.szTip, "notcho");
+        // SAFETY: `data` is a NOTIFYICONDATAW, as its cbSize says; the icon is the system's.
+        unsafe {
+            data.hIcon = LoadIconW(ptr::null_mut(), IDI_APPLICATION);
+            if Shell_NotifyIconW(NIM_ADD, &data) == 0 {
+                // not localized: stderr
+                eprintln!("notcho: the notification-area icon wasn't added");
+                return;
+            }
+            data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+            Shell_NotifyIconW(NIM_SETVERSION, &data);
+        }
+    }
+
     pub fn notify(&mut self, text: &NoticeText, severity: Severity) {
         let mut data = self.data();
-        data.uFlags = NIF_ICON | NIF_TIP | NIF_INFO;
+        data.uFlags = NIF_INFO;
         data.dwInfoFlags = match severity {
             Severity::Info => NIIF_INFO,
             Severity::Warning => NIIF_WARNING,
             Severity::Error => NIIF_ERROR,
         };
-        let copy = |to: &mut [u16], text: &str| {
-            let units = fit_utf16(text, to.len());
-            to[..units.len()].copy_from_slice(&units);
-        };
-        copy(&mut data.szTip, "notcho");
-        copy(&mut data.szInfoTitle, text.title);
-        copy(&mut data.szInfo, &text.body);
-        // SAFETY: `data` is a NOTIFYICONDATAW, as its cbSize says; the icon is the system's.
-        unsafe {
-            data.hIcon = LoadIconW(ptr::null_mut(), IDI_APPLICATION);
-            let message = if self.added { NIM_MODIFY } else { NIM_ADD };
-            if Shell_NotifyIconW(message, &data) != 0 {
-                self.added = true;
-            } else {
-                // not localized: stderr; the notice is in the log already
-                eprintln!("notcho: a notice wasn't shown");
-            }
+        fill(&mut data.szInfoTitle, text.title);
+        fill(&mut data.szInfo, &text.body);
+        // SAFETY: `data` is a NOTIFYICONDATAW, as its cbSize says.
+        if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) } == 0 {
+            // not localized: stderr; the notice is in the log already
+            eprintln!("notcho: a notice wasn't shown");
         }
     }
 }
 
 impl Drop for Tray {
     fn drop(&mut self) {
-        if self.added {
-            // SAFETY: `data` names the icon `notify` added.
-            unsafe { Shell_NotifyIconW(NIM_DELETE, &self.data()) };
-        }
+        // SAFETY: `data` names the icon `add` added; removing one not added only fails.
+        unsafe { Shell_NotifyIconW(NIM_DELETE, &self.data()) };
     }
 }
 
@@ -402,7 +431,13 @@ pub struct PromptWindow {
 
 impl PromptWindow {
     /// Shows `sheet`, the prompt `id`, centred on the primary monitor's work area at `scale`.
-    pub fn open(id: u64, sheet: PermissionSheet, owner: HWND, scale: f64) -> Option<Self> {
+    pub fn open(
+        id: u64,
+        sheet: PermissionSheet,
+        owner: HWND,
+        scale: f64,
+        cancel: &str,
+    ) -> Option<Self> {
         let dpi = (scale * 96.0).round() as u32;
         let px = |dips: i32| (f64::from(dips) * scale).round() as i32;
         let (margin, row, width) = (px(16), px(24), px(420));
@@ -421,18 +456,7 @@ impl PromptWindow {
                 hbrBackground: (COLOR_BTNFACE + 1) as usize as HBRUSH,
                 ..Default::default()
             });
-            let mut metrics = NONCLIENTMETRICSW {
-                cbSize: mem::size_of::<NONCLIENTMETRICSW>() as u32,
-                ..Default::default()
-            };
-            SystemParametersInfoForDpi(
-                SPI_GETNONCLIENTMETRICS,
-                metrics.cbSize,
-                (&raw mut metrics).cast(),
-                0,
-                dpi,
-            );
-            let font = CreateFontIndirectW(&metrics.lfMessageFont);
+            let font = message_font(dpi);
             // The message wraps to the window's width; measure how tall it is.
             let message = wide(&sheet.message);
             let mut bounds = RECT {
@@ -554,7 +578,7 @@ impl PromptWindow {
             );
             control(
                 "BUTTON",
-                "Cancel",
+                cancel,
                 BS_PUSHBUTTON as u32 | WS_TABSTOP,
                 IDCANCEL as u16,
                 width - margin - button,
@@ -613,6 +637,25 @@ impl PromptWindow {
             DestroyWindow(self.window);
             DeleteObject(self.font);
         }
+    }
+}
+
+/// The font of message boxes at `dpi`, which the caller deletes.
+pub fn message_font(dpi: u32) -> HFONT {
+    let mut metrics = NONCLIENTMETRICSW {
+        cbSize: mem::size_of::<NONCLIENTMETRICSW>() as u32,
+        ..Default::default()
+    };
+    // SAFETY: `metrics` is a NONCLIENTMETRICSW, as its cbSize says.
+    unsafe {
+        SystemParametersInfoForDpi(
+            SPI_GETNONCLIENTMETRICS,
+            metrics.cbSize,
+            (&raw mut metrics).cast(),
+            0,
+            dpi,
+        );
+        CreateFontIndirectW(&metrics.lfMessageFont)
     }
 }
 

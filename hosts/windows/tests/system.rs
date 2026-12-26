@@ -3,7 +3,7 @@
 
 use notcho_protocol::bridge::ColorScheme;
 use notcho_protocol::event::{Appearance, SystemEvent};
-use notcho_windows::{Change, appearance, change, dark, languages};
+use notcho_windows::{Change, appearance, change, dark, multi_string};
 
 const WM_SETTINGCHANGE: u32 = 0x001A;
 const WM_TIMECHANGE: u32 = 0x001E;
@@ -175,16 +175,16 @@ fn wide(multi: &str) -> Vec<u16> {
 /// `GetUserPreferredUILanguages`' list: names each ended by a NUL, the list by another.
 #[test]
 fn the_preferred_languages_are_read_from_a_multi_string() {
-    assert_eq!(languages(&wide("fr-CA\0en-US\0\0")), ["fr-CA", "en-US"]);
-    assert_eq!(languages(&wide("en-US\0\0")), ["en-US"]);
-    assert!(languages(&wide("\0")).is_empty());
-    assert!(languages(&[]).is_empty());
+    assert_eq!(multi_string(&wide("fr-CA\0en-US\0\0")), ["fr-CA", "en-US"]);
+    assert_eq!(multi_string(&wide("en-US\0\0")), ["en-US"]);
+    assert!(multi_string(&wide("\0")).is_empty());
+    assert!(multi_string(&[]).is_empty());
     assert_eq!(
-        languages(&wide("de-DE\0\0ignored\0\0")),
+        multi_string(&wide("de-DE\0\0ignored\0\0")),
         ["de-DE"],
         "the list ends at the empty name"
     );
-    assert_eq!(languages(&wide("ja-JP")), ["ja-JP"], "unterminated");
+    assert_eq!(multi_string(&wide("ja-JP")), ["ja-JP"], "unterminated");
 }
 
 /// `AppsUseLightTheme` under `HKCU\…\Themes\Personalize`: 0 is dark; missing (before Windows 10's
