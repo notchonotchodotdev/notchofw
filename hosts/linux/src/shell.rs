@@ -74,6 +74,7 @@ use notcho_linux::hotkeys::{
     x11_grabs,
 };
 use notcho_linux::keys::key_event;
+use notcho_linux::relaunch::{self, Relaunch, relaunched};
 use notcho_linux::render::{self, Context, Image, IslandView, RenderEvent};
 use notcho_linux::system::{ScreenLock, session_lookup, sleep};
 use notcho_linux::tray::{MenuEntry, entries};
@@ -96,6 +97,7 @@ use x11rb::rust_connection::RustConnection;
 use x11rb::{CURRENT_TIME, NONE};
 
 use crate::events::{self, Shortcut, Subscriptions, Unbound};
+use crate::instance;
 use crate::ports::{self, PromptWindow};
 use crate::settings_window::{Ask, SettingsWindow};
 use crate::status_item::{Pixmap, StatusItem};
@@ -112,6 +114,26 @@ pub fn run() {
         .and_then(|exe| exe.parent().map(Path::to_path_buf))
         .unwrap_or_else(|| fail("the app's folder isn't known"));
     let mode = AppMode::beside(&folder).unwrap_or_else(|e| fail(&e.to_string()));
+    let bus = |kind| {
+        gio::bus_get_sync(kind, None::<&gio::Cancellable>)
+            .inspect_err(|e| eprintln!("notcho: the {kind:?} D-Bus wasn't reached: {e}"))
+            .ok()
+    };
+    // The packages the file manager opened the app with, for this app or the one running.
+    let files = relaunch::absolute(
+        env::args_os().skip(1).map(PathBuf::from),
+        &env::current_dir().unwrap_or_default(),
+    );
+    let session = bus(gio::BusType::Session);
+    // One app per id: a later launch hands its files to the app running, and quits.
+    if let Some(bus) = &session {
+        let opened = |files| {
+            with_app(|app| app.relaunched(files));
+        };
+        if !instance::claim(bus, mode.id(), &files, opened) {
+            return;
+        }
+    }
     // Before GTK starts: X11 (Xwayland on a Wayland session) unless the compositor has
     // layer-shell (ADR 0026), so GNOME gets an override-redirect window.
     if !has_layer_shell() {
@@ -163,12 +185,6 @@ pub fn run() {
     let x11 = display.is::<X11Display>().then(X11::connect).flatten();
     let main_loop = glib::MainLoop::new(None, false);
     css(&display);
-    let bus = |kind| {
-        gio::bus_get_sync(kind, None::<&gio::Cancellable>)
-            .inspect_err(|e| eprintln!("notcho: the {kind:?} D-Bus wasn't reached: {e}"))
-            .ok()
-    };
-    let session = bus(gio::BusType::Session);
     let mut app = App {
         core,
         panels: Panels::new(Vec::new()),
@@ -243,7 +259,7 @@ pub fn run() {
             StatusItem::new(bus, app.menu(), icon, choose, activate)
         });
         // The packages the file manager opened the app with: the core is ready.
-        app.open_packages(env::args_os().skip(1).map(PathBuf::from).collect());
+        app.open_packages(files);
         app.offer_bundled();
     });
     let versions = notcho_ffi::versions();
@@ -1329,6 +1345,14 @@ impl App {
         };
         if let Err(e) = done {
             eprintln!("notcho: the core refused a change: {e}");
+        }
+    }
+
+    /// A later launch of the app (`relaunch`): notcho installs its packages, else Settings opens.
+    fn relaunched(&mut self, files: Vec<PathBuf>) {
+        match relaunched(files, self.mode.manages_plugins()) {
+            Relaunch::Install(files) => self.open_packages(files),
+            Relaunch::Settings => self.open_settings(),
         }
     }
 

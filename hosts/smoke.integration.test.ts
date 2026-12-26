@@ -87,7 +87,10 @@ if (process.platform === "linux")
     it("launches on a headless X server with a temporary home, reaches the core and keeps running", async () => {
       build("notcho-linux");
       await withXvfb(async (display) => {
-        const env = { XDG_DATA_HOME: undefined, WAYLAND_DISPLAY: undefined, DISPLAY: display };
+        // A session bus that can't be reached (not none, which GLib may autolaunch one for): a notcho already running on the
+        // desktop's would take the launch (one app per id), and the test's app would quit.
+        const bus = "unix:path=/dev/null/no-bus";
+        const env = { XDG_DATA_HOME: undefined, WAYLAND_DISPLAY: undefined, DBUS_SESSION_BUS_ADDRESS: bus, DISPLAY: display };
         await withProfile((home) => keepsRunning([join(target, "debug", "notcho-linux")], { ...env, HOME: home }));
       });
     });

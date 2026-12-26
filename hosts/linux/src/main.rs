@@ -3,6 +3,8 @@
 #[cfg(all(target_os = "linux", not(loom)))]
 mod events;
 #[cfg(all(target_os = "linux", not(loom)))]
+mod instance;
+#[cfg(all(target_os = "linux", not(loom)))]
 mod ports;
 #[cfg(all(target_os = "linux", not(loom)))]
 mod settings_window;
