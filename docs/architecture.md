@@ -197,7 +197,7 @@ TypeScript packages and apps:
 | `packages/create-notcho-app` | `create-notcho-app`: makes a new plugin project.                                            |
 | `apps/simulator`             | The simulator page the devserver serves.                                                    |
 
-Native hosts, in `hosts/`: `hosts/macos` (`NotchoHostKit`, `NotchoViews`, `NotchoCoreFFI` with `NotchoHostPorts`, and the `NotchoHost` app) and `hosts/windows`, the Windows host's Rust workspace crate on `windows-rs` ([ADR 0025](adr/0025-windows-host-in-rust-on-windows-rs.md)), so far starting the core and showing the island's window. Its Win32 code builds only on Windows; its library builds and is tested everywhere. The Linux host will be `hosts/linux`, one on gtk4-rs ([ADR 0026](adr/0026-linux-host-on-gtk4-with-layer-shell-and-an-x11-fallback.md)).
+Native hosts, in `hosts/`: `hosts/macos` (`NotchoHostKit`, `NotchoViews`, `NotchoCoreFFI` with `NotchoHostPorts`, and the `NotchoHost` app); `hosts/windows`, the Windows host's Rust workspace crate on `windows-rs` ([ADR 0025](adr/0025-windows-host-in-rust-on-windows-rs.md)); and `hosts/linux`, the Linux host's, on gtk4-rs ([ADR 0026](adr/0026-linux-host-on-gtk4-with-layer-shell-and-an-x11-fallback.md)). The Windows and Linux hosts so far start the core and show the island's window. Their native code builds only on their own OS; their libraries build and are tested everywhere.
 
 ## How to add a host
 

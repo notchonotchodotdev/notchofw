@@ -203,6 +203,17 @@ cargo run -p notcho-windows
 
 It keeps its data in `%LOCALAPPDATA%\notcho`. Its smoke test, in `bun run verify-gates` on Windows (`hosts/smoke.integration.test.ts`), builds it, launches it with a temporary `LOCALAPPDATA`, checks that it reaches the core and keeps running, and quits it. On macOS and Linux the crate builds to an app that does nothing; only its pure library runs there, in the tests.
 
+## Build and run the Linux app
+
+The Linux host (1.2, [ADR 0026](adr/0026-linux-host-on-gtk4-with-layer-shell-and-an-x11-fallback.md)) is the `notcho-linux` crate in `hosts/linux`. So far it starts the core and shows the island's empty, transparent window. It builds against GTK 4.14 or newer and gtk4-layer-shell, which every Rust build of the workspace on Linux needs (`bun run test`, `check` and `coverage` too). On Debian or Ubuntu:
+
+```bash
+sudo apt-get install libgtk-4-dev libgtk4-layer-shell-dev xvfb
+cargo run -p notcho-linux
+```
+
+It keeps its data in `$XDG_DATA_HOME/notcho`, by default `~/.local/share/notcho`. Its smoke test, in `bun run verify-gates` on Linux (`hosts/smoke.integration.test.ts`), builds it, starts Xvfb, launches it there with a temporary `HOME`, checks that it reaches the core and keeps running, and quits both. On macOS and Windows the crate builds to an app that does nothing; only its pure library runs there, in the tests.
+
 ## Load your plugin into the app
 
 With the app running:

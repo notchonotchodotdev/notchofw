@@ -128,6 +128,10 @@ jobs:
         with:
           tool: cargo-mutants@27.1.0
 
+      # The Linux app (hosts/linux) builds against GTK 4 and gtk4-layer-shell.
+      - name: Install GTK 4 and gtk4-layer-shell
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libgtk-4-dev libgtk4-layer-shell-dev
+
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
 
       - run: bun install --frozen-lockfile

@@ -1,0 +1,9 @@
+//! The Linux app (ADR 0026).
+
+#[cfg(all(target_os = "linux", not(loom)))]
+mod shell;
+
+fn main() {
+    #[cfg(all(target_os = "linux", not(loom)))]
+    shell::run();
+}

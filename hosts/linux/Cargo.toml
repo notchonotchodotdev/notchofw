@@ -1,0 +1,22 @@
+[package]
+name = "notcho-linux"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+notcho-hostkit = { path = "../../crates/notcho-hostkit" }
+notcho-protocol = { path = "../../crates/notcho-protocol" }
+
+# The app (ADR 0026): its GTK shell builds only on Linux, against GTK 4.14+ and gtk4-layer-shell
+# (`docs/developing.md` has the packages), and not under `--cfg loom` (the core's loom models),
+# where notcho-ffi is empty. Its decisions are in the library and notcho-hostkit, tested on every OS.
+[target.'cfg(all(target_os = "linux", not(loom)))'.dependencies]
+gtk = { package = "gtk4", version = "=0.11.5", features = ["v4_14"] }
+gtk4-layer-shell = "=0.9.0"
+notcho-ffi = { path = "../../crates/notcho-ffi" }
+serde_json = "=1.0.157"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }

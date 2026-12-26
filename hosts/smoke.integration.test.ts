@@ -1,6 +1,6 @@
-// The Windows app's smoke test (T-2103), as hosts/macos/smoke.sh is the Mac's: it builds the app, launches it
-// with a temporary profile, checks it reached the core and keeps running, and quits it.
-// vitest.integration.config.ts runs this file only on Windows.
+// The Windows and Linux apps' smoke tests (T-2103, T-2202), as hosts/macos/smoke.sh is the Mac's: each builds
+// its app, launches it with a temporary profile, checks it reached the core and keeps running, and quits it.
+// vitest.integration.config.ts runs this file only on those OSes.
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
 import { mkdtempSync, rmSync } from "node:fs";
@@ -19,7 +19,9 @@ function build(crate: string) {
 /** Runs `command` with `env` until it logs its launch line, then checks it still runs a second later. */
 async function keepsRunning(command: readonly string[], env: Record<string, string | undefined>) {
   const [bin = "", ...args] = command;
-  const app = spawn(bin, args, { env: { ...process.env, ...env }, stdio: ["ignore", "ignore", "pipe"] });
+  // An undefined variable is left out, so the app doesn't see the test's own.
+  const vars = Object.entries({ ...process.env, ...env }).filter((entry): entry is [string, string] => entry[1] !== undefined);
+  const app = spawn(bin, args, { env: Object.fromEntries(vars), stdio: ["ignore", "ignore", "pipe"] });
   let log = "";
   const exited = once(app, "exit");
   try {
@@ -60,5 +62,25 @@ if (process.platform === "win32")
     it("launches with a temporary profile, reaches the core and keeps running", async () => {
       build("notcho-windows");
       await withProfile((profile) => keepsRunning([join(target, "debug", "notcho-windows.exe")], { LOCALAPPDATA: profile }));
+    });
+  });
+
+if (process.platform === "linux")
+  describe("the Linux app", () => {
+    it("launches on a headless X server with a temporary home, reaches the core and keeps running", async () => {
+      build("notcho-linux");
+      // Xvfb picks a free display and writes its number to fd 3.
+      const xvfb = spawn("Xvfb", ["-displayfd", "3", "-nolisten", "tcp"], { stdio: ["ignore", "ignore", "inherit", "pipe"] });
+      const exited = once(xvfb, "exit");
+      try {
+        const started = await Promise.race([once(xvfb.stdio[3] as NodeJS.ReadableStream, "data"), exited.then(() => undefined)]);
+        if (started === undefined) throw new Error("Xvfb quit before it started");
+        const [number] = started as [Buffer];
+        const env = { XDG_DATA_HOME: undefined, WAYLAND_DISPLAY: undefined, DISPLAY: `:${number.toString().trim()}` };
+        await withProfile((home) => keepsRunning([join(target, "debug", "notcho-linux")], { ...env, HOME: home }));
+      } finally {
+        xvfb.kill();
+        await exited;
+      }
     });
   });
