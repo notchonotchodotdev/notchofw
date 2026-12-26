@@ -22,3 +22,7 @@ packaging/npm/*/bin/
 # cargo-mutants output when run without --output (the gates write to coverage/mutants)
 mutants.out/
 mutants.out.old/
+# The host template hosts/macos/app-template.sh writes into @notcho/app-macos.
+packaging/npm/app-macos/notcho.app/
+packaging/npm/app-macos/notcho.entitlements
+packaging/npm/app-macos/SHA256SUMS

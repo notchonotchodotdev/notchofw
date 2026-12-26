@@ -1,6 +1,7 @@
 # Releases notcho (spec §22) when a `v*` tag is pushed: the universal app, Developer ID signed,
 # notarized and stapled, as notcho-<version>.dmg on the tag's GitHub Release; and the npm packages,
-# with the per-platform native notcho, published with provenance once they install on each OS.
+# with the per-platform native notcho and the host template `notcho build --app` copies
+# (@notcho/app-macos, made from the same app), published with provenance once they install on each OS.
 # Run by hand (workflow_dispatch) it is a dry run: it builds and packs everything, signs ad hoc and
 # publishes nothing, so it needs no secrets. Secrets used on a tag: MACOS_CERT_P12_BASE64,
 # MACOS_CERT_PASSWORD, APPLE_TEAM_ID, NOTARY_KEY_ID, NOTARY_ISSUER_ID, NOTARY_KEY_P8_BASE64. npm needs no token:
@@ -134,6 +135,19 @@ jobs:
             exit 1
           }
 
+      # The host template `notcho build --app` copies (spec §22), from the same app; tarred, since
+      # artifacts don't keep the executable bit.
+      - name: Make the host template
+        run: |
+          bash hosts/macos/app-template.sh hosts/macos/build/Release/Build/Products/Release/notcho.app "$RUNNER_TEMP/app-macos"
+          tar -czf "$RUNNER_TEMP/app-macos.tgz" -C "$RUNNER_TEMP/app-macos" .
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: app-macos
+          path: ${{ runner.temp }}/app-macos.tgz
+          if-no-files-found: error
+
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: notcho-dmg
@@ -200,7 +214,7 @@ jobs:
 
   # Every npm package (spec §22) at the release version, packed with bun as it would be published.
   npm-pack:
-    needs: [version, native-binaries]
+    needs: [version, native-binaries, macos-app]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     env:
@@ -220,6 +234,10 @@ jobs:
         with:
           pattern: notcho-*
           path: ${{ runner.temp }}/native
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: app-macos
+          path: ${{ runner.temp }}/template
       - name: Pack every package
         run: |
           for package in darwin-arm64 darwin-x64 linux-arm64 linux-x64 win32-x64; do
@@ -228,6 +246,7 @@ jobs:
             # Artifacts don't keep the executable bit.
             chmod +x "packaging/npm/$package/bin"/*
           done
+          tar -xzf "$RUNNER_TEMP/template/app-macos.tgz" -C packaging/npm/app-macos
           node tooling/gates/src/bin.ts stamp-release "$VERSION"
           mkdir -p "$RUNNER_TEMP/npm"
           for dir in $(node -e 'import("./tooling/gates/src/release.ts").then(m => console.log(m.PUBLISHED.join("\n")))'); do
@@ -236,6 +255,10 @@ jobs:
           # A platform package without notcho is empty.
           for package in darwin-arm64 darwin-x64 linux-arm64 linux-x64 win32-x64; do
             grep -Eq '^package/bin/notcho(\.exe)?$' <<<"$(tar -tzf "$RUNNER_TEMP/npm/notcho-cli-$package-$VERSION.tgz")"
+          done
+          # The template ships the app and its checksums.
+          for file in SHA256SUMS notcho.entitlements notcho.app/Contents/MacOS/notcho; do
+            grep -qx "package/$file" <<<"$(tar -tzf "$RUNNER_TEMP/npm/notcho-app-macos-$VERSION.tgz")"
           done
           # A workspace: range would install from nowhere. Every package ships the licences and the notices.
           for tarball in "$RUNNER_TEMP"/npm/*.tgz; do
@@ -291,12 +314,16 @@ jobs:
           npm init -y >/dev/null
           npm install --no-audit --no-fund ../npm/notcho-sdk-"$VERSION".tgz ../npm/notcho-ui-"$VERSION".tgz \
             ../npm/notcho-test-"$VERSION".tgz ../npm/notcho-cli-"$VERSION".tgz ../npm/create-notcho-app-"$VERSION".tgz \
-            ../npm/notcho-cli-${{ matrix.package }}-"$VERSION".tgz
+            ../npm/notcho-cli-${{ matrix.package }}-"$VERSION".tgz ../npm/notcho-app-macos-"$VERSION".tgz
           # npx needs `--`, or npm 11 takes `--version` as its own flag.
           [ "$(npx --no -- notcho --version)" = "notcho $VERSION" ]
           exe=""
           if [ "${{ matrix.package }}" = win32-x64 ]; then exe=.exe; fi
           [ "$("node_modules/@notcho/cli-${{ matrix.package }}/bin/notcho$exe" --version)" = "notcho $VERSION" ]
+          # The host template arrives whole on every OS (notcho build --app runs on each), executable where that exists.
+          cd node_modules/@notcho/app-macos
+          if command -v sha256sum >/dev/null; then sha256sum -c --quiet SHA256SUMS; else shasum -a 256 -c --quiet SHA256SUMS; fi
+          if [ -z "$exe" ]; then [ -x notcho.app/Contents/MacOS/notcho ]; fi
 
   # Publishes with provenance, what a package depends on first; a prerelease goes under the `next` tag.
   # npm trusted publishing: npm exchanges this job's OIDC token for a short-lived one, so no NPM_TOKEN.
@@ -326,7 +353,7 @@ jobs:
         run: |
           tag=latest
           if [[ "$VERSION" == *-* ]]; then tag=next; fi
-          for name in cli-darwin-arm64 cli-darwin-x64 cli-linux-arm64 cli-linux-x64 cli-win32-x64 sdk ui test cli; do
+          for name in cli-darwin-arm64 cli-darwin-x64 cli-linux-arm64 cli-linux-x64 cli-win32-x64 app-macos sdk ui test cli; do
             if npm view "@notcho/$name@$VERSION" version >/dev/null 2>&1; then continue; fi
             npm publish "$RUNNER_TEMP/npm/notcho-$name-$VERSION.tgz" --provenance --access public --tag "$tag"
           done

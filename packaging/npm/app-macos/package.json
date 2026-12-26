@@ -1,0 +1,11 @@
+{
+  "name": "@notcho/app-macos",
+  "version": "0.0.0",
+  "license": "MIT OR Apache-2.0",
+  "description": "The universal macOS host that notcho build --app copies into a standalone app, fetched by @notcho/cli",
+  "files": [
+    "notcho.app",
+    "notcho.entitlements",
+    "SHA256SUMS"
+  ]
+}

@@ -112,6 +112,7 @@ describe("runStampRelease", () => {
       "packaging/npm/linux-arm64",
       "packaging/npm/linux-x64",
       "packaging/npm/win32-x64",
+      "packaging/npm/app-macos",
       "packages/sdk",
       "packages/ui",
       "packages/testing",

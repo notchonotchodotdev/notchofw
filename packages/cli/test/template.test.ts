@@ -1,0 +1,177 @@
+import { createHash } from "node:crypto";
+import { join } from "node:path";
+import { describe, expect, it } from "vitest";
+import type { RunResult } from "../src/ports.ts";
+import { appTemplate, cacheFolder, TEMPLATE_PACKAGE } from "../src/template.ts";
+import { fakePorts, type Run } from "./fakes.ts";
+
+const HOME = join("/", "Users", "me with space");
+const CACHE = join(HOME, "Library", "Caches", "notcho", "app-macos", "1.2.3");
+const CACHED = join(CACHE, "node_modules", "@notcho", "app-macos");
+const EXECUTABLE = "notcho.app/Contents/MacOS/notcho";
+const sha = (text: string) => createHash("sha256").update(text).digest("hex");
+
+/** A template package's files under `dir`: its package.json at `version`, the app, and SHA256SUMS listing them. */
+function template(dir: string, version = "1.2.3", sums?: string): Record<string, string> {
+  const files = { [EXECUTABLE]: "binary", "notcho.entitlements": "<plist/>" };
+  const listed =
+    sums ??
+    Object.entries(files)
+      .map(([file, text]) => `${sha(text)}  ${file}\n`)
+      .join("");
+  return Object.fromEntries(
+    [...Object.entries(files), ["package.json", JSON.stringify({ name: TEMPLATE_PACKAGE, version })], ["SHA256SUMS", listed]].map(
+      ([file, text]) => [join(dir, ...(file as string).split("/")), text as string],
+    ),
+  );
+}
+
+function setup(init: { files?: Record<string, string>; env?: Record<string, string>; fetch?: (call: Run) => Partial<RunResult> } = {}) {
+  let fetched: Record<string, string> = {};
+  const fake = fakePorts({
+    files: init.files ?? {},
+    env: { HOME, ...init.env },
+    run: (call) => {
+      for (const [path, text] of Object.entries(fetched)) fake.files.set(path, text);
+      return init.fetch?.(call);
+    },
+  });
+  /** What the next `bun add` writes. */
+  const serve = (files: Record<string, string>) => {
+    fetched = files;
+  };
+  return { ...fake, serve };
+}
+
+describe("the prebuilt host template, @notcho/app-macos (spec §18, §22)", () => {
+  it("is fetched with bun at the CLI's own version into the cache, the first time", async () => {
+    const fake = setup();
+    fake.serve(template(CACHED));
+    expect(await appTemplate(fake.ports)).toEqual({ path: CACHED });
+    expect(fake.runs).toEqual([{ command: "bun", args: ["add", "--exact", "@notcho/app-macos@1.2.3"], cwd: CACHE }]);
+    expect(fake.files.get(join(CACHE, "package.json"))).toBe("{}\n");
+  });
+
+  it("comes from the cache when it is there, so it works offline", async () => {
+    const fake = setup({ files: template(CACHED) });
+    expect(await appTemplate(fake.ports)).toEqual({ path: CACHED });
+    expect(fake.runs).toEqual([]);
+  });
+
+  it("is fetched again when the cached copy doesn't match its checksums (an interrupted fetch)", async () => {
+    const fake = setup({ files: { ...template(CACHED), [join(CACHED, "notcho.app", "Contents", "MacOS", "notcho")]: "half" } });
+    fake.serve(template(CACHED));
+    expect(await appTemplate(fake.ports)).toEqual({ path: CACHED });
+    expect(fake.removed).toContain(CACHE);
+    expect(fake.runs).toHaveLength(1);
+  });
+
+  it("is fetched again when the cache holds another version", async () => {
+    const fake = setup({ files: template(CACHED, "1.2.2") });
+    fake.serve(template(CACHED));
+    expect(await appTemplate(fake.ports)).toEqual({ path: CACHED });
+    expect(fake.runs).toHaveLength(1);
+  });
+
+  it("is refused when the fetched copy doesn't match its checksums", async () => {
+    const fake = setup();
+    fake.serve({ ...template(CACHED), [join(CACHED, "notcho.entitlements")]: "changed" });
+    expect(await appTemplate(fake.ports)).toEqual({
+      error: "@notcho/app-macos@1.2.3: notcho.entitlements doesn't match its checksum in SHA256SUMS",
+    });
+  });
+
+  it("is refused when a listed file is missing", async () => {
+    const fake = setup();
+    const files = template(CACHED);
+    delete files[join(CACHED, "notcho.entitlements")];
+    fake.serve(files);
+    expect(await appTemplate(fake.ports)).toEqual({
+      error: "@notcho/app-macos@1.2.3: notcho.entitlements doesn't match its checksum in SHA256SUMS",
+    });
+  });
+
+  it("is refused without SHA256SUMS", async () => {
+    const fake = setup();
+    const files = template(CACHED);
+    delete files[join(CACHED, "SHA256SUMS")];
+    fake.serve(files);
+    expect(await appTemplate(fake.ports)).toEqual({ error: `@notcho/app-macos@1.2.3: ${CACHED} has no SHA256SUMS` });
+  });
+
+  it("is refused when SHA256SUMS has a line that isn't a checksum and a file", async () => {
+    const fake = setup();
+    fake.serve(template(CACHED, "1.2.3", `${sha("binary")}  ${EXECUTABLE}\nx${sha("binary")}  ${EXECUTABLE}\n`));
+    expect(await appTemplate(fake.ports)).toEqual({
+      error: `@notcho/app-macos@1.2.3: SHA256SUMS has a line that isn't "<sha256>  <file>": x${sha("binary")}  ${EXECUTABLE}`,
+    });
+  });
+
+  it("is refused when SHA256SUMS doesn't list the app's executable", async () => {
+    const fake = setup();
+    fake.serve(template(CACHED, "1.2.3", `${sha("<plist/>")} *notcho.entitlements\n`));
+    expect(await appTemplate(fake.ports)).toEqual({
+      error: `@notcho/app-macos@1.2.3: SHA256SUMS doesn't list ${EXECUTABLE}`,
+    });
+  });
+
+  it("says why when bun can't fetch it, and drops the partial copy", async () => {
+    const fake = setup({ fetch: () => ({ code: 1, stderr: "error: GET https://registry.npmjs.org/@notcho%2fapp-macos - 404\n" }) });
+    expect(await appTemplate(fake.ports)).toEqual({
+      error:
+        "couldn't fetch @notcho/app-macos@1.2.3 (error: GET https://registry.npmjs.org/@notcho%2fapp-macos - 404); it is fetched once " +
+        "per notcho version, then kept in the cache, so connect once, or set NOTCHO_APP_TEMPLATE to a template folder",
+    });
+    expect(fake.removed.filter((path) => path === CACHE)).toHaveLength(2);
+  });
+
+  it("says to install Bun when it isn't there", async () => {
+    const fake = setup({ fetch: () => ({ code: 127 }) });
+    expect(await appTemplate(fake.ports)).toEqual({ error: "Bun is needed to fetch @notcho/app-macos: install it from https://bun.sh" });
+  });
+
+  it("is the folder NOTCHO_APP_TEMPLATE names, checked, without fetching (a checkout's)", async () => {
+    const chosen = join("/", "repo with space", "packaging", "npm", "app-macos");
+    const fake = setup({ files: template(chosen), env: { NOTCHO_APP_TEMPLATE: chosen } });
+    expect(await appTemplate(fake.ports)).toEqual({ path: chosen });
+    expect(fake.runs).toEqual([]);
+  });
+
+  it("refuses a NOTCHO_APP_TEMPLATE of another version than the CLI's", async () => {
+    const chosen = join("/", "templates", "old");
+    const fake = setup({ files: template(chosen, "1.0.0"), env: { NOTCHO_APP_TEMPLATE: chosen } });
+    expect(await appTemplate(fake.ports)).toEqual({
+      error: `NOTCHO_APP_TEMPLATE: ${chosen} is the template of notcho 1.0.0; this notcho is 1.2.3`,
+    });
+  });
+
+  it("refuses a NOTCHO_APP_TEMPLATE that isn't a template", async () => {
+    const chosen = join("/", "nowhere");
+    const fake = setup({ env: { NOTCHO_APP_TEMPLATE: chosen } });
+    expect(await appTemplate(fake.ports)).toEqual({
+      error: `NOTCHO_APP_TEMPLATE: ${chosen} is the template of notcho (no version); this notcho is 1.2.3`,
+    });
+  });
+
+  it("needs a home folder for its cache", async () => {
+    const fake = fakePorts({ env: {} });
+    expect(await appTemplate(fake.ports)).toEqual({
+      error: "there is no cache folder for @notcho/app-macos: HOME (LOCALAPPDATA on Windows) isn't set",
+    });
+  });
+});
+
+describe("the cache folder", () => {
+  it.each([
+    ["darwin", { HOME: "/Users/me" }, join("/Users/me", "Library", "Caches", "notcho")],
+    ["darwin", { HOME: "/Users/me", XDG_CACHE_HOME: "/cache" }, join("/Users/me", "Library", "Caches", "notcho")],
+    ["linux", { HOME: "/home/me" }, join("/home/me", ".cache", "notcho")],
+    ["linux", { HOME: "/home/me", XDG_CACHE_HOME: "/cache" }, join("/cache", "notcho")],
+    ["win32", { LOCALAPPDATA: "C:\\Users\\me\\AppData\\Local", HOME: "/home" }, join("C:\\Users\\me\\AppData\\Local", "notcho", "Cache")],
+    ["win32", { HOME: "/home" }, undefined],
+    ["linux", {}, undefined],
+    ["darwin", { HOME: "" }, undefined],
+  ] as const)("on %s with %j is %s", (platform, env, folder) => {
+    expect(cacheFolder(fakePorts({ platform, env }).ports)).toBe(folder);
+  });
+});

@@ -1,0 +1,77 @@
+import { createHash } from "node:crypto";
+import { join } from "node:path";
+import type { Ports } from "./ports.ts";
+import { parseObject } from "./project.ts";
+
+/** The npm package holding the universal macOS host that `notcho build --app` copies (spec §18, §22). */
+export const TEMPLATE_PACKAGE = "@notcho/app-macos";
+/** The template's checksums, as `shasum -a 256` writes them, of every file it ships. */
+export const SUMS = "SHA256SUMS";
+const EXECUTABLE = "notcho.app/Contents/MacOS/notcho";
+const NOT_FOUND = 127;
+/** A line of SHA256SUMS: the hash, a space, then a space (text mode) or `*` (binary mode), then the file. */
+const CHECKSUM = /^[0-9a-f]{64} [ *]./;
+
+/** notcho's cache folder on this OS, or undefined when the variable it is under isn't set. */
+export function cacheFolder(ports: Ports): string | undefined {
+  const { HOME, XDG_CACHE_HOME, LOCALAPPDATA } = ports.env;
+  if (ports.platform === "win32") return LOCALAPPDATA ? join(LOCALAPPDATA, "notcho", "Cache") : undefined;
+  if (ports.platform !== "darwin" && XDG_CACHE_HOME) return join(XDG_CACHE_HOME, "notcho");
+  if (!HOME) return undefined;
+  return ports.platform === "darwin" ? join(HOME, "Library", "Caches", "notcho") : join(HOME, ".cache", "notcho");
+}
+
+/**
+ * The folder of the template at the CLI's own version: NOTCHO_APP_TEMPLATE's, else the cached copy, else fetched with
+ * `bun add` into the cache (once per version, so later builds work offline); every file checked against its checksum.
+ */
+export async function appTemplate(ports: Ports): Promise<{ path: string } | { error: string }> {
+  const chosen = ports.env.NOTCHO_APP_TEMPLATE;
+  if (chosen) {
+    const problem = templateProblem(ports, chosen);
+    return problem ? { error: `NOTCHO_APP_TEMPLATE: ${problem}` } : { path: chosen };
+  }
+  const cache = cacheFolder(ports);
+  if (cache === undefined) return { error: `there is no cache folder for ${TEMPLATE_PACKAGE}: HOME (LOCALAPPDATA on Windows) isn't set` };
+  const folder = join(cache, "app-macos", ports.version);
+  const path = join(folder, "node_modules", "@notcho", "app-macos");
+  if (templateProblem(ports, path) === undefined) return { path };
+
+  // A copy that is missing, of another version or damaged (an interrupted fetch) is fetched again.
+  ports.remove(folder);
+  ports.writeText(join(folder, "package.json"), "{}\n");
+  const spec = `${TEMPLATE_PACKAGE}@${ports.version}`;
+  const fetched = await ports.run("bun", ["add", "--exact", spec], folder);
+  if (fetched.code === NOT_FOUND) return { error: `Bun is needed to fetch ${TEMPLATE_PACKAGE}: install it from https://bun.sh` };
+  if (fetched.code !== 0) {
+    ports.remove(folder);
+    const why = fetched.stderr.trim().split("\n").at(-1);
+    return {
+      error:
+        `couldn't fetch ${spec} (${why}); it is fetched once per notcho version, then kept in the cache, ` +
+        "so connect once, or set NOTCHO_APP_TEMPLATE to a template folder",
+    };
+  }
+  const problem = templateProblem(ports, path);
+  return problem ? { error: `${spec}: ${problem}` } : { path };
+}
+
+/** What is wrong with the template in `path`, or undefined when it is the CLI's version and every file matches its checksum. */
+function templateProblem(ports: Ports, path: string): string | undefined {
+  const version = parseObject(ports.readText(join(path, "package.json")))?.version;
+  if (version !== ports.version) return `${path} is the template of notcho ${version ?? "(no version)"}; this notcho is ${ports.version}`;
+  const sums = ports.readText(join(path, SUMS));
+  if (sums === undefined) return `${path} has no ${SUMS}`;
+  const lines = sums.split("\n").filter((line) => line !== "");
+  const bad = lines.find((line) => !CHECKSUM.test(line));
+  if (bad !== undefined) return `${SUMS} has a line that isn't "<sha256>  <file>": ${bad}`;
+  const entries = lines.map((line) => [line.slice(0, 64), line.slice(66)] as const);
+  if (!entries.some(([, file]) => file === EXECUTABLE)) return `${SUMS} doesn't list ${EXECUTABLE}`;
+  for (const [hash, file] of entries) {
+    const data = ports.readBytes(join(path, ...file.split("/")));
+    if (data === undefined || createHash("sha256").update(data).digest("hex") !== hash) {
+      return `${file} doesn't match its checksum in ${SUMS}`;
+    }
+  }
+  return undefined;
+}
