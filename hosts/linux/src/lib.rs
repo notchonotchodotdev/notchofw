@@ -1,6 +1,10 @@
 //! notcho-linux — the Linux host (ADR 0026). Its decisions are here and in notcho-hostkit, tested
 //! on every OS; the GTK shell in `shell.rs` only calls the system.
 
+pub mod appearance;
+pub mod hotkeys;
+pub mod system;
+
 use std::ffi::OsString;
 use std::path::PathBuf;
 

@@ -72,21 +72,25 @@ The rest of a host's job ("How to add a host", step 3):
   - stacks → a custom `LayoutManager` that places children by `notcho-hostkit`'s `StackPlan` (§10.6), so the layout matches the render corpus.
   - Icons map through a Linux column (freedesktop icon names) in the generated icon map.
   - So accessibility (AT-SPI), IME and text editing come from GTK. AccessKit isn't needed on Linux.
-- **Full screen:** where the island is a layer surface, the compositor hides a `Top` surface under a full-screen window. "Hide in full screen" picks `Top` (on) or `Overlay` (off), and no `fullScreenChanged` is sent, because Wayland gives a client no way to see other windows. On X11, the host sends `fullScreenChanged` per output with `notcho-hostkit`'s `FullScreen` rule (ADR 0003). Its input is the active window's `_NET_WM_STATE_FULLSCREEN` and geometry, read again on `PropertyNotify` of `_NET_ACTIVE_WINDOW`.
+- **Full screen:** where the island is a layer surface, the compositor hides a `Top` surface under a full-screen window. "Hide in full screen" picks `Top` (on) or `Overlay` (off), and no `fullScreenChanged` is sent, because Wayland gives a client no way to see other windows. On X11, the host sends `fullScreenChanged` per output with `notcho-hostkit`'s `FullScreen` rule (ADR 0003). Its input is the active window's geometry (the covering rule, not `_NET_WM_STATE_FULLSCREEN`), read again on `PropertyNotify` of `_NET_ACTIVE_WINDOW` and when that window moves or resizes.
 - **Hotkey:**
-  - Wayland: the GlobalShortcuts portal (`ashpd`), which asks the user to confirm and can't report a conflict before binding;
-  - X11: `XGrabKey` on the root window, a `BadAccess` error being the conflict.
-  - _Risk: medium._ Where neither works (wlroots without a Hyprland portal, possibly GNOME), the hotkey setting is shown as unavailable.
+  - Wayland: the GlobalShortcuts portal, called through gio's D-Bus (no `ashpd`), which asks the user to confirm and can't report a conflict before binding. It is used on any Wayland session (`WAYLAND_DISPLAY`), GNOME's Xwayland fallback included, since Xwayland's grabs see only the keys sent to X11 windows. A declined binding is reported;
+  - X11: `XGrabKey` on the root window, with and without Caps Lock and Num Lock, a `BadAccess` error being the conflict.
+  - The hotkey opens on the display the pointer is on (X11), or the one last hovered (Wayland, which shows a client no pointer outside its surfaces). A conflict is sent as a notice.
+  - _Risk: medium._ Where neither works (wlroots without a Hyprland portal, possibly GNOME), the hotkey is reported unavailable in a notice; Settings on Linux should show it so.
 - **System events:**
   - sleep and wake: logind's `PrepareForSleep`;
   - lock and unlock: the session's `Lock` and `Unlock` signals and `LockedHint` (logind);
-  - clock: a `timerfd` with `TFD_TIMER_CANCEL_ON_SET`;
-  - appearance: the Settings portal's `org.freedesktop.appearance` `contrast` and `reduced-motion`, with `GtkSettings:gtk-enable-animations` as the fallback for Reduce Motion; the locale and its direction from `gtk::locale_direction` and the environment;
-  - all forwarded through `notcho-hostkit`'s `SystemMonitor`.
+  - clock: a `timerfd` with `TFD_TIMER_CANCEL_ON_SET` (`rustix`), and timedated's `Timezone` changing;
+  - appearance: the Settings portal's `org.freedesktop.appearance` `contrast` and `reduced-motion`, with `GtkSettings:gtk-enable-animations` as the fallback for Reduce Motion; the locale (`LC_ALL`, `LC_TIME`, `LANG`), the languages (`LANGUAGE`, else the messages locale) and their direction (`notcho-hostkit`'s rule) from the environment;
+  - each forwarded at once, as `SystemMonitor` does on macOS; a lock heard from both the signals and `LockedHint` is sent once.
+- **Focus:** keyboard mode `None`, `OnDemand` while the core says the panel is focused (`SetInputFocus` on X11). The window losing focus is `focus(false)`, which collapses a focused panel: Wayland shows a client no click outside its surfaces, so that is how a click elsewhere closes it.
 - **Ports:**
   - clipboard: `gdk::Clipboard`;
   - URLs: `gtk::UriLauncher`, after `OpenableURL`;
-  - notifications: `gio::Notification`, which needs the installed `.desktop` file's application id.
+  - notifications: `org.freedesktop.Notifications` over D-Bus, not `gio::Notification`, which needs a registered `GApplication` and the installed `.desktop` file's application id;
+  - the permission prompt: a GTK window from `notcho-hostkit`'s `PermissionSheet`.
+- **Monitors:** the windows are made again when `GdkDisplay`'s monitor list changes or a monitor's geometry or scale does, and `displaysChanged` is sent when the reported displays changed.
 - **Hide from screen sharing:** Wayland and X11 have no per-window exclusion, so the setting is hidden on Linux.
 
 ### What the prototype must prove on real hardware

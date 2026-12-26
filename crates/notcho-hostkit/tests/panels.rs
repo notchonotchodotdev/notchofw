@@ -448,3 +448,39 @@ fn a_display_that_comes_takes_frames() {
         "the pointer finds the new display"
     );
 }
+
+/// Monitors come and go (Linux follows GDK's monitor list): a display that goes is forgotten with
+/// its notch, one that comes takes frames, and the pointer is found on the new layout.
+#[test]
+fn a_new_monitor_layout_forgets_the_displays_that_went() {
+    let mut panels = Panels::new(monitors());
+    panels.apply_state(&frame(1, "A", "idle", island(), NONE));
+    panels.apply_state(&frame(1, "B", "idle", island(), NONE));
+    let c = PixelRect {
+        left: 3024,
+        top: 0,
+        right: 4304,
+        bottom: 720,
+    };
+    let kept = monitors().into_iter().take(1);
+    panels.set_monitors(
+        kept.chain([Monitor::new(id("C"), c, c, 1.0, false).unwrap()])
+            .collect(),
+    );
+    assert_eq!(drawn(&panels, "A"), [(shape(island()), 1.0)], "A stays");
+    assert!(panels.layers(&id("B")).is_empty(), "B went");
+    panels.apply_state(&frame(2, "B", "idle", island(), NONE));
+    assert!(panels.layers(&id("B")).is_empty(), "B isn't connected");
+    let on_c = Rect::new(3024.0 + 576.0, 0.0, 360.0, 32.0);
+    panels.apply_state(&frame(1, "C", "idle", on_c, NONE));
+    assert_eq!(drawn(&panels, "C"), [(shape(island()), 1.0)], "C came");
+    assert_eq!(
+        kinds(&panels.moved(PixelPoint { x: 3624, y: 20 })),
+        [
+            "C takes true",
+            "C Enter",
+            "C Move(Point { x: 600.0, y: 20.0 })"
+        ],
+        "the pointer is found on C, where B was"
+    );
+}

@@ -2075,6 +2075,7 @@ dependencies = [
  "notcho-ffi",
  "notcho-hostkit",
  "notcho-protocol",
+ "rustix",
  "serde_json",
  "wayland-client",
  "x11rb",

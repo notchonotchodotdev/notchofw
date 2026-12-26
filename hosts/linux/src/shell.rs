@@ -2,13 +2,17 @@
 //! monitor, a transparent strip across its top that takes the pointer only over the shape (its
 //! input region). It is a layer surface where the compositor has layer-shell; elsewhere GTK runs on
 //! X11 (Xwayland on GNOME) and the window is override-redirect, placed and raised by the host. A
-//! cairo drawing area draws each notch, stepped on the frame clock while it moves. Raw toolkit
-//! calls only (spec §3.3): notcho-hostkit's `Panels` decides what each window draws, takes and
-//! sends, `FullScreenWatch` when a monitor shows a full-screen app (X11 only: Wayland shows a
-//! client no other windows, and the `Top` layer sits under a full-screen one). The other ports
-//! only log; NOT-444 and NOT-445 do them.
+//! cairo drawing area draws each notch, stepped on the frame clock while it moves. The windows
+//! follow the monitors as they come, go and rescale. Raw toolkit calls only (spec §3.3):
+//! notcho-hostkit's `Panels` decides what each window draws, takes and sends, `FullScreenWatch`
+//! when a monitor shows a full-screen app (X11 only: Wayland shows a client no other windows, and
+//! the `Top` layer sits under a full-screen one, `Overlay` while "hide in full screen" is off),
+//! `Keyboard` when a panel takes the keyboard, and `SettingsApplier` what the settings change. The
+//! ports' calls arrive here on GTK's main thread and go to `ports`, the system's events come from
+//! `events`; the crate's library decides the hotkey's grabs and display, the appearance, the lock
+//! and sleep events. NOT-445 does the render frames.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::os::fd::AsRawFd;
 use std::process;
 use std::rc::Rc;
@@ -17,31 +21,48 @@ use std::{env, iter};
 
 use gdk4_x11::{X11Display, X11Surface};
 use gtk::prelude::*;
-use gtk::{cairo, gdk, glib};
+use gtk::{cairo, gdk, gio, glib};
 use gtk4_layer_shell::{Edge, KeyboardMode, LayerShell};
 use notcho_ffi::{
     Clipboard, Core, CoreConfig, LogLevel, LogPort, Notice, Notifier, PermissionPrompt,
-    PermissionPrompter, PluginsObserver, Presenter, SettingsObserver, UrlOpener,
+    PermissionPrompter, PluginsObserver, Presenter, SettingsObserver, Severity, UrlOpener,
 };
 use notcho_hostkit::click_through::Pointer;
-use notcho_hostkit::displays::{FullScreenWatch, Monitor, STRIP_HEIGHT, Window};
-use notcho_hostkit::geometry::{PixelRect, Point, Rect};
+use notcho_hostkit::displays::{FullScreenWatch, Monitor, STRIP_HEIGHT, Window, monitor_at};
+use notcho_hostkit::geometry::{PixelPoint, PixelRect, Point, Rect};
+use notcho_hostkit::keyboard::{KeyAction, Keyboard};
 use notcho_hostkit::mouse::MouseAction;
+use notcho_hostkit::notices::NoticeText;
 use notcho_hostkit::panels::{Layer, Panels};
+use notcho_hostkit::prompts::{PermissionPrompts, PromptAction, PromptRequest};
+use notcho_hostkit::settings::{HostSettings, Hotkey, SettingChange, SettingsApplier};
 use notcho_hostkit::shape::Segment;
-use notcho_protocol::event::HostEvent;
+use notcho_hostkit::urls::openable_url;
+use notcho_linux::appearance::{PortalAppearance, appearance, languages};
+use notcho_linux::hotkeys::{
+    HotkeyConflict, HotkeyRoute, hotkey_display, hotkey_route, keycode, keysym, portal_trigger,
+    x11_grabs,
+};
+use notcho_linux::system::{ScreenLock, session_lookup, sleep};
+use notcho_protocol::event::{HostEvent, RequestId, SystemEvent};
 use notcho_protocol::frame::StateFrame;
-use notcho_protocol::geometry::DisplayId;
+use notcho_protocol::geometry::{DisplayId, DisplayInfo};
+use notcho_protocol::permission::{Replaces, Signer};
+use notcho_protocol::wire;
 use wayland_client::protocol::wl_registry::{self, WlRegistry};
 use wayland_client::{Connection as Wayland, Dispatch, QueueHandle};
 use x11rb::connection::Connection as _;
 use x11rb::errors::ReplyError;
-use x11rb::protocol::Event;
 use x11rb::protocol::xproto::{
     Atom, AtomEnum, ChangeWindowAttributesAux, ConfigureWindowAux, ConnectionExt as _, EventMask,
-    StackMode,
+    GrabMode, InputFocus, ModMask, StackMode,
 };
+use x11rb::protocol::{ErrorKind, Event};
 use x11rb::rust_connection::RustConnection;
+use x11rb::{CURRENT_TIME, NONE};
+
+use crate::events::{self, Shortcut, Subscriptions, Unbound};
+use crate::ports::{self, PromptWindow};
 
 thread_local! {
     /// Everything GTK's handlers reach, on the main thread.
@@ -67,7 +88,7 @@ pub fn run() {
         data_dir: data.to_string_lossy().into_owned(),
         host_version: env!("CARGO_PKG_VERSION").to_owned(),
         display: serde_json::to_string(&primary).expect("a display serializes"),
-        languages: Vec::new(),
+        languages: languages(variable),
         held: false,
     };
     let ports = Arc::new(Ports);
@@ -85,28 +106,48 @@ pub fn run() {
     .unwrap_or_else(|e| fail(&e.to_string()));
     let x11 = display.is::<X11Display>().then(X11::connect).flatten();
     css(&display);
-    let islands = monitors
-        .iter()
-        .map(|(gdk, m)| island(gdk, m, x11.clone()))
-        .collect();
+    let bus = |kind| {
+        gio::bus_get_sync(kind, None::<&gio::Cancellable>)
+            .inspect_err(|e| eprintln!("notcho: the {kind:?} D-Bus wasn't reached: {e}"))
+            .ok()
+    };
     let mut app = App {
         core,
-        panels: Panels::new(monitors.iter().map(|(_, m)| m.clone()).collect()),
+        panels: Panels::new(Vec::new()),
         full_screen: FullScreenWatch::default(),
-        monitors: monitors.into_iter().map(|(_, m)| m).collect(),
-        islands,
+        keyboard: Keyboard::default(),
+        monitors: Vec::new(),
+        outputs: Vec::new(),
+        reported: Vec::new(),
+        islands: Vec::new(),
         x11,
         ticking: false,
         last: None,
+        settings: SettingsApplier::default(),
+        hides_in_full_screen: true,
+        shortcut: None,
+        hovered: None,
+        prompts: PermissionPrompts::default(),
+        prompt: None,
+        lock: ScreenLock::default(),
+        portal: PortalAppearance::default(),
+        session: bus(gio::BusType::Session),
+        system: bus(gio::BusType::System),
+        subscriptions: Subscriptions::default(),
     };
-    app.send(&HostEvent::DisplaysChanged(
-        app.monitors.iter().map(Monitor::display_info).collect(),
-    ));
+    app.show(monitors);
     if let Some(x11) = app.x11.clone() {
         x11.listen();
         app.x11_check(&x11);
     }
+    app.appearance_changed();
+    let (system, session, keep) = (
+        app.system.clone(),
+        app.session.clone(),
+        app.subscriptions.clone(),
+    );
     APP.set(Some(app));
+    follow(&display, system.as_ref(), session.as_ref(), &keep);
     let versions = notcho_ffi::versions();
     // not localized: stderr, which the smoke test waits on
     eprintln!(
@@ -115,6 +156,75 @@ pub fn run() {
     );
     glib::MainLoop::new(None, false).run();
     APP.take();
+}
+
+fn variable(name: &str) -> Option<String> {
+    env::var(name).ok()
+}
+
+/// Hears what changes outside the app: the monitors (deferred, since GTK says so from inside its
+/// own handlers), logind, the time zone and the clock, and the appearance.
+fn follow(
+    display: &gdk::Display,
+    system: Option<&gio::DBusConnection>,
+    session: Option<&gio::DBusConnection>,
+    keep: &Subscriptions,
+) {
+    let list = display.monitors();
+    let changed = || {
+        glib::idle_add_local_once(|| {
+            with_app(App::monitors_changed);
+        });
+    };
+    let rescaled = move |monitor: &gdk::Monitor| {
+        monitor.connect_notify_local(None, move |_, _| changed());
+    };
+    for monitor in list.iter::<gdk::Monitor>().flatten() {
+        rescaled(&monitor);
+    }
+    list.connect_items_changed(move |list, at, _, added| {
+        for i in at..at + added {
+            if let Some(monitor) = list.item(i).and_downcast::<gdk::Monitor>() {
+                rescaled(&monitor);
+            }
+        }
+        changed();
+    });
+    let system_event = |event| {
+        with_app(|app| app.send(&HostEvent::System(event)));
+    };
+    if let Some(system) = system {
+        events::logind(
+            system,
+            session_lookup(variable("XDG_SESSION_ID"), process::id()),
+            keep,
+            move |starting| system_event(sleep(starting)),
+            move |locked| {
+                with_app(|app| app.locked(locked));
+            },
+        );
+        events::time_zone(system, keep, move || {
+            system_event(SystemEvent::ClockChanged)
+        });
+    }
+    events::clock(move || system_event(SystemEvent::ClockChanged));
+    if let Some(settings) = gtk::Settings::default() {
+        settings.connect_gtk_enable_animations_notify(|_| {
+            with_app(App::appearance_changed);
+        });
+    }
+    if let Some(session) = session {
+        events::appearance(
+            session,
+            keep,
+            |namespace, key, value| {
+                with_app(|app| app.portal.set(namespace, key, value));
+            },
+            || {
+                with_app(App::appearance_changed);
+            },
+        );
+    }
 }
 
 fn fail(message: &str) -> ! {
@@ -197,24 +307,56 @@ impl Island {
         // An X11 window id is 29 bits wide (the X protocol), whatever `c_ulong`'s width.
         Some(surface.xid() as u32)
     }
+
+    /// The `Top` layer, which a full-screen window covers, while "hide in full screen" is on;
+    /// `Overlay` while it is off. Nothing for an X11 window.
+    fn hide_in_full_screen(&self, hides: bool) {
+        if self.window.is_layer_window() {
+            let layer = if hides {
+                gtk4_layer_shell::Layer::Top
+            } else {
+                gtk4_layer_shell::Layer::Overlay
+            };
+            self.window.set_layer(layer);
+        }
+    }
+
+    /// Takes the keyboard: on demand on a layer surface, by `SetInputFocus` on X11, where the
+    /// window manager never focuses an unmanaged window.
+    fn take_keyboard(&self, x11: Option<&X11>) {
+        if self.window.is_layer_window() {
+            self.window.set_keyboard_mode(KeyboardMode::OnDemand);
+        }
+        if let (Some(x11), Some(xid)) = (x11, self.xid()) {
+            x11.focus(xid);
+        }
+        self.window.present();
+    }
+
+    fn give_keyboard_back(&self, x11: Option<&X11>) {
+        if self.window.is_layer_window() {
+            self.window.set_keyboard_mode(KeyboardMode::None);
+        }
+        if let Some(x11) = x11 {
+            x11.give_focus_back();
+        }
+    }
 }
 
-/// The island's window across the top of `gdk`, the strip's height: transparent, never taking
-/// the keyboard, and taking the pointer only inside its input region. A layer surface on the
-/// `Top` layer, so a full-screen window covers it; on X11, override-redirect over `monitor`'s
-/// strip, so no window manager places, decorates or lists it.
-fn island(gdk: &gdk::Monitor, monitor: &Monitor, x11: Option<Rc<X11>>) -> Island {
+/// The island's window across the top of `gdk`, the strip's height: transparent, taking the
+/// keyboard only while its panel is focused, and the pointer only inside its input region. A
+/// layer surface, on the layer "hide in full screen" picks; on X11, override-redirect over
+/// `monitor`'s strip, so no window manager places, decorates or lists it.
+fn island(gdk: &gdk::Monitor, monitor: &Monitor, x11: Option<Rc<X11>>, hides: bool) -> Island {
     let geometry = gdk.geometry();
     let window = gtk::Window::new();
     window.set_title(Some("notcho"));
     window.set_decorated(false);
     window.set_default_size(geometry.width(), geometry.height().min(STRIP_HEIGHT as i32));
-    // shortcut: always the `Top` layer ("hide in full screen" on, its default); NOT-444 follows the setting with `Overlay`.
     if gtk4_layer_shell::is_supported() {
         window.init_layer_shell();
         window.set_namespace(Some("notcho"));
         window.set_monitor(Some(gdk));
-        window.set_layer(gtk4_layer_shell::Layer::Top);
         window.set_keyboard_mode(KeyboardMode::None);
         for edge in [Edge::Top, Edge::Left, Edge::Right] {
             window.set_anchor(edge, true);
@@ -242,6 +384,14 @@ fn island(gdk: &gdk::Monitor, monitor: &Monitor, x11: Option<Rc<X11>>) -> Island
             x11.place(xid, strip);
         }
     });
+    // A click in another app, or on Wayland anywhere outside the island, which the app never
+    // sees: the panel collapses (ADR 0026).
+    let id = monitor.id().clone();
+    window.connect_is_active_notify(move |window| {
+        if !window.is_active() {
+            with_app(|app| app.resigned(&id));
+        }
+    });
     let area = gtk::DrawingArea::new();
     let id = monitor.id().clone();
     area.set_draw_func(move |_, cr, _, _| {
@@ -251,8 +401,10 @@ fn island(gdk: &gdk::Monitor, monitor: &Monitor, x11: Option<Rc<X11>>) -> Island
     });
     window.set_child(Some(&area));
     pointer(&window, monitor.id());
-    window.present();
-    Island { window, area }
+    let island = Island { window, area };
+    island.hide_in_full_screen(hides);
+    island.window.present();
+    island
 }
 
 /// Hover and clicks on the window, display-local: the window's origin is its monitor's.
@@ -267,7 +419,10 @@ fn pointer(window: &gtk::Window, display: &DisplayId) {
     let motion = gtk::EventControllerMotion::new();
     let (enter, moved) = (at.clone(), at.clone());
     motion.connect_enter(move |_, x, y| {
-        with_app(|app| app.pointer(|p| p.moved_on(enter(x, y))));
+        with_app(|app| {
+            app.hovered = Some(enter(x, y).display);
+            app.pointer(|p| p.moved_on(enter(x, y)));
+        });
     });
     motion.connect_motion(move |_, x, y| {
         with_app(|app| app.pointer(|p| p.moved_on(moved(x, y))));
@@ -317,8 +472,13 @@ struct App {
     core: Arc<Core>,
     panels: Panels,
     full_screen: FullScreenWatch,
+    keyboard: Keyboard,
     /// In the same order as `islands`.
     monitors: Vec<Monitor>,
+    /// GTK's monitors, in the same order: a window is bound to its output.
+    outputs: Vec<gdk::Monitor>,
+    /// The displays last sent in `displaysChanged`.
+    reported: Vec<DisplayInfo>,
     islands: Vec<Island>,
     /// While GTK runs on X11.
     x11: Option<Rc<X11>>,
@@ -326,6 +486,19 @@ struct App {
     ticking: bool,
     /// The frame time of the last step, in µs.
     last: Option<i64>,
+    settings: SettingsApplier,
+    hides_in_full_screen: bool,
+    /// The GlobalShortcuts portal's session holding the hotkey.
+    shortcut: Option<Shortcut>,
+    /// The display the pointer was last on our window of: where the hotkey opens on Wayland.
+    hovered: Option<DisplayId>,
+    prompts: PermissionPrompts,
+    prompt: Option<PromptWindow>,
+    lock: ScreenLock,
+    portal: PortalAppearance,
+    session: Option<gio::DBusConnection>,
+    system: Option<gio::DBusConnection>,
+    subscriptions: Subscriptions,
 }
 
 impl App {
@@ -343,10 +516,216 @@ impl App {
         };
         let actions = self.panels.apply_state(&frame);
         self.act(actions);
+        let keys = self.keyboard.state(&frame);
+        self.keys(keys);
         if let Some(i) = self.monitors.iter().position(|m| *m.id() == frame.display) {
             self.input_region(i);
         }
         self.animate();
+    }
+
+    /// A window per monitor, made again for a new layout, and the displays reported when they
+    /// changed.
+    fn show(&mut self, monitors: Vec<(gdk::Monitor, Monitor)>) {
+        for island in self.islands.drain(..) {
+            island.window.destroy();
+        }
+        self.islands = monitors
+            .iter()
+            .map(|(gdk, m)| island(gdk, m, self.x11.clone(), self.hides_in_full_screen))
+            .collect();
+        (self.outputs, self.monitors) = monitors.into_iter().unzip();
+        let gone = self.panels.set_monitors(self.monitors.clone());
+        self.act(gone);
+        for i in 0..self.islands.len() {
+            self.input_region(i);
+        }
+        // The old windows' tick callback went with them.
+        self.ticking = false;
+        self.animate();
+        let reported: Vec<DisplayInfo> = self.monitors.iter().map(Monitor::display_info).collect();
+        if reported != self.reported {
+            self.send(&HostEvent::DisplaysChanged(reported.clone()));
+            self.reported = reported;
+        }
+    }
+
+    /// A monitor came, went, moved or rescaled; nothing changes while the outputs and the layout
+    /// are the same.
+    fn monitors_changed(&mut self) {
+        let Some(display) = gdk::Display::default() else {
+            return;
+        };
+        let now = monitors(&display);
+        let same = now
+            .iter()
+            .map(|(gdk, m)| (gdk, m))
+            .eq(self.outputs.iter().zip(&self.monitors));
+        if same {
+            return;
+        }
+        self.show(now);
+        if let Some(x11) = self.x11.clone() {
+            self.x11_check(&x11);
+        }
+    }
+
+    fn keys(&self, actions: Vec<KeyAction>) {
+        let island = |display: &DisplayId| {
+            let i = self.monitors.iter().position(|m| m.id() == display)?;
+            self.islands.get(i)
+        };
+        for action in actions {
+            match action {
+                KeyAction::BecomeKey(d) => {
+                    if let Some(island) = island(&d) {
+                        island.take_keyboard(self.x11.as_deref());
+                    }
+                }
+                KeyAction::ResignKey(d) => {
+                    if let Some(island) = island(&d) {
+                        island.give_keyboard_back(self.x11.as_deref());
+                    }
+                }
+                KeyAction::Send(event) => self.send(&event),
+            }
+        }
+    }
+
+    fn resigned(&mut self, display: &DisplayId) {
+        let actions = self.keyboard.resigned(display);
+        self.keys(actions);
+    }
+
+    fn locked(&mut self, locked: bool) {
+        if let Some(event) = self.lock.locked(locked) {
+            self.send(&HostEvent::System(event));
+        }
+    }
+
+    fn appearance_changed(&mut self) {
+        let animations = gtk::Settings::default().is_none_or(|s| s.is_gtk_enable_animations());
+        let now = appearance(&self.portal, animations, variable);
+        self.send(&HostEvent::AppearanceChanged(now));
+    }
+
+    fn settings(&mut self, json: &str) {
+        let Some(settings) = HostSettings::from_json(json) else {
+            return eprintln!("notcho: the settings didn't parse");
+        };
+        for change in self.settings.apply(settings) {
+            match change {
+                SettingChange::Hotkey(hotkey) => self.set_hotkey(hotkey),
+                SettingChange::HidesInFullScreen(hides) => {
+                    self.hides_in_full_screen = hides;
+                    for island in &self.islands {
+                        island.hide_in_full_screen(hides);
+                    }
+                }
+            }
+        }
+    }
+
+    /// Replaces the hotkey; the old one goes first, so a conflict leaves none registered.
+    fn set_hotkey(&mut self, hotkey: Option<Hotkey>) {
+        if let Some(x11) = &self.x11 {
+            x11.ungrab();
+        }
+        self.shortcut = None;
+        let Some(hotkey) = hotkey else {
+            return;
+        };
+        let route = hotkey_route(variable("WAYLAND_DISPLAY"), self.x11.is_some());
+        let conflict = match (route, &self.x11, &self.session) {
+            (Some(HotkeyRoute::X11), Some(x11), _) => x11.grab(&hotkey).err(),
+            (Some(HotkeyRoute::Portal), _, Some(bus)) => {
+                let trigger = portal_trigger(&hotkey).unwrap_or_default();
+                let held = hotkey.clone();
+                let failed = move |unbound| {
+                    let conflict = match unbound {
+                        Unbound::Missing => HotkeyConflict::Unavailable,
+                        Unbound::Declined => HotkeyConflict::Declined,
+                    };
+                    with_app(|app| app.conflict(conflict, &held));
+                };
+                let pressed = || {
+                    with_app(App::hotkey_pressed);
+                };
+                self.shortcut = Some(events::shortcut(bus, trigger, pressed, failed));
+                None
+            }
+            _ => Some(HotkeyConflict::Unavailable),
+        };
+        if let Some(conflict) = conflict {
+            self.conflict(conflict, &hotkey);
+        }
+    }
+
+    fn conflict(&self, conflict: HotkeyConflict, hotkey: &Hotkey) {
+        let text = NoticeText::new(wire::Severity::Warning, None, &conflict.message(hotkey));
+        self.notice(&text, wire::Severity::Warning);
+    }
+
+    /// The hotkey opens the notch on the display the user is on: the pointer's on X11, the one
+    /// last hovered on Wayland.
+    fn hotkey_pressed(&mut self) {
+        let on = match &self.x11 {
+            Some(x11) => x11
+                .pointer()
+                .and_then(|p| monitor_at(&self.monitors, p))
+                .map(|m| m.id().clone()),
+            None => self.hovered.clone(),
+        };
+        if let Some(display) = hotkey_display(on.as_ref(), &self.monitors) {
+            self.send(&HostEvent::Hotkey { display });
+        }
+    }
+
+    /// A notice's log line, and a desktop notification.
+    fn notice(&self, text: &NoticeText, severity: wire::Severity) {
+        // not localized: stderr, the notice's log line
+        eprintln!("{severity:?} {}", text.body);
+        if let Some(bus) = &self.session {
+            ports::notify(bus, text, severity);
+        }
+    }
+
+    fn read_clipboard(&self, id: u64) {
+        ports::read_clipboard(move |text| {
+            with_app(|app| {
+                app.send(&HostEvent::ClipboardText {
+                    request_id: RequestId(id),
+                    text,
+                });
+            });
+        });
+    }
+
+    fn prompting(&mut self, actions: Vec<PromptAction>) {
+        for action in actions {
+            match action {
+                PromptAction::Show { id, sheet } => {
+                    let answer = move |ticked| {
+                        with_app(|app| app.answered(id, ticked));
+                    };
+                    self.prompt = Some(PromptWindow::open(&sheet, answer));
+                }
+                PromptAction::Close => {
+                    if let Some(prompt) = self.prompt.take() {
+                        prompt.close();
+                    }
+                }
+                PromptAction::Send(event) => self.send(&event),
+            }
+        }
+    }
+
+    fn answered(&mut self, id: u64, ticked: Option<Vec<String>>) {
+        if let Some(prompt) = self.prompt.take() {
+            prompt.close();
+        }
+        let actions = self.prompts.answer(id, ticked);
+        self.prompting(actions);
     }
 
     fn pointer(&mut self, event: impl FnOnce(&mut Panels) -> Vec<MouseAction>) {
@@ -380,15 +759,15 @@ impl App {
 
     /// Steps and draws on the first window's frame clock until every notch has settled.
     fn animate(&mut self) {
-        if self.ticking {
+        let Some(first) = self.islands.first().filter(|_| !self.ticking) else {
             return;
-        }
-        self.ticking = true;
-        self.last = None;
-        self.islands[0].area.add_tick_callback(|_, clock| {
+        };
+        first.area.add_tick_callback(|_, clock| {
             let time = clock.frame_time();
             with_app(|app| app.tick(time)).unwrap_or(glib::ControlFlow::Break)
         });
+        self.ticking = true;
+        self.last = None;
     }
 
     fn tick(&mut self, time: i64) -> glib::ControlFlow {
@@ -406,17 +785,25 @@ impl App {
         }
     }
 
-    /// The X server's events: another window activated (raise ours above it, check full screen)
-    /// or the active one moved or resized (check full screen). Replies read while checking can
-    /// queue more events, so it reads again until none is left.
+    /// The X server's events: the hotkey pressed, another window activated (raise ours above
+    /// it, check full screen) or the active one moved or resized (check full screen). Replies
+    /// read while checking can queue more events, so it reads again until none is left.
     fn x11_events(&mut self) {
         let Some(x11) = self.x11.clone() else {
             return;
         };
-        while iter::from_fn(|| x11.conn.poll_for_event().ok().flatten())
-            .fold(false, |seen, event| seen | x11.relevant(&event))
-        {
-            self.x11_check(&x11);
+        loop {
+            let events: Vec<Event> =
+                iter::from_fn(|| x11.conn.poll_for_event().ok().flatten()).collect();
+            if events.is_empty() {
+                return;
+            }
+            if events.iter().any(|e| x11.pressed(e)) {
+                self.hotkey_pressed();
+            }
+            if events.iter().any(|e| x11.relevant(e)) {
+                self.x11_check(&x11);
+            }
         }
     }
 
@@ -443,6 +830,10 @@ struct X11 {
     pid: Atom,
     window_type: Atom,
     desktop: Atom,
+    /// The hotkey's key code while it is grabbed.
+    grabbed: Cell<Option<u8>>,
+    /// The window that had the keyboard before a panel took it.
+    focused: Cell<Option<u32>>,
 }
 
 impl X11 {
@@ -460,6 +851,8 @@ impl X11 {
                 desktop: atom(b"_NET_WM_WINDOW_TYPE_DESKTOP")?,
                 conn,
                 root,
+                grabbed: Cell::new(None),
+                focused: Cell::new(None),
             })
         })();
         connected
@@ -530,6 +923,108 @@ impl X11 {
         );
     }
 
+    /// Grabs the hotkey on the root window, with and without the lock keys: `Taken` when
+    /// another client holds it (`BadAccess`), so none of it stays grabbed.
+    fn grab(&self, hotkey: &Hotkey) -> Result<(), HotkeyConflict> {
+        let setup = self.conn.setup();
+        let (min, max) = (setup.min_keycode, setup.max_keycode);
+        let map = self
+            .conn
+            .get_keyboard_mapping(min, max - min + 1)
+            .map_err(ReplyError::from)
+            .and_then(|cookie| cookie.reply());
+        let code = keysym(&hotkey.key)
+            .zip(map.ok())
+            .and_then(|(sym, map)| keycode(sym, min, map.keysyms_per_keycode, &map.keysyms))
+            .ok_or(HotkeyConflict::Unavailable)?;
+        self.grabbed.set(Some(code));
+        for mask in x11_grabs(hotkey.modifiers) {
+            let grabbed = self
+                .conn
+                .grab_key(
+                    true,
+                    self.root,
+                    ModMask::from(mask),
+                    code,
+                    GrabMode::ASYNC,
+                    GrabMode::ASYNC,
+                )
+                .map_err(ReplyError::from)
+                .and_then(|cookie| cookie.check());
+            if let Err(e) = grabbed {
+                self.ungrab();
+                return Err(match e {
+                    ReplyError::X11Error(e) if e.error_kind == ErrorKind::Access => {
+                        HotkeyConflict::Taken
+                    }
+                    _ => HotkeyConflict::Unavailable,
+                });
+            }
+        }
+        Ok(())
+    }
+
+    fn ungrab(&self) {
+        if let Some(code) = self.grabbed.take() {
+            let done = self
+                .conn
+                .ungrab_key(code, self.root, ModMask::ANY)
+                .and_then(|_| self.conn.flush());
+            if let Err(e) = done {
+                eprintln!("notcho: the hotkey wasn't released: {e}");
+            }
+        }
+    }
+
+    fn pressed(&self, event: &Event) -> bool {
+        matches!(event, Event::KeyPress(e) if Some(e.detail) == self.grabbed.get())
+    }
+
+    /// Where the pointer is, in the root window's pixels.
+    fn pointer(&self) -> Option<PixelPoint> {
+        let at = self.conn.query_pointer(self.root).ok()?.reply().ok()?;
+        Some(PixelPoint {
+            x: at.root_x.into(),
+            y: at.root_y.into(),
+        })
+    }
+
+    /// Gives `window` the keyboard, keeping the window that had it.
+    fn focus(&self, window: u32) {
+        let had = self
+            .conn
+            .get_input_focus()
+            .ok()
+            .and_then(|cookie| cookie.reply().ok());
+        self.focused
+            .set(had.map(|f| f.focus).filter(|&w| w != NONE && w != window));
+        let done = self
+            .conn
+            .set_input_focus(InputFocus::PARENT, window, CURRENT_TIME)
+            .and_then(|_| self.conn.flush());
+        if let Err(e) = done {
+            eprintln!("notcho: the panel didn't take the keyboard: {e}");
+        }
+    }
+
+    /// Back to the window that had the keyboard, else wherever the pointer is.
+    fn give_focus_back(&self) {
+        let (focus, to) = match self.focused.take() {
+            Some(window) => (InputFocus::PARENT, window),
+            None => (
+                InputFocus::POINTER_ROOT,
+                u32::from(InputFocus::POINTER_ROOT),
+            ),
+        };
+        let done = self
+            .conn
+            .set_input_focus(focus, to, CURRENT_TIME)
+            .and_then(|_| self.conn.flush());
+        if let Err(e) = done {
+            eprintln!("notcho: the keyboard wasn't given back: {e}");
+        }
+    }
+
     fn relevant(&self, event: &Event) -> bool {
         match event {
             Event::PropertyNotify(e) => e.atom == self.active_window,
@@ -581,44 +1076,94 @@ impl X11 {
     }
 }
 
-/// The host ports, until NOT-444 gives them native ones: state frames go to GTK's main context,
-/// logs and notices to stderr, and nothing else is drawn, copied, opened or asked.
+/// The host ports. The core calls them on its own thread, which must not wait: each call goes to
+/// GTK's main context, in the order called, where the app carries it out.
 struct Ports;
 
+fn on_main(call: impl FnOnce(&mut App) + Send + 'static) {
+    glib::MainContext::default().invoke(move || {
+        with_app(call);
+    });
+}
+
 impl Presenter for Ports {
-    /// On the core's thread, which must not wait: handed to the main context.
     fn apply_state(&self, frame: String) {
-        glib::MainContext::default().invoke(move || {
-            with_app(|app| app.state(&frame));
-        });
+        on_main(move |app| app.state(&frame));
     }
+    // shortcut: the trees and images are dropped until the renderer (NOT-445) draws them.
     fn render(&self, _frame: String) {}
     fn image(&self, _plugin: String, _src: String, _width: u32, _height: u32, _rgba: Vec<u8>) {}
     fn forget_images(&self, _plugin: String) {}
 }
 
 impl Clipboard for Ports {
-    fn read_text(&self, _request_id: u64) {}
-    fn write_text(&self, _text: String) {}
+    fn read_text(&self, request_id: u64) {
+        on_main(move |app| app.read_clipboard(request_id));
+    }
+    fn write_text(&self, text: String) {
+        on_main(move |_| ports::write_clipboard(&text));
+    }
 }
 
 impl UrlOpener for Ports {
-    fn open_url(&self, _url: String) {}
+    fn open_url(&self, url: String) {
+        if openable_url(&url).is_some() {
+            on_main(move |_| ports::open_url(&url));
+        } else {
+            // not localized: stderr
+            eprintln!("notcho: a URL that isn't https: or mailto: wasn't opened");
+        }
+    }
 }
 
 impl PermissionPrompter for Ports {
-    fn prompt(&self, _request: PermissionPrompt) {}
-    fn dismiss(&self, _request_id: u64) {}
+    fn prompt(&self, r: PermissionPrompt) {
+        let request = PromptRequest {
+            id: r.id,
+            name: r.name,
+            author: r.author,
+            version: r.version,
+            permissions: r.permissions,
+            replaces: r.replaces.map(|x| Replaces {
+                version: x.version,
+                downgrade: x.downgrade,
+            }),
+            preselected: r.preselected,
+            signer: r.signer.map(|s| Signer {
+                fingerprint: s.fingerprint,
+                marketplace: s.marketplace,
+                newly_signed: s.newly_signed,
+            }),
+        };
+        on_main(move |app| {
+            let actions = app.prompts.ask(request);
+            app.prompting(actions);
+        });
+    }
+    fn dismiss(&self, request_id: u64) {
+        on_main(move |app| {
+            let actions = app.prompts.dismiss(request_id);
+            app.prompting(actions);
+        });
+    }
 }
 
 impl Notifier for Ports {
     fn notify(&self, notice: Notice) {
-        eprintln!("{:?}: {}", notice.severity, notice.message);
+        let severity = match notice.severity {
+            Severity::Info => wire::Severity::Info,
+            Severity::Warning => wire::Severity::Warning,
+            Severity::Error => wire::Severity::Error,
+        };
+        let text = NoticeText::new(severity, notice.plugin.as_deref(), &notice.message);
+        on_main(move |app| app.notice(&text, severity));
     }
 }
 
 impl SettingsObserver for Ports {
-    fn settings_changed(&self, _settings: String) {}
+    fn settings_changed(&self, settings: String) {
+        on_main(move |app| app.settings(&settings));
+    }
 }
 
 impl PluginsObserver for Ports {
