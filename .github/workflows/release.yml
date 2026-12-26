@@ -6,6 +6,8 @@
 # publishes nothing, so it needs no secrets. Secrets used on a tag: MACOS_CERT_P12_BASE64,
 # MACOS_CERT_PASSWORD, APPLE_TEAM_ID, NOTARY_KEY_ID, NOTARY_ISSUER_ID, NOTARY_KEY_P8_BASE64. npm needs no token:
 # it trusts this workflow (trusted publishing, OIDC), set up for each package on npmjs.com (spec §22).
+# The Windows installer is built and checked in every run; on a tag it is signed when the
+# WINDOWS_SIGNING_* secrets exist, and attached when the RELEASE_WINDOWS variable is true.
 name: Release
 
 on:
@@ -165,6 +167,128 @@ jobs:
           bun tooling/gates/src/bin.ts changelog "$VERSION" >"$RUNNER_TEMP/notes.md"
           gh release create "$GITHUB_REF_NAME" "$RUNNER_TEMP/dist/notcho-$VERSION.dmg" --repo "$GITHUB_REPOSITORY" \
             --verify-tag --title "notcho $VERSION" --notes-file "$RUNNER_TEMP/notes.md" "${prerelease[@]}"
+
+  # The Windows app as notcho-<version>-setup.exe (spec §22, ADR 0025): an Inno Setup installer, per user.
+  # On a tag with the Artifact Signing secrets (NOT-439) the app and the installer are Authenticode signed;
+  # otherwise, as in a dry run, they are not. Installing and uninstalling it on the runner checks it.
+  windows-installer:
+    needs: version
+    runs-on: windows-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      # Artifact Signing trusts this workflow's identity (OIDC), so no client secret is stored.
+      id-token: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      SIGN: ${{ github.event_name == 'push' && secrets.WINDOWS_SIGNING_CLIENT_ID != '' }}
+      # The C runtime linked in, so the app needs no Visual C++ Redistributable.
+      RUSTFLAGS: -D warnings -C target-feature=+crt-static
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install Rust (from rust-toolchain.toml)
+        shell: bash
+        run: rustup show active-toolchain || rustup toolchain install
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - run: bun install --frozen-lockfile
+      # The crates at the release version, so the app's core reports it.
+      - run: bun tooling/gates/src/bin.ts stamp-release "$VERSION"
+        shell: bash
+      - name: Build the app
+        shell: bash
+        run: |
+          cargo build --release --locked -p notcho-windows
+          mkdir -p "$RUNNER_TEMP/app"
+          cp target/release/notcho-windows.exe "$RUNNER_TEMP/app/notcho.exe"
+          cp LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES "$RUNNER_TEMP/app/"
+
+      - name: Sign in to Azure
+        if: env.SIGN == 'true'
+        uses: azure/login@dd104cccd42cbd608de2c6d3d0c5822097a29b4e # v3.1.1
+        with:
+          client-id: ${{ secrets.WINDOWS_SIGNING_CLIENT_ID }}
+          tenant-id: ${{ secrets.WINDOWS_SIGNING_TENANT_ID }}
+          allow-no-subscriptions: true
+      - name: Sign the app
+        if: env.SIGN == 'true'
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ secrets.WINDOWS_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.WINDOWS_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.WINDOWS_SIGNING_PROFILE }}
+          files: ${{ runner.temp }}\app\notcho.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      # Pinned by checksum, installed for this user alone.
+      - name: Install Inno Setup
+        shell: pwsh
+        run: |
+          $installer = "$env:RUNNER_TEMP\innosetup.exe"
+          Invoke-WebRequest https://github.com/jrsoftware/issrc/releases/download/is-7_1_1/innosetup-7.1.1-x64.exe -OutFile $installer
+          if ((Get-FileHash $installer -Algorithm SHA256).Hash -ne '8A5A6711C3766A6E5FB74F280BA0E3551E719CE94538D901FDBD1F8F9920B3F0') {
+            throw "innosetup-7.1.1-x64.exe doesn't match its checksum"
+          }
+          $p = Start-Process $installer -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/SP-', '/CURRENTUSER', "/DIR=$env:RUNNER_TEMP\inno" -Wait -PassThru
+          if ($p.ExitCode) { throw "Inno Setup's installer failed ($($p.ExitCode))" }
+      - name: Build the installer
+        shell: pwsh
+        run: |
+          & "$env:RUNNER_TEMP\inno\ISCC.exe" /Q "/DAppVersion=$env:VERSION" "/DSource=$env:RUNNER_TEMP\app" "/O$env:RUNNER_TEMP\dist" hosts\windows\installer.iss
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Sign the installer
+        if: env.SIGN == 'true'
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: ${{ secrets.WINDOWS_SIGNING_ENDPOINT }}
+          signing-account-name: ${{ secrets.WINDOWS_SIGNING_ACCOUNT }}
+          certificate-profile-name: ${{ secrets.WINDOWS_SIGNING_PROFILE }}
+          files: ${{ runner.temp }}\dist\notcho-${{ env.VERSION }}-setup.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      # It installs the app, its Start menu entry and the .notchoplugin association, and uninstalling
+      # removes them but keeps the user's data folder.
+      - name: Install and uninstall it
+        shell: pwsh
+        run: |
+          $setup = "$env:RUNNER_TEMP\dist\notcho-$env:VERSION-setup.exe"
+          $app = "$env:LOCALAPPDATA\Programs\notcho\notcho.exe"
+          $shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\notcho.lnk"
+          $association = 'HKCU:\Software\Classes\notcho.plugin\shell\open\command'
+          $kept = "$env:LOCALAPPDATA\notcho\kept"
+          if ($env:SIGN -eq 'true') {
+            foreach ($file in $setup, "$env:RUNNER_TEMP\app\notcho.exe") {
+              if ((Get-AuthenticodeSignature $file).Status -ne 'Valid') { throw "$file isn't signed" }
+            }
+          }
+          $p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          if ($p.ExitCode) { throw "the installer failed ($($p.ExitCode))" }
+          foreach ($path in $app, $shortcut, $association) {
+            if (-not (Test-Path $path)) { throw "$path wasn't installed" }
+          }
+          if ((Get-ItemProperty $association).'(default)' -ne "`"$app`" `"%1`"") { throw 'the association opens something else' }
+          New-Item -ItemType File -Force $kept | Out-Null
+          $p = Start-Process "$env:LOCALAPPDATA\Programs\notcho\unins000.exe" -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+          if ($p.ExitCode) { throw "the uninstaller failed ($($p.ExitCode))" }
+          # The uninstaller finishes from a copy of itself in the temporary folder.
+          for ($i = 0; $i -lt 60 -and (Test-Path $app); $i++) { Start-Sleep 1 }
+          foreach ($path in $app, $shortcut, $association) {
+            if (Test-Path $path) { throw "$path is still there" }
+          }
+          if (-not (Test-Path $kept)) { throw "uninstalling removed the user's data" }
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notcho-windows
+          path: ${{ runner.temp }}/dist/notcho-${{ env.VERSION }}-setup.exe
+          if-no-files-found: error
 
   # The native notcho for each platform package of @notcho/cli (spec §18), as ci.yml builds it.
   native-binaries:
@@ -360,3 +484,23 @@ jobs:
           if ! npm view "create-notcho-app@$VERSION" version >/dev/null 2>&1; then
             npm publish "$RUNNER_TEMP/npm/create-notcho-app-$VERSION.tgz" --provenance --access public --tag "$tag"
           fi
+
+  # The Windows installer joins the tag's GitHub Release once the Windows host ships (1.1, spec §2): set the
+  # repository variable RELEASE_WINDOWS to true when its QA (NOT-440) passes. A dry run builds and checks it all the same.
+  release-packages:
+    if: github.event_name == 'push' && vars.RELEASE_WINDOWS == 'true'
+    # The DMG's job makes the Release.
+    needs: [macos-app, windows-installer]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notcho-windows
+          path: ${{ runner.temp }}/packages
+      - name: Attach the packages to the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$GITHUB_REF_NAME" "$RUNNER_TEMP"/packages/* --repo "$GITHUB_REPOSITORY" --clobber
