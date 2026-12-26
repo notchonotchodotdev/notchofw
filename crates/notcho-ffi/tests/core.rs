@@ -1932,7 +1932,7 @@ fn a_standalone_app_alone_hosts_its_plugin_held_until_then() {
     host.wait_for("its plugin runs", |c| c.contains("guest ran"));
     let folder = dir
         .path()
-        .join("Library/Application Support/dev.notchonotcho.handoff");
+        .join(HandoffFolder::in_home_on(std::env::consts::OS));
     let record: Json =
         serde_json::from_str(&std::fs::read_to_string(folder.join("host.json")).unwrap()).unwrap();
     assert_eq!(record["bundleId"], "dev.example.Pomodoro");
@@ -2190,7 +2190,7 @@ fn a_development_build_takes_no_part_so_another_app_hosts_beside_it() {
     dev.wait_for("its plugin runs", |c| c.contains("guest ran"));
     let folder = dir
         .path()
-        .join("Library/Application Support/dev.notchonotcho.handoff");
+        .join(HandoffFolder::in_home_on(std::env::consts::OS));
     assert!(!folder.join("host.json").exists(), "it announces nothing");
     // Another app finds no host and takes the lock; the development build quitting changes nothing.
     let (_core, host, _handoff) = host_app(dir.path(), dir.path(), true);
@@ -2271,7 +2271,7 @@ fn a_standalone_app_whose_shared_folder_cannot_be_used_hosts_alone_and_says_why(
 
 #[test]
 fn a_host_that_cannot_write_host_json_leaves_no_stale_record_and_says_so_once() {
-    let folder = |home: &Path| home.join("Library/Application Support/dev.notchonotcho.handoff");
+    let folder = |home: &Path| home.join(HandoffFolder::in_home_on(std::env::consts::OS));
     // The last host's record stays where the new host can't write its own (the temporary file's
     // place is taken), or can't even be removed (a folder with something in it).
     let blocked: [fn(&Path); 2] = [
@@ -2309,7 +2309,7 @@ fn a_host_that_cannot_write_host_json_leaves_no_stale_record_and_says_so_once() 
 
 /// A raw guest connection to the host whose `host.json` is in `home`, past its `hello`.
 fn raw_guest(home: &Path) -> DevSocket {
-    let folder = home.join("Library/Application Support/dev.notchonotcho.handoff");
+    let folder = home.join(HandoffFolder::in_home_on(std::env::consts::OS));
     let record: Json =
         serde_json::from_str(&std::fs::read_to_string(folder.join("host.json")).unwrap()).unwrap();
     let (mut socket, _) =
@@ -2457,7 +2457,7 @@ fn a_host_whose_record_cannot_be_written_hosts_its_own_plugins_and_says_why() {
     let dir = TempDir::new().unwrap();
     let folder = dir
         .path()
-        .join("Library/Application Support/dev.notchonotcho.handoff");
+        .join(HandoffFolder::in_home_on(std::env::consts::OS));
     // `host.json` can't be replaced by a file.
     std::fs::create_dir_all(folder.join("host.json")).unwrap();
     let (core, host) = app_core(&dir.path().join("host"), "1.0.0", false);
