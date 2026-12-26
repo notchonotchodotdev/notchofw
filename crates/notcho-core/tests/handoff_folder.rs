@@ -1,0 +1,99 @@
+//! The handoff folder every notcho app shares (ADR 0030): the election's `host.lock`, which the
+//! kernel drops when its holder exits or crashes, and the host's `host.json`.
+
+use std::sync::{Arc, Barrier};
+use std::thread;
+
+use notcho_core::handoff::HandoffFolder;
+use notcho_protocol::handoff::HostRecord;
+
+fn record(port: u16) -> HostRecord {
+    HostRecord {
+        port,
+        token: "ab".repeat(32),
+        runtime: "1.0.0".into(),
+        abi: 1,
+        bundle_id: "com.example.weather".into(),
+        pid: 42,
+    }
+}
+
+#[test]
+fn of_two_apps_starting_at_once_exactly_one_gets_the_lock() {
+    for _ in 0..50 {
+        let dir = tempfile::tempdir().unwrap();
+        let folder = Arc::new(HandoffFolder::new(dir.path().join("handoff")));
+        let start = Arc::new(Barrier::new(2));
+        let racers: Vec<_> = (0..2)
+            .map(|_| {
+                let (folder, start) = (folder.clone(), start.clone());
+                thread::spawn(move || {
+                    start.wait();
+                    folder.try_lock().unwrap()
+                })
+            })
+            .collect();
+        let locks: Vec<_> = racers
+            .into_iter()
+            .map(|racer| racer.join().unwrap())
+            .collect();
+        assert_eq!(locks.iter().filter(|lock| lock.is_some()).count(), 1);
+    }
+}
+
+#[test]
+fn the_lock_is_free_again_once_its_host_lets_go() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = HandoffFolder::new(dir.path().to_owned());
+    let host = folder.try_lock().unwrap().expect("the first app hosts");
+    assert!(folder.try_lock().unwrap().is_none());
+    drop(host);
+    assert!(folder.try_lock().unwrap().is_some());
+}
+
+#[test]
+fn the_host_record_reads_back_and_is_replaced_whole() {
+    let dir = tempfile::tempdir().unwrap();
+    let folder = HandoffFolder::new(dir.path().join("handoff"));
+    assert_eq!(folder.read_record().unwrap(), None);
+    let lock = folder.try_lock().unwrap().unwrap();
+    folder.write_record(&lock, &record(50123)).unwrap();
+    folder.write_record(&lock, &record(50124)).unwrap();
+    let read = folder.read_record().unwrap().unwrap();
+    assert_eq!(HostRecord::parse(&read).unwrap(), record(50124));
+    let mut names: Vec<_> = std::fs::read_dir(dir.path().join("handoff"))
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+        .collect();
+    names.sort();
+    assert_eq!(
+        names,
+        ["host.json", "host.lock"],
+        "no temporary file is left"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn only_the_user_can_read_the_host_record_and_its_token() {
+    use std::os::unix::fs::PermissionsExt;
+    let dir = tempfile::tempdir().unwrap();
+    let folder = HandoffFolder::new(dir.path().to_owned());
+    let lock = folder.try_lock().unwrap().unwrap();
+    folder.write_record(&lock, &record(50123)).unwrap();
+    let mode = std::fs::metadata(dir.path().join("host.json"))
+        .unwrap()
+        .permissions()
+        .mode();
+    assert_eq!(mode & 0o777, 0o600);
+}
+
+#[test]
+fn a_folder_that_cant_be_made_is_an_error() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("file");
+    std::fs::write(&file, "").unwrap();
+    let folder = HandoffFolder::new(file.join("handoff"));
+    assert!(folder.try_lock().is_err());
+    assert!(folder.read_record().is_err());
+}

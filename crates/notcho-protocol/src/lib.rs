@@ -6,6 +6,7 @@ pub mod component;
 pub mod event;
 pub mod frame;
 pub mod geometry;
+pub mod handoff;
 pub mod manifest;
 pub mod permission;
 pub mod state;

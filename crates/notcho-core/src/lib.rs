@@ -6,6 +6,7 @@ pub mod bundled;
 pub mod clock;
 pub mod driver;
 pub mod geometry;
+pub mod handoff;
 pub mod host;
 pub mod ids;
 mod inbox;

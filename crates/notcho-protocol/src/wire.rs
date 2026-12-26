@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 
 use crate::bridge::Platform;
 use crate::event::{HostEvent, RequestId};
+use crate::handoff::MAX_REGISTER_BYTES;
 use crate::permission::Permission;
 
 /// Protocol versions this build speaks.
@@ -153,6 +154,15 @@ pub enum MessageType {
     PlatformSet,
     /// Simulator → devserver: reload every running plugin with its latest code, or restart it.
     DevReload,
+    /// The hosting handoff between notcho apps (ADR 0030): a guest hands its plugin to the host,
+    /// takes it back, changes its grants or asks the host to yield; the host sends each committed
+    /// storage write back, and its refusals and errors as notices. Payloads in [`crate::handoff`].
+    HandoffRegister,
+    HandoffUnregister,
+    HandoffStorage,
+    HandoffGrants,
+    HandoffYield,
+    HandoffNotice,
     /// `test.<command>`: test harness control.
     Test(String),
     Error,
@@ -187,6 +197,12 @@ impl MessageType {
             "storage.set" => Self::StorageSet,
             "platform.set" => Self::PlatformSet,
             "dev.reload" => Self::DevReload,
+            "handoff.register" => Self::HandoffRegister,
+            "handoff.unregister" => Self::HandoffUnregister,
+            "handoff.storage" => Self::HandoffStorage,
+            "handoff.grants" => Self::HandoffGrants,
+            "handoff.yield" => Self::HandoffYield,
+            "handoff.notice" => Self::HandoffNotice,
             "error" => Self::Error,
             "cancel" => Self::Cancel,
             _ => Self::Test(name.strip_prefix("test.")?.into()),
@@ -220,6 +236,12 @@ impl MessageType {
             Self::StorageSet => "storage.set".into(),
             Self::PlatformSet => "platform.set".into(),
             Self::DevReload => "dev.reload".into(),
+            Self::HandoffRegister => "handoff.register".into(),
+            Self::HandoffUnregister => "handoff.unregister".into(),
+            Self::HandoffStorage => "handoff.storage".into(),
+            Self::HandoffGrants => "handoff.grants".into(),
+            Self::HandoffYield => "handoff.yield".into(),
+            Self::HandoffNotice => "handoff.notice".into(),
             Self::Test(command) => format!("test.{command}"),
             Self::Error => "error".into(),
             Self::Cancel => "cancel".into(),
@@ -295,23 +317,23 @@ impl Envelope {
     }
 }
 
-/// The most bytes `text` may be: [`MAX_DEV_LOAD_BYTES`] for a `dev.load`, else
-/// [`MAX_MESSAGE_BYTES`]. Only a message over the latter has its `type` read, skipping its other
-/// values.
+/// The most bytes `text` may be: [`MAX_DEV_LOAD_BYTES`] for a `dev.load`,
+/// [`MAX_REGISTER_BYTES`] for a `handoff.register`, else [`MAX_MESSAGE_BYTES`]. Only a message
+/// over the latter has its `type` read, skipping its other values.
 fn limit(text: &str) -> usize {
     #[derive(Deserialize)]
     struct Kind {
         #[serde(rename = "type")]
         kind: Option<String>,
     }
-    let dev_load = || {
-        let kind = serde_json::from_str::<Kind>(text).ok().and_then(|k| k.kind);
-        kind.as_deref() == Some("dev.load")
-    };
-    if text.len() > MAX_MESSAGE_BYTES && dev_load() {
-        MAX_DEV_LOAD_BYTES
-    } else {
-        MAX_MESSAGE_BYTES
+    if text.len() <= MAX_MESSAGE_BYTES {
+        return MAX_MESSAGE_BYTES;
+    }
+    let kind = serde_json::from_str::<Kind>(text).ok().and_then(|k| k.kind);
+    match kind.as_deref() {
+        Some("dev.load") => MAX_DEV_LOAD_BYTES,
+        Some("handoff.register") => MAX_REGISTER_BYTES,
+        _ => MAX_MESSAGE_BYTES,
     }
 }
 

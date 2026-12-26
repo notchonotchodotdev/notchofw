@@ -1,0 +1,481 @@
+//! The hosting handoff's decisions (ADR 0030, spec §15.8): who hosts, whether a guest's plugin is
+//! hosted, its storage written back to its app and its grants.
+
+use std::io::{Cursor, Write};
+use std::sync::{Arc, Mutex};
+
+use notcho_core::handoff::{
+    Admission, App, GuestStore, Guests, PackageTrust, Signature, Step, UnsignedPackages, admit,
+    can_share, elect, granted, outranks, token,
+};
+use notcho_core::kv::{Entries, KvStore};
+use notcho_core::l10n;
+use notcho_protocol::handoff::{HostRecord, NOTCHO_APP, Runtime};
+use notcho_protocol::manifest::Manifest;
+use notcho_protocol::permission::Permission;
+use serde_json::{Value, json};
+use zip::ZipWriter;
+use zip::write::SimpleFileOptions;
+
+const TOKEN: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+fn app(version: &str) -> App {
+    App::new(Runtime::new(version, 1).unwrap(), "com.example.app")
+}
+
+fn notcho_app(version: &str) -> App {
+    App::new(Runtime::new(version, 1).unwrap(), NOTCHO_APP)
+}
+
+fn manifest(engines: &str, abi: u32) -> Value {
+    json!({
+        "schemaVersion": 1,
+        "id": "com.example.weather",
+        "name": "Weather",
+        "version": "1.0.0",
+        "category": "widget",
+        "presentation": "on-demand",
+        "engines": { "notcho": engines },
+        "permissions": ["storage", "notch.alert"],
+        "build": { "sdk": "1.0.0", "abi": abi }
+    })
+}
+
+fn package(manifest: &Value) -> Vec<u8> {
+    let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, data) in [
+        ("notcho.json", manifest.to_string()),
+        ("index.js", "export default {};".into()),
+    ] {
+        writer
+            .start_file(name, SimpleFileOptions::default())
+            .unwrap();
+        writer.write_all(data.as_bytes()).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+fn parsed(manifest: &Value) -> Manifest {
+    Manifest::parse(&manifest.to_string()).unwrap().0
+}
+
+fn record(runtime: &str, bundle_id: &str) -> String {
+    json!({ "port": 50123, "token": TOKEN, "runtime": runtime, "abi": 1, "bundleId": bundle_id, "pid": 7 }).to_string()
+}
+
+fn english(message: &l10n::Message) -> String {
+    l10n::english(message)
+}
+
+// ---- who hosts ----------------------------------------------------------------------------------
+
+#[test]
+fn a_newer_runtime_outranks_a_standalone_host() {
+    assert!(outranks(&app("1.2.0"), &app("1.1.0"), true));
+    assert!(!outranks(&app("1.1.0"), &app("1.2.0"), true));
+}
+
+#[test]
+fn on_a_tie_the_app_that_started_first_keeps_hosting() {
+    assert!(!outranks(&app("1.1.0"), &app("1.1.0"), true));
+}
+
+#[test]
+fn notcho_app_hosts_before_a_standalone_app_of_its_runtime_or_older() {
+    assert!(outranks(&notcho_app("1.1.0"), &app("1.1.0"), true));
+    assert!(outranks(&notcho_app("1.2.0"), &app("1.1.0"), true));
+    assert!(
+        !outranks(&notcho_app("1.0.0"), &app("1.1.0"), true),
+        "it would hide the newer app's plugin"
+    );
+}
+
+#[test]
+fn notcho_app_yields_only_to_a_guest_whose_plugin_it_cant_run() {
+    assert!(!outranks(&app("1.3.0"), &notcho_app("1.1.0"), true));
+    assert!(outranks(&app("1.3.0"), &notcho_app("1.1.0"), false));
+    assert!(
+        !outranks(&app("1.0.0"), &notcho_app("1.1.0"), false),
+        "an older guest can't run it either"
+    );
+}
+
+#[test]
+fn different_major_versions_cant_share_and_never_yield() {
+    assert!(!can_share(&app("2.0.0"), &app("1.9.0")));
+    assert!(can_share(&app("1.0.0"), &notcho_app("1.9.0")));
+    assert!(!outranks(&app("2.0.0"), &app("1.9.0"), false));
+    assert!(!outranks(&notcho_app("2.0.0"), &app("1.9.0"), true));
+}
+
+// ---- election -----------------------------------------------------------------------------------
+
+#[test]
+fn the_app_that_holds_the_lock_hosts() {
+    assert_eq!(elect(&app("1.0.0"), true, None), Step::Host);
+    assert_eq!(
+        elect(
+            &app("1.0.0"),
+            true,
+            Some(&record("1.0.0", "com.example.other"))
+        ),
+        Step::Host
+    );
+}
+
+#[test]
+fn an_app_without_the_lock_registers_with_the_host_it_names() {
+    let json = record("1.1.0", "com.example.other");
+    assert_eq!(
+        elect(&app("1.0.0"), false, Some(&json)),
+        Step::Register(HostRecord::parse(&json).unwrap())
+    );
+}
+
+#[test]
+fn a_host_still_starting_or_a_bad_record_means_trying_again() {
+    assert_eq!(elect(&app("1.0.0"), false, None), Step::Wait);
+    assert_eq!(elect(&app("1.0.0"), false, Some("{")), Step::Wait);
+}
+
+#[test]
+fn a_host_of_another_major_version_cant_share_and_the_guest_says_so() {
+    let Step::CantShare(message) = elect(
+        &app("2.0.0"),
+        false,
+        Some(&record("1.4.0", "com.example.other")),
+    ) else {
+        panic!("expected a refusal")
+    };
+    assert_eq!(
+        english(&message),
+        "this app needs notcho 2 to share the notch; the running one is notcho 1.4.0"
+    );
+}
+
+#[test]
+fn a_token_is_32_bytes_in_lowercase_hex() {
+    let bytes: [u8; 32] = std::array::from_fn(|i| (i * 8) as u8);
+    let made = token(bytes);
+    assert_eq!(made.len(), 64);
+    assert!(made.starts_with("0008101820"));
+    assert!(notcho_protocol::handoff::is_token(&made));
+}
+
+// ---- admission ----------------------------------------------------------------------------------
+
+struct Signed;
+
+impl PackageTrust for Signed {
+    fn verify(&self, _: &[u8]) -> Result<Signature, String> {
+        Ok(Signature::Signed {
+            developer: "ab12".into(),
+        })
+    }
+}
+
+struct Tampered;
+
+impl PackageTrust for Tampered {
+    fn verify(&self, _: &[u8]) -> Result<Signature, String> {
+        Err("index.js doesn't match its hash".into())
+    }
+}
+
+fn free(_: &str) -> Option<String> {
+    None
+}
+
+fn admitted(admission: Admission) -> Manifest {
+    match admission {
+        Admission::Host(manifest) => *manifest,
+        other => panic!("expected the plugin hosted, got {other:?}"),
+    }
+}
+
+fn refused(admission: Admission) -> String {
+    match admission {
+        Admission::Refuse(message) => english(&message),
+        other => panic!("expected a refusal, got {other:?}"),
+    }
+}
+
+#[test]
+fn a_signed_guest_plugin_the_host_can_run_is_hosted() {
+    let package = package(&manifest("^1.0.0", 1));
+    let manifest = admitted(admit(
+        &app("1.1.0"),
+        &app("1.0.0"),
+        &package,
+        &Signed,
+        false,
+        &free,
+    ));
+    assert_eq!(manifest.id(), "com.example.weather");
+}
+
+#[test]
+fn an_unsigned_guest_plugin_is_hosted_only_in_developer_mode() {
+    let package = package(&manifest("^1.0.0", 1));
+    let (host, guest) = (app("1.1.0"), app("1.0.0"));
+    assert_eq!(
+        refused(admit(
+            &host,
+            &guest,
+            &package,
+            &UnsignedPackages,
+            false,
+            &free
+        )),
+        "com.example.app's plugin isn't signed; notcho hosts unsigned plugins only in Developer Mode"
+    );
+    admitted(admit(
+        &host,
+        &guest,
+        &package,
+        &UnsignedPackages,
+        true,
+        &free,
+    ));
+}
+
+#[test]
+fn a_package_whose_signature_fails_is_refused_even_in_developer_mode() {
+    let package = package(&manifest("^1.0.0", 1));
+    assert_eq!(
+        refused(admit(
+            &app("1.1.0"),
+            &app("1.0.0"),
+            &package,
+            &Tampered,
+            true,
+            &free
+        )),
+        "com.example.app's plugin wasn't hosted: its signature doesn't verify: index.js doesn't match its hash"
+    );
+}
+
+#[test]
+fn a_package_that_isnt_valid_is_refused_as_an_install() {
+    let refusal = refused(admit(
+        &app("1.1.0"),
+        &app("1.0.0"),
+        b"not a zip",
+        &Signed,
+        false,
+        &free,
+    ));
+    assert!(
+        refusal.starts_with("com.example.app's plugin wasn't hosted: "),
+        "{refusal}"
+    );
+    let mut bad = manifest("^1.0.0", 1);
+    bad["category"] = json!("nonsense");
+    let refusal = refused(admit(
+        &app("1.1.0"),
+        &app("1.0.0"),
+        &package(&bad),
+        &Signed,
+        false,
+        &free,
+    ));
+    assert!(refusal.contains("nonsense"), "{refusal}");
+}
+
+#[test]
+fn a_plugin_id_the_host_already_runs_from_elsewhere_is_refused_naming_it() {
+    let package = package(&manifest("^1.0.0", 1));
+    let installed = |id: &str| (id == "com.example.weather").then(|| "notcho".to_owned());
+    assert_eq!(
+        refused(admit(
+            &app("1.1.0"),
+            &app("1.0.0"),
+            &package,
+            &Signed,
+            false,
+            &installed
+        )),
+        "com.example.weather already runs here from notcho, so com.example.app's copy isn't shown"
+    );
+}
+
+#[test]
+fn a_guest_that_outranks_a_standalone_host_makes_it_yield() {
+    let package = package(&manifest("^1.0.0", 1));
+    assert!(matches!(
+        admit(
+            &app("1.0.0"),
+            &app("1.2.0"),
+            &package,
+            &Signed,
+            false,
+            &free
+        ),
+        Admission::Yield
+    ));
+}
+
+#[test]
+fn notcho_app_yields_to_a_newer_guest_whose_plugin_it_cant_run() {
+    let needs_newer = package(&manifest("^1.2.0", 1));
+    assert!(matches!(
+        admit(
+            &notcho_app("1.0.0"),
+            &app("1.2.0"),
+            &needs_newer,
+            &Signed,
+            false,
+            &free
+        ),
+        Admission::Yield
+    ));
+    let runs = package(&manifest("^1.0.0", 1));
+    admitted(admit(
+        &notcho_app("1.0.0"),
+        &app("1.2.0"),
+        &runs,
+        &Signed,
+        false,
+        &free,
+    ));
+}
+
+#[test]
+fn a_host_never_yields_to_a_package_it_doesnt_trust() {
+    let package = package(&manifest("^1.0.0", 1));
+    assert!(matches!(
+        admit(
+            &app("1.0.0"),
+            &app("1.2.0"),
+            &package,
+            &UnsignedPackages,
+            false,
+            &free
+        ),
+        Admission::Refuse(_)
+    ));
+}
+
+#[test]
+fn a_plugin_the_host_cant_run_from_a_guest_that_doesnt_outrank_it_is_refused_with_why() {
+    let needs_newer = package(&manifest("^1.5.0", 1));
+    assert_eq!(
+        refused(admit(
+            &notcho_app("1.1.0"),
+            &app("1.1.0"),
+            &needs_newer,
+            &Signed,
+            false,
+            &free
+        )),
+        "com.example.app's plugin wasn't hosted: com.example.weather needs notcho ^1.5.0; this is notcho 1.1.0"
+    );
+    let other_abi = package(&manifest("^1.0.0", 2));
+    let refusal = refused(admit(
+        &app("1.1.0"),
+        &app("1.1.0"),
+        &other_abi,
+        &Signed,
+        false,
+        &free,
+    ));
+    assert!(refusal.contains("bridge ABI 2"), "{refusal}");
+}
+
+#[test]
+fn a_guest_of_another_major_version_is_refused() {
+    let package = package(&manifest(">=1.0.0", 1));
+    assert_eq!(
+        refused(admit(
+            &app("1.1.0"),
+            &app("2.0.0"),
+            &package,
+            &Signed,
+            false,
+            &free
+        )),
+        "com.example.app needs notcho 2 to share the notch; the running one is notcho 1.1.0"
+    );
+}
+
+// ---- the host's guests --------------------------------------------------------------------------
+
+#[test]
+fn guests_are_known_by_their_connection_and_app() {
+    let mut guests = Guests::default();
+    guests.add(1, "com.example.weather", "Weather");
+    guests.add(2, "com.example.timer", "Timer");
+    assert_eq!(guests.source(1, "com.example.timer"), Some("Timer".into()));
+    assert_eq!(
+        guests.source(2, "com.example.timer"),
+        None,
+        "its own connection may register it again"
+    );
+    assert_eq!(guests.source(1, "com.example.other"), None);
+    assert_eq!(guests.connection("com.example.weather"), Some(1));
+    assert_eq!(guests.connection("com.example.other"), None);
+}
+
+#[test]
+fn only_the_guest_that_registered_a_plugin_can_unregister_it() {
+    let mut guests = Guests::default();
+    guests.add(1, "com.example.weather", "Weather");
+    assert!(!guests.remove(2, "com.example.weather"));
+    assert!(guests.remove(1, "com.example.weather"));
+    assert!(!guests.remove(1, "com.example.weather"));
+}
+
+#[test]
+fn a_guest_that_disconnects_takes_its_plugins_with_it() {
+    let mut guests = Guests::default();
+    guests.add(1, "com.example.weather", "Weather");
+    guests.add(1, "com.example.radar", "Weather");
+    guests.add(2, "com.example.timer", "Timer");
+    assert_eq!(
+        guests.disconnected(1),
+        ["com.example.radar", "com.example.weather"]
+    );
+    assert_eq!(guests.disconnected(1), Vec::<String>::new());
+    assert_eq!(guests.plugins(), ["com.example.timer"]);
+}
+
+// ---- storage and grants -------------------------------------------------------------------------
+
+#[test]
+fn a_guest_plugins_storage_starts_from_what_the_guest_sent() {
+    let sent = Entries::from([("count".to_owned(), json!(3))]);
+    let store = GuestStore::new(sent.clone(), Box::new(|_| {}));
+    assert_eq!(store.load().unwrap(), sent);
+}
+
+#[test]
+fn every_committed_write_goes_back_to_the_guest() {
+    let written = Arc::new(Mutex::new(Vec::new()));
+    let sink = written.clone();
+    let store = GuestStore::new(
+        Entries::new(),
+        Box::new(move |entries| sink.lock().unwrap().push(entries.clone())),
+    );
+    let first = Entries::from([("a".to_owned(), json!(1))]);
+    store.flush(&first).unwrap();
+    let second = Entries::from([("a".to_owned(), json!(2)), ("b".to_owned(), json!(true))]);
+    store.flush(&second).unwrap();
+    assert_eq!(*written.lock().unwrap(), [first, second.clone()]);
+    assert_eq!(store.load().unwrap(), second);
+}
+
+#[test]
+fn grants_from_a_guest_are_held_to_what_its_plugin_declares() {
+    let declared = parsed(&manifest("^1.0.0", 1));
+    let sent = [
+        Permission::Network,
+        Permission::NotchAlert,
+        Permission::Storage,
+        Permission::Storage,
+    ];
+    assert_eq!(
+        granted(&declared, &sent),
+        [Permission::Storage, Permission::NotchAlert]
+    );
+    assert_eq!(granted(&declared, &[]), []);
+}

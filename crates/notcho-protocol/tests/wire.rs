@@ -1,6 +1,7 @@
 //! The wire protocol over WebSocket or stdio (spec §14.2): envelopes, `hello` negotiation and
 //! request ids.
 
+use notcho_protocol::handoff::MAX_REGISTER_BYTES;
 use notcho_protocol::wire::{
     Envelope, Incoming, MAX_DEV_LOAD_BYTES, MAX_MESSAGE_BYTES, MessageType, WireError, negotiate,
     request_id, unserved,
@@ -91,6 +92,12 @@ fn every_known_type_parses() {
         ("storage.set", MessageType::StorageSet),
         ("platform.set", MessageType::PlatformSet),
         ("dev.reload", MessageType::DevReload),
+        ("handoff.register", MessageType::HandoffRegister),
+        ("handoff.unregister", MessageType::HandoffUnregister),
+        ("handoff.storage", MessageType::HandoffStorage),
+        ("handoff.grants", MessageType::HandoffGrants),
+        ("handoff.yield", MessageType::HandoffYield),
+        ("handoff.notice", MessageType::HandoffNotice),
     ];
     for (name, kind) in cases {
         let e = message(json!({ "v": 1, "type": name, "payload": null }));
@@ -203,7 +210,12 @@ fn a_message_over_4_mb_is_rejected_without_closing() {
 
 /// A `dev.load` of `len` bytes.
 fn dev_load_of(len: usize) -> String {
-    let base = json!({ "v": 1, "id": "1", "type": "dev.load", "payload": { "bundle": "" } });
+    message_of("dev.load", len)
+}
+
+/// A message of type `kind` and `len` bytes.
+fn message_of(kind: &str, len: usize) -> String {
+    let base = json!({ "v": 1, "id": "1", "type": kind, "payload": { "bundle": "" } });
     let base = base.to_string();
     let bundle = "x".repeat(len - base.len());
     base.replace(r#""bundle":"""#, &format!(r#""bundle":"{bundle}""#))
@@ -319,4 +331,23 @@ fn a_number_parses_to_the_nearest_float_so_it_survives_a_round_trip() {
         let value: serde_json::Value = serde_json::from_str(text).expect("JSON");
         assert_eq!(value.to_string().parse::<f64>().ok(), Some(exact), "{text}");
     }
+}
+
+#[test]
+fn a_handoff_register_may_carry_a_package_up_to_its_own_cap() {
+    // 20 MB of package (§12.1) and an icon in base64, with room for storage and the JSON.
+    assert_eq!(MAX_REGISTER_BYTES, 40 * 1024 * 1024);
+    let of = |len| message_of("handoff.register", len);
+    let exact = of(MAX_REGISTER_BYTES);
+    assert!(
+        matches!(parse(&exact), Ok(Incoming::Message(e)) if e.kind == MessageType::HandoffRegister)
+    );
+    let over = of(MAX_REGISTER_BYTES + 1);
+    assert_eq!(
+        parse(&over).unwrap_err(),
+        WireError::TooLarge {
+            bytes: over.len(),
+            limit: MAX_REGISTER_BYTES
+        }
+    );
 }

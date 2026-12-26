@@ -1,0 +1,368 @@
+//! The hosting handoff's decisions (ADR 0030, spec §15.8): who hosts the user's notch among the
+//! notcho apps running, whether the host runs a guest's plugin, the guests it runs, and a guest
+//! plugin's storage, kept in memory and written back to its app. [`HandoffFolder`] is the shared
+//! folder's `host.lock` and `host.json`; the loopback channel is the adapters'; the package's
+//! signature is checked through [`PackageTrust`].
+
+use std::collections::BTreeMap;
+use std::fmt::Write as _;
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{self, ErrorKind, Write as _};
+use std::path::PathBuf;
+use std::sync::{Mutex, PoisonError};
+
+use notcho_protocol::handoff::{HostRecord, NOTCHO_APP, Runtime};
+use notcho_protocol::manifest::Manifest;
+use notcho_protocol::permission::Permission;
+
+use crate::installer::{check_abi, parse_for_host};
+use crate::kv::{Entries, KvError, KvStore};
+use crate::l10n::Message;
+use crate::package::read_package_file;
+
+/// A notcho app taking part in the handoff: its runtime and its bundle id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct App {
+    pub runtime: Runtime,
+    pub bundle_id: String,
+}
+
+impl App {
+    #[must_use]
+    pub fn new(runtime: Runtime, bundle_id: &str) -> Self {
+        let bundle_id = bundle_id.to_owned();
+        Self { runtime, bundle_id }
+    }
+
+    fn is_notcho_app(&self) -> bool {
+        self.bundle_id == NOTCHO_APP
+    }
+}
+
+/// Whether two apps can share the notch: runtimes of the same major version (§21).
+#[must_use]
+pub fn can_share(a: &App, b: &App) -> bool {
+    a.runtime.version.major() == b.runtime.version.major()
+}
+
+/// Whether `newcomer` should host in place of `host` (ADR 0030, "Who hosts"), `host_runs_plugin`
+/// saying whether `host` can run the newcomer's plugin. A newer runtime whose plugin the host can't
+/// run always outranks it; otherwise notcho.app keeps hosting, takes over from a standalone app
+/// whose runtime isn't newer than its own, and a newer runtime outranks a standalone host. On a tie
+/// the app that started first, the host, keeps hosting.
+#[must_use]
+pub fn outranks(newcomer: &App, host: &App, host_runs_plugin: bool) -> bool {
+    if !can_share(newcomer, host) {
+        return false;
+    }
+    let (new, old) = (&newcomer.runtime.version, &host.runtime.version);
+    if new > old && !host_runs_plugin {
+        return true;
+    }
+    if host.is_notcho_app() {
+        return false;
+    }
+    if newcomer.is_notcho_app() {
+        return new >= old;
+    }
+    new > old
+}
+
+/// What an app does after trying for `host.lock`.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Step {
+    /// It holds the lock: it hosts, and writes `host.json`.
+    Host,
+    /// It registers its plugin with the host `host.json` names.
+    Register(HostRecord),
+    /// No host to register with yet (it is still starting, or its record is bad): try again.
+    Wait,
+    /// The host's major version differs: the app shows this notice and its plugin isn't shown.
+    CantShare(Message),
+}
+
+/// The election (ADR 0030): the app that holds the lock hosts; another registers with the host
+/// `host_json` names, unless their major versions differ.
+#[must_use]
+pub fn elect(me: &App, locked: bool, host_json: Option<&str>) -> Step {
+    if locked {
+        return Step::Host;
+    }
+    let Some(record) = host_json.and_then(|json| HostRecord::parse(json).ok()) else {
+        return Step::Wait;
+    };
+    let runtime = record
+        .runtime()
+        .expect("HostRecord::parse checks the runtime");
+    if runtime.version.major() != me.runtime.version.major() {
+        return Step::CantShare(
+            Message::new("handoff-cant-share")
+                .arg("major", me.runtime.version.major())
+                .arg("host", runtime.version.to_string()),
+        );
+    }
+    Step::Register(record)
+}
+
+/// A new channel token, `bytes` from the OS's random source, in lowercase hex.
+#[must_use]
+pub fn token(bytes: [u8; 32]) -> String {
+    bytes
+        .iter()
+        .fold(String::with_capacity(64), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
+}
+
+/// Who signed a package (§13.6).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Signature {
+    /// By the developer key with this fingerprint.
+    Signed {
+        developer: String,
+    },
+    Unsigned,
+}
+
+/// The `PackageTrust` port: checks a package's developer signature (§13.6). The real one comes
+/// with signature checking (NOT-473); until then [`UnsignedPackages`] stands in.
+pub trait PackageTrust: Send + Sync {
+    /// Who signed `package`; an error says why its signature doesn't verify.
+    fn verify(&self, package: &[u8]) -> Result<Signature, String>;
+}
+
+/// Every package unsigned: the hosts take guests only in Developer Mode until NOT-473.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct UnsignedPackages;
+
+impl PackageTrust for UnsignedPackages {
+    fn verify(&self, _: &[u8]) -> Result<Signature, String> {
+        Ok(Signature::Unsigned)
+    }
+}
+
+/// The host's answer to a guest's `handoff.register`.
+#[derive(Debug, Clone)]
+pub enum Admission {
+    /// It runs the plugin, whose manifest this is.
+    Host(Box<Manifest>),
+    /// The guest outranks it: it steps down (`handoff.yield`) for the guest to host.
+    Yield,
+    /// Told to the guest (`handoff.notice`), which shows its plugin nowhere.
+    Refuse(Message),
+}
+
+/// Checks a guest's plugin as an install (§12.3) for `host`, this build: its signature (an unsigned
+/// one only in `developer_mode`), its package and manifest, `engines.notcho` and `build.abi`. A
+/// guest that outranks the host makes it yield; one whose plugin it can't run otherwise is refused
+/// with why, as is a plugin id `taken` names a source of (the app or `notcho` it runs from).
+pub fn admit(
+    host: &App,
+    guest: &App,
+    package: &[u8],
+    trust: &dyn PackageTrust,
+    developer_mode: bool,
+    taken: &dyn Fn(&str) -> Option<String>,
+) -> Admission {
+    let app = guest.bundle_id.as_str();
+    if !can_share(guest, host) {
+        let major = guest.runtime.version.major();
+        let running = host.runtime.version.to_string();
+        let message = Message::new("handoff-major").arg("app", app);
+        return Admission::Refuse(message.arg("major", major).arg("host", running));
+    }
+    let refuse = |reason: Message| {
+        Admission::Refuse(
+            Message::new("handoff-refused")
+                .arg("app", app)
+                .arg("reason", reason),
+        )
+    };
+    match trust.verify(package) {
+        Err(error) => return refuse(Message::new("handoff-signature").arg("error", error)),
+        Ok(Signature::Unsigned) if !developer_mode => {
+            return Admission::Refuse(Message::new("handoff-unsigned").arg("app", app));
+        }
+        Ok(_) => {}
+    }
+    let read = match read_package_file(&mut &*package) {
+        Ok(read) => read,
+        Err(e) => return refuse(e.message()),
+    };
+    let checked = parse_for_host(&read.manifest, &host.runtime.version.to_string())
+        .and_then(|(manifest, _)| check_abi(&manifest).map(|()| manifest));
+    if outranks(guest, host, checked.is_ok()) {
+        return Admission::Yield;
+    }
+    let manifest = match checked {
+        Ok(manifest) => manifest,
+        Err(e) => return refuse(e.message()),
+    };
+    if let Some(source) = taken(manifest.id()) {
+        let plugin = manifest.id().to_owned();
+        let message = Message::new("handoff-taken").arg("plugin", plugin);
+        return Admission::Refuse(message.arg("source", source).arg("app", app));
+    }
+    Admission::Host(Box::new(manifest))
+}
+
+/// The guest apps' plugins a host runs, by plugin id: the connection that registered each and
+/// its app's name.
+#[derive(Debug, Default)]
+pub struct Guests {
+    plugins: BTreeMap<String, (u64, String)>,
+}
+
+impl Guests {
+    /// `connection` registered `plugin` from the app called `app`.
+    pub fn add(&mut self, connection: u64, plugin: &str, app: &str) {
+        self.plugins
+            .insert(plugin.to_owned(), (connection, app.to_owned()));
+    }
+
+    /// The app another connection runs `plugin` from, which refuses `connection`'s copy.
+    #[must_use]
+    pub fn source(&self, connection: u64, plugin: &str) -> Option<String> {
+        let (owner, app) = self.plugins.get(plugin)?;
+        (*owner != connection).then(|| app.clone())
+    }
+
+    /// The connection `plugin` came from.
+    #[must_use]
+    pub fn connection(&self, plugin: &str) -> Option<u64> {
+        self.plugins.get(plugin).map(|(connection, _)| *connection)
+    }
+
+    /// `connection` unregistered `plugin`: whether it was that connection's.
+    pub fn remove(&mut self, connection: u64, plugin: &str) -> bool {
+        let owned = self.connection(plugin) == Some(connection);
+        if owned {
+            self.plugins.remove(plugin);
+        }
+        owned
+    }
+
+    /// `connection` closed: the plugins it registered, which go.
+    pub fn disconnected(&mut self, connection: u64) -> Vec<String> {
+        let gone: Vec<String> = self
+            .plugins
+            .iter()
+            .filter(|(_, (owner, _))| *owner == connection)
+            .map(|(plugin, _)| plugin.clone())
+            .collect();
+        for plugin in &gone {
+            self.plugins.remove(plugin);
+        }
+        gone
+    }
+
+    /// Every guest plugin, by id.
+    #[must_use]
+    pub fn plugins(&self) -> Vec<String> {
+        self.plugins.keys().cloned().collect()
+    }
+}
+
+/// A guest plugin's storage on the host (ADR 0030, "Storage"): the entries its app sent, kept in
+/// memory; each committed write is handed to `sink`, which sends it back (`handoff.storage`) for
+/// the guest to write to its own container.
+pub struct GuestStore {
+    entries: Mutex<Entries>,
+    sink: Box<dyn Fn(&Entries) + Send + Sync>,
+}
+
+impl GuestStore {
+    #[must_use]
+    pub fn new(entries: Entries, sink: Box<dyn Fn(&Entries) + Send + Sync>) -> Self {
+        Self {
+            entries: Mutex::new(entries),
+            sink,
+        }
+    }
+}
+
+impl KvStore for GuestStore {
+    fn load(&self) -> Result<Entries, KvError> {
+        Ok(self
+            .entries
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone())
+    }
+
+    fn flush(&self, entries: &Entries) -> Result<(), KvError> {
+        entries.clone_into(&mut self.entries.lock().unwrap_or_else(PoisonError::into_inner));
+        (self.sink)(entries);
+        Ok(())
+    }
+}
+
+/// What the host grants a guest's plugin of the grants its app `sent`: only what its manifest
+/// declares, in the manifest's order.
+#[must_use]
+pub fn granted(manifest: &Manifest, sent: &[Permission]) -> Vec<Permission> {
+    let declared = manifest.permissions().iter().copied();
+    declared
+        .filter(|permission| sent.contains(permission))
+        .collect()
+}
+
+/// The folder every notcho app shares for the handoff (ADR 0030): `host.lock`, which the host holds
+/// with an exclusive `flock` the kernel drops when it exits or crashes, and `host.json`.
+#[derive(Debug, Clone)]
+pub struct HandoffFolder {
+    dir: PathBuf,
+}
+
+/// `host.lock`, held while this app hosts; dropping it lets the others elect a host.
+#[derive(Debug)]
+pub struct HostLock(#[allow(dead_code, reason = "held for its lock")] File);
+
+impl HandoffFolder {
+    #[must_use]
+    pub fn new(dir: PathBuf) -> Self {
+        Self { dir }
+    }
+
+    /// Tries for `host.lock` without waiting, making the folder when it is missing: `None` while
+    /// another app holds it.
+    pub fn try_lock(&self) -> io::Result<Option<HostLock>> {
+        fs::create_dir_all(&self.dir)?;
+        let file = OpenOptions::new()
+            .create(true)
+            .truncate(false)
+            .write(true)
+            .open(self.dir.join("host.lock"))?;
+        match file.try_lock() {
+            Err(TryLockError::WouldBlock) => Ok(None),
+            locked => locked
+                .map(|()| Some(HostLock(file)))
+                .map_err(io::Error::from),
+        }
+    }
+
+    /// Replaces `host.json` whole with `record`, readable by the user alone; only the lock's
+    /// holder writes it.
+    pub fn write_record(&self, _: &HostLock, record: &HostRecord) -> io::Result<()> {
+        let json = serde_json::to_vec(record).expect("a record serialises");
+        let temp = self.dir.join("host.json.tmp");
+        let mut options = OpenOptions::new();
+        options.create(true).truncate(true).write(true);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let mut file = options.open(&temp)?;
+        file.write_all(&json)?;
+        file.sync_all()?;
+        fs::rename(temp, self.dir.join("host.json"))
+    }
+
+    /// `host.json`'s text; `None` before a host wrote one.
+    pub fn read_record(&self) -> io::Result<Option<String>> {
+        match fs::read_to_string(self.dir.join("host.json")) {
+            Ok(json) => Ok(Some(json)),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e),
+        }
+    }
+}

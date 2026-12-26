@@ -96,3 +96,12 @@ package-duplicate = { $name } is in the package twice
 package-unexpected-file = { $name } is not allowed: a package holds notcho.json, index.js, index.js.map and assets/ images (PNG, JPEG, GIF, WebP)
 package-missing = the package has no { $name }
 package-not-utf8 = { $name } is not UTF-8 text
+
+## The hosting handoff between notcho apps (ADR 0030).
+
+handoff-cant-share = this app needs notcho { $major } to share the notch; the running one is notcho { $host }
+handoff-major = { $app } needs notcho { $major } to share the notch; the running one is notcho { $host }
+handoff-unsigned = { $app }'s plugin isn't signed; notcho hosts unsigned plugins only in Developer Mode
+handoff-refused = { $app }'s plugin wasn't hosted: { $reason }
+handoff-signature = its signature doesn't verify: { $error }
+handoff-taken = { $plugin } already runs here from { $source }, so { $app }'s copy isn't shown
