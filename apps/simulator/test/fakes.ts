@@ -99,3 +99,22 @@ export class FakeFrames implements FramePort {
     }
   }
 }
+
+/** The browser's prefers-reduced-motion query, which the test flips as the user would in System Settings. */
+export class FakeMotionQuery {
+  matches: boolean;
+  private readonly listeners: ((event: { matches: boolean }) => void)[] = [];
+
+  constructor(matches = false) {
+    this.matches = matches;
+  }
+
+  addEventListener(type: string, listener: (event: { matches: boolean }) => void) {
+    if (type === "change") this.listeners.push(listener);
+  }
+
+  set(matches: boolean) {
+    this.matches = matches;
+    for (const listener of this.listeners) listener({ matches });
+  }
+}

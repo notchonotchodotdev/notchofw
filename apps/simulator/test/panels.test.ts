@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { Page } from "../src/page.ts";
 import type { HostEvent } from "../src/protocol.ts";
 import { Store } from "../src/store.ts";
-import { FakeFrames, FakeTimers } from "./fakes.ts";
+import { FakeFrames, FakeMotionQuery, FakeTimers } from "./fakes.ts";
 import { envelope, render, state, text } from "./frames.ts";
 
 const A = "com.example.a";
@@ -25,6 +25,7 @@ function setup() {
     reload: () => {},
     os: "macos",
     languages: ["en-US"],
+    reducedMotion: new FakeMotionQuery(),
     grant: (plugin, granted) => grants.push([plugin, granted]),
     edit: (plugin, key, value) => edits.push(value === undefined ? [plugin, key] : [plugin, key, value]),
     timers: new FakeTimers(),

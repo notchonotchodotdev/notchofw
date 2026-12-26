@@ -2,8 +2,9 @@ import { Window } from "happy-dom";
 import { describe, expect, it } from "vitest";
 import { Controls, type ControlsView, osOf, SLOW_MOTION } from "../src/controls.ts";
 import type { Appearance, HostEvent, Platform } from "../src/protocol.ts";
+import { FakeMotionQuery } from "./fakes.ts";
 
-function setup() {
+function setup(reducedMotion = new FakeMotionQuery()) {
   const window = new Window();
   const document = window.document as unknown as Document;
   const root = document.createElement("form");
@@ -19,7 +20,9 @@ function setup() {
     setting: (key: string, value: unknown) => settings.push([key, value]),
     platform: (platform: Platform) => platforms.push(platform),
   };
-  const controls = new Controls(root, { ...ports, os: "windows", locale: "fr-CA", languages: ["fr-CA", "en"] }, (view) => views.push(view));
+  const controls = new Controls(root, { ...ports, os: "windows", locale: "fr-CA", languages: ["fr-CA", "en"], reducedMotion }, (view) =>
+    views.push(view),
+  );
   const one = <E extends Element = HTMLInputElement>(selector: string) => {
     const found = root.querySelector(selector);
     if (!found) throw new Error(`nothing matches ${selector}: ${root.innerHTML}`);
@@ -331,6 +334,35 @@ describe("Controls", () => {
       { type: "appearanceChanged", value: appearance({ reduceMotion: true, rightToLeft: true }) },
     ]);
     expect(views.at(-1)).toMatchObject({ reduceMotion: true, rightToLeft: true });
+  });
+
+  it("starts Reduce Motion from the browser's preference, which a restarted core is sent", () => {
+    const { controls, sent, one } = setup(new FakeMotionQuery(true));
+    expect(one('[name="reduceMotion"]').checked).toBe(true);
+    expect(controls.view.reduceMotion).toBe(true);
+    controls.sync();
+    expect(sent).toContainEqual({ type: "appearanceChanged", value: appearance({ reduceMotion: true }) });
+  });
+
+  it("follows the browser's preference as it changes, until the user toggles the control", () => {
+    const query = new FakeMotionQuery();
+    const { controls, sent, views, one, toggle } = setup(query);
+    query.set(true);
+    expect(one('[name="reduceMotion"]').checked).toBe(true);
+    expect(views.at(-1)?.reduceMotion).toBe(true);
+    query.set(false);
+    expect(controls.view.reduceMotion).toBe(false);
+    toggle('[name="reduceMotion"]');
+    query.set(false);
+    query.set(true);
+    query.set(false);
+    expect(one('[name="reduceMotion"]').checked).toBe(true);
+    expect(controls.view.reduceMotion).toBe(true);
+    expect(sent).toEqual([
+      { type: "appearanceChanged", value: appearance({ reduceMotion: true }) },
+      { type: "appearanceChanged", value: appearance() },
+      { type: "appearanceChanged", value: appearance({ reduceMotion: true }) },
+    ]);
   });
 
   it("sends the preferences plugins read: Increase Contrast, the color scheme and the languages", () => {

@@ -15,6 +15,14 @@ export interface ControlsPorts {
   locale: string;
   /** The browser's preferred languages, the languages plugins get until others are typed. */
   languages: readonly string[];
+  /** The browser's `(prefers-reduced-motion: reduce)` query: Reduce Motion starts from it and follows it until the user toggles the control. */
+  reducedMotion: MotionQuery;
+}
+
+/** The part of a `MediaQueryList` the controls read. */
+export interface MotionQuery {
+  matches: boolean;
+  addEventListener(type: "change", listener: (event: { matches: boolean }) => void): void;
 }
 
 /** What the controls tell the page: the displays to draw and the settings only the page uses. */
@@ -68,7 +76,14 @@ export class Controls {
     this.root = root;
     this.ports = ports;
     this.changed = changed;
-    this.view = { displays: layout(this.screens), rightToLeft: false, reduceMotion: false, wallpaper: "dark", slowMotion: 1 };
+    this.settings.reduceMotion = ports.reducedMotion.matches;
+    this.view = {
+      displays: layout(this.screens),
+      rightToLeft: false,
+      reduceMotion: this.settings.reduceMotion,
+      wallpaper: "dark",
+      slowMotion: 1,
+    };
     root.classList.add("controls");
     this.list = this.element("div", "displays");
     const add = this.button("add", "Add display", () => {
@@ -117,6 +132,23 @@ export class Controls {
       this.settings.colorScheme = colorScheme.value as ColorScheme;
       this.ports.send(this.appearance());
     });
+    const setReduceMotion = (on: boolean) => {
+      this.settings.reduceMotion = on;
+      this.ports.send(this.appearance());
+      this.update({ reduceMotion: on });
+    };
+    let toggled = false;
+    const reduceMotion = this.checkbox("reduceMotion", "Reduce Motion", (on) => {
+      toggled = true;
+      setReduceMotion(on);
+    });
+    const reduceMotionInput = reduceMotion.querySelector("input") as HTMLInputElement;
+    reduceMotionInput.checked = this.settings.reduceMotion;
+    ports.reducedMotion.addEventListener("change", ({ matches }) => {
+      if (toggled) return;
+      reduceMotionInput.checked = matches;
+      setReduceMotion(matches);
+    });
     // Hot reload keeps the plugins' state; hot restart starts them afresh, persisted storage kept (ADR 0029).
     const reload = this.button("hotReload", "Hot reload", () => this.ports.reload(false));
     const restart = this.button("hotRestart", "Hot restart", () => this.ports.reload(true));
@@ -127,11 +159,7 @@ export class Controls {
       add,
       this.labelled("Notch on ", this.picker),
       this.labelled("Emulated OS ", this.os),
-      this.checkbox("reduceMotion", "Reduce Motion", (on) => {
-        this.settings.reduceMotion = on;
-        this.ports.send(this.appearance());
-        this.update({ reduceMotion: on });
-      }),
+      reduceMotion,
       this.checkbox("increaseContrast", "Increase Contrast", (on) => {
         this.settings.increaseContrast = on;
         this.ports.send(this.appearance());

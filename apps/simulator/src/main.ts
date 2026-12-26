@@ -41,6 +41,7 @@ new Page(root, store, {
   reload: (restart) => client.reload(restart),
   os: osOf(navigator.userAgent),
   languages: navigator.languages,
+  reducedMotion: matchMedia("(prefers-reduced-motion: reduce)"),
   grant: (plugin, granted) => client.grant(plugin, granted),
   edit: (plugin, key, value) => client.edit(plugin, key, value),
   timers,

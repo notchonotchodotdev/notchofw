@@ -3,13 +3,13 @@ import { describe, expect, it } from "vitest";
 import { Page } from "../src/page.ts";
 import type { HostEvent, Node, StateFrame } from "../src/protocol.ts";
 import { Store } from "../src/store.ts";
-import { FakeFrames, FakeTimers } from "./fakes.ts";
+import { FakeFrames, FakeMotionQuery, FakeTimers } from "./fakes.ts";
 import { envelope, render, state, text } from "./frames.ts";
 
 const A = "com.example.a";
 const B = "com.example.b";
 
-function setup() {
+function setup(reducedMotion = new FakeMotionQuery()) {
   const window = new Window();
   const document = window.document as unknown as Document;
   const root = document.createElement("main");
@@ -25,6 +25,7 @@ function setup() {
     reload: () => {},
     os: "macos",
     languages: ["en-US"],
+    reducedMotion,
     grant: () => {},
     edit: () => {},
     timers,
@@ -287,6 +288,7 @@ describe("Page", () => {
       reload: () => {},
       os: "linux" as const,
       languages: ["en-US"],
+      reducedMotion: new FakeMotionQuery(),
       grant: () => {},
       edit: () => {},
       timers: new FakeTimers(),
@@ -407,6 +409,14 @@ describe("Page", () => {
     toggle();
     expect(root.hasAttribute("data-reduce-motion")).toBe(true);
     toggle();
+    expect(root.hasAttribute("data-reduce-motion")).toBe(false);
+  });
+
+  it("marks the page from the start when the browser prefers reduced motion", () => {
+    const query = new FakeMotionQuery(true);
+    const { root } = setup(query);
+    expect(root.hasAttribute("data-reduce-motion")).toBe(true);
+    query.set(false);
     expect(root.hasAttribute("data-reduce-motion")).toBe(false);
   });
 
