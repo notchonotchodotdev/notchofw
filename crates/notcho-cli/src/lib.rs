@@ -7,9 +7,11 @@ mod os;
 
 use std::fmt::{self, Write as _};
 
+use notcho_core::feed::{Release, sign_feed};
 use notcho_core::package::{Package, PackageError, read_package_file_and_signature};
 use notcho_core::signature::{self, DeveloperKey, PublicKey};
 use notcho_protocol::manifest::Manifest;
+use url::{Host, Url};
 
 pub use backup::{export, import};
 pub use keychain::MemoryKeychain;
@@ -21,7 +23,7 @@ pub const KEY_VAR: &str = "NOTCHO_SIGNING_KEY";
 pub const PASSPHRASE_VAR: &str = "NOTCHO_SIGNING_PASSPHRASE";
 
 /// The usage line for a wrong command line.
-pub const USAGE: &str = "notcho: the native notcho is run by @notcho/cli; commands: --version, test-host, verify-package <file>, app-info <file>, sign-package <file>, keys new|show|export <file>";
+pub const USAGE: &str = "notcho: the native notcho is run by @notcho/cli; commands: --version, test-host, verify-package <file>, app-info <file>, sign-package <file>, feed <file> <url> <package>..., keys new|show|export <file>|import <file>";
 
 /// Exit code 3 of `sign-package`: there is no key to sign with.
 pub const NO_KEY: u8 = 3;
@@ -103,6 +105,14 @@ pub fn run(args: &[&str], ports: &Ports) -> Outcome {
     match args {
         ["verify-package", file] => done(verify_package(file)),
         ["app-info", file] => done(app_info(file)),
+        ["feed", out, base, packages @ ..] if !packages.is_empty() => match signing_key(ports) {
+            Ok(Some(key)) => done(write_feed(out, base, packages, &key)),
+            Ok(None) => Outcome::failed(
+                NO_KEY,
+                "no signing key: create one with notcho keys new, or set NOTCHO_SIGNING_KEY",
+            ),
+            Err(e) => Outcome::failed(1, &e.to_string()),
+        },
         ["sign-package", file] => match signing_key(ports) {
             Ok(Some(key)) => done(sign_package(file, &key)),
             Ok(None) => Outcome::failed(
@@ -121,6 +131,7 @@ pub fn run(args: &[&str], ports: &Ports) -> Outcome {
                 .ok_or_else(|| "no key: create one with notcho keys new".to_owned())
         })),
         ["keys", "export", file] => done(export_key(file, ports)),
+        ["keys", "import", file] => done(import_key(file, ports)),
         _ => Outcome::failed(2, USAGE.trim_start_matches("notcho: ")),
     }
 }
@@ -162,6 +173,66 @@ fn sign_package(file: &str, key: &DeveloperKey) -> Result<String, String> {
     Ok(signature::sign(&package, manifest.id(), &version, key).to_json())
 }
 
+/// Writes `out`, the update feed of `packages` (§13.6), which `base` serves, signed by `key`. Each
+/// package must be one plugin's, signed by `key`, as the app checks.
+fn write_feed(
+    out: &str,
+    base: &str,
+    packages: &[&str],
+    key: &DeveloperKey,
+) -> Result<String, String> {
+    let fingerprint = key.public().fingerprint();
+    let base = Url::parse(base)
+        .ok()
+        .filter(|url| url.scheme() == "https" && matches!(url.host(), Some(Host::Domain(_))))
+        .ok_or_else(|| format!("{base} is not an https URL with a host name"))?;
+    let mut plugin: Option<String> = None;
+    let mut versions = Vec::new();
+    for file in packages {
+        let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+        let (package, signature) =
+            read_package_file_and_signature(&mut &*bytes).map_err(|e| format!("{file}: {e}"))?;
+        let (manifest, _) =
+            Manifest::parse(&package.manifest).map_err(|e| format!("{file}: notcho.json: {e}"))?;
+        let signer = signature
+            .map(|bytes| signature::verify(&package, &bytes, &[]))
+            .transpose()
+            .map_err(|e| format!("{file}: {}", PackageError::from(e)))?;
+        if signer.map(|verified| verified.developer) != Some(key.public()) {
+            return Err(format!(
+                "{file} isn't signed by your key ({fingerprint}): pack it with the key first"
+            ));
+        }
+        let id = plugin.get_or_insert_with(|| manifest.id().to_owned());
+        if id != manifest.id() {
+            return Err(format!(
+                "{file} is {}, not {id}: a feed lists one plugin",
+                manifest.id()
+            ));
+        }
+        let name = std::path::Path::new(file).file_name().unwrap_or_default();
+        let mut url = base.clone();
+        url.path_segments_mut()
+            .expect("an https URL has a path")
+            .pop_if_empty()
+            .push(&name.to_string_lossy());
+        versions.push(Release {
+            version: manifest.version().to_string(),
+            notcho: manifest.engines().to_owned(),
+            url: url.to_string(),
+            sha256: signature::hash(&bytes),
+            size: bytes.len() as u64,
+        });
+    }
+    let plugin = plugin.expect("a feed is written for at least one package");
+    std::fs::write(out, sign_feed(&plugin, &versions, key).to_json())
+        .map_err(|e| format!("{out}: {e}"))?;
+    Ok(format!(
+        "wrote {out}: {} version(s) of {plugin}, signed by {fingerprint}\nupload the packages to {base} and the feed to the URL in notcho.json's updates\n",
+        versions.len()
+    ))
+}
+
 fn read(file: &str) -> Result<(Package, Option<Vec<u8>>), String> {
     let mut reader = std::fs::File::open(file).map_err(|e| format!("{file}: {e}"))?;
     read_package_file_and_signature(&mut reader).map_err(|e| e.to_string())
@@ -199,18 +270,34 @@ fn read_key(keychain: &dyn Keychain) -> Result<Option<DeveloperKey>, String> {
 
 /// Makes a key and stores it; refuses while one exists, so a key is never lost by accident.
 fn new_key(ports: &Ports) -> Result<String, String> {
-    if let Some(key) = read_key(ports.keychain)? {
-        return Err(format!(
-            "a key already exists ({}); notcho keys show prints it",
-            key.public().fingerprint()
-        ));
-    }
+    refuse_existing(ports.keychain)?;
     let mut seed = [0; 32];
     (ports.random)(&mut seed);
-    let key = DeveloperKey::from_seed(seed);
-    ports
-        .keychain
-        .save(&backup::encode(&seed))
+    store(ports.keychain, &DeveloperKey::from_seed(seed))
+}
+
+/// Stores the key in the backup `file`, opened with [`PASSPHRASE_VAR`]; refuses while a key
+/// exists, as `keys new` does.
+fn import_key(file: &str, ports: &Ports) -> Result<String, String> {
+    refuse_existing(ports.keychain)?;
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{file}: {e}"))?;
+    let key = import(&text, &passphrase(ports)?).map_err(|e| format!("{file}: {e}"))?;
+    store(ports.keychain, &key)
+}
+
+fn refuse_existing(keychain: &dyn Keychain) -> Result<(), String> {
+    match read_key(keychain)? {
+        Some(key) => Err(format!(
+            "a key already exists ({}); notcho keys show prints it",
+            key.public().fingerprint()
+        )),
+        None => Ok(()),
+    }
+}
+
+fn store(keychain: &dyn Keychain, key: &DeveloperKey) -> Result<String, String> {
+    keychain
+        .save(&backup::encode(&key.seed()))
         .map_err(|e| format!("the key couldn't be stored in the keychain: {e}"))?;
     Ok(describe(&key.public()))
 }

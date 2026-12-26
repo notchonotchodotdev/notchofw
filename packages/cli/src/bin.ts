@@ -5,6 +5,7 @@ import { buildCommand } from "./build.ts";
 import { main } from "./cli.ts";
 import { devCommand } from "./dev.ts";
 import { doctorCommand } from "./doctor.ts";
+import { feedCommand } from "./feed.ts";
 import { keysCommand } from "./keys.ts";
 import { createNodePorts } from "./node-ports.ts";
 import { packCommand } from "./pack.ts";
@@ -23,6 +24,7 @@ process.exitCode = await main(
     withApp(buildCommand(ports), ports),
     devCommand(ports),
     doctorCommand(ports),
+    feedCommand(ports),
     keysCommand(ports),
     packCommand(ports),
     testCommand(ports),

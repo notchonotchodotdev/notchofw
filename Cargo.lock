@@ -2011,6 +2011,7 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
+ "url",
  "windows-native-keyring-store",
  "zbus-secret-service-keyring-store",
  "zip",

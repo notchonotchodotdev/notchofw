@@ -79,7 +79,7 @@ When an update of your installed plugin installs while its page is open, the not
 
 ### `updates`
 
-The `https://` address of your plugin's update feed, signed with your key ([ADR 0031](adr/0031-signed-plugin-packages.md)). The app checks it a minute after it starts, then daily and when the user asks, and offers a newer version through the usual update prompt.
+The `https://` address of your plugin's update feed, which `notcho feed` writes and signs with your key. The app checks it a minute after it starts, then daily and when the user asks, and offers a newer version through the usual update prompt. See [Publishing](publishing.md#update-feeds).
 
 ### `engines.notcho`
 

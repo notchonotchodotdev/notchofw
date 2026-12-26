@@ -44,7 +44,7 @@ read -rs NOTCHO_SIGNING_PASSPHRASE && export NOTCHO_SIGNING_PASSPHRASE
 bunx notcho keys export notcho-key.json
 ```
 
-To sign in CI, store that file's contents in the secret `NOTCHO_SIGNING_KEY` and the passphrase in `NOTCHO_SIGNING_PASSPHRASE`; pack uses them instead of the keychain. `notcho pack --sign` fails rather than write an unsigned package.
+To sign in CI, store that file's contents in the secret `NOTCHO_SIGNING_KEY` and the passphrase in `NOTCHO_SIGNING_PASSPHRASE`; pack uses them instead of the keychain. `notcho pack --sign` fails rather than write an unsigned package. On a new computer, `notcho keys import <file>` puts the backup into its keychain, with the passphrase in `NOTCHO_SIGNING_PASSPHRASE`.
 
 ### What's in the package
 
@@ -136,6 +136,22 @@ By Example. This replaces the installed plugin and keeps its data. It asks to:
   ☐ Use the network
                                    [Cancel]  [Update]
 ```
+
+### Update feeds
+
+Rather than send each update by hand, publish a feed: the app checks it a minute after it starts, then once a day, and offers each new version through the same prompt. Add its address to `notcho.json`:
+
+```json
+{ "updates": "https://example.com/focus/feed.json" }
+```
+
+After packing a version (signed: a feed needs your key), write the feed from every package you still serve, and say where the packages are served from:
+
+```sh
+bunx notcho feed feed.json https://example.com/focus/ com.example.focus-1.0.0.notchoplugin com.example.focus-1.1.0.notchoplugin
+```
+
+Upload the packages to that folder and `feed.json` to the `updates` address. The app picks the newest version above the installed one that its notcho runs (by each package's `engines.notcho`; a pre-release only for a user who runs one), downloads it, checks it is exactly the file the feed lists, and asks the user. The feed is signed with your key, so the app takes it only for a plugin it installed from you; it is checked as an update's package is, and the package's own signature again.
 
 ### Versions
 
