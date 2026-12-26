@@ -49,6 +49,14 @@ export function createNodePorts(log: (message: string) => void = writeLine): Por
         throw error;
       }
     },
+    readBytes(path) {
+      try {
+        return readFileSync(path);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+        throw error;
+      }
+    },
     exists: existsSync,
     realPath: (path) => realpathSync(path),
     listFiles(root) {

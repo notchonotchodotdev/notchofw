@@ -5,6 +5,7 @@ import { runCiChanges, runCiOk } from "./ci.ts";
 import { runCommitMsg } from "./commit-msg.ts";
 import { ConfigError, loadConfig } from "./config.ts";
 import { runMutationCommand, runMutationScore, runMutationShard } from "./mutation.ts";
+import { runStaticCrt } from "./pe.ts";
 import type { Ports } from "./ports.ts";
 import { runStampRelease } from "./release.ts";
 import { runCheck, runCoverage, runFormat, runPreCommit, runTests } from "./run.ts";
@@ -26,6 +27,7 @@ export const USAGE = [
   "  ci-ok <file>  fail unless every job in <file> (CI's needs as JSON) passed or was skipped",
   "  changelog <version>  print the release notes from the commits since the previous v* tag (the release workflow)",
   "  stamp-release <version>  set every published package.json to the release version (the release workflow)",
+  "  static-crt <file>  fail if the Windows executable <file> imports a C runtime DLL (CI's Windows builds)",
 ].join("\n");
 
 const COMMANDS = {
@@ -43,6 +45,7 @@ const COMMANDS = {
   "ci-ok": (ctx: Context, _suites: readonly Suite[], [file]: readonly string[]) => runCiOk(ctx, file as string),
   changelog: (ctx: Context, _suites: readonly Suite[], [version]: readonly string[]) => runChangelog(ctx, version as string),
   "stamp-release": (ctx: Context, _suites: readonly Suite[], [version]: readonly string[]) => runStampRelease(ctx, version as string),
+  "static-crt": (ctx: Context, _suites: readonly Suite[], [file]: readonly string[]) => runStaticCrt(ctx, file as string),
 } as const;
 /** How many positional arguments each command takes, or the least and most; the rest take none. */
 const ARITY: Partial<Record<keyof typeof COMMANDS, number | readonly [number, number]>> = {
@@ -54,6 +57,7 @@ const ARITY: Partial<Record<keyof typeof COMMANDS, number | readonly [number, nu
   "ci-changes": 1,
   "ci-ok": 1,
   "stamp-release": 1,
+  "static-crt": 1,
 };
 type Command = keyof typeof COMMANDS;
 const isCommand = (value: string): value is Command => Object.hasOwn(COMMANDS, value);

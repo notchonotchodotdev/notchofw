@@ -101,11 +101,18 @@ describe("main", () => {
     expect(fake.logs).toEqual([`✗ ${resolve("/repo")}/packaging/npm/darwin-arm64/package.json is missing`]);
   });
 
+  it("runs static-crt with the given file", () => {
+    const fake = fakePorts({ cwd: "/work" });
+    expect(main(["static-crt", "notcho.exe"], fake.ports, "/repo", [passing])).toBe(1);
+    expect(fake.logs).toEqual([`✗ ${resolve("/work", "notcho.exe")} doesn't exist`]);
+  });
+
   it.each([
     [["ci-changes"]],
     [["ci-ok"]],
     [["commit-msg"]],
     [["stamp-release"]],
+    [["static-crt"]],
     [["changelog"]],
     [["commit-msg", "a", "b"]],
     [["msg", "commit-msg"]],
@@ -138,6 +145,7 @@ describe("main", () => {
       "ci-ok",
       "changelog",
       "stamp-release",
+      "static-crt",
     ])
       expect(USAGE).toMatch(new RegExp(`^  ${command} `, "m"));
   });

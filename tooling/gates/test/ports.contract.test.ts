@@ -64,6 +64,11 @@ describe.each(implementations)("Ports contract: %s", (_name, setup) => {
     expect(ports.readText(`${root}/missing.ts`)).toBeUndefined();
   });
 
+  it("reads files as bytes, and returns undefined for a missing one", () => {
+    expect(new TextDecoder().decode(ports.readBytes(`${root}/src/b.ts`))).toBe("b");
+    expect(ports.readBytes(`${root}/missing.ts`)).toBeUndefined();
+  });
+
   it("tells whether a path exists", () => {
     expect(ports.exists(`${root}/a.ts`)).toBe(true);
     expect(ports.exists(`${root}/missing.ts`)).toBe(false);

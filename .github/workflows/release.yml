@@ -205,6 +205,7 @@ jobs:
           cargo build --release --locked -p notcho-windows
           mkdir -p "$RUNNER_TEMP/app"
           cp target/release/notcho-windows.exe "$RUNNER_TEMP/app/notcho.exe"
+          bun tooling/gates/src/bin.ts static-crt "$RUNNER_TEMP/app/notcho.exe"
           cp LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES "$RUNNER_TEMP/app/"
 
       - name: Sign in to Azure
@@ -435,11 +436,16 @@ jobs:
       - name: Build notcho
         shell: bash
         run: |
-          cargo build --release --locked -p notcho-cli --bin notcho --target "${{ matrix.target }}"
           exe=""
-          if [ "${{ matrix.package }}" = win32-x64 ]; then exe=.exe; fi
+          # On Windows the C runtime is linked in, as in the app, so notcho needs no Visual C++ Redistributable.
+          if [ "${{ matrix.package }}" = win32-x64 ]; then
+            exe=.exe
+            export RUSTFLAGS="$RUSTFLAGS -C target-feature=+crt-static"
+          fi
+          cargo build --release --locked -p notcho-cli --bin notcho --target "${{ matrix.target }}"
           mkdir -p "$RUNNER_TEMP/bin"
           cp "target/${{ matrix.target }}/release/notcho$exe" "$RUNNER_TEMP/bin/"
+          if [ -n "$exe" ]; then bun tooling/gates/src/bin.ts static-crt "$RUNNER_TEMP/bin/notcho.exe"; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: notcho-${{ matrix.package }}

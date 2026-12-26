@@ -29,6 +29,8 @@ export interface Ports {
   exec(command: string, args: readonly string[], options: ExecOptions): ExecResult;
   /** File contents, or undefined if the file does not exist. */
   readText(path: string): string | undefined;
+  /** File contents as bytes, or undefined if the file does not exist. */
+  readBytes(path: string): Uint8Array | undefined;
   exists(path: string): boolean;
   /** The path with symlinks resolved (Bun links installed packages into node_modules). */
   realPath(path: string): string;

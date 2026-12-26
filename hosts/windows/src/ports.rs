@@ -17,6 +17,7 @@ use notcho_hostkit::prompts::{PermissionSheet, PromptRequest};
 use notcho_hostkit::urls::openable_url;
 use notcho_protocol::permission::{Replaces, Signer};
 use notcho_protocol::wire;
+use notcho_windows::resources::ICON_ID;
 use notcho_windows::{Hotkey, typed};
 use windows_sys::Win32::Foundation::{
     GetLastError, GlobalFree, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM,
@@ -358,7 +359,7 @@ pub struct Tray {
     window: HWND,
     /// The tooltip: the app's name.
     name: String,
-    /// A standalone app's icon (`icon.png` beside its executable), else the system's.
+    /// A standalone app's icon (`icon.png` beside its executable), else the executable's own.
     icon: HICON,
 }
 
@@ -399,11 +400,19 @@ impl Tray {
         data.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
         data.uCallbackMessage = WM_TRAY;
         fill(&mut data.szTip, &self.name);
-        // SAFETY: `data` is a NOTIFYICONDATAW, as its cbSize says; the icon is the app's or the
-        // system's.
+        // SAFETY: `data` is a NOTIFYICONDATAW, as its cbSize says; the icon is the app's, the
+        // executable's own (its resource `ICON_ID`) or the system's.
         unsafe {
             data.hIcon = if self.icon.is_null() {
-                LoadIconW(ptr::null_mut(), IDI_APPLICATION)
+                let own = LoadIconW(
+                    GetModuleHandleW(ptr::null()),
+                    ptr::without_provenance(usize::from(ICON_ID)),
+                );
+                if own.is_null() {
+                    LoadIconW(ptr::null_mut(), IDI_APPLICATION)
+                } else {
+                    own
+                }
             } else {
                 self.icon
             };

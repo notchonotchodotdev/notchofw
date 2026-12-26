@@ -214,16 +214,28 @@ jobs:
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: ${{ matrix.target }}
+      # The gates check the Windows build's imports.
+      - if: matrix.package == 'win32-x64'
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version: 1.5.0
+      - if: matrix.package == 'win32-x64'
+        run: bun install --frozen-lockfile
       - name: Build notcho into its platform package
         shell: bash
         run: |
-          cargo build --release --locked -p notcho-cli --bin notcho --target "${{ matrix.target }}"
           exe=""
-          if [ "${{ matrix.package }}" = win32-x64 ]; then exe=.exe; fi
+          # On Windows the C runtime is linked in, as in the app, so notcho needs no Visual C++ Redistributable.
+          if [ "${{ matrix.package }}" = win32-x64 ]; then
+            exe=.exe
+            export RUSTFLAGS="$RUSTFLAGS -C target-feature=+crt-static"
+          fi
+          cargo build --release --locked -p notcho-cli --bin notcho --target "${{ matrix.target }}"
           bin="packaging/npm/${{ matrix.package }}/bin"
           mkdir -p "$bin"
           cp "target/${{ matrix.target }}/release/notcho$exe" "$bin/"
           "$bin/notcho$exe" --version
+          if [ -n "$exe" ]; then bun tooling/gates/src/bin.ts static-crt "$bin/notcho.exe"; fi
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: notcho-${{ matrix.package }}

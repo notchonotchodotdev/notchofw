@@ -8,6 +8,8 @@ type Responder = (call: Call) => ExecResult | undefined;
 export function fakePorts(
   init: {
     files?: Record<string, string>;
+    /** Binary files, read only by readBytes. */
+    bytes?: Record<string, Uint8Array>;
     dirs?: Record<string, string[]>;
     links?: Record<string, string>;
     platform?: string;
@@ -45,6 +47,10 @@ export function fakePorts(
       return { code: 0, stdout: "" };
     },
     readText: (path) => files.get(path),
+    readBytes: (path) => {
+      const text = files.get(path);
+      return init.bytes?.[path] ?? (text === undefined ? undefined : new TextEncoder().encode(text));
+    },
     exists: (path) => files.has(path) || dirs.has(path),
     realPath: (path) => {
       for (const [link, target] of Object.entries(init.links ?? {})) {

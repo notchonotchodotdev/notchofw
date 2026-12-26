@@ -48,6 +48,7 @@ pub mod direct2d;
 pub mod format;
 pub mod icons;
 pub mod keys;
+pub mod resources;
 
 /// The app's data folder, `id` (`notcho`, or a standalone app's bundle id, spec §15.8) under
 /// `%LOCALAPPDATA%` (`local_app_data`); none when that isn't set. The core refuses a relative one.

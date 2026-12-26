@@ -22,7 +22,8 @@ Tagline: **Little apps for the top of your screen.**
 
 Where they're wired in: the README header, the docs site (`website/.vitepress/config.ts`: favicon,
 apple-touch-icon, Open Graph and Twitter tags), the simulator's favicon (`apps/simulator/index.html`) and
-the macOS app icon (`hosts/macos/NotchoHost/Assets.xcassets/AppIcon.appiconset`).
+the macOS app icon (`hosts/macos/NotchoHost/Assets.xcassets/AppIcon.appiconset`), whose 16 to 256 px
+PNGs are also the Windows app's icon resource (`hosts/windows/build.rs`).
 
 ## Colours
 

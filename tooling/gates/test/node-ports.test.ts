@@ -76,6 +76,10 @@ describe("createNodePorts", () => {
     expect(() => ports.readText(dir)).toThrow();
   });
 
+  it("rethrows byte read errors other than a missing file", () => {
+    expect(() => ports.readBytes(dir)).toThrow();
+  });
+
   it("checks existence", () => {
     expect(ports.exists(dir)).toBe(true);
     expect(ports.exists(join(dir, "nope"))).toBe(false);
