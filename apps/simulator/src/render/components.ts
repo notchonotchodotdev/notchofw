@@ -357,7 +357,7 @@ export const components: Record<ComponentType, Entry> = {
     update(el, node) {
       const { value } = props<"ProgressBar">(node);
       attribute(el, "value", value === undefined ? undefined : String(value));
-      el.style.accentColor = color(props<"ProgressBar">(node).color);
+      el.style.accentColor = el.style.color = color(props<"ProgressBar">(node).color);
     },
   },
   ProgressRing: {

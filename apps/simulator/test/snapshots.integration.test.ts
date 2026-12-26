@@ -49,11 +49,7 @@ describe("the render corpus as the simulator draws it (spec §17)", () => {
       const rightToLeft = (expected as { rightToLeft?: boolean }).rightToLeft ?? false;
       await page.evaluate(([t, s, r]) => window.draw(t as never, s as string, r as boolean), [tree, slot, rightToLeft]);
       const file = join(references, `${name}.png`);
-      const shot = () => page.locator("#box").screenshot({ animations: "disabled" });
-      let image = await shot();
-      // shortcut: under the full gates' load one image in a few runs came out different once (column-stretch) and
-      // matched on the next shot; a second shot keeps that out, and a real change still differs twice.
-      if (!record && existsSync(file) && !image.equals(readFileSync(file))) image = await shot();
+      const image = await page.locator("#box").screenshot({ animations: "disabled" });
       if (record) {
         mkdirSync(references, { recursive: true });
         writeFileSync(file, image);
@@ -65,5 +61,16 @@ describe("the render corpus as the simulator draws it (spec §17)", () => {
       }
     }
     expect(differ, `differ from snapshots/${process.platform}; the new images are in ${work}`).toEqual([]);
+  });
+
+  it("draws an indeterminate bar the same whenever it is shot", async () => {
+    if (!installed) return void console.warn("not run: Chromium isn't installed; run bunx playwright install chromium");
+    // Chromium's own indeterminate bar moves by the wall clock, which no paused animation holds still, so a loaded
+    // machine shot it further along (NOT-497); the stylesheet's slides, and a screenshot cancels it to its start.
+    await page.evaluate(() => window.draw({ type: "ProgressBar", props: {} } as never, "expanded", false));
+    const shot = () => page.locator("#box").screenshot({ animations: "disabled" });
+    const first = await shot();
+    await page.waitForTimeout(500);
+    expect((await shot()).equals(first)).toBe(true);
   });
 });

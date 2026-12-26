@@ -552,8 +552,11 @@ describe("Renderer: components", () => {
     draw({ type: "ProgressBar", props: { value: 0.4, color: "green" } } as Node);
     const bar = one<HTMLProgressElement>("progress");
     expect([bar.getAttribute("value"), bar.getAttribute("max"), bar.style.accentColor]).toEqual(["0.4", "1", "var(--notcho-green)"]);
+    draw({ type: "ProgressBar", props: { color: "orange" } } as Node);
+    // An indeterminate bar's sliding segment is drawn in its text colour (style.css).
+    expect([bar.hasAttribute("value"), bar.style.color]).toEqual([false, "var(--notcho-orange)"]);
     draw({ type: "ProgressBar", props: {} } as Node);
-    expect(bar.hasAttribute("value")).toBe(false);
+    expect([bar.style.accentColor, bar.style.color]).toEqual(["", ""]);
   });
 
   it("ProgressRing draws an arc of its value", () => {

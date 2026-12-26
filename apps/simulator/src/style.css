@@ -404,6 +404,35 @@ body {
   overflow: visible;
 }
 
+/* An indeterminate bar slides a segment of its colour along its track, the stylesheet's animation as the ring's spin is:
+   Chromium's own bar moves by the wall clock, which nothing holds still for a screenshot (NOT-497). */
+progress {
+  color: var(--notcho-accent);
+}
+
+progress:indeterminate {
+  appearance: none;
+  block-size: 8px;
+  margin-block: 4px;
+  border-radius: 4px;
+  background:
+    linear-gradient(currentColor 0 0) 0 0 / 25% 100% no-repeat,
+    var(--notcho-tertiary);
+  animation: slide 1s ease-in-out infinite alternate;
+}
+
+progress:indeterminate::-webkit-progress-bar {
+  background: none;
+}
+
+@keyframes slide {
+  to {
+    background-position:
+      100% 0,
+      0 0;
+  }
+}
+
 .indeterminate svg {
   animation: spin 1s linear infinite;
 }
