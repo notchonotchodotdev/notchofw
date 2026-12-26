@@ -996,6 +996,19 @@
     { "name": "an update that keeps the page", "with": { "keepPageOnUpdate": true } },
     { "name": "keepPageOnUpdate null", "with": { "keepPageOnUpdate": null } },
     { "name": "keepPageOnUpdate a string", "with": { "keepPageOnUpdate": "no" }, "refuse": { "field": "keepPageOnUpdate" } },
-    { "name": "keepPageOnUpdate a number", "with": { "keepPageOnUpdate": 0 }, "refuse": { "field": "keepPageOnUpdate" } }
+    { "name": "keepPageOnUpdate a number", "with": { "keepPageOnUpdate": 0 }, "refuse": { "field": "keepPageOnUpdate" } },
+    { "name": "an update feed", "with": { "updates": "https://example.com/focus/feed.json" } },
+    { "name": "updates null", "with": { "updates": null } },
+    {
+      "name": "an update feed over http",
+      "with": { "updates": "http://example.com/feed.json" },
+      "refuse": {
+        "field": "updates",
+        "message": "`http://example.com/feed.json` is not an https URL, such as https://example.com/feed.json"
+      }
+    },
+    { "name": "an update feed without a host", "with": { "updates": "https:///feed.json" }, "refuse": { "field": "updates" } },
+    { "name": "an update feed with a space", "with": { "updates": "https://example.com/my feed.json" }, "refuse": { "field": "updates" } },
+    { "name": "updates an object", "with": { "updates": { "url": "https://example.com/feed.json" } }, "refuse": { "field": "updates" } }
   ]
 }

@@ -1,4 +1,5 @@
-//! `notcho keys` and `sign-package` (ADR 0031) on a fake keychain, environment and randomness.
+//! `notcho keys`, `sign-package` and `feed` (ADR 0031) on a fake keychain, environment and
+//! randomness.
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -8,7 +9,10 @@ use notcho_cli::{
     KEY_VAR, Keychain, KeychainError, MemoryKeychain, NO_KEY, NO_KEYCHAIN, Outcome, PASSPHRASE_VAR,
     Ports, export, import, run,
 };
-use notcho_core::signature::DeveloperKey;
+use notcho_core::feed::{FeedFile, Release};
+use notcho_core::package::read_package_file_and_signature;
+use notcho_core::signature::{DeveloperKey, hash, sign};
+use notcho_core::trust::Pin;
 
 const MANIFEST: &str = r#"{"schemaVersion":1,"id":"com.example.focus","name":"Focus","version":"1.0.0","category":"widget","presentation":"on-demand","engines":{"notcho":"^1.0.0"}}"#;
 const PUBLIC_1: &str = "ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w";
@@ -431,4 +435,250 @@ fn keychain_errors_read_as_their_reason() {
         KeychainError::Unreachable("gone".to_owned()).to_string(),
         "gone"
     );
+}
+
+// ---- keys import ---------------------------------------------------------------------------------
+
+#[test]
+fn keys_import_stores_a_backup_in_the_keychain() {
+    let dir = tempfile::Builder::new().prefix("a dir").tempdir().unwrap();
+    let file = dir.path().join("key backup.json");
+    std::fs::write(
+        &file,
+        export(
+            &DeveloperKey::from_seed([1; 32]),
+            "pass",
+            &[2; 16],
+            &[3; 24],
+        ),
+    )
+    .unwrap();
+    let file = file.to_str().unwrap();
+    let mut world = World::new();
+    world.env.insert(PASSPHRASE_VAR, "pass".to_owned());
+    assert_eq!(world.run(&["keys", "import", file]), ok(SHOWN_1));
+    assert_eq!(world.keychain.secret.borrow().as_deref(), Some(STORED_1));
+
+    assert_eq!(
+        world.run(&["keys", "import", file]),
+        failed(
+            1,
+            "a key already exists (3475 0f98 bd59 fcfc); notcho keys show prints it"
+        ),
+        "never over a key"
+    );
+}
+
+#[test]
+fn keys_import_needs_a_readable_backup_and_its_passphrase() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("backup.json");
+    std::fs::write(
+        &file,
+        export(
+            &DeveloperKey::from_seed([1; 32]),
+            "pass",
+            &[2; 16],
+            &[3; 24],
+        ),
+    )
+    .unwrap();
+    let file = file.to_str().unwrap();
+    let mut world = World::new();
+    assert_eq!(
+        world.run(&["keys", "import", file]),
+        failed(1, "set NOTCHO_SIGNING_PASSPHRASE to the key's passphrase")
+    );
+    world.env.insert(PASSPHRASE_VAR, "wrong".to_owned());
+    assert_eq!(
+        world.run(&["keys", "import", file]),
+        failed(
+            1,
+            &format!("{file}: the passphrase is wrong, or the backup is damaged")
+        )
+    );
+    let missing = dir.path().join("missing.json");
+    let missing = missing.to_str().unwrap();
+    assert!(
+        world
+            .run(&["keys", "import", missing])
+            .stderr
+            .starts_with(&format!("notcho: {missing}: "))
+    );
+    assert_eq!(*world.keychain.secret.borrow(), None);
+}
+
+// ---- feed ----------------------------------------------------------------------------------------
+
+const URL: &str = "https://example.com/focus";
+
+/// The plugin at `version`, signed by key `n` unless `None`, in its own folder.
+fn signed_plugin(id: &str, version: &str, n: Option<u8>) -> (tempfile::TempDir, String) {
+    let manifest = MANIFEST
+        .replace("com.example.focus", id)
+        .replace("\"1.0.0\"", &format!("\"{version}\""));
+    let files = [
+        ("notcho.json", manifest.as_str()),
+        ("index.js", "export default {};"),
+    ];
+    let (dir, path) = package(&files);
+    let Some(n) = n else { return (dir, path) };
+    let (read, _) =
+        read_package_file_and_signature(&mut std::fs::File::open(&path).unwrap()).unwrap();
+    let sig = sign(&read, id, version, &DeveloperKey::from_seed([n; 32])).to_json();
+    let mut with_sig = files.to_vec();
+    with_sig.push(("notcho.sig", &sig));
+    let (_signed_dir, signed) = package(&with_sig);
+    std::fs::copy(&signed, &path).unwrap();
+    (dir, path)
+}
+
+#[test]
+fn feed_writes_the_signed_feed_of_the_packages() {
+    let (_a, first) = signed_plugin("com.example.focus", "1.0.0", Some(1));
+    let (_b, second) = signed_plugin("com.example.focus", "1.1.0", Some(1));
+    let out = tempfile::tempdir().unwrap();
+    let feed = out.path().join("feed.json");
+    let feed = feed.to_str().unwrap();
+    let outcome = World::with_key().run(&["feed", feed, URL, &first, &second]);
+    assert_eq!(
+        outcome,
+        ok(&format!(
+            "wrote {feed}: 2 version(s) of com.example.focus, signed by 3475 0f98 bd59 fcfc\nupload the packages to {URL} and the feed to the URL in notcho.json's updates\n"
+        ))
+    );
+    let file = FeedFile::parse(&std::fs::read(feed).unwrap()).unwrap();
+    let pin = Pin::Key(DeveloperKey::from_seed([1; 32]).public());
+    let releases = file.verify("com.example.focus", &pin, &[]).unwrap();
+    let bytes = std::fs::read(&first).unwrap();
+    assert_eq!(
+        releases[0],
+        Release {
+            version: "1.0.0".into(),
+            notcho: "^1.0.0".into(),
+            url: format!("{URL}/focus%201.0.0.notchoplugin"),
+            sha256: hash(&bytes),
+            size: bytes.len() as u64,
+        }
+    );
+    assert_eq!(releases[1].version, "1.1.0");
+}
+
+#[test]
+fn feed_takes_only_one_plugin_s_packages_signed_by_the_key() {
+    let world = World::with_key();
+    let out = tempfile::tempdir().unwrap();
+    let feed = out.path().join("feed.json");
+    let feed = feed.to_str().unwrap();
+    let (_a, focus) = signed_plugin("com.example.focus", "1.0.0", Some(1));
+    for (n, why) in [(None, "unsigned"), (Some(2), "by another key")] {
+        let (_dir, other) = signed_plugin("com.example.focus", "1.1.0", n);
+        assert_eq!(
+            world.run(&["feed", feed, URL, &other]),
+            failed(
+                1,
+                &format!(
+                    "{other} isn't signed by your key (3475 0f98 bd59 fcfc): pack it with the key first"
+                )
+            ),
+            "{why}"
+        );
+    }
+    let (_c, timer) = signed_plugin("com.example.timer", "1.0.0", Some(1));
+    assert_eq!(
+        world.run(&["feed", feed, URL, &focus, &timer]),
+        failed(
+            1,
+            &format!(
+                "{timer} is com.example.timer, not com.example.focus: a feed lists one plugin"
+            )
+        )
+    );
+    for base in ["http://example.com/", "https://10.0.0.1/", "not a url"] {
+        assert_eq!(
+            world.run(&["feed", feed, base, &focus]),
+            failed(1, &format!("{base} is not an https URL with a host name"))
+        );
+    }
+    assert!(!std::path::Path::new(feed).exists(), "nothing written");
+}
+
+#[test]
+fn feed_refuses_what_it_can_t_read_or_write() {
+    let world = World::with_key();
+    let out = tempfile::tempdir().unwrap();
+    let feed = out.path().join("feed.json");
+    let feed = feed.to_str().unwrap();
+    let missing = out.path().join("missing.notchoplugin");
+    let missing = missing.to_str().unwrap();
+    assert!(
+        world
+            .run(&["feed", feed, URL, missing])
+            .stderr
+            .starts_with(&format!("notcho: {missing}: "))
+    );
+    let (_d, junk) = package(&[("notcho.json", "{}")]);
+    assert!(
+        world
+            .run(&["feed", feed, URL, &junk])
+            .stderr
+            .starts_with(&format!("notcho: {junk}: "))
+    );
+    let (_e, bad) = package(&[("notcho.json", "{}"), ("index.js", "")]);
+    assert!(
+        world
+            .run(&["feed", feed, URL, &bad])
+            .stderr
+            .starts_with(&format!("notcho: {bad}: notcho.json: "))
+    );
+    let (_f, focus) = signed_plugin("com.example.focus", "1.0.0", Some(1));
+    // A signature over another version's manifest.
+    let (read, _) =
+        read_package_file_and_signature(&mut std::fs::File::open(&focus).unwrap()).unwrap();
+    let sig = sign(
+        &read,
+        "com.example.focus",
+        "9.9.9",
+        &DeveloperKey::from_seed([1; 32]),
+    )
+    .to_json();
+    let (_h, tampered) = package(&[
+        ("notcho.json", MANIFEST),
+        ("index.js", "export default {};"),
+        ("notcho.sig", &sig),
+    ]);
+    assert!(
+        world
+            .run(&["feed", feed, URL, &tampered])
+            .stderr
+            .starts_with(&format!("notcho: {tampered}: "))
+    );
+    let unwritable = out.path().join("no folder").join("feed.json");
+    let unwritable = unwritable.to_str().unwrap();
+    assert!(
+        world
+            .run(&["feed", unwritable, URL, &focus])
+            .stderr
+            .starts_with(&format!("notcho: {unwritable}: "))
+    );
+}
+
+#[test]
+fn feed_needs_a_key_and_at_least_one_package() {
+    let (_dir, focus) = signed_plugin("com.example.focus", "1.0.0", Some(1));
+    assert_eq!(
+        World::new().run(&["feed", "feed.json", URL, &focus]),
+        failed(
+            NO_KEY,
+            "no signing key: create one with notcho keys new, or set NOTCHO_SIGNING_KEY"
+        )
+    );
+    assert_eq!(
+        unreachable().run(&["feed", "feed.json", URL, &focus]),
+        failed(
+            1,
+            "the keychain's notcho key couldn't be read: no Secret Service"
+        )
+    );
+    assert_eq!(World::with_key().run(&["feed", "feed.json", URL]).code, 2);
 }

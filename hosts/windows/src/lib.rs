@@ -49,12 +49,12 @@ pub mod format;
 pub mod icons;
 pub mod keys;
 
-/// The app's data folder, `notcho` under `%LOCALAPPDATA%` (`local_app_data`); none when that
-/// isn't set. The core refuses a relative one.
-pub fn data_dir(local_app_data: Option<OsString>) -> Option<PathBuf> {
+/// The app's data folder, `id` (`notcho`, or a standalone app's bundle id, spec §15.8) under
+/// `%LOCALAPPDATA%` (`local_app_data`); none when that isn't set. The core refuses a relative one.
+pub fn data_dir(local_app_data: Option<OsString>, id: &str) -> Option<PathBuf> {
     local_app_data
         .filter(|path| !path.is_empty())
-        .map(|path| PathBuf::from(path).join("notcho"))
+        .map(|path| PathBuf::from(path).join(id))
 }
 
 /// Whether a top-level window of class `class` is the shell's desktop (`Progman`, or a

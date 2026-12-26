@@ -9,6 +9,10 @@ menu-settings = Settings…
 menu-install-plugin = Install Plugin…
 menu-about = About notcho
 menu-quit = Quit notcho
+# A standalone app's (spec §15.8): its name.
+menu-about-app = About { $app }
+menu-quit-app = Quit { $app }
+menu-enable-plugin = Enable { $app }…
 
 ## About.
 
@@ -17,9 +21,12 @@ about-version = Version { $version }
 ## Settings.
 
 settings-title = notcho Settings
+settings-title-app = { $app } Settings
 settings-general = General
 settings-hide-in-full-screen = Hide in full screen
 settings-plugins = Plugins
+settings-plugin = Plugin
+settings-from = from { $app }: change its permissions there
 settings-loading-plugins = Loading plugins…
 settings-no-plugins = No plugins installed
 settings-uninstall = Uninstall…

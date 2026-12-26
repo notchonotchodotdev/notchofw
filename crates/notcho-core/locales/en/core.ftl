@@ -133,3 +133,22 @@ trust-unsigned = the update isn't signed, but the installed plugin is signed by 
 trust-key-changed = the update is signed by { $signer }, but the installed plugin is signed by { $pinned }: only an update signed by the same developer can replace it; uninstall the plugin first to install this one
 trust-revoked = the key { $key } was revoked: nothing it signed can be installed
 trust-unreadable-pin = the installed plugin's developer key { $key } can't be read: uninstall the plugin first to install this one
+
+## Update feeds (ADR 0031's amendment).
+
+feed-too-large = the update feed is over 256 KB
+feed-malformed = the update feed is not valid: { $error }
+feed-newer = the update feed is version { $version }: a newer notcho is needed to read it
+feed-other-plugin = the update feed is for plugin { $plugin }
+feed-signature = the update feed's signature doesn't verify: { $error }
+feed-bad-signature = the developer's signature doesn't match the update feed
+feed-untrusted = the update feed isn't trusted: { $error }
+feed-wrong-size = the update is { $got } bytes, but its feed says { $expected }
+feed-wrong-hash = the update's SHA-256 isn't the one its feed gives
+feed-package = the update isn't a valid package: { $error }
+feed-other-package = the update is { $id } { $version }, not the version its feed gives
+update-failed = not updated from its feed: { $error }
+update-fetch = { $url } couldn't be fetched: { $error }
+update-status = { $url } answered HTTP { $status }
+update-redirect = { $url } redirects more than 5 times, or not to an https URL with a host name
+update-address = { $url } is not an https URL with a host name

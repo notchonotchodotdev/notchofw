@@ -389,11 +389,22 @@ impl HandoffFolder {
         Self { dir }
     }
 
-    /// The folder in the user's real home `home` (the host reads it with `getpwuid`: the App
-    /// Sandbox gives an app its container as `HOME`).
+    /// The folder in the user's real home `home` (on macOS the host reads it with `getpwuid`: the
+    /// App Sandbox gives an app its container as `HOME`), where this OS keeps it.
     #[must_use]
     pub fn in_home(home: &std::path::Path) -> Self {
-        Self::new(home.join("Library/Application Support/dev.notchonotcho.handoff"))
+        Self::new(home.join(Self::in_home_on(std::env::consts::OS)))
+    }
+
+    /// Where the folder is under the home folder on `os` (`std::env::consts::OS`): the per-user
+    /// app data every notcho app of the user's finds the same way.
+    #[must_use]
+    pub fn in_home_on(os: &str) -> &'static str {
+        match os {
+            "macos" => "Library/Application Support/dev.notchonotcho.handoff",
+            "windows" => "AppData/Local/dev.notchonotcho.handoff",
+            _ => ".local/state/dev.notchonotcho.handoff",
+        }
     }
 
     /// Where `host.lock` and `host.json` live.

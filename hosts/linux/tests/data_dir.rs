@@ -14,7 +14,7 @@ fn os(s: &str) -> Option<OsString> {
 #[test]
 fn the_data_folder_is_under_xdg_data_home() {
     assert_eq!(
-        data_dir(os("/data"), os("/home/me")),
+        data_dir(os("/data"), os("/home/me"), "notcho"),
         Some(PathBuf::from("/data/notcho"))
     );
 }
@@ -22,10 +22,14 @@ fn the_data_folder_is_under_xdg_data_home() {
 #[test]
 fn without_xdg_data_home_it_is_under_the_home() {
     let local = Some(PathBuf::from("/home/me/.local/share/notcho"));
-    assert_eq!(data_dir(None, os("/home/me")), local);
-    assert_eq!(data_dir(os(""), os("/home/me")), local, "set but empty");
+    assert_eq!(data_dir(None, os("/home/me"), "notcho"), local);
     assert_eq!(
-        data_dir(os("data"), os("/home/me")),
+        data_dir(os(""), os("/home/me"), "notcho"),
+        local,
+        "set but empty"
+    );
+    assert_eq!(
+        data_dir(os("data"), os("/home/me"), "notcho"),
         local,
         "relative, which the spec says to ignore"
     );
@@ -33,6 +37,15 @@ fn without_xdg_data_home_it_is_under_the_home() {
 
 #[test]
 fn without_a_home_there_is_none() {
-    assert_eq!(data_dir(None, None), None);
-    assert_eq!(data_dir(None, os("")), None, "set but empty");
+    assert_eq!(data_dir(None, None, "notcho"), None);
+    assert_eq!(data_dir(None, os(""), "notcho"), None, "set but empty");
+}
+
+/// A standalone app keeps its data apart from notcho's (spec §15.8), under its bundle id.
+#[test]
+fn a_standalone_app_s_folder_is_its_own() {
+    assert_eq!(
+        data_dir(os("/data"), os("/home/me"), "com.example.weather"),
+        Some(PathBuf::from("/data/com.example.weather"))
+    );
 }

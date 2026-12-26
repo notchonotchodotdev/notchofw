@@ -109,6 +109,56 @@ A standalone app's handoff (the standalone-apps ADR) gives notcho the plugin's `
 
 §12.1 reserves `notcho.sig`. A 1.0 host accepts a package holding it, ignores its contents and installs the package as unsigned. A 1.0 reader therefore takes a signed package, and signing changes no rule a 1.0 package or reader depends on.
 
+## Amendment: update feeds (NOT-474, T-2404)
+
+ADR 0031 said feeds carry new versions and revocations without saying what a feed is. This is the format, the check and the limits.
+
+### The feed
+
+A plugin opts in with the manifest's `updates`: the `https://` URL of its feed (spec §12.2; optional, additive, schema v1). The feed is UTF-8 JSON of at most 256 KB:
+
+```json
+{
+  "v": 1,
+  "feed": {
+    "plugin": "com.example.focus",
+    "developer": "ed25519:2b4x…",
+    "versions": [
+      {
+        "version": "1.3.0",
+        "notcho": "^1.0.0",
+        "url": "https://example.com/focus-1.3.0.notchoplugin",
+        "sha256": "sha256:9f86d0…",
+        "size": 48213
+      }
+    ]
+  },
+  "signature": "<base64url>",
+  "rotations": [{ "from": "ed25519:…", "to": "ed25519:2b4x…", "signature": "<base64url>" }],
+  "revocations": [{ "revoked": "ed25519:…", "signature": "<base64url>" }]
+}
+```
+
+- **Signed like a package.** `signature` is `developer`'s over `notcho-feed-v1\n` and the `feed` object in RFC 8785 canonical JSON: a fifth prefix, so a feed signature can't be replayed as any other. `notcho feed` writes it from built packages with the developer's key (§18).
+- **Trusted like a package.** The feed must name the installed plugin, and its key must pass §13.6's rules against the plugin's pin, as an update's package would: the pinned key or one `rotations` reaches from it, and no revoked key on the way. A plugin installed unsigned takes the feed's key as a signed update would, so its feed can move it to signing. A feed is never trusted for a plugin it doesn't name.
+- **Each version** gives its `version`, the manifest's `engines.notcho` range as `notcho`, the package's `url` (`https://`), its `sha256` (`sha256:` and 64 lowercase hex digits) and `size` in bytes (1 to 20 MB, §12.1's limit). The host picks the newest version above the installed one whose `notcho` range takes the host's version; a pre-release only when the installed version is one. A feed whose `v` isn't 1, or any field of which doesn't read, is refused whole.
+- **The download** must be exactly `size` bytes with that `sha256`, and a package of the same `id` and `version`. It then goes through the install path unchanged (§12.3): its own `notcho.sig` is verified and the trust rules applied again, and the user sees the update prompt with the permission changes. Nothing installs without that prompt; `keepPageOnUpdate` applies as to any update.
+- **Revocations** sit beside `feed`, outside its signature, since each carries its own: the revoked key's or a known marketplace's. So a feed signed by a key that has since leaked, or a mirror, can still deliver one, and nobody can forge one. Each is passed to the registry (`Manager::revoke`), which keeps it only if it verifies, before the feed's own signature is checked, so a feed signed by a key it revokes is refused.
+
+### Checking
+
+The core checks every installed plugin that has `updates` a minute after launch, then every 24 hours, and when the host asks (Check for Updates). A check of a plugin whose last one is still running, or whose install prompt is up, is skipped. Requests go through the network port without the plugin's allowlist, the way a plugin's `fetch` reaches public addresses only (§13.3): `GET`, no cookies or credentials, up to 5 redirects. Every URL, the feed's, a package's and each redirect's, must be `https://` with a host name: an address written in the URL would bypass the resolver that keeps the port off private addresses. Bodies are capped at the request's own limit: 256 KB for a feed and the version's `size` for a package, which is what lets a package exceed the 10 MB a plugin's `fetch` may read. A failure is logged for the plugin and the next check tries again.
+
+### Marketplaces
+
+A marketplace (M25) lists each plugin with the developer's own feed, served as it is, since only the developer's key can sign it. The marketplace's countersignature stays in each package's `notcho.sig`. Its revocations, signed by its key, go into the `revocations` of the feeds it serves and into its own list, which uses the same `{ revoked, signature }` entries.
+
+### Limits
+
+- The feed proves which package the developer released, not that the user wants it: the prompt still asks.
+- A feed that stops being served leaves the plugin at its version; there is no expiry, so an attacker who can block the feed can hold a plugin back, as with any update channel without timestamps (TUF's freeze attack). An `expires` field can be added later.
+- Rotations and revocations are delivered; `notcho keys rotate`, which makes them, is a later ticket.
+
 ## Alternatives considered
 
 - **Sigstore keyless signing.** It needs online services and an OIDC identity to sign, which hobbyists without CI don't have. Verifying it offline needs a trust root and an inclusion proof. A marketplace may add Sigstore provenance later, as a second kind of countersignature, without changing this format.

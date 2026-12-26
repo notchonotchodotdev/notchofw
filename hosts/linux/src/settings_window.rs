@@ -34,9 +34,9 @@ pub struct SettingsWindow {
 }
 
 impl SettingsWindow {
-    pub fn new(text: &HostText, run: Run) -> Self {
+    pub fn new(text: &HostText, title: &str, run: Run) -> Self {
         let window = gtk::Window::new();
-        window.set_title(Some(&text.say("settings-title")));
+        window.set_title(Some(title));
         window.set_default_size(480, 520);
         window.set_hide_on_close(true);
         let column = gtk::Box::new(gtk::Orientation::Vertical, 8);

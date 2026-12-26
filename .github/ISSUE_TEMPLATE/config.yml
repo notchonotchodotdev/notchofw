@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Documentation
+    url: https://notchonotchodotdev.github.io/notchofw/
+    about: Guides for building plugins and standalone apps, the SDK and the CLI.
+  - name: Report a security problem
+    url: https://github.com/notchonotchodotdev/notchofw/security/policy
+    about: Please report vulnerabilities privately, not as an issue.

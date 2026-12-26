@@ -8,6 +8,7 @@ pub mod format;
 pub mod hotkeys;
 pub mod icons;
 pub mod keys;
+pub mod package;
 #[cfg(all(target_os = "linux", not(loom)))]
 pub mod render;
 pub mod system;
@@ -20,10 +21,15 @@ use notcho_hostkit::displays::Monitor;
 use notcho_hostkit::geometry::{PixelRect, Rect};
 use notcho_protocol::geometry::DisplayId;
 
-/// The app's data folder: `notcho` under `$XDG_DATA_HOME`, or under `$HOME/.local/share` when
-/// that isn't set or isn't absolute (the XDG Base Directory spec); none without a home.
-pub fn data_dir(xdg_data_home: Option<OsString>, home: Option<OsString>) -> Option<PathBuf> {
-    desktop::xdg_home(xdg_data_home, home, ".local/share").map(|data| data.join("notcho"))
+/// The app's data folder: `id` (`notcho`, or a standalone app's bundle id, spec §15.8) under
+/// `$XDG_DATA_HOME`, or under `$HOME/.local/share` when that isn't set or isn't absolute (the XDG
+/// Base Directory spec); none without a home.
+pub fn data_dir(
+    xdg_data_home: Option<OsString>,
+    home: Option<OsString>,
+    id: &str,
+) -> Option<PathBuf> {
+    desktop::xdg_home(xdg_data_home, home, ".local/share").map(|data| data.join(id))
 }
 
 /// A GTK monitor (the `index`th) as the core takes it: its geometry, in GTK's logical pixels,

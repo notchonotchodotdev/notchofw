@@ -11,18 +11,23 @@
 //! its `Arranger` and `Painter`, drawn by the crate's `direct2d` and told to Narrator through
 //! AccessKit (`access`). The app shell (spec §15.6) is the notification-area icon's menu, the
 //! Settings window and the files the user opens, in `dialogs`, decided by notcho-hostkit's
-//! `MenuItem`, `SettingsPane` and `packages`, and applied settings by its `SettingsApplier`.
+//! `MenuItem`, `SettingsPane` and `packages`, and applied settings by its `SettingsApplier`. A
+//! standalone app (spec §15.8) is the same executable beside a `notcho-app.json`, which
+//! notcho-hostkit's `AppMode` reads; every app takes part in the hosting handoff through
+//! notcho-ffi's `Handoff`, drawing only while it hosts.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::path::{self, PathBuf};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 use std::{env, mem, process, ptr, slice};
 
 use accesskit::{ActionHandler, ActionRequest, ActivationHandler, TreeUpdate};
 use accesskit_windows::{Adapter, QueuedEvents};
-use notcho_ffi::{Core, CoreConfig, CoreError};
+use notcho_ffi::{Core, CoreConfig, CoreError, Handoff, HandoffApp};
 use notcho_hostkit::app_menu::{CoreCommand, MenuItem};
+use notcho_hostkit::app_mode::AppMode;
 use notcho_hostkit::arrange::{Arranged, Arranger, Size, SlotBoxes};
 use notcho_hostkit::displays::{DisplaysWatch, FullScreenWatch, Monitor, Window, monitor_at};
 use notcho_hostkit::geometry::{PixelPoint, PixelRect, Point, Rect};
@@ -189,16 +194,21 @@ thread_local! {
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
 }
 
-/// The island windows' class, which a second launch finds the running app by.
-const ISLAND: &str = "notcho";
-
 pub fn run() {
+    // notcho, or a standalone app around one plugin, as the config beside the executable says.
+    let folder = env::current_exe()
+        .ok()
+        .and_then(|exe| exe.parent().map(path::Path::to_path_buf))
+        .unwrap_or_else(|| fail("the app's folder isn't known"));
+    let mode = AppMode::beside(&folder).unwrap_or_else(|e| fail(&e.to_string()));
+
     // The files opened (a `.notchoplugin` double-clicked) go to the app if it is running already.
     let opened: Vec<String> = env::args_os()
         .skip(1)
         .map(|file| file.to_string_lossy().into_owned())
         .collect();
-    if dialogs::hand_to_running(ISLAND, &opened) {
+    // The island windows' class is the app's id, which its second launch finds it by.
+    if dialogs::hand_to_running(mode.id(), &opened) {
         return;
     }
     // Before any window, so monitors and windows are in physical pixels (ADR 0025).
@@ -216,17 +226,22 @@ pub fn run() {
     let primary = monitors
         .first()
         .unwrap_or_else(|| fail("no display connected"));
-    let data = notcho_windows::data_dir(env::var_os("LOCALAPPDATA"))
+    let data = notcho_windows::data_dir(env::var_os("LOCALAPPDATA"), mode.id())
         .unwrap_or_else(|| fail("LOCALAPPDATA isn't set"));
-    let windows: Vec<HWND> = monitors.iter().map(|m| island(m.strip())).collect();
+    let windows: Vec<HWND> = monitors
+        .iter()
+        .map(|m| island(m.strip(), mode.id()))
+        .collect();
     let languages = preferred_languages();
     let text = HostText::new(&languages);
     let config = CoreConfig {
         data_dir: data.to_string_lossy().into_owned(),
+        // The executable is the runtime, so its version is too, whatever the app's own (§15.8).
         host_version: env!("CARGO_PKG_VERSION").to_owned(),
         display: serde_json::to_string(&primary.display_info()).expect("a display serializes"),
         languages,
-        held: false,
+        // Every app draws once it hosts (spec §15.8): one notch, whichever notcho apps run.
+        held: true,
     };
     // The port calls go to the first window's procedure, on this thread.
     let ports = Arc::new(Ports {
@@ -241,9 +256,10 @@ pub fn run() {
         ports.clone(),
         ports.clone(),
         ports.clone(),
-        ports,
+        ports.clone(),
     )
     .unwrap_or_else(|e| fail(&e.to_string()));
+    let handoff = start_handoff(&core, &mode, &folder, ports);
     let scene = Scene::new().unwrap_or_else(|e| fail(&format!("no Direct2D: {e}")));
     let surfaces = monitors
         .iter()
@@ -272,7 +288,7 @@ pub fn run() {
         monitors,
         scene,
         surfaces,
-        tray: Tray::new(windows[0]),
+        tray: Tray::new(windows[0], mode.name(), &folder),
         accessible: vec![None; windows.len()],
         windows,
         adapters,
@@ -293,6 +309,9 @@ pub fn run() {
         next_throttle: THROTTLES,
         menu: None,
         raise: Vec::new(),
+        bundled: mode.bundled_plugin(&folder),
+        mode,
+        handoff,
     };
     if let Some(displays) = app.displays.changed(&app.monitors) {
         app.send(&HostEvent::DisplaysChanged(displays));
@@ -300,6 +319,7 @@ pub fn run() {
     app.check_full_screen();
     app.check_appearance();
     app.open_packages(opened);
+    app.offer_bundled();
     APP.set(Some(app));
     let versions = notcho_ffi::versions();
     // not localized: stderr, which the smoke test waits on
@@ -308,7 +328,35 @@ pub fn run() {
         versions.core, versions.protocol, versions.bridge_abi
     );
     run_loop();
+    // Hands the plugin back, or stops hosting, so the others elect at once.
+    if let Some(handoff) = with_app(|app| app.handoff.take()).flatten() {
+        handoff.stop();
+    }
     APP.take();
+}
+
+/// Elects among the notcho apps running (spec §15.8, ADR 0030): a standalone app hands its plugin
+/// to the host and notcho joins it, and each draws once it hosts. The shared folder is in the
+/// user's profile. A handoff that can't start hosts alone (the core decides), and is logged.
+fn start_handoff(
+    core: &Arc<Core>,
+    mode: &AppMode,
+    folder: &path::Path,
+    ports: Arc<Ports>,
+) -> Option<Arc<Handoff>> {
+    let app = HandoffApp {
+        name: mode.name().to_owned(),
+        bundle_id: mode.id().to_owned(),
+        home: env::var("USERPROFILE").ok().filter(|home| !home.is_empty()),
+        package: mode
+            .bundled_plugin(folder)
+            .map(|path| path.to_string_lossy().into_owned()),
+        development: mode.is_development_build(),
+    };
+    Handoff::start(core.clone(), app, ports)
+        // not localized: stderr
+        .inspect_err(|e| eprintln!("notcho: the hosting handoff didn't start: {e}"))
+        .ok()
 }
 
 fn fail(message: &str) -> ! {
@@ -430,6 +478,12 @@ struct App {
     menu: Option<MenuAsk>,
     /// Narrator's focus events, raised outside the app.
     raise: Vec<QueuedEvents>,
+    /// notcho, or a standalone app (spec §15.8).
+    mode: AppMode,
+    /// A standalone app's own package, beside its executable.
+    bundled: Option<PathBuf>,
+    /// Who of the notcho apps running hosts the notch, until the app quits.
+    handoff: Option<Arc<Handoff>>,
 }
 
 /// A `Menu`'s popup to show: its items, where, and whose.
@@ -493,6 +547,27 @@ impl App {
                 }
             }
             Call::Opened(files) => self.open_packages(files),
+            Call::Hosting(hosting) => {
+                let actions = self.panels.set_drawing(hosting);
+                self.act(actions);
+                self.dirty = true;
+            }
+        }
+    }
+
+    /// A standalone app's plugin, offered whenever it isn't installed, even once declined (spec
+    /// §15.8); a package that is missing or can't be read is logged.
+    fn offer_bundled(&self) {
+        let Some(package) = &self.bundled else {
+            return;
+        };
+        let path = package.to_string_lossy().into_owned();
+        if let Err(e) = self.core.install_bundled(path, true) {
+            // not localized: stderr
+            eprintln!(
+                "notcho: the bundled plugin {} wasn't offered: {e}",
+                package.display()
+            );
         }
     }
 
@@ -570,6 +645,10 @@ impl App {
     /// Installs each file the user opened, in order; one that isn't a package, or that the core
     /// refuses at once, is an error notice naming it. The prompts come in the same order.
     fn open_packages(&mut self, files: Vec<String>) {
+        // A standalone app installs none (spec §15.8).
+        if !self.mode.manages_plugins() {
+            return;
+        }
         for file in files {
             let path = std::path::Path::new(&file);
             let refused = if is_package(path) {
@@ -588,9 +667,9 @@ impl App {
 
     /// The icon's menu, each item with its title.
     fn menu_entries(&self) -> Vec<(String, MenuItem)> {
-        MenuItem::items(self.pane.plugins())
+        MenuItem::items_in(self.pane.plugins(), &self.mode)
             .into_iter()
-            .map(|item| (item.title(&self.text), item))
+            .map(|item| (item.title_in(&self.text, &self.mode), item))
             .collect()
     }
 
@@ -601,10 +680,10 @@ impl App {
             unsafe { SetForegroundWindow(settings.window) };
             return;
         }
-        self.rows = self.pane.rows(&self.text);
+        self.rows = self.pane.rows_in(&self.text, &self.mode);
         self.generation += 1;
         let scale = self.monitors[0].display_info().scale();
-        let title = self.text.say("settings-title");
+        let title = self.mode.settings_title(&self.text);
         self.settings_window =
             SettingsWindow::open(&title, &self.rows, self.generation, self.windows[0], scale);
     }
@@ -614,7 +693,7 @@ impl App {
         let Some(settings) = &mut self.settings_window else {
             return;
         };
-        self.rows = self.pane.rows(&self.text);
+        self.rows = self.pane.rows_in(&self.text, &self.mode);
         self.generation += 1;
         settings.show(&self.rows, self.generation);
     }
@@ -708,7 +787,7 @@ impl App {
                     }
                 }
                 None => {
-                    let window = island(strip);
+                    let window = island(strip, self.mode.id());
                     let surface = self
                         .scene
                         .surface(monitor, window)
@@ -1454,8 +1533,8 @@ unsafe extern "system" fn collect_window(window: HWND, windows: LPARAM) -> i32 {
 /// The island's window over `strip`: topmost, never activated, letting the mouse through until
 /// the pointer is on the shape, drawn by DirectComposition (no redirection bitmap), and a tool
 /// window, so not in the taskbar or Alt-Tab.
-fn island(strip: PixelRect) -> HWND {
-    let name = ports::wide(ISLAND);
+fn island(strip: PixelRect, class: &str) -> HWND {
+    let name = ports::wide(class);
     // SAFETY: `name` outlives the calls; `procedure` is a valid window procedure.
     unsafe {
         let instance = GetModuleHandleW(ptr::null());
@@ -2182,10 +2261,14 @@ fn menu_chosen(window: HWND, item: MenuItem) {
                 with_app(|app| app.open_packages(files));
             }
         }
+        MenuItem::EnablePlugin => {
+            with_app(|app| app.offer_bundled());
+        }
         MenuItem::About => {
             let version = Message::new("about-version").arg("version", env!("CARGO_PKG_VERSION"));
-            if let Some(message) = with_app(|app| app.text.render(&version)) {
-                dialogs::about(window, &message);
+            let about = with_app(|app| (app.mode.name().to_owned(), app.text.render(&version)));
+            if let Some((name, message)) = about {
+                dialogs::about(window, &name, &message);
             }
         }
         // SAFETY: no handles.

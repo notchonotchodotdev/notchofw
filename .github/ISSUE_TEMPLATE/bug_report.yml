@@ -1,0 +1,62 @@
+name: Bug report
+description: Something in notcho, the SDK, the CLI or the simulator doesn't work as documented.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting. For a security problem, don't open an issue: follow [SECURITY.md](https://github.com/notchonotchodotdev/notchofw/blob/main/SECURITY.md) instead.
+  - type: dropdown
+    id: area
+    attributes:
+      label: Where
+      options:
+        - notcho.app (macOS)
+        - A standalone app built with notcho build --app
+        - Windows host
+        - Linux host
+        - SDK (@notcho/sdk)
+        - CLI (@notcho/cli, create-notcho-app)
+        - Simulator
+        - Testing (@notcho/test)
+        - Docs
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you saw, and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The smallest plugin or command that shows it, if you can. A link to a repository helps.
+      placeholder: |
+        1. notcho dev
+        2. …
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Run `notcho doctor` in your project and paste the versions it lists (CLI, SDK, notcho.app).
+    validations:
+      required: true
+  - type: input
+    id: system
+    attributes:
+      label: System
+      description: OS and version, and the Mac or PC model for notch and display problems.
+      placeholder: macOS 27.2, MacBook Pro 14-inch (M4)
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs
+      description: The plugin's log (Settings → Developer → Reveal Logs) or the CLI's output. Remove anything private.
+      render: text

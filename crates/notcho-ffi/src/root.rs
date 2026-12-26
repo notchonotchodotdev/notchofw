@@ -23,6 +23,7 @@ use notcho_core::registry::Registry;
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::services::settings::SettingsService;
 use notcho_core::settings::FileSettingsRepo;
+use notcho_core::updates::{self, Updates};
 use notcho_protocol::bridge::{Environment, FEATURES, Platform, Preferences};
 use notcho_protocol::event::RequestId;
 use notcho_protocol::geometry::DisplayInfo;
@@ -141,6 +142,7 @@ fn driver(
     let frames = Sequence::default();
     let generations = Arc::new(AtomicU32::default());
     let request_ids = Arc::new(AtomicU64::default());
+    let exchanges = Arc::new(AtomicU64::default());
     let mut prompts = Prompts {
         host: host.clone(),
         ids: request_ids.clone(),
@@ -167,6 +169,7 @@ fn driver(
                 )
                 .expect("an empty registry in memory loads")
             });
+        let answers = mailbox.clone();
         let mailbox = mailbox.clone();
         let lifecycle = Lifecycle::new(
             engine.clone(),
@@ -186,6 +189,12 @@ fn driver(
         };
         let installer = Installer::new(setup.host_version.clone(), host.clone(), files.clone())
             .with_request_ids(request_ids.clone());
+        let post: updates::Post = Arc::new(move |answer| {
+            answers.run(move |observed: &mut Observed, timers| {
+                observed.driver.updated(answer, timers);
+                Vec::new()
+            });
+        });
         let manager = Manager::new(
             files.clone(),
             registry,
@@ -193,7 +202,8 @@ fn driver(
             lifecycle,
             context,
             logger.clone(),
-        );
+        )
+        .with_updates(Updates::new(public.clone(), post, exchanges.clone()));
         let settings = SettingsService::load(settings.clone(), host.clone());
         // At every build, so a rebuilt core tells the host again what it loaded.
         observer.settings_changed(settings.current().to_json().to_string());

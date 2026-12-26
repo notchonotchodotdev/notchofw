@@ -32,6 +32,10 @@ pub struct Panels {
     gate: FrameGate,
     mouse: Mouse,
     islands: HashMap<DisplayId, Island>,
+    /// Each display's last state frame, drawn again once the app draws.
+    frames: HashMap<DisplayId, StateFrame>,
+    /// Off while the app is another notcho app's guest (spec §15.8): it draws no notch.
+    drawing: bool,
 }
 
 impl Panels {
@@ -41,6 +45,8 @@ impl Panels {
             monitors,
             gate: FrameGate::default(),
             islands: HashMap::new(),
+            frames: HashMap::new(),
+            drawing: true,
         }
     }
 
@@ -58,6 +64,7 @@ impl Panels {
         gone.iter()
             .flat_map(|id| {
                 self.islands.remove(id);
+                self.frames.remove(id);
                 self.mouse.shape_changed(id, None)
             })
             .collect()
@@ -66,13 +73,45 @@ impl Panels {
     /// A state frame from the core: one older than its display's last, or for a display not
     /// connected, is dropped. Its shape is the one hit testing follows at once.
     pub fn apply_state(&mut self, frame: &StateFrame) -> Vec<MouseAction> {
-        let Some(monitor) = self.monitors.iter().find(|m| *m.id() == frame.display) else {
+        let Some(monitor) = self
+            .monitors
+            .iter()
+            .find(|m| *m.id() == frame.display)
+            .cloned()
+        else {
             return Vec::new();
         };
         if !self.gate.accept_state(frame) {
             return Vec::new();
         }
-        let next = look(frame, &monitor.display_info());
+        self.frames.insert(frame.display.clone(), frame.clone());
+        if !self.drawing {
+            return Vec::new();
+        }
+        self.show(frame, &monitor)
+    }
+
+    /// Draws, or stops drawing every notch, letting the pointer through, while the app is another
+    /// app's guest; once it draws again each display shows its last frame, in place.
+    pub fn set_drawing(&mut self, drawing: bool) -> Vec<MouseAction> {
+        if self.drawing == drawing {
+            return Vec::new();
+        }
+        self.drawing = drawing;
+        let shown: Vec<(StateFrame, Monitor)> = self
+            .monitors
+            .iter()
+            .filter_map(|m| Some((self.frames.get(m.id())?.clone(), m.clone())))
+            .collect();
+        shown
+            .iter()
+            .flat_map(|(frame, monitor)| self.show(frame, monitor))
+            .collect()
+    }
+
+    /// Moves `frame`'s display's notch to it, on `monitor`, hidden while the app doesn't draw.
+    fn show(&mut self, frame: &StateFrame, monitor: &Monitor) -> Vec<MouseAction> {
+        let next = look(frame, &monitor.display_info()).filter(|_| self.drawing);
         let shape = next.as_ref().map(|l| l.shape);
         let island = self.islands.entry(frame.display.clone()).or_default();
         island.show(next);

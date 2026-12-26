@@ -6,6 +6,7 @@
 pub mod accessibility;
 pub mod alerts;
 pub mod app_menu;
+pub mod app_mode;
 pub mod arrange;
 pub mod click_through;
 pub mod controls;

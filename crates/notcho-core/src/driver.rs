@@ -36,6 +36,7 @@ use crate::scheduler::{Scheduler, TimerId};
 use crate::services::settings::{Setting, SettingsService, UserSettings};
 use crate::services::storage::Storage;
 use crate::state::{Context, Event, Notch, Notches, notch_displays};
+use crate::updates::Answer;
 
 pub struct Driver {
     manager: Manager,
@@ -434,6 +435,17 @@ impl Driver {
     ) -> Result<(), InstallError> {
         let now = self.clock.monotonic();
         self.manager.install(file, &self.permissions, now, timers)
+    }
+
+    /// Checks installed plugins' update feeds now (§13.6): the host's Check for Updates.
+    pub fn check_updates(&mut self) {
+        self.manager.check_updates();
+    }
+
+    /// Carries on with an update check's `answer`, which the core's `post` handed back.
+    pub fn updated(&mut self, answer: Answer, timers: &dyn Scheduler) {
+        let now = self.clock.monotonic();
+        self.manager.updated(answer, &self.permissions, now, timers);
     }
 
     /// Offers a plugin the app bundles (spec §15.6) the first time `offered` hasn't seen its

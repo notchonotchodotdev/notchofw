@@ -6,6 +6,7 @@
 use serde_json::Value;
 
 use crate::app_menu::CoreCommand;
+use crate::app_mode::AppMode;
 use crate::host_text::{HostText, Message};
 use crate::prompts::label;
 use crate::settings::HostSettings;
@@ -22,6 +23,8 @@ pub struct InstalledPlugin {
     pub granted: Vec<String>,
     /// Why crashes or code that couldn't start disabled it.
     pub error: Option<String>,
+    /// The guest app it runs from (spec §15.8); `None` for one installed here.
+    pub from: Option<String>,
 }
 
 impl InstalledPlugin {
@@ -37,9 +40,9 @@ impl InstalledPlugin {
             let list = plugin.get(key)?.as_array()?;
             list.iter().map(|p| p.as_str().map(str::to_owned)).collect()
         };
-        let error = match plugin.get("error") {
-            None | Some(Value::Null) => None,
-            Some(error) => Some(error.as_str()?.to_owned()),
+        let optional = |key: &str| match plugin.get(key) {
+            None | Some(Value::Null) => Some(None),
+            Some(value) => value.as_str().map(|text| Some(text.to_owned())),
         };
         Some(Self {
             id: text("id")?,
@@ -48,7 +51,8 @@ impl InstalledPlugin {
             enabled: plugin.get("enabled")?.as_bool()?,
             requested: names("requested")?,
             granted: names("granted")?,
-            error,
+            error: optional("error")?,
+            from: optional("from")?,
         })
     }
 
@@ -141,6 +145,17 @@ impl SettingsPane {
     }
 
     pub fn rows(&self, text: &HostText) -> Vec<Row> {
+        self.rows_in(text, &AppMode::Shared)
+    }
+
+    /// The rows as the app `mode` has them: a standalone app's one plugin is under Plugin, and
+    /// only notcho uninstalls (spec §15.8).
+    pub fn rows_in(&self, text: &HostText, mode: &AppMode) -> Vec<Row> {
+        let heading = if mode.manages_plugins() {
+            text.say("settings-plugins")
+        } else {
+            text.say("settings-plugin")
+        };
         let mut rows = vec![
             Row::new(RowKind::Heading, text.say("settings-general"), false),
             Row::new(
@@ -151,7 +166,7 @@ impl SettingsPane {
                 text.say("settings-hide-in-full-screen"),
                 false,
             ),
-            Row::new(RowKind::Heading, text.say("settings-plugins"), false),
+            Row::new(RowKind::Heading, heading, false),
         ];
         match self.plugins.as_deref() {
             None => rows.push(Row::new(
@@ -166,7 +181,7 @@ impl SettingsPane {
             )),
             Some(plugins) => {
                 for plugin in plugins {
-                    plugin_rows(plugin, text, &mut rows);
+                    plugin_rows(plugin, text, mode.manages_plugins(), &mut rows);
                 }
             }
         }
@@ -221,8 +236,9 @@ impl SettingsPane {
 }
 
 /// A plugin's toggle, its id and version, a checkbox per permission it asks for, ticked when
-/// granted, its last error with Re-enable, and Uninstall….
-fn plugin_rows(plugin: &InstalledPlugin, text: &HostText, rows: &mut Vec<Row>) {
+/// granted, its last error with Re-enable, and Uninstall… when the app `uninstalls`. A guest's
+/// plugin names its app, where its permissions change, and lists those granted read-only.
+fn plugin_rows(plugin: &InstalledPlugin, text: &HostText, uninstalls: bool, rows: &mut Vec<Row>) {
     let id = || plugin.id.clone();
     rows.push(Row::new(
         RowKind::Check {
@@ -234,7 +250,18 @@ fn plugin_rows(plugin: &InstalledPlugin, text: &HostText, rows: &mut Vec<Row>) {
     ));
     let detail = format!("{} {}", plugin.id, plugin.version);
     rows.push(Row::new(RowKind::Text, detail, true));
+    if let Some(app) = &plugin.from {
+        let from = Message::new("settings-from").arg("app", app.as_str());
+        rows.push(Row::new(RowKind::Text, text.render(&from), true));
+    }
     for permission in &plugin.requested {
+        let label = label(permission).to_owned();
+        if plugin.from.is_some() {
+            if plugin.is_granted(permission) {
+                rows.push(Row::new(RowKind::Text, label, true));
+            }
+            continue;
+        }
         let check = RowKind::Check {
             on: plugin.is_granted(permission),
             action: PaneAction::Permission {
@@ -242,13 +269,15 @@ fn plugin_rows(plugin: &InstalledPlugin, text: &HostText, rows: &mut Vec<Row>) {
                 permission: permission.clone(),
             },
         };
-        rows.push(Row::new(check, label(permission).to_owned(), true));
+        rows.push(Row::new(check, label, true));
     }
     if let Some(error) = &plugin.error {
         rows.push(Row::new(RowKind::Error, error.clone(), true));
         let again = RowKind::Button(PaneAction::Enabled(id()));
         rows.push(Row::new(again, text.say("settings-re-enable"), true));
     }
-    let uninstall = RowKind::Button(PaneAction::Uninstall(id()));
-    rows.push(Row::new(uninstall, text.say("settings-uninstall"), true));
+    if uninstalls && plugin.from.is_none() {
+        let uninstall = RowKind::Button(PaneAction::Uninstall(id()));
+        rows.push(Row::new(uninstall, text.say("settings-uninstall"), true));
+    }
 }

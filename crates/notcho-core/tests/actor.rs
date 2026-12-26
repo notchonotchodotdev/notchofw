@@ -789,3 +789,43 @@ fn work_after_shutdown_is_refused_and_never_runs() {
     assert_eq!(core.run(job(70)).err(), Some(Rejected::ShutDown));
     assert!(seen.try_iter().next().is_none());
 }
+
+#[test]
+fn work_posted_through_the_mailbox_runs_on_the_logic_until_the_core_is_gone() {
+    let (seen_tx, seen) = mpsc::channel();
+    let mailbox = Arc::new(OnceLock::new());
+    let clock = Arc::new(VirtualClock::new(SystemTime::UNIX_EPOCH));
+    let host = Arc::new(RecordingHost::new());
+    let core = Core::start(
+        {
+            let mailbox = mailbox.clone();
+            move |posts: &Mailbox| {
+                mailbox.get_or_init(|| posts.clone());
+                Echo {
+                    seen: seen_tx.clone(),
+                    gate: None,
+                }
+            }
+        },
+        Ports::all(host.clone()),
+        Arc::new(ClockScheduler::new(clock.clone())),
+        clock,
+        Arc::new(CapturingLogger::new(Level::Debug)),
+        8,
+    );
+    core.send(key(9)).unwrap();
+    next(&seen);
+    let posts: Mailbox = mailbox.get().unwrap().clone();
+    thread::spawn({
+        let posts = posts.clone();
+        move || posts.run(job(70))
+    })
+    .join()
+    .unwrap();
+    assert_eq!(next(&seen), Input::Host(key(70)));
+    stop(&core);
+    assert!(host.calls().contains(&notice("job 70".to_owned())));
+    drop(core);
+    posts.run(job(71)); // gone: ignored
+    assert!(seen.try_recv().is_err());
+}

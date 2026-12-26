@@ -21,6 +21,7 @@ use notcho_protocol::permission::{Permission, PermissionDecision};
 use notcho_protocol::state::PublicState;
 use notcho_protocol::tree::Mode;
 
+use crate::feed::{FeedFile, check_download, newest};
 use crate::host::{HostCall, HostNotice, Severity};
 use crate::installer::{
     Code, InstallError, Installed, Installer, MemoryPluginFiles, PluginFiles, Uninstall,
@@ -40,8 +41,10 @@ use crate::registry::{Registry, RegistryError};
 use crate::sandbox::Load;
 use crate::scheduler::{Scheduler, TimerId};
 use crate::signature::{PublicKey, Revocation};
+use crate::updates::{Answer, Arrived, CHECK_EVERY, FIRST_CHECK, UpdateError, Updates};
 use serde::Serialize;
 use serde_json::{Map, Value as Json};
+use url::Url;
 
 /// The manifest of `plugin`'s installed code, if it can be read.
 fn installed_manifest(files: &dyn PluginFiles, plugin: &str) -> Option<Manifest> {
@@ -202,6 +205,8 @@ pub struct Manager {
     prompt_timer: Option<TimerId>,
     /// A guest app's own core (spec §15.8): it runs no plugin; the host runs its plugin.
     held: bool,
+    /// The update feeds' checks (§13.6); `None` checks nothing.
+    updates: Option<Updates>,
 }
 
 impl Manager {
@@ -236,7 +241,16 @@ impl Manager {
             guests: BTreeMap::new(),
             prompt_timer: None,
             held: false,
+            updates: None,
         }
+    }
+
+    /// Checks installed plugins' update feeds through `updates`: a minute after launch, then
+    /// daily, and on [`Self::check_updates`].
+    #[must_use]
+    pub fn with_updates(mut self, updates: Updates) -> Self {
+        self.updates = Some(updates);
+        self
     }
 
     /// Holds every plugin, stopping those that run, while the app is a guest (spec §15.8), or lets
@@ -267,8 +281,11 @@ impl Manager {
         self.settle(effects, permissions, timers)
     }
 
-    /// Starts every enabled plugin, at launch.
+    /// Starts every enabled plugin, at launch, and arms the first update check.
     pub fn launch(&mut self, permissions: &mut Permissions, timers: &dyn Scheduler) -> Vec<Effect> {
+        if let Some(updates) = &mut self.updates {
+            updates.arm(FIRST_CHECK, timers);
+        }
         let enabled: Vec<String> = self.registry.enabled().map(str::to_owned).collect();
         let effects = enabled
             .iter()
@@ -394,6 +411,96 @@ impl Manager {
             .install(file, permissions, &pins, &uninstalling, now)?;
         self.arm_prompt_timer(now, timers);
         Ok(())
+    }
+
+    /// Fetches the update feed of every installed plugin whose manifest has one (§13.6), except
+    /// those already being checked or asked about, and none while the app is a guest.
+    pub fn check_updates(&mut self) {
+        let Some(updates) = self.updates.as_mut().filter(|_| !self.held) else {
+            return;
+        };
+        let mut failed = Vec::new();
+        for (plugin, manifest) in &self.installed {
+            let Some(feed) = manifest.updates() else {
+                continue;
+            };
+            if updates.is_checking(plugin) || self.installer.is_asking(plugin) {
+                continue;
+            }
+            let address = || UpdateError::Address {
+                url: feed.to_owned(),
+            };
+            let fetched = Url::parse(feed)
+                .map_err(|_| address())
+                .and_then(|url| updates.fetch(plugin, url, None));
+            failed.extend(fetched.err().map(|e| (plugin.clone(), e.message())));
+        }
+        for (plugin, error) in failed {
+            self.update_failed(&plugin, error);
+        }
+    }
+
+    /// Carries on with an update check's `answer`: a feed's newest version is downloaded, and a
+    /// download that matches its feed is installed through the update prompt. A failure is logged.
+    pub fn updated(
+        &mut self,
+        answer: Answer,
+        permissions: &Permissions,
+        now: Duration,
+        timers: &dyn Scheduler,
+    ) {
+        let answered = self.updates.as_mut().and_then(|u| u.answered(answer));
+        let Some((plugin, arrived)) = answered else {
+            return;
+        };
+        let failed = match arrived.and_then(|arrived| self.arrived(&plugin, arrived)) {
+            Ok(Some(package)) => self
+                .install(&mut &*package, permissions, now, timers)
+                .err()
+                .map(|e| e.message()),
+            Ok(None) => None,
+            Err(e) => Some(e.message()),
+        };
+        if let Some(error) = failed {
+            self.update_failed(&plugin, error);
+        }
+    }
+
+    fn update_failed(&self, plugin: &str, error: Message) {
+        let message = Message::new("update-failed").arg("error", error);
+        self.log(Level::Warn, plugin, &l10n::english(&message));
+    }
+
+    /// What arrived for `plugin`, checked: a feed's revocations are kept and its newest version
+    /// fetched; a package that matches its feed is returned to install. Nothing is done for a
+    /// plugin uninstalled meanwhile.
+    fn arrived(&mut self, plugin: &str, arrived: Arrived) -> Result<Option<Vec<u8>>, UpdateError> {
+        let Some(installed) = self.installed_version(plugin).cloned() else {
+            return Ok(None);
+        };
+        match arrived {
+            Arrived::Feed(bytes) => {
+                let file = FeedFile::parse(&bytes)?;
+                for revocation in file.revocations.clone() {
+                    // One no key it may come from signed is dropped; a store that fails is
+                    // tried again by the next check, which delivers it again.
+                    _ = self.revoke(revocation);
+                }
+                let pins = self.registry.pins();
+                let releases = file.verify(plugin, &pins.pin(plugin), &pins.revoked)?;
+                let host = self.installer.host_version();
+                if let Some(release) = newest(&releases, &installed, host) {
+                    let url = Url::parse(&release.url).expect("a verified feed's URLs parse");
+                    let updates = self.updates.as_mut().expect("only updates answer");
+                    updates.fetch(plugin, url, Some(release.clone()))?;
+                }
+                Ok(None)
+            }
+            Arrived::Package(release, bytes) => {
+                check_download(&release, plugin, &bytes)?;
+                Ok(Some(bytes))
+            }
+        }
     }
 
     /// Whether the user is being asked to install `plugin`.
@@ -797,6 +904,11 @@ impl Manager {
             self.prompt_timer = None;
             self.installer.expire(now);
             self.arm_prompt_timer(now, timers);
+            return Some(Vec::new());
+        }
+        if let Some(updates) = self.updates.as_mut().filter(|u| u.owns(timer)) {
+            updates.arm(CHECK_EVERY, timers);
+            self.check_updates();
             return Some(Vec::new());
         }
         let effects = self.lifecycle.on_timer(timer, timers)?;

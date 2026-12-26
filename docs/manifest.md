@@ -40,6 +40,7 @@ Every plugin has a `notcho.json` at the root of its project. It says who the plu
 | `permissions`      | no       | What the plugin may do. Default: nothing. See [Permissions](permissions.md).                    |
 | `network`          | no       | `{ "hosts": [...] }`: the hosts `fetch` may reach. Required with the `network` permission.      |
 | `keepPageOnUpdate` | no       | `false` closes the plugin's page when an update of it installs. Default: `true`, it stays open. |
+| `updates`          | no       | The `https://` URL of your signed update feed. See [below](#updates). Default: none.            |
 | `app`              | no       | The standalone app built from the plugin. See [below](#app).                                    |
 | `build`            | no       | Written by `notcho build` (`sdk`, `abi`). Don't write it yourself.                              |
 | `$schema`          | no       | The schema URL, for editors.                                                                    |
@@ -75,6 +76,10 @@ The category sets the plugin's default priority for the compact slots, when seve
 ### `keepPageOnUpdate`
 
 When an update of your installed plugin installs while its page is open, the notch stays open on that page and the new version takes it over. Set `keepPageOnUpdate` to `false` to close the page instead, as if the plugin had stopped: the new version starts afresh. Hot reload and hot restart always keep the page.
+
+### `updates`
+
+The `https://` address of your plugin's update feed, which `notcho feed` writes and signs with your key. The app checks it a minute after it starts, then daily and when the user asks, and offers a newer version through the usual update prompt. See [Publishing](publishing.md#update-feeds).
 
 ### `engines.notcho`
 

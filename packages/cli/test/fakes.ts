@@ -133,6 +133,8 @@ export function fakePorts(
     },
     writeBytes: (path, data) => void files.set(path, data),
     copy(from, to) {
+      const file = files.get(from);
+      if (file !== undefined) files.set(to, file);
       for (const [path, data] of [...files]) if (path.startsWith(`${from}${sep}`)) files.set(`${to}${path.slice(from.length)}`, data);
     },
     link: (target, path) => void links.push([target, path]),

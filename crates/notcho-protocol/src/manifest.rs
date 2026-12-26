@@ -222,6 +222,8 @@ pub(crate) struct Raw {
     /// Whether an update of the installed plugin keeps the notch open on its page (§9.5).
     /// Default: `true`.
     keep_page_on_update: Option<bool>,
+    /// The `https://` URL of the plugin's signed update feed (§13.6). Default: none.
+    updates: Option<String>,
     /// The standalone app built from the plugin (M23).
     app: Option<App>,
 }
@@ -263,6 +265,7 @@ pub struct Manifest {
     default_locale: Option<String>,
     localized: BTreeMap<String, Localized>,
     keep_page_on_update: bool,
+    updates: Option<String>,
     app: App,
 }
 
@@ -411,6 +414,12 @@ impl Manifest {
         }
         let app = raw.app.unwrap_or_default();
         check_app(&app)?;
+        if let Some(feed) = raw.updates.as_deref().filter(|url| !is_https_url(url)) {
+            return Err(error(
+                "updates",
+                format!("`{feed}` is not an https URL, such as https://example.com/feed.json"),
+            ));
+        }
         let version = Version::parse(&raw.version)
             .ok()
             .filter(|v| v.to_string() == raw.version)
@@ -485,6 +494,7 @@ impl Manifest {
                 default_locale: raw.default_locale,
                 localized: raw.localized,
                 keep_page_on_update: raw.keep_page_on_update.unwrap_or(true),
+                updates: raw.updates,
                 app,
             },
             warnings,
@@ -539,6 +549,11 @@ impl Manifest {
     /// Whether an update of the installed plugin keeps the notch open on its page (§9.5).
     pub fn keeps_page_on_update(&self) -> bool {
         self.keep_page_on_update
+    }
+
+    /// The `https://` URL of the plugin's signed update feed (§13.6).
+    pub fn updates(&self) -> Option<&str> {
+        self.updates.as_deref()
     }
 
     /// Whether a host of version `host` may load the plugin (`engines.notcho`, npm semantics: a
@@ -707,6 +722,20 @@ fn is_numbers(text: &str, count: std::ops::RangeInclusive<usize>) -> bool {
 
 fn includes(range: &Range, host: &str) -> bool {
     Version::parse(host).is_ok_and(|v| range.satisfies(&v))
+}
+
+/// Whether `range` is a range `engines.notcho` takes (npm syntax). An update feed's versions say
+/// what they run on this way (§13.6).
+#[must_use]
+pub fn is_semver_range(range: &str) -> bool {
+    is_npm_range(range) && Range::parse(range).is_ok()
+}
+
+/// Whether `range`, as [`is_semver_range`] reads it, includes notcho `host`: false for a range
+/// that isn't one.
+#[must_use]
+pub fn engines_include(range: &str, host: &str) -> bool {
+    is_npm_range(range) && Range::parse(range).is_ok_and(|range| includes(&range, host))
 }
 
 /// The `id` and `engines.notcho` of the manifest in `json` when both read as valid and the range

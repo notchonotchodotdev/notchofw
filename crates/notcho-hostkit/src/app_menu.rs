@@ -1,7 +1,9 @@
 //! The notification-area icon's menu (spec §15.6): `NotchoHostKit`'s `AppMenu` and `CoreCommand`,
-//! as the full app has them, without the developer mode the Windows and Linux hosts don't have yet.
+//! as the full app and a standalone app (spec §15.8) have them, without the developer mode and
+//! the updater the Windows and Linux hosts don't have yet.
 
-use crate::host_text::HostText;
+use crate::app_mode::AppMode;
+use crate::host_text::{HostText, Message};
 use crate::plugin_settings::InstalledPlugin;
 
 /// A change the app shell asks the core for, by the core's command it maps to.
@@ -42,6 +44,8 @@ pub enum MenuItem {
     Separator,
     Settings,
     InstallPlugin,
+    /// A standalone app's plugin, not installed: asks for it again (spec §15.8).
+    EnablePlugin,
     About,
     Quit,
 }
@@ -50,6 +54,28 @@ impl MenuItem {
     /// One toggle per plugin, in the order given, then the app's items. `plugins` is `None` while
     /// the list isn't known, which leaves the plugin section out rather than claim there are none.
     pub fn items(plugins: Option<&[InstalledPlugin]>) -> Vec<Self> {
+        Self::items_in(plugins, &AppMode::Shared)
+    }
+
+    /// The menu of the app `mode`. A standalone app has no Install Plugin…; its plugin section
+    /// toggles only the other apps' plugins it hosts, after Enable `<name>`… while the list says its
+    /// own isn't installed.
+    pub fn items_in(plugins: Option<&[InstalledPlugin]>, mode: &AppMode) -> Vec<Self> {
+        if !mode.manages_plugins() {
+            let declined = plugins
+                .is_some_and(|list| list.iter().all(|p| p.from.is_some()))
+                .then_some(Self::EnablePlugin);
+            let guests = plugins
+                .unwrap_or_default()
+                .iter()
+                .filter(|p| p.from.is_some())
+                .cloned()
+                .map(Self::Plugin);
+            let section: Vec<Self> = declined.into_iter().chain(guests).collect();
+            let separator = (!section.is_empty()).then_some(Self::Separator);
+            let app = [Self::Settings, Self::About, Self::Separator, Self::Quit];
+            return section.into_iter().chain(separator).chain(app).collect();
+        }
         let section = plugins.map(|plugins| match plugins {
             [] => vec![Self::NoPlugins, Self::Separator],
             _ => plugins
@@ -71,7 +97,17 @@ impl MenuItem {
 
     /// Empty for a separator.
     pub fn title(&self, text: &HostText) -> String {
+        self.title_in(text, &AppMode::Shared)
+    }
+
+    /// The title in the app `mode`: a standalone app's About, Quit and Enable carry its name.
+    pub fn title_in(&self, text: &HostText, mode: &AppMode) -> String {
+        let named = |message: Message| text.render(&message.arg("app", mode.name()));
+        let single = !mode.manages_plugins();
         match self {
+            Self::EnablePlugin => named(Message::new("menu-enable-plugin")),
+            Self::About if single => named(Message::new("menu-about-app")),
+            Self::Quit if single => named(Message::new("menu-quit-app")),
             Self::Plugin(plugin) => plugin.name.clone(),
             Self::NoPlugins => text.say("menu-no-plugins"),
             Self::Separator => String::new(),

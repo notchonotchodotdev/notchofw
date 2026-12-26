@@ -235,3 +235,42 @@ describe("the cache folder", () => {
     expect(cacheFolder(fakePorts({ platform, env }).ports)).toBe(folder);
   });
 });
+
+describe("the Windows and Linux host templates, @notcho/app-windows and @notcho/app-linux (spec §15.8, §18)", () => {
+  /** A template of `os`: its folder `notcho` with the executable, at the CLI's version, and its checksums. */
+  function hostTemplate(dir: string, executable: string, extra: Record<string, string> = {}): Record<string, string> {
+    const files = { [executable]: "binary", ...extra };
+    const sums = Object.entries(files)
+      .map(([file, text]) => `${sha(text)}  ${file}\n`)
+      .join("");
+    return Object.fromEntries(
+      [...Object.entries(files), ["package.json", JSON.stringify({ version: "1.2.3" })], ["SHA256SUMS", sums]].map(([file, text]) => [
+        join(dir, ...(file as string).split("/")),
+        text as string,
+      ]),
+    );
+  }
+
+  it.each([
+    ["windows", "@notcho/app-windows", "notcho/notcho.exe"],
+    ["linux", "@notcho/app-linux", "notcho/notcho"],
+  ] as const)("fetches the %s template, %s, into its own cache folder", async (os, name, executable) => {
+    const cache = join(HOME, "Library", "Caches", "notcho", `app-${os}`, "1.2.3");
+    const cached = join(cache, "node_modules", ...name.split("/"));
+    const fake = setup();
+    fake.serve(hostTemplate(cached, executable));
+    expect(await appTemplate(fake.ports, os)).toEqual({ path: cached });
+    expect(fake.runs).toEqual([{ command: "bun", args: ["add", "--exact", `${name}@1.2.3`], cwd: cache }]);
+  });
+
+  it("refuses a template of another OS, and anything in its folder SHA256SUMS doesn't list", async () => {
+    const chosen = join("/", "templates", "windows");
+    const env = { NOTCHO_APP_TEMPLATE: chosen };
+    const mac = setup({ files: template(chosen), env });
+    expect(await appTemplate(mac.ports, "windows")).toEqual({ error: `NOTCHO_APP_TEMPLATE: SHA256SUMS doesn't list notcho/notcho.exe` });
+    const extra = setup({ files: { ...hostTemplate(chosen, "notcho/notcho.exe"), [join(chosen, "notcho", "evil.dll")]: "x" }, env });
+    expect(await appTemplate(extra.ports, "windows")).toEqual({ error: "NOTCHO_APP_TEMPLATE: notcho/evil.dll isn't listed in SHA256SUMS" });
+    const good = setup({ files: hostTemplate(chosen, "notcho/notcho.exe"), env });
+    expect(await appTemplate(good.ports, "windows")).toEqual({ path: chosen });
+  });
+});

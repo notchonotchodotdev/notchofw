@@ -99,6 +99,10 @@ describe("manifest checks (spec §12.2)", () => {
     expect(errors({ engines: {} })).toEqual(["error: engines.notcho is required"]);
     expect(errors({ engines: { notcho: 1 } })).toEqual(["error: engines.notcho: must be a string"]);
     expect(errors({ keepPageOnUpdate: "no" })).toEqual(["error: keepPageOnUpdate: must be true or false"]);
+    expect(errors({ updates: "http://example.com/feed.json" })).toEqual([
+      "error: updates: `http://example.com/feed.json` is not an https URL, such as https://example.com/feed.json",
+    ]);
+    expect(errors({ updates: 1 })).toEqual(["error: updates: must be a string"]);
   });
 
   it.each([

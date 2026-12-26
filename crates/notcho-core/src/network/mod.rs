@@ -30,7 +30,8 @@ pub use image::{
 pub use memory::{MemoryHttpClient, MemoryResolver};
 pub use policy::Scope;
 
-/// The most body bytes a response may have, counted while it streams and after decompression.
+/// The most body bytes a plugin's fetch may read, counted while it streams and after
+/// decompression.
 pub const MAX_BODY: usize = 10 * 1024 * 1024;
 
 /// Turns a hostname into the addresses to connect to.
@@ -77,6 +78,9 @@ pub struct HttpRequest {
     pub body: Vec<u8>,
     /// The whole exchange, body included, must finish within this.
     pub timeout: Duration,
+    /// The most body bytes the response may have: [`MAX_BODY`] for a plugin's fetch, a package's
+    /// own size for an update's download (§13.6).
+    pub max_body: usize,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -93,7 +97,7 @@ pub enum HttpError {
     Blocked { host: String, address: IpAddr },
     /// The request's timeout passed first.
     TimedOut,
-    /// The body grew past [`MAX_BODY`].
+    /// The body grew past the request's `max_body`.
     BodyTooLarge,
     /// Anything else (refused connection, TLS, malformed response); the text says what.
     Failed(String),
@@ -104,7 +108,7 @@ impl fmt::Display for HttpError {
         match self {
             Self::Blocked { host, address } => blocked(f, host, *address),
             Self::TimedOut => f.write_str("the request timed out"),
-            Self::BodyTooLarge => f.write_str("the response body is over 10 MB"),
+            Self::BodyTooLarge => f.write_str("the response body is over the request's size limit"),
             Self::Failed(why) => f.write_str(why),
         }
     }

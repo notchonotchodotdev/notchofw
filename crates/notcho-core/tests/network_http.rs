@@ -4,7 +4,9 @@
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use notcho_core::network::{HttpClient, HttpError, HttpRequest, HttpResponse, MemoryHttpClient};
+use notcho_core::network::{
+    HttpClient, HttpError, HttpRequest, HttpResponse, MAX_BODY, MemoryHttpClient,
+};
 use url::Url;
 
 type Answers = Arc<Mutex<Vec<Result<HttpResponse, HttpError>>>>;
@@ -16,6 +18,7 @@ fn request(url: &str) -> HttpRequest {
         headers: vec![("accept".into(), "*/*".into())],
         body: Vec::new(),
         timeout: Duration::from_secs(30),
+        max_body: MAX_BODY,
     }
 }
 
@@ -95,7 +98,7 @@ fn http_errors_explain_themselves() {
     assert_eq!(HttpError::TimedOut.to_string(), "the request timed out");
     assert_eq!(
         HttpError::BodyTooLarge.to_string(),
-        "the response body is over 10 MB"
+        "the response body is over the request's size limit"
     );
     assert_eq!(
         HttpError::Failed("connection refused".into()).to_string(),

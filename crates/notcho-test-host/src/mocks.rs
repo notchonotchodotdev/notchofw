@@ -117,6 +117,7 @@ mod tests {
             headers: Vec::new(),
             body: Vec::new(),
             timeout: Duration::from_secs(1),
+            max_body: notcho_core::network::MAX_BODY,
         };
         let answered = Arc::new(AtomicBool::new(false));
         let seen = answered.clone();

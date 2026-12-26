@@ -1,0 +1,30 @@
+name: Accessibility problem
+description: Something can't be used with VoiceOver, Narrator, Orca, the keyboard, Reduce Motion or high contrast.
+labels: ["accessibility"]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What you couldn't do
+      description: The task, and where it stopped working.
+    validations:
+      required: true
+  - type: input
+    id: technology
+    attributes:
+      label: Assistive technology or setting
+      placeholder: VoiceOver on macOS 27.2, keyboard only, Reduce Motion on
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: The plugin or screen, and what you pressed or heard.
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: Run `notcho doctor` in your project and paste the versions it lists, or give notcho.app's version from About.
