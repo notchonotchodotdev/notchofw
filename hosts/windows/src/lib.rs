@@ -46,6 +46,7 @@ pub mod direct2d;
 #[cfg(all(windows, not(loom)))]
 pub mod format;
 pub mod icons;
+pub mod keys;
 
 /// The app's data folder, `notcho` under `%LOCALAPPDATA%` (`local_app_data`); none when that
 /// isn't set. The core refuses a relative one.

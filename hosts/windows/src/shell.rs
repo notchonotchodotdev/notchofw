@@ -24,6 +24,7 @@ use notcho_hostkit::arrange::{Arranger, Size, SlotBoxes};
 use notcho_hostkit::displays::{DisplaysWatch, FullScreenWatch, Monitor, Window, monitor_at};
 use notcho_hostkit::geometry::{PixelPoint, PixelRect, Rect};
 use notcho_hostkit::images::{ImageStore, premultiplied_bgra};
+use notcho_hostkit::keyboard::{KeyAction, Keyboard};
 use notcho_hostkit::look::{NotchColor, NotchLook};
 use notcho_hostkit::mouse::MouseAction;
 use notcho_hostkit::notices::NoticeText;
@@ -33,7 +34,7 @@ use notcho_hostkit::prompts::{PermissionPrompts, PromptAction};
 use notcho_hostkit::render::RenderNode;
 use notcho_hostkit::shape::Segment;
 use notcho_hostkit::trees::Trees;
-use notcho_protocol::event::{Appearance, HostEvent, RequestId};
+use notcho_protocol::event::{Appearance, HostEvent, KeyEvent, Modifiers, RequestId};
 use notcho_protocol::frame::{StateFrame, VisiblePlugins};
 use notcho_protocol::geometry::DisplayId;
 use notcho_protocol::tree::Slot;
@@ -41,6 +42,7 @@ use notcho_protocol::wire;
 use notcho_windows::access::{self, Island};
 use notcho_windows::direct2d::{self, Canvas, Measurer};
 use notcho_windows::format::Icu;
+use notcho_windows::keys::{Typed, give_back, key_down, took_from};
 use notcho_windows::{Change, Hotkey, appearance, change, dark, hotkey_problem, languages};
 use windows::Win32::Foundation::{HMODULE, HWND as ComWindow, POINT as ComPoint};
 use windows::Win32::Graphics::Direct2D::Common::{
@@ -90,6 +92,9 @@ use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
     SetProcessDpiAwarenessContext,
 };
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyState, SetFocus, VK_CONTROL, VK_LWIN, VK_MENU, VK_RWIN, VK_SHIFT,
+};
 use windows_sys::Win32::UI::Input::{
     GetRawInputData, HRAWINPUT, RAWINPUT, RAWINPUTDEVICE, RAWINPUTHEADER, RID_INPUT,
     RIDEV_INPUTSINK, RIM_TYPEMOUSE, RegisterRawInputDevices,
@@ -98,11 +103,12 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, EVENT_OBJECT_LOCATIONCHANGE,
     EVENT_SYSTEM_FOREGROUND, EnumWindows, GWL_EXSTYLE, GetClassNameW, GetCursorPos,
     GetForegroundWindow, GetWindowLongPtrW, GetWindowThreadProcessId, HWND_TOPMOST, IDCANCEL, IDOK,
-    IsDialogMessageW, IsIconic, IsWindowVisible, KillTimer, MONITORINFOF_PRIMARY, MSG,
+    IsDialogMessageW, IsIconic, IsWindow, IsWindowVisible, KillTimer, MONITORINFOF_PRIMARY, MSG,
     OBJID_WINDOW, PM_REMOVE, PeekMessageW, RI_MOUSE_LEFT_BUTTON_DOWN, RegisterClassW,
-    SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetTimer,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, TranslateMessage,
-    WINEVENT_OUTOFCONTEXT, WM_GETOBJECT, WM_HOTKEY, WM_INPUT, WM_QUIT, WM_SETTINGCHANGE, WM_TIMER,
+    SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    SystemParametersInfoW, TranslateMessage, WA_INACTIVE, WINEVENT_OUTOFCONTEXT, WM_ACTIVATE,
+    WM_CHAR, WM_GETOBJECT, WM_HOTKEY, WM_INPUT, WM_KEYDOWN, WM_QUIT, WM_SETTINGCHANGE, WM_TIMER,
     WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
     WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WaitMessage,
 };
@@ -138,6 +144,14 @@ const _: () = {
     assert!(lib::VK_CONTROL == kb::VK_CONTROL as usize);
     assert!(lib::VK_MENU == kb::VK_MENU as usize);
     assert!(lib::ERROR_HOTKEY_ALREADY_REGISTERED == f::ERROR_HOTKEY_ALREADY_REGISTERED);
+    use notcho_windows::keys::vk;
+    assert!(vk::VK_TAB == kb::VK_TAB as u32);
+    assert!(vk::VK_RETURN == kb::VK_RETURN as u32);
+    assert!(vk::VK_ESCAPE == kb::VK_ESCAPE as u32);
+    assert!(vk::VK_LEFT == kb::VK_LEFT as u32);
+    assert!(vk::VK_RIGHT == kb::VK_RIGHT as u32);
+    assert!(vk::VK_F1 == kb::VK_F1 as u32);
+    assert!(vk::VK_F24 == kb::VK_F24 as u32);
 };
 
 /// The first window's timer for a `DateText`'s next tick.
@@ -221,6 +235,9 @@ pub fn run() {
         last: None,
         prompts: PermissionPrompts::default(),
         prompt: None,
+        keyboard: Keyboard::default(),
+        typed: Typed::default(),
+        took_from: None,
     };
     if let Some(displays) = app.displays.changed(&app.monitors) {
         app.send(&HostEvent::DisplaysChanged(displays));
@@ -318,6 +335,11 @@ struct App {
     formatter: Icu,
     /// What each notch shows and since when: its animations count from then.
     shown: HashMap<DisplayId, (VisiblePlugins, Instant)>,
+    /// Which panel holds the keyboard (notcho-hostkit's `Keyboard`).
+    keyboard: Keyboard,
+    typed: Typed,
+    /// The window the keyboard was taken from, which gets it back on collapse.
+    took_from: Option<usize>,
 }
 
 impl App {
@@ -504,6 +526,8 @@ impl App {
             Ok(frame) => {
                 let actions = self.panels.apply_state(&frame);
                 self.act(actions);
+                let keys = self.keyboard.state(&frame);
+                self.keys(keys);
                 self.dirty = true;
             }
             Err(e) => eprintln!("notcho: a state frame didn't parse: {e}"),
@@ -576,6 +600,83 @@ impl App {
             self.panels.moved(at)
         };
         self.act(actions);
+    }
+
+    /// The display of island `window`.
+    fn display_of(&self, window: HWND) -> Option<DisplayId> {
+        let i = self.windows.iter().position(|&w| w == window)?;
+        Some(self.monitors[i].id().clone())
+    }
+
+    fn window_of(&self, display: &DisplayId) -> Option<HWND> {
+        let i = self.monitors.iter().position(|m| m.id() == display)?;
+        self.windows.get(i).copied()
+    }
+
+    /// Takes the keyboard for a panel, or gives it back to the window it came from (ADR 0025): the
+    /// window may activate only while it holds it.
+    fn keys(&mut self, actions: Vec<KeyAction>) {
+        for action in actions {
+            match action {
+                KeyAction::BecomeKey(display) => {
+                    let Some(window) = self.window_of(&display) else {
+                        continue;
+                    };
+                    let ours: Vec<usize> = self.windows.iter().map(|&w| w as usize).collect();
+                    // SAFETY: no arguments.
+                    let foreground = unsafe { GetForegroundWindow() } as usize;
+                    self.took_from = took_from(foreground, &ours).or(self.took_from);
+                    activates(window, true);
+                    // SAFETY: an island window. The process that got the hotkey or the click may
+                    // take the foreground.
+                    unsafe {
+                        SetForegroundWindow(window);
+                        SetFocus(window);
+                    }
+                }
+                KeyAction::ResignKey(display) => {
+                    let Some(window) = self.window_of(&display) else {
+                        continue;
+                    };
+                    activates(window, false);
+                    // SAFETY: no arguments.
+                    let foreground = unsafe { GetForegroundWindow() } as usize;
+                    let back = give_back(self.took_from.take(), foreground, window as usize);
+                    // SAFETY: a window handle checked to be one still.
+                    if let Some(back) = back.map(|w| w as HWND) {
+                        unsafe {
+                            if IsWindow(back) != 0 {
+                                SetForegroundWindow(back);
+                            }
+                        }
+                    }
+                }
+                KeyAction::Send(event) => self.send(&event),
+            }
+        }
+    }
+
+    /// A key island `window` got: to the core while its panel holds the keyboard; whether it was
+    /// sent. Tab stays in the panel.
+    fn key(&mut self, window: HWND, key: KeyEvent) -> bool {
+        let Some(display) = self.display_of(window) else {
+            return false;
+        };
+        match self.keyboard.pressed(&display, key) {
+            Some(event) => {
+                self.send(&event);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The system took the keyboard from island `window` (a click in another app).
+    fn deactivated(&mut self, window: HWND) {
+        if let Some(display) = self.display_of(window) {
+            let actions = self.keyboard.resigned(&display);
+            self.keys(actions);
+        }
     }
 
     fn act(&self, actions: Vec<MouseAction>) {
@@ -946,12 +1047,33 @@ fn place(window: HWND, strip: PixelRect) {
 
 /// Sets or clears `WS_EX_TRANSPARENT`: the window lets the mouse through, or takes it.
 fn click_through(window: HWND, through: bool) {
-    let flag = WS_EX_TRANSPARENT as isize;
+    extended_style(window, WS_EX_TRANSPARENT, through);
+}
+
+/// Clears or sets `WS_EX_NOACTIVATE`: the window may activate while its panel holds the keyboard.
+fn activates(window: HWND, activates: bool) {
+    extended_style(window, WS_EX_NOACTIVATE, !activates);
+}
+
+fn extended_style(window: HWND, flag: u32, on: bool) {
+    let flag = flag as isize;
     // SAFETY: `window` is one of the island's windows, alive until the process ends.
     unsafe {
         let style = GetWindowLongPtrW(window, GWL_EXSTYLE);
-        let style = if through { style | flag } else { style & !flag };
+        let style = if on { style | flag } else { style & !flag };
         SetWindowLongPtrW(window, GWL_EXSTYLE, style);
+    }
+}
+
+/// The modifiers held now, the Windows key as command.
+fn modifiers() -> Modifiers {
+    // SAFETY: no pointers; the high bit is set while the key is down.
+    let down = |vk: u16| unsafe { GetKeyState(i32::from(vk)) } < 0;
+    Modifiers {
+        control: down(VK_CONTROL),
+        option: down(VK_MENU),
+        shift: down(VK_SHIFT),
+        command: down(VK_LWIN) || down(VK_RWIN),
     }
 }
 
@@ -1032,6 +1154,25 @@ unsafe extern "system" fn procedure(
         }
         WM_HOTKEY => {
             with_app(|app| app.hotkey_pressed());
+            0
+        }
+        WM_KEYDOWN | WM_CHAR => {
+            let sent = with_app(|app| {
+                let key = if message == WM_KEYDOWN {
+                    key_down(wparam as u32, modifiers())
+                } else {
+                    app.typed.unit(wparam as u16, modifiers())
+                };
+                key.is_some_and(|key| app.key(window, key))
+            });
+            if sent == Some(true) {
+                return 0;
+            }
+            // SAFETY: the arguments as the system passed them.
+            unsafe { DefWindowProcW(window, message, wparam, lparam) }
+        }
+        WM_ACTIVATE if (wparam & 0xFFFF) as u32 == WA_INACTIVE => {
+            with_app(|app| app.deactivated(window));
             0
         }
         WM_TIMER if wparam == TICK => {
