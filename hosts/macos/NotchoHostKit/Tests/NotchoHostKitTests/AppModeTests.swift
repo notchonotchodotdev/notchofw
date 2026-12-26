@@ -64,3 +64,16 @@ func aConfigThatIsntValidIsRefused(_ json: String) {
     #expect(mode.hasDeveloperConnection)
     #expect(mode.settingsPanes == [.general, .plugins, .developer])
 }
+
+/// A standalone app's Info.plist has its own version (spec §15.8); the core checks plugins and ranks
+/// the handoff by the notcho runtime the app embeds.
+@Test func theRuntimeVersionIsNotchosNotTheApps() {
+    let info: [String: Any] = ["CFBundleShortVersionString": "7.3.0", "NotchoRuntimeVersion": "1.2.0"]
+    #expect(AppMode.runtimeVersion(info: info) == "1.2.0")
+}
+
+@Test func anInfoPlistWithoutTheRuntimeVersionGivesZero() {
+    for info: [String: Any]? in [nil, [:], ["NotchoRuntimeVersion": 1], ["CFBundleShortVersionString": "7.3.0"]] {
+        #expect(AppMode.runtimeVersion(info: info) == "0.0.0")
+    }
+}

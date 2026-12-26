@@ -42,6 +42,9 @@ targets:
     info:
       path: build/Info.plist
       properties:
+        # The notcho runtime's version, which a standalone app keeps when `notcho build --app` sets
+        # CFBundleShortVersionString to its own (spec §15.8).
+        NotchoRuntimeVersion: $(MARKETING_VERSION)
         UTExportedTypeDeclarations:
           - UTTypeIdentifier: dev.notchonotcho.notchoplugin
             UTTypeDescription: notcho plugin

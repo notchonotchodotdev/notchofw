@@ -276,7 +276,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return support.appendingPathComponent(Bundle.main.bundleIdentifier ?? "notcho", isDirectory: true).path
     }
 
-    private var hostVersion: String { Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.0.0" }
+    /// The notcho runtime's version, not a standalone app's own (spec §15.8).
+    private var hostVersion: String { AppMode.runtimeVersion(info: Bundle.main.infoDictionary) }
 
     private func json(_ value: some Encodable) -> String {
         // Displays are numbers and strings: encoding can't fail.

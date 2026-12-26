@@ -25,6 +25,9 @@ entitlements="$(codesign -d --entitlements - --xml "$app" 2>/dev/null | plutil -
   exit 1
 }
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :LSUIElement' "$app/Contents/Info.plist")" == "true" ]]
+# The notcho runtime's version, which a standalone app keeps beside its own (spec §15.8).
+runtime="$(/usr/libexec/PlistBuddy -c 'Print :NotchoRuntimeVersion' "$app/Contents/Info.plist")"
+[[ "$runtime" == "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist")" ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleDocumentTypes:0:LSItemContentTypes:0' "$app/Contents/Info.plist")" == "dev.notchonotcho.notchoplugin" ]]
 # The Info.plist text from InfoPlist.xcstrings (spec §15.6).
 strings="$app/Contents/Resources/en.lproj/InfoPlist.strings"
@@ -103,16 +106,18 @@ echo "the app launched and keeps running"
 kill "$pid"
 
 # A standalone app (spec §15.8): the same build with the single-app config `notcho build --app`
-# writes, naming its plugin and its name, under a bundle id of its own, signed again. It has no onboarding: with nothing in its container it
-# asks for its plugin's permissions at once, and its launch line names it.
+# writes, naming its plugin and its name, under a bundle id and a version of its own, signed again. It has no onboarding: with nothing in its container it
+# asks for its plugin's permissions at once (Focus's engines.notcho is checked against the runtime, not
+# the app's 7.3.0), and its launch line names it.
 single="$macos/build/Pomodoro.app"
 sid=dev.notchonotcho.notcho.smoke-single
 rm -rf "$single"
 cp -R "$app" "$single"
 cat >"$single/Contents/Resources/notcho-app.json" <<JSON
-{"plugin":"Plugins/focus.notchoplugin","app":{"name":"Pomodoro","bundleId":"$sid","icon":null,"version":"1.0.0","copyright":null,"category":"utilities","minimumSystemVersion":"14.0"}}
+{"plugin":"Plugins/focus.notchoplugin","app":{"name":"Pomodoro","bundleId":"$sid","icon":null,"version":"7.3.0","copyright":null,"category":"utilities","minimumSystemVersion":"14.0"}}
 JSON
 plutil -replace CFBundleIdentifier -string "$sid" "$single/Contents/Info.plist"
+plutil -replace CFBundleShortVersionString -string 7.3.0 "$single/Contents/Info.plist"
 codesign -d --entitlements - --xml "$app" >"$log" 2>/dev/null
 codesign --force --sign - --entitlements "$log" "$single"
 shome="$HOME/Library/Containers/$sid/Data"
@@ -154,6 +159,11 @@ hosts() {
   return 1
 }
 hosts "$pid"
+# Ranked by the runtime it embeds, not the app's version.
+[[ "$(plutil -extract runtime raw -o - "$shared/host.json")" == "$runtime" ]] || {
+  echo "host.json's runtime is $(plutil -extract runtime raw -o - "$shared/host.json"), not notcho's $runtime"
+  exit 1
+}
 guest="$macos/build/Timer.app"
 gid=dev.notchonotcho.notcho.smoke-guest
 plugin="$(mktemp -d)"

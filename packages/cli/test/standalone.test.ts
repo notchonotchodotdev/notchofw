@@ -38,6 +38,8 @@ const PLIST = `<?xml version="1.0" encoding="UTF-8"?>
 \t<true/>
 \t<key>NSHumanReadableCopyright</key>
 \t<string>old</string>
+\t<key>NotchoRuntimeVersion</key>
+\t<string>1.2.0</string>
 </dict>
 </plist>
 `;
@@ -163,6 +165,8 @@ describe("notcho build --app (spec §15.8, §18)", () => {
 \t<string>notcho</string>
 \t<key>LSUIElement</key>
 \t<true/>
+\t<key>NotchoRuntimeVersion</key>
+\t<string>1.2.0</string>
 \t<key>CFBundleName</key>
 \t<string>Focus</string>
 \t<key>CFBundleDisplayName</key>

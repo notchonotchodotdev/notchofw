@@ -40,6 +40,13 @@ public enum AppMode: Sendable, Equatable {
         return .single(name: read.app.name, plugin: read.plugin, development: read.development ?? false)
     }
 
+    /// The notcho runtime the app embeds, from its Info.plist `info`: `NotchoRuntimeVersion`, the build's
+    /// `MARKETING_VERSION` (project.yml), which `notcho build --app` keeps while it sets the app's own
+    /// version, shown in About only. The core checks `engines.notcho` and the ABI and ranks the handoff by it.
+    public static func runtimeVersion(info: [String: Any]?) -> String {
+        info?["NotchoRuntimeVersion"] as? String ?? "0.0.0"  // not localized: a key and a version
+    }
+
     private static let plugins = "Plugins/"  // not localized: a folder name
 
     /// A file of its own in `Plugins`, so the config can't name a file elsewhere in the bundle.
