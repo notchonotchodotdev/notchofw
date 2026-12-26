@@ -103,6 +103,13 @@ impl<V: ControlValue> ControlInput<V> {
         self.value = value;
     }
 
+    /// The composition ended without a result (cancelled): `value`, the text before it, shown
+    /// again; nothing held, nothing sent.
+    pub fn uncompose(&mut self, value: V) {
+        self.held = false;
+        self.value = value;
+    }
+
     /// The slider moved: held, and `onChange` sent on the trailing edge of the throttle.
     pub fn drag(&mut self, value: V) -> Vec<ControlAction> {
         self.held = true;

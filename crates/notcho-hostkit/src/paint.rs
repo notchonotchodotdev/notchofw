@@ -344,15 +344,8 @@ impl Painter<'_> {
                     .measure
                     .text(&shown, &Font::CONTROL, None, Some(1))
                     .height;
-                let inset = metrics::FIELD_INSET;
-                let text = Rect::new(
-                    r.x + inset,
-                    r.y + (r.height - line) / 2.0,
-                    (r.width - 2.0 * inset).max(0.0),
-                    line,
-                );
                 out.ops.push(Op::Text {
-                    rect: text,
+                    rect: field_text(r, line),
                     text: shown,
                     font: Font::CONTROL,
                     color: color(None, tint),
@@ -601,6 +594,17 @@ impl Painter<'_> {
 }
 
 /// A protocol colour, or the named `default` when there is none.
+/// Where a `TextField` whose box is `content` draws its text, a `line` high.
+pub fn field_text(content: Rect, line: f64) -> Rect {
+    let inset = metrics::FIELD_INSET;
+    Rect::new(
+        content.x + inset,
+        content.y + (content.height - line) / 2.0,
+        (content.width - 2.0 * inset).max(0.0),
+        line,
+    )
+}
+
 fn color(c: Option<&Color>, default: &str) -> Rgba {
     c.map_or_else(|| NotchColor::Named(default.into()), NotchColor::from)
         .components(1.0)

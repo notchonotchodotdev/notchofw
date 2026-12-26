@@ -1,17 +1,22 @@
 //! What UI Automation is told of an island window (spec §19, ADR 0025): the AccessKit tree.
 
 use accesskit::{
-    Action, ActionData, ActionRequest, HasPopup, Node, NodeId, Role, Toggled, TreeId, TreeUpdate,
+    Action, ActionData, ActionRequest, HasPopup, Live, Node, NodeId, Role, Toggled, TreeId,
+    TreeUpdate,
 };
 use notcho_hostkit::arrange::{Arranger, Font, Measure, Size};
 use notcho_hostkit::date_text::TextFormatter;
 use notcho_hostkit::geometry::Rect;
 use notcho_hostkit::interact::Request;
 use notcho_hostkit::layout::{Cross, Placement};
+use notcho_hostkit::page_dots::PageDots;
 use notcho_hostkit::render::{Identity, RenderNode};
 use notcho_protocol::component::{RelativeUnit, TextFormat};
+use notcho_protocol::frame::VisiblePlugins;
 use notcho_protocol::tree::{Mode, Slot, validate};
-use notcho_windows::access::{COMPACT, Island, WINDOW, node_id, request, tree};
+use notcho_windows::access::{
+    COMPACT, Island, WINDOW, announcement_id, dot, dot_id, node_id, request, tree,
+};
 
 struct Fake;
 
@@ -62,6 +67,8 @@ fn expanded(json: &str) -> TreeUpdate {
             expanded: Some((&root, &arranged)),
             focus: None,
             scale: 2.0,
+            dots: None,
+            announcement: None,
         },
         &Fake,
         0.0,
@@ -95,6 +102,8 @@ fn the_window_is_the_focused_root_scaled_to_its_pixels() {
             expanded: None,
             focus: None,
             scale: 1.5,
+            dots: None,
+            announcement: None,
         },
         &Fake,
         0.0,
@@ -118,6 +127,8 @@ fn the_compact_slots_are_one_element_read_together() {
             expanded: None,
             focus: None,
             scale: 1.0,
+            dots: None,
+            announcement: None,
         },
         &Fake,
         0.0,
@@ -166,8 +177,8 @@ fn ids_follow_the_node_from_tree_to_tree_and_differ_between_nodes() {
     assert_eq!(first, ids(&expanded(json)));
     assert_ne!(first[0], first[1]);
     assert!(
-        first.iter().all(|id| id.0 > 1),
-        "not the window's or the compact slots'"
+        first.iter().all(|id| id.0 > dot_id(u16::MAX as usize).0),
+        "not the window's, the compact slots', the announcement's or a page dot's"
     );
     let moved = r#"{"type":"Stack","props":{},"children":[{"type":"Text","key":"b","props":{"value":"B"}},{"type":"Text","key":"a","props":{"value":"A"}}]}"#;
     assert_eq!(
@@ -411,6 +422,8 @@ fn the_focused_control_is_focused() {
                 expanded: Some((&root, &arranged)),
                 focus,
                 scale: 1.0,
+                dots: None,
+                announcement: None,
             },
             &Fake,
             0.0,
@@ -503,4 +516,105 @@ fn what_follows_a_list_is_outside_it() {
     let read: Vec<_> = elements(&update).iter().map(|n| n.role()).collect();
     assert_eq!(read, [Role::List, Role::Label]);
     assert_eq!(node(&update, node_id(&path("after"))).label(), Some("B"));
+}
+
+fn dots() -> PageDots {
+    PageDots::new(&VisiblePlugins {
+        page: Some("b".into()),
+        pages: vec!["a".into(), "b".into(), "c".into()],
+        ..VisiblePlugins::default()
+    })
+    .unwrap()
+}
+
+/// The page dots are buttons under the panel, read as their page of all, the visible one
+/// selected (spec §9.2, §19).
+#[test]
+fn the_page_dots_are_buttons_read_as_their_page() {
+    let dots = dots();
+    let panel = Rect::new(0.0, 0.0, 200.0, 100.0);
+    let update = tree(
+        &Island {
+            compact: None,
+            expanded: None,
+            focus: None,
+            scale: 1.0,
+            dots: Some((&dots, panel)),
+            announcement: None,
+        },
+        &Fake,
+        0.0,
+    );
+    assert_eq!(
+        node(&update, WINDOW).children(),
+        [dot_id(0), dot_id(1), dot_id(2)]
+    );
+    for (i, rect) in dots.rects(panel).into_iter().enumerate() {
+        let button = node(&update, dot_id(i));
+        assert_eq!(button.role(), Role::Button);
+        assert_eq!(button.label(), Some(dots.label(i).as_str()));
+        assert_eq!(button.is_selected(), (i == 1).then_some(true));
+        assert!(button.supports_action(Action::Click));
+        let b = button.bounds().unwrap();
+        assert_eq!(
+            (b.x0, b.y0, b.x1, b.y1),
+            (rect.x, rect.y, rect.max_x(), rect.max_y())
+        );
+    }
+}
+
+/// Clicking a dot with Narrator names its page; nothing else is a dot.
+#[test]
+fn narrator_clicks_a_page_dot() {
+    let click = |target, action| ActionRequest {
+        action,
+        target_tree: TreeId::ROOT,
+        target_node: target,
+        data: None,
+    };
+    assert_eq!(dot(&click(dot_id(2), Action::Click)), Some(2));
+    assert_eq!(dot(&click(dot_id(0), Action::Click)), Some(0));
+    assert_eq!(dot(&click(dot_id(1), Action::Focus)), None);
+    assert_eq!(dot(&click(announcement_id(1), Action::Click)), None);
+    assert_eq!(dot(&click(COMPACT, Action::Click)), None);
+    assert_eq!(dot(&click(node_id(&path("go")), Action::Click)), None);
+    // As many dots as a u16 counts, then the elements' ids.
+    let last = dot_id(u16::MAX as usize);
+    assert_eq!(dot(&click(last, Action::Click)), Some(u16::MAX as usize));
+    assert_eq!(dot(&click(NodeId(last.0 + 1), Action::Click)), None);
+}
+
+/// An alert's text is a live region, which Narrator reads when it appears (spec §9.4 item 7,
+/// §19); each announcement's is a new node, so the same text is read again.
+#[test]
+fn an_announcement_is_a_new_live_region_each_time() {
+    let island = |n| {
+        tree(
+            &Island {
+                compact: None,
+                expanded: None,
+                focus: None,
+                scale: 1.0,
+                dots: None,
+                announcement: Some(("Timer done", n)),
+            },
+            &Fake,
+            0.0,
+        )
+    };
+    let (first, second) = (island(1), island(2));
+    assert_ne!(announcement_id(1), announcement_id(2));
+    assert_eq!(announcement_id(1), announcement_id(3));
+    assert_eq!(node(&first, WINDOW).children(), [announcement_id(1)]);
+    assert_eq!(node(&second, WINDOW).children(), [announcement_id(2)]);
+    let live = node(&first, announcement_id(1));
+    assert_eq!(
+        (live.role(), live.label(), live.live()),
+        (Role::Label, Some("Timer done"), Some(Live::Assertive))
+    );
+    assert!(
+        [announcement_id(1), announcement_id(2)]
+            .iter()
+            .all(|id| id.0 > COMPACT.0 && id.0 < dot_id(0).0)
+    );
 }

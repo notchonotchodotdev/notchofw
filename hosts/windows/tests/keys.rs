@@ -1,8 +1,9 @@
 //! A panel's keys on Windows (spec §19, ADR 0025 "Keys and focus"): `WM_KEYDOWN`'s virtual keys
 //! and `WM_CHAR`'s UTF-16 as the core's keys, and whose window gets the keyboard back on collapse.
 
+use notcho_hostkit::text_edit::Edit;
 use notcho_protocol::event::{Key, KeyEvent, Modifiers};
-use notcho_windows::keys::{Typed, give_back, key_down, took_from};
+use notcho_windows::keys::{Typed, edit_key, give_back, key_down, took_from};
 
 const SHIFT: Modifiers = Modifiers {
     control: false,
@@ -105,4 +106,36 @@ fn collapsing_gives_the_keyboard_back_only_while_the_panel_has_it() {
     assert_eq!(give_back(Some(7), 1, 1), Some(7));
     assert_eq!(give_back(Some(7), 9, 1), None, "another app has it now");
     assert_eq!(give_back(None, 1, 1), None, "no window had it");
+}
+
+const CONTROL: Modifiers = Modifiers {
+    control: true,
+    option: false,
+    shift: false,
+    command: false,
+};
+
+/// The editing keys the core has no name for go to the focused text field: Backspace, Delete,
+/// Home and End (selecting with Shift), and Ctrl+A.
+#[test]
+fn the_editing_keys_are_the_text_fields() {
+    let none = Modifiers::default();
+    assert_eq!(edit_key(0x08, none), Some(Edit::Backspace));
+    assert_eq!(edit_key(0x2E, none), Some(Edit::Delete));
+    assert_eq!(edit_key(0x24, none), Some(Edit::Home { select: false }));
+    assert_eq!(edit_key(0x24, SHIFT), Some(Edit::Home { select: true }));
+    assert_eq!(edit_key(0x23, none), Some(Edit::End { select: false }));
+    assert_eq!(edit_key(0x23, SHIFT), Some(Edit::End { select: true }));
+    assert_eq!(edit_key(0x41, CONTROL), Some(Edit::SelectAll));
+}
+
+/// A plain A types (as `WM_CHAR`), and the arrows are the core's keys, which the controls take.
+#[test]
+fn other_keys_dont_edit() {
+    let none = Modifiers::default();
+    assert_eq!(edit_key(0x41, none), None);
+    assert_eq!(edit_key(0x41, SHIFT), None);
+    assert_eq!(edit_key(0x25, none), None);
+    assert_eq!(edit_key(0x0D, none), None);
+    assert_eq!(edit_key(0x2D, none), None, "Insert");
 }

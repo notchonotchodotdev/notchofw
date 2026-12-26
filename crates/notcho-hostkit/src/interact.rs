@@ -9,11 +9,14 @@ use std::mem;
 use notcho_protocol::component::{Component, SliderProps};
 use notcho_protocol::event::{HostEvent, Key, KeyEvent};
 
-use crate::arrange::{Arranged, metrics};
+use crate::arrange::{Arranged, Font, Measure, metrics};
 use crate::controls::{ControlAction, ControlInput};
 use crate::geometry::{Point, Rect};
 use crate::look::{Border, NotchColor};
+use crate::paint::{Op, field_text};
+use crate::palette;
 use crate::render::{Identity, RenderNode};
+use crate::text_edit::{Edit, TextEdit};
 
 /// A node's identities from the root down, the root's own left out (`focus_order`'s paths).
 pub type Path = Vec<Identity>;
@@ -23,6 +26,9 @@ pub const HOVERED: f64 = 0.8;
 pub const PRESSED: f64 = 0.6;
 /// The ring around the control with the keyboard focus.
 pub const FOCUS_RING: f64 = 2.0;
+/// The text caret's width, and the selection's opacity over the accent colour.
+pub const CARET_WIDTH: f64 = 1.0;
+const SELECTION: f64 = 0.35;
 
 /// The innermost control whose box (its padding box) holds `at`, outside `accessibilityHidden`
 /// subtrees, the last drawn on top; a `Menu`'s items are in its popup. It takes the press even
@@ -147,12 +153,37 @@ pub enum Request {
     Step(bool),
 }
 
-/// A held value, by the kind of control.
+/// Where the focused text field's caret and selection go, in points.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Caret {
+    pub rect: Rect,
+    pub selection: Option<Rect>,
+}
+
+impl Caret {
+    /// The selection, in the accent colour, then the caret, in the primary.
+    pub fn ops(&self) -> Vec<Op> {
+        let [r, g, b, a] = palette::named("accent").expect("a palette colour");
+        let selection = self.selection.map(|rect| Op::Fill {
+            rect,
+            radius: 0.0,
+            color: [r, g, b, a * SELECTION],
+        });
+        let caret = Op::Fill {
+            rect: self.rect,
+            radius: 0.0,
+            color: palette::named("primary").expect("a palette colour"),
+        };
+        selection.into_iter().chain([caret]).collect()
+    }
+}
+
+/// A held value, by the kind of control; a text field's edits too.
 #[derive(Debug)]
 enum Held {
     Toggle(ControlInput<bool>),
     Slider(ControlInput<f64>),
-    Field(ControlInput<String>),
+    Field(ControlInput<String>, TextEdit),
 }
 
 /// The expanded slot's controls on one display.
@@ -211,13 +242,17 @@ impl Controls {
                 (Component::Slider(s), _) => {
                     Held::Slider(ControlInput::new(s.value, revision, handlers))
                 }
-                (Component::TextField(f), Some(Held::Field(mut input))) => {
+                (Component::TextField(f), Some(Held::Field(mut input, mut edit))) => {
                     input.drawn(f.value.clone(), revision, handlers);
-                    Held::Field(input)
+                    if !edit.composing() {
+                        edit.redrawn(input.value());
+                    }
+                    Held::Field(input, edit)
                 }
-                (Component::TextField(f), _) => {
-                    Held::Field(ControlInput::new(f.value.clone(), revision, handlers))
-                }
+                (Component::TextField(f), _) => Held::Field(
+                    ControlInput::new(f.value.clone(), revision, handlers),
+                    TextEdit::new(f.value.clone()),
+                ),
                 _ => continue,
             };
             self.held.insert(path.clone(), held);
@@ -251,7 +286,7 @@ impl Controls {
         match (&mut node.component, self.held.get(path.as_slice())) {
             (Component::Toggle(t), Some(Held::Toggle(input))) => t.value = *input.value(),
             (Component::Slider(s), Some(Held::Slider(input))) => s.value = *input.value(),
-            (Component::TextField(f), Some(Held::Field(input))) => {
+            (Component::TextField(f), Some(Held::Field(input, _))) => {
                 f.value.clone_from(input.value())
             }
             _ => {}
@@ -326,7 +361,7 @@ impl Controls {
                 actions.extend(self.focus(None));
                 actions.extend(self.moved(tree, arranged, Some(at), right_to_left));
             }
-            Some(Held::Field(_)) => actions.extend(self.focus(Some(path))),
+            Some(Held::Field(..)) => actions.extend(self.focus(Some(path))),
             _ => actions.extend(self.focus(None)),
         }
         actions
@@ -348,39 +383,133 @@ impl Controls {
     }
 
     /// A key the panel got: Tab moves the focus between the controls in tree order; Space presses
-    /// the focused control; while a text field has the focus, a typed character goes into it and
-    /// Return submits it. `None` leaves the key to `Keyboard`.
+    /// the focused control; while a text field has the focus, a typed character goes into it at
+    /// the caret, the arrows move the caret (selecting with Shift) and Return submits it. `None`
+    /// leaves the key to `Keyboard`.
     pub fn key(&mut self, tree: &RenderNode, key: KeyEvent) -> Option<Vec<InputAction>> {
         if key.key == Key::Tab {
             let next = tree.next_focus(self.focused.as_deref(), key.modifiers.shift)?;
             return Some(self.focus(Some(next)));
         }
         let path = self.focused.clone()?;
+        let select = key.modifiers.shift;
         match (self.held.get_mut(&path), key.key) {
-            (Some(Held::Field(input)), Key::Character(c)) => {
-                let mut text = input.value().clone();
-                text.push(c);
-                Some(scheduled(input.change(text), &path))
-            }
-            (Some(Held::Field(input)), Key::Return) => Some(scheduled(input.submit(), &path)),
+            (Some(Held::Field(..)), Key::Character(c)) => self.edit(Edit::Insert(c.into())),
+            (Some(Held::Field(..)), Key::Left) => self.edit(Edit::Left { select }),
+            (Some(Held::Field(..)), Key::Right) => self.edit(Edit::Right { select }),
+            (Some(Held::Field(input, _)), Key::Return) => Some(scheduled(input.submit(), &path)),
             (_, Key::Character(' ')) => Some(self.activate(tree, &path)),
             _ => None,
         }
     }
 
-    /// Backspace: the focused text field loses its last character.
-    pub fn erase(&mut self) -> Vec<InputAction> {
-        let Some(path) = self.focused.clone() else {
-            return Vec::new();
+    /// An edit of the focused text field: a change sends `onChange`, and any edit ends an IME
+    /// composition. `None` when no text field has the focus, so the key is the panel's.
+    pub fn edit(&mut self, edit: Edit) -> Option<Vec<InputAction>> {
+        let path = self.focused.clone()?;
+        let Some(Held::Field(input, field)) = self.held.get_mut(&path) else {
+            return None;
         };
-        let Some(Held::Field(input)) = self.held.get_mut(&path) else {
-            return Vec::new();
-        };
-        let mut text = input.value().clone();
-        if text.pop().is_none() {
-            return Vec::new();
+        if field.apply(edit) {
+            return Some(scheduled(input.change(field.text().to_owned()), &path));
         }
-        scheduled(input.change(text), &path)
+        // A composition the edit ended shows the text again.
+        input.uncompose(field.text().to_owned());
+        Some(Vec::new())
+    }
+
+    /// The IME composes `preedit` in the focused text field, shown and held there, not sent;
+    /// empty when it is cancelled. Whether a text field has the focus.
+    pub fn compose(&mut self, preedit: String) -> bool {
+        let Some(Held::Field(input, field)) =
+            self.focused.as_ref().and_then(|p| self.held.get_mut(p))
+        else {
+            return false;
+        };
+        field.compose(preedit);
+        if field.composing() {
+            input.compose(field.shown().0);
+        } else {
+            input.uncompose(field.text().to_owned());
+        }
+        true
+    }
+
+    /// A click at `at` in the focused text field puts its caret there, or selects to there with
+    /// Shift (`select`), given how `measure` measures its text, and ends a composition; whether
+    /// it was in that field.
+    pub fn place(
+        &mut self,
+        tree: &RenderNode,
+        arranged: &Arranged,
+        at: Point,
+        measure: &dyn Measure,
+        right_to_left: bool,
+        select: bool,
+    ) -> bool {
+        let Some(path) = self.focused.clone() else {
+            return false;
+        };
+        let Some(content) = located(tree, arranged, &path)
+            .filter(|(_, a)| contains(a.frame, at))
+            .map(|(_, a)| a.content)
+        else {
+            return false;
+        };
+        let Some(Held::Field(input, field)) = self.held.get_mut(&path) else {
+            return false;
+        };
+        let width = |text: &str| measure.text(text, &Font::CONTROL, None, Some(1)).width;
+        let text = field_text(content, line(measure, &field.shown().0));
+        let x = if right_to_left {
+            text.max_x() - at.x
+        } else {
+            at.x - text.x
+        };
+        let index = field.index_at(x, &width);
+        field.apply(Edit::Place { index, select });
+        input.uncompose(field.text().to_owned());
+        true
+    }
+
+    /// Where the focused text field's caret and selection are drawn, given how `measure`
+    /// measures its text; none while no text field has the focus.
+    pub fn caret(
+        &self,
+        tree: &RenderNode,
+        arranged: &Arranged,
+        measure: &dyn Measure,
+        right_to_left: bool,
+    ) -> Option<Caret> {
+        let path = self.focused.as_ref()?;
+        let Some(Held::Field(_, field)) = self.held.get(path) else {
+            return None;
+        };
+        let (_, a) = located(tree, arranged, path)?;
+        let (shown, caret, selection) = field.shown();
+        let line = line(measure, &shown);
+        let text = field_text(a.content, line);
+        let width = |end: usize| {
+            measure
+                .text(&shown[..end], &Font::CONTROL, None, Some(1))
+                .width
+        };
+        // The caret's edge, and the side of it the caret is drawn on.
+        let x = |end: usize| {
+            if right_to_left {
+                text.max_x() - width(end)
+            } else {
+                text.x + width(end)
+            }
+        };
+        let left = if right_to_left { CARET_WIDTH } else { 0.0 };
+        Some(Caret {
+            rect: Rect::new(x(caret) - left, text.y, CARET_WIDTH, line),
+            selection: (!selection.is_empty()).then(|| {
+                let (start, end) = (x(selection.start), x(selection.end));
+                Rect::new(start.min(end), text.y, (end - start).abs(), line)
+            }),
+        })
     }
 
     /// What assistive technology asks of the control at `path`; nothing for one that takes no
@@ -400,7 +529,7 @@ impl Controls {
             _ => None,
         };
         match (request, self.held.get_mut(&path), slider) {
-            (Request::Press, Some(Held::Field(_)), _) | (Request::Focus, ..) => {
+            (Request::Press, Some(Held::Field(..)), _) | (Request::Focus, ..) => {
                 self.focus(Some(path))
             }
             (Request::Press, ..) => self.activate(tree, &path),
@@ -412,7 +541,8 @@ impl Controls {
                 let value = input.value() + if up { step } else { -step };
                 scheduled(input.slide(stepped(&slider, value)), &path)
             }
-            (Request::Text(text), Some(Held::Field(input)), _) => {
+            (Request::Text(text), Some(Held::Field(input, field)), _) => {
+                field.redrawn(&text);
                 scheduled(input.change(text), &path)
             }
             _ => Vec::new(),
@@ -469,10 +599,16 @@ impl Controls {
     }
 
     /// Whether a text field has the focus.
-    fn editing(&self) -> bool {
+    pub fn editing(&self) -> bool {
         let focused = self.focused.as_ref().and_then(|path| self.held.get(path));
-        matches!(focused, Some(Held::Field(_)))
+        matches!(focused, Some(Held::Field(..)))
     }
+}
+
+/// A line of a text field's text: `text`'s, or a space's while it is empty.
+fn line(measure: &dyn Measure, text: &str) -> f64 {
+    let sample = if text.is_empty() { " " } else { text };
+    measure.text(sample, &Font::CONTROL, None, Some(1)).height
 }
 
 /// The control at `at`, if it takes input.

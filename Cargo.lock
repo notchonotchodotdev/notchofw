@@ -2096,6 +2096,7 @@ dependencies = [
 name = "notcho-hostkit"
 version = "0.0.0"
 dependencies = [
+ "icu_properties",
  "notcho-core",
  "notcho-protocol",
  "serde_json",

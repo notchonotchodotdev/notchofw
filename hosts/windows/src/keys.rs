@@ -3,6 +3,7 @@
 //! the keyboard back when the panel collapses. notcho-hostkit's `Keyboard` decides where each key
 //! goes.
 
+use notcho_hostkit::text_edit::Edit;
 use notcho_protocol::event::{Key, KeyEvent, Modifiers};
 
 /// The virtual keys the panel names, as `WinUser.h` defines them; the shell checks each against
@@ -12,8 +13,13 @@ pub mod vk {
     pub const VK_TAB: u32 = 0x09;
     pub const VK_RETURN: u32 = 0x0D;
     pub const VK_ESCAPE: u32 = 0x1B;
+    pub const VK_END: u32 = 0x23;
+    pub const VK_HOME: u32 = 0x24;
     pub const VK_LEFT: u32 = 0x25;
     pub const VK_RIGHT: u32 = 0x27;
+    pub const VK_DELETE: u32 = 0x2E;
+    /// The A key, whose virtual key is its letter's.
+    pub const VK_A: u32 = 0x41;
     pub const VK_F1: u32 = 0x70;
     pub const VK_F24: u32 = 0x87;
 }
@@ -34,6 +40,20 @@ pub fn key_down(vk: u32, modifiers: Modifiers) -> Option<KeyEvent> {
         _ => return None,
     };
     Some(KeyEvent { key, modifiers })
+}
+
+/// A `WM_KEYDOWN` that edits the focused text field and that the core has no name for:
+/// Backspace, Delete, Home and End (selecting with Shift), and Ctrl+A.
+pub fn edit_key(vk: u32, modifiers: Modifiers) -> Option<Edit> {
+    let select = modifiers.shift;
+    Some(match vk {
+        VK_BACK => Edit::Backspace,
+        VK_DELETE => Edit::Delete,
+        VK_HOME => Edit::Home { select },
+        VK_END => Edit::End { select },
+        VK_A if modifiers.control => Edit::SelectAll,
+        _ => return None,
+    })
 }
 
 /// What `WM_CHAR` types: one UTF-16 unit at a time, so a character outside the BMP comes as its

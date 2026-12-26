@@ -2,12 +2,13 @@
 //! `accesskit_windows` serves to Narrator, and what Narrator asks of the controls. The compact
 //! slots are one element, read as `compact_summary`; the expanded slot is read element by element
 //! from notcho-hostkit's model (`elements::all_elements`), where the arranged tree put each, its
-//! controls with their state and actions, and the one with the keyboard focus focused.
+//! controls with their state and actions, and the one with the keyboard focus focused. The page
+//! dots under the open panel are buttons, and an alert's text a live region Narrator reads.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use accesskit::{
-    Action, ActionData, ActionRequest, Affine, HasPopup, Node, NodeId, Rect as Bounds, Role,
+    Action, ActionData, ActionRequest, Affine, HasPopup, Live, Node, NodeId, Rect as Bounds, Role,
     Toggled, TreeId, TreeInfo, TreeUpdate,
 };
 use notcho_hostkit::arrange::Arranged;
@@ -15,6 +16,7 @@ use notcho_hostkit::date_text::TextFormatter;
 use notcho_hostkit::elements::{self, Element, all_elements};
 use notcho_hostkit::geometry::Rect;
 use notcho_hostkit::interact::{Path, Request, located};
+use notcho_hostkit::page_dots::PageDots;
 use notcho_hostkit::render::{Identity, RenderNode};
 use notcho_protocol::component::{AccessibilityRole, Component};
 
@@ -22,6 +24,12 @@ use notcho_protocol::component::{AccessibilityRole, Component};
 pub const WINDOW: NodeId = NodeId(0);
 /// The compact slots' one element.
 pub const COMPACT: NodeId = NodeId(1);
+/// The live regions an alert's text is read from, one after the other.
+const ANNOUNCEMENTS: u64 = 2;
+/// The first page dot's; the dots follow it.
+const FIRST_DOT: u64 = ANNOUNCEMENTS + 2;
+/// The elements' ids start past every page dot's.
+const FIRST_ELEMENT: u64 = FIRST_DOT + u16::MAX as u64 + 1;
 
 /// What one island window shows assistive technology.
 pub struct Island<'a> {
@@ -33,6 +41,10 @@ pub struct Island<'a> {
     pub focus: Option<&'a [Identity]>,
     /// Physical pixels a point (the monitor's scale).
     pub scale: f64,
+    /// The page dots under the open panel, and the panel's frame.
+    pub dots: Option<(&'a PageDots, Rect)>,
+    /// The last alert's text to read, kept until the next, and how many came before.
+    pub announcement: Option<(&'a str, u64)>,
 }
 
 /// The whole tree for an island window, as AccessKit takes it: every node, and the focused
@@ -76,6 +88,26 @@ pub fn tree(island: &Island, formatter: &dyn TextFormatter, now: f64) -> TreeUpd
                 None => window.push_child(id),
             }
         }
+    }
+    if let Some((dots, panel)) = island.dots {
+        for (i, rect) in dots.rects(panel).into_iter().enumerate() {
+            let mut button = Node::new(Role::Button);
+            button.set_label(dots.label(i));
+            button.set_bounds(bounds(rect));
+            if i == dots.current() {
+                button.set_selected(true);
+            }
+            button.add_action(Action::Click);
+            window.push_child(dot_id(i));
+            nodes.push((dot_id(i), button));
+        }
+    }
+    if let Some((text, n)) = island.announcement {
+        let mut live = Node::new(Role::Label);
+        live.set_label(text);
+        live.set_live(Live::Assertive);
+        window.push_child(announcement_id(n));
+        nodes.push((announcement_id(n), live));
     }
     nodes.push((WINDOW, window));
     TreeUpdate {
@@ -171,6 +203,23 @@ pub fn request(root: &RenderNode, action: &ActionRequest) -> Option<(Path, Reque
     Some((path, request))
 }
 
+/// The page dot Narrator clicked, by its place; none for another node or action.
+pub fn dot(action: &ActionRequest) -> Option<usize> {
+    let index = action.target_node.0.checked_sub(FIRST_DOT)?;
+    (action.action == Action::Click && index < FIRST_ELEMENT - FIRST_DOT).then_some(index as usize)
+}
+
+/// The live region of announcement `n`: a node new to the tree each time, which Narrator reads
+/// even when its text is the last one's.
+pub fn announcement_id(n: u64) -> NodeId {
+    NodeId(ANNOUNCEMENTS + n % 2)
+}
+
+/// Page dot `index`'s id.
+pub fn dot_id(index: usize) -> NodeId {
+    NodeId(FIRST_DOT + index as u64)
+}
+
 /// The plugin's `accessibilityRole` as UI Automation knows it.
 fn role_of(role: AccessibilityRole) -> Role {
     match role {
@@ -198,11 +247,12 @@ fn control_role(component: &Component) -> Role {
 }
 
 /// A node's id from its identities from the root down: the same node keeps it from tree to tree,
-/// so Narrator stays on it. 0 and 1 are the window's and the compact slots'.
+/// so Narrator stays on it. The ids below are the window's, the compact slots', the
+/// announcements' and the page dots'.
 pub fn node_id(path: &[Identity]) -> NodeId {
     let mut hasher = DefaultHasher::new();
     path.hash(&mut hasher);
-    NodeId(hasher.finish().max(2))
+    NodeId(hasher.finish().max(FIRST_ELEMENT))
 }
 
 fn bounds(r: Rect) -> Bounds {

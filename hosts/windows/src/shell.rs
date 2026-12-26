@@ -9,7 +9,10 @@
 //! appearance and the hotkey. The ports' calls arrive here from `ports`. The plugins' trees are
 //! kept by notcho-hostkit's `Trees` and their images by its `ImageStore`, arranged and painted by
 //! its `Arranger` and `Painter`, drawn by the crate's `direct2d` and told to Narrator through
-//! AccessKit (`access`). The app shell (spec §15.6) is the notification-area icon's menu, the
+//! AccessKit (`access`), with an alert's text as `Alerts` says. The expanded slot's lists scroll
+//! with the wheel (`Scrolls`), its text fields edit with the caret, the selection and the IME's
+//! composition (`Controls` and `text_edit`), and the page dots under the open panel
+//! (`PageDots`) name their page. The app shell (spec §15.6) is the notification-area icon's menu, the
 //! Settings window and the files the user opens, in `dialogs`, decided by notcho-hostkit's
 //! `MenuItem`, `SettingsPane` and `packages`, and applied settings by its `SettingsApplier`. A
 //! standalone app (spec §15.8) is the same executable beside a `notcho-app.json`, which
@@ -26,6 +29,7 @@ use std::{env, mem, process, ptr, slice};
 use accesskit::{ActionHandler, ActionRequest, ActivationHandler, TreeUpdate};
 use accesskit_windows::{Adapter, QueuedEvents};
 use notcho_ffi::{Core, CoreConfig, CoreError, Handoff, HandoffApp};
+use notcho_hostkit::alerts::Alerts;
 use notcho_hostkit::app_menu::{CoreCommand, MenuItem};
 use notcho_hostkit::app_mode::AppMode;
 use notcho_hostkit::arrange::{Arranged, Arranger, Size, SlotBoxes};
@@ -39,13 +43,16 @@ use notcho_hostkit::look::{NotchColor, NotchLook};
 use notcho_hostkit::mouse::MouseAction;
 use notcho_hostkit::notices::NoticeText;
 use notcho_hostkit::packages::{is_package, not_a_package, not_installed};
+use notcho_hostkit::page_dots::PageDots;
 use notcho_hostkit::paint::Painter;
 use notcho_hostkit::panels::{Layer, Panels};
 use notcho_hostkit::plugin_settings::{InstalledPlugin, Row, RowKind, SettingsPane};
 use notcho_hostkit::prompts::{PermissionPrompts, PromptAction};
 use notcho_hostkit::render::RenderNode;
+use notcho_hostkit::scroll::{Scrolls, WHEEL_STEP};
 use notcho_hostkit::settings::{HostSettings, SettingChange, SettingsApplier};
 use notcho_hostkit::shape::Segment;
+use notcho_hostkit::text_edit::Edit;
 use notcho_hostkit::trees::Trees;
 use notcho_protocol::event::{Appearance, HostEvent, KeyEvent, Modifiers, RequestId};
 use notcho_protocol::frame::{StateFrame, VisiblePlugins};
@@ -55,7 +62,7 @@ use notcho_protocol::wire;
 use notcho_windows::access::{self, Island};
 use notcho_windows::direct2d::{self, Canvas, Measurer};
 use notcho_windows::format::Icu;
-use notcho_windows::keys::{Typed, give_back, key_down, took_from, vk::VK_BACK};
+use notcho_windows::keys::{Typed, edit_key, give_back, key_down, took_from};
 use notcho_windows::{
     Change, Hotkey, appearance, change, dark, hotkey_problem, multi_string, raises_over_full_screen,
 };
@@ -89,7 +96,7 @@ use windows_sys::Win32::Graphics::Dwm::{
     DWMWA_CLOAKED, DWMWA_EXTENDED_FRAME_BOUNDS, DwmGetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
-    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
+    EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW, ScreenToClient,
 };
 use windows_sys::Win32::System::Com::{
     COINIT_APARTMENTTHREADED, COINIT_DISABLE_OLE1DDE, CoInitializeEx,
@@ -106,6 +113,11 @@ use windows_sys::Win32::UI::Accessibility::{
 use windows_sys::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForMonitor, MDT_EFFECTIVE_DPI,
     SetProcessDpiAwarenessContext,
+};
+use windows_sys::Win32::UI::Input::Ime::{
+    CFS_POINT, COMPOSITIONFORM, CPS_CANCEL, GCS_COMPSTR, GCS_RESULTSTR, IME_COMPOSITION_STRING,
+    ImmGetCompositionStringW, ImmGetContext, ImmNotifyIME, ImmReleaseContext,
+    ImmSetCompositionWindow, NI_COMPOSITIONSTR,
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetKeyState, ReleaseCapture, SetCapture, SetFocus, TME_LEAVE, TRACKMOUSEEVENT, TrackMouseEvent,
@@ -126,8 +138,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
     SetWindowPos, ShowWindow, SystemParametersInfoW, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenuEx,
     TranslateMessage, WA_INACTIVE, WINEVENT_OUTOFCONTEXT, WM_ACTIVATE, WM_CHAR, WM_CONTEXTMENU,
-    WM_COPYDATA, WM_GETOBJECT, WM_HOTKEY, WM_INPUT, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN,
-    WM_LBUTTONUP, WM_MOUSEMOVE, WM_NULL, WM_QUIT, WM_SETFOCUS, WM_SETTINGCHANGE, WM_TIMER,
+    WM_COPYDATA, WM_GETOBJECT, WM_HOTKEY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
+    WM_IME_STARTCOMPOSITION, WM_INPUT, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT, WM_SETFOCUS, WM_SETTINGCHANGE, WM_TIMER,
     WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
     WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WaitMessage,
 };
@@ -177,6 +190,10 @@ const _: () = {
     assert!(vk::VK_F1 == kb::VK_F1 as u32);
     assert!(vk::VK_F24 == kb::VK_F24 as u32);
     assert!(vk::VK_BACK == kb::VK_BACK as u32);
+    assert!(vk::VK_HOME == kb::VK_HOME as u32);
+    assert!(vk::VK_END == kb::VK_END as u32);
+    assert!(vk::VK_DELETE == kb::VK_DELETE as u32);
+    assert!(vk::VK_A == kb::VK_A as u32);
 };
 
 /// Narrator's action requests, posted from UI Automation's threads to the window they are for.
@@ -305,6 +322,11 @@ pub fn run() {
         took_from: None,
         controls: HashMap::new(),
         expanded: HashMap::new(),
+        scrolls: HashMap::new(),
+        dots: HashMap::new(),
+        carets: HashMap::new(),
+        alerts: Alerts::default(),
+        announcement: None,
         throttles: HashMap::new(),
         next_throttle: THROTTLES,
         menu: None,
@@ -471,6 +493,17 @@ struct App {
     /// drawn with where it went, which the pointer is checked against.
     controls: HashMap<DisplayId, Controls>,
     expanded: HashMap<DisplayId, (RenderNode, Arranged)>,
+    /// How far each display's expanded slot's lists are scrolled, for its plugin and run: a new
+    /// one starts at the top.
+    scrolls: HashMap<DisplayId, ((String, u32), Scrolls)>,
+    /// The page dots under each display's open panel, and the panel's frame.
+    dots: HashMap<DisplayId, (PageDots, Rect)>,
+    /// Where each display's focused text field's caret is, for the IME's windows.
+    carets: HashMap<DisplayId, Rect>,
+    /// What to announce of an alert (spec §19), and the last announced with how many were, which
+    /// the first window keeps as a live region.
+    alerts: Alerts,
+    announcement: Option<(String, u64)>,
     /// The sliders' throttles waiting, by timer.
     throttles: HashMap<usize, (DisplayId, Path, u64)>,
     next_throttle: usize,
@@ -858,8 +891,10 @@ impl App {
             Ok(frame) => {
                 let actions = self.panels.apply_state(&frame);
                 self.act(actions);
+                self.alerts.state(&frame);
                 let keys = self.keyboard.state(&frame);
                 self.keys(keys);
+                self.announce();
                 self.dirty = true;
             }
             Err(e) => eprintln!("notcho: a state frame didn't parse: {e}"),
@@ -876,10 +911,23 @@ impl App {
                         self.images.shown(&plugin, &tree.image_sources());
                     }
                 }
+                self.announce();
                 self.dirty = true;
             }
             Ok(None) => {}
             Err(e) => eprintln!("notcho: a render frame didn't parse: {e}"),
+        }
+    }
+
+    /// Narrator reads an alert's page the first time it reads anything (spec §19): the first
+    /// window's live region takes its text.
+    fn announce(&mut self) {
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0.0, |d| d.as_secs_f64());
+        if let Some(text) = self.alerts.announcement(&self.trees, &self.formatter, now) {
+            let n = self.announcement.as_ref().map_or(0, |(_, n)| n + 1);
+            self.announcement = Some((text, n));
         }
     }
 
@@ -914,6 +962,8 @@ impl App {
                     expanded: None,
                     focus: None,
                     scale: 1.0,
+                    dots: None,
+                    announcement: None,
                 },
                 &self.formatter,
                 0.0,
@@ -1013,19 +1063,61 @@ impl App {
         }
     }
 
-    /// Backspace in island `window`: the focused text field loses its last character.
-    fn erase(&mut self, window: HWND) -> bool {
+    /// An editing key in island `window`: the focused text field's; whether it took it.
+    fn edit(&mut self, window: HWND, edit: Edit) -> bool {
         let Some(display) = self.display_of(window) else {
             return false;
         };
-        let actions = self
+        let actions = self.controls.get_mut(&display).and_then(|c| c.edit(edit));
+        let took = actions.is_some();
+        self.input(&display, actions.unwrap_or_default());
+        took
+    }
+
+    /// The IME composes `preedit` in island `window`'s focused text field, or ended (empty);
+    /// whether a text field has the keyboard.
+    fn compose(&mut self, window: HWND, preedit: String) -> bool {
+        let Some(display) = self.display_of(window) else {
+            return false;
+        };
+        let composed = self
             .controls
             .get_mut(&display)
-            .map(Controls::erase)
-            .unwrap_or_default();
-        let erased = !actions.is_empty();
-        self.input(&display, actions);
-        erased
+            .is_some_and(|c| c.compose(preedit));
+        self.dirty |= composed;
+        composed
+    }
+
+    /// Whether island `window`'s focused control is a text field, and where its caret is, in
+    /// the window's pixels.
+    fn caret(&self, window: HWND) -> Option<POINT> {
+        let i = self.windows.iter().position(|&w| w == window)?;
+        let display = self.monitors[i].id();
+        if !self.controls.get(display).is_some_and(Controls::editing) {
+            return None;
+        }
+        let scale = self.monitors[i].display_info().scale();
+        let caret = self.carets.get(display).copied().unwrap_or_default();
+        Some(POINT {
+            x: (caret.x * scale).round() as i32,
+            y: (caret.y * scale).round() as i32,
+        })
+    }
+
+    /// The wheel moved `delta` (120 a notch, away from the user positive) at `at`, island
+    /// `window`'s client pixels: the expanded slot's list there scrolls.
+    fn wheel(&mut self, window: HWND, at: (i32, i32), delta: f64) {
+        let Some(i) = self.windows.iter().position(|&w| w == window) else {
+            return;
+        };
+        let display = self.monitors[i].id().clone();
+        let scale = self.monitors[i].display_info().scale();
+        let point = Point::new(f64::from(at.0) / scale, f64::from(at.1) / scale);
+        if let (Some((_, scrolls)), Some((tree, arranged))) =
+            (self.scrolls.get_mut(&display), self.expanded.get(&display))
+        {
+            self.dirty |= scrolls.wheel(tree, arranged, point, -delta / 120.0 * WHEEL_STEP);
+        }
     }
 
     /// The pointer in island `window`, at `at` in its client pixels, or gone from it: on the
@@ -1038,13 +1130,30 @@ impl App {
         let scale = self.monitors[i].display_info().scale();
         let point = Point::new(f64::from(at.0) / scale, f64::from(at.1) / scale);
         let right_to_left = self.appearance.as_ref().is_some_and(|a| a.right_to_left);
+        let dot = self
+            .dots
+            .get(&display)
+            .filter(|_| message == WM_LBUTTONDOWN)
+            .and_then(|(dots, panel)| dots.at(*panel, point));
+        if let Some(event) = dot {
+            return self.send(&event);
+        }
         let (Some(controls), Some((tree, arranged))) =
             (self.controls.get_mut(&display), self.expanded.get(&display))
         else {
             return;
         };
         let actions = match message {
-            WM_LBUTTONDOWN => controls.down(tree, arranged, point, right_to_left),
+            WM_LBUTTONDOWN => {
+                let actions = controls.down(tree, arranged, point, right_to_left);
+                let measure = Measurer {
+                    canvas: &self.scene.canvas,
+                    images: &|_| None,
+                };
+                let shift = modifiers().shift;
+                controls.place(tree, arranged, point, &measure, right_to_left, shift);
+                actions
+            }
             WM_LBUTTONUP => controls.up(tree, arranged, point),
             WM_MOUSELEAVE => controls.moved(tree, arranged, None, right_to_left),
             _ => controls.moved(tree, arranged, Some(point), right_to_left),
@@ -1073,6 +1182,20 @@ impl App {
         let Some(display) = self.display_of(window) else {
             return;
         };
+        if let Some(i) = access::dot(request) {
+            let dots = self.dots.get(&display);
+            let event = dots.and_then(|(dots, panel)| {
+                let r = *dots.rects(*panel).get(i)?;
+                dots.at(
+                    *panel,
+                    Point::new(r.x + r.width / 2.0, r.y + r.height / 2.0),
+                )
+            });
+            if let Some(event) = event {
+                self.send(&event);
+            }
+            return;
+        }
         let (Some(controls), Some((tree, _))) =
             (self.controls.get_mut(&display), self.expanded.get(&display))
         else {
@@ -1223,6 +1346,11 @@ impl App {
                     let controls = self.controls.entry(monitor.id().clone()).or_default();
                     let actions = controls.drawn(s.plugin, s.run, s.revision, s.tree);
                     input.push((monitor.id().clone(), actions));
+                    let owner = (s.plugin.to_owned(), s.run);
+                    let scrolls = self.scrolls.entry(monitor.id().clone()).or_default();
+                    if scrolls.0 != owner {
+                        *scrolls = (owner, Scrolls::default());
+                    }
                     Some(controls.shown(s.tree))
                 }
                 None => {
@@ -1231,9 +1359,11 @@ impl App {
                         input.push((monitor.id().clone(), controls.blur()));
                     }
                     self.expanded.remove(monitor.id());
+                    self.scrolls.remove(monitor.id());
                     None
                 }
             };
+            let dots = PageDots::new(&visible);
             let focus = self
                 .controls
                 .get(monitor.id())
@@ -1259,9 +1389,21 @@ impl App {
                 scale: monitor.display_info().scale(),
             };
             let mut drawn = Drawn::default();
+            let expanded = Expanded {
+                shown: shown.as_ref(),
+                focus,
+                controls: self.controls.get(monitor.id()),
+                scrolls: self.scrolls.get_mut(monitor.id()).map(|(_, s)| s),
+                dots: dots.as_ref(),
+                announcement: self
+                    .announcement
+                    .as_ref()
+                    .filter(|_| i == 0)
+                    .map(|(text, n)| (text.as_str(), *n)),
+            };
             let result = self.scene.draw(&self.surfaces[i], &layers, |dc| {
                 drawn = match layers.last() {
-                    Some(layer) => frame.slots(dc, &layer.look, &visible, shown.as_ref(), focus)?,
+                    Some(layer) => frame.slots(dc, &layer.look, &visible, expanded)?,
                     None => Drawn::default(),
                 };
                 Ok(())
@@ -1274,6 +1416,18 @@ impl App {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };
+            match (dots, drawn.panel) {
+                (Some(dots), Some(panel)) => {
+                    self.dots.insert(monitor.id().clone(), (dots, panel));
+                }
+                _ => {
+                    self.dots.remove(monitor.id());
+                }
+            }
+            match drawn.caret {
+                Some(caret) => self.carets.insert(monitor.id().clone(), caret),
+                None => self.carets.remove(monitor.id()),
+            };
             let update = drawn.access.unwrap_or_else(|| {
                 access::tree(
                     &Island {
@@ -1281,6 +1435,8 @@ impl App {
                         expanded: None,
                         focus: None,
                         scale: frame.scale,
+                        dots: None,
+                        announcement: None,
                     },
                     &self.formatter,
                     wall,
@@ -1621,6 +1777,39 @@ fn modifiers() -> Modifiers {
     }
 }
 
+/// The IME's composition, or its result (`which`), in island `window`.
+fn composition(window: HWND, which: IME_COMPOSITION_STRING) -> String {
+    // SAFETY: the window's input context, released below; the buffer holds the bytes asked for.
+    unsafe {
+        let ime = ImmGetContext(window);
+        if ime.is_null() {
+            return String::new();
+        }
+        let bytes = ImmGetCompositionStringW(ime, which, ptr::null_mut(), 0).max(0);
+        let mut text = vec![0u16; bytes as usize / 2];
+        ImmGetCompositionStringW(ime, which, text.as_mut_ptr().cast(), bytes as u32);
+        ImmReleaseContext(window, ime);
+        String::from_utf16_lossy(&text)
+    }
+}
+
+/// Puts the IME's windows at `caret`, island `window`'s client pixels.
+fn place_ime(window: HWND, caret: POINT) {
+    let form = COMPOSITIONFORM {
+        dwStyle: CFS_POINT,
+        ptCurrentPos: caret,
+        rcArea: RECT::default(),
+    };
+    // SAFETY: the window's input context, released below; `form` outlives the call.
+    unsafe {
+        let ime = ImmGetContext(window);
+        if !ime.is_null() {
+            ImmSetCompositionWindow(ime, &form);
+            ImmReleaseContext(window, ime);
+        }
+    }
+}
+
 /// The pointer everywhere, through Raw Input even while another app has the foreground (ADR
 /// 0025), the foreground window, for the full-screen rule (ADR 0003), and the session's lock and
 /// unlock. The other system messages come to every top-level window unasked.
@@ -1714,8 +1903,11 @@ unsafe extern "system" fn procedure(
         }
         WM_KEYDOWN | WM_CHAR => {
             let sent = with_app(|app| {
-                if message == WM_KEYDOWN && wparam as u32 == VK_BACK {
-                    return app.erase(window);
+                if message == WM_KEYDOWN
+                    && let Some(edit) = edit_key(wparam as u32, modifiers())
+                    && app.edit(window, edit)
+                {
+                    return true;
                 }
                 let key = if message == WM_KEYDOWN {
                     key_down(wparam as u32, modifiers())
@@ -1730,6 +1922,58 @@ unsafe extern "system" fn procedure(
             }
             // SAFETY: the arguments as the system passed them.
             unsafe { DefWindowProcW(window, message, wparam, lparam) }
+        }
+        // The IME composes in the focused text field, which shows it (no composition window of
+        // its own); its candidates open at the caret.
+        WM_IME_STARTCOMPOSITION => match with_app(|app| app.caret(window)).flatten() {
+            Some(caret) => {
+                place_ime(window, caret);
+                0
+            }
+            // SAFETY: the arguments as the system passed them.
+            None => unsafe { DefWindowProcW(window, message, wparam, lparam) },
+        },
+        WM_IME_COMPOSITION => {
+            let flags = lparam as IME_COMPOSITION_STRING;
+            let result = (flags & GCS_RESULTSTR != 0).then(|| composition(window, GCS_RESULTSTR));
+            // Neither: the composition was emptied.
+            let preedit = match (flags & GCS_COMPSTR != 0, result.is_some()) {
+                (true, _) => Some(composition(window, GCS_COMPSTR)),
+                (false, true) => None,
+                (false, false) => Some(String::new()),
+            };
+            let took = with_app(|app| {
+                let inserted = result.is_some_and(|text| app.edit(window, Edit::Insert(text)));
+                let composed = preedit.is_some_and(|text| app.compose(window, text));
+                inserted || composed
+            });
+            if took == Some(true) {
+                if let Some(caret) = with_app(|app| app.caret(window)).flatten() {
+                    place_ime(window, caret);
+                }
+                return 0;
+            }
+            // SAFETY: the arguments as the system passed them.
+            unsafe { DefWindowProcW(window, message, wparam, lparam) }
+        }
+        WM_IME_ENDCOMPOSITION => {
+            if with_app(|app| app.compose(window, String::new())) == Some(true) {
+                return 0;
+            }
+            // SAFETY: the arguments as the system passed them.
+            unsafe { DefWindowProcW(window, message, wparam, lparam) }
+        }
+        WM_MOUSEWHEEL => {
+            // Screen pixels, signed, and the wheel's turn in the high word of `wParam`.
+            let mut at = POINT {
+                x: i32::from(lparam as i16),
+                y: i32::from((lparam >> 16) as i16),
+            };
+            let delta = f64::from((wparam >> 16) as u16 as i16);
+            // SAFETY: an island window; `at` outlives the call.
+            unsafe { ScreenToClient(window, &mut at) };
+            with_app(|app| app.wheel(window, (at.x, at.y), delta));
+            0
         }
         WM_ACTIVATE if (wparam & 0xFFFF) as u32 == WA_INACTIVE => {
             with_app(|app| app.deactivated(window));
@@ -1760,6 +2004,13 @@ unsafe extern "system" fn procedure(
                     }
                     WM_LBUTTONDOWN => {
                         SetCapture(window);
+                        // A click ends a composition: the IME drops it, and the field shows its
+                        // text again before the click places the caret.
+                        let ime = ImmGetContext(window);
+                        if !ime.is_null() {
+                            ImmNotifyIME(ime, NI_COMPOSITIONSTR, CPS_CANCEL, 0);
+                            ImmReleaseContext(window, ime);
+                        }
                     }
                     WM_LBUTTONUP => {
                         ReleaseCapture();
@@ -2054,20 +2305,35 @@ struct Drawn {
     moving: bool,
     tick: Option<f64>,
     access: Option<TreeUpdate>,
-    /// Where the expanded slot's tree went.
+    /// Where the expanded slot's tree went, its lists scrolled.
     arranged: Option<Arranged>,
+    /// The focused text field's caret, in points.
+    caret: Option<Rect>,
+    /// The open panel's frame, when page dots were drawn under it.
+    panel: Option<Rect>,
+}
+
+/// What a display's expanded slot shows beyond its tree: the controls' values and focus, the
+/// lists' scroll, the page dots, and an alert's text for Narrator.
+struct Expanded<'a> {
+    shown: Option<&'a RenderNode>,
+    focus: Option<&'a [Identity]>,
+    controls: Option<&'a Controls>,
+    scrolls: Option<&'a mut Scrolls>,
+    dots: Option<&'a PageDots>,
+    announcement: Option<(&'a str, u64)>,
 }
 
 impl Frame<'_> {
     /// The trees `visible` names, in the slots of `look` (spec §9.1): each compact slot clipped to
-    /// its box (§10.5), the expanded slot to the shape's frame.
+    /// its box (§10.5), the expanded slot to the shape's frame with its lists scrolled and the
+    /// focused text field's caret; the page dots under the open panel.
     fn slots(
         &self,
         dc: &ID2D1DeviceContext,
         look: &NotchLook,
         visible: &VisiblePlugins,
-        shown: Option<&RenderNode>,
-        focus: Option<&[Identity]>,
+        mut extra: Expanded,
     ) -> windows::core::Result<Drawn> {
         let content = self.trees.content(visible);
         let boxes = SlotBoxes::new(look);
@@ -2095,7 +2361,7 @@ impl Frame<'_> {
         ];
         for (slot, area, placement, compact) in slots {
             let Some(mut slot) = slot else { continue };
-            if let (false, Some(tree)) = (compact, shown) {
+            if let (false, Some(tree)) = (compact, extra.shown) {
                 slot.tree = tree;
             }
             let shown = slot;
@@ -2104,12 +2370,15 @@ impl Frame<'_> {
                 canvas: self.canvas,
                 images: &size,
             };
-            let arranged = Arranger::new(&measure, self.formatter, self.now).arrange(
+            let mut arranged = Arranger::new(&measure, self.formatter, self.now).arrange(
                 shown.tree,
                 area,
                 placement,
                 self.right_to_left,
             );
+            if let (false, Some(scrolls)) = (compact, extra.scrolls.as_deref_mut()) {
+                scrolls.apply(shown.tree, &mut arranged);
+            }
             let painting = Painter {
                 measure: &measure,
                 formatter: self.formatter,
@@ -2124,9 +2393,18 @@ impl Frame<'_> {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };
+            let mut ops = painting.ops;
+            let caret = extra
+                .controls
+                .filter(|_| !compact)
+                .and_then(|c| c.caret(shown.tree, &arranged, &measure, self.right_to_left));
+            if let Some(caret) = caret {
+                ops.extend(caret.ops());
+                drawn.caret = Some(caret.rect);
+            }
             direct2d::push_clip(dc, if compact { area } else { look.shape.frame() });
             let bitmap = |src: &str| self.images.image(shown.plugin, src).map(|(b, _)| b.clone());
-            let result = self.canvas.draw(dc, &painting.ops, &bitmap);
+            let result = self.canvas.draw(dc, &ops, &bitmap);
             // SAFETY: pushed above, inside the surface's BeginDraw.
             unsafe { dc.PopAxisAlignedClip() };
             result?;
@@ -2142,12 +2420,19 @@ impl Frame<'_> {
         );
         let (l, t) = (boxes.compact_leading, boxes.compact_trailing);
         let around = Rect::new(l.x, l.y, t.max_x() - l.x, l.height.max(t.height));
+        if let Some(dots) = extra.dots {
+            let panel = look.shape.frame();
+            self.canvas.draw(dc, &dots.ops(panel), &|_| None)?;
+            drawn.panel = Some(panel);
+        }
         drawn.access = Some(access::tree(
             &Island {
                 compact: summary.map(|s| (s, around)),
                 expanded: expanded.as_ref().map(|(tree, arranged)| (*tree, arranged)),
-                focus,
+                focus: extra.focus,
                 scale: self.scale,
+                dots: extra.dots.zip(drawn.panel),
+                announcement: extra.announcement,
             },
             self.formatter,
             self.now,

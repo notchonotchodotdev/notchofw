@@ -4,15 +4,18 @@
 
 mod common;
 
-use common::{arranged, tree};
+use common::{Fake, arranged, tree};
 use notcho_hostkit::arrange::Arranged;
 use notcho_hostkit::geometry::{Point, Rect};
 use notcho_hostkit::interact::{
-    Controls, FOCUS_RING, HOVERED, Highlight, InputAction, PRESSED, Path, Request, control_at,
-    located, slider_value,
+    CARET_WIDTH, Caret, Controls, FOCUS_RING, HOVERED, Highlight, InputAction, PRESSED, Path,
+    Request, control_at, located, slider_value,
 };
 use notcho_hostkit::look::NotchColor;
+use notcho_hostkit::paint::Op;
+use notcho_hostkit::palette;
 use notcho_hostkit::render::{Identity, RenderNode};
+use notcho_hostkit::text_edit::Edit;
 use notcho_protocol::component::{Component, SliderProps};
 use notcho_protocol::event::{HostEvent, Key, KeyEvent, Modifiers, UiEvent, UiValue};
 
@@ -503,29 +506,327 @@ fn typing_edits_the_focused_field_and_return_submits_it() {
         "Space types in a field"
     );
     assert_eq!(
-        s.controls.erase(),
-        [ui(4, "c", UiValue::Text("Ada".into()))]
+        s.controls.edit(Edit::Backspace),
+        Some(vec![ui(4, "c", UiValue::Text("Ada".into()))])
     );
     assert_eq!(
         s.key(Key::Return),
         Some(vec![ui(4, "s", UiValue::Text("Ada".into()))])
     );
     assert_eq!(s.key(Key::Escape), None, "Escape is the core's");
-    assert_eq!(s.key(Key::Left), None);
 }
 
 #[test]
-fn backspace_in_an_empty_field_or_outside_one_does_nothing() {
+fn backspace_in_an_empty_field_does_nothing_and_outside_one_is_left_to_the_panel() {
     let mut s = Slot::new(FIELDS);
-    assert!(s.controls.erase().is_empty(), "no focus");
+    assert_eq!(s.controls.edit(Edit::Backspace), None, "no focus");
     s.click(&[key("b")]);
-    assert!(s.controls.erase().is_empty(), "empty");
+    assert_eq!(s.controls.edit(Edit::Backspace), Some(vec![]), "empty");
     s.click(&[key("go")]);
     s.key(Key::Tab);
     s.key(Key::Tab);
     s.key(Key::Tab);
     assert_eq!(s.controls.focused(), Some(&vec![key("go")]));
-    assert!(s.controls.erase().is_empty(), "a button has the focus");
+    assert_eq!(
+        s.controls.edit(Edit::Backspace),
+        None,
+        "a button has the focus"
+    );
+    assert!(!s.controls.editing());
+}
+
+#[test]
+fn the_arrows_move_the_caret_in_the_focused_field_and_shift_selects() {
+    let mut s = Slot::new(FIELDS);
+    s.click(&[key("a")]);
+    assert!(s.controls.editing());
+    assert_eq!(
+        s.key(Key::Left),
+        Some(vec![]),
+        "the field's, not the core's"
+    );
+    assert_eq!(
+        s.key(Key::Character('x')),
+        Some(vec![ui(4, "c", UiValue::Text("Axd".into()))])
+    );
+    assert_eq!(
+        s.controls.key(&s.tree, pressed(Key::Left, true)),
+        Some(vec![])
+    );
+    assert_eq!(s.key(Key::Right), Some(vec![]), "ends the selection");
+    s.controls.key(&s.tree, pressed(Key::Left, true));
+    assert_eq!(
+        s.key(Key::Character('y')),
+        Some(vec![ui(4, "c", UiValue::Text("Ayd".into()))]),
+        "typing replaces the selection"
+    );
+}
+
+#[test]
+fn home_end_delete_and_select_all_edit_the_focused_field() {
+    let mut s = Slot::new(FIELDS);
+    s.click(&[key("a")]);
+    assert_eq!(s.controls.edit(Edit::Home { select: false }), Some(vec![]));
+    assert_eq!(
+        s.controls.edit(Edit::Delete),
+        Some(vec![ui(4, "c", UiValue::Text("d".into()))])
+    );
+    s.controls.edit(Edit::SelectAll);
+    assert_eq!(
+        s.key(Key::Character('z')),
+        Some(vec![ui(4, "c", UiValue::Text("z".into()))])
+    );
+}
+
+#[test]
+fn the_plugins_new_value_puts_the_caret_at_its_end() {
+    let mut s = Slot::new(FIELDS);
+    s.click(&[key("a")]);
+    s.key(Key::Left);
+    s.tree = tree(&FIELDS.replace(r#""value":"Ad""#, r#""value":"Bob""#));
+    s.controls.drawn("p", 0, 5, &s.tree);
+    assert_eq!(
+        s.key(Key::Character('x')),
+        Some(vec![ui(5, "c", UiValue::Text("Bobx".into()))])
+    );
+}
+
+#[test]
+fn an_ime_composition_shows_in_the_field_and_sends_its_result() {
+    let mut s = Slot::new(FIELDS);
+    assert!(!s.controls.compose("に".into()), "no field has the focus");
+    s.click(&[key("a")]);
+    assert!(s.controls.compose("に".into()));
+    assert_eq!(text(&s.shown(&[key("a")])), "Adに");
+    s.tree = tree(&FIELDS.replace(r#""value":"Ad""#, r#""value":"Bob""#));
+    s.controls.drawn("p", 0, 5, &s.tree);
+    assert_eq!(
+        text(&s.shown(&[key("a")])),
+        "Adに",
+        "the composition holds the field"
+    );
+    assert_eq!(
+        s.controls.edit(Edit::Insert("日本".into())),
+        Some(vec![ui(5, "c", UiValue::Text("Ad日本".into()))])
+    );
+    assert_eq!(text(&s.shown(&[key("a")])), "Ad日本");
+}
+
+#[test]
+fn a_cancelled_composition_lets_the_plugin_draw_the_field_again() {
+    let mut s = Slot::new(FIELDS);
+    s.click(&[key("a")]);
+    s.controls.compose("に".into());
+    assert!(s.controls.compose(String::new()));
+    assert_eq!(text(&s.shown(&[key("a")])), "Ad");
+    s.tree = tree(&FIELDS.replace(r#""value":"Ad""#, r#""value":"Bob""#));
+    s.controls.drawn("p", 0, 5, &s.tree);
+    assert_eq!(text(&s.shown(&[key("a")])), "Bob");
+}
+
+#[test]
+fn a_move_ends_a_composition_without_sending() {
+    let mut s = Slot::new(FIELDS);
+    s.click(&[key("a")]);
+    s.controls.compose("に".into());
+    assert_eq!(s.key(Key::Left), Some(vec![]));
+    assert_eq!(text(&s.shown(&[key("a")])), "Ad");
+}
+
+/// Where the focused field's text starts: the fake measures 8 pt a character, 20 pt a line.
+fn text_origin(s: &Slot, path: &[Identity]) -> Point {
+    let content = located(&s.tree, &s.arranged, path).unwrap().1.content;
+    Point::new(content.x + 6.0, content.y + (content.height - 20.0) / 2.0)
+}
+
+#[test]
+fn a_click_in_the_focused_field_puts_the_caret_there() {
+    let mut s = Slot::new(FIELDS);
+    s.click(&[key("a")]);
+    let origin = text_origin(&s, &[key("a")]);
+    let between = Point::new(origin.x + 9.0, origin.y + 5.0);
+    assert!(
+        s.controls
+            .place(&s.tree, &s.arranged, between, &Fake, false, false)
+    );
+    assert_eq!(
+        s.key(Key::Character('x')),
+        Some(vec![ui(4, "c", UiValue::Text("Axd".into()))])
+    );
+    let start = Point::new(origin.x - 3.0, origin.y);
+    assert!(
+        s.controls
+            .place(&s.tree, &s.arranged, start, &Fake, false, true)
+    );
+    assert_eq!(
+        s.key(Key::Character('y')),
+        Some(vec![ui(4, "c", UiValue::Text("yd".into()))]),
+        "Shift-click selected from the caret"
+    );
+}
+
+#[test]
+fn a_click_ends_a_composition() {
+    let mut s = Slot::new(FIELDS);
+    s.click(&[key("a")]);
+    s.controls.compose("に".into());
+    let origin = text_origin(&s, &[key("a")]);
+    assert!(
+        s.controls
+            .place(&s.tree, &s.arranged, origin, &Fake, false, false)
+    );
+    assert_eq!(text(&s.shown(&[key("a")])), "Ad");
+    s.tree = tree(&FIELDS.replace(r#""value":"Ad""#, r#""value":"Bob""#));
+    s.controls.drawn("p", 0, 5, &s.tree);
+    assert_eq!(
+        text(&s.shown(&[key("a")])),
+        "Bob",
+        "nothing holds the field"
+    );
+}
+
+#[test]
+fn a_click_measures_from_the_right_in_a_right_to_left_layout() {
+    let mut s = Slot::new(FIELDS);
+    s.click(&[key("a")]);
+    let content = located(&s.tree, &s.arranged, &[key("a")])
+        .unwrap()
+        .1
+        .content;
+    let right = Point::new(content.max_x() - 6.0 - 1.0, content.y + 10.0);
+    assert!(
+        s.controls
+            .place(&s.tree, &s.arranged, right, &Fake, true, false)
+    );
+    assert_eq!(
+        s.key(Key::Character('x')),
+        Some(vec![ui(4, "c", UiValue::Text("xAd".into()))])
+    );
+    // The text's other end is 24 pt left of its right edge now.
+    let left = Point::new(content.max_x() - 6.0 - 23.0, content.y + 10.0);
+    assert!(
+        s.controls
+            .place(&s.tree, &s.arranged, left, &Fake, true, false)
+    );
+    assert_eq!(
+        s.key(Key::Character('y')),
+        Some(vec![ui(4, "c", UiValue::Text("xAdy".into()))])
+    );
+}
+
+#[test]
+fn a_click_places_no_caret_outside_the_focused_field() {
+    let mut s = Slot::new(FIELDS);
+    let origin = text_origin(&s, &[key("a")]);
+    assert!(
+        !s.controls
+            .place(&s.tree, &s.arranged, origin, &Fake, false, false),
+        "no focus"
+    );
+    s.click(&[key("b")]);
+    assert!(
+        !s.controls
+            .place(&s.tree, &s.arranged, origin, &Fake, false, false),
+        "another field's"
+    );
+    s.click(&[key("go")]);
+    s.key(Key::Tab);
+    s.key(Key::Tab);
+    s.key(Key::Tab);
+    assert_eq!(s.controls.focused(), Some(&vec![key("go")]));
+    let go = s.point(&[key("go")]);
+    assert!(
+        !s.controls
+            .place(&s.tree, &s.arranged, go, &Fake, false, false),
+        "a button has the focus"
+    );
+}
+
+#[test]
+fn the_caret_and_selection_are_drawn_where_the_text_puts_them() {
+    let mut s = Slot::new(FIELDS);
+    assert_eq!(s.controls.caret(&s.tree, &s.arranged, &Fake, false), None);
+    s.click(&[key("a")]);
+    let origin = text_origin(&s, &[key("a")]);
+    let caret = s
+        .controls
+        .caret(&s.tree, &s.arranged, &Fake, false)
+        .unwrap();
+    assert_eq!(
+        caret,
+        Caret {
+            rect: Rect::new(origin.x + 16.0, origin.y, CARET_WIDTH, 20.0),
+            selection: None,
+        }
+    );
+    s.controls.key(&s.tree, pressed(Key::Left, true));
+    let caret = s
+        .controls
+        .caret(&s.tree, &s.arranged, &Fake, false)
+        .unwrap();
+    assert_eq!(caret.rect.x, origin.x + 8.0);
+    assert_eq!(
+        caret.selection,
+        Some(Rect::new(origin.x + 8.0, origin.y, 8.0, 20.0))
+    );
+    let [r, g, b, a] = palette::named("accent").unwrap();
+    assert_eq!(
+        caret.ops(),
+        [
+            Op::Fill {
+                rect: caret.selection.unwrap(),
+                radius: 0.0,
+                color: [r, g, b, a * 0.35],
+            },
+            Op::Fill {
+                rect: caret.rect,
+                radius: 0.0,
+                color: palette::named("primary").unwrap(),
+            },
+        ]
+    );
+}
+
+#[test]
+fn the_caret_follows_a_composition_and_a_right_to_left_layout() {
+    let mut s = Slot::new(FIELDS);
+    s.click(&[key("a")]);
+    s.controls.compose("にほ".into());
+    let origin = text_origin(&s, &[key("a")]);
+    let caret = s
+        .controls
+        .caret(&s.tree, &s.arranged, &Fake, false)
+        .unwrap();
+    assert_eq!((caret.rect.x, caret.selection), (origin.x + 32.0, None));
+    assert_eq!(caret.ops().len(), 1);
+    let content = located(&s.tree, &s.arranged, &[key("a")])
+        .unwrap()
+        .1
+        .content;
+    let caret = s.controls.caret(&s.tree, &s.arranged, &Fake, true).unwrap();
+    assert_eq!(caret.rect.x, content.max_x() - 6.0 - 32.0 - CARET_WIDTH);
+}
+
+#[test]
+fn an_empty_field_has_its_caret_at_its_start_a_line_high() {
+    let mut s = Slot::new(FIELDS);
+    s.click(&[key("b")]);
+    let origin = text_origin(&s, &[key("b")]);
+    let caret = s
+        .controls
+        .caret(&s.tree, &s.arranged, &Fake, false)
+        .unwrap();
+    assert_eq!(caret.rect, Rect::new(origin.x, origin.y, CARET_WIDTH, 20.0));
+}
+
+#[test]
+fn no_caret_while_a_button_has_the_focus() {
+    let mut s = Slot::new(FIELDS);
+    s.click(&[key("go")]);
+    s.key(Key::Tab);
+    s.key(Key::Tab);
+    s.key(Key::Tab);
+    assert_eq!(s.controls.caret(&s.tree, &s.arranged, &Fake, false), None);
 }
 
 #[test]
@@ -752,6 +1053,11 @@ fn assistive_technology_presses_focuses_sets_and_steps_controls() {
         c.request(&tree, &[key("f")], Request::Press),
         [InputAction::TextField(true)],
         "pressing a field focuses it"
+    );
+    assert_eq!(
+        c.key(&tree, pressed(Key::Character('!'), false)),
+        Some(vec![ui(4, "t", UiValue::Text("Hi!".into()))]),
+        "the caret is at the end of the text Narrator set"
     );
     assert_eq!(
         c.request(&tree, &[key("go")], Request::Focus),

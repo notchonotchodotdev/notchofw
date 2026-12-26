@@ -251,6 +251,19 @@ fn ime_composition_sends_one_change_at_its_end() {
 }
 
 #[test]
+fn a_cancelled_composition_shows_the_text_again_and_lets_the_plugin_draw() {
+    let mut out = Outlet::default();
+    let mut field = ControlInput::new("a".to_owned(), 1, field_handlers());
+    field.compose("aに".into());
+    field.uncompose("a".into());
+    assert_eq!(field.value(), "a");
+    out.take(field.submit());
+    field.drawn("b".into(), 2, field_handlers());
+    assert_eq!(field.value(), "b", "nothing holds it");
+    assert_eq!(out.sent, [ui(1, "1.5", UiValue::Text("a".into()))]);
+}
+
+#[test]
 fn typing_sends_each_change() {
     let mut out = Outlet::default();
     let mut field = ControlInput::new(String::new(), 1, field_handlers());

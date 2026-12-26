@@ -35,6 +35,7 @@ pub mod settings;
 pub mod shape;
 pub mod sparkline;
 pub mod spring;
+pub mod text_edit;
 pub mod trees;
 pub mod urls;
 
