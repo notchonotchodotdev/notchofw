@@ -903,3 +903,47 @@ fn the_daily_check_meanwhile_doesn_t_end_the_user_s() {
     rig.respond(1, ok(sign_feed(B, &[], EXPIRES, &key(1)).to_json()));
     assert_eq!(rig.notices(), [(Severity::Warning, SOME_FAILED.to_owned())]);
 }
+
+#[test]
+fn an_answer_arriving_after_the_app_becomes_a_guest_is_dropped() {
+    // A download that arrives once the core no longer draws would prompt unseen.
+    let mut rig = pinned();
+    let package = zip(&manifest(A, "1.1.0", Some(FEED)), Some(1));
+    checked(&mut rig, feed_of(&[release("1.1.0", &package)], 1));
+    rig.driver.hold(true, &*rig.timers);
+    rig.respond(1, ok(package));
+    assert!(rig.prompts().is_empty() && rig.warnings().is_empty());
+
+    // A check asked for and cut short by the hold says nothing, then or later.
+    let mut rig = pinned();
+    rig.check();
+    rig.driver.hold(true, &*rig.timers);
+    rig.respond(0, Err(HttpError::TimedOut));
+    rig.driver.hold(false, &*rig.timers);
+    assert!(rig.notices().is_empty() && rig.warnings().is_empty());
+    rig.advance(FIRST_CHECK);
+    assert_eq!(rig.urls(), [FEED, FEED], "checked again once it hosts");
+    rig.respond(1, Err(HttpError::TimedOut));
+    assert!(rig.notices().is_empty(), "the daily check says nothing");
+}
+
+#[test]
+fn a_standalone_app_s_own_plugin_updates_with_the_app_not_its_feed() {
+    let own = zip(&manifest(A, "1.0.0", Some(FEED)), Some(1));
+    let mut rig = pinned();
+    let offered = Arc::new(MemoryKvStore::default());
+    rig.driver
+        .install_bundled(&own, offered, true, &*rig.timers);
+    rig.check();
+    rig.advance(FIRST_CHECK);
+    assert!(rig.requests().is_empty(), "{:?}", rig.urls());
+    assert_eq!(rig.notices(), [(Severity::Info, NOTHING_NEW.to_owned())]);
+
+    // notcho.app's bundled plugins still update from their feeds.
+    let mut rig = pinned();
+    let offered = Arc::new(MemoryKvStore::default());
+    rig.driver
+        .install_bundled(&own, offered, false, &*rig.timers);
+    rig.check();
+    assert_eq!(rig.urls(), [FEED]);
+}

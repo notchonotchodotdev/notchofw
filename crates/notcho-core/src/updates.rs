@@ -90,6 +90,11 @@ impl Updates {
         self.pending.values().any(|p| p.plugin == plugin)
     }
 
+    /// Forgets every check in flight: their answers match nothing when they come.
+    pub(crate) fn forget(&mut self) {
+        self.pending.clear();
+    }
+
     /// Fetches `url` for `plugin`: its feed, or with a `release` that release's package. Only an
     /// `https://` URL with a host name is fetched: names resolve through the port's filtering
     /// resolver, which an address written in the URL would bypass.

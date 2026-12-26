@@ -459,7 +459,8 @@ impl Driver {
     /// install, and the version is remembered in `offered` once they answer, so one declined isn't
     /// offered again, while one left unanswered is. A package or a store that can't be read, or an
     /// install refused, is logged, and offered again next time. `again` offers it whenever it isn't
-    /// installed nor asked for already, declined or not: a standalone app's one plugin (spec §15.8).
+    /// installed nor asked for already, declined or not: a standalone app's one plugin (spec §15.8),
+    /// which updates with the app, so its feed isn't checked.
     pub fn install_bundled(
         &mut self,
         package: &[u8],
@@ -483,6 +484,9 @@ impl Driver {
         let read = read_package_file(&mut &*package).map_err(|e| e.to_string())?;
         let (manifest, _) = Manifest::parse(&read.manifest).map_err(|e| e.to_string())?;
         let (plugin, version) = (manifest.id(), manifest.version());
+        if again {
+            self.manager.updates_with_app(plugin);
+        }
         let entries = offered.load().map_err(|e| e.to_string())?;
         let last = entries
             .get(plugin)

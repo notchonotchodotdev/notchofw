@@ -214,6 +214,8 @@ pub struct Manager {
     offered: BTreeMap<String, Version>,
     /// The check the user asked for, until every plugin in it is checked.
     round: Option<Round>,
+    /// A standalone app's own plugin, which updates with the app, not from its feed (§15.8).
+    with_app: Option<String>,
 }
 
 /// A check the user asked for (Check for Plugin Updates…): what it waits for and what it found.
@@ -262,6 +264,7 @@ impl Manager {
             updates: None,
             offered: BTreeMap::new(),
             round: None,
+            with_app: None,
         }
     }
 
@@ -274,7 +277,8 @@ impl Manager {
     }
 
     /// Holds every plugin, stopping those that run, while the app is a guest (spec §15.8), or lets
-    /// them run again, starting the enabled ones, once it hosts.
+    /// them run again, starting the enabled ones, once it hosts. Update checks in flight are
+    /// forgotten when held: a core that isn't drawing would prompt unseen.
     pub fn hold(
         &mut self,
         held: bool,
@@ -286,6 +290,10 @@ impl Manager {
         plugins.extend(self.guests.keys().cloned());
         if held {
             self.restarting.clear();
+            self.round = None;
+            if let Some(updates) = &mut self.updates {
+                updates.forget();
+            }
             plugins.extend(self.registry.entries().keys().cloned());
             let effects = plugins
                 .iter()
@@ -469,10 +477,17 @@ impl Manager {
         Ok(())
     }
 
+    /// `plugin` is a standalone app's own (spec §15.8): it updates with the app, so its feed is
+    /// never checked.
+    pub fn updates_with_app(&mut self, plugin: &str) {
+        self.with_app = Some(plugin.to_owned());
+    }
+
     /// Fetches the update feed of every installed plugin whose manifest has one (§13.6), except
-    /// those already being checked or asked about, and none while the app is a guest. When the
-    /// user `asked` (Check for Plugin Updates…), a notice says once every plugin is checked that
-    /// nothing was new or that one couldn't be checked; an update found says so with its prompt.
+    /// those already being checked or asked about, a standalone app's own, and none while the app
+    /// is a guest. When the user `asked` (Check for Plugin Updates…), a notice says once every
+    /// plugin is checked that nothing was new or that one couldn't be checked; an update found
+    /// says so with its prompt.
     pub fn check_updates(&mut self, asked: bool) -> Vec<Effect> {
         let Some(updates) = self.updates.as_mut().filter(|_| !self.held) else {
             return Vec::new();
@@ -480,7 +495,10 @@ impl Manager {
         let mut failed = Vec::new();
         let mut checking = BTreeSet::new();
         for (plugin, manifest) in &self.installed {
-            let Some(feed) = manifest.updates() else {
+            let Some(feed) = manifest
+                .updates()
+                .filter(|_| self.with_app.as_ref() != Some(plugin))
+            else {
                 continue;
             };
             if updates.is_checking(plugin) {
