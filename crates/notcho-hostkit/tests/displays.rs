@@ -283,3 +283,32 @@ fn each_monitor_is_judged_apart_even_at_negative_origins() {
     );
     assert!(full(&[on_primary], &[right()]).is_empty());
 }
+
+/// Each display's window is a strip across its top, as tall as the largest expanded panel and its
+/// shadow (424 pt, `NotchPanels` on macOS), so the shape moves inside it; never past the monitor.
+#[test]
+fn the_window_strip_spans_the_top_of_the_monitor() {
+    assert_eq!(primary().strip(), rect(0, 0, 3840, 848));
+    assert_eq!(right().strip(), rect(3840, -200, 5760, 224));
+    let fractional = Monitor::new(
+        id("F"),
+        rect(0, 0, 1000, 1000),
+        rect(0, 0, 1000, 1000),
+        1.25,
+        false,
+    )
+    .unwrap();
+    assert_eq!(
+        fractional.strip(),
+        rect(0, 0, 1000, 530),
+        "424 × 1.25 = 530"
+    );
+    let short = Monitor::new(
+        id("S"),
+        rect(0, 0, 800, 300),
+        rect(0, 0, 800, 300),
+        1.0,
+        false,
+    );
+    assert_eq!(short.unwrap().strip(), rect(0, 0, 800, 300));
+}

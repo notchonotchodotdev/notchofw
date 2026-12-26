@@ -193,6 +193,16 @@ export NOTCHO_APP="$PWD/hosts/macos/build/DerivedData/Build/Products/Debug/notch
 
 `NOTCHO_APP` comes ahead of `/Applications`; when the path doesn't exist, `notcho doctor` fails rather than checking another app. `notcho dev --app` doesn't need it: it talks to whichever notcho.app is running.
 
+## Build and run the Windows app
+
+The Windows host (1.1, [ADR 0025](adr/0025-windows-host-in-rust-on-windows-rs.md)) is the `notcho-windows` crate in `hosts/windows`. So far it starts the core and shows the island's empty window. On Windows 11, from the checkout's root:
+
+```powershell
+cargo run -p notcho-windows
+```
+
+It keeps its data in `%LOCALAPPDATA%\notcho`. Its smoke test, in `bun run verify-gates` on Windows (`hosts/smoke.integration.test.ts`), builds it, launches it with a temporary `LOCALAPPDATA`, checks that it reaches the core and keeps running, and quits it. On macOS and Linux the crate builds to an app that does nothing; only its pure library runs there, in the tests.
+
 ## Load your plugin into the app
 
 With the app running:

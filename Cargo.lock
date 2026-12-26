@@ -1711,6 +1711,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "notcho-windows"
+version = "0.0.0"
+dependencies = [
+ "notcho-ffi",
+ "notcho-hostkit",
+ "notcho-protocol",
+ "serde_json",
+ "windows-sys 0.101.0",
+]
+
+[[package]]
 name = "nu-ansi-term"
 version = "0.50.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

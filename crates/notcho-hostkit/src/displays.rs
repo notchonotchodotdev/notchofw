@@ -6,6 +6,10 @@ use notcho_protocol::geometry::{DisplayId, DisplayInfo, Rect as WireRect};
 
 use crate::geometry::{PixelPoint, PixelRect, Point, Rect};
 
+/// The largest expanded panel (360 pt, spec §9.1) and the largest shadow under it (64 pt), as
+/// `NotchPanels` places each panel on macOS.
+pub const STRIP_HEIGHT: f64 = 424.0;
+
 /// One monitor: its bounds and work area in the OS's physical desktop space (Windows'
 /// `rcMonitor` and `rcWork`, X11's RandR outputs), and its scale in pixels a point.
 #[derive(Debug, Clone, PartialEq)]
@@ -65,6 +69,18 @@ impl Monitor {
             top: at(r.y, self.rect.top, f64::floor),
             right: at(r.max_x(), self.rect.left, f64::ceil),
             bottom: at(r.max_y(), self.rect.top, f64::ceil),
+        }
+    }
+
+    /// The strip across the top of the monitor its window covers (spec §15.2): `STRIP_HEIGHT`
+    /// tall, or the whole monitor when that is shorter. The shape moves inside it, so the window
+    /// itself never moves.
+    pub fn strip(&self) -> PixelRect {
+        let r = self.rect;
+        let height = (STRIP_HEIGHT * self.scale).ceil() as i32;
+        PixelRect {
+            bottom: r.bottom.min(r.top + height),
+            ..r
         }
     }
 

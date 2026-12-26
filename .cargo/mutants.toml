@@ -3,9 +3,15 @@
 # each entry with its reason, as coverage-allowlist.md's entries are, and adding one needs review.
 
 # Windows-only modules (`clock`'s monotonic clock, the sandbox's thread CPU time): not compiled on
-# Linux; Windows CI's tests run them.
-# The native notcho's OS adapters (the keychain, random bytes): no test may touch the real keychain.
-exclude_globs = ["crates/*/src/**/windows.rs", "crates/notcho-cli/src/os.rs"]
+# Linux; Windows CI's tests run them. The native notcho's OS adapters (the keychain, random bytes): no test
+# may touch the real keychain. The hosts' entry points and native shells (`main.rs`, `shell.rs`): raw system
+# calls, only run by their smoke tests (coverage-allowlist.md).
+exclude_globs = [
+  "crates/*/src/**/windows.rs",
+  "crates/notcho-cli/src/os.rs",
+  "hosts/*/src/main.rs",
+  "hosts/*/src/shell.rs",
+]
 
 # `timeBeginPeriod` and `timeEndPeriod`, called only on Windows: elsewhere both bodies are empty, so
 # deleting either changes nothing (resolution.rs's Windows wait test covers them).

@@ -24,6 +24,7 @@
     "examples/*/test/**/*.tsx",
     "website/**/*.ts",
     "website/.vitepress/**/*.ts",
+    "hosts/*.ts",
     "vitest*.config.ts",
     "crates/**/generated/**/*.ts"
   ],
