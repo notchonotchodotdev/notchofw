@@ -33,15 +33,14 @@ fn refuses_a_missing_or_unknown_command_with_exit_2() {
         &["verify-package", "a", "b"][..],
         &["app-info"][..],
         &["app-info", "a", "b"][..],
+        &["keys"][..],
+        &["keys", "rotate"][..],
+        &["sign-package"][..],
     ] {
         let (code, stdout, stderr) = notcho(args);
         assert_eq!(code, 2, "{args:?}");
         assert_eq!(stdout, "");
-        assert_eq!(
-            stderr,
-            "notcho: the native notcho is run by @notcho/cli; commands: --version, test-host, verify-package <file>, app-info <file>\n",
-            "{args:?}"
-        );
+        assert_eq!(stderr, format!("{}\n", notcho_cli::USAGE), "{args:?}");
     }
 }
 
@@ -93,7 +92,7 @@ fn verifies_a_package_the_core_reads() {
         ("notcho.json", MANIFEST),
         ("index.js", "export default {};"),
     ]);
-    assert_eq!(verify(&path), (0, String::new(), String::new()));
+    assert_eq!(verify(&path), (0, "unsigned\n".into(), String::new()));
 }
 
 #[test]
@@ -201,5 +200,48 @@ fn refuses_a_manifest_it_cant_read_for_the_app() {
     assert!(
         stderr.starts_with("notcho: /nowhere/notcho.json: "),
         "{stderr}"
+    );
+}
+
+#[test]
+fn signs_with_an_exported_key_from_the_environment_and_verifies_it() {
+    let (dir, path) = package(&[
+        ("notcho.json", MANIFEST),
+        ("index.js", "export default {};"),
+    ]);
+    let key = notcho_core::signature::DeveloperKey::from_seed([1; 32]);
+    let backup = notcho_cli::export(&key, "ci secret", &[2; 16], &[3; 24]);
+    let output = Command::new(env!("CARGO_BIN_EXE_notcho"))
+        .args(["sign-package", path.to_str().expect("a UTF-8 path")])
+        .env(notcho_cli::KEY_VAR, backup)
+        .env(notcho_cli::PASSPHRASE_VAR, "ci secret")
+        .output()
+        .expect("the binary runs");
+    assert_eq!(output.status.code(), Some(0), "{output:?}");
+    let signature = String::from_utf8(output.stdout).expect("UTF-8");
+
+    let signed = dir.path().join("signed.notchoplugin");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&signed).expect("created"));
+    for (name, text) in [
+        ("notcho.json", MANIFEST),
+        ("index.js", "export default {};"),
+        ("notcho.sig", signature.as_str()),
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .expect("an entry");
+        zip.write_all(text.as_bytes()).expect("written");
+    }
+    zip.finish().expect("finished");
+    assert_eq!(
+        verify(&signed),
+        (
+            0,
+            format!(
+                "signed by {} ({})\n",
+                key.public().fingerprint(),
+                key.public()
+            ),
+            String::new()
+        )
     );
 }

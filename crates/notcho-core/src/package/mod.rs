@@ -14,6 +14,7 @@ use notcho_protocol::manifest::WINDOWS_DEVICE_NAMES;
 use unicode_normalization::UnicodeNormalization;
 
 use crate::l10n::{self, Message};
+use crate::signature::SignatureError;
 
 pub use memory::MemoryArchive;
 pub use zip::ZipArchive;
@@ -29,7 +30,7 @@ const MAX_RATIO: u64 = 100;
 const MANIFEST: &str = "notcho.json";
 const CODE: &str = "index.js";
 const SOURCE_MAP: &str = "index.js.map";
-/// The developer's signature (ADR 0031); reserved now, checked once signing lands.
+/// The developer's signature (ADR 0031).
 const SIGNATURE: &str = "notcho.sig";
 const ASSETS: &str = "assets";
 const LOCALES: &str = "locales";
@@ -156,6 +157,8 @@ pub enum PackageError {
     UnexpectedFile(String),
     Missing(&'static str),
     NotUtf8(String),
+    /// `notcho.sig` doesn't verify (ADR 0031).
+    Signature(SignatureError),
 }
 
 impl PackageError {
@@ -185,6 +188,7 @@ impl PackageError {
             Self::UnexpectedFile(name) => named(Message::new("package-unexpected-file"), name),
             Self::Missing(name) => named(Message::new("package-missing"), name),
             Self::NotUtf8(name) => named(Message::new("package-not-utf8"), name),
+            Self::Signature(e) => Message::new("package-signature").arg("error", e.message()),
         }
     }
 }
@@ -197,6 +201,12 @@ impl fmt::Display for PackageError {
 
 impl std::error::Error for PackageError {}
 
+impl From<SignatureError> for PackageError {
+    fn from(error: SignatureError) -> Self {
+        Self::Signature(error)
+    }
+}
+
 impl From<ArchiveError> for PackageError {
     fn from(error: ArchiveError) -> Self {
         Self::Malformed(error.0)
@@ -207,6 +217,14 @@ impl From<ArchiveError> for PackageError {
 /// are checked on the listing first; each file is then read only up to its declared size, so
 /// memory stays within the 50 MB limit whatever the archive claims.
 pub fn read_package(archive: &mut dyn PackageArchive) -> Result<Package, PackageError> {
+    read_package_and_signature(archive).map(|(package, _)| package)
+}
+
+/// [`read_package`], also returning `notcho.sig`'s bytes when the package holds one; they are
+/// checked by [`crate::signature::verify`], not here.
+pub fn read_package_and_signature(
+    archive: &mut dyn PackageArchive,
+) -> Result<(Package, Option<Vec<u8>>), PackageError> {
     if archive.size() > MAX_COMPRESSED {
         return Err(PackageError::CompressedTooLarge);
     }
@@ -240,6 +258,7 @@ pub fn read_package(archive: &mut dyn PackageArchive) -> Result<Package, Package
         source_map: None,
         assets: BTreeMap::new(),
     };
+    let mut signature = None;
     for (index, entry) in entries.iter().enumerate() {
         if entry.kind == EntryKind::Directory {
             continue;
@@ -260,7 +279,7 @@ pub fn read_package(archive: &mut dyn PackageArchive) -> Result<Package, Package
             MANIFEST => package.manifest = text(data)?,
             CODE => package.code = text(data)?,
             SOURCE_MAP => package.source_map = Some(text(data)?),
-            SIGNATURE => {}
+            SIGNATURE => signature = Some(data),
             name => {
                 if let Some(why) = locale_of(name).and_then(|_| catalog_problem(&data)) {
                     return Err(PackageError::Malformed(format!("{name}: {why}")));
@@ -269,17 +288,40 @@ pub fn read_package(archive: &mut dyn PackageArchive) -> Result<Package, Package
             }
         }
     }
-    Ok(package)
+    Ok((package, signature))
 }
 
 /// Reads a package file and checks it like [`read_package`]. At most 20 MB and one byte are read,
 /// so a file too large is refused without holding more of it.
 pub fn read_package_file(file: &mut dyn Read) -> Result<Package, PackageError> {
+    read_package_file_and_signature(file).map(|(package, _)| package)
+}
+
+/// [`read_package_file`], also returning `notcho.sig`'s bytes as [`read_package_and_signature`].
+pub fn read_package_file_and_signature(
+    file: &mut dyn Read,
+) -> Result<(Package, Option<Vec<u8>>), PackageError> {
     let mut bytes = Vec::new();
     file.take(MAX_COMPRESSED + 1)
         .read_to_end(&mut bytes)
         .map_err(|e| PackageError::Malformed(format!("the file couldn't be read: {e}")))?;
-    read_package(&mut ZipArchive::new(&bytes))
+    read_package_and_signature(&mut ZipArchive::new(&bytes))
+}
+
+/// Every file of `package` by its path in the archive, as a signature lists them (ADR 0031).
+#[must_use]
+pub fn files(package: &Package) -> BTreeMap<&str, &[u8]> {
+    let mut files = BTreeMap::from([
+        (MANIFEST, package.manifest.as_bytes()),
+        (CODE, package.code.as_bytes()),
+    ]);
+    if let Some(map) = &package.source_map {
+        files.insert(SOURCE_MAP, map.as_bytes());
+    }
+    for (path, data) in &package.assets {
+        files.insert(path, data);
+    }
+    files
 }
 
 /// The rules one entry's listing must meet on its own.

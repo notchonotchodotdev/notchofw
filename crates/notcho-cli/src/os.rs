@@ -1,0 +1,49 @@
+//! The OS adapters: its credential store as the [`Keychain`] (the macOS Keychain, the Windows
+//! Credential Manager or the Secret Service on Linux, through `keyring-core`'s stores) and its
+//! random bytes. Raw calls only.
+
+use keyring_core::api::CredentialStoreApi;
+use keyring_core::{Entry, Error};
+
+use crate::Keychain;
+
+const SERVICE: &str = "notcho signing key";
+const ACCOUNT: &str = "developer";
+
+/// The OS's credential store. Nothing is opened until a command needs the key.
+pub struct OsKeychain;
+
+impl OsKeychain {
+    fn entry() -> Result<Entry, String> {
+        #[cfg(target_os = "macos")]
+        let store = apple_native_keyring_store::keychain::Store::new();
+        #[cfg(windows)]
+        let store = windows_native_keyring_store::Store::new();
+        #[cfg(all(unix, not(target_os = "macos")))]
+        let store = zbus_secret_service_keyring_store::Store::new();
+        store
+            .and_then(|store| store.build(SERVICE, ACCOUNT, None))
+            .map_err(|e| e.to_string())
+    }
+}
+
+impl Keychain for OsKeychain {
+    fn load(&self) -> Result<Option<String>, String> {
+        match Self::entry()?.get_password() {
+            Ok(secret) => Ok(Some(secret)),
+            Err(Error::NoEntry) => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+
+    fn save(&self, secret: &str) -> Result<(), String> {
+        Self::entry()?
+            .set_password(secret)
+            .map_err(|e| e.to_string())
+    }
+}
+
+/// Fills `buffer` with the OS's secure random bytes.
+pub fn os_random(buffer: &mut [u8]) {
+    getrandom::fill(buffer).expect("the OS gives random bytes");
+}

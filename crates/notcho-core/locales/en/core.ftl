@@ -105,3 +105,19 @@ handoff-unsigned = { $app }'s plugin isn't signed; notcho hosts unsigned plugins
 handoff-refused = { $app }'s plugin wasn't hosted: { $reason }
 handoff-signature = its signature doesn't verify: { $error }
 handoff-taken = { $plugin } already runs here from { $source }, so { $app }'s copy isn't shown
+package-signature = not a validly signed package: { $error }
+
+## Package signatures (ADR 0031).
+
+signature-too-large = notcho.sig is over 64 KB
+signature-malformed = notcho.sig is not a valid signature: { $error }
+signature-newer = notcho.sig is version { $version }: a newer notcho is needed to check it
+signature-missing = the signature lists { $name }, which the package doesn't hold
+signature-unlisted = { $name } is in the package but not in its signature
+signature-tampered = { $name } changed after the package was signed
+signature-other-plugin = the signature is for plugin { $signed }, but the manifest's id is { $manifest }
+signature-other-version = the signature is for version { $signed }, but the manifest's version is { $manifest }
+signature-bad-key = { $key } is not an Ed25519 public key
+signature-bad-signature = the developer's signature doesn't match the package
+signature-broken-rotation = key rotation { $number } doesn't verify
+signature-bad-countersignature = { $marketplace }'s countersignature doesn't verify

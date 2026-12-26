@@ -7,7 +7,7 @@ import { EXIT } from "./cli.ts";
 import type { Finding } from "./findings.ts";
 import { LOCALES, localeOf } from "./locales.ts";
 import { RUST_SPACE } from "./manifest.ts";
-import { nativeBinary } from "./native.ts";
+import { nativeNotcho } from "./native.ts";
 import type { EntryKind, Ports } from "./ports.ts";
 import { inProject, MANIFEST, OUT_DIR, PACKAGED_MANIFEST } from "./project.ts";
 import { WINDOWS_DEVICE_NAMES } from "./protocol.ts";
@@ -15,10 +15,15 @@ import { report } from "./validate.ts";
 
 // The archive rules of spec §12.1, as notcho-core's `read_package` checks them on install, so that
 // what `notcho pack` writes installs. Names outside the allowed set are left out with a warning;
-// anything else the core would refuse stops the pack, with a message for the file to fix. Then the
+// anything else the core would refuse stops the pack, with a message for the file to fix. When a
+// signing key exists, the native notcho signs the package (`sign-package`, ADR 0031). Then the
 // core's own reader checks what was written, through the native notcho (`verify-package`).
 
 const TITLE = "notcho pack";
+const SIGNATURE = "notcho.sig";
+const SIGN = "--sign";
+/** `sign-package`'s exit code when there is no key to sign with. */
+const NO_KEY = 3;
 const MB = 1024 * 1024;
 const MAX_COMPRESSED = 20 * MB;
 const MAX_UNCOMPRESSED = 50 * MB;
@@ -51,8 +56,8 @@ export function packCommand(ports: Ports): Command {
   return {
     name: "pack",
     summary: "build, then put dist/, assets/ and locales/ into <id>-<version>.notchoplugin",
-    flags: TARGET_FLAGS,
-    run: (invocation) => pack(invocation.project, ports, targetOf(invocation)),
+    flags: { ...TARGET_FLAGS, [SIGN]: "fail unless the package is signed (it is signed whenever a key exists: notcho keys)" },
+    run: (invocation) => pack(invocation.project, ports, targetOf(invocation), invocation.flags.has(SIGN)),
   };
 }
 
@@ -81,8 +86,8 @@ function isWindowsReserved(name: string): boolean {
   return /[. ]$/.test(name) || WINDOWS_DEVICE_NAMES.includes(stem);
 }
 
-/** Runs `notcho pack` in `project` and returns its exit code. */
-export async function pack(project: string, ports: Ports, target: Target): Promise<number> {
+/** Runs `notcho pack` in `project` and returns its exit code; `mustSign` fails it unless it is signed. */
+export async function pack(project: string, ports: Ports, target: Target, mustSign = false): Promise<number> {
   const built = await build(project, ports, { target });
   if (built !== EXIT.ok) return built;
   // A successful build wrote a valid manifest, so the id and version are safe in a file name.
@@ -105,45 +110,78 @@ export async function pack(project: string, ports: Ports, target: Target): Promi
 
   const errors = packageProblems(files, output);
   if (errors.length > 0) return report([...findings, ...errors], ports, TITLE);
-  const archive = zipSync(
-    Object.fromEntries([...files].map(([name, data]) => [name, [data, { level: deflatesTooWell(data) ? 0 : 9, mtime: MTIME }]])),
-  );
+  let archive = zip(files);
   if (archive.length > MAX_COMPRESSED) {
     return report([...findings, { level: "error", file: output, message: "the package would be over 20 MB" }], ports, TITLE);
   }
 
-  // Checked under a temporary name first, so a refusal leaves the package that was there before.
+  // Signed and checked under a temporary name first, so a refusal leaves the package that was there before.
   const temp = ports.makeTempDir("notcho-pack-");
-  ports.writeBytes(join(temp, output), archive);
-  const checked = await checkWithCore(join(temp, output), output, project, ports);
+  const checking = join(temp, output);
+  ports.writeBytes(checking, archive);
+  const native = nativeNotcho(ports);
+  const signed = await signWithCore(native, checking, output, project, ports, mustSign);
+  if ("signature" in signed) {
+    files.set(SIGNATURE, signed.signature);
+    archive = zip(files);
+    ports.writeBytes(checking, archive);
+  }
+  const checked = "error" in signed ? { finding: signed.error } : await checkWithCore(native, checking, output, project, ports);
   ports.remove(temp);
-  if (checked?.level === "error") return report([...findings, checked], ports, TITLE);
-  if (checked) findings.push(checked);
+  if (checked.finding?.level === "error") return report([...findings, checked.finding], ports, TITLE);
+  if (checked.finding) findings.push(checked.finding);
   const path = inProject(project, output);
   const replacing = ports.exists(path);
   ports.writeBytes(path, archive);
   report(findings, ports, TITLE);
   ports.out(`${TITLE}: ${replacing ? "replaced" : "wrote"} ${output} (${files.size} files)`);
+  if ("signature" in signed) ports.out(`${TITLE}: ${checked.verdict}`);
   return EXIT.ok;
 }
 
-/** The native notcho to check with: the installed one, or in a checkout the one cargo built there (release, then debug). */
-export function nativeNotcho(ports: Ports): { path: string } | { error: string } {
-  const native = nativeBinary(ports);
-  if (!("error" in native) || native.checkout === undefined) return native;
-  const { error, checkout } = native;
-  const exe = ports.platform === "win32" ? "notcho.exe" : "notcho";
-  const built = ["release", "debug"].map((profile) => join(checkout, "target", profile, exe)).find((path) => ports.exists(path));
-  return built ? { path: built } : { error: `${error}; build one with cargo build -p notcho-cli in ${checkout}` };
+/** The package's bytes, deflated except what would pass the core's 100:1 limit, with a fixed time stamp. */
+const zip = (files: Map<string, Uint8Array>) =>
+  zipSync(Object.fromEntries([...files].map(([name, data]) => [name, [data, { level: deflatesTooWell(data) ? 0 : 9, mtime: MTIME }]])));
+
+type Native = ReturnType<typeof nativeNotcho>;
+
+/**
+ * Has the native notcho sign the package at `path` with the developer's key: its `notcho.sig`; nothing when there is no
+ * key (or no native notcho to ask) and `mustSign` is off; else why it couldn't.
+ */
+async function signWithCore(
+  native: Native,
+  path: string,
+  output: string,
+  project: string,
+  ports: Ports,
+  mustSign: boolean,
+): Promise<{ signature: Uint8Array } | { error: Finding } | Record<string, never>> {
+  const error = (message: string): { error: Finding } => ({ error: { level: "error", file: output, message: `not signed: ${message}` } });
+  if ("error" in native) return mustSign ? error(native.error) : {};
+  const { code, stdout, stderr } = await ports.run(native.path, ["sign-package", path], project);
+  if (code === NO_KEY && !mustSign) return {};
+  if (code !== 0) return error(stderr.trim().replace(/^notcho: /, ""));
+  return { signature: new TextEncoder().encode(stdout) };
 }
 
-/** The core's verdict on the package at `path`: an error when it refuses it, a warning when no native notcho is there to ask. */
-async function checkWithCore(path: string, output: string, project: string, ports: Ports): Promise<Finding | undefined> {
-  const native = nativeNotcho(ports);
-  if ("error" in native) return { level: "warning", file: output, message: `not checked with the core's own reader: ${native.error}` };
-  const { code, stderr } = await ports.run(native.path, ["verify-package", path], project);
-  if (code === 0) return undefined;
-  return { level: "error", file: output, message: `the core refuses the package: ${stderr.trim().replace(/^notcho: /, "")}` };
+/**
+ * The core's verdict on the package at `path`: an error when it refuses it, a warning when no native notcho is there to
+ * ask; and what it says of the signature (`signed by …` or `unsigned`).
+ */
+async function checkWithCore(
+  native: Native,
+  path: string,
+  output: string,
+  project: string,
+  ports: Ports,
+): Promise<{ finding?: Finding; verdict?: string }> {
+  if ("error" in native) {
+    return { finding: { level: "warning", file: output, message: `not checked with the core's own reader: ${native.error}` } };
+  }
+  const { code, stdout, stderr } = await ports.run(native.path, ["verify-package", path], project);
+  if (code === 0) return { verdict: stdout.trim() };
+  return { finding: { level: "error", file: output, message: `the core refuses the package: ${stderr.trim().replace(/^notcho: /, "")}` } };
 }
 
 const sorted = (entries: { name: string; kind: EntryKind }[]) => entries.sort((a, b) => (a.name < b.name ? -1 : 1));

@@ -1,0 +1,375 @@
+//! `notcho keys` and `sign-package` (ADR 0031) on a fake keychain, environment and randomness.
+
+use std::cell::Cell;
+use std::collections::HashMap;
+use std::io::Write;
+
+use notcho_cli::{
+    KEY_VAR, Keychain, MemoryKeychain, NO_KEY, Outcome, PASSPHRASE_VAR, Ports, export, import, run,
+};
+use notcho_core::signature::DeveloperKey;
+
+const MANIFEST: &str = r#"{"schemaVersion":1,"id":"com.example.focus","name":"Focus","version":"1.0.0","category":"widget","presentation":"on-demand","engines":{"notcho":"^1.0.0"}}"#;
+const PUBLIC_1: &str = "ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w";
+const SHOWN_1: &str = "public key: ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w\nfingerprint: 3475 0f98 bd59 fcfc\n";
+/// Seed [1; 32] as the keychain stores it.
+const STORED_1: &str = "AQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQE";
+
+/// The environment, keychain and random bytes a command sees; every random byte is `1`.
+struct World {
+    keychain: MemoryKeychain,
+    env: HashMap<&'static str, String>,
+    random_calls: Cell<usize>,
+}
+
+impl World {
+    fn new() -> Self {
+        Self {
+            keychain: MemoryKeychain::default(),
+            env: HashMap::new(),
+            random_calls: Cell::new(0),
+        }
+    }
+
+    fn with_key() -> Self {
+        let world = Self::new();
+        *world.keychain.secret.borrow_mut() = Some(STORED_1.to_owned());
+        world
+    }
+
+    fn run(&self, args: &[&str]) -> Outcome {
+        run(
+            args,
+            &Ports {
+                keychain: &self.keychain,
+                env: &|name| self.env.get(name).cloned(),
+                random: &|buffer| {
+                    self.random_calls.set(self.random_calls.get() + 1);
+                    buffer.fill(1);
+                },
+            },
+        )
+    }
+}
+
+fn ok(stdout: &str) -> Outcome {
+    Outcome {
+        code: 0,
+        stdout: stdout.to_owned(),
+        stderr: String::new(),
+    }
+}
+
+fn failed(code: u8, reason: &str) -> Outcome {
+    Outcome {
+        code,
+        stdout: String::new(),
+        stderr: format!("notcho: {reason}\n"),
+    }
+}
+
+/// A package of `files` in a folder whose name has a space.
+fn package(files: &[(&str, &str)]) -> (tempfile::TempDir, String) {
+    let dir = tempfile::Builder::new()
+        .prefix("my plugin")
+        .tempdir()
+        .unwrap();
+    let path = dir.path().join("focus 1.0.0.notchoplugin");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&path).unwrap());
+    for (name, text) in files {
+        zip.start_file(*name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+    (dir, path.to_str().unwrap().to_owned())
+}
+
+fn plugin() -> (tempfile::TempDir, String) {
+    package(&[
+        ("notcho.json", MANIFEST),
+        ("index.js", "export default {};"),
+    ])
+}
+
+#[test]
+fn keys_new_makes_a_key_from_random_bytes_and_stores_it() {
+    let world = World::new();
+    assert_eq!(world.run(&["keys", "new"]), ok(SHOWN_1));
+    assert_eq!(world.keychain.secret.borrow().as_deref(), Some(STORED_1));
+    assert_eq!(world.run(&["keys", "show"]), ok(SHOWN_1));
+}
+
+#[test]
+fn keys_new_never_replaces_a_key() {
+    let world = World::with_key();
+    assert_eq!(
+        world.run(&["keys", "new"]),
+        failed(
+            1,
+            "a key already exists (3475 0f98 bd59 fcfc); notcho keys show prints it"
+        )
+    );
+    assert_eq!(world.random_calls.get(), 0);
+}
+
+#[test]
+fn keys_show_without_a_key_says_how_to_make_one() {
+    assert_eq!(
+        World::new().run(&["keys", "show"]),
+        failed(1, "no key: create one with notcho keys new")
+    );
+}
+
+#[test]
+fn a_keychain_that_fails_or_holds_no_key_is_reported() {
+    let mut world = World::new();
+    world.keychain.failing = Some("locked".to_owned());
+    for args in [&["keys", "show"][..], &["keys", "new"]] {
+        assert_eq!(
+            world.run(args),
+            failed(1, "the keychain's notcho key couldn't be read: locked")
+        );
+    }
+    let world = World::new();
+    *world.keychain.secret.borrow_mut() = Some("not a key".to_owned());
+    assert_eq!(
+        world.run(&["keys", "show"]),
+        failed(
+            1,
+            "the keychain's notcho key couldn't be read: not a notcho key"
+        )
+    );
+}
+
+#[test]
+fn a_key_the_keychain_wont_store_is_reported() {
+    struct ReadOnly;
+    impl Keychain for ReadOnly {
+        fn load(&self) -> Result<Option<String>, String> {
+            Ok(None)
+        }
+        fn save(&self, _: &str) -> Result<(), String> {
+            Err("denied".to_owned())
+        }
+    }
+    let outcome = run(
+        &["keys", "new"],
+        &Ports {
+            keychain: &ReadOnly,
+            env: &|_| None,
+            random: &|buffer| buffer.fill(1),
+        },
+    );
+    assert_eq!(
+        outcome,
+        failed(1, "the key couldn't be stored in the keychain: denied")
+    );
+    assert_eq!(ReadOnly.load(), Ok(None));
+}
+
+#[test]
+fn keys_export_writes_a_backup_sealed_with_the_passphrase() {
+    let mut world = World::with_key();
+    world.env.insert(PASSPHRASE_VAR, "correct horse".to_owned());
+    let dir = tempfile::Builder::new().prefix("a dir").tempdir().unwrap();
+    let file = dir.path().join("key backup.json");
+    let file = file.to_str().unwrap();
+    assert_eq!(
+        world.run(&["keys", "export", file]),
+        ok(&format!(
+            "wrote {file}, encrypted with NOTCHO_SIGNING_PASSPHRASE\nto sign in CI, set NOTCHO_SIGNING_KEY to its contents and NOTCHO_SIGNING_PASSPHRASE to the passphrase\n"
+        ))
+    );
+    let backup = std::fs::read_to_string(file).unwrap();
+    assert!(!backup.contains(STORED_1), "the seed isn't in the clear");
+    assert!(backup.contains(PUBLIC_1));
+    let key = import(&backup, "correct horse").unwrap();
+    assert_eq!(key.seed(), [1; 32]);
+
+    // An existing file is never overwritten.
+    let again = world.run(&["keys", "export", file]);
+    assert_eq!(again.code, 1);
+    assert!(
+        again.stderr.starts_with(&format!("notcho: {file}: ")),
+        "{again:?}"
+    );
+    assert_eq!(std::fs::read_to_string(file).unwrap(), backup);
+}
+
+#[test]
+fn keys_export_needs_a_key_and_a_passphrase() {
+    let dir = tempfile::tempdir().unwrap();
+    let file = dir.path().join("backup.json");
+    let file = file.to_str().unwrap();
+    let mut world = World::new();
+    world.env.insert(PASSPHRASE_VAR, "p".to_owned());
+    assert_eq!(
+        world.run(&["keys", "export", file]),
+        failed(1, "no key to export: create one with notcho keys new")
+    );
+    let mut world = World::with_key();
+    world.env.insert(PASSPHRASE_VAR, String::new());
+    assert_eq!(
+        world.run(&["keys", "export", file]),
+        failed(1, "set NOTCHO_SIGNING_PASSPHRASE to the key's passphrase")
+    );
+    assert!(!std::path::Path::new(file).exists());
+}
+
+#[test]
+fn a_backup_opens_only_with_its_passphrase_and_intact() {
+    let key = DeveloperKey::from_seed([7; 32]);
+    let backup = export(&key, "pass", &[2; 16], &[3; 24]);
+    assert_eq!(import(&backup, "pass").unwrap().seed(), [7; 32]);
+    let wrong = "the passphrase is wrong, or the backup is damaged".to_owned();
+    assert_eq!(import(&backup, "Pass").err(), Some(wrong.clone()));
+    // The public key is authenticated with the seed.
+    let other = DeveloperKey::from_seed([8; 32]).public().to_string();
+    let swapped = backup.replace(&key.public().to_string(), &other);
+    assert_eq!(import(&swapped, "pass").err(), Some(wrong));
+    let unreadable = Some("not a notcho key backup".to_owned());
+    assert_eq!(import("{}", "pass").err(), unreadable);
+    let mut value: serde_json::Value = serde_json::from_str(&backup).unwrap();
+    for field in ["salt", "nonce", "sealed"] {
+        let mut broken = value.clone();
+        broken[field] = "!".into();
+        assert_eq!(
+            import(&broken.to_string(), "pass").err(),
+            unreadable,
+            "{field}"
+        );
+    }
+    value["notcho-key"] = 2.into();
+    assert_eq!(
+        import(&value.to_string(), "pass").err(),
+        Some("a version 2 key backup: a newer notcho is needed to read it".to_owned())
+    );
+}
+
+#[test]
+fn sign_package_prints_notcho_sig_for_the_keychains_key() {
+    let (_dir, file) = plugin();
+    let outcome = World::with_key().run(&["sign-package", &file]);
+    assert_eq!((outcome.code, outcome.stderr.as_str()), (0, ""));
+    let sig: serde_json::Value = serde_json::from_str(&outcome.stdout).unwrap();
+    assert_eq!(sig["v"], 1);
+    assert_eq!(sig["statement"]["plugin"], "com.example.focus");
+    assert_eq!(sig["statement"]["version"], "1.0.0");
+    assert_eq!(sig["statement"]["developer"], PUBLIC_1);
+}
+
+#[test]
+fn sign_package_prefers_an_exported_key_in_the_environment() {
+    let (_dir, file) = plugin();
+    let mut world = World::with_key();
+    let ci = DeveloperKey::from_seed([5; 32]);
+    world
+        .env
+        .insert(KEY_VAR, export(&ci, "ci", &[2; 16], &[3; 24]));
+    world.env.insert(PASSPHRASE_VAR, "ci".to_owned());
+    let outcome = world.run(&["sign-package", &file]);
+    let sig: serde_json::Value = serde_json::from_str(&outcome.stdout).unwrap();
+    assert_eq!(sig["statement"]["developer"], ci.public().to_string());
+
+    world.env.insert(PASSPHRASE_VAR, "wrong".to_owned());
+    assert_eq!(
+        world.run(&["sign-package", &file]),
+        failed(
+            1,
+            "NOTCHO_SIGNING_KEY: the passphrase is wrong, or the backup is damaged"
+        )
+    );
+    world.env.remove(PASSPHRASE_VAR);
+    assert_eq!(
+        world.run(&["sign-package", &file]),
+        failed(1, "set NOTCHO_SIGNING_PASSPHRASE to the key's passphrase")
+    );
+}
+
+#[test]
+fn sign_package_without_a_key_exits_3() {
+    let (_dir, file) = plugin();
+    let mut world = World::new();
+    world.env.insert(KEY_VAR, String::new());
+    assert_eq!(
+        world.run(&["sign-package", &file]),
+        failed(
+            NO_KEY,
+            "no signing key: create one with notcho keys new, or set NOTCHO_SIGNING_KEY"
+        )
+    );
+    world.keychain.failing = Some("locked".to_owned());
+    assert_eq!(
+        world.run(&["sign-package", &file]),
+        failed(1, "the keychain's notcho key couldn't be read: locked")
+    );
+}
+
+#[test]
+fn sign_package_refuses_what_the_core_refuses() {
+    let world = World::with_key();
+    let (_dir, file) = package(&[("notcho.json", MANIFEST)]);
+    assert_eq!(
+        world.run(&["sign-package", &file]),
+        failed(1, "the package has no index.js")
+    );
+    let (_dir, file) = package(&[("notcho.json", "{}"), ("index.js", "")]);
+    let outcome = world.run(&["sign-package", &file]);
+    assert!(
+        outcome.stderr.starts_with("notcho: notcho.json: "),
+        "{outcome:?}"
+    );
+}
+
+#[test]
+fn verify_package_checks_the_signature_and_names_its_key() {
+    let (dir, file) = plugin();
+    let world = World::with_key();
+    assert_eq!(world.run(&["verify-package", &file]), ok("unsigned\n"));
+    let sig = world.run(&["sign-package", &file]).stdout;
+
+    let signed = dir.path().join("signed.notchoplugin");
+    let mut zip = zip::ZipWriter::new(std::fs::File::create(&signed).unwrap());
+    for (name, text) in [
+        ("notcho.json", MANIFEST),
+        ("index.js", "export default {};"),
+        ("notcho.sig", sig.as_str()),
+    ] {
+        zip.start_file(name, zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(text.as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+    assert_eq!(
+        world.run(&["verify-package", signed.to_str().unwrap()]),
+        ok(&format!("signed by 3475 0f98 bd59 fcfc ({PUBLIC_1})\n"))
+    );
+
+    let (_dir, tampered) = package(&[
+        ("notcho.json", MANIFEST),
+        ("index.js", "export default {evil: 1};"),
+        ("notcho.sig", &sig),
+    ]);
+    assert_eq!(
+        world.run(&["verify-package", &tampered]),
+        failed(
+            1,
+            "not a validly signed package: index.js changed after the package was signed"
+        )
+    );
+}
+
+#[test]
+fn the_memory_keychain_keeps_a_secret_or_fails_as_told() {
+    let keychain = MemoryKeychain::default();
+    assert_eq!(keychain.load(), Ok(None));
+    keychain.save("s").unwrap();
+    assert_eq!(keychain.load(), Ok(Some("s".to_owned())));
+    let failing = MemoryKeychain {
+        failing: Some("locked".to_owned()),
+        ..MemoryKeychain::default()
+    };
+    assert_eq!(failing.save("s"), Err("locked".to_owned()));
+    assert_eq!(failing.load(), Err("locked".to_owned()));
+}

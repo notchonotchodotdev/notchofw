@@ -139,6 +139,15 @@ describe("notcho (spec §18)", () => {
     expect(err.join("\n")).toContain("bunx create-notcho-app");
   });
 
+  it("runs a command that works anywhere in the working directory, project or not", async () => {
+    const home = resolve("/", "home", "me");
+    const { ports, err } = fakePorts({ cwd: home });
+    const keys = { ...command("keys", {}, { usage: "<action>", summary: "what to do" }), anywhere: true };
+    expect(await main(["keys", "show"], [keys], ports)).toBe(EXIT.ok);
+    expect(keys.run).toHaveBeenCalledWith({ project: home, projects: [home], flags: new Set(), operands: ["show"] });
+    expect(err).toEqual([]);
+  });
+
   it("suggests the closest command for an unknown one", async () => {
     const { ports, err } = fakePorts();
     expect(await main(["biuld"], [command("build"), command("validate")], ports)).toBe(EXIT.usage);

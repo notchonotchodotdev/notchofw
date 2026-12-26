@@ -4,7 +4,8 @@
 
 # Windows-only modules (`clock`'s monotonic clock, the sandbox's thread CPU time): not compiled on
 # Linux; Windows CI's tests run them.
-exclude_globs = ["crates/*/src/**/windows.rs"]
+# The native notcho's OS adapters (the keychain, random bytes): no test may touch the real keychain.
+exclude_globs = ["crates/*/src/**/windows.rs", "crates/notcho-cli/src/os.rs"]
 
 # `timeBeginPeriod` and `timeEndPeriod`, called only on Windows: elsewhere both bodies are empty, so
 # deleting either changes nothing (resolution.rs's Windows wait test covers them).

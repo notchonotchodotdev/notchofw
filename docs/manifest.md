@@ -125,6 +125,7 @@ index.js         the plugin, one ES module
 index.js.map     optional; used only in developer mode
 assets/          optional PNG, JPEG, GIF and WebP images, in subfolders if you like
 locales/         optional message catalogs, one <language>.json each, such as en.json or pt-BR.json
+notcho.sig       optional; your signature, when you have a signing key (notcho keys)
 ```
 
 Anything else rejects the package. It must be at most 20 MB compressed, 50 MB uncompressed and 500 entries.

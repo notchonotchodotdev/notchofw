@@ -17,6 +17,35 @@ notcho pack: wrote com.example.focus-1.0.0.notchoplugin (3 files)
 
 `notcho pack` first runs `notcho build`: it type-checks, bundles `src/` into `dist/`, writes the `build` section into the manifest, and runs `notcho validate`. If any of that fails, nothing is packed. Then the notcho core's own package reader checks the package, as install will: if it refuses it, pack fails with the reason and writes nothing. Last, it writes `<id>-<version>.notchoplugin` in the project folder. If that file is already there, it is replaced, and pack says so.
 
+### Sign it
+
+When you have a signing key, pack signs the package with it, and the app can tell that an update comes from you ([ADR 0031](adr/0031-signed-plugin-packages.md)). Make a key once; it lives in your OS keychain:
+
+```bash
+bunx notcho keys new
+```
+
+```text
+public key: ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w
+fingerprint: 3475 0f98 bd59 fcfc
+```
+
+From then on, pack adds `notcho.sig` and says who signed it:
+
+```text
+notcho pack: wrote com.example.focus-1.0.0.notchoplugin (4 files)
+notcho pack: signed by 3475 0f98 bd59 fcfc (ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w)
+```
+
+`notcho keys show` prints the key again. Keep a backup: a lost key can't sign updates for the plugins it signed. `notcho keys export <file>` writes the key encrypted with the passphrase in `NOTCHO_SIGNING_PASSPHRASE`:
+
+```bash
+read -rs NOTCHO_SIGNING_PASSPHRASE && export NOTCHO_SIGNING_PASSPHRASE
+bunx notcho keys export notcho-key.json
+```
+
+To sign in CI, store that file's contents in the secret `NOTCHO_SIGNING_KEY` and the passphrase in `NOTCHO_SIGNING_PASSPHRASE`; pack uses them instead of the keychain. `notcho pack --sign` fails rather than write an unsigned package.
+
 ### What's in the package
 
 A `.notchoplugin` is a zip that holds:
@@ -26,6 +55,7 @@ notcho.json      the manifest, with the build section
 index.js         the plugin, one ES module
 index.js.map     the source map; the app uses it only in developer mode
 assets/          the images under your project's assets/, subfolders included
+notcho.sig       your signature, when you have a key (see Sign it above)
 ```
 
 Only PNG, JPEG, GIF and WebP images go in from `assets/`. Pack leaves out everything else with a warning, and still writes the package:

@@ -6,6 +6,10 @@ license.workspace = true
 publish.workspace = true
 
 [dependencies]
+# ADR 0031: notcho.sig's keys and signatures are base64url without padding.
+base64 = "=0.23.1"
+# ADR 0031: packages are signed with Ed25519 (RFC 8032, pure), files hashed with SHA-256.
+ed25519-dalek = "=3.0.0"
 # ADR 0008: zip's deflate on flate2's pure-Rust backend (miniz_oxide), nothing else.
 flate2 = { version = "=1.1.11", default-features = false, features = [
   "rust_backend",
@@ -24,6 +28,7 @@ intl_pluralrules = "=7.0.2"
 notcho-protocol = { path = "../notcho-protocol" }
 serde = { version = "=1.0.230", features = ["derive"] }
 serde_json = "=1.0.157"
+sha2 = "=0.11.3"
 tracing = { version = "=0.1.45", default-features = false, features = ["std"] }
 unic-langid = "=0.9.6"
 unicode-normalization = "=0.1.26"

@@ -4,7 +4,7 @@ import { describe, expect, it } from "vitest";
 import { TARGET_FLAGS } from "../src/build.ts";
 import { EXIT } from "../src/cli.ts";
 import { exclusionReason, packCommand } from "../src/pack.ts";
-import type { EntryKind } from "../src/ports.ts";
+import type { EntryKind, RunResult } from "../src/ports.ts";
 import { fakePorts, TEMP } from "./fakes.ts";
 
 const root = join("/", "Users", "me", "my plugin");
@@ -34,7 +34,13 @@ function project(
   files: Record<string, string | Uint8Array> = {},
   kinds: Record<string, EntryKind> = {},
   buildFails = false,
-  { native = true, verified = { code: 0, stderr: "" }, platform = "darwin" as NodeJS.Platform, arch = "arm64" as NodeJS.Architecture } = {},
+  {
+    native = true,
+    verified = { code: 0, stderr: "" } as Partial<RunResult>,
+    signed = { code: 3, stderr: "notcho: no signing key\n" } as Partial<RunResult>,
+    platform = "darwin" as NodeJS.Platform,
+    arch = "arm64" as NodeJS.Architecture,
+  } = {},
 ) {
   const fake = fakePorts({
     cwd: root,
@@ -60,6 +66,7 @@ function project(
       // The core reads the file it is given, which must be there.
       if (call.args[0] === "verify-package")
         return fake.files.has(call.args[1] as string) ? verified : { code: 1, stderr: "notcho: no file" };
+      if (call.args[0] === "sign-package") return fake.files.has(call.args[1] as string) ? signed : { code: 1, stderr: "notcho: no file" };
       if (buildFails) return { code: 1, stderr: "boom" };
       fake.files.set(at("dist/index.js"), BUNDLE);
       fake.files.set(at("dist/index.js.map"), MAP);
@@ -69,11 +76,11 @@ function project(
   return fake;
 }
 
-async function pack(fake: ReturnType<typeof project>, values?: Map<string, string>) {
+async function pack(fake: ReturnType<typeof project>, values?: Map<string, string>, flags: string[] = []) {
   const code = await packCommand(fake.ports).run({
     project: root,
     projects: [root],
-    flags: new Set(),
+    flags: new Set(flags),
     operands: [],
     ...(values && { values }),
   });
@@ -92,7 +99,10 @@ describe("notcho pack (spec §12.1, §18)", () => {
     const command = packCommand(project().ports);
     expect(command.name).toBe("pack");
     expect(command.summary).toBe("build, then put dist/, assets/ and locales/ into <id>-<version>.notchoplugin");
-    expect(command.flags).toEqual(TARGET_FLAGS);
+    expect(command.flags).toEqual({
+      ...TARGET_FLAGS,
+      "--sign": "fail unless the package is signed (it is signed whenever a key exists: notcho keys)",
+    });
   });
 
   it("packs a flavor under its own id and version, built in the mode asked for", async () => {
@@ -140,6 +150,88 @@ describe("notcho pack (spec §12.1, §18)", () => {
     expect(fake.runs.at(-1)).toEqual({ command: NOTCHO, args: ["verify-package", checked], cwd: root });
     expect(fake.removed).toContain(join(TEMP, "notcho-pack-1"));
     expect(fake.files.has(checked)).toBe(false);
+  });
+
+  describe("signing (ADR 0031)", () => {
+    const SIG = '{"v":1,"statement":{},"signature":"x"}';
+    const SIGNED_BY = "signed by 3475 0f98 bd59 fcfc (ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w)";
+    const checked = join(TEMP, "notcho-pack-1", PACKAGE);
+
+    it("signs with the developer's key when one exists, then has the core check the signed package", async () => {
+      const fake = project({}, {}, false, { signed: { code: 0, stdout: SIG }, verified: { code: 0, stdout: `${SIGNED_BY}\n` } });
+      // The core checks the package with its signature in it.
+      const run = fake.ports.run;
+      let checkedFiles: string[] = [];
+      fake.ports.run = (command, args, cwd) => {
+        if (args[0] === "verify-package") checkedFiles = Object.keys(unzipSync(fake.files.get(args[1] as string) as Uint8Array));
+        return run(command, args, cwd);
+      };
+      expect(await pack(fake)).toEqual({
+        code: EXIT.ok,
+        out: [...BUILT, "notcho pack: no problems found", `notcho pack: wrote ${PACKAGE} (4 files)`, `notcho pack: ${SIGNED_BY}`],
+        err: [],
+      });
+      expect(new TextDecoder().decode(contents(fake)["notcho.sig"])).toBe(SIG);
+      expect(checkedFiles).toEqual(["notcho.json", "index.js", "index.js.map", "notcho.sig"]);
+      expect(fake.runs.slice(-2)).toEqual([
+        { command: NOTCHO, args: ["sign-package", checked], cwd: root },
+        { command: NOTCHO, args: ["verify-package", checked], cwd: root },
+      ]);
+    });
+
+    it("packs unsigned, saying nothing of it, when there is no key", async () => {
+      const fake = project();
+      expect((await pack(fake)).out.at(-1)).toBe(`notcho pack: wrote ${PACKAGE} (3 files)`);
+      expect(Object.keys(contents(fake))).not.toContain("notcho.sig");
+    });
+
+    it("with --sign, fails without a key and writes nothing", async () => {
+      const fake = project({ [PACKAGE]: "old" });
+      expect(await pack(fake, undefined, ["--sign"])).toEqual({
+        code: EXIT.failure,
+        out: [...BUILT, `${PACKAGE}: error: not signed: no signing key`, "notcho pack: 1 error, 0 warnings"],
+        err: [],
+      });
+      expect(fake.files.get(at(PACKAGE))).toBe("old");
+      expect(fake.runs.some((run) => run.args[0] === "verify-package")).toBe(false);
+    });
+
+    it("with --sign, fails when there is no native notcho to sign with", async () => {
+      const fake = project({}, {}, false, { native: false });
+      const { code, out } = await pack(fake, undefined, ["--sign"]);
+      expect(code).toBe(EXIT.failure);
+      expect(out.at(-2)).toBe(
+        `${PACKAGE}: error: not signed: @notcho/cli-darwin-arm64 isn't installed: reinstall @notcho/cli with its optional dependencies (not --omit=optional or --no-optional)`,
+      );
+      expect(fake.files.has(at(PACKAGE))).toBe(false);
+    });
+
+    it("fails with the reason when the key can't sign, whether or not --sign asked", async () => {
+      for (const flags of [[], ["--sign"]]) {
+        const fake = project({}, {}, false, { signed: { code: 1, stderr: "notcho: NOTCHO_SIGNING_KEY: the passphrase is wrong\n" } });
+        const { code, out } = await pack(fake, undefined, flags);
+        expect(code).toBe(EXIT.failure);
+        expect(out.at(-2)).toBe(`${PACKAGE}: error: not signed: NOTCHO_SIGNING_KEY: the passphrase is wrong`);
+        expect(fake.files.has(at(PACKAGE))).toBe(false);
+      }
+    });
+
+    it("shows a reason without the notcho: prefix whole", async () => {
+      const fake = project({}, {}, false, { signed: { code: 1, stderr: "keychain: notcho: locked\n" } });
+      expect((await pack(fake)).out.at(-2)).toBe(`${PACKAGE}: error: not signed: keychain: notcho: locked`);
+    });
+
+    it("fails when the core refuses the signed package", async () => {
+      const fake = project({}, {}, false, {
+        signed: { code: 0, stdout: SIG },
+        verified: { code: 1, stderr: "notcho: not a validly signed package: index.js changed after the package was signed\n" },
+      });
+      const { code, out } = await pack(fake);
+      expect(code).toBe(EXIT.failure);
+      expect(out.at(-2)).toBe(
+        `${PACKAGE}: error: the core refuses the package: not a validly signed package: index.js changed after the package was signed`,
+      );
+    });
   });
 
   it("runs notcho.exe on Windows", async () => {
@@ -220,6 +312,7 @@ describe("notcho pack (spec §12.1, §18)", () => {
     const fake = project();
     fake.ports.run = async (_, args) => {
       if (args[0] === "--version") return { code: 0, stdout: "1.4.5", stderr: "" };
+      if (args[0] === "sign-package") return { code: 3, stdout: "", stderr: "" };
       fake.files.set(at("dist/index.js"), BUNDLE);
       return { code: 0, stdout: "", stderr: "" };
     };

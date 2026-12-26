@@ -17,6 +17,8 @@ export interface Command {
   flags: Readonly<Record<string, string>>;
   /** Left out of `notcho --help`, for commands other tools run. */
   hidden?: boolean;
+  /** Runs outside a plugin project too, in the working directory. */
+  anywhere?: boolean;
   /** The arguments it takes besides flags, if any. Without these, an argument is a usage error. */
   operands?: {
     /** How they read in the usage line, e.g. `[paths...]`. */
@@ -98,6 +100,10 @@ export async function main(argv: readonly string[], commands: readonly Command[]
   const starts = named ? operands.map((path) => resolve(ports.cwd, path)) : [ports.cwd];
   const projects: string[] = [];
   for (const start of starts) {
+    if (command.anywhere) {
+      projects.push(start);
+      continue;
+    }
     if (named && !ports.exists(start)) {
       ports.err(`${prefix}: ${start} doesn't exist.`);
       return EXIT.failure;

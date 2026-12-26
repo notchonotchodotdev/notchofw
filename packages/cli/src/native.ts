@@ -30,3 +30,13 @@ export function nativeBinary(ports: Ports): { path: string } | { error: string; 
     ? { error: `${path} is missing`, checkout: dirname(dirname(npm)) }
     : { error: `${path} is missing: ${REINSTALL}` };
 }
+
+/** The native notcho to run: the installed one, or in a checkout the one cargo built there (release, then debug). */
+export function nativeNotcho(ports: Ports): { path: string } | { error: string } {
+  const native = nativeBinary(ports);
+  if (!("error" in native) || native.checkout === undefined) return native;
+  const { error, checkout } = native;
+  const exe = ports.platform === "win32" ? "notcho.exe" : "notcho";
+  const built = ["release", "debug"].map((profile) => join(checkout, "target", profile, exe)).find((path) => ports.exists(path));
+  return built ? { path: built } : { error: `${error}; build one with cargo build -p notcho-cli in ${checkout}` };
+}

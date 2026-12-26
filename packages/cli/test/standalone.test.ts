@@ -108,6 +108,7 @@ function project(files: Record<string, string | Uint8Array> = {}, options: Optio
       if (call.command === "codesign") return options.codesign;
       if (call.args[0] === "--version") return { stdout: "1.4.5\n" };
       if (call.args[0] === "verify-package") return undefined;
+      if (call.args[0] === "sign-package") return { code: 3, stderr: "notcho: no signing key\n" };
       if (call.args[0] === "app-info") return options.appInfo ?? { stdout: `${JSON.stringify(app)}\n` };
       if (buildFails) return { code: 1, stderr: "boom" };
       fake.files.set(at("dist/index.js"), "export default {};");

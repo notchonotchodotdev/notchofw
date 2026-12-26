@@ -26,4 +26,5 @@ pub mod sandbox;
 pub mod scheduler;
 pub mod services;
 pub mod settings;
+pub mod signature;
 pub mod state;
