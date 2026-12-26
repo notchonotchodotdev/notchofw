@@ -46,6 +46,7 @@ fn prompt() -> PermissionRequest {
         permissions: vec![Permission::ClipboardRead],
         replaces: None,
         preselected: vec![],
+        signer: None,
     }
 }
 

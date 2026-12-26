@@ -160,6 +160,7 @@ fn request(id: u64) -> PermissionRequest {
         permissions: vec![Permission::Network],
         replaces: None,
         preselected: Vec::new(),
+        signer: None,
     }
 }
 

@@ -2,7 +2,9 @@
 //! range and the bridge ABI, ask the user for every declared permission, then copy the code and
 //! store the grants. Nothing changes until the copy has succeeded, so a refused, cancelled or
 //! failed install leaves what was installed before. An update (the id is installed) says what it
-//! replaces and pre-selects the grants still asked for. One install per plugin id runs at a time;
+//! replaces and pre-selects the grants still asked for. A signed package's signature is verified
+//! before its manifest is read, and the trust rules (ADR 0031: the pinned key, rotations,
+//! revocations) are applied before the user is asked and again when they answer. One install per plugin id runs at a time;
 //! another for the same id waits for it. Uninstalling is [`Uninstaller`]'s.
 
 mod files;
@@ -17,7 +19,9 @@ use std::time::Duration;
 
 use notcho_protocol::event::RequestId;
 use notcho_protocol::manifest::{Manifest, ManifestError, Version, excluded_by_engines};
-use notcho_protocol::permission::{PendingRequests, Permission, PermissionDecision, Previous};
+use notcho_protocol::permission::{
+    PendingRequests, Permission, PermissionDecision, Previous, Signer,
+};
 use serde::Deserialize;
 
 pub use files::{Code, DirPluginFiles, Locales, MemoryPluginFiles, PluginFiles};
@@ -25,8 +29,10 @@ pub use uninstall::{UNLOAD_TIMEOUT, Uninstall, UninstallError, Uninstaller};
 
 use crate::host::PermissionPrompter;
 use crate::l10n::{self, Message};
-use crate::package::{Package, PackageError, read_package_file};
+use crate::package::{Package, PackageError, read_package_file_and_signature};
 use crate::permissions::Permissions;
+use crate::signature::{self, PublicKey, Verified};
+use crate::trust::{self, Pin, Pins, Signed, TrustError};
 
 pub use notcho_protocol::bridge::BRIDGE_ABI;
 /// How long a permission prompt waits for the user before the install is cancelled.
@@ -73,6 +79,11 @@ pub enum InstallError {
     UnknownRequest(RequestId),
     /// The plugin is being uninstalled, so its files can't be replaced until that has finished.
     Uninstalling(String),
+    /// The package's signature isn't trusted for this plugin (ADR 0031).
+    Trust {
+        plugin: String,
+        error: TrustError,
+    },
 }
 
 impl InstallError {
@@ -110,6 +121,9 @@ impl InstallError {
                 Message::new("install-unknown-request").arg("request", id.0)
             }
             Self::Uninstalling(id) => plugin(Message::new("install-uninstalling"), id),
+            Self::Trust { plugin: id, error } => {
+                plugin(Message::new("install-trust"), id).arg("error", error.message())
+            }
         }
     }
 }
@@ -129,6 +143,28 @@ struct Checked {
     package: Package,
     /// What it replaces, as of when it is asked.
     previous: Option<Previous>,
+    /// Its signature, verified; `None` when it is unsigned.
+    verified: Option<Verified>,
+    /// What the trust rules made of it, as of when it is asked.
+    signed: Option<Signed>,
+}
+
+impl Checked {
+    /// The trust rules against what `pins` says now.
+    fn trust(&self, pins: &Pins) -> Result<Option<Signed>, InstallError> {
+        let plugin = self.manifest.id();
+        let pin = if self.previous.is_some() {
+            pins.pin(plugin)
+        } else {
+            Pin::NotInstalled
+        };
+        trust::check(self.verified.as_ref(), &pin, &pins.revoked).map_err(|error| {
+            InstallError::Trust {
+                plugin: plugin.to_owned(),
+                error,
+            }
+        })
+    }
 }
 
 /// Parses `json` for a host of `host_version` (§11.7): a readable `engines.notcho` that excludes
@@ -176,6 +212,8 @@ pub struct Installer {
     waiting: VecDeque<Checked>,
     /// The user's languages, which the prompt names a plugin in (its manifest's `localized`).
     languages: Vec<String>,
+    /// The marketplaces whose countersignatures this host knows, by name (none until M25).
+    marketplaces: Vec<(String, PublicKey)>,
 }
 
 impl Installer {
@@ -193,7 +231,15 @@ impl Installer {
             asked: BTreeMap::new(),
             waiting: VecDeque::new(),
             languages: Vec::new(),
+            marketplaces: Vec::new(),
         }
+    }
+
+    /// Names a package's countersignature by one of `marketplaces` in its prompt (ADR 0031).
+    #[must_use]
+    pub fn with_marketplaces(mut self, marketplaces: Vec<(String, PublicKey)>) -> Self {
+        self.marketplaces = marketplaces;
+        self
     }
 
     /// Numbers permission requests on `ids`, which the composition root keeps, so an installer
@@ -204,6 +250,12 @@ impl Installer {
         self
     }
 
+    /// The keys of the marketplaces it knows, which may revoke any key (ADR 0031).
+    #[must_use]
+    pub fn marketplace_keys(&self) -> Vec<PublicKey> {
+        self.marketplaces.iter().map(|(_, key)| *key).collect()
+    }
+
     /// This notcho's version, which every manifest's `engines.notcho` must include.
     pub fn host_version(&self) -> &str {
         &self.host_version
@@ -211,16 +263,18 @@ impl Installer {
 
     /// Checks the package in `file` and asks the user for its permissions, or, while another
     /// install of the same plugin waits for its answer, queues it behind that one. `permissions`
-    /// holds the grants an update pre-selects. A plugin `uninstalling` says is being uninstalled
-    /// is refused, so its files are never replaced while they are being removed.
+    /// holds the grants an update pre-selects, `pins` the installed plugins' keys and the revoked
+    /// ones. A plugin `uninstalling` says is being uninstalled is refused, so its files are never
+    /// replaced while they are being removed.
     pub fn install(
         &mut self,
         file: &mut dyn Read,
         permissions: &Permissions,
+        pins: &Pins,
         uninstalling: &dyn Fn(&str) -> bool,
         now: Duration,
     ) -> Result<(), InstallError> {
-        let install = self.check(file, permissions)?;
+        let install = self.check(file, permissions, pins)?;
         let plugin = install.manifest.id();
         if uninstalling(plugin) {
             return Err(InstallError::Uninstalling(plugin.to_owned()));
@@ -233,32 +287,43 @@ impl Installer {
         Ok(())
     }
 
-    /// Completes the install `decision` answers: `record`s the plugin's grants, copies the code,
-    /// then applies the grants. A failed `record` copies nothing; after a failed copy the caller
-    /// puts back what it recorded (spec §12.3).
+    /// Completes the install `decision` answers: checks the trust rules again against `pins` (an
+    /// install that waited behind another of its plugin may find it pinned now), `record`s the
+    /// plugin's grants and developer key, copies the code, then applies the grants. A failed
+    /// `record` copies nothing; after a failed copy the caller puts back what it recorded (§12.3).
     pub fn decide<E: From<InstallError>>(
         &mut self,
         decision: PermissionDecision,
         permissions: &mut Permissions,
+        pins: &Pins,
         now: Duration,
-        record: impl FnOnce(&str, &[Permission]) -> Result<(), E>,
+        record: impl FnOnce(&str, &[Permission], Option<String>) -> Result<(), E>,
     ) -> Result<Installed, E> {
         let request_id = decision.request_id;
         let answer = self
             .requests
             .answer(decision)
             .map_err(|_| InstallError::UnknownRequest(request_id))?;
+        let install = self
+            .asked
+            .remove(&request_id.0)
+            .expect("every open request was asked")
+            .install;
+        let signed = match install.trust(pins) {
+            Ok(signed) => signed,
+            Err(e) => {
+                self.ask_next(&answer.plugin, now);
+                return Err(e.into());
+            }
+        };
         let Checked {
             manifest,
             warnings,
             package,
             ..
-        } = self
-            .asked
-            .remove(&request_id.0)
-            .expect("every open request was asked")
-            .install;
-        let copied = record(&answer.plugin, &answer.granted).and_then(|()| {
+        } = install;
+        let developer = signed.map(|signed| signed.developer.to_string());
+        let copied = record(&answer.plugin, &answer.granted, developer).and_then(|()| {
             self.files.replace(&answer.plugin, &package).map_err(|e| {
                 let (plugin, reason) = (answer.plugin.clone(), e.to_string());
                 InstallError::Copy { plugin, reason }.into()
@@ -339,8 +404,14 @@ impl Installer {
         &self,
         file: &mut dyn Read,
         permissions: &Permissions,
+        pins: &Pins,
     ) -> Result<Checked, InstallError> {
-        let package = read_package_file(file).map_err(InstallError::Package)?;
+        let (package, signature) =
+            read_package_file_and_signature(file).map_err(InstallError::Package)?;
+        let verified = signature
+            .map(|bytes| signature::verify(&package, &bytes, &self.marketplaces))
+            .transpose()
+            .map_err(|e| InstallError::Package(e.into()))?;
         let (manifest, warnings) = parse_for_host(&package.manifest, &self.host_version)?;
         check_abi(&manifest)?;
         let plugin = manifest.id().to_owned();
@@ -354,12 +425,16 @@ impl Installer {
                 version,
                 granted: permissions.granted(&plugin).to_vec(),
             });
-        Ok(Checked {
+        let mut checked = Checked {
             manifest,
             warnings,
             package,
             previous,
-        })
+            verified,
+            signed: None,
+        };
+        checked.signed = checked.trust(pins)?;
+        Ok(checked)
     }
 
     /// Only the version is read: the installed manifest passed an earlier build's checks, which
@@ -394,6 +469,11 @@ impl Installer {
             .requests
             .ask(&install.manifest, install.previous.as_ref());
         request.name = install.manifest.name_in(&self.languages).to_owned();
+        request.signer = install.signed.as_ref().map(|signed| Signer {
+            fingerprint: signed.developer.fingerprint(),
+            marketplace: signed.marketplace.clone(),
+            newly_signed: signed.newly_signed,
+        });
         self.asked.insert(
             request.id.0,
             Asked {

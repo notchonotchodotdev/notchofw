@@ -41,6 +41,16 @@
         }
       }
     },
+    "Checked by %@ and signed by its developer (key %@). " : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Checked by %@ and signed by its developer (key %@). "
+          }
+        }
+      }
+    },
     "Developer Mode" : {
       "localizations" : {
         "en" : {
@@ -221,6 +231,16 @@
         }
       }
     },
+    "notcho can't tell who made this plugin or whether it was changed. " : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "notcho can't tell who made this plugin or whether it was changed. "
+          }
+        }
+      }
+    },
     "Open links" : {
       "localizations" : {
         "en" : {
@@ -351,6 +371,16 @@
         }
       }
     },
+    "The installed version isn't signed; from now on, only updates signed with this key can replace it. " : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The installed version isn't signed; from now on, only updates signed with this key can replace it. "
+          }
+        }
+      }
+    },
     "This replaces the installed plugin and keeps its data. " : {
       "localizations" : {
         "en" : {
@@ -397,6 +427,16 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Use the network"
+          }
+        }
+      }
+    },
+    "Verified: signed by its developer (key %@). " : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Verified: signed by its developer (key %@). "
           }
         }
       }

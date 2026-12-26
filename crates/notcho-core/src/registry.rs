@@ -2,6 +2,7 @@
 //! error that disabled it after repeated crashes, and its grants, kept in a [`KvStore`] across
 //! restarts. At most [`MAX_ENABLED`] plugins are enabled. The code on disk is the truth for what
 //! is installed: [`Registry::load`] drops entries whose code is gone and ignores code without one.
+//! It also pins each signed plugin's developer key and keeps the revoked keys (ADR 0031).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -17,9 +18,13 @@ use crate::kv::{Entries, KvError, KvStore};
 use crate::l10n::{self, Message};
 use crate::log::{Level, Logger, Record};
 use crate::permissions::{Permissions, PermissionsChanged};
+use crate::signature::{PublicKey, Revocation};
+use crate::trust::Pins;
 
 /// How many plugins can be enabled at once.
 pub const MAX_ENABLED: usize = 32;
+/// The store's key for the revocations: no plugin id starts with `#`.
+const REVOCATIONS: &str = "#revocations";
 
 /// One installed plugin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -29,6 +34,9 @@ pub struct Entry {
     /// Why crashes disabled it, for Settings to show beside "Re-enable".
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub crashed: Option<String>,
+    /// The developer key its package was signed with (`ed25519:…`); `None` if it was unsigned.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub developer: Option<String>,
 }
 
 #[derive(Debug)]
@@ -40,6 +48,8 @@ pub enum RegistryError {
     Store(KvError),
     /// The plugin folders couldn't be listed.
     Files(io::Error),
+    /// A revocation signed by neither the key it revokes nor a marketplace's.
+    Revocation(String),
 }
 
 impl RegistryError {
@@ -55,6 +65,7 @@ impl RegistryError {
             }
             Self::Store(e) => Message::new("registry-store").arg("error", e.message()),
             Self::Files(e) => Message::new("registry-files").arg("error", e.to_string()),
+            Self::Revocation(key) => Message::new("registry-revocation").arg("key", key.as_str()),
         }
     }
 }
@@ -70,6 +81,7 @@ impl std::error::Error for RegistryError {}
 pub struct Registry {
     store: Arc<dyn KvStore>,
     entries: BTreeMap<String, Entry>,
+    revocations: Vec<Revocation>,
     revision: u64,
 }
 
@@ -92,7 +104,17 @@ impl Registry {
         };
         let mut changed = false;
         let mut entries = BTreeMap::new();
+        let mut revocations = Vec::new();
         for (plugin, mut value) in stored {
+            if plugin == REVOCATIONS {
+                revocations = serde_json::from_value(value).unwrap_or_else(|e| {
+                    let message = format!("unreadable revocations removed: {e}");
+                    log(logger, Level::Warn, None, &message);
+                    changed = true;
+                    Vec::new()
+                });
+                continue;
+            }
             if !installed.contains(&plugin) {
                 let message = "registry entry without installed code removed";
                 log(logger, Level::Info, Some(&plugin), message);
@@ -124,6 +146,7 @@ impl Registry {
         let mut registry = Self {
             store,
             entries: BTreeMap::new(),
+            revocations,
             revision: 0,
         };
         if changed {
@@ -161,22 +184,74 @@ impl Registry {
             .map(|(plugin, _)| plugin.as_str())
     }
 
-    /// Records an install with what was `granted` (the installer has set them in [`Permissions`]).
-    /// A new plugin is enabled if there is room, else installed disabled; an update keeps its
-    /// state and replaces its grants.
-    pub fn add(&mut self, plugin: &str, granted: Vec<Permission>) -> Result<&Entry, RegistryError> {
+    /// Records an install with what was `granted` (the installer has set them in [`Permissions`])
+    /// and the `developer` key it was signed with, which is pinned. A new plugin is enabled if
+    /// there is room, else installed disabled; an update keeps its state and replaces its grants
+    /// and pin.
+    pub fn add(
+        &mut self,
+        plugin: &str,
+        granted: Vec<Permission>,
+        developer: Option<String>,
+    ) -> Result<&Entry, RegistryError> {
         let enabled = self.enabled().count() < MAX_ENABLED;
         let mut entries = self.entries.clone();
-        entries
-            .entry(plugin.to_owned())
-            .or_insert(Entry {
-                enabled,
-                granted: Vec::new(),
-                crashed: None,
-            })
-            .granted = granted;
+        let entry = entries.entry(plugin.to_owned()).or_insert(Entry {
+            enabled,
+            granted: Vec::new(),
+            crashed: None,
+            developer: None,
+        });
+        entry.granted = granted;
+        entry.developer = developer;
         self.save(entries)?;
         Ok(&self.entries[plugin])
+    }
+
+    /// What installs are checked against: every plugin's pinned key and the revoked keys.
+    #[must_use]
+    pub fn pins(&self) -> Pins {
+        Pins {
+            developers: self
+                .entries
+                .iter()
+                .map(|(plugin, entry)| (plugin.clone(), entry.developer.clone()))
+                .collect(),
+            revoked: self.revoked(),
+        }
+    }
+
+    /// The keys revoked so far.
+    #[must_use]
+    pub fn revoked(&self) -> Vec<PublicKey> {
+        self.revocations
+            .iter()
+            .filter_map(|revocation| revocation.revoked.parse().ok())
+            .collect()
+    }
+
+    /// Keeps `revocation` if the key it revokes signed it, or one of `marketplaces` did; from
+    /// then on nothing that key signed installs. A key already revoked changes nothing.
+    pub fn revoke(
+        &mut self,
+        revocation: Revocation,
+        marketplaces: &[PublicKey],
+    ) -> Result<(), RegistryError> {
+        let invalid = || RegistryError::Revocation(revocation.revoked.clone());
+        let key: PublicKey = revocation.revoked.parse().map_err(|_| invalid())?;
+        let signers = std::iter::once(&key).chain(marketplaces);
+        if !signers
+            .into_iter()
+            .any(|signer| revocation.verify_by(signer))
+        {
+            return Err(invalid());
+        }
+        if self.revoked().contains(&key) {
+            return Ok(());
+        }
+        let mut revocations = self.revocations.clone();
+        revocations.push(revocation);
+        self.save_with(self.entries.clone(), revocations)
     }
 
     /// Forgets an uninstalled plugin.
@@ -243,16 +318,29 @@ impl Registry {
 
     /// Stores `entries`, then keeps them: on error nothing changes.
     fn save(&mut self, entries: BTreeMap<String, Entry>) -> Result<(), RegistryError> {
+        self.save_with(entries, self.revocations.clone())
+    }
+
+    fn save_with(
+        &mut self,
+        entries: BTreeMap<String, Entry>,
+        revocations: Vec<Revocation>,
+    ) -> Result<(), RegistryError> {
         self.revision += 1;
-        let stored: Entries = entries
+        let mut stored: Entries = entries
             .iter()
             .map(|(plugin, entry)| {
                 let value = serde_json::to_value(entry).expect("an entry serialises");
                 (plugin.clone(), value)
             })
             .collect();
+        if !revocations.is_empty() {
+            let value = serde_json::to_value(&revocations).expect("revocations serialise");
+            stored.insert(REVOCATIONS.to_owned(), value);
+        }
         self.store.flush(&stored).map_err(RegistryError::Store)?;
         self.entries = entries;
+        self.revocations = revocations;
         Ok(())
     }
 }

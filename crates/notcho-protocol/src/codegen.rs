@@ -69,7 +69,7 @@ fn typescript() -> String {
         manifest::Raw, manifest::Engines, manifest::Network, manifest::Localized, manifest::App, manifest::AppCategory, Category, Presentation, Build,
         // Wire messages
         Hello, PluginLoaded, PluginUnloaded, PluginError, LogLevel, PluginLog, ErrorPayload,
-        ClipboardRead, ClipboardWrite, UrlOpen, PermissionRequest, Replaces, PermissionDismiss,
+        ClipboardRead, ClipboardWrite, UrlOpen, PermissionRequest, Replaces, Signer, PermissionDismiss,
         HostNotice, Severity, ImageReady, DevLoad, PluginPermissions, PermissionSet, NetworkExchange, Arbitration, PluginArbitration, CompactOwnership, AlertDecision, AlertReason, PluginStorage, StorageSet, PlatformSet, DevReload,
         // Plugin bridge
         PluginIdentity, Platform, Environment, LayoutDirection, ColorScheme, Preferences, LoadInfo, StorageSnapshot, Corners, CornerRadius, NotchPosition, Offset, Border,

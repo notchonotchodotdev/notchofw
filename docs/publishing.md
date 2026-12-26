@@ -37,7 +37,7 @@ notcho pack: wrote com.example.focus-1.0.0.notchoplugin (4 files)
 notcho pack: signed by 3475 0f98 bd59 fcfc (ed25519:iojj3XQJ8ZX9UtstPLpdcspnCb8dlBIb83SIAbQPb1w)
 ```
 
-`notcho keys show` prints the key again. Keep a backup: a lost key can't sign updates for the plugins it signed. `notcho keys export <file>` writes the key encrypted with the passphrase in `NOTCHO_SIGNING_PASSPHRASE`:
+The app shows the key's fingerprint when someone installs the plugin, and pins it: from then on it installs an update of the plugin only when the update is signed with the same key, so nobody else can replace your plugin. An unsigned plugin's first signed update pins the key the same way. `notcho keys show` prints the key again. Keep a backup: a lost key can't sign updates for the plugins it signed. `notcho keys export <file>` writes the key encrypted with the passphrase in `NOTCHO_SIGNING_PASSPHRASE`:
 
 ```bash
 read -rs NOTCHO_SIGNING_PASSPHRASE && export NOTCHO_SIGNING_PASSPHRASE

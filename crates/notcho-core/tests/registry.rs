@@ -64,7 +64,7 @@ impl Setup {
     fn with_one(&mut self) -> Registry {
         self.install_files(ID);
         let mut registry = self.load();
-        registry.add(ID, vec![Storage]).unwrap();
+        registry.add(ID, vec![Storage], None).unwrap();
         registry
     }
 
@@ -94,6 +94,7 @@ fn an_added_plugin_is_enabled_with_its_grants_and_stored() {
         enabled: true,
         granted: vec![Storage],
         crashed: None,
+        developer: None,
     };
     assert_eq!(registry.get(ID), Some(&entry));
     assert_eq!(registry.enabled().collect::<Vec<_>>(), [ID]);
@@ -120,13 +121,14 @@ fn adding_again_replaces_the_grants_and_keeps_the_rest() {
     let mut s = setup();
     let mut registry = s.with_one();
     registry.crashed(ID, "boom".into()).unwrap();
-    registry.add(ID, vec![Network]).unwrap();
+    registry.add(ID, vec![Network], None).unwrap();
     assert_eq!(
         registry.get(ID),
         Some(&Entry {
             enabled: false,
             granted: vec![Network],
             crashed: Some("boom".into()),
+            developer: None,
         })
     );
 }
@@ -139,11 +141,11 @@ fn enabling_the_33rd_plugin_is_refused() {
     }
     let mut registry = s.load();
     for n in 0..MAX_ENABLED {
-        assert!(registry.add(&plugin(n), vec![]).unwrap().enabled);
+        assert!(registry.add(&plugin(n), vec![], None).unwrap().enabled);
     }
     let last = plugin(MAX_ENABLED);
     assert!(
-        !registry.add(&last, vec![]).unwrap().enabled,
+        !registry.add(&last, vec![], None).unwrap().enabled,
         "the 33rd is installed disabled"
     );
     let error = registry.enable(&last).unwrap_err();
@@ -243,7 +245,7 @@ fn entries_for_deleted_folders_are_cleaned() {
     let mut s = setup();
     let mut registry = s.with_one();
     s.install_files("com.example.kept");
-    registry.add("com.example.kept", vec![]).unwrap();
+    registry.add("com.example.kept", vec![], None).unwrap();
     s.files.remove(ID).unwrap();
     s.permissions = Permissions::default();
     let registry = s.load();
@@ -382,7 +384,7 @@ fn a_failed_save_changes_nothing() {
     let before = registry.entries().clone();
     assert!(matches!(registry.disable(ID), Err(RegistryError::Store(_))));
     assert!(matches!(
-        registry.add("com.example.new", vec![]),
+        registry.add("com.example.new", vec![], None),
         Err(RegistryError::Store(_))
     ));
     assert!(
@@ -416,7 +418,9 @@ fn every_change_moves_the_revision_and_reading_does_not() {
         change(registry, &mut s.permissions);
         assert_eq!(registry.revision(), before + 1);
     };
-    moved(&mut registry, &|r, _| _ = r.add(ID, vec![Storage]).unwrap());
+    moved(&mut registry, &|r, _| {
+        _ = r.add(ID, vec![Storage], None).unwrap()
+    });
     moved(&mut registry, &|r, _| r.disable(ID).unwrap());
     moved(&mut registry, &|r, _| r.enable(ID).unwrap());
     moved(&mut registry, &|r, _| r.crashed(ID, "boom".into()).unwrap());
@@ -477,7 +481,7 @@ fn the_real_adapters_keep_the_registry_across_a_restart() {
     let mut registry =
         Registry::load(store(), &files, &logger, &mut Permissions::default()).unwrap();
     files.replace(ID, &package()).unwrap();
-    registry.add(ID, vec![Storage, OpenUrl]).unwrap();
+    registry.add(ID, vec![Storage, OpenUrl], None).unwrap();
     let mut permissions = Permissions::default();
     let registry = Registry::load(store(), &files, &logger, &mut permissions).unwrap();
     assert!(registry.get(ID).unwrap().enabled);
@@ -536,6 +540,7 @@ fn a_grant_this_build_does_not_know_is_dropped_and_logged_and_the_entry_kept() {
             enabled: true,
             granted: vec![Storage, Network],
             crashed: Some("boom".into()),
+            developer: None,
         })
     );
     assert_eq!(s.permissions.granted(ID), [Storage, Network]);
@@ -575,4 +580,121 @@ fn an_entry_whose_grants_are_all_unknown_is_kept_with_none() {
             "unknown permission 42 dropped from the grants",
         ]
     );
+}
+
+mod signing {
+    //! ADR 0031: the registry pins each signed plugin's developer key and keeps revocations.
+
+    use super::*;
+    use notcho_core::signature::{DeveloperKey, revoke};
+    use notcho_core::trust::Pin;
+
+    fn key(n: u8) -> DeveloperKey {
+        DeveloperKey::from_seed([n; 32])
+    }
+
+    #[test]
+    fn an_install_pins_its_developer_key_and_an_update_moves_it() {
+        let mut s = setup();
+        s.install_files(ID);
+        let mut registry = s.load();
+        let first = key(1).public().to_string();
+        registry.add(ID, vec![], Some(first.clone())).unwrap();
+        assert_eq!(s.stored()[ID]["developer"], first.as_str());
+        assert_eq!(s.load().pins().pin(ID), Pin::Key(key(1).public()));
+        registry
+            .add(ID, vec![], Some(key(2).public().to_string()))
+            .unwrap();
+        assert_eq!(registry.pins().pin(ID), Pin::Key(key(2).public()));
+        assert_eq!(registry.pins().pin("com.example.other"), Pin::NotInstalled);
+    }
+
+    #[test]
+    fn an_unsigned_plugin_has_no_developer_stored() {
+        let mut s = setup();
+        let registry = s.with_one();
+        assert_eq!(registry.pins().pin(ID), Pin::Unsigned);
+        assert_eq!(s.stored()[ID].get("developer"), None);
+    }
+
+    #[test]
+    fn a_self_signed_or_marketplace_revocation_is_kept_across_restarts() {
+        let mut s = setup();
+        let mut registry = s.with_one();
+        registry
+            .revoke(revoke(&key(1), &key(1).public()), &[])
+            .unwrap();
+        let market = key(9).public();
+        registry
+            .revoke(revoke(&key(9), &key(2).public()), &[market])
+            .unwrap();
+        let revoked = vec![key(1).public(), key(2).public()];
+        assert_eq!(registry.pins().revoked, revoked);
+        let reloaded = s.load();
+        assert_eq!(reloaded.revoked(), revoked);
+        assert_eq!(
+            reloaded.get(ID).map(|e| e.granted.clone()),
+            Some(vec![Storage])
+        );
+        // Revoking a key twice keeps one revocation.
+        let revision = registry.revision();
+        registry
+            .revoke(revoke(&key(1), &key(1).public()), &[])
+            .unwrap();
+        assert_eq!(registry.revoked(), revoked);
+        assert_eq!(registry.revision(), revision);
+    }
+
+    #[test]
+    fn a_revocation_by_anyone_else_is_refused() {
+        let mut s = setup();
+        let mut registry = s.with_one();
+        let error = registry
+            .revoke(revoke(&key(3), &key(1).public()), &[key(9).public()])
+            .unwrap_err();
+        assert!(
+            matches!(&error, RegistryError::Revocation(k) if *k == key(1).public().to_string())
+        );
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "the revocation of {} isn't signed by that key or a marketplace",
+                key(1).public()
+            )
+        );
+        let mut unreadable = revoke(&key(1), &key(1).public());
+        unreadable.revoked = "ed25519:x".to_owned();
+        assert!(matches!(
+            registry.revoke(unreadable, &[]),
+            Err(RegistryError::Revocation(_))
+        ));
+        assert!(registry.revoked().is_empty());
+        assert_eq!(s.stored().get("#revocations"), None);
+    }
+
+    #[test]
+    fn unreadable_revocations_are_dropped_and_logged_and_unknown_keys_skipped() {
+        let mut s = setup();
+        s.store
+            .flush(&Entries::from([("#revocations".into(), json!("nope"))]))
+            .unwrap();
+        let registry = s.load();
+        assert!(registry.revoked().is_empty());
+        assert!(s.stored().is_empty());
+        assert!(
+            s.logs()[0]
+                .2
+                .starts_with("unreadable revocations removed: ")
+        );
+
+        let mut s = setup();
+        let kept = revoke(&key(1), &key(1).public());
+        s.store
+            .flush(&Entries::from([(
+                "#revocations".into(),
+                json!([kept, { "revoked": "ed25519:x", "signature": "" }]),
+            )]))
+            .unwrap();
+        assert_eq!(s.load().revoked(), [key(1).public()]);
+    }
 }

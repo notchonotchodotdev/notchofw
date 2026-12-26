@@ -10,7 +10,7 @@ use notcho_protocol::permission::{self, Permission, PermissionRequest};
 
 use crate::foreign::{
     Clipboard, LogLevel, LogPort, Notice, Notifier, PermissionPrompt, PermissionPrompter,
-    Presenter, Replaces, Severity, UrlOpener,
+    Presenter, Replaces, Severity, Signer, UrlOpener,
 };
 
 /// The core's five ports, served by the host's.
@@ -79,6 +79,17 @@ impl host::PermissionPrompter for Host {
             replaces: request
                 .replaces
                 .map(|permission::Replaces { version, downgrade }| Replaces { version, downgrade }),
+            signer: request.signer.map(
+                |permission::Signer {
+                     fingerprint,
+                     marketplace,
+                     newly_signed,
+                 }| Signer {
+                    fingerprint,
+                    marketplace,
+                    newly_signed,
+                },
+            ),
             plugin: request.plugin,
             name: request.name,
             author: request.author,
@@ -284,13 +295,18 @@ mod tests {
     #[test]
     fn a_prompt_names_permissions_as_the_manifest_does() {
         let (host, r) = host();
-        let request = |replaces| PermissionRequest {
+        let request = |replaces: Option<permission::Replaces>| PermissionRequest {
             id: RequestId(4),
             plugin: "com.example.p".to_owned(),
             name: "P".to_owned(),
             author: Some("A".to_owned()),
             version: "2.0.0".to_owned(),
             permissions: vec![Permission::Network, Permission::NotchAlert],
+            signer: replaces.as_ref().map(|_| permission::Signer {
+                fingerprint: "3475 0f98 bd59 fcfc".to_owned(),
+                marketplace: Some("M".to_owned()),
+                newly_signed: true,
+            }),
             replaces,
             preselected: vec![Permission::Network],
         };
@@ -309,6 +325,11 @@ mod tests {
                     author: Some("A".to_owned()),
                     version: "2.0.0".to_owned(),
                     permissions: vec!["network".to_owned(), "notch.alert".to_owned()],
+                    signer: replaces.as_ref().map(|_| Signer {
+                        fingerprint: "3475 0f98 bd59 fcfc".to_owned(),
+                        marketplace: Some("M".to_owned()),
+                        newly_signed: true,
+                    }),
                     replaces,
                     preselected: vec!["network".to_owned()],
                 }

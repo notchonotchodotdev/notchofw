@@ -12,6 +12,7 @@ use notcho_core::installer::{
 };
 use notcho_core::package::PackageError;
 use notcho_core::permissions::Permissions;
+use notcho_core::trust::Pins;
 use notcho_protocol::event::RequestId;
 use notcho_protocol::permission::Permission::{self, *};
 use notcho_protocol::permission::{PermissionDecision, PermissionRequest, Replaces};
@@ -71,6 +72,8 @@ struct Setup {
     files: Arc<MemoryPluginFiles>,
     installer: Installer,
     permissions: Permissions,
+    /// What the registry would pin: each `decide` records the developer key as it does.
+    pins: Pins,
 }
 
 fn setup() -> Setup {
@@ -82,14 +85,20 @@ fn setup() -> Setup {
         files,
         installer,
         permissions: Permissions::default(),
+        pins: Pins::default(),
     }
 }
 
 impl Setup {
     fn install(&mut self, manifest: &Value, now: Duration) -> Result<(), InstallError> {
+        self.install_zip(zip(manifest), now)
+    }
+
+    fn install_zip(&mut self, zip: Vec<u8>, now: Duration) -> Result<(), InstallError> {
         self.installer.install(
-            &mut Cursor::new(zip(manifest)),
+            &mut Cursor::new(zip),
             &self.permissions,
+            &self.pins,
             &|_| false,
             now,
         )
@@ -134,15 +143,24 @@ impl Setup {
         granted: &[Permission],
         now: Duration,
     ) -> Result<Installed, InstallError> {
-        self.installer.decide(
+        let mut pinned = None;
+        let installed = self.installer.decide(
             PermissionDecision {
                 request_id: id,
                 granted: granted.to_vec(),
             },
             &mut self.permissions,
+            &self.pins,
             now,
-            |_, _| Ok::<_, InstallError>(()),
-        )
+            |plugin, _, developer| {
+                pinned = Some((plugin.to_owned(), developer));
+                Ok::<_, InstallError>(())
+            },
+        );
+        if let (Ok(_), Some((plugin, developer))) = (&installed, pinned) {
+            self.pins.developers.insert(plugin, developer);
+        }
+        installed
     }
 
     fn installed_version(&self) -> Option<String> {
@@ -478,6 +496,7 @@ fn an_invalid_package_or_manifest_is_refused_before_asking() {
         s.installer.install(
             &mut Cursor::new(b"not a zip"),
             &s.permissions,
+            &Pins::default(),
             &|_| false,
             min(0)
         ),
@@ -728,6 +747,7 @@ fn an_installed_manifest_that_cannot_be_read_refuses_the_update() {
         installer.install(
             &mut Cursor::new(zip(&manifest())),
             &permissions,
+            &Pins::default(),
             &|_| false,
             min(0),
         )
@@ -741,9 +761,13 @@ fn an_installed_manifest_that_cannot_be_read_refuses_the_update() {
         granted: vec![],
     };
     installer
-        .decide(decision, &mut Permissions::default(), min(0), |_, _| {
-            Ok::<_, InstallError>(())
-        })
+        .decide(
+            decision,
+            &mut Permissions::default(),
+            &Pins::default(),
+            min(0),
+            |_, _, _| Ok::<_, InstallError>(()),
+        )
         .unwrap();
     let manifest = root.join(ID).join("code").join("1").join("notcho.json");
     std::fs::remove_file(&manifest).unwrap();
@@ -792,7 +816,7 @@ fn an_install_of_a_plugin_being_uninstalled_is_refused_without_a_prompt() {
     let file = &mut Cursor::new(zip(&manifest()));
     let error = s
         .installer
-        .install(file, &s.permissions, &uninstalling, min(0))
+        .install(file, &s.permissions, &s.pins, &uninstalling, min(0))
         .unwrap_err();
     assert_eq!(error, InstallError::Uninstalling(ID.to_owned()));
     assert_eq!(
@@ -820,4 +844,279 @@ fn an_installer_rebuilt_on_the_same_request_ids_never_reuses_an_id() {
         rebuilt.decide(stale, &[Storage], min(0)),
         Err(InstallError::UnknownRequest(id)) if id == stale
     ));
+}
+
+mod signed {
+    //! ADR 0031: the signature is verified before anything else is checked, the prompt names
+    //! the developer, and an update must come from the pinned key or one its rotations reach.
+
+    use super::*;
+    use notcho_core::package::read_package_file_and_signature;
+    use notcho_core::signature::{DeveloperKey, SignatureError, rotate, sign};
+    use notcho_core::trust::TrustError;
+    use notcho_protocol::permission::Signer;
+
+    fn key(n: u8) -> DeveloperKey {
+        DeveloperKey::from_seed([n; 32])
+    }
+
+    /// `manifest`'s package with `notcho.sig` by key `n`, reached from `chain` by rotations, and
+    /// `index.js` replaced by `tampered` after signing.
+    fn signed_zip(manifest: &Value, n: u8, chain: &[u8], tampered: Option<&str>) -> Vec<u8> {
+        let (package, _) =
+            read_package_file_and_signature(&mut Cursor::new(zip(manifest))).unwrap();
+        let version = manifest["version"].as_str().unwrap();
+        let mut file = sign(&package, ID, version, &key(n));
+        let mut keys = chain.to_vec();
+        keys.push(n);
+        file.rotations = keys
+            .windows(2)
+            .map(|pair| rotate(&key(pair[0]), &key(pair[1]).public()))
+            .collect();
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        let code = tampered.map_or(package.code, str::to_owned);
+        for (name, data) in [
+            ("notcho.json", package.manifest),
+            ("index.js", code),
+            ("notcho.sig", file.to_json()),
+        ] {
+            writer
+                .start_file(name, SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(data.as_bytes()).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    fn version(v: &str) -> Value {
+        with(json!({ "version": v }))
+    }
+
+    fn signer(n: u8, newly_signed: bool) -> Option<Signer> {
+        Some(Signer {
+            fingerprint: key(n).public().fingerprint(),
+            marketplace: None,
+            newly_signed,
+        })
+    }
+
+    /// Installs version `v` signed by `n` (through `chain`) and grants nothing.
+    fn install_signed(
+        s: &mut Setup,
+        v: &str,
+        n: u8,
+        chain: &[u8],
+    ) -> Result<Installed, InstallError> {
+        s.install_zip(signed_zip(&version(v), n, chain, None), min(0))?;
+        s.decide(s.last_prompt(), &[], min(0))
+    }
+
+    fn refused(s: &mut Setup, zip: Vec<u8>, error: TrustError) {
+        let prompts = s.prompts().len();
+        assert_eq!(
+            s.install_zip(zip, min(0)),
+            Err(InstallError::Trust {
+                plugin: ID.to_owned(),
+                error
+            })
+        );
+        assert_eq!(s.prompts().len(), prompts, "refused before asking");
+    }
+
+    #[test]
+    fn a_signed_first_install_names_its_developer_and_pins_the_key() {
+        let mut s = setup();
+        install_signed(&mut s, "1.0.0", 1, &[]).unwrap();
+        assert_eq!(s.prompts()[0].signer, signer(1, false));
+        assert_eq!(
+            s.pins.pin(ID),
+            notcho_core::trust::Pin::Key(key(1).public())
+        );
+    }
+
+    #[test]
+    fn an_unsigned_install_says_so_and_pins_nothing() {
+        let mut s = setup();
+        s.installed(&manifest(), &[]);
+        assert_eq!(s.prompts()[0].signer, None);
+        assert_eq!(s.pins.developers[ID], None);
+    }
+
+    #[test]
+    fn a_tampered_entry_is_refused_before_the_manifest_is_read() {
+        let mut s = setup();
+        // The manifest is invalid too: the signature is checked first.
+        let broken = with(json!({ "name": "" }));
+        let zip = signed_zip(&broken, 1, &[], Some("export default {evil: 1};"));
+        assert_eq!(
+            s.install_zip(zip, min(0)),
+            Err(InstallError::Package(PackageError::Signature(
+                SignatureError::Tampered("index.js".to_owned())
+            )))
+        );
+        assert_eq!(s.prompts(), []);
+        assert_eq!(s.files.get(ID), None);
+    }
+
+    #[test]
+    fn an_update_by_the_same_key_installs_and_keeps_the_pin() {
+        let mut s = setup();
+        install_signed(&mut s, "1.0.0", 1, &[]).unwrap();
+        install_signed(&mut s, "2.0.0", 1, &[]).unwrap();
+        assert_eq!(s.prompts()[1].signer, signer(1, false));
+        assert_eq!(s.installed_version().as_deref(), Some("\"2.0.0\""));
+    }
+
+    #[test]
+    fn an_update_by_a_rotated_key_installs_and_moves_the_pin() {
+        let mut s = setup();
+        install_signed(&mut s, "1.0.0", 1, &[]).unwrap();
+        install_signed(&mut s, "2.0.0", 2, &[1]).unwrap();
+        assert_eq!(s.prompts()[1].signer, signer(2, false));
+        assert_eq!(s.pins.developers[ID], Some(key(2).public().to_string()));
+    }
+
+    #[test]
+    fn an_unsigned_update_of_a_signed_plugin_is_refused_and_nothing_changes() {
+        let mut s = setup();
+        install_signed(&mut s, "1.0.0", 1, &[]).unwrap();
+        refused(
+            &mut s,
+            zip(&version("2.0.0")),
+            TrustError::Unsigned {
+                pinned: key(1).public(),
+            },
+        );
+        assert_eq!(s.installed_version().as_deref(), Some("\"1.0.0\""));
+    }
+
+    #[test]
+    fn a_key_change_is_refused() {
+        let mut s = setup();
+        install_signed(&mut s, "1.0.0", 1, &[]).unwrap();
+        refused(
+            &mut s,
+            signed_zip(&version("2.0.0"), 2, &[], None),
+            TrustError::KeyChanged {
+                pinned: key(1).public(),
+                signer: key(2).public(),
+            },
+        );
+    }
+
+    #[test]
+    fn an_unsigned_plugin_becomes_signed_by_its_update() {
+        let mut s = setup();
+        s.installed(&manifest(), &[]);
+        install_signed(&mut s, "2.0.0", 1, &[]).unwrap();
+        assert_eq!(s.prompts()[1].signer, signer(1, true));
+        assert_eq!(s.pins.developers[ID], Some(key(1).public().to_string()));
+    }
+
+    #[test]
+    fn a_signed_downgrade_still_needs_its_confirmation() {
+        let mut s = setup();
+        install_signed(&mut s, "2.0.0", 1, &[]).unwrap();
+        install_signed(&mut s, "1.0.0", 1, &[]).unwrap();
+        let prompt = &s.prompts()[1];
+        assert_eq!(
+            prompt.replaces,
+            Some(Replaces {
+                version: "2.0.0".into(),
+                downgrade: true
+            })
+        );
+        assert_eq!(prompt.signer, signer(1, false));
+    }
+
+    #[test]
+    fn a_revoked_key_installs_nothing() {
+        let mut s = setup();
+        s.pins.revoked.push(key(1).public());
+        refused(
+            &mut s,
+            signed_zip(&version("1.0.0"), 1, &[], None),
+            TrustError::Revoked(key(1).public()),
+        );
+    }
+
+    #[test]
+    fn an_install_waiting_behind_a_signed_one_is_checked_again_when_answered() {
+        let mut s = setup();
+        s.installed(&manifest(), &[]);
+        s.install_zip(signed_zip(&version("2.0.0"), 1, &[], None), min(0))
+            .unwrap();
+        // Unsigned, queued while the plugin is still unsigned.
+        s.install(&version("3.0.0"), min(0)).unwrap();
+        s.decide(s.last_prompt(), &[], min(0)).unwrap();
+        let waiting = s.last_prompt();
+        assert_eq!(
+            s.decide(waiting, &[], min(0)),
+            Err(InstallError::Trust {
+                plugin: ID.to_owned(),
+                error: TrustError::Unsigned {
+                    pinned: key(1).public()
+                }
+            })
+        );
+        assert_eq!(s.installed_version().as_deref(), Some("\"2.0.0\""));
+        assert_eq!(s.installer.deadline(), None, "nothing else is asked");
+    }
+
+    #[test]
+    fn a_refusal_names_the_plugin_and_says_what_to_do() {
+        let error = InstallError::Trust {
+            plugin: ID.to_owned(),
+            error: TrustError::Revoked(key(1).public()),
+        };
+        assert_eq!(
+            error.to_string(),
+            format!(
+                "{ID} can't be installed: the key {} was revoked: nothing it signed can be installed",
+                key(1).public().fingerprint()
+            )
+        );
+    }
+
+    #[test]
+    fn a_known_marketplaces_countersignature_is_named_in_the_prompt() {
+        let market = key(9);
+        let host = Arc::new(RecordingHost::new());
+        let files = Arc::new(MemoryPluginFiles::default());
+        let mut installer = Installer::new(HOST, host.clone(), files)
+            .with_marketplaces(vec![("notcho marketplace".to_owned(), market.public())]);
+        assert_eq!(installer.marketplace_keys(), [market.public()]);
+        let (package, _) =
+            read_package_file_and_signature(&mut Cursor::new(zip(&manifest()))).unwrap();
+        let mut file = sign(&package, ID, "1.0.0", &key(1));
+        file.countersignature = Some(notcho_core::signature::countersign(&file, &market));
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, data) in [
+            ("notcho.json", package.manifest),
+            ("index.js", package.code),
+            ("notcho.sig", file.to_json()),
+        ] {
+            writer
+                .start_file(name, SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(data.as_bytes()).unwrap();
+        }
+        let zip = writer.finish().unwrap().into_inner();
+        installer
+            .install(
+                &mut Cursor::new(zip),
+                &Permissions::default(),
+                &Pins::default(),
+                &|_| false,
+                min(0),
+            )
+            .unwrap();
+        let Some(HostCall::Prompt(prompt)) = host.calls().pop() else {
+            panic!("a prompt");
+        };
+        assert_eq!(
+            prompt.signer.unwrap().marketplace.as_deref(),
+            Some("notcho marketplace")
+        );
+    }
 }

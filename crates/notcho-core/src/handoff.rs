@@ -18,7 +18,9 @@ use notcho_protocol::permission::Permission;
 use crate::installer::{check_abi, parse_for_host};
 use crate::kv::{Entries, KvError, KvStore};
 use crate::l10n::Message;
-use crate::package::read_package_file;
+use crate::package::{read_package_file, read_package_file_and_signature};
+use crate::signature::PublicKey;
+use crate::trust::{Pin, check_package};
 
 /// A notcho app taking part in the handoff: its runtime and its bundle id.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -125,14 +127,44 @@ pub enum Signature {
     Unsigned,
 }
 
-/// The `PackageTrust` port: checks a package's developer signature (§13.6). The real one comes
-/// with signature checking (NOT-473); until then [`UnsignedPackages`] stands in.
+/// The `PackageTrust` port: checks a package's developer signature (§13.6). [`SignedPackages`] is
+/// the hosts' one; [`UnsignedPackages`] is a fake.
 pub trait PackageTrust: Send + Sync {
     /// Who signed `package`; an error says why its signature doesn't verify.
     fn verify(&self, package: &[u8]) -> Result<Signature, String>;
 }
 
-/// Every package unsigned: the hosts take guests only in Developer Mode until NOT-473.
+/// The real check (ADR 0031): `notcho.sig` verified by [`check_package`] as a first install, so a
+/// bad signature, or one by a `revoked` key, is an error even in Developer Mode, and a package
+/// without one is unsigned, which [`admit`] takes only in Developer Mode. A countersignature by
+/// one of `marketplaces` verifies too.
+#[derive(Debug, Default, Clone)]
+pub struct SignedPackages {
+    pub revoked: Vec<PublicKey>,
+    pub marketplaces: Vec<(String, PublicKey)>,
+}
+
+impl PackageTrust for SignedPackages {
+    fn verify(&self, package: &[u8]) -> Result<Signature, String> {
+        let (read, signature) =
+            read_package_file_and_signature(&mut &*package).map_err(|e| e.to_string())?;
+        let signed = check_package(
+            &read,
+            signature.as_deref(),
+            &Pin::NotInstalled,
+            &self.revoked,
+            &self.marketplaces,
+        )
+        .map_err(|e| e.to_string())?;
+        Ok(
+            signed.map_or(Signature::Unsigned, |signed| Signature::Signed {
+                developer: signed.developer.fingerprint(),
+            }),
+        )
+    }
+}
+
+/// Every package unsigned: a fake, for tests of what follows the signature.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct UnsignedPackages;
 

@@ -700,13 +700,31 @@ replaces?: Replaces,
 /**
  * Shown already granted: on an update, the previous grants that are still asked for.
  */
-preselected: Array<Permission>, };
+preselected: Array<Permission>, 
+/**
+ * Who signed the package (ADR 0031); unset when it is unsigned, which the prompt warns of.
+ */
+signer?: Signer, };
 
 export type Replaces = { version: string, 
 /**
  * The new version is lower, so the user must confirm it explicitly.
  */
 downgrade: boolean, };
+
+export type Signer = { 
+/**
+ * The developer key's fingerprint: `3f2a 91c0 7be4 05d1`.
+ */
+fingerprint: string, 
+/**
+ * The marketplace that countersigned it, named for "checked by".
+ */
+marketplace?: string, 
+/**
+ * An update of a plugin installed unsigned: the prompt says the plugin is now signed.
+ */
+newlySigned: boolean, };
 
 export type PermissionDismiss = { requestId: RequestId, };
 

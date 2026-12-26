@@ -2238,3 +2238,101 @@ fn an_update_lists_the_new_version_and_an_uninstall_drops_it() {
     rig.uninstall(ID).unwrap();
     assert_eq!(rig.manager.plugins(&[]), []);
 }
+
+mod signed {
+    //! ADR 0031 through the manager: the registry pins the key, and a refused or failed update
+    //! leaves the pin as it was.
+
+    use super::*;
+    use notcho_core::package::read_package_file_and_signature;
+    use notcho_core::signature::{DeveloperKey, revoke, sign};
+    use notcho_core::trust::TrustError;
+
+    fn key(n: u8) -> DeveloperKey {
+        DeveloperKey::from_seed([n; 32])
+    }
+
+    fn signed_zip(manifest: &Json, n: u8) -> Vec<u8> {
+        let (package, _) =
+            read_package_file_and_signature(&mut Cursor::new(zip(manifest))).unwrap();
+        let version = manifest["version"].as_str().unwrap();
+        let file = sign(&package, ID, version, &key(n));
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, data) in [
+            ("notcho.json", package.manifest),
+            ("index.js", package.code),
+            ("notcho.sig", file.to_json()),
+        ] {
+            writer
+                .start_file(name, SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(data.as_bytes()).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    impl Rig {
+        fn ask_signed(&mut self, version: &str, n: u8) -> Result<RequestId, InstallError> {
+            let now = self.clock.monotonic();
+            let file = &mut Cursor::new(signed_zip(&manifest(ID, version, &[]), n));
+            self.manager
+                .install(file, &self.permissions, now, &*self.timers)?;
+            Ok(self.prompts().pop().expect("a prompt"))
+        }
+
+        fn developer(&self) -> Option<String> {
+            self.manager
+                .registry()
+                .get(ID)
+                .and_then(|e| e.developer.clone())
+        }
+    }
+
+    #[test]
+    fn a_signed_install_pins_its_key_and_an_unsigned_update_is_refused() {
+        let mut rig = rig(&[], []);
+        let request = rig.ask_signed("1.0.0", 1).unwrap();
+        rig.decide(request, &[]).unwrap();
+        assert_eq!(rig.developer(), Some(key(1).public().to_string()));
+        assert_eq!(
+            rig.try_ask(&manifest(ID, "2.0.0", &[])),
+            Err(InstallError::Trust {
+                plugin: ID.to_owned(),
+                error: TrustError::Unsigned {
+                    pinned: key(1).public()
+                }
+            })
+        );
+        assert_eq!(rig.files.inner.get(ID).unwrap().code, bundle("1.0.0"));
+    }
+
+    #[test]
+    fn a_signed_update_that_cannot_be_copied_keeps_the_old_pin() {
+        let mut rig = rig(&[(ID, &[], true)], []);
+        rig.files.inner.set_full(true);
+        let request = rig.ask_signed("2.0.0", 1).unwrap();
+        assert!(rig.decide(request, &[]).is_err());
+        assert_eq!(rig.developer(), None, "still unsigned");
+    }
+
+    #[test]
+    fn a_revoked_key_in_the_registry_refuses_the_install() {
+        let mut rig = rig(&[], []);
+        rig.manager
+            .revoke(revoke(&key(1), &key(1).public()))
+            .unwrap();
+        // A marketplace's revocation of another key, when the host knows none, is refused.
+        assert!(
+            rig.manager
+                .revoke(revoke(&key(9), &key(2).public()))
+                .is_err()
+        );
+        assert_eq!(
+            rig.ask_signed("1.0.0", 1),
+            Err(InstallError::Trust {
+                plugin: ID.to_owned(),
+                error: TrustError::Revoked(key(1).public())
+            })
+        );
+    }
+}

@@ -28,15 +28,16 @@ const MARKETPLACE: &str = "notcho-marketplace-v1\n";
 const ROTATE: &str = "notcho-rotate-v1\n";
 const REVOKE: &str = "notcho-revoke-v1\n";
 
-/// A developer's or a marketplace's public key, written `ed25519:<base64url>`.
+/// A developer's or a marketplace's public key, written `ed25519:<base64url>`: 32 bytes that
+/// [`FromStr`] has checked are a point on the curve.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub struct PublicKey(VerifyingKey);
+pub struct PublicKey([u8; 32]);
 
 impl PublicKey {
     /// The first 8 bytes of the key's SHA-256 in hex, as four groups: `3f2a 91c0 7be4 05d1`.
     #[must_use]
     pub fn fingerprint(&self) -> String {
-        let digest = Sha256::digest(self.0.as_bytes());
+        let digest = Sha256::digest(self.0);
         digest[..8]
             .chunks(2)
             .map(|pair| format!("{:02x}{:02x}", pair[0], pair[1]))
@@ -46,13 +47,15 @@ impl PublicKey {
 
     /// Whether `signature` (base64url) signs `prefix` and then `message` with this key.
     fn verifies(&self, prefix: &str, message: &str, signature: &str) -> bool {
-        URL_SAFE_NO_PAD
+        let signature = URL_SAFE_NO_PAD
             .decode(signature)
             .ok()
-            .and_then(|bytes| Signature::from_slice(&bytes).ok())
-            .is_some_and(|signature| {
-                self.0
-                    .verify_strict(format!("{prefix}{message}").as_bytes(), &signature)
+            .and_then(|bytes| Signature::from_slice(&bytes).ok());
+        VerifyingKey::from_bytes(&self.0)
+            .ok()
+            .zip(signature)
+            .is_some_and(|(key, signature)| {
+                key.verify_strict(format!("{prefix}{message}").as_bytes(), &signature)
                     .is_ok()
             })
     }
@@ -60,11 +63,7 @@ impl PublicKey {
 
 impl fmt::Display for PublicKey {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "{KEY_PREFIX}{}",
-            URL_SAFE_NO_PAD.encode(self.0.as_bytes())
-        )
+        write!(f, "{KEY_PREFIX}{}", URL_SAFE_NO_PAD.encode(self.0))
     }
 }
 
@@ -76,7 +75,7 @@ impl FromStr for PublicKey {
         text.strip_prefix(KEY_PREFIX)
             .and_then(|encoded| URL_SAFE_NO_PAD.decode(encoded).ok())
             .and_then(|bytes| <[u8; 32]>::try_from(bytes).ok())
-            .and_then(|bytes| VerifyingKey::from_bytes(&bytes).ok())
+            .filter(|bytes| VerifyingKey::from_bytes(bytes).is_ok())
             .map(Self)
             .ok_or_else(|| SignatureError::BadKey(text.to_owned()))
     }
@@ -98,7 +97,7 @@ impl DeveloperKey {
 
     #[must_use]
     pub fn public(&self) -> PublicKey {
-        PublicKey(self.0.verifying_key())
+        PublicKey(self.0.verifying_key().to_bytes())
     }
 
     /// Signs `bytes` as they are, in base64url. Every signature of the format goes through

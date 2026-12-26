@@ -62,6 +62,24 @@ pub struct PermissionRequest {
     pub replaces: Option<Replaces>,
     /// Shown already granted: on an update, the previous grants that are still asked for.
     pub preselected: Vec<Permission>,
+    /// Who signed the package (ADR 0031); unset when it is unsigned, which the prompt warns of.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub signer: Option<Signer>,
+}
+
+/// A package's verified signature, as the prompt shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, ts_rs::TS)]
+#[serde(rename_all = "camelCase")]
+pub struct Signer {
+    /// The developer key's fingerprint: `3f2a 91c0 7be4 05d1`.
+    pub fingerprint: String,
+    /// The marketplace that countersigned it, named for "checked by".
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub marketplace: Option<String>,
+    /// An update of a plugin installed unsigned: the prompt says the plugin is now signed.
+    pub newly_signed: bool,
 }
 
 /// The installed plugin an update replaces.
@@ -151,6 +169,7 @@ impl PendingRequests {
                 downgrade: manifest.version() < &p.version,
             }),
             preselected,
+            signer: None,
         };
         self.open.insert(request.id.0, request.clone());
         request

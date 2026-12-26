@@ -2,19 +2,23 @@ import Testing
 
 @testable import NotchoHostKit
 
+private let unsigned = "notcho can't tell who made this plugin or whether it was changed. "
+
 private func request(
     id: UInt64 = 1, permissions: [String] = ["storage", "network"], replacing: String? = nil, downgrade: Bool = false,
-    preselected: [String] = [], author: String? = "Ada"
+    preselected: [String] = [], author: String? = "Ada", fingerprint: String? = nil, marketplace: String? = nil,
+    newlySigned: Bool = false
 ) -> PermissionRequest {
     PermissionRequest(
         id: id, name: "Weather", author: author, version: "2.0.0", permissions: permissions, replacing: replacing,
-        downgrade: downgrade, preselected: preselected)
+        downgrade: downgrade, preselected: preselected, fingerprint: fingerprint, marketplace: marketplace,
+        newlySigned: newlySigned)
 }
 
 @Test func anInstallAsksForEachPermissionUnticked() {
     let sheet = PermissionSheet(request())
     #expect(sheet.title == "Install “Weather” 2.0.0?")
-    #expect(sheet.message == "By Ada. It asks to:")
+    #expect(sheet.message == "By Ada. \(unsigned)It asks to:")
     #expect(sheet.confirm == "Install")
     #expect(
         sheet.choices == [
@@ -26,7 +30,7 @@ private func request(
 @Test func anUpdateWarnsAndPreselectsThePreviousGrants() {
     let sheet = PermissionSheet(request(replacing: "1.0.0", preselected: ["network"]))
     #expect(sheet.title == "Update “Weather” 1.0.0 to 2.0.0?")
-    #expect(sheet.message == "By Ada. This replaces the installed plugin and keeps its data. It asks to:")
+    #expect(sheet.message == "By Ada. \(unsigned)This replaces the installed plugin and keeps its data. It asks to:")
     #expect(sheet.confirm == "Update")
     #expect(sheet.choices.map(\.checked) == [false, true])
 }
@@ -50,8 +54,28 @@ func onlyADowngradeAsksForTheAcknowledgement(replacing: String?) {
 
 @Test func noAuthorAndNoPermissions() {
     let sheet = PermissionSheet(request(permissions: [], author: nil))
-    #expect(sheet.message == "It asks for no permissions.")
+    #expect(sheet.message == "\(unsigned)It asks for no permissions.")
     #expect(sheet.choices.isEmpty)
+}
+
+@Test func aSignedPackageNamesItsDevelopersKey() {
+    let sheet = PermissionSheet(request(fingerprint: "3475 0f98 bd59 fcfc"))
+    #expect(sheet.message == "By Ada. Verified: signed by its developer (key 3475 0f98 bd59 fcfc). It asks to:")
+}
+
+@Test func aCountersignedPackageNamesTheMarketplace() {
+    let sheet = PermissionSheet(request(fingerprint: "3475 0f98 bd59 fcfc", marketplace: "notcho marketplace"))
+    #expect(
+        sheet.message
+            == "By Ada. Checked by notcho marketplace and signed by its developer (key 3475 0f98 bd59 fcfc). It asks to:")
+}
+
+@Test func anUpdateThatSignsAnUnsignedPluginSaysSo() {
+    let sheet = PermissionSheet(request(replacing: "1.0.0", fingerprint: "3475 0f98 bd59 fcfc", newlySigned: true))
+    #expect(
+        sheet.message
+            == "By Ada. Verified: signed by its developer (key 3475 0f98 bd59 fcfc). The installed version isn't signed; from now on, only updates signed with this key can replace it. This replaces the installed plugin and keeps its data. It asks to:"
+    )
 }
 
 @Test(arguments: [

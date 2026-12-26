@@ -442,6 +442,7 @@ fn every_call() -> Vec<HostCall> {
             permissions: vec![Permission::OpenUrl],
             replaces: None,
             preselected: vec![],
+            signer: None,
         }),
         Dismiss(RequestId(2)),
         notice("n".to_owned()),

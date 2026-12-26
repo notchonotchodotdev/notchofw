@@ -479,3 +479,96 @@ fn grants_from_a_guest_are_held_to_what_its_plugin_declares() {
     );
     assert_eq!(granted(&declared, &[]), []);
 }
+
+mod signed_packages {
+    //! The real `PackageTrust` (ADR 0031) under `admit`.
+
+    use super::*;
+    use notcho_core::handoff::SignedPackages;
+    use notcho_core::package::read_package_file_and_signature;
+    use notcho_core::signature::{DeveloperKey, sign};
+
+    fn key() -> DeveloperKey {
+        DeveloperKey::from_seed([1; 32])
+    }
+
+    /// `package(manifest)` with `notcho.sig`, its `index.js` then replaced by `code` if given.
+    fn signed(manifest: &Value, code: Option<&str>) -> Vec<u8> {
+        let (read, _) =
+            read_package_file_and_signature(&mut Cursor::new(package(manifest))).unwrap();
+        let file = sign(&read, "com.example.weather", "1.0.0", &key());
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        for (name, data) in [
+            ("notcho.json", read.manifest),
+            ("index.js", code.map_or(read.code, str::to_owned)),
+            ("notcho.sig", file.to_json()),
+        ] {
+            writer
+                .start_file(name, SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(data.as_bytes()).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    }
+
+    #[test]
+    fn a_signed_package_is_hosted_and_names_its_key() {
+        let package = signed(&manifest("^1.0.0", 1), None);
+        assert_eq!(
+            SignedPackages::default().verify(&package),
+            Ok(Signature::Signed {
+                developer: key().public().fingerprint()
+            })
+        );
+        let (host, guest) = (app("1.1.0"), app("1.0.0"));
+        admitted(admit(
+            &host,
+            &guest,
+            &package,
+            &SignedPackages::default(),
+            false,
+            &free,
+        ));
+    }
+
+    #[test]
+    fn an_unsigned_package_is_hosted_only_in_developer_mode() {
+        let package = package(&manifest("^1.0.0", 1));
+        assert_eq!(
+            SignedPackages::default().verify(&package),
+            Ok(Signature::Unsigned)
+        );
+        let (host, guest) = (app("1.1.0"), app("1.0.0"));
+        let trust = SignedPackages::default();
+        assert!(
+            refused(admit(&host, &guest, &package, &trust, false, &free)).contains("isn't signed")
+        );
+        admitted(admit(&host, &guest, &package, &trust, true, &free));
+    }
+
+    #[test]
+    fn a_bad_or_revoked_signature_is_refused_even_in_developer_mode() {
+        let (host, guest) = (app("1.1.0"), app("1.0.0"));
+        let tampered = signed(&manifest("^1.0.0", 1), Some("export default {evil: 1};"));
+        assert_eq!(
+            refused(admit(
+                &host,
+                &guest,
+                &tampered,
+                &SignedPackages::default(),
+                true,
+                &free
+            )),
+            "com.example.app's plugin wasn't hosted: its signature doesn't verify: not a validly signed package: index.js changed after the package was signed"
+        );
+        let revoked = SignedPackages {
+            revoked: vec![key().public()],
+            ..SignedPackages::default()
+        };
+        let package = signed(&manifest("^1.0.0", 1), None);
+        assert!(
+            refused(admit(&host, &guest, &package, &revoked, true, &free)).contains("was revoked")
+        );
+        assert!(SignedPackages::default().verify(b"not a zip").is_err());
+    }
+}

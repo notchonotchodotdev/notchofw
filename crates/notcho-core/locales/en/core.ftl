@@ -66,6 +66,7 @@ registry-too-many-enabled = at most { $count } plugins can be enabled: disable o
 registry-not-installed = { $plugin } isn't installed
 registry-store = the plugin registry: { $error }
 registry-files = the plugin folders: { $error }
+registry-revocation = the revocation of { $key } isn't signed by that key or a marketplace
 
 ## Installing, side-loading and uninstalling.
 
@@ -76,6 +77,7 @@ install-copy = { $plugin } couldn't be copied ({ $error }); nothing was changed
 install-version-unreadable = { $plugin } is installed, but its version couldn't be read ({ $error }); uninstall it first
 install-unknown-request = no install is waiting for permission request { $request }
 install-uninstalling = { $plugin } is being uninstalled; install it again once that has finished
+install-trust = { $plugin } can't be installed: { $error }
 side-load-already-loaded = { $plugin } is already side-loaded
 side-load-not-loaded = { $plugin } isn't side-loaded
 uninstall-remove = { $plugin } couldn't be removed ({ $error }); nothing was changed
@@ -121,3 +123,7 @@ signature-bad-key = { $key } is not an Ed25519 public key
 signature-bad-signature = the developer's signature doesn't match the package
 signature-broken-rotation = key rotation { $number } doesn't verify
 signature-bad-countersignature = { $marketplace }'s countersignature doesn't verify
+trust-unsigned = the update isn't signed, but the installed plugin is signed by { $pinned }: only an update signed by the same developer can replace it; uninstall the plugin first to install this one
+trust-key-changed = the update is signed by { $signer }, but the installed plugin is signed by { $pinned }: only an update signed by the same developer can replace it; uninstall the plugin first to install this one
+trust-revoked = the key { $key } was revoked: nothing it signed can be installed
+trust-unreadable-pin = the installed plugin's developer key { $key } can't be read: uninstall the plugin first to install this one

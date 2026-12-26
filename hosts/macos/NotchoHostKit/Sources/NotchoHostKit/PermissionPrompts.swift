@@ -12,10 +12,17 @@ public struct PermissionRequest: Sendable, Equatable {
     public let downgrade: Bool
     /// Shown already granted: on an update, the previous grants still asked for.
     public let preselected: [String]
+    /// The developer key's fingerprint when the package is signed (ADR 0031); `nil` when it is unsigned.
+    public let fingerprint: String?
+    /// The marketplace that countersigned the package.
+    public let marketplace: String?
+    /// An update that signs a plugin installed unsigned.
+    public let newlySigned: Bool
 
     public init(
         id: UInt64, name: String, author: String?, version: String, permissions: [String], replacing: String?,
-        downgrade: Bool, preselected: [String]
+        downgrade: Bool, preselected: [String], fingerprint: String? = nil, marketplace: String? = nil,
+        newlySigned: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -25,6 +32,9 @@ public struct PermissionRequest: Sendable, Equatable {
         self.replacing = replacing
         self.downgrade = downgrade
         self.preselected = preselected
+        self.fingerprint = fingerprint
+        self.marketplace = marketplace
+        self.newlySigned = newlySigned
     }
 }
 
@@ -48,6 +58,7 @@ public struct PermissionSheet: Sendable, Equatable {
     public init(_ request: PermissionRequest) {
         let (name, version) = (request.name, request.version)
         var message = request.author.map { String(localized: "By \($0). ", bundle: .module) } ?? ""
+        message += Self.signature(request)
         if let replacing = request.replacing, request.downgrade {
             confirm = String(localized: "Downgrade", bundle: .module)
             acknowledgement = String(localized: "Install the older version anyway", bundle: .module)
@@ -70,6 +81,23 @@ public struct PermissionSheet: Sendable, Equatable {
         choices = request.permissions.map {
             Choice(permission: $0, label: Self.label($0), checked: request.preselected.contains($0))
         }
+    }
+
+    /// What the prompt says of the package's signature (ADR 0031).
+    static func signature(_ request: PermissionRequest) -> String {
+        guard let fingerprint = request.fingerprint else {
+            return String(localized: "notcho can't tell who made this plugin or whether it was changed. ", bundle: .module)
+        }
+        var text =
+            request.marketplace.map {
+                String(localized: "Checked by \($0) and signed by its developer (key \(fingerprint)). ", bundle: .module)
+            } ?? String(localized: "Verified: signed by its developer (key \(fingerprint)). ", bundle: .module)
+        if request.newlySigned {
+            text += String(
+                localized: "The installed version isn't signed; from now on, only updates signed with this key can replace it. ",
+                bundle: .module)
+        }
+        return text
     }
 
     /// Whether the confirming button is enabled: a downgrade only once acknowledged (spec §12.3).

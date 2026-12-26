@@ -114,6 +114,19 @@ pub struct PermissionPrompt {
     pub replaces: Option<Replaces>,
     /// Shown already granted: on an update, the previous grants still asked for.
     pub preselected: Vec<String>,
+    /// Who signed the package (ADR 0031); `None` when it is unsigned.
+    pub signer: Option<Signer>,
+}
+
+/// A package's verified signature, as the prompt shows it.
+#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+pub struct Signer {
+    /// The developer key's fingerprint: `3f2a 91c0 7be4 05d1`.
+    pub fingerprint: String,
+    /// The marketplace that countersigned it.
+    pub marketplace: Option<String>,
+    /// An update of a plugin installed unsigned: now it is signed.
+    pub newly_signed: bool,
 }
 
 /// Hears the developer connection's sessions (spec §13.4), for Settings → Developer. Called on

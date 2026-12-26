@@ -36,6 +36,7 @@ use crate::presentation::default_priority;
 use crate::registry::{Registry, RegistryError};
 use crate::sandbox::Load;
 use crate::scheduler::{Scheduler, TimerId};
+use crate::signature::Revocation;
 use serde::Serialize;
 use serde_json::{Map, Value as Json};
 
@@ -230,6 +231,13 @@ impl Manager {
         &self.registry
     }
 
+    /// Keeps `revocation` (ADR 0031) if the key it revokes, or a marketplace the installer
+    /// knows, signed it: from then on nothing that key signed installs or updates.
+    pub fn revoke(&mut self, revocation: Revocation) -> Result<(), RegistryError> {
+        let marketplaces = self.installer.marketplace_keys();
+        self.registry.revoke(revocation, &marketplaces)
+    }
+
     /// Every installed plugin, highest priority first: those in the user's `order`, in it, then
     /// the rest by category, then by id (spec §9.3).
     #[must_use]
@@ -279,8 +287,9 @@ impl Manager {
     ) -> Result<(), InstallError> {
         let uninstaller = &self.uninstaller;
         let uninstalling = |plugin: &str| uninstaller.is_uninstalling(plugin);
+        let pins = self.registry.pins();
         self.installer
-            .install(file, permissions, &uninstalling, now)?;
+            .install(file, permissions, &pins, &uninstalling, now)?;
         self.arm_prompt_timer(now, timers);
         Ok(())
     }
@@ -374,16 +383,23 @@ impl Manager {
     ) -> Result<(Installed, Vec<Effect>), ManagerError> {
         // The grants are stored before the code is committed, and put back if the copy fails, so
         // code and grants change together (§12.3).
+        let pins = self.registry.pins();
         let registry = &mut self.registry;
         let mut recorded = None;
-        let installed = self
-            .installer
-            .decide(decision, permissions, now, |id, granted| {
-                let before = registry.get(id).map(|entry| entry.granted.clone());
-                registry.add(id, granted.to_vec())?;
+        let installed = self.installer.decide(
+            decision,
+            permissions,
+            &pins,
+            now,
+            |id, granted, developer| {
+                let before = registry
+                    .get(id)
+                    .map(|entry| (entry.granted.clone(), entry.developer.clone()));
+                registry.add(id, granted.to_vec(), developer)?;
                 recorded = Some((id.to_owned(), before));
                 Ok::<_, ManagerError>(())
-            });
+            },
+        );
         // Deciding asks the next install of the same plugin that waited, if any.
         self.arm_prompt_timer(now, timers);
         let installed = match installed {
@@ -634,12 +650,12 @@ impl Manager {
         settled
     }
 
-    /// Puts back the grants stored for `plugin` before an install whose copy failed, or drops
+    /// Puts back the grants and pin stored for `plugin` before an install whose copy failed, or drops
     /// the entry of a new one. If that can't be saved, the stored grants are the user's latest
     /// answer, still checked against the old code's declared permissions (ADR 0009).
-    fn put_back(&mut self, plugin: &str, granted: Option<Vec<Permission>>) {
-        let restored = match granted {
-            Some(granted) => self.registry.add(plugin, granted).map(|_| ()),
+    fn put_back(&mut self, plugin: &str, before: Option<(Vec<Permission>, Option<String>)>) {
+        let restored = match before {
+            Some((granted, developer)) => self.registry.add(plugin, granted, developer).map(|_| ()),
             None => self.registry.remove(plugin),
         };
         if let Err(e) = restored {

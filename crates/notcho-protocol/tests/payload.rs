@@ -13,7 +13,9 @@ use notcho_protocol::event::{
 };
 use notcho_protocol::frame::{Animation, RenderFrame, Seq, Spring, StateFrame, VisiblePlugins};
 use notcho_protocol::geometry::{DisplayId, DisplayInfo, Point, Rect, Size};
-use notcho_protocol::permission::{Permission, PermissionDecision, PermissionRequest, Replaces};
+use notcho_protocol::permission::{
+    Permission, PermissionDecision, PermissionRequest, Replaces, Signer,
+};
 use notcho_protocol::state::{NotchState, OpenedBy};
 use notcho_protocol::tree::{Mode, Slot};
 use notcho_protocol::wire::{
@@ -703,6 +705,7 @@ fn a_permission_prompt_carries_what_the_prompt_shows() {
             downgrade: true,
         }),
         preselected: vec![Permission::Network],
+        signer: None,
     };
     assert_eq!(
         round_trip(&request),
@@ -712,6 +715,30 @@ fn a_permission_prompt_carries_what_the_prompt_shows() {
             "replaces": { "version": "3.0.0", "downgrade": true },
             "preselected": ["network"],
         })
+    );
+    let signed = PermissionRequest {
+        signer: Some(Signer {
+            fingerprint: "3475 0f98 bd59 fcfc".into(),
+            marketplace: Some("notcho marketplace".into()),
+            newly_signed: true,
+        }),
+        ..request.clone()
+    };
+    assert_eq!(
+        round_trip(&signed)["signer"],
+        json!({ "fingerprint": "3475 0f98 bd59 fcfc", "marketplace": "notcho marketplace", "newlySigned": true })
+    );
+    let verified = PermissionRequest {
+        signer: Some(Signer {
+            fingerprint: "3475 0f98 bd59 fcfc".into(),
+            marketplace: None,
+            newly_signed: false,
+        }),
+        ..request
+    };
+    assert_eq!(
+        round_trip(&verified)["signer"],
+        json!({ "fingerprint": "3475 0f98 bd59 fcfc", "newlySigned": false })
     );
 }
 
