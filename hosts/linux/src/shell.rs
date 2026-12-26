@@ -168,6 +168,7 @@ pub fn run() {
             .inspect_err(|e| eprintln!("notcho: the {kind:?} D-Bus wasn't reached: {e}"))
             .ok()
     };
+    let session = bus(gio::BusType::Session);
     let mut app = App {
         core,
         panels: Panels::new(Vec::new()),
@@ -188,8 +189,12 @@ pub fn run() {
         prompt: None,
         lock: ScreenLock::default(),
         portal: PortalAppearance::default(),
-        session: bus(gio::BusType::Session),
+        session: session.clone(),
         system: bus(gio::BusType::System),
+        notice_capabilities: session
+            .as_ref()
+            .map(ports::notice_capabilities)
+            .unwrap_or_default(),
         subscriptions: Subscriptions::default(),
         trees: Trees::default(),
         alerts: Alerts::default(),
@@ -535,6 +540,9 @@ fn island(gdk: &gdk::Monitor, monitor: &Monitor, x11: Option<Rc<X11>>, hides: bo
         for edge in [Edge::Top, Edge::Left, Edge::Right] {
             window.set_anchor(edge, true);
         }
+        // At the output's top edge, over a top panel as the Mac's notch is over the menu bar,
+        // not below the panel's exclusive zone (ADR 0026).
+        window.set_exclusive_zone(-1);
     }
     let strip = monitor.strip();
     let placed = x11.clone();
@@ -715,6 +723,8 @@ struct App {
     portal: PortalAppearance,
     session: Option<gio::DBusConnection>,
     system: Option<gio::DBusConnection>,
+    /// What the notification server can show, asked once at launch.
+    notice_capabilities: Vec<String>,
     subscriptions: Subscriptions,
     trees: Trees,
     /// What to announce of the alert showing.
@@ -1132,7 +1142,13 @@ impl App {
         };
         self.log.notice(level, None, text.body.clone());
         if let Some(bus) = &self.session {
-            ports::notify(bus, self.mode.name(), text, severity);
+            ports::notify(
+                bus,
+                self.mode.name(),
+                text,
+                severity,
+                &self.notice_capabilities,
+            );
         }
     }
 

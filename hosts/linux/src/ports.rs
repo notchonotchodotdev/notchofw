@@ -8,6 +8,7 @@ use gtk::prelude::*;
 use gtk::{gdk, gio, glib};
 use notcho_hostkit::notices::NoticeText;
 use notcho_hostkit::prompts::PermissionSheet;
+use notcho_linux::notice_body;
 use notcho_linux::system::urgency;
 use notcho_protocol::wire::Severity;
 
@@ -39,9 +40,37 @@ pub fn open_url(url: &str) {
     });
 }
 
-/// A desktop notification from the app `app` (`org.freedesktop.Notifications`, which needs no installed `.desktop`
-/// file, unlike `gio::Notification`), the body escaped, since servers read it as markup.
-pub fn notify(bus: &gio::DBusConnection, app: &str, text: &NoticeText, severity: Severity) {
+/// What the notification server can show (`GetCapabilities`), asked once at launch, at most a
+/// second; none when no server answers.
+pub fn notice_capabilities(bus: &gio::DBusConnection) -> Vec<String> {
+    let reply = bus.call_sync(
+        Some("org.freedesktop.Notifications"),
+        "/org/freedesktop/Notifications",
+        "org.freedesktop.Notifications",
+        "GetCapabilities",
+        None,
+        Some(glib::VariantTy::new("(as)").expect("a valid type")),
+        gio::DBusCallFlags::NONE,
+        1000,
+        None::<&gio::Cancellable>,
+    );
+    reply
+        .inspect_err(|e| eprintln!("notcho: the notification server didn't answer: {e}"))
+        .ok()
+        .and_then(|reply| reply.child_value(0).get())
+        .unwrap_or_default()
+}
+
+/// A desktop notification from the app `app` (`org.freedesktop.Notifications`, which needs no
+/// installed `.desktop` file, unlike `gio::Notification`), the body as `notice_body` makes it for
+/// a server with `capabilities`.
+pub fn notify(
+    bus: &gio::DBusConnection,
+    app: &str,
+    text: &NoticeText,
+    severity: Severity,
+    capabilities: &[String],
+) {
     let hints = glib::VariantDict::new(None);
     hints.insert_value("urgency", &urgency(severity).to_variant());
     let args = glib::Variant::tuple_from_iter([
@@ -49,7 +78,7 @@ pub fn notify(bus: &gio::DBusConnection, app: &str, text: &NoticeText, severity:
         0u32.to_variant(),
         "".to_variant(),
         text.title.to_variant(),
-        glib::markup_escape_text(&text.body).as_str().to_variant(),
+        notice_body(&text.body, capabilities).to_variant(),
         Vec::<String>::new().to_variant(),
         hints.end(),
         (-1i32).to_variant(),

@@ -32,6 +32,26 @@ pub fn data_dir(
     desktop::xdg_home(xdg_data_home, home, ".local/share").map(|data| data.join(id))
 }
 
+/// A notice's body for the notification server whose `GetCapabilities` said `capabilities`
+/// (none when it didn't answer): escaped where it reads markup (`body-markup`), as it is where it
+/// shows the text itself, which would show the entities.
+pub fn notice_body(body: &str, capabilities: &[String]) -> String {
+    if !capabilities.iter().any(|c| c == "body-markup") {
+        return body.to_owned();
+    }
+    body.chars().fold(String::new(), |mut escaped, c| {
+        match c {
+            '&' => escaped.push_str("&amp;"),
+            '<' => escaped.push_str("&lt;"),
+            '>' => escaped.push_str("&gt;"),
+            '\'' => escaped.push_str("&apos;"),
+            '"' => escaped.push_str("&quot;"),
+            c => escaped.push(c),
+        }
+        escaped
+    })
+}
+
 /// A GTK monitor (the `index`th) as the core takes it: its geometry, in GTK's logical pixels,
 /// which are the core's points (ADR 0026), at `scale` pixels a point, rounded to its pixels. No
 /// notch, and no menu bar, since GTK 4 doesn't report the work area. Named by its connector

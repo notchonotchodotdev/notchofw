@@ -93,21 +93,7 @@ impl StatusItem {
         let title = name.to_owned();
         let registered = bus
             .register_object(ITEM_PATH, &item)
-            .property(move |_, _, _, _, name| match name {
-                "Category" => "ApplicationStatus".to_variant(),
-                "Id" | "Title" => title.to_variant(),
-                "Status" => "Active".to_variant(),
-                "IconName" => "".to_variant(),
-                "IconPixmap" => vec![pixmap.clone()].to_variant(),
-                "ToolTip" => {
-                    ("", Vec::<(i32, i32, Vec<u8>)>::new(), title.as_str(), "").to_variant()
-                }
-                "ItemIsMenu" => false.to_variant(),
-                "Menu" => glib::variant::ObjectPath::try_from(MENU_PATH.to_owned())
-                    .expect("a valid path")
-                    .to_variant(),
-                _ => ().to_variant(),
-            })
+            .property(move |_, _, _, _, name| item_property(name, &title, &pixmap))
             .method_call(move |_, _, _, _, method, _, invocation| {
                 if method == "Activate" {
                     activate();
@@ -125,39 +111,13 @@ impl StatusItem {
                 _ => "ltr".to_variant(),
             })
             .method_call(move |_, _, _, _, method, args, invocation| {
-                let menu = served.borrow();
-                let reply = match method {
-                    "GetLayout" => Some((menu.revision, layout(&menu.entries)).to_variant()),
-                    "GetGroupProperties" => {
-                        let ids: Vec<i32> = args.child_value(0).get().unwrap_or_default();
-                        let found: Vec<(i32, HashMap<String, glib::Variant>)> = menu
-                            .entries
-                            .iter()
-                            .filter(|e| ids.is_empty() || ids.contains(&e.id))
-                            .map(|e| (e.id, properties(e)))
-                            .collect();
-                        Some((found,).to_variant())
-                    }
-                    "GetProperty" => {
-                        Some((glib::Variant::from_variant(&"".to_variant()),).to_variant())
-                    }
-                    "Event" => {
-                        let (id, kind) = (args.child_value(0).get::<i32>(), args.child_value(1));
-                        if kind.str() == Some("clicked")
-                            && let Some(item) = id.and_then(|id| chosen(&menu.items, id)).cloned()
-                        {
-                            // After the reply: choosing may change the menu.
-                            let choose = choose.clone();
-                            glib::idle_add_local_once(move || choose(item));
-                        }
-                        None
-                    }
-                    "EventGroup" => Some((Vec::<i32>::new(),).to_variant()),
-                    "AboutToShow" => Some((false,).to_variant()),
-                    _ => Some((Vec::<i32>::new(), Vec::<i32>::new()).to_variant()),
-                };
-                drop(menu);
+                let (reply, item) = menu_reply(&served.borrow(), method, &args);
                 invocation.return_value(reply.as_ref());
+                if let Some(item) = item {
+                    // After the reply: choosing may change the menu.
+                    let choose = choose.clone();
+                    glib::idle_add_local_once(move || choose(item));
+                }
             })
             .build();
         registrations.push(registered.inspect_err(|e| log("the tray menu", e)).ok()?);
@@ -230,12 +190,67 @@ fn register(bus: &gio::DBusConnection, name: &str) {
     );
 }
 
+/// The tray icon's property `name`, of the type `ITEM` declares: the app's `title` and
+/// `pixmap`.
+fn item_property(name: &str, title: &str, pixmap: &Pixmap) -> glib::Variant {
+    match name {
+        "Category" => "ApplicationStatus".to_variant(),
+        "Id" | "Title" => title.to_variant(),
+        "Status" => "Active".to_variant(),
+        "IconName" => "".to_variant(),
+        "IconPixmap" => vec![pixmap.clone()].to_variant(),
+        "ToolTip" => ("", Vec::<Pixmap>::new(), title, "").to_variant(),
+        "ItemIsMenu" => false.to_variant(),
+        "Menu" => glib::variant::ObjectPath::try_from(MENU_PATH.to_owned())
+            .expect("a valid path")
+            .to_variant(),
+        _ => ().to_variant(),
+    }
+}
+
+/// The reply to dbusmenu's `method` called with `args`, of the type `MENU` declares (GDBus
+/// refuses any other), and the item a click on one chose. A variant inside a tuple or an array
+/// is boxed by `to_variant`, so a built `glib::Variant` goes in once, unboxed.
+fn menu_reply(
+    menu: &Menu,
+    method: &str,
+    args: &glib::Variant,
+) -> (Option<glib::Variant>, Option<MenuItem>) {
+    let reply = match method {
+        "GetLayout" => {
+            glib::Variant::tuple_from_iter([menu.revision.to_variant(), layout(&menu.entries)])
+        }
+        "GetGroupProperties" => {
+            let ids: Vec<i32> = args.child_value(0).get().unwrap_or_default();
+            let found: Vec<(i32, HashMap<String, glib::Variant>)> = menu
+                .entries
+                .iter()
+                .filter(|e| ids.is_empty() || ids.contains(&e.id))
+                .map(|e| (e.id, properties(e)))
+                .collect();
+            (found,).to_variant()
+        }
+        "GetProperty" => ("".to_variant(),).to_variant(),
+        "Event" => {
+            let (id, kind) = (args.child_value(0).get::<i32>(), args.child_value(1));
+            let item = (kind.str() == Some("clicked"))
+                .then(|| id.and_then(|id| chosen(&menu.items, id)).cloned())
+                .flatten();
+            return (None, item);
+        }
+        "EventGroup" => (Vec::<i32>::new(),).to_variant(),
+        "AboutToShow" => (false,).to_variant(),
+        // AboutToShowGroup, the one method left: GDBus calls only those `MENU` declares.
+        _ => (Vec::<i32>::new(), Vec::<i32>::new()).to_variant(),
+    };
+    (Some(reply), None)
+}
+
 /// The root (id 0) holding every entry, as `(ia{sv}av)`.
 fn layout(entries: &[MenuEntry]) -> glib::Variant {
     let children: Vec<glib::Variant> = entries
         .iter()
         .map(|e| (e.id, properties(e), Vec::<glib::Variant>::new()).to_variant())
-        .map(|child| child.to_variant())
         .collect();
     let mut root = HashMap::new();
     root.insert("children-display".to_owned(), "submenu".to_variant());
@@ -260,4 +275,124 @@ fn properties(e: &MenuEntry) -> HashMap<String, glib::Variant> {
 fn log(what: &str, e: &glib::Error) {
     // not localized: stderr
     eprintln!("notcho: {what}: {e}");
+}
+
+#[cfg(test)]
+mod tests {
+    //! The replies' types against `ITEM` and `MENU` (T-2206b: GLib refused GetLayout's `(uv)`).
+    //! They run where GTK is, on Linux.
+
+    use notcho_hostkit::app_mode::AppMode;
+    use notcho_hostkit::host_text::HostText;
+    use notcho_linux::tray::entries;
+
+    use super::*;
+
+    fn menu() -> Menu {
+        let items = vec![MenuItem::Separator, MenuItem::Quit];
+        let entries = entries(&items, &HostText::new(&["en".to_owned()]), &AppMode::Shared);
+        Menu {
+            items,
+            entries,
+            revision: 7,
+        }
+    }
+
+    fn reply(method: &str, args: &glib::Variant) -> glib::Variant {
+        let (reply, item) = menu_reply(&menu(), method, args);
+        assert_eq!(item, None);
+        reply.expect("a reply")
+    }
+
+    fn type_of(variant: &glib::Variant) -> &str {
+        variant.type_().as_str()
+    }
+
+    #[test]
+    fn get_layout_is_the_revision_and_the_root_each_child_boxed_once() {
+        let layout = reply(
+            "GetLayout",
+            &(0i32, -1i32, Vec::<String>::new()).to_variant(),
+        );
+        assert_eq!(type_of(&layout), "(u(ia{sv}av))");
+        assert_eq!(layout.child_value(0).get::<u32>(), Some(7));
+        let root = layout.child_value(1);
+        assert_eq!(root.child_value(0).get::<i32>(), Some(0));
+        let children = root.child_value(2);
+        assert_eq!(children.n_children(), 2);
+        let child = children.child_value(1).as_variant().expect("a boxed child");
+        assert_eq!(type_of(&child), "(ia{sv}av)");
+        assert_eq!(child.child_value(0).get::<i32>(), Some(2));
+    }
+
+    #[test]
+    fn get_group_properties_lists_the_ids_asked_or_all_for_none() {
+        let some = reply(
+            "GetGroupProperties",
+            &(vec![2i32], Vec::<String>::new()).to_variant(),
+        );
+        assert_eq!(type_of(&some), "(a(ia{sv}))");
+        assert_eq!(some.child_value(0).n_children(), 1);
+        let all = reply(
+            "GetGroupProperties",
+            &(Vec::<i32>::new(), Vec::<String>::new()).to_variant(),
+        );
+        assert_eq!(all.child_value(0).n_children(), 2);
+    }
+
+    #[test]
+    fn get_property_is_one_variant_holding_a_string() {
+        let property = reply("GetProperty", &(1i32, "label").to_variant());
+        assert_eq!(type_of(&property), "(v)");
+        let value = property.child_value(0).as_variant().expect("a boxed value");
+        assert_eq!(type_of(&value), "s");
+    }
+
+    #[test]
+    fn the_other_methods_reply_as_declared() {
+        let ids = vec![1i32].to_variant();
+        let events = vec![(1i32, "clicked", "".to_variant(), 0u32)];
+        assert_eq!(
+            type_of(&reply("EventGroup", &(events,).to_variant())),
+            "(ai)"
+        );
+        assert_eq!(type_of(&reply("AboutToShow", &(1i32,).to_variant())), "(b)");
+        assert_eq!(
+            type_of(&reply("AboutToShowGroup", &(ids,).to_variant())),
+            "(aiai)"
+        );
+    }
+
+    #[test]
+    fn a_click_chooses_its_item_and_has_no_reply() {
+        let click = |id: i32, kind: &str| {
+            menu_reply(
+                &menu(),
+                "Event",
+                &(id, kind, "".to_variant(), 0u32).to_variant(),
+            )
+        };
+        assert_eq!(click(2, "clicked"), (None, Some(MenuItem::Quit)));
+        assert_eq!(click(2, "hovered"), (None, None));
+        assert_eq!(click(9, "clicked"), (None, None));
+    }
+
+    #[test]
+    fn each_item_property_is_of_its_declared_type() {
+        let pixmap = (1, 1, vec![0, 0, 0, 0]);
+        for (name, declared) in [
+            ("Category", "s"),
+            ("Id", "s"),
+            ("Title", "s"),
+            ("Status", "s"),
+            ("IconName", "s"),
+            ("IconPixmap", "a(iiay)"),
+            ("ToolTip", "(sa(iiay)ss)"),
+            ("ItemIsMenu", "b"),
+            ("Menu", "o"),
+        ] {
+            let property = item_property(name, "notcho", &pixmap);
+            assert_eq!(type_of(&property), declared, "{name}");
+        }
+    }
 }
