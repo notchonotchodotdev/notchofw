@@ -8,7 +8,7 @@
 
 use std::collections::HashMap;
 use std::io::{self, ErrorKind, Read};
-use std::net::{TcpListener, TcpStream};
+use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -44,6 +44,10 @@ pub const FRAME_LIMIT: usize = MAX_REGISTER_BYTES + MAX_MESSAGE_BYTES;
 /// How long a guest waits before trying again: for a host that is starting, or after a connection
 /// that failed or dropped.
 pub const RETRY: Duration = Duration::from_millis(250);
+
+/// How long a guest waits for the host's port to accept: Windows answers a refused loopback port
+/// only after about 2 s of retries, which would stretch a guest's patience to some 16 s.
+pub const CONNECT_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// How many tries in a row a guest fails to reach the host `host.json` names (its port refuses, or
 /// it can't prove the token) before it tells its app, once a streak.
@@ -519,7 +523,8 @@ fn elect_until_hosting(folder: &HandoffFolder, me: &App, guest: &dyn Guest, shar
 
 /// Connects to the host `record` names, past a `hello` in which each side proves the token.
 fn connect(record: &HostRecord) -> io::Result<WebSocket<TcpStream>> {
-    let stream = TcpStream::connect(("127.0.0.1", record.port))?;
+    let host = SocketAddr::from(([127, 0, 0, 1], record.port));
+    let stream = TcpStream::connect_timeout(&host, CONNECT_TIMEOUT)?;
     stream.set_read_timeout(Some(HEAD_TIMEOUT))?;
     let url = format!("ws://127.0.0.1:{}{HANDOFF_PATH}", record.port);
     let config = WebSocketConfig::default()
