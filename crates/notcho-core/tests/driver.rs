@@ -1717,6 +1717,172 @@ fn a_refused_side_load_changes_nothing() {
     assert_eq!(rig.may_alert(DEV), Some(false));
 }
 
+// ---- A new copy in the plugin's place (NOT-493) -------------------------------------------------
+
+/// A hot reload, then a hot restart, of the side-loaded build: each runs a new copy.
+fn reloads() -> [fn(&mut Rig, &str) -> Vec<HostCall>; 2] {
+    [
+        |rig, build| {
+            let mut calls = rig.driver.reload(dev_code(build), &*rig.timers).unwrap();
+            calls.extend(rig.pump());
+            calls
+        },
+        |rig, build| {
+            let restarted = rig
+                .driver
+                .restart_dev(dev_code(build), BTreeMap::new(), &*rig.timers);
+            let mut calls = restarted.unwrap();
+            calls.extend(rig.pump());
+            calls
+        },
+    ]
+}
+
+impl Rig {
+    /// Moves the pointer off the open panel and lets it collapse and settle.
+    fn collapse(&mut self) -> Vec<HostCall> {
+        let mut calls = self.pointer(PointerKind::Exit);
+        calls.extend(self.advance(SETTLE));
+        calls.extend(self.advance(SETTLE));
+        calls
+    }
+}
+
+/// A rig with the side-loaded build active, owning the compact slots and with its page.
+fn dev_owner() -> Rig {
+    let mut rig = rig(&[], &[]);
+    rig.side_load("a");
+    rig.call(DEV, 1, HostApi::NotchSetActive, json!(true));
+    rig.render(DEV, 1, BOTH());
+    rig
+}
+
+#[test]
+fn a_reload_keeps_the_open_panel_on_the_plugin_s_page() {
+    for reload in reloads() {
+        let mut rig = dev_owner();
+        rig.expand();
+        let calls = reload(&mut rig, "b");
+        assert_eq!(states(&calls), [], "the panel stays as it was");
+        assert_eq!(rig.driver.stage().registry().pages(), [DEV]);
+        let calls = rig.render(DEV, 2, BOTH());
+        assert_eq!(renders(&calls), 1, "the new copy's page shows");
+        assert_eq!(states(&calls), [], "{calls:?}");
+        let frame = states(&rig.collapse())[0].clone();
+        assert_eq!(frame.state, NotchState::Collapsing, "it was still open");
+        assert_eq!(frame.visible.page.as_deref(), Some(DEV));
+    }
+}
+
+#[test]
+fn a_reload_keeps_the_compact_slots_with_the_plugin() {
+    for reload in reloads() {
+        let mut rig = dev_owner();
+        let calls = reload(&mut rig, "b");
+        assert_eq!(states(&calls), [], "the notch stays wide");
+        let registry = rig.driver.stage().registry();
+        assert_eq!(
+            registry.compact_owner(),
+            Some(DEV),
+            "without a new setActive"
+        );
+        assert_eq!(renders(&rig.render(DEV, 2, BOTH())), 1);
+    }
+}
+
+#[test]
+fn a_new_build_without_a_page_moves_the_open_panel_on() {
+    let mut rig = rig(&[(widget(B), true, &[])], &[]);
+    rig.render(B, 1, json!({ "expanded": null }));
+    rig.side_load("a");
+    rig.call(DEV, 2, HostApi::NotchSetActive, json!(true));
+    rig.render(DEV, 2, BOTH());
+    rig.expand();
+    rig.driver.reload(dev_code("b"), &*rig.timers).unwrap();
+    rig.pump();
+    let compact = json!({ "compactLeading": { "type": "Text", "props": { "value": "c" } } });
+    let calls = rig.render(DEV, 3, compact.clone());
+    let frame = states(&calls).pop().unwrap();
+    assert_eq!(frame.state, OPEN, "a user panel stays open");
+    assert_eq!(frame.visible.page.as_deref(), Some(B), "on the next page");
+    assert_eq!(frame.visible.pages, [B]);
+
+    // With no page left, it collapses.
+    let mut rig = dev_owner();
+    rig.expand();
+    rig.driver.reload(dev_code("b"), &*rig.timers).unwrap();
+    rig.pump();
+    let calls = rig.render(DEV, 2, compact);
+    assert_eq!(states(&calls).last().unwrap().state, NotchState::Collapsing);
+}
+
+#[test]
+fn a_new_build_that_fails_to_load_goes_as_any_crash_does() {
+    let mut rig = dev_owner();
+    rig.expand();
+    rig.driver.reload(dev_code("b"), &*rig.timers).unwrap();
+    rig.pump();
+    let calls = rig.from(DEV, 2, Outbound::Failed(JobError::OutOfMemory));
+    assert_eq!(states(&calls).last().unwrap().state, NotchState::Collapsing);
+    assert_eq!(rig.may_alert(DEV), None, "off the stage");
+}
+
+#[test]
+fn an_alert_the_old_copy_queued_goes_with_it_and_the_new_copy_may_ask_again() {
+    let mut rig = dev_owner();
+    rig.driver
+        .grant(DEV, vec![Permission::NotchAlert], &*rig.timers)
+        .unwrap();
+    rig.expand();
+    rig.call(DEV, 1, HostApi::NotchExpand, json!({}));
+    assert!(!replied(&rig, true) && !replied(&rig, false), "queued");
+    rig.driver.reload(dev_code("b"), &*rig.timers).unwrap();
+    rig.pump();
+    rig.render(DEV, 2, BOTH());
+    let calls = rig.collapse();
+    assert!(!alerted(&calls), "the old copy's alert went: {calls:?}");
+    let calls = rig.call(DEV, 2, HostApi::NotchExpand, json!({}));
+    assert!(alerted(&calls), "{calls:?}");
+}
+
+#[test]
+fn an_alert_panel_stays_open_through_a_reload_until_its_time_is_up() {
+    let mut rig = dev_owner();
+    rig.driver
+        .grant(DEV, vec![Permission::NotchAlert], &*rig.timers)
+        .unwrap();
+    assert!(alerted(&rig.call(
+        DEV,
+        1,
+        HostApi::NotchExpand,
+        json!({ "duration": 4000 })
+    )));
+    let calls = reloads()[0](&mut rig, "b");
+    assert_eq!(states(&calls), [], "still open");
+    let calls = rig.render(DEV, 2, BOTH());
+    assert_eq!(states(&calls), [], "its page came back with the new copy");
+    let calls = rig.advance(Duration::from_secs(4));
+    assert_eq!(states(&calls).last().unwrap().state, NotchState::Collapsing);
+}
+
+#[test]
+fn a_side_load_over_the_installed_copy_takes_its_place_and_an_unload_gives_it_back() {
+    let installed = manifest(DEV, "widget", "on-demand", &[]);
+    let mut rig = rig(&[(installed, true, &[])], &[]);
+    rig.call(DEV, 1, HostApi::NotchSetActive, json!(true));
+    rig.render(DEV, 1, BOTH());
+    rig.expand();
+    assert_eq!(states(&rig.side_load("a")), []);
+    assert_eq!(renders(&rig.render(DEV, 2, BOTH())), 1);
+    let mut calls = rig.driver.unload(DEV, &*rig.timers).unwrap();
+    calls.extend(rig.pump());
+    assert_eq!(states(&calls), [], "the installed copy takes the page back");
+    let mut calls = rig.render(DEV, 3, BOTH());
+    // An installed copy keeps its last frame's time: at most 60 a second.
+    calls.extend(rig.advance(Duration::from_millis(17)));
+    assert_eq!(renders(&calls), 1);
+}
+
 #[test]
 fn a_driver_rebuilt_after_a_core_crash_carries_on_the_frame_sequence() {
     let frames = Sequence::default();

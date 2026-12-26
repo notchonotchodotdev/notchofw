@@ -9,7 +9,7 @@ mod tab_log;
 
 pub use tab_log::TabLogger;
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::io::{self, BufRead, Write};
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -27,7 +27,7 @@ use notcho_core::log::{Level, Logger, Record};
 use notcho_core::manager::{HostContext, Manager, SideLoadError};
 use notcho_core::network::HttpClient;
 use notcho_core::permissions::Permissions;
-use notcho_core::presentation::Sequence;
+use notcho_core::presentation::{Copies, Sequence, left_and_joined};
 use notcho_core::registry::Registry;
 use notcho_core::sandbox::ScriptEngine;
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
@@ -297,7 +297,7 @@ struct Build {
     tab_logger: Arc<TabLogger>,
     link: Arc<notcho_devserver::link::Link>,
     /// The plugins the tab was told are loaded; outlives a rebuild, so the tab hears they left.
-    announced: Arc<Mutex<BTreeSet<String>>>,
+    announced: Arc<Mutex<Copies>>,
     /// The latest code side-loaded for each id, loaded again after a crash.
     codes: Arc<Mutex<BTreeMap<String, Dev>>>,
     files: Arc<MemoryPluginFiles>,
@@ -389,7 +389,7 @@ struct DevLogic {
     link: Arc<notcho_devserver::link::Link>,
     /// Flushes a plugin's dropped log lines when it leaves the stage.
     tab_logger: Arc<TabLogger>,
-    announced: Arc<Mutex<BTreeSet<String>>>,
+    announced: Arc<Mutex<Copies>>,
     codes: Arc<Mutex<BTreeMap<String, Dev>>>,
     /// What a rebuilt logic loads again on its first input. The core hands it the displays it
     /// was told of first, so that input comes before any `dev.load`.
@@ -430,7 +430,7 @@ impl DevLogic {
     /// A permission toggle: grants the running plugin what it asks of what it declares, and tells
     /// the tab. A plugin that isn't running is left alone.
     fn toggled(&mut self, set: PermissionSet, timers: &dyn Scheduler) -> Vec<HostCall> {
-        if !lock(&self.announced).contains(&set.plugin) {
+        if !lock(&self.announced).contains_key(&set.plugin) {
             return Vec::new();
         }
         let manifest = self.driver.manager().manifest(&set.plugin);
@@ -494,7 +494,7 @@ impl DevLogic {
             return Vec::new();
         }
         self.driver.set_platform(platform);
-        let running = lock(&self.announced).clone();
+        let running: Vec<String> = lock(&self.announced).keys().cloned().collect();
         let codes = lock(&self.codes).clone();
         let mut calls = Vec::new();
         for Dev { code, assets, .. } in running.iter().filter_map(|id| codes.get(id).cloned()) {
@@ -507,7 +507,7 @@ impl DevLogic {
     /// Hot reload (or, with `restart`, hot restart) pressed in the simulator: each running plugin
     /// loads again with its latest code, keeping its state or not (ADR 0029).
     fn reloaded(&mut self, restart: bool, timers: &dyn Scheduler) -> Vec<HostCall> {
-        let running = lock(&self.announced).clone();
+        let running: Vec<String> = lock(&self.announced).keys().cloned().collect();
         let codes = lock(&self.codes).clone();
         let mut calls = Vec::new();
         for dev in running.iter().filter_map(|id| codes.get(id).cloned()) {
@@ -532,7 +532,7 @@ impl DevLogic {
 
     /// Tells the tab each running plugin's stored values that changed since it last saw them.
     fn tell_stores(&mut self) {
-        let running = lock(&self.announced).clone();
+        let running: Vec<String> = lock(&self.announced).keys().cloned().collect();
         self.told.retain(|plugin, _| running.contains(plugin));
         for plugin in running {
             let revision = self.driver.storage(&plugin).map(|s| s.revision());
@@ -546,21 +546,21 @@ impl DevLogic {
     /// which joined it, then passes on its host calls. Told before those calls are made, so the
     /// tab hears of a load before the plugin's first frame.
     fn pruned(&mut self, calls: Vec<HostCall>) -> Vec<HostCall> {
-        let stage = self.driver.stage().registry();
-        let on_stage: BTreeSet<String> = stage.by_priority().into_iter().map(Into::into).collect();
+        let on_stage = self.driver.stage().registry().copies();
         let mut announced = lock(&self.announced);
-        for plugin in announced.difference(&on_stage) {
+        let (left, joined) = left_and_joined(&announced, &on_stage);
+        for plugin in left {
             self.tab_logger.unloaded(plugin);
-            let plugin = plugin.clone();
+            let plugin = plugin.to_owned();
             self.link.plugin_unloaded(PluginUnloaded { plugin });
         }
-        // A reload stops the old copy, which leaves the stage, before the new one joins it.
-        for plugin in on_stage.difference(&announced) {
+        // A reload's new copy takes the old one's place: the old one left, then the new one joined.
+        for plugin in joined {
             let manifest = self.driver.manager().manifest(plugin);
             let version = manifest
                 .expect("a plugin on the stage has a manifest")
                 .version();
-            let (plugin, version) = (plugin.clone(), version.to_string());
+            let (plugin, version) = (plugin.to_owned(), version.to_string());
             self.link.plugin_loaded(PluginLoaded {
                 plugin: plugin.clone(),
                 version,

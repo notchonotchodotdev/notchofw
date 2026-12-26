@@ -3,7 +3,7 @@
 
 use std::time::Duration;
 
-use notcho_core::presentation::{Plugin, Registry, SetActive};
+use notcho_core::presentation::{Plugin, Registry, SetActive, left_and_joined};
 use notcho_protocol::manifest::{Category, Presentation};
 
 const SECOND: Duration = Duration::from_secs(1);
@@ -99,11 +99,54 @@ fn removing_one_plugin_leaves_the_others() {
 }
 
 #[test]
-fn reloading_a_plugin_resets_it_to_inactive() {
-    let mut registry = registry([on_demand("a")]);
+fn a_new_copy_in_a_plugin_s_place_keeps_its_active_state_and_page_until_its_first_frame() {
+    let mut registry = registry([on_demand("a"), on_demand("b")]);
     registry.set_active("a", true, ms(0));
+    registry.set_active("b", true, ms(1));
+    let new_copy = Plugin {
+        has_page: false,
+        ..on_demand("a")
+    };
+    registry.add(new_copy.clone());
+    assert_eq!(registry.active(), ["b", "a"], "still active, in its order");
+    assert_eq!(registry.pages(), ["b", "a"], "its page stays");
+    registry.rendered("a", false);
+    assert_eq!(registry.pages(), ["b"], "its first frame had no page");
+    registry.rendered("a", true);
+    registry.rendered("a", false);
+    assert_eq!(
+        registry.pages(),
+        ["b", "a"],
+        "later frames don't take it away"
+    );
+    // How often it changed carries over, so a reload can't beat the rate limit.
+    for i in 0..20 {
+        registry.set_active("a", i % 2 == 0, ms(2));
+    }
+    registry.add(new_copy);
+    assert!(matches!(
+        registry.set_active("a", true, ms(3)),
+        SetActive::Deferred { .. }
+    ));
+}
+
+#[test]
+fn a_new_copy_in_a_plugin_s_place_counts_as_leaving_and_joining_the_stage() {
+    let mut registry = registry([on_demand("a"), on_demand("b")]);
+    let before = registry.copies();
+    assert_eq!(
+        left_and_joined(&before, &registry.copies()),
+        (vec![], vec![])
+    );
     registry.add(on_demand("a"));
-    assert!(!registry.is_active("a"));
+    registry.remove("b");
+    registry.add(on_demand("c"));
+    let after = registry.copies();
+    assert_eq!(after.keys().collect::<Vec<_>>(), ["a", "c"]);
+    assert_eq!(
+        left_and_joined(&before, &after),
+        (vec!["a", "b"], vec!["a", "c"])
+    );
 }
 
 #[test]

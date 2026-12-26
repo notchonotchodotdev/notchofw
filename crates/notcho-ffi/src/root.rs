@@ -2,7 +2,6 @@
 //! over the real ports — files in the data directory, the QuickJS engine, the network clients,
 //! the system clock — and the host's ports.
 
-use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
@@ -19,7 +18,7 @@ use notcho_core::log::Logger;
 use notcho_core::manager::{HostContext, InstalledPlugin, Manager};
 use notcho_core::network::HttpClient;
 use notcho_core::permissions::Permissions;
-use notcho_core::presentation::Sequence;
+use notcho_core::presentation::{Copies, Sequence};
 use notcho_core::registry::Registry;
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::services::settings::SettingsService;
@@ -188,7 +187,7 @@ pub(crate) struct Observed {
     listed: u64,
     reports: Arc<DevReports>,
     /// The plugins on the stage the developer sessions were last told of.
-    announced: BTreeSet<String>,
+    announced: Copies,
 }
 
 impl Observed {
@@ -199,7 +198,7 @@ impl Observed {
             reported: None,
             listed: 0,
             reports,
-            announced: BTreeSet::new(),
+            announced: Copies::new(),
         };
         observed.report();
         observed

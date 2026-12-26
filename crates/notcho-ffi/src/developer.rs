@@ -2,13 +2,13 @@
 //! devserver crate's listener, driving this core, with the host told of each session, and each
 //! session told what the plugins it loaded do.
 
-use std::collections::BTreeSet;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use notcho_core::driver::Driver;
 use notcho_core::host::{HostCall, HostNotice, Severity};
 use notcho_core::log::{Logger, Record};
+use notcho_core::presentation::{Copies, left_and_joined};
 use notcho_core::sandbox::cut;
 use notcho_devserver::developer::{App, Dev, Listener, Report, Reporter};
 use notcho_protocol::wire::{PluginError, PluginLoaded, PluginLog, PluginUnloaded};
@@ -125,23 +125,23 @@ impl DevReports {
 /// (§16). `announced` is the stage as last told; nothing is computed while no connection started.
 pub(crate) fn tell_sessions(
     reports: &DevReports,
-    announced: &mut BTreeSet<String>,
+    announced: &mut Copies,
     driver: &Driver,
     calls: &[HostCall],
 ) {
     let Some(reporter) = reports.reporter() else {
         return;
     };
-    let stage = driver.stage().registry().by_priority();
-    let on_stage: BTreeSet<String> = stage.into_iter().map(Into::into).collect();
-    for plugin in announced.difference(&on_stage) {
-        let plugin = plugin.clone();
+    let on_stage = driver.stage().registry().copies();
+    let (left, joined) = left_and_joined(announced, &on_stage);
+    for plugin in left {
+        let plugin = plugin.to_owned();
         reporter.report(Report::Unloaded(PluginUnloaded { plugin }));
     }
-    for plugin in on_stage.difference(announced) {
+    for plugin in joined {
         let manifest = driver.manager().manifest(plugin);
         let version = manifest.expect("a plugin on the stage has a manifest");
-        let (plugin, version) = (plugin.clone(), version.version().to_string());
+        let (plugin, version) = (plugin.to_owned(), version.version().to_string());
         reporter.report(Report::Loaded(PluginLoaded { plugin, version }));
     }
     *announced = on_stage;

@@ -137,7 +137,7 @@ The keys work only in a terminal; `--no-keys` turns them off. The simulator has 
 notcho dev: reloaded com.example.focus in 182 ms
 ```
 
-A save whose build fails changes nothing: the last build keeps running and the error shows over the simulator. If the restored state makes the new code throw while it renders, the plugin starts afresh instead, with a warning in the console. A reload takes the plugin off the notch and back, so an open panel showing its page doesn't stay on it yet.
+A save whose build fails changes nothing: the last build keeps running and the error shows over the simulator. If the restored state makes the new code throw while it renders, the plugin starts afresh instead, with a warning in the console. The notch stays as it was through a reload or restart: an open panel stays open on the plugin's page, and the plugin keeps the compact slots if it had them.
 
 ## Build and run the macOS app
 

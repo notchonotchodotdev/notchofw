@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use notcho_protocol::bridge::{Platform, Preferences};
 use notcho_protocol::event::{HostEvent, Key, SystemEvent};
-use notcho_protocol::frame::{Animation, StateFrame, VisiblePlugins};
+use notcho_protocol::frame::{Animation, RenderFrame, StateFrame, VisiblePlugins};
 use notcho_protocol::geometry::{DisplayId, DisplayInfo};
 use notcho_protocol::manifest::{Manifest, Version};
 use notcho_protocol::permission::Permission;
@@ -256,10 +256,14 @@ impl Driver {
             match effect {
                 Effect::Port(call) => self.calls.push(call),
                 Effect::Loaded(plugin) => self.add(plugin),
-                Effect::Rendered(frame) => self.stage.rendered(frame, now, timers),
+                Effect::Rendered(frame) => self.rendered(frame, timers),
                 Effect::Notch { plugin, call } => {
                     let staged = self.stage.serve(&plugin, call, now, timers);
                     self.staged(staged, timers);
+                }
+                // Its new copy is starting: a hot reload, an update.
+                Effect::Stopped(plugin) if self.manager.lifecycle().is_running(&plugin) => {
+                    self.stage.replaced(&plugin);
                 }
                 Effect::Stopped(plugin)
                 | Effect::Suspended(plugin)
@@ -301,6 +305,24 @@ impl Driver {
         if self.uninstalling.remove(plugin) {
             self.stage.forget(plugin);
         }
+        self.left_page(plugin, next);
+    }
+
+    /// A frame reached the stage. A new copy's first frame without the `expanded` slot takes its
+    /// old copy's page away, which then goes as a stopped plugin's does.
+    fn rendered(&mut self, frame: RenderFrame, timers: &dyn Scheduler) {
+        let plugin = frame.plugin.clone();
+        let next = page_after(&self.stage.registry().pages(), &plugin);
+        self.stage.rendered(frame, self.clock.monotonic(), timers);
+        let pages = self.stage.registry().pages();
+        if self.page.as_deref() == Some(&plugin) && !pages.contains(&plugin.as_str()) {
+            self.machine(&Event::PluginGone(plugin.clone()), timers);
+            self.left_page(&plugin, next);
+        }
+    }
+
+    /// `plugin`'s page went: the panel shows `next` if it is still open.
+    fn left_page(&mut self, plugin: &str, next: Option<String>) {
         if self.page.as_deref() == Some(plugin) {
             self.page = next.filter(|_| self.primary().is_some_and(|n| is_open(n.state)));
             self.show();

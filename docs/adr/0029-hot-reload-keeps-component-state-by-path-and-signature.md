@@ -40,5 +40,5 @@ We will carry the components' hook state beside the keyed stores, in the same `s
 ## Consequences
 
 - `notcho dev` builds carry the Fast Refresh calls and banner; `notcho build` and `notcho pack` don't.
-- The notch's own state is the core's: a reload takes the plugin off the stage and back (§9), so an open panel showing its page doesn't stay on it. Keeping it needs the presentation manager to treat a dev reload as one plugin; that is out of this decision.
+- The notch's own state is the core's: a reload takes the plugin off the stage and back (§9), so an open panel showing its page doesn't stay on it. Keeping it needs the presentation manager to treat a dev reload as one plugin; that is out of this decision (NOT-493 did it: §9.5).
 - Spec §11.4, §14.2, §16 and §18 describe the format, the messages and the keys; docs/developing.md describes them for plugin authors.

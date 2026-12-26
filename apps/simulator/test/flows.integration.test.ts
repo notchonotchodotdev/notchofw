@@ -96,7 +96,7 @@ describe("the simulator's flows (spec §16)", () => {
     });
   });
 
-  it("a save hot-reloads a plugin keeping its state, and Hot restart starts it afresh (ADR 0029)", async () => {
+  it("a save hot-reloads a plugin keeping its state and its open page, and Hot restart starts it afresh (ADR 0029)", async () => {
     const counter = join(work, "counter");
     mkdirSync(join(counter, "src"), { recursive: true });
     const manifest = { schemaVersion: 1, id: "dev.notcho.flows.counter", name: "Counter", version: "1.0.0", category: "widget" };
@@ -133,10 +133,10 @@ export default definePlugin({ expanded: Counter });
       await notch.getByText("Add").click();
       await expect.poll(() => notch.getByText("Count 2").count()).toBe(1);
 
-      // A save rebuilds and reloads it: the new code, with the count it had.
+      // A save rebuilds and reloads it: the new code, with the count it had, on the panel that stayed open (NOT-493).
       writeFileSync(source, plugin("Total"));
-      await open();
       await expect.poll(() => notch.innerText(), { timeout: 30_000 }).toContain("Total 2");
+      expect(await state(notch)()).toBe("expanded");
 
       // Hot restart: the same code, started afresh.
       await page.locator('[name="hotRestart"]').click();

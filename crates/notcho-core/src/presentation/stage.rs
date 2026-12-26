@@ -258,15 +258,22 @@ impl Stage {
     /// as its sandbox is gone. How often it may render carries over to a restart.
     pub fn gone(&mut self, plugin: &str) -> Staged {
         self.registry.remove(plugin);
+        self.replaced(plugin);
+        Staged {
+            events: vec![Event::PluginGone(plugin.to_owned())],
+            ..Staged::default()
+        }
+    }
+
+    /// The plugin stopped and a new copy of it is already starting in its place (a hot reload or
+    /// restart, an update): what its sandbox held goes, as for [`Self::gone`], but it keeps its
+    /// place on the stage, so the notch goes on showing its page and compact slots.
+    pub fn replaced(&mut self, plugin: &str) {
         self.frames.discard(plugin);
         self.alerts.remove(plugin);
         self.expanding.remove(plugin);
         self.looks.remove(plugin);
         self.decisions.remove(plugin);
-        Staged {
-            events: vec![Event::PluginGone(plugin.to_owned())],
-            ..Staged::default()
-        }
     }
 
     /// For each plugin on the stage, by priority: whether it owns the compact slots, and its

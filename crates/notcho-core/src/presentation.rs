@@ -19,6 +19,20 @@ pub use frames::{FRAME_INTERVAL, Frames, Sequence};
 pub use stage::{Stage, Staged};
 pub use visibility::{Lifecycle, Visible, lifecycle};
 
+/// The plugins on the stage, each with its copy's number ([`Registry::copies`]).
+pub type Copies = BTreeMap<String, u64>;
+
+/// The plugins whose copy left the stage between `before` and `after`, and those whose copy
+/// joined it, in id order: a reload's plugin is in both.
+#[must_use]
+pub fn left_and_joined<'a>(before: &'a Copies, after: &'a Copies) -> (Vec<&'a str>, Vec<&'a str>) {
+    let gone = |from: &'a Copies, to: &Copies| {
+        let gone = from.iter().filter(|(id, copy)| to.get(*id) != Some(*copy));
+        gone.map(|(id, _)| id.as_str()).collect()
+    };
+    (gone(before, after), gone(after, before))
+}
+
 /// A loaded, enabled plugin as the presentation manager sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plugin {
@@ -80,6 +94,8 @@ pub struct Registry {
     activations: u64,
     /// The user's priority order from Settings, highest first.
     user_order: Vec<String>,
+    /// Counts loads, so each copy of a plugin on the stage has its own number.
+    loads: u64,
 }
 
 #[derive(Debug)]
@@ -95,6 +111,8 @@ struct Entry {
     activated: u64,
     /// Whether it rendered a frame since it loaded, or was added with its page.
     rendered: bool,
+    /// The [`Registry::loads`] stamp of the copy that loaded last.
+    copy: u64,
 }
 
 impl Entry {
@@ -117,9 +135,19 @@ impl Entry {
 }
 
 impl Registry {
-    /// Loads `plugin`, replacing (and resetting) one with the same id. A persistent plugin is
-    /// activated now.
+    /// Loads `plugin`. A new copy in the place of one with the same id (a hot reload, an update)
+    /// keeps its active state, rate limit and page until its first frame says whether it has one.
+    /// A persistent plugin is activated now.
     pub fn add(&mut self, plugin: Plugin) {
+        self.loads += 1;
+        if let Some(entry) = self.plugins.get_mut(&plugin.id) {
+            entry.copy = self.loads;
+            let has_page = entry.plugin.has_page;
+            entry.plugin = Plugin { has_page, ..plugin };
+            entry.pending = None;
+            entry.rendered = false;
+            return;
+        }
         let mut entry = Entry {
             rendered: plugin.has_page,
             plugin,
@@ -127,6 +155,7 @@ impl Registry {
             pending: None,
             changes: VecDeque::new(),
             activated: 0,
+            copy: self.loads,
         };
         if entry.is_active() {
             self.activations += 1;
@@ -135,11 +164,12 @@ impl Registry {
         self.plugins.insert(entry.plugin.id.clone(), entry);
     }
 
-    /// A loaded plugin rendered a frame; one with its `expanded` slot gives it a page.
+    /// A loaded plugin rendered a frame; one with its `expanded` slot gives it a page. Its first
+    /// frame decides whether it has one, so a new copy without a page loses its old copy's.
     pub fn rendered(&mut self, id: &str, page: bool) {
         if let Some(entry) = self.plugins.get_mut(id) {
+            entry.plugin.has_page = page || (entry.rendered && entry.plugin.has_page);
             entry.rendered = true;
-            entry.plugin.has_page |= page;
         }
     }
 
@@ -197,6 +227,17 @@ impl Registry {
             entry.activated = *activations;
         }
         SetActive::Applied
+    }
+
+    /// Each loaded plugin with its copy's number: a new copy in a plugin's place gets a new one,
+    /// so whoever tells developers which plugins are on the stage can tell a reload (§13.4, §16).
+    #[must_use]
+    pub fn copies(&self) -> Copies {
+        let copies = self
+            .plugins
+            .iter()
+            .map(|(id, entry)| (id.clone(), entry.copy));
+        copies.collect()
     }
 
     /// The loaded plugin with this id.
