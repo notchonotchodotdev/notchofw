@@ -27,11 +27,27 @@ impl OsKeychain {
     }
 }
 
+/// Whether an unreachable keychain means there is none: true where it is the Secret Service (Linux and other Unixes).
+const NO_SECRET_SERVICE_IS_NO_KEY: bool = cfg!(all(unix, not(target_os = "macos")));
+
 impl Keychain for OsKeychain {
     fn load(&self) -> Result<Option<String>, String> {
-        match Self::entry()?.get_password() {
+        let entry = match Self::entry() {
+            Ok(entry) => entry,
+            Err(_) if NO_SECRET_SERVICE_IS_NO_KEY => return Ok(None),
+            Err(e) => return Err(e),
+        };
+        match entry.get_password() {
             Ok(secret) => Ok(Some(secret)),
             Err(Error::NoEntry) => Ok(None),
+            // A Linux machine without a Secret Service (CI, a server, a container) has no keychain, so no key: pack
+            // stays unsigned and `--sign` says there is no key. A Mac's or Windows' keychain failing stays an error,
+            // so a locked keychain never silently packs unsigned.
+            Err(Error::NoStorageAccess(_) | Error::PlatformFailure(_))
+                if NO_SECRET_SERVICE_IS_NO_KEY =>
+            {
+                Ok(None)
+            }
             Err(e) => Err(e.to_string()),
         }
     }

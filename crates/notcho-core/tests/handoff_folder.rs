@@ -95,5 +95,16 @@ fn a_folder_that_cant_be_made_is_an_error() {
     std::fs::write(&file, "").unwrap();
     let folder = HandoffFolder::new(file.join("handoff"));
     assert!(folder.try_lock().is_err());
-    assert!(folder.read_record().is_err());
+}
+
+#[test]
+fn a_record_that_cant_be_read_is_an_error() {
+    // A folder where host.json should be: a read error on every OS (a path under a file is only "not found" on Windows).
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("host.json")).unwrap();
+    assert!(
+        HandoffFolder::new(dir.path().to_path_buf())
+            .read_record()
+            .is_err()
+    );
 }

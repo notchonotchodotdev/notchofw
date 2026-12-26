@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { EXIT } from "../src/cli.ts";
 import { keysCommand } from "../src/keys.ts";
@@ -47,7 +47,7 @@ describe("notcho keys (ADR 0031)", () => {
   it("exports to a file named relative to the working directory, a path with spaces", async () => {
     const fake = world();
     expect(await run(fake, ["export", "backup key.json"])).toBe(EXIT.ok);
-    expect(fake.execs).toEqual([{ command: NOTCHO, args: ["keys", "export", join(cwd, "backup key.json")], cwd }]);
+    expect(fake.execs).toEqual([{ command: NOTCHO, args: ["keys", "export", resolve(cwd, "backup key.json")], cwd }]);
   });
 
   it("fails when the native notcho does", async () => {
