@@ -12,16 +12,18 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
+use notcho_core::handoff::HandoffFolder;
 use notcho_core::installer::{DirPluginFiles, PluginFiles};
 use notcho_core::kv::{FileKvStore, KvStore};
 use notcho_core::package::Package;
-use notcho_devserver::handoff::{Side, proof};
+use notcho_devserver::handoff::{Host, Server, Side, proof};
 use notcho_ffi::{
     Clipboard, Core, CoreConfig, CoreError, DeveloperEvents, DeveloperListener, Handoff,
     HandoffApp, HandoffEvents, LogLevel, LogPort, Notice, Notifier, PermissionPrompt,
     PermissionPrompter, PluginsObserver, Presenter, SettingsObserver, Severity, UrlOpener,
     versions,
 };
+use notcho_protocol::handoff::{Grants, HostRecord, Join, Register};
 use serde_json::{Value as Json, json};
 use tempfile::TempDir;
 use zip::ZipWriter;
@@ -2435,4 +2437,79 @@ fn a_host_whose_record_cannot_be_written_hosts_its_own_plugins_and_says_why() {
         "{notice}"
     );
     host.wait_for("it hosts all the same", |c| c == "hosting true");
+}
+
+/// A host that only says which apps registered.
+struct Registers(Mutex<Sender<String>>);
+
+impl Host for Registers {
+    fn register(&self, _: u64, register: Register) {
+        _ = self.0.lock().unwrap().send(register.app.name);
+    }
+    fn unregister(&self, _: u64, _: String) {}
+    fn grants(&self, _: u64, _: Grants) {}
+    fn join(&self, _: u64, _: Join) {}
+    fn disconnected(&self, _: u64) {}
+}
+
+#[test]
+fn an_app_that_reaches_no_host_draws_its_own_and_says_why_until_it_reaches_one() {
+    let dir = TempDir::new().unwrap();
+    // Another app holds the lock and never says where it is: a stuck election, or an app that
+    // isn't this notcho's.
+    let folder = HandoffFolder::in_home(dir.path());
+    let lock = folder.try_lock().unwrap().unwrap();
+    let (core, app, _handoff) = pomodoro(dir.path(), dir.path(), "1.0.0", "^1.0.0");
+    let told = app.wait_for("why", |c| c.starts_with("handoff notice "));
+    assert_eq!(
+        plain(&told),
+        "handoff notice notcho can't reach the app that shares the notch, so this app draws its own until it can; it keeps trying"
+    );
+    app.wait_for("it draws", |c| c == "hosting true");
+    app.wait_for("its own plugin runs", |c| c.contains("guest ran"));
+    // The host answers after all: the app is its guest again, its plugin handed over and its notch
+    // no longer drawn.
+    let (sender, registered) = mpsc::channel();
+    let token = "ab".repeat(32);
+    let server = Server::start(&token, Arc::new(Registers(Mutex::new(sender)))).unwrap();
+    let record = HostRecord {
+        port: server.port(),
+        token,
+        runtime: "1.0.0".into(),
+        abi: 1,
+        bundle_id: "dev.example.stuck".into(),
+        pid: 1,
+    };
+    folder.write_record(&lock, &record).unwrap();
+    let from = registered.recv_timeout(Duration::from_secs(10)).unwrap();
+    assert_eq!(from, "Pomodoro");
+    app.wait_for("it no longer draws", |c| c == "hosting false");
+    synced(&core, &app, 70);
+    let told = app.calls();
+    let notices = told.iter().filter(|c| c.starts_with("handoff notice "));
+    assert_eq!(notices.count(), 1, "told once: {told:?}");
+}
+
+#[test]
+fn an_app_prompts_to_update_once_per_launch_for_each_app_and_version() {
+    let dir = TempDir::new().unwrap();
+    let (host_core, host, _host_handoff) = host_app(dir.path(), dir.path(), true);
+    let prompts = || {
+        host.calls()
+            .iter()
+            .filter(|c| c.starts_with("handoff outdated "))
+            .count()
+    };
+    // The same guest registers twice (it reconnects, or starts again): prompted once.
+    for _ in 0..2 {
+        let (_core, guest, handoff) = pomodoro(dir.path(), dir.path(), "1.1.0", "^1.1.0");
+        guest.wait_for("why", |c| c.starts_with("handoff notice "));
+        drop(handoff);
+    }
+    synced(&host_core, &host, 71);
+    assert_eq!(prompts(), 1);
+    // A newer version of it prompts again.
+    let (_core, guest, _handoff) = pomodoro(dir.path(), dir.path(), "1.2.0", "^1.2.0");
+    guest.wait_for("why", |c| c.starts_with("handoff notice "));
+    host.wait_for("the new prompt", |_| prompts() == 2);
 }

@@ -5,6 +5,7 @@
 //! host, keeping the storage the host writes back, or, as notcho.app, joins. The host tells the app
 //! whether it hosts, the notices a guest shows as its own, and when the app is the one to update.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -106,6 +107,7 @@ impl Handoff {
             server: Mutex::new(None),
             guests: Mutex::new(Guests::default()),
             registered: Mutex::new(false),
+            prompted: Mutex::new(HashSet::new()),
             stopping: AtomicBool::new(false),
         });
         if development {
@@ -164,6 +166,8 @@ struct Shared {
     guests: Mutex<Guests>,
     /// Whether the own plugin was registered with the current client.
     registered: Mutex<bool>,
+    /// The update prompts shown since the app launched.
+    prompted: Mutex<HashSet<String>>,
     /// Stopped for good: the app quits.
     stopping: AtomicBool,
 }
@@ -333,13 +337,34 @@ impl Shared {
         *lock(&self.role) = Role::Stopped;
     }
 
-    /// This app is the older one: it shows why and prompts its user to update.
+    /// This app is the older one: it shows why and prompts its user to update, once per launch
+    /// for each prompt (NOT-512). A guest registers again on every connection; the prompt names
+    /// the other app and the versions at odds, so a new version prompts again.
     fn outdated(&self, message: &Message) {
-        self.events.outdated(Notice {
-            severity: Severity::Warning,
-            plugin: None,
-            message: l10n::render(message),
-        });
+        let message = l10n::render(message);
+        if lock(&self.prompted).insert(message.clone()) {
+            self.events.outdated(Notice {
+                severity: Severity::Warning,
+                plugin: None,
+                message,
+            });
+        }
+    }
+
+    /// The client reaches no host (NOT-512): the app draws alone, its own plugins with it, and
+    /// says why; reaching one again, it holds them and stops drawing, as a guest does.
+    fn reachable(&self, reachable: bool) {
+        if !reachable {
+            let message = l10n::render(&Message::new("handoff-unreachable"));
+            let severity = Severity::Warning;
+            self.events.notice(Notice {
+                severity,
+                plugin: None,
+                message,
+            });
+        }
+        _ = self.core.hold(reachable);
+        self.events.hosting(!reachable);
     }
 
     /// Tells the guest on `connection`, the app called `guest`, what `admit` or `join` decided:
@@ -391,6 +416,10 @@ impl Guest for GuestSide {
 
     fn alone(&self, error: std::io::Error) {
         self.0.alone(&error);
+    }
+
+    fn reachable(&self, reachable: bool) {
+        self.0.reachable(reachable);
     }
 
     fn storage(&self, write: StorageWrite) {

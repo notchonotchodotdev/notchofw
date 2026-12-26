@@ -10,7 +10,7 @@ use std::time::Duration;
 
 use notcho_core::handoff::{App, HandoffFolder, HostLock};
 use notcho_devserver::handoff::{
-    Client, FRAME_LIMIT, Guest, Host, PATIENCE, Server, Side, ToGuest, new_token, proof,
+    Client, FRAME_LIMIT, Guest, Host, PATIENCE, RETRY, Server, Side, ToGuest, new_token, proof,
 };
 use notcho_protocol::handoff::{
     Grants, GuestApp, HostRecord, Join, MAX_REGISTER_BYTES, Register, Runtime, StorageWrite,
@@ -87,6 +87,9 @@ impl Guest for Calls {
     }
     fn alone(&self, error: std::io::Error) {
         self.record(format!("alone {}", error.kind()));
+    }
+    fn reachable(&self, reachable: bool) {
+        self.record(format!("reachable {reachable}"));
     }
 }
 
@@ -642,6 +645,9 @@ fn a_newer_major_host_tells_the_guest_to_update_once_and_a_stopped_client_never_
         next(&calls),
         "outdated notcho 0.9.0 can't share the notch with notcho 1.0.0"
     );
+    // A host it doesn't connect to, but one that draws: past its patience it isn't told it
+    // reaches no host.
+    std::thread::sleep(RETRY * PATIENCE);
     none(&calls);
     none(&host_calls);
     client.stop();
@@ -765,8 +771,6 @@ fn a_guest_never_sends_the_token_and_refuses_a_host_that_cannot_prove_it() {
     }
 }
 
-const UNREACHABLE: &str = "notice notcho can't reach the app that shares the notch, so this app's plugin isn't shown; it keeps trying";
-
 #[test]
 fn a_guest_that_keeps_failing_to_reach_its_host_says_so_once_a_streak() {
     let (_dir, folder) = folder();
@@ -783,15 +787,37 @@ fn a_guest_that_keeps_failing_to_reach_its_host_says_so_once_a_streak() {
     for _ in 0..PATIENCE {
         heard.recv_timeout(WAIT).unwrap();
     }
-    assert_eq!(next(&calls), UNREACHABLE);
+    assert_eq!(next(&calls), "reachable false");
     none(&calls);
-    // A host that proves it resets the streak: one that dies after it (its port refuses) and
-    // isn't replaced starts a new one, told again.
+    // A host that proves it ends the streak, and is told: one that dies after it (its port
+    // refuses) and isn't replaced starts a new one, told again.
     let (server, host_calls) = server();
     write_record(&folder, &lock, server.port(), TOKEN);
     assert!(next(&host_calls).starts_with("register"));
+    assert_eq!(next(&calls), "reachable true");
     drop(server);
-    assert_eq!(next(&calls), UNREACHABLE);
+    assert_eq!(next(&calls), "reachable false");
+    none(&calls);
+    client.stop();
+}
+
+#[test]
+fn a_guest_whose_lock_holder_never_writes_a_record_is_told_it_reaches_no_host() {
+    // Another app holds the lock (stuck, or not one that writes `host.json`).
+    let (_dir, folder) = folder();
+    let lock = folder.try_lock().unwrap().unwrap();
+    let (guest, calls) = recorder();
+    let client = Client::start(folder.clone(), app("1.0.0"), guest);
+    client.register("dev.example.p", register("Pomodoro"));
+    // Not at once: a host that is starting writes its record within moments.
+    none(&calls);
+    assert_eq!(next(&calls), "reachable false");
+    none(&calls);
+    // The record comes after all: the guest reaches the host, and is told so once.
+    let (server, host_calls) = server();
+    write_record(&folder, &lock, server.port(), TOKEN);
+    assert!(next(&host_calls).starts_with("register"));
+    assert_eq!(next(&calls), "reachable true");
     none(&calls);
     client.stop();
 }

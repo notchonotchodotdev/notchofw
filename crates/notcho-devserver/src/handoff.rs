@@ -396,6 +396,11 @@ pub trait Guest: Send + Sync {
     /// The shared folder failed with `error`: the app hosts alone, without the lock, and says why.
     /// The client has stopped.
     fn alone(&self, error: io::Error);
+    /// Whether the client reaches a host (NOT-512): `false` once `PATIENCE` tries in a row reach
+    /// none (another app holds the lock but no `host.json` names it, its port refuses, or it can't
+    /// prove the token), and `true` when that streak ends with a host that proves it. The client
+    /// keeps electing either way.
+    fn reachable(&self, reachable: bool);
 }
 
 /// What the client registers, and a message for the connection it is on.
@@ -491,9 +496,34 @@ impl Drop for Client {
     }
 }
 
+/// Tries in a row that reached no host, and whether the app was told.
+#[derive(Default)]
+struct Streak {
+    failed: u32,
+    told: bool,
+}
+
+impl Streak {
+    /// One more: the app is told once the streak is `PATIENCE` long.
+    fn missed(&mut self, guest: &dyn Guest) {
+        self.failed += 1;
+        if self.failed == PATIENCE {
+            self.told = true;
+            guest.reachable(false);
+        }
+    }
+
+    /// A host proved the token: the streak ends, told to an app that was told it began.
+    fn reached(&mut self, guest: &dyn Guest) {
+        if std::mem::take(self).told {
+            guest.reachable(true);
+        }
+    }
+}
+
 fn elect_until_hosting(folder: &HandoffFolder, me: &App, guest: &dyn Guest, shared: &GuestShared) {
     let mut told = None;
-    let mut failed = 0;
+    let mut streak = Streak::default();
     loop {
         // A folder that fails (no access, a file in its place) won't heal while the app runs, and
         // to elect again after hosting alone could make a second host: it stops trying.
@@ -519,19 +549,10 @@ fn elect_until_hosting(folder: &HandoffFolder, me: &App, guest: &dyn Guest, shar
                 told = None;
                 match connect(&record) {
                     Ok(mut socket) => {
-                        failed = 0;
+                        streak.reached(guest);
                         _ = serve_guest(&mut socket, guest, shared);
                     }
-                    Err(_) => {
-                        failed += 1;
-                        if failed == PATIENCE {
-                            guest.notice(HostNotice {
-                                severity: Severity::Warning,
-                                plugin: None,
-                                message: l10n::render(&l10n::Message::new("handoff-unreachable")),
-                            });
-                        }
-                    }
+                    Err(_) => streak.missed(guest),
                 }
             }
             Step::Outdated(message) => {
@@ -546,7 +567,9 @@ fn elect_until_hosting(folder: &HandoffFolder, me: &App, guest: &dyn Guest, shar
                     });
                 }
             }
-            Step::Wait => {}
+            // Another app holds the lock but no record names it: a host still starting, or one
+            // that never says where it is.
+            Step::Wait => streak.missed(guest),
         }
         thread::sleep(RETRY);
     }
