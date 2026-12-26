@@ -1,4 +1,4 @@
-import { resolve } from "node:path";
+import { dirname, resolve } from "node:path";
 import { isObject, parseJson } from "./json.ts";
 import type { Context } from "./suites.ts";
 
@@ -98,6 +98,8 @@ const OUTCOMES = `${MUTANTS_DIR}/mutants.out/outcomes.json`;
 /** cargo-mutants on the workspace, with `extra` arguments, into a fresh folder. */
 function runCargoMutants(ctx: Context, extra: readonly string[]): Tally | { error: string } {
   ctx.ports.remove(`${ctx.root}/${MUTANTS_DIR}`);
+  // cargo-mutants makes its output folder but not the parent, which a fresh checkout (a CI shard) lacks.
+  ctx.ports.mkdir(`${ctx.root}/${dirname(MUTANTS_DIR)}`);
   const { code } = ctx.ports.exec("cargo", ["mutants", "--workspace", ...extra, "--output", MUTANTS_DIR], { cwd: ctx.root });
   // 0: all caught, 2: some missed, 3: some timed out. Anything else (4: the unmutated tests fail) is an error.
   if (code !== 0 && code !== 2 && code !== 3) return { error: `cargo-mutants failed (exit ${code})` };
