@@ -890,3 +890,25 @@ fn contain_fits_the_pixels_inside_and_cover_fills_the_box_both_centred() {
     assert_eq!(fitted(image, (0.0, 10.0), ImageFit::Cover), image);
     assert_eq!(fitted(image, (10.0, 0.0), ImageFit::Cover), image);
 }
+
+#[test]
+fn a_list_clips_rows_taller_than_it_and_leaves_rows_that_fit_alone() {
+    let row = r#"{"type":"Text","props":{"value":"Row"}}"#;
+    let list = |height: u32| {
+        format!(r#"{{"type":"List","props":{{"height":{height}}},"children":[{row},{row},{row}]}}"#)
+    };
+    let tall = ops(&list(20));
+    assert_eq!(
+        tall[0],
+        Op::Begin(Layer {
+            opacity: 1.0,
+            clip: Some((r(0.0, 0.0, 200.0, 20.0), 0.0)),
+            shimmer: None
+        })
+    );
+    assert_eq!(tall.last(), Some(&Op::End));
+    assert!(
+        !ops(&list(90)).iter().any(|op| matches!(op, Op::Begin(_))),
+        "its rows fit"
+    );
+}

@@ -8,7 +8,8 @@ use common::{arranged, tree};
 use notcho_hostkit::arrange::Arranged;
 use notcho_hostkit::geometry::{Point, Rect};
 use notcho_hostkit::interact::{
-    Controls, HOVERED, InputAction, PRESSED, Path, Request, control_at, located, slider_value,
+    Controls, FOCUS_RING, HOVERED, Highlight, InputAction, PRESSED, Path, Request, control_at,
+    located, slider_value,
 };
 use notcho_hostkit::look::NotchColor;
 use notcho_hostkit::render::{Identity, RenderNode};
@@ -794,4 +795,59 @@ fn closing_the_slot_lets_a_focused_field_go() {
         s.controls.blur().is_empty(),
         "a click on a button takes no focus"
     );
+}
+
+#[test]
+fn a_highlight_dims_a_hovered_or_pressed_pressable_and_rings_the_focused_control() {
+    let s = Slot::new(BUTTONS);
+    let shown = |h: Highlight, path: &[Identity]| {
+        let mut node = s.shown(path);
+        h.apply(&mut node);
+        node
+    };
+    let row = [key("row")];
+    let hovered = Highlight {
+        hovered: true,
+        ..Highlight::default()
+    };
+    let pressed = Highlight {
+        pressed: true,
+        ..hovered
+    };
+    assert_eq!(
+        shown(Highlight::default(), &row),
+        s.shown(&row),
+        "none: as drawn"
+    );
+    assert_eq!(shown(hovered, &row).style.opacity, HOVERED);
+    assert_eq!(shown(pressed, &row).style.opacity, PRESSED);
+    assert_eq!(
+        shown(
+            Highlight {
+                pressed: true,
+                ..Highlight::default()
+            },
+            &row
+        )
+        .style
+        .opacity,
+        1.0,
+        "pressed, but the pointer left it"
+    );
+    let go = [key("row"), key("go")];
+    assert_eq!(
+        shown(pressed, &go).style.opacity,
+        1.0,
+        "only a pressable dims"
+    );
+    let focused = shown(
+        Highlight {
+            focused: true,
+            ..Highlight::default()
+        },
+        &go,
+    );
+    let ring = focused.style.border.unwrap();
+    assert_eq!(ring.width, FOCUS_RING);
+    assert_eq!(ring.color, NotchColor::Named("accent".into()));
 }

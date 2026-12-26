@@ -180,10 +180,10 @@ mod linux {
             placement,
             clip: area,
         }];
-        view.show(&slots, None, (width, height), &context);
+        view.show(&[], None, &slots, None, (width, height), &context);
         settle(&window);
         // Again, now that the controls are realized.
-        view.show(&slots, None, (width, height), &context);
+        view.show(&[], None, &slots, None, (width, height), &context);
         settle(&window);
         let paintable = gtk::WidgetPaintable::new(Some(&view.fixed));
         let snapshot = gtk::Snapshot::new();

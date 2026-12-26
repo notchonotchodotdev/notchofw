@@ -86,8 +86,36 @@ fn stepped(slider: &SliderProps, value: f64) -> f64 {
     snapped.clamp(slider.min, slider.max)
 }
 
-fn contains(r: Rect, p: Point) -> bool {
+/// Whether `p` is in `r`, its top and left edges in, its bottom and right out.
+pub(crate) fn contains(r: Rect, p: Point) -> bool {
     p.x >= r.x && p.x < r.max_x() && p.y >= r.y && p.y < r.max_y()
+}
+
+/// How a control looks for the pointer and the keyboard, whichever toolkit tracks them: the Windows
+/// host's `Controls`, or GTK's state flags on the Linux host's native widgets.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Highlight {
+    /// The pointer is on it.
+    pub hovered: bool,
+    /// A press began on it; it shows only while the pointer is still on it.
+    pub pressed: bool,
+    /// It has the keyboard focus.
+    pub focused: bool,
+}
+
+impl Highlight {
+    /// A hovered `Pressable` dims (more while pressed), and the focused control gets a ring.
+    pub fn apply(self, node: &mut RenderNode) {
+        if self.hovered && matches!(node.component, Component::Pressable(_)) {
+            node.style.opacity *= if self.pressed { PRESSED } else { HOVERED };
+        }
+        if self.focused {
+            node.style.border = Some(Border {
+                width: FOCUS_RING,
+                color: NotchColor::Named("accent".into()),
+            });
+        }
+    }
 }
 
 /// What the host does for the controls.
@@ -226,18 +254,15 @@ impl Controls {
             (Component::TextField(f), Some(Held::Field(input))) => {
                 f.value.clone_from(input.value())
             }
-            (Component::Pressable(_), _) if self.hovered.as_deref() == Some(path.as_slice()) => {
-                let pressed = self.pressed.as_deref() == Some(path.as_slice());
-                node.style.opacity *= if pressed { PRESSED } else { HOVERED };
-            }
             _ => {}
         }
-        if self.focused.as_deref() == Some(path.as_slice()) {
-            node.style.border = Some(Border {
-                width: FOCUS_RING,
-                color: NotchColor::Named("accent".into()),
-            });
+        let at = |p: &Option<Path>| p.as_deref() == Some(path.as_slice());
+        Highlight {
+            hovered: at(&self.hovered),
+            pressed: at(&self.pressed),
+            focused: at(&self.focused),
         }
+        .apply(node);
         for child in &mut node.children {
             path.push(child.id.clone());
             self.show(child, path);

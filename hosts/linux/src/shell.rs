@@ -1,8 +1,8 @@
 //! The GTK shell (ADR 0026): starts the core through notcho-ffi and shows one island window per
 //! monitor, a transparent strip across its top that takes the pointer only over the shape (its
 //! input region). It is a layer surface where the compositor has layer-shell; elsewhere GTK runs on
-//! X11 (Xwayland on GNOME) and the window is override-redirect, placed and raised by the host. A
-//! cairo drawing area draws each notch, stepped on the frame clock while it moves. The windows
+//! X11 (Xwayland on GNOME) and the window is override-redirect, placed and raised by the host. The
+//! renderer's picture draws each notch, stepped on the frame clock while it moves. The windows
 //! follow the monitors as they come, go and rescale. Raw toolkit calls only (spec §3.3):
 //! notcho-hostkit's `Panels` decides what each window draws, takes and sends, `FullScreenWatch`
 //! when a monitor shows a full-screen app (X11 only: Wayland shows a client no other windows, and
@@ -12,7 +12,7 @@
 //! `events`; the crate's library decides the hotkey's grabs and display, the appearance, the lock
 //! and sleep events, a panel's keys and the locale's words. The render frames fold into
 //! notcho-hostkit's `Trees`, and the library's renderer (`render`) draws the trees each notch shows
-//! over it, the plugins' images kept in an `ImageStore`.
+//! over it, the plugins' images kept in an `ImageStore`; `Alerts` says what to announce.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
@@ -32,6 +32,7 @@ use notcho_ffi::{
     Clipboard, Core, CoreConfig, LogLevel, LogPort, Notice, Notifier, PermissionPrompt,
     PermissionPrompter, PluginsObserver, Presenter, SettingsObserver, Severity, UrlOpener,
 };
+use notcho_hostkit::alerts::Alerts;
 use notcho_hostkit::arrange::Size;
 use notcho_hostkit::click_through::Pointer;
 use notcho_hostkit::displays::{FullScreenWatch, Monitor, STRIP_HEIGHT, Window, monitor_at};
@@ -40,11 +41,12 @@ use notcho_hostkit::images::{ImageStore, premultiplied_bgra};
 use notcho_hostkit::keyboard::{KeyAction, Keyboard};
 use notcho_hostkit::mouse::MouseAction;
 use notcho_hostkit::notices::NoticeText;
-use notcho_hostkit::panels::{Layer, Panels};
+use notcho_hostkit::page_dots::PageDots;
+use notcho_hostkit::panels::Panels;
 use notcho_hostkit::prompts::{PermissionPrompts, PromptAction, PromptRequest};
 use notcho_hostkit::render::right_to_left;
+use notcho_hostkit::scroll::WHEEL_STEP;
 use notcho_hostkit::settings::{HostSettings, Hotkey, SettingChange, SettingsApplier};
-use notcho_hostkit::shape::Segment;
 use notcho_hostkit::trees::Trees;
 use notcho_hostkit::urls::openable_url;
 use notcho_linux::appearance::{PortalAppearance, appearance, languages};
@@ -148,6 +150,7 @@ pub fn run() {
         system: bus(gio::BusType::System),
         subscriptions: Subscriptions::default(),
         trees: Trees::default(),
+        alerts: Alerts::default(),
         images: ImageStore::default(),
         shown: HashMap::new(),
         formatter: formatter(),
@@ -352,10 +355,9 @@ fn css(display: &gdk::Display) {
     );
 }
 
-/// One monitor's window and what it draws in: the notch in `area`, and over it the trees it shows.
+/// One monitor's window and what it draws in: the notch and the trees it shows.
 struct Island {
     window: gtk::Window,
-    area: gtk::DrawingArea,
     view: IslandView,
 }
 
@@ -450,13 +452,6 @@ fn island(gdk: &gdk::Monitor, monitor: &Monitor, x11: Option<Rc<X11>>, hides: bo
             with_app(|app| app.resigned(&id));
         }
     });
-    let area = gtk::DrawingArea::new();
-    let id = monitor.id().clone();
-    area.set_draw_func(move |_, cr, _, _| {
-        if let Some(layers) = with_app(|app| app.panels.layers(&id)) {
-            draw(cr, &layers);
-        }
-    });
     let events: render::Events = {
         let display = monitor.id().clone();
         Rc::new(move |event| {
@@ -468,13 +463,10 @@ fn island(gdk: &gdk::Monitor, monitor: &Monitor, x11: Option<Rc<X11>>, hides: bo
         })
     };
     let view = IslandView::new(events);
-    let overlay = gtk::Overlay::new();
-    overlay.set_child(Some(&area));
-    overlay.add_overlay(&view.fixed);
-    window.set_child(Some(&overlay));
+    window.set_child(Some(&view.fixed));
     pointer(&window, monitor.id());
     keys(&window, monitor.id());
-    let island = Island { window, area, view };
+    let island = Island { window, view };
     island.hide_in_full_screen(hides);
     island.window.present();
     island
@@ -513,6 +505,25 @@ fn pointer(window: &gtk::Window, display: &DisplayId) {
         with_app(|app| app.pointer(|p| p.pressed_on(at(x, y))));
     });
     window.add_controller(click);
+    // The wheel or touchpad scrolls the expanded slot's list under the pointer.
+    let scroll = gtk::EventControllerScroll::new(gtk::EventControllerScrollFlags::VERTICAL);
+    let id = display.clone();
+    scroll.connect_scroll(move |scroll, _, dy| {
+        let Some((x, y)) = scroll.current_event().and_then(|e| e.position()) else {
+            return glib::Propagation::Proceed;
+        };
+        let step = match scroll.unit() {
+            gdk::ScrollUnit::Wheel => WHEEL_STEP,
+            _ => 1.0,
+        };
+        let at = Point::new(x, y);
+        if with_app(|app| app.scroll(&id, at, dy * step)).unwrap_or(false) {
+            glib::Propagation::Stop
+        } else {
+            glib::Propagation::Proceed
+        }
+    });
+    window.add_controller(scroll);
 }
 
 /// The panel's keys: Tab and Shift-Tab move between the expanded slot's controls in tree order
@@ -560,35 +571,6 @@ fn keys(window: &gtk::Window, display: &DisplayId) {
     window.add_controller(keys);
 }
 
-/// Fills and strokes each layer's shape, back to front, in points: GTK scales to the output.
-// shortcut: no shadow under the expanded panel yet; the renderer (NOT-445) adds it.
-fn draw(cr: &cairo::Context, layers: &[Layer]) {
-    for layer in layers {
-        for segment in layer.look.shape.outline() {
-            match segment {
-                Segment::Move(p) => cr.move_to(p.x, p.y),
-                Segment::Line(p) => cr.line_to(p.x, p.y),
-                Segment::Cubic(a, b, c) => cr.curve_to(a.x, a.y, b.x, b.y, c.x, c.y),
-                Segment::Close => cr.close_path(),
-            }
-        }
-        let [r, g, b, a] = layer.look.background.components(layer.opacity);
-        cr.set_source_rgba(r, g, b, a);
-        let drawn = match &layer.look.border {
-            Some(border) => cr.fill_preserve().and_then(|()| {
-                let [r, g, b, a] = border.color.components(layer.opacity);
-                cr.set_source_rgba(r, g, b, a);
-                cr.set_line_width(border.width);
-                cr.stroke()
-            }),
-            None => cr.fill(),
-        };
-        if let Err(e) = drawn {
-            eprintln!("notcho: a notch wasn't drawn: {e}");
-        }
-    }
-}
-
 struct App {
     core: Arc<Core>,
     panels: Panels,
@@ -621,6 +603,8 @@ struct App {
     system: Option<gio::DBusConnection>,
     subscriptions: Subscriptions,
     trees: Trees,
+    /// What to announce of the alert showing.
+    alerts: Alerts,
     images: ImageStore<Image>,
     /// What each display's notch shows, and since when: its animations count from then.
     shown: HashMap<DisplayId, (VisiblePlugins, Instant)>,
@@ -645,6 +629,7 @@ impl App {
         };
         let actions = self.panels.apply_state(&frame);
         self.act(actions);
+        self.alerts.state(&frame);
         let keys = self.keyboard.state(&frame);
         self.keys(keys);
         if let Some(i) = self.monitors.iter().position(|m| *m.id() == frame.display) {
@@ -652,6 +637,22 @@ impl App {
         }
         self.animate();
         self.draw_all();
+        self.announce();
+    }
+
+    /// Tells the screen reader an alert's page the first time it reads anything (spec §19).
+    fn announce(&mut self) {
+        let Some(text) = self
+            .alerts
+            .announcement(&self.trees, &self.formatter, now())
+        else {
+            return;
+        };
+        if let Some(island) = self.islands.first() {
+            island
+                .window
+                .announce(&text, gtk::AccessibleAnnouncementPriority::High);
+        }
     }
 
     /// A render frame: its plugin's trees replace the last, and the images they show are now the
@@ -665,6 +666,7 @@ impl App {
                     }
                 }
                 self.draw_all();
+                self.announce();
             }
             Ok(None) => {}
             Err(e) => eprintln!("notcho: a render frame didn't parse: {e}"),
@@ -723,7 +725,9 @@ impl App {
                 now
             }
         };
-        let look = self.panels.layers(&id).last().map(|l| l.look.clone());
+        let layers = self.panels.layers(&id);
+        let look = layers.last().map(|l| l.look.clone());
+        let dots = PageDots::new(&visible);
         let reduce_motion = !gtk::Settings::default().is_none_or(|s| s.is_gtk_enable_animations());
         let context = Context {
             images: &self.images,
@@ -744,7 +748,9 @@ impl App {
             .map(|look| render::slot_trees(look, &content, self.right_to_left))
             .unwrap_or_default();
         let shape = look.as_ref().map(|look| look.shape.frame());
-        let drawn = island.view.show(&slots, shape, size, &context);
+        let drawn = island
+            .view
+            .show(&layers, dots.as_ref(), &slots, shape, size, &context);
         if let Some(tick) = self.ticks.remove(&id) {
             tick.remove();
         }
@@ -771,7 +777,26 @@ impl App {
                 let actions = self.keyboard.text_field(display, focused);
                 self.keys(actions);
             }
+            RenderEvent::Redraw => self.redraw(display),
         }
+    }
+
+    fn redraw(&mut self, display: &DisplayId) {
+        if let Some(i) = self.monitors.iter().position(|m| m.id() == display) {
+            self.draw_slots(i);
+        }
+    }
+
+    /// The wheel over `display`'s window: whether a list scrolled.
+    fn scroll(&mut self, display: &DisplayId, at: Point, dy: f64) -> bool {
+        let Some(i) = self.monitors.iter().position(|m| m.id() == display) else {
+            return false;
+        };
+        let scrolled = self.islands[i].view.scroll(at, dy);
+        if scrolled {
+            self.draw_slots(i);
+        }
+        scrolled
     }
 
     /// Tab in `display`'s panel: focus moves to the expanded slot's next control in tree order.
@@ -1046,7 +1071,7 @@ impl App {
         let Some(first) = self.islands.first().filter(|_| !self.ticking) else {
             return;
         };
-        first.area.add_tick_callback(|_, clock| {
+        first.view.fixed.add_tick_callback(|_, clock| {
             let time = clock.frame_time();
             with_app(|app| app.tick(time)).unwrap_or(glib::ControlFlow::Break)
         });
@@ -1057,10 +1082,7 @@ impl App {
     fn tick(&mut self, time: i64) -> glib::ControlFlow {
         let dt = self.last.map_or(0.0, |last| (time - last) as f64 / 1e6);
         let mut moving = self.panels.step(dt);
-        for island in &self.islands {
-            island.area.queue_draw();
-        }
-        // The trees follow the shape as it moves and grows, and their animations step.
+        // The notch and its trees follow the shape as it moves and grows, and their animations step.
         moving |= self.draw_all();
         self.last = Some(time);
         self.ticking = moving;

@@ -4,6 +4,7 @@
 //! pixels the OS reports monitors and the pointer in, which `displays` converts.
 
 pub mod accessibility;
+pub mod alerts;
 pub mod app_menu;
 pub mod arrange;
 pub mod click_through;
@@ -21,12 +22,14 @@ pub mod look;
 pub mod mouse;
 pub mod notices;
 pub mod packages;
+pub mod page_dots;
 pub mod paint;
 pub mod palette;
 pub mod panels;
 pub mod plugin_settings;
 pub mod prompts;
 pub mod render;
+pub mod scroll;
 pub mod settings;
 pub mod shape;
 pub mod sparkline;

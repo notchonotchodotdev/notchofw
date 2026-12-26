@@ -1,0 +1,193 @@
+//! A `List` scrolls its rows when they are taller than the space the panel gives it (spec §10.5),
+//! as SwiftUI's `ScrollView` does on the Mac: by the wheel or touchpad over it.
+
+mod common;
+
+use common::{Fake, Words, arranged, tree};
+use notcho_hostkit::arrange::Arranged;
+use notcho_hostkit::geometry::Point;
+use notcho_hostkit::paint::{Op, Painter};
+use notcho_hostkit::render::RenderNode;
+use notcho_hostkit::scroll::Scrolls;
+
+/// A list of `n` rows, 20 pt each, in the 300 × 100 box, and an inner list `inner` rows tall in
+/// its first row when given.
+fn list(n: usize) -> String {
+    let rows: Vec<String> = (0..n)
+        .map(|i| format!(r#"{{"type":"Text","key":"r{i}","props":{{"value":"Row"}}}}"#))
+        .collect();
+    format!(
+        r#"{{"type":"List","props":{{}},"children":[{}]}}"#,
+        rows.join(",")
+    )
+}
+
+struct Shown {
+    tree: RenderNode,
+    plain: Arranged,
+    scrolls: Scrolls,
+}
+
+impl Shown {
+    fn new(json: &str) -> Self {
+        let tree = tree(json);
+        let plain = arranged(&tree);
+        Self {
+            tree,
+            plain,
+            scrolls: Scrolls::default(),
+        }
+    }
+
+    /// Where the rows are now.
+    fn rows(&mut self) -> Vec<f64> {
+        let mut a = self.plain.clone();
+        self.scrolls.apply(&self.tree, &mut a);
+        a.children.iter().map(|c| c.frame.y).collect()
+    }
+
+    fn wheel(&mut self, at: Point, dy: f64) -> bool {
+        let mut a = self.plain.clone();
+        self.scrolls.apply(&self.tree, &mut a);
+        self.scrolls.wheel(&self.tree, &a, at, dy)
+    }
+}
+
+const ON: Point = Point::new(10.0, 50.0);
+
+#[test]
+fn rows_that_fit_dont_scroll() {
+    let mut s = Shown::new(&list(3));
+    assert!(!s.wheel(ON, 30.0));
+    assert_eq!(s.rows(), [0.0, 20.0, 40.0]);
+}
+
+#[test]
+fn the_wheel_over_a_list_moves_its_rows_held_within_what_overflows() {
+    let mut s = Shown::new(&list(8));
+    assert_eq!(s.plain.frame.height, 100.0, "the box holds 5 of 8 rows");
+    assert!(s.wheel(ON, 30.0));
+    assert_eq!(s.rows()[1..3], [-10.0, 10.0]);
+    assert!(s.wheel(ON, 100.0));
+    assert_eq!(s.rows()[3], 0.0, "stops at the last row");
+    assert!(!s.wheel(ON, 5.0), "already at the end");
+    assert!(s.wheel(ON, -500.0));
+    assert_eq!(s.rows()[0], 0.0, "stops at the first row");
+    assert!(!s.wheel(ON, -5.0));
+}
+
+#[test]
+fn the_wheel_elsewhere_scrolls_nothing() {
+    let mut s = Shown::new(&list(8));
+    assert!(!s.wheel(Point::new(10.0, 150.0), 30.0), "under the list");
+    assert!(!s.wheel(Point::new(310.0, 50.0), 30.0), "beside it");
+    assert!(!s.wheel(Point::new(-1.0, 50.0), 30.0), "before it");
+    assert!(!s.wheel(Point::new(10.0, -1.0), 30.0), "above it");
+}
+
+#[test]
+fn rows_scrolled_out_of_sight_take_no_room() {
+    let mut s = Shown::new(&list(8));
+    s.wheel(ON, 50.0);
+    let mut a = s.plain.clone();
+    s.scrolls.apply(&s.tree, &mut a);
+    assert_eq!(a.children[0].frame.height, 0.0, "row 0 is above the list");
+    assert_eq!(a.children[0].frame.y, 0.0);
+    assert_eq!(a.children[2].frame.y, -10.0, "row 2 shows in part");
+    assert_eq!(a.children[2].frame.height, 20.0);
+    assert_eq!(a.children[2].content.y, -10.0, "its content with it");
+}
+
+#[test]
+fn a_list_that_shrinks_or_goes_keeps_no_more_scroll_than_it_has() {
+    let mut s = Shown::new(&list(8));
+    s.wheel(ON, 60.0);
+    let mut shorter = Shown::new(&list(6));
+    shorter.scrolls = s.scrolls;
+    assert_eq!(shorter.rows()[2], 20.0, "6 rows overflow by 20");
+    let mut fits = Shown::new(&list(2));
+    fits.scrolls = shorter.scrolls;
+    assert_eq!(fits.rows(), [0.0, 20.0]);
+    let mut back = Shown::new(&list(8));
+    back.scrolls = fits.scrolls;
+    assert_eq!(
+        back.rows()[..2],
+        [0.0, 20.0],
+        "its scroll went with its overflow"
+    );
+}
+
+#[test]
+fn the_innermost_overflowing_list_scrolls() {
+    let inner = list(8).replace(r#""props":{}"#, r#""props":{"height":60}"#);
+    let mut s = Shown::new(&format!(
+        r#"{{"type":"List","props":{{}},"children":[{inner},{}]}}"#,
+        r#"{"type":"Text","props":{"value":"After"}}"#
+    ));
+    assert!(s.wheel(Point::new(10.0, 30.0), 40.0));
+    let mut a = s.plain.clone();
+    s.scrolls.apply(&s.tree, &mut a);
+    assert_eq!(
+        a.children[0].children[2].frame.y, 0.0,
+        "the inner list moved"
+    );
+    assert_eq!(a.children[1].frame.y, 60.0, "the outer one fits");
+}
+
+#[test]
+fn what_a_row_holds_moves_and_folds_away_with_it_and_the_list_clips_it() {
+    let row = r#"{"type":"Stack","props":{},"children":[{"type":"Text","props":{"value":"Row"}}]}"#;
+    let mut s = Shown::new(&format!(
+        r#"{{"type":"List","props":{{}},"children":[{}]}}"#,
+        [row; 8].join(",")
+    ));
+    s.wheel(ON, 30.0);
+    let mut a = s.plain.clone();
+    s.scrolls.apply(&s.tree, &mut a);
+    assert_eq!(a.children[0].children[0].frame.height, 0.0, "out of sight");
+    assert_eq!(
+        a.children[1].children[0].frame.y, -10.0,
+        "moved with its row"
+    );
+    let painting = Painter {
+        measure: &Fake,
+        formatter: &Words,
+        now: 0.0,
+        elapsed: 0.0,
+        reduce_motion: false,
+        right_to_left: false,
+    }
+    .paint(&s.tree, &a);
+    assert!(
+        matches!(&painting.ops[0], Op::Begin(layer) if layer.clip == Some((a.frame, 0.0))),
+        "a row reaches above it"
+    );
+}
+
+#[test]
+fn a_list_that_just_fits_leaves_the_wheel_to_the_list_around_it() {
+    let inner = list(3).replace(r#""props":{}"#, r#""props":{"height":60}"#);
+    let row = r#"{"type":"Text","props":{"value":"Row"}}"#;
+    let mut s = Shown::new(&format!(
+        r#"{{"type":"List","props":{{}},"children":[{inner},{}]}}"#,
+        [row; 4].join(",")
+    ));
+    assert!(
+        s.wheel(Point::new(10.0, 30.0), 20.0),
+        "the outer list scrolls"
+    );
+    assert_eq!(s.rows()[1], 40.0);
+}
+
+#[test]
+fn only_a_list_scrolls_or_folds_rows_away() {
+    let row = r#"{"type":"Text","props":{"value":"Row"}}"#;
+    let mut s = Shown::new(&format!(
+        r#"{{"type":"Stack","props":{{"height":40}},"children":[{}]}}"#,
+        [row; 8].join(",")
+    ));
+    assert!(!s.wheel(ON, 30.0), "a stack doesn't scroll");
+    let mut a = s.plain.clone();
+    s.scrolls.apply(&s.tree, &mut a);
+    assert_eq!(a, s.plain, "nor folds what overflows it");
+}

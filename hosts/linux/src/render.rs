@@ -20,11 +20,15 @@ use notcho_hostkit::date_text::TextFormatter;
 use notcho_hostkit::elements::{Role, elements};
 use notcho_hostkit::geometry::{Point, Rect};
 use notcho_hostkit::images::ImageStore;
+use notcho_hostkit::interact::Highlight;
 use notcho_hostkit::layout::Placement;
 use notcho_hostkit::look::NotchLook;
+use notcho_hostkit::page_dots::PageDots;
 use notcho_hostkit::paint::{Op, Painter, Rgba, fitted};
 use notcho_hostkit::palette;
+use notcho_hostkit::panels::Layer;
 use notcho_hostkit::render::{Identity, RenderNode};
+use notcho_hostkit::scroll::Scrolls;
 use notcho_hostkit::shape::Segment;
 use notcho_hostkit::trees::{Content, Shown};
 use notcho_protocol::component::{AccessibilityRole, Component, IconName, TextWeight};
@@ -40,6 +44,8 @@ pub enum RenderEvent {
     Send(HostEvent),
     /// A text field took the keyboard, or let it go (`Keyboard::text_field`).
     TextField(bool),
+    /// A control's hover, press or keyboard focus changed: draw its highlight.
+    Redraw,
 }
 
 pub type Events = Rc<dyn Fn(RenderEvent)>;
@@ -126,8 +132,9 @@ pub struct Drawn {
     pub tick: Option<f64>,
 }
 
-/// One island's drawn trees: a fixed box across the window holding the picture of every slot,
-/// the native controls over it, and an invisible element for each part the screen reader reads.
+/// One island's drawn notch and trees: a fixed box across the window holding the picture of the
+/// notch (its shadow, fill and border) with every slot and the page dots in it, the native controls
+/// over it, and an invisible element for each part the screen reader reads and each page dot.
 pub struct IslandView {
     pub fixed: gtk::Fixed,
     picture: gtk::Picture,
@@ -137,6 +144,10 @@ pub struct IslandView {
     /// Each slot's plugin and run: a new one starts its controls afresh.
     owners: HashMap<&'static str, (String, u32)>,
     events: Events,
+    /// How far the expanded slot's lists are scrolled.
+    scrolls: Scrolls,
+    /// The expanded slot's tree as last drawn and where it went, scrolled, for the wheel.
+    expanded: Option<(RenderNode, Arranged)>,
 }
 
 impl IslandView {
@@ -161,6 +172,8 @@ impl IslandView {
             summary,
             owners: HashMap::new(),
             events,
+            scrolls: Scrolls::default(),
+            expanded: None,
         }
     }
 
@@ -182,10 +195,21 @@ impl IslandView {
         }
     }
 
-    /// Draws `slots` in a window `size` big, and reads the compact slots as one element over
-    /// `shape`, the notch's frame.
+    /// The wheel moved `dy` points at `at`: the expanded slot's list there scrolls, if it can;
+    /// whether it did, so the island draws again.
+    pub fn scroll(&mut self, at: Point, dy: f64) -> bool {
+        match &self.expanded {
+            Some((tree, arranged)) => self.scrolls.wheel(tree, arranged, at, dy),
+            None => false,
+        }
+    }
+
+    /// Draws the notch's `layers`, then `slots` in it, in a window `size` big, and `dots` under
+    /// the open panel; reads the compact slots as one element over `shape`, the notch's frame.
     pub fn show(
         &mut self,
+        layers: &[Layer],
+        dots: Option<&PageDots>,
         slots: &[SlotTree],
         shape: Option<Rect>,
         size: (f64, f64),
@@ -196,6 +220,8 @@ impl IslandView {
         }
         let mut drawn = Drawn::default();
         let snapshot = gtk::Snapshot::new();
+        notch(&snapshot, layers);
+        self.expanded = None;
         let mut seen = Vec::new();
         let mut fields = Vec::new();
         let mut placed = Vec::new();
@@ -215,12 +241,15 @@ impl IslandView {
                 images: context.images,
                 plugin: shown.plugin,
             };
-            let arranged = Arranger::new(&measure, context.formatter, context.now).arrange(
+            let mut arranged = Arranger::new(&measure, context.formatter, context.now).arrange(
                 &tree,
                 *area,
                 *placement,
                 context.right_to_left,
             );
+            if slot == Slot::Expanded {
+                self.scrolls.apply(&tree, &mut arranged);
+            }
             let painting = Painter {
                 measure: &measure,
                 formatter: context.formatter,
@@ -254,7 +283,17 @@ impl IslandView {
             snapshot.pop();
             if slot == Slot::Expanded {
                 self.read(&tree, &arranged, context);
+                self.expanded = Some((tree, arranged));
             }
+        }
+        if let (Some(dots), Some(panel)) = (dots, shape) {
+            let measure = Measurer {
+                widget: self.picture.clone().upcast(),
+                images: context.images,
+                plugin: "",
+            };
+            paint(&snapshot, &dots.ops(panel), &measure, &|_| None, &[]);
+            self.dots(dots, panel);
         }
         let tree_of = |wanted: Slot| {
             slots
@@ -322,6 +361,31 @@ impl IslandView {
                 self.fixed.remove(&control.widget);
             }
             self.owners.insert(slot.name(), owner);
+            if slot == Slot::Expanded {
+                self.scrolls = Scrolls::default();
+            }
+        }
+    }
+
+    /// An invisible button over each page dot, which the screen reader reads as its page of all
+    /// and a click presses: it names its page to the core.
+    fn dots(&mut self, dots: &PageDots, panel: Rect) {
+        for (i, rect) in dots.rects(panel).into_iter().enumerate() {
+            let button = gtk::Button::new();
+            button.set_opacity(0.0);
+            button.set_can_focus(false);
+            button.update_property(&[gtk::accessible::Property::Label(&dots.label(i))]);
+            button.update_state(&[gtk::accessible::State::Selected(Some(i == dots.current()))]);
+            let middle = Point::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+            let (events, selected) = (self.events.clone(), dots.at(panel, middle));
+            button.connect_clicked(move |_| {
+                if let Some(event) = selected.clone() {
+                    events(RenderEvent::Send(event));
+                }
+            });
+            button.set_size_request(rect.width as i32, rect.height as i32);
+            self.fixed.put(&button, rect.x, rect.y);
+            self.elements.push(button.upcast());
         }
     }
 
@@ -365,6 +429,7 @@ impl IslandView {
             });
             control.update(node, revision, context.formatter, context.now);
             control.hold(node);
+            control.highlight().apply(node);
             seen.push(key);
         }
         // A menu's items are in its popup.
@@ -643,6 +708,13 @@ impl Control {
             }
             _ => gtk::Box::new(gtk::Orientation::Horizontal, 0).upcast(),
         };
+        // The painting draws its hover, press and keyboard focus (`highlight`).
+        let redraw = events.clone();
+        widget.connect_state_flags_changed(move |widget, old| {
+            if (old ^ widget.state_flags()).intersects(HIGHLIGHTED) {
+                redraw(RenderEvent::Redraw);
+            }
+        });
         // Drawn by the painting, which shows what it holds: only a text field draws itself.
         if !matches!(node.component, Component::TextField(_)) {
             widget.set_opacity(0.0);
@@ -721,6 +793,19 @@ impl Control {
         }
     }
 
+    /// How the widget's state flags say it looks: hovered, pressed, and focused from the keyboard
+    /// (GTK's focus-visible; a text field shows its focus however it got it).
+    fn highlight(&self) -> Highlight {
+        let flags = self.widget.state_flags();
+        let field = self.kind == "TextField";
+        Highlight {
+            hovered: flags.contains(gtk::StateFlags::PRELIGHT),
+            pressed: flags.contains(gtk::StateFlags::ACTIVE),
+            focused: flags.intersects(gtk::StateFlags::FOCUSED | gtk::StateFlags::FOCUS_WITHIN)
+                && (field || flags.contains(gtk::StateFlags::FOCUS_VISIBLE)),
+        }
+    }
+
     /// `node` with the value the control holds, which the painting then draws: a toggle flips at
     /// once, a dragged slider follows the pointer, a field shows what is typed.
     fn hold(&self, node: &mut RenderNode) {
@@ -734,6 +819,13 @@ impl Control {
         }
     }
 }
+
+/// The state flags a control's highlight follows.
+const HIGHLIGHTED: gtk::StateFlags = gtk::StateFlags::PRELIGHT
+    .union(gtk::StateFlags::ACTIVE)
+    .union(gtk::StateFlags::FOCUSED)
+    .union(gtk::StateFlags::FOCUS_WITHIN)
+    .union(gtk::StateFlags::FOCUS_VISIBLE);
 
 /// Sends a control's events and schedules its throttled flushes.
 fn act(actions: Vec<ControlAction>, input: &Rc<RefCell<Input>>, events: &Events) {
@@ -913,15 +1005,10 @@ fn polyline(points: &[Point], closed: bool) -> gsk::Path {
     builder.to_path()
 }
 
-/// `name`'s Lucide glyph scaled into `rect` and stroked (and filled, for a filled one) in `c`.
-fn draw_icon(snapshot: &gtk::Snapshot, name: &str, rect: Rect, c: Rgba) {
-    let Some(glyph) = icons::glyph(name) else {
-        return;
-    };
-    let scale = rect.width.min(rect.height) / VIEW_BOX;
-    let at = |p: Point| (rect.x + p.x * scale, rect.y + p.y * scale);
+/// `segments` as a path, each point put `at` its place.
+fn outline(segments: &[Segment], at: impl Fn(Point) -> (f64, f64)) -> gsk::Path {
     let builder = gsk::PathBuilder::new();
-    for segment in &glyph.outline {
+    for segment in segments {
         match *segment {
             Segment::Move(p) => {
                 let (x, y) = at(p);
@@ -940,7 +1027,44 @@ fn draw_icon(snapshot: &gtk::Snapshot, name: &str, rect: Rect, c: Rgba) {
             Segment::Close => builder.close(),
         }
     }
-    let path = builder.to_path();
+    builder.to_path()
+}
+
+/// Each layer's shape, back to front: the expanded panel's shadow (black at its opacity, blurred
+/// by its radius as SwiftUI's `shadow(radius:)` and CSS's blur radius both are), fill and border.
+fn notch(snapshot: &gtk::Snapshot, layers: &[Layer]) {
+    for layer in layers {
+        let look = &layer.look;
+        let path = outline(&look.shape.outline(), |p| (p.x, p.y));
+        let background = color(look.background.components(layer.opacity));
+        match look.shadow {
+            Some(shadow) => {
+                let black = color([0.0, 0.0, 0.0, shadow.opacity * layer.opacity]);
+                snapshot.push_shadow(&[gsk::Shadow::new(black, 0.0, 0.0, shadow.radius as f32)]);
+                snapshot.append_fill(&path, gsk::FillRule::Winding, &background);
+                snapshot.pop();
+            }
+            None => snapshot.append_fill(&path, gsk::FillRule::Winding, &background),
+        }
+        if let Some(border) = &look.border {
+            snapshot.append_stroke(
+                &path,
+                &gsk::Stroke::new(border.width as f32),
+                &color(border.color.components(layer.opacity)),
+            );
+        }
+    }
+}
+
+/// `name`'s Lucide glyph scaled into `rect` and stroked (and filled, for a filled one) in `c`.
+fn draw_icon(snapshot: &gtk::Snapshot, name: &str, rect: Rect, c: Rgba) {
+    let Some(glyph) = icons::glyph(name) else {
+        return;
+    };
+    let scale = rect.width.min(rect.height) / VIEW_BOX;
+    let path = outline(&glyph.outline, |p| {
+        (rect.x + p.x * scale, rect.y + p.y * scale)
+    });
     if glyph.filled {
         snapshot.append_fill(&path, gsk::FillRule::Winding, &color(c));
     }

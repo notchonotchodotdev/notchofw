@@ -166,7 +166,7 @@ impl Painter<'_> {
             && !node.is_enabled();
         let layer = Layer {
             opacity: style.opacity * pulse * if dimmed { DIMMED } else { 1.0 },
-            clip: style.clips().then_some((a.frame, radius)),
+            clip: (style.clips() || overflows(node, a)).then_some((a.frame, radius)),
             shimmer: (animates && hint == AnimationHint::Shimmer)
                 .then(|| (a.frame, -2.0 + 2.0 * (t / ANIMATION_PERIOD).fract())),
         };
@@ -655,4 +655,12 @@ pub fn fitted(rect: Rect, pixels: (f64, f64), fit: ImageFit) -> Rect {
         w,
         h,
     )
+}
+
+/// A `List` whose rows reach outside it, scrolled or not, which it clips.
+fn overflows(node: &RenderNode, a: &Arranged) -> bool {
+    matches!(node.component, Component::List(_))
+        && a.children
+            .iter()
+            .any(|c| c.frame.y < a.content.y || c.frame.max_y() > a.content.max_y())
 }
