@@ -1,0 +1,128 @@
+# 0031. Signed plugin packages
+
+- **Status:** Accepted
+- **Date:** 2026-12-25
+- **Ticket:** NOT-471 (T-2401); built by NOT-472 (T-2402), NOT-473 (T-2403) and NOT-474 (T-2404)
+
+## Context
+
+A `.notchoplugin` (spec §12.1) says nothing about who made it. Installing one shows the manifest's `author`, which anyone can type, and an update of the same `id` replaces the installed code after a warning (§12.3). Shared plugins, update feeds, a marketplace (M25) and standalone apps that hand their plugin to notcho (the standalone-apps ADR) all need two answers the package can't give today: did this file change since its developer made it, and is this update from the developer of the plugin I already have?
+
+The package format freezes at 1.0 (§21), and signing lands after it (M24). So 1.0 must already accept a signed package, or every 1.0 host would refuse every signed package the day signing ships.
+
+Current practice:
+
+- **minisign and signify** sign files with bare Ed25519 keys and no certificates. minisign signs a hash of the file, and a second signature over the signature and a trusted comment ([minisign](https://jedisct1.github.io/minisign/), [format](https://docs.rs/minisign-verify/latest/src/minisign_verify/lib.rs.html)). OpenBSD's signify makes each release's key ahead of time and ships it in the release before, a trust path from one key to the next. signify has no revocation ([signify](https://flak.tedunangst.com/post/signify), [critique](https://isopenbsdsecu.re/mitigations/signify/)).
+- **Android's APK Signature Scheme v3** pins the app's signing key on first install. An update must use the same key or carry a proof-of-rotation: a list from oldest to newest key, each signed by the one before ([APK v3](https://source.android.com/docs/security/features/apksigning/v3)).
+- **Chrome's CRX3** signs `"CRX3 SignedData\x00"` + a header + the archive, with a developer key and a separate Web Store "publisher" proof. Chrome can require the store's proof ([crx3.proto](https://chromium.googlesource.com/chromium/src/+/HEAD/components/crx_file/crx3.proto)). The VS Code Marketplace signs every extension on publish and VS Code checks it on install ([Microsoft](https://developer.microsoft.com/blog/security-and-trust-in-visual-studio-marketplace/)).
+- **Sigstore and npm provenance** sign in CI without long-lived keys: a short-lived certificate tied to the CI's identity, recorded in a public transparency log (Rekor) ([npm provenance](https://docs.npmjs.com/generating-provenance-statements), [Sigstore](https://docs.sigstore.dev/)). That needs online services to sign and an OIDC identity, and verifying it offline needs a trust root and the log's inclusion proof.
+- **Apple notarization** is a store-side scan that issues a ticket for the code's hashes. The ticket can be stapled to the app for offline checks, and it doesn't change the developer's signature ([notarization](https://developer.apple.com/documentation/security/notarizing-macos-software-before-distribution), [stapling](https://developer.apple.com/forums/thread/720093)).
+
+## Decision
+
+### Keys
+
+We will sign with **Ed25519** (RFC 8032, pure, not prehashed), one key pair per developer, not per plugin. A public key is written `ed25519:<base64url of its 32 bytes, unpadded>`. Prompts and Settings show its **fingerprint**: the first 8 bytes of the key's SHA-256, in hex, as four groups (`3f2a 91c0 7be4 05d1`).
+
+The private key lives in the **OS keychain**: the macOS Keychain, the Windows Credential Manager, or the Secret Service on Linux. It is never written to disk in the clear. `notcho keys new|show|export` manages it (NOT-472). `export` writes a passphrase-encrypted file, for a backup and for CI, which gives it to `notcho pack` in an environment variable.
+
+### The signature file
+
+The signature is one file at the package root, **`notcho.sig`**, UTF-8 JSON of at most 64 KB:
+
+```json
+{
+  "v": 1,
+  "statement": {
+    "plugin": "com.example.focus",
+    "version": "1.2.0",
+    "developer": "ed25519:2b4x…",
+    "files": {
+      "assets/icon.png": "sha256:9f86d0…",
+      "index.js": "sha256:e3b0c4…",
+      "notcho.json": "sha256:5e8848…"
+    }
+  },
+  "signature": "<base64url>",
+  "rotations": [{ "from": "ed25519:…", "to": "ed25519:2b4x…", "signature": "<base64url>" }],
+  "countersignature": { "key": "ed25519:…", "signature": "<base64url>" }
+}
+```
+
+- **What it covers.** `files` lists every file entry of the archive except `notcho.sig` itself, by its path as stored, each with the SHA-256 of its bytes. Directory entries aren't listed. The manifest is one of those files, so its every byte is covered. `plugin` and `version` repeat the manifest's `id` and `version`, so a verifier knows what was signed without trusting the manifest.
+- **Canonical form.** What is signed is the statement in the JSON Canonicalization Scheme ([RFC 8785](https://www.rfc-editor.org/rfc/rfc8785)): keys sorted, no whitespace, so the archive's order and the JSON's spacing don't matter. Each kind of signature signs a different prefix, followed by the canonical JSON:
+  - the developer's signature signs `notcho-package-v1\n` and the statement;
+  - a marketplace countersignature signs `notcho-marketplace-v1\n` and the statement;
+  - a rotation signs `notcho-rotate-v1\n` and `{"from","to"}`;
+  - a revocation signs `notcho-revoke-v1\n` and `{"revoked"}`.
+
+  A signature made for one purpose can't be replayed as another, as CRX3's `"CRX3 SignedData\x00"` prefix does it.
+- **Why hash the files, not the zip.** The archive's bytes depend on the zip writer. Per-file hashes let a marketplace re-zip a package, and let the core check the files it already reads one by one under the §12.1 limits, without a second pass over the archive.
+
+### Verification
+
+The core verifies a package after the §12.1 archive checks, and before the manifest is validated or anything is copied (NOT-473). A package that fails any check is refused, with a message saying which check failed:
+
+1. `notcho.sig` parses and its `v` is 1. Another `v` is refused as needing a newer notcho.
+2. `files` names exactly the archive's files other than `notcho.sig`: none missing, none extra. Each hash matches.
+3. `plugin` and `version` equal the manifest's.
+4. `signature` verifies with `developer`'s key.
+5. `rotations`, if present, form a chain: each link verifies with its `from` key, and the last link's `to` is `developer`.
+6. A `countersignature` by a marketplace key the host ships with must verify, and then the prompt names the marketplace as having checked the package. A countersignature by a key the host doesn't know is ignored and logged, since it may be a newer marketplace key.
+
+### Trust: first install, then the same key
+
+- **First install.** A signed package's developer key is **pinned** in the plugin's registry entry (§13.2), trust on first use. The install prompt shows the developer's fingerprint and "Verified", or the marketplace's name when it countersigned.
+- **Update.** The new package must be signed by the pinned key, or by a key that `rotations` reaches from it. The pin then moves to the new key. These updates are refused, and nothing changes:
+  - an unsigned update of a pinned plugin;
+  - an update signed by another key with no rotation chain.
+
+  The refusal says the plugin can only be replaced by uninstalling it first. That loses its storage, a cost the user chooses knowingly.
+- **An unsigned plugin updated by a signed package** is allowed: the update pins the key, and the prompt says the plugin is now signed. This is how a 1.0 plugin moves to signing.
+- **Downgrades** still need the explicit confirmation of §12.3. The signed `version` stops a downgrade from passing as an upgrade, but it doesn't stop a rollback to an older signed version, which is why the confirmation stays.
+
+### Rotation and revocation
+
+- **Rotation.** `notcho keys rotate` makes a new key and has the old one sign `{from, to}`, as APK v3's proof-of-rotation. Each later package carries the chain, so a host pinned to any earlier key in it accepts the package. A host whose pinned key isn't in the chain refuses the update, as for any other key change.
+- **Revocation.** A revocation names a key and is signed by that key itself, or by a marketplace key. A thief can't undo a revocation made with the stolen key, so a developer whose key leaked can still revoke it. Revocations reach hosts through update feeds and the marketplace's list (NOT-474) and are kept in the registry. After that:
+  - nothing signed by the revoked key installs or updates;
+  - a rotation the revoked key signed is no longer accepted;
+  - the plugins it signed stay installed, and Settings flags them and offers to uninstall;
+  - a marketplace revocation, for malware, also disables them.
+- **A lost key** without a rotation can't be recovered: the plugin's users must uninstall and reinstall. That is the price of having no central authority. `notcho keys export` exists so a developer keeps a backup.
+
+### Unsigned packages: allowed, with a warning
+
+An unsigned package installs, and its prompt says plainly that notcho can't tell who made it or whether it changed. We don't limit unsigned packages to developer mode, for three reasons:
+
+- Every 1.0 package is unsigned, and signing ships after 1.0. A rule against unsigned packages would break all of them.
+- A first install of a signed package proves only continuity (same key as next time), not who the developer is. So refusing unsigned first installs would add friction for little protection.
+- The path most users take, the marketplace, requires signed packages (M25).
+
+Unsigned packages stay a visible, second-class path: they get no pin, no "Verified", and can't update a pinned plugin. We can tighten this rule later without changing the format.
+
+### Standalone apps
+
+A standalone app's handoff (the standalone-apps ADR) gives notcho the plugin's `.notchoplugin` unchanged. notcho verifies it exactly as any install, and the pin ties the app's later handoffs to the same developer key. The app's own code signature (Developer ID, Authenticode) doesn't vouch for the plugin inside it. Since no user chose the file, the handoff should accept only signed packages. That ADR decides the rule.
+
+### What 1.0 does now
+
+§12.1 reserves `notcho.sig`. A 1.0 host accepts a package holding it, ignores its contents and installs the package as unsigned. A 1.0 reader therefore takes a signed package, and signing changes no rule a 1.0 package or reader depends on.
+
+## Alternatives considered
+
+- **Sigstore keyless signing.** It needs online services and an OIDC identity to sign, which hobbyists without CI don't have. Verifying it offline needs a trust root and an inclusion proof. A marketplace may add Sigstore provenance later, as a second kind of countersignature, without changing this format.
+- **X.509 code-signing certificates (Authenticode, VSIX signing).** They cost money and need a CA, and identity checks don't fit a free plugin ecosystem. The marketplace countersignature gives the store's vouching without making each developer buy a certificate.
+- **minisign's own file format, beside the package.** A separate file gets lost when a package is shared. And minisign signs the whole archive, so a re-zipped package would break the signature. We use the same primitive, inside the package, over per-file hashes.
+- **Signing the zip's bytes (CRX3).** It is simpler to check, but it fixes the archive's exact bytes, so a marketplace can't re-pack, and it needs a second pass over the archive beside the per-entry reads.
+- **Unsigned packages in developer mode only.** That would break every 1.0 package, see above. It can become the rule later.
+- **One key per plugin.** Rotation and revocation would multiply, and a developer would have one more secret per plugin to back up. Pins are kept per plugin anyway.
+
+## Consequences
+
+- **1.0, in this commit.** `notcho_core::package` accepts `notcho.sig` and ignores it. A test in `crates/notcho-core/tests/package.rs` holds the name reserved. Spec §12.1 lists the file, and spec §13.6 describes signing as planned.
+- **NOT-472.** `notcho keys`, signing in `notcho pack` (by default when a key exists), and `verify-package` checking signatures.
+- **NOT-473.** The core's verification. The registry keeps the pin and the revocations. The `PermissionRequest` carries the developer's fingerprint, whether the package is verified or unsigned, and the countersigning marketplace.
+- **NOT-474.** Update feeds carry new versions and revocations.
+- **The marketplace (M25)** countersigns, and its public keys ship with the host.
+- **Out of reach of this design:** TOFU can't protect the very first install of a tampered package, only later updates. A developer who loses their key without a rotation strands their users' installs.

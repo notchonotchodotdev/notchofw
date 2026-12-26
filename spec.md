@@ -800,13 +800,14 @@ index.js          single ES module
 index.js.map      optional; used only in developer mode
 assets/           optional images
 locales/          optional message catalogs, <BCP 47 tag>.json (§11.2)
+notcho.sig        optional; the developer's signature (§13.6), reserved and ignored in 1.0
 ```
 
 Archive rules, checked by the core on install:
 
 - ≤ 20 MB compressed, ≤ 50 MB uncompressed, ≤ 500 entries, compression ratio ≤ 100:1 per entry. The entry count is bounded before the zip's directory is parsed: an archive holding more than 500 central directory record signatures is refused unread.
 - No absolute paths, no `..`, no symlinks, no nested archives, no duplicate names, including after Unicode lowercasing and NFC normalisation.
-- Only the files above; `assets/` may hold subfolders and PNG, JPEG, GIF and WebP images (by extension, §10.5), and `locales/` only files named by a BCP 47 language tag and `.json`, each a JSON object of strings (a catalog that isn't rejects the package; ADR 0028). Anything else rejects the package.
+- Only the files above; `notcho.sig` is reserved for the signature ([ADR 0031](docs/adr/0031-signed-plugin-packages.md)): 1.0 accepts a package holding it, ignores it and installs the package as unsigned; `assets/` may hold subfolders and PNG, JPEG, GIF and WebP images (by extension, §10.5), and `locales/` only files named by a BCP 47 language tag and `.json`, each a JSON object of strings (a catalog that isn't rejects the package; ADR 0028). Anything else rejects the package.
 - Entries are stored or deflated; no encrypted entries. Paths are portable: no `\`, `:`, control characters, or empty, `.` or `..` segments, and no segment Windows can't create (a device name such as `con` or `COM1` whatever its case or extension, or a name ending in `.` or a space). A nested archive is recognised by its signature, whatever its name. Each entry is read to at most its declared size, and one that isn't that size rejects the package (ADR 0008). The package file is read to at most 20 MB and one byte, so a larger file is refused without holding more of it.
 
 ### 12.2 Manifest (`notcho.json`, schema v1)
@@ -860,7 +861,7 @@ A plugin a guest app hands over (§5.4, planned for M23) isn't installed: the ho
   - Validation covers the package (§12.1), the manifest (§12.2), `engines.notcho` against the host's version and `build.abi` against the host's bridge ABI (a package without `build` was not built by `notcho build` and is refused).
   - Cancelling the prompt declines the install (`permissionCancelled`): nothing is installed, and an update leaves the installed version and its grants as they were. A prompt unanswered for 10 minutes cancels the install. A second install of the same `id` waits until the first is answered, declined, cancelled or failed, and its own 10 minutes start when it is shown.
   - Code and grants change together: the grants are stored, then the code is copied whole and committed; a failed copy stores the previous grants again. A failure at any step (a full disk included) leaves the previous version and its grants as they were ([ADR 0009](docs/adr/0009-plugin-code-committed-by-a-marker-file.md)).
-- **Update** (same `id`, the package is not signed): the user sees a warning that the package replaces the installed plugin, plus the full permission list again, with previous grants pre-selected (those the new version still asks for; a grant it no longer asks for is revoked). Storage is kept. A lower version needs explicit confirmation. An installed version that can't be read (only its `version` is read, so a manifest an older build accepted still counts) refuses the update; uninstalling clears it. An install waiting behind another of the same `id` replaces whatever that one left installed.
+- **Update** (same `id`; once signing lands, a signed plugin's update must also pass §13.6's key rules): the user sees a warning that the package replaces the installed plugin, plus the full permission list again, with previous grants pre-selected (those the new version still asks for; a grant it no longer asks for is revoked). Storage is kept. A lower version needs explicit confirmation. An installed version that can't be read (only its `version` is read, so a manifest an older build accepted still counts) refuses the update; uninstalling clears it. An install waiting behind another of the same `id` replaces whatever that one left installed.
 - **Uninstall:** stops the plugin, deletes its code and storage, then revokes its grants. If it is running, `onUnload` runs first, for at most 1 s; then it is stopped (timers, fetches in flight and queued alerts go with it) whether `onUnload` answered or not. The delete is all or nothing: a plugin folder that can't be moved (a file held open, say) fails the uninstall and leaves the plugin and its grants as they were; one already missing counts as deleted ([ADR 0009](docs/adr/0009-plugin-code-committed-by-a-marker-file.md)).
 
 ---
@@ -931,6 +932,17 @@ openUrl           open https: and mailto: links (user gesture)
 - Side-loading (`Driver::side_load`, through the plugin manager) runs `{ manifest, bundle, sourceMap? }` without installing it, and `Driver::load_dev` with its package images too (`assets`, by their paths in the package), side-loading it or reloading it when its id is side-loaded already: the manifest and its `engines` are checked as at install, but not `build.abi`, since it isn't a package (and refused while its id is being uninstalled), frames are checked in dev mode (§10.2), `fetch` may reach `http://localhost`, the source map is kept, and a plugin that declares `storage` gets the store of its id. The code and images are held to the package rules (§12.1: images under `assets/` only, at most 500 files and 50 MB unpacked, no duplicate names or nested archives) and kept in memory, where its `Image`s read them (a side-load without images shows none, even when an installed copy has them). Nothing is written to the plugin folders or the registry. It takes the place of an installed plugin of the same id until it is unloaded; then an enabled install starts again. A second side-load of a loaded id is refused; `reload` (hot reload) unloads the running build and starts the new one with the next generation, and `unload` stops it. A side-loaded plugin that crashes is not restarted with backoff: it stays stopped until it is reloaded. Grants can be set at any time, before the plugin loads too (`Driver::grant`, as the Plugins pane or `test.grant` does): stored for an installed plugin, kept in memory for any other.
 
 The simulator's devserver follows the same rules: loopback only, a token in the URL, and `Origin` checks.
+
+### 13.6 Package signing (planned, M24)
+
+Designed in [ADR 0031](docs/adr/0031-signed-plugin-packages.md); built by T-2402 to T-2404. Until then §12.1 only reserves the file.
+
+- Developers sign with an Ed25519 key kept in the OS keychain (`notcho keys`); `notcho pack` signs when a key exists. A key is shown by its fingerprint, the first 8 bytes of its SHA-256 in hex.
+- `notcho.sig` holds a statement (`plugin`, `version`, `developer` key, and `files`: the SHA-256 of every file entry but itself), signed over `notcho-package-v1\n` and the statement in RFC 8785 canonical JSON; optional `rotations` (each old key signing the next) and a marketplace `countersignature`.
+- The core verifies before the manifest is validated or anything copied: the files listed are exactly the archive's and their hashes match, `plugin` and `version` are the manifest's, and every signature verifies; any failure refuses the package.
+- Trust on first install: a signed plugin's key is pinned in its registry entry. An update must be signed by that key or one its rotations reach; an unsigned or other-key update is refused (uninstalling first is the way to change developer). An unsigned plugin may be updated by a signed package, which pins it.
+- Unsigned packages install with a warning that notcho can't tell who made them; the marketplace accepts only signed ones. Revoked keys (self-signed or marketplace revocations, delivered by update feeds) sign nothing new; plugins they signed are flagged, and disabled when the marketplace revoked them.
+- A standalone app's handoff is verified like any install (the standalone-apps ADR).
 
 ### 13.5 Host app
 
@@ -1343,6 +1355,7 @@ Spikes are time-boxed (≤ 2 days each) throwaway experiments. Each ends in an A
 | Test harness       | Real core + sandbox via `notcho test-host`       | No second implementation that drifts                    |
 | TS test runner     | Vitest                                           | Branch coverage, which Bun's built-in coverage lacks    |
 | Simulator renderer | Web                                              | Runs everywhere with only the CLI                       |
+| Package signing    | Ed25519 in the package, pinned on first install  | Offline, free for developers; updates stay with the key |
 
 ---
 

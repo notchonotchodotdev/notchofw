@@ -56,6 +56,22 @@ fn a_valid_package_reads_whole() {
 }
 
 #[test]
+fn the_signature_file_name_is_reserved_and_ignored_until_signing_lands() {
+    // ADR 0031: a 1.0 reader accepts a signed package and installs it as unsigned.
+    let package = read(archive_with(&[("notcho.sig", br#"{"v":1}"#)])).unwrap();
+    assert_eq!(package, read(archive_with(&[])).unwrap());
+    let mut archive = archive_with(&[]);
+    archive.push(Entry::directory("notcho.sig/"), b"");
+    assert_eq!(
+        read(archive),
+        Err(PackageError::UnexpectedFile("notcho.sig/".to_owned()))
+    );
+    for name in ["assets/notcho.sig", "notcho.SIG", "notcho.sig.json"] {
+        assert!(read(archive_with(&[(name, b"x")])).is_err(), "{name}");
+    }
+}
+
+#[test]
 fn directories_under_assets_are_allowed_and_nothing_else() {
     let mut archive = archive_with(&[]);
     archive.push(Entry::directory("assets/"), b"");

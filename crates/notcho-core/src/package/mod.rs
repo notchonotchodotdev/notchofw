@@ -29,6 +29,8 @@ const MAX_RATIO: u64 = 100;
 const MANIFEST: &str = "notcho.json";
 const CODE: &str = "index.js";
 const SOURCE_MAP: &str = "index.js.map";
+/// The developer's signature (ADR 0031); reserved now, checked once signing lands.
+const SIGNATURE: &str = "notcho.sig";
 const ASSETS: &str = "assets";
 const LOCALES: &str = "locales";
 /// The image formats `Image` shows (spec §10.5).
@@ -258,6 +260,7 @@ pub fn read_package(archive: &mut dyn PackageArchive) -> Result<Package, Package
             MANIFEST => package.manifest = text(data)?,
             CODE => package.code = text(data)?,
             SOURCE_MAP => package.source_map = Some(text(data)?),
+            SIGNATURE => {}
             name => {
                 if let Some(why) = locale_of(name).and_then(|_| catalog_problem(&data)) {
                     return Err(PackageError::Malformed(format!("{name}: {why}")));
@@ -357,7 +360,7 @@ fn is_allowed(path: &str, kind: EntryKind) -> bool {
     match kind {
         EntryKind::Directory => path == ASSETS || path == LOCALES || in_assets.is_some(),
         _ => {
-            matches!(path, MANIFEST | CODE | SOURCE_MAP)
+            matches!(path, MANIFEST | CODE | SOURCE_MAP | SIGNATURE)
                 || locale_of(path).is_some()
                 || in_assets
                     .and_then(|p| p.rsplit_once('.'))

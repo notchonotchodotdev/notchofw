@@ -62,7 +62,7 @@ The same project always packs to the same bytes: files go in a fixed order, with
 
 ## Share it
 
-There is no plugin store yet, and packages aren't signed in 1.0. Signing and a plugin directory are planned for a later 1.x release (spec §2). For now, share the `.notchoplugin` file however you like: a download link, a GitHub release, a message.
+There is no plugin store yet, and packages aren't signed in 1.0. Signing and a plugin directory are planned for a later 1.x release (spec §2, §13.6): the name `notcho.sig` is already reserved in the package, so 1.0 apps will accept signed packages and install them as unsigned. For now, share the `.notchoplugin` file however you like: a download link, a GitHub release, a message.
 
 Tell your users what the plugin does and why it needs each permission. The app shows them the list when they install it.
 
