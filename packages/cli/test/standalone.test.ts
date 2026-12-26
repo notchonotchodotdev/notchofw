@@ -7,7 +7,7 @@ import { buildCommand } from "../src/build.ts";
 import { EXIT } from "../src/cli.ts";
 import type { EntryKind } from "../src/ports.ts";
 import { type AppInfo, icns, infoPlist, PLACEHOLDER_ICON, withApp } from "../src/standalone.ts";
-import { fakePorts } from "./fakes.ts";
+import { fakePorts, TEMP } from "./fakes.ts";
 
 const root = join("/", "Users", "me", "my plugin");
 const at = (path: string) => join(root, ...path.split("/"));
@@ -43,6 +43,13 @@ const PLIST = `<?xml version="1.0" encoding="UTF-8"?>
 </dict>
 </plist>
 `;
+const IDENTITY = "Developer ID Application: Ann Example (AB12CD34EF)";
+const IDENTITIES = `  1) 0123456789ABCDEF0123456789ABCDEF01234567 "Apple Development: Ann Example (ZZ99ZZ99ZZ)"
+  2) 89ABCDEF0123456789ABCDEF0123456789ABCDEF "${IDENTITY}"
+     2 valid identities found
+`;
+const SUBMISSION = "2efe2717-52ef-43a5-96dc-0797e4ca1041";
+const ACCEPTED = JSON.stringify({ id: SUBMISSION, status: "Accepted", message: "Processing complete" });
 const ICON = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]);
 const PLACEHOLDER = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 9]);
 const DEFAULTS: AppInfo = {
@@ -79,6 +86,13 @@ interface Options {
   app?: AppInfo;
   appInfo?: { code: number; stderr: string };
   codesign?: { code: number; stderr: string };
+  /** What `security find-identity` prints. */
+  identities?: Partial<{ code: number; stdout: string; stderr: string }>;
+  hdiutil?: { code: number; stderr: string };
+  ditto?: { code: number; stderr: string };
+  submit?: Partial<{ code: number; stdout: string; stderr: string }>;
+  log?: Partial<{ code: number; stdout: string; stderr: string }>;
+  staple?: Partial<{ code: number; stdout: string; stderr: string }>;
   buildFails?: boolean;
   env?: Record<string, string>;
 }
@@ -108,6 +122,12 @@ function project(files: Record<string, string | Uint8Array> = {}, options: Optio
     kinds: Object.fromEntries(Object.entries(kinds).map(([name, kind]) => [at(name), kind])),
     run: (call) => {
       if (call.command === "codesign") return options.codesign;
+      if (call.command === "security") return options.identities ?? { stdout: IDENTITIES };
+      if (call.command === "hdiutil") return options.hdiutil;
+      if (call.command === "ditto") return options.ditto;
+      if (call.command === "xcrun" && call.args[1] === "submit") return options.submit ?? { stdout: ACCEPTED };
+      if (call.command === "xcrun" && call.args[1] === "log") return options.log;
+      if (call.command === "xcrun") return options.staple;
       if (call.args[0] === "--version") return { stdout: "1.4.5\n" };
       if (call.args[0] === "verify-package") return undefined;
       if (call.args[0] === "sign-package") return { code: 3, stderr: "notcho: no signing key\n" };
@@ -121,12 +141,13 @@ function project(files: Record<string, string | Uint8Array> = {}, options: Optio
   return fake;
 }
 
-async function buildApp(fake: ReturnType<typeof project>, flags = ["--app"]) {
+async function buildApp(fake: ReturnType<typeof project>, flags = ["--app"], values: Record<string, string> = {}) {
   const code = await withApp(buildCommand(fake.ports), fake.ports).run({
     project: root,
     projects: [root],
     flags: new Set(flags),
     operands: [],
+    ...(Object.keys(values).length > 0 && { values: new Map(Object.entries(values)) }),
   });
   return { code, out: fake.out, err: fake.err };
 }
@@ -147,6 +168,7 @@ describe("notcho build --app (spec §15.8, §18)", () => {
     expect(command.flags["--json"]).toBeDefined();
     expect(await buildApp(fake, [])).toEqual({ code: EXIT.ok, out: PACKED.slice(0, 2), err: [] });
     expect(fake.files.has(APP)).toBe(false);
+    expect((await buildApp(project(), ["--json"])).code).toBe(EXIT.ok);
   });
 
   it("assembles the app from the template: Info.plist, icon, plugin, config, ad hoc signature", async () => {
@@ -294,6 +316,241 @@ describe("notcho build --app (spec §15.8, §18)", () => {
       code: EXIT.usage,
       out: [],
       err: ["notcho build: --app doesn't print JSON: leave out --json"],
+    });
+  });
+});
+
+describe("notcho build --app --sign, --notarize and --dmg (spec §18)", () => {
+  const KEY = at("keys/AuthKey_ABC.p8");
+  const NOTARY = { "--key-id": "ABC123DEFG", "--issuer": "69a6de7e-1111-2222-3333-444455556666", "--key": "keys/AuthKey_ABC.p8" };
+  const AUTH = ["--key", KEY, "--key-id", NOTARY["--key-id"], "--issuer", NOTARY["--issuer"]];
+  const DMG = at("dist/Focus.dmg");
+  const calls = (fake: ReturnType<typeof project>) =>
+    fake.runs
+      .filter((call) => ["security", "codesign", "hdiutil", "ditto", "xcrun"].includes(call.command))
+      .map((call) => [call.command, ...call.args]);
+  const keyed = (files: Record<string, string | Uint8Array> = {}) => ({ "keys/AuthKey_ABC.p8": "-----BEGIN PRIVATE KEY-----", ...files });
+
+  it("declares the flags", () => {
+    const flags = withApp(buildCommand(project().ports), project().ports).flags;
+    expect(Object.keys(flags)).toEqual(
+      expect.arrayContaining(["--sign <identity>", "--notarize", "--key-id <id>", "--issuer <uuid>", "--key <path>", "--dmg"]),
+    );
+  });
+
+  it("signs with the Developer ID identity, the hardened runtime and a secure timestamp", async () => {
+    const fake = project();
+    expect(await buildApp(fake, ["--app"], { "--sign": IDENTITY })).toEqual({
+      code: EXIT.ok,
+      out: [...PACKED, `notcho build --app: signed dist/Focus.app as "${IDENTITY}"`, "notcho build --app: wrote dist/Focus.app"],
+      err: [],
+    });
+    expect(calls(fake)).toEqual([
+      ["security", "find-identity", "-v", "-p", "codesigning"],
+      [
+        "codesign",
+        "--force",
+        "--sign",
+        IDENTITY,
+        "--options",
+        "runtime",
+        "--timestamp",
+        "--entitlements",
+        join(TEMPLATE, "notcho.entitlements"),
+        APP,
+      ],
+    ]);
+  });
+
+  it("finds the identity by its SHA-1 hash too, and past the ninth", async () => {
+    expect((await buildApp(project(), ["--app"], { "--sign": "89ABCDEF0123456789ABCDEF0123456789ABCDEF" })).code).toBe(EXIT.ok);
+    const tenth = { identities: { stdout: `${IDENTITIES}  10) FFFF "Developer ID Application: Tenth (T10)"\n` } };
+    expect((await buildApp(project({}, tenth), ["--app"], { "--sign": "Tenth" })).code).toBe(EXIT.ok);
+  });
+
+  it("fails before building when the identity isn't in the keychain", async () => {
+    const fake = project();
+    expect(await buildApp(fake, ["--app"], { "--sign": "Developer ID Application: Nobody" })).toEqual({
+      code: EXIT.failure,
+      out: [],
+      err: [
+        'notcho build --app: no valid signing identity "Developer ID Application: Nobody" in your keychain; ' +
+          "security find-identity -v -p codesigning lists yours (a Developer ID Application certificate comes from developer.apple.com/account)",
+      ],
+    });
+    expect(fake.files.has(APP)).toBe(false);
+  });
+
+  it("doesn't take the count line of find-identity for an identity", async () => {
+    const fake = project();
+    expect((await buildApp(fake, ["--app"], { "--sign": "valid identities" })).code).toBe(EXIT.failure);
+  });
+
+  it("says why it can't list the keychain's identities", async () => {
+    const fake = project({}, { identities: { code: 1, stderr: "security: SecKeychainSearchCopyNext: denied\n" } });
+    expect((await buildApp(fake, ["--app"], { "--sign": IDENTITY })).err).toEqual([
+      "notcho build --app: couldn't list your signing identities: security: SecKeychainSearchCopyNext: denied",
+    ]);
+  });
+
+  it("fails when codesign can't sign with the identity", async () => {
+    const fake = project({}, { codesign: { code: 1, stderr: "Focus.app: The timestamp service is not available.\n" } });
+    expect((await buildApp(fake, ["--app"], { "--sign": IDENTITY })).err).toEqual([
+      "notcho build --app: codesign failed: Focus.app: The timestamp service is not available.",
+    ]);
+  });
+
+  it("puts the app in a DMG, signed with the identity", async () => {
+    const fake = project();
+    const { code, out } = await buildApp(fake, ["--app", "--dmg"], { "--sign": IDENTITY });
+    expect(code).toBe(EXIT.ok);
+    expect(out.slice(-2)).toEqual(["notcho build --app: wrote dist/Focus.app", "notcho build --app: wrote dist/Focus.dmg"]);
+    expect(calls(fake).slice(2)).toEqual([
+      ["hdiutil", "create", "-quiet", "-ov", "-volname", "Focus", "-srcfolder", APP, "-fs", "HFS+", "-format", "UDZO", DMG],
+      ["codesign", "--force", "--sign", IDENTITY, "--timestamp", DMG],
+    ]);
+  });
+
+  it("makes an unsigned DMG of an ad hoc app", async () => {
+    const fake = project({}, { app: { ...DEFAULTS, name: "A/B" } });
+    expect((await buildApp(fake, ["--app", "--dmg"])).out.at(-1)).toBe("notcho build --app: wrote dist/A-B.dmg");
+    expect(calls(fake).map((call) => call[0])).toEqual(["codesign", "hdiutil"]);
+    expect(calls(fake)[1]).toContain("A-B");
+  });
+
+  it("fails when hdiutil does", async () => {
+    const fake = project({}, { hdiutil: { code: 1, stderr: "hdiutil: create failed - No space left on device\n" } });
+    expect(await buildApp(fake, ["--app", "--dmg"])).toEqual({
+      code: EXIT.failure,
+      out: [...PACKED, "notcho build --app: wrote dist/Focus.app"],
+      err: ["notcho build --app: hdiutil couldn't make dist/Focus.dmg: hdiutil: create failed - No space left on device"],
+    });
+  });
+
+  it("fails when the DMG's signature does", async () => {
+    let signs = 0;
+    const fake = project({}, {});
+    const run = fake.ports.run;
+    fake.ports.run = (command, args, cwd) => {
+      if (command === "codesign" && ++signs === 2) return Promise.resolve({ code: 1, stdout: "", stderr: "Focus.dmg: no identity\n" });
+      return run(command, args, cwd);
+    };
+    const { code, out, err } = await buildApp(fake, ["--app", "--dmg"], { "--sign": IDENTITY });
+    expect([code, out.at(-1), err]).toEqual([
+      EXIT.failure,
+      "notcho build --app: wrote dist/Focus.app",
+      ["notcho build --app: codesign failed: Focus.dmg: no identity"],
+    ]);
+  });
+
+  it("notarizes the DMG with the API key, waits, and staples the ticket", async () => {
+    const fake = project(keyed());
+    const { code, out } = await buildApp(fake, ["--app", "--dmg", "--notarize"], { "--sign": IDENTITY, ...NOTARY });
+    expect(code).toBe(EXIT.ok);
+    expect(out.slice(-3)).toEqual([
+      "notcho build --app: wrote dist/Focus.dmg",
+      "notcho build --app: notarizing dist/Focus.dmg with Apple, which takes a few minutes",
+      "notcho build --app: notarized dist/Focus.dmg and stapled its ticket",
+    ]);
+    expect(calls(fake).slice(-2)).toEqual([
+      ["xcrun", "notarytool", "submit", DMG, ...AUTH, "--wait", "--output-format", "json"],
+      ["xcrun", "stapler", "staple", DMG],
+    ]);
+  });
+
+  it("notarizes the app alone as a zip, then staples the app, and deletes the zip", async () => {
+    const fake = project(keyed());
+    const { code, out } = await buildApp(fake, ["--app", "--notarize"], { "--sign": IDENTITY, ...NOTARY });
+    expect(code).toBe(EXIT.ok);
+    expect(out.at(-1)).toBe("notcho build --app: notarized dist/Focus.app and stapled its ticket");
+    const zip = join(TEMP, "notcho-notarize-2", "Focus.zip");
+    expect(calls(fake).slice(-3)).toEqual([
+      ["ditto", "-c", "-k", "--keepParent", APP, zip],
+      ["xcrun", "notarytool", "submit", zip, ...AUTH, "--wait", "--output-format", "json"],
+      ["xcrun", "stapler", "staple", APP],
+    ]);
+    expect(fake.removed).toContain(join(TEMP, "notcho-notarize-2"));
+  });
+
+  it("fails when the zip can't be made", async () => {
+    const fake = project(keyed(), { ditto: { code: 1, stderr: "ditto: Couldn't read\n" } });
+    expect((await buildApp(fake, ["--app", "--notarize"], { "--sign": IDENTITY, ...NOTARY })).err).toEqual([
+      "notcho build --app: ditto couldn't zip dist/Focus.app for notarization: ditto: Couldn't read",
+    ]);
+    expect(fake.runs.some((call) => call.args[1] === "submit")).toBe(false);
+    expect(fake.removed).toContain(join(TEMP, "notcho-notarize-2"));
+  });
+
+  it("prints Apple's log when notarization is refused", async () => {
+    const log = '{ "status": "Invalid", "issues": [{ "message": "The executable does not have the hardened runtime enabled." }] }\n';
+    const fake = project(keyed(), {
+      submit: { code: 0, stdout: JSON.stringify({ id: SUBMISSION, status: "Invalid", message: "Processing complete" }) },
+      log: { stdout: log },
+    });
+    expect(await buildApp(fake, ["--app", "--dmg", "--notarize"], { "--sign": IDENTITY, ...NOTARY })).toMatchObject({
+      code: EXIT.failure,
+      err: [`notcho build --app: notarization failed (Invalid, submission ${SUBMISSION}); Apple's log:`, log.trim()],
+    });
+    expect(calls(fake).at(-1)).toEqual(["xcrun", "notarytool", "log", SUBMISSION, ...AUTH]);
+    expect(fake.runs.some((call) => call.args[0] === "stapler")).toBe(false);
+  });
+
+  it("says when Apple's log can't be fetched either", async () => {
+    const fake = project(keyed(), {
+      submit: { code: 1, stdout: JSON.stringify({ id: SUBMISSION, status: "Rejected" }) },
+      log: { code: 1, stderr: "Error: HTTP 500\n" },
+    });
+    expect((await buildApp(fake, ["--app", "--notarize"], { "--sign": IDENTITY, ...NOTARY })).err).toEqual([
+      `notcho build --app: notarization failed (Rejected, submission ${SUBMISSION}); its log couldn't be fetched: Error: HTTP 500`,
+    ]);
+  });
+
+  it("says why notarytool couldn't submit at all, such as a wrong key", async () => {
+    const fake = project(keyed(), { submit: { code: 69, stdout: "", stderr: "Error: HTTP status code: 401. Unable to authenticate.\n" } });
+    expect((await buildApp(fake, ["--app", "--notarize"], { "--sign": IDENTITY, ...NOTARY })).err).toEqual([
+      "notcho build --app: notarytool couldn't submit dist/Focus.app: Error: HTTP status code: 401. Unable to authenticate.",
+    ]);
+  });
+
+  it("fails when stapling does", async () => {
+    const fake = project(keyed(), {
+      staple: { code: 65, stdout: "Processing: Focus.dmg\n", stderr: "The staple and validate action failed! Error 68.\n" },
+    });
+    expect((await buildApp(fake, ["--app", "--dmg", "--notarize"], { "--sign": IDENTITY, ...NOTARY })).err).toEqual([
+      "notcho build --app: stapler couldn't staple dist/Focus.dmg: The staple and validate action failed! Error 68.",
+    ]);
+  });
+
+  it("fails before building when the API key file isn't there", async () => {
+    const fake = project();
+    expect(await buildApp(fake, ["--app", "--notarize"], { "--sign": IDENTITY, ...NOTARY })).toEqual({
+      code: EXIT.failure,
+      out: [],
+      err: [`notcho build --app: --key: ${KEY} isn't there`],
+    });
+  });
+
+  it.each([
+    [["--dmg"], {}, "--dmg is for --app: add --app"],
+    [[], { "--sign": IDENTITY }, "--sign is for --app: add --app"],
+    [["--app", "--notarize"], NOTARY, "--notarize needs a Developer ID signature: add --sign <identity>"],
+    [
+      ["--app", "--notarize"],
+      { "--sign": IDENTITY, "--key": "k.p8" },
+      "--notarize needs --key-id and --issuer, of your App Store Connect API key",
+    ],
+    [["--app"], { "--sign": IDENTITY, "--issuer": "x" }, "--issuer is for --notarize: add --notarize"],
+  ] as const)("refuses %j %j", async (flags, values, message) => {
+    const fake = project();
+    expect(await buildApp(fake, [...flags], { ...values })).toEqual({ code: EXIT.usage, out: [], err: [`notcho build: ${message}`] });
+  });
+
+  it.each(["linux", "win32"] as const)("signs, notarizes and makes DMGs on macOS only, not %s", async (platform) => {
+    const fake = project({}, { platform });
+    expect(await buildApp(fake, ["--app", "--dmg"])).toEqual({
+      code: EXIT.failure,
+      out: [],
+      err: ["notcho build --app: --sign, --notarize and --dmg use Apple's tools, so they run on macOS only"],
     });
   });
 });

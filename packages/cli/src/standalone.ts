@@ -3,6 +3,16 @@ import { fileURLToPath } from "node:url";
 import { targetOf } from "./build.ts";
 import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
+import {
+  DISTRIBUTE_FLAGS,
+  type Distribution,
+  distributionOf,
+  distributionProblem,
+  makeDmg,
+  notarize,
+  type Shipping,
+  sign,
+} from "./distribute.ts";
 import { nativeNotcho } from "./native.ts";
 import { pack } from "./pack.ts";
 import type { Ports } from "./ports.ts";
@@ -35,23 +45,29 @@ export interface AppInfo {
 export function withApp(build: Command, ports: Ports): Command {
   return {
     ...build,
-    flags: { ...build.flags, "--app": "also pack the plugin into its standalone macOS app, dist/<app name>.app" },
+    flags: { ...build.flags, "--app": "also pack the plugin into its standalone macOS app, dist/<app name>.app", ...DISTRIBUTE_FLAGS },
     run: (invocation) => {
-      if (!invocation.flags.has("--app")) return build.run(invocation);
-      if (invocation.flags.has("--json")) {
-        ports.err("notcho build: --app doesn't print JSON: leave out --json");
+      const { flags } = invocation;
+      const distribution = distributionOf(invocation, ports.cwd);
+      const json = flags.has("--app") && flags.has("--json") ? "--app doesn't print JSON: leave out --json" : undefined;
+      const usage = "usage" in distribution ? distribution.usage : json;
+      if (usage !== undefined) {
+        ports.err(`notcho build: ${usage}`);
         return Promise.resolve(EXIT.usage);
       }
-      return buildApp(invocation.project, ports, targetOf(invocation));
+      if (!flags.has("--app")) return build.run(invocation);
+      return buildApp(invocation.project, ports, targetOf(invocation), distribution as Distribution);
     },
   };
 }
 
-async function buildApp(project: string, ports: Ports, target: ReturnType<typeof targetOf>): Promise<number> {
+async function buildApp(project: string, ports: Ports, target: ReturnType<typeof targetOf>, distribution: Distribution): Promise<number> {
   const fail = (message: string) => {
     ports.err(`${TITLE}: ${message}`);
     return EXIT.failure;
   };
+  const problem = await distributionProblem(ports, distribution);
+  if (problem !== undefined) return fail(problem);
   const packed = await pack(project, ports, target);
   if (packed !== EXIT.ok) return packed;
   const manifest = inProject(project, PACKAGED_MANIFEST);
@@ -69,7 +85,8 @@ async function buildApp(project: string, ports: Ports, target: ReturnType<typeof
   const template = await appTemplate(ports);
   if ("error" in template) return fail(template.error);
 
-  const output = `${OUT_DIR}/${app.name.replace(/[/\\:]/g, "-")}.app`;
+  const file = app.name.replace(/[/\\:]/g, "-");
+  const output = `${OUT_DIR}/${file}.app`;
   const bundle = inProject(project, output);
   const replacing = ports.exists(bundle);
   ports.remove(bundle);
@@ -81,19 +98,30 @@ async function buildApp(project: string, ports: Ports, target: ReturnType<typeof
   ports.writeBytes(join(resources, "Plugins", plugin), ports.readBytes(inProject(project, plugin)) as Uint8Array);
   ports.writeText(join(resources, APP_CONFIG), `${JSON.stringify({ plugin: `Plugins/${plugin}`, app }, null, 2)}\n`);
 
+  const say = (line: string) => ports.out(`${TITLE}: ${line}`);
+  const wrote = `${replacing ? "replaced" : "wrote"} ${output}`;
   if (ports.platform !== "darwin") {
-    ports.out(`${TITLE}: not signed: codesign runs on macOS only, so sign ${output} on a Mac before it runs`);
-  } else {
-    const entitlements = join(template.path, "notcho.entitlements");
-    const signed = await ports.run(
-      "codesign",
-      ["--force", "--sign", "-", "--options", "runtime", "--entitlements", entitlements, bundle],
-      project,
-    );
-    if (signed.code !== 0) return fail(`codesign failed: ${signed.stderr.trim()}`);
+    say(`not signed: codesign runs on macOS only, so sign ${output} on a Mac before it runs`);
+    say(wrote);
+    return EXIT.ok;
   }
-  ports.out(`${TITLE}: ${replacing ? "replaced" : "wrote"} ${output}`);
-  return EXIT.ok;
+  const shipping: Shipping = { ports, project, say, fail };
+  const { identity = "-", notary, dmg } = distribution;
+  const unsigned = await sign(shipping, bundle, identity, join(template.path, "notcho.entitlements"));
+  if (unsigned !== undefined) return unsigned;
+  if (identity !== "-") say(`signed ${output} as "${identity}"`);
+  say(wrote);
+  let shipped = { path: bundle, shown: output };
+  if (dmg) {
+    shipped = { path: inProject(project, `${OUT_DIR}/${file}.dmg`), shown: `${OUT_DIR}/${file}.dmg` };
+    const unmade = await makeDmg(shipping, bundle, shipped.path, file, shipped.shown);
+    if (unmade !== undefined) return unmade;
+    const unsignedDmg = identity === "-" ? undefined : await sign(shipping, shipped.path, identity);
+    if (unsignedDmg !== undefined) return unsignedDmg;
+    say(`wrote ${shipped.shown}`);
+  }
+  if (notary === undefined) return EXIT.ok;
+  return (await notarize(shipping, shipped.path, shipped.shown, notary)) ?? EXIT.ok;
 }
 
 /** The template's XML Info.plist with the app's name, bundle id, version, copyright, category, minimum macOS and icon. */

@@ -30,6 +30,7 @@ export const GUIDES = [
   { text: "Manifest", link: "/docs/manifest" },
   { text: "Permissions", link: "/docs/permissions" },
   { text: "Publishing", link: "/docs/publishing" },
+  { text: "Standalone apps", link: "/docs/standalone" },
   { text: "Architecture", link: "/docs/architecture" },
 ];
 

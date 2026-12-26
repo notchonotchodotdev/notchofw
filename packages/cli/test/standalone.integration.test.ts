@@ -104,6 +104,8 @@ describe("notcho build --app on a real project", () => {
     expect(verify.status, verify.stderr).toBe(0);
     const entitlements = spawnSync("codesign", ["-d", "--entitlements", "-", "--xml", app], { encoding: "utf8" });
     expect(entitlements.stdout).toContain("com.apple.security.app-sandbox");
+    // The hosting handoff's shared folder (ADR 0030), and no other file exception.
+    expect(entitlements.stdout).toContain("<string>/Library/Application Support/dev.notchonotcho.handoff/</string>");
   });
 
   it("copies the template's files, the executable still executable", () => {
