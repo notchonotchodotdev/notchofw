@@ -389,6 +389,11 @@ impl Manager {
         Ok(())
     }
 
+    /// Whether the user is being asked to install `plugin`.
+    pub fn is_asking(&self, plugin: &str) -> bool {
+        self.installer.is_asking(plugin)
+    }
+
     /// The version of `plugin`'s installed code, if it is installed and can be read.
     pub fn installed_version(&self, plugin: &str) -> Option<&Version> {
         self.installed.get(plugin).map(Manifest::version)

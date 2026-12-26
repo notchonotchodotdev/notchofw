@@ -2118,7 +2118,15 @@ impl Rig {
     fn install_bundled(&mut self, package: &[u8], offered: &Arc<dyn KvStore>) -> Vec<HostCall> {
         let timers = Arc::clone(&self.timers);
         self.driver
-            .install_bundled(package, Arc::clone(offered), &*timers);
+            .install_bundled(package, Arc::clone(offered), false, &*timers);
+        self.pump()
+    }
+
+    /// A standalone app's offer (spec §15.8): again while it isn't installed.
+    fn offer_again(&mut self, package: &[u8], offered: &Arc<dyn KvStore>) -> Vec<HostCall> {
+        let timers = Arc::clone(&self.timers);
+        self.driver
+            .install_bundled(package, Arc::clone(offered), true, &*timers);
         self.pump()
     }
 
@@ -2393,6 +2401,68 @@ fn an_answer_to_an_install_the_user_opened_remembers_no_bundled_version() {
     let offered = memory_store();
     rig.install_bundled(&bundled("1.0.0"), &offered);
     assert_eq!(rig.prompts().len(), 2, "the bundled one still asks");
+}
+
+#[test]
+fn a_standalone_app_offers_its_declined_plugin_again_while_it_isnt_installed() {
+    let mut rig = rig(&[], &[]);
+    let offered = memory_store();
+    rig.offer_again(&bundled("1.0.0"), &offered);
+    rig.decline();
+    assert_eq!(offered.load().unwrap()[A], json!("1.0.0"), "remembered");
+    rig.offer_again(&bundled("1.0.0"), &offered);
+    assert_eq!(rig.prompts().len(), 2, "asked again");
+    rig.approve(&[Permission::Storage]);
+    assert_eq!(
+        rig.installed(),
+        installed_a("1.0.0", &[Permission::Storage])
+    );
+    rig.offer_again(&bundled("1.0.0"), &offered);
+    assert_eq!(rig.prompts().len(), 2, "not once installed");
+}
+
+#[test]
+fn a_standalone_app_offers_a_plugin_declined_without_it_too() {
+    let mut rig = rig(&[], &[]);
+    let offered = memory_store();
+    rig.install_bundled(&bundled("1.0.0"), &offered);
+    rig.decline();
+    rig.offer_again(&bundled("1.1.0"), &offered);
+    let prompt = rig.prompts().pop().unwrap();
+    assert_eq!(rig.prompts().len(), 2);
+    assert!(prompt.replaces.is_none(), "an install, not an update");
+}
+
+#[test]
+fn a_standalone_app_asks_once_while_its_prompt_is_up() {
+    let mut rig = rig(&[], &[]);
+    let offered = memory_store();
+    rig.offer_again(&bundled("1.0.0"), &offered);
+    rig.offer_again(&bundled("1.0.0"), &offered);
+    rig.decline();
+    assert_eq!(rig.prompts().len(), 1, "no second prompt queued");
+}
+
+#[test]
+fn a_standalone_app_updates_its_installed_plugin_as_notcho_app_does() {
+    let mut rig = rig(&[], &[]);
+    let offered = memory_store();
+    rig.offer_again(&bundled("1.0.0"), &offered);
+    rig.approve(&[Permission::Storage]);
+    rig.offer_again(&bundled("1.1.0"), &offered);
+    let update = rig.prompts().pop().unwrap();
+    assert_eq!(update.replaces.map(|r| r.version), Some("1.0.0".to_owned()));
+    rig.decline();
+    rig.offer_again(&bundled("1.1.0"), &offered);
+    assert_eq!(
+        rig.prompts().len(),
+        2,
+        "a declined update isn't asked again"
+    );
+    assert_eq!(
+        rig.installed(),
+        installed_a("1.0.0", &[Permission::Storage])
+    );
 }
 
 /// What `notcho-ffi` checks before listing the installed plugins again (spec §15.6): frames,

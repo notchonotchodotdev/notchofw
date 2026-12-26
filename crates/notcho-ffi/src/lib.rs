@@ -317,13 +317,14 @@ impl Core {
     /// Offers the `.notchoplugin` at `path`, which the app bundles, the first time the app offers
     /// its version: the user is asked for its permissions as for `install`, and an earlier version
     /// installed is updated; one the user declined or uninstalled is never offered again (spec
-    /// §15.6). A package the core can't install is logged. The file is read here, as `install`
-    /// reads it.
-    pub fn install_bundled(&self, path: String) -> Result<(), CoreError> {
+    /// §15.6), unless `again`: a standalone app offers its one plugin whenever it isn't installed
+    /// nor asked for already (spec §15.8). A package the core can't install is logged. The file is
+    /// read here, as `install` reads it.
+    pub fn install_bundled(&self, path: String, again: bool) -> Result<(), CoreError> {
         let package = read_package_file(&path)?;
         let offered = Arc::clone(&self.3);
         self.command(move |driver, timers| {
-            driver.install_bundled(&package, offered, timers);
+            driver.install_bundled(&package, offered, again, timers);
             Vec::new()
         })
     }

@@ -159,10 +159,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// The menu bar item, the Settings window and the developer connection, whose `developer.json`
     /// goes in `data`, the Application Support folder (spec §13.4); a command the core refuses is
-    /// told to the user.
+    /// told to the user. `offer` offers the bundled plugin: once onboarded, or from a standalone app's menu.
     private func makeShell(
         core: Core, data: String, settings: HostSettingsApplier, plugins: PluginsSettingsModel, hotkeys: Hotkeys,
-        onboarded: @escaping @MainActor () -> Void
+        offer: @escaping @MainActor () -> Void
     ) {
         let failed: @MainActor (any Error) -> Void = { [notices] error in
             notices.post(NoticeText(level: .error, plugin: nil, message: userMessage(error)))
@@ -181,10 +181,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let menu = StatusMenu(
             mode: mode, run: run,
             open: { [packages] in packages.open($0) },
-            openSettings: { window.show() }, plugins: plugins, modals: Self.modals)
+            openSettings: { window.show() }, offer: offer, plugins: plugins, modals: Self.modals)
         let welcome = OnboardingWindow()
         let onboarding =
-            mode.onboards ? Onboarding(show: { [weak self] in welcome.show { self?.onboarding?.gotIt() } }, run: run, done: onboarded) : nil
+            mode.onboards ? Onboarding(show: { [weak self] in welcome.show { self?.onboarding?.gotIt() } }, run: run, done: offer) : nil
         self.onboarding = onboarding
         settings.reported = { [weak menu] in
             menu?.settings = $0
@@ -212,8 +212,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     /// Hands the core the plugin the app bundles (spec §15.6: Focus; §15.8: a standalone app's own),
-    /// which asks the user to install it unless they had it before; a package that is missing or
-    /// can't be read is logged, and the app goes on without it.
+    /// which asks the user to install it unless they had it before (a standalone app's, whenever it
+    /// isn't installed); a package that is missing or can't be read is logged, and the app goes on without it.
     private func installBundled(_ core: Core, log: SystemLog) {
         let name = mode.bundledPlugin
         guard let package = Bundle.main.resourceURL?.appendingPathComponent(name),
@@ -222,7 +222,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             log.log(level: .error, plugin: nil, message: "the bundled plugin \(name) is missing")  // not localized: a log line
             return
         }
-        do { try core.installBundled(path: package.path) } catch {
+        do { try core.installBundled(path: package.path, again: mode.offersPluginAgain) } catch {
             // not localized: a log line
             log.log(level: .error, plugin: nil, message: "the bundled plugin \(name) wasn't installed: \(userMessage(error))")
         }

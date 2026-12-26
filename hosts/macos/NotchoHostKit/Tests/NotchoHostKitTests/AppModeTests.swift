@@ -77,3 +77,10 @@ func aConfigThatIsntValidIsRefused(_ json: String) {
         #expect(AppMode.runtimeVersion(info: info) == "0.0.0")
     }
 }
+
+/// A standalone app offers its one plugin at each launch while it isn't installed (spec §15.8);
+/// notcho.app never offers again a bundled plugin the user declined or uninstalled (§15.6).
+@Test func onlyAStandaloneAppOffersItsPluginAgain() {
+    #expect(!AppMode.shared.offersPluginAgain)
+    #expect(AppMode.single(name: "Weather", plugin: "Plugins/w.notchoplugin", development: false).offersPluginAgain)
+}

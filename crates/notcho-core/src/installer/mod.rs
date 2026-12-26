@@ -453,7 +453,8 @@ impl Installer {
         Ok(Some(version))
     }
 
-    fn is_asking(&self, plugin: &str) -> bool {
+    /// Whether a prompt to install `plugin` is up (others wait behind it).
+    pub fn is_asking(&self, plugin: &str) -> bool {
         self.asked
             .values()
             .any(|asked| asked.install.manifest.id() == plugin)

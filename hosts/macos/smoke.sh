@@ -106,9 +106,10 @@ echo "the app launched and keeps running"
 kill "$pid"
 
 # A standalone app (spec §15.8): the same build with the single-app config `notcho build --app`
-# writes, naming its plugin and its name, under a bundle id and a version of its own, signed again. It has no onboarding: with nothing in its container it
-# asks for its plugin's permissions at once (Focus's engines.notcho is checked against the runtime, not
-# the app's 7.3.0), and its launch line names it.
+# writes, naming its plugin and its name, under a bundle id and a version of its own, signed again. It has no onboarding: with its plugin
+# not installed it asks for its permissions at once, even though the user declined this version before
+# (`bundled.json` remembers it; Focus's engines.notcho is checked against the runtime, not the app's
+# 7.3.0), and its launch line names it.
 single="$macos/build/Pomodoro.app"
 sid=dev.notchonotcho.notcho.smoke-single
 rm -rf "$single"
@@ -123,6 +124,9 @@ codesign --force --sign - --entitlements "$log" "$single"
 shome="$HOME/Library/Containers/$sid/Data"
 sdata="$shome/Library/Application Support/$sid"
 rm -rf "$sdata" "$shome/Library/Logs/$sid"
+mkdir -p "$sdata"
+focus="$(plutil -extract version raw -o - "$macos/../../examples/focus/notcho.json")"
+echo "{\"schemaVersion\":1,\"entries\":{\"dev.notcho.examples.focus\":\"$focus\"}}" >"$sdata/bundled.json"
 "$single/Contents/MacOS/notcho" >"$log" 2>&1 &
 pid=$!
 trap 'kill "$pid" 2>/dev/null || true; rm -rf "$log" "$data" "$home/Library/Logs/$id" "$sdata" "$shome/Library/Logs/$sid" "$single"' EXIT

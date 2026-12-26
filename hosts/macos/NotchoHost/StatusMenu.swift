@@ -10,6 +10,8 @@ final class StatusMenu: NSObject, NSMenuDelegate {
     private let run: (CoreCommand) -> Void
     private let open: ([URL]) -> Void
     private let openSettings: () -> Void
+    /// Offers the bundled plugin again: Enable `<name>`… (spec §15.8).
+    private let offer: () -> Void
     private let plugins: PluginsSettingsModel
     private let modals: ModalQueue
     /// The latest settings the core reported.
@@ -17,9 +19,10 @@ final class StatusMenu: NSObject, NSMenuDelegate {
 
     init(
         mode: AppMode, run: @escaping (CoreCommand) -> Void, open: @escaping ([URL]) -> Void, openSettings: @escaping () -> Void,
-        plugins: PluginsSettingsModel, modals: ModalQueue
+        offer: @escaping () -> Void, plugins: PluginsSettingsModel, modals: ModalQueue
     ) {
-        (self.mode, self.run, self.open, self.openSettings, self.plugins, self.modals) = (mode, run, open, openSettings, plugins, modals)
+        (self.mode, self.run, self.open, self.openSettings, self.offer) = (mode, run, open, openSettings, offer)
+        (self.plugins, self.modals) = (plugins, modals)
         super.init()
         item.button?.image = Self.icon(mode)
         let menu = NSMenu()
@@ -67,6 +70,7 @@ final class StatusMenu: NSObject, NSMenuDelegate {
         switch entry {
         case .settings: openSettings()
         case .installPlugin: choosePackage()
+        case .enablePlugin: offer()
         case .about:
             NSApp.activate()
             NSApp.orderFrontStandardAboutPanel(nil)

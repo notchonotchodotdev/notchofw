@@ -427,14 +427,16 @@ impl Driver {
     /// version, as [`bundled::wanted`] decides: the user is asked for its permissions as for any
     /// install, and the version is remembered in `offered` once they answer, so one declined isn't
     /// offered again, while one left unanswered is. A package or a store that can't be read, or an
-    /// install refused, is logged, and offered again next time.
+    /// install refused, is logged, and offered again next time. `again` offers it whenever it isn't
+    /// installed nor asked for already, declined or not: a standalone app's one plugin (spec §15.8).
     pub fn install_bundled(
         &mut self,
         package: &[u8],
         offered: Arc<dyn KvStore>,
+        again: bool,
         timers: &dyn Scheduler,
     ) {
-        if let Err(e) = self.offer_bundled(package, offered, timers) {
+        if let Err(e) = self.offer_bundled(package, offered, again, timers) {
             let message = format!("bundled plugin not installed: {e}");
             log(&*self.logger, None, &message);
         }
@@ -444,6 +446,7 @@ impl Driver {
         &mut self,
         package: &[u8],
         offered: Arc<dyn KvStore>,
+        again: bool,
         timers: &dyn Scheduler,
     ) -> Result<(), String> {
         let read = read_package_file(&mut &*package).map_err(|e| e.to_string())?;
@@ -454,11 +457,15 @@ impl Driver {
             .get(plugin)
             .and_then(Json::as_str)
             .and_then(|last| Version::parse(last).ok());
-        if !bundled::is_new(version, last.as_ref()) {
+        let installed = self.manager.installed_version(plugin);
+        let again = again && installed.is_none();
+        if again && self.manager.is_asking(plugin) {
             return Ok(());
         }
-        let installed = self.manager.installed_version(plugin);
-        if bundled::wanted(last.as_ref(), installed, version) {
+        if !again && !bundled::is_new(version, last.as_ref()) {
+            return Ok(());
+        }
+        if again || bundled::wanted(last.as_ref(), installed, version) {
             self.install(&mut &*package, timers)
                 .map_err(|e| e.to_string())?;
             let asked = (version.clone(), offered);

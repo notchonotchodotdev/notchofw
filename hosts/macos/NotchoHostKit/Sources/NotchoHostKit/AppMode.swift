@@ -68,6 +68,10 @@ public enum AppMode: Sendable, Equatable {
     /// Installs, uninstalls and orders plugins: Install Plugin…, opened packages, the menu's toggles.
     public var managesPlugins: Bool { self == .shared }
 
+    /// Offers its bundled plugin whenever it isn't installed, at launch and from the menu, even once
+    /// declined: a standalone app has nothing else to show (spec §15.8). notcho.app offers Focus once.
+    public var offersPluginAgain: Bool { !managesPlugins }
+
     /// Shows notcho's onboarding before offering its bundled plugin; a standalone app offers its own at once.
     public var onboards: Bool { managesPlugins }
 

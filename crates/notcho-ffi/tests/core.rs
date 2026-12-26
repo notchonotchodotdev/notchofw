@@ -640,7 +640,7 @@ fn a_bundled_package_asks_like_any_other_and_is_never_offered_again_after_an_uni
     let (core, host) = started(dir.path());
     core.send(displays_changed()).unwrap();
     let package = package_file(dir.path());
-    core.install_bundled(package.clone()).unwrap();
+    core.install_bundled(package.clone(), false).unwrap();
     let prompt = host.wait_for("the prompt", |c| c.starts_with("prompt "));
     assert!(prompt.contains("preselected: []"), "{prompt}");
     let answer = json!({ "type": "permissionDecision",
@@ -661,7 +661,7 @@ fn a_bundled_package_asks_like_any_other_and_is_never_offered_again_after_an_uni
     drop(core);
     let (core, host) = started(dir.path());
     core.send(displays_changed()).unwrap();
-    core.install_bundled(package).unwrap();
+    core.install_bundled(package, false).unwrap();
     synced(&core, &host, 60);
     assert!(!host.calls().iter().any(|c| c.starts_with("prompt ")));
     assert!(
@@ -673,11 +673,32 @@ fn a_bundled_package_asks_like_any_other_and_is_never_offered_again_after_an_uni
 }
 
 #[test]
+fn a_standalone_app_offers_its_declined_plugin_again() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    core.send(displays_changed()).unwrap();
+    let package = package_file(dir.path());
+    core.install_bundled(package.clone(), true).unwrap();
+    let prompt = host.wait_for("the prompt", |c| c.starts_with("prompt "));
+    let cancel =
+        json!({ "type": "permissionCancelled", "value": { "requestId": prompt_id(&prompt) } });
+    core.send(cancel.to_string()).unwrap();
+    core.install_bundled(package, true).unwrap();
+    host.wait_for("the second prompt", |_| {
+        host.calls()
+            .iter()
+            .filter(|c| c.starts_with("prompt "))
+            .count()
+            == 2
+    });
+}
+
+#[test]
 fn a_bundled_package_that_cannot_be_opened_is_refused_at_once() {
     let dir = TempDir::new().unwrap();
     let (core, _) = started(dir.path());
     let missing = dir.path().join("missing.notchoplugin");
-    let refused = core.install_bundled(missing.to_string_lossy().into_owned());
+    let refused = core.install_bundled(missing.to_string_lossy().into_owned(), false);
     assert!(
         matches!(refused, Err(CoreError::InvalidCommand { .. })),
         "{refused:?}"
