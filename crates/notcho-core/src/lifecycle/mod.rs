@@ -107,6 +107,9 @@ pub struct Start {
 pub enum Effect {
     /// The plugin's bundle loaded, at its start and at each restart, before its `onLoad` runs.
     Loaded(String),
+    /// The plugin's `onLoad` finished: it hears hooks from now on, those it missed while loading
+    /// dropped.
+    Ready(String),
     /// A host port call: a notice, or a service's effect (clipboard, open a URL).
     Port(HostCall),
     /// A frame the plugin rendered, checked, for `presentation::Stage::rendered`, which numbers it.
@@ -454,12 +457,13 @@ impl Lifecycle {
                 self.crash(id, &error.to_string(), timers)
             }
             Sent::Answered(Job::OnLoad, Ok(_)) => {
-                if let Phase::Loading(deadline) = live.phase {
-                    timers.cancel(deadline);
-                    live.phase = Phase::Running;
-                }
+                let Phase::Loading(deadline) = live.phase else {
+                    return Vec::new();
+                };
+                timers.cancel(deadline);
+                live.phase = Phase::Running;
                 self.tell_grants(id, permissions);
-                Vec::new()
+                vec![Effect::Ready(id.to_owned())]
             }
             Sent::Answered(Job::OnUnload, outcome) => {
                 // Only a development copy's state is for a hot reload; an installed one's is dropped.

@@ -1771,13 +1771,21 @@ fn the_active_plugin_with_the_highest_priority_owns_the_compact_slots() {
             &staged(COMPACT, ""),
         ),
     ]);
-    // Media outranks a widget, so the widget's compact slots go; a plugin still loading mounts
-    // its slots itself.
+    // Media outranks a widget, so the widget's compact slots go. Hooks are dropped while a plugin
+    // loads, so once its onLoad finishes it hears the mounts of what it shows.
     assert_eq!(
         logs_of(&ran, "dev.notcho.widget"),
-        ["unmount compactLeading", "unmount compactTrailing"]
+        [
+            "mount compactLeading",
+            "mount compactTrailing",
+            "unmount compactLeading",
+            "unmount compactTrailing"
+        ]
     );
-    assert!(logs_of(&ran, "dev.notcho.media").is_empty());
+    assert_eq!(
+        logs_of(&ran, "dev.notcho.media"),
+        ["mount compactLeading", "mount compactTrailing"]
+    );
 }
 
 #[test]
@@ -1802,6 +1810,8 @@ fn the_panel_opens_on_the_compact_owners_page_before_a_higher_inactive_one() {
     assert_eq!(
         logs_of(&ran, "dev.notcho.widget"),
         [
+            "mount compactLeading",
+            "mount compactTrailing",
             "unmount compactLeading",
             "unmount compactTrailing",
             "mount expanded",
@@ -1852,9 +1862,17 @@ fn a_plugin_that_sets_itself_active_takes_the_compact_slots() {
     ]);
     assert_eq!(
         logs_of(&ran, "dev.notcho.widget"),
-        ["unmount compactLeading", "unmount compactTrailing"]
+        [
+            "mount compactLeading",
+            "mount compactTrailing",
+            "unmount compactLeading",
+            "unmount compactTrailing"
+        ]
     );
-    assert_eq!(logs_of(&ran, "dev.notcho.media"), ["active"]);
+    assert_eq!(
+        logs_of(&ran, "dev.notcho.media"),
+        ["active", "mount compactLeading", "mount compactTrailing"]
+    );
 }
 
 #[test]
@@ -1873,7 +1891,11 @@ fn a_granted_alert_opens_the_panel_on_its_page() {
     assert_eq!(states(&ran), ["expanding"]);
     let frame = &ran.of("state.frame")[0]["payload"]["state"];
     assert_eq!(frame["value"]["openedBy"], "alert");
-    assert_eq!(logs_of(&ran, "dev.notcho.alarm"), ["shown true"]);
+    // Its page opened while it loaded, so it hears onExpand once its onLoad finishes.
+    assert_eq!(
+        logs_of(&ran, "dev.notcho.alarm"),
+        ["shown true", "mount expanded", "expand"]
+    );
 }
 
 #[test]
@@ -1930,6 +1952,8 @@ fn the_priority_order_setting_picks_the_compact_owner_again() {
     assert_eq!(
         logs_of(&ran, "dev.notcho.one"),
         [
+            "mount compactLeading",
+            "mount compactTrailing",
             "unmount compactLeading",
             "unmount compactTrailing",
             "mount compactLeading",
@@ -1938,7 +1962,12 @@ fn the_priority_order_setting_picks_the_compact_owner_again() {
     );
     assert_eq!(
         logs_of(&ran, "dev.notcho.two"),
-        ["unmount compactLeading", "unmount compactTrailing"]
+        [
+            "mount compactLeading",
+            "mount compactTrailing",
+            "unmount compactLeading",
+            "unmount compactTrailing"
+        ]
     );
 }
 

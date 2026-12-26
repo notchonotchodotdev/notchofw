@@ -278,7 +278,11 @@ fn storage_loads_before_on_load_which_gets_the_load_info_with_its_snapshot() {
     let mut rig = Rig::new([]);
     assert_eq!(
         rig.start(with_store(store, vec![])),
-        vec![Effect::Loaded(PLUGIN.to_owned())]
+        vec![
+            Effect::Loaded(PLUGIN.to_owned()),
+            Effect::Ready(PLUGIN.to_owned())
+        ],
+        "loaded, then its onLoad finished"
     );
 
     let mut expected = info();
@@ -1064,25 +1068,27 @@ fn job_errors_read_as_text_in_notices() {
     }
 }
 
-fn answer_on_load(rig: &mut Rig, plugin: &str, generation: u32) {
+/// Answers `plugin`'s `onLoad`, which makes it ready once.
+fn answer_on_load(rig: &mut Rig, plugin: &str, generation: u32) -> Vec<Effect> {
     let event = PluginEvent {
         plugin: plugin.to_owned(),
         generation,
         sent: Sent::Answered(Job::OnLoad, Ok(Json::Null)),
     };
-    assert!(
-        rig.life
-            .on_event(event, &rig.permissions, &*rig.timers)
-            .is_empty()
-    );
+    rig.life.on_event(event, &rig.permissions, &*rig.timers)
 }
 
 #[test]
 fn a_second_on_load_answer_changes_nothing() {
     let mut rig = silent();
     rig.start(plain());
-    answer_on_load(&mut rig, PLUGIN, 1);
-    answer_on_load(&mut rig, PLUGIN, 1);
+    let ready = vec![Effect::Ready(PLUGIN.to_owned())];
+    assert_eq!(
+        answer_on_load(&mut rig, PLUGIN, 1),
+        ready,
+        "it hears hooks now"
+    );
+    assert_eq!(answer_on_load(&mut rig, PLUGIN, 1), []);
     assert!(rig.stop().is_empty(), "running, so onUnload runs");
 }
 

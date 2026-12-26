@@ -1171,3 +1171,69 @@ fn a_reload_with_nothing_running_loads_nothing() {
     assert!(loads(&engine).is_empty());
     drop(host);
 }
+
+// ---- a reloaded plugin hears onExpand for its open page (T-1225b) -------------------------------
+
+/// The hooks the fake was called with after the `count`th copy's `onLoad`, by name.
+fn hooks_after_on_load(engine: &FakeEngine, count: usize) -> Vec<String> {
+    let jobs = engine.jobs();
+    let on_loads = jobs.iter().enumerate();
+    let mut on_loads = on_loads.filter(|(_, j)| matches!(j, FakeJob::Call(m, _) if m == "onLoad"));
+    let Some((at, _)) = on_loads.nth(count - 1) else {
+        return Vec::new();
+    };
+    let hooks = jobs[at + 1..].iter().filter_map(|job| match job {
+        FakeJob::Call(method, args) if method == "mount" => Some(format!("mount {}", args[0])),
+        FakeJob::Call(method, _) if method == "onExpand" => Some(method.clone()),
+        _ => None,
+    });
+    hooks.collect()
+}
+
+#[test]
+fn a_reload_with_its_page_open_tells_the_new_copy_on_expand_once_its_on_load_finishes() {
+    let Started { host, engine, .. } = start();
+    let mut tab = tab(&host);
+    let (reader, mut writer) = io::pipe().unwrap();
+    let serving = thread::spawn(move || host.serve(BufReader::new(reader)));
+    let laptop = json!({
+        "id": "display-1", "bounds": { "x": 0, "y": 0, "width": 1512, "height": 982 },
+        "scale": 2, "notch": { "x": 662, "y": 0, "width": 188, "height": 32 },
+        "menuBarHeight": 37, "isBuiltin": true,
+    });
+    send(
+        &mut tab,
+        "host.event",
+        json!({ "type": "displaysChanged", "value": [laptop] }),
+    );
+    writer
+        .write_all(load("1", &manifest(json!([]))).as_bytes())
+        .unwrap();
+    assert_eq!(next_plugin_message(&mut tab), loaded(PLUGIN));
+    let page = json!({ "type": "Text", "props": { "value": "page" } });
+    engine.send(Outbound::render(
+        json!({ "revision": 1, "slots": { "expanded": page } }),
+    ));
+    send(
+        &mut tab,
+        "host.event",
+        json!({ "type": "hotkey", "value": { "display": "display-1" } }),
+    );
+    let expanded = ["mount \"expanded\"", "onExpand"];
+    let first = || {
+        let hooks = hooks_after_on_load(&engine, 1);
+        hooks.ends_with(&expanded.map(str::to_owned)).then_some(())
+    };
+    wait_until("the page to open", first);
+
+    send(&mut tab, "dev.reload", json!({}));
+    assert_eq!(next_plugin_message(&mut tab), unloaded(PLUGIN));
+    assert_eq!(next_plugin_message(&mut tab), loaded(PLUGIN));
+    let second = wait_until("the new copy to hear it", || {
+        let hooks = hooks_after_on_load(&engine, 2);
+        (!hooks.is_empty()).then_some(hooks)
+    });
+    assert_eq!(second, expanded);
+    drop(writer);
+    assert_eq!(serving.join().unwrap(), ExitCode::SUCCESS);
+}

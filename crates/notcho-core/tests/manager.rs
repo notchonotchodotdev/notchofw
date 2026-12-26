@@ -463,6 +463,11 @@ fn loaded(id: &str) -> Effect {
     Effect::Loaded(id.to_owned())
 }
 
+/// The effect of a plugin whose `onLoad` finished.
+fn ready(id: &str) -> Effect {
+    Effect::Ready(id.to_owned())
+}
+
 fn crash() -> Result<Json, JobError> {
     Err(JobError::Threw("boom".to_owned()))
 }
@@ -483,7 +488,10 @@ fn launch_starts_every_enabled_plugin_from_its_installed_code() {
         .flaky(ID)
         .flush(&Entries::from([("count".to_owned(), json!(3))]))
         .unwrap();
-    assert_eq!(rig.launch(), [loaded(ID), loaded(OTHER)]);
+    assert_eq!(
+        rig.launch(),
+        [loaded(ID), loaded(OTHER), ready(ID), ready(OTHER)]
+    );
     let installed = package(ID, "1.0.0", &[]);
     assert_eq!(
         rig.loads()[0],
@@ -822,7 +830,10 @@ fn enabling_while_its_on_unload_runs_starts_it_again_once_it_stopped() {
         .disable(ID, &mut rig.permissions, &*rig.timers)
         .unwrap();
     assert!(rig.running(ID));
-    assert_eq!(rig.enable(ID).unwrap(), [stopped(ID), loaded(ID)]);
+    assert_eq!(
+        rig.enable(ID).unwrap(),
+        [stopped(ID), loaded(ID), ready(ID)]
+    );
     assert!(rig.running(ID), "started again");
     assert_eq!(rig.loads().len(), 2);
 }
@@ -1013,7 +1024,7 @@ fn an_update_of_a_running_plugin_stops_it_then_starts_the_new_code() {
         .unwrap();
     assert_eq!(installed.version, "2.0.0");
     assert_eq!(effects, [], "it waits for its onUnload");
-    assert_eq!(rig.pump(), [stopped(ID), loaded(ID)]);
+    assert_eq!(rig.pump(), [stopped(ID), loaded(ID), ready(ID)]);
     assert_eq!(rig.calls("onUnload").len(), 1);
     assert_eq!(rig.loaded(), [bundle("1.0.0"), bundle("2.0.0")]);
     assert!(rig.running(ID));
@@ -1025,7 +1036,7 @@ fn an_update_during_the_backoff_starts_the_new_code_at_once() {
     rig.launch();
     assert!(!rig.running(ID));
     let effects = rig.install(&manifest(ID, "2.0.0", &[]), &[]);
-    assert_eq!(effects, [stopped(ID), loaded(ID)]);
+    assert_eq!(effects, [stopped(ID), loaded(ID), ready(ID)]);
     assert_eq!(rig.loaded(), [bundle("1.0.0"), bundle("2.0.0")]);
     rig.advance(BACKOFF[0]);
     assert_eq!(rig.loads().len(), 2, "the old restart was cancelled");
@@ -1434,7 +1445,7 @@ impl Rig {
 fn a_side_loaded_plugin_starts_from_its_code_without_being_installed() {
     let mut rig = rig(&[], []);
     let effects = rig.side_load(dev_code(DEV, "a", &[])).unwrap();
-    assert_eq!(effects, [Effect::Loaded(DEV.to_owned())]);
+    assert_eq!(effects, [loaded(DEV), ready(DEV)]);
     let [load] = rig.loads().try_into().unwrap();
     assert_eq!(load.plugin, DEV);
     assert_eq!(load.bundle, "export default {}; // a");
@@ -1668,7 +1679,8 @@ fn a_reload_stops_the_old_build_and_starts_the_new_one_with_the_next_generation(
         effects,
         [
             Effect::Stopped(DEV.to_owned()),
-            Effect::Loaded(DEV.to_owned())
+            Effect::Loaded(DEV.to_owned()),
+            ready(DEV)
         ]
     );
     assert_eq!(
@@ -1812,7 +1824,8 @@ fn a_side_load_while_the_old_build_unloads_starts_once_it_has_stopped() {
         effects,
         [
             Effect::Stopped(DEV.to_owned()),
-            Effect::Loaded(DEV.to_owned())
+            Effect::Loaded(DEV.to_owned()),
+            ready(DEV)
         ]
     );
     assert_eq!(rig.loaded()[1], "export default {}; // b");
@@ -1827,7 +1840,8 @@ fn a_side_load_replaces_the_installed_plugin_of_its_id_until_it_is_unloaded() {
         effects,
         [
             Effect::Stopped(ID.to_owned()),
-            Effect::Loaded(ID.to_owned())
+            Effect::Loaded(ID.to_owned()),
+            ready(ID)
         ]
     );
     assert_eq!(rig.loaded()[1], "export default {}; // dev");

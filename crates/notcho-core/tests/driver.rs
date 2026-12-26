@@ -1883,6 +1883,118 @@ fn a_side_load_over_the_installed_copy_takes_its_place_and_an_unload_gives_it_ba
     assert_eq!(renders(&calls), 1);
 }
 
+impl Rig {
+    /// The mounts, unmounts, `onExpand` and `onCollapse` called since `from` jobs.
+    fn visibility_since(&self, from: usize) -> Vec<(String, Vec<Json>)> {
+        let shown = ["mount", "unmount", "onExpand", "onCollapse"];
+        let hooks = self.hooks_since(from).into_iter();
+        hooks.filter(|(m, _)| shown.contains(&m.as_str())).collect()
+    }
+}
+
+#[test]
+fn a_new_copy_hears_on_expand_for_its_open_page_once_its_on_load_finishes() {
+    for reload in reloads() {
+        let mut rig = dev_owner();
+        rig.expand();
+        let from = rig.jobs();
+        reload(&mut rig, "b");
+        // Sent while it loads, a hook is dropped, so these reach the running copy.
+        assert_eq!(
+            rig.visibility_since(from),
+            [
+                hook("mount", vec![json!("expanded")]),
+                hook("onExpand", vec![])
+            ]
+        );
+        let calls = rig.collapse();
+        assert_eq!(states(&calls).last().unwrap().state, NotchState::Idle);
+    }
+}
+
+#[test]
+fn a_new_copy_owning_the_compact_slots_hears_their_mounts_once_its_on_load_finishes() {
+    for reload in reloads() {
+        let mut rig = dev_owner();
+        let from = rig.jobs();
+        reload(&mut rig, "b");
+        assert_eq!(
+            rig.visibility_since(from),
+            [
+                hook("mount", vec![json!("compactLeading")]),
+                hook("mount", vec![json!("compactTrailing")]),
+            ]
+        );
+    }
+}
+
+#[test]
+fn a_new_copy_hears_nothing_of_what_another_plugin_shows() {
+    let mut rig = rig(&[(widget(B), true, &[])], &[]);
+    rig.call(B, 1, HostApi::NotchSetActive, json!(true));
+    rig.render(B, 1, BOTH());
+    rig.side_load("a");
+    rig.render(DEV, 2, BOTH());
+    let from = rig.jobs();
+    reloads()[0](&mut rig, "b");
+    assert_eq!(rig.visibility_since(from), []);
+    rig.expand();
+    assert_eq!(rig.page().as_deref(), Some(B));
+    let from = rig.jobs();
+    reloads()[0](&mut rig, "c");
+    assert_eq!(rig.visibility_since(from), [], "B's page is open");
+}
+
+#[test]
+fn a_side_load_over_the_installed_copy_hears_on_expand_and_so_does_the_copy_given_back() {
+    let installed = manifest(DEV, "widget", "on-demand", &[]);
+    let mut rig = rig(&[(installed, true, &[])], &[]);
+    rig.call(DEV, 1, HostApi::NotchSetActive, json!(true));
+    rig.render(DEV, 1, BOTH());
+    rig.expand();
+    let expanded = [
+        hook("mount", vec![json!("expanded")]),
+        hook("onExpand", vec![]),
+    ];
+    let from = rig.jobs();
+    rig.side_load("a");
+    assert_eq!(rig.visibility_since(from), expanded);
+    let from = rig.jobs();
+    rig.driver.unload(DEV, &*rig.timers).unwrap();
+    rig.pump();
+    assert_eq!(rig.visibility_since(from), expanded);
+}
+
+#[test]
+fn a_new_copy_whose_on_load_fails_hears_nothing() {
+    /// The open page's plugin reloaded, with the fake answering its jobs with `outcomes`.
+    fn reloaded(outcomes: Vec<Result<Json, JobError>>) -> (Rig, usize) {
+        let mut rig = rig_on(&[], &[], MemoryPluginFiles::default(), outcomes);
+        rig.side_load("a");
+        rig.call(DEV, 1, HostApi::NotchSetActive, json!(true));
+        rig.render(DEV, 1, BOTH());
+        rig.expand();
+        let from = rig.jobs();
+        reloads()[0](&mut rig, "b");
+        (rig, from)
+    }
+    // A dry run finds which answered job is the new copy's onLoad, to fail it.
+    let (dry, _) = reloaded(Vec::new());
+    let answered = dry.engine.jobs().into_iter();
+    let answered: Vec<_> = answered
+        .filter(|job| matches!(job, FakeJob::Load(_) | FakeJob::Call(..)))
+        .collect();
+    let on_loads = answered.iter().enumerate();
+    let mut on_loads =
+        on_loads.filter(|(_, job)| matches!(job, FakeJob::Call(m, _) if m == "onLoad"));
+    let at = on_loads.nth(1).unwrap().0;
+    let mut outcomes = vec![Ok(Json::Null); at];
+    outcomes.push(Err(JobError::OutOfMemory));
+    let (rig, from) = reloaded(outcomes);
+    assert_eq!(rig.visibility_since(from), []);
+    assert_eq!(rig.page(), None, "it crashed, so its page went");
+}
+
 #[test]
 fn a_driver_rebuilt_after_a_core_crash_carries_on_the_frame_sequence() {
     let frames = Sequence::default();

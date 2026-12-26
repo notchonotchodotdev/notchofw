@@ -256,6 +256,7 @@ impl Driver {
             match effect {
                 Effect::Port(call) => self.calls.push(call),
                 Effect::Loaded(plugin) => self.add(plugin),
+                Effect::Ready(plugin) => self.ready(&plugin),
                 Effect::Rendered(frame) => self.rendered(frame, timers),
                 Effect::Notch { plugin, call } => {
                     let staged = self.stage.serve(&plugin, call, now, timers);
@@ -672,6 +673,26 @@ impl Driver {
             after.compact.map(str::to_owned),
             after.page.map(str::to_owned),
         );
+        self.call_hooks(calls);
+    }
+
+    /// A plugin whose `onLoad` finished hears, as if it had just been shown, what of it the notch
+    /// shows: a new copy in its place (§9) missed it, and hooks sent while it loaded were dropped.
+    fn ready(&mut self, plugin: &str) {
+        let (compact, page) = &self.visible;
+        let after = Visible {
+            compact: compact.as_deref(),
+            page: page.as_deref(),
+        };
+        let before = Visible {
+            compact: after.compact.filter(|owner| *owner != plugin),
+            page: after.page.filter(|owner| *owner != plugin),
+        };
+        let calls = presentation::lifecycle(before, after);
+        self.call_hooks(calls);
+    }
+
+    fn call_hooks(&mut self, calls: Vec<Call>) {
         let lifecycle = self.manager.lifecycle();
         for call in calls {
             let (plugin, method, args) = match call {
