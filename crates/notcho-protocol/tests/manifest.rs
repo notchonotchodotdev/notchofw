@@ -883,3 +883,26 @@ fn an_update_keeps_the_page_unless_the_manifest_says_not_to() {
     assert!(!keeps(json!(false)));
     rejects(&with("keepPageOnUpdate", json!("no")), "keepPageOnUpdate");
 }
+
+#[test]
+fn a_range_includes_a_host_as_engines_does() {
+    use notcho_protocol::manifest::{engines_include, is_semver_range};
+    assert!(is_semver_range("^1.0.0"));
+    assert!(!is_semver_range("^1.0.0 or so"));
+    assert!(engines_include("^1.0.0", "1.4.0"));
+    assert!(!engines_include("^2.0.0", "1.4.0"));
+    assert!(!engines_include("^1.0.0 or so", "1.4.0"), "not npm syntax");
+    assert!(!engines_include("^1.0.0", "one"), "not a version");
+}
+
+#[test]
+fn an_update_feed_is_an_https_url_or_none() {
+    assert_eq!(ok(&base()).updates(), None, "by default");
+    let feed = "https://example.com/focus/feed.json";
+    assert_eq!(ok(&with("updates", json!(feed))).updates(), Some(feed));
+    assert_eq!(ok(&with("updates", json!(null))).updates(), None);
+    rejects(
+        &with("updates", json!("http://example.com/feed.json")),
+        "updates",
+    );
+}

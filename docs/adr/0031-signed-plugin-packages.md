@@ -147,7 +147,7 @@ A plugin opts in with the manifest's `updates`: the `https://` URL of its feed (
 
 ### Checking
 
-The core checks every installed plugin that has `updates` a minute after launch, then every 24 hours, and when the host asks (Check for Updates). A check of a plugin whose last one is still running, or whose install prompt is up, is skipped. Requests go through the network port without the plugin's allowlist, the way a plugin's `fetch` reaches public addresses only (§13.3): `GET`, no cookies or credentials, up to 5 redirects, each to `https://`. Bodies are capped at the request's own limit: 256 KB for a feed and the version's `size` for a package, which is what lets a package exceed the 10 MB a plugin's `fetch` may read. A failure is logged for the plugin and the next check tries again.
+The core checks every installed plugin that has `updates` a minute after launch, then every 24 hours, and when the host asks (Check for Updates). A check of a plugin whose last one is still running, or whose install prompt is up, is skipped. Requests go through the network port without the plugin's allowlist, the way a plugin's `fetch` reaches public addresses only (§13.3): `GET`, no cookies or credentials, up to 5 redirects. Every URL, the feed's, a package's and each redirect's, must be `https://` with a host name: an address written in the URL would bypass the resolver that keeps the port off private addresses. Bodies are capped at the request's own limit: 256 KB for a feed and the version's `size` for a package, which is what lets a package exceed the 10 MB a plugin's `fetch` may read. A failure is logged for the plugin and the next check tries again.
 
 ### Marketplaces
 
@@ -156,7 +156,7 @@ A marketplace (M25) lists each plugin with the developer's own feed, served as i
 ### Limits
 
 - The feed proves which package the developer released, not that the user wants it: the prompt still asks.
-- A feed that stops being served leaves the plugin at its version; there is no expiry, so an attacker who can block the feed can hold a plugin back, as with any update channel without timestamps (TUF's freeze attack). A `expires` field can be added later.
+- A feed that stops being served leaves the plugin at its version; there is no expiry, so an attacker who can block the feed can hold a plugin back, as with any update channel without timestamps (TUF's freeze attack). An `expires` field can be added later.
 - Rotations and revocations are delivered; `notcho keys rotate`, which makes them, is a later ticket.
 
 ## Alternatives considered

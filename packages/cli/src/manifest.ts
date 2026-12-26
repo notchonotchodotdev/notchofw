@@ -162,6 +162,8 @@ export function checkManifest(text: string): ManifestCheck {
   oneOf("presentation", schema.$defs.Presentation.enum);
   const keepPage = manifest.keepPageOnUpdate;
   if (keepPage != null && typeof keepPage !== "boolean") error("keepPageOnUpdate", "must be true or false");
+  const feed = stringField("updates", manifest.updates, false);
+  if (feed !== undefined && !isHttpsUrl(feed)) error("updates", `\`${feed}\` is not an https URL, such as https://example.com/feed.json`);
 
   if (manifest.engines === undefined || manifest.engines === null) error("engines", "engines is required");
   const enginesSection = nested("engines", "a `notcho` range");
@@ -240,6 +242,12 @@ const UPDATES_FIELDS = Object.keys(schema.$defs.AppUpdates.properties);
 const PUBLIC_KEY = /^[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]=$/;
 const SPACE_OR_CONTROL = new RegExp(`${RUST_SPACE}|\\p{Cc}`, "u");
 
+/** `https://`, a host, and no space or control character, as the core reads one. */
+function isHttpsUrl(url: string): boolean {
+  const host = url.startsWith("https://") ? url.slice("https://".length) : "";
+  return /^[^/?#:]/.test(host) && !SPACE_OR_CONTROL.test(url);
+}
+
 /** Checks `app.updates` (§12.2): the Sparkle feed's https URL and EdDSA public key, both required. */
 function checkUpdates(
   updates: unknown,
@@ -250,8 +258,7 @@ function checkUpdates(
   if (!isObject(updates)) return error("app.updates", "must be an object with `feedUrl` and `publicKey`");
   for (const key of Object.keys(updates)) if (!UPDATES_FIELDS.includes(key)) warn(`unknown field \`app.updates.${key}\` ignored`);
   const feed = stringField("app.updates.feedUrl", updates.feedUrl, true);
-  const host = feed?.startsWith("https://") ? feed.slice("https://".length) : "";
-  if (feed !== undefined && (!/^[^/?#:]/.test(host) || SPACE_OR_CONTROL.test(feed)))
+  if (feed !== undefined && !isHttpsUrl(feed))
     error("app.updates.feedUrl", `\`${feed}\` is not an https URL, such as https://example.com/appcast.xml`);
   const key = stringField("app.updates.publicKey", updates.publicKey, true);
   if (key !== undefined && !PUBLIC_KEY.test(key))

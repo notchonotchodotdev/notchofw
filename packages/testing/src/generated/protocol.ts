@@ -628,6 +628,10 @@ localized?: { [key in string]: Localized },
  */
 keepPageOnUpdate?: boolean, 
 /**
+ * The `https://` URL of the plugin's signed update feed (§13.6). Default: none.
+ */
+updates?: string, 
+/**
  * The standalone app built from the plugin (M23).
  */
 app?: App, };

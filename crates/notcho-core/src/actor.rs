@@ -126,11 +126,35 @@ impl Mailbox {
             _ = shared.inbox.send(Message::Plugin(event));
         }
     }
+
+    /// Queues `work` on the logic, an `L`, as [`Core::run`] does: for what the core itself awaits
+    /// off the actor, such as an update check's answer.
+    pub fn run<L: Logic>(
+        &self,
+        work: impl FnOnce(&mut L, &dyn Scheduler) -> Vec<HostCall> + Send + 'static,
+    ) {
+        if let Some(shared) = self.0.upgrade() {
+            _ = shared.inbox.send(Message::Run(Job::on(work)));
+        }
+    }
 }
 
 /// Work a host runs on the logic; see [`Core::run`]. The inbox isn't generic, so it takes the
 /// logic as `Any`.
 pub(crate) struct Job(Box<Work>);
+
+impl Job {
+    fn on<L: Logic>(
+        work: impl FnOnce(&mut L, &dyn Scheduler) -> Vec<HostCall> + Send + 'static,
+    ) -> Self {
+        Self(Box::new(move |logic, timers| {
+            let logic = logic
+                .downcast_mut()
+                .expect("a core's logic is the type it started with");
+            work(logic, timers)
+        }))
+    }
+}
 
 type Work = dyn FnOnce(&mut dyn Any, &dyn Scheduler) -> Vec<HostCall> + Send;
 
@@ -179,13 +203,7 @@ impl<L: Logic> Core<L> {
         &self,
         work: impl FnOnce(&mut L, &dyn Scheduler) -> Vec<HostCall> + Send + 'static,
     ) -> Result<(), Rejected> {
-        let job = Job(Box::new(move |logic, timers| {
-            let logic = logic
-                .downcast_mut()
-                .expect("a core's logic is the type it started with");
-            work(logic, timers)
-        }));
-        self.0.inbox.send(Message::Run(job))
+        self.0.inbox.send(Message::Run(Job::on(work)))
     }
 }
 

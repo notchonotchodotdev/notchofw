@@ -100,6 +100,13 @@
       "format": "uint64",
       "minimum": 0
     },
+    "updates": {
+      "description": "The `https://` URL of the plugin's signed update feed (§13.6). Default: none.",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
     "version": {
       "type": "string"
     }

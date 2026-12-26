@@ -1,0 +1,629 @@
+//! Update feeds through the core (ADR 0031's amendment, spec §13.6): the checks a minute after
+//! launch, daily and on demand, the feed's trust, the download and the update prompt it ends in.
+//! The network is the in-memory client; answers are handed back as the actor would.
+
+use std::collections::BTreeMap;
+use std::io::{Cursor, Write};
+use std::sync::atomic::AtomicU64;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, SystemTime};
+
+use notcho_core::actor::{Input, Logic};
+use notcho_core::clock::VirtualClock;
+use notcho_core::driver::Driver;
+use notcho_core::feed::{FEED_LIMIT, FeedFile, Release, sign_feed};
+use notcho_core::host::{HostCall, RecordingHost};
+use notcho_core::installer::{Installer, MemoryPluginFiles, PluginFiles};
+use notcho_core::kv::{Entries, KvStore, MemoryKvStore};
+use notcho_core::lifecycle::Lifecycle;
+use notcho_core::log::{CapturingLogger, Level};
+use notcho_core::manager::{HostContext, Manager};
+use notcho_core::network::{HttpError, HttpRequest, HttpResponse, MemoryHttpClient};
+use notcho_core::package::{Package, read_package_file_and_signature};
+use notcho_core::permissions::Permissions;
+use notcho_core::presentation::Sequence;
+use notcho_core::registry::Registry;
+use notcho_core::sandbox::FakeEngine;
+use notcho_core::scheduler::{ClockScheduler, Scheduler};
+use notcho_core::services::settings::SettingsService;
+use notcho_core::settings::MemorySettingsRepo;
+use notcho_core::signature::{DeveloperKey, hash, revoke, sign};
+use notcho_core::updates::{
+    Answer, CHECK_EVERY, DOWNLOAD_TIMEOUT, FEED_TIMEOUT, FIRST_CHECK, MAX_REDIRECTS, Updates,
+};
+use notcho_protocol::bridge::{Environment, Platform, Preferences};
+use notcho_protocol::event::HostEvent;
+use notcho_protocol::geometry::{DisplayId, DisplayInfo, Rect};
+use notcho_protocol::permission::{PermissionDecision, PermissionRequest};
+use notcho_protocol::state::PublicState;
+use serde_json::{Value as Json, json};
+use zip::ZipWriter;
+use zip::write::SimpleFileOptions;
+
+const A: &str = "com.example.a";
+const B: &str = "com.example.b";
+const FEED: &str = "https://example.com/a/feed.json";
+
+fn key(n: u8) -> DeveloperKey {
+    DeveloperKey::from_seed([n; 32])
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn manifest(id: &str, version: &str, feed: Option<&str>) -> Json {
+    let mut manifest = json!({
+        "schemaVersion": 1, "id": id, "name": "Test", "version": version,
+        "category": "widget", "presentation": "on-demand",
+        "engines": { "notcho": "^1.0.0" }, "build": { "sdk": "1.0.0", "abi": 1 }
+    });
+    if let Some(feed) = feed {
+        manifest["updates"] = json!(feed);
+    }
+    manifest
+}
+
+/// `manifest`'s package, signed by key `n` unless `None`.
+fn zip(manifest: &Json, signer: Option<u8>) -> Vec<u8> {
+    let entries = |extra: Option<String>| {
+        let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
+        let mut files = vec![
+            ("notcho.json", manifest.to_string()),
+            ("index.js", "export default {}".to_owned()),
+        ];
+        files.extend(extra.map(|sig| ("notcho.sig", sig)));
+        for (name, data) in files {
+            writer
+                .start_file(name, SimpleFileOptions::default())
+                .unwrap();
+            writer.write_all(data.as_bytes()).unwrap();
+        }
+        writer.finish().unwrap().into_inner()
+    };
+    let unsigned = entries(None);
+    let Some(n) = signer else { return unsigned };
+    let (package, _) = read_package_file_and_signature(&mut Cursor::new(unsigned)).unwrap();
+    let id = manifest["id"].as_str().unwrap();
+    let version = manifest["version"].as_str().unwrap();
+    entries(Some(sign(&package, id, version, &key(n)).to_json()))
+}
+
+fn release(version: &str, bytes: &[u8]) -> Release {
+    Release {
+        version: version.to_owned(),
+        notcho: "^1.0.0".to_owned(),
+        url: format!("https://example.com/a/{version}.notchoplugin"),
+        sha256: hash(bytes),
+        size: bytes.len() as u64,
+    }
+}
+
+fn ok(body: impl Into<Vec<u8>>) -> Result<HttpResponse, HttpError> {
+    Ok(HttpResponse {
+        status: 200,
+        headers: Vec::new(),
+        body: body.into(),
+    })
+}
+
+fn redirect(to: &str) -> Result<HttpResponse, HttpError> {
+    Ok(HttpResponse {
+        status: 302,
+        headers: vec![("Location".into(), to.into())],
+        body: Vec::new(),
+    })
+}
+
+fn laptop() -> DisplayInfo {
+    let bounds = Rect::new(0.0, 0.0, 1512.0, 982.0).unwrap();
+    let notch = Rect::new(653.0, 0.0, 206.0, 32.0).unwrap();
+    DisplayInfo::new(
+        DisplayId::new("laptop").unwrap(),
+        bounds,
+        2.0,
+        Some(notch),
+        37.0,
+        true,
+    )
+    .unwrap()
+}
+
+struct Rig {
+    driver: Driver,
+    client: Arc<MemoryHttpClient>,
+    answers: Arc<Mutex<Vec<Answer>>>,
+    clock: Arc<VirtualClock>,
+    timers: Arc<ClockScheduler>,
+    logger: Arc<CapturingLogger>,
+    host: Arc<RecordingHost>,
+}
+
+/// Each installed plugin: its manifest and the key it is pinned to (`None`: installed unsigned).
+type Installed<'a> = &'a [(Json, Option<u8>)];
+
+fn rig(installed: Installed) -> Rig {
+    rig_with(installed, false, true)
+}
+
+fn rig_held(installed: Installed, held: bool) -> Rig {
+    rig_with(installed, held, true)
+}
+
+/// A rig whose core is `held` as a guest app's, and checks feeds only when `wired`.
+fn rig_with(installed: Installed, held: bool, wired: bool) -> Rig {
+    let files = Arc::new(MemoryPluginFiles::default());
+    let mut stored = Entries::new();
+    for (manifest, pinned) in installed {
+        let id = manifest["id"].as_str().unwrap();
+        let package = Package {
+            manifest: manifest.to_string(),
+            code: "export default {}".to_owned(),
+            source_map: None,
+            assets: BTreeMap::new(),
+        };
+        files.replace(id, &package).unwrap();
+        let developer = pinned.map(|n| key(n).public().to_string());
+        stored.insert(
+            id.to_owned(),
+            json!({ "enabled": false, "granted": [], "developer": developer }),
+        );
+    }
+    let store = Arc::new(MemoryKvStore::default());
+    store.flush(&stored).unwrap();
+    let clock = Arc::new(VirtualClock::new(SystemTime::UNIX_EPOCH));
+    let timers = Arc::new(ClockScheduler::new(clock.clone()));
+    let logger = Arc::new(CapturingLogger::new(Level::Debug));
+    let host = Arc::new(RecordingHost::new());
+    let mut permissions = Permissions::default();
+    let registry = Registry::load(store, &*files, &*logger, &mut permissions).unwrap();
+    let lifecycle = Lifecycle::new(
+        Arc::new(FakeEngine::new([])),
+        Arc::new(|_| {}),
+        clock.clone(),
+        logger.clone(),
+    );
+    let context = HostContext {
+        platform: Platform::Macos,
+        environment: Environment::Test,
+        preferences: Preferences::default(),
+        features: Vec::new(),
+        state: PublicState::Compact,
+        display: laptop(),
+    };
+    let client = Arc::new(MemoryHttpClient::default());
+    let answers = Arc::new(Mutex::new(Vec::new()));
+    let post = {
+        let answers = answers.clone();
+        Arc::new(move |answer| lock(&answers).push(answer))
+    };
+    let updates = Updates::new(client.clone(), post, Arc::new(AtomicU64::new(0)));
+    let installer = Installer::new("1.0.0", host.clone(), files.clone());
+    let mut manager = Manager::new(
+        files,
+        registry,
+        installer,
+        lifecycle,
+        context,
+        logger.clone(),
+    );
+    if wired {
+        manager = manager.with_updates(updates);
+    }
+    manager.hold(held, &mut permissions, &*timers);
+    let settings = SettingsService::load(Arc::new(MemorySettingsRepo::default()), host.clone());
+    let driver = Driver::new(
+        manager,
+        permissions,
+        settings,
+        clock.clone(),
+        logger.clone(),
+        &*timers,
+        Sequence::default(),
+    );
+    Rig {
+        driver,
+        client,
+        answers,
+        clock,
+        timers,
+        logger,
+        host,
+    }
+}
+
+impl Rig {
+    fn requests(&self) -> Vec<HttpRequest> {
+        self.client.requests()
+    }
+
+    fn urls(&self) -> Vec<String> {
+        self.requests().iter().map(|r| r.url.to_string()).collect()
+    }
+
+    /// Answers request `index` and hands the answer to the core, as the actor would.
+    fn respond(&mut self, index: usize, result: Result<HttpResponse, HttpError>) {
+        assert!(self.client.respond(index, result), "request {index} waits");
+        let answers: Vec<_> = lock(&self.answers).drain(..).collect();
+        for answer in answers {
+            self.driver.updated(answer, &*self.timers);
+        }
+    }
+
+    fn advance(&mut self, by: Duration) {
+        self.clock.advance(by);
+        let mut due = Vec::new();
+        self.timers.fire_due(&mut |id| due.push(id));
+        for id in due {
+            self.driver.handle(Input::Timer(id), &*self.timers);
+        }
+    }
+
+    fn prompts(&self) -> Vec<PermissionRequest> {
+        self.host
+            .calls()
+            .into_iter()
+            .filter_map(|call| match call {
+                HostCall::Prompt(request) => Some(request),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn warnings(&self) -> Vec<String> {
+        self.logger
+            .records()
+            .into_iter()
+            .filter(|r| r.level == Level::Warn)
+            .map(|r| r.message.replace(['\u{2068}', '\u{2069}'], ""))
+            .collect()
+    }
+
+    fn installed(&self, plugin: &str) -> Option<String> {
+        self.driver
+            .manager()
+            .installed_version(plugin)
+            .map(ToString::to_string)
+    }
+}
+
+/// `A` 1.0.0 with a feed, pinned to key 1, and `B` without one.
+fn pinned() -> Rig {
+    rig(&[
+        (manifest(A, "1.0.0", Some(FEED)), Some(1)),
+        (manifest(B, "1.0.0", None), Some(1)),
+    ])
+}
+
+fn feed_of(versions: &[Release], n: u8) -> Vec<u8> {
+    sign_feed(A, versions, &key(n)).to_json().into_bytes()
+}
+
+#[test]
+fn the_first_check_runs_a_minute_after_launch_then_daily() {
+    let mut rig = pinned();
+    rig.advance(FIRST_CHECK - Duration::from_millis(1));
+    assert!(rig.requests().is_empty(), "not before a minute");
+    rig.advance(Duration::from_millis(1));
+    let requests = rig.requests();
+    assert_eq!(rig.urls(), [FEED], "only the plugin with a feed");
+    assert_eq!(requests[0].method, "GET");
+    assert_eq!(requests[0].timeout, FEED_TIMEOUT);
+    assert_eq!(requests[0].max_body, FEED_LIMIT);
+    assert!(requests[0].headers.is_empty() && requests[0].body.is_empty());
+
+    rig.respond(0, Err(HttpError::TimedOut));
+    rig.advance(CHECK_EVERY - Duration::from_millis(1));
+    assert_eq!(rig.requests().len(), 1);
+    rig.advance(Duration::from_millis(1));
+    assert_eq!(rig.urls(), [FEED, FEED], "again a day later");
+}
+
+#[test]
+fn a_check_on_demand_skips_a_plugin_still_being_checked() {
+    let mut rig = pinned();
+    rig.driver.check_updates();
+    rig.driver.check_updates();
+    assert_eq!(rig.urls(), [FEED]);
+    rig.respond(0, Err(HttpError::Failed("refused".into())));
+    rig.driver.check_updates();
+    assert_eq!(rig.urls(), [FEED, FEED], "checked again once answered");
+}
+
+#[test]
+fn a_guest_app_s_core_checks_nothing() {
+    let mut rig = rig_held(&[(manifest(A, "1.0.0", Some(FEED)), Some(1))], true);
+    rig.driver.check_updates();
+    rig.advance(FIRST_CHECK);
+    assert!(rig.requests().is_empty());
+}
+
+/// An answer to another core's check.
+fn stray_answer() -> Answer {
+    let mut other = pinned();
+    other.driver.check_updates();
+    assert!(other.client.respond(0, ok(Vec::new())));
+    lock(&other.answers).pop().unwrap()
+}
+
+#[test]
+fn a_core_ignores_answers_it_didn_t_ask_for_and_without_updates_checks_nothing() {
+    // A rebuilt core, say, gets its predecessor's answer.
+    let mut rig = pinned();
+    rig.driver.updated(stray_answer(), &*rig.timers);
+    assert!(rig.requests().is_empty() && rig.warnings().is_empty());
+
+    let mut unwired = rig_with(&[(manifest(A, "1.0.0", Some(FEED)), Some(1))], false, false);
+    unwired.driver.check_updates();
+    unwired.advance(FIRST_CHECK);
+    unwired.driver.updated(stray_answer(), &*unwired.timers);
+    assert!(unwired.requests().is_empty() && unwired.warnings().is_empty());
+}
+
+/// Checks `rig` and answers the feed with `feed`.
+fn checked(rig: &mut Rig, feed: Vec<u8>) {
+    rig.driver.check_updates();
+    rig.respond(0, ok(feed));
+}
+
+#[test]
+fn a_newer_version_is_downloaded_with_its_own_cap_and_installed_through_the_prompt() {
+    let mut rig = pinned();
+    let package = zip(&manifest(A, "1.1.0", Some(FEED)), Some(1));
+    let newer = release("1.1.0", &package);
+    checked(
+        &mut rig,
+        feed_of(&[release("0.9.0", &package), newer.clone()], 1),
+    );
+    let download = &rig.requests()[1];
+    assert_eq!(download.url.as_str(), newer.url);
+    assert_eq!(download.max_body, package.len());
+    assert_eq!(download.timeout, DOWNLOAD_TIMEOUT);
+    assert!(
+        rig.prompts().is_empty(),
+        "nothing asked before the download"
+    );
+
+    rig.respond(1, ok(package));
+    let prompts = rig.prompts();
+    assert_eq!(prompts.len(), 1, "{:?}", rig.warnings());
+    let request = &prompts[0];
+    assert_eq!(request.version, "1.1.0");
+    assert_eq!(request.replaces.as_ref().unwrap().version, "1.0.0");
+    assert_eq!(
+        request.signer.as_ref().unwrap().fingerprint,
+        key(1).public().fingerprint()
+    );
+    assert_eq!(rig.installed(A).as_deref(), Some("1.0.0"), "until approved");
+    rig.driver.check_updates();
+    assert_eq!(rig.requests().len(), 2, "not checked while asking");
+
+    let decision = PermissionDecision {
+        request_id: request.id,
+        granted: Vec::new(),
+    };
+    rig.driver.handle(
+        Input::Host(HostEvent::PermissionDecision(decision)),
+        &*rig.timers,
+    );
+    assert_eq!(rig.installed(A).as_deref(), Some("1.1.0"));
+}
+
+#[test]
+fn a_plugin_installed_unsigned_takes_a_signed_update_from_its_feed() {
+    let mut rig = rig(&[(manifest(A, "1.0.0", Some(FEED)), None)]);
+    let package = zip(&manifest(A, "1.1.0", Some(FEED)), Some(2));
+    checked(&mut rig, feed_of(&[release("1.1.0", &package)], 2));
+    rig.respond(1, ok(package));
+    let signer = rig.prompts()[0].signer.clone().unwrap();
+    assert!(signer.newly_signed);
+}
+
+#[test]
+fn nothing_is_downloaded_when_no_newer_version_runs_here() {
+    let mut rig = pinned();
+    let package = zip(&manifest(A, "1.0.0", None), Some(1));
+    let mut later = release("2.0.0", &package);
+    later.notcho = "^2.0.0".into();
+    checked(&mut rig, feed_of(&[release("1.0.0", &package), later], 1));
+    assert_eq!(rig.requests().len(), 1);
+    assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
+}
+
+#[test]
+fn a_failed_check_is_logged_and_changes_nothing() {
+    let cases: [(Result<HttpResponse, HttpError>, &str); 4] = [
+        (
+            Err(HttpError::TimedOut),
+            "not updated from its feed: https://example.com/a/feed.json couldn't be fetched: the request timed out",
+        ),
+        (
+            Ok(HttpResponse {
+                status: 404,
+                headers: Vec::new(),
+                body: Vec::new(),
+            }),
+            "not updated from its feed: https://example.com/a/feed.json answered HTTP 404",
+        ),
+        (
+            ok(feed_of(&[], 2)),
+            "not updated from its feed: the update feed isn't trusted",
+        ),
+        (
+            ok(b"{}".to_vec()),
+            "not updated from its feed: the update feed is not valid",
+        ),
+    ];
+    for (answer, logged) in cases {
+        let mut rig = pinned();
+        rig.driver.check_updates();
+        rig.respond(0, answer);
+        assert_eq!(rig.requests().len(), 1);
+        let warnings = rig.warnings();
+        assert!(
+            warnings.iter().any(|w| w.starts_with(logged)),
+            "{warnings:?}"
+        );
+        assert_eq!(rig.installed(A).as_deref(), Some("1.0.0"));
+    }
+}
+
+#[test]
+fn redirects_are_followed_to_https_only_and_only_so_far() {
+    let mut rig = pinned();
+    rig.driver.check_updates();
+    rig.respond(0, redirect("/a/moved.json"));
+    assert_eq!(rig.urls()[1], "https://example.com/a/moved.json");
+    assert_eq!(rig.requests()[1].max_body, FEED_LIMIT, "still a feed");
+    for hop in 1..=MAX_REDIRECTS {
+        rig.respond(hop, redirect(&format!("https://cdn.example/{hop}")));
+    }
+    assert_eq!(rig.requests().len(), MAX_REDIRECTS + 1);
+    assert!(rig.warnings()[0].contains("redirects more than 5 times"));
+
+    for bad in [
+        redirect("http://example.com/feed.json"),
+        Ok(HttpResponse {
+            status: 301,
+            headers: Vec::new(),
+            body: Vec::new(),
+        }),
+    ] {
+        let mut rig = pinned();
+        rig.driver.check_updates();
+        rig.respond(0, bad);
+        assert_eq!(rig.requests().len(), 1);
+        assert!(rig.warnings()[0].contains("or not to an https URL"));
+    }
+}
+
+#[test]
+fn a_feed_s_revocations_reach_the_registry_before_its_signature_is_trusted() {
+    let mut rig = pinned();
+    let mut file = sign_feed(A, &[], &key(1));
+    file.revocations = vec![
+        revoke(&key(1), &key(1).public()),
+        revoke(&key(3), &key(4).public()),
+    ];
+    checked(&mut rig, file.to_json().into_bytes());
+    let registry = rig.driver.manager().registry();
+    assert_eq!(
+        registry.revoked(),
+        [key(1).public()],
+        "the forged one is dropped"
+    );
+    assert!(
+        rig.warnings()[0].contains("was revoked"),
+        "{:?}",
+        rig.warnings()
+    );
+}
+
+#[test]
+fn a_download_that_doesn_t_match_its_feed_is_not_installed() {
+    let mut rig = pinned();
+    let package = zip(&manifest(A, "1.1.0", None), Some(1));
+    let mut newer = release("1.1.0", &package);
+    newer.sha256 = hash(b"something else");
+    checked(&mut rig, feed_of(&[newer], 1));
+    rig.respond(1, ok(package));
+    assert!(rig.prompts().is_empty());
+    assert!(
+        rig.warnings()[0].contains("SHA-256"),
+        "{:?}",
+        rig.warnings()
+    );
+}
+
+#[test]
+fn an_update_its_installer_refuses_is_logged() {
+    let mut rig = pinned();
+    let package = zip(&manifest(A, "1.1.0", None), None);
+    checked(&mut rig, feed_of(&[release("1.1.0", &package)], 1));
+    rig.respond(1, ok(package));
+    assert!(
+        rig.prompts().is_empty(),
+        "an unsigned update of a pinned plugin"
+    );
+    assert!(
+        rig.warnings()[0].contains("isn't signed"),
+        "{:?}",
+        rig.warnings()
+    );
+}
+
+#[test]
+fn a_plugin_uninstalled_meanwhile_is_left_alone() {
+    let mut rig = pinned();
+    let package = zip(&manifest(A, "1.1.0", None), Some(1));
+    checked(&mut rig, feed_of(&[release("1.1.0", &package)], 1));
+    rig.driver.uninstall(A, &*rig.timers).unwrap();
+    rig.respond(1, ok(package));
+    assert!(rig.prompts().is_empty());
+    assert_eq!(rig.installed(A), None);
+
+    let mut rig = pinned();
+    rig.driver.check_updates();
+    rig.driver.uninstall(A, &*rig.timers).unwrap();
+    let feed = FeedFile::parse(&feed_of(&[release("1.1.0", b"x")], 1)).unwrap();
+    rig.respond(0, ok(feed.to_json()));
+    assert_eq!(rig.requests().len(), 1, "no download");
+}
+
+#[test]
+fn only_https_urls_with_a_host_name_are_fetched() {
+    for feed in [
+        "https://10.0.0.1/feed.json",
+        "https://[::1]/feed.json",
+        "https://[oops/feed.json",
+    ] {
+        let mut rig = rig(&[(manifest(A, "1.0.0", Some(feed)), Some(1))]);
+        rig.driver.check_updates();
+        assert!(rig.requests().is_empty(), "{feed}");
+        let warnings = rig.warnings();
+        assert!(
+            warnings[0].ends_with(&format!("{feed} is not an https URL with a host name")),
+            "{warnings:?}"
+        );
+    }
+
+    let mut rig = pinned();
+    let package = zip(&manifest(A, "1.1.0", None), Some(1));
+    let mut newer = release("1.1.0", &package);
+    newer.url = "https://192.168.1.2/a.notchoplugin".into();
+    checked(&mut rig, feed_of(&[newer], 1));
+    assert_eq!(rig.requests().len(), 1, "no download");
+    assert!(
+        rig.warnings()[0].contains("192.168.1.2"),
+        "{:?}",
+        rig.warnings()
+    );
+
+    let mut rig = pinned();
+    rig.driver.check_updates();
+    rig.respond(0, redirect("https://127.0.0.1/feed.json"));
+    assert_eq!(rig.requests().len(), 1, "not followed");
+    assert!(
+        rig.warnings()[0].contains("redirects"),
+        "{:?}",
+        rig.warnings()
+    );
+}
+
+#[test]
+fn the_checks_keep_to_their_published_limits() {
+    assert_eq!(FIRST_CHECK, Duration::from_secs(60));
+    assert_eq!(CHECK_EVERY, Duration::from_secs(86_400));
+    assert_eq!(FEED_TIMEOUT, Duration::from_secs(30));
+    assert_eq!(DOWNLOAD_TIMEOUT, Duration::from_secs(300));
+    assert_eq!(MAX_REDIRECTS, 5);
+    assert_eq!(FEED_LIMIT, 262_144);
+}
+
+#[test]
+fn another_timer_starts_no_check() {
+    let mut rig = pinned();
+    rig.timers.set_timeout(Duration::from_secs(1));
+    rig.advance(Duration::from_secs(1));
+    assert!(rig.requests().is_empty());
+}

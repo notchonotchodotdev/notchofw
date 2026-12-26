@@ -329,6 +329,15 @@ impl Core {
         })
     }
 
+    /// Checks every installed plugin's update feed now (spec §13.6): Check for Updates. A newer
+    /// version is downloaded and offered through the prompter, as an install is.
+    pub fn check_for_updates(&self) -> Result<(), CoreError> {
+        self.command(|driver, _| {
+            driver.check_updates();
+            Vec::new()
+        })
+    }
+
     /// Uninstalls `plugin`: it stops, then its folder is deleted (spec §12.4).
     pub fn uninstall(&self, plugin: String) -> Result<(), CoreError> {
         self.command(move |driver, timers| {

@@ -1,0 +1,236 @@
+//! Checking installed plugins' update feeds (ADR 0031's amendment, spec §13.6). [`Updates`] sends
+//! the requests, a feed's and then its newest version's package, through the network port, follows
+//! redirects to `https://` URLs, and hands back what arrived; the [`crate::manager::Manager`]
+//! verifies it and installs the package through the usual update prompt. Answers come back on the
+//! network's threads and reach the actor through the `post` it was given.
+
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Duration;
+
+use url::{Host, Url};
+
+use crate::feed::{FEED_LIMIT, FeedError, Release};
+use crate::l10n::Message;
+use crate::network::{HttpClient, HttpError, HttpRequest, HttpResponse};
+use crate::scheduler::{Scheduler, TimerId};
+
+/// How long after launch the first check runs.
+pub const FIRST_CHECK: Duration = Duration::from_secs(60);
+/// How often the checks run after that.
+pub const CHECK_EVERY: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long a feed's exchange may take.
+pub const FEED_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long a package's download may take.
+pub const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(5 * 60);
+/// The most redirects one request follows.
+pub const MAX_REDIRECTS: usize = 5;
+
+/// An exchange's outcome, posted back to the actor for [`Updates::answered`].
+#[derive(Debug)]
+pub struct Answer {
+    exchange: u64,
+    result: Result<HttpResponse, HttpError>,
+}
+
+/// Where answers go: the actor's inbox, which hands them to the manager.
+pub type Post = Arc<dyn Fn(Answer) + Send + Sync>;
+
+/// What arrived for a plugin.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Arrived {
+    /// Its feed's bytes.
+    Feed(Vec<u8>),
+    /// The package of a release its feed listed.
+    Package(Release, Vec<u8>),
+}
+
+struct Pending {
+    plugin: String,
+    request: HttpRequest,
+    redirects: usize,
+    /// The release a download is for; `None` for a feed.
+    release: Option<Release>,
+}
+
+/// The update checks in flight and the timer of the next one.
+pub struct Updates {
+    client: Arc<dyn HttpClient>,
+    post: Post,
+    /// Outlive a rebuilt core, so an answer to an earlier core's request matches nothing.
+    ids: Arc<AtomicU64>,
+    pending: BTreeMap<u64, Pending>,
+    timer: Option<TimerId>,
+}
+
+impl Updates {
+    /// Checks go through `client`, answers to `post`; exchanges are numbered on `ids`.
+    pub fn new(client: Arc<dyn HttpClient>, post: Post, ids: Arc<AtomicU64>) -> Self {
+        Self {
+            client,
+            post,
+            ids,
+            pending: BTreeMap::new(),
+            timer: None,
+        }
+    }
+
+    /// Arms the next check `after` from now.
+    pub(crate) fn arm(&mut self, after: Duration, timers: &dyn Scheduler) {
+        self.timer = Some(timers.set_timeout(after));
+    }
+
+    pub(crate) fn owns(&self, timer: TimerId) -> bool {
+        self.timer == Some(timer)
+    }
+
+    /// Whether a request for `plugin` is in flight.
+    pub(crate) fn is_checking(&self, plugin: &str) -> bool {
+        self.pending.values().any(|p| p.plugin == plugin)
+    }
+
+    /// Fetches `url` for `plugin`: its feed, or with a `release` that release's package. Only an
+    /// `https://` URL with a host name is fetched: names resolve through the port's filtering
+    /// resolver, which an address written in the URL would bypass.
+    pub(crate) fn fetch(
+        &mut self,
+        plugin: &str,
+        url: Url,
+        release: Option<Release>,
+    ) -> Result<(), UpdateError> {
+        if !reachable(&url) {
+            return Err(UpdateError::Address {
+                url: url.to_string(),
+            });
+        }
+        let (timeout, max_body) = release.as_ref().map_or((FEED_TIMEOUT, FEED_LIMIT), |r| {
+            (
+                DOWNLOAD_TIMEOUT,
+                usize::try_from(r.size).unwrap_or(usize::MAX),
+            )
+        });
+        let request = HttpRequest {
+            method: "GET".to_owned(),
+            url,
+            headers: Vec::new(),
+            body: Vec::new(),
+            timeout,
+            max_body,
+        };
+        self.send(Pending {
+            plugin: plugin.to_owned(),
+            request,
+            redirects: 0,
+            release,
+        });
+        Ok(())
+    }
+
+    fn send(&mut self, pending: Pending) {
+        let exchange = self.ids.fetch_add(1, Ordering::Relaxed);
+        let post = Arc::clone(&self.post);
+        let request = pending.request.clone();
+        self.pending.insert(exchange, pending);
+        // Nothing aborts a check: an answer for a plugin gone meanwhile is dropped when it comes.
+        drop(self.client.send(
+            request,
+            Box::new(move |result| post(Answer { exchange, result })),
+        ));
+    }
+
+    /// The plugin `answer` is for and what arrived, or why nothing did; `None` for an answer this
+    /// core didn't ask for, or a redirect it followed.
+    pub(crate) fn answered(
+        &mut self,
+        answer: Answer,
+    ) -> Option<(String, Result<Arrived, UpdateError>)> {
+        let mut pending = self.pending.remove(&answer.exchange)?;
+        let url = pending.request.url.to_string();
+        let arrived = match answer.result {
+            Err(error) => Err(UpdateError::Fetch {
+                url,
+                error: error.to_string(),
+            }),
+            Ok(response) if matches!(response.status, 301 | 302 | 303 | 307 | 308) => {
+                let next = location(&response)
+                    .and_then(|to| pending.request.url.join(to).ok())
+                    .filter(|to| reachable(to) && pending.redirects < MAX_REDIRECTS);
+                let Some(next) = next else {
+                    return Some((pending.plugin, Err(UpdateError::Redirect { url })));
+                };
+                pending.request.url = next;
+                pending.redirects += 1;
+                self.send(pending);
+                return None;
+            }
+            Ok(response) if !(200..300).contains(&response.status) => Err(UpdateError::Status {
+                url,
+                status: response.status,
+            }),
+            Ok(response) => Ok(match pending.release {
+                None => Arrived::Feed(response.body),
+                Some(release) => Arrived::Package(release, response.body),
+            }),
+        };
+        Some((pending.plugin, arrived))
+    }
+}
+
+fn reachable(url: &Url) -> bool {
+    url.scheme() == "https" && matches!(url.host(), Some(Host::Domain(_)))
+}
+
+fn location(response: &HttpResponse) -> Option<&str> {
+    response
+        .headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("location"))
+        .map(|(_, value)| value.as_str())
+}
+
+/// Why a plugin wasn't updated from its feed. Each is logged and the next check tries again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum UpdateError {
+    Fetch {
+        url: String,
+        error: String,
+    },
+    Status {
+        url: String,
+        status: u16,
+    },
+    /// Too many redirects, or one that isn't to an `https://` URL with a host name.
+    Redirect {
+        url: String,
+    },
+    /// Not an `https://` URL with a host name.
+    Address {
+        url: String,
+    },
+    Feed(FeedError),
+}
+
+impl UpdateError {
+    /// What went wrong, for the user (ADR 0021).
+    #[must_use]
+    pub fn message(&self) -> Message {
+        match self {
+            Self::Fetch { url, error } => Message::new("update-fetch")
+                .arg("url", url.as_str())
+                .arg("error", error.as_str()),
+            Self::Status { url, status } => Message::new("update-status")
+                .arg("url", url.as_str())
+                .arg("status", u64::from(*status)),
+            Self::Redirect { url } => Message::new("update-redirect").arg("url", url.as_str()),
+            Self::Address { url } => Message::new("update-address").arg("url", url.as_str()),
+            Self::Feed(e) => e.message(),
+        }
+    }
+}
+
+impl From<FeedError> for UpdateError {
+    fn from(error: FeedError) -> Self {
+        Self::Feed(error)
+    }
+}

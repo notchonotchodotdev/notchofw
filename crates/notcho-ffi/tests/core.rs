@@ -468,12 +468,20 @@ fn errors_read_as_what_went_wrong() {
 
 /// A `.notchoplugin` of a plugin that declares `storage`, in `dir`.
 fn package_file(dir: &Path) -> String {
-    let manifest = json!({
+    package_file_with(dir, &json!({}))
+}
+
+/// [`package_file`] with `extra`'s fields in its manifest.
+fn package_file_with(dir: &Path, extra: &Json) -> String {
+    let mut manifest = json!({
         "schemaVersion": 1, "id": "com.example.packaged", "name": "Packaged", "version": "1.0.0",
         "category": "widget", "presentation": "on-demand",
         "engines": { "notcho": "^1.0.0" }, "permissions": ["storage"],
         "build": { "sdk": "1.0.0", "abi": 1 }
     });
+    for (field, value) in extra.as_object().unwrap() {
+        manifest[field] = value.clone();
+    }
     let mut writer = ZipWriter::new(Cursor::new(Vec::new()));
     for (name, data) in [
         ("notcho.json", manifest.to_string()),
@@ -499,6 +507,29 @@ fn an_install_asks_the_user_for_the_permissions() {
         prompt.contains("com.example.packaged") && prompt.contains(r#"["storage"]"#),
         "{prompt}"
     );
+}
+
+#[test]
+fn check_for_updates_fetches_each_installed_plugin_s_feed() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    let feed = json!({ "updates": "https://feed.notcho.invalid/feed.json" });
+    core.install(package_file_with(dir.path(), &feed)).unwrap();
+    let prompt = host.wait_for("the prompt", |c| c.starts_with("prompt "));
+    let answer = json!({ "type": "permissionDecision",
+        "value": { "requestId": prompt_id(&prompt), "granted": [] } });
+    core.send(answer.to_string()).unwrap();
+    host.wait_for("the plugin installed", |_| {
+        reported_plugins(&host)
+            .last()
+            .is_some_and(|plugins| plugins[0]["id"] == json!("com.example.packaged"))
+    });
+    core.check_for_updates().unwrap();
+    // The name never resolves, and the answer comes back through the actor.
+    let failed = host.wait_for("the check's answer", |c| {
+        c.contains("not updated from its feed")
+    });
+    assert!(failed.contains("feed.notcho.invalid"), "{failed}");
 }
 
 #[test]

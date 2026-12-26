@@ -46,7 +46,7 @@ impl PublicKey {
     }
 
     /// Whether `signature` (base64url) signs `prefix` and then `message` with this key.
-    fn verifies(&self, prefix: &str, message: &str, signature: &str) -> bool {
+    pub(crate) fn verifies(&self, prefix: &str, message: &str, signature: &str) -> bool {
         let signature = URL_SAFE_NO_PAD
             .decode(signature)
             .ok()
@@ -107,7 +107,7 @@ impl DeveloperKey {
         URL_SAFE_NO_PAD.encode(self.0.sign(bytes).to_bytes())
     }
 
-    fn sign_as(&self, prefix: &str, value: &Value) -> String {
+    pub(crate) fn sign_as(&self, prefix: &str, value: &Value) -> String {
         self.sign_raw(format!("{prefix}{}", canonical(value)).as_bytes())
     }
 }
@@ -339,7 +339,7 @@ fn check_manifest(package: &Package, statement: &Statement) -> Result<(), Signat
 }
 
 /// The keys `rotations` go through to `developer`, oldest first.
-fn check_rotations(
+pub(crate) fn check_rotations(
     rotations: &[Rotation],
     developer: PublicKey,
 ) -> Result<Vec<PublicKey>, SignatureError> {
@@ -363,7 +363,9 @@ fn check_rotations(
     Ok(chain)
 }
 
-fn hash(data: &[u8]) -> String {
+/// `sha256:` and the hex SHA-256 of `data`, as `notcho.sig` and update feeds list files.
+#[must_use]
+pub fn hash(data: &[u8]) -> String {
     let digest = Sha256::digest(data);
     let hex: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
     format!("{HASH_PREFIX}{hex}")

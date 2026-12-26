@@ -105,6 +105,7 @@ fn request(port: u16, path: &str) -> HttpRequest {
         headers: Vec::new(),
         body: Vec::new(),
         timeout: PATIENCE,
+        max_body: MAX_BODY,
     }
 }
 
@@ -345,6 +346,26 @@ fn a_body_of_exactly_the_cap_arrives_whole() {
     let (port, _seen) = serve(with_body(&head, &vec![b'a'; MAX_BODY]), false);
     let response = exchange(&client(), request(port, "/")).unwrap();
     assert_eq!(response.body.len(), MAX_BODY);
+}
+
+#[test]
+fn each_request_sets_its_own_cap() {
+    let larger = MAX_BODY + 1;
+    let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {larger}\r\n\r\n");
+    let (port, _seen) = serve(with_body(&head, &vec![b'a'; larger]), false);
+    let package = HttpRequest {
+        max_body: larger,
+        ..request(port, "/")
+    };
+    assert_eq!(exchange(&client(), package).unwrap().body.len(), larger);
+
+    let head = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\n\r\n";
+    let (port, _seen) = serve(with_body(head, b"12345"), false);
+    let small = HttpRequest {
+        max_body: 4,
+        ..request(port, "/")
+    };
+    assert_eq!(exchange(&client(), small), Err(HttpError::BodyTooLarge));
 }
 
 #[test]

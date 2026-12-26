@@ -10,7 +10,7 @@ use notcho_protocol::bridge::{HostApi, HostError};
 use notcho_protocol::permission::Permission;
 
 use super::policy::{self, Route, Scope, blocked, type_error};
-use super::{HttpClient, HttpError, HttpRequest, HttpResponse, InFlight};
+use super::{HttpClient, HttpError, HttpRequest, HttpResponse, InFlight, MAX_BODY};
 use crate::clock::Clock;
 use crate::permissions::Permissions;
 
@@ -207,6 +207,7 @@ impl<T: PartialEq> Fetcher<T> {
                 headers: request.headers,
                 body: request.body,
                 timeout: TOTAL_TIMEOUT,
+                max_body: MAX_BODY,
             },
             redirects: 0,
         };
@@ -368,7 +369,10 @@ fn failure(request: &HttpRequest, error: &HttpError) -> HostError {
     match error {
         HttpError::Blocked { .. } => blocked(error.to_string()),
         HttpError::TimedOut => timed_out(request),
-        HttpError::BodyTooLarge => type_error(error.to_string()),
+        HttpError::BodyTooLarge => type_error(format!(
+            "the response body is over {} MB",
+            MAX_BODY / (1024 * 1024)
+        )),
         HttpError::Failed(why) => type_error(format!("fetching `{url}` failed: {why}")),
     }
 }

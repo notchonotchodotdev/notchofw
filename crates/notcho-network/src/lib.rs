@@ -11,7 +11,7 @@ use std::time::Duration;
 
 use notcho_core::network::{
     Done, FilteringResolver, HttpClient, HttpError, HttpRequest, HttpResponse, InFlight,
-    LocalhostResolver, MAX_BODY, ResolveError, Resolver,
+    LocalhostResolver, ResolveError, Resolver,
 };
 use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use reqwest::{Client, Method, redirect, retry};
@@ -28,7 +28,7 @@ pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 /// HTTP/1.1 over rustls (ring, the OS trust store), on its own Tokio runtime. It follows no
 /// redirect, keeps no cookie, ignores proxy settings (a proxy would resolve names itself) and
 /// never retries; names resolve only through the resolver it was built with. It asks for gzip
-/// and refuses a body over `MAX_BODY` bytes once decompressed.
+/// and refuses a body over the request's `max_body` bytes once decompressed.
 pub struct ReqwestClient {
     client: Client,
     runtime: Runtime,
@@ -90,6 +90,7 @@ impl HttpClient for ReqwestClient {
 }
 
 async fn exchange(client: &Client, request: HttpRequest) -> Result<HttpResponse, HttpError> {
+    let max_body = request.max_body;
     let method = Method::from_bytes(request.method.as_bytes())
         .map_err(|e| HttpError::Failed(format!("invalid method: {e}")))?;
     let mut builder = client
@@ -120,7 +121,7 @@ async fn exchange(client: &Client, request: HttpRequest) -> Result<HttpResponse,
     // Chunks arrive decompressed, so the cap holds against a gzip bomb too.
     let mut body = Vec::new();
     while let Some(chunk) = response.chunk().await.map_err(classify)? {
-        if body.len() + chunk.len() > MAX_BODY {
+        if body.len() + chunk.len() > max_body {
             return Err(HttpError::BodyTooLarge);
         }
         body.extend_from_slice(&chunk);

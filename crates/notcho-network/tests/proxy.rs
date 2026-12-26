@@ -61,6 +61,7 @@ fn proxy_settings_in_the_environment_are_ignored() {
         headers: Vec::new(),
         body: Vec::new(),
         timeout: PATIENCE,
+        max_body: notcho_core::network::MAX_BODY,
     };
     let _in_flight = client.send(request, Box::new(move |r| tx.send(r).unwrap()));
     let response = rx.recv_timeout(PATIENCE).unwrap().unwrap();
