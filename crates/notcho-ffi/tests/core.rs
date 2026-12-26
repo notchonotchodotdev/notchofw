@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use notcho_core::installer::{DirPluginFiles, PluginFiles};
 use notcho_core::kv::{FileKvStore, KvStore};
 use notcho_core::package::Package;
+use notcho_devserver::handoff::{Side, proof};
 use notcho_ffi::{
     Clipboard, Core, CoreConfig, CoreError, DeveloperEvents, DeveloperListener, Handoff,
     HandoffApp, HandoffEvents, LogLevel, LogPort, Notice, Notifier, PermissionPrompt,
@@ -2071,6 +2072,31 @@ fn a_standalone_app_whose_handoff_cannot_start_hosts_its_own_plugin_alone() {
     odd_host.wait_for("it draws", |c| c == "hosting true");
 }
 
+#[test]
+fn a_standalone_app_whose_shared_folder_cannot_be_used_hosts_alone_and_says_why() {
+    let dir = TempDir::new().unwrap();
+    // `Library` is a file: the shared folder can't be made.
+    let home = dir.path().join("home");
+    std::fs::create_dir_all(&home).unwrap();
+    std::fs::write(home.join("Library"), "").unwrap();
+    let data = dir.path().join("app");
+    let package = standalone(&data, "^1.0.0");
+    let (core, host) = app_core(&data, "1.0.0", true);
+    let _handoff = handoff(&core, &home, "Pomodoro", Some(package), &host);
+    let notice = host.wait_for("why", |c| c.starts_with("handoff notice "));
+    assert!(
+        notice.contains("the handoff channel didn't start"),
+        "{notice}"
+    );
+    host.wait_for("it draws its own notch", |c| c == "hosting true");
+    host.wait_for("its core is no longer held", |c| c.contains("guest ran"));
+    // Its plugin, listed, registers with no client.
+    synced(&core, &host, 65);
+    let notices = host.calls();
+    let notices = notices.iter().filter(|c| c.starts_with("handoff notice "));
+    assert_eq!(notices.count(), 1, "told once");
+}
+
 /// A raw guest connection to the host whose `host.json` is in `home`, past its `hello`.
 fn raw_guest(home: &Path) -> DevSocket {
     let folder = home.join("Library/Application Support/dev.notchonotcho.handoff");
@@ -2078,7 +2104,9 @@ fn raw_guest(home: &Path) -> DevSocket {
         serde_json::from_str(&std::fs::read_to_string(folder.join("host.json")).unwrap()).unwrap();
     let (mut socket, _) =
         tungstenite::connect(format!("ws://127.0.0.1:{}/handoff", record["port"])).unwrap();
-    let hello = json!({ "v": 1, "type": "hello", "payload": { "versions": [1], "token": record["token"] } });
+    let nonce = "0".repeat(64);
+    let proof = proof(record["token"].as_str().unwrap(), Side::Guest, &nonce);
+    let hello = json!({ "v": 1, "type": "hello", "payload": { "versions": [1], "nonce": nonce, "proof": proof } });
     socket
         .send(tungstenite::Message::text(hello.to_string()))
         .unwrap();

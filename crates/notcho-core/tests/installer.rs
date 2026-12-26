@@ -1085,7 +1085,10 @@ mod signed {
         let files = Arc::new(MemoryPluginFiles::default());
         let mut installer = Installer::new(HOST, host.clone(), files)
             .with_marketplaces(vec![("notcho marketplace".to_owned(), market.public())]);
-        assert_eq!(installer.marketplace_keys(), [market.public()]);
+        assert_eq!(
+            installer.marketplaces(),
+            [("notcho marketplace".to_owned(), market.public())]
+        );
         let (package, _) =
             read_package_file_and_signature(&mut Cursor::new(zip(&manifest()))).unwrap();
         let mut file = sign(&package, ID, "1.0.0", &key(1));

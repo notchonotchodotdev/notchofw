@@ -79,12 +79,16 @@ pub fn is_token(token: &str) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 
-/// `hello` on the handoff channel: the versions a side speaks and, from a guest, the host's token.
+/// `hello` on the handoff channel: the versions a side speaks and its proof that it knows the
+/// token `host.json` names, which never crosses the channel itself: from a guest, a fresh `nonce`
+/// and its proof for it; from the host, its proof for the guest's nonce.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct HandoffHello {
     pub versions: Vec<u32>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub token: Option<String>,
+    pub nonce: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub proof: Option<String>,
 }
 
 /// The app a guest's plugin comes from, as the host names it (`from <app name>`).

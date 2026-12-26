@@ -250,10 +250,10 @@ impl Installer {
         self
     }
 
-    /// The keys of the marketplaces it knows, which may revoke any key (ADR 0031).
+    /// The marketplaces it knows, by name, which may revoke any key (ADR 0031).
     #[must_use]
-    pub fn marketplace_keys(&self) -> Vec<PublicKey> {
-        self.marketplaces.iter().map(|(_, key)| *key).collect()
+    pub fn marketplaces(&self) -> &[(String, PublicKey)] {
+        &self.marketplaces
     }
 
     /// This notcho's version, which every manifest's `engines.notcho` must include.

@@ -39,7 +39,7 @@ use crate::presentation::default_priority;
 use crate::registry::{Registry, RegistryError};
 use crate::sandbox::Load;
 use crate::scheduler::{Scheduler, TimerId};
-use crate::signature::Revocation;
+use crate::signature::{PublicKey, Revocation};
 use serde::Serialize;
 use serde_json::{Map, Value as Json};
 
@@ -307,8 +307,15 @@ impl Manager {
     /// Keeps `revocation` (ADR 0031) if the key it revokes, or a marketplace the installer
     /// knows, signed it: from then on nothing that key signed installs or updates.
     pub fn revoke(&mut self, revocation: Revocation) -> Result<(), RegistryError> {
-        let marketplaces = self.installer.marketplace_keys();
+        let marketplaces: Vec<_> = self.marketplaces().iter().map(|(_, key)| *key).collect();
         self.registry.revoke(revocation, &marketplaces)
+    }
+
+    /// The marketplaces the installer knows (ADR 0031), which a standalone app's handoff trusts
+    /// as an install does.
+    #[must_use]
+    pub fn marketplaces(&self) -> &[(String, PublicKey)] {
+        self.installer.marketplaces()
     }
 
     /// Every installed plugin, highest priority first: those in the user's `order`, in it, then

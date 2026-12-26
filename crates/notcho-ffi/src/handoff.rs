@@ -164,14 +164,22 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Puts what `start` makes in `slot`, holding the slot while `start` runs: a callback `start` sets
+/// off on another thread that writes the slot then waits, and lands after it rather than under it.
+/// (`*lock(slot) = start()` would run `start` first: an assignment evaluates its value first.)
+fn start_in<T>(slot: &Mutex<T>, start: impl FnOnce() -> T) {
+    let mut held = lock(slot);
+    *held = start();
+}
+
 impl Shared {
     /// Elects (again): a guest until it wins the lock.
     fn elect(self: &Arc<Self>) {
         let side = Arc::new(GuestSide(Arc::clone(self)));
         *lock(&self.registered) = false;
-        // Held while the client starts, so its win waits until it is the role it replaces.
-        *lock(&self.role) =
-            Role::Electing(Client::start(self.folder.clone(), self.me.clone(), side));
+        start_in(&self.role, || {
+            Role::Electing(Client::start(self.folder.clone(), self.me.clone(), side))
+        });
         self.listed(&self.core.6.latest());
     }
 
@@ -289,6 +297,15 @@ impl Shared {
         });
     }
 
+    /// The shared folder failed: it hosts its own plugins alone, as an app whose handoff can't
+    /// start does, and says why.
+    fn alone(&self, error: &std::io::Error) {
+        *lock(&self.role) = Role::Stopped;
+        self.tell(error);
+        _ = self.core.hold(false);
+        self.events.hosting(true);
+    }
+
     fn stop(&self) {
         self.stopping.store(true, Ordering::SeqCst);
         *lock(&self.server) = None;
@@ -313,6 +330,10 @@ struct GuestSide(Arc<Shared>);
 impl Guest for GuestSide {
     fn hosting(&self, lock: HostLock) {
         self.0.host(lock);
+    }
+
+    fn alone(&self, error: std::io::Error) {
+        self.0.alone(&error);
     }
 
     fn storage(&self, write: StorageWrite) {
@@ -429,7 +450,7 @@ impl Shared {
         let guest = App::new(runtime, &register.app.bundle_id);
         let trust = SignedPackages {
             revoked: driver.manager().registry().revoked(),
-            marketplaces: Vec::new(),
+            marketplaces: driver.manager().marketplaces().to_vec(),
         };
         let developer = driver.settings().developer_connection;
         let mut guests = lock(&self.guests);
@@ -471,5 +492,24 @@ impl Shared {
         };
         let calls = driver.host_guest(guest, timers);
         (calls.unwrap_or_default(), Decided::Hosted)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::{Mutex, TryLockError};
+
+    use super::start_in;
+
+    #[test]
+    fn what_starts_in_a_slot_finds_it_held_so_its_callback_cannot_be_overwritten() {
+        let slot = Mutex::new(0);
+        start_in(&slot, || {
+            // A client that wins at once calls back into the slot from its own thread: it
+            // waits, and its role lands after this one rather than under it.
+            assert!(matches!(slot.try_lock(), Err(TryLockError::WouldBlock)));
+            1
+        });
+        assert_eq!(*slot.lock().unwrap(), 1);
     }
 }

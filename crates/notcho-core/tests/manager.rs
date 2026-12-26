@@ -2339,6 +2339,36 @@ mod signed {
             })
         );
     }
+
+    #[test]
+    fn the_installers_marketplaces_are_the_managers_and_may_revoke_any_key() {
+        let mut rig = rig(&[], []);
+        let market = vec![("notcho marketplace".to_owned(), key(9).public())];
+        let installer = Installer::new(HOST, rig.host.clone(), rig.files.clone());
+        rig.manager = Manager::new(
+            rig.files.clone(),
+            Registry::load(
+                rig.registry_store.clone(),
+                &*rig.files,
+                &*rig.logger,
+                &mut rig.permissions,
+            )
+            .unwrap(),
+            installer.with_marketplaces(market.clone()),
+            Lifecycle::new(
+                Arc::new(rig.engine.clone()),
+                Arc::new(|_| {}),
+                rig.clock.clone(),
+                rig.logger.clone(),
+            ),
+            context(),
+            rig.logger.clone(),
+        );
+        assert_eq!(rig.manager.marketplaces(), market);
+        rig.manager
+            .revoke(revoke(&key(9), &key(2).public()))
+            .unwrap();
+    }
 }
 
 // A guest app's plugin (T-2304, spec §15.8): run from the package the guest sent, with the store

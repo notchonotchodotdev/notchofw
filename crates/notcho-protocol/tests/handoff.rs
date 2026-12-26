@@ -102,16 +102,29 @@ fn a_runtime_needs_a_semver_version() {
 }
 
 #[test]
-fn a_handoff_hello_carries_the_token_from_a_guest() {
-    let guest: HandoffHello =
-        serde_json::from_value(json!({ "versions": [1], "token": TOKEN })).unwrap();
-    assert_eq!(guest.token.as_deref(), Some(TOKEN));
+fn a_handoff_hello_carries_a_nonce_and_a_proof_never_the_token() {
+    let guest: HandoffHello = serde_json::from_value(
+        json!({ "versions": [1], "nonce": "n", "proof": "p", "token": TOKEN }),
+    )
+    .unwrap();
+    assert_eq!(guest.nonce.as_deref(), Some("n"));
+    assert_eq!(guest.proof.as_deref(), Some("p"));
     let host = HandoffHello {
         versions: vec![1],
-        token: None,
+        nonce: None,
+        proof: Some("q".into()),
     };
     assert_eq!(
         serde_json::to_value(&host).unwrap(),
+        json!({ "versions": [1], "proof": "q" })
+    );
+    let bare = HandoffHello {
+        versions: vec![1],
+        nonce: None,
+        proof: None,
+    };
+    assert_eq!(
+        serde_json::to_value(&bare).unwrap(),
         json!({ "versions": [1] })
     );
 }

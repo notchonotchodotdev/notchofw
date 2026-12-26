@@ -1,6 +1,6 @@
 //! The hosting handoff's loopback channel (spec §15.8, ADR 0030). The host's [`Server`] listens on
-//! `127.0.0.1` at [`HANDOFF_PATH`], lets in a guest app only once its `hello` carries the token
-//! `host.json` names, and hands what it sends (`handoff.register`, `handoff.unregister`,
+//! `127.0.0.1` at [`HANDOFF_PATH`], lets in a guest app only once its `hello` proves it knows the
+//! token `host.json` names, proves it knows it in return, and hands what it sends (`handoff.register`, `handoff.unregister`,
 //! `handoff.grants`) to the [`Host`]; it sends back `handoff.storage`, `handoff.notice` and
 //! `handoff.yield`. A guest's [`Client`] elects through the shared [`HandoffFolder`]: it hosts once
 //! it wins `host.lock`, and otherwise registers its plugin with the host `host.json` names, again
@@ -15,17 +15,19 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::thread;
 use std::time::Duration;
 
+use hmac::{Hmac, KeyInit, Mac};
 use notcho_core::handoff::{App, HandoffFolder, HostLock, Step, elect, token};
 use notcho_core::l10n;
 use notcho_protocol::handoff::{
     Grants, HandoffHello, HostRecord, MAX_REGISTER_BYTES, Register, StorageWrite, Unregister, Yield,
 };
 use notcho_protocol::wire::{
-    Envelope, Hello, HostNotice, Incoming, MAX_MESSAGE_BYTES, MessageType, PROTOCOL_VERSIONS,
-    Severity, WireError, negotiate, request_id, unserved,
+    Envelope, HostNotice, Incoming, MAX_MESSAGE_BYTES, MessageType, PROTOCOL_VERSIONS, Severity,
+    WireError, negotiate, request_id, unserved,
 };
 use serde::de::DeserializeOwned;
 use serde_json::Value as Json;
+use sha2::Sha256;
 use tungstenite::protocol::WebSocketConfig;
 use tungstenite::{Message, WebSocket};
 
@@ -52,6 +54,28 @@ pub fn new_token() -> io::Result<String> {
     let mut bytes = [0u8; 32];
     getrandom::fill(&mut bytes).map_err(io::Error::other)?;
     Ok(token(bytes))
+}
+
+/// Which side of the channel proves it knows the token.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Side {
+    Guest,
+    Host,
+}
+
+/// `side`'s proof that it knows `token` for the guest's `nonce` (spec §15.8): HMAC-SHA256 keyed by
+/// the token, over `notcho-handoff-guest` or `notcho-handoff-host`, a newline and the nonce, in
+/// lowercase hex. Each side's own label keeps one side's proof from passing as the other's.
+#[must_use]
+pub fn proof(token: &str, side: Side, nonce: &str) -> String {
+    let label = match side {
+        Side::Guest => "guest",
+        Side::Host => "host",
+    };
+    let mut mac =
+        Hmac::<Sha256>::new_from_slice(token.as_bytes()).expect("HMAC takes a key of any length");
+    mac.update(format!("notcho-handoff-{label}\n{nonce}").as_bytes());
+    notcho_core::handoff::token(mac.finalize().into_bytes().into())
 }
 
 /// What the host's server hands the app: what each guest connection sends once its `hello` had
@@ -211,8 +235,8 @@ fn serve(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
     ended
 }
 
-/// Waits up to `HEAD_TIMEOUT` for the guest's `hello`: the reply when it carries the token and
-/// shares a version, else why the connection closes.
+/// Waits up to `HEAD_TIMEOUT` for the guest's `hello`: the reply, the host's own proof, when it
+/// proves it knows the token and shares a version, else why the connection closes.
 fn hello(
     socket: &mut WebSocket<TcpStream>,
     token: &str,
@@ -234,17 +258,20 @@ fn hello(
     let Some(hello) = hello else {
         return Ok(Err("hello first"));
     };
-    if !hello
-        .token
-        .is_some_and(|sent| same(sent.as_bytes(), token.as_bytes()))
-    {
+    let proved = (hello.nonce.as_deref().zip(hello.proof.as_deref()))
+        .filter(|(nonce, sent)| same(sent.as_bytes(), proof(token, Side::Guest, nonce).as_bytes()));
+    let Some((nonce, _)) = proved else {
         return Ok(Err("wrong token"));
-    }
+    };
     if negotiate(PROTOCOL_VERSIONS, &hello.versions).is_err() {
         return Ok(Err("no common version"));
     }
-    let versions = PROTOCOL_VERSIONS.to_vec();
-    Ok(Ok(envelope("hello", None, Hello { versions })))
+    let reply = HandoffHello {
+        versions: PROTOCOL_VERSIONS.to_vec(),
+        nonce: None,
+        proof: Some(proof(token, Side::Host, nonce)),
+    };
+    Ok(Ok(envelope("hello", None, reply)))
 }
 
 /// Whether a read only found nothing to read within the socket's timeout.
@@ -265,11 +292,13 @@ struct Connection<'a> {
 impl Connection<'_> {
     fn run(&mut self, outbox: &Receiver<String>) -> io::Result<()> {
         loop {
-            if self.shared.stopped.load(Ordering::SeqCst) {
-                return close(&mut self.socket, "the host stopped").map_err(io::Error::other);
-            }
+            // Read before the outbox: a host that stops as it steps down sends its yield first.
+            let stopping = self.shared.stopped.load(Ordering::SeqCst);
             for text in outbox.try_iter() {
                 self.send(text)?;
+            }
+            if stopping {
+                return close(&mut self.socket, "the host stopped").map_err(io::Error::other);
             }
             let answer = match self.socket.read() {
                 Ok(Message::Text(text)) => self.receive(&text),
@@ -342,6 +371,9 @@ pub trait Guest: Send + Sync {
     fn storage(&self, write: StorageWrite);
     /// The host refused the plugin, or the host can't share: the guest shows it as its own.
     fn notice(&self, notice: HostNotice);
+    /// The shared folder failed with `error`: the app hosts alone, without the lock, and says why.
+    /// The client has stopped.
+    fn alone(&self, error: io::Error);
 }
 
 /// What the client registers, and a message for the connection it is on.
@@ -428,8 +460,16 @@ impl Drop for Client {
 fn elect_until_hosting(folder: &HandoffFolder, me: &App, guest: &dyn Guest, shared: &GuestShared) {
     let mut told = None;
     while !shared.stopped.load(Ordering::SeqCst) {
-        let lock = folder.try_lock().ok().flatten();
-        let record = folder.read_record().ok().flatten();
+        // A folder that fails (no access, a file in its place) won't heal while the app runs, and
+        // to elect again after hosting alone could make a second host: it stops trying.
+        let (lock, record) = match folder.try_lock() {
+            Ok(Some(lock)) => (Some(lock), None),
+            Ok(None) => match folder.read_record() {
+                Ok(record) => (None, record),
+                Err(error) => return guest.alone(error),
+            },
+            Err(error) => return guest.alone(error),
+        };
         match elect(me, lock.is_some(), record.as_deref()) {
             Step::Host => {
                 guest.hosting(lock.expect("elected with the lock"));
@@ -468,24 +508,35 @@ fn connect(record: &HostRecord, guest: &dyn Guest, shared: &GuestShared) -> io::
         .max_frame_size(Some(FRAME_LIMIT));
     let (mut socket, _) = tungstenite::client::client_with_config(url, stream, Some(config))
         .map_err(io::Error::other)?;
-    let versions = PROTOCOL_VERSIONS.to_vec();
-    let token = Some(record.token.clone());
-    let hello = envelope("hello", None, HandoffHello { versions, token });
+    // The token never crosses the channel: whoever holds the port learns nothing from the hello.
+    let nonce = new_token()?;
+    let hello = HandoffHello {
+        versions: PROTOCOL_VERSIONS.to_vec(),
+        proof: Some(proof(&record.token, Side::Guest, &nonce)),
+        nonce: Some(nonce.clone()),
+    };
     socket
-        .send(Message::text(hello))
+        .send(Message::text(envelope("hello", None, hello)))
         .map_err(io::Error::other)?;
     let answered = match socket.read().map_err(io::Error::other)? {
         Message::Text(text) => Envelope::parse(&text).ok(),
         _ => None,
     };
-    if !matches!(
-        answered,
+    let host_proof = match answered {
         Some(Incoming::Message(Envelope {
             kind: MessageType::Hello,
+            payload,
             ..
-        }))
-    ) {
-        return Err(io::Error::other("the host refused the hello"));
+        })) => serde_json::from_value::<HandoffHello>(payload)
+            .ok()
+            .and_then(|hello| hello.proof),
+        _ => None,
+    };
+    // A host that can't prove the token (a stale `host.json`, another process on its port) gets
+    // nothing: not the package, the grants or the storage.
+    let expected = proof(&record.token, Side::Host, &nonce);
+    if !host_proof.is_some_and(|sent| same(sent.as_bytes(), expected.as_bytes())) {
+        return Err(io::Error::other("the host didn't prove it knows the token"));
     }
     socket.get_mut().set_read_timeout(Some(POLL))?;
     let (sender, outbox) = mpsc::channel();
@@ -523,7 +574,16 @@ fn serve_guest(
             read => read.map_err(io::Error::other)?,
         };
         match read.into_text().ok().as_deref().and_then(ToGuest::parse) {
-            Some(ToGuest::Storage(write)) => guest.storage(write),
+            Some(ToGuest::Storage(write)) => {
+                // A later register, to a host restarted or new, hands over what the guest has now.
+                let mut registered = shared.registered();
+                let own = registered.plugin.as_mut();
+                if let Some((_, register)) = own.filter(|(plugin, _)| *plugin == write.plugin) {
+                    register.storage.clone_from(&write.entries);
+                }
+                drop(registered);
+                guest.storage(write);
+            }
             Some(ToGuest::Notice(notice)) => guest.notice(notice),
             // The host released the lock for this guest: the election runs again.
             Some(ToGuest::Yield) => return Ok(()),
