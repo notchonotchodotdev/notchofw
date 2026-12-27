@@ -269,10 +269,10 @@ mod tests {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
         let (mut server, _) = listener.accept().unwrap();
-        // One byte every 20 ms for about 2 s: each read is well within the timeout, the whole head
+        // One byte every 20 ms for about 4 s: each read is well within the timeout, the whole head
         // isn't. A per-read timeout would keep reading until the drip ends.
         let drip = thread::spawn(move || {
-            for byte in [b'x'; 100] {
+            for byte in [b'x'; 200] {
                 if client.write_all(&[byte]).is_err() {
                     break;
                 }
@@ -283,8 +283,8 @@ mod tests {
         let read = read_head(&mut server, Duration::from_millis(100));
         let took = started.elapsed();
         assert!(read.is_err(), "{read:?}");
-        // Far under the drip's 2 s, with room for coarse timers on slow runners.
-        assert!(took < Duration::from_secs(1), "took {took:?}");
+        // Far under the drip's 4 s, with room for coarse timers: Windows' runners took 1.05 s.
+        assert!(took < Duration::from_secs(2), "took {took:?}");
         drop(server);
         drip.join().unwrap();
     }
