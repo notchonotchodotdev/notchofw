@@ -29,6 +29,7 @@ use windows_sys::Win32::UI::Controls::{BST_CHECKED, SetScrollInfo};
 use windows_sys::Win32::UI::HiDpi::{
     AdjustWindowRectExForDpi, GetDpiForWindow, GetSystemMetricsForDpi,
 };
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows_sys::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, BN_CLICKED, BN_SETFOCUS, BS_CHECKBOX, BS_NOTIFY, BS_PUSHBUTTON, CreatePopupMenu,
@@ -218,6 +219,8 @@ const GENERATION: &str = "notcho settings generation";
 /// a plugin's error is red. Files dropped on it are installed.
 pub struct SettingsWindow {
     pub window: HWND,
+    /// The rows shown, and each one's control.
+    rows: Vec<Row>,
     controls: Vec<HWND>,
     font: HFONT,
     scale: f64,
@@ -267,6 +270,7 @@ impl SettingsWindow {
             SetWindowLongPtrW(window, GWLP_USERDATA, owner as isize);
             let mut settings = Self {
                 window,
+                rows: Vec::new(),
                 controls: Vec::new(),
                 font: message_font(dpi(scale)),
                 scale,
@@ -293,7 +297,8 @@ impl SettingsWindow {
     }
 
     /// Makes the controls of `rows` again, the window as tall as they are, or as the work area with
-    /// them scrolling, where they were scrolled to.
+    /// them scrolling, where they were scrolled to; the keyboard stays on the control it was on,
+    /// if still there (`Row::same_control`), as a press and the report after it remake them all.
     pub fn show(&mut self, rows: &[Row], generation: u64) {
         let px = |dips: i32| (f64::from(dips) * self.scale).round() as i32;
         let (margin, row, width, indent) = (px(16), px(26), px(460), px(20));
@@ -326,6 +331,12 @@ impl SettingsWindow {
             } else {
                 0
             };
+            let focus = GetFocus();
+            let focused = self
+                .controls
+                .iter()
+                .position(|&control| control == focus)
+                .map(|i| self.rows[i].clone());
             for control in self.controls.drain(..) {
                 DestroyWindow(control);
             }
@@ -379,6 +390,11 @@ impl SettingsWindow {
                 }
                 self.controls.push(control);
             }
+            let kept = focused.and_then(|was| rows.iter().position(|r| r.same_control(&was)));
+            if let Some(i) = kept {
+                SetFocus(self.controls[i]);
+            }
+            self.rows = rows.to_vec();
             SetWindowPos(
                 self.window,
                 ptr::null_mut(),

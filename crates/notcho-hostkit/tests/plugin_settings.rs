@@ -734,3 +734,33 @@ fn launch_at_login_shows_once_the_host_reports_it() {
     }
     assert_eq!(pane.act(&PaneAction::LaunchAtLogin), None);
 }
+
+#[test]
+fn a_row_is_the_same_control_ticked_or_not() {
+    let row = |kind: RowKind, label: &str| Row {
+        kind,
+        label: label.into(),
+        indent: false,
+    };
+    let enabled = |on, id: &str| RowKind::Check {
+        on,
+        action: PaneAction::Enabled(id.into()),
+    };
+    let weather = row(enabled(true, "a.b.weather"), "Weather");
+    assert!(weather.same_control(&row(enabled(false, "a.b.weather"), "Weather")));
+    assert!(
+        weather.same_control(&row(enabled(true, "a.b.weather"), "Weather 2")),
+        "its words may change, as Record Hotkey's do"
+    );
+    assert!(!weather.same_control(&row(enabled(true, "a.b.timer"), "Weather")));
+    let up = row(
+        RowKind::Button(PaneAction::MoveUp("a.b.weather".into())),
+        "Move up",
+    );
+    assert!(up.same_control(&up.clone()));
+    assert!(!up.same_control(&row(
+        RowKind::Button(PaneAction::MoveDown("a.b.weather".into())),
+        "Move up"
+    )));
+    assert!(!up.same_control(&weather));
+}

@@ -140,6 +140,19 @@ impl Row {
             indent,
         }
     }
+
+    /// Whether `other` is this row's control, ticked or not and whatever it says: the one a host
+    /// that makes Settings' controls again keeps the keyboard focus on.
+    pub fn same_control(&self, other: &Row) -> bool {
+        let unticked = |row: &Row| match &row.kind {
+            RowKind::Check { action, .. } => RowKind::Check {
+                on: false,
+                action: action.clone(),
+            },
+            kind => kind.clone(),
+        };
+        unticked(self) == unticked(other)
+    }
 }
 
 /// Why the hotkey isn't in use.
