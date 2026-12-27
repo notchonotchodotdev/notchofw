@@ -269,6 +269,35 @@ fn turning_off_forgets_every_session() {
 }
 
 #[test]
+fn a_listener_that_fails_to_start_turns_the_connection_off() {
+    let (mut pane, fake) = on();
+    let developer = pane.developer().unwrap();
+    developer.asked(session("1", "com.example.a"));
+    let off = developer.failed();
+    assert_eq!(
+        off,
+        CoreCommand::SetSetting {
+            key: "developerConnection".into(),
+            value: "false".into(),
+        },
+        "the core turns the setting off, so the next launch doesn't try again"
+    );
+    let developer = pane.developer().unwrap();
+    assert!(!developer.on() && developer.asking().is_none());
+    pane.set_settings(&connection(false));
+    assert_eq!(fake.calls(), ["stop"], "once");
+    let toggle = &developer_rows(&pane, &AppMode::Shared)[1];
+    assert_eq!(
+        toggle.0,
+        RowKind::Check {
+            on: false,
+            action: PaneAction::DeveloperConnection
+        },
+        "unticked"
+    );
+}
+
+#[test]
 fn quitting_stops_a_running_connection_only() {
     let (mut pane, fake) = on();
     pane.developer().unwrap().quit();

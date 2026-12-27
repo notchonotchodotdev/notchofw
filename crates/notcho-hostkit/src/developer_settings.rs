@@ -3,6 +3,7 @@
 //! `developerConnection` setting on; each session's first load of a plugin waits for the user's
 //! approval, the earliest first; approved sessions can be disconnected.
 
+use crate::app_menu::CoreCommand;
 use crate::app_mode::AppMode;
 use crate::host_text::{HostText, Message};
 use crate::plugin_settings::{PaneAction, Row, RowKind};
@@ -89,6 +90,16 @@ impl DeveloperSettings {
         }
         (self.approved, self.waiting) = (Vec::new(), Vec::new());
         self.connection.stop();
+    }
+
+    /// The listener didn't start: the toggle goes off, and the returned command turns the setting
+    /// off in the core too, so the toggle doesn't show a connection that isn't listening.
+    pub fn failed(&mut self) -> CoreCommand {
+        self.reported(false);
+        CoreCommand::SetSetting {
+            key: "developerConnection".to_owned(),
+            value: false.to_string(),
+        }
     }
 
     /// A session's first load of a plugin. True when it waits for the user, so the host brings

@@ -1424,11 +1424,15 @@ impl App {
         self.shell_changed();
     }
 
-    /// The listener didn't start (its folder can't be written, or no port is free): a notice.
-    fn developer_failed(&self, error: &str) {
+    /// The listener didn't start (its folder can't be written, or no port is free): a notice,
+    /// and the connection is turned off.
+    fn developer_failed(&mut self, error: &str) {
         let message = Message::new("developer-failed").arg("error", error);
         let text = NoticeText::new(wire::Severity::Error, None, &self.text.render(&message));
         self.notice(&text, wire::Severity::Error);
+        if let Some(off) = self.pane.developer().map(|d| d.failed()) {
+            self.run(off);
+        }
     }
 
     /// Asks before an uninstall Settings started; the answer goes to the pane.

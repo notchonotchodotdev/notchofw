@@ -707,6 +707,9 @@ impl App {
                 let text =
                     NoticeText::new(wire::Severity::Error, None, &self.text.render(&message));
                 self.notify_error(&text);
+                if let Some(off) = self.pane.developer().map(|d| d.failed()) {
+                    self.run(off);
+                }
             }
         }
     }
