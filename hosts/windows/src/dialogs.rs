@@ -4,19 +4,23 @@
 //! notcho-hostkit's `MenuItem` and `SettingsPane` decide what they show and do, its `HostText`
 //! what they say, and the crate's library reads the Open dialog's choice (`chosen_files`).
 
-use std::{mem, ptr};
+use std::time::Duration;
+use std::{mem, ptr, thread};
 
 use notcho_hostkit::app_menu::MenuItem;
 use notcho_hostkit::plugin_settings::{Row, RowKind};
 use notcho_hostkit::scroll::reveal;
 use notcho_windows::chosen_files;
-use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
+use windows_sys::Win32::Foundation::{
+    ERROR_ALREADY_EXISTS, GetLastError, HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+};
 use windows_sys::Win32::Graphics::Gdi::{
     COLOR_BTNFACE, DeleteObject, GetSysColorBrush, HBRUSH, HDC, HFONT, MapWindowPoints, SetBkMode,
     SetTextColor, TRANSPARENT,
 };
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR,
     OPENFILENAMEW,
@@ -143,17 +147,35 @@ pub fn confirm(owner: HWND, question: &str, detail: &str) -> bool {
 /// The `COPYDATASTRUCT` id of a second launch's files.
 const OPENED: usize = 0x6E6F_7463;
 
-/// Hands the files a second launch opens (a `.notchoplugin` double-clicked) to the app already
-/// running, whose island windows have the class `class`; whether one was running.
-// shortcut: two launches at the same instant both start; a named mutex would settle it, if that
-// ever matters.
-pub fn hand_to_running(class: &str, files: &[String]) -> bool {
-    let class = wide(class);
-    // SAFETY: the class name outlives the call.
-    let running = unsafe { FindWindowW(class.as_ptr(), ptr::null()) };
-    if running.is_null() {
-        return false;
+/// Whether this is the first launch of the app whose id is `id`: the first holds a mutex named for
+/// it for as long as it runs, so a second launch knows even when both start at the same instant.
+/// One that can't make the mutex runs, as it would without one.
+pub fn first_launch(id: &str) -> bool {
+    let name = wide(&format!("Local\\{id}"));
+    // SAFETY: the name outlives the call; the handle stays open until the process ends.
+    unsafe {
+        let mutex = CreateMutexW(ptr::null(), 0, name.as_ptr());
+        mutex.is_null() || GetLastError() != ERROR_ALREADY_EXISTS
     }
+}
+
+/// Hands the files a second launch opens (a `.notchoplugin` double-clicked) to the app's first
+/// launch, whose island windows have the class `class`, waiting up to ten seconds for it to make
+/// them when it started just before.
+pub fn hand_to_running(class: &str, files: &[String]) {
+    let class = wide(class);
+    let running = (0..100).find_map(|_| {
+        // SAFETY: the class name outlives the call.
+        let window = unsafe { FindWindowW(class.as_ptr(), ptr::null()) };
+        if window.is_null() {
+            thread::sleep(Duration::from_millis(100));
+        }
+        (!window.is_null()).then_some(window)
+    });
+    let Some(running) = running else {
+        // not localized: stderr, as the app quits
+        return eprintln!("notcho: the app is starting already and didn't take the files");
+    };
     let mut units: Vec<u16> = files
         .iter()
         .flat_map(|file| file.encode_utf16().chain([0]))
@@ -166,7 +188,6 @@ pub fn hand_to_running(class: &str, files: &[String]) -> bool {
     };
     // SAFETY: `data` and its units outlive the call, which copies them to the other process.
     unsafe { SendMessageW(running, WM_COPYDATA, 0, (&raw const data) as LPARAM) };
-    true
 }
 
 /// A second launch's files, from a `WM_COPYDATA`'s `lparam`: none for data without its tag, and

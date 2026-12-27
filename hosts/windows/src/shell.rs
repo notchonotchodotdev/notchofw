@@ -227,9 +227,9 @@ pub fn run() {
 
     // The files opened (a `.notchoplugin` double-clicked) go to the app if it is running already.
     let opened = opened_files(env::args_os().skip(1));
-    // The island windows' class is the app's id, which its second launch finds it by.
-    if dialogs::hand_to_running(mode.id(), &opened) {
-        return;
+    // A second launch hands its files to the first, by the island windows' class: the app's id.
+    if !dialogs::first_launch(mode.id()) {
+        return dialogs::hand_to_running(mode.id(), &opened);
     }
     // Before any window, so monitors and windows are in physical pixels (ADR 0025).
     // SAFETY: a constant context; a second call only fails.
