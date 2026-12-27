@@ -1,6 +1,6 @@
 import { join } from "node:path";
 import semver from "semver";
-import { developerFile, NOT_RUNNING, openApp } from "./app.ts";
+import { developerFile, NOT_RUNNING, notchoApp, openApp } from "./app.ts";
 import { MIN_BUN, sdkVersion } from "./build.ts";
 import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
@@ -31,7 +31,7 @@ export function doctorCommand(ports: Ports): Command {
         await devHost(project, ports),
         testHost(ports),
         ui(ports),
-        // Off macOS, the app check above already says there is no app.
+        // The installed app's version is read from its macOS bundle only.
         ...(ports.platform === "darwin" ? [await engines(project, ports)] : []),
       ];
       const ok = !checks.some(([level]) => level === "fail");
@@ -69,13 +69,13 @@ function versions(project: string, ports: Ports): Check {
 
 /** Opens the app's developer connection with the file's token, as `notcho dev --app` does, and closes it at once: with no `dev.load` sent, the app asks nothing. Only loopback is tried, so being offline changes nothing. */
 async function app(ports: Ports): Promise<Check> {
-  if (ports.platform !== "darwin") return ["warn", "notcho.app runs on macOS only: its developer connection isn't checked"];
+  const { name } = notchoApp(ports.platform);
   const file = developerFile(ports);
-  if (file === undefined) return ["warn", NOT_RUNNING];
+  if (file === undefined) return ["warn", NOT_RUNNING(name)];
   const opened = await openApp(ports, file);
   if (typeof opened === "string") return ["warn", opened];
   opened.close();
-  return ["ok", `notcho.app's developer connection is on, and the token in ${file} opens it`];
+  return ["ok", `${name}'s developer connection is on, and the token in ${file} opens it`];
 }
 
 /** The dev host `notcho dev` starts, run with `--help` (which it refuses at once) to see that it starts at all. */

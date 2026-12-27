@@ -237,6 +237,6 @@ notcho dev: notcho.app isn't running, or its developer connection is off (Settin
 error: script "dev" exited with code 1
 ```
 
-If it says the token is stale, turn the developer connection off and on, and run it again. `--app` is macOS only: there is no notcho app for Windows or Linux yet.
+If it says the token is stale, turn the developer connection off and on, and run it again. On Windows and Linux, `--app` reaches the notcho app the same way: it finds the connection file in notcho's data folder (`%LOCALAPPDATA%\notcho` on Windows, `$XDG_DATA_HOME/notcho` or `~/.local/share/notcho` on Linux).
 
 To run the plugin in your own standalone app instead of notcho.app, use `notcho dev --standalone`: see [Standalone apps](standalone.md#develop-in-your-app).

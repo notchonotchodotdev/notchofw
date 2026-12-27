@@ -97,7 +97,7 @@ To run it in the real notch too, on macOS, [build and open notcho.app](developin
 bun run dev --app
 ```
 
-It also streams the plugin to the app. The first time, notcho.app asks whether to allow it, naming its id: approve it in Settings → Developer. Each plugin is asked about on its own, since its id picks the storage and permissions it gets. Each save then reloads the plugin in the app as well, without asking again. Ctrl-C unloads it. If `notcho dev` says the app isn't running or its connection is off, or that the token is stale, turn the developer connection off and on and run it again. There is no notcho app for Windows or Linux yet, so `--app` works on macOS only.
+It also streams the plugin to the app. The first time, notcho.app asks whether to allow it, naming its id: approve it in Settings → Developer. Each plugin is asked about on its own, since its id picks the storage and permissions it gets. Each save then reloads the plugin in the app as well, without asking again. Ctrl-C unloads it. If `notcho dev` says the app isn't running or its connection is off, or that the token is stale, turn the developer connection off and on and run it again. On Windows and Linux, `--app` connects to the notcho app the same way.
 
 ## 5. Change something
 
@@ -139,7 +139,7 @@ bun run pack    # writes <id>-<version>.notchoplugin
 
 ## Something went wrong?
 
-Run `bunx notcho doctor` in the plugin's folder first: it checks Bun, the package versions, both hosts, the simulator page and, on macOS, notcho.app, and prints the command that fixes each problem.
+Run `bunx notcho doctor` in the plugin's folder first: it checks Bun, the package versions, both hosts, the simulator page and the notcho app's developer connection (and, on macOS, notcho.app's version), and prints the command that fixes each problem.
 
 - **`notcho-dev-host wasn't found`**, or a test failing with **`The test host exited with code 1: notcho test-host: set NOTCHO_TEST_HOST to a test host`**: step 2's environment variables aren't set in this terminal. [Run the app and develop outside the repo](developing.md#point-the-tools-at-the-hosts) has the details.
 - **`the simulator UI isn't built`**: run `bun run --cwd apps/simulator build` in the repository.

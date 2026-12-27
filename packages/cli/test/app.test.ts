@@ -1,10 +1,12 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { ANSWER_MS, connectApp, DEVELOPER_FILES, MAX_MESSAGE_BYTES } from "../src/app.ts";
+import { ANSWER_MS, connectApp, MAX_MESSAGE_BYTES } from "../src/app.ts";
 import { type FakeSocket, fakePorts } from "./fakes.ts";
 
 const home = join("/", "Users", "me with space");
-const [containerFile, plainFile] = DEVELOPER_FILES.map((parts) => join(home, ...parts)) as [string, string];
+const support = ["Library", "Application Support", "dev.notchonotcho.notcho", "developer.json"];
+const containerFile = join(home, "Library", "Containers", "dev.notchonotcho.notcho", "Data", ...support);
+const plainFile = join(home, ...support);
 const TOKEN = "00112233445566778899aabbccddeeff";
 const connection = (port: unknown, token: unknown = TOKEN) => JSON.stringify({ port, token });
 const NOT_RUNNING = "notcho dev: notcho.app isn't running, or its developer connection is off (Settings → Developer)";
@@ -17,10 +19,11 @@ function app(
     platform?: NodeJS.Platform;
     opens?: boolean;
     home?: string | undefined;
+    env?: Record<string, string | undefined>;
   } = {},
 ) {
   return fakePorts({
-    env: { HOME: "home" in init ? init.home : home },
+    env: { HOME: "home" in init ? init.home : home, ...init.env },
     platform: init.platform ?? "darwin",
     files: init.files ?? { [containerFile]: connection(4321) },
     connect: () => init.opens ?? true,
@@ -51,13 +54,45 @@ describe("notcho dev --app's link to notcho.app (spec §13.4)", () => {
     expect(socket.url).toBe(`ws://127.0.0.1:${port}/developer?token=${TOKEN}`);
   });
 
-  it("says the app is macOS only elsewhere, without connecting", async () => {
-    for (const platform of ["win32", "linux"] as const) {
-      const fake = app({ platform });
+  it.each([
+    ["linux", { XDG_DATA_HOME: join("/", "data home") }, join("/", "data home", "notcho", "developer.json")],
+    ["linux", { XDG_DATA_HOME: "relative" }, join(home, ".local", "share", "notcho", "developer.json")],
+    ["linux", {}, join(home, ".local", "share", "notcho", "developer.json")],
+    ["freebsd", {}, join(home, ".local", "share", "notcho", "developer.json")],
+    [
+      "win32",
+      { LOCALAPPDATA: join("C:", "Users", "me with space", "AppData", "Local") },
+      join("C:", "Users", "me with space", "AppData", "Local", "notcho", "developer.json"),
+    ],
+  ] as const)("finds notcho's connection file on %s in its data folder (%j)", async (platform, env, file) => {
+    const { socket, fake } = await linked(app({ platform, env, files: { [file]: connection(4321) } }));
+    expect(socket.url).toBe(`ws://127.0.0.1:4321/developer?token=${TOKEN}`);
+    expect(fake.out).toEqual([]);
+    socket.write(JSON.stringify({ v: 1, type: "plugin.unloaded", payload: { plugin: "com.example.focus" } }));
+    expect(fake.out).toEqual(["notcho dev: com.example.focus stopped in notcho"]);
+  });
+
+  it("says notcho isn't running off macOS when its data folder has no connection file, or there is no folder", async () => {
+    const elsewhere = "notcho dev: notcho isn't running, or its developer connection is off (Settings → Developer)";
+    for (const fake of [
+      app({ platform: "linux", files: { [containerFile]: connection(4321) } }),
+      app({ platform: "linux", home: undefined, env: { XDG_DATA_HOME: "relative" } }),
+      app({ platform: "win32", files: {} }),
+      app({ platform: "win32", env: { LOCALAPPDATA: "" } }),
+    ]) {
       expect(await connectApp(fake.ports)).toBeUndefined();
-      expect(fake.err).toEqual([`notcho dev: --app needs notcho.app, which runs on macOS only: there is no app for ${platform} yet`]);
+      expect(fake.err).toEqual([elsewhere]);
       expect(fake.sockets).toEqual([]);
     }
+  });
+
+  it("names notcho, not notcho.app, in what it says off macOS", async () => {
+    const file = join(home, ".local", "share", "notcho", "developer.json");
+    const stale = app({ platform: "linux", files: { [file]: connection(4321) }, opens: false, status: 401 });
+    expect(await connectApp(stale.ports)).toBeUndefined();
+    expect(stale.err).toEqual([
+      `notcho dev: notcho refused the token in ${file}: it's stale; turn the developer connection off and on in notcho`,
+    ]);
   });
 
   it("says the app isn't running or its connection is off when there is no connection file", async () => {

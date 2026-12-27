@@ -1,33 +1,39 @@
-import { join } from "node:path";
+import { isAbsolute, join } from "node:path";
 import type { Ports, Socket } from "./ports.ts";
 
 const TITLE = "notcho dev";
-const BUNDLE_ID = "dev.notchonotcho.notcho";
-const APP = "notcho.app";
-/** Where the app with `bundleId` writes its developer connection file (§13.4), under the user's home: sandboxed, then not. */
-const developerFiles = (bundleId: string) => {
-  const support = ["Library", "Application Support", bundleId, "developer.json"];
-  return [["Library", "Containers", bundleId, "Data", ...support], support];
-};
-/** notcho.app's developer connection files. */
-export const DEVELOPER_FILES: readonly (readonly string[])[] = developerFiles(BUNDLE_ID);
-export const RESTART = "turn the developer connection off and on in notcho.app";
-export const NOT_RUNNING = "notcho.app isn't running, or its developer connection is off (Settings → Developer)";
-const BUSY =
-  "notcho.app has too many developer sessions open (8 at most): quit another notcho dev --app, or disconnect one in Settings → Developer";
+const FILE = "developer.json";
+/** notcho's app: notcho.app on macOS, named by its bundle id there and `notcho` elsewhere (the folder its data is in, §15.8). */
+export const notchoApp = (platform: NodeJS.Platform) =>
+  platform === "darwin" ? { name: "notcho.app", id: "dev.notchonotcho.notcho" } : { name: "notcho", id: "notcho" };
+export const RESTART = (app: string) => `turn the developer connection off and on in ${app}`;
+export const NOT_RUNNING = (app: string) => `${app} isn't running, or its developer connection is off (Settings → Developer)`;
+const BUSY = (app: string) =>
+  `${app} has too many developer sessions open (8 at most): quit another notcho dev --app, or disconnect one in Settings → Developer`;
 /** How long a load may wait for its answer: the session's first waits for the user to allow it (§13.4), unlike §14.2's 5 s. */
 export const ANSWER_MS = 5 * 60_000;
 /** The most bytes of JSON a `dev.load` to the app may be (§14.2: room for a package's 50 MiB, its images in base64); checked before sending, so the user hears the size rather than the app's `too-large`. */
 export const MAX_MESSAGE_BYTES = 72 * 1024 * 1024;
 
-/** The connection file of notcho.app, or of the app with `bundleId`, if it has written one. */
-export function developerFile(ports: Ports, bundleId = BUNDLE_ID): string | undefined {
-  const home = ports.env.HOME;
-  return home === undefined
-    ? undefined
-    : developerFiles(bundleId)
-        .map((parts) => join(home, ...parts))
-        .find((path) => ports.exists(path));
+/**
+ * Where the app with `id` writes its developer connection file (§13.4) on this OS, in the order to look: on macOS its
+ * Application Support folder, sandboxed then not; on Windows its folder in `%LOCALAPPDATA%`; elsewhere its folder in
+ * `$XDG_DATA_HOME` when that is absolute, else in `~/.local/share` (as the hosts' data folders). None without that folder.
+ */
+export function developerFiles({ env, platform }: Ports, id: string): string[] {
+  const { HOME, LOCALAPPDATA, XDG_DATA_HOME } = env;
+  if (platform === "darwin") {
+    const support = ["Library", "Application Support", id, FILE];
+    return HOME ? [join(HOME, "Library", "Containers", id, "Data", ...support), join(HOME, ...support)] : [];
+  }
+  if (platform === "win32") return LOCALAPPDATA ? [join(LOCALAPPDATA, id, FILE)] : [];
+  const data = XDG_DATA_HOME && isAbsolute(XDG_DATA_HOME) ? XDG_DATA_HOME : HOME && join(HOME, ".local", "share");
+  return data ? [join(data, id, FILE)] : [];
+}
+
+/** The connection file of notcho's app, or of the app with `id` (a standalone app's bundle id), if it has written one. */
+export function developerFile(ports: Ports, id = notchoApp(ports.platform).id): string | undefined {
+  return developerFiles(ports, id).find((path) => ports.exists(path));
 }
 
 /** A connection file's `{ port, token }`, or undefined when it isn't one. */
@@ -46,27 +52,26 @@ export function readConnection(text: string | undefined): { port: number; token:
 /** Connects to notcho.app's developer connection, or says why it can't. */
 export async function connectApp(ports: Ports): Promise<AppLink | undefined> {
   const fail = (why: string) => void ports.err(`${TITLE}: ${why}`);
-  if (ports.platform !== "darwin")
-    return fail(`--app needs notcho.app, which runs on macOS only: there is no app for ${ports.platform} yet`);
+  const { name } = notchoApp(ports.platform);
   const file = developerFile(ports);
-  if (file === undefined) return fail(NOT_RUNNING);
-  const opened = await openApp(ports, file);
-  return typeof opened === "string" ? fail(opened) : new AppLink(opened, ports);
+  if (file === undefined) return fail(NOT_RUNNING(name));
+  const opened = await openApp(ports, file, name);
+  return typeof opened === "string" ? fail(opened) : new AppLink(opened, ports, name);
 }
 
-/** Opens a socket to the app with the port and token in its connection `file`, or says why it can't; `notcho doctor` uses it too. */
-export async function openApp(ports: Ports, file: string): Promise<Socket | string> {
+/** Opens a socket to the app (`name`, notcho's by default) with the port and token in its connection `file`, or says why it can't; `notcho doctor` uses it too. */
+export async function openApp(ports: Ports, file: string, name = notchoApp(ports.platform).name): Promise<Socket | string> {
   const connection = readConnection(ports.readText(file));
-  if (connection === undefined) return `${file} isn't a developer connection file: ${RESTART}`;
+  if (connection === undefined) return `${file} isn't a developer connection file: ${RESTART(name)}`;
   const url = `ws://127.0.0.1:${connection.port}/developer?token=${encodeURIComponent(connection.token)}`;
-  return (await ports.connect(url)) ?? turnedAway(await ports.upgradeStatus(url), file);
+  return (await ports.connect(url)) ?? turnedAway(await ports.upgradeStatus(url), file, name);
 }
 
 /** Why the app turned a socket away, by the status it answers the same request with (§13.4): 503 past its 8 sessions, else the token. */
-function turnedAway(status: number | undefined, file: string): string {
-  if (status === undefined) return NOT_RUNNING;
-  if (status === 503) return BUSY;
-  return `notcho.app refused the token in ${file}: it's stale; ${RESTART}`;
+function turnedAway(status: number | undefined, file: string, name: string): string {
+  if (status === undefined) return NOT_RUNNING(name);
+  if (status === 503) return BUSY(name);
+  return `${name} refused the token in ${file}: it's stale; ${RESTART(name)}`;
 }
 
 /** One session with notcho.app: `dev.load`s out, their answers and the session's close in (§13.4, §14.2). */
@@ -82,7 +87,7 @@ export class AppLink {
   /** The app's name in what the session reports: notcho.app, or a standalone app's (`--standalone`). */
   private readonly name: string;
 
-  constructor(socket: Socket, ports: Ports, name = APP) {
+  constructor(socket: Socket, ports: Ports, name: string) {
     this.socket = socket;
     this.ports = ports;
     this.name = name;

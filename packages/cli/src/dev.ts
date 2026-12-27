@@ -55,7 +55,7 @@ export function devCommand(ports: Ports): Command {
     summary: "run plugins in the simulator, rebuilding and reloading them on save",
     flags: {
       "--fixtures": "also load the built-in fixture plugins: an active compact one, an alert and a persistent one",
-      "--app": "also side-load the plugins into the running notcho.app, through its developer connection (macOS)",
+      "--app": "also side-load the plugins into the running notcho app (notcho.app on macOS), through its developer connection",
       "--standalone": "also run the plugin in a development build of its own app, dist/<app name>.app, reloaded on save (macOS)",
       "--port <number>": "serve the simulator on this port, if it is free (default: one the system picks)",
       "--no-open": "print the simulator's address without opening it in a browser",

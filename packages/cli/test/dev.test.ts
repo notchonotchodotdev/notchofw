@@ -2,7 +2,6 @@ import { readFileSync } from "node:fs";
 import { dirname, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, vi } from "vitest";
-import { DEVELOPER_FILES } from "../src/app.ts";
 import { HOT_FLAGS, TARGET_FLAGS } from "../src/build.ts";
 import { EXIT } from "../src/cli.ts";
 import { BUNDLED_UI, devCommand, FIXTURES } from "../src/dev.ts";
@@ -15,7 +14,7 @@ const ui = join("/", "opt", "notcho ui");
 const TOKEN = "00112233445566778899aabbccddeeff";
 const URL = `http://127.0.0.1:5173/?token=${TOKEN}`;
 const home = join("/", "Users", "me");
-const appFile = join(home, ...(DEVELOPER_FILES[1] as string[]));
+const appFile = join(home, "Library", "Application Support", "dev.notchonotcho.notcho", "developer.json");
 const appLoads = (socket: FakeSocket) => socket.messages().filter((m) => m.type === "dev.load");
 
 const manifest = (id: string) => ({
@@ -141,7 +140,7 @@ describe("notcho dev (spec §16, §18)", () => {
     expect(command.summary).toBe("run plugins in the simulator, rebuilding and reloading them on save");
     expect(command.flags).toEqual({
       "--fixtures": "also load the built-in fixture plugins: an active compact one, an alert and a persistent one",
-      "--app": "also side-load the plugins into the running notcho.app, through its developer connection (macOS)",
+      "--app": "also side-load the plugins into the running notcho app (notcho.app on macOS), through its developer connection",
       "--standalone": "also run the plugin in a development build of its own app, dist/<app name>.app, reloaded on save (macOS)",
       "--port <number>": "serve the simulator on this port, if it is free (default: one the system picks)",
       "--no-open": "print the simulator's address without opening it in a browser",

@@ -1,6 +1,5 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { DEVELOPER_FILES } from "../src/app.ts";
 import { EXIT } from "../src/cli.ts";
 import { BUNDLED_UI } from "../src/dev.ts";
 import { doctorCommand } from "../src/doctor.ts";
@@ -9,7 +8,9 @@ import { fakePorts } from "./fakes.ts";
 const home = join("/", "Users", "me with space");
 const root = join(home, "my plugin");
 const sdkJson = join(root, "node_modules", "@notcho", "sdk", "package.json");
-const [containerFile, plainFile] = DEVELOPER_FILES.map((parts) => join(home, ...parts)) as [string, string];
+const support = ["Library", "Application Support", "dev.notchonotcho.notcho", "developer.json"];
+const containerFile = join(home, "Library", "Containers", "dev.notchonotcho.notcho", "Data", ...support);
+const plainFile = join(home, ...support);
 
 const ui = join("/", "opt", "notcho ui");
 const testHost = join("/", "opt", "notcho hosts", "notcho-test-host");
@@ -124,11 +125,6 @@ describe("notcho doctor (spec §13.4, §18)", () => {
     expect(socket?.sent).toEqual([]);
   });
 
-  it("looks where the app writes it, sandboxed then not (§13.4)", () => {
-    const support = ["Library", "Application Support", "dev.notchonotcho.notcho", "developer.json"];
-    expect(DEVELOPER_FILES).toEqual([["Library", "Containers", "dev.notchonotcho.notcho", "Data", ...support], support]);
-  });
-
   it.each([1, 65535])("finds the connection file of an app outside the App Sandbox (port %i)", async (port) => {
     const fake = doctor({ files: { [plainFile]: connection(port) } });
     expect(await run(fake)).toBe(EXIT.ok);
@@ -229,13 +225,21 @@ describe("notcho doctor (spec §13.4, §18)", () => {
     expect(fake.sockets).toEqual([]);
   });
 
-  it("skips the app check off macOS", async () => {
-    const fake = doctor({ platform: "win32", files: { [containerFile]: connection(4321) } });
+  it.each([
+    ["linux", {}, join(home, ".local", "share", "notcho", "developer.json")],
+    ["win32", { LOCALAPPDATA: join("C:", "App Data") }, join("C:", "App Data", "notcho", "developer.json")],
+  ] as const)("checks notcho's connection on %s, but not its version, which only a macOS bundle says", async (platform, env, file) => {
+    const fake = doctor({ platform, env, files: { [containerFile]: connection(4321), [file]: connection(4321) } });
     expect(await run(fake)).toBe(EXIT.ok);
-    expect(fake.out[2]).toBe("warn  notcho.app runs on macOS only: its developer connection isn't checked");
-    // Nor is its version.
+    expect(fake.out[2]).toBe(`ok    notcho's developer connection is on, and the token in ${file} opens it`);
     expect(fake.out).toHaveLength(6);
     expect(fake.runs.map((r) => r.command)).not.toContain("plutil");
+  });
+
+  it("warns that notcho isn't running off macOS when it has written no connection file", async () => {
+    const fake = doctor({ platform: "linux", files: { [containerFile]: connection(4321) } });
+    expect(await run(fake)).toBe(EXIT.ok);
+    expect(fake.out[2]).toBe("warn  notcho isn't running, or its developer connection is off (Settings → Developer)");
   });
 
   it("runs every check even when an earlier one fails", async () => {
