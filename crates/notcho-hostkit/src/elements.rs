@@ -10,6 +10,7 @@ use notcho_protocol::component::{AccessibilityRole, Component};
 use crate::arrange::Arranged;
 use crate::date_text::TextFormatter;
 use crate::geometry::Rect;
+use crate::host_text::HostText;
 use crate::render::{Identity, RenderNode};
 
 /// What an element is.
@@ -52,18 +53,17 @@ pub fn elements(
     node: &RenderNode,
     arranged: &Arranged,
     formatter: &dyn TextFormatter,
+    text: &HostText,
     now: f64,
 ) -> Vec<Element> {
-    let mut found = Vec::new();
-    walk(
-        node,
-        arranged,
+    let reading = Reading {
         formatter,
+        text,
         now,
-        false,
-        &mut Vec::new(),
-        &mut found,
-    );
+        controls: false,
+    };
+    let mut found = Vec::new();
+    walk(node, arranged, &reading, &mut Vec::new(), &mut found);
     found
 }
 
@@ -73,30 +73,36 @@ pub fn all_elements(
     node: &RenderNode,
     arranged: &Arranged,
     formatter: &dyn TextFormatter,
+    text: &HostText,
     now: f64,
 ) -> Vec<Element> {
-    let mut found = Vec::new();
-    walk(
-        node,
-        arranged,
+    let reading = Reading {
         formatter,
+        text,
         now,
-        true,
-        &mut Vec::new(),
-        &mut found,
-    );
+        controls: true,
+    };
+    let mut found = Vec::new();
+    walk(node, arranged, &reading, &mut Vec::new(), &mut found);
     found
+}
+
+/// How elements are read: in the locale's words at `now`, with the controls or without.
+struct Reading<'a> {
+    formatter: &'a dyn TextFormatter,
+    text: &'a HostText,
+    now: f64,
+    controls: bool,
 }
 
 fn walk(
     node: &RenderNode,
     at: &Arranged,
-    formatter: &dyn TextFormatter,
-    now: f64,
-    controls: bool,
+    reading: &Reading,
     path: &mut Vec<Identity>,
     found: &mut Vec<Element>,
 ) {
+    let (formatter, now, controls) = (reading.formatter, reading.now, reading.controls);
     if node.accessibility.hidden || (node.is_control() && !controls) {
         return;
     }
@@ -142,7 +148,7 @@ fn walk(
         Component::Text(_) | Component::DateText(_) => found.push(element(Role::Label, None, None)),
         Component::Sparkline(_) => found.push(element(
             Role::Image,
-            node.accessibility_value(formatter),
+            node.accessibility_value(formatter, reading.text),
             None,
         )),
         Component::ProgressBar(bar) => found.push(element(Role::ProgressBar, None, bar.value)),
@@ -152,7 +158,7 @@ fn walk(
         _ => {
             for (child, arranged) in node.children.iter().zip(&at.children) {
                 path.push(child.id.clone());
-                walk(child, arranged, formatter, now, controls, path, found);
+                walk(child, arranged, reading, path, found);
                 path.pop();
             }
         }

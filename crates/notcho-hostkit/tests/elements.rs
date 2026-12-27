@@ -5,12 +5,13 @@ mod common;
 
 use common::{Words, arranged, r, tree};
 use notcho_hostkit::elements::{Element, Role, all_elements, elements};
+use notcho_hostkit::host_text::HostText;
 use notcho_hostkit::render::Identity;
 use notcho_protocol::component::AccessibilityRole;
 
 fn found(json: &str) -> Vec<Element> {
     let node = tree(json);
-    elements(&node, &arranged(&node), &Words, 90.0)
+    elements(&node, &arranged(&node), &Words, &HostText::new(&[]), 90.0)
 }
 
 fn element(
@@ -118,7 +119,7 @@ fn a_sparkline_is_an_image_valued_by_its_range_and_last_value() {
         [
             (
                 Role::Image,
-                Some("Lowest n1.5, highest n9, last n1.5".into())
+                Some("Lowest \u{2068}n1.5\u{2069}, highest \u{2068}n9\u{2069}, last \u{2068}n1.5\u{2069}".into())
             ),
             (Role::Group, Some("Steady".into())),
             (Role::Image, None),
@@ -141,7 +142,7 @@ fn a_progress_view_says_how_far_along_it_is() {
 
 fn all(json: &str) -> Vec<Element> {
     let node = tree(json);
-    all_elements(&node, &arranged(&node), &Words, 90.0)
+    all_elements(&node, &arranged(&node), &Words, &HostText::new(&[]), 90.0)
 }
 
 /// A host that draws its controls itself (Windows) reads them as elements too, each one element

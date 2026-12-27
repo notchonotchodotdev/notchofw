@@ -1,12 +1,13 @@
 //! What a notice shows (spec §6, the `Notifier` port): `NotchoHostKit`'s `NoticeText`, as the
 //! Windows host's notification-area balloon takes it, in fixed UTF-16 buffers.
 
+use notcho_hostkit::host_text::HostText;
 use notcho_hostkit::notices::{NoticeText, fit_utf16};
 use notcho_protocol::wire::Severity;
 
 #[test]
 fn the_title_says_how_serious_it_is() {
-    let title = |severity| NoticeText::new(severity, None, "m").title;
+    let title = |severity| NoticeText::new(severity, None, "m", &HostText::new(&[])).title;
     assert_eq!(title(Severity::Info), "notcho");
     assert_eq!(title(Severity::Warning), "notcho warning");
     assert_eq!(title(Severity::Error), "notcho error");
@@ -14,10 +15,15 @@ fn the_title_says_how_serious_it_is() {
 
 #[test]
 fn the_body_names_the_plugin_it_is_about() {
-    let notice = NoticeText::new(Severity::Error, Some("com.example.p"), "it crashed");
+    let notice = NoticeText::new(
+        Severity::Error,
+        Some("com.example.p"),
+        "it crashed",
+        &HostText::new(&[]),
+    );
     assert_eq!(notice.body, "com.example.p: it crashed");
     assert_eq!(
-        NoticeText::new(Severity::Info, None, "installed").body,
+        NoticeText::new(Severity::Info, None, "installed", &HostText::new(&[])).body,
         "installed"
     );
 }

@@ -109,8 +109,13 @@ pub struct PromptWindow {
 }
 
 impl PromptWindow {
-    /// `answer` gets the permissions ticked, or `None` when the user cancelled.
-    pub fn open(sheet: &PermissionSheet, answer: impl Fn(Option<Vec<String>>) + 'static) -> Self {
+    /// `answer` gets the permissions ticked, or `None` when the user cancelled; `cancel` is the
+    /// Cancel button's title.
+    pub fn open(
+        sheet: &PermissionSheet,
+        cancel: &str,
+        answer: impl Fn(Option<Vec<String>>) + 'static,
+    ) -> Self {
         let answer = std::rc::Rc::new(answer);
         let window = gtk::Window::builder()
             .title(&sheet.title)
@@ -147,11 +152,11 @@ impl PromptWindow {
             .collect();
         let buttons = gtk::Box::new(gtk::Orientation::Horizontal, 8);
         buttons.set_halign(gtk::Align::End);
-        let cancel = gtk::Button::with_label("Cancel");
-        let confirm = gtk::Button::with_label(sheet.confirm);
+        let cancel = gtk::Button::with_label(cancel);
+        let confirm = gtk::Button::with_label(&sheet.confirm);
         confirm.add_css_class("suggested-action");
         confirm.set_sensitive(sheet.may_confirm(false));
-        if let Some(acknowledgement) = sheet.acknowledgement {
+        if let Some(acknowledgement) = &sheet.acknowledgement {
             let check = check_button(acknowledgement);
             let (sheet, confirm) = (sheet.clone(), confirm.clone());
             check.connect_toggled(move |c| confirm.set_sensitive(sheet.may_confirm(c.is_active())));

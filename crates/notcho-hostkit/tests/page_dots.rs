@@ -2,6 +2,7 @@
 //! view that draws them, one per page, the visible page's opaque.
 
 use notcho_hostkit::geometry::{Point, Rect};
+use notcho_hostkit::host_text::HostText;
 use notcho_hostkit::page_dots::PageDots;
 use notcho_hostkit::paint::Op;
 use notcho_protocol::event::HostEvent;
@@ -102,7 +103,10 @@ fn a_clicked_dot_selects_its_page() {
 #[test]
 fn each_dot_reads_as_its_page_of_all() {
     let dots = PageDots::new(&visible(Some("b"), &["a", "b", "c"])).unwrap();
-    assert_eq!(dots.label(1), "Page 2 of 3");
+    assert_eq!(
+        dots.label(1, &HostText::new(&[])),
+        "Page \u{2068}2\u{2069} of \u{2068}3\u{2069}"
+    );
     assert_eq!(dots.current(), 1, "the visible page's");
     let last = PageDots::new(&visible(Some("c"), &["a", "b", "c"])).unwrap();
     assert_eq!(last.current(), 2);

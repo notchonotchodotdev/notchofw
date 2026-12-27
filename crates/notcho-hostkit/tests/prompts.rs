@@ -3,6 +3,7 @@
 //! grants each one themselves; a downgrade must be acknowledged; prompts show one at a time in the
 //! order asked, and an answer grants what was ticked of what was asked, in the asked order.
 
+use notcho_hostkit::host_text::HostText;
 use notcho_hostkit::prompts::{
     Choice, PermissionPrompts, PermissionSheet, PromptAction, PromptRequest, label,
 };
@@ -11,6 +12,21 @@ use notcho_protocol::permission::{Permission, PermissionDecision, Replaces, Sign
 
 const UNSIGNED: &str = "notcho can't tell who made this plugin or whether it was changed. ";
 const KEY: &str = "3475 0f98 bd59 fcfc";
+const ISOLATED: fn(&str) -> String = |text| format!("\u{2068}{text}\u{2069}");
+
+/// The sheet in English, its arguments isolated.
+fn sheet(request: PromptRequest) -> PermissionSheet {
+    PermissionSheet::new(&request, &HostText::new(&[]))
+}
+
+/// `By Ada. `, Ada isolated.
+fn by_ada() -> String {
+    format!("By {}. ", ISOLATED("Ada"))
+}
+
+fn key() -> String {
+    ISOLATED(KEY)
+}
 
 fn request(id: u64) -> PromptRequest {
     PromptRequest {
@@ -42,9 +58,12 @@ fn signer(marketplace: Option<&str>, newly_signed: bool) -> Option<Signer> {
 
 #[test]
 fn an_install_asks_for_each_permission_unticked() {
-    let sheet = PermissionSheet::new(&request(1));
-    assert_eq!(sheet.title, "Install “Weather” 2.0.0?");
-    assert_eq!(sheet.message, format!("By Ada. {UNSIGNED}It asks to:"));
+    let sheet = sheet(request(1));
+    assert_eq!(
+        sheet.title,
+        format!("Install “{}” {}?", ISOLATED("Weather"), ISOLATED("2.0.0"))
+    );
+    assert_eq!(sheet.message, format!("{}{UNSIGNED}It asks to:", by_ada()));
     assert_eq!(sheet.confirm, "Install");
     assert_eq!(
         sheet.choices,
@@ -65,16 +84,25 @@ fn an_install_asks_for_each_permission_unticked() {
 
 #[test]
 fn an_update_warns_and_preselects_the_previous_grants() {
-    let sheet = PermissionSheet::new(&PromptRequest {
+    let sheet = sheet(PromptRequest {
         replaces: replacing("1.0.0", false),
         preselected: vec!["network".to_owned()],
         ..request(1)
     });
-    assert_eq!(sheet.title, "Update “Weather” 1.0.0 to 2.0.0?");
+    assert_eq!(
+        sheet.title,
+        format!(
+            "Update “{}” {} to {}?",
+            ISOLATED("Weather"),
+            ISOLATED("1.0.0"),
+            ISOLATED("2.0.0")
+        )
+    );
     assert_eq!(
         sheet.message,
         format!(
-            "By Ada. {UNSIGNED}This replaces the installed plugin and keeps its data. It asks to:"
+            "{}{UNSIGNED}This replaces the installed plugin and keeps its data. It asks to:",
+            by_ada()
         )
     );
     assert_eq!(sheet.confirm, "Update");
@@ -84,7 +112,7 @@ fn an_update_warns_and_preselects_the_previous_grants() {
 
 #[test]
 fn a_preselected_permission_not_asked_for_shows_no_checkbox() {
-    let sheet = PermissionSheet::new(&PromptRequest {
+    let sheet = sheet(PromptRequest {
         preselected: vec!["openUrl".to_owned()],
         ..request(1)
     });
@@ -98,21 +126,30 @@ fn a_preselected_permission_not_asked_for_shows_no_checkbox() {
 
 #[test]
 fn a_downgrade_must_be_confirmed_explicitly() {
-    let sheet = PermissionSheet::new(&PromptRequest {
+    let sheet = sheet(PromptRequest {
         replaces: replacing("3.0.0", true),
         ..request(1)
     });
-    assert_eq!(sheet.title, "Downgrade “Weather” 3.0.0 to 2.0.0?");
+    assert_eq!(
+        sheet.title,
+        format!(
+            "Downgrade “{}” {} to {}?",
+            ISOLATED("Weather"),
+            ISOLATED("3.0.0"),
+            ISOLATED("2.0.0")
+        )
+    );
     assert_eq!(
         sheet.message,
         format!(
-            "By Ada. {UNSIGNED}This version is older than the installed one, which it replaces. It asks to:"
+            "{}{UNSIGNED}This version is older than the installed one, which it replaces. It asks to:",
+            by_ada()
         )
     );
     assert_eq!(sheet.confirm, "Downgrade");
     assert_eq!(
         sheet.acknowledgement,
-        Some("Install the older version anyway")
+        Some("Install the older version anyway".to_owned())
     );
     assert!(!sheet.may_confirm(false), "the user must tick it first");
     assert!(sheet.may_confirm(true));
@@ -121,7 +158,7 @@ fn a_downgrade_must_be_confirmed_explicitly() {
 #[test]
 fn only_a_downgrade_asks_for_the_acknowledgement() {
     for replaces in [None, replacing("1.0.0", false)] {
-        let sheet = PermissionSheet::new(&PromptRequest {
+        let sheet = sheet(PromptRequest {
             replaces,
             ..request(1)
         });
@@ -132,7 +169,7 @@ fn only_a_downgrade_asks_for_the_acknowledgement() {
 
 #[test]
 fn no_author_and_no_permissions() {
-    let sheet = PermissionSheet::new(&PromptRequest {
+    let sheet = sheet(PromptRequest {
         author: None,
         permissions: Vec::new(),
         ..request(1)
@@ -146,33 +183,40 @@ fn no_author_and_no_permissions() {
 
 #[test]
 fn a_signed_package_names_its_developers_key() {
-    let sheet = PermissionSheet::new(&PromptRequest {
+    let sheet = sheet(PromptRequest {
         signer: signer(None, false),
         ..request(1)
     });
     assert_eq!(
         sheet.message,
-        format!("By Ada. Verified: signed by its developer (key {KEY}). It asks to:")
+        format!(
+            "{}Verified: signed by its developer (key {}). It asks to:",
+            by_ada(),
+            key()
+        )
     );
 }
 
 #[test]
 fn a_countersigned_package_names_the_marketplace() {
-    let sheet = PermissionSheet::new(&PromptRequest {
+    let sheet = sheet(PromptRequest {
         signer: signer(Some("notcho marketplace"), false),
         ..request(1)
     });
     assert_eq!(
         sheet.message,
         format!(
-            "By Ada. Checked by notcho marketplace and signed by its developer (key {KEY}). It asks to:"
+            "{}Checked by {} and signed by its developer (key {}). It asks to:",
+            by_ada(),
+            ISOLATED("notcho marketplace"),
+            key()
         )
     );
 }
 
 #[test]
 fn an_update_that_signs_an_unsigned_plugin_says_so() {
-    let sheet = PermissionSheet::new(&PromptRequest {
+    let sheet = sheet(PromptRequest {
         replaces: replacing("1.0.0", false),
         signer: signer(None, true),
         ..request(1)
@@ -180,7 +224,9 @@ fn an_update_that_signs_an_unsigned_plugin_says_so() {
     assert_eq!(
         sheet.message,
         format!(
-            "By Ada. Verified: signed by its developer (key {KEY}). The installed version isn't signed; from now on, only updates signed with this key can replace it. This replaces the installed plugin and keeps its data. It asks to:"
+            "{}Verified: signed by its developer (key {}). The installed version isn't signed; from now on, only updates signed with this key can replace it. This replaces the installed plugin and keeps its data. It asks to:",
+            by_ada(),
+            key()
         )
     );
 }
@@ -196,15 +242,12 @@ fn every_permission_has_a_label_and_a_newer_one_shows_its_name() {
         ("openUrl", "Open links"),
         ("fromTheFuture", "fromTheFuture"),
     ] {
-        assert_eq!(label(permission), text);
+        assert_eq!(label(permission, &HostText::new(&[])), text);
     }
 }
 
 fn shown(id: u64) -> PromptAction {
-    PromptAction::Show {
-        id,
-        sheet: PermissionSheet::new(&request(id)),
-    }
+    PromptAction::Show(request(id))
 }
 
 fn decision(id: u64, granted: Vec<Permission>) -> PromptAction {

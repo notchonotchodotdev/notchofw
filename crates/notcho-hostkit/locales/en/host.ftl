@@ -87,3 +87,47 @@ package-not-installed = “{ $file }” couldn't be installed: { $reason }
 hotkey-types = The hotkey { $hotkey } types a character with AltGr on this keyboard layout, so it isn't set. Choose another in Settings.
 hotkey-taken = The hotkey { $hotkey } is taken by Windows or another app. Choose another in Settings.
 hotkey-failed = The hotkey { $hotkey } couldn't be registered (error { $error }). Choose another in Settings.
+
+## The permission prompt before an install (spec §12.3). Its message is sentences one after the
+## other; `{ " " }` keeps the space after one, for a language that writes one.
+
+prompt-install = Install “{ $name }” { $version }?
+# An update: the installed version, then the new one.
+prompt-update = Update “{ $name }” { $installed } to { $version }?
+prompt-downgrade = Downgrade “{ $name }” { $installed } to { $version }?
+prompt-install-button = Install
+prompt-update-button = Update
+prompt-downgrade-button = Downgrade
+prompt-downgrade-anyway = Install the older version anyway
+prompt-by = By { $author }.{ " " }
+prompt-unsigned = notcho can't tell who made this plugin or whether it was changed.{ " " }
+# The key: its fingerprint.
+prompt-signed = Verified: signed by its developer (key { $key }).{ " " }
+prompt-countersigned = Checked by { $marketplace } and signed by its developer (key { $key }).{ " " }
+prompt-newly-signed = The installed version isn't signed; from now on, only updates signed with this key can replace it.{ " " }
+prompt-update-detail = This replaces the installed plugin and keeps its data.{ " " }
+prompt-downgrade-detail = This version is older than the installed one, which it replaces.{ " " }
+prompt-no-permissions = It asks for no permissions.
+prompt-permissions = It asks to:
+
+## What a permission lets a plugin do: the prompt's and Settings' checkboxes.
+
+permission-notch-alert = Show alerts in the notch
+permission-storage = Keep its own data
+permission-network = Use the network
+permission-clipboard-read = Read the clipboard
+permission-clipboard-write = Write to the clipboard
+permission-open-url = Open links
+
+## A notice's title, by how serious it is.
+
+notice-info = notcho
+notice-warning = notcho warning
+notice-error = notcho error
+
+## What assistive technology reads.
+
+# A page dot: its page's place, and how many pages there are.
+page-dot = Page { $page } of { $pages }
+# A Sparkline's values in the locale's digits.
+sparkline-summary = Lowest { $lowest }, highest { $highest }, last { $last }

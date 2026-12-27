@@ -8,6 +8,7 @@ use notcho_protocol::component::{
 
 use crate::date_text::TextFormatter;
 use crate::geometry::{Point, Rect};
+use crate::host_text::{HostText, Message};
 use crate::render::RenderNode;
 
 /// Each value's height, 0 at the bottom to 1 at the top: between `min` and `max`, each the values'
@@ -75,9 +76,12 @@ pub fn bars(s: &SparklineProps) -> Vec<Rect> {
 
 /// What assistive technology reads of the values when the plugin says nothing (§19): the lowest,
 /// the highest and the last, each in the locale's digits through `formatter`. `None` with no
-/// values.
-// shortcut: the words are English until the hosts' own strings are localized (NOT-437 on Windows).
-pub fn summary(s: &SparklineProps, formatter: &dyn TextFormatter) -> Option<String> {
+/// values. The words are the hosts' catalog's.
+pub fn summary(
+    s: &SparklineProps,
+    formatter: &dyn TextFormatter,
+    text: &HostText,
+) -> Option<String> {
     let last = *s.values.last()?;
     let number = |value| {
         formatter.format(&TextFormat::Number {
@@ -89,24 +93,30 @@ pub fn summary(s: &SparklineProps, formatter: &dyn TextFormatter) -> Option<Stri
             notation: Notation::default(),
         })
     };
-    Some(format!(
-        "Lowest {}, highest {}, last {}",
-        number(lowest(&s.values)),
-        number(highest(&s.values)),
-        number(last)
-    ))
+    Some(
+        text.render(
+            &Message::new("sparkline-summary")
+                .arg("lowest", number(lowest(&s.values)))
+                .arg("highest", number(highest(&s.values)))
+                .arg("last", number(last)),
+        ),
+    )
 }
 
 impl RenderNode {
     /// The value assistive technology reads for the node: its `accessibilityValue`, else a
     /// `Sparkline`'s summary; none while hidden.
-    pub fn accessibility_value(&self, formatter: &dyn TextFormatter) -> Option<String> {
+    pub fn accessibility_value(
+        &self,
+        formatter: &dyn TextFormatter,
+        text: &HostText,
+    ) -> Option<String> {
         if self.accessibility.hidden {
             return None;
         }
         match (&self.accessibility.value, &self.component) {
             (Some(value), _) => Some(value.clone()),
-            (None, Component::Sparkline(s)) => summary(s, formatter),
+            (None, Component::Sparkline(s)) => summary(s, formatter, text),
             (None, _) => None,
         }
     }

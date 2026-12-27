@@ -6,6 +6,8 @@ use std::collections::VecDeque;
 use notcho_protocol::event::{HostEvent, RequestId};
 use notcho_protocol::permission::{Permission, PermissionDecision, Replaces, Signer};
 
+use crate::host_text::{HostText, Message};
+
 /// What the core asks the user (the `PermissionPrompter` port's request), with permissions by
 /// their manifest names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,62 +34,74 @@ pub struct Choice {
 }
 
 /// The prompt as shown: one checkbox per permission, ticked only when preselected, so the user
-/// grants each one themselves. The text is the Mac's, in English: the Windows and Linux hosts
-/// have no string resources yet.
+/// grants each one themselves. The text is the Mac's, from the hosts' catalog.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PermissionSheet {
     pub title: String,
     pub message: String,
     /// The confirming button's title.
-    pub confirm: &'static str,
+    pub confirm: String,
     pub choices: Vec<Choice>,
     /// What the user ticks before a downgrade can be confirmed; `None` for anything else.
-    pub acknowledgement: Option<&'static str>,
+    pub acknowledgement: Option<String>,
 }
 
 impl PermissionSheet {
-    pub fn new(request: &PromptRequest) -> Self {
-        let (name, version) = (&request.name, &request.version);
-        let mut message = request
-            .author
-            .as_ref()
-            .map_or_else(String::new, |author| format!("By {author}. "));
-        message += &signature(request.signer.as_ref());
+    pub fn new(request: &PromptRequest, text: &HostText) -> Self {
+        let (name, version) = (request.name.as_str(), request.version.as_str());
+        let mut message = request.author.as_ref().map_or_else(String::new, |author| {
+            text.render(&Message::new("prompt-by").arg("author", author.as_str()))
+        });
+        message += &signature(request.signer.as_ref(), text);
+        let replacing = |message: Message, installed: &str| {
+            message
+                .arg("name", name)
+                .arg("installed", installed)
+                .arg("version", version)
+        };
         let (title, confirm, acknowledgement) = match &request.replaces {
             Some(Replaces {
                 version: installed,
                 downgrade: true,
             }) => {
-                message += "This version is older than the installed one, which it replaces. ";
+                message += &text.say("prompt-downgrade-detail");
                 (
-                    format!("Downgrade “{name}” {installed} to {version}?"),
-                    "Downgrade",
-                    Some("Install the older version anyway"),
+                    text.render(&replacing(Message::new("prompt-downgrade"), installed)),
+                    text.say("prompt-downgrade-button"),
+                    Some(text.say("prompt-downgrade-anyway")),
                 )
             }
             Some(Replaces {
                 version: installed, ..
             }) => {
-                message += "This replaces the installed plugin and keeps its data. ";
+                message += &text.say("prompt-update-detail");
                 (
-                    format!("Update “{name}” {installed} to {version}?"),
-                    "Update",
+                    text.render(&replacing(Message::new("prompt-update"), installed)),
+                    text.say("prompt-update-button"),
                     None,
                 )
             }
-            None => (format!("Install “{name}” {version}?"), "Install", None),
+            None => (
+                text.render(
+                    &Message::new("prompt-install")
+                        .arg("name", name)
+                        .arg("version", version),
+                ),
+                text.say("prompt-install-button"),
+                None,
+            ),
         };
-        message += if request.permissions.is_empty() {
-            "It asks for no permissions."
+        message += &if request.permissions.is_empty() {
+            text.say("prompt-no-permissions")
         } else {
-            "It asks to:"
+            text.say("prompt-permissions")
         };
         let choices = request
             .permissions
             .iter()
             .map(|permission| Choice {
                 permission: permission.clone(),
-                label: label(permission).to_owned(),
+                label: label(permission, text),
                 checked: request.preselected.contains(permission),
             })
             .collect();
@@ -107,39 +121,44 @@ impl PermissionSheet {
 }
 
 /// What the prompt says of the package's signature (ADR 0031).
-fn signature(signer: Option<&Signer>) -> String {
+fn signature(signer: Option<&Signer>, text: &HostText) -> String {
     let Some(signer) = signer else {
-        return "notcho can't tell who made this plugin or whether it was changed. ".to_owned();
+        return text.say("prompt-unsigned");
     };
-    let key = &signer.fingerprint;
-    let mut text = signer.marketplace.as_ref().map_or_else(
-        || format!("Verified: signed by its developer (key {key}). "),
-        |m| format!("Checked by {m} and signed by its developer (key {key}). "),
-    );
+    let key = signer.fingerprint.as_str();
+    let mut said = text.render(&signer.marketplace.as_ref().map_or_else(
+        || Message::new("prompt-signed").arg("key", key),
+        |m| {
+            Message::new("prompt-countersigned")
+                .arg("marketplace", m.as_str())
+                .arg("key", key)
+        },
+    ));
     if signer.newly_signed {
-        text += "The installed version isn't signed; from now on, only updates signed with this key can replace it. ";
+        said += &text.say("prompt-newly-signed");
     }
-    text
+    said
 }
 
 /// What a permission lets the plugin do; a name from a newer core is shown as it is.
-pub fn label(permission: &str) -> &str {
+pub fn label(permission: &str, text: &HostText) -> String {
     match permission {
-        "notch.alert" => "Show alerts in the notch",
-        "storage" => "Keep its own data",
-        "network" => "Use the network",
-        "clipboard.read" => "Read the clipboard",
-        "clipboard.write" => "Write to the clipboard",
-        "openUrl" => "Open links",
-        other => other,
+        "notch.alert" => text.say("permission-notch-alert"),
+        "storage" => text.say("permission-storage"),
+        "network" => text.say("permission-network"),
+        "clipboard.read" => text.say("permission-clipboard-read"),
+        "clipboard.write" => text.say("permission-clipboard-write"),
+        "openUrl" => text.say("permission-open-url"),
+        other => other.to_owned(),
     }
 }
 
 /// What the host does for the prompts.
 #[derive(Debug, Clone, PartialEq)]
 pub enum PromptAction {
-    /// Show the prompt `id`, whose answer goes to [`PermissionPrompts::answer`].
-    Show { id: u64, sheet: PermissionSheet },
+    /// Show the prompt for `request` (its sheet is [`PermissionSheet::new`]), whose answer goes
+    /// to [`PermissionPrompts::answer`] with its id.
+    Show(PromptRequest),
     /// Close the prompt shown, without an answer.
     Close,
     /// Send the core the user's answer.
@@ -210,10 +229,8 @@ impl PermissionPrompts {
         let Some(request) = self.queued.pop_front() else {
             return Vec::new();
         };
-        let sheet = PermissionSheet::new(&request);
-        let id = request.id;
-        self.shown = Some(request);
-        vec![PromptAction::Show { id, sheet }]
+        self.shown = Some(request.clone());
+        vec![PromptAction::Show(request)]
     }
 }
 

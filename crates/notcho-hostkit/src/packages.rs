@@ -30,5 +30,5 @@ pub fn not_installed(path: &Path, reason: &str, text: &HostText) -> NoticeText {
     let message = Message::new("package-not-installed")
         .arg("file", file.into_owned())
         .arg("reason", reason);
-    NoticeText::new(Severity::Error, None, &text.render(&message))
+    NoticeText::new(Severity::Error, None, &text.render(&message), text)
 }

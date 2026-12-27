@@ -59,7 +59,7 @@ use notcho_hostkit::packages::{is_package, not_a_package, not_installed};
 use notcho_hostkit::page_dots::PageDots;
 use notcho_hostkit::panels::Panels;
 use notcho_hostkit::plugin_settings::{InstalledPlugin, SettingsPane};
-use notcho_hostkit::prompts::{PermissionPrompts, PromptAction, PromptRequest};
+use notcho_hostkit::prompts::{PermissionPrompts, PermissionSheet, PromptAction, PromptRequest};
 use notcho_hostkit::render::right_to_left;
 use notcho_hostkit::scroll::WHEEL_STEP;
 use notcho_hostkit::settings::{HostSettings, Hotkey, SettingChange, SettingsApplier};
@@ -936,6 +936,7 @@ impl App {
         let context = Context {
             images: &self.images,
             formatter: &self.formatter,
+            text: &self.text,
             now: now(),
             elapsed: since.elapsed().as_secs_f64(),
             reduce_motion,
@@ -1230,7 +1231,7 @@ impl App {
     /// Told as a notice, and shown in Settings under the hotkey until another is registered.
     fn conflict(&mut self, conflict: HotkeyConflict, hotkey: &Hotkey) {
         let message = conflict.message(hotkey);
-        let text = NoticeText::new(wire::Severity::Warning, None, &message);
+        let text = NoticeText::new(wire::Severity::Warning, None, &message, &self.text);
         self.notice(&text, wire::Severity::Warning);
         self.pane.set_hotkey_problem(Some(message));
         self.shell_changed();
@@ -1403,8 +1404,8 @@ impl App {
                 if let Err(e) = done {
                     let message =
                         Message::new("settings-launch-at-login-failed").arg("error", e.to_string());
-                    let text =
-                        NoticeText::new(wire::Severity::Error, None, &self.text.render(&message));
+                    let message = self.text.render(&message);
+                    let text = NoticeText::new(wire::Severity::Error, None, &message, &self.text);
                     self.notice(&text, wire::Severity::Error);
                 }
                 self.shell_changed();
@@ -1430,7 +1431,8 @@ impl App {
     /// and the connection is turned off.
     fn developer_failed(&mut self, error: &str) {
         let message = Message::new("developer-failed").arg("error", error);
-        let text = NoticeText::new(wire::Severity::Error, None, &self.text.render(&message));
+        let message = self.text.render(&message);
+        let text = NoticeText::new(wire::Severity::Error, None, &message, &self.text);
         self.notice(&text, wire::Severity::Error);
         if let Some(off) = self.pane.developer().map(|d| d.failed()) {
             self.run(off);
@@ -1591,11 +1593,14 @@ impl App {
     fn prompting(&mut self, actions: Vec<PromptAction>) {
         for action in actions {
             match action {
-                PromptAction::Show { id, sheet } => {
+                PromptAction::Show(request) => {
+                    let id = request.id;
                     let answer = move |ticked| {
                         with_app(|app| app.answered(id, ticked));
                     };
-                    self.prompt = Some(PromptWindow::open(&sheet, answer));
+                    let sheet = PermissionSheet::new(&request, &self.text);
+                    let cancel = self.text.say("cancel");
+                    self.prompt = Some(PromptWindow::open(&sheet, &cancel, answer));
                 }
                 PromptAction::Close => {
                     if let Some(prompt) = self.prompt.take() {
@@ -2053,8 +2058,15 @@ impl Notifier for Ports {
             Severity::Warning => wire::Severity::Warning,
             Severity::Error => wire::Severity::Error,
         };
-        let text = NoticeText::new(severity, notice.plugin.as_deref(), &notice.message);
-        on_main(move |app| app.notice(&text, severity));
+        on_main(move |app| {
+            let text = NoticeText::new(
+                severity,
+                notice.plugin.as_deref(),
+                &notice.message,
+                &app.text,
+            );
+            app.notice(&text, severity);
+        });
     }
 }
 

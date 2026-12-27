@@ -3,6 +3,7 @@
 
 use notcho_hostkit::date_text::TextFormatter;
 use notcho_hostkit::geometry::{Point, Rect};
+use notcho_hostkit::host_text::HostText;
 use notcho_hostkit::render::RenderNode;
 use notcho_hostkit::sparkline::{area, bars, levels, points, summary};
 use notcho_protocol::component::{RelativeUnit, SparklineProps, TextFormat};
@@ -27,6 +28,9 @@ impl TextFormatter for Fake {
         format!("{value} {unit:?}")
     }
 }
+
+/// `text` isolated, as the catalog inserts an argument.
+const ISOLATED: fn(&str) -> String = |text| format!("\u{2068}{text}\u{2069}");
 
 fn props(json: &str) -> SparklineProps {
     serde_json::from_str(json).unwrap()
@@ -138,32 +142,55 @@ fn bars_share_the_width_a_fifth_of_each_share_left_as_the_gap() {
 #[test]
 fn the_summary_reads_the_lowest_highest_and_last_in_the_locales_digits() {
     assert_eq!(
-        summary(&props(r#"{"values":[3,9,1,4]}"#), &Fake),
-        Some("Lowest <1>, highest <9>, last <4>".into())
+        summary(
+            &props(r#"{"values":[3,9,1,4]}"#),
+            &Fake,
+            &HostText::new(&[])
+        ),
+        Some(format!(
+            "Lowest {}, highest {}, last {}",
+            ISOLATED("<1>"),
+            ISOLATED("<9>"),
+            ISOLATED("<4>")
+        ))
     );
-    assert_eq!(summary(&props(r#"{"values":[]}"#), &Fake), None);
+    assert_eq!(
+        summary(&props(r#"{"values":[]}"#), &Fake, &HostText::new(&[])),
+        None
+    );
 }
 
 #[test]
 fn a_sparkline_reads_its_plugins_value_else_its_summary() {
     let given =
         node(r#"{"type":"Sparkline","props":{"values":[1,2],"accessibilityValue":"Rising"}}"#);
-    assert_eq!(given.accessibility_value(&Fake), Some("Rising".into()));
+    assert_eq!(
+        given.accessibility_value(&Fake, &HostText::new(&[])),
+        Some("Rising".into())
+    );
     let own = node(r#"{"type":"Sparkline","props":{"values":[1,2]}}"#);
     assert_eq!(
-        own.accessibility_value(&Fake),
-        Some("Lowest <1>, highest <2>, last <2>".into())
+        own.accessibility_value(&Fake, &HostText::new(&[])),
+        Some(format!(
+            "Lowest {}, highest {}, last {}",
+            ISOLATED("<1>"),
+            ISOLATED("<2>"),
+            ISOLATED("<2>")
+        ))
     );
     let empty = node(r#"{"type":"Sparkline","props":{"values":[]}}"#);
-    assert_eq!(empty.accessibility_value(&Fake), None);
+    assert_eq!(empty.accessibility_value(&Fake, &HostText::new(&[])), None);
 }
 
 #[test]
 fn a_hidden_node_reads_no_value_and_others_only_their_own() {
     let hidden = node(r#"{"type":"Sparkline","props":{"values":[1],"accessibilityHidden":true}}"#);
-    assert_eq!(hidden.accessibility_value(&Fake), None);
+    assert_eq!(hidden.accessibility_value(&Fake, &HostText::new(&[])), None);
     let text = node(r#"{"type":"Text","props":{"value":"a","accessibilityValue":"3 of 5"}}"#);
-    assert_eq!(text.accessibility_value(&Fake), Some("3 of 5".into()));
+    assert_eq!(
+        text.accessibility_value(&Fake, &HostText::new(&[])),
+        Some("3 of 5".into())
+    );
     let plain = node(r#"{"type":"Text","props":{"value":"a"}}"#);
-    assert_eq!(plain.accessibility_value(&Fake), None);
+    assert_eq!(plain.accessibility_value(&Fake, &HostText::new(&[])), None);
 }

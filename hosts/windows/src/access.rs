@@ -18,6 +18,7 @@ use notcho_hostkit::arrange::Arranged;
 use notcho_hostkit::date_text::TextFormatter;
 use notcho_hostkit::elements::{self, Element, all_elements};
 use notcho_hostkit::geometry::Rect;
+use notcho_hostkit::host_text::HostText;
 use notcho_hostkit::interact::{Path, Request, located};
 use notcho_hostkit::page_dots::PageDots;
 use notcho_hostkit::render::{Identity, RenderNode};
@@ -57,7 +58,12 @@ pub struct Island<'a> {
 
 /// The whole tree for an island window, as AccessKit takes it: every node, and the focused
 /// control, else the window.
-pub fn tree(island: &Island, formatter: &dyn TextFormatter, now: f64) -> TreeUpdate {
+pub fn tree(
+    island: &Island,
+    formatter: &dyn TextFormatter,
+    text: &HostText,
+    now: f64,
+) -> TreeUpdate {
     let mut nodes = Vec::new();
     let mut window = Node::new(Role::Window);
     window.set_transform(Affine::scale(island.scale));
@@ -73,7 +79,7 @@ pub fn tree(island: &Island, formatter: &dyn TextFormatter, now: f64) -> TreeUpd
         // A list holds its rows; every other element is the window's.
         let mut lists: Vec<(Path, usize)> = Vec::new();
         let mut placed = Vec::new();
-        let found = all_elements(root, arranged, formatter, now);
+        let found = all_elements(root, arranged, formatter, text, now);
         // Each element's node is in the tree it was found in.
         let found = found
             .into_iter()
@@ -126,7 +132,7 @@ pub fn tree(island: &Island, formatter: &dyn TextFormatter, now: f64) -> TreeUpd
     if let Some((dots, panel)) = island.dots {
         for (i, rect) in dots.rects(panel).into_iter().enumerate() {
             let mut button = Node::new(Role::Button);
-            button.set_label(dots.label(i));
+            button.set_label(dots.label(i, text));
             button.set_bounds(bounds(rect));
             if i == dots.current() {
                 button.set_selected(true);

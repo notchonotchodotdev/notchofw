@@ -2,20 +2,22 @@
 
 use notcho_protocol::wire::Severity;
 
+use crate::host_text::HostText;
+
 /// A notice as the host shows it: titled by how serious it is, the plugin it is about before
 /// its message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NoticeText {
-    pub title: &'static str,
+    pub title: String,
     pub body: String,
 }
 
 impl NoticeText {
-    pub fn new(severity: Severity, plugin: Option<&str>, message: &str) -> Self {
+    pub fn new(severity: Severity, plugin: Option<&str>, message: &str, text: &HostText) -> Self {
         let title = match severity {
-            Severity::Info => "notcho",
-            Severity::Warning => "notcho warning",
-            Severity::Error => "notcho error",
+            Severity::Info => text.say("notice-info"),
+            Severity::Warning => text.say("notice-warning"),
+            Severity::Error => text.say("notice-error"),
         };
         let body = plugin.map_or_else(|| message.to_owned(), |p| format!("{p}: {message}"));
         Self { title, body }

@@ -15,6 +15,7 @@ use notcho_ffi::{
     UrlOpener,
 };
 use notcho_hostkit::developer_settings::DevSession;
+use notcho_hostkit::host_text::HostText;
 use notcho_hostkit::login::LoginItem;
 use notcho_hostkit::notices::{NoticeText, fit_utf16};
 use notcho_hostkit::prompts::{PermissionSheet, PromptRequest};
@@ -80,7 +81,8 @@ pub enum Call {
     OpenUrl(String),
     Prompt(PromptRequest),
     DismissPrompt(u64),
-    Notice(NoticeText, Severity),
+    /// A notice, its text made on the window's thread (`notice_text`), which has the host's.
+    Notice(Notice),
     /// A control of the prompt `id` was pressed, or its window closed (`IDCANCEL`).
     PromptCommand(u64, u16),
     /// The settings the core reports, every one of them, as JSON.
@@ -190,14 +192,18 @@ impl PermissionPrompter for Ports {
 
 impl Notifier for Ports {
     fn notify(&self, notice: Notice) {
-        let severity = match notice.severity {
-            Severity::Info => wire::Severity::Info,
-            Severity::Warning => wire::Severity::Warning,
-            Severity::Error => wire::Severity::Error,
-        };
-        let text = NoticeText::new(severity, notice.plugin.as_deref(), &notice.message);
-        self.post(Call::Notice(text, notice.severity));
+        self.post(Call::Notice(notice));
     }
+}
+
+/// What `notice` shows, in the host's text.
+pub fn notice_text(notice: &Notice, text: &HostText) -> NoticeText {
+    let severity = match notice.severity {
+        Severity::Info => wire::Severity::Info,
+        Severity::Warning => wire::Severity::Warning,
+        Severity::Error => wire::Severity::Error,
+    };
+    NoticeText::new(severity, notice.plugin.as_deref(), &notice.message, text)
 }
 
 /// The hosting handoff (spec §15.8): whether the app draws, and the notices a guest shows as its
@@ -549,7 +555,7 @@ impl Tray {
             Severity::Warning => NIIF_WARNING,
             Severity::Error => NIIF_ERROR,
         };
-        fill(&mut data.szInfoTitle, text.title);
+        fill(&mut data.szInfoTitle, &text.title);
         fill(&mut data.szInfo, &text.body);
         // SAFETY: `data` is a NOTIFYICONDATAW, as its cbSize says.
         if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) } == 0 {
@@ -737,7 +743,7 @@ impl PromptWindow {
                 choices.push(handle);
                 y += row;
             }
-            let acknowledgement = sheet.acknowledgement.map(|text| {
+            let acknowledgement = sheet.acknowledgement.as_deref().map(|text| {
                 let checkbox = BS_AUTOCHECKBOX as u32 | WS_TABSTOP;
                 control(
                     "BUTTON",
@@ -753,7 +759,7 @@ impl PromptWindow {
             let (button, gap) = (px(88), px(8));
             let confirm = control(
                 "BUTTON",
-                sheet.confirm,
+                &sheet.confirm,
                 BS_DEFPUSHBUTTON as u32 | WS_TABSTOP,
                 IDOK as u16,
                 width - margin - 2 * button - gap,

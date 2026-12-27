@@ -19,6 +19,7 @@ use notcho_hostkit::controls::{ControlAction, ControlInput};
 use notcho_hostkit::date_text::TextFormatter;
 use notcho_hostkit::elements::{Role, elements};
 use notcho_hostkit::geometry::{Point, Rect};
+use notcho_hostkit::host_text::HostText;
 use notcho_hostkit::images::ImageStore;
 use notcho_hostkit::interact::Highlight;
 use notcho_hostkit::layout::Placement;
@@ -61,6 +62,8 @@ pub struct Image {
 pub struct Context<'a> {
     pub images: &'a ImageStore<Image>,
     pub formatter: &'a dyn TextFormatter,
+    /// The hosts' own text: what the page dots and a `Sparkline` read.
+    pub text: &'a HostText,
     /// The wall clock, epoch seconds: what a `DateText` shows.
     pub now: f64,
     /// Seconds since the notch began showing what it shows, which animations count from.
@@ -303,7 +306,7 @@ impl IslandView {
                 plugin: "",
             };
             paint(&snapshot, &dots.ops(panel), &measure, &|_| None, &[]);
-            self.dots(dots, panel);
+            self.dots(dots, panel, context.text);
         }
         let tree_of = |wanted: Slot| {
             slots
@@ -381,14 +384,14 @@ impl IslandView {
     /// and presses to name its page to the core. The pointer passes through it: the window's
     /// click names the page (`dot_at`). Its box is the dot's own (`notcho-dot` drops the theme's
     /// minimum size, which grew it to 36 by 34 off the dot, NOT-525).
-    fn dots(&mut self, dots: &PageDots, panel: Rect) {
+    fn dots(&mut self, dots: &PageDots, panel: Rect, text: &HostText) {
         for (i, rect) in dots.rects(panel).into_iter().enumerate() {
             let button = gtk::Button::new();
             button.add_css_class("notcho-dot");
             button.set_opacity(0.0);
             button.set_can_focus(false);
             button.set_can_target(false);
-            button.update_property(&[gtk::accessible::Property::Label(&dots.label(i))]);
+            button.update_property(&[gtk::accessible::Property::Label(&dots.label(i, text))]);
             button.update_state(&[gtk::accessible::State::Selected(Some(i == dots.current()))]);
             let (events, selected) = (self.events.clone(), dots.select(i));
             button.connect_clicked(move |_| {
@@ -457,7 +460,7 @@ impl IslandView {
 
     /// An invisible element for each part of the expanded slot the screen reader reads.
     fn read(&mut self, tree: &RenderNode, arranged: &Arranged, context: &Context) {
-        for element in elements(tree, arranged, context.formatter, context.now) {
+        for element in elements(tree, arranged, context.formatter, context.text, context.now) {
             let widget = element_widget(&element.role);
             if let Some(label) = &element.label {
                 widget.update_property(&[gtk::accessible::Property::Label(label)]);

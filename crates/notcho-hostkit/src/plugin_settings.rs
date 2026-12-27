@@ -539,7 +539,7 @@ fn plugin_rows(
         rows.push(Row::new(RowKind::Text, text.render(&from), true));
     }
     for permission in &plugin.requested {
-        let label = label(permission).to_owned();
+        let label = label(permission, text);
         if plugin.from.is_some() {
             if plugin.is_granted(permission) {
                 rows.push(Row::new(RowKind::Text, label, true));

@@ -6,6 +6,7 @@ use notcho_protocol::event::HostEvent;
 use notcho_protocol::frame::VisiblePlugins;
 
 use crate::geometry::{Point, Rect};
+use crate::host_text::{HostText, Message};
 use crate::interact::contains;
 use crate::paint::Op;
 use crate::palette;
@@ -76,8 +77,11 @@ impl PageDots {
     }
 
     /// What a screen reader reads for dot `index`.
-    // shortcut: English until the hosts' own strings are localized (NOT-446 on Linux, NOT-437 on Windows).
-    pub fn label(&self, index: usize) -> String {
-        format!("Page {} of {}", index + 1, self.pages.len())
+    pub fn label(&self, index: usize, text: &HostText) -> String {
+        text.render(
+            &Message::new("page-dot")
+                .arg("page", index as u64 + 1)
+                .arg("pages", self.pages.len() as u64),
+        )
     }
 }

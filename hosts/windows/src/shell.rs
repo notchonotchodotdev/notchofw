@@ -52,7 +52,7 @@ use notcho_hostkit::page_dots::PageDots;
 use notcho_hostkit::paint::Painter;
 use notcho_hostkit::panels::{Layer, Panels};
 use notcho_hostkit::plugin_settings::{InstalledPlugin, PaneAction, Row, RowKind, SettingsPane};
-use notcho_hostkit::prompts::{PermissionPrompts, PromptAction};
+use notcho_hostkit::prompts::{PermissionPrompts, PermissionSheet, PromptAction};
 use notcho_hostkit::render::RenderNode;
 use notcho_hostkit::scroll::{Scrolls, WHEEL_STEP};
 use notcho_hostkit::settings::{HostSettings, SettingChange, SettingsApplier};
@@ -666,7 +666,10 @@ impl App {
                 let actions = self.prompts.dismiss(id);
                 self.prompting(actions);
             }
-            Call::Notice(text, severity) => self.notify(&text, severity),
+            Call::Notice(notice) => {
+                let text = ports::notice_text(&notice, &self.text);
+                self.notify(&text, notice.severity);
+            }
             Call::PromptCommand(id, control) => self.prompt_command(id, control),
             Call::Settings(json) => self.settings(&json),
             Call::Plugins(json) => match InstalledPlugin::list(&json) {
@@ -704,8 +707,8 @@ impl App {
             }
             Call::DeveloperFailed(error) => {
                 let message = Message::new("developer-failed").arg("error", error);
-                let text =
-                    NoticeText::new(wire::Severity::Error, None, &self.text.render(&message));
+                let message = self.text.render(&message);
+                let text = NoticeText::new(wire::Severity::Error, None, &message, &self.text);
                 self.notify_error(&text);
                 if let Some(off) = self.pane.developer().map(|d| d.failed()) {
                     self.run(off);
@@ -779,7 +782,7 @@ impl App {
         if let Some(problem) =
             hotkey.and_then(|h| hotkey_problem(&h, typing, registered, &self.text))
         {
-            let text = NoticeText::new(wire::Severity::Warning, None, &problem);
+            let text = NoticeText::new(wire::Severity::Warning, None, &problem, &self.text);
             self.notify(&text, notcho_ffi::Severity::Warning);
         }
     }
@@ -806,7 +809,7 @@ impl App {
             CoreCommand::CheckForUpdates => core.check_for_updates(),
         };
         if let Err(e) = result {
-            let text = NoticeText::new(wire::Severity::Error, None, &describe(&e));
+            let text = NoticeText::new(wire::Severity::Error, None, &describe(&e), &self.text);
             self.notify_error(&text);
         }
     }
@@ -895,7 +898,8 @@ impl App {
     /// Switches launch at login; a change Windows refuses is an error notice.
     fn switch_login(&mut self) {
         if let Some(problem) = switch(&self.login, &self.text) {
-            self.notify_error(&NoticeText::new(wire::Severity::Error, None, &problem));
+            let text = NoticeText::new(wire::Severity::Error, None, &problem, &self.text);
+            self.notify_error(&text);
         }
         self.show_settings();
     }
@@ -1041,7 +1045,8 @@ impl App {
     fn prompting(&mut self, actions: Vec<PromptAction>) {
         for action in actions {
             match action {
-                PromptAction::Show { id, sheet } => {
+                PromptAction::Show(request) => {
+                    let (id, sheet) = (request.id, PermissionSheet::new(&request, &self.text));
                     let scale = self.monitors[0].display_info().scale();
                     let cancel = self.text.say("cancel");
                     self.prompt = PromptWindow::open(id, sheet, self.windows[0], scale, &cancel);
@@ -1143,6 +1148,7 @@ impl App {
                     selection: None,
                 },
                 &self.formatter,
+                &self.text,
                 0.0,
             )
         })));
@@ -1623,6 +1629,7 @@ impl App {
                 trees: &self.trees,
                 images: &self.images,
                 formatter: &self.formatter,
+                text: &self.text,
                 now: wall,
                 elapsed: (now - since).as_secs_f64(),
                 reduce_motion,
@@ -1684,6 +1691,7 @@ impl App {
                         selection: None,
                     },
                     &self.formatter,
+                    &self.text,
                     wall,
                 )
             });
@@ -2544,6 +2552,8 @@ struct Frame<'a> {
     trees: &'a Trees,
     images: &'a ImageStore<(ID2D1Bitmap, Size)>,
     formatter: &'a Icu,
+    /// The host's own text: what the page dots and a `Sparkline` read.
+    text: &'a HostText,
     /// The wall clock, epoch seconds, for `DateText`.
     now: f64,
     /// Since the notch started showing what it shows.
@@ -2711,6 +2721,7 @@ impl Frame<'_> {
                 selection: extra.controls.as_deref().and_then(Controls::text_selection),
             },
             self.formatter,
+            self.text,
             self.now,
         ));
         drawn.arranged = expanded.map(|(_, arranged)| arranged);

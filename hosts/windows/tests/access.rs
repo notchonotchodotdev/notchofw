@@ -7,6 +7,7 @@ use accesskit::{
 use notcho_hostkit::arrange::{Arranger, Font, Measure, Size};
 use notcho_hostkit::date_text::TextFormatter;
 use notcho_hostkit::geometry::Rect;
+use notcho_hostkit::host_text::HostText;
 use notcho_hostkit::interact::Request;
 use notcho_hostkit::layout::{Cross, Placement};
 use notcho_hostkit::page_dots::PageDots;
@@ -72,6 +73,7 @@ fn expanded(json: &str) -> TreeUpdate {
             selection: None,
         },
         &Fake,
+        &HostText::new(&[]),
         0.0,
     )
 }
@@ -108,6 +110,7 @@ fn the_window_is_the_focused_root_scaled_to_its_pixels() {
             selection: None,
         },
         &Fake,
+        &HostText::new(&[]),
         0.0,
     );
     assert_eq!(update.tree.as_ref().unwrap().root, WINDOW);
@@ -134,6 +137,7 @@ fn the_compact_slots_are_one_element_read_together() {
             selection: None,
         },
         &Fake,
+        &HostText::new(&[]),
         0.0,
     );
     let compact = node(&update, COMPACT);
@@ -303,7 +307,10 @@ fn a_sparkline_is_an_image_read_as_its_summary() {
     let s = only(&update);
     assert_eq!(
         (s.role(), s.value()),
-        (Role::Image, Some("Lowest 1, highest 9, last 4"))
+        (
+            Role::Image,
+            Some("Lowest \u{2068}1\u{2069}, highest \u{2068}9\u{2069}, last \u{2068}4\u{2069}")
+        )
     );
 }
 
@@ -430,6 +437,7 @@ fn the_focused_control_is_focused() {
                 selection: None,
             },
             &Fake,
+            &HostText::new(&[]),
             0.0,
         )
         .focus
@@ -548,6 +556,7 @@ fn the_page_dots_are_buttons_read_as_their_page() {
             selection: None,
         },
         &Fake,
+        &HostText::new(&[]),
         0.0,
     );
     assert_eq!(
@@ -557,7 +566,10 @@ fn the_page_dots_are_buttons_read_as_their_page() {
     for (i, rect) in dots.rects(panel).into_iter().enumerate() {
         let button = node(&update, dot_id(i));
         assert_eq!(button.role(), Role::Button);
-        assert_eq!(button.label(), Some(dots.label(i).as_str()));
+        assert_eq!(
+            button.label(),
+            Some(dots.label(i, &HostText::new(&[])).as_str())
+        );
         assert_eq!(button.is_selected(), (i == 1).then_some(true));
         assert!(button.supports_action(Action::Click));
         let b = button.bounds().unwrap();
@@ -605,6 +617,7 @@ fn an_announcement_is_a_new_live_region_each_time() {
                 selection: None,
             },
             &Fake,
+            &HostText::new(&[]),
             0.0,
         )
     };
@@ -658,6 +671,7 @@ fn field_showing(value: &str, selection: Option<(String, usize, usize)>) -> (Tre
             selection,
         },
         &Fake,
+        &HostText::new(&[]),
         0.0,
     );
     (update, node_id(&path("f")))
@@ -825,6 +839,7 @@ fn a_field_without_the_focus_tells_no_selection() {
             selection: Some(("typed".into(), 0, 0)),
         },
         &Fake,
+        &HostText::new(&[]),
         0.0,
     );
     let f = node_id(&path("f"));
