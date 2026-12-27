@@ -303,7 +303,8 @@ impl Rig {
         let mut due = Vec::new();
         self.timers.fire_due(&mut |id| due.push(id));
         for id in due {
-            self.driver.handle(Input::Timer(id), &*self.timers);
+            let calls = self.driver.handle(Input::Timer(id), &*self.timers);
+            self.calls.extend(calls);
         }
     }
 
@@ -567,6 +568,78 @@ fn declining_another_install_of_the_plugin_doesn_t_decline_the_feed_s() {
     assert_eq!(feed_prompt.version, "1.1.0");
     rig.cancel(&feed_prompt);
     assert_eq!(rig.declined(A).as_deref(), Some("1.1.0"));
+}
+
+#[test]
+fn approving_another_install_of_the_plugin_leaves_the_feed_s_offer_open() {
+    let mut rig = pinned();
+    let package = zip(&manifest(A, "1.1.0", Some(FEED)), Some(1));
+    rig.check();
+    let manual = zip(&manifest(A, "1.0.5", Some(FEED)), Some(1));
+    rig.driver.install(&mut &*manual, &*rig.timers).unwrap();
+    rig.respond(0, ok(feed_of(&[release("1.1.0", &package)], 1)));
+    rig.respond(1, ok(package));
+    let decision = PermissionDecision {
+        request_id: rig.prompts()[0].id,
+        granted: Vec::new(),
+    };
+    rig.driver.handle(
+        Input::Host(HostEvent::PermissionDecision(decision)),
+        &*rig.timers,
+    );
+    assert_eq!(rig.installed(A).as_deref(), Some("1.0.5"));
+    rig.cancel(&rig.prompts()[1].clone());
+    assert_eq!(
+        rig.declined(A).as_deref(),
+        Some("1.1.0"),
+        "the feed's still"
+    );
+}
+
+/// Opens `package` as the user would, and cancels its prompt.
+fn cancel_manual(rig: &mut Rig, package: &[u8]) {
+    rig.driver.install(&mut &*package, &*rig.timers).unwrap();
+    let prompt = rig.prompts().pop().unwrap();
+    rig.cancel(&prompt);
+}
+
+#[test]
+fn a_feed_s_offer_answered_by_an_approval_or_an_uninstall_declines_nothing_later() {
+    // Approved: a later manual install of that version, cancelled, isn't the feed's.
+    let mut rig = pinned();
+    let package = zip(&manifest(A, "1.1.0", Some(FEED)), Some(1));
+    checked(&mut rig, feed_of(&[release("1.1.0", &package)], 1));
+    rig.respond(1, ok(package.clone()));
+    let decision = PermissionDecision {
+        request_id: rig.prompts()[0].id,
+        granted: Vec::new(),
+    };
+    rig.driver.handle(
+        Input::Host(HostEvent::PermissionDecision(decision)),
+        &*rig.timers,
+    );
+    assert_eq!(rig.installed(A).as_deref(), Some("1.1.0"));
+    cancel_manual(&mut rig, &package);
+    assert_eq!(rig.declined(A), None);
+
+    // Uninstalled while asked: installed again by hand and cancelled, nothing is declined.
+    let mut rig = pinned();
+    checked(&mut rig, feed_of(&[release("1.1.0", &package)], 1));
+    rig.respond(1, ok(package.clone()));
+    rig.driver.uninstall(A, &*rig.timers).unwrap();
+    let first = zip(&manifest(A, "1.0.0", Some(FEED)), Some(1));
+    rig.driver.install(&mut &*first, &*rig.timers).unwrap();
+    let decision = PermissionDecision {
+        request_id: rig.prompts().pop().unwrap().id,
+        granted: Vec::new(),
+    };
+    rig.driver.handle(
+        Input::Host(HostEvent::PermissionDecision(decision)),
+        &*rig.timers,
+    );
+    cancel_manual(&mut rig, &package);
+    assert_eq!(rig.declined(A), None);
+    assert!(rig.warnings().is_empty(), "{:?}", rig.warnings());
 }
 
 #[test]
@@ -887,15 +960,26 @@ fn a_check_on_demand_waits_for_one_already_running_and_says_it_once() {
 }
 
 #[test]
-fn the_daily_check_and_a_guest_app_say_nothing() {
+fn the_daily_check_says_nothing() {
     let mut rig = pinned();
     rig.advance(FIRST_CHECK);
     rig.respond(0, Err(HttpError::TimedOut));
     assert!(rig.notices().is_empty());
+}
 
+#[test]
+fn a_check_on_demand_a_guest_app_or_a_core_without_updates_can_t_run_says_why() {
     let mut guest = rig_held(&[(manifest(A, "1.0.0", Some(FEED)), Some(1))], true);
     guest.check();
-    assert!(guest.notices().is_empty());
+    let why = "Plugin updates aren't checked while another app draws the notch";
+    assert_eq!(guest.notices(), [(Severity::Info, why.to_owned())]);
+    guest.advance(FIRST_CHECK);
+    assert_eq!(guest.notices().len(), 1, "the daily check says nothing");
+
+    let mut unwired = rig_with(&[(manifest(A, "1.0.0", Some(FEED)), Some(1))], false, false);
+    unwired.check();
+    let why = "This app doesn't check for plugin updates";
+    assert_eq!(unwired.notices(), [(Severity::Info, why.to_owned())]);
 }
 
 #[test]

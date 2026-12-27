@@ -119,6 +119,8 @@ struct FlakyStore {
     inner: MemoryKvStore,
     unreadable: Mutex<bool>,
     unwritable: Mutex<bool>,
+    /// Saves left before one save fails, once.
+    fails_after: Mutex<Option<usize>>,
 }
 
 impl KvStore for FlakyStore {
@@ -130,7 +132,10 @@ impl KvStore for FlakyStore {
     }
 
     fn flush(&self, entries: &Entries) -> Result<(), KvError> {
-        if *lock(&self.unwritable) {
+        let mut fails_after = lock(&self.fails_after);
+        let failing = *fails_after == Some(0);
+        *fails_after = fails_after.and_then(|left| left.checked_sub(1));
+        if failing || *lock(&self.unwritable) {
             return Err(KvError::Io(std::io::ErrorKind::PermissionDenied.into()));
         }
         self.inner.flush(entries)
@@ -2421,6 +2426,66 @@ mod signed {
                 .is_empty()
         );
         assert!(rig.manager.plugins(&[])[0].enabled);
+    }
+
+    #[test]
+    fn a_plugin_that_can_t_be_disabled_doesn_t_stop_the_others_being_disabled() {
+        // Revoked once saved, the key isn't revoked again: every plugin is disabled now or never.
+        let ids = ["com.example.a", "com.example.b", "com.example.c"];
+        let mut rig = rig(&ids.map(|id| (id, &[][..], true)), []);
+        let mut stored = rig.registry_store.load().unwrap();
+        for id in ids {
+            stored.get_mut(id).unwrap()["developer"] = key(2).public().to_string().into();
+        }
+        rig.registry_store.flush(&stored).unwrap();
+        with_market(&mut rig);
+        rig.launch();
+        // The revocation saves, then a's disable, then b's fails.
+        *lock(&rig.registry_store.fails_after) = Some(2);
+        let effects = rig.revoke(revoke(&key(9), &key(2).public())).unwrap();
+        let enabled: Vec<_> = (rig.manager.plugins(&[]).into_iter())
+            .map(|p| (p.id, p.enabled))
+            .collect();
+        assert_eq!(
+            enabled,
+            [
+                (ids[0].into(), false),
+                (ids[1].into(), true),
+                (ids[2].into(), false)
+            ]
+        );
+        let stopped: Vec<_> = (effects.iter())
+            .filter_map(|effect| match effect {
+                Effect::Stopped(plugin) => Some(plugin.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(stopped, [ids[0], ids[2]], "{effects:?}");
+        let notices: Vec<_> = (effects.iter())
+            .filter_map(|effect| match effect {
+                Effect::Port(HostCall::Notify(n)) => Some((
+                    n.severity,
+                    n.plugin.clone().unwrap(),
+                    n.message.replace(['\u{2068}', '\u{2069}'], ""),
+                )),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(notices.len(), 3, "{notices:?}");
+        assert_eq!(notices[1].0, Severity::Warning);
+        assert_eq!(notices[1].1, ids[1]);
+        assert!(
+            notices[1].2.starts_with(
+                "a marketplace revoked the key that signed it, which it does for malware, but it couldn't be disabled: "
+            ),
+            "{notices:?}"
+        );
+        assert_eq!(
+            rig.logged(Level::Error).len(),
+            1,
+            "{:?}",
+            rig.logged(Level::Error)
+        );
     }
 
     #[test]

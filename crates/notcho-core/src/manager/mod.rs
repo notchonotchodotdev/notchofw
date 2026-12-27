@@ -369,13 +369,23 @@ impl Manager {
             .filter(|(_, entry)| entry.enabled && entry.developer.as_deref() == Some(&revoked))
             .map(|(plugin, _)| plugin.clone())
             .collect();
+        // The key is saved as revoked, so this is the only try: one failure stops none of the rest.
         let mut effects = Vec::new();
         for plugin in withdrawn {
-            effects.extend(self.disable(&plugin, permissions, timers)?);
+            let message = match self.disable(&plugin, permissions, timers) {
+                Ok(stopped) => {
+                    effects.extend(stopped);
+                    Message::new("plugin-withdrawn")
+                }
+                Err(e) => {
+                    self.log(Level::Error, &plugin, &format!("not withdrawn: {e}"));
+                    Message::new("plugin-withdraw-failed").arg("error", e.message())
+                }
+            };
             effects.push(Effect::Port(HostCall::Notify(HostNotice {
                 severity: Severity::Warning,
                 plugin: Some(plugin),
-                message: l10n::render(&Message::new("plugin-withdrawn")),
+                message: l10n::render(&message),
             })));
         }
         Ok(effects)
@@ -487,10 +497,22 @@ impl Manager {
     /// those already being checked or asked about, a standalone app's own, and none while the app
     /// is a guest. When the user `asked` (Check for Plugin Updates…), a notice says once every
     /// plugin is checked that nothing was new or that one couldn't be checked; an update found
-    /// says so with its prompt.
+    /// says so with its prompt. Asked while nothing can be checked, a notice says why.
     pub fn check_updates(&mut self, asked: bool) -> Vec<Effect> {
-        let Some(updates) = self.updates.as_mut().filter(|_| !self.held) else {
-            return Vec::new();
+        let updates = match self.updates.as_mut() {
+            Some(updates) if !self.held => updates,
+            _ if !asked => return Vec::new(),
+            unchecked => {
+                let why = match unchecked {
+                    Some(_) => Message::new("updates-guest"),
+                    None => Message::new("updates-off"),
+                };
+                return vec![Effect::Port(HostCall::Notify(HostNotice {
+                    severity: Severity::Info,
+                    plugin: None,
+                    message: l10n::render(&why),
+                }))];
+            }
         };
         let mut failed = Vec::new();
         let mut checking = BTreeSet::new();
@@ -770,6 +792,7 @@ impl Manager {
         now: Duration,
         timers: &dyn Scheduler,
     ) -> Result<(Installed, Vec<Effect>), ManagerError> {
+        let version = (self.installer.asking(decision.request_id)).map(|m| m.version().clone());
         // The grants are stored before the code is committed, and put back if the copy fails, so
         // code and grants change together (§12.3).
         let pins = self.registry.pins();
@@ -801,6 +824,10 @@ impl Manager {
             }
         };
         let id = installed.plugin.as_str();
+        // The feed's offer is answered: a later install of that version is the user's own.
+        if version.is_some_and(|v| self.offered.get(id) == Some(&v)) {
+            self.offered.remove(id);
+        }
         // The code was just written and checked, so only a failing disk leaves the old manifest.
         let manifest = installed_manifest(&*self.files, id).map(|m| (id.to_owned(), m));
         self.installed.extend(manifest);
@@ -1039,6 +1066,7 @@ impl Manager {
         timers: &dyn Scheduler,
     ) -> Result<Vec<Effect>, ManagerError> {
         self.installer.cancel(plugin);
+        self.offered.remove(plugin);
         self.restarting.remove(plugin);
         // Not settled: a stop that finished at once means the removal below, not one to wait for.
         let effects = self.lifecycle.stop(plugin, timers);
