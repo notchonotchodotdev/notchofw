@@ -21,7 +21,7 @@ use notcho_hostkit::elements::{Role, elements};
 use notcho_hostkit::geometry::{Point, Rect};
 use notcho_hostkit::host_text::HostText;
 use notcho_hostkit::images::ImageStore;
-use notcho_hostkit::interact::Highlight;
+use notcho_hostkit::interact::{Highlight, controls};
 use notcho_hostkit::layout::Placement;
 use notcho_hostkit::look::NotchLook;
 use notcho_hostkit::page_dots::PageDots;
@@ -276,19 +276,20 @@ impl IslandView {
                 (Some(a), Some(b)) => Some(a.min(b)),
                 (a, b) => a.or(b),
             };
-            let mut controls = Vec::new();
-            place_controls(&tree, &arranged, &mut Vec::new(), &mut controls);
-            fields.extend(
-                controls
-                    .iter()
-                    .filter(|(_, _, field)| *field)
-                    .map(|(_, rect, _)| *rect),
-            );
-            placed.extend(
-                controls
-                    .into_iter()
-                    .map(|(path, rect, _)| ((slot.name(), path), rect)),
-            );
+            for (path, node, rect, visible) in controls(&tree, &arranged) {
+                let field = matches!(node.component, Component::TextField(_));
+                if field {
+                    fields.push(rect);
+                }
+                // Over its part in sight only, so a row a list cuts takes no click outside it; a
+                // text field draws itself, so it keeps its box and takes clicks only wholly shown.
+                // shortcut: the theme's minimum size can still grow a thin part of a control.
+                let (rect, targets) = match visible {
+                    Some(shown) if !field => (shown, true),
+                    _ => (rect, visible == Some(rect)),
+                };
+                placed.push(((slot.name(), path), rect, targets));
+            }
             snapshot.push_clip(&grect(*clip));
             let texture = |src: &str| context.images.image(shown.plugin, src).cloned();
             paint(&snapshot, &painting.ops, &measure, &texture, &fields);
@@ -338,8 +339,9 @@ impl IslandView {
             }
             keep
         });
-        for (key, rect) in placed {
+        for (key, rect, targets) in placed {
             if let Some(control) = self.controls.get(&key) {
+                control.widget.set_can_target(targets);
                 control
                     .widget
                     .set_size_request(rect.width.ceil() as i32, rect.height.ceil() as i32);
@@ -482,34 +484,6 @@ impl IslandView {
             widget.set_size_request(element.rect.width as i32, element.rect.height as i32);
             self.fixed.put(&widget, element.rect.x, element.rect.y);
             self.elements.push(widget);
-        }
-    }
-}
-
-/// Each control of `node`'s subtree with where it goes (a pressable its whole frame, others their
-/// content) and whether it is a text field.
-fn place_controls(
-    node: &RenderNode,
-    at: &Arranged,
-    path: &mut Vec<Identity>,
-    out: &mut Vec<(Vec<Identity>, Rect, bool)>,
-) {
-    if node.is_control() {
-        let rect = match node.component {
-            Component::Pressable(_) => at.frame,
-            _ => at.content,
-        };
-        out.push((
-            path.clone(),
-            rect,
-            matches!(node.component, Component::TextField(_)),
-        ));
-    }
-    if !matches!(node.component, Component::Menu(_)) {
-        for (child, arranged) in node.children.iter().zip(&at.children) {
-            path.push(child.id.clone());
-            place_controls(child, arranged, path, out);
-            path.pop();
         }
     }
 }

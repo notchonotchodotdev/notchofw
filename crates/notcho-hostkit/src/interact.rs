@@ -34,7 +34,9 @@ const SELECTION: f64 = 0.35;
 /// subtrees, the last drawn on top; a `Menu`'s items are in its popup. It takes the press even
 /// when it takes no input, so a control inside a `Pressable` keeps its own.
 pub fn control_at(node: &RenderNode, arranged: &Arranged, at: Point) -> Option<Path> {
-    if node.accessibility.hidden {
+    // A list clips what overflows it: a row scrolled partly out takes no press outside it.
+    let clipped = matches!(node.component, Component::List(_)) && !contains(arranged.frame, at);
+    if node.accessibility.hidden || clipped {
         return None;
     }
     if !node.is_control() || matches!(node.component, Component::Pressable(_)) {
@@ -53,6 +55,57 @@ pub fn control_at(node: &RenderNode, arranged: &Arranged, at: Point) -> Option<P
         }
     }
     (node.is_control() && contains(arranged.frame, at)).then(Vec::new)
+}
+
+/// Each control's path, node and box (a `Pressable`'s padding box, another's content box), in
+/// tree order, with the part of it in sight: a `List` clips what overflows it, so a row scrolled
+/// partly out shows, and takes the pointer, only inside it, and one wholly out nowhere (`None`).
+/// A `Menu`'s items are in its popup.
+pub fn controls<'a>(
+    node: &'a RenderNode,
+    arranged: &Arranged,
+) -> Vec<(Path, &'a RenderNode, Rect, Option<Rect>)> {
+    let mut out = Vec::new();
+    placed(node, arranged, &mut Vec::new(), None, &mut out);
+    out
+}
+
+fn placed<'a>(
+    node: &'a RenderNode,
+    at: &Arranged,
+    path: &mut Path,
+    clip: Option<Rect>,
+    out: &mut Vec<(Path, &'a RenderNode, Rect, Option<Rect>)>,
+) {
+    if node.is_control() {
+        let rect = match node.component {
+            Component::Pressable(_) => at.frame,
+            _ => at.content,
+        };
+        let shown = clip.map_or(rect, |clip| cut(rect, clip));
+        let visible = (shown.width > 0.0 && shown.height > 0.0).then_some(shown);
+        out.push((path.clone(), node, rect, visible));
+    }
+    if matches!(node.component, Component::Menu(_)) {
+        return;
+    }
+    let clip = match node.component {
+        Component::List(_) => Some(clip.map_or(at.frame, |clip| cut(at.frame, clip))),
+        _ => clip,
+    };
+    for (child, arranged) in node.children.iter().zip(&at.children) {
+        path.push(child.id.clone());
+        placed(child, arranged, path, clip, out);
+        path.pop();
+    }
+}
+
+/// The part of `r` inside `clip`; empty where they don't meet.
+fn cut(r: Rect, clip: Rect) -> Rect {
+    let (x, y) = (r.x.max(clip.x), r.y.max(clip.y));
+    let width = (r.max_x().min(clip.max_x()) - x).max(0.0);
+    let height = (r.max_y().min(clip.max_y()) - y).max(0.0);
+    Rect::new(x, y, width, height)
 }
 
 /// The node at `path` and where it went.

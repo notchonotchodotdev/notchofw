@@ -6,6 +6,7 @@ mod common;
 use common::{Fake, Words, arranged, tree};
 use notcho_hostkit::arrange::Arranged;
 use notcho_hostkit::geometry::{Point, Rect};
+use notcho_hostkit::interact::{control_at, controls};
 use notcho_hostkit::paint::{Op, Painter};
 use notcho_hostkit::palette;
 use notcho_hostkit::render::{Identity, RenderNode};
@@ -303,4 +304,58 @@ fn an_overflowing_list_shows_where_it_is_scrolled_at_its_trailing_edge() {
         [bar(INDICATOR, 37.5)],
         "right to left, at the left"
     );
+}
+
+/// A list of `n` Buttons, each its own control.
+fn buttons(n: usize) -> String {
+    let rows: Vec<String> = (0..n)
+        .map(|i| format!(r#"{{"type":"Button","key":"b{i}","props":{{"label":"Row"}}}}"#))
+        .collect();
+    format!(
+        r#"{{"type":"List","props":{{}},"children":[{}]}}"#,
+        rows.join(",")
+    )
+}
+
+#[test]
+fn a_row_partly_out_of_sight_takes_the_pointer_only_where_it_shows() {
+    let mut s = Shown::new(&buttons(8));
+    s.wheel(ON, 1000.0);
+    let mut a = s.plain.clone();
+    s.scrolls.apply(&s.tree, &mut a);
+    let partly = a
+        .children
+        .iter()
+        .position(|c| c.frame.height > 0.0 && c.frame.y < a.frame.y)
+        .expect("a row cut by the list's top");
+    let row = a.children[partly].frame;
+    let (cut, shown) = (
+        Point::new(row.x + 1.0, row.y + 0.5),
+        Point::new(row.x + 1.0, row.max_y() - 0.5),
+    );
+    assert_eq!(control_at(&s.tree, &a, cut), None, "its clipped part");
+    assert_eq!(
+        control_at(&s.tree, &a, shown),
+        Some(vec![s.tree.children[partly].id.clone()])
+    );
+
+    let placed = controls(&s.tree, &a);
+    assert_eq!(placed.len(), 8, "every control, in tree order");
+    let (path, node, rect, visible) = &placed[partly];
+    assert_eq!(path, &vec![s.tree.children[partly].id.clone()]);
+    assert_eq!(node.id, s.tree.children[partly].id);
+    assert_eq!(*rect, a.children[partly].content);
+    assert_eq!(
+        *visible,
+        Some(Rect::new(
+            rect.x,
+            a.frame.y,
+            rect.width,
+            rect.max_y() - a.frame.y
+        )),
+        "cut to the list"
+    );
+    assert_eq!(placed[0].3, None, "wholly out of sight");
+    let last = placed.last().unwrap();
+    assert_eq!(last.3, Some(last.2), "wholly in sight");
 }

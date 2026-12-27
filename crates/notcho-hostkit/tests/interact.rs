@@ -9,7 +9,7 @@ use notcho_hostkit::arrange::Arranged;
 use notcho_hostkit::geometry::{Point, Rect};
 use notcho_hostkit::interact::{
     CARET_WIDTH, Caret, Controls, FOCUS_RING, HOVERED, Highlight, InputAction, PRESSED, Path,
-    Request, caret_blink, control_at, located, slider_value,
+    Request, caret_blink, control_at, controls, located, slider_value,
 };
 use notcho_hostkit::look::NotchColor;
 use notcho_hostkit::paint::{Op, Scroll};
@@ -1712,4 +1712,54 @@ fn the_focused_fields_selection_is_told_from_its_anchor_to_its_caret() {
     );
     s.click(&[key("go")]);
     assert_eq!(s.controls.text_selection(), None, "a button has the focus");
+}
+
+#[test]
+fn each_control_is_placed_in_tree_order_over_its_box() {
+    let tree = tree(
+        r#"{"type":"Stack","props":{"direction":"row"},"children":[
+        {"type":"Pressable","key":"row","props":{"padding":4},"children":[
+            {"type":"Button","key":"go","props":{"label":"Go"}}]},
+        {"type":"Menu","key":"menu","props":{"label":"More"},"children":[
+            {"type":"MenuItem","key":"item","props":{"label":"A"}}]},
+        {"type":"Button","key":"thin","props":{"label":"Thin"}},
+        {"type":"Stack","key":"pad","props":{"padding":10},"children":[
+            {"type":"List","key":"outer","props":{},"children":[
+                {"type":"List","key":"inner","props":{},"children":[
+                    {"type":"Button","key":"deep","props":{"label":"Deep"}}]}]}]}]}"#,
+    );
+    let mut a = arranged(&tree);
+    a.children[2].content.width = 0.0;
+    let placed = controls(&tree, &a);
+    let paths: Vec<&Vec<Identity>> = placed.iter().map(|(path, ..)| path).collect();
+    assert_eq!(
+        paths,
+        [
+            &vec![key("row")],
+            &vec![key("row"), key("go")],
+            &vec![key("menu")],
+            &vec![key("thin")],
+            &vec![key("pad"), key("outer"), key("inner"), key("deep")],
+        ],
+        "a menu's items are in its popup"
+    );
+    assert_eq!(
+        placed[0].2, a.children[0].frame,
+        "a pressable's padding box"
+    );
+    assert_eq!(placed[1].2, a.children[0].children[0].content);
+    assert_eq!(placed[3].3, None, "no width, nothing in sight");
+    let deep = &placed[4];
+    assert_ne!(placed[0].2, a.children[0].content);
+    let bottom = a.children[3].children[0].frame.max_y();
+    assert_eq!(
+        deep.3,
+        Some(Rect::new(
+            deep.2.x,
+            deep.2.y,
+            deep.2.width,
+            bottom - deep.2.y
+        )),
+        "cut by the outer list around the inner"
+    );
 }
