@@ -1686,24 +1686,28 @@ fn the_focused_fields_selection_is_told_from_its_anchor_to_its_caret() {
     let mut s = Slot::new(FIELDS);
     assert_eq!(s.controls.text_selection(), None, "no focus");
     s.click(&[key("a")]);
-    assert_eq!(s.controls.text_selection(), Some((2, 2)), "the caret alone");
+    assert_eq!(
+        s.controls.text_selection(),
+        Some(("Ad".into(), 2, 2)),
+        "the caret alone"
+    );
     s.controls.key(&s.tree, pressed(Key::Left, true));
     assert_eq!(
         s.controls.text_selection(),
-        Some((2, 1)),
+        Some(("Ad".into(), 2, 1)),
         "selected leftward"
     );
     s.controls.edit(Edit::Home { select: false });
     s.controls.edit(Edit::Right { select: true });
     assert_eq!(
         s.controls.text_selection(),
-        Some((0, 1)),
+        Some(("Ad".into(), 0, 1)),
         "selected rightward"
     );
     s.controls.compose("xyz".into());
     assert_eq!(
         s.controls.text_selection(),
-        Some((3, 3)),
+        Some(("xyzd".into(), 3, 3)),
         "after the composition, in the text shown"
     );
     s.click(&[key("go")]);

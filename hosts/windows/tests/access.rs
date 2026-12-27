@@ -627,6 +627,15 @@ fn an_announcement_is_a_new_live_region_each_time() {
 
 /// The tree for a text field holding `value`, focused with `selection`, and the field's node.
 fn field(value: &str, selection: Option<(usize, usize)>) -> (TreeUpdate, NodeId) {
+    field_showing(
+        value,
+        selection.map(|(anchor, caret)| (value.to_owned(), anchor, caret)),
+    )
+}
+
+/// The tree for a text field holding `value`, focused showing `selection`'s text with its
+/// selection, and the field's node.
+fn field_showing(value: &str, selection: Option<(String, usize, usize)>) -> (TreeUpdate, NodeId) {
     let json = format!(
         r#"{{"type":"Stack","props":{{}},"children":[{{"type":"TextField","key":"f","props":{{"value":{}}},"handlers":{{"onChange":"h"}}}}]}}"#,
         serde_json::to_string(value).unwrap()
@@ -776,6 +785,27 @@ fn the_focused_fields_selection_is_told_in_characters() {
 }
 
 #[test]
+fn the_focused_fields_runs_hold_the_text_it_shows() {
+    // Typed ahead of the plugin's value, with an IME composing `日本` after it: the runs and
+    // the selection both count in what the field shows.
+    let (update, f) = field_showing("Ada", Some(("Ada 日本".into(), 10, 10)));
+    let runs = runs(&update, f);
+    assert_eq!(runs[0].value(), Some("Ada 日本"));
+    assert_eq!(runs[0].character_lengths(), [1, 1, 1, 1, 3, 3]);
+    let end = TextPosition {
+        node: node(&update, f).children()[0],
+        character_index: 6,
+    };
+    assert_eq!(
+        node(&update, f).text_selection(),
+        Some(&TextSelection {
+            anchor: end,
+            focus: end
+        })
+    );
+}
+
+#[test]
 fn a_field_without_the_focus_tells_no_selection() {
     let root = root(CONTROLS);
     let arranged = Arranger::new(&Fake, &Fake, 0.0).arrange(
@@ -792,13 +822,18 @@ fn a_field_without_the_focus_tells_no_selection() {
             scale: 1.0,
             dots: None,
             announcement: None,
-            selection: Some((0, 0)),
+            selection: Some(("typed".into(), 0, 0)),
         },
         &Fake,
         0.0,
     );
     let f = node_id(&path("f"));
     assert_eq!(runs(&update, f).len(), 1, "its text is still read");
+    assert_ne!(
+        runs(&update, f)[0].value(),
+        Some("typed"),
+        "not the focused one's"
+    );
     assert_eq!(node(&update, f).text_selection(), None);
 }
 

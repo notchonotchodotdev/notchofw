@@ -487,20 +487,21 @@ impl Controls {
         Some(field.selected().to_owned()).filter(|s| !s.is_empty())
     }
 
-    /// The focused text field's selection for assistive technology: where it started and where
-    /// the caret is, byte offsets into the text it shows; none while no text field has the focus.
-    pub fn text_selection(&self) -> Option<(usize, usize)> {
+    /// The focused text field's text as it shows it (`TextEdit::shown`, the IME's composition
+    /// in it) and its selection for assistive technology: where it started and where the caret
+    /// is, byte offsets into that text; none while no text field has the focus.
+    pub fn text_selection(&self) -> Option<(String, usize, usize)> {
         let Some(Held::Field(_, field)) = self.focused.as_ref().and_then(|p| self.held.get(p))
         else {
             return None;
         };
-        let (_, caret, selection) = field.shown();
+        let (shown, caret, selection) = field.shown();
         let anchor = if selection.start == caret {
             selection.end
         } else {
             selection.start
         };
-        Some((anchor, caret))
+        Some((shown, anchor, caret))
     }
 
     /// The IME composes `preedit` in the focused text field, shown and held there, not sent;

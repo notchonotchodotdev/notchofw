@@ -49,9 +49,10 @@ pub struct Island<'a> {
     pub dots: Option<(&'a PageDots, Rect)>,
     /// The last alert's text to read, kept until the next, and how many came before.
     pub announcement: Option<(&'a str, u64)>,
-    /// The focused text field's selection: where it started and where the caret is, byte
-    /// offsets into its text (`Controls::text_selection`).
-    pub selection: Option<(usize, usize)>,
+    /// The focused text field's text as it shows it, with the IME's composition, and its
+    /// selection: where it started and where the caret is, byte offsets into that text
+    /// (`Controls::text_selection`).
+    pub selection: Option<(String, usize, usize)>,
 }
 
 /// The whole tree for an island window, as AccessKit takes it: every node, and the focused
@@ -95,16 +96,19 @@ pub fn tree(island: &Island, formatter: &dyn TextFormatter, now: f64) -> TreeUpd
             }
             if let Component::TextField(field) = &node.component {
                 let path = &element.path;
-                let characters = characters(&field.value);
-                if island.focus == Some(path.as_slice())
-                    && let Some((anchor, focus)) = island.selection
-                {
+                let shown = (island.focus == Some(path.as_slice()))
+                    .then_some(island.selection.as_ref())
+                    .flatten();
+                // The runs hold what the field shows, which the selection counts in.
+                let text = shown.map_or(field.value.as_str(), |(text, ..)| text.as_str());
+                let characters = characters(text);
+                if let Some(&(_, anchor, focus)) = shown {
                     accessible.set_text_selection(TextSelection {
                         anchor: position(path, &characters, anchor),
                         focus: position(path, &characters, focus),
                     });
                 }
-                let runs = text_runs(&field.value, &characters, element.rect);
+                let runs = text_runs(text, &characters, element.rect);
                 for (i, run) in runs.into_iter().enumerate() {
                     accessible.push_child(run_id(path, i));
                     nodes.push((run_id(path, i), run));
