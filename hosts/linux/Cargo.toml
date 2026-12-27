@@ -11,6 +11,9 @@ notcho-protocol = { path = "../../crates/notcho-protocol" }
 # The bundled icons' SVG elements (`icons`).
 serde_json = "=1.0.157"
 
+[dev-dependencies]
+tempfile = "=3.27.0"
+
 # The app (ADR 0026): its GTK shell builds only on Linux, against GTK 4.14+ and gtk4-layer-shell
 # (`docs/developing.md` has the packages), and not under `--cfg loom` (the core's loom models),
 # where notcho-ffi is empty. Its decisions are in the library and notcho-hostkit, tested on every OS.

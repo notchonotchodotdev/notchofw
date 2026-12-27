@@ -52,6 +52,7 @@ use notcho_hostkit::geometry::{PixelPoint, PixelRect, Point, Rect};
 use notcho_hostkit::host_text::{HostText, Message};
 use notcho_hostkit::images::{ImageStore, premultiplied_bgra};
 use notcho_hostkit::keyboard::{KeyAction, Keyboard};
+use notcho_hostkit::login::{LoginItem, switch};
 use notcho_hostkit::mouse::MouseAction;
 use notcho_hostkit::notices::NoticeText;
 use notcho_hostkit::onboarding::{Onboarding, Step};
@@ -67,8 +68,8 @@ use notcho_hostkit::trees::Trees;
 use notcho_hostkit::urls::openable_url;
 use notcho_linux::appearance::{PortalAppearance, appearance, languages};
 use notcho_linux::desktop::{
-    ICON, MIME_PACKAGE, PACKAGE_TYPE, Places, Registration, autostart_entry, desktop_entry,
-    program, registration, system_entries, xdg_home,
+    Autostart, ICON, MIME_PACKAGE, PACKAGE_TYPE, Places, Registration, autostart_entry,
+    desktop_entry, program, registration, system_entries, xdg_home,
 };
 use notcho_linux::format::{Formatter, twelve_hour};
 use notcho_linux::hotkeys::{
@@ -1299,7 +1300,7 @@ impl App {
         }
         if let Some(window) = &self.settings_window {
             let rows = self.pane.rows_in(&self.text, &self.mode);
-            window.update(rows, self.places.autostart.exists(), self.pane.recording());
+            window.update(rows, self.autostart().is_on(), self.pane.recording());
         }
     }
 
@@ -1362,7 +1363,7 @@ impl App {
         });
         window.update(
             self.pane.rows_in(&self.text, &self.mode),
-            self.places.autostart.exists(),
+            self.autostart().is_on(),
             self.pane.recording(),
         );
         window.present();
@@ -1392,27 +1393,21 @@ impl App {
                 }
                 self.shell_changed();
             }
-            Ask::LaunchAtLogin(on) => {
-                let done = if on {
-                    write(
-                        &self.places.autostart,
-                        &autostart_entry(&own_program().to_string_lossy(), self.mode.name()),
-                    )
-                } else {
-                    fs::remove_file(&self.places.autostart).or_else(|e| match e.kind() {
-                        io::ErrorKind::NotFound => Ok(()),
-                        _ => Err(e),
-                    })
-                };
-                if let Err(e) = done {
-                    let message =
-                        Message::new("settings-launch-at-login-failed").arg("error", e.to_string());
-                    let message = self.text.render(&message);
-                    let text = NoticeText::new(wire::Severity::Error, None, &message, &self.text);
+            Ask::LaunchAtLogin => {
+                if let Some(problem) = switch(&self.autostart(), &self.text) {
+                    let text = NoticeText::new(wire::Severity::Error, None, &problem, &self.text);
                     self.notice(&text, wire::Severity::Error);
                 }
                 self.shell_changed();
             }
+        }
+    }
+
+    /// Launch at login: the app's autostart entry.
+    fn autostart(&self) -> Autostart {
+        Autostart {
+            path: self.places.autostart.clone(),
+            entry: autostart_entry(&own_program().to_string_lossy(), self.mode.name()),
         }
     }
 

@@ -4,9 +4,11 @@
 use std::ffi::OsString;
 use std::path::PathBuf;
 
+use notcho_hostkit::login::LoginItem;
 use notcho_linux::desktop::{
-    ENTRY, ICON, MIME_PACKAGE, PACKAGE_TYPE, Places, Registration, argb, autostart_entry,
-    desktop_entry, exec_argument, program, registration, system_entries, tray_pixmap, xdg_home,
+    Autostart, ENTRY, ICON, MIME_PACKAGE, PACKAGE_TYPE, Places, Registration, argb,
+    autostart_entry, desktop_entry, exec_argument, program, registration, system_entries,
+    tray_pixmap, xdg_home,
 };
 
 fn os(s: &str) -> Option<OsString> {
@@ -255,4 +257,41 @@ fn a_standalone_app_image_starts_at_login_as_itself() {
         Some(ENTRY.as_ref()),
         "notcho's own is the one a package installs"
     );
+}
+
+/// Launch at login is the autostart entry (XDG Autostart): on while it is there.
+#[test]
+fn launch_at_login_writes_the_autostart_entry_and_removes_it() {
+    let config = tempfile::tempdir().unwrap();
+    let path = config.path().join("autostart").join("notcho.desktop");
+    let item = Autostart {
+        path: path.clone(),
+        entry: "[Desktop Entry]\n".into(),
+    };
+    assert!(!item.is_on());
+    item.set(true).unwrap();
+    assert!(item.is_on(), "its folder made");
+    assert_eq!(std::fs::read_to_string(&path).unwrap(), "[Desktop Entry]\n");
+    item.set(false).unwrap();
+    assert!(!item.is_on());
+    item.set(false).unwrap();
+    assert!(!item.is_on(), "already gone is off");
+}
+
+#[test]
+fn launch_at_login_says_why_it_can_t_change() {
+    let config = tempfile::tempdir().unwrap();
+    // A file where the autostart folder goes.
+    std::fs::write(config.path().join("autostart"), "").unwrap();
+    let item = Autostart {
+        path: config.path().join("autostart").join("notcho.desktop"),
+        entry: String::new(),
+    };
+    assert!(item.set(true).is_err());
+    assert!(item.set(false).is_err(), "not a missing entry");
+    let folder = Autostart {
+        path: config.path().to_owned(),
+        entry: String::new(),
+    };
+    assert!(folder.set(true).is_err(), "a folder in its place");
 }

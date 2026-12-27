@@ -2117,6 +2117,7 @@ dependencies = [
  "notcho-protocol",
  "rustix",
  "serde_json",
+ "tempfile",
  "wayland-client",
  "x11rb",
 ]

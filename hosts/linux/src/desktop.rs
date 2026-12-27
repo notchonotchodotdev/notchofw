@@ -5,6 +5,9 @@
 
 use std::ffi::OsString;
 use std::path::PathBuf;
+use std::{fs, io};
+
+use notcho_hostkit::login::LoginItem;
 
 /// The MIME type of a plugin package, `*.notchoplugin`.
 pub const PACKAGE_TYPE: &str = "application/x-notchoplugin";
@@ -102,6 +105,32 @@ pub fn autostart_entry(program: &str, name: &str) -> String {
          X-GNOME-Autostart-enabled=true\n",
         exec_argument(program)
     )
+}
+
+/// Launch at login: the autostart entry `entry` at `path` (`Places::autostart`), on while it is
+/// there (XDG Autostart).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Autostart {
+    pub path: PathBuf,
+    pub entry: String,
+}
+
+impl LoginItem for Autostart {
+    fn is_on(&self) -> bool {
+        self.path.is_file()
+    }
+
+    /// Writes the entry, making its folder, or removes it (already gone is off).
+    fn set(&self, on: bool) -> io::Result<()> {
+        if on {
+            self.path.parent().map_or(Ok(()), fs::create_dir_all)?;
+            return fs::write(&self.path, &self.entry);
+        }
+        match fs::remove_file(&self.path) {
+            Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(()),
+            done => done,
+        }
+    }
 }
 
 /// The shared MIME database's description of a plugin package.

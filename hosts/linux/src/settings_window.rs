@@ -20,8 +20,8 @@ pub enum Ask {
     Pane(PaneAction),
     /// A key pressed while the hotkey is recorded: its GDK name and the modifiers held.
     Key(String, Modifiers),
-    /// Start at login, or not (XDG autostart).
-    LaunchAtLogin(bool),
+    /// Start at login, or no longer (XDG autostart).
+    LaunchAtLogin,
 }
 
 pub type Run = Rc<dyn Fn(Ask)>;
@@ -56,9 +56,9 @@ impl SettingsWindow {
         let updating = Rc::new(Cell::new(false));
         let login = crate::ports::check_button(&text.say("settings-launch-at-login"));
         let (sent, held) = (run.clone(), updating.clone());
-        login.connect_toggled(move |check| {
+        login.connect_toggled(move |_| {
             if !held.get() {
-                sent(Ask::LaunchAtLogin(check.is_active()));
+                sent(Ask::LaunchAtLogin);
             }
         });
         column.append(&login);
