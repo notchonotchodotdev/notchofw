@@ -1,8 +1,8 @@
 //! What UI Automation is told of an island window (spec §19, ADR 0025): the AccessKit tree.
 
 use accesskit::{
-    Action, ActionData, ActionRequest, HasPopup, Live, Node, NodeId, Role, Toggled, TreeId,
-    TreeUpdate,
+    Action, ActionData, ActionRequest, HasPopup, Live, Node, NodeId, Role, TextPosition,
+    TextSelection, Toggled, TreeId, TreeUpdate,
 };
 use notcho_hostkit::arrange::{Arranger, Font, Measure, Size};
 use notcho_hostkit::date_text::TextFormatter;
@@ -69,6 +69,7 @@ fn expanded(json: &str) -> TreeUpdate {
             scale: 2.0,
             dots: None,
             announcement: None,
+            selection: None,
         },
         &Fake,
         0.0,
@@ -104,6 +105,7 @@ fn the_window_is_the_focused_root_scaled_to_its_pixels() {
             scale: 1.5,
             dots: None,
             announcement: None,
+            selection: None,
         },
         &Fake,
         0.0,
@@ -129,6 +131,7 @@ fn the_compact_slots_are_one_element_read_together() {
             scale: 1.0,
             dots: None,
             announcement: None,
+            selection: None,
         },
         &Fake,
         0.0,
@@ -424,6 +427,7 @@ fn the_focused_control_is_focused() {
                 scale: 1.0,
                 dots: None,
                 announcement: None,
+                selection: None,
             },
             &Fake,
             0.0,
@@ -541,6 +545,7 @@ fn the_page_dots_are_buttons_read_as_their_page() {
             scale: 1.0,
             dots: Some((&dots, panel)),
             announcement: None,
+            selection: None,
         },
         &Fake,
         0.0,
@@ -597,6 +602,7 @@ fn an_announcement_is_a_new_live_region_each_time() {
                 scale: 1.0,
                 dots: None,
                 announcement: Some(("Timer done", n)),
+                selection: None,
             },
             &Fake,
             0.0,
@@ -617,4 +623,181 @@ fn an_announcement_is_a_new_live_region_each_time() {
             .iter()
             .all(|id| id.0 > COMPACT.0 && id.0 < dot_id(0).0)
     );
+}
+
+/// The tree for a text field holding `value`, focused with `selection`, and the field's node.
+fn field(value: &str, selection: Option<(usize, usize)>) -> (TreeUpdate, NodeId) {
+    let json = format!(
+        r#"{{"type":"Stack","props":{{}},"children":[{{"type":"TextField","key":"f","props":{{"value":{}}},"handlers":{{"onChange":"h"}}}}]}}"#,
+        serde_json::to_string(value).unwrap()
+    );
+    let root = root(&json);
+    let arranged = Arranger::new(&Fake, &Fake, 0.0).arrange(
+        &root,
+        Rect::new(0.0, 0.0, 300.0, 200.0),
+        Placement::new(Cross::Start, Cross::Start),
+        false,
+    );
+    let update = tree(
+        &Island {
+            compact: None,
+            expanded: Some((&root, &arranged)),
+            focus: Some(&path("f")),
+            scale: 1.0,
+            dots: None,
+            announcement: None,
+            selection,
+        },
+        &Fake,
+        0.0,
+    );
+    (update, node_id(&path("f")))
+}
+
+/// The field's text runs.
+fn runs(update: &TreeUpdate, field: NodeId) -> Vec<&Node> {
+    node(update, field)
+        .children()
+        .iter()
+        .map(|&id| node(update, id))
+        .collect()
+}
+
+#[test]
+fn a_text_fields_text_is_a_run_of_its_clusters_and_words() {
+    let (update, f) = field("Ada lovelace", None);
+    let runs = runs(&update, f);
+    assert_eq!(runs.len(), 1);
+    let run = runs[0];
+    assert_eq!(run.role(), Role::TextRun);
+    assert_eq!(run.value(), Some("Ada lovelace"));
+    assert_eq!(run.character_lengths(), [1; 12]);
+    assert_eq!(run.word_starts(), [0, 4]);
+    assert_eq!(run.bounds(), node(&update, f).bounds(), "the field's box");
+    assert_eq!(node(&update, f).text_selection(), None, "none told");
+}
+
+#[test]
+fn a_cluster_is_one_character_and_one_too_long_for_a_length_its_characters() {
+    let (update, f) = field("e\u{301}\u{1F44D}\u{1F3FD}", None);
+    assert_eq!(runs(&update, f)[0].character_lengths(), [3, 8]);
+    let zalgo = format!("a{}", "\u{301}".repeat(200));
+    let (update, f) = field(&zalgo, None);
+    let lengths = runs(&update, f)[0].character_lengths().to_vec();
+    assert_eq!(lengths.len(), 201);
+    assert_eq!(lengths[..2], [1, 2]);
+}
+
+#[test]
+fn text_past_255_characters_goes_on_in_the_next_run() {
+    let (update, f) = field(&"ab ".repeat(100), Some((3, 300)));
+    let runs = runs(&update, f);
+    let lengths: Vec<usize> = runs.iter().map(|r| r.character_lengths().len()).collect();
+    assert_eq!(lengths, [255, 45]);
+    assert_eq!(runs[1].value(), Some("ab ".repeat(15).as_str()));
+    assert_eq!(
+        runs[1].word_starts(),
+        (0..15).map(|w| w * 3).collect::<Vec<u8>>()
+    );
+    assert_ne!(
+        node_id(&path("f")),
+        update
+            .nodes
+            .iter()
+            .find(|(_, n)| n.role() == Role::TextRun)
+            .unwrap()
+            .0
+    );
+    let run = node(&update, f).children()[1];
+    let end = TextPosition {
+        node: run,
+        character_index: 45,
+    };
+    assert_eq!(
+        node(&update, f).text_selection(),
+        Some(&TextSelection {
+            anchor: TextPosition {
+                node: node(&update, f).children()[0],
+                character_index: 3,
+            },
+            focus: end
+        }),
+        "the end, in the last run"
+    );
+}
+
+#[test]
+fn an_empty_field_has_an_empty_run_for_its_caret() {
+    let (update, f) = field("", Some((0, 0)));
+    let runs = runs(&update, f);
+    assert_eq!(runs.len(), 1);
+    assert_eq!(runs[0].value(), Some(""));
+    assert!(runs[0].character_lengths().is_empty());
+    let start = TextPosition {
+        node: node(&update, f).children()[0],
+        character_index: 0,
+    };
+    assert_eq!(
+        node(&update, f).text_selection(),
+        Some(&TextSelection {
+            anchor: start,
+            focus: start
+        })
+    );
+}
+
+#[test]
+fn the_focused_fields_selection_is_told_in_characters() {
+    let (update, f) = field("e\u{301}tre", Some((7, 0)));
+    let run = node(&update, f).children()[0];
+    assert_eq!(
+        node(&update, f).text_selection(),
+        Some(&TextSelection {
+            anchor: TextPosition {
+                node: run,
+                character_index: 4
+            },
+            focus: TextPosition {
+                node: run,
+                character_index: 0
+            },
+        })
+    );
+    let full = "a".repeat(255);
+    let (update, f) = field(&full, Some((255, 255)));
+    assert_eq!(runs(&update, f).len(), 1);
+    assert_eq!(
+        node(&update, f)
+            .text_selection()
+            .map(|s| s.focus.character_index),
+        Some(255),
+        "at the end of a full run"
+    );
+}
+
+#[test]
+fn a_field_without_the_focus_tells_no_selection() {
+    let root = root(CONTROLS);
+    let arranged = Arranger::new(&Fake, &Fake, 0.0).arrange(
+        &root,
+        Rect::new(0.0, 0.0, 300.0, 200.0),
+        Placement::new(Cross::Start, Cross::Start),
+        false,
+    );
+    let update = tree(
+        &Island {
+            compact: None,
+            expanded: Some((&root, &arranged)),
+            focus: Some(&path("go")),
+            scale: 1.0,
+            dots: None,
+            announcement: None,
+            selection: Some((0, 0)),
+        },
+        &Fake,
+        0.0,
+    );
+    let f = node_id(&path("f"));
+    assert_eq!(runs(&update, f).len(), 1, "its text is still read");
+    assert_eq!(node(&update, f).text_selection(), None);
 }

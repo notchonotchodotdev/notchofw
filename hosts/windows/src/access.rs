@@ -3,13 +3,15 @@
 //! slots are one element, read as `compact_summary`; the expanded slot is read element by element
 //! from notcho-hostkit's model (`elements::all_elements`), where the arranged tree put each, its
 //! controls with their state and actions, and the one with the keyboard focus focused. The page
-//! dots under the open panel are buttons, and an alert's text a live region Narrator reads.
+//! dots under the open panel are buttons, and an alert's text a live region Narrator reads. A
+//! text field's text is in text runs, a grapheme cluster a character, so Narrator reads it by
+//! character and word, and the focused field's selection and caret are told in them.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
 use accesskit::{
     Action, ActionData, ActionRequest, Affine, HasPopup, Live, Node, NodeId, Rect as Bounds, Role,
-    Toggled, TreeId, TreeInfo, TreeUpdate,
+    TextPosition, TextSelection, Toggled, TreeId, TreeInfo, TreeUpdate,
 };
 use notcho_hostkit::arrange::Arranged;
 use notcho_hostkit::date_text::TextFormatter;
@@ -18,6 +20,7 @@ use notcho_hostkit::geometry::Rect;
 use notcho_hostkit::interact::{Path, Request, located};
 use notcho_hostkit::page_dots::PageDots;
 use notcho_hostkit::render::{Identity, RenderNode};
+use notcho_hostkit::text_edit::{boundaries, word_starts};
 use notcho_protocol::component::{AccessibilityRole, Component};
 
 /// The window's node; it holds the slots'.
@@ -45,6 +48,9 @@ pub struct Island<'a> {
     pub dots: Option<(&'a PageDots, Rect)>,
     /// The last alert's text to read, kept until the next, and how many came before.
     pub announcement: Option<(&'a str, u64)>,
+    /// The focused text field's selection: where it started and where the caret is, byte
+    /// offsets into its text (`Controls::text_selection`).
+    pub selection: Option<(usize, usize)>,
 }
 
 /// The whole tree for an island window, as AccessKit takes it: every node, and the focused
@@ -80,7 +86,25 @@ pub fn tree(island: &Island, formatter: &dyn TextFormatter, now: f64) -> TreeUpd
             if element.role == elements::Role::List {
                 lists.push((element.path.clone(), nodes.len()));
             }
-            nodes.push((id, accessible(&element, node)));
+            let mut accessible = accessible(&element, node);
+            if let Component::TextField(field) = &node.component {
+                let path = &element.path;
+                let characters = characters(&field.value);
+                if island.focus == Some(path.as_slice())
+                    && let Some((anchor, focus)) = island.selection
+                {
+                    accessible.set_text_selection(TextSelection {
+                        anchor: position(path, &characters, anchor),
+                        focus: position(path, &characters, focus),
+                    });
+                }
+                let runs = text_runs(&field.value, &characters, element.rect);
+                for (i, run) in runs.into_iter().enumerate() {
+                    accessible.push_child(run_id(path, i));
+                    nodes.push((run_id(path, i), run));
+                }
+            }
+            nodes.push((id, accessible));
         }
         for (id, list) in placed {
             match list {
@@ -182,6 +206,72 @@ fn accessible(element: &Element, node: &RenderNode) -> Node {
         }
     }
     accessible
+}
+
+/// The most characters a text run holds: its word starts are a byte each.
+const RUN: usize = u8::MAX as usize;
+
+/// `text`'s characters as its text runs count them: each grapheme cluster, or each code point
+/// of one too long for a byte; their byte offsets and lengths.
+fn characters(text: &str) -> Vec<(usize, u8)> {
+    boundaries(text)
+        .windows(2)
+        .flat_map(|w| match u8::try_from(w[1] - w[0]) {
+            Ok(length) => vec![(w[0], length)],
+            Err(_) => text[w[0]..w[1]]
+                .char_indices()
+                .map(|(i, c)| (w[0] + i, c.len_utf8() as u8))
+                .collect(),
+        })
+        .collect()
+}
+
+/// A text field's text runs, in its box `rect`: `RUN` characters each, the last fewer; one,
+/// empty, for an empty field's caret.
+fn text_runs(text: &str, characters: &[(usize, u8)], rect: Rect) -> Vec<Node> {
+    let starts = word_starts(text);
+    let chunks: Vec<&[(usize, u8)]> = if characters.is_empty() {
+        vec![&[]]
+    } else {
+        characters.chunks(RUN).collect()
+    };
+    chunks
+        .into_iter()
+        .map(|run| {
+            let from = run.first().map_or(0, |c| c.0);
+            let to = run.last().map_or(0, |c| c.0 + usize::from(c.1));
+            let mut node = Node::new(Role::TextRun);
+            node.set_bounds(bounds(rect));
+            node.set_value(&text[from..to]);
+            node.set_character_lengths(run.iter().map(|c| c.1).collect::<Vec<u8>>());
+            let words = run
+                .iter()
+                .enumerate()
+                .filter(|(_, c)| starts.contains(&c.0));
+            node.set_word_starts(words.map(|(j, _)| j as u8).collect::<Vec<u8>>());
+            node
+        })
+        .collect()
+}
+
+/// Where byte `offset` of the text field at `path` is in its runs of `characters`.
+fn position(path: &[Identity], characters: &[(usize, u8)], offset: usize) -> TextPosition {
+    let k = characters
+        .iter()
+        .position(|c| c.0 >= offset)
+        .unwrap_or(characters.len());
+    let run = (k / RUN).min(characters.len().saturating_sub(1) / RUN);
+    TextPosition {
+        node: run_id(path, run),
+        character_index: k - run * RUN,
+    }
+}
+
+/// The id of text run `run` of the text field at `path`.
+fn run_id(path: &[Identity], run: usize) -> NodeId {
+    let mut hasher = DefaultHasher::new();
+    (path, run).hash(&mut hasher);
+    NodeId(hasher.finish().max(FIRST_ELEMENT))
 }
 
 /// What Narrator asks of the expanded slot's `root`: the control it targets and what for; none
