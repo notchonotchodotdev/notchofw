@@ -240,25 +240,25 @@ impl TextEdit {
         (shown, caret, caret..caret)
     }
 
-    /// The cluster edge nearest `x` points along the text, given each prefix's `width`.
+    /// The cluster edge nearest `x` points along the text, given each prefix's `width`; halfway,
+    /// the earlier one. Prefix widths only grow, so it searches by halves.
     pub fn index_at(&self, x: f64, width: &dyn Fn(&str) -> f64) -> usize {
-        boundaries(&self.text)
-            .into_iter()
-            .map(|edge| (edge, (width(&self.text[..edge]) - x).abs()))
-            .fold((0, f64::INFINITY), |best, next| {
-                if next.1 < best.1 { next } else { best }
-            })
-            .0
+        let edges = boundaries(&self.text);
+        let measure = |edge: usize| width(&self.text[..edge]);
+        let after = edges.partition_point(|&edge| measure(edge) < x);
+        match (after.checked_sub(1), edges.get(after)) {
+            (Some(before), Some(&next)) if x - measure(edges[before]) > measure(next) - x => next,
+            (Some(before), _) => edges[before],
+            (None, _) => 0,
+        }
     }
 
     /// The start of the cluster `x` points along the text falls in, given each prefix's `width`:
     /// the one a double-click is on.
     pub fn cluster_at(&self, x: f64, width: &dyn Fn(&str) -> f64) -> usize {
-        boundaries(&self.text)
-            .into_iter()
-            .take_while(|&edge| width(&self.text[..edge]) <= x)
-            .last()
-            .unwrap_or(0)
+        let edges = boundaries(&self.text);
+        let within = edges.partition_point(|&edge| width(&self.text[..edge]) <= x);
+        within.checked_sub(1).map_or(0, |last| edges[last])
     }
 
     /// Whether the text changed.
@@ -316,11 +316,8 @@ impl TextEdit {
     /// `index`, or the cluster edge before it when it falls inside one or past the end.
     fn cluster_edge(&self, index: usize) -> usize {
         let edges = boundaries(&self.text);
-        if edges.contains(&index) {
-            index
-        } else {
-            self.before(index)
-        }
+        let after = edges.partition_point(|&edge| edge <= index);
+        edges[after - 1]
     }
 }
 

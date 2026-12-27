@@ -388,6 +388,29 @@ mod clicks {
         assert_eq!(edit.index_at(9.0, &width), 0);
         assert_eq!(edit.index_at(11.0, &width), 3);
     }
+
+    #[test]
+    fn a_click_on_a_zero_width_cluster_goes_to_its_earlier_edge() {
+        let edit = TextEdit::new("a|b".into());
+        let width = |s: &str| s.chars().filter(|&c| c != '|').count() as f64 * 10.0;
+        assert_eq!(edit.index_at(10.0, &width), 1);
+        assert_eq!(edit.cluster_at(10.0, &width), 2, "the cluster after it");
+    }
+
+    #[test]
+    fn a_long_text_measures_only_a_few_prefixes() {
+        // Prefix widths only grow, so a pointer move halves the edges each time it measures.
+        let edit = TextEdit::new("a".repeat(4096));
+        let calls = std::cell::Cell::new(0);
+        let counted = |text: &str| {
+            calls.set(calls.get() + 1);
+            width(text)
+        };
+        assert_eq!(edit.index_at(20_004.0, &counted), 2000);
+        assert_eq!(edit.index_at(20_006.0, &counted), 2001);
+        assert_eq!(edit.cluster_at(20_006.0, &counted), 2000);
+        assert!(calls.get() <= 3 * 16, "{} measures", calls.get());
+    }
 }
 
 mod words {
