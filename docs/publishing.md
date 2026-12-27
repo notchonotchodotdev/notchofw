@@ -112,6 +112,17 @@ There is no plugin store yet, and packages aren't signed in 1.0. Signing and a p
 
 Tell your users what the plugin does and why it needs each permission. The app shows them the list when they install it.
 
+### Sign in to the marketplace
+
+The marketplace is being built, and `notcho publish` will upload to it. You can sign in and link your signing key already. Set up a second factor (an authenticator app) on your account on the website first, then:
+
+```sh
+bunx notcho login
+bunx notcho keys link 123456
+```
+
+`notcho login` shows a code and opens the browser, where you approve it with a code from your authenticator app. It keeps a token that can publish in the OS keychain, beside your signing key. `notcho keys link` links that key to your account, with a fresh code from the authenticator app (here `123456`); the marketplace will take only uploads signed by a linked key. `notcho logout` ends the token and removes it from the keychain. `NOTCHO_MARKET_URL` points the CLI at another marketplace, such as one running locally.
+
 ## How a user installs it
 
 On the Mac, the user can:

@@ -58,6 +58,7 @@ impl World {
             args,
             &Ports {
                 keychain: &self.keychain,
+                token: &MemoryKeychain::default(),
                 env: &|name| self.env.get(name).cloned(),
                 random: &|buffer| {
                     self.random_calls.set(self.random_calls.get() + 1);
@@ -169,11 +170,15 @@ fn a_key_the_keychain_wont_store_is_reported() {
         fn save(&self, _: &str) -> Result<(), String> {
             Err("denied".to_owned())
         }
+        fn delete(&self) -> Result<bool, String> {
+            unreachable!("keys never delete the key")
+        }
     }
     let outcome = run(
         &["keys", "new"],
         &Ports {
             keychain: &ReadOnly,
+            token: &MemoryKeychain::default(),
             env: &|_| None,
             random: &|buffer| buffer.fill(1),
             now: &now,
@@ -887,6 +892,9 @@ fn keys_rotate_needs_a_key_and_a_keychain_that_stores_the_new_one() {
         fn save(&self, _: &str) -> Result<(), String> {
             Err("denied".to_owned())
         }
+        fn delete(&self) -> Result<bool, String> {
+            unreachable!("keys never delete the key")
+        }
     }
     let keychain = Refusing(MemoryKeychain::default());
     *keychain.0.secret.borrow_mut() = Some(STORED_1.to_owned());
@@ -894,6 +902,7 @@ fn keys_rotate_needs_a_key_and_a_keychain_that_stores_the_new_one() {
         &["keys", "rotate"],
         &Ports {
             keychain: &keychain,
+            token: &MemoryKeychain::default(),
             env: &|_| None,
             random: &|buffer| buffer.fill(2),
             now: &now,

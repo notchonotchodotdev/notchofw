@@ -1,5 +1,6 @@
 //! The native `notcho`'s commands (spec §18), behind ports so they run on fakes: the developer's
-//! signing key in a [`Keychain`], the environment and randomness. `main.rs` wires the real ones.
+//! signing key and the marketplace token, each in a [`Keychain`], the environment and randomness.
+//! `main.rs` wires the real ones.
 
 mod backup;
 mod keychain;
@@ -16,12 +17,15 @@ use url::{Host, Url};
 
 pub use backup::{Signer, export, import};
 pub use keychain::MemoryKeychain;
-pub use os::{OsKeychain, os_random};
+pub use os::{MARKET_TOKEN, OsKeychain, SIGNING_KEY, os_random};
 
 /// The environment variable holding an exported key, which signs instead of the keychain's (CI).
 pub const KEY_VAR: &str = "NOTCHO_SIGNING_KEY";
 /// The environment variable holding the passphrase of an exported key.
 pub const PASSPHRASE_VAR: &str = "NOTCHO_SIGNING_PASSPHRASE";
+/// The environment variable `market-token save` reads the token from, so it is never an argument
+/// other processes can see.
+pub const TOKEN_VAR: &str = "NOTCHO_MARKET_TOKEN";
 
 /// The environment variable giving how many days a feed `notcho feed` writes stays valid.
 pub const DAYS_VAR: &str = "NOTCHO_FEED_DAYS";
@@ -31,9 +35,10 @@ const DAYS: u64 = 30;
 const MAX_DAYS: u64 = 365;
 
 /// The usage line for a wrong command line.
-pub const USAGE: &str = "notcho: the native notcho is run by @notcho/cli; commands: --version, test-host, verify-package <file>, app-info <file>, sign-package <file>, feed <file> <url> <package>..., keys new|show|rotate|revoke <feed>...|export <file>|import <file>";
+pub const USAGE: &str = "notcho: the native notcho is run by @notcho/cli; commands: --version, test-host, verify-package <file>, app-info <file>, sign-package <file>, feed <file> <url> <package>..., keys new|show|rotate|revoke <feed>...|export <file>|import <file>|sign-link <account> <nonce>, market-token save|show|delete";
 
-/// Exit code 3 of `sign-package`: there is no key to sign with.
+/// Exit code 3 of `sign-package` and `keys sign-link`: there is no key to sign with; of
+/// `market-token show`: there is no token.
 pub const NO_KEY: u8 = 3;
 
 /// Exit code 4 of `sign-package`: the keychain couldn't be reached, so a key in it can't sign.
@@ -65,16 +70,21 @@ impl fmt::Display for KeychainError {
     }
 }
 
-/// Where the developer's private key is kept: the OS keychain, as its seed in base64url.
+/// One secret in the OS keychain: the developer's private key (its seed in base64url) or the
+/// marketplace token.
 pub trait Keychain {
-    /// The stored key, or `None` when there is none.
+    /// The stored secret, or `None` when there is none.
     fn load(&self) -> Result<Option<String>, KeychainError>;
     fn save(&self, secret: &str) -> Result<(), String>;
+    /// Removes it; whether there was one.
+    fn delete(&self) -> Result<bool, String>;
 }
 
 /// What the commands use from outside.
 pub struct Ports<'a> {
     pub keychain: &'a dyn Keychain,
+    /// The marketplace API token `notcho login` got (ADR 0032 §2), beside the signing key.
+    pub token: &'a dyn Keychain,
     pub env: &'a dyn Fn(&str) -> Option<String>,
     /// Fills a buffer with secure random bytes.
     pub random: &'a dyn Fn(&mut [u8]),
@@ -145,6 +155,36 @@ pub fn run(args: &[&str], ports: &Ports) -> Outcome {
         ["keys", "revoke", feeds @ ..] if !feeds.is_empty() => done(revoke_key(feeds, ports)),
         ["keys", "export", file] => done(export_key(file, ports)),
         ["keys", "import", file] => done(import_key(file, ports)),
+        ["keys", "sign-link", account, nonce] => match signing_key(ports) {
+            Ok(Some(signer)) => Outcome::ok(sign_link(&signer, account, nonce)),
+            Ok(None) => Outcome::failed(
+                NO_KEY,
+                "no signing key: create one with notcho keys new, or set NOTCHO_SIGNING_KEY",
+            ),
+            Err(e) => Outcome::failed(1, &e.to_string()),
+        },
+        ["market-token", "save"] => done(save_token(ports)),
+        ["market-token", "show"] => match ports.token.load() {
+            Ok(Some(token)) => Outcome::ok(format!("{token}\n")),
+            Ok(None) => {
+                Outcome::failed(NO_KEY, "not signed in to the marketplace: run notcho login")
+            }
+            Err(e) => Outcome::failed(1, &format!("the marketplace token couldn't be read: {e}")),
+        },
+        ["market-token", "delete"] => done(
+            ports
+                .token
+                .delete()
+                .map(|had| {
+                    if had {
+                        "signed out\n"
+                    } else {
+                        "not signed in\n"
+                    }
+                    .to_owned()
+                })
+                .map_err(|e| format!("the marketplace token couldn't be removed: {e}")),
+        ),
         _ => Outcome::failed(2, USAGE.trim_start_matches("notcho: ")),
     }
 }
@@ -403,6 +443,27 @@ fn export_key(file: &str, ports: &Ports) -> Result<String, String> {
         "to sign in CI, set {KEY_VAR} to its contents and {PASSPHRASE_VAR} to the passphrase"
     );
     Ok(text)
+}
+
+/// `{ key, signature }`: the signing key's signature linking it to `account` with `nonce`, as
+/// `POST /v1/keys/link` takes it (ADR 0032 §2).
+fn sign_link(signer: &Signer, account: &str, nonce: &str) -> String {
+    let signature = signature::sign_account_link(&signer.key, account, nonce);
+    let body =
+        serde_json::json!({ "key": signer.key.public().to_string(), "signature": signature });
+    format!("{body}\n")
+}
+
+/// Stores the token in [`TOKEN_VAR`] in the keychain, replacing any.
+fn save_token(ports: &Ports) -> Result<String, String> {
+    let token = (ports.env)(TOKEN_VAR)
+        .filter(|token| !token.is_empty())
+        .ok_or_else(|| format!("set {TOKEN_VAR} to the token to store"))?;
+    ports
+        .token
+        .save(&token)
+        .map_err(|e| format!("the marketplace token couldn't be stored in the keychain: {e}"))?;
+    Ok("signed in: the marketplace token is in the OS keychain\n".to_owned())
 }
 
 fn passphrase(ports: &Ports) -> Result<String, String> {

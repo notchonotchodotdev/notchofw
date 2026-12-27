@@ -173,14 +173,6 @@ async fn only_a_session_manages_the_account() {
             .await,
         Err(Error::Forbidden)
     );
-    assert_eq!(
-        world.market.key_challenge(&principal).await,
-        Err(Error::Forbidden)
-    );
-    assert_eq!(
-        world.market.link_key(&principal, "n", "k", "s").await,
-        Err(Error::Forbidden)
-    );
     // An API token signs nothing out but itself.
     world.market.sign_out(&principal).await.unwrap();
     assert_eq!(

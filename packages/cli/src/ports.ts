@@ -5,6 +5,12 @@ export interface RunResult {
   stderr: string;
 }
 
+/** An HTTP answer: its status and body. */
+export interface HttpResponse {
+  status: number;
+  body: string;
+}
+
 /** What a folder entry is. Symlinks are reported as such, not followed. */
 export type EntryKind = "file" | "directory" | "symlink" | "other";
 
@@ -66,6 +72,11 @@ export interface Ports {
   connect(url: string): Promise<Socket | undefined>;
   /** The HTTP status a WebSocket upgrade request to `url` is answered with (101 when it would open; the socket is closed at once), which `connect` hides; undefined when nothing answers HTTP within 2 s. */
   upgradeStatus(url: string): Promise<number | undefined>;
+  /** Sends an HTTP request and reads the whole answer; undefined when none came (offline, refused, or nothing within 30 s). */
+  request(
+    url: string,
+    init: { method: string; headers: Record<string, string>; body?: string | undefined },
+  ): Promise<HttpResponse | undefined>;
   /** Calls `fire` once after `ms` milliseconds; returns a function that cancels it. */
   after(ms: number, fire: () => void): () => void;
   /** Reads the lib files (`lib.es5.d.ts`, …) of the TypeScript installed for `project`; undefined when there is none. */

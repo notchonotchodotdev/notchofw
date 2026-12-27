@@ -1,7 +1,9 @@
 import { join, relative, sep } from "node:path";
-import type { EntryKind, Ports, Process, RunResult, Socket } from "../src/ports.ts";
+import type { EntryKind, HttpResponse, Ports, Process, RunResult, Socket } from "../src/ports.ts";
 
 export type Run = { command: string; args: string[]; cwd: string; env?: Record<string, string> };
+/** An HTTP request the CLI sent. */
+export type HttpCall = { url: string; method: string; headers: Record<string, string>; body?: string };
 
 /** A scripted program started with `spawn`: what it was sent, and hooks to make it write or exit. */
 export class FakeProcess implements Process {
@@ -97,6 +99,8 @@ export function fakePorts(
     upgradeStatus?: (url: string) => number | undefined;
     /** Whether standard input is a terminal, whose keys `press` sends. */
     tty?: boolean;
+    /** The answer to an HTTP request; the default is none, as when offline. */
+    request?: (call: HttpCall) => HttpResponse | undefined;
   } = {},
 ) {
   const execs: Run[] = [];
@@ -113,6 +117,7 @@ export function fakePorts(
   const out: string[] = [];
   const err: string[] = [];
   const runs: Run[] = [];
+  const requests: HttpCall[] = [];
   const temps: string[] = [];
   const removed: string[] = [];
   /** The symlinks made, as `[target, path]`. */
@@ -177,6 +182,11 @@ export function fakePorts(
       return () => void watchers.delete(dir);
     },
     upgradeStatus: async (url) => init.upgradeStatus?.(url),
+    async request(url, { method, headers, body }) {
+      const call = { url, method, headers, ...(body !== undefined && { body }) };
+      requests.push(call);
+      return init.request?.(call);
+    },
     async connect(url) {
       if (init.connect?.(url) === false) return undefined;
       const socket = new FakeSocket(url);
@@ -223,6 +233,7 @@ export function fakePorts(
     out,
     err,
     runs,
+    requests,
     execs,
     processes,
     sockets,

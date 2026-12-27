@@ -319,6 +319,29 @@ describe("node ports", () => {
     expect(await ports.upgradeStatus(`ws://127.0.0.1:${busy.port}/`)).toBeUndefined();
   }, 30_000);
 
+  it("sends an HTTP request and reads the answer, or none when nothing answers", async () => {
+    const seen: { method: string | undefined; url: string | undefined; header: string | string[] | undefined; body: string }[] = [];
+    const server = createHttpServer((request, response) => {
+      let body = "";
+      request.on("data", (chunk) => (body += chunk));
+      request.on("end", () => {
+        seen.push({ method: request.method, url: request.url, header: request.headers["x-notcho"], body });
+        response.writeHead(400, { "content-type": "application/json" }).end('{"error":"slow_down"}');
+      });
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const { port } = server.address() as { port: number };
+    const ports = createNodePorts("1.0.0");
+    const url = `http://127.0.0.1:${port}/v1/auth/token?x=1`;
+    expect(await ports.request(url, { method: "POST", headers: { "x-notcho": "yes" }, body: "a=b" })).toEqual({
+      status: 400,
+      body: '{"error":"slow_down"}',
+    });
+    expect(seen).toEqual([{ method: "POST", url: "/v1/auth/token?x=1", header: "yes", body: "a=b" }]);
+    await new Promise((resolve) => server.close(resolve));
+    expect(await ports.request(url, { method: "POST", headers: {} })).toBeUndefined();
+  });
+
   it("fires a timer once unless it is cancelled", () => {
     vi.useFakeTimers();
     try {

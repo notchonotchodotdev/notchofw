@@ -3,9 +3,9 @@
 use super::*;
 
 impl Marketplace {
-    /// A single-use nonce for [`Self::link_key`].
+    /// A single-use nonce for [`Self::link_key`], for a session or an API token (`notcho keys link`).
     pub async fn key_challenge(&self, principal: &Principal) -> Result<KeyChallenge> {
-        let account = Self::session_of(principal)?;
+        let account = &principal.account;
         let nonce = self
             .put_secret(SecretKind::KeyChallenge, &account.id, KEY_CHALLENGE_SECONDS)
             .await?;
@@ -15,15 +15,21 @@ impl Marketplace {
         })
     }
 
-    /// Links `key` with its signature over `notcho-account-v1\n` and `{account, nonce}`.
+    /// Links `key` with its signature over `notcho-account-v1\n` and `{account, nonce}`. With an
+    /// API token rather than a session it also takes a fresh TOTP `code`, so a token alone links
+    /// no key.
     pub async fn link_key(
         &self,
         principal: &Principal,
         nonce: &str,
         key: &str,
         signature: &str,
+        code: Option<&str>,
     ) -> Result<()> {
-        let account = Self::session_of(principal)?;
+        let account = &principal.account;
+        if !principal.is_session() {
+            self.step_up(account, code).await?;
+        }
         if self.take_secret(SecretKind::KeyChallenge, nonce).await? != account.id {
             return Err(Error::InvalidToken);
         }

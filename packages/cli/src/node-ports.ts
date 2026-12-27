@@ -15,6 +15,8 @@ import type { EntryKind, Ports, Process, RunResult } from "./ports.ts";
 
 /** How long `upgradeStatus` waits for an answer, so a program that never answers doesn't hang the CLI. */
 const UPGRADE_STATUS_MS = 2000;
+/** How long `request` waits for a whole answer. */
+const REQUEST_MS = 30_000;
 
 /** Real Ports backed by the process, Node's fs and child_process (Bun implements all three). */
 export function createNodePorts(version: string): Ports {
@@ -70,6 +72,14 @@ export function createNodePorts(version: string): Ports {
         socket.on("error", () => {});
         socket.once("close", () => resolve(undefined));
       }),
+    request: async (url, { method, headers, body }) => {
+      try {
+        const response = await fetch(url, { method, headers, body: body ?? null, signal: AbortSignal.timeout(REQUEST_MS) });
+        return { status: response.status, body: await response.text() };
+      } catch {
+        return undefined;
+      }
+    },
     connect: (url) =>
       new Promise((resolve) => {
         const socket = new WebSocket(url);

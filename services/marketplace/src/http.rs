@@ -370,6 +370,8 @@ struct LinkInput {
     nonce: String,
     key: String,
     signature: String,
+    /// A TOTP code, needed with an API token.
+    code: Option<String>,
 }
 
 async fn link_key(
@@ -378,7 +380,13 @@ async fn link_key(
     Body(input): Body<LinkInput>,
 ) -> Result<StatusCode, Error> {
     market
-        .link_key(&principal, &input.nonce, &input.key, &input.signature)
+        .link_key(
+            &principal,
+            &input.nonce,
+            &input.key,
+            &input.signature,
+            input.code.as_deref(),
+        )
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

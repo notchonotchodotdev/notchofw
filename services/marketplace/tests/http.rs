@@ -611,6 +611,40 @@ async fn the_key_routes_link_a_signed_challenge() {
     assert_eq!(profile.body["keys"], json!([key.public().to_string()]));
 }
 
+#[tokio::test]
+async fn an_api_token_links_a_key_with_its_code() {
+    let api = Api::new();
+    let world = &api.world;
+    let (session, secret) = world.developer("ada@example.com").await;
+    let made = world
+        .market
+        .create_token(
+            &world.principal(&session).await,
+            "notcho login",
+            &["publish:*".to_owned()],
+            &world.code(&secret),
+        )
+        .await
+        .unwrap();
+    world.clock.advance(30);
+    let t = Some(made.token.as_str());
+    let challenge = api.call(Method::POST, "/v1/keys/challenge", t, None).await;
+    let account = challenge.body["account"].as_str().unwrap();
+    let nonce = challenge.body["nonce"].as_str().unwrap();
+    let key = DeveloperKey::from_seed([1; 32]);
+    let mut body = json!({ "nonce": nonce, "key": key.public().to_string(), "signature": sign_account_link(&key, account, nonce) });
+    let refused = api
+        .call(Method::POST, "/v1/keys/link", t, Some(body.clone()))
+        .await;
+    assert_eq!(
+        (refused.status, error(&refused)),
+        (StatusCode::BAD_REQUEST, "invalid_code")
+    );
+    body["code"] = json!(world.code(&secret));
+    let linked = api.call(Method::POST, "/v1/keys/link", t, Some(body)).await;
+    assert_eq!(linked.status, StatusCode::NO_CONTENT);
+}
+
 /// A sign-in request from `ip`, as the server's connection info gives it.
 fn sign_in_from(ip: &str, email: &str) -> Request<Body> {
     let mut request = Request::post("/v1/auth/email")

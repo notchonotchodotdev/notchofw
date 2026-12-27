@@ -62,10 +62,15 @@ impl Marketplace {
         code: Option<&str>,
     ) -> Result<()> {
         let account = self.current(principal).await?;
+        self.step_up(&account, code).await
+    }
+
+    /// TOTP on for `account` and a fresh code.
+    pub(super) async fn step_up(&self, account: &Account, code: Option<&str>) -> Result<()> {
         if !account.totp_enabled {
             return Err(Error::SecondFactorRequired);
         }
-        self.use_code(&account, code.ok_or(Error::InvalidCode)?, false)
+        self.use_code(account, code.ok_or(Error::InvalidCode)?, false)
             .await
     }
 }

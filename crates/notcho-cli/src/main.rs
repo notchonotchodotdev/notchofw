@@ -3,7 +3,7 @@
 use std::io::Write;
 use std::process::ExitCode;
 
-use notcho_cli::{OsKeychain, Ports, os_random, run};
+use notcho_cli::{MARKET_TOKEN, Ports, SIGNING_KEY, os_random, run};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -18,7 +18,8 @@ fn main() -> ExitCode {
             let outcome = run(
                 &args,
                 &Ports {
-                    keychain: &OsKeychain,
+                    keychain: &SIGNING_KEY,
+                    token: &MARKET_TOKEN,
                     env: &|name| std::env::var(name).ok(),
                     random: &os_random,
                     now: &std::time::SystemTime::now,

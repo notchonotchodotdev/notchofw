@@ -1,4 +1,4 @@
-//! The OS adapters: its credential store as the [`Keychain`] (the macOS Keychain, the Windows
+//! The OS adapters: its credential store as the [`Keychain`]s (the macOS Keychain, the Windows
 //! Credential Manager or the Secret Service on Linux, through `keyring-core`'s stores) and its
 //! random bytes. Raw calls only.
 
@@ -7,11 +7,16 @@ use keyring_core::{Entry, Error};
 
 use crate::{Keychain, KeychainError};
 
-const SERVICE: &str = "notcho signing key";
 const ACCOUNT: &str = "developer";
 
-/// The OS's credential store. Nothing is opened until a command needs the key.
-pub struct OsKeychain;
+/// One entry of the OS's credential store, by its service name. Nothing is opened until a
+/// command needs it.
+pub struct OsKeychain(&'static str);
+
+/// The developer's signing key.
+pub const SIGNING_KEY: OsKeychain = OsKeychain("notcho signing key");
+/// The marketplace API token `notcho login` got.
+pub const MARKET_TOKEN: OsKeychain = OsKeychain("notcho marketplace token");
 
 /// Whether the store can be out of reach while holding a key: the Secret Service (Linux and other
 /// Unixes) may be absent (CI, a server, a container) or locked. A Mac's or Windows' always answers.
@@ -28,7 +33,7 @@ fn keychain_error(e: &Error) -> KeychainError {
 }
 
 impl OsKeychain {
-    fn entry() -> Result<Entry, KeychainError> {
+    fn entry(&self) -> Result<Entry, KeychainError> {
         #[cfg(target_os = "macos")]
         let store = apple_native_keyring_store::keychain::Store::new();
         #[cfg(windows)]
@@ -36,14 +41,14 @@ impl OsKeychain {
         #[cfg(all(unix, not(target_os = "macos")))]
         let store = zbus_secret_service_keyring_store::Store::new();
         store
-            .and_then(|store| store.build(SERVICE, ACCOUNT, None))
+            .and_then(|store| store.build(self.0, ACCOUNT, None))
             .map_err(|e| keychain_error(&e))
     }
 }
 
 impl Keychain for OsKeychain {
     fn load(&self) -> Result<Option<String>, KeychainError> {
-        match Self::entry()?.get_password() {
+        match self.entry()?.get_password() {
             Ok(secret) => Ok(Some(secret)),
             Err(Error::NoEntry) => Ok(None),
             Err(e) => Err(keychain_error(&e)),
@@ -51,10 +56,18 @@ impl Keychain for OsKeychain {
     }
 
     fn save(&self, secret: &str) -> Result<(), String> {
-        Self::entry()
+        self.entry()
             .map_err(|e| e.to_string())?
             .set_password(secret)
             .map_err(|e| e.to_string())
+    }
+
+    fn delete(&self) -> Result<bool, String> {
+        match self.entry().map_err(|e| e.to_string())?.delete_credential() {
+            Ok(()) => Ok(true),
+            Err(Error::NoEntry) => Ok(false),
+            Err(e) => Err(e.to_string()),
+        }
     }
 }
 

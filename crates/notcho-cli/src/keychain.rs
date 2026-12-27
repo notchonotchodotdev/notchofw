@@ -25,4 +25,11 @@ impl Keychain for MemoryKeychain {
         *self.secret.borrow_mut() = Some(secret.to_owned());
         Ok(())
     }
+
+    fn delete(&self) -> Result<bool, String> {
+        if let Some(reason) = &self.failing {
+            return Err(reason.to_string());
+        }
+        Ok(self.secret.borrow_mut().take().is_some())
+    }
 }
