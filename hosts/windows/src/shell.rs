@@ -971,6 +971,7 @@ impl App {
         let now = read_appearance();
         if self.appearance.as_ref() != Some(&now) {
             self.formatter = Icu::new(&now.locale);
+            self.text = HostText::new(&now.languages);
             self.dirty = true;
             self.send(&HostEvent::AppearanceChanged(now.clone()));
             self.appearance = Some(now);
