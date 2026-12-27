@@ -67,7 +67,7 @@ notcho build --app: not signed: sign Focus Timer.exe with your Authenticode cert
 notcho build --app: wrote dist/Focus Timer-windows and dist/Focus Timer-windows.zip
 ```
 
-The folder holds the notcho host renamed for your app (`Focus Timer.exe`, or `Focus Timer` on Linux), your plugin, its config and its icon; the zip holds the same folder. It runs as your app: its name and icon in the notification area or tray, its own Settings and data, and it shares the notch with notcho and other notcho apps as a Mac app does. notcho doesn't make installers (MSIX, AppImage, Flatpak) or sign Windows apps yet.
+It copies the notcho host for that OS (`@notcho/app-windows` or `@notcho/app-linux`, x86_64, fetched once per notcho version and kept in a cache). The folder holds that host renamed for your app (`Focus Timer.exe`, or `Focus Timer` on Linux), your plugin, its config and its icon; the zip holds the same folder. It runs as your app: its name and icon in the notification area or tray, its own Settings and data, and it shares the notch with notcho and other notcho apps as a Mac app does. notcho doesn't make installers (MSIX, AppImage, Flatpak) or sign Windows apps yet.
 
 ## Develop in your app
 

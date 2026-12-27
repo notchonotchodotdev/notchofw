@@ -116,8 +116,16 @@
         "@notcho/sdk": "workspace:^",
       },
     },
+    "packaging/npm/app-linux": {
+      "name": "@notcho/app-linux",
+      "version": "0.0.0",
+    },
     "packaging/npm/app-macos": {
       "name": "@notcho/app-macos",
+      "version": "0.0.0",
+    },
+    "packaging/npm/app-windows": {
+      "name": "@notcho/app-windows",
       "version": "0.0.0",
     },
     "packaging/npm/darwin-arm64": {
@@ -306,7 +314,11 @@
 
     "@jridgewell/trace-mapping": ["@jridgewell/trace-mapping@0.3.31", "", { "dependencies": { "@jridgewell/resolve-uri": "^3.1.0", "@jridgewell/sourcemap-codec": "^1.4.14" } }, "sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw=="],
 
+    "@notcho/app-linux": ["@notcho/app-linux@workspace:packaging/npm/app-linux"],
+
     "@notcho/app-macos": ["@notcho/app-macos@workspace:packaging/npm/app-macos"],
+
+    "@notcho/app-windows": ["@notcho/app-windows@workspace:packaging/npm/app-windows"],
 
     "@notcho/cli": ["@notcho/cli@workspace:packages/cli"],
 

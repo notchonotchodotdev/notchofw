@@ -1,0 +1,10 @@
+{
+  "name": "@notcho/app-linux",
+  "version": "0.0.0",
+  "license": "MIT OR Apache-2.0",
+  "description": "The Linux host that notcho build --app --os linux copies into a standalone app, fetched by @notcho/cli",
+  "files": [
+    "notcho",
+    "SHA256SUMS"
+  ]
+}
