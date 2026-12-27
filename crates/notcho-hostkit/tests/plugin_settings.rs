@@ -194,7 +194,7 @@ fn a_plugin_whose_key_was_revoked_is_flagged_above_uninstall() {
     let rows = pane(vec![a.clone()]).rows(&text);
     let id = "com.example.a".to_owned();
     assert_eq!(
-        kinds(&rows[5..]),
+        kinds(&plugin_part(&rows)[2..]),
         [
             (&RowKind::Error, REVOKED, true),
             (
