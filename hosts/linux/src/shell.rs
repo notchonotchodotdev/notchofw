@@ -1369,7 +1369,7 @@ impl App {
     fn about(&self) {
         let about = gtk::AboutDialog::new();
         about.set_program_name(Some(self.mode.name()));
-        about.set_version(Some(env!("CARGO_PKG_VERSION")));
+        about.set_version(Some(self.mode.version(env!("CARGO_PKG_VERSION"))));
         about.set_website(Some("https://notchonotcho.dev"));
         about.present();
     }

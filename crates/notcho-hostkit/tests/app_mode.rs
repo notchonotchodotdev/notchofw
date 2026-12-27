@@ -17,6 +17,7 @@ fn single(development: bool) -> AppMode {
         name: "Weather".to_owned(),
         bundle_id: "com.example.weather".to_owned(),
         plugin: "Plugins/com.example.weather-1.2.0.notchoplugin".to_owned(),
+        version: Some("1.2.0".to_owned()),
         development,
     }
 }
@@ -50,6 +51,8 @@ fn a_config_that_breaks_the_rules_is_invalid() {
         r#"{ "plugin": "Plugins/a.notchoplugin", "app": { "name": "A", "bundleId": 1 } }"#,
         r#"{ "plugin": 1, "app": { "name": "A", "bundleId": "com.example.a" } }"#,
         r#"{ "plugin": "Plugins/a.notchoplugin", "app": { "name": "A", "bundleId": "com.example.a" }, "development": "yes" }"#,
+        r#"{ "plugin": "Plugins/a.notchoplugin", "app": { "name": "A", "bundleId": "com.example.a", "version": 1 } }"#,
+        r#"{ "plugin": "Plugins/a.notchoplugin", "app": { "name": "A", "bundleId": "com.example.a", "version": "" } }"#,
     ];
     for json in broken {
         assert_eq!(read(json), Err(InvalidConfig), "{json}");
@@ -160,5 +163,18 @@ fn a_standalone_app_offers_its_own_plugin_under_its_own_name() {
     assert_eq!(
         mode.settings_title(&HostText::new(&[])),
         "\u{2068}Weather\u{2069} Settings"
+    );
+}
+
+/// About shows a standalone app's own `app.version`, as on macOS, and notcho's the runtime's.
+#[test]
+fn about_shows_the_app_s_own_version() {
+    assert_eq!(single(false).version("0.4.0"), "1.2.0");
+    assert_eq!(AppMode::Shared.version("0.4.0"), "0.4.0");
+    let without = r#"{ "plugin": "Plugins/a.notchoplugin", "app": { "name": "A", "bundleId": "com.example.a" } }"#;
+    assert_eq!(
+        read(without).unwrap().version("0.4.0"),
+        "0.4.0",
+        "none: the runtime's"
     );
 }

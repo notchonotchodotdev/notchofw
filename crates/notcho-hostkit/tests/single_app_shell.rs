@@ -26,6 +26,7 @@ fn weather() -> AppMode {
         name: "Weather".to_owned(),
         bundle_id: "com.example.weather".to_owned(),
         plugin: "Plugins/com.example.weather-1.0.0.notchoplugin".to_owned(),
+        version: None,
         development: false,
     }
 }

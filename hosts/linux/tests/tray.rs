@@ -144,6 +144,7 @@ fn a_standalone_app_s_items_carry_its_name() {
         name: "my_app".to_owned(),
         bundle_id: "com.example.app".to_owned(),
         plugin: "Plugins/a.notchoplugin".to_owned(),
+        version: None,
         development: false,
     };
     assert_eq!(

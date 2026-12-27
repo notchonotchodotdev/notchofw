@@ -1229,15 +1229,7 @@ impl App {
             return;
         };
         if let Some(i) = access::dot(request) {
-            let dots = self.dots.get(&display);
-            let event = dots.and_then(|(dots, panel)| {
-                let r = *dots.rects(*panel).get(i)?;
-                dots.at(
-                    *panel,
-                    Point::new(r.x + r.width / 2.0, r.y + r.height / 2.0),
-                )
-            });
-            if let Some(event) = event {
+            if let Some(event) = self.dots.get(&display).and_then(|(dots, _)| dots.select(i)) {
                 self.send(&event);
             }
             return;
@@ -2624,8 +2616,11 @@ fn menu_chosen(window: HWND, item: MenuItem) {
             with_app(|app| app.offer_bundled());
         }
         MenuItem::About => {
-            let version = Message::new("about-version").arg("version", env!("CARGO_PKG_VERSION"));
-            let about = with_app(|app| (app.mode.name().to_owned(), app.text.render(&version)));
+            let about = with_app(|app| {
+                let version = app.mode.version(env!("CARGO_PKG_VERSION"));
+                let version = Message::new("about-version").arg("version", version);
+                (app.mode.name().to_owned(), app.text.render(&version))
+            });
             if let Some((name, message)) = about {
                 dialogs::about(window, &name, &message);
             }

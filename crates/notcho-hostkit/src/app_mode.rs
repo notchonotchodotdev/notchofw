@@ -33,19 +33,21 @@ impl fmt::Display for InvalidConfig {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AppMode {
     Shared,
-    /// `name` and `bundle_id` are the app's, `plugin` its package's path beside the executable
-    /// (`Plugins/<file>.notchoplugin`), and a development build takes no part in the handoff.
+    /// `name`, `bundle_id` and `version` (About's) are the app's, `plugin` its package's path beside
+    /// the executable (`Plugins/<file>.notchoplugin`), and a development build takes no part in the handoff.
     Single {
         name: String,
         bundle_id: String,
         plugin: String,
+        version: Option<String>,
         development: bool,
     },
 }
 
 impl AppMode {
     /// The mode `config` says (`None` without one: notcho). `{ "plugin": "Plugins/<file>.notchoplugin",
-    /// "app": { "name", "bundleId", … } }`, as `notcho build --app` writes it; `development` is optional.
+    /// "app": { "name", "bundleId", "version", … } }`, as `notcho build --app` writes it; `app.version`
+    /// and `development` are optional.
     pub fn read(config: Option<&[u8]>) -> Result<Self, InvalidConfig> {
         let Some(config) = config else {
             return Ok(Self::Shared);
@@ -59,8 +61,12 @@ impl AppMode {
             None => Some(false),
             Some(on) => on.as_bool(),
         };
-        let (Some(plugin), Some(name), Some(bundle_id), Some(development)) =
-            (plugin, name, bundle_id, development)
+        let version = match config.pointer("/app/version") {
+            None => Some(None),
+            given => text(given).filter(|v| !v.is_empty()).map(Some),
+        };
+        let (Some(plugin), Some(name), Some(bundle_id), Some(version), Some(development)) =
+            (plugin, name, bundle_id, version, development)
         else {
             return Err(InvalidConfig);
         };
@@ -68,6 +74,7 @@ impl AppMode {
             name,
             bundle_id,
             plugin,
+            version,
             development,
         })
     }
@@ -95,6 +102,17 @@ impl AppMode {
         match self {
             Self::Shared => NOTCHO,
             Self::Single { bundle_id, .. } => bundle_id,
+        }
+    }
+
+    /// The version About shows: a standalone app's own `app.version`, else `runtime`'s, notcho's.
+    pub fn version<'a>(&'a self, runtime: &'a str) -> &'a str {
+        match self {
+            Self::Single {
+                version: Some(version),
+                ..
+            } => version,
+            _ => runtime,
         }
     }
 
