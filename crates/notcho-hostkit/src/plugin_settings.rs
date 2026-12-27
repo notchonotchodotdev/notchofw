@@ -1,6 +1,6 @@
 //! Settings as the Windows and Linux hosts lay it out (spec §15.6): General's display, compact
-//! width and hide in full screen (`NotchoHostKit`'s `GeneralSettingsModel`), then Settings → Plugins, `NotchoHostKit`'s `PluginsSettingsModel`, as a column of rows a host
-//! makes a native control of each. Each change goes to the core, which reports the settings or the
+//! width and hide in full screen (`NotchoHostKit`'s `GeneralSettingsModel`), then Settings → Plugins, `NotchoHostKit`'s `PluginsSettingsModel`, then Settings → Developer
+//! (`developer_settings`), as a column of rows a host makes a native control of each. Each change goes to the core, which reports the settings or the
 //! list again; the rows are made again from them.
 
 use notcho_core::services::settings::{COMPACT_WIDTH_RANGE, Hotkey, Modifier, Setting};
@@ -10,6 +10,7 @@ use serde_json::Value;
 
 use crate::app_menu::CoreCommand;
 use crate::app_mode::AppMode;
+use crate::developer_settings::{DevSession, DeveloperConnection, DeveloperSettings};
 use crate::host_text::{HostText, Message};
 use crate::prompts::label;
 use crate::settings::{DisplayChoice, HostSettings};
@@ -98,6 +99,16 @@ pub enum PaneAction {
     /// Moves the plugin one place up the priority order, or down (spec §9.3).
     MoveUp(String),
     MoveDown(String),
+    /// Turns the developer connection on or off (spec §13.4).
+    DeveloperConnection,
+    /// Allows the session's plugin to load, or denies it.
+    Answer {
+        session: DevSession,
+        approved: bool,
+    },
+    /// Closes the session with this id.
+    Disconnect(String),
+    RevealLogs,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -122,7 +133,7 @@ pub struct Row {
 }
 
 impl Row {
-    fn new(kind: RowKind, label: String, indent: bool) -> Self {
+    pub(crate) fn new(kind: RowKind, label: String, indent: bool) -> Self {
         Self {
             kind,
             label,
@@ -140,7 +151,7 @@ enum HotkeyProblem {
     Os(String),
 }
 
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Default)]
 pub struct SettingsPane {
     /// The settings the core reported last.
     settings: HostSettings,
@@ -159,6 +170,8 @@ pub struct SettingsPane {
     uninstalling: Option<InstalledPlugin>,
     /// Whether the app starts at login, once the host reports it: only then does it show.
     launch_at_login: Option<bool>,
+    /// Settings → Developer, once the host gives it its connection.
+    developer: Option<DeveloperSettings>,
 }
 
 impl SettingsPane {
@@ -176,8 +189,22 @@ impl SettingsPane {
         self.plugins = Some(plugins);
     }
 
+    /// The core's settings; the developer connection starts or stops as its setting says.
     pub fn set_settings(&mut self, settings: &HostSettings) {
         self.settings = settings.clone();
+        if let Some(developer) = &mut self.developer {
+            developer.reported(settings.developer_connection);
+        }
+    }
+
+    /// Shows Settings → Developer, over the host's `connection`, as the app `mode` has it.
+    pub fn set_developer(&mut self, connection: Box<dyn DeveloperConnection>, mode: &AppMode) {
+        self.developer = Some(DeveloperSettings::new(connection, mode));
+    }
+
+    /// Settings → Developer, which the host tells of the sessions that ask and end.
+    pub fn developer(&mut self) -> Option<&mut DeveloperSettings> {
+        self.developer.as_mut()
     }
 
     /// The displays connected, which Display offers.
@@ -280,6 +307,9 @@ impl SettingsPane {
                     plugin_rows(plugin, text, manages, moves, &mut rows);
                 }
             }
+        }
+        if let Some(developer) = &self.developer {
+            developer.rows(text, &mut rows);
         }
         rows
     }
@@ -414,6 +444,21 @@ impl SettingsPane {
             }
             PaneAction::MoveUp(id) => self.swap(id, |i| i.checked_sub(1)),
             PaneAction::MoveDown(id) => self.swap(id, |i| Some(i + 1)),
+            PaneAction::DeveloperConnection => Some(CoreCommand::SetSetting {
+                key: "developerConnection".to_owned(),
+                value: (!self.developer.as_ref().is_some_and(|d| d.on())).to_string(),
+            }),
+            developer => {
+                let settings = self.developer.as_mut()?;
+                match developer {
+                    PaneAction::Answer { session, approved } => {
+                        settings.answer(session, *approved);
+                    }
+                    PaneAction::Disconnect(session) => settings.disconnect(session),
+                    _ => settings.reveal_logs(),
+                }
+                None
+            }
         }
     }
 

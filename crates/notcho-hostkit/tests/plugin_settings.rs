@@ -248,8 +248,8 @@ fn each_action_asks_the_core_for_its_change() {
         Some(CoreCommand::Enable(id("com.example.b")))
     );
     // The whole granted set, in the requested order.
-    let grant = |permission: &str| {
-        pane.clone().act(&PaneAction::Permission {
+    let mut grant = |permission: &str| {
+        pane.act(&PaneAction::Permission {
             plugin: id("com.example.a"),
             permission: id(permission),
         })

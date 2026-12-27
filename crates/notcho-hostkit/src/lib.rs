@@ -11,6 +11,7 @@ pub mod arrange;
 pub mod click_through;
 pub mod controls;
 pub mod date_text;
+pub mod developer_settings;
 pub mod displays;
 pub mod elements;
 pub mod geometry;

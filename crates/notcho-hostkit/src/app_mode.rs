@@ -123,6 +123,12 @@ impl AppMode {
         *self == Self::Shared
     }
 
+    /// Has the developer connection `notcho dev` side-loads through (spec §13.4): notcho, and a
+    /// standalone app's development build.
+    pub fn has_developer_connection(&self) -> bool {
+        self.manages_plugins() || self.is_development_build()
+    }
+
     /// A standalone app's development build, which hosts its own plugin and takes no part in the
     /// hosting handoff.
     pub fn is_development_build(&self) -> bool {

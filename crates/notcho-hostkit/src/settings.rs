@@ -48,6 +48,8 @@ pub struct HostSettings {
     pub compact_width: f64,
     /// Whether the user has seen the onboarding (spec §15.6): off when missing, so it shows.
     pub onboarded: bool,
+    /// Whether the developer connection listens (spec §13.4): off when missing.
+    pub developer_connection: bool,
 }
 
 impl Default for HostSettings {
@@ -58,6 +60,7 @@ impl Default for HostSettings {
             display: DisplayChoice::BuiltIn,
             compact_width: COMPACT_WIDTH,
             onboarded: false,
+            developer_connection: false,
         }
     }
 }
@@ -85,6 +88,10 @@ impl HostSettings {
                 _ => defaults.compact_width,
             },
             onboarded: matches!(checked("onboarded"), Some(Setting::Onboarded(true))),
+            developer_connection: matches!(
+                checked("developerConnection"),
+                Some(Setting::DeveloperConnection(true))
+            ),
         })
     }
 }

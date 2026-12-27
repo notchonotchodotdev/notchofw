@@ -62,6 +62,17 @@ settings-uninstall-detail = Its code, its stored data and its permissions are re
 settings-launch-at-login = Launch at login
 settings-launch-at-login-failed = Launch at login couldn't be changed: { $error }
 settings-reveal-logs = Reveal Logs
+settings-developer = Developer
+settings-developer-connection = Developer connection
+settings-developer-connection-detail = Lets notcho dev --app side-load plugins from this computer. It turns off when the app quits.
+settings-developer-asking = Allow { $name } ({ $plugin }) to load?
+settings-developer-asking-detail = notcho dev --app wants to side-load it. It gets the storage and permissions of its id.
+settings-developer-allow = Allow
+settings-developer-deny = Deny
+settings-developer-approved = Approved sessions
+settings-developer-none = None
+settings-developer-session = { $name } ({ $plugin })
+settings-developer-disconnect = Disconnect
 cancel = Cancel
 
 ## Installing a package the user opened.
