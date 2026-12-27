@@ -167,6 +167,81 @@ Revocations now have the consequences listed under Rotation and revocation: a pl
 
 The feed's `expires` was added after the amendment above (see Expiry). Nothing had shipped with feeds yet, so it is required, and the format stays version 1.
 
+## Amendment (2026-12-27): the marketplace's catalog, version blocks and licenses (NOT-480, NOT-488)
+
+ADR 0032 (the marketplace) and ADR 0033 (payments and licensing) add documents a host checks beside packages and feeds. Each is signed as the rest of this ADR signs: Ed25519, `verify_strict`, a prefix of its own and then RFC 8785 canonical JSON, so no signature can be replayed as another kind. The new prefixes are:
+
+| Prefix                       | Signed by                        | Over                                |
+| ---------------------------- | -------------------------------- | ----------------------------------- |
+| `notcho-catalog-v1\n`        | a marketplace key                | the `catalog` object                |
+| `notcho-block-v1\n`          | a marketplace key                | `{ plugin, versions, reason }`      |
+| `notcho-license-v1\n`        | a marketplace's license key      | the `license` object                |
+| `notcho-license-revoke-v1\n` | a marketplace's license key      | `{ license, reason }`               |
+| `notcho-device-v1\n`         | the device key of the app asking | `{ device, licenses, nonce, time }` |
+
+The marketplace keys are the countersigning keys a host ships (above). The license keys are a separate pair it ships beside them (ADR 0033 §3), so a leak of one doesn't forge the other. ADR 0032 also names `notcho-account-v1`, which its accounts define.
+
+### The signed catalog
+
+```json
+{
+  "v": 1,
+  "catalog": {
+    "expires": 1799366400,
+    "listings": [
+      {
+        "id": "com.example.focus",
+        "developer": "3f2a 91c0 7be4 05d1",
+        "version": "1.3.0",
+        "notcho": "^1.0.0",
+        "url": "https://market.notchonotcho.dev/p/…/focus-1.3.0.notchoplugin",
+        "sha256": "sha256:9f86d0…",
+        "size": 48213
+      }
+    ]
+  },
+  "key": "ed25519:…",
+  "signature": "<base64url>"
+}
+```
+
+- At most 16 MB. `v` other than 1 is refused as needing a newer notcho; any field that doesn't read refuses the whole catalog.
+- `key` must be a marketplace key the host ships, and `signature` must verify with it. The marketplace re-signs the catalog daily with `expires` 7 days ahead; once the host's clock reaches `expires` the catalog is refused, as an expired feed is (TUF's freeze attack).
+- Each listing is the newest version of a plugin: its `id`, the developer key's fingerprint, and the version's `version`, `notcho`, `url`, `sha256` and `size`, checked as a feed's versions are. Other fields (the listing's name, kind, price, model) pass through unread by the core. The catalog says what to offer; the package's own `notcho.sig`, the pin and the install prompt still decide what installs.
+
+### The revocation list and version blocks
+
+The marketplace serves one revocation list, fetched daily with the catalog from a URL shipped beside its keys. The list itself isn't signed: each entry is, so a mirror can serve it and nobody can forge an entry.
+
+```json
+{
+  "v": 1,
+  "revocations": [{ "revoked": "ed25519:…", "signature": "<base64url>" }],
+  "blocks": [{ "plugin": "com.example.focus", "versions": "1.3.0 || 1.3.1", "reason": "malware", "signature": "<base64url>" }],
+  "licenses": [{ "license": "lic_6f1c…", "reason": "refunded", "signature": "<base64url>" }]
+}
+```
+
+- `revocations` are this ADR's key revocations, kept and acted on as before.
+- **A block** withdraws the versions of one plugin that `versions` (an npm range) takes, without revoking the developer's key: ADR 0032 §9's third takedown level. It is kept only when a marketplace key signed it, in the registry beside the revoked keys. A blocked version is refused at install and as an update. An installed plugin whose version a newly kept block takes is disabled once, with a notice giving the reason, as a marketplace's key revocation disables its plugins; the user may enable it again. A version outside the range installs and runs as usual, so the developer's fixed release reaches users.
+- **A license revocation** names a license token's `id` (a refund or a chargeback, ADR 0033 §5). It is kept when a license key signed it. A plugin running with that token stops, with a notice.
+
+### License tokens
+
+The token is ADR 0033 §3's: `{ v: 1, license: { id, plugin, kind, versions?, device, issued, expires?, refresh? }, key, signature }`, at most 4 KB. A host checks it offline before running a plugin whose manifest names a marketplace (`license: { marketplace }`, spec §12.2):
+
+1. It parses, `v` is 1, `key` is one of that marketplace's license keys and the signature verifies; `plugin` is the plugin's id. `kind` is `purchase`, `subscription` or `trial`; a subscription or trial must have `expires`, a purchase must not.
+2. Its `id` isn't revoked.
+3. `device` is this app's device key: an Ed25519 key each notcho app makes once and keeps in the OS keychain, behind a port.
+4. The plugin's version is in `versions`, when it is set.
+5. Against the time (below): a purchase never ends; a subscription is licensed until 14 days before `expires` (the grace the server adds to the period's end), then in grace until `expires`; a trial runs until `expires`. Past `expires` it has expired.
+
+The time checked is the later of the wall clock and the latest wall-clock time the host has seen, which the registry keeps, so winding the clock back doesn't extend a trial or a subscription. `refresh` is when the host should next ask the server for a fresh token; a token past it still counts.
+
+A refresh request is signed by the device key: `{ v: 1, request: { device, licenses, nonce, time }, signature }`. The device key is inside the signed object, so the server checks the signature before it looks anything up, and `nonce` and `time` stop a replay.
+
+Developer Mode (spec §13.4) skips the check for a plugin side-loaded from the developer's own connection. A package installed normally is always checked, and so is one a guest app hands over: until `handoff.register` carries its token (ADR 0033 §4), a guest's paid plugin doesn't run.
+
 ## Alternatives considered
 
 - **Sigstore keyless signing.** It needs online services and an OIDC identity to sign, which hobbyists without CI don't have. Verifying it offline needs a trust root and an inclusion proof. A marketplace may add Sigstore provenance later, as a second kind of countersignature, without changing this format.
