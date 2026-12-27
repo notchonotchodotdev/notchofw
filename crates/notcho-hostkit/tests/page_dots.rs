@@ -123,3 +123,16 @@ fn each_dot_s_drawn_centre_selects_its_page() {
         );
     }
 }
+
+/// The accessible button over dot `i` sits on `rects(panel)[i]`, the box drawn and hit-tested,
+/// and pressing it names that dot's page; past the last dot it names none (NOT-525).
+#[test]
+fn a_dots_button_names_the_page_its_box_selects() {
+    let dots = PageDots::new(&visible(Some("a"), &["a", "b", "c"])).unwrap();
+    for (i, rect) in dots.rects(PANEL).into_iter().enumerate() {
+        let centre = Point::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+        assert_eq!(dots.select(i), dots.at(PANEL, centre));
+        assert!(dots.select(i).is_some());
+    }
+    assert_eq!(dots.select(3), None);
+}

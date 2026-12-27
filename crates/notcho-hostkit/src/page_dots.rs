@@ -65,9 +65,13 @@ impl PageDots {
 
     /// What a click at `at` sends the core: the page of the dot there.
     pub fn at(&self, panel: Rect, at: Point) -> Option<HostEvent> {
-        let i = self.rects(panel).iter().position(|r| contains(*r, at))?;
+        self.select(self.rects(panel).iter().position(|r| contains(*r, at))?)
+    }
+
+    /// What pressing dot `index` (its accessible button, on `rects(panel)[index]`) sends the core.
+    pub fn select(&self, index: usize) -> Option<HostEvent> {
         Some(HostEvent::SelectPage {
-            plugin: self.pages[i].clone(),
+            plugin: self.pages.get(index)?.clone(),
         })
     }
 

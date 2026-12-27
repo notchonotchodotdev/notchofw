@@ -379,17 +379,18 @@ impl IslandView {
 
     /// An invisible button over each page dot, which the screen reader reads as its page of all
     /// and presses to name its page to the core. The pointer passes through it: the window's
-    /// click names the page (`dot_at`).
+    /// click names the page (`dot_at`). Its box is the dot's own (`notcho-dot` drops the theme's
+    /// minimum size, which grew it to 36 by 34 off the dot, NOT-525).
     fn dots(&mut self, dots: &PageDots, panel: Rect) {
         for (i, rect) in dots.rects(panel).into_iter().enumerate() {
             let button = gtk::Button::new();
+            button.add_css_class("notcho-dot");
             button.set_opacity(0.0);
             button.set_can_focus(false);
             button.set_can_target(false);
             button.update_property(&[gtk::accessible::Property::Label(&dots.label(i))]);
             button.update_state(&[gtk::accessible::State::Selected(Some(i == dots.current()))]);
-            let middle = Point::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
-            let (events, selected) = (self.events.clone(), dots.at(panel, middle));
+            let (events, selected) = (self.events.clone(), dots.select(i));
             button.connect_clicked(move |_| {
                 if let Some(event) = selected.clone() {
                     events(RenderEvent::Send(event));
@@ -1259,4 +1260,5 @@ fn paint(
 /// The style the renderer's controls need: a text field draws only its text and caret, over the
 /// field the painting draws.
 pub const CSS: &str = "entry.notcho-field { background: none; border: none; box-shadow: none; \
-     outline: none; min-height: 0; padding: 0 6px; color: white; }";
+     outline: none; min-height: 0; padding: 0 6px; color: white; }\n\
+     button.notcho-dot { min-width: 0; min-height: 0; padding: 0; margin: 0; border: none; }";

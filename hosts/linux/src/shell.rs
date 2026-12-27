@@ -102,6 +102,10 @@ use crate::ports::{self, PromptWindow};
 use crate::settings_window::{Ask, SettingsWindow};
 use crate::status_item::{Pixmap, StatusItem};
 
+/// The longest a layer surface keeps the keyboard exclusively, in case the compositor never
+/// reports it active (NOT-525).
+const EXCLUSIVE_FOR: Duration = Duration::from_millis(250);
+
 thread_local! {
     /// Everything GTK's handlers reach, on the main thread.
     static APP: RefCell<Option<App>> = const { RefCell::new(None) };
@@ -520,12 +524,26 @@ impl Island {
     }
 
     /// Takes the keyboard: exclusively on a layer surface, which the compositor focuses at once
-    /// (on demand it would wait for the next click), on demand again once it has it so a click
-    /// elsewhere takes it away; by `SetInputFocus` on X11, where the window manager never focuses
-    /// an unmanaged window.
+    /// (on demand it would wait for the next click), on demand again once it has it (`is-active`)
+    /// or after `EXCLUSIVE_FOR` at the latest, so a click elsewhere takes it away; straight on
+    /// demand when it has it already, as no `is-active` change would come to end the exclusive
+    /// grab (NOT-525). By `SetInputFocus` on X11, where the window manager never focuses an
+    /// unmanaged window.
     fn take_keyboard(&self, x11: Option<&X11>) {
         if self.window.is_layer_window() {
-            self.window.set_keyboard_mode(KeyboardMode::Exclusive);
+            if self.window.is_active() {
+                self.window.set_keyboard_mode(KeyboardMode::OnDemand);
+            } else {
+                self.window.set_keyboard_mode(KeyboardMode::Exclusive);
+                let window = self.window.downgrade();
+                glib::timeout_add_local_once(EXCLUSIVE_FOR, move || {
+                    if let Some(window) = window.upgrade()
+                        && window.keyboard_mode() == KeyboardMode::Exclusive
+                    {
+                        window.set_keyboard_mode(KeyboardMode::OnDemand);
+                    }
+                });
+            }
         }
         if let (Some(x11), Some(xid)) = (x11, self.xid()) {
             x11.focus(xid);
