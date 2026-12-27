@@ -1,7 +1,7 @@
 //! Settings (spec §15.6, ADR 0026): one GTK window drawing notcho-hostkit's `SettingsPane` rows as
 //! native controls (headings, texts, a plugin's last error, check buttons, the display choices as
 //! one group of radio buttons, and buttons), then the
-//! Linux host's own launch at login and Reveal Logs. The rows follow the core's reports: when only
+//! Linux host's own launch at login. The rows follow the core's reports: when only
 //! the ticks changed, in place, so the keyboard focus stays where it was. Raw toolkit calls only
 //! (spec §3.3): what a control asks is the row's `PaneAction`, sent through `Run`.
 
@@ -21,7 +21,6 @@ pub enum Ask {
     Key(String, Modifiers),
     /// Start at login, or not (XDG autostart).
     LaunchAtLogin(bool),
-    RevealLogs,
 }
 
 pub type Run = Rc<dyn Fn(Ask)>;
@@ -62,11 +61,6 @@ impl SettingsWindow {
             }
         });
         column.append(&login);
-        let reveal = gtk::Button::with_label(&text.say("settings-reveal-logs"));
-        reveal.set_halign(gtk::Align::Start);
-        let revealed = run.clone();
-        reveal.connect_clicked(move |_| revealed(Ask::RevealLogs));
-        column.append(&reveal);
         let recording = Rc::new(Cell::new(false));
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);

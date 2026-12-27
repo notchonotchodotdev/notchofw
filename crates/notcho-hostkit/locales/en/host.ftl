@@ -73,6 +73,7 @@ settings-developer-approved = Approved sessions
 settings-developer-none = None
 settings-developer-session = { $name } ({ $plugin })
 settings-developer-disconnect = Disconnect
+developer-failed = The developer connection didn't start: { $error }
 cancel = Cancel
 
 ## Installing a package the user opened.

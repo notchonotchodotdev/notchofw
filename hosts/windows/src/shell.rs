@@ -24,15 +24,18 @@ use std::collections::HashMap;
 use std::path::{self, PathBuf};
 use std::sync::Arc;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
-use std::{env, mem, process, ptr, slice};
+use std::{env, fs, mem, process, ptr, slice};
 
 use accesskit::{ActionHandler, ActionRequest, ActivationHandler, TreeUpdate};
 use accesskit_windows::{Adapter, QueuedEvents};
-use notcho_ffi::{Core, CoreConfig, CoreError, Handoff, HandoffApp};
+use notcho_ffi::{
+    Core, CoreConfig, CoreError, DeveloperListener, Handoff, HandoffApp, LogFile, LogLevel,
+};
 use notcho_hostkit::alerts::Alerts;
 use notcho_hostkit::app_menu::{CoreCommand, MenuItem};
 use notcho_hostkit::app_mode::AppMode;
 use notcho_hostkit::arrange::{Arranged, Arranger, Size, SlotBoxes};
+use notcho_hostkit::developer_settings::DeveloperConnection;
 use notcho_hostkit::displays::{DisplaysWatch, FullScreenWatch, Monitor, Window, monitor_at};
 use notcho_hostkit::geometry::{PixelPoint, PixelRect, Point, Rect};
 use notcho_hostkit::host_text::{HostText, Message};
@@ -268,9 +271,12 @@ pub fn run() {
         // Every app draws once it hosts (spec §15.8): one notch, whichever notcho apps run.
         held: true,
     };
+    let logs = data.join("Logs");
+    let log = LogFile::new(logs.to_string_lossy().into_owned());
     // The port calls go to the first window's procedure, on this thread.
     let ports = Arc::new(Ports {
         window: windows[0] as usize,
+        log: log.clone(),
     });
     let core = Core::new(
         config,
@@ -284,6 +290,13 @@ pub fn run() {
         ports.clone(),
     )
     .unwrap_or_else(|e| fail(&e.to_string()));
+    let developer = Developer {
+        core: core.clone(),
+        folder: data.to_string_lossy().into_owned(),
+        logs,
+        events: ports.clone(),
+        listener: None,
+    };
     let handoff = start_handoff(&core, &mode, &folder, ports);
     let scene = Scene::new().unwrap_or_else(|e| fail(&format!("no Direct2D: {e}")));
     let surfaces = monitors
@@ -346,7 +359,9 @@ pub fn run() {
         login: RunKey::new(mode.id(), &exe),
         mode,
         handoff,
+        log,
     };
+    app.pane.set_developer(Box::new(developer), &app.mode);
     if let Some(displays) = app.displays.changed(&app.monitors) {
         app.send(&HostEvent::DisplaysChanged(displays));
     }
@@ -369,7 +384,71 @@ pub fn run() {
     if let Some(handoff) = with_app(|app| app.handoff.take()).flatten() {
         handoff.stop();
     }
+    with_app(|app| {
+        // Deletes `developer.json`, so `notcho dev --app` doesn't find a stale port.
+        if let Some(developer) = app.pane.developer() {
+            developer.quit();
+        }
+        app.log.flush();
+    });
     APP.take();
+}
+
+/// Settings → Developer's port (spec §13.4): notcho-ffi's listener, writing `developer.json` in
+/// the data folder while the connection is on, its sessions posted through `events`, and the log
+/// file, selected in File Explorer.
+struct Developer {
+    core: Arc<Core>,
+    folder: String,
+    logs: PathBuf,
+    events: Arc<Ports>,
+    listener: Option<Arc<DeveloperListener>>,
+}
+
+impl DeveloperConnection for Developer {
+    fn start(&mut self) {
+        let events = self.events.clone();
+        match DeveloperListener::start(self.folder.clone(), self.core.clone(), events) {
+            Ok(listener) => self.listener = Some(listener),
+            // Posted: the app is busy with the setting that started it.
+            Err(e) => ports::post(
+                self.events.window as HWND,
+                Call::DeveloperFailed(e.to_string()),
+            ),
+        }
+    }
+    fn stop(&mut self) {
+        if let Some(listener) = self.listener.take() {
+            listener.stop();
+        }
+    }
+    fn answer(&mut self, session: &str, plugin: &str, approved: bool) {
+        if let Some(listener) = &self.listener {
+            listener.answer(session.to_owned(), plugin.to_owned(), approved);
+        }
+    }
+    fn disconnect(&mut self, session: &str) {
+        if let Some(listener) = &self.listener {
+            listener.disconnect(session.to_owned());
+        }
+    }
+    fn reveal_logs(&mut self) {
+        use std::os::windows::process::CommandExt;
+        let file = self.logs.join("notcho.log");
+        // While there is no log file yet, its folder opens.
+        let shown = if file.exists() {
+            process::Command::new("explorer")
+                .raw_arg(format!("/select,\"{}\"", file.display()))
+                .spawn()
+        } else {
+            fs::create_dir_all(&self.logs)
+                .and_then(|()| process::Command::new("explorer").arg(&self.logs).spawn())
+        };
+        if let Err(e) = shown {
+            // not localized: stderr
+            eprintln!("notcho: the logs weren't shown: {e}");
+        }
+    }
 }
 
 /// Elects among the notcho apps running (spec §15.8, ADR 0030): a standalone app hands its plugin
@@ -540,6 +619,8 @@ struct App {
     login: RunKey,
     /// Who of the notcho apps running hosts the notch, until the app quits.
     handoff: Option<Arc<Handoff>>,
+    /// The rotating log file, in the data folder's `Logs`.
+    log: Arc<LogFile>,
 }
 
 /// A `Menu`'s popup to show: its items, where, and whose.
@@ -585,7 +666,7 @@ impl App {
                 let actions = self.prompts.dismiss(id);
                 self.prompting(actions);
             }
-            Call::Notice(text, severity) => self.tray.notify(&text, severity),
+            Call::Notice(text, severity) => self.notify(&text, severity),
             Call::PromptCommand(id, control) => self.prompt_command(id, control),
             Call::Settings(json) => self.settings(&json),
             Call::Plugins(json) => match InstalledPlugin::list(&json) {
@@ -607,6 +688,25 @@ impl App {
                 let actions = self.panels.set_drawing(hosting);
                 self.act(actions);
                 self.dirty = true;
+            }
+            Call::DeveloperAsked(session) => {
+                // Settings comes forward to ask, unless it was denied.
+                if self.pane.developer().is_some_and(|d| d.asked(session)) {
+                    self.show_settings();
+                    self.open_settings();
+                }
+            }
+            Call::DeveloperEnded(session) => {
+                if let Some(developer) = self.pane.developer() {
+                    developer.ended(&session);
+                }
+                self.show_settings();
+            }
+            Call::DeveloperFailed(error) => {
+                let message = Message::new("developer-failed").arg("error", error);
+                let text =
+                    NoticeText::new(wire::Severity::Error, None, &self.text.render(&message));
+                self.notify_error(&text);
             }
         }
     }
@@ -677,9 +777,7 @@ impl App {
             hotkey.and_then(|h| hotkey_problem(&h, typing, registered, &self.text))
         {
             let text = NoticeText::new(wire::Severity::Warning, None, &problem);
-            // not localized: stderr, the notice's log line
-            eprintln!("Warning {}", text.body);
-            self.tray.notify(&text, notcho_ffi::Severity::Warning);
+            self.notify(&text, notcho_ffi::Severity::Warning);
         }
     }
 
@@ -711,9 +809,20 @@ impl App {
     }
 
     fn notify_error(&mut self, text: &NoticeText) {
+        self.notify(text, notcho_ffi::Severity::Error);
+    }
+
+    /// A notice's log lines, and a toast.
+    fn notify(&mut self, text: &NoticeText, severity: notcho_ffi::Severity) {
         // not localized: stderr, the notice's log line
-        eprintln!("Error {}", text.body);
-        self.tray.notify(text, notcho_ffi::Severity::Error);
+        eprintln!("{severity:?} {}", text.body);
+        let level = match severity {
+            notcho_ffi::Severity::Info => LogLevel::Info,
+            notcho_ffi::Severity::Warning => LogLevel::Warn,
+            notcho_ffi::Severity::Error => LogLevel::Error,
+        };
+        self.log.notice(level, None, text.body.clone());
+        self.tray.notify(text, severity);
     }
 
     /// Installs each file the user opened, in order; one that isn't a package, or that the core
@@ -803,7 +912,11 @@ impl App {
         }
         match self.pane.act(&action) {
             Some(command) => self.run(command),
-            None => self.ask_uninstall = self.pane.uninstall_question(&self.text),
+            None => {
+                self.ask_uninstall = self.pane.uninstall_question(&self.text);
+                // A developer session was answered or disconnected: its rows change.
+                self.show_settings();
+            }
         }
     }
 

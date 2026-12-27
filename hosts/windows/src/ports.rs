@@ -6,12 +6,15 @@
 //! (`shell`).
 
 use std::path::Path;
+use std::sync::Arc;
 use std::{io, mem, ptr};
 
 use notcho_ffi::{
-    Clipboard, HandoffEvents, LogLevel, LogPort, Notice, Notifier, PermissionPrompt,
-    PermissionPrompter, PluginsObserver, Presenter, SettingsObserver, Severity, UrlOpener,
+    Clipboard, DeveloperEvents, HandoffEvents, LogFile, LogLevel, LogPort, Notice, Notifier,
+    PermissionPrompt, PermissionPrompter, PluginsObserver, Presenter, SettingsObserver, Severity,
+    UrlOpener,
 };
+use notcho_hostkit::developer_settings::DevSession;
 use notcho_hostkit::login::LoginItem;
 use notcho_hostkit::notices::{NoticeText, fit_utf16};
 use notcho_hostkit::prompts::{PermissionSheet, PromptRequest};
@@ -91,12 +94,20 @@ pub enum Call {
     Opened(Vec<String>),
     /// The app hosts the notch now (it draws), or no longer does (spec §15.8).
     Hosting(bool),
+    /// A developer session's first load of a plugin, to approve (spec §13.4).
+    DeveloperAsked(DevSession),
+    /// A developer session closed: its id.
+    DeveloperEnded(String),
+    /// The developer connection's listener didn't start: why.
+    DeveloperFailed(String),
 }
 
 /// The host ports: each call goes to the UI thread through the first island window's queue.
 pub struct Ports {
     /// The window whose procedure takes the calls, as an address: a handle is not `Send`.
     pub window: usize,
+    /// The rotating log file, which takes lines from any thread.
+    pub log: Arc<LogFile>,
 }
 
 impl Ports {
@@ -185,8 +196,6 @@ impl Notifier for Ports {
             Severity::Error => wire::Severity::Error,
         };
         let text = NoticeText::new(severity, notice.plugin.as_deref(), &notice.message);
-        // not localized: stderr, the notice's log line
-        eprintln!("{:?} {}", notice.severity, text.body);
         self.post(Call::Notice(text, notice.severity));
     }
 }
@@ -218,8 +227,24 @@ impl PluginsObserver for Ports {
     }
 }
 
+impl DeveloperEvents for Ports {
+    fn asked(&self, session: String, plugin: String, name: String) {
+        self.post(Call::DeveloperAsked(DevSession {
+            id: session,
+            plugin,
+            name,
+        }));
+    }
+    fn ended(&self, session: String) {
+        self.post(Call::DeveloperEnded(session));
+    }
+}
+
 impl LogPort for Ports {
     fn log(&self, level: LogLevel, plugin: Option<String>, message: String) {
+        if level != LogLevel::Debug {
+            self.log.log(level, plugin.clone(), message.clone());
+        }
         // not localized: stderr
         eprintln!(
             "{level:?} {}: {message}",

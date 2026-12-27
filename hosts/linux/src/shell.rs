@@ -37,15 +37,16 @@ use gtk::prelude::*;
 use gtk::{cairo, gdk, gio, glib};
 use gtk4_layer_shell::{Edge, KeyboardMode, LayerShell};
 use notcho_ffi::{
-    Clipboard, Core, CoreConfig, Handoff, HandoffApp, HandoffEvents, LogFile, LogLevel, LogPort,
-    Notice, Notifier, PermissionPrompt, PermissionPrompter, PluginsObserver, Presenter,
-    SettingsObserver, Severity, UrlOpener,
+    Clipboard, Core, CoreConfig, DeveloperEvents, DeveloperListener, Handoff, HandoffApp,
+    HandoffEvents, LogFile, LogLevel, LogPort, Notice, Notifier, PermissionPrompt,
+    PermissionPrompter, PluginsObserver, Presenter, SettingsObserver, Severity, UrlOpener,
 };
 use notcho_hostkit::alerts::Alerts;
 use notcho_hostkit::app_menu::{CoreCommand, MenuItem};
 use notcho_hostkit::app_mode::AppMode;
 use notcho_hostkit::arrange::Size;
 use notcho_hostkit::click_through::Pointer;
+use notcho_hostkit::developer_settings::{DevSession, DeveloperConnection};
 use notcho_hostkit::displays::{FullScreenWatch, Monitor, STRIP_HEIGHT, Window, monitor_at};
 use notcho_hostkit::geometry::{PixelPoint, PixelRect, Point, Rect};
 use notcho_hostkit::host_text::{HostText, Message};
@@ -189,6 +190,13 @@ pub fn run() {
         ports.clone(),
     )
     .unwrap_or_else(|e| fail(&e.to_string()));
+    let developer = Developer {
+        core: core.clone(),
+        folder: data.to_string_lossy().into_owned(),
+        logs,
+        events: ports.clone(),
+        listener: None,
+    };
     let handoff = start_handoff(&core, &mode, &folder, ports);
     let x11 = display.is::<X11Display>().then(X11::connect).flatten();
     let main_loop = glib::MainLoop::new(None, false);
@@ -230,7 +238,6 @@ pub fn run() {
         ticks: HashMap::new(),
         main_loop: main_loop.clone(),
         log,
-        logs,
         places,
         text: HostText::new(&languages(variable)),
         pane: SettingsPane::default(),
@@ -242,6 +249,7 @@ pub fn run() {
         mode,
         handoff,
     };
+    app.pane.set_developer(Box::new(developer), &app.mode);
     app.show(monitors);
     app.register_desktop();
     if let Some(x11) = app.x11.clone() {
@@ -789,8 +797,6 @@ struct App {
     ticks: HashMap<DisplayId, glib::SourceId>,
     main_loop: glib::MainLoop,
     log: Arc<LogFile>,
-    /// The log file's folder.
-    logs: PathBuf,
     places: Places,
     text: HostText,
     /// Settings' rows, from the settings and plugins the core reported last.
@@ -1401,20 +1407,28 @@ impl App {
                 }
                 self.shell_changed();
             }
-            Ask::RevealLogs => {
-                let file = gio::File::for_path(self.logs.join("notcho.log"));
-                gtk::FileLauncher::new(Some(&file)).open_containing_folder(
-                    None::<&gtk::Window>,
-                    None::<&gio::Cancellable>,
-                    |opened| {
-                        if let Err(e) = opened {
-                            // not localized: stderr
-                            eprintln!("notcho: the logs weren't shown: {e}");
-                        }
-                    },
-                );
-            }
         }
+    }
+
+    /// A session's first load of a plugin: Settings comes forward to ask, unless it was denied.
+    fn developer_asked(&mut self, session: DevSession) {
+        if self.pane.developer().is_some_and(|d| d.asked(session)) {
+            self.open_settings();
+        }
+    }
+
+    fn developer_ended(&mut self, session: &str) {
+        if let Some(developer) = self.pane.developer() {
+            developer.ended(session);
+        }
+        self.shell_changed();
+    }
+
+    /// The listener didn't start (its folder can't be written, or no port is free): a notice.
+    fn developer_failed(&self, error: &str) {
+        let message = Message::new("developer-failed").arg("error", error);
+        let text = NoticeText::new(wire::Severity::Error, None, &self.text.render(&message));
+        self.notice(&text, wire::Severity::Error);
     }
 
     /// Asks before an uninstall Settings started; the answer goes to the pane.
@@ -1547,6 +1561,10 @@ impl App {
         // Hands the plugin back, or stops hosting, so the others elect at once.
         if let Some(handoff) = self.handoff.take() {
             handoff.stop();
+        }
+        // Deletes `developer.json`, so `notcho dev --app` doesn't find a stale port.
+        if let Some(developer) = self.pane.developer() {
+            developer.quit();
         }
         self.core.shutdown();
         self.log.flush();
@@ -2046,6 +2064,75 @@ impl HandoffEvents for Ports {
     }
     fn outdated(&self, notice: Notice) {
         self.notify(notice);
+    }
+}
+
+impl DeveloperEvents for Ports {
+    fn asked(&self, session: String, plugin: String, name: String) {
+        let session = DevSession {
+            id: session,
+            plugin,
+            name,
+        };
+        on_main(move |app| app.developer_asked(session));
+    }
+    fn ended(&self, session: String) {
+        on_main(move |app| app.developer_ended(&session));
+    }
+}
+
+/// Settings → Developer's port (spec §13.4): notcho-ffi's listener, writing `developer.json` in
+/// the data folder while the connection is on, its sessions heard through `events`, and the log
+/// file, shown in the file manager.
+struct Developer {
+    core: Arc<Core>,
+    folder: String,
+    logs: PathBuf,
+    events: Arc<Ports>,
+    listener: Option<Arc<DeveloperListener>>,
+}
+
+impl DeveloperConnection for Developer {
+    fn start(&mut self) {
+        let events = self.events.clone();
+        match DeveloperListener::start(self.folder.clone(), self.core.clone(), events) {
+            Ok(listener) => self.listener = Some(listener),
+            Err(e) => {
+                let error = e.to_string();
+                // Later on the main loop: the app is busy with the setting that started it.
+                glib::idle_add_local_once(move || {
+                    with_app(|app| app.developer_failed(&error));
+                });
+            }
+        }
+    }
+    fn stop(&mut self) {
+        if let Some(listener) = self.listener.take() {
+            listener.stop();
+        }
+    }
+    fn answer(&mut self, session: &str, plugin: &str, approved: bool) {
+        if let Some(listener) = &self.listener {
+            listener.answer(session.to_owned(), plugin.to_owned(), approved);
+        }
+    }
+    fn disconnect(&mut self, session: &str) {
+        if let Some(listener) = &self.listener {
+            listener.disconnect(session.to_owned());
+        }
+    }
+    fn reveal_logs(&mut self) {
+        let file = gio::File::for_path(self.logs.join("notcho.log"));
+        gtk::FileLauncher::new(Some(&file)).open_containing_folder(
+            None::<&gtk::Window>,
+            None::<&gio::Cancellable>,
+            |opened| {
+                if let Err(e) = opened {
+                    // not localized: stderr
+                    eprintln!("notcho: the logs weren't shown: {e}");
+                }
+            },
+        );
     }
 }
 
