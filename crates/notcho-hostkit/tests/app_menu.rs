@@ -15,12 +15,14 @@ fn plugin(id: &str, enabled: bool) -> InstalledPlugin {
         granted: Vec::new(),
         error: None,
         from: None,
+        revoked: false,
     }
 }
 
-const APP: [MenuItem; 5] = [
+const APP: [MenuItem; 6] = [
     MenuItem::Settings,
     MenuItem::InstallPlugin,
+    MenuItem::CheckForPluginUpdates,
     MenuItem::About,
     MenuItem::Separator,
     MenuItem::Quit,
@@ -59,6 +61,7 @@ fn each_item_has_its_title() {
         MenuItem::Separator,
         MenuItem::Settings,
         MenuItem::InstallPlugin,
+        MenuItem::CheckForPluginUpdates,
         MenuItem::About,
         MenuItem::Quit,
     ]
@@ -73,6 +76,7 @@ fn each_item_has_its_title() {
             "",
             "Settings…",
             "Install Plugin…",
+            "Check for Plugin Updates…",
             "About notcho",
             "Quit notcho",
         ]
@@ -94,7 +98,14 @@ fn a_plugin_is_checked_while_enabled_and_choosing_it_toggles_it() {
         off.command(),
         Some(CoreCommand::Enable("com.example.b".into()))
     );
-    for item in APP {
+    assert_eq!(
+        MenuItem::CheckForPluginUpdates.command(),
+        Some(CoreCommand::CheckForUpdates)
+    );
+    for item in APP
+        .into_iter()
+        .filter(|item| *item != MenuItem::CheckForPluginUpdates)
+    {
         assert_eq!(item.command(), None, "the shell handles {item:?}");
     }
 }

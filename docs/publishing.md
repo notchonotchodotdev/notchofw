@@ -54,6 +54,14 @@ bunx notcho keys rotate
 
 This makes a new key and has the old one sign it over, then forgets the old one. Every package and feed you sign from then on carries that hand-over, so the app installs your updates for users pinned to the old key, and moves their pin to the new one. Export the new key again (earlier backups hold the old key) and replace `NOTCHO_SIGNING_KEY` in CI. A key that leaked can still sign updates until users have taken one signed by the new key.
 
+If a key leaked and you can't wait for that, revoke it, naming each update feed you serve:
+
+```sh
+bunx notcho keys revoke feed.json
+```
+
+This adds a revocation, signed by the key itself, to each feed; upload them again. Once the app reads one, it installs nothing that key signed, including your rotations from it, and Settings flags the plugins it signed with Uninstall…. A thief can't undo it. Users then reinstall your plugins signed with a new key: remove `notcho signing key` from the keychain and run `notcho keys new`.
+
 ### What's in the package
 
 A `.notchoplugin` is a zip that holds:

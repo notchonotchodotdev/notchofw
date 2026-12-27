@@ -8,7 +8,7 @@ mod os;
 use std::fmt::{self, Write as _};
 use std::time::SystemTime;
 
-use notcho_core::feed::{Release, sign_feed};
+use notcho_core::feed::{FeedFile, Release, sign_feed};
 use notcho_core::package::{Package, PackageError, read_package_file_and_signature};
 use notcho_core::signature::{self, DeveloperKey, PublicKey};
 use notcho_protocol::manifest::Manifest;
@@ -31,7 +31,7 @@ const DAYS: u64 = 30;
 const MAX_DAYS: u64 = 365;
 
 /// The usage line for a wrong command line.
-pub const USAGE: &str = "notcho: the native notcho is run by @notcho/cli; commands: --version, test-host, verify-package <file>, app-info <file>, sign-package <file>, feed <file> <url> <package>..., keys new|show|rotate|export <file>|import <file>";
+pub const USAGE: &str = "notcho: the native notcho is run by @notcho/cli; commands: --version, test-host, verify-package <file>, app-info <file>, sign-package <file>, feed <file> <url> <package>..., keys new|show|rotate|revoke <feed>...|export <file>|import <file>";
 
 /// Exit code 3 of `sign-package`: there is no key to sign with.
 pub const NO_KEY: u8 = 3;
@@ -142,6 +142,7 @@ pub fn run(args: &[&str], ports: &Ports) -> Outcome {
                 .ok_or_else(|| "no key: create one with notcho keys new".to_owned())
         })),
         ["keys", "rotate"] => done(rotate_key(ports)),
+        ["keys", "revoke", feeds @ ..] if !feeds.is_empty() => done(revoke_key(feeds, ports)),
         ["keys", "export", file] => done(export_key(file, ports)),
         ["keys", "import", file] => done(import_key(file, ports)),
         _ => Outcome::failed(2, USAGE.trim_start_matches("notcho: ")),
@@ -326,6 +327,32 @@ fn rotate_key(ports: &Ports) -> Result<String, String> {
         text,
         "export the new key (notcho keys export) and replace {KEY_VAR} in CI: earlier backups hold the old key"
     );
+    Ok(text)
+}
+
+/// Adds the keychain's key's revocation, signed by the key itself, to each update feed in `feeds`
+/// (ADR 0031): outside the feed's signature, so the feed is otherwise unchanged. Every feed is
+/// read before any is written. The key stays: the revocation can be added to another feed later.
+fn revoke_key(feeds: &[&str], ports: &Ports) -> Result<String, String> {
+    let signer = read_key(ports.keychain)?
+        .ok_or_else(|| "no key to revoke: create one with notcho keys new".to_owned())?;
+    let public = signer.key.public();
+    let revocation = signature::revoke(&signer.key, &public);
+    let read = |file: &&str| {
+        let bytes = std::fs::read(file).map_err(|e| format!("{file}: {e}"))?;
+        FeedFile::parse(&bytes).map_err(|e| format!("{file}: {e}"))
+    };
+    let files = feeds.iter().map(read).collect::<Result<Vec<_>, _>>()?;
+    let mut text = String::new();
+    for (file, mut feed) in feeds.iter().zip(files) {
+        if !feed.revocations.contains(&revocation) {
+            feed.revocations.push(revocation.clone());
+        }
+        std::fs::write(file, feed.to_json()).map_err(|e| format!("{file}: {e}"))?;
+        let _ = writeln!(text, "revoked {} in {file}", public.fingerprint());
+    }
+    text.push_str("upload them again: once the app reads the revocation, it installs nothing the key signed and flags the plugins it signed in Settings\n");
+    text.push_str("nothing the key signs installs from now on: to sign with a new key, remove \"notcho signing key\" from the keychain and run notcho keys new; users reinstall your plugins signed with it\n");
     Ok(text)
 }
 

@@ -17,6 +17,7 @@ fn plugin(id: &str, from: Option<&str>) -> InstalledPlugin {
         granted: Vec::new(),
         error: None,
         from: from.map(str::to_owned),
+        revoked: false,
     }
 }
 

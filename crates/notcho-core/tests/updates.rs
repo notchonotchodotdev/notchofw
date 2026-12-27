@@ -856,6 +856,19 @@ fn a_check_on_demand_that_finds_an_update_lets_the_prompt_say_so() {
 }
 
 #[test]
+fn a_check_on_demand_that_skips_a_plugin_whose_prompt_is_open_doesn_t_say_nothing_is_new() {
+    let mut rig = pinned();
+    let package = zip(&manifest(A, "1.1.0", Some(FEED)), Some(1));
+    rig.check();
+    rig.respond(0, ok(feed_of(&[release("1.1.0", &package)], 1)));
+    rig.respond(1, ok(package));
+    assert_eq!(rig.prompts().len(), 1);
+    rig.check();
+    assert_eq!(rig.requests().len(), 2, "A's prompt is open: skipped");
+    assert!(rig.notices().is_empty(), "its prompt says there is one");
+}
+
+#[test]
 fn a_check_on_demand_without_any_feed_says_nothing_is_new_at_once() {
     let mut rig = rig(&[(manifest(B, "1.0.0", None), Some(1))]);
     rig.check();

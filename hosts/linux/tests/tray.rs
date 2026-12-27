@@ -16,6 +16,7 @@ fn plugin(id: &str, name: &str, enabled: bool) -> InstalledPlugin {
         granted: Vec::new(),
         error: None,
         from: None,
+        revoked: false,
     }
 }
 
@@ -75,6 +76,7 @@ fn each_item_keeps_one_id_of_its_own_while_the_menu_changes() {
         MenuItem::Separator,
         MenuItem::Settings,
         MenuItem::InstallPlugin,
+        MenuItem::CheckForPluginUpdates,
         MenuItem::EnablePlugin,
         MenuItem::About,
         MenuItem::Separator,

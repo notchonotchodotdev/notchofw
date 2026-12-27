@@ -494,6 +494,7 @@ impl Manager {
         };
         let mut failed = Vec::new();
         let mut checking = BTreeSet::new();
+        let mut prompting = false;
         for (plugin, manifest) in &self.installed {
             let Some(feed) = manifest
                 .updates()
@@ -506,6 +507,8 @@ impl Manager {
                 continue;
             }
             if self.installer.is_asking(plugin) {
+                // Its open prompt says what there is, so the check mustn't say nothing is new.
+                prompting = true;
                 continue;
             }
             let address = || UpdateError::Address {
@@ -523,6 +526,7 @@ impl Manager {
             let round = self.round.get_or_insert_with(Round::default);
             round.waiting.extend(checking);
             round.failed |= !failed.is_empty();
+            round.found |= prompting;
         }
         for (plugin, error) in failed {
             self.update_failed(&plugin, error);

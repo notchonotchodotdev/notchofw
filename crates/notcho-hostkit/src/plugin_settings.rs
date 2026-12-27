@@ -25,6 +25,8 @@ pub struct InstalledPlugin {
     pub error: Option<String>,
     /// The guest app it runs from (spec §15.8); `None` for one installed here.
     pub from: Option<String>,
+    /// The key that signed it was revoked (ADR 0031); an older core's list leaves it out.
+    pub revoked: bool,
 }
 
 impl InstalledPlugin {
@@ -53,6 +55,10 @@ impl InstalledPlugin {
             granted: names("granted")?,
             error: optional("error")?,
             from: optional("from")?,
+            revoked: match plugin.get("revoked") {
+                None => false,
+                Some(value) => value.as_bool()?,
+            },
         })
     }
 
@@ -236,8 +242,9 @@ impl SettingsPane {
 }
 
 /// A plugin's toggle, its id and version, a checkbox per permission it asks for, ticked when
-/// granted, its last error with Re-enable, and Uninstall… when the app `uninstalls`. A guest's
-/// plugin names its app, where its permissions change, and lists those granted read-only.
+/// granted, its last error with Re-enable, a warning when its key was revoked, and Uninstall… when
+/// the app `uninstalls`. A guest's plugin names its app, where its permissions change, and lists
+/// those granted read-only.
 fn plugin_rows(plugin: &InstalledPlugin, text: &HostText, uninstalls: bool, rows: &mut Vec<Row>) {
     let id = || plugin.id.clone();
     rows.push(Row::new(
@@ -275,6 +282,9 @@ fn plugin_rows(plugin: &InstalledPlugin, text: &HostText, uninstalls: bool, rows
         rows.push(Row::new(RowKind::Error, error.clone(), true));
         let again = RowKind::Button(PaneAction::Enabled(id()));
         rows.push(Row::new(again, text.say("settings-re-enable"), true));
+    }
+    if plugin.revoked {
+        rows.push(Row::new(RowKind::Error, text.say("settings-revoked"), true));
     }
     if uninstalls && plugin.from.is_none() {
         let uninstall = RowKind::Button(PaneAction::Uninstall(id()));

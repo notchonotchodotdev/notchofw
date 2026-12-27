@@ -668,6 +668,7 @@ impl App {
                 permissions,
             } => core.grant(plugin, permissions),
             CoreCommand::SetSetting { key, value } => core.set_setting(key, value),
+            CoreCommand::CheckForUpdates => core.check_for_updates(),
         };
         if let Err(e) = result {
             let text = NoticeText::new(wire::Severity::Error, None, &describe(&e));

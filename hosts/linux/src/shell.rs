@@ -1385,6 +1385,7 @@ impl App {
                 permissions,
             } => self.core.grant(plugin, permissions),
             CoreCommand::SetSetting { key, value } => self.core.set_setting(key, value),
+            CoreCommand::CheckForUpdates => self.core.check_for_updates(),
         };
         if let Err(e) = done {
             eprintln!("notcho: the core refused a change: {e}");

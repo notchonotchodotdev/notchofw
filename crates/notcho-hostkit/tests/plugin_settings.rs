@@ -20,6 +20,7 @@ fn plugin(id: &str, enabled: bool, requested: &[&str], granted: &[&str]) -> Inst
         granted: names(granted),
         error: None,
         from: None,
+        revoked: false,
     }
 }
 
@@ -45,6 +46,9 @@ fn the_core_s_list_parses_highest_priority_first() {
         a
     });
     assert_eq!(list[1].error.as_deref(), Some("it crashed"));
+    assert!(!list[1].revoked, "an older core's list leaves it out");
+    let revoked = r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[],"granted":[],"revoked":true}]"#;
+    assert!(InstalledPlugin::list(revoked).unwrap()[0].revoked);
     assert_eq!(InstalledPlugin::list("[]"), Some(Vec::new()));
 }
 
@@ -57,6 +61,7 @@ fn a_list_that_doesn_t_parse_is_none() {
         r#"[{"id":"a","name":"A","version":"1","enabled":"yes","requested":[],"granted":[]}]"#,
         r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[1],"granted":[]}]"#,
         r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[],"granted":[],"error":3}]"#,
+        r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[],"granted":[],"revoked":"yes"}]"#,
     ] {
         assert_eq!(InstalledPlugin::list(json), None, "{json}");
     }
@@ -160,6 +165,35 @@ fn a_plugin_s_last_error_shows_with_re_enable() {
             (&RowKind::Error, "it crashed 3 times", true),
             (&RowKind::Button(PaneAction::Enabled(id)), "Re-enable", true),
         ]
+    );
+}
+
+const REVOKED: &str = "The key that signed it was revoked, so it may not be what its developer made. Uninstall it unless you trust this copy.";
+
+#[test]
+fn a_plugin_whose_key_was_revoked_is_flagged_above_uninstall() {
+    let text = HostText::new(&[]);
+    let mut a = plugin("com.example.a", true, &[], &[]);
+    a.revoked = true;
+    let rows = pane(vec![a.clone()]).rows(&text);
+    let id = "com.example.a".to_owned();
+    assert_eq!(
+        kinds(&rows[5..]),
+        [
+            (&RowKind::Error, REVOKED, true),
+            (
+                &RowKind::Button(PaneAction::Uninstall(id)),
+                "Uninstall…",
+                true
+            ),
+        ]
+    );
+    // A guest's plugin is flagged too; its app uninstalls it.
+    a.from = Some("Guest".into());
+    let rows = pane(vec![a]).rows(&text);
+    assert_eq!(
+        kinds(&rows[rows.len() - 1..]),
+        [(&RowKind::Error, REVOKED, true)]
     );
 }
 

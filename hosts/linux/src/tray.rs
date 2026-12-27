@@ -60,6 +60,7 @@ fn id(at: usize, item: &MenuItem) -> i32 {
         MenuItem::EnablePlugin => 4,
         MenuItem::About => 5,
         MenuItem::Quit => 6,
+        MenuItem::CheckForPluginUpdates => 7,
         MenuItem::Separator => 16 + at as i32,
         MenuItem::Plugin(plugin) => {
             // shortcut: two plugin ids hashing alike (about 1 in 2^31 a pair) share one; a

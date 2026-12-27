@@ -1,6 +1,6 @@
 //! The notification-area icon's menu (spec §15.6): `NotchoHostKit`'s `AppMenu` and `CoreCommand`,
 //! as the full app and a standalone app (spec §15.8) have them, without the developer mode and
-//! the updater the Windows and Linux hosts don't have yet.
+//! the app's own updater the Windows and Linux hosts don't have yet.
 
 use crate::app_mode::AppMode;
 use crate::host_text::{HostText, Message};
@@ -22,6 +22,8 @@ pub enum CoreCommand {
         key: String,
         value: String,
     },
+    /// `Core::check_for_updates`: the installed plugins' update feeds, now (spec §13.6).
+    CheckForUpdates,
 }
 
 impl CoreCommand {
@@ -44,6 +46,8 @@ pub enum MenuItem {
     Separator,
     Settings,
     InstallPlugin,
+    /// Checks the installed plugins' update feeds now; a notice says what came of it.
+    CheckForPluginUpdates,
     /// A standalone app's plugin, not installed: asks for it again (spec §15.8).
     EnablePlugin,
     About,
@@ -88,6 +92,7 @@ impl MenuItem {
         let app = [
             Self::Settings,
             Self::InstallPlugin,
+            Self::CheckForPluginUpdates,
             Self::About,
             Self::Separator,
             Self::Quit,
@@ -113,6 +118,7 @@ impl MenuItem {
             Self::Separator => String::new(),
             Self::Settings => text.say("menu-settings"),
             Self::InstallPlugin => text.say("menu-install-plugin"),
+            Self::CheckForPluginUpdates => text.say("menu-check-for-plugin-updates"),
             Self::About => text.say("menu-about"),
             Self::Quit => text.say("menu-quit"),
         }
@@ -131,6 +137,7 @@ impl MenuItem {
     pub fn command(&self) -> Option<CoreCommand> {
         match self {
             Self::Plugin(plugin) => Some(CoreCommand::set_enabled(!plugin.enabled, &plugin.id)),
+            Self::CheckForPluginUpdates => Some(CoreCommand::CheckForUpdates),
             _ => None,
         }
     }

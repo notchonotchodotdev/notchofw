@@ -12,7 +12,7 @@ use notcho_cli::{
 };
 use notcho_core::feed::{FeedFile, Release};
 use notcho_core::package::read_package_file_and_signature;
-use notcho_core::signature::{DeveloperKey, SignatureFile, hash, rotate, sign};
+use notcho_core::signature::{DeveloperKey, SignatureFile, hash, revoke, rotate, sign};
 use notcho_core::trust::Pin;
 
 const MANIFEST: &str = r#"{"schemaVersion":1,"id":"com.example.focus","name":"Focus","version":"1.0.0","category":"widget","presentation":"on-demand","engines":{"notcho":"^1.0.0"}}"#;
@@ -907,5 +907,115 @@ fn keys_rotate_needs_a_key_and_a_keychain_that_stores_the_new_one() {
         keychain.0.secret.borrow().as_deref(),
         Some(STORED_1),
         "the old key stays"
+    );
+}
+
+// ---- keys revoke ---------------------------------------------------------------------------------
+
+/// A feed of com.example.focus signed by key 1, as `notcho feed` writes it.
+fn written_feed() -> (tempfile::TempDir, String) {
+    let (_package_dir, package) = signed_plugin("com.example.focus", "1.0.0", Some(1));
+    let dir = tempfile::Builder::new()
+        .prefix("my feeds")
+        .tempdir()
+        .unwrap();
+    let feed = dir.path().join("feed.json").to_str().unwrap().to_owned();
+    assert_eq!(
+        World::with_key().run(&["feed", &feed, URL, &package]).code,
+        0
+    );
+    (dir, feed)
+}
+
+fn read_feed(file: &str) -> FeedFile {
+    FeedFile::parse(&std::fs::read(file).unwrap()).unwrap()
+}
+
+const REVOKED_AFTER: &str = "upload them again: once the app reads the revocation, it installs nothing the key signed and flags the plugins it signed in Settings\nnothing the key signs installs from now on: to sign with a new key, remove \"notcho signing key\" from the keychain and run notcho keys new; users reinstall your plugins signed with it\n";
+
+#[test]
+fn keys_revoke_adds_the_key_s_own_revocation_to_each_feed() {
+    let world = World::with_key();
+    let ((_a, first), (_b, second)) = (written_feed(), written_feed());
+    let before = read_feed(&first);
+    assert_eq!(
+        world.run(&["keys", "revoke", &first, &second]),
+        ok(&format!(
+            "revoked 3475 0f98 bd59 fcfc in {first}\nrevoked 3475 0f98 bd59 fcfc in {second}\n{REVOKED_AFTER}"
+        ))
+    );
+    let revocation = revoke(&key(1), &key(1).public());
+    for file in [&first, &second] {
+        let feed = read_feed(file);
+        assert_eq!(feed.revocations, std::slice::from_ref(&revocation));
+        assert_eq!(
+            (&feed.feed, &feed.signature),
+            (&before.feed, &before.signature)
+        );
+        let pin = Pin::Key(key(1).public());
+        assert!(feed.verify("com.example.focus", &pin, &[], now()).is_ok());
+        let revoked = [key(1).public()];
+        assert!(
+            feed.verify("com.example.focus", &pin, &revoked, now())
+                .is_err()
+        );
+    }
+    assert!(revocation.verify_by(&key(1).public()));
+
+    // Again: one revocation, and the others a feed carries stay.
+    let mut feed = read_feed(&first);
+    let market = revoke(&key(9), &key(2).public());
+    feed.revocations.insert(0, market.clone());
+    std::fs::write(&first, feed.to_json()).unwrap();
+    assert_eq!(world.run(&["keys", "revoke", &first]).code, 0);
+    assert_eq!(read_feed(&first).revocations, [market, revocation]);
+    assert_eq!(world.run(&["keys", "show"]), ok(SHOWN_1), "the key stays");
+    assert_eq!(world.random_calls.get(), 0);
+}
+
+#[test]
+fn keys_revoke_needs_a_key_a_feed_and_feeds_it_can_read_and_write() {
+    let (_dir, feed) = written_feed();
+    let untouched = std::fs::read(&feed).unwrap();
+    assert_eq!(
+        World::new().run(&["keys", "revoke", &feed]),
+        failed(1, "no key to revoke: create one with notcho keys new")
+    );
+    assert_eq!(
+        unreachable().run(&["keys", "revoke", &feed]),
+        failed(
+            1,
+            "the keychain's notcho key couldn't be read: no Secret Service"
+        )
+    );
+    let world = World::with_key();
+    assert_eq!(world.run(&["keys", "revoke"]).code, 2, "no feed");
+
+    // A feed it can't read changes none: not even those before it.
+    let missing = format!("{feed}.missing");
+    let outcome = world.run(&["keys", "revoke", &feed, &missing]);
+    assert_eq!(outcome.code, 1);
+    assert!(
+        outcome.stderr.starts_with(&format!("notcho: {missing}: ")),
+        "{outcome:?}"
+    );
+    let (_p, package) = plugin();
+    let not_a_feed = world.run(&["keys", "revoke", &feed, &package]);
+    assert!(
+        not_a_feed
+            .stderr
+            .starts_with(&format!("notcho: {package}: the update feed")),
+        "{not_a_feed:?}"
+    );
+    assert_eq!(std::fs::read(&feed).unwrap(), untouched);
+
+    let mut readonly = std::fs::metadata(&feed).unwrap().permissions();
+    readonly.set_readonly(true);
+    std::fs::set_permissions(&feed, readonly).unwrap();
+    let outcome = world.run(&["keys", "revoke", &feed]);
+    assert_eq!(outcome.code, 1);
+    assert!(
+        outcome.stderr.starts_with(&format!("notcho: {feed}: ")),
+        "{outcome:?}"
     );
 }

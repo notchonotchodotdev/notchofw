@@ -24,7 +24,7 @@ Current practice:
 
 We will sign with **Ed25519** (RFC 8032, pure, not prehashed), one key pair per developer, not per plugin. A public key is written `ed25519:<base64url of its 32 bytes, unpadded>`. Prompts and Settings show its **fingerprint**: the first 8 bytes of the key's SHA-256, in hex, as four groups (`3f2a 91c0 7be4 05d1`).
 
-The private key lives in the **OS keychain**: the macOS Keychain, the Windows Credential Manager, or the Secret Service on Linux. It is never written to disk in the clear. `notcho keys new|show|export` manages it (NOT-472), and `rotate` (NOT-518). `export` writes a passphrase-encrypted file, for a backup and for CI, which gives it to `notcho pack` in an environment variable.
+The private key lives in the **OS keychain**: the macOS Keychain, the Windows Credential Manager, or the Secret Service on Linux. It is never written to disk in the clear. `notcho keys new|show|export` manages it (NOT-472), `rotate` (NOT-518) and `revoke` (NOT-522). `export` writes a passphrase-encrypted file, for a backup and for CI, which gives it to `notcho pack` in an environment variable.
 
 ### The signature file
 
@@ -159,11 +159,11 @@ A marketplace (M25) lists each plugin with the developer's own feed, served as i
 
 - The feed proves which package the developer released, not that the user wants it: the prompt still asks.
 - A feed that stops being served leaves the plugin at its version. An attacker who can block the feed or replay an old copy holds a plugin back only until the copy expires (30 days by default); after that the log says the feed expired. Nothing tells the user in the app yet.
-- Rotations and revocations are delivered. `notcho keys rotate` (NOT-518) makes a rotation and keeps the chain with the key in the keychain and in exported backups, so every later package and feed carries it. Nothing makes a revocation yet.
+- Rotations and revocations are delivered. `notcho keys rotate` (NOT-518) makes a rotation and keeps the chain with the key in the keychain and in exported backups, so every later package and feed carries it. `notcho keys revoke` (NOT-522) makes the keychain's key's own revocation and adds it to the feeds named.
 
 ### Expiry and revocation consequences (NOT-518, T-2404a)
 
-Revocations now have the consequences listed under Rotation and revocation: a plugin pinned to a revoked key is listed as revoked, and macOS's Settings flags it with Uninstall…; a marketplace's revocation disables the enabled plugins pinned to the key once, when it is first kept, with a notice. The user may enable one again, since the host can't tell a false alarm from malware. Windows and Linux don't show the flag yet.
+Revocations now have the consequences listed under Rotation and revocation: a plugin pinned to a revoked key is listed as revoked, and macOS's Settings flags it with Uninstall…; a marketplace's revocation disables the enabled plugins pinned to the key once, when it is first kept, with a notice. The user may enable one again, since the host can't tell a false alarm from malware. Windows and Linux show the flag too (NOT-522).
 
 The feed's `expires` was added after the amendment above (see Expiry). Nothing had shipped with feeds yet, so it is required, and the format stays version 1.
 
