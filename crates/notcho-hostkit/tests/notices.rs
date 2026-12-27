@@ -62,3 +62,17 @@ fn a_buffer_too_small_for_an_ellipsis_keeps_only_what_fits() {
     assert_eq!(fit_utf16("abc", 1), utf16(""));
     assert_eq!(fit_utf16("abc", 0), Vec::<u16>::new());
 }
+
+#[test]
+fn a_log_line_drops_the_isolation_marks() {
+    let notice = NoticeText::new(
+        Severity::Warning,
+        None,
+        "The hotkey \u{2068}Ctrl+Alt+N\u{2069} can't be registered.",
+        &HostText::new(&[]),
+    );
+    assert_eq!(
+        notice.log_line(),
+        "The hotkey Ctrl+Alt+N can't be registered."
+    );
+}

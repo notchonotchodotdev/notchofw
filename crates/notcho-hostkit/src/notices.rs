@@ -24,6 +24,13 @@ impl NoticeText {
     }
 }
 
+impl NoticeText {
+    /// The body as a log line reads it: plain, without the marks that isolate its arguments.
+    pub fn log_line(&self) -> String {
+        self.body.replace(['\u{2068}', '\u{2069}'], "")
+    }
+}
+
 /// `text` as NUL-terminated UTF-16 in at most `capacity` units, for a fixed Win32 buffer: whole,
 /// or cut at a character with `…`.
 pub fn fit_utf16(text: &str, capacity: usize) -> Vec<u16> {

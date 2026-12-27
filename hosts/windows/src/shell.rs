@@ -821,13 +821,13 @@ impl App {
     /// A notice's log lines, and a toast.
     fn notify(&mut self, text: &NoticeText, severity: notcho_ffi::Severity) {
         // not localized: stderr, the notice's log line
-        eprintln!("{severity:?} {}", text.body);
+        eprintln!("{severity:?} {}", text.log_line());
         let level = match severity {
             notcho_ffi::Severity::Info => LogLevel::Info,
             notcho_ffi::Severity::Warning => LogLevel::Warn,
             notcho_ffi::Severity::Error => LogLevel::Error,
         };
-        self.log.notice(level, None, text.body.clone());
+        self.log.notice(level, None, text.log_line());
         self.tray.notify(text, severity);
     }
 

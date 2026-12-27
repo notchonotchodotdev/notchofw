@@ -1258,13 +1258,13 @@ impl App {
     /// A notice's log lines, and a desktop notification.
     fn notice(&self, text: &NoticeText, severity: wire::Severity) {
         // not localized: stderr, the notice's log line
-        eprintln!("{severity:?} {}", text.body);
+        eprintln!("{severity:?} {}", text.log_line());
         let level = match severity {
             wire::Severity::Info => LogLevel::Info,
             wire::Severity::Warning => LogLevel::Warn,
             wire::Severity::Error => LogLevel::Error,
         };
-        self.log.notice(level, None, text.body.clone());
+        self.log.notice(level, None, text.log_line());
         if let Some(bus) = &self.session {
             ports::notify(
                 bus,
@@ -1349,6 +1349,7 @@ impl App {
 
     fn open_settings(&mut self) {
         let title = self.mode.settings_title(&self.text);
+        let launches_at_login = self.autostart().is_on();
         let window = self.settings_window.get_or_insert_with(|| {
             SettingsWindow::new(
                 &self.text,
@@ -1363,7 +1364,7 @@ impl App {
         });
         window.update(
             self.pane.rows_in(&self.text, &self.mode),
-            self.autostart().is_on(),
+            launches_at_login,
             self.pane.recording(),
         );
         window.present();
