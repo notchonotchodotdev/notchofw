@@ -1,6 +1,6 @@
 //! The notification-area icon's menu (spec §15.6): `NotchoHostKit`'s `AppMenu` and `CoreCommand`,
-//! as the full app and a standalone app (spec §15.8) have them, without the developer mode and
-//! the app's own updater the Windows and Linux hosts don't have yet.
+//! as the full app and a standalone app (spec §15.8) have them, without the app's own updater the
+//! Windows and Linux hosts don't have yet.
 
 use crate::app_mode::AppMode;
 use crate::host_text::{HostText, Message};
@@ -27,6 +27,14 @@ pub enum CoreCommand {
 }
 
 impl CoreCommand {
+    /// Turns the `developerConnection` setting on or off.
+    pub fn developer_connection(on: bool) -> Self {
+        Self::SetSetting {
+            key: "developerConnection".to_owned(),
+            value: on.to_string(),
+        }
+    }
+
     pub fn set_enabled(on: bool, plugin: &str) -> Self {
         let plugin = plugin.to_owned();
         if on {
@@ -51,6 +59,8 @@ pub enum MenuItem {
     /// A standalone app's plugin, not installed: asks for it again (spec §15.8).
     EnablePlugin,
     About,
+    /// Turns the developer connection on or off; checked while it is on (spec §13.4).
+    DeveloperMode(bool),
     Quit,
 }
 
@@ -58,13 +68,21 @@ impl MenuItem {
     /// One toggle per plugin, in the order given, then the app's items. `plugins` is `None` while
     /// the list isn't known, which leaves the plugin section out rather than claim there are none.
     pub fn items(plugins: Option<&[InstalledPlugin]>) -> Vec<Self> {
-        Self::items_in(plugins, &AppMode::Shared)
+        Self::items_in(plugins, &AppMode::Shared, false)
     }
 
-    /// The menu of the app `mode`. A standalone app has no Install Plugin…; its plugin section
-    /// toggles only the other apps' plugins it hosts, after Enable `<name>`… while the list says its
-    /// own isn't installed.
-    pub fn items_in(plugins: Option<&[InstalledPlugin]>, mode: &AppMode) -> Vec<Self> {
+    /// The menu of the app `mode`, `developer_mode` the `developerConnection` setting. A
+    /// standalone app has no Install Plugin…, and Developer Mode only in a development build; its
+    /// plugin section toggles only the other apps' plugins it hosts, after Enable `<name>`… while
+    /// the list says its own isn't installed.
+    pub fn items_in(
+        plugins: Option<&[InstalledPlugin]>,
+        mode: &AppMode,
+        developer_mode: bool,
+    ) -> Vec<Self> {
+        let developer = mode
+            .has_developer_connection()
+            .then_some(Self::DeveloperMode(developer_mode));
         if !mode.manages_plugins() {
             let declined = plugins
                 .is_some_and(|list| list.iter().all(|p| p.from.is_some()))
@@ -77,8 +95,14 @@ impl MenuItem {
                 .map(Self::Plugin);
             let section: Vec<Self> = declined.into_iter().chain(guests).collect();
             let separator = (!section.is_empty()).then_some(Self::Separator);
-            let app = [Self::Settings, Self::About, Self::Separator, Self::Quit];
-            return section.into_iter().chain(separator).chain(app).collect();
+            let app = [Self::Settings, Self::About];
+            return section
+                .into_iter()
+                .chain(separator)
+                .chain(app)
+                .chain(developer)
+                .chain([Self::Separator, Self::Quit])
+                .collect();
         }
         let section = plugins.map(|plugins| match plugins {
             [] => vec![Self::NoPlugins, Self::Separator],
@@ -94,10 +118,15 @@ impl MenuItem {
             Self::InstallPlugin,
             Self::CheckForPluginUpdates,
             Self::About,
-            Self::Separator,
-            Self::Quit,
         ];
-        section.into_iter().flatten().chain(app).collect()
+        let end = [Self::Separator, Self::Quit];
+        section
+            .into_iter()
+            .flatten()
+            .chain(app)
+            .chain(developer)
+            .chain(end)
+            .collect()
     }
 
     /// Empty for a separator.
@@ -120,12 +149,13 @@ impl MenuItem {
             Self::InstallPlugin => text.say("menu-install-plugin"),
             Self::CheckForPluginUpdates => text.say("menu-check-for-plugin-updates"),
             Self::About => text.say("menu-about"),
+            Self::DeveloperMode(_) => text.say("menu-developer-mode"),
             Self::Quit => text.say("menu-quit"),
         }
     }
 
     pub fn is_checked(&self) -> bool {
-        matches!(self, Self::Plugin(plugin) if plugin.enabled)
+        matches!(self, Self::Plugin(plugin) if plugin.enabled) || *self == Self::DeveloperMode(true)
     }
 
     /// No Plugins Installed only says so.
@@ -138,6 +168,7 @@ impl MenuItem {
         match self {
             Self::Plugin(plugin) => Some(CoreCommand::set_enabled(!plugin.enabled, &plugin.id)),
             Self::CheckForPluginUpdates => Some(CoreCommand::CheckForUpdates),
+            Self::DeveloperMode(on) => Some(CoreCommand::developer_connection(!on)),
             _ => None,
         }
     }

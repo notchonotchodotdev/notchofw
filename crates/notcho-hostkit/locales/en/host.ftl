@@ -10,6 +10,7 @@ menu-install-plugin = Install Plugin…
 menu-check-for-plugin-updates = Check for Plugin Updates…
 menu-about = About notcho
 menu-quit = Quit notcho
+menu-developer-mode = Developer Mode
 # A standalone app's (spec §15.8): its name.
 menu-about-app = About { $app }
 menu-quit-app = Quit { $app }

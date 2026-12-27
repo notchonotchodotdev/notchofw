@@ -47,6 +47,7 @@ fn each_item_is_listed_with_its_label_and_how_it_shows() {
         MenuItem::Plugin(plugin("b", "Clock", false)),
         MenuItem::Separator,
         MenuItem::NoPlugins,
+        MenuItem::DeveloperMode(true),
         MenuItem::Quit,
     ];
     let shown: Vec<_> = entries(&items, &text(), &AppMode::Shared)
@@ -60,6 +61,7 @@ fn each_item_is_listed_with_its_label_and_how_it_shows() {
             ("Clock".to_owned(), false, Some(false), true),
             (String::new(), true, None, true),
             ("No Plugins Installed".to_owned(), false, None, false),
+            ("Developer Mode".to_owned(), false, Some(true), true),
             ("Quit notcho".to_owned(), false, None, true),
         ]
     );
@@ -79,6 +81,7 @@ fn each_item_keeps_one_id_of_its_own_while_the_menu_changes() {
         MenuItem::CheckForPluginUpdates,
         MenuItem::EnablePlugin,
         MenuItem::About,
+        MenuItem::DeveloperMode(false),
         MenuItem::Separator,
         MenuItem::Quit,
     ];
@@ -112,6 +115,15 @@ fn each_item_keeps_one_id_of_its_own_while_the_menu_changes() {
     assert_eq!(
         id_of(&before, &MenuItem::Quit),
         id_of(&after, &MenuItem::Quit)
+    );
+    let developer = |on| vec![MenuItem::DeveloperMode(on), MenuItem::Quit];
+    assert_eq!(
+        chosen(
+            &developer(false),
+            id_of(&developer(true), &MenuItem::DeveloperMode(true))
+        ),
+        Some(&MenuItem::DeveloperMode(false)),
+        "Developer Mode, as it is now"
     );
 }
 

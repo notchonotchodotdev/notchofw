@@ -856,7 +856,8 @@ impl App {
 
     /// The icon's menu, each item with its title.
     fn menu_entries(&self) -> Vec<(String, MenuItem)> {
-        MenuItem::items_in(self.pane.plugins(), &self.mode)
+        let developer = self.pane.developer_connection();
+        MenuItem::items_in(self.pane.plugins(), &self.mode, developer)
             .into_iter()
             .map(|item| (item.title_in(&self.text, &self.mode), item))
             .collect()

@@ -446,3 +446,14 @@ fn its_debug_text_shows_the_state_without_the_connection() {
     );
     assert!(text.ends_with("approved: [], .. }"), "{text}");
 }
+
+#[test]
+fn the_pane_reports_the_setting_for_the_menu_s_developer_mode() {
+    let mut pane = SettingsPane::default();
+    assert!(!pane.developer_connection());
+    pane.set_settings(&connection(true));
+    assert!(
+        pane.developer_connection(),
+        "even without the Developer pane"
+    );
+}

@@ -1286,7 +1286,8 @@ impl App {
 
     /// The tray menu's items and their dbusmenu entries.
     fn menu(&self) -> (Vec<MenuItem>, Vec<MenuEntry>) {
-        let items = MenuItem::items_in(self.pane.plugins(), &self.mode);
+        let developer = self.pane.developer_connection();
+        let items = MenuItem::items_in(self.pane.plugins(), &self.mode, developer);
         let entries = entries(&items, &self.text, &self.mode);
         (items, entries)
     }

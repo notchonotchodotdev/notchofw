@@ -2,6 +2,7 @@
 //! it): one toggle per plugin, then the app's items.
 
 use notcho_hostkit::app_menu::{CoreCommand, MenuItem};
+use notcho_hostkit::app_mode::AppMode;
 use notcho_hostkit::host_text::HostText;
 use notcho_hostkit::plugin_settings::InstalledPlugin;
 
@@ -19,11 +20,12 @@ fn plugin(id: &str, enabled: bool) -> InstalledPlugin {
     }
 }
 
-const APP: [MenuItem; 6] = [
+const APP: [MenuItem; 7] = [
     MenuItem::Settings,
     MenuItem::InstallPlugin,
     MenuItem::CheckForPluginUpdates,
     MenuItem::About,
+    MenuItem::DeveloperMode(false),
     MenuItem::Separator,
     MenuItem::Quit,
 ];
@@ -63,6 +65,7 @@ fn each_item_has_its_title() {
         MenuItem::InstallPlugin,
         MenuItem::CheckForPluginUpdates,
         MenuItem::About,
+        MenuItem::DeveloperMode(true),
         MenuItem::Quit,
     ]
     .iter()
@@ -78,6 +81,7 @@ fn each_item_has_its_title() {
             "Install Plugin…",
             "Check for Plugin Updates…",
             "About notcho",
+            "Developer Mode",
             "Quit notcho",
         ]
     );
@@ -102,10 +106,12 @@ fn a_plugin_is_checked_while_enabled_and_choosing_it_toggles_it() {
         MenuItem::CheckForPluginUpdates.command(),
         Some(CoreCommand::CheckForUpdates)
     );
-    for item in APP
-        .into_iter()
-        .filter(|item| *item != MenuItem::CheckForPluginUpdates)
-    {
+    for item in APP.into_iter().filter(|item| {
+        !matches!(
+            item,
+            MenuItem::CheckForPluginUpdates | MenuItem::DeveloperMode(_)
+        )
+    }) {
         assert_eq!(item.command(), None, "the shell handles {item:?}");
     }
 }
@@ -117,4 +123,25 @@ fn only_no_plugins_installed_can_t_be_chosen() {
     for item in APP {
         assert!(item.is_enabled());
     }
+}
+
+#[test]
+fn developer_mode_shows_the_setting_and_choosing_it_flips_it() {
+    let items = MenuItem::items_in(None, &AppMode::Shared, true);
+    assert_eq!(items[4], MenuItem::DeveloperMode(true), "before Quit");
+    let (on, off) = (
+        MenuItem::DeveloperMode(true),
+        MenuItem::DeveloperMode(false),
+    );
+    assert!(on.is_checked());
+    assert!(!off.is_checked());
+    assert!(on.is_enabled());
+    assert_eq!(on.command(), Some(CoreCommand::developer_connection(false)));
+    assert_eq!(
+        off.command(),
+        Some(CoreCommand::SetSetting {
+            key: "developerConnection".into(),
+            value: "true".into(),
+        })
+    );
 }

@@ -16,7 +16,7 @@ pub struct MenuEntry {
     /// The label, with `_` doubled, since dbusmenu reads `_` as a mnemonic.
     pub label: String,
     pub separator: bool,
-    /// A plugin's checkmark and whether it is on.
+    /// A plugin's or Developer Mode's checkmark and whether it is on.
     pub toggle: Option<bool>,
     pub enabled: bool,
 }
@@ -30,7 +30,8 @@ pub fn entries(items: &[MenuItem], text: &HostText, mode: &AppMode) -> Vec<MenuE
             id: id(at, item),
             label: item.title_in(text, mode).replace('_', "__"),
             separator: *item == MenuItem::Separator,
-            toggle: matches!(item, MenuItem::Plugin(_)).then(|| item.is_checked()),
+            toggle: matches!(item, MenuItem::Plugin(_) | MenuItem::DeveloperMode(_))
+                .then(|| item.is_checked()),
             enabled: item.is_enabled(),
         })
         .collect()
@@ -61,6 +62,7 @@ fn id(at: usize, item: &MenuItem) -> i32 {
         MenuItem::About => 5,
         MenuItem::Quit => 6,
         MenuItem::CheckForPluginUpdates => 7,
+        MenuItem::DeveloperMode(_) => 8,
         MenuItem::Separator => 16 + at as i32,
         MenuItem::Plugin(plugin) => {
             // shortcut: two plugin ids hashing alike (about 1 in 2^31 a pair) share one; a

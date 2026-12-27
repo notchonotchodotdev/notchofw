@@ -96,10 +96,7 @@ impl DeveloperSettings {
     /// off in the core too, so the toggle doesn't show a connection that isn't listening.
     pub fn failed(&mut self) -> CoreCommand {
         self.reported(false);
-        CoreCommand::SetSetting {
-            key: "developerConnection".to_owned(),
-            value: false.to_string(),
-        }
+        CoreCommand::developer_connection(false)
     }
 
     /// A session's first load of a plugin. True when it waits for the user, so the host brings

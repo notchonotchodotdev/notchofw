@@ -210,6 +210,11 @@ impl SettingsPane {
         }
     }
 
+    /// The `developerConnection` setting as the core reported it last: the menu's Developer Mode.
+    pub fn developer_connection(&self) -> bool {
+        self.settings.developer_connection
+    }
+
     /// Shows Settings → Developer, over the host's `connection`, as the app `mode` has it.
     pub fn set_developer(&mut self, connection: Box<dyn DeveloperConnection>, mode: &AppMode) {
         self.developer = Some(DeveloperSettings::new(connection, mode));
@@ -457,10 +462,9 @@ impl SettingsPane {
             }
             PaneAction::MoveUp(id) => self.swap(id, |i| i.checked_sub(1)),
             PaneAction::MoveDown(id) => self.swap(id, |i| Some(i + 1)),
-            PaneAction::DeveloperConnection => Some(CoreCommand::SetSetting {
-                key: "developerConnection".to_owned(),
-                value: (!self.developer.as_ref().is_some_and(|d| d.on())).to_string(),
-            }),
+            PaneAction::DeveloperConnection => Some(CoreCommand::developer_connection(
+                !self.developer.as_ref().is_some_and(|d| d.on()),
+            )),
             developer => {
                 let settings = self.developer.as_mut()?;
                 match developer {

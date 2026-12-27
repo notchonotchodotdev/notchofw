@@ -54,7 +54,7 @@ fn the_core_s_list_says_which_app_a_guest_s_plugin_is_from() {
 fn notcho_s_menu_is_unchanged() {
     let plugins = [plugin("a", None)];
     assert_eq!(
-        MenuItem::items_in(Some(&plugins), &AppMode::Shared),
+        MenuItem::items_in(Some(&plugins), &AppMode::Shared, false),
         MenuItem::items(Some(&plugins))
     );
 }
@@ -62,9 +62,12 @@ fn notcho_s_menu_is_unchanged() {
 #[test]
 fn a_standalone_app_with_its_plugin_installed_has_no_plugin_section_nor_install() {
     let own = [plugin("com.example.weather", None)];
-    assert_eq!(MenuItem::items_in(Some(&own), &weather()), APP.to_vec());
     assert_eq!(
-        MenuItem::items_in(None, &weather()),
+        MenuItem::items_in(Some(&own), &weather(), true),
+        APP.to_vec()
+    );
+    assert_eq!(
+        MenuItem::items_in(None, &weather(), true),
         APP.to_vec(),
         "while the list isn't known"
     );
@@ -74,7 +77,7 @@ fn a_standalone_app_with_its_plugin_installed_has_no_plugin_section_nor_install(
 fn a_standalone_app_whose_plugin_isnt_installed_offers_it_again() {
     let mut expected = vec![MenuItem::EnablePlugin, MenuItem::Separator];
     expected.extend(APP);
-    assert_eq!(MenuItem::items_in(Some(&[]), &weather()), expected);
+    assert_eq!(MenuItem::items_in(Some(&[]), &weather(), true), expected);
 }
 
 #[test]
@@ -86,7 +89,7 @@ fn a_standalone_host_toggles_the_other_apps_plugins_it_hosts() {
     let mut expected = vec![MenuItem::Plugin(guest.clone()), MenuItem::Separator];
     expected.extend(APP);
     assert_eq!(
-        MenuItem::items_in(Some(&[own, guest.clone()]), &weather()),
+        MenuItem::items_in(Some(&[own, guest.clone()]), &weather(), true),
         expected
     );
     let mut declined = vec![
@@ -96,10 +99,22 @@ fn a_standalone_host_toggles_the_other_apps_plugins_it_hosts() {
     ];
     declined.extend(APP);
     assert_eq!(
-        MenuItem::items_in(Some(&[guest]), &weather()),
+        MenuItem::items_in(Some(&[guest]), &weather(), true),
         declined,
         "its own was declined"
     );
+}
+
+#[test]
+fn only_a_development_build_has_developer_mode_before_quit() {
+    let mut development = weather();
+    if let AppMode::Single { development: d, .. } = &mut development {
+        *d = true;
+    }
+    let mut expected = APP.to_vec();
+    expected.insert(2, MenuItem::DeveloperMode(true));
+    assert_eq!(MenuItem::items_in(None, &development, true), expected);
+    assert_eq!(MenuItem::items_in(None, &weather(), true), APP.to_vec());
 }
 
 #[test]
