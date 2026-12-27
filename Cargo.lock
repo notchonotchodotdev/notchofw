@@ -1678,6 +1678,7 @@ dependencies = [
  "http",
  "http-body",
  "pin-project-lite",
+ "tokio",
 ]
 
 [[package]]
@@ -2386,6 +2387,7 @@ dependencies = [
  "tokio",
  "tower",
  "url",
+ "zip",
 ]
 
 [[package]]

@@ -1,11 +1,13 @@
 //! The HTTP API (ADR 0032 §7): each route reads its input, calls [`Marketplace`] and writes its
 //! answer. Errors are `{ "error": { "code", "message" } }`, except the device grant's token
-//! endpoint, which answers in OAuth's form (RFC 6749 §5.2).
+//! endpoint, which answers in OAuth's form (RFC 6749 §5.2). [`api`] adds the listing routes to
+//! [`router`]'s.
 
 use std::sync::Arc;
 
-use axum::extract::rejection::{FormRejection, JsonRejection, QueryRejection};
-use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request, State};
+use axum::body::Bytes;
+use axum::extract::rejection::{BytesRejection, FormRejection, JsonRejection, QueryRejection};
+use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Path, Query, Request, State};
 use axum::http::request::Parts;
 use axum::http::{StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
@@ -16,6 +18,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::accounts::{Error, Marketplace, OAuthError, Principal, ProfileChange};
+use crate::listings::{self, ListingInput, Listings, MAX_BUILD, MAX_PACKAGE, Search};
 
 type Market = State<Arc<Marketplace>>;
 
@@ -60,9 +63,14 @@ impl IntoResponse for Error {
             Self::Upstream(_) => StatusCode::BAD_GATEWAY,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
-        let body = json!({ "error": { "code": self.code(), "message": self.message() } });
-        (status, Json(body)).into_response()
+        failure(status, self.code(), &self.message())
     }
+}
+
+/// The API's error body.
+fn failure(status: StatusCode, code: &str, message: &str) -> Response {
+    let body = json!({ "error": { "code": code, "message": message } });
+    (status, Json(body)).into_response()
 }
 
 /// RFC 6749 §5.2: 400 with `{ error }`, or 401 for a bad client, 500 for the server's own failure.
@@ -345,4 +353,125 @@ async fn link_key(
         .link_key(&principal, &input.nonce, &input.key, &input.signature)
         .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// Listings, uploads and versions (ADR 0032 §7).
+
+type Shop = State<Arc<Listings>>;
+
+/// The whole API: [`router`]'s routes and the listing routes.
+pub fn api(listings: Arc<Listings>) -> Router {
+    let routes = Router::new()
+        .route("/v1/listings", get(search))
+        .route("/v1/listings/{id}", get(listing).put(put_listing))
+        .route(
+            "/v1/listings/{id}/versions",
+            post(upload).layer(DefaultBodyLimit::max(MAX_PACKAGE)),
+        )
+        .route("/v1/listings/{id}/versions/{version}", get(version))
+        .route(
+            "/v1/listings/{id}/versions/{version}/builds/{os}",
+            put(upload_build).layer(DefaultBodyLimit::max(MAX_BUILD)),
+        )
+        .with_state(listings.clone());
+    router(listings.market().clone()).merge(routes)
+}
+
+impl IntoResponse for listings::Error {
+    fn into_response(self) -> Response {
+        let status = match &self {
+            Self::Account(error) => return error.clone().into_response(),
+            Self::InvalidPackage(_) | Self::WrongPlugin(_) | Self::Unsigned => {
+                StatusCode::BAD_REQUEST
+            }
+            Self::IdReserved(_) | Self::KeyNotLinked => StatusCode::FORBIDDEN,
+            Self::IdTaken | Self::VersionNotNewer | Self::BuildExists => StatusCode::CONFLICT,
+            Self::TooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
+        };
+        failure(status, self.code(), &self.message())
+    }
+}
+
+impl FromRequestParts<Arc<Listings>> for Auth {
+    type Rejection = Error;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        listings: &Arc<Listings>,
+    ) -> Result<Self, Self::Rejection> {
+        Self::from_request_parts(parts, listings.market()).await
+    }
+}
+
+/// An upload's bytes; a body over the route's limit is `too_large`.
+fn upload_body(body: Result<Bytes, BytesRejection>, most: usize) -> Result<Bytes, listings::Error> {
+    body.map_err(|rejection| {
+        if rejection.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            listings::Error::TooLarge(most)
+        } else {
+            Error::InvalidInput("body", "the upload didn't arrive whole").into()
+        }
+    })
+}
+
+async fn search(
+    State(shop): Shop,
+    query: Result<Query<Search>, QueryRejection>,
+) -> Result<Response, listings::Error> {
+    let Query(query) =
+        query.map_err(|_| Error::InvalidInput("query", "use kind, category and page"))?;
+    let found = shop.search(&query).await?;
+    Ok(Json(json!({ "listings": found })).into_response())
+}
+
+async fn listing(State(shop): Shop, Path(id): Path<String>) -> Result<Response, listings::Error> {
+    Ok(Json(shop.listing(&id).await?).into_response())
+}
+
+async fn put_listing(
+    State(shop): Shop,
+    Auth(principal): Auth,
+    Path(id): Path<String>,
+    Body(input): Body<ListingInput>,
+) -> Result<Response, listings::Error> {
+    Ok(Json(shop.put_listing(&principal, &id, &input).await?).into_response())
+}
+
+async fn upload(
+    State(shop): Shop,
+    Auth(principal): Auth,
+    Path(id): Path<String>,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Response, listings::Error> {
+    let bytes = upload_body(body, MAX_PACKAGE)?;
+    let made = shop.upload(&principal, &id, &bytes).await?;
+    Ok((StatusCode::CREATED, Json(made)).into_response())
+}
+
+async fn version(
+    State(shop): Shop,
+    Path((id, version)): Path<(String, String)>,
+) -> Result<Response, listings::Error> {
+    Ok(Json(shop.version(&id, &version).await?).into_response())
+}
+
+#[derive(Deserialize)]
+struct BuildFile {
+    file: String,
+}
+
+async fn upload_build(
+    State(shop): Shop,
+    Auth(principal): Auth,
+    Path((id, version, os)): Path<(String, String, String)>,
+    query: Result<Query<BuildFile>, QueryRejection>,
+    body: Result<Bytes, BytesRejection>,
+) -> Result<Response, listings::Error> {
+    let Query(BuildFile { file }) =
+        query.map_err(|_| Error::InvalidInput("file", "name the file: ?file=<name>"))?;
+    let bytes = upload_body(body, MAX_BUILD)?;
+    let made = shop
+        .upload_build(&principal, &id, &version, &os, &file, &bytes)
+        .await?;
+    Ok((StatusCode::CREATED, Json(made)).into_response())
 }

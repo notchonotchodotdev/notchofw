@@ -4,6 +4,7 @@
 use sqlx::postgres::{PgPool, PgRow};
 use sqlx::{Row, migrate::Migrator};
 
+use crate::listings::{AppBuild, Kind, Listing, ListingQuery, ListingStore, ListingVersion, State};
 use crate::ports::BoxFuture;
 use crate::store::{
     Account, DeviceGrant, LinkedKey, Secret, SecretKind, Store, StoreError, StoreResult, Token,
@@ -390,5 +391,258 @@ impl Store for PgStore {
                 .collect::<Result<_, _>>()
                 .map_err(store_error)
         })
+    }
+}
+
+// Listings (ADR 0032 §11): the `ListingStore` half of the store.
+
+/// A text column read back as `T`, or a decode error naming what it held.
+fn parsed<T>(row: &PgRow, column: &str, parse: fn(&str) -> Option<T>) -> Result<T, sqlx::Error> {
+    let text: String = row.try_get(column)?;
+    parse(&text).ok_or_else(|| sqlx::Error::Decode(format!("{column} is {text:?}").into()))
+}
+
+fn listing(row: &PgRow) -> Result<Listing, sqlx::Error> {
+    Ok(Listing {
+        id: row.try_get("id")?,
+        account_id: row.try_get("account_id")?,
+        kind: parsed(row, "kind", Kind::parse)?,
+        name: row.try_get("name")?,
+        summary: row.try_get("summary")?,
+        description: row.try_get("description")?,
+        categories: row.try_get("categories")?,
+        homepage: row.try_get("homepage")?,
+        source: row.try_get("source")?,
+        support: row.try_get("support")?,
+        icon: row.try_get("icon")?,
+        screenshots: row.try_get("screenshots")?,
+        created_at: row.try_get("created_at")?,
+        updated_at: row.try_get("updated_at")?,
+    })
+}
+
+fn listing_version(row: &PgRow) -> Result<ListingVersion, sqlx::Error> {
+    Ok(ListingVersion {
+        listing_id: row.try_get("listing_id")?,
+        version: row.try_get("version")?,
+        state: parsed(row, "state", State::parse)?,
+        sha256: row.try_get("sha256")?,
+        size: row.try_get("size")?,
+        blob: row.try_get("blob")?,
+        developer: row.try_get("developer")?,
+        manifest: row.try_get("manifest")?,
+        account_id: row.try_get("account_id")?,
+        created_at: row.try_get("created_at")?,
+    })
+}
+
+fn app_build(row: &PgRow) -> Result<AppBuild, sqlx::Error> {
+    Ok(AppBuild {
+        listing_id: row.try_get("listing_id")?,
+        version: row.try_get("version")?,
+        os: row.try_get("os")?,
+        file: row.try_get("file")?,
+        state: parsed(row, "state", State::parse)?,
+        sha256: row.try_get("sha256")?,
+        size: row.try_get("size")?,
+        blob: row.try_get("blob")?,
+        created_at: row.try_get("created_at")?,
+    })
+}
+
+impl PgStore {
+    async fn execute(
+        &self,
+        query: sqlx::query::Query<'_, sqlx::Postgres, sqlx::postgres::PgArguments>,
+    ) -> StoreResult<()> {
+        query.execute(&self.0).await.map_err(store_error)?;
+        Ok(())
+    }
+
+    async fn rows<T>(
+        &self,
+        query: sqlx::query::Query<'_, sqlx::Postgres, sqlx::postgres::PgArguments>,
+        map: fn(&PgRow) -> Result<T, sqlx::Error>,
+    ) -> StoreResult<Vec<T>> {
+        let rows = query.fetch_all(&self.0).await.map_err(store_error)?;
+        rows.iter()
+            .map(map)
+            .collect::<Result<_, _>>()
+            .map_err(store_error)
+    }
+
+    /// The first row, if any.
+    async fn row<T>(
+        &self,
+        query: sqlx::query::Query<'_, sqlx::Postgres, sqlx::postgres::PgArguments>,
+        map: fn(&PgRow) -> Result<T, sqlx::Error>,
+    ) -> StoreResult<Option<T>> {
+        Ok(self.rows(query, map).await?.into_iter().next())
+    }
+}
+
+impl ListingStore for PgStore {
+    fn insert_listing<'a>(&'a self, l: &'a Listing) -> BoxFuture<'a, StoreResult<()>> {
+        Box::pin(self.execute(
+            sqlx::query(
+                "INSERT INTO listings (id, account_id, kind, name, summary, description, categories, homepage, \
+                 source, support, icon, screenshots, created_at, updated_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)",
+            )
+            .bind(&l.id)
+            .bind(&l.account_id)
+            .bind(l.kind.as_str())
+            .bind(&l.name)
+            .bind(&l.summary)
+            .bind(&l.description)
+            .bind(&l.categories)
+            .bind(&l.homepage)
+            .bind(&l.source)
+            .bind(&l.support)
+            .bind(&l.icon)
+            .bind(&l.screenshots)
+            .bind(l.created_at)
+            .bind(l.updated_at),
+        ))
+    }
+
+    fn update_listing<'a>(&'a self, l: &'a Listing) -> BoxFuture<'a, StoreResult<()>> {
+        Box::pin(self.execute(
+            sqlx::query(
+                "UPDATE listings SET account_id = $2, kind = $3, name = $4, summary = $5, description = $6, \
+                 categories = $7, homepage = $8, source = $9, support = $10, icon = $11, screenshots = $12, \
+                 created_at = $13, updated_at = $14 WHERE id = $1",
+            )
+            .bind(&l.id)
+            .bind(&l.account_id)
+            .bind(l.kind.as_str())
+            .bind(&l.name)
+            .bind(&l.summary)
+            .bind(&l.description)
+            .bind(&l.categories)
+            .bind(&l.homepage)
+            .bind(&l.source)
+            .bind(&l.support)
+            .bind(&l.icon)
+            .bind(&l.screenshots)
+            .bind(l.created_at)
+            .bind(l.updated_at),
+        ))
+    }
+
+    fn listing<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<Option<Listing>>> {
+        Box::pin(self.row(
+            sqlx::query("SELECT * FROM listings WHERE id = $1").bind(id),
+            listing,
+        ))
+    }
+
+    fn listings<'a>(&'a self, q: &'a ListingQuery) -> BoxFuture<'a, StoreResult<Vec<Listing>>> {
+        let kinds: Vec<&str> = q.kinds.iter().map(|k| k.as_str()).collect();
+        Box::pin(async move {
+            self.rows(
+                sqlx::query(
+                    "SELECT * FROM listings l WHERE kind = ANY($1) AND ($2::TEXT IS NULL OR $2 = ANY(categories)) \
+                     AND EXISTS (SELECT 1 FROM listing_versions v WHERE v.listing_id = l.id AND v.state = $3) \
+                     ORDER BY name COLLATE \"C\", id OFFSET $4 LIMIT $5",
+                )
+                .bind(kinds)
+                .bind(&q.category)
+                .bind(State::Published.as_str())
+                .bind(q.offset)
+                .bind(q.limit),
+                listing,
+            )
+            .await
+        })
+    }
+
+    fn verified_domain_owners<'a>(
+        &'a self,
+        domain: &'a str,
+    ) -> BoxFuture<'a, StoreResult<Vec<String>>> {
+        Box::pin(
+            self.rows(
+                sqlx::query(
+                    "SELECT id FROM accounts WHERE domain = $1 AND domain_verified ORDER BY id",
+                )
+                .bind(domain),
+                |row| row.try_get("id"),
+            ),
+        )
+    }
+
+    fn insert_version<'a>(&'a self, v: &'a ListingVersion) -> BoxFuture<'a, StoreResult<()>> {
+        Box::pin(self.execute(
+            sqlx::query(
+                "INSERT INTO listing_versions (listing_id, version, state, sha256, size, blob, developer, \
+                 manifest, account_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)",
+            )
+            .bind(&v.listing_id)
+            .bind(&v.version)
+            .bind(v.state.as_str())
+            .bind(&v.sha256)
+            .bind(v.size)
+            .bind(&v.blob)
+            .bind(&v.developer)
+            .bind(&v.manifest)
+            .bind(&v.account_id)
+            .bind(v.created_at),
+        ))
+    }
+
+    fn version<'a>(
+        &'a self,
+        listing: &'a str,
+        version: &'a str,
+    ) -> BoxFuture<'a, StoreResult<Option<ListingVersion>>> {
+        Box::pin(
+            self.row(
+                sqlx::query(
+                    "SELECT * FROM listing_versions WHERE listing_id = $1 AND version = $2",
+                )
+                .bind(listing)
+                .bind(version),
+                listing_version,
+            ),
+        )
+    }
+
+    fn versions<'a>(&'a self, listing: &'a str) -> BoxFuture<'a, StoreResult<Vec<ListingVersion>>> {
+        Box::pin(self.rows(
+            sqlx::query(
+                "SELECT * FROM listing_versions WHERE listing_id = $1 ORDER BY created_at, version COLLATE \"C\"",
+            )
+            .bind(listing),
+            listing_version,
+        ))
+    }
+
+    fn insert_build<'a>(&'a self, b: &'a AppBuild) -> BoxFuture<'a, StoreResult<()>> {
+        Box::pin(self.execute(
+            sqlx::query(
+                "INSERT INTO app_builds (listing_id, version, os, file, state, sha256, size, blob, created_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+            )
+            .bind(&b.listing_id)
+            .bind(&b.version)
+            .bind(&b.os)
+            .bind(&b.file)
+            .bind(b.state.as_str())
+            .bind(&b.sha256)
+            .bind(b.size)
+            .bind(&b.blob)
+            .bind(b.created_at),
+        ))
+    }
+
+    fn builds<'a>(&'a self, listing: &'a str) -> BoxFuture<'a, StoreResult<Vec<AppBuild>>> {
+        Box::pin(self.rows(
+            sqlx::query(
+                "SELECT * FROM app_builds WHERE listing_id = $1 ORDER BY version COLLATE \"C\", os COLLATE \"C\"",
+            )
+            .bind(listing),
+            app_build,
+        ))
     }
 }

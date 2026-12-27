@@ -127,6 +127,14 @@ async fn the_postgres_store_passes_the_contract() {
     let server = Server::start(bin);
     let store = PgStore::connect(&server.url()).await.unwrap();
     support::contract::contract(&store).await;
+    // The listing contract, on a database of its own.
+    let admin = sqlx::PgPool::connect(&server.url()).await.unwrap();
+    sqlx::query("CREATE DATABASE listings")
+        .execute(&admin)
+        .await
+        .unwrap();
+    let listings_url = format!("postgres://postgres@127.0.0.1:{}/listings", server.port);
+    support::listing_contract::contract(&PgStore::connect(&listings_url).await.unwrap()).await;
 
     // A second connect finds the schema up to date.
     let store = PgStore::connect(&server.url()).await.unwrap();

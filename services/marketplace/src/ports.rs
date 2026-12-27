@@ -54,3 +54,12 @@ pub trait Dns: Send + Sync {
     /// The TXT records of `name`, each as one string; none when the name has none.
     fn txt<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Vec<String>, PortError>>;
 }
+
+/// Where uploaded files are kept: a folder here, Cloudflare R2 later (ADR 0032 §3). Paths name
+/// their content by hash, so a file is written once and never changes.
+pub trait Blobs: Send + Sync {
+    /// Stores `bytes` at `path`; a path already stored keeps what it holds.
+    fn put<'a>(&'a self, path: &'a str, bytes: &'a [u8]) -> BoxFuture<'a, Result<(), PortError>>;
+    /// The bytes at `path`, if any.
+    fn get<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, PortError>>;
+}

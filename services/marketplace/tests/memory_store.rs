@@ -15,3 +15,8 @@ fn each_secret_kind_is_stored_under_its_own_name() {
     assert_eq!(SecretKind::OAuthState.as_str(), "oauth-state");
     assert_eq!(SecretKind::KeyChallenge.as_str(), "key-challenge");
 }
+
+#[tokio::test]
+async fn the_memory_store_passes_the_listing_contract() {
+    support::listing_contract::contract(&support::MemoryStore::default()).await;
+}

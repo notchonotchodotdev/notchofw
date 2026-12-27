@@ -1,0 +1,367 @@
+//! Listings, uploads and versions (ADR 0032 §2, §4, §7, §11): one catalog for shared plugins and
+//! standalone apps. A listing claims its plugin id, first come first served unless the id falls
+//! under a domain another account verified. Its owner uploads signed packages, and app builds for
+//! a version; each is checked with `notcho_core`, kept in quarantine under its hash and recorded
+//! `pending` for review (NOT-479). The public reads show only what was published.
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+use crate::accounts::{self, Marketplace, Principal};
+use crate::ports::{Blobs, Clock, PortError};
+use crate::store::StoreError;
+
+mod read;
+use read::{build_view, version_view};
+pub mod store;
+mod upload;
+mod write;
+
+pub use store::{ListingQuery, ListingStore};
+
+/// The largest plugin package (spec §12.1).
+pub const MAX_PACKAGE: usize = notcho_core::package::MAX_COMPRESSED as usize;
+/// The largest standalone app build (ADR 0032, Decisions 8).
+pub const MAX_BUILD: usize = 200 * 1024 * 1024;
+/// Listings per search page.
+pub const PAGE_SIZE: i64 = 50;
+/// The systems an app build is for.
+pub const OSES: [&str; 3] = ["macos", "windows", "linux"];
+
+/// What a listing offers (ADR 0032 §11).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// A `.notchoplugin` for notcho.app.
+    Plugin,
+    /// Standalone app builds.
+    App,
+    Both,
+}
+
+impl Kind {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Plugin => "plugin",
+            Self::App => "app",
+            Self::Both => "both",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        [Self::Plugin, Self::App, Self::Both]
+            .into_iter()
+            .find(|kind| kind.as_str() == text)
+    }
+
+    /// The kinds a filter for this kind matches: a listing of both kinds matches either.
+    fn matching(self) -> Vec<Self> {
+        match self {
+            Self::Both => vec![Self::Both],
+            kind => vec![kind, Self::Both],
+        }
+    }
+}
+
+/// Where a version or a build is in review (ADR 0032 §4). Review adds the states between.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum State {
+    /// Uploaded and checked, waiting for review.
+    Pending,
+    Published,
+}
+
+impl State {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Published => "published",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        [Self::Pending, Self::Published]
+            .into_iter()
+            .find(|state| state.as_str() == text)
+    }
+}
+
+/// A listing: the store page of one plugin id.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Listing {
+    /// The plugin id it claims.
+    pub id: String,
+    /// The account that owns it.
+    pub account_id: String,
+    pub kind: Kind,
+    pub name: String,
+    pub summary: String,
+    pub description: String,
+    pub categories: Vec<String>,
+    pub homepage: Option<String>,
+    pub source: Option<String>,
+    pub support: Option<String>,
+    /// `https://` URLs of the icon and the screenshots.
+    pub icon: Option<String>,
+    pub screenshots: Vec<String>,
+    pub created_at: i64,
+    pub updated_at: i64,
+}
+
+/// An uploaded plugin package.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ListingVersion {
+    pub listing_id: String,
+    pub version: String,
+    pub state: State,
+    /// `sha256:<hex>` of the package.
+    pub sha256: String,
+    pub size: i64,
+    /// Where [`Blobs`] keeps it.
+    pub blob: String,
+    /// The key that signed it.
+    pub developer: String,
+    /// `notcho.json`, as uploaded.
+    pub manifest: String,
+    /// Who uploaded it.
+    pub account_id: String,
+    pub created_at: i64,
+}
+
+/// An uploaded standalone app build of a version, for one OS.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AppBuild {
+    pub listing_id: String,
+    pub version: String,
+    pub os: String,
+    /// Its file name, as downloaded.
+    pub file: String,
+    pub state: State,
+    pub sha256: String,
+    pub size: i64,
+    pub blob: String,
+    pub created_at: i64,
+}
+
+/// A listing's metadata, as its owner sends it. Every field is replaced.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct ListingInput {
+    pub kind: Kind,
+    pub name: String,
+    pub summary: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub categories: Vec<String>,
+    pub homepage: Option<String>,
+    pub source: Option<String>,
+    pub support: Option<String>,
+    pub icon: Option<String>,
+    #[serde(default)]
+    pub screenshots: Vec<String>,
+}
+
+/// A search: kind, category and page (from 1).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+pub struct Search {
+    pub kind: Option<Kind>,
+    pub category: Option<String>,
+    pub page: Option<i64>,
+}
+
+/// Who publishes a listing, as its page shows them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct DeveloperView {
+    pub name: Option<String>,
+    /// The domain the account verified: the badge.
+    pub verified_domain: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BuildView {
+    pub os: String,
+    pub file: String,
+    pub state: State,
+    pub sha256: String,
+    pub size: i64,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct VersionView {
+    pub version: String,
+    pub state: State,
+    pub sha256: String,
+    pub size: i64,
+    pub developer: String,
+    /// `notcho.json`: permissions, engines and the app's platforms come from it.
+    pub manifest: Value,
+    pub created_at: i64,
+    pub builds: Vec<BuildView>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ListingView {
+    pub id: String,
+    pub kind: Kind,
+    pub name: String,
+    pub summary: String,
+    pub description: String,
+    pub categories: Vec<String>,
+    pub homepage: Option<String>,
+    pub source: Option<String>,
+    pub support: Option<String>,
+    pub icon: Option<String>,
+    pub screenshots: Vec<String>,
+    pub developer: DeveloperView,
+    /// Published versions, newest first.
+    pub versions: Vec<VersionView>,
+}
+
+/// A search result.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct ListingSummary {
+    pub id: String,
+    pub kind: Kind,
+    pub name: String,
+    pub summary: String,
+    pub categories: Vec<String>,
+    pub icon: Option<String>,
+}
+
+/// Why a listing request failed; [`Error::code`] is the API's stable `code`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    /// Sign-in, scopes, input, not found, a dependency or the database.
+    Account(accounts::Error),
+    /// Another account's listing has the id.
+    IdTaken,
+    /// The id falls under this domain, which another account verified.
+    IdReserved(String),
+    /// The package breaks a rule of `notcho_core`, and which.
+    InvalidPackage(String),
+    /// The package's manifest is for another plugin id.
+    WrongPlugin(String),
+    Unsigned,
+    /// No key the package's signature chain goes through is linked to the account.
+    KeyNotLinked,
+    /// The listing has this version or a later one.
+    VersionNotNewer,
+    /// The version has a build for that OS.
+    BuildExists,
+    /// Over the limit, in bytes.
+    TooLarge(usize),
+}
+
+impl Error {
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Account(error) => error.code(),
+            Self::IdTaken => "id_taken",
+            Self::IdReserved(_) => "id_reserved",
+            Self::InvalidPackage(_) => "invalid_package",
+            Self::WrongPlugin(_) => "wrong_plugin",
+            Self::Unsigned => "unsigned",
+            Self::KeyNotLinked => "key_not_linked",
+            Self::VersionNotNewer => "version_not_newer",
+            Self::BuildExists => "build_exists",
+            Self::TooLarge(_) => "too_large",
+        }
+    }
+
+    #[must_use]
+    pub fn message(&self) -> String {
+        match self {
+            Self::Account(error) => error.message(),
+            Self::IdTaken => "another account's listing has that plugin id".to_owned(),
+            Self::IdReserved(domain) => {
+                format!("ids under {domain} belong to the account that verified it")
+            }
+            Self::InvalidPackage(why) => format!("the package was refused: {why}"),
+            Self::WrongPlugin(id) => format!("the package is plugin {id}, not this listing's"),
+            Self::Unsigned => "sign the package first (notcho keys, then notcho pack)".to_owned(),
+            Self::KeyNotLinked => {
+                "the package's signing key isn't linked to this account (notcho keys link)"
+                    .to_owned()
+            }
+            Self::VersionNotNewer => {
+                "the listing has this version or a later one; raise the version".to_owned()
+            }
+            Self::BuildExists => "this version has a build for that system".to_owned(),
+            Self::TooLarge(most) => format!("the upload is over {most} bytes"),
+        }
+    }
+}
+
+impl From<accounts::Error> for Error {
+    fn from(error: accounts::Error) -> Self {
+        Self::Account(error)
+    }
+}
+
+impl From<StoreError> for Error {
+    fn from(error: StoreError) -> Self {
+        Self::Account(error.into())
+    }
+}
+
+impl From<PortError> for Error {
+    fn from(error: PortError) -> Self {
+        Self::Account(error.into())
+    }
+}
+
+type Result<T, E = Error> = std::result::Result<T, E>;
+
+fn invalid(field: &'static str, why: &'static str) -> Error {
+    Error::Account(accounts::Error::InvalidInput(field, why))
+}
+
+/// The ports the listing rules use.
+pub struct ListingPorts {
+    pub store: Arc<dyn ListingStore>,
+    pub blobs: Arc<dyn Blobs>,
+    pub clock: Arc<dyn Clock>,
+}
+
+/// The listing rules. Publishing rights come from the account rules.
+pub struct Listings {
+    ports: ListingPorts,
+    market: Arc<Marketplace>,
+}
+
+impl Listings {
+    #[must_use]
+    pub fn new(ports: ListingPorts, market: Arc<Marketplace>) -> Self {
+        Self { ports, market }
+    }
+
+    /// The account rules, to sign requests in.
+    #[must_use]
+    pub fn market(&self) -> &Arc<Marketplace> {
+        &self.market
+    }
+
+    /// The listing `id`, if the request may publish it and its account owns it.
+    async fn owned(&self, principal: &Principal, id: &str) -> Result<Listing> {
+        self.market.may_publish(principal, id)?;
+        let listing = self
+            .ports
+            .store
+            .listing(id)
+            .await?
+            .ok_or(accounts::Error::NotFound)?;
+        if listing.account_id == principal.account.id {
+            Ok(listing)
+        } else {
+            Err(accounts::Error::Forbidden.into())
+        }
+    }
+}

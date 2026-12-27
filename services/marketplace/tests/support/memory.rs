@@ -2,6 +2,7 @@
 
 use std::sync::Mutex;
 
+use notcho_marketplace::listings::{AppBuild, Listing, ListingQuery, ListingStore, ListingVersion};
 use notcho_marketplace::ports::BoxFuture;
 use notcho_marketplace::store::{
     Account, DeviceGrant, LinkedKey, Secret, SecretKind, Store, StoreError, StoreResult, Token,
@@ -14,6 +15,9 @@ struct Data {
     tokens: Vec<Token>,
     devices: Vec<DeviceGrant>,
     keys: Vec<LinkedKey>,
+    listings: Vec<Listing>,
+    versions: Vec<ListingVersion>,
+    builds: Vec<AppBuild>,
 }
 
 #[derive(Default)]
@@ -21,6 +25,13 @@ pub struct MemoryStore {
     data: Mutex<Data>,
     /// Another request deleted each device grant first: `delete_device` finds nothing.
     pub lose_device_deletes: std::sync::atomic::AtomicBool,
+    /// Another request wrote first, unseen: `listing` and `versions` find nothing.
+    pub hide_listings: std::sync::atomic::AtomicBool,
+    pub hide_versions: std::sync::atomic::AtomicBool,
+}
+
+fn hidden(flag: &std::sync::atomic::AtomicBool) -> bool {
+    flag.load(std::sync::atomic::Ordering::SeqCst)
 }
 
 fn ready<'a, T: Send + 'a>(value: T) -> BoxFuture<'a, T> {
@@ -237,6 +248,133 @@ impl Store for MemoryStore {
     }
 }
 
+impl ListingStore for MemoryStore {
+    fn insert_listing<'a>(&'a self, listing: &'a Listing) -> BoxFuture<'a, StoreResult<()>> {
+        let mut data = self.data.lock().unwrap();
+        if data.listings.iter().any(|l| l.id == listing.id) {
+            return ready(Err(StoreError::Conflict));
+        }
+        data.listings.push(listing.clone());
+        ready(Ok(()))
+    }
+
+    fn update_listing<'a>(&'a self, listing: &'a Listing) -> BoxFuture<'a, StoreResult<()>> {
+        let mut data = self.data.lock().unwrap();
+        if let Some(slot) = data.listings.iter_mut().find(|l| l.id == listing.id) {
+            *slot = listing.clone();
+        }
+        ready(Ok(()))
+    }
+
+    fn listing<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<Option<Listing>>> {
+        let data = self.data.lock().unwrap();
+        let found = data.listings.iter().find(|l| l.id == id).cloned();
+        ready(Ok(found.filter(|_| !hidden(&self.hide_listings))))
+    }
+
+    fn listings<'a>(&'a self, query: &'a ListingQuery) -> BoxFuture<'a, StoreResult<Vec<Listing>>> {
+        let data = self.data.lock().unwrap();
+        let published = |id: &str| {
+            data.versions.iter().any(|v| {
+                v.listing_id == id && v.state == notcho_marketplace::listings::State::Published
+            })
+        };
+        let mut found: Vec<Listing> = data
+            .listings
+            .iter()
+            .filter(|l| query.kinds.contains(&l.kind))
+            .filter(|l| {
+                query
+                    .category
+                    .as_ref()
+                    .is_none_or(|c| l.categories.contains(c))
+            })
+            .filter(|l| published(&l.id))
+            .cloned()
+            .collect();
+        found.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        let skip = usize::try_from(query.offset).unwrap_or(usize::MAX);
+        let take = usize::try_from(query.limit).unwrap_or(0);
+        ready(Ok(found.into_iter().skip(skip).take(take).collect()))
+    }
+
+    fn verified_domain_owners<'a>(
+        &'a self,
+        domain: &'a str,
+    ) -> BoxFuture<'a, StoreResult<Vec<String>>> {
+        let data = self.data.lock().unwrap();
+        let mut owners: Vec<String> = data
+            .accounts
+            .iter()
+            .filter(|a| a.domain_verified && a.domain.as_deref() == Some(domain))
+            .map(|a| a.id.clone())
+            .collect();
+        owners.sort();
+        ready(Ok(owners))
+    }
+
+    fn insert_version<'a>(&'a self, version: &'a ListingVersion) -> BoxFuture<'a, StoreResult<()>> {
+        let mut data = self.data.lock().unwrap();
+        if data
+            .versions
+            .iter()
+            .any(|v| v.listing_id == version.listing_id && v.version == version.version)
+        {
+            return ready(Err(StoreError::Conflict));
+        }
+        data.versions.push(version.clone());
+        ready(Ok(()))
+    }
+
+    fn version<'a>(
+        &'a self,
+        listing: &'a str,
+        version: &'a str,
+    ) -> BoxFuture<'a, StoreResult<Option<ListingVersion>>> {
+        let data = self.data.lock().unwrap();
+        ready(Ok(data
+            .versions
+            .iter()
+            .find(|v| v.listing_id == listing && v.version == version)
+            .cloned()))
+    }
+
+    fn versions<'a>(&'a self, listing: &'a str) -> BoxFuture<'a, StoreResult<Vec<ListingVersion>>> {
+        let data = self.data.lock().unwrap();
+        let mut versions: Vec<ListingVersion> = data
+            .versions
+            .iter()
+            .filter(|v| v.listing_id == listing && !hidden(&self.hide_versions))
+            .cloned()
+            .collect();
+        versions.sort_by(|a, b| (a.created_at, &a.version).cmp(&(b.created_at, &b.version)));
+        ready(Ok(versions))
+    }
+
+    fn insert_build<'a>(&'a self, build: &'a AppBuild) -> BoxFuture<'a, StoreResult<()>> {
+        let mut data = self.data.lock().unwrap();
+        if data.builds.iter().any(|b| {
+            b.listing_id == build.listing_id && b.version == build.version && b.os == build.os
+        }) {
+            return ready(Err(StoreError::Conflict));
+        }
+        data.builds.push(build.clone());
+        ready(Ok(()))
+    }
+
+    fn builds<'a>(&'a self, listing: &'a str) -> BoxFuture<'a, StoreResult<Vec<AppBuild>>> {
+        let data = self.data.lock().unwrap();
+        let mut builds: Vec<AppBuild> = data
+            .builds
+            .iter()
+            .filter(|b| b.listing_id == listing)
+            .cloned()
+            .collect();
+        builds.sort_by(|a, b| (&a.version, &a.os).cmp(&(&b.version, &b.os)));
+        ready(Ok(builds))
+    }
+}
+
 /// A store whose database is down: every call fails.
 pub struct BrokenStore;
 
@@ -304,6 +442,43 @@ impl Store for BrokenStore {
         broken()
     }
     fn keys<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Vec<LinkedKey>>> {
+        broken()
+    }
+}
+
+impl ListingStore for BrokenStore {
+    fn insert_listing<'a>(&'a self, _: &'a Listing) -> BoxFuture<'a, StoreResult<()>> {
+        broken()
+    }
+    fn update_listing<'a>(&'a self, _: &'a Listing) -> BoxFuture<'a, StoreResult<()>> {
+        broken()
+    }
+    fn listing<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Option<Listing>>> {
+        broken()
+    }
+    fn listings<'a>(&'a self, _: &'a ListingQuery) -> BoxFuture<'a, StoreResult<Vec<Listing>>> {
+        broken()
+    }
+    fn verified_domain_owners<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Vec<String>>> {
+        broken()
+    }
+    fn insert_version<'a>(&'a self, _: &'a ListingVersion) -> BoxFuture<'a, StoreResult<()>> {
+        broken()
+    }
+    fn version<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+    ) -> BoxFuture<'a, StoreResult<Option<ListingVersion>>> {
+        broken()
+    }
+    fn versions<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Vec<ListingVersion>>> {
+        broken()
+    }
+    fn insert_build<'a>(&'a self, _: &'a AppBuild) -> BoxFuture<'a, StoreResult<()>> {
+        broken()
+    }
+    fn builds<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Vec<AppBuild>>> {
         broken()
     }
 }

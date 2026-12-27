@@ -113,6 +113,7 @@ POST /v1/listings/{id}/versions/{v}/pull           developer or staff: pull a ve
 ```
 
 - **Versioning.** Changes inside `v1` are additive only: new fields and endpoints, and clients ignore fields they don't know. A breaking change becomes `/v2`, and `/v1` stays at least 12 months after the last host that uses it was released, since hosts update slowly.
+- **Changes from NOT-478.** Until the R2 adapter brings presigned URLs, uploads go through the API: `POST /v1/listings/{id}/versions` takes the package itself and answers the `pending` version (no separate commit), and `PUT /v1/listings/{id}/versions/{v}/builds/{os}?file=<name>` takes an app build. Files are kept under `quarantine/<sha256>`, through a folder for now. Search takes `kind`, `category` and `page`; `q` and `platform` come with search (§6).
 - **Two additions from NOT-477.** `POST /v1/keys/challenge` gives the single-use nonce that `/v1/keys/link` signs, and `/v1/auth/token` answers errors in OAuth's form (`{ error }`, RFC 6749 §5.2), as RFC 8628 requires.
 - **Clients identify** as `User-Agent: notcho/<version> (<os>)`, which the API uses for compatibility and limits. No user or device id is sent.
 - **Limits.** Per-IP rate limits on reads that bypass the cache, per-token limits on writes, and a cap on uploads per developer per day.

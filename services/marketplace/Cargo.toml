@@ -50,9 +50,12 @@ tokio = { version = "=1.55.0", default-features = false, features = [
 url = "=2.5.9"
 
 [target.'cfg(not(loom))'.dev-dependencies]
-http-body-util = "=0.1.5"
+http-body-util = { version = "=0.1.5", features = ["channel"] }
 tempfile = "=3.27.0"
 tower = { version = "=0.5.3", features = ["util"] }
+zip = { version = "=9.10.1", default-features = false, features = [
+  "deflate-flate2",
+] }
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }

@@ -1,5 +1,5 @@
 //! The real adapters behind [`crate::ports`]: the system clock, the OS's randomness, GitHub's OAuth
-//! API and DNS over HTTPS. The HTTP ones take their base URLs, so the tests point them at a local
+//! API, DNS over HTTPS and the blob store's folder. The HTTP ones take their base URLs, so the tests point them at a local
 //! server.
 
 use std::sync::Arc;
@@ -10,7 +10,7 @@ use rustls_platform_verifier::BuilderVerifierExt;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::ports::{BoxFuture, Clock, Dns, GitHub, GitHubUser, Mailer, PortError, Random};
+use crate::ports::{Blobs, BoxFuture, Clock, Dns, GitHub, GitHubUser, Mailer, PortError, Random};
 
 /// Sent with every request (ADR 0032 §7 names clients `notcho/<version>`).
 pub const USER_AGENT: &str = concat!("notcho-marketplace/", env!("CARGO_PKG_VERSION"));
@@ -217,5 +217,53 @@ impl Mailer for StderrMailer {
     ) -> BoxFuture<'a, Result<(), PortError>> {
         eprintln!("sign-in link for {to}: {link}");
         Box::pin(std::future::ready(Ok(())))
+    }
+}
+
+/// The blob store as files under a folder (ADR 0032 §3), until the R2 adapter replaces it.
+// shortcut: writes and reads block the runtime thread while they run, and the files live on
+// one machine; fine for one instance with a volume, upgrade to the R2 adapter before scaling out.
+pub struct FsBlobs {
+    root: std::path::PathBuf,
+}
+
+impl FsBlobs {
+    #[must_use]
+    pub fn new(root: impl Into<std::path::PathBuf>) -> Self {
+        Self { root: root.into() }
+    }
+
+    /// Writes beside the target, then renames, so a reader never sees half a file.
+    fn write(&self, path: &str, bytes: &[u8]) -> std::io::Result<()> {
+        let target = self.root.join(path);
+        if target.exists() {
+            return Ok(());
+        }
+        let folder = target.parent().unwrap_or(&self.root);
+        std::fs::create_dir_all(folder)?;
+        // Named after the target: two writers of one path write the same bytes.
+        let partial = folder.join(format!(".{}.part", path.replace('/', "_")));
+        std::fs::write(&partial, bytes)?;
+        std::fs::rename(&partial, &target)
+    }
+}
+
+fn io_error(error: std::io::Error) -> PortError {
+    PortError(format!("blob store: {error}"))
+}
+
+impl Blobs for FsBlobs {
+    fn put<'a>(&'a self, path: &'a str, bytes: &'a [u8]) -> BoxFuture<'a, Result<(), PortError>> {
+        Box::pin(std::future::ready(
+            self.write(path, bytes).map_err(io_error),
+        ))
+    }
+
+    fn get<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, PortError>> {
+        let read = match std::fs::read(self.root.join(path)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            other => other.map(Some).map_err(io_error),
+        };
+        Box::pin(std::future::ready(read))
     }
 }

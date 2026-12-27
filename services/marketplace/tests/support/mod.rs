@@ -3,15 +3,19 @@
 #![allow(dead_code, unused_imports)] // Each test binary uses part of the support.
 
 pub mod contract;
+pub mod listing_contract;
 pub mod memory;
+pub mod packages;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
 
+use notcho_core::signature::{DeveloperKey, sign_account_link};
 use notcho_marketplace::accounts::{Marketplace, Ports, Principal};
+use notcho_marketplace::listings::{ListingPorts, ListingStore, Listings};
 use notcho_marketplace::ports::{
-    BoxFuture, Clock, Dns, GitHub, GitHubUser, Mailer, PortError, Random,
+    Blobs, BoxFuture, Clock, Dns, GitHub, GitHubUser, Mailer, PortError, Random,
 };
 use notcho_marketplace::store::Store;
 
@@ -135,9 +139,46 @@ impl Dns for FakeDns {
     }
 }
 
+/// Blobs in memory; every call fails when `down`.
+#[derive(Default)]
+pub struct MemoryBlobs {
+    pub files: Mutex<HashMap<String, Vec<u8>>>,
+    pub down: std::sync::atomic::AtomicBool,
+}
+
+impl MemoryBlobs {
+    fn failing<T>(&self) -> Option<Result<T, PortError>> {
+        self.down
+            .load(Ordering::SeqCst)
+            .then(|| Err(PortError("blobs down".to_owned())))
+    }
+}
+
+impl Blobs for MemoryBlobs {
+    fn put<'a>(&'a self, path: &'a str, bytes: &'a [u8]) -> BoxFuture<'a, Result<(), PortError>> {
+        let result = self.failing().unwrap_or_else(|| {
+            let mut files = self.files.lock().unwrap();
+            files
+                .entry(path.to_owned())
+                .or_insert_with(|| bytes.to_vec());
+            Ok(())
+        });
+        Box::pin(std::future::ready(result))
+    }
+
+    fn get<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, PortError>> {
+        let result = self
+            .failing()
+            .unwrap_or_else(|| Ok(self.files.lock().unwrap().get(path).cloned()));
+        Box::pin(std::future::ready(result))
+    }
+}
+
 pub struct World {
     pub market: Arc<Marketplace>,
-    pub store: Arc<dyn Store>,
+    pub listings: Arc<Listings>,
+    pub blobs: Arc<MemoryBlobs>,
+    pub store: Arc<dyn ListingStore>,
     pub clock: Arc<FakeClock>,
     pub mailer: Arc<FakeMailer>,
     pub github: Arc<FakeGitHub>,
@@ -149,11 +190,12 @@ impl World {
         Self::with_store(Arc::new(MemoryStore::default()))
     }
 
-    pub fn with_store(store: Arc<dyn Store>) -> Self {
+    pub fn with_store(store: Arc<dyn ListingStore>) -> Self {
         let clock = Arc::new(FakeClock::default());
         let mailer = Arc::new(FakeMailer::default());
         let github = Arc::new(FakeGitHub::default());
         let dns = Arc::new(FakeDns::default());
+        let blobs = Arc::new(MemoryBlobs::default());
         let ports = Ports {
             store: store.clone(),
             clock: clock.clone(),
@@ -162,8 +204,16 @@ impl World {
             github: github.clone(),
             dns: dns.clone(),
         };
+        let market = Arc::new(Marketplace::new(ports, SITE));
+        let listings = ListingPorts {
+            store: store.clone(),
+            blobs: blobs.clone(),
+            clock: clock.clone(),
+        };
         Self {
-            market: Arc::new(Marketplace::new(ports, SITE)),
+            listings: Arc::new(Listings::new(listings, market.clone())),
+            market,
+            blobs,
             store,
             clock,
             mailer,
@@ -216,6 +266,50 @@ impl World {
         // The next code must come from a later time step.
         self.clock.advance(30);
         (session, secret)
+    }
+
+    /// A developer (`email`, TOTP on) with a `publish:*` token and `key` linked; returns the
+    /// token's principal.
+    pub async fn publisher(&self, email: &str, key: &DeveloperKey) -> Principal {
+        let token = self.publisher_token(email, key).await;
+        self.principal(&token).await
+    }
+
+    /// [`Self::publisher`]'s token.
+    pub async fn publisher_token(&self, email: &str, key: &DeveloperKey) -> String {
+        let (session, secret) = self.developer(email).await;
+        let principal = self.principal(&session).await;
+        let challenge = self.market.key_challenge(&principal).await.unwrap();
+        let signature = sign_account_link(key, &challenge.account, &challenge.nonce);
+        self.market
+            .link_key(
+                &principal,
+                &challenge.nonce,
+                &key.public().to_string(),
+                &signature,
+            )
+            .await
+            .unwrap();
+        let made = self
+            .market
+            .create_token(
+                &principal,
+                "cli",
+                &["publish:*".to_owned()],
+                &self.code(&secret),
+            )
+            .await
+            .unwrap();
+        self.clock.advance(30);
+        made.token
+    }
+
+    /// Marks `account` as having verified `domain`.
+    pub async fn verify_domain(&self, account: &str, domain: &str) {
+        let mut account = self.store.account(account).await.unwrap().unwrap();
+        account.domain = Some(domain.to_owned());
+        account.domain_verified = true;
+        self.store.update_account(&account).await.unwrap();
     }
 
     /// The TOTP code for `secret` now.
