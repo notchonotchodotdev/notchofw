@@ -6,7 +6,9 @@
 //! `notcho-license-revoke-v1\n`; a refresh request by the app's [`DeviceKey`] over
 //! `notcho-device-v1\n`. [`issue`] and [`revoke_license`] are the marketplace's side.
 
+use std::collections::BTreeMap;
 use std::fmt;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 use notcho_protocol::manifest::{engines_include, is_semver_range};
@@ -14,6 +16,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::catalog::{Unread, read_versioned, seconds};
+use crate::clock::Clock;
 use crate::l10n::{self, Message};
 use crate::signature::{DeveloperKey, PublicKey, canonical};
 
@@ -33,6 +36,16 @@ pub trait DeviceKey: Send + Sync {
     fn public(&self) -> PublicKey;
     /// Signs `bytes` as they are, in base64url.
     fn sign_raw(&self, bytes: &[u8]) -> String;
+}
+
+/// What the manager checks paid plugins' licenses with (`Manager::with_licenses`).
+pub struct Licenses {
+    /// This app's device key.
+    pub device: Arc<dyn DeviceKey>,
+    /// Its wall clock.
+    pub clock: Arc<dyn Clock>,
+    /// Each marketplace's license keys, by the name manifests give it (`license.marketplace`).
+    pub keys: BTreeMap<String, Vec<PublicKey>>,
 }
 
 /// A key held in memory: the fake for tests, and a host's until it keeps one in its keychain.

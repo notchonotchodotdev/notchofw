@@ -30,6 +30,7 @@ use crate::installer::{
 };
 use crate::kv::KvStore;
 use crate::l10n::{self, Arg, Message};
+use crate::license::{Check, LicenseRevocation, LicenseState, Licenses, latest};
 use crate::lifecycle::{Effect, Lifecycle, PluginEvent, Start};
 use crate::log::{Level, Logger, Record};
 use crate::network::Scope;
@@ -217,6 +218,8 @@ pub struct Manager {
     round: Option<Round>,
     /// A standalone app's own plugin, which updates with the app, not from its feed (§15.8).
     with_app: Option<String>,
+    /// How paid plugins' licenses are checked; `None` runs no paid plugin.
+    licenses: Option<Licenses>,
 }
 
 /// A check the user asked for (Check for Plugin Updates…): what it waits for and what it found.
@@ -266,7 +269,131 @@ impl Manager {
             offered: BTreeMap::new(),
             round: None,
             with_app: None,
+            licenses: None,
         }
+    }
+
+    /// Checks the license of each plugin whose manifest names a marketplace (ADR 0033 §4) with
+    /// `licenses`; without them no paid plugin runs.
+    #[must_use]
+    pub fn with_licenses(mut self, licenses: Licenses) -> Self {
+        self.licenses = Some(licenses);
+        self
+    }
+
+    /// What `plugin`'s license allows, for the host to show: `None` for a free plugin, one not
+    /// installed or hosted, and a side-loaded one, which Developer Mode doesn't check.
+    #[must_use]
+    pub fn license(&self, plugin: &str) -> Option<LicenseState> {
+        if self.side_loaded.contains_key(plugin) {
+            return None;
+        }
+        let manifest = (self.guests.get(plugin).map(|guest| &guest.manifest))
+            .or_else(|| self.installed.get(plugin))?;
+        self.license_state(plugin, manifest, self.license_time())
+    }
+
+    /// The time licenses are checked at: the later of the wall clock and the latest time seen.
+    fn license_time(&self) -> u64 {
+        (self.licenses.as_ref()).map_or(0, |licenses| {
+            latest(self.registry.seen(), licenses.clock.wall())
+        })
+    }
+
+    /// Stores `plugin`'s license `token` (`None` forgets it) and checks it again: an enabled
+    /// paid plugin starts once it may run, and stops with a notice once it may not.
+    pub fn set_license(
+        &mut self,
+        plugin: &str,
+        token: Option<String>,
+        permissions: &mut Permissions,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<Effect>, ManagerError> {
+        self.registry.set_license(plugin, token)?;
+        let effects = self.relicense(plugin, timers);
+        Ok(self.settle(effects, permissions, timers))
+    }
+
+    /// Keeps `revocation` if one of the marketplaces' license keys signed it, and stops each
+    /// running plugin whose license it revokes, with a notice (ADR 0033 §5).
+    pub fn revoke_license(
+        &mut self,
+        revocation: LicenseRevocation,
+        permissions: &mut Permissions,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<Effect>, ManagerError> {
+        let keys: Vec<PublicKey> = (self.licenses.iter())
+            .flat_map(|licenses| licenses.keys.values().flatten().copied())
+            .collect();
+        if !self.registry.revoke_license(revocation, &keys)? {
+            return Ok(Vec::new());
+        }
+        let running: Vec<String> = (self.registry.enabled())
+            .filter(|plugin| self.lifecycle.is_running(plugin))
+            .map(str::to_owned)
+            .collect();
+        let effects = (running.iter())
+            .flat_map(|plugin| self.relicense(plugin, timers))
+            .collect();
+        Ok(self.settle(effects, permissions, timers))
+    }
+
+    /// Checks an enabled installed paid plugin's license again: one running stops, with a notice,
+    /// once it may not run; one not running starts if it may.
+    fn relicense(&mut self, plugin: &str, timers: &dyn Scheduler) -> Vec<Effect> {
+        let enabled = self.registry.get(plugin).is_some_and(|entry| entry.enabled);
+        let manifest = match self.installed.get(plugin) {
+            Some(manifest) if enabled && manifest.license().is_some() => manifest.clone(),
+            _ => return Vec::new(),
+        };
+        if !self.lifecycle.is_running(plugin) {
+            return self.start(plugin, timers);
+        }
+        let Some(why) = self.unlicensed(plugin, &manifest) else {
+            return Vec::new();
+        };
+        let mut effects = self.lifecycle.stop(plugin, timers);
+        effects.push(notice_as(Severity::Warning, plugin, &why));
+        effects
+    }
+
+    /// Why `plugin`, whose code has `manifest`, may not run for its license; `None` when it may.
+    /// The time it is checked at is saved first, so it never goes back.
+    fn unlicensed(&mut self, plugin: &str, manifest: &Manifest) -> Option<Message> {
+        manifest.license()?;
+        let now = self.license_time();
+        if let Err(e) = self.registry.see(now) {
+            let message = format!("the time seen couldn't be saved: {e}");
+            self.log(Level::Error, plugin, &message);
+        }
+        let refusal = self.license_state(plugin, manifest, now)?.refusal()?;
+        Some(
+            Message::new("plugin-unlicensed")
+                .arg("plugin", plugin)
+                .arg("reason", refusal),
+        )
+    }
+
+    /// What the license of `plugin`, whose code has `manifest`, allows at `now`; `None` for a
+    /// free plugin. A guest's has no token here yet, so it is missing.
+    fn license_state(&self, plugin: &str, manifest: &Manifest, now: u64) -> Option<LicenseState> {
+        let marketplace = manifest.license()?;
+        let Some(licenses) = &self.licenses else {
+            return Some(LicenseState::Missing);
+        };
+        let token = self.registry.get(plugin).and_then(|e| e.license.as_deref());
+        let version = manifest.version().to_string();
+        Some(LicenseState::of(
+            token,
+            &Check {
+                plugin,
+                version: &version,
+                device: &licenses.device.public(),
+                now,
+                keys: licenses.keys.get(marketplace).map_or(&[], Vec::as_slice),
+                revoked: &self.registry.revoked_licenses(),
+            },
+        ))
     }
 
     /// Checks installed plugins' update feeds through `updates`: a minute after launch, then
@@ -430,11 +557,7 @@ impl Manager {
                     failed.clone().arg("error", e.message())
                 }
             };
-            effects.push(Effect::Port(HostCall::Notify(HostNotice {
-                severity: Severity::Warning,
-                plugin: Some(plugin),
-                message: l10n::render(&message),
-            })));
+            effects.push(notice_as(Severity::Warning, &plugin, &message));
         }
         effects
     }
@@ -1242,6 +1365,12 @@ impl Manager {
         };
         match code {
             Ok((start, manifest)) => {
+                // Developer Mode runs a side-loaded paid plugin without a license (§13.4).
+                if !self.side_loaded.contains_key(plugin)
+                    && let Some(why) = self.unlicensed(plugin, &manifest)
+                {
+                    return vec![notice_as(Severity::Warning, plugin, &why)];
+                }
                 self.manifests.insert(plugin.to_owned(), manifest);
                 self.lifecycle.start(start, timers)
             }
@@ -1346,8 +1475,12 @@ impl Manager {
 }
 
 fn notice(plugin: &str, message: &Message) -> Effect {
+    notice_as(Severity::Error, plugin, message)
+}
+
+fn notice_as(severity: Severity, plugin: &str, message: &Message) -> Effect {
     Effect::Port(HostCall::Notify(HostNotice {
-        severity: Severity::Error,
+        severity,
         plugin: Some(plugin.to_owned()),
         message: l10n::render(message),
     }))

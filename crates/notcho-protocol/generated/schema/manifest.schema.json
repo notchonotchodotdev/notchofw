@@ -65,6 +65,17 @@
         "null"
       ]
     },
+    "license": {
+      "description": "The marketplace whose license the plugin needs to run (§13.6). Default: none, free.",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/License"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
     "localized": {
       "description": "The name and description in other languages, by BCP 47 tag.",
       "type": "object",
@@ -274,6 +285,19 @@
       },
       "required": [
         "notcho"
+      ]
+    },
+    "License": {
+      "description": "A paid plugin's license section (§12.2, ADR 0033 §4).",
+      "type": "object",
+      "properties": {
+        "marketplace": {
+          "description": "The marketplace's name, as the host knows its license keys: `market.notchonotcho.dev`.",
+          "type": "string"
+        }
+      },
+      "required": [
+        "marketplace"
       ]
     },
     "Localized": {

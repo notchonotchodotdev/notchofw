@@ -41,6 +41,7 @@ Every plugin has a `notcho.json` at the root of its project. It says who the plu
 | `network`          | no       | `{ "hosts": [...] }`: the hosts `fetch` may reach. Required with the `network` permission.      |
 | `keepPageOnUpdate` | no       | `false` closes the plugin's page when an update of it installs. Default: `true`, it stays open. |
 | `updates`          | no       | The `https://` URL of your signed update feed. See [below](#updates). Default: none.            |
+| `license`          | no       | `{ "marketplace": "..." }`: a paid plugin's marketplace. See [below](#license). Default: free.  |
 | `app`              | no       | The standalone app built from the plugin. See [below](#app).                                    |
 | `build`            | no       | Written by `notcho build` (`sdk`, `abi`). Don't write it yourself.                              |
 | `$schema`          | no       | The schema URL, for editors.                                                                    |
@@ -80,6 +81,10 @@ When an update of your installed plugin installs while its page is open, the not
 ### `updates`
 
 The `https://` address of your plugin's update feed, which `notcho feed` writes and signs with your key. The app checks it a minute after it starts, then daily and when the user asks, and offers a newer version through the usual update prompt. See [Publishing](publishing.md#update-feeds).
+
+### `license`
+
+A paid plugin names the marketplace that sells it: `"license": { "marketplace": "market.notchonotcho.dev" }`. The app then runs it only with a valid license from that marketplace on this device: a purchase, a subscription (with 14 days' grace when a renewal is late), or a trial until it ends ([ADR 0033](adr/0033-payments-and-licensing.md)). Without one the plugin is installed but doesn't start. A plugin you load with `notcho dev` (Developer Mode) runs without a license, so you can test it. The field is covered by your signature, so removing it from a copy breaks the signature. Paid listings aren't open yet.
 
 ### `engines.notcho`
 

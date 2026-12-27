@@ -33,6 +33,7 @@ const NESTED_FIELDS: Record<string, readonly string[]> = {
   engines: ["notcho"],
   network: ["hosts"],
   build: ["sdk", "abi"],
+  license: ["marketplace"],
   app: Object.keys(schema.$defs.App.properties),
 };
 /** What Rust's `str::trim` removes (Unicode White_Space); JavaScript's `trim` also removes U+FEFF and keeps U+0085. */
@@ -164,6 +165,10 @@ export function checkManifest(text: string): ManifestCheck {
   if (keepPage != null && typeof keepPage !== "boolean") error("keepPageOnUpdate", "must be true or false");
   const feed = stringField("updates", manifest.updates, false);
   if (feed !== undefined && !isHttpsUrl(feed)) error("updates", `\`${feed}\` is not an https URL, such as https://example.com/feed.json`);
+  const licenseSection = nested("license", "a `marketplace` name");
+  const marketplace = licenseSection && stringField("license.marketplace", licenseSection.marketplace, true);
+  if (marketplace !== undefined && RUST_WHITESPACE.test(marketplace))
+    error("license.marketplace", "must name a marketplace, such as market.notchonotcho.dev");
 
   if (manifest.engines === undefined || manifest.engines === null) error("engines", "engines is required");
   const enginesSection = nested("engines", "a `notcho` range");

@@ -103,6 +103,10 @@ describe("manifest checks (spec §12.2)", () => {
       "error: updates: `http://example.com/feed.json` is not an https URL, such as https://example.com/feed.json",
     ]);
     expect(errors({ updates: 1 })).toEqual(["error: updates: must be a string"]);
+    expect(errors({ license: { marketplace: "" } })).toEqual([
+      "error: license.marketplace: must name a marketplace, such as market.notchonotcho.dev",
+    ]);
+    expect(errors({ license: "market" })).toEqual(["error: license: must be an object with a `marketplace` name"]);
   });
 
   it.each([

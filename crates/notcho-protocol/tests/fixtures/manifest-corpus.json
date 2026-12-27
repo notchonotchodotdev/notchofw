@@ -1009,6 +1009,21 @@
     },
     { "name": "an update feed without a host", "with": { "updates": "https:///feed.json" }, "refuse": { "field": "updates" } },
     { "name": "an update feed with a space", "with": { "updates": "https://example.com/my feed.json" }, "refuse": { "field": "updates" } },
-    { "name": "updates an object", "with": { "updates": { "url": "https://example.com/feed.json" } }, "refuse": { "field": "updates" } }
+    { "name": "updates an object", "with": { "updates": { "url": "https://example.com/feed.json" } }, "refuse": { "field": "updates" } },
+    { "name": "a paid plugin", "with": { "license": { "marketplace": "market.notchonotcho.dev" } } },
+    { "name": "license null", "with": { "license": null } },
+    {
+      "name": "a license with an unknown field",
+      "with": { "license": { "marketplace": "market.notchonotcho.dev", "price": 199 } },
+      "warnings": ["unknown field `license.price` ignored"]
+    },
+    { "name": "license a string", "with": { "license": "market.notchonotcho.dev" }, "refuse": { "field": "license" } },
+    { "name": "no license.marketplace", "with": { "license": {} }, "refuse": { "field": "license.marketplace" } },
+    { "name": "license.marketplace a number", "with": { "license": { "marketplace": 1 } }, "refuse": { "field": "license.marketplace" } },
+    {
+      "name": "license.marketplace blank",
+      "with": { "license": { "marketplace": " " } },
+      "refuse": { "field": "license.marketplace", "message": "must name a marketplace, such as market.notchonotcho.dev" }
+    }
   ]
 }

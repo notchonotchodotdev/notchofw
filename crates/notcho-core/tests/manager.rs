@@ -2645,6 +2645,356 @@ mod blocked {
     }
 }
 
+mod licensed {
+    //! Paid plugins (ADR 0033 §4): a plugin whose manifest names a marketplace runs only with a
+    //! valid license token, checked when it starts and when its token changes or is revoked; a
+    //! side-loaded copy (Developer Mode) isn't checked.
+
+    use super::*;
+    use notcho_core::license::{
+        Kind, License, LicenseRevocation, LicenseState, Licenses, issue, revoke_license,
+    };
+    use notcho_core::signature::DeveloperKey;
+
+    const MARKET: &str = "market.example.com";
+    const DAY: u64 = 24 * 60 * 60;
+    /// The test clock's wall time when a rig is made.
+    const NOW: u64 = 1_800_000_000;
+
+    fn key(n: u8) -> DeveloperKey {
+        DeveloperKey::from_seed([n; 32])
+    }
+
+    fn paid_manifest(id: &str, version: &str) -> Json {
+        let mut manifest = manifest(id, version, &[]);
+        manifest["license"] = json!({ "marketplace": MARKET });
+        manifest
+    }
+
+    /// A token for `ID` on this device (key 5), signed by the license key 7.
+    fn token(kind: Kind, expires: Option<u64>) -> String {
+        let license = License {
+            id: "lic_1".to_owned(),
+            plugin: ID.to_owned(),
+            kind,
+            versions: None,
+            device: key(5).public().to_string(),
+            issued: NOW,
+            expires,
+            refresh: None,
+        };
+        issue(&license, &key(7)).to_json()
+    }
+
+    fn purchase() -> String {
+        token(Kind::Purchase, None)
+    }
+
+    /// `rig` with `ID` installed as a paid plugin and enabled, its manager rebuilt to check
+    /// licenses (when `checks`) against the marketplace's license key 7 at the rig's clock.
+    fn paid(checks: bool) -> Rig {
+        let mut rig = rig(&[(ID, &[], true)], []);
+        let code = Code {
+            manifest: paid_manifest(ID, "1.0.0").to_string(),
+            bundle: bundle("1.0.0"),
+            source_map: None,
+        };
+        rig.files.replace(ID, &package_of(&code)).unwrap();
+        rig.clock
+            .set_wall(SystemTime::UNIX_EPOCH + Duration::from_secs(NOW));
+        rebuild(&mut rig, checks);
+        rig
+    }
+
+    fn package_of(code: &Code) -> Package {
+        Package {
+            manifest: code.manifest.clone(),
+            code: code.bundle.clone(),
+            source_map: None,
+            assets: BTreeMap::new(),
+        }
+    }
+
+    /// `rig`'s manager made again from its stores, as at the next launch.
+    fn rebuild(rig: &mut Rig, checks: bool) {
+        let registry = Registry::load(
+            rig.registry_store.clone(),
+            &*rig.files,
+            &*rig.logger,
+            &mut rig.permissions,
+        )
+        .unwrap();
+        let lifecycle = Lifecycle::new(
+            Arc::new(rig.engine.clone()),
+            Arc::new(|_| {}),
+            rig.clock.clone(),
+            rig.logger.clone(),
+        );
+        let installer = Installer::new(HOST, rig.host.clone(), rig.files.clone());
+        let manager = Manager::new(
+            rig.files.clone(),
+            registry,
+            installer,
+            lifecycle,
+            context(),
+            rig.logger.clone(),
+        );
+        rig.manager = if checks {
+            manager.with_licenses(Licenses {
+                device: Arc::new(key(5)),
+                clock: rig.clock.clone(),
+                keys: BTreeMap::from([(MARKET.to_owned(), vec![key(7).public()])]),
+            })
+        } else {
+            manager
+        };
+    }
+
+    impl Rig {
+        fn set_license(&mut self, token: Option<String>) -> Result<Vec<Effect>, ManagerError> {
+            let mut effects =
+                self.manager
+                    .set_license(ID, token, &mut self.permissions, &*self.timers)?;
+            effects.extend(self.pump());
+            Ok(effects)
+        }
+
+        fn revoke_license(
+            &mut self,
+            revocation: LicenseRevocation,
+        ) -> Result<Vec<Effect>, ManagerError> {
+            let mut effects =
+                self.manager
+                    .revoke_license(revocation, &mut self.permissions, &*self.timers)?;
+            effects.extend(self.pump());
+            Ok(effects)
+        }
+    }
+
+    fn notices(effects: &[Effect]) -> Vec<String> {
+        (effects.iter())
+            .filter_map(|effect| match effect {
+                Effect::Port(HostCall::Notify(n)) => {
+                    assert_eq!(n.severity, Severity::Warning, "{n:?}");
+                    Some(n.message.replace(['\u{2068}', '\u{2069}'], ""))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_paid_plugin_without_a_license_does_not_run() {
+        let mut rig = paid(true);
+        let effects = rig.launch();
+        assert!(!rig.running(ID));
+        assert_eq!(
+            notices(&effects),
+            [format!(
+                "{ID} needs a license to run: there is no license for it on this device"
+            )]
+        );
+        assert_eq!(rig.manager.license(ID), Some(LicenseState::Missing));
+        assert_eq!(rig.entry(ID), Some((true, None)), "still enabled");
+    }
+
+    #[test]
+    fn a_host_that_checks_no_licenses_runs_no_paid_plugin() {
+        let mut rig = paid(false);
+        rig.set_license(Some(purchase())).unwrap();
+        rig.launch();
+        assert!(!rig.running(ID));
+        assert_eq!(rig.manager.license(ID), Some(LicenseState::Missing));
+    }
+
+    #[test]
+    fn a_license_given_starts_the_plugin_and_one_taken_away_stops_it() {
+        let mut rig = paid(true);
+        rig.launch();
+        let effects = rig.set_license(Some(purchase())).unwrap();
+        assert!(rig.running(ID), "{effects:?}");
+        assert!(notices(&effects).is_empty());
+        assert_eq!(
+            rig.manager.license(ID),
+            Some(LicenseState::Licensed { until: None })
+        );
+        // A refreshed token leaves it running.
+        let effects = rig.set_license(Some(purchase())).unwrap();
+        assert!(rig.running(ID) && effects.is_empty(), "{effects:?}");
+
+        let effects = rig.set_license(None).unwrap();
+        assert!(!rig.running(ID));
+        assert_eq!(
+            notices(&effects),
+            [format!(
+                "{ID} needs a license to run: there is no license for it on this device"
+            )]
+        );
+        // Kept across launches.
+        rig.set_license(Some(purchase())).unwrap();
+        rebuild(&mut rig, true);
+        rig.launch();
+        assert!(rig.running(ID));
+    }
+
+    #[test]
+    fn a_license_for_a_disabled_or_free_plugin_starts_nothing() {
+        let mut rig = paid(true);
+        rig.launch();
+        rig.manager
+            .disable(ID, &mut rig.permissions, &*rig.timers)
+            .unwrap();
+        assert!(rig.set_license(Some(purchase())).unwrap().is_empty());
+        assert!(!rig.running(ID));
+
+        let mut rig = rig_free();
+        assert!(rig.set_license(Some(purchase())).unwrap().is_empty());
+        assert_eq!(rig.manager.license(ID), None, "free");
+        assert!(matches!(
+            rig.manager
+                .set_license("com.example.none", None, &mut rig.permissions, &*rig.timers),
+            Err(ManagerError::Registry(RegistryError::NotInstalled(_)))
+        ));
+    }
+
+    fn rig_free() -> Rig {
+        let mut rig = rig(&[(ID, &[], true)], []);
+        rebuild(&mut rig, true);
+        rig.launch();
+        rig
+    }
+
+    #[test]
+    fn an_expired_trial_does_not_run_and_winding_the_clock_back_does_not_help() {
+        let mut rig = paid(true);
+        rig.set_license(Some(token(Kind::Trial, Some(NOW + DAY))))
+            .unwrap();
+        rig.launch();
+        assert!(rig.running(ID));
+        assert_eq!(
+            rig.manager.license(ID),
+            Some(LicenseState::Trial { until: NOW + DAY })
+        );
+        // A day later, at the next launch, it has expired.
+        rig.clock
+            .set_wall(SystemTime::UNIX_EPOCH + Duration::from_secs(NOW + DAY));
+        rebuild(&mut rig, true);
+        let effects = rig.launch();
+        assert!(!rig.running(ID));
+        assert_eq!(
+            notices(&effects),
+            [format!("{ID} needs a license to run: its license expired")]
+        );
+        // The clock wound back: the latest time seen still counts.
+        rig.clock
+            .set_wall(SystemTime::UNIX_EPOCH + Duration::from_secs(NOW));
+        rebuild(&mut rig, true);
+        rig.launch();
+        assert!(!rig.running(ID));
+        assert_eq!(rig.manager.license(ID), Some(LicenseState::Expired));
+    }
+
+    #[test]
+    fn a_time_seen_that_cannot_be_saved_is_logged_and_still_checked() {
+        let mut rig = paid(true);
+        rig.set_license(Some(purchase())).unwrap();
+        // A later time, the first save after this fails.
+        rig.clock
+            .set_wall(SystemTime::UNIX_EPOCH + Duration::from_secs(NOW + 1));
+        rebuild(&mut rig, true);
+        *lock(&rig.registry_store.fails_after) = Some(0);
+        rig.launch();
+        assert!(rig.running(ID), "the check doesn't depend on the save");
+        let errors = rig.logged(Level::Error);
+        assert!(
+            errors
+                .iter()
+                .any(|e| e.starts_with("the time seen couldn't be saved: ")),
+            "{errors:?}"
+        );
+    }
+
+    #[test]
+    fn a_license_revoked_stops_the_plugin_running_with_it() {
+        let mut rig = paid(true);
+        rig.set_license(Some(purchase())).unwrap();
+        rig.launch();
+        // Another license's revocation changes nothing.
+        let effects = rig
+            .revoke_license(revoke_license(&key(7), "lic_0", "refunded"))
+            .unwrap();
+        assert!(effects.is_empty() && rig.running(ID), "{effects:?}");
+        let effects = rig
+            .revoke_license(revoke_license(&key(7), "lic_1", "refunded"))
+            .unwrap();
+        assert!(!rig.running(ID));
+        assert_eq!(
+            notices(&effects),
+            [format!(
+                "{ID} needs a license to run: its license was revoked"
+            )]
+        );
+        assert_eq!(rig.manager.license(ID), Some(LicenseState::Revoked));
+        // Kept once.
+        assert!(
+            rig.revoke_license(revoke_license(&key(7), "lic_1", "refunded"))
+                .unwrap()
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_license_revocation_no_license_key_signed_is_refused() {
+        let mut rig = paid(true);
+        assert!(matches!(
+            rig.revoke_license(revoke_license(&key(3), "lic_1", "x")),
+            Err(ManagerError::Registry(RegistryError::LicenseRevocation(_)))
+        ));
+        let mut rig = paid(false);
+        assert!(
+            rig.revoke_license(revoke_license(&key(7), "lic_1", "x"))
+                .is_err(),
+            "no license key is known"
+        );
+    }
+
+    #[test]
+    fn a_side_loaded_paid_plugin_runs_without_a_license() {
+        let mut rig = rig(&[], []);
+        rebuild(&mut rig, true);
+        let code = Code {
+            manifest: paid_manifest(ID, "0.1.0").to_string(),
+            bundle: bundle("0.1.0"),
+            source_map: None,
+        };
+        let effects = rig.side_load(code).unwrap();
+        assert!(rig.running(ID), "{effects:?}");
+        assert!(notices(&effects).is_empty());
+        assert_eq!(rig.manager.license(ID), None, "not checked");
+    }
+
+    #[test]
+    fn a_guest_s_paid_plugin_does_not_run_without_its_token() {
+        let mut rig = rig(&[], []);
+        rebuild(&mut rig, true);
+        let store = Arc::new(MemoryKvStore::default());
+        let mut guest = guest("1.0.0", &store);
+        let mut manifest = manifest(GUEST, "1.0.0", &["storage", "notch.alert"]);
+        manifest["license"] = json!({ "marketplace": MARKET });
+        guest.package = zip(&manifest);
+        let effects = rig.host_guest(guest).unwrap();
+        assert!(!rig.running(GUEST));
+        assert_eq!(
+            notices(&effects),
+            [format!(
+                "{GUEST} needs a license to run: there is no license for it on this device"
+            )]
+        );
+        assert_eq!(rig.manager.license(GUEST), Some(LicenseState::Missing));
+        assert_eq!(rig.manager.license("com.example.none"), None);
+    }
+}
+
 // A guest app's plugin (T-2304, spec §15.8): run from the package the guest sent, with the store
 // and grants it sent, never installed; listed `from` its app.
 

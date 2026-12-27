@@ -22,6 +22,7 @@ plugin-crashed-restarting = { $plugin } crashed: { $error }; it restarts in { $s
 plugin-crashed-disabled = { $plugin } crashed 3 times in 5 minutes and was disabled: { $error }
 plugin-suspended = { $plugin } was suspended: it ran over its CPU time 3 times in a minute
 plugin-frame-refused = { $plugin } rendered a frame that was refused: { $error }
+plugin-unlicensed = { $plugin } needs a license to run: { $reason }
 plugin-not-started = { $plugin } couldn't start and was disabled: { $error }
 plugin-code-unreadable = its installed code couldn't be read: { $error }
 plugin-code-missing = it is missing

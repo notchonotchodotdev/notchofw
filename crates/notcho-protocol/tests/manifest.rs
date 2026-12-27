@@ -906,3 +906,19 @@ fn an_update_feed_is_an_https_url_or_none() {
         "updates",
     );
 }
+
+#[test]
+fn a_paid_plugin_names_the_marketplace_whose_license_it_needs() {
+    assert_eq!(ok(&base()).license(), None, "free by default");
+    let paid = json!({ "marketplace": "market.notchonotcho.dev" });
+    assert_eq!(
+        ok(&with("license", paid)).license(),
+        Some("market.notchonotcho.dev")
+    );
+    assert_eq!(ok(&with("license", json!(null))).license(), None);
+    rejects(
+        &with("license", json!({ "marketplace": " " })),
+        "license.marketplace",
+    );
+    rejects(&with("license", json!("market")), "license");
+}

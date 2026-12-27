@@ -224,8 +224,17 @@ pub(crate) struct Raw {
     keep_page_on_update: Option<bool>,
     /// The `https://` URL of the plugin's signed update feed (§13.6). Default: none.
     updates: Option<String>,
+    /// The marketplace whose license the plugin needs to run (§13.6). Default: none, free.
+    license: Option<License>,
     /// The standalone app built from the plugin (M23).
     app: Option<App>,
+}
+
+/// A paid plugin's license section (§12.2, ADR 0033 §4).
+#[derive(Deserialize, ts_rs::TS, schemars::JsonSchema)]
+pub(crate) struct License {
+    /// The marketplace's name, as the host knows its license keys: `market.notchonotcho.dev`.
+    marketplace: String,
 }
 
 /// A manifest's name and description in one language.
@@ -266,6 +275,7 @@ pub struct Manifest {
     localized: BTreeMap<String, Localized>,
     keep_page_on_update: bool,
     updates: Option<String>,
+    license: Option<String>,
     app: App,
 }
 
@@ -420,6 +430,16 @@ impl Manifest {
                 format!("`{feed}` is not an https URL, such as https://example.com/feed.json"),
             ));
         }
+        let license = raw.license.map(|license| license.marketplace);
+        if license
+            .as_deref()
+            .is_some_and(|name| name.trim().is_empty())
+        {
+            return Err(error(
+                "license.marketplace",
+                "must name a marketplace, such as market.notchonotcho.dev",
+            ));
+        }
         let version = Version::parse(&raw.version)
             .ok()
             .filter(|v| v.to_string() == raw.version)
@@ -495,6 +515,7 @@ impl Manifest {
                 localized: raw.localized,
                 keep_page_on_update: raw.keep_page_on_update.unwrap_or(true),
                 updates: raw.updates,
+                license,
                 app,
             },
             warnings,
@@ -554,6 +575,11 @@ impl Manifest {
     /// The `https://` URL of the plugin's signed update feed (§13.6).
     pub fn updates(&self) -> Option<&str> {
         self.updates.as_deref()
+    }
+
+    /// The marketplace whose license the plugin needs to run (§13.6); `None` for a free plugin.
+    pub fn license(&self) -> Option<&str> {
+        self.license.as_deref()
     }
 
     /// Whether a host of version `host` may load the plugin (`engines.notcho`, npm semantics: a

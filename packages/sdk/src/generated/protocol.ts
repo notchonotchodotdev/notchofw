@@ -632,6 +632,10 @@ keepPageOnUpdate?: boolean,
  */
 updates?: string, 
 /**
+ * The marketplace whose license the plugin needs to run (§13.6). Default: none, free.
+ */
+license?: License, 
+/**
  * The standalone app built from the plugin (M23).
  */
 app?: App, };
@@ -639,6 +643,12 @@ app?: App, };
 export type Engines = { notcho: string, };
 
 export type Network = { hosts?: Array<string>, };
+
+export type License = { 
+/**
+ * The marketplace's name, as the host knows its license keys: `market.notchonotcho.dev`.
+ */
+marketplace: string, };
 
 export type Localized = { name?: string, description?: string, };
 
