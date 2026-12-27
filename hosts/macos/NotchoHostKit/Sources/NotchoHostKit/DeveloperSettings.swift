@@ -68,6 +68,13 @@ public final class DeveloperSettingsModel {
         connection.stop()
     }
 
+    /// The listener didn't start: the toggle goes off, and the setting turns off in the core too, so the
+    /// toggle doesn't show a connection that isn't listening.
+    public func failed() {
+        connectionReported(false)
+        run(.developerConnection(false))
+    }
+
     /// A session's first load of a plugin; one arriving after the connection turned off is denied.
     public func asked(_ session: DevSession) {
         guard on else { return connection.answer(session: session.id, plugin: session.plugin, approved: false) }

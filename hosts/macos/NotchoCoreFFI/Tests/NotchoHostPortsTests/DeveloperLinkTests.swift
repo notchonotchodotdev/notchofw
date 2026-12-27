@@ -57,7 +57,8 @@ private let load = """
 @Test func aSessionAsksIsAllowedLoadsAndEndsWhenDisconnected() async throws {
     let support = folder()
     let core = try core()
-    let link = DeveloperLink(core: core, folder: support.path) { Issue.record("failed: \($0)") }
+    let link = DeveloperLink(core: core, folder: support.path)
+    link.failed = { Issue.record("failed: \($0)") }
     var asked: [DevSession] = []
     var ended: [String] = []
     link.asked = { asked.append($0) }
@@ -98,7 +99,8 @@ private let load = """
     let support = folder()
     var core: Core? = try core()
     weak var held = core
-    let link = DeveloperLink(core: try #require(core), folder: support.path) { Issue.record("failed: \($0)") }
+    let link = DeveloperLink(core: try #require(core), folder: support.path)
+    link.failed = { Issue.record("failed: \($0)") }
     core = nil
     #expect(held == nil)
     // With the core gone there is nothing to side-load into, so it doesn't listen.
@@ -112,9 +114,8 @@ private let load = """
     try Data().write(to: blocker)
     var failures: [String] = []
     let core = try core()
-    let link = DeveloperLink(core: core, folder: blocker.appendingPathComponent("inside").path) {
-        failures.append("\($0)")
-    }
+    let link = DeveloperLink(core: core, folder: blocker.appendingPathComponent("inside").path)
+    link.failed = { failures.append("\($0)") }
     link.start()
     #expect(failures.count == 1)
     #expect(failures.first?.contains("Developer") == true)

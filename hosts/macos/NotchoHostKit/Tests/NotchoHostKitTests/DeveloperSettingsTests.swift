@@ -125,6 +125,19 @@ private func connected() -> (DeveloperSettingsModel, FakeConnection) {
 }
 
 @MainActor
+@Test func aListenerThatFailsToStartTurnsTheConnectionOff() {
+    let (model, connection, sent, _) = model()
+    model.connectionReported(true)
+    model.failed()
+    #expect(!model.on)
+    #expect(connection.calls == ["start", "stop"])
+    #expect(sent() == [.setSetting(key: "developerConnection", value: "false")])
+    // The core then reports it off: nothing more happens.
+    model.connectionReported(false)
+    #expect(connection.calls == ["start", "stop"])
+}
+
+@MainActor
 @Test func anApprovedSessionCanBeDisconnected() {
     let (model, connection) = connected()
     model.disconnect(cli)

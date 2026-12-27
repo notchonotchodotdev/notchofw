@@ -10,14 +10,14 @@ import NotchoHostKit
 public final class DeveloperLink: DeveloperConnection {
     public var asked: (@MainActor (DevSession) -> Void)?
     public var ended: (@MainActor (String) -> Void)?
+    public var failed: (@MainActor (any Error) -> Void)?
     private weak var core: Core?
     private let folder: String
-    private let failed: @MainActor (any Error) -> Void
     private var listener: DeveloperListener?
 
     /// `folder` is where `developer.json` goes: the app's Application Support folder.
-    public init(core: Core, folder: String, failed: @escaping @MainActor (any Error) -> Void) {
-        (self.core, self.folder, self.failed) = (core, folder, failed)
+    public init(core: Core, folder: String) {
+        (self.core, self.folder) = (core, folder)
     }
 
     public func start() {
@@ -30,7 +30,7 @@ public final class DeveloperLink: DeveloperConnection {
         do {
             listener = try DeveloperListener.start(folder: folder, core: core, events: events)
         } catch {
-            failed(error)
+            failed?(error)
         }
     }
 

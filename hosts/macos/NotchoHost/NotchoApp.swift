@@ -211,11 +211,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         core: Core, data: String, run: @escaping @MainActor (CoreCommand) -> Void, failed: @escaping @MainActor (any Error) -> Void
     ) -> DeveloperSettingsModel? {
         guard mode.hasDeveloperConnection else { return nil }
-        let link = DeveloperLink(core: core, folder: data, failed: failed)
+        let link = DeveloperLink(core: core, folder: data)
         let developer = DeveloperSettingsModel(
             connection: link, modals: Self.modals, run: run, revealLogs: { revealLogs(in: Self.logsFolder) })
         link.asked = { developer.asked($0) }
         link.ended = { developer.ended($0) }
+        link.failed = {
+            failed($0)
+            developer.failed()
+        }
         developerLink = link
         return developer
     }
