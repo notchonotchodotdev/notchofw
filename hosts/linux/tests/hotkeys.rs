@@ -5,8 +5,8 @@ use notcho_hostkit::displays::Monitor;
 use notcho_hostkit::geometry::PixelRect;
 use notcho_hostkit::settings::Hotkey;
 use notcho_linux::hotkeys::{
-    HotkeyConflict, HotkeyRoute, hotkey_display, hotkey_route, keycode, keysym, name,
-    portal_trigger, x11_grabs,
+    HotkeyConflict, HotkeyRoute, Recorded, hotkey_display, hotkey_route, keycode, keysym, name,
+    portal_trigger, recorded, x11_grabs,
 };
 use notcho_protocol::event::Modifiers;
 use notcho_protocol::geometry::DisplayId;
@@ -153,4 +153,33 @@ fn the_hotkey_is_registered_with_the_portal_on_wayland_and_x11_elsewhere() {
         Some(HotkeyRoute::X11)
     );
     assert_eq!(hotkey_route(None, false), None, "nothing to register with");
+}
+
+/// The hotkey recorder in Settings takes GDK's key names: a modifier pressed on its own waits for
+/// the key, Escape cancels, and any other key is offered to the core, which checks it.
+#[test]
+fn a_recorded_key_is_a_modifier_escape_or_the_key() {
+    for modifier in [
+        "Shift_L",
+        "Shift_R",
+        "Control_L",
+        "Control_R",
+        "Alt_L",
+        "Alt_R",
+        "Meta_L",
+        "Super_L",
+        "Super_R",
+        "Hyper_L",
+        "ISO_Level3_Shift",
+        "ISO_Level5_Shift",
+        "Caps_Lock",
+        "Num_Lock",
+        "Mode_switch",
+    ] {
+        assert_eq!(recorded(modifier), Recorded::Modifier, "{modifier}");
+    }
+    assert_eq!(recorded("Escape"), Recorded::Escape);
+    for key in ["a", "N", "7", "F13", "Tab", "exclam"] {
+        assert_eq!(recorded(key), Recorded::Key(key.to_owned()), "{key}");
+    }
 }

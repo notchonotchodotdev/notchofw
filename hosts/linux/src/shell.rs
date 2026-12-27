@@ -70,8 +70,8 @@ use notcho_linux::desktop::{
 };
 use notcho_linux::format::{Formatter, twelve_hour};
 use notcho_linux::hotkeys::{
-    HotkeyConflict, HotkeyRoute, hotkey_display, hotkey_route, keycode, keysym, portal_trigger,
-    x11_grabs,
+    HotkeyConflict, HotkeyRoute, Recorded, hotkey_display, hotkey_route, keycode, keysym,
+    portal_trigger, recorded, x11_grabs,
 };
 use notcho_linux::keys::key_event;
 use notcho_linux::relaunch::{self, Relaunch, relaunched};
@@ -1124,7 +1124,8 @@ impl App {
             return eprintln!("notcho: the settings didn't parse");
         };
         self.pane.set_settings(&settings);
-        self.shell_changed();
+        let name = settings.hotkey.as_ref().map(notcho_linux::hotkeys::name);
+        self.pane.set_hotkey_name(name);
         for change in self.settings.apply(settings) {
             match change {
                 SettingChange::Hotkey(hotkey) => self.set_hotkey(hotkey),
@@ -1136,6 +1137,7 @@ impl App {
                 }
             }
         }
+        self.shell_changed();
     }
 
     /// Replaces the hotkey; the old one goes first, so a conflict leaves none registered.
@@ -1144,6 +1146,7 @@ impl App {
             x11.ungrab();
         }
         self.shortcut = None;
+        self.pane.set_hotkey_problem(None);
         let Some(hotkey) = hotkey else {
             return;
         };
@@ -1173,9 +1176,13 @@ impl App {
         }
     }
 
-    fn conflict(&self, conflict: HotkeyConflict, hotkey: &Hotkey) {
-        let text = NoticeText::new(wire::Severity::Warning, None, &conflict.message(hotkey));
+    /// Told as a notice, and shown in Settings under the hotkey until another is registered.
+    fn conflict(&mut self, conflict: HotkeyConflict, hotkey: &Hotkey) {
+        let message = conflict.message(hotkey);
+        let text = NoticeText::new(wire::Severity::Warning, None, &message);
         self.notice(&text, wire::Severity::Warning);
+        self.pane.set_hotkey_problem(Some(message));
+        self.shell_changed();
     }
 
     /// The hotkey opens the notch on the display the user is on: the pointer's on X11, the one
@@ -1237,7 +1244,7 @@ impl App {
         }
         if let Some(window) = &self.settings_window {
             let rows = self.pane.rows_in(&self.text, &self.mode);
-            window.update(rows, self.places.autostart.exists());
+            window.update(rows, self.places.autostart.exists(), self.pane.recording());
         }
     }
 
@@ -1300,6 +1307,7 @@ impl App {
         window.update(
             self.pane.rows_in(&self.text, &self.mode),
             self.places.autostart.exists(),
+            self.pane.recording(),
         );
         window.present();
     }
@@ -1308,8 +1316,26 @@ impl App {
         match ask {
             Ask::Pane(action) => match self.pane.act(&action) {
                 Some(command) => self.run(command),
-                None => self.confirm_uninstall(),
+                None => {
+                    self.confirm_uninstall();
+                    // Recording starts or stops: the button says so.
+                    self.shell_changed();
+                }
             },
+            Ask::Key(name, held) => {
+                let command = match recorded(&name) {
+                    Recorded::Modifier => return,
+                    Recorded::Escape => {
+                        self.pane.cancel_recording();
+                        None
+                    }
+                    Recorded::Key(key) => self.pane.record(&key, held),
+                };
+                if let Some(command) = command {
+                    self.run(command);
+                }
+                self.shell_changed();
+            }
             Ask::LaunchAtLogin(on) => {
                 let done = if on {
                     write(

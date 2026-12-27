@@ -12,10 +12,13 @@ use gtk::gio;
 use gtk::prelude::*;
 use notcho_hostkit::host_text::HostText;
 use notcho_hostkit::plugin_settings::{PaneAction, Row, RowKind};
+use notcho_protocol::event::Modifiers;
 
 /// What the window asks of the app.
 pub enum Ask {
     Pane(PaneAction),
+    /// A key pressed while the hotkey is recorded: its GDK name and the modifiers held.
+    Key(String, Modifiers),
     /// Start at login, or not (XDG autostart).
     LaunchAtLogin(bool),
     RevealLogs,
@@ -31,6 +34,8 @@ pub struct SettingsWindow {
     shown: RefCell<Vec<(Row, gtk::Widget, Option<gtk::CheckButton>)>>,
     /// Set while a report is put in the controls, so their signals send nothing.
     updating: Rc<Cell<bool>>,
+    /// Set while the hotkey is recorded: the window's keys go to it, not to its controls.
+    recording: Rc<Cell<bool>>,
     run: Run,
 }
 
@@ -62,6 +67,24 @@ impl SettingsWindow {
         let revealed = run.clone();
         reveal.connect_clicked(move |_| revealed(Ask::RevealLogs));
         column.append(&reveal);
+        let recording = Rc::new(Cell::new(false));
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let (sent, held) = (run.clone(), recording.clone());
+        keys.connect_key_pressed(move |_, key, _, state| {
+            let Some(name) = key.name().filter(|_| held.get()) else {
+                return gtk::glib::Propagation::Proceed;
+            };
+            let modifiers = Modifiers {
+                control: state.contains(gtk::gdk::ModifierType::CONTROL_MASK),
+                option: state.contains(gtk::gdk::ModifierType::ALT_MASK),
+                shift: state.contains(gtk::gdk::ModifierType::SHIFT_MASK),
+                command: state.contains(gtk::gdk::ModifierType::SUPER_MASK),
+            };
+            sent(Ask::Key(name.to_string(), modifiers));
+            gtk::glib::Propagation::Stop
+        });
+        window.add_controller(keys);
         let scrolled = gtk::ScrolledWindow::new();
         scrolled.set_hscrollbar_policy(gtk::PolicyType::Never);
         scrolled.set_child(Some(&column));
@@ -72,6 +95,7 @@ impl SettingsWindow {
             login,
             shown: RefCell::new(Vec::new()),
             updating,
+            recording,
             run,
         }
     }
@@ -80,8 +104,9 @@ impl SettingsWindow {
         self.window.present();
     }
 
-    /// Shows `rows` and whether the app starts at login.
-    pub fn update(&self, rows: Vec<Row>, launches_at_login: bool) {
+    /// Shows `rows`, whether the app starts at login, and whether the hotkey is being recorded.
+    pub fn update(&self, rows: Vec<Row>, launches_at_login: bool, recording: bool) {
+        self.recording.set(recording);
         self.updating.set(true);
         self.login.set_active(launches_at_login);
         let mut shown = self.shown.borrow_mut();
@@ -92,11 +117,12 @@ impl SettingsWindow {
                 }
             }
         } else {
-            // A move rebuilds the rows: the keyboard stays on the control pressed, if still there.
+            // A move or the recorder rebuilds the rows: the keyboard stays on the control pressed, if
+            // still there.
             let focused = shown
                 .iter()
                 .find(|(_, widget, _)| widget.has_focus())
-                .map(|(row, ..)| unticked(row));
+                .map(|(row, ..)| unticked(row).kind);
             while let Some(child) = self.rows.first_child() {
                 self.rows.remove(&child);
             }
@@ -129,7 +155,7 @@ impl SettingsWindow {
                 .collect();
             if let Some((_, widget, _)) = shown
                 .iter()
-                .find(|(row, ..)| Some(unticked(row)) == focused)
+                .find(|(row, ..)| Some(unticked(row).kind) == focused)
             {
                 widget.grab_focus();
             }

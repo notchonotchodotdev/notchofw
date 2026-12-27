@@ -6,6 +6,7 @@ use notcho_hostkit::app_menu::CoreCommand;
 use notcho_hostkit::host_text::HostText;
 use notcho_hostkit::plugin_settings::{InstalledPlugin, PaneAction, Row, RowKind, SettingsPane};
 use notcho_hostkit::settings::{DisplayChoice, HostSettings};
+use notcho_protocol::event::Modifiers;
 use notcho_protocol::geometry::DisplayId;
 
 const ISOLATED: fn(&str) -> String = |text| format!("\u{2068}{text}\u{2069}");
@@ -539,4 +540,171 @@ fn display_and_width_changes_go_to_the_core() {
     pane.set_settings(&HostSettings::from_json(r#"{"compactWidth":28}"#).unwrap());
     assert_eq!(pane.act(&PaneAction::Narrower), set("compactWidth", "24.0"));
     assert_eq!(pane.act(&PaneAction::Wider), set("compactWidth", "36.0"));
+}
+
+/// The hotkey's rows: its name, the recorder's button, and its problem if any.
+fn hotkey_rows(rows: &[Row]) -> Vec<(&RowKind, &str, bool)> {
+    let at = rows
+        .iter()
+        .position(|r| r.label.starts_with("Hotkey"))
+        .unwrap();
+    let end = rows[at + 1..]
+        .iter()
+        .position(|r| !r.indent)
+        .map_or(rows.len(), |n| at + 1 + n);
+    kinds(&rows[at..end])
+}
+
+fn modifiers(control: bool, option: bool, shift: bool, command: bool) -> Modifiers {
+    Modifiers {
+        control,
+        option,
+        shift,
+        command,
+    }
+}
+
+#[test]
+fn the_hotkey_shows_only_once_the_host_names_it() {
+    let text = HostText::new(&[]);
+    let mut pane = SettingsPane::default();
+    let hotkey = |pane: &SettingsPane| {
+        pane.rows(&text).iter().any(|r| {
+            r.label.starts_with("Hotkey") || r.kind == RowKind::Button(PaneAction::RecordHotkey)
+        })
+    };
+    assert!(!hotkey(&pane), "a host without the recorder");
+    pane.set_hotkey_problem(Some("taken".into()));
+    assert!(!hotkey(&pane));
+    pane.set_hotkey_name(None);
+    assert!(hotkey(&pane));
+}
+
+#[test]
+fn the_hotkey_shows_by_the_name_the_host_gives_it_with_its_recorder() {
+    let text = HostText::new(&[]);
+    let mut pane = SettingsPane::default();
+    pane.set_hotkey_name(None);
+    let record = RowKind::Button(PaneAction::RecordHotkey);
+    assert_eq!(
+        hotkey_rows(&pane.rows(&text)),
+        [
+            (&RowKind::Text, "Hotkey: none", false),
+            (&record, "Record Hotkey…", true),
+        ]
+    );
+    pane.set_hotkey_name(Some("Ctrl+Alt+N".into()));
+    let name = format!("Hotkey: {}", ISOLATED("Ctrl+Alt+N"));
+    assert_eq!(hotkey_rows(&pane.rows(&text))[0].1, name);
+    // Right after the display choices.
+    let rows = pane.rows(&text);
+    let at = rows.iter().position(|r| r.label == name).unwrap();
+    assert!(matches!(
+        rows[at - 1].kind,
+        RowKind::Check {
+            action: PaneAction::Display(_),
+            ..
+        }
+    ));
+}
+
+#[test]
+fn recording_waits_for_a_key_and_sends_it_as_the_hotkey() {
+    let text = HostText::new(&[]);
+    let mut pane = SettingsPane::default();
+    pane.set_hotkey_name(None);
+    assert!(!pane.recording());
+    assert_eq!(
+        pane.record("K", modifiers(true, false, false, false)),
+        None,
+        "not recording"
+    );
+    assert_eq!(pane.act(&PaneAction::RecordHotkey), None);
+    assert!(pane.recording());
+    assert_eq!(
+        hotkey_rows(&pane.rows(&text))[1],
+        (
+            &RowKind::Button(PaneAction::RecordHotkey),
+            "Press the new hotkey, or Esc",
+            true
+        )
+    );
+    assert_eq!(
+        pane.record("k", modifiers(true, false, true, true)),
+        Some(CoreCommand::SetSetting {
+            key: "hotkey".into(),
+            value: r#"{"key":"K","modifiers":["control","shift","command"]}"#.into(),
+        })
+    );
+    assert!(!pane.recording());
+    pane.act(&PaneAction::RecordHotkey);
+    assert_eq!(
+        pane.record("F13", Modifiers::default()),
+        Some(CoreCommand::SetSetting {
+            key: "hotkey".into(),
+            value: r#"{"key":"F13","modifiers":[]}"#.into(),
+        })
+    );
+}
+
+#[test]
+fn pressing_record_again_or_cancelling_stops_recording() {
+    let mut pane = SettingsPane::default();
+    pane.set_hotkey_name(None);
+    pane.act(&PaneAction::RecordHotkey);
+    pane.act(&PaneAction::RecordHotkey);
+    assert!(!pane.recording());
+    pane.act(&PaneAction::RecordHotkey);
+    pane.cancel_recording();
+    assert!(!pane.recording());
+    assert_eq!(pane.record("K", modifiers(true, false, false, false)), None);
+}
+
+#[test]
+fn a_key_that_can_t_be_a_hotkey_says_so_and_keeps_recording() {
+    let text = HostText::new(&[]);
+    let mut pane = SettingsPane::default();
+    pane.set_hotkey_name(None);
+    pane.act(&PaneAction::RecordHotkey);
+    let problem = (
+        &RowKind::Error,
+        "That can't be a hotkey: use F1–F20, or a letter or a digit with Ctrl.",
+        true,
+    );
+    for (key, held) in [
+        ("K", modifiers(false, true, true, false)),
+        ("", modifiers(true, false, false, false)),
+        ("F21", modifiers(true, false, false, false)),
+        ("Tab", modifiers(true, false, false, false)),
+    ] {
+        assert_eq!(pane.record(key, held), None, "{key:?}");
+        assert!(pane.recording(), "{key:?}");
+        assert_eq!(hotkey_rows(&pane.rows(&text))[2], problem, "{key:?}");
+    }
+    pane.record("K", modifiers(true, false, false, false));
+    assert_eq!(
+        hotkey_rows(&pane.rows(&text)).len(),
+        2,
+        "a good one clears it"
+    );
+}
+
+#[test]
+fn a_hotkey_the_desktop_won_t_register_shows_why() {
+    let text = HostText::new(&[]);
+    let mut pane = SettingsPane::default();
+    pane.set_hotkey_name(None);
+    pane.set_hotkey_problem(Some(
+        "The hotkey Ctrl+Alt+N is taken by another app.".into(),
+    ));
+    assert_eq!(
+        hotkey_rows(&pane.rows(&text))[2],
+        (
+            &RowKind::Error,
+            "The hotkey Ctrl+Alt+N is taken by another app.",
+            true
+        )
+    );
+    pane.set_hotkey_problem(None);
+    assert_eq!(hotkey_rows(&pane.rows(&text)).len(), 2);
 }

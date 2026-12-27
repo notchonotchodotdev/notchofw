@@ -89,6 +89,39 @@ fn joined(held: [(bool, &str); 4], key: String) -> String {
         .join("+")
 }
 
+/// A key pressed while Settings records the hotkey, by its GDK name.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Recorded {
+    /// A modifier on its own: the key comes next.
+    Modifier,
+    /// Stops recording.
+    Escape,
+    /// The key, offered as the hotkey; the core refuses one it can't be.
+    Key(String),
+}
+
+pub fn recorded(name: &str) -> Recorded {
+    const MODIFIERS: [&str; 10] = [
+        "Shift_",
+        "Control_",
+        "Alt_",
+        "Meta_",
+        "Super_",
+        "Hyper_",
+        "ISO_Level",
+        "Caps_Lock",
+        "Num_Lock",
+        "Mode_switch",
+    ];
+    if MODIFIERS.iter().any(|m| name.starts_with(m)) {
+        Recorded::Modifier
+    } else if name == "Escape" {
+        Recorded::Escape
+    } else {
+        Recorded::Key(name.to_owned())
+    }
+}
+
 /// What registers the hotkey.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HotkeyRoute {

@@ -30,6 +30,12 @@ settings-display-main = Main display
 settings-display-all = All displays
 # A display chosen before that isn't connected now: its id.
 settings-display-gone = { $display } (not connected)
+# The hotkey as the OS names it, such as Ctrl+Alt+N.
+settings-hotkey = Hotkey: { $hotkey }
+settings-hotkey-none = Hotkey: none
+settings-hotkey-record = Record Hotkey…
+settings-hotkey-recording = Press the new hotkey, or Esc
+settings-hotkey-invalid = That can't be a hotkey: use F1–F20, or a letter or a digit with Ctrl.
 settings-compact-width = Compact width: { $width } pt
 settings-narrower = Narrower
 settings-wider = Wider

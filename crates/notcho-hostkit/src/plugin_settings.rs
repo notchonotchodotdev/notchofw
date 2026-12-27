@@ -3,7 +3,8 @@
 //! makes a native control of each. Each change goes to the core, which reports the settings or the
 //! list again; the rows are made again from them.
 
-use notcho_core::services::settings::{COMPACT_WIDTH_RANGE, Setting};
+use notcho_core::services::settings::{COMPACT_WIDTH_RANGE, Hotkey, Modifier, Setting};
+use notcho_protocol::event::Modifiers;
 use notcho_protocol::geometry::DisplayId;
 use serde_json::Value;
 
@@ -77,6 +78,9 @@ impl InstalledPlugin {
 pub enum PaneAction {
     /// Shows the notch there.
     Display(DisplayChoice),
+    /// Starts recording the hotkey: the next key pressed in Settings (`SettingsPane::record`); while
+    /// recording, stops.
+    RecordHotkey,
     /// Makes the compact slots `WIDTH_STEP` narrower, or wider, inside the core's range.
     Narrower,
     Wider,
@@ -125,12 +129,28 @@ impl Row {
     }
 }
 
+/// Why the hotkey isn't in use.
+#[derive(Debug, Clone)]
+enum HotkeyProblem {
+    /// The key recorded can't be a hotkey.
+    Recorded,
+    /// The OS won't register it: the host's words.
+    Os(String),
+}
+
 #[derive(Debug, Clone, Default)]
 pub struct SettingsPane {
     /// The settings the core reported last.
     settings: HostSettings,
     /// The displays connected, by the ids the host reports them under.
     displays: Vec<DisplayId>,
+    /// The hotkey as the host's OS names it; `None` while there is none.
+    hotkey_name: Option<String>,
+    /// Whether the host has named the hotkey: only then does it show, with the recorder.
+    names_hotkey: bool,
+    hotkey_problem: Option<HotkeyProblem>,
+    /// Whether the next key pressed in Settings is the new hotkey.
+    recording: bool,
     /// The list the core reported last; `None` until it reports one.
     plugins: Option<Vec<InstalledPlugin>>,
     /// The plugin whose uninstall waits for the user's confirmation.
@@ -159,6 +179,54 @@ impl SettingsPane {
     /// The displays connected, which Display offers.
     pub fn set_displays(&mut self, displays: Vec<DisplayId>) {
         self.displays = displays;
+    }
+
+    /// The hotkey the core reported, as the host's OS names it. A host that calls this offers the
+    /// hotkey's recorder: it sends the keys pressed while `recording` to `record`.
+    pub fn set_hotkey_name(&mut self, name: Option<String>) {
+        (self.hotkey_name, self.names_hotkey) = (name, true);
+    }
+
+    /// Why the OS didn't register the hotkey, or `None` once it did.
+    pub fn set_hotkey_problem(&mut self, problem: Option<String>) {
+        self.hotkey_problem = problem.map(HotkeyProblem::Os);
+    }
+
+    pub fn recording(&self) -> bool {
+        self.recording
+    }
+
+    pub fn cancel_recording(&mut self) {
+        self.recording = false;
+    }
+
+    /// A key pressed while recording: `key` as the setting names it (a letter, a digit, F1–F20;
+    /// any other text for a key it can't name) and the modifiers held. Sent as the hotkey when it
+    /// can be one, which ends recording; otherwise the problem shows and recording goes on.
+    pub fn record(&mut self, key: &str, held: Modifiers) -> Option<CoreCommand> {
+        if !self.recording {
+            return None;
+        }
+        let modifiers = [
+            (held.control, Modifier::Control),
+            (held.option, Modifier::Option),
+            (held.shift, Modifier::Shift),
+            (held.command, Modifier::Command),
+        ];
+        let modifiers: Vec<_> = modifiers
+            .iter()
+            .filter(|(on, _)| *on)
+            .map(|(_, m)| *m)
+            .collect();
+        let Ok(hotkey) = Hotkey::new(key, &modifiers) else {
+            self.hotkey_problem = Some(HotkeyProblem::Recorded);
+            return None;
+        };
+        (self.recording, self.hotkey_problem) = (false, None);
+        Some(CoreCommand::SetSetting {
+            key: "hotkey".to_owned(),
+            value: Setting::Hotkey(hotkey).to_json().to_string(),
+        })
     }
 
     pub fn rows(&self, text: &HostText) -> Vec<Row> {
@@ -236,6 +304,7 @@ impl SettingsPane {
             let action = PaneAction::Display(choice);
             rows.push(Row::new(RowKind::Check { on, action }, label, true));
         }
+        self.hotkey_rows(text, rows);
         let width = self.settings.compact_width;
         let message = Message::new("settings-compact-width").arg("width", width.to_string());
         rows.push(Row::new(RowKind::Text, text.render(&message), false));
@@ -258,6 +327,36 @@ impl SettingsPane {
         ));
     }
 
+    /// The hotkey by name, the recorder's button, and why the hotkey isn't in use, if it isn't.
+    fn hotkey_rows(&self, text: &HostText, rows: &mut Vec<Row>) {
+        if !self.names_hotkey {
+            return;
+        }
+        let name = match &self.hotkey_name {
+            Some(name) => {
+                text.render(&Message::new("settings-hotkey").arg("hotkey", name.as_str()))
+            }
+            None => text.say("settings-hotkey-none"),
+        };
+        rows.push(Row::new(RowKind::Text, name, false));
+        let record = if self.recording {
+            text.say("settings-hotkey-recording")
+        } else {
+            text.say("settings-hotkey-record")
+        };
+        rows.push(Row::new(
+            RowKind::Button(PaneAction::RecordHotkey),
+            record,
+            true,
+        ));
+        let problem = match &self.hotkey_problem {
+            None => return,
+            Some(HotkeyProblem::Recorded) => text.say("settings-hotkey-invalid"),
+            Some(HotkeyProblem::Os(problem)) => problem.clone(),
+        };
+        rows.push(Row::new(RowKind::Error, problem, true));
+    }
+
     /// What pressing a row's control asks the core; Uninstall… asks the user first.
     pub fn act(&mut self, action: &PaneAction) -> Option<CoreCommand> {
         let find = |id: &str| self.plugins.iter().flatten().find(|p| p.id == id);
@@ -273,6 +372,10 @@ impl SettingsPane {
         };
         match action {
             PaneAction::Display(choice) => set(Setting::Display(choice.clone()), "display"),
+            PaneAction::RecordHotkey => {
+                self.recording = !self.recording;
+                None
+            }
             PaneAction::Narrower => set(width(-WIDTH_STEP), "compactWidth"),
             PaneAction::Wider => set(width(WIDTH_STEP), "compactWidth"),
             PaneAction::HideInFullScreen => Some(CoreCommand::SetSetting {
