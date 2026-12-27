@@ -214,4 +214,12 @@ fn a_recorded_key_is_named_unshifted_on_a_latin_group() {
         "level 0 only"
     );
     assert_eq!(unshifted("Tab", &[]), "Tab", "a code GDK can't map");
+    let azerty = mapped(&[(0, "ampersand"), (1, "1")]);
+    assert_eq!(
+        unshifted("ampersand", &azerty),
+        "1",
+        "AZERTY: the digit is on level 1"
+    );
+    let latin_first = mapped(&[(0, "q"), (1, "Q"), (1, "1")]);
+    assert_eq!(unshifted("q", &latin_first), "q", "level 0's letter first");
 }

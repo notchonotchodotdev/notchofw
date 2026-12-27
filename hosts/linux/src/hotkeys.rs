@@ -126,11 +126,14 @@ pub fn recorded(name: &str) -> Recorded {
 /// The name to record for a press named `pressed`, given the symbols its hardware code has
 /// (`mapped`, `(level, GDK name)` in each group): the first unshifted one (level 0) that the
 /// hotkey can name (`keysym`), so Ctrl+Shift+1 records `1`, not `exclam`, and a Cyrillic layout's
-/// key its Latin letter; else `pressed`, such as Escape or a modifier.
+/// key its Latin letter; else a digit on any level, as AZERTY's top row has them on level 1, so
+/// Ctrl+1 records `1`, not `ampersand`; else `pressed`, such as Escape or a modifier.
 pub fn unshifted<'a>(pressed: &'a str, mapped: &'a [(i32, String)]) -> &'a str {
+    let digit = |name: &str| name.len() == 1 && name.as_bytes()[0].is_ascii_digit();
     mapped
         .iter()
         .find(|(level, name)| *level == 0 && keysym(name).is_some())
+        .or_else(|| mapped.iter().find(|(_, name)| digit(name)))
         .map_or(pressed, |(_, name)| name.as_str())
 }
 
