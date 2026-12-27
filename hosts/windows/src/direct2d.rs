@@ -245,13 +245,19 @@ impl Canvas {
                             D2D1_DRAW_TEXT_OPTIONS_CLIP | D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
                         match marquee {
                             Some(scroll) => {
-                                let layout =
-                                    self.layout(text, font, None, None, false, *right_to_left)?;
-                                // Unbounded, a right-to-left layout puts its text at its far right
-                                // edge, off any screen: as wide as the text, it starts at `x`.
-                                let mut metrics = DWRITE_TEXT_METRICS::default();
-                                layout.GetMetrics(&mut metrics)?;
-                                layout.SetMaxWidth(metrics.widthIncludingTrailingWhitespace)?;
+                                // As wide as the text, as paint measured it: a right-to-left
+                                // layout puts its text at its right edge, and in one
+                                // `f32::MAX` wide that is off any screen, where its own
+                                // metrics lose all precision.
+                                let wide = self.text_size(text, font, None, Some(1)).width;
+                                let layout = self.layout(
+                                    text,
+                                    font,
+                                    Some(wide),
+                                    None,
+                                    false,
+                                    *right_to_left,
+                                )?;
                                 dc.PushAxisAlignedClip(
                                     &d2d_rect(*rect),
                                     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
