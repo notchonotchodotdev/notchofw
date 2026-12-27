@@ -1,6 +1,6 @@
 # 0032. Marketplace architecture
 
-- **Status:** Proposed
+- **Status:** Accepted (the owner chose the recommendations on 2026-12-27; see Decisions)
 - **Date:** 2026-12-27
 - **Ticket:** NOT-475 (T-2501); leads to NOT-476 to NOT-484 (M25) and NOT-485 to NOT-490 (M26)
 
@@ -222,3 +222,21 @@ For all options, add: the domain (~$15 a year), transactional email (~$0–20), 
 11. **Malware scanning budget:** ClamAV only, or a paid multi-engine scanner for app builds?
 12. **Moderation and data retention:** accept the periods in §10 (IP logs 30 days, audit log 3 years, pulled uploads 1 year)?
 13. **Paid listings (M26):** does the merchant of record also handle free accounts' sign-in, or does the marketplace's own auth stay the only one (affects §2)?
+
+## Decisions (2026-12-27)
+
+The owner chose the recommendations. Where a question had no single recommendation, the smallest choice that keeps the rest open was taken; the items still marked open don't block the code.
+
+1. **Hosting:** option C (one Rust service, axum and sqlx, managed Postgres, R2 behind its CDN, a KMS). Region: open (deploy configuration only).
+2. **Domain:** `market.notchonotcho.dev`. The website is its own app, served by the service, not part of the VitePress docs.
+3. **Legal entity and terms:** open (NOT-476, the owner's).
+4. **Countersigning key:** a cloud KMS key in a separate signer; who holds the offline backup key and second-person approval: open.
+5. **Review:** every version gets a human review at launch; auto-approval can come later.
+6. **Channels:** no beta channel and no unlisted listings at launch.
+7. **Backend repository:** inside this monorepo, sharing the crates directly.
+8. **Standalone apps:** builds and their appcasts are hosted on the marketplace CDN; uploads are capped at 200 MB.
+9. **Plugin ids:** first come, first served, verified domains taking precedence.
+10. **Accounts:** email magic links and GitHub at launch (Apple and Google later); developers need a passkey or TOTP to publish.
+11. **Malware scanning:** ClamAV only.
+12. **Retention:** the periods in §10.
+13. **Sign-in for buyers:** the marketplace's own accounts only (ADR 0033).

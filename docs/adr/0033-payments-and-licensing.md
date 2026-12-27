@@ -1,6 +1,6 @@
 # 0033. Payments and licensing
 
-- **Status:** Proposed
+- **Status:** Accepted (the owner chose the recommendations on 2026-12-27; see Decisions)
 - **Date:** 2026-12-27
 - **Ticket:** NOT-485 (T-2601); leads to NOT-486 to NOT-490 (M26)
 
@@ -185,3 +185,21 @@ This is not DRM that a determined user can't remove: the code is JavaScript in a
 11. **Standalone apps sold outside the marketplace:** leave their licensing to the developer (proposed), or offer the license server to them as a service?
 12. **Sign-in for buyers:** the marketplace's own accounts (ADR 0032 §2), or the vendor's customer portal as well (ADR 0032's open question 13)?
 13. **Record retention:** the tax-law period for purchase records in the operator's country?
+
+## Decisions (2026-12-27)
+
+The owner chose the recommendations. Business items stay open and don't block the code.
+
+1. **Vendor model:** a merchant of record (option A). Which vendor: open, after it confirms it accepts a marketplace reselling other developers' software.
+2. **Company and country:** open (NOT-486).
+3. **Fee:** 15% of net.
+4. **Pricing models:** one-time and subscription, a trial once per account for both, paid upgrades through `versions` ranges.
+5. **Prices:** the proposed steps and the $1.99 minimum.
+6. **Activations:** 5 devices per license.
+7. **Grace:** 14 days for subscriptions; one-time purchases never stop for being offline.
+8. **Refunds:** the vendor's default policy; a refund revokes the license at once.
+9. **Payouts:** monthly, a 30-day hold, a $50 minimum; the payout service and countries: open.
+10. **Free to paid:** existing installs are grandfathered.
+11. **Standalone apps sold elsewhere:** their licensing is the developer's.
+12. **Buyer sign-in:** the marketplace's own accounts.
+13. **Record retention:** open (the operator's tax law).
