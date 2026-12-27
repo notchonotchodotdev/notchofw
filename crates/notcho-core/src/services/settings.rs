@@ -220,7 +220,8 @@ impl Setting {
         }
     }
 
-    fn to_json(&self) -> Value {
+    /// As the settings file stores it, and as `Core::set_setting` takes it.
+    pub fn to_json(&self) -> Value {
         match self {
             Self::Display(DisplayChoice::BuiltIn) => json!("builtIn"),
             Self::Display(DisplayChoice::Main) => json!("main"),

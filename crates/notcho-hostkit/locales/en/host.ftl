@@ -24,6 +24,15 @@ about-version = Version { $version }
 settings-title = notcho Settings
 settings-title-app = { $app } Settings
 settings-general = General
+settings-display = Display
+settings-display-built-in = Built-in display
+settings-display-main = Main display
+settings-display-all = All displays
+# A display chosen before that isn't connected now: its id.
+settings-display-gone = { $display } (not connected)
+settings-compact-width = Compact width: { $width } pt
+settings-narrower = Narrower
+settings-wider = Wider
 settings-hide-in-full-screen = Hide in full screen
 settings-plugins = Plugins
 settings-plugin = Plugin

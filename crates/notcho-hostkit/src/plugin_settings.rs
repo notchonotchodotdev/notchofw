@@ -1,15 +1,20 @@
-//! Settings as the Windows and Linux hosts lay it out (spec §15.6): General's hide in full screen,
-//! then Settings → Plugins, `NotchoHostKit`'s `PluginsSettingsModel`, as a column of rows a host
+//! Settings as the Windows and Linux hosts lay it out (spec §15.6): General's display, compact
+//! width and hide in full screen (`NotchoHostKit`'s `GeneralSettingsModel`), then Settings → Plugins, `NotchoHostKit`'s `PluginsSettingsModel`, as a column of rows a host
 //! makes a native control of each. Each change goes to the core, which reports the settings or the
 //! list again; the rows are made again from them.
 
+use notcho_core::services::settings::{COMPACT_WIDTH_RANGE, Setting};
+use notcho_protocol::geometry::DisplayId;
 use serde_json::Value;
 
 use crate::app_menu::CoreCommand;
 use crate::app_mode::AppMode;
 use crate::host_text::{HostText, Message};
 use crate::prompts::label;
-use crate::settings::HostSettings;
+use crate::settings::{DisplayChoice, HostSettings};
+
+/// How much Narrower and Wider change the compact width, in points.
+const WIDTH_STEP: f64 = 8.0;
 
 /// One installed plugin as the core reports it (`PluginsObserver`, spec §14.1).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,6 +75,11 @@ impl InstalledPlugin {
 /// What a row's control does when the user presses it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PaneAction {
+    /// Shows the notch there.
+    Display(DisplayChoice),
+    /// Makes the compact slots `WIDTH_STEP` narrower, or wider, inside the core's range.
+    Narrower,
+    Wider,
     HideInFullScreen,
     /// Enables or disables the plugin; Re-enable enables it.
     Enabled(String),
@@ -115,23 +125,16 @@ impl Row {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct SettingsPane {
-    hides_in_full_screen: bool,
+    /// The settings the core reported last.
+    settings: HostSettings,
+    /// The displays connected, by the ids the host reports them under.
+    displays: Vec<DisplayId>,
     /// The list the core reported last; `None` until it reports one.
     plugins: Option<Vec<InstalledPlugin>>,
     /// The plugin whose uninstall waits for the user's confirmation.
     uninstalling: Option<InstalledPlugin>,
-}
-
-impl Default for SettingsPane {
-    fn default() -> Self {
-        Self {
-            hides_in_full_screen: HostSettings::default().hides_in_full_screen,
-            plugins: None,
-            uninstalling: None,
-        }
-    }
 }
 
 impl SettingsPane {
@@ -150,7 +153,12 @@ impl SettingsPane {
     }
 
     pub fn set_settings(&mut self, settings: &HostSettings) {
-        self.hides_in_full_screen = settings.hides_in_full_screen;
+        self.settings = settings.clone();
+    }
+
+    /// The displays connected, which Display offers.
+    pub fn set_displays(&mut self, displays: Vec<DisplayId>) {
+        self.displays = displays;
     }
 
     pub fn rows(&self, text: &HostText) -> Vec<Row> {
@@ -165,18 +173,13 @@ impl SettingsPane {
         } else {
             text.say("settings-plugin")
         };
-        let mut rows = vec![
-            Row::new(RowKind::Heading, text.say("settings-general"), false),
-            Row::new(
-                RowKind::Check {
-                    on: self.hides_in_full_screen,
-                    action: PaneAction::HideInFullScreen,
-                },
-                text.say("settings-hide-in-full-screen"),
-                false,
-            ),
-            Row::new(RowKind::Heading, heading, false),
-        ];
+        let mut rows = vec![Row::new(
+            RowKind::Heading,
+            text.say("settings-general"),
+            false,
+        )];
+        self.general_rows(text, &mut rows);
+        rows.push(Row::new(RowKind::Heading, heading, false));
         match self.plugins.as_deref() {
             None => rows.push(Row::new(
                 RowKind::Text,
@@ -203,13 +206,78 @@ impl SettingsPane {
         rows
     }
 
+    /// Display, with a choice per display connected and the chosen one even when it isn't (as
+    /// `DisplayChoice.options` on macOS), the compact width with Narrower and Wider while it can
+    /// change, and hide in full screen.
+    fn general_rows(&self, text: &HostText, rows: &mut Vec<Row>) {
+        rows.push(Row::new(RowKind::Text, text.say("settings-display"), false));
+        let chosen = &self.settings.display;
+        let mut choices = vec![
+            DisplayChoice::BuiltIn,
+            DisplayChoice::Main,
+            DisplayChoice::All,
+        ];
+        choices.extend(self.displays.iter().cloned().map(DisplayChoice::Id));
+        if !choices.contains(chosen) {
+            choices.push(chosen.clone());
+        }
+        for choice in choices {
+            let label = match &choice {
+                DisplayChoice::BuiltIn => text.say("settings-display-built-in"),
+                DisplayChoice::Main => text.say("settings-display-main"),
+                DisplayChoice::All => text.say("settings-display-all"),
+                DisplayChoice::Id(id) if self.displays.contains(id) => id.as_str().to_owned(),
+                DisplayChoice::Id(id) => {
+                    let gone = Message::new("settings-display-gone").arg("display", id.as_str());
+                    text.render(&gone)
+                }
+            };
+            let on = &choice == chosen;
+            let action = PaneAction::Display(choice);
+            rows.push(Row::new(RowKind::Check { on, action }, label, true));
+        }
+        let width = self.settings.compact_width;
+        let message = Message::new("settings-compact-width").arg("width", width.to_string());
+        rows.push(Row::new(RowKind::Text, text.render(&message), false));
+        if width > *COMPACT_WIDTH_RANGE.start() {
+            let narrower = RowKind::Button(PaneAction::Narrower);
+            rows.push(Row::new(narrower, text.say("settings-narrower"), true));
+        }
+        if width < *COMPACT_WIDTH_RANGE.end() {
+            let wider = RowKind::Button(PaneAction::Wider);
+            rows.push(Row::new(wider, text.say("settings-wider"), true));
+        }
+        let hides = RowKind::Check {
+            on: self.settings.hides_in_full_screen,
+            action: PaneAction::HideInFullScreen,
+        };
+        rows.push(Row::new(
+            hides,
+            text.say("settings-hide-in-full-screen"),
+            false,
+        ));
+    }
+
     /// What pressing a row's control asks the core; Uninstall… asks the user first.
     pub fn act(&mut self, action: &PaneAction) -> Option<CoreCommand> {
         let find = |id: &str| self.plugins.iter().flatten().find(|p| p.id == id);
+        let set = |setting: Setting, key: &str| {
+            Some(CoreCommand::SetSetting {
+                key: key.to_owned(),
+                value: setting.to_json().to_string(),
+            })
+        };
+        let width = |by: f64| {
+            let (min, max) = COMPACT_WIDTH_RANGE.into_inner();
+            Setting::CompactWidth((self.settings.compact_width + by).clamp(min, max))
+        };
         match action {
+            PaneAction::Display(choice) => set(Setting::Display(choice.clone()), "display"),
+            PaneAction::Narrower => set(width(-WIDTH_STEP), "compactWidth"),
+            PaneAction::Wider => set(width(WIDTH_STEP), "compactWidth"),
             PaneAction::HideInFullScreen => Some(CoreCommand::SetSetting {
                 key: "hideInFullScreen".to_owned(),
-                value: (!self.hides_in_full_screen).to_string(),
+                value: (!self.settings.hides_in_full_screen).to_string(),
             }),
             PaneAction::Enabled(id) => {
                 find(id).map(|p| CoreCommand::set_enabled(!p.enabled, &p.id))

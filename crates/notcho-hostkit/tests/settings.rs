@@ -1,8 +1,11 @@
 //! The settings a host applies itself (spec §15.6), from the JSON the core reports every setting
 //! in: `NotchoHostKit`'s `HostSettings` and `HostSettingsApplier`.
 
-use notcho_hostkit::settings::{HostSettings, Hotkey, SettingChange, SettingsApplier};
+use notcho_hostkit::settings::{
+    DisplayChoice, HostSettings, Hotkey, SettingChange, SettingsApplier,
+};
 use notcho_protocol::event::Modifiers;
+use notcho_protocol::geometry::DisplayId;
 
 fn hotkey(key: &str, control: bool, option: bool, shift: bool, command: bool) -> Hotkey {
     Hotkey {
@@ -87,4 +90,30 @@ fn each_setting_is_applied_the_first_time_then_only_when_it_changes() {
         [SettingChange::Hotkey(None)],
         "cleared"
     );
+}
+
+#[test]
+fn the_display_and_compact_width_are_read() {
+    let s = settings(r#"{"display":"all","compactWidth":64.5}"#);
+    assert_eq!(s.display, DisplayChoice::All);
+    assert_eq!(s.compact_width, 64.5);
+    let s = settings(r#"{"display":{"id":"HDMI-1"}}"#);
+    assert_eq!(
+        s.display,
+        DisplayChoice::Id(DisplayId::new("HDMI-1").unwrap())
+    );
+}
+
+#[test]
+fn a_malformed_display_or_width_takes_its_default() {
+    for json in [
+        r#"{"display":"nowhere","compactWidth":"wide"}"#,
+        r#"{"display":3,"compactWidth":121}"#,
+        r#"{"display":{"id":""},"compactWidth":23.5}"#,
+        "{}",
+    ] {
+        let s = settings(json);
+        assert_eq!(s.display, DisplayChoice::BuiltIn, "{json}");
+        assert_eq!(s.compact_width, 120.0, "{json}");
+    }
 }

@@ -134,7 +134,11 @@ fn a_standalone_app_s_settings_show_its_one_plugin_without_uninstall() {
         pane
     };
     let rows = pane.rows_in(&text, &weather());
-    assert_eq!(rows[2].label, "Plugin");
+    let heading = rows
+        .iter()
+        .rposition(|r| r.kind == RowKind::Heading)
+        .unwrap();
+    assert_eq!(rows[heading].label, "Plugin");
     assert!(
         !rows
             .iter()
@@ -184,7 +188,11 @@ fn a_guest_s_plugin_says_its_app_and_lists_its_grants_read_only() {
     pane.set_plugins(vec![guest]);
     for mode in [AppMode::Shared, weather()] {
         let rows = pane.rows_in(&text, &mode);
-        let labels: Vec<(&RowKind, &str)> = rows[3..]
+        let heading = rows
+            .iter()
+            .rposition(|r| r.kind == RowKind::Heading)
+            .unwrap();
+        let labels: Vec<(&RowKind, &str)> = rows[heading + 1..]
             .iter()
             .map(|r| (&r.kind, r.label.as_str()))
             .collect();

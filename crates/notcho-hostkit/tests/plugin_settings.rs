@@ -5,7 +5,8 @@
 use notcho_hostkit::app_menu::CoreCommand;
 use notcho_hostkit::host_text::HostText;
 use notcho_hostkit::plugin_settings::{InstalledPlugin, PaneAction, Row, RowKind, SettingsPane};
-use notcho_hostkit::settings::HostSettings;
+use notcho_hostkit::settings::{DisplayChoice, HostSettings};
+use notcho_protocol::geometry::DisplayId;
 
 const ISOLATED: fn(&str) -> String = |text| format!("\u{2068}{text}\u{2069}");
 
@@ -67,6 +68,15 @@ fn a_list_that_doesn_t_parse_is_none() {
     }
 }
 
+/// The rows under the plugins' heading, the last one.
+fn plugin_part(rows: &[Row]) -> &[Row] {
+    let heading = rows
+        .iter()
+        .rposition(|r| r.kind == RowKind::Heading)
+        .unwrap();
+    &rows[heading + 1..]
+}
+
 fn kinds(rows: &[Row]) -> Vec<(&RowKind, &str, bool)> {
     rows.iter()
         .map(|r| (&r.kind, r.label.as_str(), r.indent))
@@ -82,10 +92,11 @@ fn general_comes_first_then_the_plugins_while_loading() {
         on: true,
         action: PaneAction::HideInFullScreen,
     };
+    let rows = pane.rows(&text);
+    assert_eq!(kinds(&rows[..1]), [(&RowKind::Heading, "General", false)]);
     assert_eq!(
-        kinds(&pane.rows(&text)),
+        kinds(&rows[rows.len() - 3..]),
         [
-            (&RowKind::Heading, "General", false),
             (&check, "Hide in full screen", false),
             (&RowKind::Heading, "Plugins", false),
             (&RowKind::Text, "Loading plugins…", false),
@@ -96,10 +107,14 @@ fn general_comes_first_then_the_plugins_while_loading() {
         on: false,
         action: PaneAction::HideInFullScreen,
     };
-    assert_eq!(pane.rows(&text)[1].kind, off);
+    let rows = pane.rows(&text);
+    assert_eq!(rows[rows.len() - 3].kind, off);
     pane.set_plugins(Vec::new());
     assert_eq!(pane.plugins(), Some(&[][..]));
-    assert_eq!(pane.rows(&text)[3].label, "No plugins installed");
+    assert_eq!(
+        plugin_part(&pane.rows(&text))[0].label,
+        "No plugins installed"
+    );
 }
 
 #[test]
@@ -145,7 +160,7 @@ fn each_plugin_has_its_toggle_permissions_and_uninstall() {
             true,
         ),
     ];
-    let got: Vec<_> = rows[3..]
+    let got: Vec<_> = plugin_part(&rows)
         .iter()
         .map(|r| (r.kind.clone(), r.label.as_str(), r.indent))
         .collect();
@@ -160,7 +175,7 @@ fn a_plugin_s_last_error_shows_with_re_enable() {
     let rows = pane(vec![a]).rows(&text);
     let id = "com.example.a".to_owned();
     assert_eq!(
-        kinds(&rows[5..7]),
+        kinds(&plugin_part(&rows)[2..4]),
         [
             (&RowKind::Error, "it crashed 3 times", true),
             (&RowKind::Button(PaneAction::Enabled(id)), "Re-enable", true),
@@ -346,11 +361,11 @@ fn each_plugin_moves_up_or_down_where_it_can() {
     // Before Uninstall…, which stays last.
     let rows = pane(vec![a, b]).rows(&text);
     assert_eq!(
-        rows[5].kind,
+        plugin_part(&rows)[2].kind,
         RowKind::Button(PaneAction::MoveDown(id("com.example.a")))
     );
     assert_eq!(
-        rows[6].kind,
+        plugin_part(&rows)[3].kind,
         RowKind::Button(PaneAction::Uninstall(id("com.example.a")))
     );
 }
@@ -395,4 +410,133 @@ fn a_move_past_either_end_or_of_a_plugin_not_listed_does_nothing() {
         SettingsPane::default().act(&PaneAction::MoveUp("x.y.z".into())),
         None
     );
+}
+
+fn general(rows: &[Row]) -> Vec<(&RowKind, &str, bool)> {
+    let plugins = rows
+        .iter()
+        .rposition(|r| r.kind == RowKind::Heading)
+        .unwrap();
+    kinds(&rows[1..plugins])
+}
+
+fn display(choice: DisplayChoice) -> PaneAction {
+    PaneAction::Display(choice)
+}
+
+#[test]
+fn general_offers_each_display_ticking_the_chosen_one() {
+    let text = HostText::new(&[]);
+    let mut pane = SettingsPane::default();
+    pane.set_displays(vec![
+        DisplayId::new("eDP-1").unwrap(),
+        DisplayId::new("HDMI-1").unwrap(),
+    ]);
+    let check = |on: bool, choice: DisplayChoice| RowKind::Check {
+        on,
+        action: display(choice),
+    };
+    let id = |s: &str| DisplayChoice::Id(DisplayId::new(s).unwrap());
+    let rows = pane.rows(&text);
+    assert_eq!(
+        general(&rows)[..6],
+        [
+            (&RowKind::Text, "Display", false),
+            (
+                &check(true, DisplayChoice::BuiltIn),
+                "Built-in display",
+                true
+            ),
+            (&check(false, DisplayChoice::Main), "Main display", true),
+            (&check(false, DisplayChoice::All), "All displays", true),
+            (&check(false, id("eDP-1")), "eDP-1", true),
+            (&check(false, id("HDMI-1")), "HDMI-1", true),
+        ]
+    );
+    pane.set_settings(&HostSettings::from_json(r#"{"display":{"id":"HDMI-1"}}"#).unwrap());
+    let rows = pane.rows(&text);
+    assert_eq!(general(&rows)[1].0, &check(false, DisplayChoice::BuiltIn));
+    assert_eq!(general(&rows)[5].0, &check(true, id("HDMI-1")));
+}
+
+#[test]
+fn a_chosen_display_not_connected_still_shows() {
+    let text = HostText::new(&[]);
+    let mut pane = SettingsPane::default();
+    pane.set_displays(vec![DisplayId::new("eDP-1").unwrap()]);
+    pane.set_settings(&HostSettings::from_json(r#"{"display":{"id":"DP-2"}}"#).unwrap());
+    let rows = pane.rows(&text);
+    let gone = DisplayChoice::Id(DisplayId::new("DP-2").unwrap());
+    let label = format!("{} (not connected)", ISOLATED("DP-2"));
+    assert_eq!(
+        general(&rows)[5],
+        (
+            &RowKind::Check {
+                on: true,
+                action: display(gone)
+            },
+            label.as_str(),
+            true
+        )
+    );
+    assert_eq!(general(&rows)[6].0, &RowKind::Text, "compact width next");
+}
+
+#[test]
+fn compact_width_steps_within_its_range() {
+    let text = HostText::new(&[]);
+    let mut pane = SettingsPane::default();
+    let width = |pane: &SettingsPane| {
+        let rows = pane.rows(&text);
+        let at = rows
+            .iter()
+            .position(|r| r.label.starts_with("Compact width"))
+            .unwrap();
+        let mut got = vec![rows[at].label.clone()];
+        got.extend(
+            rows[at + 1..]
+                .iter()
+                .take_while(|r| matches!(r.kind, RowKind::Button(_)))
+                .map(|r| r.label.clone()),
+        );
+        got
+    };
+    let pt = |w: &str| format!("Compact width: {} pt", ISOLATED(w));
+    assert_eq!(width(&pane), [pt("120"), "Narrower".into()], "the default");
+    pane.set_settings(&HostSettings::from_json(r#"{"compactWidth":24}"#).unwrap());
+    assert_eq!(width(&pane), [pt("24"), "Wider".into()]);
+    pane.set_settings(&HostSettings::from_json(r#"{"compactWidth":60.5}"#).unwrap());
+    assert_eq!(
+        width(&pane),
+        [pt("60.5"), "Narrower".into(), "Wider".into()]
+    );
+}
+
+#[test]
+fn display_and_width_changes_go_to_the_core() {
+    let set = |key: &str, value: &str| {
+        Some(CoreCommand::SetSetting {
+            key: key.into(),
+            value: value.into(),
+        })
+    };
+    let mut pane = SettingsPane::default();
+    assert_eq!(
+        pane.act(&display(DisplayChoice::Main)),
+        set("display", r#""main""#)
+    );
+    let id = DisplayChoice::Id(DisplayId::new("HDMI-\"1\"").unwrap());
+    assert_eq!(
+        pane.act(&display(id)),
+        set("display", r#"{"id":"HDMI-\"1\""}"#)
+    );
+    // Stepped, and held inside 24–120 pt.
+    assert_eq!(
+        pane.act(&PaneAction::Narrower),
+        set("compactWidth", "112.0")
+    );
+    assert_eq!(pane.act(&PaneAction::Wider), set("compactWidth", "120.0"));
+    pane.set_settings(&HostSettings::from_json(r#"{"compactWidth":28}"#).unwrap());
+    assert_eq!(pane.act(&PaneAction::Narrower), set("compactWidth", "24.0"));
+    assert_eq!(pane.act(&PaneAction::Wider), set("compactWidth", "36.0"));
 }

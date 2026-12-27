@@ -1,5 +1,6 @@
 //! Settings (spec §15.6, ADR 0026): one GTK window drawing notcho-hostkit's `SettingsPane` rows as
-//! native controls (headings, texts, a plugin's last error, check buttons and buttons), then the
+//! native controls (headings, texts, a plugin's last error, check buttons, the display choices as
+//! one group of radio buttons, and buttons), then the
 //! Linux host's own launch at login and Reveal Logs. The rows follow the core's reports: when only
 //! the ticks changed, in place, so the keyboard focus stays where it was. Raw toolkit calls only
 //! (spec §3.3): what a control asks is the row's `PaneAction`, sent through `Run`.
@@ -99,10 +100,26 @@ impl SettingsWindow {
             while let Some(child) = self.rows.first_child() {
                 self.rows.remove(&child);
             }
+            let mut displays: Option<gtk::CheckButton> = None;
             *shown = rows
                 .iter()
                 .map(|row| {
                     let (widget, check) = self.control(row);
+                    let display = |kind: &RowKind| {
+                        matches!(
+                            kind,
+                            RowKind::Check {
+                                action: PaneAction::Display(_),
+                                ..
+                            }
+                        )
+                    };
+                    if let Some(check) = check.as_ref().filter(|_| display(&row.kind)) {
+                        match &displays {
+                            Some(first) => check.set_group(Some(first)),
+                            None => displays = Some(check.clone()),
+                        }
+                    }
                     if row.indent {
                         widget.set_margin_start(24);
                     }
@@ -153,8 +170,10 @@ impl SettingsWindow {
                 check.set_active(*on);
                 let (run, updating, action) =
                     (self.run.clone(), self.updating.clone(), action.clone());
-                check.connect_toggled(move |_| {
-                    if !updating.get() {
+                // A display choice is a radio button: only the one turned on asks.
+                let radio = matches!(action, PaneAction::Display(_));
+                check.connect_toggled(move |check| {
+                    if !updating.get() && (check.is_active() || !radio) {
                         run(Ask::Pane(action.clone()));
                     }
                 });

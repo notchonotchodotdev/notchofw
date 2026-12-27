@@ -1,6 +1,9 @@
 //! The settings a host applies itself (spec §15.6), from the JSON the core reports every setting
 //! in: `NotchoHostKit`'s `HostSettings` and `HostSettingsApplier`.
 
+use notcho_core::geometry::COMPACT_WIDTH;
+use notcho_core::services::settings::Setting;
+pub use notcho_core::state::DisplayChoice;
 use notcho_protocol::event::Modifiers;
 use serde_json::Value;
 
@@ -31,13 +34,18 @@ impl Hotkey {
     }
 }
 
-/// The settings the Windows and Linux hosts apply themselves.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// The settings the Windows and Linux hosts apply themselves, and those Settings shows that the
+/// core applies (a malformed one reads as its default).
+#[derive(Debug, Clone, PartialEq)]
 pub struct HostSettings {
     /// `None` when it is missing or malformed: nothing is registered.
     pub hotkey: Option<Hotkey>,
     /// The `hideInFullScreen` setting: on when missing (ADR 0003).
     pub hides_in_full_screen: bool,
+    /// Where the notch is shown: the built-in display when missing.
+    pub display: DisplayChoice,
+    /// The compact slots' width in points, 24–120: 120 when missing.
+    pub compact_width: f64,
 }
 
 impl Default for HostSettings {
@@ -45,6 +53,8 @@ impl Default for HostSettings {
         Self {
             hotkey: None,
             hides_in_full_screen: true,
+            display: DisplayChoice::BuiltIn,
+            compact_width: COMPACT_WIDTH,
         }
     }
 }
@@ -54,12 +64,23 @@ impl HostSettings {
     pub fn from_json(json: &str) -> Option<Self> {
         let settings: Value = serde_json::from_str(json).ok()?;
         let settings = settings.as_object()?;
+        // The core's own checks, as it reads the settings file.
+        let checked = |key| settings.get(key).and_then(|v| Setting::parse(key, v).ok());
+        let defaults = Self::default();
         Some(Self {
             hotkey: settings.get("hotkey").and_then(Hotkey::from_setting),
             hides_in_full_screen: settings
                 .get("hideInFullScreen")
                 .and_then(Value::as_bool)
                 .unwrap_or(true),
+            display: match checked("display") {
+                Some(Setting::Display(display)) => display,
+                _ => defaults.display,
+            },
+            compact_width: match checked("compactWidth") {
+                Some(Setting::CompactWidth(width)) => width,
+                _ => defaults.compact_width,
+            },
         })
     }
 }

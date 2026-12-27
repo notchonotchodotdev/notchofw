@@ -1041,6 +1041,9 @@ impl App {
             .map(|(gdk, m)| island(gdk, m, self.x11.clone(), self.hides_in_full_screen))
             .collect();
         (self.outputs, self.monitors) = monitors.into_iter().unzip();
+        let ids = self.monitors.iter().map(|m| m.id().clone()).collect();
+        self.pane.set_displays(ids);
+        self.shell_changed();
         let gone = self.panels.set_monitors(self.monitors.clone());
         self.act(gone);
         for i in 0..self.islands.len() {
