@@ -232,8 +232,8 @@ pub fn run() {
         alerts: Alerts::default(),
         images: ImageStore::default(),
         shown: HashMap::new(),
-        formatter: formatter(),
-        // Read once from the environment: a change of language needs a restart.
+        formatter: formatter(&languages(variable)),
+        // Read once from the environment, as the text and the locale's words are (spec §15.6).
         right_to_left: right_to_left(languages(variable).first().map(String::as_str)),
         ticks: HashMap::new(),
         main_loop: main_loop.clone(),
@@ -466,7 +466,7 @@ fn monitors(display: &gdk::Display) -> Vec<(gdk::Monitor, Monitor)> {
 
 /// The locale's number marks and clock (`nl_langinfo`, after GTK set the locale from the
 /// environment), and GLib's `strftime` in the local time zone, read again at each draw.
-fn formatter() -> Formatter {
+fn formatter(languages: &[String]) -> Formatter {
     // SAFETY: nl_langinfo returns a NUL-terminated string the C library owns, valid until the
     // next call on this thread; it is copied at once.
     let info = |item| {
@@ -484,6 +484,7 @@ fn formatter() -> Formatter {
                 .map(|text| text.to_string())
                 .unwrap_or_default()
         }),
+        text: HostText::new(languages),
     }
 }
 
@@ -1218,7 +1219,8 @@ impl App {
                 let pressed = || {
                     with_app(App::hotkey_pressed);
                 };
-                self.shortcut = Some(events::shortcut(bus, trigger, pressed, failed));
+                let open = self.text.say("shortcut-open");
+                self.shortcut = Some(events::shortcut(bus, trigger, open, pressed, failed));
                 None
             }
             _ => Some(HotkeyConflict::Unavailable),
@@ -1230,7 +1232,7 @@ impl App {
 
     /// Told as a notice, and shown in Settings under the hotkey until another is registered.
     fn conflict(&mut self, conflict: HotkeyConflict, hotkey: &Hotkey) {
-        let message = conflict.message(hotkey);
+        let message = conflict.message(hotkey, &self.text);
         let text = NoticeText::new(wire::Severity::Warning, None, &message, &self.text);
         self.notice(&text, wire::Severity::Warning);
         self.pane.set_hotkey_problem(Some(message));

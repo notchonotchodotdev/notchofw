@@ -3,6 +3,7 @@
 //! (`%x`, `%X`), which the shell fills in through GLib in the process's locale.
 
 use notcho_hostkit::date_text::TextFormatter;
+use notcho_hostkit::host_text::{HostText, Message};
 use notcho_protocol::component::{DateLength, Notation, NumberStyle, RelativeUnit, TextFormat};
 
 /// Fills `strftime` patterns for an epoch time in seconds.
@@ -16,6 +17,9 @@ pub struct Formatter {
     /// Whether the locale's clock has AM and PM (its `T_FMT` has `%p`, `%r` or `%I`).
     pub twelve_hour: bool,
     pub strftime: Strftime,
+    /// The words of a relative time, in the user's language (`LANGUAGE`, else the messages
+    /// locale), from the hosts' catalog.
+    pub text: HostText,
 }
 
 impl Formatter {
@@ -127,24 +131,27 @@ impl TextFormatter for Formatter {
         (self.strftime)(at, self.short_time())
     }
 
-    // shortcut: English; GLib has no relative-time formatter, so localize with the app's strings.
+    /// In the hosts' catalog: GLib has no relative-time formatter.
     fn relative(&self, value: i64, unit: RelativeUnit) -> String {
-        let unit = match unit {
-            RelativeUnit::Second => "second",
-            RelativeUnit::Minute => "minute",
-            RelativeUnit::Hour => "hour",
-            RelativeUnit::Day => "day",
-            RelativeUnit::Week => "week",
-            RelativeUnit::Month => "month",
-            RelativeUnit::Year => "year",
+        let past = value < 0;
+        let message = match (unit, past) {
+            (RelativeUnit::Second, false) => Message::new("relative-in-seconds"),
+            (RelativeUnit::Second, true) => Message::new("relative-seconds-ago"),
+            (RelativeUnit::Minute, false) => Message::new("relative-in-minutes"),
+            (RelativeUnit::Minute, true) => Message::new("relative-minutes-ago"),
+            (RelativeUnit::Hour, false) => Message::new("relative-in-hours"),
+            (RelativeUnit::Hour, true) => Message::new("relative-hours-ago"),
+            (RelativeUnit::Day, false) => Message::new("relative-in-days"),
+            (RelativeUnit::Day, true) => Message::new("relative-days-ago"),
+            (RelativeUnit::Week, false) => Message::new("relative-in-weeks"),
+            (RelativeUnit::Week, true) => Message::new("relative-weeks-ago"),
+            (RelativeUnit::Month, false) => Message::new("relative-in-months"),
+            (RelativeUnit::Month, true) => Message::new("relative-months-ago"),
+            (RelativeUnit::Year, false) => Message::new("relative-in-years"),
+            (RelativeUnit::Year, true) => Message::new("relative-years-ago"),
         };
-        let count = value.unsigned_abs();
-        let plural = if count == 1 { "" } else { "s" };
-        if value < 0 {
-            format!("{count} {unit}{plural} ago")
-        } else {
-            format!("in {count} {unit}{plural}")
-        }
+        self.text
+            .render(&message.arg("count", value.unsigned_abs()))
     }
 }
 

@@ -3,6 +3,7 @@
 
 use notcho_hostkit::displays::Monitor;
 use notcho_hostkit::geometry::PixelRect;
+use notcho_hostkit::host_text::HostText;
 use notcho_hostkit::settings::Hotkey;
 use notcho_linux::hotkeys::{
     HotkeyConflict, HotkeyRoute, Recorded, hotkey_display, hotkey_route, keycode, keysym, name,
@@ -83,18 +84,20 @@ fn the_user_sees_the_hotkey_by_linux_s_names() {
 
 #[test]
 fn a_conflict_says_why() {
-    let h = hotkey("N", true, true, false, false);
+    let (h, text) = (hotkey("N", true, true, false, false), HostText::new(&[]));
+    // The hotkey is an argument, isolated.
+    let name = "\u{2068}Ctrl+Alt+N\u{2069}";
     assert_eq!(
-        HotkeyConflict::Taken.message(&h),
-        "The hotkey Ctrl+Alt+N is taken by another app. Choose another in Settings."
+        HotkeyConflict::Taken.message(&h, &text),
+        format!("The hotkey {name} is taken by another app. Choose another in Settings.")
     );
     assert_eq!(
-        HotkeyConflict::Declined.message(&h),
-        "The hotkey Ctrl+Alt+N wasn't allowed by the desktop."
+        HotkeyConflict::Declined.message(&h, &text),
+        format!("The hotkey {name} wasn't allowed by the desktop.")
     );
     assert_eq!(
-        HotkeyConflict::Unavailable.message(&h),
-        "The hotkey Ctrl+Alt+N can't be registered on this desktop."
+        HotkeyConflict::Unavailable.message(&h, &text),
+        format!("The hotkey {name} can't be registered on this desktop.")
     );
 }
 

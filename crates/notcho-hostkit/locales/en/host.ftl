@@ -131,3 +131,71 @@ notice-error = notcho error
 page-dot = Page { $page } of { $pages }
 # A Sparkline's values in the locale's digits.
 sparkline-summary = Lowest { $lowest }, highest { $highest }, last { $last }
+
+## A relative time on Linux, where GLib has none (Windows' ICU and the Mac's formatter have
+## their own): a count of units to come, or past.
+
+relative-in-seconds = { $count ->
+        [one] in { $count } second
+       *[other] in { $count } seconds
+    }
+relative-seconds-ago = { $count ->
+        [one] { $count } second ago
+       *[other] { $count } seconds ago
+    }
+relative-in-minutes = { $count ->
+        [one] in { $count } minute
+       *[other] in { $count } minutes
+    }
+relative-minutes-ago = { $count ->
+        [one] { $count } minute ago
+       *[other] { $count } minutes ago
+    }
+relative-in-hours = { $count ->
+        [one] in { $count } hour
+       *[other] in { $count } hours
+    }
+relative-hours-ago = { $count ->
+        [one] { $count } hour ago
+       *[other] { $count } hours ago
+    }
+relative-in-days = { $count ->
+        [one] in { $count } day
+       *[other] in { $count } days
+    }
+relative-days-ago = { $count ->
+        [one] { $count } day ago
+       *[other] { $count } days ago
+    }
+relative-in-weeks = { $count ->
+        [one] in { $count } week
+       *[other] in { $count } weeks
+    }
+relative-weeks-ago = { $count ->
+        [one] { $count } week ago
+       *[other] { $count } weeks ago
+    }
+relative-in-months = { $count ->
+        [one] in { $count } month
+       *[other] in { $count } months
+    }
+relative-months-ago = { $count ->
+        [one] { $count } month ago
+       *[other] { $count } months ago
+    }
+relative-in-years = { $count ->
+        [one] in { $count } year
+       *[other] in { $count } years
+    }
+relative-years-ago = { $count ->
+        [one] { $count } year ago
+       *[other] { $count } years ago
+    }
+
+## The global hotkey (Linux).
+
+hotkey-taken-by-app = The hotkey { $hotkey } is taken by another app. Choose another in Settings.
+hotkey-declined = The hotkey { $hotkey } wasn't allowed by the desktop.
+hotkey-unavailable = The hotkey { $hotkey } can't be registered on this desktop.
+# What the desktop's shortcut dialog says the hotkey does.
+shortcut-open = Open notcho

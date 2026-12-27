@@ -2,6 +2,7 @@
 //! separators, dates and times through the C library's patterns, which GLib fills in.
 
 use notcho_hostkit::date_text::TextFormatter;
+use notcho_hostkit::host_text::HostText;
 use notcho_linux::format::Formatter;
 use notcho_protocol::component::{RelativeUnit, TextFormat};
 
@@ -12,6 +13,7 @@ fn formatter(decimal: &str, group: &str, twelve_hour: bool) -> Formatter {
         group: group.into(),
         twelve_hour,
         strftime: Box::new(|at, pattern| format!("{pattern}@{at}")),
+        text: HostText::new(&[]),
     }
 }
 
@@ -173,18 +175,49 @@ fn a_date_takes_its_styles_patterns() {
     assert_eq!(date(r#","timeStyle":"long""#), "%X %Z@2");
 }
 
+/// `count` isolated, as the hosts' catalog inserts it.
+fn n(count: u64) -> String {
+    format!("\u{2068}{count}\u{2069}")
+}
+
+/// In the hosts' catalog: each unit, one or more, to come or past (GLib has no relative-time
+/// formatter).
 #[test]
 fn relative_time_is_said_in_full() {
     let f = english();
-    assert_eq!(f.relative(5, RelativeUnit::Hour), "in 5 hours");
-    assert_eq!(f.relative(1, RelativeUnit::Minute), "in 1 minute");
-    assert_eq!(f.relative(-3, RelativeUnit::Day), "3 days ago");
-    assert_eq!(f.relative(-1, RelativeUnit::Week), "1 week ago");
-    assert_eq!(f.relative(0, RelativeUnit::Second), "in 0 seconds");
-    assert_eq!(f.relative(2, RelativeUnit::Month), "in 2 months");
-    assert_eq!(f.relative(-2, RelativeUnit::Year), "2 years ago");
+    let said = |value, unit| f.relative(value, unit);
+    for (unit, one, many) in [
+        (RelativeUnit::Second, "second", "seconds"),
+        (RelativeUnit::Minute, "minute", "minutes"),
+        (RelativeUnit::Hour, "hour", "hours"),
+        (RelativeUnit::Day, "day", "days"),
+        (RelativeUnit::Week, "week", "weeks"),
+        (RelativeUnit::Month, "month", "months"),
+        (RelativeUnit::Year, "year", "years"),
+    ] {
+        assert_eq!(said(1, unit), format!("in {} {one}", n(1)));
+        assert_eq!(said(5, unit), format!("in {} {many}", n(5)));
+        assert_eq!(said(-1, unit), format!("{} {one} ago", n(1)));
+        assert_eq!(said(-3, unit), format!("{} {many} ago", n(3)));
+    }
+    assert_eq!(
+        said(0, RelativeUnit::Second),
+        format!("in {} seconds", n(0))
+    );
     let relative = serde_json::from_str(r#"{"relative":{"value":-1.4,"unit":"day"}}"#).unwrap();
-    assert_eq!(f.format(&relative), "1 day ago");
+    assert_eq!(f.format(&relative), format!("{} day ago", n(1)));
+}
+
+#[test]
+fn relative_time_is_in_the_users_language_else_english() {
+    let f = Formatter {
+        text: HostText::new(&["fr-FR".to_owned()]),
+        ..english()
+    };
+    assert_eq!(
+        f.relative(-2, RelativeUnit::Hour),
+        format!("{} hours ago", n(2))
+    );
 }
 
 #[test]

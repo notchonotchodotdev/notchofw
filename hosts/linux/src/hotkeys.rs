@@ -3,6 +3,7 @@
 //! reported unavailable.
 
 use notcho_hostkit::displays::Monitor;
+use notcho_hostkit::host_text::{HostText, Message};
 use notcho_hostkit::settings::Hotkey;
 use notcho_protocol::event::Modifiers;
 use notcho_protocol::geometry::DisplayId;
@@ -165,16 +166,14 @@ pub enum HotkeyConflict {
 }
 
 impl HotkeyConflict {
-    /// What the user is told, in English: the Linux host has no string resources yet.
-    pub fn message(self, hotkey: &Hotkey) -> String {
-        let name = name(hotkey);
-        match self {
-            Self::Taken => {
-                format!("The hotkey {name} is taken by another app. Choose another in Settings.")
-            }
-            Self::Declined => format!("The hotkey {name} wasn't allowed by the desktop."),
-            Self::Unavailable => format!("The hotkey {name} can't be registered on this desktop."),
-        }
+    /// What the user is told.
+    pub fn message(self, hotkey: &Hotkey, text: &HostText) -> String {
+        let message = match self {
+            Self::Taken => Message::new("hotkey-taken-by-app"),
+            Self::Declined => Message::new("hotkey-declined"),
+            Self::Unavailable => Message::new("hotkey-unavailable"),
+        };
+        text.render(&message.arg("hotkey", name(hotkey)))
     }
 }
 

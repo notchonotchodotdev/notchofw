@@ -270,10 +270,12 @@ pub enum Unbound {
 }
 
 /// Binds the hotkey with the GlobalShortcuts portal, offering `trigger` (the user confirms it
-/// in the desktop's own dialog): `pressed` on each activation, `failed` if it isn't bound.
+/// in the desktop's own dialog, which says it does `description`): `pressed` on each activation,
+/// `failed` if it isn't bound.
 pub fn shortcut(
     bus: &gio::DBusConnection,
     trigger: String,
+    description: String,
     pressed: impl Fn() + 'static,
     failed: impl FnOnce(Unbound) + 'static,
 ) -> Shortcut {
@@ -330,7 +332,7 @@ pub fn shortcut(
                     },
                 )),
             };
-            bind(&bus2, &handle, &trigger, failed);
+            bind(&bus2, &handle, &trigger, &description, failed);
         },
     );
     shortcut
@@ -340,13 +342,14 @@ fn bind(
     bus: &gio::DBusConnection,
     session: &str,
     trigger: &str,
+    description: &str,
     failed: impl FnOnce(Unbound) + 'static,
 ) {
     let Ok(session) = glib::variant::ObjectPath::try_from(session.to_owned()) else {
         return failed(Unbound::Declined);
     };
     let details = glib::VariantDict::new(None);
-    details.insert_value("description", &"Open notcho".to_variant());
+    details.insert_value("description", &description.to_variant());
     details.insert_value("preferred_trigger", &trigger.to_variant());
     let entry = glib::Variant::tuple_from_iter(["open".to_variant(), details.end()]);
     let shortcuts = glib::Variant::array_from_iter_with_type(entry.type_(), [entry.clone()]);
