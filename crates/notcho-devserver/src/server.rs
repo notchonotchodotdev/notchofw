@@ -20,6 +20,7 @@ use crate::bind::bind_loopback;
 use crate::gate::{Gate, Head, MAX_HEAD_BYTES, Refusal, Route};
 use crate::inbound::{Answer, Inbound};
 use crate::link::{Link, Peer};
+use crate::pumped::Pumped;
 
 /// How long a connection's thread waits for the tab before sending what the core queued.
 // shortcut: polling adds up to this much latency to frames; split the socket's reads and writes
@@ -193,24 +194,23 @@ fn socket(stream: TcpStream, accept: &str, shared: &Shared) -> io::Result<()> {
     ended
 }
 
-/// Answers the upgrade and opens the socket, whose reads time out after `POLL` and whose messages
+/// Answers the upgrade and opens the socket, whose reads wait at most `POLL` and whose messages
 /// are at most `limit` bytes.
 pub(crate) fn upgrade(
     mut stream: TcpStream,
     accept: &str,
     limit: usize,
-) -> io::Result<WebSocket<TcpStream>> {
+) -> io::Result<WebSocket<Pumped>> {
     let head = format!(
         "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n"
     );
     stream.write_all(head.as_bytes())?;
-    stream.set_read_timeout(Some(POLL))?;
     let limit = Some(limit);
     let config = WebSocketConfig::default()
         .max_message_size(limit)
         .max_frame_size(limit);
     Ok(WebSocket::from_raw_socket(
-        stream,
+        Pumped::new(stream, POLL)?,
         Role::Server,
         Some(config),
     ))
@@ -218,7 +218,7 @@ pub(crate) fn upgrade(
 
 /// Relays between the tab and the core until the connection ends.
 fn talk(
-    socket: &mut WebSocket<TcpStream>,
+    socket: &mut WebSocket<Pumped>,
     queued: &Receiver<Out>,
     inbound: &Inbound,
 ) -> io::Result<()> {
@@ -234,11 +234,7 @@ fn talk(
             Ok(Message::Text(text)) => inbound.receive(&text),
             Ok(Message::Binary(_)) => inbound.receive_binary(),
             Ok(_) => Answer::None,
-            Err(tungstenite::Error::Io(e))
-                if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
-            {
-                Answer::None
-            }
+            Err(tungstenite::Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => Answer::None,
             Err(error) => return Err(io::Error::other(error)),
         };
         match answer {
@@ -252,7 +248,7 @@ fn talk(
     }
 }
 
-pub(crate) fn close(socket: &mut WebSocket<TcpStream>, reason: &str) -> tungstenite::Result<()> {
+pub(crate) fn close(socket: &mut WebSocket<Pumped>, reason: &str) -> tungstenite::Result<()> {
     socket.close(Some(CloseFrame {
         code: CloseCode::Policy,
         reason: reason.into(),

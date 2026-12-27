@@ -31,6 +31,7 @@ use crate::bind::bind_loopback;
 use crate::gate::{Gate, random_token};
 use crate::inbound::{Answer, answer};
 use crate::link::envelope;
+use crate::pumped::Pumped;
 use crate::server::{HEAD_TIMEOUT, POLL, close, read_head, respond, upgrade};
 
 /// The file the app writes in its Application Support folder, which `notcho dev --app` and
@@ -355,7 +356,7 @@ fn serve(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
 
 struct Session<'a> {
     id: String,
-    socket: WebSocket<TcpStream>,
+    socket: WebSocket<Pumped>,
     shared: &'a Shared,
     /// The plugin ids the user allowed.
     approved: BTreeSet<String>,
@@ -389,11 +390,7 @@ impl Session<'_> {
                     answer(&WireError::Malformed("a binary message".into()), None)
                 }
                 Ok(_) => Answer::None,
-                Err(tungstenite::Error::Io(e))
-                    if matches!(e.kind(), ErrorKind::WouldBlock | ErrorKind::TimedOut) =>
-                {
-                    Answer::None
-                }
+                Err(tungstenite::Error::Io(e)) if e.kind() == ErrorKind::WouldBlock => Answer::None,
                 Err(tungstenite::Error::Capacity(_)) => return self.drop_oversized(),
                 Err(error) => return Err(io::Error::other(error)),
             };
@@ -484,7 +481,7 @@ impl Session<'_> {
     fn drop_oversized(&mut self) -> io::Result<()> {
         self.close("message too large")?;
         let stream = self.socket.get_mut();
-        stream.set_read_timeout(Some(DRAIN))?;
+        stream.set_wait(DRAIN);
         let most = FRAME_LIMIT as u64;
         io::copy(&mut stream.take(most), &mut io::sink()).map(drop)
     }

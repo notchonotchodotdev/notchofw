@@ -37,6 +37,7 @@ use crate::bind::bind_loopback;
 use crate::gate::{Gate, HANDOFF_PATH, same};
 use crate::inbound::{Answer, answer};
 use crate::link::envelope;
+use crate::pumped::Pumped;
 use crate::server::{HEAD_TIMEOUT, POLL, close, read_head, respond, upgrade};
 
 /// The most bytes a handoff socket reads as one message: a `handoff.register` at its cap and then
@@ -255,13 +256,10 @@ fn serve(mut stream: TcpStream, shared: &Shared) -> io::Result<()> {
 
 /// Waits up to `HEAD_TIMEOUT` for the guest's `hello`: the reply, the host's own proof, when it
 /// proves it knows the token and shares a version, else why the connection closes.
-fn hello(
-    socket: &mut WebSocket<TcpStream>,
-    token: &str,
-) -> io::Result<Result<String, &'static str>> {
-    socket.get_mut().set_read_timeout(Some(HEAD_TIMEOUT))?;
+fn hello(socket: &mut WebSocket<Pumped>, token: &str) -> io::Result<Result<String, &'static str>> {
+    socket.get_mut().set_wait(HEAD_TIMEOUT);
     let read = socket.read().map_err(io::Error::other)?;
-    socket.get_mut().set_read_timeout(Some(POLL))?;
+    socket.get_mut().set_wait(POLL);
     let hello = match read {
         Message::Text(text) => match Envelope::parse(&text) {
             Ok(Incoming::Message(Envelope {
@@ -292,18 +290,18 @@ fn hello(
     Ok(Ok(envelope("hello", None, reply)))
 }
 
-/// Whether a read only found nothing to read within the socket's timeout.
+/// Whether a read only found nothing to read within the stream's wait.
 fn idle(error: &tungstenite::Error) -> bool {
     let kind = match error {
         tungstenite::Error::Io(e) => Some(e.kind()),
         _ => None,
     };
-    matches!(kind, Some(ErrorKind::WouldBlock | ErrorKind::TimedOut))
+    kind == Some(ErrorKind::WouldBlock)
 }
 
 struct Connection<'a> {
     id: u64,
-    socket: WebSocket<TcpStream>,
+    socket: WebSocket<Pumped>,
     shared: &'a Shared,
 }
 
@@ -373,7 +371,7 @@ impl Connection<'_> {
     fn drop_oversized(&mut self) -> io::Result<()> {
         close(&mut self.socket, "message too large").map_err(io::Error::other)?;
         let stream = self.socket.get_mut();
-        stream.set_read_timeout(Some(DRAIN))?;
+        stream.set_wait(DRAIN);
         io::copy(&mut stream.take(FRAME_LIMIT as u64), &mut io::sink()).map(drop)
     }
 }
@@ -580,10 +578,10 @@ fn elect_until_hosting(folder: &HandoffFolder, me: &App, guest: &dyn Guest, shar
 }
 
 /// Connects to the host `record` names, past a `hello` in which each side proves the token.
-fn connect(record: &HostRecord) -> io::Result<WebSocket<TcpStream>> {
+fn connect(record: &HostRecord) -> io::Result<WebSocket<Pumped>> {
     let host = SocketAddr::from(([127, 0, 0, 1], record.port));
     let stream = TcpStream::connect_timeout(&host, CONNECT_TIMEOUT)?;
-    stream.set_read_timeout(Some(HEAD_TIMEOUT))?;
+    let stream = Pumped::new(stream, HEAD_TIMEOUT)?;
     let url = format!("ws://127.0.0.1:{}{HANDOFF_PATH}", record.port);
     let config = WebSocketConfig::default()
         .max_message_size(Some(FRAME_LIMIT))
@@ -620,13 +618,13 @@ fn connect(record: &HostRecord) -> io::Result<WebSocket<TcpStream>> {
     if !host_proof.is_some_and(|sent| same(sent.as_bytes(), expected.as_bytes())) {
         return Err(io::Error::other("the host didn't prove it knows the token"));
     }
-    socket.get_mut().set_read_timeout(Some(POLL))?;
+    socket.get_mut().set_wait(POLL);
     Ok(socket)
 }
 
 /// Serves the connection until it drops or the client stops.
 fn serve_guest(
-    socket: &mut WebSocket<TcpStream>,
+    socket: &mut WebSocket<Pumped>,
     guest: &dyn Guest,
     shared: &GuestShared,
 ) -> io::Result<()> {
@@ -647,7 +645,7 @@ fn serve_guest(
 }
 
 fn serve_connected(
-    socket: &mut WebSocket<TcpStream>,
+    socket: &mut WebSocket<Pumped>,
     outbox: &Receiver<String>,
     guest: &dyn Guest,
     shared: &GuestShared,
