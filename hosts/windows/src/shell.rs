@@ -42,6 +42,7 @@ use notcho_hostkit::keyboard::{KeyAction, Keyboard};
 use notcho_hostkit::look::{NotchColor, NotchLook};
 use notcho_hostkit::mouse::MouseAction;
 use notcho_hostkit::notices::NoticeText;
+use notcho_hostkit::onboarding::{Onboarding, Step};
 use notcho_hostkit::packages::{is_package, not_a_package, not_installed};
 use notcho_hostkit::page_dots::PageDots;
 use notcho_hostkit::paint::Painter;
@@ -336,6 +337,8 @@ pub fn run() {
         menu: None,
         raise: Vec::new(),
         bundled: mode.bundled_plugin(&folder),
+        onboarding: Onboarding::default(),
+        welcome: false,
         mode,
         handoff,
     };
@@ -345,7 +348,10 @@ pub fn run() {
     app.check_full_screen();
     app.check_appearance();
     app.open_packages(opened);
-    app.offer_bundled();
+    // notcho offers Focus once the user is onboarded (`settings`): its prompt follows the onboarding.
+    if !app.mode.onboards() {
+        app.offer_bundled();
+    }
     APP.set(Some(app));
     let versions = notcho_ffi::versions();
     // not localized: stderr, which the smoke test waits on
@@ -375,7 +381,7 @@ fn start_handoff(
         bundle_id: mode.id().to_owned(),
         home: env::var("USERPROFILE").ok().filter(|home| !home.is_empty()),
         package: mode
-            .bundled_plugin(folder)
+            .handoff_package(folder)
             .map(|path| path.to_string_lossy().into_owned()),
         development: mode.is_development_build(),
     };
@@ -519,8 +525,12 @@ struct App {
     raise: Vec<QueuedEvents>,
     /// notcho, or a standalone app (spec §15.8).
     mode: AppMode,
-    /// A standalone app's own package, beside its executable.
-    bundled: Option<PathBuf>,
+    /// The package offered at launch, beside the executable: Focus, or a standalone app's own.
+    bundled: PathBuf,
+    /// When notcho shows the onboarding and offers Focus (spec §15.6).
+    onboarding: Onboarding,
+    /// The onboarding is to show, outside the app.
+    welcome: bool,
     /// Who of the notcho apps running hosts the notch, until the app quits.
     handoff: Option<Arc<Handoff>>,
 }
@@ -594,14 +604,15 @@ impl App {
         }
     }
 
-    /// A standalone app's plugin, offered whenever it isn't installed, even once declined (spec
-    /// §15.8); a package that is missing or can't be read is logged.
+    /// Offers the bundled plugin: Focus once, a standalone app's whenever it isn't installed, even
+    /// once declined (spec §15.6, §15.8); a package that is missing or can't be read is logged.
     fn offer_bundled(&self) {
-        let Some(package) = &self.bundled else {
-            return;
-        };
+        let package = &self.bundled;
         let path = package.to_string_lossy().into_owned();
-        if let Err(e) = self.core.install_bundled(path, true) {
+        if let Err(e) = self
+            .core
+            .install_bundled(path, self.mode.offers_plugin_again())
+        {
             // not localized: stderr
             eprintln!(
                 "notcho: the bundled plugin {} wasn't offered: {e}",
@@ -617,6 +628,13 @@ impl App {
             // not localized: stderr
             return eprintln!("notcho: the settings didn't parse");
         };
+        if self.mode.onboards() {
+            match self.onboarding.reported(settings.onboarded) {
+                Some(Step::Show) => self.welcome = true,
+                Some(Step::Offer) => self.offer_bundled(),
+                None => {}
+            }
+        }
         self.pane.set_settings(&settings);
         for change in self.settings.apply(settings) {
             match change {
@@ -632,6 +650,15 @@ impl App {
             }
         }
         self.show_settings();
+    }
+
+    /// The user pressed the onboarding's OK: the setting goes on, and Focus is offered.
+    fn got_it(&mut self) {
+        let (command, offer) = self.onboarding.got_it();
+        self.run(command);
+        if offer.is_some() {
+            self.offer_bundled();
+        }
     }
 
     /// Replaces the global hotkey; a problem is a warning notice.
@@ -1918,6 +1945,7 @@ unsafe extern "system" fn procedure(
             let call = unsafe { Box::from_raw(lparam as *mut Call) };
             with_app(|app| app.call(*call));
             ask_uninstall();
+            welcome();
             0
         }
         WM_TRAY => {
@@ -2645,6 +2673,21 @@ fn ask_uninstall() {
     if let Some((owner, question, detail)) = ask.flatten() {
         let confirmed = dialogs::confirm(owner, &question, &detail);
         with_app(|app| app.uninstall_answered(confirmed));
+    }
+}
+
+/// Shows the onboarding the settings asked for, if they did, outside the app (spec §15.6).
+fn welcome() {
+    let ask = with_app(|app| {
+        let intro = app.text.say("onboarding-intro");
+        let focus = app.text.say("onboarding-focus");
+        let title = app.text.say("onboarding-title");
+        mem::take(&mut app.welcome)
+            .then(|| (app.dialog_owner(), title, format!("{intro}\n\n{focus}")))
+    });
+    if let Some((owner, title, message)) = ask.flatten() {
+        dialogs::about(owner, &title, &message);
+        with_app(App::got_it);
     }
 }
 

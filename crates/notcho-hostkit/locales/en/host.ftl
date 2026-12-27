@@ -19,6 +19,13 @@ menu-enable-plugin = Enable { $app }…
 
 about-version = Version { $version }
 
+## The onboarding, shown until the user has seen it (spec §15.6).
+
+onboarding-title = Welcome to notcho
+onboarding-intro = notcho puts small plugins at the top of your screen. Hover over the notch, or press the hotkey, to open it.
+onboarding-focus = notcho comes with Focus, a Pomodoro timer, which asks for its permissions before it installs. Turn plugins on or off, or install more, from notcho's icon or Settings.
+onboarding-got-it = Got it
+
 ## Settings.
 
 settings-title = notcho Settings

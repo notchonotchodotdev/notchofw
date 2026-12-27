@@ -134,13 +134,28 @@ fn a_config_that_cant_be_read_is_invalid() {
 }
 
 #[test]
-fn notcho_manages_plugins_and_bundles_none() {
+fn notcho_manages_plugins_and_bundles_focus() {
     let mode = AppMode::Shared;
     assert_eq!(mode.name(), "notcho");
     assert_eq!(mode.id(), "notcho");
     assert!(mode.manages_plugins());
     assert!(!mode.is_development_build());
-    assert_eq!(mode.bundled_plugin(Path::new("app")), None);
+    assert_eq!(
+        mode.bundled_plugin(Path::new("my app")),
+        Path::new("my app")
+            .join("Plugins")
+            .join("focus.notchoplugin")
+    );
+    assert!(mode.onboards(), "the onboarding comes before Focus's offer");
+    assert!(
+        !mode.offers_plugin_again(),
+        "Focus declined isn't offered again"
+    );
+    assert_eq!(
+        mode.handoff_package(Path::new("my app")),
+        None,
+        "notcho hands no plugin over"
+    );
     assert_eq!(mode.settings_title(&HostText::new(&[])), "notcho Settings");
 }
 
@@ -152,14 +167,13 @@ fn a_standalone_app_offers_its_own_plugin_under_its_own_name() {
     assert!(!mode.manages_plugins());
     assert!(!mode.is_development_build());
     assert!(single(true).is_development_build());
-    assert_eq!(
-        mode.bundled_plugin(Path::new("my app")),
-        Some(
-            Path::new("my app")
-                .join("Plugins")
-                .join("com.example.weather-1.2.0.notchoplugin")
-        )
-    );
+    let own = Path::new("my app")
+        .join("Plugins")
+        .join("com.example.weather-1.2.0.notchoplugin");
+    assert_eq!(mode.bundled_plugin(Path::new("my app")), own);
+    assert_eq!(mode.handoff_package(Path::new("my app")), Some(own));
+    assert!(!mode.onboards(), "it offers its plugin at once");
+    assert!(mode.offers_plugin_again(), "even once declined");
     assert_eq!(
         mode.settings_title(&HostText::new(&[])),
         "\u{2068}Weather\u{2069} Settings"

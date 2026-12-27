@@ -46,6 +46,8 @@ pub struct HostSettings {
     pub display: DisplayChoice,
     /// The compact slots' width in points, 24–120: 120 when missing.
     pub compact_width: f64,
+    /// Whether the user has seen the onboarding (spec §15.6): off when missing, so it shows.
+    pub onboarded: bool,
 }
 
 impl Default for HostSettings {
@@ -55,6 +57,7 @@ impl Default for HostSettings {
             hides_in_full_screen: true,
             display: DisplayChoice::BuiltIn,
             compact_width: COMPACT_WIDTH,
+            onboarded: false,
         }
     }
 }
@@ -81,6 +84,7 @@ impl HostSettings {
                 Some(Setting::CompactWidth(width)) => width,
                 _ => defaults.compact_width,
             },
+            onboarded: matches!(checked("onboarded"), Some(Setting::Onboarded(true))),
         })
     }
 }

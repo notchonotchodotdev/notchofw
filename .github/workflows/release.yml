@@ -207,6 +207,7 @@ jobs:
           cp target/release/notcho-windows.exe "$RUNNER_TEMP/app/notcho.exe"
           bun tooling/gates/src/bin.ts static-crt "$RUNNER_TEMP/app/notcho.exe"
           cp LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES "$RUNNER_TEMP/app/"
+          bash hosts/pack-focus.sh "$RUNNER_TEMP/app/Plugins"
 
       - name: Sign in to Azure
         if: env.SIGN == 'true'
@@ -263,6 +264,7 @@ jobs:
           $setup = "$env:RUNNER_TEMP\dist\notcho-$env:VERSION-setup.exe"
           $app = "$env:LOCALAPPDATA\Programs\notcho\notcho.exe"
           $shortcut = "$env:APPDATA\Microsoft\Windows\Start Menu\Programs\notcho.lnk"
+          $focus = "$env:LOCALAPPDATA\Programs\notcho\Plugins\focus.notchoplugin"
           $association = 'HKCU:\Software\Classes\notcho.plugin\shell\open\command'
           $kept = "$env:LOCALAPPDATA\notcho\kept"
           if ($env:SIGN -eq 'true') {
@@ -272,7 +274,7 @@ jobs:
           }
           $p = Start-Process $setup -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
           if ($p.ExitCode) { throw "the installer failed ($($p.ExitCode))" }
-          foreach ($path in $app, $shortcut, $association) {
+          foreach ($path in $app, $shortcut, $association, $focus) {
             if (-not (Test-Path $path)) { throw "$path wasn't installed" }
           }
           if ((Get-ItemProperty $association).'(default)' -ne "`"$app`" `"%1`"") { throw 'the association opens something else' }
@@ -364,7 +366,7 @@ jobs:
       - name: Install and remove the .deb, unpack the AppImage
         run: |
           apt-get install -y "$RUNNER_TEMP"/dist/notcho_*.deb
-          for file in /usr/lib/notcho/notcho /usr/share/applications/notcho.desktop /usr/share/mime/packages/notcho.xml \
+          for file in /usr/lib/notcho/notcho /usr/lib/notcho/Plugins/focus.notchoplugin /usr/share/applications/notcho.desktop /usr/share/mime/packages/notcho.xml \
             /usr/share/icons/hicolor/scalable/apps/notcho.svg /usr/share/doc/notcho/copyright /usr/share/doc/notcho/THIRD_PARTY_NOTICES; do
             [ -e "$file" ] || {
               echo "$file wasn't installed"

@@ -5,7 +5,7 @@
 # The release folder holds `notcho-linux` and the `package` example, both built for this machine.
 # APPIMAGETOOL and APPIMAGE_RUNTIME name appimagetool and the runtime it embeds; UPDATE_INFORMATION,
 # when set, goes into the AppImage, with its .zsync written beside it.
-# Needs dpkg-dev (dpkg-shlibdeps), patchelf, and zsync with UPDATE_INFORMATION.
+# Needs dpkg-dev (dpkg-shlibdeps), patchelf, bun (to pack Focus), and zsync with UPDATE_INFORMATION.
 set -euo pipefail
 
 version=$1
@@ -21,6 +21,8 @@ arch="$(dpkg --print-architecture)"
 machine="$(uname -m)"
 
 install -Dm755 "$release/notcho-linux" "$root/$program"
+# Focus, which the app offers once the user is onboarded (spec §15.6), beside it in Plugins/.
+bash "$repo/hosts/pack-focus.sh" "$root/usr/lib/notcho/Plugins"
 for file in LICENSE-MIT LICENSE-APACHE THIRD_PARTY_NOTICES; do
   install -Dm644 "$repo/$file" "$root/usr/share/doc/notcho/$file"
 done

@@ -63,7 +63,7 @@ targets:
     # The bundled Focus (spec §15.6), packed from examples/focus; a failed pack fails the build.
     preBuildScripts:
       - name: Pack Focus
-        script: bash "$SRCROOT/pack-focus.sh" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Plugins"
+        script: bash "$SRCROOT/../pack-focus.sh" "$TARGET_BUILD_DIR/$UNLOCALIZED_RESOURCES_FOLDER_PATH/Plugins"
         basedOnDependencyAnalysis: false
         outputFiles:
           - $(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/Plugins/focus.notchoplugin

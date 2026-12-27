@@ -115,7 +115,7 @@ pub fn choose_packages(owner: HWND, kind: &str) -> Vec<String> {
     chosen_files(&buffer)
 }
 
-/// About: the app `app`, with its version.
+/// About (the app `app`, with its version), or the onboarding: `message` under `app`, with OK.
 pub fn about(owner: HWND, app: &str, message: &str) {
     let (text, title) = (wide(message), wide(app));
     // SAFETY: the strings outlive the call.

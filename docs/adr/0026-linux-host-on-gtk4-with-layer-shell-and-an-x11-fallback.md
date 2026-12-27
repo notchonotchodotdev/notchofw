@@ -209,3 +209,7 @@ The Pi's retest of these found two more.
 ## Amendment: the app's name and Settings' headings (NOT-523, T-2206c)
 
 AT-SPI names a GTK 4 app by its program name, and one that never sets it, as an app that isn't a `GApplication` doesn't, is "Unnamed", which Orca read out. The app sets its program and application name to `AppMode::name` (notcho, or a standalone app's own name) before GTK starts. Settings' section titles ("General", "Plugins") are labels with the heading role at level 2, so a screen reader can jump between sections.
+
+## Amendment: the onboarding and the bundled Focus (NOT-516, T-2206a)
+
+notcho on Linux onboards and offers Focus as notcho.app does (spec §15.6): while the `onboarded` setting the core reports is off, the first report shows a GTK alert dialog (the host catalog's welcome, Got it, which Escape also chooses); Got it turns the setting on and offers Focus with `install_bundled(again: false)`, as a report with the setting on does at launch. The decisions are `notcho_hostkit::onboarding::Onboarding`'s, shared with Windows. `hosts/linux/package.sh` packs `examples/focus` with `hosts/pack-focus.sh`, the script the Mac build runs, into `usr/lib/notcho/Plugins/focus.notchoplugin`, beside the executable where `AppMode::bundled_plugin` looks; the AppImage has the same tree. A standalone app still offers its own plugin at once and needs no onboarding.

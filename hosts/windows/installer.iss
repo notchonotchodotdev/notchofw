@@ -3,7 +3,8 @@
 ; entry, and .notchoplugin files opening with notcho. Uninstalling removes only those, so the user's
 ; plugins, settings and logs in %LOCALAPPDATA%\notcho stay. The release workflow compiles it:
 ;   ISCC /DAppVersion=<version> /DSource=<folder> /O<out folder> installer.iss
-; where <folder> holds notcho.exe, LICENSE-MIT, LICENSE-APACHE and THIRD_PARTY_NOTICES.
+; where <folder> holds notcho.exe, LICENSE-MIT, LICENSE-APACHE, THIRD_PARTY_NOTICES and
+; Plugins\focus.notchoplugin (hosts/pack-focus.sh), the Focus notcho offers once the user is onboarded.
 ;
 ; An update is this installer of the newer version, run over the installed one: the same AppId
 ; replaces it in place, closing a running notcho first. The updater (1.1) runs it with
@@ -49,6 +50,7 @@ Source: "{#Source}\notcho.exe"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Source}\LICENSE-MIT"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Source}\LICENSE-APACHE"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Source}\THIRD_PARTY_NOTICES"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Source}\Plugins\focus.notchoplugin"; DestDir: "{app}\Plugins"; Flags: ignoreversion
 
 [Icons]
 Name: "{autoprograms}\notcho"; Filename: "{app}\notcho.exe"

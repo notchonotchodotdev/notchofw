@@ -22,6 +22,7 @@ pub mod layout;
 pub mod look;
 pub mod mouse;
 pub mod notices;
+pub mod onboarding;
 pub mod packages;
 pub mod page_dots;
 pub mod paint;

@@ -31,6 +31,7 @@ fn the_core_s_settings_give_the_hotkey_and_hiding_in_full_screen() {
     );
     assert_eq!(s.hotkey, Some(hotkey("N", true, true, false, false)));
     assert!(!s.hides_in_full_screen);
+    assert!(settings(r#"{"onboarded":true}"#).onboarded);
     let s = settings(r#"{"hotkey":{"key":"F13","modifiers":["shift","command"]}}"#);
     assert_eq!(s.hotkey, Some(hotkey("F13", false, false, true, true)));
 }
@@ -40,6 +41,7 @@ fn a_missing_setting_takes_its_default() {
     let s = settings("{}");
     assert_eq!(s.hotkey, None, "no hotkey to register");
     assert!(s.hides_in_full_screen, "on by default (ADR 0003)");
+    assert!(!s.onboarded, "the onboarding shows");
     assert_eq!(HostSettings::default(), s);
 }
 
@@ -61,9 +63,12 @@ fn a_malformed_setting_reads_as_missing() {
         r#"{"key":"N","modifiers":["control","hyper"]}"#,
         r#"{"key":"N","modifiers":[1]}"#,
     ] {
-        let s = settings(&format!(r#"{{"hotkey":{hotkey},"hideInFullScreen":"no"}}"#));
+        let s = settings(&format!(
+            r#"{{"hotkey":{hotkey},"hideInFullScreen":"no","onboarded":"yes"}}"#
+        ));
         assert_eq!(s.hotkey, None, "{hotkey}");
         assert!(s.hides_in_full_screen, "not a boolean");
+        assert!(!s.onboarded, "not a boolean");
     }
 }
 

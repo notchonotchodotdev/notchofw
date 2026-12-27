@@ -53,6 +53,7 @@ use notcho_hostkit::images::{ImageStore, premultiplied_bgra};
 use notcho_hostkit::keyboard::{KeyAction, Keyboard};
 use notcho_hostkit::mouse::MouseAction;
 use notcho_hostkit::notices::NoticeText;
+use notcho_hostkit::onboarding::{Onboarding, Step};
 use notcho_hostkit::packages::{is_package, not_a_package, not_installed};
 use notcho_hostkit::page_dots::PageDots;
 use notcho_hostkit::panels::Panels;
@@ -236,6 +237,7 @@ pub fn run() {
         tray: None,
         settings_window: None,
         bundled: mode.bundled_plugin(&folder),
+        onboarding: Onboarding::default(),
         icon: folder.join("icon.png"),
         mode,
         handoff,
@@ -267,7 +269,11 @@ pub fn run() {
         });
         // The packages the file manager opened the app with: the core is ready.
         app.open_packages(files);
-        app.offer_bundled();
+        // notcho offers Focus once the user is onboarded (`settings`): its prompt follows the
+        // onboarding.
+        if !app.mode.onboards() {
+            app.offer_bundled();
+        }
     });
     let versions = notcho_ffi::versions();
     // not localized: stderr, which the smoke test waits on
@@ -293,7 +299,7 @@ fn start_handoff(
         bundle_id: mode.id().to_owned(),
         home: variable("HOME").filter(|home| !home.is_empty()),
         package: mode
-            .bundled_plugin(folder)
+            .handoff_package(folder)
             .map(|path| path.to_string_lossy().into_owned()),
         development: mode.is_development_build(),
     };
@@ -794,8 +800,10 @@ struct App {
     settings_window: Option<SettingsWindow>,
     /// notcho, or a standalone app (spec §15.8).
     mode: AppMode,
-    /// A standalone app's own package, beside its executable.
-    bundled: Option<PathBuf>,
+    /// The package offered at launch, beside the executable: Focus, or a standalone app's own.
+    bundled: PathBuf,
+    /// When notcho shows the onboarding and offers Focus (spec §15.6).
+    onboarding: Onboarding,
     /// A standalone app's picture, beside its executable.
     icon: PathBuf,
     /// Who of the notcho apps running hosts the notch, until the app quits.
@@ -1123,6 +1131,13 @@ impl App {
         let Some(settings) = HostSettings::from_json(json) else {
             return eprintln!("notcho: the settings didn't parse");
         };
+        if self.mode.onboards() {
+            match self.onboarding.reported(settings.onboarded) {
+                Some(Step::Show) => self.welcome(),
+                Some(Step::Offer) => self.offer_bundled(),
+                None => {}
+            }
+        }
         self.pane.set_settings(&settings);
         let name = settings.hotkey.as_ref().map(notcho_linux::hotkeys::name);
         self.pane.set_hotkey_name(name);
@@ -1138,6 +1153,34 @@ impl App {
             }
         }
         self.shell_changed();
+    }
+
+    /// The onboarding (spec §15.6); Got it, or Escape, turns the setting on and offers Focus.
+    fn welcome(&self) {
+        let dialog = gtk::AlertDialog::builder()
+            .message(self.text.say("onboarding-title"))
+            .detail(format!(
+                "{}\n\n{}",
+                self.text.say("onboarding-intro"),
+                self.text.say("onboarding-focus")
+            ))
+            .buttons([self.text.say("onboarding-got-it")])
+            .cancel_button(0)
+            .default_button(0)
+            .build();
+        dialog.choose(None::<&gtk::Window>, None::<&gio::Cancellable>, |chose| {
+            if chose.is_ok() {
+                with_app(App::got_it);
+            }
+        });
+    }
+
+    fn got_it(&mut self) {
+        let (command, offer) = self.onboarding.got_it();
+        self.run(command);
+        if offer.is_some() {
+            self.offer_bundled();
+        }
     }
 
     /// Replaces the hotkey; the old one goes first, so a conflict leaves none registered.
@@ -1259,14 +1302,15 @@ impl App {
         self.draw_all();
     }
 
-    /// A standalone app's plugin, offered whenever it isn't installed, even once declined (spec
-    /// §15.8); a package that is missing or can't be read is logged.
+    /// Offers the bundled plugin: Focus once, a standalone app's whenever it isn't installed, even
+    /// once declined (spec §15.6, §15.8); a package that is missing or can't be read is logged.
     fn offer_bundled(&self) {
-        let Some(package) = &self.bundled else {
-            return;
-        };
+        let package = &self.bundled;
         let path = package.to_string_lossy().into_owned();
-        if let Err(e) = self.core.install_bundled(path, true) {
+        if let Err(e) = self
+            .core
+            .install_bundled(path, self.mode.offers_plugin_again())
+        {
             // not localized: stderr
             eprintln!(
                 "notcho: the bundled plugin {} wasn't offered: {e}",

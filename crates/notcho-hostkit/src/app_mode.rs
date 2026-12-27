@@ -18,6 +18,8 @@ pub const CONFIG_NAME: &str = "notcho-app.json";
 const NOTCHO: &str = "notcho"; // not localized: the brand
 const PLUGINS: &str = "Plugins/"; // not localized: a folder name
 const PACKAGE: &str = ".notchoplugin"; // not localized: a file extension
+/// The package notcho bundles, Focus, in `Plugins/` beside its executable.
+const FOCUS: &str = "focus.notchoplugin"; // not localized: a file name
 
 /// The app's config is there but isn't one: the app can't start.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -133,13 +135,32 @@ impl AppMode {
         )
     }
 
-    /// The package a standalone app bundles, beside its executable in `dir`; it offers it whenever
-    /// it isn't installed, even once declined (`install_bundled`'s `again`). notcho bundles none.
-    pub fn bundled_plugin(&self, dir: &Path) -> Option<PathBuf> {
-        match self {
-            Self::Shared => None,
-            Self::Single { plugin, .. } => Some(dir.join(PLUGINS).join(&plugin[PLUGINS.len()..])),
-        }
+    /// Shows the onboarding before offering its bundled plugin (`onboarding::Onboarding`): notcho
+    /// does, a standalone app offers its own at once.
+    pub fn onboards(&self) -> bool {
+        self.manages_plugins()
+    }
+
+    /// Offers its bundled plugin whenever it isn't installed, even once declined (`install_bundled`'s
+    /// `again`): a standalone app has nothing else to show. notcho offers Focus once.
+    pub fn offers_plugin_again(&self) -> bool {
+        !self.manages_plugins()
+    }
+
+    /// The package the app offers at launch, beside its executable in `dir`: notcho's Focus, or a
+    /// standalone app's own plugin.
+    pub fn bundled_plugin(&self, dir: &Path) -> PathBuf {
+        let file = match self {
+            Self::Shared => FOCUS,
+            Self::Single { plugin, .. } => &plugin[PLUGINS.len()..],
+        };
+        dir.join(PLUGINS).join(file)
+    }
+
+    /// The plugin the app hands to the host in the hosting handoff (spec §15.8): a standalone
+    /// app's own; notcho hands none over.
+    pub fn handoff_package(&self, dir: &Path) -> Option<PathBuf> {
+        (!self.manages_plugins()).then(|| self.bundled_plugin(dir))
     }
 
     /// Settings' title: `<name> Settings`.
