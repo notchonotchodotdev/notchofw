@@ -501,7 +501,8 @@ fn css(display: &gdk::Display) {
     }
     let css = gtk::CssProvider::new();
     css.load_from_string(&format!(
-        "window {{ background: transparent; }}\n{}",
+        // Only the islands: Settings and the dialogs keep the theme's background.
+        "window.notcho-island {{ background: transparent; }}\n{}",
         render::CSS
     ));
     gtk::style_context_add_provider_for_display(
@@ -583,6 +584,7 @@ fn island(gdk: &gdk::Monitor, monitor: &Monitor, x11: Option<Rc<X11>>, hides: bo
     let geometry = gdk.geometry();
     let window = gtk::Window::new();
     window.set_title(Some("notcho"));
+    window.add_css_class("notcho-island");
     window.set_decorated(false);
     window.set_default_size(geometry.width(), geometry.height().min(STRIP_HEIGHT as i32));
     if gtk4_layer_shell::is_supported() {

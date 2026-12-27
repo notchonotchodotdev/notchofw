@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use glib::prelude::*;
 use gtk::{gio, glib};
-use notcho_linux::relaunch::{INTERFACE, OBJECT_PATH, bus_name, owns};
+use notcho_linux::relaunch::{INTERFACE, OBJECT_PATH, bus_name, handed, owns};
 
 const NODE: &str = r#"<node><interface name="dev.notchonotcho.Instance">
   <method name="Open"><arg name="files" type="aay" direction="in"/></method>
@@ -88,12 +88,10 @@ fn serve(
         .method_call(move |_, _, _, _, _, args, invocation| {
             let files: Vec<Vec<u8>> = args.child_value(0).get().unwrap_or_default();
             invocation.return_value(None);
-            opened(
-                files
-                    .into_iter()
-                    .map(|file| PathBuf::from(OsString::from_vec(file)))
-                    .collect(),
-            );
+            let files = files
+                .into_iter()
+                .map(|f| PathBuf::from(OsString::from_vec(f)));
+            opened(handed(files.collect()));
         })
         .build()
         // not localized: stderr

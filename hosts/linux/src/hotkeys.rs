@@ -122,6 +122,17 @@ pub fn recorded(name: &str) -> Recorded {
     }
 }
 
+/// The name to record for a press named `pressed`, given the symbols its hardware code has
+/// (`mapped`, `(level, GDK name)` in each group): the first unshifted one (level 0) that the
+/// hotkey can name (`keysym`), so Ctrl+Shift+1 records `1`, not `exclam`, and a Cyrillic layout's
+/// key its Latin letter; else `pressed`, such as Escape or a modifier.
+pub fn unshifted<'a>(pressed: &'a str, mapped: &'a [(i32, String)]) -> &'a str {
+    mapped
+        .iter()
+        .find(|(level, name)| *level == 0 && keysym(name).is_some())
+        .map_or(pressed, |(_, name)| name.as_str())
+}
+
 /// What registers the hotkey.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HotkeyRoute {

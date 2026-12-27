@@ -6,7 +6,7 @@ use notcho_hostkit::geometry::PixelRect;
 use notcho_hostkit::settings::Hotkey;
 use notcho_linux::hotkeys::{
     HotkeyConflict, HotkeyRoute, Recorded, hotkey_display, hotkey_route, keycode, keysym, name,
-    portal_trigger, recorded, x11_grabs,
+    portal_trigger, recorded, unshifted, x11_grabs,
 };
 use notcho_protocol::event::Modifiers;
 use notcho_protocol::geometry::DisplayId;
@@ -182,4 +182,33 @@ fn a_recorded_key_is_a_modifier_escape_or_the_key() {
     for key in ["a", "N", "7", "F13", "Tab", "exclam"] {
         assert_eq!(recorded(key), Recorded::Key(key.to_owned()), "{key}");
     }
+}
+
+/// The recorder names a key by its hardware code's unshifted (level 0) symbol on a Latin group,
+/// as the hotkey matches it, not by the symbol Shift or the layout made of it.
+#[test]
+fn a_recorded_key_is_named_unshifted_on_a_latin_group() {
+    let mapped = |entries: &[(i32, &str)]| -> Vec<(i32, String)> {
+        entries.iter().map(|(l, n)| (*l, (*n).to_owned())).collect()
+    };
+    let one = mapped(&[(0, "1"), (1, "exclam")]);
+    assert_eq!(unshifted("exclam", &one), "1", "Ctrl+Shift+1");
+    let a = mapped(&[(0, "a"), (1, "A")]);
+    assert_eq!(unshifted("A", &a), "a", "Shift+A");
+    let cyrillic = mapped(&[(0, "Cyrillic_ef"), (1, "Cyrillic_EF"), (1, "A"), (0, "a")]);
+    assert_eq!(unshifted("Cyrillic_ef", &cyrillic), "a", "a Russian layout");
+    assert_eq!(unshifted("F13", &mapped(&[(0, "F13")])), "F13");
+    let escape = mapped(&[(0, "Escape")]);
+    assert_eq!(
+        unshifted("Escape", &escape),
+        "Escape",
+        "no Latin name: as pressed"
+    );
+    let only_shifted = mapped(&[(0, "Cyrillic_ef"), (1, "A")]);
+    assert_eq!(
+        unshifted("Cyrillic_ef", &only_shifted),
+        "Cyrillic_ef",
+        "level 0 only"
+    );
+    assert_eq!(unshifted("Tab", &[]), "Tab", "a code GDK can't map");
 }

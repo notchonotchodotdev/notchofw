@@ -5,6 +5,8 @@
 
 use std::path::{Path, PathBuf};
 
+use notcho_hostkit::packages::is_package;
+
 /// The interface the app serves for its later launches.
 pub const INTERFACE: &str = "dev.notchonotcho.Instance";
 /// The object serving it.
@@ -38,6 +40,15 @@ pub fn owns(reply: u32) -> bool {
 /// them to has its own.
 pub fn absolute(files: impl IntoIterator<Item = PathBuf>, cwd: &Path) -> Vec<PathBuf> {
     files.into_iter().map(|file| cwd.join(file)).collect()
+}
+
+/// The files a later launch handed over `Open`, which any client of the session bus may call:
+/// only the absolute paths of packages, as a launch hands them.
+pub fn handed(files: Vec<PathBuf>) -> Vec<PathBuf> {
+    files
+        .into_iter()
+        .filter(|file| file.is_absolute() && is_package(file))
+        .collect()
 }
 
 /// What the running app does for a later launch.

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use notcho_linux::relaunch::{Relaunch, absolute, bus_name, owns, relaunched};
+use notcho_linux::relaunch::{Relaunch, absolute, bus_name, handed, owns, relaunched};
 
 #[test]
 fn notcho_owns_its_own_name() {
@@ -70,4 +70,19 @@ fn a_standalone_app_opens_settings_whatever_it_is_given() {
     let files = vec![PathBuf::from("/tmp/a.notchoplugin")];
     assert_eq!(relaunched(files, false), Relaunch::Settings);
     assert_eq!(relaunched(Vec::new(), false), Relaunch::Settings);
+}
+
+/// `Open` is any session bus client's to call: only absolute package paths are taken.
+#[test]
+fn only_absolute_package_paths_are_taken_from_open() {
+    let files = [
+        "/home/a/Focus.notchoplugin",
+        "/home/a/Timer.NotchoPlugin",
+        "relative.notchoplugin",
+        "/home/a/notes.txt",
+        "/home/a/notchoplugin",
+        "",
+    ]
+    .map(PathBuf::from);
+    assert_eq!(handed(files.to_vec()), files[..2].to_vec());
 }

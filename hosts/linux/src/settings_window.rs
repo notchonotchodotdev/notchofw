@@ -12,6 +12,7 @@ use gtk::gio;
 use gtk::prelude::*;
 use notcho_hostkit::host_text::HostText;
 use notcho_hostkit::plugin_settings::{PaneAction, Row, RowKind};
+use notcho_linux::hotkeys::unshifted;
 use notcho_protocol::event::Modifiers;
 
 /// What the window asks of the app.
@@ -65,17 +66,25 @@ impl SettingsWindow {
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let (sent, held) = (run.clone(), recording.clone());
-        keys.connect_key_pressed(move |_, key, _, state| {
-            let Some(name) = key.name().filter(|_| held.get()) else {
+        keys.connect_key_pressed(move |_, key, code, state| {
+            let Some(pressed) = key.name().filter(|_| held.get()) else {
                 return gtk::glib::Propagation::Proceed;
             };
+            // The hardware key's symbols in every group and level, for its unshifted Latin name.
+            let mapped: Vec<(i32, String)> = (gtk::gdk::Display::default())
+                .and_then(|display| display.map_keycode(code))
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|(at, symbol)| Some((at.level(), symbol.name()?.to_string())))
+                .collect();
+            let name = unshifted(&pressed, &mapped);
             let modifiers = Modifiers {
                 control: state.contains(gtk::gdk::ModifierType::CONTROL_MASK),
                 option: state.contains(gtk::gdk::ModifierType::ALT_MASK),
                 shift: state.contains(gtk::gdk::ModifierType::SHIFT_MASK),
                 command: state.contains(gtk::gdk::ModifierType::SUPER_MASK),
             };
-            sent(Ask::Key(name.to_string(), modifiers));
+            sent(Ask::Key(name.to_owned(), modifiers));
             gtk::glib::Propagation::Stop
         });
         window.add_controller(keys);
