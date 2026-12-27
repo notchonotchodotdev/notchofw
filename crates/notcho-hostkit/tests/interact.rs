@@ -1295,6 +1295,54 @@ fn no_drag_selects_without_a_press_in_the_focused_field() {
     );
 }
 
+#[test]
+fn a_double_click_in_the_focused_field_selects_the_word_under_it() {
+    let mut s = Slot::new(&FIELDS.replace(r#""value":"Ad""#, r#""value":"Ad hoc""#));
+    let origin = text_origin(&s, &[key("a")]);
+    let on_d = Point::new(origin.x + 15.0, origin.y);
+    assert!(
+        !s.controls
+            .select_word(&s.tree, &s.arranged, on_d, &Fake, false),
+        "no focus"
+    );
+    s.click(&[key("a")]);
+    assert!(
+        !s.controls
+            .select_word(&s.tree, &s.arranged, s.point(&[key("go")]), &Fake, false),
+        "outside the field"
+    );
+    s.controls.down(&s.tree, &s.arranged, on_d, false);
+    assert!(
+        s.controls
+            .select_word(&s.tree, &s.arranged, on_d, &Fake, false),
+        "the right half of the d is on the d"
+    );
+    assert_eq!(s.controls.copied(), Some("Ad ".into()));
+    let on_o = Point::new(origin.x + 36.0, origin.y);
+    s.controls.drag(&s.tree, &s.arranged, on_o, &Fake, false);
+    assert_eq!(
+        s.controls.copied(),
+        Some("Ad hoc".into()),
+        "a drag goes a word at a time"
+    );
+}
+
+#[test]
+fn a_double_click_measures_from_the_right_in_a_right_to_left_layout() {
+    let mut s = Slot::new(&FIELDS.replace(r#""value":"Ad""#, r#""value":"Ad hoc""#));
+    s.click(&[key("a")]);
+    let content = located(&s.tree, &s.arranged, &[key("a")])
+        .unwrap()
+        .1
+        .content;
+    let on_h = Point::new(content.max_x() - 6.0 - 28.0, content.y + 10.0);
+    assert!(
+        s.controls
+            .select_word(&s.tree, &s.arranged, on_h, &Fake, true)
+    );
+    assert_eq!(s.controls.copied(), Some("hoc".into()));
+}
+
 const LONG: &str = r#"{"type":"TextField","key":"a","props":{"value":"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz"},"handlers":{"onChange":"c"}}"#;
 
 /// The long field focused (its caret at its end), its text box, and its text's width.
@@ -1469,28 +1517,166 @@ fn the_marquee_goes_on_the_fields_text_alone() {
 
 #[test]
 fn the_caret_shows_then_hides_each_half_period_from_its_last_move() {
-    assert_eq!(caret_blink(0.0, Some(0.5)), (true, Some(0.5)));
-    assert_eq!(caret_blink(0.2, Some(0.5)), (true, Some(0.3)));
-    assert_eq!(caret_blink(0.75, Some(0.5)), (false, Some(0.25)));
+    assert_eq!(caret_blink(0.0, Some(0.5), None), (true, Some(0.5)));
+    assert_eq!(caret_blink(0.2, Some(0.5), None), (true, Some(0.3)));
+    assert_eq!(caret_blink(0.75, Some(0.5), None), (false, Some(0.25)));
     assert_eq!(
-        caret_blink(0.5, Some(0.5)),
+        caret_blink(0.5, Some(0.5), None),
         (false, Some(0.5)),
         "off at half"
     );
-    assert_eq!(caret_blink(1.0, Some(0.5)), (true, Some(0.5)));
+    assert_eq!(caret_blink(1.0, Some(0.5), None), (true, Some(0.5)));
+}
+
+#[test]
+fn the_caret_stops_blinking_shown_after_the_systems_timeout() {
+    assert_eq!(caret_blink(5.0, Some(0.5), Some(5.0)), (true, None));
+    assert_eq!(
+        caret_blink(5.75, Some(0.5), Some(5.0)),
+        (true, None),
+        "shown, though off in the cycle"
+    );
+    let (on, next) = caret_blink(4.6, Some(0.5), Some(4.9));
+    assert!(!on, "off in the cycle");
+    assert!(
+        (next.unwrap() - 0.3).abs() < 1e-9,
+        "the timeout comes first"
+    );
+    let (on, next) = caret_blink(4.2, Some(0.5), Some(5.0));
+    assert!(on);
+    assert!((next.unwrap() - 0.3).abs() < 1e-9, "the blink comes first");
+    assert_eq!(caret_blink(0.0, Some(0.5), Some(0.0)), (true, None), "none");
 }
 
 #[test]
 fn the_caret_holds_still_when_the_system_doesnt_blink_it() {
     assert_eq!(
-        caret_blink(0.75, None),
+        caret_blink(0.75, None, Some(5.0)),
         (true, None),
         "blink off or Reduce Motion"
     );
-    assert_eq!(caret_blink(0.75, Some(0.0)), (true, None));
+    assert_eq!(caret_blink(0.75, Some(0.0), None), (true, None));
     assert_eq!(
-        caret_blink(-1.0, Some(0.5)),
+        caret_blink(-1.0, Some(0.5), Some(5.0)),
         (true, Some(0.5)),
         "a clock behind"
     );
+}
+
+/// The long field pressed at its text's start, `right_to_left` or not, and dragged to `x`.
+fn dragged_to(x: impl Fn(Rect) -> f64, right_to_left: bool) -> (Slot, Rect) {
+    let (mut s, text, _) = long(right_to_left);
+    s.controls.edit(Edit::Home { select: false });
+    s.controls.caret(&s.tree, &s.arranged, &Fake, right_to_left);
+    let start = if right_to_left {
+        text.max_x() - 1.0
+    } else {
+        text.x + 1.0
+    };
+    let start = Point::new(start, text.y + 5.0);
+    s.controls.down(&s.tree, &s.arranged, start, right_to_left);
+    s.controls
+        .place(&s.tree, &s.arranged, start, &Fake, right_to_left, false);
+    let to = Point::new(x(text), text.y + 5.0);
+    assert!(
+        s.controls
+            .drag(&s.tree, &s.arranged, to, &Fake, right_to_left)
+    );
+    (s, text)
+}
+
+fn selected(s: &Slot) -> usize {
+    s.controls.copied().map_or(0, |c| c.len())
+}
+
+#[test]
+fn a_drag_held_past_the_fields_end_selects_on_a_cluster_at_a_time() {
+    let (mut s, _) = dragged_to(|text| text.max_x() + 20.0, false);
+    let before = selected(&s);
+    assert!(s.controls.auto_scroll(&s.tree, &s.arranged, false));
+    assert_eq!(selected(&s), before + 1);
+    while s.controls.auto_scroll(&s.tree, &s.arranged, false) {}
+    assert_eq!(selected(&s), 52, "it stops at the end");
+}
+
+#[test]
+fn a_drag_held_past_the_fields_start_selects_back_to_it() {
+    let (mut s, text) = dragged_to(|text| text.max_x() + 20.0, false);
+    while s.controls.auto_scroll(&s.tree, &s.arranged, false) {}
+    s.controls.caret(&s.tree, &s.arranged, &Fake, false);
+    let back = Point::new(text.x - 20.0, text.y + 5.0);
+    s.controls.drag(&s.tree, &s.arranged, back, &Fake, false);
+    let before = selected(&s);
+    assert!(before > 0, "the text before the field's start");
+    assert!(s.controls.auto_scroll(&s.tree, &s.arranged, false));
+    assert_eq!(selected(&s), before - 1, "toward the start");
+}
+
+#[test]
+fn right_to_left_the_fields_left_edge_is_its_end() {
+    let (mut s, _) = dragged_to(|text| text.x - 20.0, true);
+    let before = selected(&s);
+    assert!(s.controls.auto_scroll(&s.tree, &s.arranged, true));
+    assert_eq!(selected(&s), before + 1);
+    let (mut s, _) = dragged_to(|text| text.max_x() + 20.0, true);
+    assert!(
+        !s.controls.auto_scroll(&s.tree, &s.arranged, true),
+        "past its start, already there"
+    );
+}
+
+#[test]
+fn no_auto_scroll_inside_the_field_without_a_drag_or_once_released() {
+    let (mut s, text) = dragged_to(|text| text.x + 30.0, false);
+    assert!(
+        !s.controls.auto_scroll(&s.tree, &s.arranged, false),
+        "inside"
+    );
+    let at = Point::new(text.max_x(), text.y + 5.0);
+    s.controls.drag(&s.tree, &s.arranged, at, &Fake, false);
+    assert!(
+        !s.controls.auto_scroll(&s.tree, &s.arranged, false),
+        "on its right edge"
+    );
+    s.controls.edit(Edit::End { select: true });
+    s.controls.caret(&s.tree, &s.arranged, &Fake, false);
+    let at = Point::new(text.x, text.y + 5.0);
+    s.controls.drag(&s.tree, &s.arranged, at, &Fake, false);
+    assert!(
+        s.controls.copied().is_some(),
+        "scrolled: text before the edge"
+    );
+    assert!(
+        !s.controls.auto_scroll(&s.tree, &s.arranged, false),
+        "on its left edge"
+    );
+    let past = Point::new(text.max_x() + 20.0, text.y + 5.0);
+    s.controls.drag(&s.tree, &s.arranged, past, &Fake, false);
+    s.controls.up(&s.tree, &s.arranged, past);
+    assert!(
+        !s.controls.auto_scroll(&s.tree, &s.arranged, false),
+        "released"
+    );
+    let start = Point::new(text.x + 1.0, text.y + 5.0);
+    s.controls.down(&s.tree, &s.arranged, start, false);
+    assert!(
+        !s.controls.auto_scroll(&s.tree, &s.arranged, false),
+        "pressed again, not dragged"
+    );
+    let (mut s, _) = dragged_to(|text| text.max_x() + 20.0, false);
+    s.controls.blur();
+    assert!(
+        !s.controls.auto_scroll(&s.tree, &s.arranged, false),
+        "the focus moved on"
+    );
+}
+
+#[test]
+fn no_auto_scroll_once_the_field_is_gone_from_the_tree() {
+    let mut s = Slot::new(FIELDS);
+    let origin = pressed_in_field(&mut s);
+    let past = Point::new(origin.x + 999.0, origin.y);
+    s.controls.drag(&s.tree, &s.arranged, past, &Fake, false);
+    let other = Slot::new(LONG);
+    assert!(!s.controls.auto_scroll(&other.tree, &other.arranged, false));
 }

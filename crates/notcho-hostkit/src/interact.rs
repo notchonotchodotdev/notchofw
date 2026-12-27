@@ -196,18 +196,36 @@ impl Caret {
 }
 
 /// Whether the caret shows `age` seconds after it last moved, blinking on and off for `half`
-/// seconds each (the system's blink time), and the seconds until that changes; steady with no
-/// blink (`None`: the system's is off, or Reduce Motion is on).
-pub fn caret_blink(age: f64, half: Option<f64>) -> (bool, Option<f64>) {
+/// seconds each (the system's blink time) until `timeout` seconds (the system's caret timeout;
+/// `None`: never), then shown; and the seconds until that changes. Steady with no blink (`None`:
+/// the system's is off, or Reduce Motion is on).
+pub fn caret_blink(age: f64, half: Option<f64>, timeout: Option<f64>) -> (bool, Option<f64>) {
+    let age = age.max(0.0);
     let Some(half) = half.filter(|h| *h > 0.0) else {
         return (true, None);
     };
-    let phase = age.max(0.0) % (2.0 * half);
-    if phase < half {
-        (true, Some(half - phase))
-    } else {
-        (false, Some(2.0 * half - phase))
+    let left = timeout.map_or(f64::INFINITY, |t| t - age);
+    if left <= 0.0 {
+        return (true, None);
     }
+    let phase = age % (2.0 * half);
+    if phase < half {
+        (true, Some((half - phase).min(left)))
+    } else {
+        (false, Some((2.0 * half - phase).min(left)))
+    }
+}
+
+/// How often a drag held past a text field's edge selects one more cluster, in seconds.
+pub const AUTO_SCROLL: f64 = 0.05;
+
+/// What a press in a text field does: put the caret, select to it (Shift, or a drag), or select
+/// the word (a double-click).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Click {
+    Place,
+    Extend,
+    Word,
 }
 
 /// A held value, by the kind of control; a text field's edits too.
@@ -228,6 +246,8 @@ pub struct Controls {
     hovered: Option<Path>,
     pressed: Option<Path>,
     focused: Option<Path>,
+    /// Where the pointer last dragged the pressed text field's selection to.
+    dragged: Option<Point>,
 }
 
 impl Controls {
@@ -380,6 +400,7 @@ impl Controls {
         right_to_left: bool,
     ) -> Vec<InputAction> {
         let hit = enabled_at(tree, arranged, at);
+        self.dragged = None;
         self.hovered.clone_from(&hit);
         self.pressed.clone_from(&hit);
         let mut actions = Vec::new();
@@ -402,6 +423,7 @@ impl Controls {
     /// The left button went up at `at`: the press lands if it is still on the control it began
     /// on; a slider's drag ends wherever it is.
     pub fn up(&mut self, tree: &RenderNode, arranged: &Arranged, at: Point) -> Vec<InputAction> {
+        self.dragged = None;
         let Some(path) = self.pressed.take() else {
             return Vec::new();
         };
@@ -494,11 +516,37 @@ impl Controls {
         right_to_left: bool,
         select: bool,
     ) -> bool {
+        let click = if select { Click::Extend } else { Click::Place };
+        self.click(tree, arranged, at, measure, right_to_left, click)
+    }
+
+    /// A double-click at `at` in the focused text field selects the word there
+    /// (`Edit::SelectWord`), given how `measure` measures its text; whether it was in that field.
+    pub fn select_word(
+        &mut self,
+        tree: &RenderNode,
+        arranged: &Arranged,
+        at: Point,
+        measure: &dyn Measure,
+        right_to_left: bool,
+    ) -> bool {
+        self.click(tree, arranged, at, measure, right_to_left, Click::Word)
+    }
+
+    fn click(
+        &mut self,
+        tree: &RenderNode,
+        arranged: &Arranged,
+        at: Point,
+        measure: &dyn Measure,
+        right_to_left: bool,
+        click: Click,
+    ) -> bool {
         let Some(path) = self.focused.clone() else {
             return false;
         };
         let inside = located(tree, arranged, &path).is_some_and(|(_, a)| contains(a.frame, at));
-        inside && self.put(tree, arranged, &path, at, measure, right_to_left, select)
+        inside && self.put(tree, arranged, &path, at, measure, right_to_left, click)
     }
 
     /// The pointer, pressed in the focused text field, moved to `at`: it selects from where the
@@ -513,10 +561,56 @@ impl Controls {
     ) -> bool {
         match self.pressed.clone() {
             Some(path) if self.focused.as_ref() == Some(&path) => {
-                self.put(tree, arranged, &path, at, measure, right_to_left, true)
+                self.dragged = Some(at);
+                self.put(
+                    tree,
+                    arranged,
+                    &path,
+                    at,
+                    measure,
+                    right_to_left,
+                    Click::Extend,
+                )
             }
             _ => false,
         }
+    }
+
+    /// Every `AUTO_SCROLL` seconds while a drag in the focused text field is held past its text
+    /// box's edge: the selection takes one more cluster that way, and the text moves to show it.
+    /// Whether it did; not at the text's end, nor inside the box.
+    pub fn auto_scroll(
+        &mut self,
+        tree: &RenderNode,
+        arranged: &Arranged,
+        right_to_left: bool,
+    ) -> bool {
+        let (Some(path), Some(at)) = (self.pressed.as_ref(), self.dragged) else {
+            return false;
+        };
+        if self.focused.as_ref() != Some(path) {
+            return false;
+        }
+        let (Some((_, a)), Some(Held::Field(_, field))) =
+            (located(tree, arranged, path), self.held.get_mut(path))
+        else {
+            return false;
+        };
+        let text = field_text(a.content, 0.0);
+        let toward_end = if at.x > text.max_x() {
+            !right_to_left
+        } else if at.x < text.x {
+            right_to_left
+        } else {
+            return false;
+        };
+        let caret = field.caret();
+        field.apply(if toward_end {
+            Edit::Right { select: true }
+        } else {
+            Edit::Left { select: true }
+        });
+        field.caret() != caret
     }
 
     /// The caret of the text field at `path` goes to `at`, selecting with `select`, and a
@@ -530,7 +624,7 @@ impl Controls {
         at: Point,
         measure: &dyn Measure,
         right_to_left: bool,
-        select: bool,
+        click: Click,
     ) -> bool {
         let (Some((_, a)), Some(Held::Field(input, field))) =
             (located(tree, arranged, path), self.held.get_mut(path))
@@ -544,8 +638,16 @@ impl Controls {
         } else {
             at.x - text.x
         };
-        let index = field.index_at(along + field.scrolled(), &width);
-        field.apply(Edit::Place { index, select });
+        let x = along + field.scrolled();
+        field.apply(match click {
+            Click::Word => Edit::SelectWord {
+                index: field.cluster_at(x, &width),
+            },
+            click => Edit::Place {
+                index: field.index_at(x, &width),
+                select: click == Click::Extend,
+            },
+        });
         input.uncompose(field.text().to_owned());
         true
     }

@@ -562,3 +562,89 @@ mod scrolling {
         assert_eq!(edit.scroll(8.0, 8.0, 100.0), 0.0);
     }
 }
+
+mod double_clicks {
+    use super::*;
+
+    fn word(text: &str, index: usize) -> TextEdit {
+        let mut edit = TextEdit::new(text.to_owned());
+        assert!(!edit.apply(Edit::SelectWord { index }), "the text holds");
+        edit
+    }
+
+    #[test]
+    fn a_double_click_selects_the_word_and_the_spaces_after_it() {
+        assert_eq!(state(&word("hello world", 2)), ("hello world", 6, 0..6));
+        assert_eq!(state(&word("hello world", 0)), ("hello world", 6, 0..6));
+        assert_eq!(state(&word("hello world", 6)), ("hello world", 11, 6..11));
+    }
+
+    #[test]
+    fn past_the_end_it_selects_the_last_word() {
+        assert_eq!(state(&word("hello world", 11)), ("hello world", 11, 6..11));
+        assert_eq!(state(&word("hello world", 99)), ("hello world", 11, 6..11));
+    }
+
+    #[test]
+    fn punctuation_leading_spaces_and_an_empty_text_are_words_of_their_own() {
+        assert_eq!(state(&word("foo, bar", 3)), ("foo, bar", 5, 3..5));
+        assert_eq!(state(&word("  hi", 1)), ("  hi", 2, 0..2));
+        assert_eq!(state(&word("", 0)), ("", 0, 0..0));
+    }
+
+    #[test]
+    fn a_drag_after_it_extends_the_selection_a_word_at_a_time() {
+        let mut edit = word("one two three", 5);
+        edit.apply(Edit::Place {
+            index: 9,
+            select: true,
+        });
+        assert_eq!(edit.selection(), 4..13, "forward: to the word's end");
+        assert_eq!(edit.caret(), 13);
+        edit.apply(Edit::Place {
+            index: 1,
+            select: true,
+        });
+        assert_eq!(edit.selection(), 0..8, "backward: from the word's end");
+        assert_eq!(edit.caret(), 0);
+        edit.apply(Edit::Place {
+            index: 6,
+            select: true,
+        });
+        assert_eq!(edit.selection(), 4..8, "back on the word: the word");
+        assert_eq!(edit.caret(), 8, "its end");
+    }
+
+    #[test]
+    fn a_click_or_a_key_ends_the_word_at_a_time_drag() {
+        let mut edit = word("one two three", 5);
+        edit.apply(Edit::Place {
+            index: 5,
+            select: false,
+        });
+        edit.apply(Edit::Place {
+            index: 9,
+            select: true,
+        });
+        assert_eq!(edit.selection(), 5..9, "a click");
+        let mut edit = word("one two three", 5);
+        edit.apply(Edit::Right { select: true });
+        edit.apply(Edit::Place {
+            index: 10,
+            select: true,
+        });
+        assert_eq!(edit.selection(), 4..10, "a key");
+    }
+
+    #[test]
+    fn the_cluster_under_the_pointer_is_the_one_it_is_in() {
+        let edit = TextEdit::new("abc".into());
+        let width = |s: &str| 8.0 * s.chars().count() as f64;
+        assert_eq!(edit.cluster_at(-5.0, &width), 0);
+        assert_eq!(edit.cluster_at(0.0, &width), 0);
+        assert_eq!(edit.cluster_at(7.9, &width), 0, "its right half");
+        assert_eq!(edit.cluster_at(8.0, &width), 1);
+        assert_eq!(edit.cluster_at(500.0, &width), 3);
+        assert_eq!(TextEdit::default().cluster_at(7.0, &width), 0);
+    }
+}

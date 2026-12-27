@@ -40,7 +40,7 @@ use notcho_hostkit::displays::{DisplaysWatch, FullScreenWatch, Monitor, Window, 
 use notcho_hostkit::geometry::{PixelPoint, PixelRect, Point, Rect};
 use notcho_hostkit::host_text::{HostText, Message};
 use notcho_hostkit::images::{ImageStore, premultiplied_bgra};
-use notcho_hostkit::interact::{Controls, InputAction, Path, caret_blink};
+use notcho_hostkit::interact::{AUTO_SCROLL, Controls, InputAction, Path, caret_blink};
 use notcho_hostkit::keyboard::{KeyAction, Keyboard};
 use notcho_hostkit::login::{LoginItem, switch};
 use notcho_hostkit::look::{NotchColor, NotchLook};
@@ -134,22 +134,22 @@ use windows_sys::Win32::UI::Input::{
     RIDEV_INPUTSINK, RIM_TYPEMOUSE, RegisterRawInputDevices,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EnumWindows,
-    GWL_EXSTYLE, GetCaretBlinkTime, GetClassNameW, GetCursorPos, GetForegroundWindow,
+    AppendMenuW, CS_DBLCLKS, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
+    DestroyWindow, DispatchMessageW, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND,
+    EnumWindows, GWL_EXSTYLE, GetCaretBlinkTime, GetClassNameW, GetCursorPos, GetForegroundWindow,
     GetWindowLongPtrW, GetWindowThreadProcessId, HWND_TOPMOST, IDCANCEL, IDOK, IsDialogMessageW,
     IsIconic, IsWindow, IsWindowVisible, KillTimer, MF_GRAYED, MF_STRING, MONITORINFOF_PRIMARY,
     MSG, OBJID_WINDOW, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage,
-    RI_MOUSE_LEFT_BUTTON_DOWN, RegisterClassW, RegisterWindowMessageW, SPI_GETCLIENTAREAANIMATION,
-    SPI_GETHIGHCONTRAST, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetForegroundWindow, SetTimer,
-    SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, TPM_NONOTIFY,
-    TPM_RETURNCMD, TrackPopupMenuEx, TranslateMessage, WA_INACTIVE, WINEVENT_OUTOFCONTEXT,
-    WM_ACTIVATE, WM_CHAR, WM_CONTEXTMENU, WM_COPYDATA, WM_GETOBJECT, WM_HOTKEY, WM_IME_COMPOSITION,
-    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_INPUT, WM_KEYDOWN, WM_KILLFOCUS,
-    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT, WM_SETFOCUS,
-    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
-    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
-    WaitMessage,
+    RI_MOUSE_LEFT_BUTTON_DOWN, RegisterClassW, RegisterWindowMessageW, SPI_GETCARETTIMEOUT,
+    SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST, SW_SHOWNOACTIVATE, SWP_NOACTIVATE,
+    SetForegroundWindow, SetTimer, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    SystemParametersInfoW, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenuEx, TranslateMessage,
+    WA_INACTIVE, WINEVENT_OUTOFCONTEXT, WM_ACTIVATE, WM_CHAR, WM_CONTEXTMENU, WM_COPYDATA,
+    WM_GETOBJECT, WM_HOTKEY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION,
+    WM_INPUT, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDBLCLK, WM_LBUTTONDOWN, WM_LBUTTONUP,
+    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT, WM_SETFOCUS, WM_SETTINGCHANGE, WM_TIMER,
+    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
+    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WaitMessage,
 };
 
 use windows_sys::Win32::UI::Shell::NIN_SELECT;
@@ -1335,7 +1335,7 @@ impl App {
         let dot = self
             .dots
             .get(&display)
-            .filter(|_| message == WM_LBUTTONDOWN)
+            .filter(|_| matches!(message, WM_LBUTTONDOWN | WM_LBUTTONDBLCLK))
             .and_then(|(dots, panel)| dots.at(*panel, point));
         if let Some(event) = dot {
             return self.send(&event);
@@ -1346,14 +1346,19 @@ impl App {
             return;
         };
         let actions = match message {
-            WM_LBUTTONDOWN => {
+            // The second press of a double-click comes as `WM_LBUTTONDBLCLK` alone.
+            WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                 let actions = controls.down(tree, arranged, point, right_to_left);
                 let measure = Measurer {
                     canvas: &self.scene.canvas,
                     images: &|_| None,
                 };
-                let shift = modifiers().shift;
-                controls.place(tree, arranged, point, &measure, right_to_left, shift);
+                if message == WM_LBUTTONDBLCLK {
+                    controls.select_word(tree, arranged, point, &measure, right_to_left);
+                } else {
+                    let shift = modifiers().shift;
+                    controls.place(tree, arranged, point, &measure, right_to_left, shift);
+                }
                 self.caret_moved = Instant::now();
                 actions
             }
@@ -1540,7 +1545,24 @@ impl App {
         // SAFETY: no arguments. Milliseconds on and off; `INFINITE` when the caret doesn't blink.
         let blink_ms = unsafe { GetCaretBlinkTime() };
         let blink = (blink_ms != u32::MAX && !reduce_motion).then(|| f64::from(blink_ms) / 1000.0);
+        let mut timeout_ms: u32 = 0;
+        // SAFETY: the out-pointer outlives the call; a failed read leaves the caret blinking on.
+        let read = unsafe {
+            SystemParametersInfoW(SPI_GETCARETTIMEOUT, 0, (&raw mut timeout_ms).cast(), 0)
+        };
+        let blink_timeout = (read != 0).then(|| f64::from(timeout_ms) / 1000.0);
         let mut tick: Option<f64> = None;
+        // A drag held past a text field's edge selects on.
+        // shortcut: it steps each tick, so faster while something else animates; time it apart
+        // if that shows.
+        for (display, controls) in &mut self.controls {
+            if let Some((tree, arranged)) = self.expanded.get(display)
+                && controls.auto_scroll(tree, arranged, right_to_left)
+            {
+                self.caret_moved = now;
+                tick = Some(AUTO_SCROLL);
+            }
+        }
         let mut events = mem::take(&mut self.raise);
         let mut input = Vec::new();
         for (i, monitor) in self.monitors.iter().enumerate() {
@@ -1596,6 +1618,7 @@ impl App {
                 right_to_left,
                 scale: monitor.display_info().scale(),
                 blink,
+                blink_timeout,
                 caret_age: (now - self.caret_moved).as_secs_f64(),
             };
             let mut drawn = Drawn::default();
@@ -1905,6 +1928,8 @@ fn island(strip: PixelRect, class: &str) -> HWND {
     unsafe {
         let instance = GetModuleHandleW(ptr::null());
         let class = WNDCLASSW {
+            // A double-click in a text field selects a word.
+            style: CS_DBLCLKS,
             lpfnWndProc: Some(procedure),
             hInstance: instance,
             lpszClassName: name.as_ptr(),
@@ -2204,7 +2229,7 @@ unsafe extern "system" fn procedure(
             with_app(|app| app.throttled(wparam));
             0
         }
-        WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONUP | WM_MOUSELEAVE => {
+        WM_MOUSEMOVE | WM_LBUTTONDOWN | WM_LBUTTONDBLCLK | WM_LBUTTONUP | WM_MOUSELEAVE => {
             // Client pixels, signed: `GET_X_LPARAM` and `GET_Y_LPARAM`.
             let at = (i32::from(lparam as i16), i32::from((lparam >> 16) as i16));
             // SAFETY: an island window; a drag keeps the pointer until the button goes up.
@@ -2219,7 +2244,7 @@ unsafe extern "system" fn procedure(
                         };
                         TrackMouseEvent(&mut track);
                     }
-                    WM_LBUTTONDOWN => {
+                    WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
                         SetCapture(window);
                         // A click ends a composition: the IME drops it, and the field shows its
                         // text again before the click places the caret.
@@ -2516,6 +2541,8 @@ struct Frame<'a> {
     scale: f64,
     /// How long the caret shows, then hides; none when it holds still.
     blink: Option<f64>,
+    /// After how long the caret stops blinking, shown; none: never.
+    blink_timeout: Option<f64>,
     /// Since the caret last moved.
     caret_age: f64,
 }
@@ -2622,7 +2649,7 @@ impl Frame<'_> {
                 .and_then(|c| c.caret(shown.tree, &arranged, &measure, self.right_to_left));
             if let Some(caret) = caret {
                 caret.scroll(&mut ops);
-                let (on, next) = caret_blink(self.caret_age, self.blink);
+                let (on, next) = caret_blink(self.caret_age, self.blink, self.blink_timeout);
                 let mut caret_ops = caret.ops();
                 if !on {
                     // The caret is the last; the selection stays.

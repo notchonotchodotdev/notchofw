@@ -2,7 +2,8 @@
 //! and Linux use the system's): its text, the caret and the selection, the IME's composition, and
 //! where the caret goes for a click. It moves and deletes a grapheme cluster at a time (UAX #29),
 //! so an emoji, a flag or a letter with its accents is one step; Ctrl+arrows go a word at a time
-//! (`word_starts`). It keeps how far the text moved to keep the caret in view (`scroll`). Indices
+//! (`word_starts`); a double-click selects a word, and a drag after it goes a word at a time
+//! (`Edit::SelectWord`). It keeps how far the text moved to keep the caret in view (`scroll`). Indices
 //! are byte offsets.
 
 use std::ops::Range;
@@ -52,10 +53,15 @@ pub enum Edit {
     },
     SelectAll,
     /// A click put the caret at `index` (a cluster's edge, as `index_at` gives), or extended the
-    /// selection to it with Shift.
+    /// selection to it with Shift; after `SelectWord`, a drag extends it a word at a time.
     Place {
         index: usize,
         select: bool,
+    },
+    /// A double-click on the cluster at `index` (as `cluster_at` gives) selects its word, the
+    /// spaces after it included, as Ctrl+Shift+Right would from its start.
+    SelectWord {
+        index: usize,
     },
 }
 
@@ -69,6 +75,8 @@ pub struct TextEdit {
     preedit: String,
     /// How far the text moved along the field to keep the caret in view, in points.
     scroll: f64,
+    /// The word a double-click selected, while a drag may extend from it.
+    word: Option<Range<usize>>,
 }
 
 impl TextEdit {
@@ -81,6 +89,7 @@ impl TextEdit {
             anchor: end,
             preedit: String::new(),
             scroll: 0.0,
+            word: None,
         }
     }
 
@@ -130,6 +139,17 @@ impl TextEdit {
     /// Applies `edit`, ending a composition; whether the text changed.
     pub fn apply(&mut self, edit: Edit) -> bool {
         self.preedit.clear();
+        let word = self.word.take();
+        if let (
+            Edit::Place {
+                index,
+                select: true,
+            },
+            Some(word),
+        ) = (&edit, word)
+        {
+            return self.extend_by_word(*index, word);
+        }
         let selection = self.selection();
         let selected = !selection.is_empty();
         match edit {
@@ -165,7 +185,38 @@ impl TextEdit {
                 self.go(self.text.len(), true)
             }
             Edit::Place { index, select } => self.go(self.cluster_edge(index), select),
+            Edit::SelectWord { index } => {
+                let word = self.word_at(index);
+                self.anchor = word.start;
+                self.caret = word.end;
+                self.word = Some(word);
+                false
+            }
         }
+    }
+
+    /// A drag after a double-click on `word` to `index`: from the word's far end to the end of
+    /// the word at `index` on its side. The text never changes.
+    fn extend_by_word(&mut self, index: usize, word: Range<usize>) -> bool {
+        let to = self.word_at(index);
+        if to.start < word.start {
+            self.anchor = word.end;
+            self.caret = to.start;
+        } else {
+            self.anchor = word.start;
+            self.caret = to.end.max(word.end);
+        }
+        self.word = Some(word);
+        false
+    }
+
+    /// The word `index` is in: from the word start at or before it (else 0) to the next one
+    /// (else the end).
+    fn word_at(&self, index: usize) -> Range<usize> {
+        let starts = word_starts(&self.text);
+        let start = starts.iter().rev().find(|&&s| s <= index).copied();
+        let end = starts.iter().find(|&&s| s > index).copied();
+        start.unwrap_or(0)..end.unwrap_or(self.text.len())
     }
 
     /// The IME composes `preedit` in place of the selection; empty when it ends or is cancelled.
@@ -198,6 +249,16 @@ impl TextEdit {
                 if next.1 < best.1 { next } else { best }
             })
             .0
+    }
+
+    /// The start of the cluster `x` points along the text falls in, given each prefix's `width`:
+    /// the one a double-click is on.
+    pub fn cluster_at(&self, x: f64, width: &dyn Fn(&str) -> f64) -> usize {
+        boundaries(&self.text)
+            .into_iter()
+            .take_while(|&edge| width(&self.text[..edge]) <= x)
+            .last()
+            .unwrap_or(0)
     }
 
     /// Whether the text changed.
