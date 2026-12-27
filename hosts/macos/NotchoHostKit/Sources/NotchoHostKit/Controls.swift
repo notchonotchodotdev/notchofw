@@ -61,6 +61,10 @@ public struct ControlEvents: Sendable {
 /// revision of the tree they came from (§10.3); a control without the handler sends nothing.
 @MainActor @Observable
 public final class ControlInput<Value: UiValueConvertible> {
+    /// How many unanswered values a control keeps: a plugin that never draws a field back would otherwise
+    /// grow the list with every keystroke. The oldest go first; a late answer to one of them then shows as
+    /// the plugin's value, until the answers to the newer ones arrive.
+    static var unansweredKept: Int { 64 }
     /// `Slider.onChange` goes out at most this often, in seconds.
     public static var throttle: TimeInterval { 1.0 / 30 }
 
@@ -70,7 +74,7 @@ public final class ControlInput<Value: UiValueConvertible> {
     @ObservationIgnored private var handlers: [String: String]
     @ObservationIgnored private var held = false
     @ObservationIgnored private var lastEvent: UInt64?
-    /// The values sent and not yet drawn back, oldest first, none twice in a row.
+    /// The values sent and not yet drawn back, oldest first, none twice in a row, at most `unansweredKept`.
     @ObservationIgnored private var unanswered: [Value] = []
     /// The drag's `onChange` waiting for its flush; a flush scheduled by an earlier one is stale.
     @ObservationIgnored private var pending = false
@@ -160,7 +164,7 @@ public final class ControlInput<Value: UiValueConvertible> {
         guard let handler = handlers[name] else { return }
         events.send(HostEvents.uiEvent(revision: revision, handler: handler, value: value))
         lastEvent = revision
-        if unanswered.last != self.value { unanswered.append(self.value) }
+        if unanswered.last != self.value { unanswered = unanswered.suffix(Self.unansweredKept - 1) + [self.value] }
     }
 }
 

@@ -45,6 +45,11 @@ pub enum ControlAction {
     },
 }
 
+/// How many unanswered values a control keeps: a plugin that never draws a field back would
+/// otherwise grow the list with every keystroke. The oldest go first; a late answer to one of them
+/// then shows as the plugin's value, until the answers to the newer ones arrive.
+const UNANSWERED: usize = 64;
+
 /// One `Toggle`, `Slider` or `TextField` under the controlled-input rules. While the user
 /// interacts the host owns the value: a drag or an IME composition holds it, and the plugin's
 /// value is drawn only from a tree newer than the one the control's last event came from, and not
@@ -57,7 +62,8 @@ pub struct ControlInput<V> {
     handlers: BTreeMap<String, HandlerId>,
     held: bool,
     last_event: Option<u64>,
-    /// The values sent and not yet drawn back, oldest first, none twice in a row.
+    /// The values sent and not yet drawn back, oldest first, none twice in a row, at most
+    /// `UNANSWERED`.
     unanswered: Vec<V>,
     /// The drag's `onChange` waiting for its flush; a flush scheduled by an earlier one is stale.
     pending: bool,
@@ -195,6 +201,9 @@ impl<V: ControlValue> ControlInput<V> {
         let handler = self.handlers.get(name)?.clone();
         self.last_event = Some(self.revision);
         if self.unanswered.last() != Some(&self.value) {
+            if self.unanswered.len() == UNANSWERED {
+                self.unanswered.remove(0);
+            }
             self.unanswered.push(self.value.clone());
         }
         Some(ControlAction::Send(HostEvent::UiEvent(UiEvent {

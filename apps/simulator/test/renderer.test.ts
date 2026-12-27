@@ -887,6 +887,25 @@ describe("Renderer: controlled inputs (§10.5)", () => {
     expect(input.selectionStart).toBe(1);
   });
 
+  it("TextField keeps only the newest 64 values it sent unanswered", () => {
+    const typed65 = () => {
+      const { one, draw, fire } = setup();
+      draw(field(""), 2);
+      const input = one<HTMLInputElement>('input[type="text"]');
+      for (let i = 0; i <= 64; i++) {
+        input.value = `v${i}`;
+        fire(input, "input");
+      }
+      return { input, draw };
+    };
+    const oldest = typed65();
+    oldest.draw(field("v0"), 3);
+    expect(oldest.input.value).toBe("v0");
+    const kept = typed65();
+    kept.draw(field("v1"), 3);
+    expect(kept.input.value).toBe("v64");
+  });
+
   it("TextField takes a value the plugin changed, and its clearing on submit", () => {
     const { one, draw, fire } = setup();
     draw(field(""), 2);

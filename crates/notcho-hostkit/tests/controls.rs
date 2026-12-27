@@ -364,6 +364,30 @@ fn a_late_echo_of_an_earlier_keystroke_keeps_the_text_typed_since() {
     assert_eq!(field.value(), "x", "nothing unanswered: the plugin's value");
 }
 
+/// A field sent `v0` to `v64` and drawn none of them back yet.
+fn typed_65_unanswered(out: &mut Outlet) -> ControlInput<String> {
+    let mut field = ControlInput::new(String::new(), 1, field_handlers());
+    for i in 0..=64 {
+        out.take(field.change(format!("v{i}")));
+    }
+    field
+}
+
+#[test]
+fn only_the_newest_64_unanswered_values_are_kept() {
+    let mut out = Outlet::default();
+    let mut field = typed_65_unanswered(&mut out);
+    field.drawn("v0".into(), 2, field_handlers());
+    assert_eq!(
+        field.value(),
+        "v0",
+        "the oldest went: taken as the plugin's"
+    );
+    let mut field = typed_65_unanswered(&mut out);
+    field.drawn("v1".into(), 2, field_handlers());
+    assert_eq!(field.value(), "v64", "still kept: a late answer");
+}
+
 #[test]
 fn a_value_the_plugin_changed_is_taken() {
     let mut out = Outlet::default();

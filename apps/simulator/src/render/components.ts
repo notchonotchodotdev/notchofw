@@ -79,6 +79,12 @@ const held = new WeakSet<HTMLElement>();
 
 /** The values each control sent and the plugin hasn't drawn back yet, oldest first, none twice in a row. */
 const unanswered = new WeakMap<HTMLElement, UiValue[]>();
+/**
+ * How many unanswered values a control keeps: a plugin that never draws a field back would otherwise grow the
+ * list with every keystroke. The oldest go first; a late answer to one of them then shows as the plugin's value,
+ * until the answers to the newer ones arrive.
+ */
+const UNANSWERED = 64;
 
 /**
  * Applies the plugin's `value` to a control unless the user's own newer value must stay (§10.5): the tree
@@ -102,7 +108,7 @@ function sent(el: HTMLElement, ctx: Context, name: string, value: UiValue) {
   if (!ctx.emit(el, name, value)) return;
   lastEvent.set(el, ctx.revision);
   const values = unanswered.get(el) ?? [];
-  if (values.at(-1) !== value) unanswered.set(el, [...values, value]);
+  if (values.at(-1) !== value) unanswered.set(el, [...values, value].slice(-UNANSWERED));
 }
 
 /** The text props `Text` and `DateText` share (§10.5). */

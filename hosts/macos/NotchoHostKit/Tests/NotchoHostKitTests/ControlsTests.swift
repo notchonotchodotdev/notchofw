@@ -219,6 +219,22 @@ private let fieldHandlers = ["onChange": "1.4", "onSubmit": "1.5"]
     #expect(field.value == "x", "nothing unanswered: the plugin's value")
 }
 
+/// A field sent `v0` to `v64` and drawn none of them back yet.
+@MainActor private func typed65Unanswered() -> ControlInput<String> {
+    let (outlet, field) = (Outlet(), ControlInput("", revision: 1, handlers: fieldHandlers))
+    for i in 0...64 { field.change("v\(i)", outlet.events) }
+    return field
+}
+
+@MainActor @Test func onlyTheNewest64UnansweredValuesAreKept() {
+    let oldest = typed65Unanswered()
+    oldest.drawn("v0", revision: 2, handlers: fieldHandlers)
+    #expect(oldest.value == "v0", "the oldest went: taken as the plugin's")
+    let kept = typed65Unanswered()
+    kept.drawn("v1", revision: 2, handlers: fieldHandlers)
+    #expect(kept.value == "v64", "still kept: a late answer")
+}
+
 @MainActor @Test func aValueThePluginChangedIsTaken() {
     let outlet = Outlet()
     let field = ControlInput("", revision: 1, handlers: fieldHandlers)
