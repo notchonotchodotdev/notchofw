@@ -1123,3 +1123,68 @@ mod signed {
         );
     }
 }
+
+mod blocked {
+    //! A marketplace's version block (ADR 0031's 2026-12-27 amendment): the versions it names
+    //! don't install, checked again when the user answers.
+
+    use super::*;
+    use notcho_core::catalog::block;
+    use notcho_core::signature::DeveloperKey;
+
+    fn blocked(version: &str) -> InstallError {
+        InstallError::Blocked {
+            plugin: ID.to_owned(),
+            version: version.to_owned(),
+            reason: "malware".to_owned(),
+        }
+    }
+
+    fn setup_blocking(range: &str) -> Setup {
+        let mut s = setup();
+        let market = DeveloperKey::from_seed([9; 32]);
+        s.pins.blocks.push(block(&market, ID, range, "malware"));
+        s
+    }
+
+    #[test]
+    fn a_blocked_version_is_refused_and_another_installs() {
+        let mut s = setup_blocking("1.3.0");
+        let refused = s.install(&with(json!({ "version": "1.3.0" })), min(0));
+        assert_eq!(refused, Err(blocked("1.3.0")));
+        assert!(s.prompts().is_empty(), "nothing is asked");
+        s.install(&with(json!({ "version": "1.3.1" })), min(0))
+            .unwrap();
+        // A block of another plugin's versions doesn't touch this one.
+        let mut s = setup();
+        let market = DeveloperKey::from_seed([9; 32]);
+        s.pins
+            .blocks
+            .push(block(&market, "com.example.other", "*", "malware"));
+        s.install(&with(json!({ "version": "1.3.0" })), min(0))
+            .unwrap();
+    }
+
+    #[test]
+    fn a_block_kept_while_the_prompt_is_up_refuses_the_answer() {
+        let mut s = setup();
+        s.install(&with(json!({ "version": "1.3.0" })), min(0))
+            .unwrap();
+        let market = DeveloperKey::from_seed([9; 32]);
+        s.pins.blocks.push(block(&market, ID, "^1.3.0", "malware"));
+        assert_eq!(
+            s.decide(s.last_prompt(), &[], min(0)),
+            Err(blocked("1.3.0"))
+        );
+    }
+
+    #[test]
+    fn a_refusal_gives_the_marketplace_s_reason() {
+        assert_eq!(
+            blocked("1.3.0")
+                .to_string()
+                .replace(['\u{2068}', '\u{2069}'], ""),
+            format!("{ID} 1.3.0 can't be installed: the marketplace blocked it (malware)")
+        );
+    }
+}

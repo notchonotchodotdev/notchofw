@@ -21,6 +21,7 @@ use notcho_protocol::permission::{Permission, PermissionDecision};
 use notcho_protocol::state::PublicState;
 use notcho_protocol::tree::Mode;
 
+use crate::catalog::Block;
 use crate::feed::{FeedFile, check_download, newest};
 use crate::host::{HostCall, HostNotice, Severity};
 use crate::installer::{
@@ -369,17 +370,64 @@ impl Manager {
             .filter(|(_, entry)| entry.enabled && entry.developer.as_deref() == Some(&revoked))
             .map(|(plugin, _)| plugin.clone())
             .collect();
-        // The key is saved as revoked, so this is the only try: one failure stops none of the rest.
+        let messages = (
+            Message::new("plugin-withdrawn"),
+            Message::new("plugin-withdraw-failed"),
+        );
+        Ok(self.withdraw(withdrawn, &messages, permissions, timers))
+    }
+
+    /// Keeps `block` (ADR 0031's 2026-12-27 amendment) if a marketplace the installer knows signed
+    /// it: from then on the versions it names don't install, and the enabled plugins installed at
+    /// one of them are disabled once, with a notice each giving its reason. The developer's key
+    /// stays trusted.
+    pub fn block(
+        &mut self,
+        block: Block,
+        permissions: &mut Permissions,
+        timers: &dyn Scheduler,
+    ) -> Result<Vec<Effect>, ManagerError> {
+        let marketplaces: Vec<_> = self.marketplaces().iter().map(|(_, key)| *key).collect();
+        if !self.registry.block(block.clone(), &marketplaces)? {
+            return Ok(Vec::new());
+        }
+        let withdrawn: Vec<String> = self
+            .registry
+            .enabled()
+            .filter(|plugin| {
+                (self.installed.get(*plugin))
+                    .is_some_and(|m| block.covers(plugin, &m.version().to_string()))
+            })
+            .map(str::to_owned)
+            .collect();
+        let reason = block.reason.as_str();
+        let messages = (
+            Message::new("plugin-blocked").arg("reason", reason),
+            Message::new("plugin-block-failed").arg("reason", reason),
+        );
+        Ok(self.withdraw(withdrawn, &messages, permissions, timers))
+    }
+
+    /// Disables each of `plugins`, which a marketplace withdrew, with a warning: the first of
+    /// `messages` once disabled, the second with the error when it couldn't be. What withdrew them
+    /// is saved already and never tried again, so one failure stops none of the rest.
+    fn withdraw(
+        &mut self,
+        plugins: Vec<String>,
+        (disabled, failed): &(Message, Message),
+        permissions: &mut Permissions,
+        timers: &dyn Scheduler,
+    ) -> Vec<Effect> {
         let mut effects = Vec::new();
-        for plugin in withdrawn {
+        for plugin in plugins {
             let message = match self.disable(&plugin, permissions, timers) {
                 Ok(stopped) => {
                     effects.extend(stopped);
-                    Message::new("plugin-withdrawn")
+                    disabled.clone()
                 }
                 Err(e) => {
                     self.log(Level::Error, &plugin, &format!("not withdrawn: {e}"));
-                    Message::new("plugin-withdraw-failed").arg("error", e.message())
+                    failed.clone().arg("error", e.message())
                 }
             };
             effects.push(Effect::Port(HostCall::Notify(HostNotice {
@@ -388,7 +436,7 @@ impl Manager {
                 message: l10n::render(&message),
             })));
         }
-        Ok(effects)
+        effects
     }
 
     /// The marketplaces the installer knows (ADR 0031), which a standalone app's handoff trusts

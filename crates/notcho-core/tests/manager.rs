@@ -2260,7 +2260,7 @@ mod signed {
     use notcho_core::signature::{DeveloperKey, PublicKey, Revocation, revoke, sign};
     use notcho_core::trust::TrustError;
 
-    fn key(n: u8) -> DeveloperKey {
+    pub(super) fn key(n: u8) -> DeveloperKey {
         DeveloperKey::from_seed([n; 32])
     }
 
@@ -2284,7 +2284,11 @@ mod signed {
     }
 
     impl Rig {
-        fn ask_signed(&mut self, version: &str, n: u8) -> Result<RequestId, InstallError> {
+        pub(super) fn ask_signed(
+            &mut self,
+            version: &str,
+            n: u8,
+        ) -> Result<RequestId, InstallError> {
             let now = self.clock.monotonic();
             let file = &mut Cursor::new(signed_zip(&manifest(ID, version, &[]), n));
             self.manager
@@ -2343,7 +2347,7 @@ mod signed {
     }
 
     /// `rig`'s manager rebuilt with an installer that knows the marketplace of key 9.
-    fn with_market(rig: &mut Rig) -> Vec<(String, PublicKey)> {
+    pub(super) fn with_market(rig: &mut Rig) -> Vec<(String, PublicKey)> {
         let market = vec![("notcho marketplace".to_owned(), key(9).public())];
         let installer = Installer::new(HOST, rig.host.clone(), rig.files.clone());
         rig.manager = Manager::new(
@@ -2384,7 +2388,7 @@ mod signed {
     }
 
     /// `rig` with `ID` installed signed by key `n`, enabled.
-    fn installed_signed(rig: &mut Rig, n: u8) {
+    pub(super) fn installed_signed(rig: &mut Rig, n: u8) {
         let request = rig.ask_signed("1.0.0", n).unwrap();
         rig.decide(request, &[]).unwrap();
         let plugins = rig.manager.plugins(&[]);
@@ -2527,6 +2531,117 @@ mod signed {
         assert!(unsigned.enabled && !unsigned.revoked);
         let json = serde_json::to_value(unsigned).unwrap();
         assert_eq!(json["revoked"], false, "always listed");
+    }
+}
+
+mod blocked {
+    //! A marketplace's version block through the manager (ADR 0031's 2026-12-27 amendment): kept
+    //! when a marketplace signed it, it disables the installed versions it names once and refuses
+    //! their install, without revoking the developer's key.
+
+    use super::signed::{installed_signed, key, with_market};
+    use super::*;
+    use notcho_core::catalog::{Block, block};
+
+    impl Rig {
+        fn block(&mut self, block: Block) -> Result<Vec<Effect>, ManagerError> {
+            self.manager
+                .block(block, &mut self.permissions, &*self.timers)
+        }
+    }
+
+    fn notices(effects: &[Effect]) -> Vec<(Severity, String, String)> {
+        (effects.iter())
+            .filter_map(|effect| match effect {
+                Effect::Port(HostCall::Notify(n)) => Some((
+                    n.severity,
+                    n.plugin.clone().unwrap(),
+                    n.message.replace(['\u{2068}', '\u{2069}'], ""),
+                )),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_block_disables_the_installed_version_it_names_once() {
+        let mut rig = rig(&[], []);
+        with_market(&mut rig);
+        installed_signed(&mut rig, 2);
+        let effects = rig.block(block(&key(9), ID, "1.0.0", "malware")).unwrap();
+        let [plugin] = rig.manager.plugins(&[]).try_into().unwrap();
+        assert!(!plugin.enabled, "disabled");
+        assert!(!plugin.revoked, "its key isn't revoked");
+        assert!(
+            effects.contains(&Effect::Stopped(ID.to_owned())),
+            "{effects:?}"
+        );
+        assert_eq!(
+            notices(&effects),
+            [(
+                Severity::Warning,
+                ID.to_owned(),
+                "disabled: the marketplace blocked this version (malware); update or uninstall it in Settings".to_owned()
+            )]
+        );
+        // Kept once: the user may enable it again, and the same block changes nothing.
+        rig.manager
+            .enable(ID, &mut rig.permissions, &*rig.timers)
+            .unwrap();
+        assert!(
+            rig.block(block(&key(9), ID, "1.0.0", "malware"))
+                .unwrap()
+                .is_empty()
+        );
+        assert!(rig.manager.plugins(&[])[0].enabled);
+    }
+
+    #[test]
+    fn a_block_of_other_versions_or_of_a_disabled_plugin_disables_nothing() {
+        let mut rig = rig(&[(OTHER, &[], true)], []);
+        with_market(&mut rig);
+        installed_signed(&mut rig, 2);
+        assert!(
+            rig.block(block(&key(9), ID, "2.0.0", "malware"))
+                .unwrap()
+                .is_empty()
+        );
+        rig.manager
+            .disable(OTHER, &mut rig.permissions, &*rig.timers)
+            .unwrap();
+        assert!(
+            rig.block(block(&key(9), OTHER, "*", "malware"))
+                .unwrap()
+                .is_empty()
+        );
+        let enabled: Vec<_> = (rig.manager.plugins(&[]).into_iter())
+            .map(|p| (p.id, p.enabled))
+            .collect();
+        assert!(enabled.contains(&(ID.to_owned(), true)), "{enabled:?}");
+    }
+
+    #[test]
+    fn a_block_no_known_marketplace_signed_is_refused() {
+        let mut rig = rig(&[(ID, &[], true)], []);
+        rig.launch();
+        assert!(rig.block(block(&key(9), ID, "*", "malware")).is_err());
+        assert!(rig.manager.plugins(&[])[0].enabled);
+    }
+
+    #[test]
+    fn a_blocked_version_does_not_install() {
+        let mut rig = rig(&[], []);
+        with_market(&mut rig);
+        rig.block(block(&key(9), ID, "1.0.0", "malware")).unwrap();
+        assert_eq!(
+            rig.ask_signed("1.0.0", 2),
+            Err(InstallError::Blocked {
+                plugin: ID.to_owned(),
+                version: "1.0.0".to_owned(),
+                reason: "malware".to_owned()
+            })
+        );
+        assert!(rig.ask_signed("1.0.1", 2).is_ok());
     }
 }
 

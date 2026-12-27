@@ -699,3 +699,68 @@ mod signing {
         assert_eq!(s.load().revoked(), [key(1).public()]);
     }
 }
+
+mod blocks {
+    //! A marketplace's version blocks (ADR 0031's 2026-12-27 amendment): kept beside the revoked
+    //! keys when a marketplace signed them, and handed to the installer with the pins.
+
+    use super::*;
+    use notcho_core::catalog::block;
+    use notcho_core::signature::DeveloperKey;
+
+    fn key(n: u8) -> DeveloperKey {
+        DeveloperKey::from_seed([n; 32])
+    }
+
+    #[test]
+    fn a_marketplace_s_block_is_kept_across_restarts_and_given_with_the_pins() {
+        let mut s = setup();
+        let mut registry = s.with_one();
+        let market = [key(8).public(), key(9).public()];
+        let kept = block(&key(9), ID, "1.3.0", "malware");
+        assert!(registry.block(kept.clone(), &market).unwrap(), "a new one");
+        assert_eq!(registry.blocks(), std::slice::from_ref(&kept));
+        assert_eq!(registry.pins().blocks, std::slice::from_ref(&kept));
+        assert_eq!(s.load().blocks(), std::slice::from_ref(&kept));
+        assert_eq!(
+            s.load().get(ID).map(|e| e.granted.clone()),
+            Some(vec![Storage]),
+            "the entries are kept"
+        );
+        // The same block again is not a new one; another range of the plugin is.
+        let revision = registry.revision();
+        assert!(!registry.block(kept.clone(), &market).unwrap());
+        assert_eq!(registry.revision(), revision);
+        let other = block(&key(9), ID, "1.4.0", "malware");
+        assert!(registry.block(other.clone(), &market).unwrap());
+        assert_eq!(s.load().blocks(), [kept, other]);
+    }
+
+    #[test]
+    fn a_block_no_marketplace_signed_is_refused() {
+        let mut s = setup();
+        let mut registry = s.with_one();
+        let error = registry
+            .block(block(&key(3), ID, "*", "malware"), &[key(9).public()])
+            .unwrap_err();
+        assert!(matches!(&error, RegistryError::Block(plugin) if plugin == ID));
+        assert_eq!(
+            error.to_string().replace(['\u{2068}', '\u{2069}'], ""),
+            format!("the block of {ID} isn't signed by a marketplace")
+        );
+        assert!(registry.blocks().is_empty());
+        assert_eq!(s.stored().get("#blocks"), None);
+    }
+
+    #[test]
+    fn unreadable_blocks_are_dropped_and_logged() {
+        let mut s = setup();
+        s.store
+            .flush(&Entries::from([("#blocks".into(), json!("nope"))]))
+            .unwrap();
+        let registry = s.load();
+        assert!(registry.blocks().is_empty());
+        assert!(s.stored().is_empty());
+        assert!(s.logs()[0].2.starts_with("unreadable blocks removed: "));
+    }
+}

@@ -2,7 +2,8 @@
 //! error that disabled it after repeated crashes, and its grants, kept in a [`KvStore`] across
 //! restarts. At most [`MAX_ENABLED`] plugins are enabled. The code on disk is the truth for what
 //! is installed: [`Registry::load`] drops entries whose code is gone and ignores code without one.
-//! It also pins each signed plugin's developer key and keeps the revoked keys (ADR 0031).
+//! It also pins each signed plugin's developer key and keeps the revoked keys and the
+//! marketplaces' version blocks (ADR 0031).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -10,9 +11,11 @@ use std::io;
 use std::sync::Arc;
 
 use notcho_protocol::permission::Permission;
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::catalog::Block;
 use crate::installer::PluginFiles;
 use crate::kv::{Entries, KvError, KvStore};
 use crate::l10n::{self, Message};
@@ -23,8 +26,16 @@ use crate::trust::Pins;
 
 /// How many plugins can be enabled at once.
 pub const MAX_ENABLED: usize = 32;
-/// The store's key for the revocations: no plugin id starts with `#`.
+/// The store's keys for what isn't a plugin's entry: no plugin id starts with `#`.
 const REVOCATIONS: &str = "#revocations";
+const BLOCKS: &str = "#blocks";
+
+/// What the registry keeps beside the entries.
+#[derive(Debug, Clone, Default)]
+struct Kept {
+    revocations: Vec<Revocation>,
+    blocks: Vec<Block>,
+}
 
 /// One installed plugin.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -54,6 +65,8 @@ pub enum RegistryError {
     Files(io::Error),
     /// A revocation signed by neither the key it revokes nor a marketplace's.
     Revocation(String),
+    /// A block of this plugin's versions that no marketplace signed.
+    Block(String),
 }
 
 impl RegistryError {
@@ -70,6 +83,7 @@ impl RegistryError {
             Self::Store(e) => Message::new("registry-store").arg("error", e.message()),
             Self::Files(e) => Message::new("registry-files").arg("error", e.to_string()),
             Self::Revocation(key) => Message::new("registry-revocation").arg("key", key.as_str()),
+            Self::Block(plugin) => Message::new("registry-block").arg("plugin", plugin.as_str()),
         }
     }
 }
@@ -85,7 +99,7 @@ impl std::error::Error for RegistryError {}
 pub struct Registry {
     store: Arc<dyn KvStore>,
     entries: BTreeMap<String, Entry>,
-    revocations: Vec<Revocation>,
+    kept: Kept,
     revision: u64,
 }
 
@@ -108,16 +122,18 @@ impl Registry {
         };
         let mut changed = false;
         let mut entries = BTreeMap::new();
-        let mut revocations = Vec::new();
+        let mut kept = Kept::default();
         for (plugin, mut value) in stored {
-            if plugin == REVOCATIONS {
-                revocations = serde_json::from_value(value).unwrap_or_else(|e| {
-                    let message = format!("unreadable revocations removed: {e}");
-                    log(logger, Level::Warn, None, &message);
-                    changed = true;
-                    Vec::new()
-                });
-                continue;
+            match plugin.as_str() {
+                REVOCATIONS => {
+                    kept.revocations = read_kept(value, "revocations", logger, &mut changed);
+                    continue;
+                }
+                BLOCKS => {
+                    kept.blocks = read_kept(value, "blocks", logger, &mut changed);
+                    continue;
+                }
+                _ => {}
             }
             if !installed.contains(&plugin) {
                 let message = "registry entry without installed code removed";
@@ -150,7 +166,7 @@ impl Registry {
         let mut registry = Self {
             store,
             entries: BTreeMap::new(),
-            revocations,
+            kept,
             revision: 0,
         };
         if changed {
@@ -223,13 +239,15 @@ impl Registry {
                 .map(|(plugin, entry)| (plugin.clone(), entry.developer.clone()))
                 .collect(),
             revoked: self.revoked(),
+            blocks: self.kept.blocks.clone(),
         }
     }
 
     /// The keys revoked so far.
     #[must_use]
     pub fn revoked(&self) -> Vec<PublicKey> {
-        self.revocations
+        self.kept
+            .revocations
             .iter()
             .filter_map(|revocation| revocation.revoked.parse().ok())
             .collect()
@@ -255,9 +273,34 @@ impl Registry {
         if self.revoked().contains(&key) {
             return Ok(false);
         }
-        let mut revocations = self.revocations.clone();
-        revocations.push(revocation);
-        self.save_with(self.entries.clone(), revocations)?;
+        let mut kept = self.kept.clone();
+        kept.revocations.push(revocation);
+        self.save_with(self.entries.clone(), kept)?;
+        Ok(true)
+    }
+
+    /// The marketplaces' version blocks kept so far.
+    #[must_use]
+    pub fn blocks(&self) -> &[Block] {
+        &self.kept.blocks
+    }
+
+    /// Keeps `block` if one of `marketplaces` signed it; from then on the versions it names don't
+    /// install. Whether it is new: the same block again changes nothing.
+    pub fn block(
+        &mut self,
+        block: Block,
+        marketplaces: &[PublicKey],
+    ) -> Result<bool, RegistryError> {
+        if !marketplaces.iter().any(|key| block.verify_by(key)) {
+            return Err(RegistryError::Block(block.plugin));
+        }
+        if self.kept.blocks.contains(&block) {
+            return Ok(false);
+        }
+        let mut kept = self.kept.clone();
+        kept.blocks.push(block);
+        self.save_with(self.entries.clone(), kept)?;
         Ok(true)
     }
 
@@ -330,13 +373,13 @@ impl Registry {
 
     /// Stores `entries`, then keeps them: on error nothing changes.
     fn save(&mut self, entries: BTreeMap<String, Entry>) -> Result<(), RegistryError> {
-        self.save_with(entries, self.revocations.clone())
+        self.save_with(entries, self.kept.clone())
     }
 
     fn save_with(
         &mut self,
         entries: BTreeMap<String, Entry>,
-        revocations: Vec<Revocation>,
+        kept: Kept,
     ) -> Result<(), RegistryError> {
         self.revision += 1;
         let mut stored: Entries = entries
@@ -346,13 +389,19 @@ impl Registry {
                 (plugin.clone(), value)
             })
             .collect();
-        if !revocations.is_empty() {
-            let value = serde_json::to_value(&revocations).expect("revocations serialise");
-            stored.insert(REVOCATIONS.to_owned(), value);
+        let lists = [
+            (REVOCATIONS, serde_json::to_value(&kept.revocations)),
+            (BLOCKS, serde_json::to_value(&kept.blocks)),
+        ];
+        for (key, value) in lists {
+            let value = value.expect("what the registry keeps serialises");
+            if value != Value::Array(Vec::new()) {
+                stored.insert(key.to_owned(), value);
+            }
         }
         self.store.flush(&stored).map_err(RegistryError::Store)?;
         self.entries = entries;
-        self.revocations = revocations;
+        self.kept = kept;
         Ok(())
     }
 }
@@ -369,6 +418,22 @@ fn drop_unknown_grants(entry: &mut Value) -> Vec<Value> {
         .partition(|grant| Permission::deserialize(grant).is_ok());
     *granted = known;
     unknown
+}
+
+/// Reads what the registry keeps under one of its `#` keys; an unreadable one is dropped, logged
+/// as `what`, and marks the registry `changed`.
+fn read_kept<T: DeserializeOwned + Default>(
+    value: Value,
+    what: &str,
+    logger: &dyn Logger,
+    changed: &mut bool,
+) -> T {
+    serde_json::from_value(value).unwrap_or_else(|e| {
+        let message = format!("unreadable {what} removed: {e}");
+        log(logger, Level::Warn, None, &message);
+        *changed = true;
+        T::default()
+    })
 }
 
 fn log(logger: &dyn Logger, level: Level, plugin: Option<&str>, message: &str) {

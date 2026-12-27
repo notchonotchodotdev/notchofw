@@ -3,6 +3,7 @@
 pub mod actor;
 mod atomic;
 pub mod bundled;
+pub mod catalog;
 pub mod clock;
 pub mod driver;
 pub mod feed;

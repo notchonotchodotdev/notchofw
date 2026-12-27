@@ -133,7 +133,7 @@ impl FeedFile {
     }
 }
 
-fn check_release(release: &Release) -> Result<(), String> {
+pub(crate) fn check_release(release: &Release) -> Result<(), String> {
     if parse_version(&release.version).is_none() {
         return Err(format!("`{}` is not a semver version", release.version));
     }

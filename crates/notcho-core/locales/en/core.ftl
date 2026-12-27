@@ -67,6 +67,7 @@ registry-not-installed = { $plugin } isn't installed
 registry-store = the plugin registry: { $error }
 registry-files = the plugin folders: { $error }
 registry-revocation = the revocation of { $key } isn't signed by that key or a marketplace
+registry-block = the block of { $plugin } isn't signed by a marketplace
 
 ## Installing, side-loading and uninstalling.
 
@@ -78,6 +79,7 @@ install-version-unreadable = { $plugin } is installed, but its version couldn't 
 install-unknown-request = no install is waiting for permission request { $request }
 install-uninstalling = { $plugin } is being uninstalled; install it again once that has finished
 install-trust = { $plugin } can't be installed: { $error }
+install-blocked = { $plugin } { $version } can't be installed: the marketplace blocked it ({ $reason })
 side-load-already-loaded = { $plugin } is already side-loaded
 side-load-not-loaded = { $plugin } isn't side-loaded
 uninstall-remove = { $plugin } couldn't be removed ({ $error }); nothing was changed
@@ -136,6 +138,12 @@ trust-unreadable-pin = the installed plugin's developer key { $key } can't be re
 
 ## Update feeds (ADR 0031's amendment).
 
+document-too-large = the document is too large
+document-malformed = the document is not valid: { $error }
+document-newer = the document is version { $version }: a newer notcho is needed to read it
+catalog-unknown-key = the catalog is signed by { $key }, which isn't a marketplace key this notcho knows
+catalog-bad-signature = the marketplace's signature doesn't match the catalog
+catalog-expired = the catalog expired at { $expires } (seconds since 1970, UTC): it may be an old copy
 feed-too-large = the update feed is over 256 KB
 feed-malformed = the update feed is not valid: { $error }
 feed-newer = the update feed is version { $version }: a newer notcho is needed to read it
@@ -154,6 +162,8 @@ updates-failed = Not every plugin could be checked for updates; the log says why
 updates-guest = Plugin updates aren't checked while another app draws the notch
 updates-off = This app doesn't check for plugin updates
 plugin-withdrawn = disabled: a marketplace revoked the key that signed it, which it does for malware; uninstall it in Settings
+plugin-blocked = disabled: the marketplace blocked this version ({ $reason }); update or uninstall it in Settings
+plugin-block-failed = the marketplace blocked this version ({ $reason }), but it couldn't be disabled: { $error }; uninstall it in Settings
 plugin-withdraw-failed = a marketplace revoked the key that signed it, which it does for malware, but it couldn't be disabled: { $error }; uninstall it in Settings
 update-fetch = { $url } couldn't be fetched: { $error }
 update-status = { $url } answered HTTP { $status }

@@ -8,6 +8,7 @@
 use std::collections::BTreeMap;
 use std::fmt;
 
+use crate::catalog::Block;
 use crate::l10n::{self, Message};
 use crate::package::Package;
 use crate::signature::{self, PublicKey, SignatureError, Verified};
@@ -39,11 +40,12 @@ impl Pin {
 }
 
 /// What packages are checked against: each installed plugin's pinned key, as its registry entry
-/// holds it (`None`: installed unsigned), and the revoked keys.
+/// holds it (`None`: installed unsigned), the revoked keys and the marketplaces' version blocks.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Pins {
     pub developers: BTreeMap<String, Option<String>>,
     pub revoked: Vec<PublicKey>,
+    pub blocks: Vec<Block>,
 }
 
 impl Pins {
@@ -53,6 +55,14 @@ impl Pins {
         self.developers
             .get(plugin)
             .map_or(Pin::NotInstalled, |developer| Pin::of(developer.as_deref()))
+    }
+
+    /// The block that withdraws `version` of `plugin`, if any.
+    #[must_use]
+    pub fn blocked(&self, plugin: &str, version: &str) -> Option<&Block> {
+        self.blocks
+            .iter()
+            .find(|block| block.covers(plugin, version))
     }
 }
 

@@ -84,6 +84,12 @@ pub enum InstallError {
         plugin: String,
         error: TrustError,
     },
+    /// A marketplace blocked this version of the plugin, for `reason`.
+    Blocked {
+        plugin: String,
+        version: String,
+        reason: String,
+    },
 }
 
 impl InstallError {
@@ -124,6 +130,13 @@ impl InstallError {
             Self::Trust { plugin: id, error } => {
                 plugin(Message::new("install-trust"), id).arg("error", error.message())
             }
+            Self::Blocked {
+                plugin: id,
+                version,
+                reason,
+            } => plugin(Message::new("install-blocked"), id)
+                .arg("version", version.as_str())
+                .arg("reason", reason.as_str()),
         }
     }
 }
@@ -153,6 +166,14 @@ impl Checked {
     /// The trust rules against what `pins` says now.
     fn trust(&self, pins: &Pins) -> Result<Option<Signed>, InstallError> {
         let plugin = self.manifest.id();
+        let version = self.manifest.version().to_string();
+        if let Some(block) = pins.blocked(plugin, &version) {
+            return Err(InstallError::Blocked {
+                plugin: plugin.to_owned(),
+                version,
+                reason: block.reason.clone(),
+            });
+        }
         let pin = if self.previous.is_some() {
             pins.pin(plugin)
         } else {
