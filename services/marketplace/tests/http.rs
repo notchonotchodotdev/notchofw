@@ -1,0 +1,603 @@
+//! The HTTP API (ADR 0032 §7) on the fakes: each route's input, answer and errors.
+#![cfg(not(loom))]
+
+mod support;
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use http_body_util::BodyExt;
+use notcho_core::signature::{DeveloperKey, sign_account_link};
+use notcho_marketplace::accounts::{DEVICE_GRANT, Error};
+use notcho_marketplace::http::router;
+use serde_json::{Value, json};
+use support::{BrokenStore, World};
+use tower::ServiceExt;
+
+struct Api {
+    world: World,
+    app: Router,
+}
+
+struct Answer {
+    status: StatusCode,
+    headers: axum::http::HeaderMap,
+    body: Value,
+}
+
+impl Api {
+    fn new() -> Self {
+        Self::of(World::new())
+    }
+
+    fn of(world: World) -> Self {
+        let app = router(world.market.clone());
+        Self { world, app }
+    }
+
+    async fn send(&self, request: Request<Body>) -> Answer {
+        let response = self.app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let headers = response.headers().clone();
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let body = if bytes.is_empty() {
+            Value::Null
+        } else {
+            serde_json::from_slice(&bytes).unwrap()
+        };
+        Answer {
+            status,
+            headers,
+            body,
+        }
+    }
+
+    async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        token: Option<&str>,
+        body: Option<Value>,
+    ) -> Answer {
+        let mut request = Request::builder().method(method).uri(path);
+        if let Some(token) = token {
+            request = request.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        let body = match body {
+            Some(body) => {
+                request = request.header(header::CONTENT_TYPE, "application/json");
+                Body::from(body.to_string())
+            }
+            None => Body::empty(),
+        };
+        self.send(request.body(body).unwrap()).await
+    }
+
+    async fn form(&self, path: &str, form: &str) -> Answer {
+        let request = Request::post(path)
+            .header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(Body::from(form.to_owned()))
+            .unwrap();
+        self.send(request).await
+    }
+
+    /// Signs in `email` through the API; returns the session token.
+    async fn session(&self, email: &str) -> String {
+        let sent = self
+            .call(
+                Method::POST,
+                "/v1/auth/email",
+                None,
+                Some(json!({ "email": email })),
+            )
+            .await;
+        assert_eq!(sent.status, StatusCode::ACCEPTED);
+        let token = self.world.mailer.last_token();
+        let answer = self
+            .call(
+                Method::POST,
+                "/v1/auth/email/verify",
+                None,
+                Some(json!({ "token": token })),
+            )
+            .await;
+        assert_eq!(answer.status, StatusCode::OK);
+        answer.body["token"].as_str().unwrap().to_owned()
+    }
+}
+
+fn error(answer: &Answer) -> &str {
+    answer.body["error"]["code"].as_str().unwrap()
+}
+
+#[tokio::test]
+async fn sign_in_by_mail_then_read_the_profile() {
+    let api = Api::new();
+    let session = api.session("ada@example.com").await;
+    let profile = api
+        .call(Method::GET, "/v1/account", Some(&session), None)
+        .await;
+    assert_eq!(profile.status, StatusCode::OK);
+    assert_eq!(profile.body["email"], "ada@example.com");
+    assert_eq!(profile.body["second_factor"], false);
+    assert_eq!(profile.body["keys"], json!([]));
+}
+
+#[tokio::test]
+async fn errors_have_a_code_a_message_and_a_status() {
+    let api = Api::new();
+    let bad = api
+        .call(
+            Method::POST,
+            "/v1/auth/email",
+            None,
+            Some(json!({ "email": "nope" })),
+        )
+        .await;
+    assert_eq!(bad.status, StatusCode::BAD_REQUEST);
+    assert_eq!(error(&bad), "invalid_email");
+    assert_eq!(bad.body["error"]["message"], "that isn't an email address");
+
+    let used = api
+        .call(
+            Method::POST,
+            "/v1/auth/email/verify",
+            None,
+            Some(json!({ "token": "x" })),
+        )
+        .await;
+    assert_eq!(
+        (used.status, error(&used)),
+        (StatusCode::BAD_REQUEST, "invalid_token")
+    );
+
+    // A body that isn't the JSON the route takes.
+    let request = Request::post("/v1/auth/email")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from("{"))
+        .unwrap();
+    let malformed = api.send(request).await;
+    assert_eq!(
+        (malformed.status, error(&malformed)),
+        (StatusCode::BAD_REQUEST, "invalid_input")
+    );
+    assert_eq!(
+        malformed.body["error"]["message"],
+        "body: send the JSON this endpoint takes"
+    );
+
+    let missing = api.call(Method::GET, "/v1/nothing", None, None).await;
+    assert_eq!(
+        (missing.status, error(&missing)),
+        (StatusCode::NOT_FOUND, "not_found")
+    );
+}
+
+#[tokio::test]
+async fn every_error_maps_to_its_status() {
+    let cases = [
+        (Error::InvalidEmail, 400),
+        (Error::InvalidToken, 400),
+        (Error::InvalidInput("f", "why"), 400),
+        (Error::InvalidCode, 400),
+        (Error::DomainNotVerified, 400),
+        (Error::BadSignature, 400),
+        (Error::Unauthorized, 401),
+        (Error::Forbidden, 403),
+        (Error::SecondFactorRequired, 403),
+        (Error::NotFound, 404),
+        (Error::SecondFactorEnabled, 409),
+        (Error::KeyTaken, 409),
+        (Error::AccountConflict, 409),
+        (Error::Conflict, 409),
+        (Error::Upstream("u".to_owned()), 502),
+        (Error::Internal("i".to_owned()), 500),
+    ];
+    for (error, status) in cases {
+        let code = error.code();
+        let message = error.message();
+        let response = axum::response::IntoResponse::into_response(error);
+        assert_eq!(response.status().as_u16(), status, "{code}");
+        let bytes = response.into_body().collect().await.unwrap().to_bytes();
+        let body: Value = serde_json::from_slice(&bytes).unwrap();
+        assert_eq!(
+            body,
+            json!({ "error": { "code": code, "message": message } })
+        );
+    }
+}
+
+#[test]
+fn error_messages_name_the_problem_without_internal_details() {
+    let cases = [
+        (
+            Error::InvalidInput("label", "use 1 to 64 characters"),
+            "label: use 1 to 64 characters",
+        ),
+        (Error::InvalidCode, "that one-time code doesn't match"),
+        (Error::Unauthorized, "sign in first"),
+        (Error::Forbidden, "this token can't do that"),
+        (
+            Error::SecondFactorRequired,
+            "set up a second factor (TOTP) first",
+        ),
+        (
+            Error::SecondFactorEnabled,
+            "a second factor is already set up",
+        ),
+        (
+            Error::DomainNotVerified,
+            "the domain's TXT record wasn't found",
+        ),
+        (
+            Error::BadSignature,
+            "the signature doesn't verify with that key",
+        ),
+        (Error::KeyTaken, "that key is linked to another account"),
+        (
+            Error::AccountConflict,
+            "that email belongs to an account linked to another GitHub user",
+        ),
+        (
+            Error::Conflict,
+            "something else changed it at the same time; try again",
+        ),
+        (Error::NotFound, "not found"),
+        (
+            Error::Upstream("smtp 550".to_owned()),
+            "a service the marketplace depends on failed; try again",
+        ),
+        (
+            Error::Internal("pg down".to_owned()),
+            "the marketplace failed; try again",
+        ),
+    ];
+    for (error, message) in cases {
+        assert_eq!(error.message(), message);
+    }
+    let codes = [
+        (Error::InvalidCode, "invalid_code"),
+        (Error::Unauthorized, "unauthorized"),
+        (Error::Forbidden, "forbidden"),
+        (Error::SecondFactorRequired, "second_factor_required"),
+        (Error::SecondFactorEnabled, "second_factor_enabled"),
+        (Error::DomainNotVerified, "domain_not_verified"),
+        (Error::BadSignature, "bad_signature"),
+        (Error::KeyTaken, "key_taken"),
+        (Error::AccountConflict, "account_conflict"),
+        (Error::Conflict, "conflict"),
+        (Error::NotFound, "not_found"),
+        (Error::Upstream(String::new()), "upstream"),
+        (Error::Internal(String::new()), "internal"),
+    ];
+    for (error, code) in codes {
+        assert_eq!(error.code(), code);
+    }
+}
+
+#[tokio::test]
+async fn a_missing_or_bad_bearer_token_is_unauthorized() {
+    let api = Api::new();
+    let none = api.call(Method::GET, "/v1/account", None, None).await;
+    assert_eq!(
+        (none.status, error(&none)),
+        (StatusCode::UNAUTHORIZED, "unauthorized")
+    );
+    let bad = api
+        .call(Method::GET, "/v1/account", Some("made-up"), None)
+        .await;
+    assert_eq!(bad.status, StatusCode::UNAUTHORIZED);
+    let request = Request::get("/v1/account")
+        .header(header::AUTHORIZATION, "Basic abc")
+        .body(Body::empty())
+        .unwrap();
+    assert_eq!(api.send(request).await.status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn github_sign_in_redirects_then_signs_in_on_the_callback() {
+    let api = Api::new();
+    api.world
+        .github
+        .add("c1", 7, "ada", Some("ada@example.com"));
+    let start = api.call(Method::GET, "/v1/auth/github", None, None).await;
+    assert_eq!(start.status, StatusCode::SEE_OTHER);
+    let location = start.headers[header::LOCATION].to_str().unwrap().to_owned();
+    let state = location.split_once("state=").unwrap().1;
+
+    let done = api
+        .call(
+            Method::GET,
+            &format!("/v1/auth/github/callback?code=c1&state={state}"),
+            None,
+            None,
+        )
+        .await;
+    assert_eq!(done.status, StatusCode::OK);
+    let session = done.body["token"].as_str().unwrap();
+    let profile = api
+        .call(Method::GET, "/v1/account", Some(session), None)
+        .await;
+    assert_eq!(profile.body["github_login"], "ada");
+
+    let missing = api
+        .call(Method::GET, "/v1/auth/github/callback?code=c1", None, None)
+        .await;
+    assert_eq!(
+        (missing.status, error(&missing)),
+        (StatusCode::BAD_REQUEST, "invalid_token")
+    );
+}
+
+#[tokio::test]
+async fn the_database_down_is_a_500_and_signing_out_ends_the_session() {
+    let api = Api::of(World::with_store(Arc::new(BrokenStore)));
+    let start = api.call(Method::GET, "/v1/auth/github", None, None).await;
+    assert_eq!(
+        (start.status, error(&start)),
+        (StatusCode::INTERNAL_SERVER_ERROR, "internal")
+    );
+
+    let api = Api::new();
+    let session = api.session("ada@example.com").await;
+    let out = api
+        .call(Method::POST, "/v1/auth/signout", Some(&session), None)
+        .await;
+    assert_eq!(out.status, StatusCode::NO_CONTENT);
+    assert_eq!(
+        api.call(Method::GET, "/v1/account", Some(&session), None)
+            .await
+            .status,
+        StatusCode::UNAUTHORIZED
+    );
+}
+
+#[tokio::test]
+async fn the_profile_domain_and_totp_routes() {
+    let api = Api::new();
+    let session = api.session("ada@example.com").await;
+    let s = Some(session.as_str());
+
+    let edited = api
+        .call(
+            Method::PATCH,
+            "/v1/account",
+            s,
+            Some(json!({ "display_name": "Ada" })),
+        )
+        .await;
+    assert_eq!(
+        (edited.status, &edited.body["display_name"]),
+        (StatusCode::OK, &json!("Ada"))
+    );
+
+    let domain = api
+        .call(
+            Method::PUT,
+            "/v1/account/domain",
+            s,
+            Some(json!({ "domain": "example.com" })),
+        )
+        .await;
+    assert_eq!(domain.status, StatusCode::OK);
+    assert_eq!(domain.body["name"], "_notcho-challenge.example.com");
+    let unverified = api
+        .call(Method::POST, "/v1/account/domain/verify", s, None)
+        .await;
+    assert_eq!(error(&unverified), "domain_not_verified");
+    let value = domain.body["value"].as_str().unwrap().to_owned();
+    api.world
+        .dns
+        .records
+        .lock()
+        .unwrap()
+        .insert("_notcho-challenge.example.com".to_owned(), vec![value]);
+    assert_eq!(
+        api.call(Method::POST, "/v1/account/domain/verify", s, None)
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+
+    let setup = api.call(Method::POST, "/v1/account/totp", s, None).await;
+    assert_eq!(setup.status, StatusCode::OK);
+    let secret = data_encoding::BASE32_NOPAD
+        .decode(setup.body["secret"].as_str().unwrap().as_bytes())
+        .unwrap();
+    let wrong = api
+        .call(
+            Method::POST,
+            "/v1/account/totp/confirm",
+            s,
+            Some(json!({ "code": "000000" })),
+        )
+        .await;
+    assert_eq!(error(&wrong), "invalid_code");
+    let code = api.world.code(&secret);
+    let confirmed = api
+        .call(
+            Method::POST,
+            "/v1/account/totp/confirm",
+            s,
+            Some(json!({ "code": code })),
+        )
+        .await;
+    assert_eq!(confirmed.status, StatusCode::NO_CONTENT);
+    let profile = api.call(Method::GET, "/v1/account", s, None).await;
+    assert_eq!(profile.body["domain_verified"], true);
+    assert_eq!(profile.body["second_factor"], true);
+}
+
+#[tokio::test]
+async fn the_token_routes() {
+    let api = Api::new();
+    let (session, secret) = api.world.developer("ada@example.com").await;
+    let s = Some(session.as_str());
+    let body = json!({ "label": "ci", "scopes": ["publish:*"], "code": api.world.code(&secret) });
+    let made = api.call(Method::POST, "/v1/tokens", s, Some(body)).await;
+    assert_eq!(made.status, StatusCode::CREATED);
+    let id = made.body["id"].as_str().unwrap().to_owned();
+    assert!(made.body["token"].as_str().unwrap().starts_with("nmk_"));
+
+    let listed = api.call(Method::GET, "/v1/tokens", s, None).await;
+    assert_eq!(listed.body[0]["id"], json!(id));
+    assert_eq!(listed.body[0]["scopes"], json!(["publish:*"]));
+    assert!(listed.body[0].get("token").is_none());
+
+    let forbidden = api
+        .call(Method::GET, "/v1/tokens", made.body["token"].as_str(), None)
+        .await;
+    assert_eq!(
+        (forbidden.status, error(&forbidden)),
+        (StatusCode::FORBIDDEN, "forbidden")
+    );
+
+    assert_eq!(
+        api.call(Method::DELETE, &format!("/v1/tokens/{id}"), s, None)
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    let again = api
+        .call(Method::DELETE, &format!("/v1/tokens/{id}"), s, None)
+        .await;
+    assert_eq!(
+        (again.status, error(&again)),
+        (StatusCode::NOT_FOUND, "not_found")
+    );
+}
+
+#[tokio::test]
+async fn the_device_grant_routes_speak_rfc_8628() {
+    let api = Api::new();
+    let started = api
+        .form(
+            "/v1/auth/device",
+            "client_id=notcho-cli&scope=publish%3A%2A",
+        )
+        .await;
+    assert_eq!(started.status, StatusCode::OK);
+    for field in [
+        "device_code",
+        "user_code",
+        "verification_uri",
+        "verification_uri_complete",
+        "expires_in",
+        "interval",
+    ] {
+        assert!(started.body.get(field).is_some(), "{field}");
+    }
+    let device_code = started.body["device_code"].as_str().unwrap().to_owned();
+    let user_code = started.body["user_code"].as_str().unwrap().to_owned();
+    let grant = format!(
+        "grant_type={}&client_id=notcho-cli&device_code={device_code}",
+        url_encode(DEVICE_GRANT)
+    );
+
+    let pending = api.form("/v1/auth/token", &grant).await;
+    assert_eq!(pending.status, StatusCode::BAD_REQUEST);
+    assert_eq!(pending.body, json!({ "error": "authorization_pending" }));
+    assert_eq!(pending.headers[header::CACHE_CONTROL], "no-store");
+
+    let (session, secret) = api.world.developer("ada@example.com").await;
+    let decision =
+        json!({ "user_code": user_code, "approve": true, "code": api.world.code(&secret) });
+    let decided = api
+        .call(
+            Method::POST,
+            "/v1/auth/device/decide",
+            Some(&session),
+            Some(decision),
+        )
+        .await;
+    assert_eq!(decided.status, StatusCode::NO_CONTENT);
+
+    let issued = api.form("/v1/auth/token", &grant).await;
+    assert_eq!(issued.status, StatusCode::OK);
+    assert_eq!(issued.headers[header::CACHE_CONTROL], "no-store");
+    assert_eq!(issued.body["token_type"], "Bearer");
+    assert_eq!(issued.body["scope"], "publish:*");
+    assert!(
+        issued.body["access_token"]
+            .as_str()
+            .unwrap()
+            .starts_with("nmk_")
+    );
+}
+
+fn url_encode(text: &str) -> String {
+    url::form_urlencoded::byte_serialize(text.as_bytes()).collect()
+}
+
+#[tokio::test]
+async fn bad_device_grant_requests_get_oauth_errors() {
+    let api = Api::new();
+    let client = api
+        .form("/v1/auth/device", "client_id=other&scope=publish%3A%2A")
+        .await;
+    assert_eq!(
+        (client.status, client.body.clone()),
+        (
+            StatusCode::UNAUTHORIZED,
+            json!({ "error": "invalid_client" })
+        )
+    );
+    let missing = api.form("/v1/auth/device", "scope=publish%3A%2A").await;
+    assert_eq!(
+        (missing.status, client_error(&missing)),
+        (StatusCode::BAD_REQUEST, "invalid_request")
+    );
+    let token = api.form("/v1/auth/token", "grant_type=x").await;
+    assert_eq!(
+        (token.status, client_error(&token)),
+        (StatusCode::BAD_REQUEST, "invalid_request")
+    );
+
+    let broken = Api::of(World::with_store(Arc::new(BrokenStore)));
+    let failed = broken
+        .form(
+            "/v1/auth/device",
+            "client_id=notcho-cli&scope=publish%3A%2A",
+        )
+        .await;
+    assert_eq!(
+        (failed.status, client_error(&failed)),
+        (StatusCode::INTERNAL_SERVER_ERROR, "server_error")
+    );
+    let grant = format!(
+        "grant_type={}&client_id=notcho-cli&device_code=x",
+        url_encode(DEVICE_GRANT)
+    );
+    let failed = broken.form("/v1/auth/token", &grant).await;
+    assert_eq!(
+        (failed.status, client_error(&failed)),
+        (StatusCode::INTERNAL_SERVER_ERROR, "server_error")
+    );
+}
+
+fn client_error(answer: &Answer) -> &str {
+    answer.body["error"].as_str().unwrap()
+}
+
+#[tokio::test]
+async fn the_key_routes_link_a_signed_challenge() {
+    let api = Api::new();
+    let session = api.session("ada@example.com").await;
+    let s = Some(session.as_str());
+    let challenge = api.call(Method::POST, "/v1/keys/challenge", s, None).await;
+    assert_eq!(challenge.status, StatusCode::OK);
+    let account = challenge.body["account"].as_str().unwrap();
+    let nonce = challenge.body["nonce"].as_str().unwrap();
+    let key = DeveloperKey::from_seed([1; 32]);
+    let body = json!({ "nonce": nonce, "key": key.public().to_string(), "signature": sign_account_link(&key, account, nonce) });
+    assert_eq!(
+        api.call(Method::POST, "/v1/keys/link", s, Some(body))
+            .await
+            .status,
+        StatusCode::NO_CONTENT
+    );
+    let profile = api.call(Method::GET, "/v1/account", s, None).await;
+    assert_eq!(profile.body["keys"], json!([key.public().to_string()]));
+}

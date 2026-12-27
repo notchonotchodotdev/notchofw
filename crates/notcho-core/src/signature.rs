@@ -27,6 +27,7 @@ const PACKAGE: &str = "notcho-package-v1\n";
 const MARKETPLACE: &str = "notcho-marketplace-v1\n";
 const ROTATE: &str = "notcho-rotate-v1\n";
 const REVOKE: &str = "notcho-revoke-v1\n";
+const ACCOUNT: &str = "notcho-account-v1\n";
 
 /// A developer's or a marketplace's public key, written `ed25519:<base64url>`: 32 bytes that
 /// [`FromStr`] has checked are a point on the curve.
@@ -43,6 +44,16 @@ impl PublicKey {
             .map(|pair| format!("{:02x}{:02x}", pair[0], pair[1]))
             .collect::<Vec<_>>()
             .join(" ")
+    }
+
+    /// Whether `signature` is this key's [`sign_account_link`] for `account` and `nonce`.
+    #[must_use]
+    pub fn verifies_account_link(&self, account: &str, nonce: &str, signature: &str) -> bool {
+        self.verifies(
+            ACCOUNT,
+            &canonical(&json!({ "account": account, "nonce": nonce })),
+            signature,
+        )
     }
 
     /// Whether `signature` (base64url) signs `prefix` and then `message` with this key.
@@ -245,6 +256,12 @@ pub fn revoke(key: &DeveloperKey, revoked: &PublicKey) -> Revocation {
     let revoked = revoked.to_string();
     let signature = key.sign_as(REVOKE, &json!({ "revoked": revoked }));
     Revocation { revoked, signature }
+}
+
+/// Links `key` to a marketplace `account` (ADR 0032 §2): its signature over the server's `nonce`.
+#[must_use]
+pub fn sign_account_link(key: &DeveloperKey, account: &str, nonce: &str) -> String {
+    key.sign_as(ACCOUNT, &json!({ "account": account, "nonce": nonce }))
 }
 
 /// A package whose signature verified.

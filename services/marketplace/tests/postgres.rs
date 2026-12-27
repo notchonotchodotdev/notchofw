@@ -1,0 +1,158 @@
+//! The Postgres store against a real, throwaway Postgres: `initdb` into a temporary folder, started
+//! with `pg_ctl` on a free port and stopped when the test ends. It needs the PostgreSQL server
+//! binaries, from `NOTCHO_POSTGRES_BIN` or `PATH`; without them it is skipped, unless
+//! `NOTCHO_REQUIRE_POSTGRES=1` (CI on Linux and Windows) makes that a failure.
+#![cfg(not(loom))]
+
+mod support;
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::Arc;
+
+use notcho_marketplace::postgres::PgStore;
+use notcho_marketplace::store::{Store, StoreError, Token};
+
+/// The folder holding `initdb` and `pg_ctl`.
+fn postgres_bin() -> Option<PathBuf> {
+    let exe = |dir: &Path| dir.join(format!("initdb{}", std::env::consts::EXE_SUFFIX));
+    if let Some(dir) = std::env::var_os("NOTCHO_POSTGRES_BIN") {
+        return Some(PathBuf::from(dir));
+    }
+    std::env::split_paths(&std::env::var_os("PATH")?).find(|dir| exe(dir).is_file())
+}
+
+/// A running server; stopped on drop.
+struct Server {
+    bin: PathBuf,
+    data: PathBuf,
+    port: u16,
+    _dir: tempfile::TempDir,
+}
+
+impl Server {
+    fn start(bin: PathBuf) -> Self {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("data");
+        let run = |program: &str, args: &[&std::ffi::OsStr]| {
+            let output = Command::new(bin.join(program)).args(args).output().unwrap();
+            assert!(
+                output.status.success(),
+                "{program}: {}",
+                String::from_utf8_lossy(&output.stderr)
+            );
+        };
+        run(
+            "initdb",
+            &[
+                "-D".as_ref(),
+                data.as_os_str(),
+                "-U".as_ref(),
+                "postgres".as_ref(),
+                "-A".as_ref(),
+                "trust".as_ref(),
+                "-E".as_ref(),
+                "UTF8".as_ref(),
+                "--no-locale".as_ref(),
+            ],
+        );
+        let port = std::net::TcpListener::bind("127.0.0.1:0")
+            .unwrap()
+            .local_addr()
+            .unwrap()
+            .port();
+        // TCP on loopback only, no Unix socket (Windows has none), and no durability for a test.
+        let settings = format!(
+            "\nport = {port}\nlisten_addresses = '127.0.0.1'\nunix_socket_directories = ''\nfsync = off\n"
+        );
+        let conf = data.join("postgresql.conf");
+        let mut text = std::fs::read_to_string(&conf).unwrap();
+        text.push_str(&settings);
+        std::fs::write(&conf, text).unwrap();
+        let log = dir.path().join("log");
+        run(
+            "pg_ctl",
+            &[
+                "-D".as_ref(),
+                data.as_os_str(),
+                "-l".as_ref(),
+                log.as_os_str(),
+                "-w".as_ref(),
+                "start".as_ref(),
+            ],
+        );
+        Self {
+            bin,
+            data,
+            port,
+            _dir: dir,
+        }
+    }
+
+    fn url(&self) -> String {
+        format!("postgres://postgres@127.0.0.1:{}/postgres", self.port)
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = Command::new(self.bin.join("pg_ctl"))
+            .arg("-D")
+            .arg(&self.data)
+            .args(["-m", "immediate", "stop"])
+            .output();
+    }
+}
+
+#[tokio::test]
+async fn the_postgres_store_passes_the_contract() {
+    let Some(bin) = postgres_bin() else {
+        assert!(
+            std::env::var("NOTCHO_REQUIRE_POSTGRES").as_deref() != Ok("1"),
+            "PostgreSQL's binaries aren't on PATH"
+        );
+        eprintln!("skipped: no PostgreSQL (set NOTCHO_POSTGRES_BIN or put initdb on PATH)");
+        return;
+    };
+    let server = Server::start(bin);
+    let store = PgStore::connect(&server.url()).await.unwrap();
+    support::contract::contract(&store).await;
+
+    // A second connect finds the schema up to date.
+    let store = PgStore::connect(&server.url()).await.unwrap();
+    // A database failure that isn't a unique value taken: a token for no account.
+    let orphan = Token {
+        id: "t9".to_owned(),
+        account_id: "nobody".to_owned(),
+        hash: "h9".to_owned(),
+        scopes: vec![],
+        label: String::new(),
+        created_at: 0,
+        expires_at: None,
+    };
+    assert!(matches!(
+        store.insert_token(&orphan).await,
+        Err(StoreError::Backend(_))
+    ));
+
+    // The account rules run on it end to end.
+    let world = support::World::with_store(Arc::new(store));
+    let (session, secret) = world.developer("eve@example.com").await;
+    let principal = world.principal(&session).await;
+    let made = world
+        .market
+        .create_token(
+            &principal,
+            "ci",
+            &["publish:*".to_owned()],
+            &world.code(&secret),
+        )
+        .await
+        .unwrap();
+    assert!(
+        world
+            .market
+            .may_publish(&world.principal(&made.token).await, "com.example.focus")
+            .is_ok()
+    );
+}

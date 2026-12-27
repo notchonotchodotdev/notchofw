@@ -1,0 +1,58 @@
+[package]
+name = "notcho-marketplace"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+# ADR 0032 §1 (option C): one Rust service on axum and sqlx with Postgres. Tokio doesn't build under
+# `--cfg loom` (the core's loom models), so neither does this crate.
+[target.'cfg(not(loom))'.dependencies]
+axum = { version = "=0.8.9", default-features = false, features = [
+  "form",
+  "http1",
+  "json",
+  "query",
+  "tokio",
+] }
+data-encoding = "=2.11.1"
+getrandom = "=0.4.4"
+# TOTP (RFC 6238) is HMAC-SHA-1.
+hmac = "=0.13.0"
+notcho-core = { path = "../../crates/notcho-core" }
+notcho-protocol = { path = "../../crates/notcho-protocol" }
+# GitHub's OAuth API and DNS over HTTPS, as notcho-network reaches the network (ADR 0010).
+reqwest = { version = "=0.13.5", default-features = false, features = [
+  "rustls-no-provider",
+] }
+rustls = { version = "=0.23.49", default-features = false, features = [
+  "aws_lc_rs",
+  "prefer-post-quantum",
+  "std",
+  "tls12",
+] }
+rustls-platform-verifier = "=0.7.1"
+serde = { version = "=1.0.230", features = ["derive"] }
+serde_json = "=1.0.157"
+sha1 = "=0.11.0"
+sha2 = "=0.11.3"
+sqlx = { version = "=0.9.1", default-features = false, features = [
+  "macros",
+  "migrate",
+  "postgres",
+  "runtime-tokio",
+  "tls-rustls-aws-lc-rs",
+] }
+tokio = { version = "=1.55.0", default-features = false, features = [
+  "macros",
+  "rt-multi-thread",
+] }
+url = "=2.5.9"
+
+[target.'cfg(not(loom))'.dev-dependencies]
+http-body-util = "=0.1.5"
+tempfile = "=3.27.0"
+tower = { version = "=0.5.3", features = ["util"] }
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(loom)"] }

@@ -7,7 +7,7 @@ use notcho_core::package::{
 };
 use notcho_core::signature::{
     Countersignature, DeveloperKey, PublicKey, SIGNATURE_LIMIT, SignatureError, SignatureFile,
-    Verified, canonical, countersign, revoke, rotate, sign, verify,
+    Verified, canonical, countersign, revoke, rotate, sign, sign_account_link, verify,
 };
 use serde_json::json;
 
@@ -506,4 +506,37 @@ fn errors_say_which_check_failed() {
             format!("not a validly signed package: {text}")
         );
     }
+}
+
+#[test]
+fn an_account_link_signs_the_prefix_and_the_canonical_account_and_nonce() {
+    let developer = key(1);
+    let signature = sign_account_link(&developer, "acc-1", "n0nce");
+    assert_eq!(
+        signature,
+        developer.sign_raw(b"notcho-account-v1\n{\"account\":\"acc-1\",\"nonce\":\"n0nce\"}")
+    );
+    assert!(
+        developer
+            .public()
+            .verifies_account_link("acc-1", "n0nce", &signature)
+    );
+}
+
+#[test]
+fn an_account_link_verifies_only_for_its_key_account_and_nonce() {
+    let developer = key(1);
+    let public = developer.public();
+    let signature = sign_account_link(&developer, "acc-1", "n0nce");
+    assert!(
+        !key(2)
+            .public()
+            .verifies_account_link("acc-1", "n0nce", &signature)
+    );
+    assert!(!public.verifies_account_link("acc-2", "n0nce", &signature));
+    assert!(!public.verifies_account_link("acc-1", "other", &signature));
+    assert!(!public.verifies_account_link("acc-1", "n0nce", "not base64!"));
+    // The same statement without the prefix (or under another purpose's) is not a link.
+    let bare = developer.sign_raw(br#"{"account":"acc-1","nonce":"n0nce"}"#);
+    assert!(!public.verifies_account_link("acc-1", "n0nce", &bare));
 }

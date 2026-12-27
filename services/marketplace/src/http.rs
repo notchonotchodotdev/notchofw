@@ -1,0 +1,348 @@
+//! The HTTP API (ADR 0032 §7): each route reads its input, calls [`Marketplace`] and writes its
+//! answer. Errors are `{ "error": { "code", "message" } }`, except the device grant's token
+//! endpoint, which answers in OAuth's form (RFC 6749 §5.2).
+
+use std::sync::Arc;
+
+use axum::extract::rejection::{FormRejection, JsonRejection, QueryRejection};
+use axum::extract::{FromRequest, FromRequestParts, Path, Query, Request, State};
+use axum::http::request::Parts;
+use axum::http::{StatusCode, header};
+use axum::response::{IntoResponse, Redirect, Response};
+use axum::routing::{delete, get, post, put};
+use axum::{Form, Json, Router};
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+use serde_json::{Value, json};
+
+use crate::accounts::{Error, Marketplace, OAuthError, Principal, ProfileChange};
+
+type Market = State<Arc<Marketplace>>;
+
+/// The API's routes, under `/v1`.
+pub fn router(market: Arc<Marketplace>) -> Router {
+    Router::new()
+        .route("/v1/auth/email", post(request_sign_in))
+        .route("/v1/auth/email/verify", post(sign_in_with_link))
+        .route("/v1/auth/github", get(github))
+        .route("/v1/auth/github/callback", get(github_callback))
+        .route("/v1/auth/signout", post(sign_out))
+        .route("/v1/auth/device", post(start_device))
+        .route("/v1/auth/device/decide", post(decide_device))
+        .route("/v1/auth/token", post(poll_device))
+        .route("/v1/account", get(profile).patch(update_profile))
+        .route("/v1/account/domain", put(set_domain))
+        .route("/v1/account/domain/verify", post(verify_domain))
+        .route("/v1/account/totp", post(begin_totp))
+        .route("/v1/account/totp/confirm", post(confirm_totp))
+        .route("/v1/tokens", get(tokens).post(create_token))
+        .route("/v1/tokens/{id}", delete(revoke_token))
+        .route("/v1/keys/challenge", post(key_challenge))
+        .route("/v1/keys/link", post(link_key))
+        .fallback(|| async { Error::NotFound })
+        .with_state(market)
+}
+
+impl IntoResponse for Error {
+    fn into_response(self) -> Response {
+        let status = match &self {
+            Self::InvalidEmail
+            | Self::InvalidToken
+            | Self::InvalidInput(..)
+            | Self::InvalidCode => StatusCode::BAD_REQUEST,
+            Self::DomainNotVerified | Self::BadSignature => StatusCode::BAD_REQUEST,
+            Self::Unauthorized => StatusCode::UNAUTHORIZED,
+            Self::Forbidden | Self::SecondFactorRequired => StatusCode::FORBIDDEN,
+            Self::NotFound => StatusCode::NOT_FOUND,
+            Self::SecondFactorEnabled | Self::KeyTaken | Self::AccountConflict | Self::Conflict => {
+                StatusCode::CONFLICT
+            }
+            Self::Upstream(_) => StatusCode::BAD_GATEWAY,
+            Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
+        };
+        let body = json!({ "error": { "code": self.code(), "message": self.message() } });
+        (status, Json(body)).into_response()
+    }
+}
+
+/// RFC 6749 §5.2: 400 with `{ error }`, or 401 for a bad client, 500 for the server's own failure.
+struct OAuth(OAuthError);
+
+impl IntoResponse for OAuth {
+    fn into_response(self) -> Response {
+        let status = match self.0 {
+            OAuthError::InvalidClient => StatusCode::UNAUTHORIZED,
+            OAuthError::ServerError => StatusCode::INTERNAL_SERVER_ERROR,
+            _ => StatusCode::BAD_REQUEST,
+        };
+        (
+            status,
+            [(header::CACHE_CONTROL, "no-store")],
+            Json(json!({ "error": self.0.code() })),
+        )
+            .into_response()
+    }
+}
+
+/// A JSON body whose rejection is the API's `invalid_input` error.
+struct Body<T>(T);
+
+impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
+    type Rejection = Error;
+
+    async fn from_request(request: Request, state: &S) -> Result<Self, Self::Rejection> {
+        let Json(value) =
+            Json::<T>::from_request(request, state)
+                .await
+                .map_err(|_: JsonRejection| {
+                    Error::InvalidInput("body", "send the JSON this endpoint takes")
+                })?;
+        Ok(Self(value))
+    }
+}
+
+/// The request's account, from `Authorization: Bearer <token>`.
+struct Auth(Principal);
+
+impl FromRequestParts<Arc<Marketplace>> for Auth {
+    type Rejection = Error;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        market: &Arc<Marketplace>,
+    ) -> Result<Self, Self::Rejection> {
+        let bearer = parts
+            .headers
+            .get(header::AUTHORIZATION)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.strip_prefix("Bearer "))
+            .ok_or(Error::Unauthorized)?;
+        Ok(Self(market.authenticate(bearer.trim()).await?))
+    }
+}
+
+fn token(value: String) -> Json<Value> {
+    Json(json!({ "token": value }))
+}
+
+#[derive(Deserialize)]
+struct EmailInput {
+    email: String,
+}
+
+async fn request_sign_in(
+    State(market): Market,
+    Body(input): Body<EmailInput>,
+) -> Result<StatusCode, Error> {
+    market.request_sign_in(&input.email).await?;
+    Ok(StatusCode::ACCEPTED)
+}
+
+#[derive(Deserialize)]
+struct TokenInput {
+    token: String,
+}
+
+async fn sign_in_with_link(
+    State(market): Market,
+    Body(input): Body<TokenInput>,
+) -> Result<Json<Value>, Error> {
+    Ok(token(market.sign_in_with_link(&input.token).await?))
+}
+
+async fn github(State(market): Market) -> Result<Redirect, Error> {
+    Ok(Redirect::to(&market.github_sign_in_url().await?))
+}
+
+#[derive(Deserialize)]
+struct Callback {
+    code: String,
+    state: String,
+}
+
+async fn github_callback(
+    State(market): Market,
+    query: Result<Query<Callback>, QueryRejection>,
+) -> Result<Json<Value>, Error> {
+    let Query(callback) = query.map_err(|_| Error::InvalidToken)?;
+    Ok(token(
+        market
+            .sign_in_with_github(&callback.code, &callback.state)
+            .await?,
+    ))
+}
+
+async fn sign_out(State(market): Market, Auth(principal): Auth) -> Result<StatusCode, Error> {
+    market.sign_out(&principal).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct DeviceInput {
+    client_id: String,
+    #[serde(default)]
+    scope: String,
+}
+
+async fn start_device(
+    State(market): Market,
+    form: Result<Form<DeviceInput>, FormRejection>,
+) -> Response {
+    let Ok(Form(input)) = form else {
+        return OAuth(OAuthError::InvalidRequest).into_response();
+    };
+    match market.start_device(&input.client_id, &input.scope).await {
+        Ok(started) => Json(started).into_response(),
+        Err(error) => OAuth(error).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct PollInput {
+    grant_type: String,
+    device_code: String,
+    client_id: String,
+}
+
+async fn poll_device(
+    State(market): Market,
+    form: Result<Form<PollInput>, FormRejection>,
+) -> Response {
+    let Ok(Form(input)) = form else {
+        return OAuth(OAuthError::InvalidRequest).into_response();
+    };
+    match market
+        .poll_device(&input.client_id, &input.grant_type, &input.device_code)
+        .await
+    {
+        Ok(issued) => {
+            let body = json!({ "access_token": issued.token, "token_type": "Bearer", "scope": issued.scope });
+            ([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response()
+        }
+        Err(error) => OAuth(error).into_response(),
+    }
+}
+
+#[derive(Deserialize)]
+struct DecideInput {
+    user_code: String,
+    approve: bool,
+    code: Option<String>,
+}
+
+async fn decide_device(
+    State(market): Market,
+    Auth(principal): Auth,
+    Body(input): Body<DecideInput>,
+) -> Result<StatusCode, Error> {
+    market
+        .decide_device(
+            &principal,
+            &input.user_code,
+            input.approve,
+            input.code.as_deref(),
+        )
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn profile(State(market): Market, Auth(principal): Auth) -> Result<Response, Error> {
+    Ok(Json(market.profile(&principal).await?).into_response())
+}
+
+async fn update_profile(
+    State(market): Market,
+    Auth(principal): Auth,
+    Body(change): Body<ProfileChange>,
+) -> Result<Response, Error> {
+    Ok(Json(market.update_profile(&principal, &change).await?).into_response())
+}
+
+#[derive(Deserialize)]
+struct DomainInput {
+    domain: String,
+}
+
+async fn set_domain(
+    State(market): Market,
+    Auth(principal): Auth,
+    Body(input): Body<DomainInput>,
+) -> Result<Response, Error> {
+    Ok(Json(market.set_domain(&principal, &input.domain).await?).into_response())
+}
+
+async fn verify_domain(State(market): Market, Auth(principal): Auth) -> Result<StatusCode, Error> {
+    market.verify_domain(&principal).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn begin_totp(State(market): Market, Auth(principal): Auth) -> Result<Response, Error> {
+    Ok(Json(market.begin_totp(&principal).await?).into_response())
+}
+
+#[derive(Deserialize)]
+struct CodeInput {
+    code: String,
+}
+
+async fn confirm_totp(
+    State(market): Market,
+    Auth(principal): Auth,
+    Body(input): Body<CodeInput>,
+) -> Result<StatusCode, Error> {
+    market.confirm_totp(&principal, &input.code).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn tokens(State(market): Market, Auth(principal): Auth) -> Result<Response, Error> {
+    Ok(Json(market.tokens(&principal).await?).into_response())
+}
+
+#[derive(Deserialize)]
+struct NewTokenInput {
+    label: String,
+    scopes: Vec<String>,
+    code: String,
+}
+
+async fn create_token(
+    State(market): Market,
+    Auth(principal): Auth,
+    Body(input): Body<NewTokenInput>,
+) -> Result<Response, Error> {
+    let made = market
+        .create_token(&principal, &input.label, &input.scopes, &input.code)
+        .await?;
+    Ok((StatusCode::CREATED, Json(made)).into_response())
+}
+
+async fn revoke_token(
+    State(market): Market,
+    Auth(principal): Auth,
+    Path(id): Path<String>,
+) -> Result<StatusCode, Error> {
+    market.revoke_token(&principal, &id).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn key_challenge(State(market): Market, Auth(principal): Auth) -> Result<Response, Error> {
+    Ok(Json(market.key_challenge(&principal).await?).into_response())
+}
+
+#[derive(Deserialize)]
+struct LinkInput {
+    nonce: String,
+    key: String,
+    signature: String,
+}
+
+async fn link_key(
+    State(market): Market,
+    Auth(principal): Auth,
+    Body(input): Body<LinkInput>,
+) -> Result<StatusCode, Error> {
+    market
+        .link_key(&principal, &input.nonce, &input.key, &input.signature)
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}

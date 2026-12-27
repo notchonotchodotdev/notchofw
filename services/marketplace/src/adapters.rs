@@ -1,0 +1,221 @@
+//! The real adapters behind [`crate::ports`]: the system clock, the OS's randomness, GitHub's OAuth
+//! API and DNS over HTTPS. The HTTP ones take their base URLs, so the tests point them at a local
+//! server.
+
+use std::sync::Arc;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use reqwest::Client;
+use rustls_platform_verifier::BuilderVerifierExt;
+use serde::Deserialize;
+use serde::de::DeserializeOwned;
+
+use crate::ports::{BoxFuture, Clock, Dns, GitHub, GitHubUser, Mailer, PortError, Random};
+
+/// Sent with every request (ADR 0032 §7 names clients `notcho/<version>`).
+pub const USER_AGENT: &str = concat!("notcho-marketplace/", env!("CARGO_PKG_VERSION"));
+const TIMEOUT: Duration = Duration::from_secs(10);
+
+pub struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> i64 {
+        let since = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default();
+        i64::try_from(since.as_secs()).unwrap_or(i64::MAX)
+    }
+}
+
+pub struct OsRandom;
+
+impl Random for OsRandom {
+    fn bytes(&self, len: usize) -> Vec<u8> {
+        let mut bytes = vec![0; len];
+        getrandom::fill(&mut bytes).expect("the OS has randomness");
+        bytes
+    }
+}
+
+/// HTTPS over rustls (aws-lc-rs, the OS trust store), as notcho-network does (ADR 0010).
+pub fn http_client() -> Result<Client, Box<dyn std::error::Error + Send + Sync>> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let tls = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .and_then(BuilderVerifierExt::with_platform_verifier)?
+        .with_no_client_auth();
+    Ok(Client::builder()
+        .tls_backend_preconfigured(tls)
+        .user_agent(USER_AGENT)
+        .timeout(TIMEOUT)
+        .build()?)
+}
+
+fn port_error(error: impl std::fmt::Display) -> PortError {
+    PortError(error.to_string())
+}
+
+/// Sends `request` and reads a JSON body from a 2xx answer.
+async fn json<T: DeserializeOwned>(request: reqwest::RequestBuilder) -> Result<T, PortError> {
+    let response = request.send().await.map_err(port_error)?;
+    let status = response.status();
+    let body = response.bytes().await.map_err(port_error)?;
+    if !status.is_success() {
+        return Err(PortError(format!("HTTP {status}")));
+    }
+    serde_json::from_slice(&body).map_err(port_error)
+}
+
+/// GitHub's OAuth web flow for an OAuth app.
+pub struct GitHubOAuth {
+    pub client: Client,
+    pub client_id: String,
+    pub client_secret: String,
+    /// `https://github.com`
+    pub web: String,
+    /// `https://api.github.com`
+    pub api: String,
+}
+
+#[derive(Deserialize)]
+struct AccessToken {
+    access_token: Option<String>,
+    error: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct User {
+    id: i64,
+    login: String,
+}
+
+#[derive(Deserialize)]
+struct Email {
+    email: String,
+    primary: bool,
+    verified: bool,
+}
+
+impl GitHub for GitHubOAuth {
+    fn authorize_url(&self, state: &str) -> String {
+        let query: String = url::form_urlencoded::Serializer::new(String::new())
+            .append_pair("client_id", &self.client_id)
+            .append_pair("scope", "user:email")
+            .append_pair("state", state)
+            .finish();
+        format!("{}/login/oauth/authorize?{query}", self.web)
+    }
+
+    fn user<'a>(&'a self, code: &'a str) -> BoxFuture<'a, Result<GitHubUser, PortError>> {
+        Box::pin(async move {
+            let exchange = self
+                .client
+                .post(format!("{}/login/oauth/access_token", self.web))
+                .header("Accept", "application/json")
+                .header("Content-Type", "application/json")
+                .body(
+                    serde_json::json!({
+                        "client_id": self.client_id,
+                        "client_secret": self.client_secret,
+                        "code": code,
+                    })
+                    .to_string(),
+                );
+            let answer: AccessToken = json(exchange).await?;
+            let token = answer.access_token.ok_or_else(|| {
+                PortError(format!(
+                    "GitHub refused the code: {}",
+                    answer.error.unwrap_or_default()
+                ))
+            })?;
+            let get = |path: &str| {
+                self.client
+                    .get(format!("{}{path}", self.api))
+                    .header("Accept", "application/vnd.github+json")
+                    .bearer_auth(&token)
+            };
+            let user: User = json(get("/user")).await?;
+            let emails: Vec<Email> = json(get("/user/emails")).await?;
+            let email = emails
+                .into_iter()
+                .find(|e| e.primary && e.verified)
+                .map(|e| e.email);
+            Ok(GitHubUser {
+                id: user.id,
+                login: user.login,
+                email,
+            })
+        })
+    }
+}
+
+/// DNS over HTTPS, in the JSON form Cloudflare and Google serve.
+pub struct DohDns {
+    pub client: Client,
+    /// e.g. `https://cloudflare-dns.com/dns-query`
+    pub endpoint: String,
+}
+
+#[derive(Deserialize)]
+struct DnsAnswer {
+    #[serde(rename = "Status")]
+    status: u32,
+    #[serde(rename = "Answer", default)]
+    answer: Vec<DnsRecord>,
+}
+
+#[derive(Deserialize)]
+struct DnsRecord {
+    #[serde(rename = "type")]
+    kind: u16,
+    data: String,
+}
+
+const TXT: u16 = 16;
+const NOERROR: u32 = 0;
+const NXDOMAIN: u32 = 3;
+
+/// A TXT record's text: its quoted strings joined, as RFC 7208 §3.3 reads them.
+// shortcut: escapes inside the strings (`\"`, `\DDD`) aren't decoded; a verification value never has them.
+fn txt_text(data: &str) -> String {
+    data.trim().trim_matches('"').split("\" \"").collect()
+}
+
+impl Dns for DohDns {
+    fn txt<'a>(&'a self, name: &'a str) -> BoxFuture<'a, Result<Vec<String>, PortError>> {
+        Box::pin(async move {
+            let url =
+                url::Url::parse_with_params(&self.endpoint, [("name", name), ("type", "TXT")])
+                    .map_err(port_error)?;
+            let request = self
+                .client
+                .get(url)
+                .header("Accept", "application/dns-json");
+            let answer: DnsAnswer = json(request).await?;
+            match answer.status {
+                NOERROR | NXDOMAIN => Ok(answer
+                    .answer
+                    .iter()
+                    .filter(|r| r.kind == TXT)
+                    .map(|r| txt_text(&r.data))
+                    .collect()),
+                status => Err(PortError(format!("DNS status {status}"))),
+            }
+        })
+    }
+}
+
+/// Writes sign-in links to standard error, for running the service locally.
+// shortcut: no mail is sent; add the transactional email vendor's adapter when it is chosen (ADR 0032 §12).
+pub struct StderrMailer;
+
+impl Mailer for StderrMailer {
+    fn send_sign_in_link<'a>(
+        &'a self,
+        to: &'a str,
+        link: &'a str,
+    ) -> BoxFuture<'a, Result<(), PortError>> {
+        eprintln!("sign-in link for {to}: {link}");
+        Box::pin(std::future::ready(Ok(())))
+    }
+}

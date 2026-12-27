@@ -1,0 +1,144 @@
+//! The OAuth device authorization grant (RFC 8628) behind `notcho login`.
+
+use super::*;
+
+impl Marketplace {
+    /// RFC 8628 §3.1–3.2: a device code for the CLI and a user code to type in the browser.
+    pub async fn start_device(
+        &self,
+        client_id: &str,
+        scope: &str,
+    ) -> Result<DeviceStart, OAuthError> {
+        if client_id != CLI_CLIENT {
+            return Err(OAuthError::InvalidClient);
+        }
+        let scopes = publish_scopes(scope.split_whitespace()).ok_or(OAuthError::InvalidScope)?;
+        let device_code = self.secret(32);
+        let user_code = self.user_code();
+        let grant = DeviceGrant {
+            code_hash: hash(&device_code),
+            user_code: user_code.clone(),
+            scopes,
+            expires_at: self.now() + DEVICE_SECONDS,
+            poll_every: DEVICE_POLL_SECONDS,
+            last_poll: 0,
+            account_id: None,
+            denied: false,
+        };
+        self.ports.store.insert_device(&grant).await?;
+        let verification_uri = format!("{}/device", self.site);
+        Ok(DeviceStart {
+            device_code,
+            verification_uri_complete: format!("{verification_uri}?code={user_code}"),
+            verification_uri,
+            user_code,
+            expires_in: DEVICE_SECONDS,
+            interval: DEVICE_POLL_SECONDS,
+        })
+    }
+
+    /// Eight letters from [`USER_CODE_ALPHABET`], as `XXXX-XXXX`.
+    fn user_code(&self) -> String {
+        let letters: Vec<char> = self
+            .ports
+            .random
+            .bytes(8)
+            .into_iter()
+            .map(|b| char::from(USER_CODE_ALPHABET[usize::from(b) % USER_CODE_ALPHABET.len()]))
+            .collect();
+        let (first, second) = letters.split_at(4);
+        format!(
+            "{}-{}",
+            first.iter().collect::<String>(),
+            second.iter().collect::<String>()
+        )
+    }
+
+    /// The browser's answer to a user code: approving needs a TOTP code, denying doesn't.
+    pub async fn decide_device(
+        &self,
+        principal: &Principal,
+        user_code: &str,
+        approve: bool,
+        code: Option<&str>,
+    ) -> Result<()> {
+        let account = Self::session_of(principal)?;
+        let typed: String = user_code
+            .chars()
+            .filter(char::is_ascii_alphabetic)
+            .map(|c| c.to_ascii_uppercase())
+            .collect();
+        let user_code = format!(
+            "{}-{}",
+            typed.get(..4).unwrap_or_default(),
+            typed.get(4..).unwrap_or_default()
+        );
+        let mut grant = match self.ports.store.device_by_user_code(&user_code).await? {
+            Some(grant)
+                if grant.expires_at > self.now() && grant.account_id.is_none() && !grant.denied =>
+            {
+                grant
+            }
+            _ => return Err(Error::InvalidToken),
+        };
+        if approve {
+            self.second_factor(principal, code).await?;
+            grant.account_id = Some(account.id.clone());
+        } else {
+            grant.denied = true;
+        }
+        self.ports.store.update_device(&grant).await?;
+        Ok(())
+    }
+
+    /// RFC 8628 §3.4–3.5: the CLI's poll. An approved grant is redeemed once for an API token.
+    pub async fn poll_device(
+        &self,
+        client_id: &str,
+        grant_type: &str,
+        device_code: &str,
+    ) -> Result<Issued, OAuthError> {
+        if grant_type != DEVICE_GRANT {
+            return Err(OAuthError::UnsupportedGrantType);
+        }
+        if client_id != CLI_CLIENT {
+            return Err(OAuthError::InvalidClient);
+        }
+        let store = &self.ports.store;
+        let code_hash = hash(device_code);
+        let mut grant = store
+            .device(&code_hash)
+            .await?
+            .ok_or(OAuthError::InvalidGrant)?;
+        let now = self.now();
+        if grant.expires_at <= now {
+            store.delete_device(&code_hash).await?;
+            return Err(OAuthError::ExpiredToken);
+        }
+        let too_soon = now - grant.last_poll < grant.poll_every;
+        if too_soon {
+            grant.poll_every += SLOW_DOWN_SECONDS;
+        }
+        grant.last_poll = now;
+        store.update_device(&grant).await?;
+        if too_soon {
+            return Err(OAuthError::SlowDown);
+        }
+        if grant.denied {
+            store.delete_device(&code_hash).await?;
+            return Err(OAuthError::AccessDenied);
+        }
+        let Some(account) = &grant.account_id else {
+            return Err(OAuthError::AuthorizationPending);
+        };
+        // Only the poll that deletes the grant redeems it.
+        if !store.delete_device(&code_hash).await? {
+            return Err(OAuthError::InvalidGrant);
+        }
+        let scope = grant.scopes.join(" ");
+        let (_, token) = self
+            .issue(account, grant.scopes, "notcho login", None)
+            .await?;
+        Ok(Issued { token, scope })
+    }
+}
