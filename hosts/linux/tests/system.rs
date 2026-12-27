@@ -40,14 +40,11 @@ fn the_session_is_looked_up_by_its_id_else_by_the_process() {
 }
 
 #[test]
-fn a_notice_s_urgency_follows_its_severity() {
-    assert_eq!(urgency(Severity::Info), 1, "normal");
-    assert_eq!(urgency(Severity::Warning), 1);
-    assert_eq!(
-        urgency(Severity::Error),
-        2,
-        "critical: it stays until dismissed"
-    );
+fn every_notice_is_normal_urgency_so_it_times_out() {
+    // A critical one stays until clicked on some servers (wf-panel-pi), however many pile up.
+    for severity in [Severity::Info, Severity::Warning, Severity::Error] {
+        assert_eq!(urgency(severity), 1, "{severity:?}");
+    }
 }
 
 /// A portal answers on a request object named from the caller's bus name and a token.

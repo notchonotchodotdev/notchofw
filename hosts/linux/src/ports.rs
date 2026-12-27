@@ -139,7 +139,7 @@ impl PromptWindow {
             .choices
             .iter()
             .map(|choice| {
-                let check = gtk::CheckButton::with_label(&choice.label);
+                let check = check_button(&choice.label);
                 check.set_active(choice.checked);
                 content.append(&check);
                 (choice.permission.clone(), check)
@@ -152,7 +152,7 @@ impl PromptWindow {
         confirm.add_css_class("suggested-action");
         confirm.set_sensitive(sheet.may_confirm(false));
         if let Some(acknowledgement) = sheet.acknowledgement {
-            let check = gtk::CheckButton::with_label(acknowledgement);
+            let check = check_button(acknowledgement);
             let (sheet, confirm) = (sheet.clone(), confirm.clone());
             check.connect_toggled(move |c| confirm.set_sensitive(sheet.may_confirm(c.is_active())));
             content.append(&check);
@@ -183,4 +183,22 @@ impl PromptWindow {
     pub fn close(self) {
         self.window.destroy();
     }
+}
+
+/// A check button assistive technology can toggle. GTK 4.18's AT-SPI `Action` lists a check
+/// button's own actions, and it has none (only `GtkButton`, `GtkSwitch` and a few others get
+/// built-in ones), so it gets `checkbox.toggle` (NOT-525).
+pub fn check_button(label: &str) -> gtk::CheckButton {
+    let check = gtk::CheckButton::with_label(label);
+    let toggle = gio::SimpleAction::new("toggle", None);
+    let weak = check.downgrade();
+    toggle.connect_activate(move |_, _| {
+        if let Some(check) = weak.upgrade() {
+            check.set_active(!check.is_active());
+        }
+    });
+    let group = gio::SimpleActionGroup::new();
+    group.add_action(&toggle);
+    check.insert_action_group("checkbox", Some(&group));
+    check
 }

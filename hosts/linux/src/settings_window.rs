@@ -48,7 +48,7 @@ impl SettingsWindow {
         column.append(&rows);
         column.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         let updating = Rc::new(Cell::new(false));
-        let login = gtk::CheckButton::with_label(&text.say("settings-launch-at-login"));
+        let login = crate::ports::check_button(&text.say("settings-launch-at-login"));
         let (sent, held) = (run.clone(), updating.clone());
         login.connect_toggled(move |check| {
             if !held.get() {
@@ -127,7 +127,7 @@ impl SettingsWindow {
             RowKind::Text => (label(Some("dim-label")), None),
             RowKind::Error => (label(Some("error")), None),
             RowKind::Check { on, action } => {
-                let check = gtk::CheckButton::with_label(&row.label);
+                let check = crate::ports::check_button(&row.label);
                 check.set_active(*on);
                 let (run, updating, action) =
                     (self.run.clone(), self.updating.clone(), action.clone());

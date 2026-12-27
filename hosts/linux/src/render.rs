@@ -148,6 +148,8 @@ pub struct IslandView {
     scrolls: Scrolls,
     /// The expanded slot's tree as last drawn and where it went, scrolled, for the wheel.
     expanded: Option<(RenderNode, Arranged)>,
+    /// The page dots as last drawn, under the open panel's frame, for a click.
+    dots: Option<(PageDots, Rect)>,
 }
 
 impl IslandView {
@@ -174,6 +176,7 @@ impl IslandView {
             events,
             scrolls: Scrolls::default(),
             expanded: None,
+            dots: None,
         }
     }
 
@@ -202,6 +205,12 @@ impl IslandView {
             Some((tree, arranged)) => self.scrolls.wheel(tree, arranged, at, dy),
             None => false,
         }
+    }
+
+    /// What a click at `at` sends the core: the page of the dot there.
+    pub fn dot_at(&self, at: Point) -> Option<HostEvent> {
+        let (dots, panel) = self.dots.as_ref()?;
+        dots.at(*panel, at)
     }
 
     /// Draws the notch's `layers`, then `slots` in it, in a window `size` big, and `dots` under
@@ -286,6 +295,7 @@ impl IslandView {
                 self.expanded = Some((tree, arranged));
             }
         }
+        self.dots = dots.cloned().zip(shape);
         if let (Some(dots), Some(panel)) = (dots, shape) {
             let measure = Measurer {
                 widget: self.picture.clone().upcast(),
@@ -368,12 +378,14 @@ impl IslandView {
     }
 
     /// An invisible button over each page dot, which the screen reader reads as its page of all
-    /// and a click presses: it names its page to the core.
+    /// and presses to name its page to the core. The pointer passes through it: the window's
+    /// click names the page (`dot_at`).
     fn dots(&mut self, dots: &PageDots, panel: Rect) {
         for (i, rect) in dots.rects(panel).into_iter().enumerate() {
             let button = gtk::Button::new();
             button.set_opacity(0.0);
             button.set_can_focus(false);
+            button.set_can_target(false);
             button.update_property(&[gtk::accessible::Property::Label(&dots.label(i))]);
             button.update_state(&[gtk::accessible::State::Selected(Some(i == dots.current()))]);
             let middle = Point::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);

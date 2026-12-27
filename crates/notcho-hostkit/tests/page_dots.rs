@@ -107,3 +107,19 @@ fn each_dot_reads_as_its_page_of_all() {
     let last = PageDots::new(&visible(Some("c"), &["a", "b", "c"])).unwrap();
     assert_eq!(last.current(), 2);
 }
+
+/// Where each dot is drawn, its centre selects its page (NOT-525).
+#[test]
+fn each_dot_s_drawn_centre_selects_its_page() {
+    let dots = PageDots::new(&visible(Some("a"), &["a", "b", "c"])).unwrap();
+    for (op, page) in dots.ops(PANEL).iter().zip(["a", "b", "c"]) {
+        let Op::Fill { rect, .. } = op else { panic!() };
+        let centre = Point::new(rect.x + rect.width / 2.0, rect.y + rect.height / 2.0);
+        assert_eq!(
+            dots.at(PANEL, centre),
+            Some(HostEvent::SelectPage {
+                plugin: page.into()
+            })
+        );
+    }
+}

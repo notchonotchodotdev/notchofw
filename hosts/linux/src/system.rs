@@ -50,13 +50,11 @@ pub fn session_lookup(xdg_session_id: Option<String>, pid: u32) -> SessionLookup
         .map_or(SessionLookup::Pid(pid), SessionLookup::Id)
 }
 
-/// The notification's urgency hint (the Desktop Notifications spec): normal, or critical for an
-/// error, which stays until the user dismisses it.
-pub fn urgency(severity: Severity) -> u8 {
-    match severity {
-        Severity::Info | Severity::Warning => 1,
-        Severity::Error => 2,
-    }
+/// The notification's urgency hint (the Desktop Notifications spec): normal for every notice, an
+/// error too, so each times out at the server's default. A critical one stays until clicked on
+/// some servers (wf-panel-pi), and one failed install would stay up for good.
+pub fn urgency(_severity: Severity) -> u8 {
+    1
 }
 
 /// The object a portal answers a call on (`org.freedesktop.portal.Request`): named from the

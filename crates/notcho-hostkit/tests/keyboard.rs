@@ -198,3 +198,46 @@ fn a_text_field_taking_focus_makes_the_panel_key() {
     keyboard.state(&state(5, "D", "expanded", true));
     assert!(keyboard.pressed(&id("D"), key(Key::Return)).is_some());
 }
+
+/// A click inside a hover-opened panel takes the keyboard, reported as focus, so Escape then
+/// reaches the core (NOT-525: on Wayland the compositor focuses a layer surface only on request).
+#[test]
+fn a_click_inside_the_open_panel_takes_the_keyboard() {
+    let mut keyboard = Keyboard::default();
+    keyboard.state(&state(1, "D", "expanded", false));
+    assert_eq!(keyboard.pressed(&id("D"), key(Key::Escape)), None);
+    assert_eq!(
+        log(keyboard.clicked(&id("D"))),
+        ["D key", r#"{"type":"focus","value":true}"#]
+    );
+    assert!(keyboard.clicked(&id("D")).is_empty(), "once");
+    assert_eq!(
+        keyboard.pressed(&id("D"), key(Key::Escape)),
+        Some(HostEvent::Key(key(Key::Escape)))
+    );
+    assert!(
+        keyboard.pressed(&id("D"), key(Key::Return)).is_some(),
+        "not editing"
+    );
+    // The system taking it, then another click, takes it again.
+    keyboard.resigned(&id("D"));
+    assert_eq!(log(keyboard.clicked(&id("D"))).len(), 2, "again");
+}
+
+/// A click on the closed notch is the core's to decide: it opens the panel focused, or not.
+#[test]
+fn a_click_on_the_closed_notch_leaves_the_keyboard_to_the_core() {
+    let mut keyboard = Keyboard::default();
+    assert!(keyboard.clicked(&id("D")).is_empty(), "no frame yet");
+    for (seq, s) in [(1, "idle"), (2, "peek"), (3, "collapsing"), (4, "hidden")] {
+        keyboard.state(&state(seq, "D", s, false));
+        assert!(keyboard.clicked(&id("D")).is_empty(), "{s}");
+    }
+    keyboard.state(&state(5, "D", "expanding", false));
+    assert_eq!(
+        log(keyboard.clicked(&id("D"))).len(),
+        2,
+        "expanding is open"
+    );
+    assert!(keyboard.clicked(&id("E")).is_empty(), "another display's");
+}

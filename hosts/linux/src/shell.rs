@@ -516,11 +516,13 @@ impl Island {
         }
     }
 
-    /// Takes the keyboard: on demand on a layer surface, by `SetInputFocus` on X11, where the
-    /// window manager never focuses an unmanaged window.
+    /// Takes the keyboard: exclusively on a layer surface, which the compositor focuses at once
+    /// (on demand it would wait for the next click), on demand again once it has it so a click
+    /// elsewhere takes it away; by `SetInputFocus` on X11, where the window manager never focuses
+    /// an unmanaged window.
     fn take_keyboard(&self, x11: Option<&X11>) {
         if self.window.is_layer_window() {
-            self.window.set_keyboard_mode(KeyboardMode::OnDemand);
+            self.window.set_keyboard_mode(KeyboardMode::Exclusive);
         }
         if let (Some(x11), Some(xid)) = (x11, self.xid()) {
             x11.focus(xid);
@@ -588,6 +590,8 @@ fn island(gdk: &gdk::Monitor, monitor: &Monitor, x11: Option<Rc<X11>>, hides: bo
     window.connect_is_active_notify(move |window| {
         if !window.is_active() {
             with_app(|app| app.resigned(&id));
+        } else if window.is_layer_window() && window.keyboard_mode() == KeyboardMode::Exclusive {
+            window.set_keyboard_mode(KeyboardMode::OnDemand);
         }
     });
     let events: render::Events = {
@@ -639,8 +643,12 @@ fn pointer(window: &gtk::Window, display: &DisplayId) {
     window.add_controller(motion);
     let click = gtk::GestureClick::new();
     click.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let pressed = display.clone();
     click.connect_pressed(move |_, _, x, y| {
-        with_app(|app| app.pointer(|p| p.pressed_on(at(x, y))));
+        with_app(|app| {
+            app.pointer(|p| p.pressed_on(at(x, y)));
+            app.clicked(&pressed, Point::new(x, y));
+        });
     });
     window.add_controller(click);
     // The wheel or touchpad scrolls the expanded slot's list under the pointer.
@@ -974,6 +982,20 @@ impl App {
         };
         view.focus(&next);
         true
+    }
+
+    /// A press on `display`'s notch: inside the open panel it takes the keyboard, and on a page
+    /// dot it selects the dot's page. The window decides rather than the dot's invisible button,
+    /// which a redraw between press and release would replace, losing the click (NOT-525).
+    fn clicked(&mut self, display: &DisplayId, at: Point) {
+        let actions = self.keyboard.clicked(display);
+        self.keys(actions);
+        let Some(i) = self.monitors.iter().position(|m| m.id() == display) else {
+            return;
+        };
+        if let Some(event) = self.islands[i].view.dot_at(at) {
+            self.send(&event);
+        }
     }
 
     /// A key the panel's controls left: to the core while the panel holds the keyboard.

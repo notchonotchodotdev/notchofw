@@ -30,6 +30,8 @@ pub struct Keyboard {
 
 #[derive(Debug, Default)]
 struct KeyFocus {
+    /// The last frame showed the panel open.
+    open: bool,
     is_key: bool,
     /// A text field has the keyboard: its keys are its own.
     editing: bool,
@@ -51,6 +53,7 @@ impl Keyboard {
             _ => (false, false),
         };
         let focus = self.focus.entry(frame.display.clone()).or_default();
+        focus.open = open;
         if !focused {
             focus.yielded = false;
         }
@@ -81,14 +84,20 @@ impl Keyboard {
     pub fn text_field(&mut self, display: &DisplayId, focused: bool) -> Vec<KeyAction> {
         let focus = self.focus.entry(display.clone()).or_default();
         focus.editing = focused;
-        if !focused || focus.is_key {
+        if !focused {
             return Vec::new();
         }
-        focus.is_key = true;
-        vec![
-            KeyAction::BecomeKey(display.clone()),
-            KeyAction::Send(HostEvent::Focus(true)),
-        ]
+        take(focus, display)
+    }
+
+    /// The user pressed on `display`'s notch. Inside the open panel that takes the keyboard,
+    /// reported as focus, as a click makes the Mac's panel key; on the closed notch the core
+    /// decides, opening the panel focused or not (NOT-525).
+    pub fn clicked(&mut self, display: &DisplayId) -> Vec<KeyAction> {
+        match self.focus.get_mut(display).filter(|f| f.open) {
+            Some(focus) => take(focus, display),
+            None => Vec::new(),
+        }
     }
 
     /// A key `display`'s panel got: the event for the core, or `None` to leave it to the panel:
@@ -102,4 +111,16 @@ impl Keyboard {
         };
         core.then_some(HostEvent::Key(key))
     }
+}
+
+/// The panel takes the keyboard on its own, which the core hears as focus.
+fn take(focus: &mut KeyFocus, display: &DisplayId) -> Vec<KeyAction> {
+    if focus.is_key {
+        return Vec::new();
+    }
+    focus.is_key = true;
+    vec![
+        KeyAction::BecomeKey(display.clone()),
+        KeyAction::Send(HostEvent::Focus(true)),
+    ]
 }
