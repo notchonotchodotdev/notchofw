@@ -475,6 +475,23 @@ fn a_session_that_disconnects_while_asking_ends_and_loads_nothing() {
 }
 
 #[test]
+fn a_session_whose_connection_is_reset_ends_and_loads_nothing() {
+    let running = start();
+    let mut socket = running.connect();
+    socket.send(load("1", "com.example.hello", "a")).unwrap();
+    let session = asked(&running);
+    // Closing with no linger resets the connection, so the session's read fails.
+    if let MaybeTlsStream::Plain(stream) = socket.get_ref() {
+        socket2::SockRef::from(stream)
+            .set_linger(Some(Duration::ZERO))
+            .unwrap();
+    }
+    drop(socket);
+    assert_eq!(running.next(), format!("ended {session}"));
+    running.none();
+}
+
+#[test]
 fn sessions_are_told_apart() {
     let running = start();
     let (mut one, mut two) = (running.connect(), running.connect());
