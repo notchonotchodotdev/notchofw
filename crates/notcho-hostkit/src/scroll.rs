@@ -1,7 +1,9 @@
 //! A `List` scrolls its rows vertically when they are taller than the space the panel gives it
 //! (spec §10.5), as SwiftUI's `ScrollView` does on the Mac: the wheel or touchpad over it moves
-//! them, held between its first row and its last. The hosts keep one `Scrolls` per slot and apply
-//! it to each arrangement before drawing, hit testing and placing controls.
+//! them, held between its first row and its last, and assistive technology scrolls a row into
+//! view (`scroll_into_view`). A bar at its trailing edge shows where it is (`indicators`). The
+//! hosts keep one `Scrolls` per slot and apply it to each arrangement before drawing, hit testing
+//! and placing controls.
 
 use std::collections::HashMap;
 
@@ -10,10 +12,15 @@ use notcho_protocol::component::Component;
 use crate::arrange::Arranged;
 use crate::geometry::{Point, Rect};
 use crate::interact::{Path, contains};
-use crate::render::RenderNode;
+use crate::paint::Op;
+use crate::palette;
+use crate::render::{Identity, RenderNode};
 
 /// The points one notch of a wheel without fine steps scrolls.
 pub const WHEEL_STEP: f64 = 40.0;
+
+/// How wide a list's scroll bar is, and how far from its edge.
+pub const INDICATOR: f64 = 3.0;
 
 /// How far to scroll a view `view` tall so a control from `top` to `bottom` in it shows: its top
 /// above the view or when it is taller than the view, its bottom below it, else not at all.
@@ -27,6 +34,10 @@ pub struct Scrolls {
     offsets: HashMap<Path, f64>,
     /// How far each list's rows can move: how much taller they are than it, at the last `apply`.
     limits: HashMap<Path, f64>,
+    /// Where each list that overflows showed its rows, at the last `apply`.
+    views: HashMap<Path, Rect>,
+    /// Where each row of a list that overflows is, from its list's top, unscrolled.
+    rows: HashMap<Path, (f64, f64)>,
 }
 
 impl Scrolls {
@@ -34,6 +45,8 @@ impl Scrolls {
     /// takes no room, so nothing is drawn or pressed there. A list gone, or that fits, keeps none.
     pub fn apply(&mut self, tree: &RenderNode, arranged: &mut Arranged) {
         self.limits.clear();
+        self.views.clear();
+        self.rows.clear();
         self.walk(tree, arranged, &mut Vec::new());
         let limits = &self.limits;
         self.offsets.retain(|path, _| limits.contains_key(path));
@@ -51,6 +64,14 @@ impl Scrolls {
             let limit = bottom - content.max_y();
             if limit > 0.0 {
                 self.limits.insert(path.clone(), limit);
+                self.views.insert(path.clone(), content);
+                for (child, arranged) in node.children.iter().zip(&a.children) {
+                    let mut row = path.clone();
+                    row.push(child.id.clone());
+                    let frame = arranged.frame;
+                    let rows = (frame.y - content.y, frame.max_y() - content.y);
+                    self.rows.insert(row, rows);
+                }
                 let offset = self.offsets.get(path).map_or(0.0, |o| o.clamp(0.0, limit));
                 self.offsets.insert(path.clone(), offset);
                 for child in &mut a.children {
@@ -84,6 +105,52 @@ impl Scrolls {
         let moved = next != *offset;
         *offset = next;
         moved
+    }
+
+    /// Assistive technology asked to show the node at `path`: each list that overflows around it
+    /// scrolls as little as shows its row holding it, as of the last `apply`. Whether one moved.
+    pub fn scroll_into_view(&mut self, path: &[Identity]) -> bool {
+        let mut moved = false;
+        for (list, offset) in &mut self.offsets {
+            let row = path
+                .get(..list.len() + 1)
+                .filter(|row| row.starts_with(list));
+            let Some(&(top, bottom)) = row.and_then(|row| self.rows.get(row)) else {
+                continue;
+            };
+            let view = self.views[list].height;
+            let next = (*offset + reveal(top - *offset, bottom - *offset, view))
+                .clamp(0.0, self.limits[list]);
+            moved |= next != *offset;
+            *offset = next;
+        }
+        moved
+    }
+
+    /// A bar at the trailing edge of each list that overflows, as long along it as the share of
+    /// its rows in sight and as far down as it is scrolled, as of the last `apply`.
+    /// shortcut: a list partly scrolled out of a list around it draws its bar uncut; clip it to
+    /// the outer list if nested scrolling lists show up.
+    pub fn indicators(&self, right_to_left: bool) -> Vec<Op> {
+        let color = palette::named("tertiary").expect("a palette colour");
+        self.views
+            .iter()
+            .map(|(list, view)| {
+                let limit = self.limits[list];
+                let length = view.height * view.height / (view.height + limit);
+                let x = if right_to_left {
+                    view.x + INDICATOR
+                } else {
+                    view.max_x() - 2.0 * INDICATOR
+                };
+                let y = view.y + (view.height - length) * self.offsets[list] / limit;
+                Op::Fill {
+                    rect: Rect::new(x, y, INDICATOR, length),
+                    radius: INDICATOR / 2.0,
+                    color,
+                }
+            })
+            .collect()
     }
 
     fn list_at(&self, node: &RenderNode, a: &Arranged, at: Point, path: &mut Path) -> Option<Path> {

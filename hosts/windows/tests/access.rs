@@ -15,7 +15,7 @@ use notcho_protocol::component::{RelativeUnit, TextFormat};
 use notcho_protocol::frame::VisiblePlugins;
 use notcho_protocol::tree::{Mode, Slot, validate};
 use notcho_windows::access::{
-    COMPACT, Island, WINDOW, announcement_id, dot, dot_id, node_id, request, tree,
+    COMPACT, Island, WINDOW, announcement_id, dot, dot_id, node_id, request, scroll_target, tree,
 };
 
 struct Fake;
@@ -800,4 +800,39 @@ fn a_field_without_the_focus_tells_no_selection() {
     let f = node_id(&path("f"));
     assert_eq!(runs(&update, f).len(), 1, "its text is still read");
     assert_eq!(node(&update, f).text_selection(), None);
+}
+
+/// What a list holds scrolls into view when Narrator asks; the list and what is outside it don't.
+#[test]
+fn what_a_list_holds_scrolls_into_view() {
+    let json = r#"{"type":"Stack","props":{},"children":[
+        {"type":"List","key":"l","props":{},"children":[
+            {"type":"Stack","key":"row","props":{},"children":[{"type":"Text","key":"t","props":{"value":"A"}}]}]},
+        {"type":"Text","key":"after","props":{"value":"B"}}]}"#;
+    let update = expanded(json);
+    let row = vec![Identity::Key("l".into()), Identity::Key("row".into())];
+    let mut text = row.clone();
+    text.push(Identity::Key("t".into()));
+    let scrolls =
+        |path: &[Identity]| node(&update, node_id(path)).supports_action(Action::ScrollIntoView);
+    assert!(scrolls(&text), "in a row");
+    assert!(!scrolls(&path("l")), "the list");
+    assert!(!scrolls(&path("after")), "after it");
+
+    let root = root(json);
+    let asked_of = |path: &[Identity], action| ActionRequest {
+        action,
+        target_tree: TreeId::ROOT,
+        target_node: node_id(path),
+        data: None,
+    };
+    assert_eq!(
+        scroll_target(&root, &asked_of(&text, Action::ScrollIntoView)),
+        Some(text.clone())
+    );
+    assert_eq!(scroll_target(&root, &asked_of(&text, Action::Click)), None);
+    assert_eq!(
+        scroll_target(&root, &asked_of(&path("gone"), Action::ScrollIntoView)),
+        None
+    );
 }

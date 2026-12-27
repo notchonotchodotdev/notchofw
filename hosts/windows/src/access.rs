@@ -5,7 +5,8 @@
 //! controls with their state and actions, and the one with the keyboard focus focused. The page
 //! dots under the open panel are buttons, and an alert's text a live region Narrator reads. A
 //! text field's text is in text runs, a grapheme cluster a character, so Narrator reads it by
-//! character and word, and the focused field's selection and caret are told in them.
+//! character and word, and the focused field's selection and caret are told in them. What a list
+//! holds scrolls into view when Narrator asks.
 
 use std::hash::{DefaultHasher, Hash, Hasher};
 
@@ -82,11 +83,16 @@ pub fn tree(island: &Island, formatter: &dyn TextFormatter, now: f64) -> TreeUpd
             if island.focus == Some(element.path.as_slice()) {
                 focus = id;
             }
-            placed.push((id, lists.last().map(|&(_, i)| i)));
+            let list = lists.last().map(|&(_, i)| i);
+            placed.push((id, list));
             if element.role == elements::Role::List {
                 lists.push((element.path.clone(), nodes.len()));
             }
             let mut accessible = accessible(&element, node);
+            if list.is_some() {
+                // The list scrolls it into view (`Scrolls::scroll_into_view`).
+                accessible.add_action(Action::ScrollIntoView);
+            }
             if let Component::TextField(field) = &node.component {
                 let path = &element.path;
                 let characters = characters(&field.value);
@@ -291,6 +297,25 @@ pub fn request(root: &RenderNode, action: &ActionRequest) -> Option<(Path, Reque
         _ => return None,
     };
     Some((path, request))
+}
+
+/// The node in the expanded slot's `root` Narrator asked to scroll into view; none for another
+/// action or a node not there.
+pub fn scroll_target(root: &RenderNode, action: &ActionRequest) -> Option<Path> {
+    fn find(node: &RenderNode, path: &mut Path, id: NodeId) -> Option<Path> {
+        if node_id(path) == id {
+            return Some(path.clone());
+        }
+        node.children.iter().find_map(|child| {
+            path.push(child.id.clone());
+            let found = find(child, path, id);
+            path.pop();
+            found
+        })
+    }
+    (action.action == Action::ScrollIntoView)
+        .then(|| find(root, &mut Vec::new(), action.target_node))
+        .flatten()
 }
 
 /// The page dot Narrator clicked, by its place; none for another node or action.

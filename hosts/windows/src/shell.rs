@@ -1411,6 +1411,13 @@ impl App {
         else {
             return;
         };
+        if let (Some(path), Some((_, scrolls))) = (
+            access::scroll_target(tree, request),
+            self.scrolls.get_mut(&display),
+        ) {
+            self.dirty |= scrolls.scroll_into_view(&path);
+            return;
+        }
         if let Some((path, request)) = access::request(tree, request) {
             let actions = controls.request(tree, &path, request);
             self.input(&display, actions);
@@ -2644,6 +2651,9 @@ impl Frame<'_> {
                 (a, b) => a.or(b),
             };
             let mut ops = painting.ops;
+            if let (false, Some(scrolls)) = (compact, extra.scrolls.as_deref()) {
+                ops.extend(scrolls.indicators(self.right_to_left));
+            }
             let caret = extra
                 .controls
                 .as_deref_mut()

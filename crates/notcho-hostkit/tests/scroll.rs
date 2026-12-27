@@ -5,10 +5,11 @@ mod common;
 
 use common::{Fake, Words, arranged, tree};
 use notcho_hostkit::arrange::Arranged;
-use notcho_hostkit::geometry::Point;
+use notcho_hostkit::geometry::{Point, Rect};
 use notcho_hostkit::paint::{Op, Painter};
-use notcho_hostkit::render::RenderNode;
-use notcho_hostkit::scroll::{Scrolls, reveal};
+use notcho_hostkit::palette;
+use notcho_hostkit::render::{Identity, RenderNode};
+use notcho_hostkit::scroll::{INDICATOR, Scrolls, reveal};
 
 /// A list of `n` rows, 20 pt each, in the 300 × 100 box, and an inner list `inner` rows tall in
 /// its first row when given.
@@ -203,4 +204,103 @@ fn reveal_scrolls_a_control_into_sight() {
     assert_eq!(reveal(90.0, 120.0, 100.0), 20.0, "below");
     assert_eq!(reveal(-50.0, 150.0, 100.0), -50.0, "taller, its top");
     assert_eq!(reveal(50.0, 250.0, 100.0), 50.0, "taller, below: its top");
+}
+
+fn row(i: usize) -> Identity {
+    Identity::Key(format!("r{i}"))
+}
+
+impl Shown {
+    fn scroll_into_view(&mut self, path: &[Identity]) -> bool {
+        let mut a = self.plain.clone();
+        self.scrolls.apply(&self.tree, &mut a);
+        self.scrolls.scroll_into_view(path)
+    }
+
+    fn indicators(&mut self, right_to_left: bool) -> Vec<Op> {
+        let mut a = self.plain.clone();
+        self.scrolls.apply(&self.tree, &mut a);
+        self.scrolls.indicators(right_to_left)
+    }
+}
+
+#[test]
+fn scroll_into_view_shows_a_row_out_of_sight() {
+    let mut s = Shown::new(&list(8));
+    assert!(!s.scroll_into_view(&[row(2)]), "in sight");
+    assert!(s.scroll_into_view(&[row(6)]));
+    assert_eq!(s.rows()[6], 80.0, "its bottom at the list's");
+    assert!(!s.scroll_into_view(&[row(6)]), "already shown");
+    assert!(s.scroll_into_view(&[row(0)]));
+    assert_eq!(s.rows()[0], 0.0, "its top at the list's");
+}
+
+#[test]
+fn scroll_into_view_shows_the_row_holding_a_node_in_every_list_around_it() {
+    let inner = list(8).replace(r#""props":{}"#, r#""key":"in","props":{"height":60}"#);
+    let rows: Vec<String> = (0..6)
+        .map(|i| format!(r#"{{"type":"Text","key":"o{i}","props":{{"value":"Row"}}}}"#))
+        .collect();
+    let mut s = Shown::new(&format!(
+        r#"{{"type":"List","props":{{}},"children":[{},{inner}]}}"#,
+        rows.join(",")
+    ));
+    let held = [Identity::Key("in".into()), row(7)];
+    assert!(s.scroll_into_view(&held));
+    let mut a = s.plain.clone();
+    s.scrolls.apply(&s.tree, &mut a);
+    assert_eq!(a.children[6].frame.y, 40.0, "the inner list shows");
+    assert_eq!(
+        a.children[6].children[7].frame.max_y(),
+        a.children[6].frame.max_y(),
+        "its last row at its bottom"
+    );
+    assert!(s.scroll_into_view(&[Identity::Key("in".into()), row(3)]));
+    let mut a = s.plain.clone();
+    s.scrolls.apply(&s.tree, &mut a);
+    assert_eq!(
+        a.children[6].children[3].frame.y, a.children[6].frame.y,
+        "back up to an inner row: its top at the inner list's"
+    );
+    assert!(
+        !s.scroll_into_view(&[Identity::Key("in".into()), row(5)]),
+        "an inner row in sight"
+    );
+}
+
+#[test]
+fn scroll_into_view_moves_nothing_outside_a_list_that_overflows() {
+    let mut s = Shown::new(&list(3));
+    assert!(!s.scroll_into_view(&[row(2)]), "it fits");
+    let mut s = Shown::new(&list(8));
+    assert!(!s.scroll_into_view(&[]), "the list itself");
+    assert!(!s.scroll_into_view(&[row(99)]), "not its row");
+}
+
+#[test]
+fn an_overflowing_list_shows_where_it_is_scrolled_at_its_trailing_edge() {
+    assert!(Shown::new(&list(3)).indicators(false).is_empty(), "it fits");
+    let mut s = Shown::new(&list(8));
+    let [r, g, b, a] = palette::named("tertiary").unwrap();
+    let bar = |x: f64, y: f64| Op::Fill {
+        rect: Rect::new(x, y, INDICATOR, 62.5),
+        radius: INDICATOR / 2.0,
+        color: [r, g, b, a],
+    };
+    assert_eq!(
+        s.indicators(false),
+        [bar(300.0 - 2.0 * INDICATOR, 0.0)],
+        "as long as the share in sight, at the top"
+    );
+    s.wheel(ON, 60.0);
+    assert_eq!(
+        s.indicators(false),
+        [bar(300.0 - 2.0 * INDICATOR, 37.5)],
+        "at the end"
+    );
+    assert_eq!(
+        s.indicators(true),
+        [bar(INDICATOR, 37.5)],
+        "right to left, at the left"
+    );
 }
