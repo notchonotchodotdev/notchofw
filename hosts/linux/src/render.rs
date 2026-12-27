@@ -1001,11 +1001,18 @@ fn rounded_path(rect: Rect, radius: f64) -> gsk::Path {
     builder.to_path()
 }
 
-fn round_stroke(width: f64) -> gsk::Stroke {
+/// Strokes `path` `width` wide, its ends and joins `round` or square. A width that isn't above 0
+/// (a stroke scaled away) draws nothing: GSK refuses it, and its null stroke crashes the app.
+fn stroke(snapshot: &gtk::Snapshot, path: &gsk::Path, width: f64, round: bool, c: Rgba) {
+    if width.is_nan() || width <= 0.0 {
+        return;
+    }
     let stroke = gsk::Stroke::new(width as f32);
-    stroke.set_line_cap(gsk::LineCap::Round);
-    stroke.set_line_join(gsk::LineJoin::Round);
-    stroke
+    if round {
+        stroke.set_line_cap(gsk::LineCap::Round);
+        stroke.set_line_join(gsk::LineJoin::Round);
+    }
+    snapshot.append_stroke(path, &stroke, &color(c));
 }
 
 fn polyline(points: &[Point], closed: bool) -> gsk::Path {
@@ -1065,11 +1072,8 @@ fn notch(snapshot: &gtk::Snapshot, layers: &[Layer]) {
             None => snapshot.append_fill(&path, gsk::FillRule::Winding, &background),
         }
         if let Some(border) = &look.border {
-            snapshot.append_stroke(
-                &path,
-                &gsk::Stroke::new(border.width as f32),
-                &color(border.color.components(layer.opacity)),
-            );
+            let c = border.color.components(layer.opacity);
+            stroke(snapshot, &path, border.width, false, c);
         }
     }
 }
@@ -1086,7 +1090,7 @@ fn draw_icon(snapshot: &gtk::Snapshot, name: &str, rect: Rect, c: Rgba) {
     if glyph.filled {
         snapshot.append_fill(&path, gsk::FillRule::Winding, &color(c));
     }
-    snapshot.append_stroke(&path, &round_stroke(STROKE_WIDTH * scale), &color(c));
+    stroke(snapshot, &path, STROKE_WIDTH * scale, true, c);
 }
 
 /// Carries out `ops` on `snapshot`, but for the text of the text fields in `fields`, which their
@@ -1156,11 +1160,7 @@ fn paint(
                 width,
                 color: c,
             } => {
-                snapshot.append_stroke(
-                    &rounded_path(*rect, *radius),
-                    &gsk::Stroke::new(*width as f32),
-                    &color(*c),
-                );
+                stroke(snapshot, &rounded_path(*rect, *radius), *width, false, *c);
             }
             Op::Text { rect, .. } if covered(*rect, fields) => {}
             Op::Text {
@@ -1220,14 +1220,14 @@ fn paint(
                 points,
                 closed,
                 fill,
-                stroke,
+                stroke: line,
             } => {
                 let path = polyline(points, *closed);
                 if let Some(c) = fill {
                     snapshot.append_fill(&path, gsk::FillRule::Winding, &color(*c));
                 }
-                if let Some((width, c)) = stroke {
-                    snapshot.append_stroke(&path, &round_stroke(*width), &color(*c));
+                if let Some((width, c)) = line {
+                    stroke(snapshot, &path, *width, true, *c);
                 }
             }
             Op::Arc {
@@ -1252,10 +1252,12 @@ fn paint(
                         Point::new(centre.x + rx * sin, centre.y - ry * cos)
                     })
                     .collect();
-                snapshot.append_stroke(
+                stroke(
+                    snapshot,
                     &polyline(&points, to - from >= 1.0),
-                    &round_stroke(*width),
-                    &color(*c),
+                    *width,
+                    true,
+                    *c,
                 );
             }
         }
