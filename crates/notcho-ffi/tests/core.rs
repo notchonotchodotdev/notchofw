@@ -1488,8 +1488,10 @@ fn a_developer_reload_keeps_the_last_copy_s_stores_and_a_restart_starts_afresh()
     let (events, heard_from) = sessions();
     let path = folder.to_string_lossy().into_owned();
     let listener = DeveloperListener::start(path, core.clone(), events).unwrap();
-    // Logs what it was handed, and keeps a count for the next copy.
-    let bundle = "export default { onLoad(host) { console.log('stores ' + JSON.stringify(host.stores ?? null)); }, onUnload() { return { count: 3 }; } };";
+    // Logs what it was handed, and keeps a count for the next copy. It logs on a timer, which
+    // fires once its `onLoad` has answered: a reload sent while a copy is still in its `onLoad`
+    // stops it at once, without the `onUnload` whose count the next copy would get.
+    let bundle = "export default { onLoad(host) { const stores = JSON.stringify(host.stores ?? null); setTimeout(() => console.log('stores ' + stores), 0); }, onUnload() { return { count: 3 }; } };";
     let mut socket = developer_load(&folder, &dev_manifest(), bundle);
     let session = heard(&heard_from).split(' ').nth(1).unwrap().to_owned();
     listener.answer(session, "com.example.dev".to_owned(), true);
