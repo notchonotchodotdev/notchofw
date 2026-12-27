@@ -125,7 +125,7 @@ impl SettingsWindow {
             let focused = shown
                 .iter()
                 .find(|(_, widget, _)| widget.has_focus())
-                .map(|(row, ..)| unticked(row).kind);
+                .map(|(row, ..)| row.clone());
             while let Some(child) = self.rows.first_child() {
                 self.rows.remove(&child);
             }
@@ -158,7 +158,7 @@ impl SettingsWindow {
                 .collect();
             if let Some((_, widget, _)) = shown
                 .iter()
-                .find(|(row, ..)| Some(unticked(row).kind) == focused)
+                .find(|(row, ..)| focused.as_ref().is_some_and(|f| row.same_control(f)))
             {
                 widget.grab_focus();
             }
@@ -250,22 +250,12 @@ impl SettingsWindow {
 /// Whether `rows` has the controls shown, in order, only their ticks maybe changed.
 fn same_controls(shown: &[(Row, gtk::Widget, Option<gtk::CheckButton>)], rows: &[Row]) -> bool {
     shown.len() == rows.len()
-        && shown
-            .iter()
-            .zip(rows)
-            .all(|((a, ..), b)| unticked(a) == unticked(b))
-}
-
-/// The row with its tick left out: the same control, ticked or not.
-fn unticked(row: &Row) -> Row {
-    match &row.kind {
-        RowKind::Check { action, .. } => Row {
-            kind: RowKind::Check {
-                on: false,
-                action: action.clone(),
-            },
-            ..row.clone()
-        },
-        _ => row.clone(),
-    }
+        && shown.iter().zip(rows).all(|((a, ..), b)| {
+            // The same control, and the same words: a label that changes is made again.
+            a.same_control(b)
+                && Row {
+                    kind: a.kind.clone(),
+                    ..b.clone()
+                } == *a
+        })
 }
