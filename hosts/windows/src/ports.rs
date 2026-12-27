@@ -6,21 +6,23 @@
 //! (`shell`).
 
 use std::path::Path;
-use std::{mem, ptr};
+use std::{io, mem, ptr};
 
 use notcho_ffi::{
     Clipboard, HandoffEvents, LogLevel, LogPort, Notice, Notifier, PermissionPrompt,
     PermissionPrompter, PluginsObserver, Presenter, SettingsObserver, Severity, UrlOpener,
 };
+use notcho_hostkit::login::LoginItem;
 use notcho_hostkit::notices::{NoticeText, fit_utf16};
 use notcho_hostkit::prompts::{PermissionSheet, PromptRequest};
 use notcho_hostkit::urls::openable_url;
 use notcho_protocol::permission::{Replaces, Signer};
 use notcho_protocol::wire;
 use notcho_windows::resources::ICON_ID;
-use notcho_windows::{Hotkey, typed};
+use notcho_windows::{Hotkey, RUN_KEY, run_command, typed};
 use windows_sys::Win32::Foundation::{
-    GetLastError, GlobalFree, HANDLE, HWND, LPARAM, LRESULT, RECT, WPARAM,
+    ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, GetLastError, GlobalFree, HANDLE, HWND, LPARAM, LRESULT,
+    RECT, WPARAM,
 };
 use windows_sys::Win32::Graphics::Gdi::{
     COLOR_BTNFACE, CreateFontIndirectW, DT_CALCRECT, DT_WORDBREAK, DeleteObject, DrawTextW, GetDC,
@@ -34,6 +36,9 @@ use windows_sys::Win32::System::Memory::{
     GMEM_MOVEABLE, GlobalAlloc, GlobalLock, GlobalSize, GlobalUnlock,
 };
 use windows_sys::Win32::System::Ole::CF_UNICODETEXT;
+use windows_sys::Win32::System::Registry::{
+    HKEY_CURRENT_USER, REG_SZ, RRF_RT_REG_SZ, RegDeleteKeyValueW, RegGetValueW, RegSetKeyValueW,
+};
 use windows_sys::Win32::UI::HiDpi::{AdjustWindowRectExForDpi, SystemParametersInfoForDpi};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     EnableWindow, GetKeyboardLayout, MAPVK_VK_TO_VSC, MapVirtualKeyExW, RegisterHotKey,
@@ -220,6 +225,66 @@ impl LogPort for Ports {
             "{level:?} {}: {message}",
             plugin.as_deref().unwrap_or("notcho")
         );
+    }
+}
+
+/// Launch at login (spec §15.6): the value named for the app's id under the user's Run key
+/// (`notcho_windows::RUN_KEY`), starting its executable.
+pub struct RunKey {
+    name: Vec<u16>,
+    command: Vec<u16>,
+}
+
+impl RunKey {
+    pub fn new(id: &str, exe: &Path) -> Self {
+        Self {
+            name: wide(id),
+            command: wide(&run_command(exe)),
+        }
+    }
+}
+
+impl LoginItem for RunKey {
+    fn is_on(&self) -> bool {
+        let key = wide(RUN_KEY);
+        // SAFETY: NUL-terminated strings that outlive the call; no data is read back.
+        let read = unsafe {
+            RegGetValueW(
+                HKEY_CURRENT_USER,
+                key.as_ptr(),
+                self.name.as_ptr(),
+                RRF_RT_REG_SZ,
+                ptr::null_mut(),
+                ptr::null_mut(),
+                ptr::null_mut(),
+            )
+        };
+        read == ERROR_SUCCESS
+    }
+
+    /// Writes the value, making the key if it is missing, or deletes it (already gone is off).
+    fn set(&self, on: bool) -> io::Result<()> {
+        let key = wide(RUN_KEY);
+        // SAFETY: NUL-terminated strings and the command's bytes, NUL included, outlive the call.
+        let done = unsafe {
+            if on {
+                RegSetKeyValueW(
+                    HKEY_CURRENT_USER,
+                    key.as_ptr(),
+                    self.name.as_ptr(),
+                    REG_SZ,
+                    self.command.as_ptr().cast(),
+                    (self.command.len() * mem::size_of::<u16>()) as u32,
+                )
+            } else {
+                RegDeleteKeyValueW(HKEY_CURRENT_USER, key.as_ptr(), self.name.as_ptr())
+            }
+        };
+        match done {
+            ERROR_SUCCESS => Ok(()),
+            ERROR_FILE_NOT_FOUND if !on => Ok(()),
+            error => Err(io::Error::from_raw_os_error(error as i32)),
+        }
     }
 }
 

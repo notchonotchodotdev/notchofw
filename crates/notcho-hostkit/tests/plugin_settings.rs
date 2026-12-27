@@ -708,3 +708,29 @@ fn a_hotkey_the_desktop_won_t_register_shows_why() {
     pane.set_hotkey_problem(None);
     assert_eq!(hotkey_rows(&pane.rows(&text)).len(), 2);
 }
+
+/// Launch at login shows, ticked as the OS has it, only once the host says (Windows: the Run key);
+/// pressing it asks the core nothing, as the host switches it.
+#[test]
+fn launch_at_login_shows_once_the_host_reports_it() {
+    let text = HostText::new(&[]);
+    let mut pane = SettingsPane::default();
+    let labels = |pane: &SettingsPane| -> Vec<String> {
+        general(&pane.rows(&text))
+            .iter()
+            .map(|r| r.1.to_owned())
+            .collect()
+    };
+    assert!(!labels(&pane).contains(&"Launch at login".to_owned()));
+    for on in [true, false] {
+        pane.set_launch_at_login(on);
+        let rows = pane.rows(&text);
+        let general = general(&rows);
+        let check = RowKind::Check {
+            on,
+            action: PaneAction::LaunchAtLogin,
+        };
+        assert_eq!(general.last(), Some(&(&check, "Launch at login", false)));
+    }
+    assert_eq!(pane.act(&PaneAction::LaunchAtLogin), None);
+}

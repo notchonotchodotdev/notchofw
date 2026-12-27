@@ -19,6 +19,7 @@ pub mod images;
 pub mod interact;
 pub mod keyboard;
 pub mod layout;
+pub mod login;
 pub mod look;
 pub mod mouse;
 pub mod notices;

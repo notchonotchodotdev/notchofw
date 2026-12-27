@@ -85,6 +85,8 @@ pub enum PaneAction {
     Narrower,
     Wider,
     HideInFullScreen,
+    /// Switches launch at login, which the host keeps with the OS (`login::switch`).
+    LaunchAtLogin,
     /// Enables or disables the plugin; Re-enable enables it.
     Enabled(String),
     Permission {
@@ -155,6 +157,8 @@ pub struct SettingsPane {
     plugins: Option<Vec<InstalledPlugin>>,
     /// The plugin whose uninstall waits for the user's confirmation.
     uninstalling: Option<InstalledPlugin>,
+    /// Whether the app starts at login, once the host reports it: only then does it show.
+    launch_at_login: Option<bool>,
 }
 
 impl SettingsPane {
@@ -190,6 +194,12 @@ impl SettingsPane {
     /// Why the OS didn't register the hotkey, or `None` once it did.
     pub fn set_hotkey_problem(&mut self, problem: Option<String>) {
         self.hotkey_problem = problem.map(HotkeyProblem::Os);
+    }
+
+    /// Whether the app starts at login, as the OS has it. A host that calls this offers the switch:
+    /// it switches it itself when `LaunchAtLogin` is pressed.
+    pub fn set_launch_at_login(&mut self, on: bool) {
+        self.launch_at_login = Some(on);
     }
 
     pub fn recording(&self) -> bool {
@@ -325,6 +335,11 @@ impl SettingsPane {
             text.say("settings-hide-in-full-screen"),
             false,
         ));
+        if let Some(on) = self.launch_at_login {
+            let action = PaneAction::LaunchAtLogin;
+            let label = text.say("settings-launch-at-login");
+            rows.push(Row::new(RowKind::Check { on, action }, label, false));
+        }
     }
 
     /// The hotkey by name, the recorder's button, and why the hotkey isn't in use, if it isn't.
@@ -372,6 +387,7 @@ impl SettingsPane {
         };
         match action {
             PaneAction::Display(choice) => set(Setting::Display(choice.clone()), "display"),
+            PaneAction::LaunchAtLogin => None,
             PaneAction::RecordHotkey => {
                 self.recording = !self.recording;
                 None

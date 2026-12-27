@@ -3,7 +3,7 @@
 
 use std::ffi::OsString;
 use std::fmt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use notcho_hostkit::host_text::{HostText, Message};
 use notcho_hostkit::packages::is_package;
@@ -50,6 +50,15 @@ pub mod format;
 pub mod icons;
 pub mod keys;
 pub mod resources;
+
+/// The user's Run key, under `HKEY_CURRENT_USER`: launch at login (spec §15.6) is a value there,
+/// named for the app's id.
+pub const RUN_KEY: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
+
+/// What the Run value starts: the executable `exe`, quoted, as its path may hold spaces.
+pub fn run_command(exe: &Path) -> String {
+    format!("\"{}\"", exe.display())
+}
 
 /// The app's data folder, `id` (`notcho`, or a standalone app's bundle id, spec §15.8) under
 /// `%LOCALAPPDATA%` (`local_app_data`); none when that isn't set. The core refuses a relative one.

@@ -39,6 +39,7 @@ use notcho_hostkit::host_text::{HostText, Message};
 use notcho_hostkit::images::{ImageStore, premultiplied_bgra};
 use notcho_hostkit::interact::{Controls, InputAction, Path, caret_blink};
 use notcho_hostkit::keyboard::{KeyAction, Keyboard};
+use notcho_hostkit::login::{LoginItem, switch};
 use notcho_hostkit::look::{NotchColor, NotchLook};
 use notcho_hostkit::mouse::MouseAction;
 use notcho_hostkit::notices::NoticeText;
@@ -47,7 +48,7 @@ use notcho_hostkit::packages::{is_package, not_a_package, not_installed};
 use notcho_hostkit::page_dots::PageDots;
 use notcho_hostkit::paint::Painter;
 use notcho_hostkit::panels::{Layer, Panels};
-use notcho_hostkit::plugin_settings::{InstalledPlugin, Row, RowKind, SettingsPane};
+use notcho_hostkit::plugin_settings::{InstalledPlugin, PaneAction, Row, RowKind, SettingsPane};
 use notcho_hostkit::prompts::{PermissionPrompts, PromptAction};
 use notcho_hostkit::render::RenderNode;
 use notcho_hostkit::scroll::{Scrolls, WHEEL_STEP};
@@ -151,7 +152,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 use windows_sys::Win32::UI::Shell::NIN_SELECT;
 
 use crate::dialogs::{self, SettingsWindow};
-use crate::ports::{self, Call, NIN_KEYSELECT, Ports, PromptWindow, Tray, WM_PORT, WM_TRAY};
+use crate::ports::{
+    self, Call, NIN_KEYSELECT, Ports, PromptWindow, RunKey, Tray, WM_PORT, WM_TRAY,
+};
 use notcho_hostkit::render::Identity;
 
 // The library decides on Win32's values by number: they are the system's.
@@ -220,9 +223,10 @@ thread_local! {
 
 pub fn run() {
     // notcho, or a standalone app around one plugin, as the config beside the executable says.
-    let folder = env::current_exe()
-        .ok()
-        .and_then(|exe| exe.parent().map(path::Path::to_path_buf))
+    let exe = env::current_exe().unwrap_or_else(|_| fail("the app's folder isn't known"));
+    let folder = exe
+        .parent()
+        .map(path::Path::to_path_buf)
         .unwrap_or_else(|| fail("the app's folder isn't known"));
     let mode = AppMode::beside(&folder).unwrap_or_else(|e| fail(&e.to_string()));
 
@@ -339,6 +343,7 @@ pub fn run() {
         bundled: mode.bundled_plugin(&folder),
         onboarding: Onboarding::default(),
         welcome: false,
+        login: RunKey::new(mode.id(), &exe),
         mode,
         handoff,
     };
@@ -531,6 +536,8 @@ struct App {
     onboarding: Onboarding,
     /// The onboarding is to show, outside the app.
     welcome: bool,
+    /// Launch at login, the app's value under the Run key.
+    login: RunKey,
     /// Who of the notcho apps running hosts the notch, until the app quits.
     handoff: Option<Arc<Handoff>>,
 }
@@ -747,7 +754,7 @@ impl App {
             unsafe { SetForegroundWindow(settings.window) };
             return;
         }
-        self.rows = self.pane.rows_in(&self.text, &self.mode);
+        self.rows = self.settings_rows();
         self.generation += 1;
         let scale = self.monitors[0].display_info().scale();
         let title = self.mode.settings_title(&self.text);
@@ -757,12 +764,28 @@ impl App {
 
     /// Shows the settings and plugins as last reported, while Settings is open.
     fn show_settings(&mut self) {
-        let Some(settings) = &mut self.settings_window else {
+        if self.settings_window.is_none() {
             return;
-        };
-        self.rows = self.pane.rows_in(&self.text, &self.mode);
+        }
+        self.rows = self.settings_rows();
         self.generation += 1;
-        settings.show(&self.rows, self.generation);
+        if let Some(settings) = &mut self.settings_window {
+            settings.show(&self.rows, self.generation);
+        }
+    }
+
+    /// Settings' rows, launch at login as the Run key has it now.
+    fn settings_rows(&mut self) -> Vec<Row> {
+        self.pane.set_launch_at_login(self.login.is_on());
+        self.pane.rows_in(&self.text, &self.mode)
+    }
+
+    /// Switches launch at login; a change Windows refuses is an error notice.
+    fn switch_login(&mut self) {
+        if let Some(problem) = switch(&self.login, &self.text) {
+            self.notify_error(&NoticeText::new(wire::Severity::Error, None, &problem));
+        }
+        self.show_settings();
     }
 
     /// A press in Settings; one from rows made again since is ignored.
@@ -775,6 +798,9 @@ impl App {
             }
             _ => return,
         };
+        if action == PaneAction::LaunchAtLogin {
+            return self.switch_login();
+        }
         match self.pane.act(&action) {
             Some(command) => self.run(command),
             None => self.ask_uninstall = self.pane.uninstall_question(&self.text),
