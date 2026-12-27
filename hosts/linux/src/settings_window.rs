@@ -114,7 +114,18 @@ impl SettingsWindow {
 
     fn control(&self, row: &Row) -> (gtk::Widget, Option<gtk::CheckButton>) {
         let label = |class: Option<&str>| {
-            let label = gtk::Label::new(Some(&row.label));
+            // A section's title is a heading a screen reader jumps between (NOT-523).
+            let role = match row.kind {
+                RowKind::Heading => gtk::AccessibleRole::Heading,
+                _ => gtk::AccessibleRole::Label,
+            };
+            let label: gtk::Label = gtk::glib::Object::builder()
+                .property("label", &row.label)
+                .property("accessible-role", role)
+                .build();
+            if role == gtk::AccessibleRole::Heading {
+                label.update_property(&[gtk::accessible::Property::Level(2)]);
+            }
             label.set_xalign(0.0);
             label.set_wrap(true);
             if let Some(class) = class {

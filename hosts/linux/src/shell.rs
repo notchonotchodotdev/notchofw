@@ -114,6 +114,9 @@ pub fn run() {
         .and_then(|exe| exe.parent().map(Path::to_path_buf))
         .unwrap_or_else(|| fail("the app's folder isn't known"));
     let mode = AppMode::beside(&folder).unwrap_or_else(|e| fail(&e.to_string()));
+    // AT-SPI names the app by its program name, "Unnamed" without one (NOT-523).
+    glib::set_prgname(Some(mode.name()));
+    glib::set_application_name(mode.name());
     let bus = |kind| {
         gio::bus_get_sync(kind, None::<&gio::Cancellable>)
             .inspect_err(|e| eprintln!("notcho: the {kind:?} D-Bus wasn't reached: {e}"))
