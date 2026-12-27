@@ -247,6 +247,11 @@ impl Canvas {
                             Some(scroll) => {
                                 let layout =
                                     self.layout(text, font, None, None, false, *right_to_left)?;
+                                // Unbounded, a right-to-left layout puts its text at its far right
+                                // edge, off any screen: as wide as the text, it starts at `x`.
+                                let mut metrics = DWRITE_TEXT_METRICS::default();
+                                layout.GetMetrics(&mut metrics)?;
+                                layout.SetMaxWidth(metrics.widthIncludingTrailingWhitespace)?;
                                 dc.PushAxisAlignedClip(
                                     &d2d_rect(*rect),
                                     D2D1_ANTIALIAS_MODE_PER_PRIMITIVE,
