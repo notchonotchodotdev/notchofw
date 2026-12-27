@@ -297,4 +297,8 @@ fn launch_at_login_says_why_it_can_t_change() {
         entry: String::new(),
     };
     assert!(folder.set(true).is_err(), "a folder in its place");
+    assert!(
+        folder.set(false).is_err(),
+        "a folder isn't removed as an entry"
+    );
 }
