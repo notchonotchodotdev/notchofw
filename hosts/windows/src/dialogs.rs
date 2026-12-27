@@ -376,6 +376,9 @@ impl SettingsWindow {
                     ptr::null(),
                 );
                 SendMessageW(control, WM_SETFONT, self.font as WPARAM, 0);
+                if let Some(name) = &r.accessible_label {
+                    name_control(control, name);
+                }
                 if matches!(r.kind, RowKind::Error) {
                     // What `WM_CTLCOLORSTATIC` reads to draw it red.
                     SetWindowLongPtrW(control, GWLP_USERDATA, 1);
@@ -414,6 +417,30 @@ impl SettingsWindow {
             DestroyWindow(self.window);
             DeleteObject(self.font);
         }
+    }
+}
+
+/// Gives `control` the name a screen reader says instead of its text (Dynamic Annotation); one
+/// that can't be given leaves its text as its name.
+fn name_control(control: HWND, name: &str) {
+    use windows::Win32::System::Com::{CLSCTX_INPROC_SERVER, CoCreateInstance};
+    use windows::Win32::UI::Accessibility::{CAccPropServices, IAccPropServices, PROPID_ACC_NAME};
+    use windows::core::HSTRING;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{CHILDID_SELF, OBJID_CLIENT};
+    // SAFETY: COM is initialised on this thread (the app's); the control is alive.
+    unsafe {
+        let Ok(services) =
+            CoCreateInstance::<_, IAccPropServices>(&CAccPropServices, None, CLSCTX_INPROC_SERVER)
+        else {
+            return;
+        };
+        let _ = services.SetHwndPropStr(
+            windows::Win32::Foundation::HWND(control),
+            OBJID_CLIENT as u32,
+            CHILDID_SELF,
+            PROPID_ACC_NAME,
+            &HSTRING::from(name),
+        );
     }
 }
 

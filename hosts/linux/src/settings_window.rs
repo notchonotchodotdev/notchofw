@@ -210,6 +210,9 @@ impl SettingsWindow {
             }
             RowKind::Button(action) => {
                 let button = gtk::Button::with_label(&row.label);
+                if let Some(name) = &row.accessible_label {
+                    button.update_property(&[gtk::accessible::Property::Label(name)]);
+                }
                 button.set_halign(gtk::Align::Start);
                 let (run, action) = (self.run.clone(), action.clone());
                 button.connect_clicked(move |_| run(Ask::Pane(action.clone())));

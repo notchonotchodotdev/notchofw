@@ -371,6 +371,26 @@ fn each_plugin_moves_up_or_down_where_it_can() {
     );
 }
 
+/// A screen reader hears which plugin a move moves, as the buttons only say Move up or down.
+#[test]
+fn a_move_names_its_plugin_to_a_screen_reader() {
+    let text = HostText::new(&[]);
+    let [a, b] = ["com.example.a", "com.example.b"].map(|id| plugin(id, true, &[], &[]));
+    let named: Vec<_> = pane(vec![a, b])
+        .rows(&text)
+        .into_iter()
+        .filter(|r| r.kind != RowKind::Heading)
+        .filter_map(|r| r.accessible_label)
+        .collect();
+    assert_eq!(
+        named,
+        [
+            "Move \u{2068}com.example.a name\u{2069} down",
+            "Move \u{2068}com.example.b name\u{2069} up",
+        ]
+    );
+}
+
 #[test]
 fn a_move_shows_at_once_and_sends_the_whole_order() {
     let [a, b, c] = ["com.example.a", "com.example.b", "com.example.\"c\""]
@@ -741,6 +761,7 @@ fn a_row_is_the_same_control_ticked_or_not() {
         kind,
         label: label.into(),
         indent: false,
+        accessible_label: None,
     };
     let enabled = |on, id: &str| RowKind::Check {
         on,
@@ -763,4 +784,12 @@ fn a_row_is_the_same_control_ticked_or_not() {
         "Move up"
     )));
     assert!(!up.same_control(&weather));
+    let named = Row {
+        accessible_label: Some("Move Weather up".into()),
+        ..up.clone()
+    };
+    assert!(
+        up.same_control(&named),
+        "whatever it says to a screen reader"
+    );
 }

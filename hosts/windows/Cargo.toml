@@ -18,7 +18,7 @@ serde_json = "=1.0.157"
 [target.'cfg(all(windows, not(loom)))'.dependencies]
 notcho-ffi = { path = "../../crates/notcho-ffi" }
 accesskit_windows = "=0.35.3"
-# DirectComposition and Direct2D are COM interfaces, which only `windows` binds; the plain calls
+# DirectComposition, Direct2D and IAccPropServices are COM interfaces, which only `windows` binds; the plain calls
 # stay on `windows-sys`.
 windows = { version = "=0.101.0", features = [
   "Win32_Foundation",
@@ -30,6 +30,8 @@ windows = { version = "=0.101.0", features = [
   "Win32_Graphics_DirectWrite",
   "Win32_Graphics_Dxgi",
   "Win32_Graphics_Dxgi_Common",
+  "Win32_System_Com",
+  "Win32_UI_Accessibility",
 ] }
 windows-numerics = "=0.101.0"
 windows-sys = { version = "=0.101.0", features = [

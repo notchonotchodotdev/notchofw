@@ -96,6 +96,7 @@ fn developer_rows(pane: &SettingsPane, mode: &AppMode) -> Vec<(RowKind, String, 
                  kind,
                  label,
                  indent,
+                 ..
              }| (kind.clone(), label.clone(), *indent),
         )
         .collect()

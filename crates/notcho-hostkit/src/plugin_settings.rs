@@ -130,6 +130,8 @@ pub struct Row {
     pub kind: RowKind,
     pub label: String,
     pub indent: bool,
+    /// What a screen reader says for it instead of `label`, when `label` alone doesn't say enough.
+    pub accessible_label: Option<String>,
 }
 
 impl Row {
@@ -138,6 +140,7 @@ impl Row {
             kind,
             label,
             indent,
+            accessible_label: None,
         }
     }
 
@@ -567,10 +570,23 @@ fn plugin_rows(
     if plugin.revoked {
         rows.push(Row::new(RowKind::Error, text.say("settings-revoked"), true));
     }
-    let labels = [text.say("settings-move-up"), text.say("settings-move-down")];
-    for (action, label) in moves.into_iter().zip(labels) {
+    let name = || plugin.name.clone();
+    let moves = moves.into_iter().zip([
+        (
+            text.say("settings-move-up"),
+            Message::new("settings-move-up-named").arg("plugin", name()),
+        ),
+        (
+            text.say("settings-move-down"),
+            Message::new("settings-move-down-named").arg("plugin", name()),
+        ),
+    ]);
+    for (action, (label, named)) in moves {
         if let Some(action) = action {
-            rows.push(Row::new(RowKind::Button(action), label, true));
+            rows.push(Row {
+                accessible_label: Some(text.render(&named)),
+                ..Row::new(RowKind::Button(action), label, true)
+            });
         }
     }
     if uninstalls && plugin.from.is_none() {

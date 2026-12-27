@@ -58,6 +58,9 @@ settings-re-enable = Re-enable
 settings-revoked = The key that signed it was revoked, so it may not be what its developer made. Uninstall it unless you trust this copy.
 settings-move-up = Move up
 settings-move-down = Move down
+# What a screen reader says for Move up and Move down: the plugin's name.
+settings-move-up-named = Move { $plugin } up
+settings-move-down-named = Move { $plugin } down
 settings-uninstall-question = Uninstall { $name }?
 settings-uninstall-detail = Its code, its stored data and its permissions are removed.
 settings-launch-at-login = Launch at login
