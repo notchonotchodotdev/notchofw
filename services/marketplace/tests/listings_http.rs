@@ -354,3 +354,24 @@ async fn reads_fail_when_the_database_does() {
         (StatusCode::INTERNAL_SERVER_ERROR, "internal")
     );
 }
+
+#[tokio::test]
+async fn listing_writes_count_against_the_tokens_limit() {
+    let (api, token) = listed().await;
+    let path = format!("/v1/listings/{ID}");
+    // The publisher's set-up and `listed` made writes with other credentials or this one.
+    let mut refused = None;
+    for _ in 0..60 {
+        let (status, body) = api.json(Method::PUT, &path, &token, &listing_body()).await;
+        if status != StatusCode::OK {
+            refused = Some((status, code(&body).to_owned()));
+            break;
+        }
+    }
+    assert_eq!(
+        refused,
+        Some((StatusCode::TOO_MANY_REQUESTS, "rate_limited".to_owned()))
+    );
+    let (status, _) = api.get(&path).await;
+    assert_eq!(status, StatusCode::OK, "reads aren't limited");
+}

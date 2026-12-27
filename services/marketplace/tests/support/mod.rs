@@ -294,6 +294,7 @@ impl World {
                 &challenge.nonce,
                 &key.public().to_string(),
                 &signature,
+                None,
             )
             .await
             .unwrap();
