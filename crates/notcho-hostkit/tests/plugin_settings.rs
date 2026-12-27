@@ -314,3 +314,85 @@ fn the_question_goes_away_if_the_plugin_does() {
     pane.set_plugins(vec![b]);
     assert_eq!(pane.confirm_uninstall(), None);
 }
+
+fn moves(rows: &[Row]) -> Vec<(PaneAction, &str)> {
+    rows.iter()
+        .filter_map(|r| match &r.kind {
+            RowKind::Button(action @ (PaneAction::MoveUp(_) | PaneAction::MoveDown(_))) => {
+                assert!(r.indent, "under its plugin");
+                Some((action.clone(), r.label.as_str()))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn each_plugin_moves_up_or_down_where_it_can() {
+    let text = HostText::new(&[]);
+    let [a, b, c] =
+        ["com.example.a", "com.example.b", "com.example.c"].map(|id| plugin(id, true, &[], &[]));
+    let id = |s: &str| s.to_owned();
+    assert_eq!(
+        moves(&pane(vec![a.clone(), b.clone(), c]).rows(&text)),
+        [
+            (PaneAction::MoveDown(id("com.example.a")), "Move down"),
+            (PaneAction::MoveUp(id("com.example.b")), "Move up"),
+            (PaneAction::MoveDown(id("com.example.b")), "Move down"),
+            (PaneAction::MoveUp(id("com.example.c")), "Move up"),
+        ]
+    );
+    assert_eq!(moves(&pane(vec![a.clone()]).rows(&text)), [], "one alone");
+    // Before Uninstall…, which stays last.
+    let rows = pane(vec![a, b]).rows(&text);
+    assert_eq!(
+        rows[5].kind,
+        RowKind::Button(PaneAction::MoveDown(id("com.example.a")))
+    );
+    assert_eq!(
+        rows[6].kind,
+        RowKind::Button(PaneAction::Uninstall(id("com.example.a")))
+    );
+}
+
+#[test]
+fn a_move_shows_at_once_and_sends_the_whole_order() {
+    let [a, b, c] = ["com.example.a", "com.example.b", "com.example.\"c\""]
+        .map(|id| plugin(id, true, &[], &[]));
+    let mut pane = pane(vec![a.clone(), b.clone(), c.clone()]);
+    let order = |value: &str| {
+        Some(CoreCommand::SetSetting {
+            key: "priorityOrder".into(),
+            value: value.into(),
+        })
+    };
+    assert_eq!(
+        pane.act(&PaneAction::MoveUp("com.example.b".into())),
+        order(r#"["com.example.b","com.example.a","com.example.\"c\""]"#)
+    );
+    assert_eq!(pane.plugins(), Some(&[b.clone(), a.clone(), c.clone()][..]));
+    assert_eq!(
+        pane.act(&PaneAction::MoveDown("com.example.a".into())),
+        order(r#"["com.example.b","com.example.\"c\"","com.example.a"]"#)
+    );
+    assert_eq!(pane.plugins(), Some(&[b, c, a][..]));
+}
+
+#[test]
+fn a_move_past_either_end_or_of_a_plugin_not_listed_does_nothing() {
+    let [a, b] = ["com.example.a", "com.example.b"].map(|id| plugin(id, true, &[], &[]));
+    let mut pane = pane(vec![a.clone(), b.clone()]);
+    for action in [
+        PaneAction::MoveUp("com.example.a".into()),
+        PaneAction::MoveDown("com.example.b".into()),
+        PaneAction::MoveUp("com.example.gone".into()),
+        PaneAction::MoveDown("com.example.gone".into()),
+    ] {
+        assert_eq!(pane.act(&action), None, "{action:?}");
+    }
+    assert_eq!(pane.plugins(), Some(&[a, b][..]));
+    assert_eq!(
+        SettingsPane::default().act(&PaneAction::MoveUp("x.y.z".into())),
+        None
+    );
+}

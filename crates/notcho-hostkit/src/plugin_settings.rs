@@ -79,6 +79,9 @@ pub enum PaneAction {
     },
     /// Asks to uninstall the plugin.
     Uninstall(String),
+    /// Moves the plugin one place up the priority order, or down (spec §9.3).
+    MoveUp(String),
+    MoveDown(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -186,8 +189,14 @@ impl SettingsPane {
                 false,
             )),
             Some(plugins) => {
-                for plugin in plugins {
-                    plugin_rows(plugin, text, mode.manages_plugins(), &mut rows);
+                for (i, plugin) in plugins.iter().enumerate() {
+                    let manages = mode.manages_plugins();
+                    let moves = [
+                        (manages && i > 0).then(|| PaneAction::MoveUp(plugin.id.clone())),
+                        (manages && i + 1 < plugins.len())
+                            .then(|| PaneAction::MoveDown(plugin.id.clone())),
+                    ];
+                    plugin_rows(plugin, text, manages, moves, &mut rows);
                 }
             }
         }
@@ -216,7 +225,23 @@ impl SettingsPane {
                 self.uninstalling = find(id).cloned();
                 None
             }
+            PaneAction::MoveUp(id) => self.swap(id, |i| i.checked_sub(1)),
+            PaneAction::MoveDown(id) => self.swap(id, |i| Some(i + 1)),
         }
+    }
+
+    /// Swaps the plugin `id` with the one at `with` its index, shown at once since the core
+    /// doesn't report the list again, and sends the whole order as `priorityOrder` (spec §9.3).
+    fn swap(&mut self, id: &str, with: fn(usize) -> Option<usize>) -> Option<CoreCommand> {
+        let plugins = self.plugins.as_mut()?;
+        let at = plugins.iter().position(|p| p.id == id)?;
+        let to = with(at).filter(|&to| to < plugins.len())?;
+        plugins.swap(at, to);
+        let ids: Vec<_> = plugins.iter().map(|p| p.id.as_str()).collect();
+        Some(CoreCommand::SetSetting {
+            key: "priorityOrder".to_owned(),
+            value: Value::from(ids).to_string(),
+        })
     }
 
     pub fn uninstalling(&self) -> Option<&InstalledPlugin> {
@@ -242,10 +267,17 @@ impl SettingsPane {
 }
 
 /// A plugin's toggle, its id and version, a checkbox per permission it asks for, ticked when
-/// granted, its last error with Re-enable, a warning when its key was revoked, and Uninstall… when
+/// granted, its last error with Re-enable, a warning when its key was
+/// revoked, its `moves` up and down the order, and Uninstall… when
 /// the app `uninstalls`. A guest's plugin names its app, where its permissions change, and lists
 /// those granted read-only.
-fn plugin_rows(plugin: &InstalledPlugin, text: &HostText, uninstalls: bool, rows: &mut Vec<Row>) {
+fn plugin_rows(
+    plugin: &InstalledPlugin,
+    text: &HostText,
+    uninstalls: bool,
+    moves: [Option<PaneAction>; 2],
+    rows: &mut Vec<Row>,
+) {
     let id = || plugin.id.clone();
     rows.push(Row::new(
         RowKind::Check {
@@ -285,6 +317,12 @@ fn plugin_rows(plugin: &InstalledPlugin, text: &HostText, uninstalls: bool, rows
     }
     if plugin.revoked {
         rows.push(Row::new(RowKind::Error, text.say("settings-revoked"), true));
+    }
+    let labels = [text.say("settings-move-up"), text.say("settings-move-down")];
+    for (action, label) in moves.into_iter().zip(labels) {
+        if let Some(action) = action {
+            rows.push(Row::new(RowKind::Button(action), label, true));
+        }
     }
     if uninstalls && plugin.from.is_none() {
         let uninstall = RowKind::Button(PaneAction::Uninstall(id()));

@@ -152,6 +152,29 @@ fn a_standalone_app_s_settings_show_its_one_plugin_without_uninstall() {
 }
 
 #[test]
+fn a_standalone_app_doesn_t_reorder_plugins() {
+    let text = HostText::new(&[]);
+    let mut pane = SettingsPane::default();
+    pane.set_plugins(vec![
+        plugin("com.example.weather", None),
+        plugin("com.example.other", None),
+    ]);
+    let moves = |mode: &AppMode| {
+        pane.rows_in(&text, mode)
+            .iter()
+            .filter(|r| {
+                matches!(
+                    r.kind,
+                    RowKind::Button(PaneAction::MoveUp(_) | PaneAction::MoveDown(_))
+                )
+            })
+            .count()
+    };
+    assert_eq!(moves(&weather()), 0);
+    assert_eq!(moves(&AppMode::Shared), 2);
+}
+
+#[test]
 fn a_guest_s_plugin_says_its_app_and_lists_its_grants_read_only() {
     let text = HostText::new(&[]);
     let mut pane = SettingsPane::default();

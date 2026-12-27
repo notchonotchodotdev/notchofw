@@ -26,8 +26,8 @@ pub struct SettingsWindow {
     window: gtk::Window,
     rows: gtk::Box,
     login: gtk::CheckButton,
-    /// The rows shown, and each one's check button.
-    shown: RefCell<Vec<(Row, Option<gtk::CheckButton>)>>,
+    /// The rows shown, each one's control, and its check button.
+    shown: RefCell<Vec<(Row, gtk::Widget, Option<gtk::CheckButton>)>>,
     /// Set while a report is put in the controls, so their signals send nothing.
     updating: Rc<Cell<bool>>,
     run: Run,
@@ -85,12 +85,17 @@ impl SettingsWindow {
         self.login.set_active(launches_at_login);
         let mut shown = self.shown.borrow_mut();
         if same_controls(&shown, &rows) {
-            for ((_, check), row) in shown.iter().zip(&rows) {
+            for ((_, _, check), row) in shown.iter().zip(&rows) {
                 if let (Some(check), RowKind::Check { on, .. }) = (check, &row.kind) {
                     check.set_active(*on);
                 }
             }
         } else {
+            // A move rebuilds the rows: the keyboard stays on the control pressed, if still there.
+            let focused = shown
+                .iter()
+                .find(|(_, widget, _)| widget.has_focus())
+                .map(|(row, ..)| unticked(row));
             while let Some(child) = self.rows.first_child() {
                 self.rows.remove(&child);
             }
@@ -102,11 +107,17 @@ impl SettingsWindow {
                         widget.set_margin_start(24);
                     }
                     self.rows.append(&widget);
-                    (row.clone(), check)
+                    (row.clone(), widget, check)
                 })
                 .collect();
+            if let Some((_, widget, _)) = shown
+                .iter()
+                .find(|(row, ..)| Some(unticked(row)) == focused)
+            {
+                widget.grab_focus();
+            }
         }
-        for ((shown, _), row) in shown.iter_mut().zip(rows) {
+        for ((shown, ..), row) in shown.iter_mut().zip(rows) {
             *shown = row;
         }
         self.updating.set(false);
@@ -186,8 +197,17 @@ impl SettingsWindow {
 }
 
 /// Whether `rows` has the controls shown, in order, only their ticks maybe changed.
-fn same_controls(shown: &[(Row, Option<gtk::CheckButton>)], rows: &[Row]) -> bool {
-    let unticked = |row: &Row| match &row.kind {
+fn same_controls(shown: &[(Row, gtk::Widget, Option<gtk::CheckButton>)], rows: &[Row]) -> bool {
+    shown.len() == rows.len()
+        && shown
+            .iter()
+            .zip(rows)
+            .all(|((a, ..), b)| unticked(a) == unticked(b))
+}
+
+/// The row with its tick left out: the same control, ticked or not.
+fn unticked(row: &Row) -> Row {
+    match &row.kind {
         RowKind::Check { action, .. } => Row {
             kind: RowKind::Check {
                 on: false,
@@ -196,10 +216,5 @@ fn same_controls(shown: &[(Row, Option<gtk::CheckButton>)], rows: &[Row]) -> boo
             ..row.clone()
         },
         _ => row.clone(),
-    };
-    shown.len() == rows.len()
-        && shown
-            .iter()
-            .zip(rows)
-            .all(|((a, _), b)| unticked(a) == unticked(b))
+    }
 }
