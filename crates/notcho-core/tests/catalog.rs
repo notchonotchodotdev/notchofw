@@ -224,6 +224,7 @@ fn the_revocation_list_reads_each_kind_of_entry() {
         v: 1,
         revocations: vec![revoke(&key(9), &public(2))],
         blocks: vec![block(&key(9), FOCUS, "1.3.0", "malware")],
+        ..RevocationList::default()
     };
     let json = serde_json::to_string(&list).unwrap();
     assert_eq!(RevocationList::parse(json.as_bytes()), Ok(list));

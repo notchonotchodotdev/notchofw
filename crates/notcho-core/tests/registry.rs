@@ -96,6 +96,7 @@ fn an_added_plugin_is_enabled_with_its_grants_and_stored() {
         crashed: None,
         developer: None,
         declined: None,
+        license: None,
     };
     assert_eq!(registry.get(ID), Some(&entry));
     assert_eq!(registry.enabled().collect::<Vec<_>>(), [ID]);
@@ -131,6 +132,7 @@ fn adding_again_replaces_the_grants_and_keeps_the_rest() {
             crashed: Some("boom".into()),
             developer: None,
             declined: None,
+            license: None,
         })
     );
 }
@@ -544,6 +546,7 @@ fn a_grant_this_build_does_not_know_is_dropped_and_logged_and_the_entry_kept() {
             crashed: Some("boom".into()),
             developer: None,
             declined: None,
+            license: None,
         })
     );
     assert_eq!(s.permissions.granted(ID), [Storage, Network]);
@@ -762,5 +765,114 @@ mod blocks {
         assert!(registry.blocks().is_empty());
         assert!(s.stored().is_empty());
         assert!(s.logs()[0].2.starts_with("unreadable blocks removed: "));
+    }
+}
+
+mod licenses {
+    //! License tokens in the registry (ADR 0033 §4): each plugin's token beside its entry, the
+    //! license revocations a license key signed, and the latest wall-clock time seen.
+
+    use super::*;
+    use notcho_core::license::revoke_license;
+    use notcho_core::signature::DeveloperKey;
+
+    fn key(n: u8) -> DeveloperKey {
+        DeveloperKey::from_seed([n; 32])
+    }
+
+    #[test]
+    fn a_plugin_s_token_is_kept_with_its_entry_until_cleared() {
+        let mut s = setup();
+        let mut registry = s.with_one();
+        registry.set_license(ID, Some("{}".to_owned())).unwrap();
+        assert_eq!(s.stored()[ID]["license"], "{}");
+        assert_eq!(
+            s.load().get(ID).and_then(|e| e.license.clone()).as_deref(),
+            Some("{}")
+        );
+        // An update keeps it.
+        registry.add(ID, vec![Storage], None).unwrap();
+        assert_eq!(s.stored()[ID]["license"], "{}");
+        registry.set_license(ID, None).unwrap();
+        assert_eq!(s.stored()[ID].get("license"), None);
+        assert!(matches!(
+            registry.set_license("com.example.none", None),
+            Err(RegistryError::NotInstalled(_))
+        ));
+    }
+
+    #[test]
+    fn a_license_revocation_a_license_key_signed_is_kept_across_restarts() {
+        let mut s = setup();
+        let mut registry = s.with_one();
+        let keys = [key(6).public(), key(7).public()];
+        let revocation = revoke_license(&key(7), "lic_1", "refunded");
+        assert!(registry.revoke_license(revocation.clone(), &keys).unwrap());
+        assert_eq!(registry.revoked_licenses(), ["lic_1"]);
+        assert_eq!(s.load().revoked_licenses(), ["lic_1"]);
+        assert_eq!(s.load().revoked(), [], "no key is revoked");
+        let revision = registry.revision();
+        assert!(!registry.revoke_license(revocation, &keys).unwrap());
+        assert_eq!(registry.revision(), revision, "kept once");
+    }
+
+    #[test]
+    fn a_license_revocation_no_license_key_signed_is_refused() {
+        let mut s = setup();
+        let mut registry = s.with_one();
+        let error = registry
+            .revoke_license(revoke_license(&key(3), "lic_1", "x"), &[key(7).public()])
+            .unwrap_err();
+        assert!(matches!(&error, RegistryError::LicenseRevocation(id) if id == "lic_1"));
+        assert_eq!(
+            error.to_string().replace(['\u{2068}', '\u{2069}'], ""),
+            "the revocation of license lic_1 isn't signed by a license key"
+        );
+        assert!(registry.revoked_licenses().is_empty());
+        assert_eq!(s.stored().get("#license-revocations"), None);
+    }
+
+    #[test]
+    fn the_latest_time_seen_only_moves_forward_and_is_kept() {
+        let mut s = setup();
+        let mut registry = s.with_one();
+        assert_eq!(registry.seen(), 0);
+        assert_eq!(registry.see(200).unwrap(), 200);
+        assert_eq!(s.stored()["#seen"], 200);
+        let revision = registry.revision();
+        assert_eq!(registry.see(100).unwrap(), 200, "a clock wound back");
+        assert_eq!(registry.see(200).unwrap(), 200);
+        assert_eq!(registry.revision(), revision, "nothing to save");
+        assert_eq!(s.load().seen(), 200);
+        assert_eq!(
+            s.load().get(ID).map(|e| e.granted.clone()),
+            Some(vec![Storage])
+        );
+    }
+
+    #[test]
+    fn unreadable_license_revocations_or_time_are_dropped_and_logged() {
+        let mut s = setup();
+        s.store
+            .flush(&Entries::from([
+                ("#license-revocations".into(), json!("nope")),
+                ("#seen".into(), json!("nope")),
+            ]))
+            .unwrap();
+        let registry = s.load();
+        assert!(registry.revoked_licenses().is_empty());
+        assert_eq!(registry.seen(), 0);
+        assert!(s.stored().is_empty());
+        let logs: Vec<_> = s.logs().into_iter().map(|log| log.2).collect();
+        assert!(
+            logs.iter()
+                .any(|l| l.starts_with("unreadable license revocations removed: ")),
+            "{logs:?}"
+        );
+        assert!(
+            logs.iter()
+                .any(|l| l.starts_with("unreadable seen time removed: ")),
+            "{logs:?}"
+        );
     }
 }

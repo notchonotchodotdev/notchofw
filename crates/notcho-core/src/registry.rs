@@ -3,7 +3,8 @@
 //! restarts. At most [`MAX_ENABLED`] plugins are enabled. The code on disk is the truth for what
 //! is installed: [`Registry::load`] drops entries whose code is gone and ignores code without one.
 //! It also pins each signed plugin's developer key and keeps the revoked keys and the
-//! marketplaces' version blocks (ADR 0031).
+//! marketplaces' version blocks (ADR 0031), and for paid plugins their license tokens, the
+//! revoked licenses and the latest wall-clock time seen (ADR 0033).
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -19,6 +20,7 @@ use crate::catalog::Block;
 use crate::installer::PluginFiles;
 use crate::kv::{Entries, KvError, KvStore};
 use crate::l10n::{self, Message};
+use crate::license::LicenseRevocation;
 use crate::log::{Level, Logger, Record};
 use crate::permissions::{Permissions, PermissionsChanged};
 use crate::signature::{PublicKey, Revocation};
@@ -29,12 +31,17 @@ pub const MAX_ENABLED: usize = 32;
 /// The store's keys for what isn't a plugin's entry: no plugin id starts with `#`.
 const REVOCATIONS: &str = "#revocations";
 const BLOCKS: &str = "#blocks";
+const LICENSE_REVOCATIONS: &str = "#license-revocations";
+const SEEN: &str = "#seen";
 
 /// What the registry keeps beside the entries.
 #[derive(Debug, Clone, Default)]
 struct Kept {
     revocations: Vec<Revocation>,
     blocks: Vec<Block>,
+    license_revocations: Vec<LicenseRevocation>,
+    /// The latest wall-clock time seen, in seconds since 1970 (UTC).
+    seen: u64,
 }
 
 /// One installed plugin.
@@ -52,6 +59,9 @@ pub struct Entry {
     /// older one (§13.6).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub declined: Option<String>,
+    /// The license token of a paid plugin, as the marketplace sent it (ADR 0033).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub license: Option<String>,
 }
 
 #[derive(Debug)]
@@ -67,6 +77,8 @@ pub enum RegistryError {
     Revocation(String),
     /// A block of this plugin's versions that no marketplace signed.
     Block(String),
+    /// A revocation of this license that no license key signed.
+    LicenseRevocation(String),
 }
 
 impl RegistryError {
@@ -84,6 +96,9 @@ impl RegistryError {
             Self::Files(e) => Message::new("registry-files").arg("error", e.to_string()),
             Self::Revocation(key) => Message::new("registry-revocation").arg("key", key.as_str()),
             Self::Block(plugin) => Message::new("registry-block").arg("plugin", plugin.as_str()),
+            Self::LicenseRevocation(id) => {
+                Message::new("registry-license-revocation").arg("license", id.as_str())
+            }
         }
     }
 }
@@ -131,6 +146,15 @@ impl Registry {
                 }
                 BLOCKS => {
                     kept.blocks = read_kept(value, "blocks", logger, &mut changed);
+                    continue;
+                }
+                LICENSE_REVOCATIONS => {
+                    let what = "license revocations";
+                    kept.license_revocations = read_kept(value, what, logger, &mut changed);
+                    continue;
+                }
+                SEEN => {
+                    kept.seen = read_kept(value, "seen time", logger, &mut changed);
                     continue;
                 }
                 _ => {}
@@ -222,6 +246,7 @@ impl Registry {
             crashed: None,
             developer: None,
             declined: None,
+            license: None,
         });
         entry.granted = granted;
         entry.developer = developer;
@@ -302,6 +327,60 @@ impl Registry {
         kept.blocks.push(block);
         self.save_with(self.entries.clone(), kept)?;
         Ok(true)
+    }
+
+    /// The ids of the licenses revoked so far.
+    #[must_use]
+    pub fn revoked_licenses(&self) -> Vec<String> {
+        (self.kept.license_revocations.iter())
+            .map(|revocation| revocation.license.clone())
+            .collect()
+    }
+
+    /// Keeps `revocation` if one of the license `keys` signed it; from then on the license it
+    /// names doesn't count. Whether it is new: a license already revoked changes nothing.
+    pub fn revoke_license(
+        &mut self,
+        revocation: LicenseRevocation,
+        keys: &[PublicKey],
+    ) -> Result<bool, RegistryError> {
+        if !keys.iter().any(|key| revocation.verify_by(key)) {
+            return Err(RegistryError::LicenseRevocation(revocation.license));
+        }
+        if self.revoked_licenses().contains(&revocation.license) {
+            return Ok(false);
+        }
+        let mut kept = self.kept.clone();
+        kept.license_revocations.push(revocation);
+        self.save_with(self.entries.clone(), kept)?;
+        Ok(true)
+    }
+
+    /// The latest wall-clock time seen, in seconds since 1970 (UTC).
+    #[must_use]
+    pub fn seen(&self) -> u64 {
+        self.kept.seen
+    }
+
+    /// Records that the wall clock read `now` (seconds since 1970, UTC), if that is later than
+    /// any time seen, and returns the latest: licenses are checked against it, so winding the
+    /// clock back doesn't extend them.
+    pub fn see(&mut self, now: u64) -> Result<u64, RegistryError> {
+        if now > self.kept.seen {
+            let mut kept = self.kept.clone();
+            kept.seen = now;
+            self.save_with(self.entries.clone(), kept)?;
+        }
+        Ok(self.kept.seen)
+    }
+
+    /// Stores `plugin`'s license token, or (`None`) forgets it.
+    pub fn set_license(
+        &mut self,
+        plugin: &str,
+        token: Option<String>,
+    ) -> Result<(), RegistryError> {
+        self.update(plugin, |entry| entry.license = token)
     }
 
     /// Forgets an uninstalled plugin.
@@ -392,10 +471,16 @@ impl Registry {
         let lists = [
             (REVOCATIONS, serde_json::to_value(&kept.revocations)),
             (BLOCKS, serde_json::to_value(&kept.blocks)),
+            (
+                LICENSE_REVOCATIONS,
+                serde_json::to_value(&kept.license_revocations),
+            ),
+            (SEEN, serde_json::to_value(kept.seen)),
         ];
         for (key, value) in lists {
             let value = value.expect("what the registry keeps serialises");
-            if value != Value::Array(Vec::new()) {
+            // An empty list or no time seen isn't written.
+            if value != Value::Array(Vec::new()) && value != 0 {
                 stored.insert(key.to_owned(), value);
             }
         }

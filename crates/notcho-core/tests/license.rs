@@ -1,0 +1,384 @@
+//! License tokens (ADR 0033 §3 to §5, ADR 0031's 2026-12-27 amendment): the signed format, the
+//! offline check and the states it gives, license revocations and device-signed refresh requests.
+
+use std::time::{Duration, SystemTime};
+
+use notcho_core::catalog::{RevocationList, Unread};
+use notcho_core::license::{
+    Check, DeviceKey, GRACE, Kind, LICENSE_LIMIT, License, LicenseError, LicenseFile, LicenseState,
+    issue, latest, refresh_request, revoke_license,
+};
+use notcho_core::signature::{DeveloperKey, PublicKey, canonical};
+use serde_json::{Value, json};
+
+const FOCUS: &str = "com.example.focus";
+const ISSUED: u64 = 1_800_000_000;
+const DAY: u64 = 24 * 60 * 60;
+
+fn key(n: u8) -> DeveloperKey {
+    DeveloperKey::from_seed([n; 32])
+}
+
+fn public(n: u8) -> PublicKey {
+    key(n).public()
+}
+
+/// The device is key 5; the marketplace's license keys are 7 and 6.
+fn license(kind: Kind, expires: Option<u64>) -> License {
+    License {
+        id: "lic_1".to_owned(),
+        plugin: FOCUS.to_owned(),
+        kind,
+        versions: None,
+        device: public(5).to_string(),
+        issued: ISSUED,
+        expires,
+        refresh: Some(ISSUED + 30 * DAY),
+    }
+}
+
+fn token(license: &License) -> String {
+    issue(license, &key(7)).to_json()
+}
+
+fn state_at(token: Option<&str>, version: &str, now: u64, revoked: &[String]) -> LicenseState {
+    let device = public(5);
+    let keys = [public(7), public(6)];
+    LicenseState::of(
+        token,
+        &Check {
+            plugin: FOCUS,
+            version,
+            device: &device,
+            now,
+            keys: &keys,
+            revoked,
+        },
+    )
+}
+
+fn state(license: &License, now: u64) -> LicenseState {
+    state_at(Some(&token(license)), "1.0.0", now, &[])
+}
+
+/// `license` re-signed by key 7 after `change` edits its signed object.
+fn resigned(change: impl FnOnce(&mut Value)) -> String {
+    let mut file = issue(&license(Kind::Purchase, None), &key(7));
+    change(&mut file.license);
+    let message = format!("notcho-license-v1\n{}", canonical(&file.license));
+    file.signature = key(7).sign_raw(message.as_bytes());
+    file.to_json()
+}
+
+#[test]
+fn a_token_issued_by_a_license_key_reads_back() {
+    let issued = license(Kind::Subscription, Some(ISSUED + 30 * DAY));
+    let file = issue(&issued, &key(7));
+    let json: Value = serde_json::from_str(&file.to_json()).unwrap();
+    assert_eq!(json["v"], 1);
+    assert_eq!(json["key"], public(7).to_string());
+    assert_eq!(json["license"]["kind"], "subscription");
+    assert!(
+        json["license"].get("versions").is_none(),
+        "left out when unset"
+    );
+    let read = LicenseFile::parse(file.to_json().as_bytes()).unwrap();
+    assert_eq!(read.verify(&[public(6), public(7)]), Ok(issued));
+}
+
+#[test]
+fn a_token_over_the_limit_or_of_another_version_is_refused_unread() {
+    assert_eq!(LICENSE_LIMIT, 4096, "4 KB");
+    assert_eq!(
+        LicenseFile::parse(&vec![b' '; LICENSE_LIMIT + 1]),
+        Err(LicenseError::Unread(Unread::TooLarge))
+    );
+    assert_eq!(
+        LicenseFile::parse(br#"{"v":2}"#),
+        Err(LicenseError::Unread(Unread::Newer(2)))
+    );
+    assert!(matches!(
+        state_at(Some("nope"), "1.0.0", ISSUED, &[]),
+        LicenseState::Invalid(LicenseError::Unread(Unread::Malformed(_)))
+    ));
+}
+
+#[test]
+fn a_token_signed_by_another_key_or_changed_is_invalid() {
+    let mut other = issue(&license(Kind::Purchase, None), &key(3));
+    assert_eq!(
+        state_at(Some(&other.to_json()), "1.0.0", ISSUED, &[]),
+        LicenseState::Invalid(LicenseError::UnknownKey(public(3).to_string()))
+    );
+    other.key = public(7).to_string();
+    assert_eq!(
+        state_at(Some(&other.to_json()), "1.0.0", ISSUED, &[]),
+        LicenseState::Invalid(LicenseError::BadSignature),
+        "forged with a license key's name"
+    );
+    let mut changed = issue(&license(Kind::Trial, Some(ISSUED + DAY)), &key(7));
+    changed.license["expires"] = json!(ISSUED + 365 * DAY);
+    assert_eq!(
+        state_at(Some(&changed.to_json()), "1.0.0", ISSUED, &[]),
+        LicenseState::Invalid(LicenseError::BadSignature),
+        "a trial extended by hand"
+    );
+    // A countersignature over the same object can't be replayed as a license.
+    let mut replayed = issue(&license(Kind::Purchase, None), &key(7));
+    replayed.signature = key(7).sign_raw(canonical(&replayed.license).as_bytes());
+    assert_eq!(
+        state_at(Some(&replayed.to_json()), "1.0.0", ISSUED, &[]),
+        LicenseState::Invalid(LicenseError::BadSignature)
+    );
+}
+
+#[test]
+fn a_token_whose_fields_do_not_fit_its_kind_is_invalid() {
+    let invalid =
+        |change: &dyn Fn(&mut Value)| match state_at(Some(&resigned(change)), "1.0.0", ISSUED, &[])
+        {
+            LicenseState::Invalid(LicenseError::Unread(Unread::Malformed(e))) => e,
+            other => panic!("{other:?}"),
+        };
+    assert!(invalid(&|l| l["expires"] = json!(ISSUED + DAY)).contains("a purchase never expires"));
+    assert!(invalid(&|l| l["kind"] = json!("trial")).contains("a trial needs `expires`"));
+    assert!(
+        invalid(&|l| l["kind"] = json!("subscription")).contains("a subscription needs `expires`")
+    );
+    assert!(invalid(&|l| l["kind"] = json!("gift")).starts_with("license: "));
+    assert!(invalid(&|l| l["versions"] = json!("soon")).contains("not a semver range"));
+}
+
+#[test]
+fn a_token_for_another_plugin_is_invalid() {
+    let mut other = license(Kind::Purchase, None);
+    other.plugin = "com.example.other".to_owned();
+    assert_eq!(
+        state(&other, ISSUED),
+        LicenseState::Invalid(LicenseError::OtherPlugin("com.example.other".to_owned()))
+    );
+}
+
+#[test]
+fn no_token_is_missing() {
+    assert_eq!(state_at(None, "1.0.0", ISSUED, &[]), LicenseState::Missing);
+}
+
+#[test]
+fn a_revoked_token_is_revoked_whatever_else_it_says() {
+    let revoked = ["lic_0".to_owned(), "lic_1".to_owned()];
+    let purchase = token(&license(Kind::Purchase, None));
+    assert_eq!(
+        state_at(Some(&purchase), "1.0.0", ISSUED, &revoked),
+        LicenseState::Revoked
+    );
+    assert_eq!(
+        state_at(Some(&purchase), "1.0.0", ISSUED, &revoked[..1]),
+        LicenseState::Licensed { until: None }
+    );
+}
+
+#[test]
+fn a_token_for_another_device_does_not_count() {
+    let mut copied = license(Kind::Purchase, None);
+    copied.device = public(4).to_string();
+    assert_eq!(state(&copied, ISSUED), LicenseState::WrongDevice);
+    copied.device = "ed25519:nope".to_owned();
+    assert_eq!(state(&copied, ISSUED), LicenseState::WrongDevice);
+}
+
+#[test]
+fn a_version_outside_the_token_s_range_is_out_of_range() {
+    let mut ranged = license(Kind::Purchase, None);
+    ranged.versions = Some("1.x".to_owned());
+    let token = token(&ranged);
+    assert_eq!(
+        state_at(Some(&token), "1.9.0", ISSUED, &[]),
+        LicenseState::Licensed { until: None }
+    );
+    assert_eq!(
+        state_at(Some(&token), "2.0.0", ISSUED, &[]),
+        LicenseState::OutOfRange
+    );
+}
+
+#[test]
+fn a_purchase_never_expires_even_long_offline() {
+    let purchase = license(Kind::Purchase, None);
+    assert_eq!(
+        state(&purchase, ISSUED + 10 * 365 * DAY),
+        LicenseState::Licensed { until: None }
+    );
+}
+
+#[test]
+fn a_subscription_is_licensed_then_in_grace_for_14_days_then_expired() {
+    let expires = ISSUED + 30 * DAY + GRACE;
+    let subscription = license(Kind::Subscription, Some(expires));
+    let paid_to = expires - GRACE;
+    assert_eq!(GRACE, 14 * DAY);
+    assert_eq!(
+        state(&subscription, paid_to - 1),
+        LicenseState::Licensed {
+            until: Some(paid_to)
+        }
+    );
+    assert_eq!(
+        state(&subscription, paid_to),
+        LicenseState::Grace { until: expires }
+    );
+    assert_eq!(
+        state(&subscription, expires - 1),
+        LicenseState::Grace { until: expires }
+    );
+    assert_eq!(state(&subscription, expires), LicenseState::Expired);
+    // One whose whole period is shorter than the grace is in grace from the start.
+    let short = license(Kind::Subscription, Some(ISSUED + DAY));
+    assert_eq!(
+        state(&short, ISSUED),
+        LicenseState::Grace {
+            until: ISSUED + DAY
+        }
+    );
+}
+
+#[test]
+fn a_trial_runs_until_it_expires() {
+    let expires = ISSUED + 14 * DAY;
+    let trial = license(Kind::Trial, Some(expires));
+    assert_eq!(
+        state(&trial, expires - 1),
+        LicenseState::Trial { until: expires }
+    );
+    assert_eq!(state(&trial, expires), LicenseState::Expired);
+}
+
+#[test]
+fn only_trial_licensed_and_grace_run() {
+    assert!(LicenseState::Trial { until: 1 }.runs());
+    assert!(LicenseState::Licensed { until: None }.runs());
+    assert!(LicenseState::Grace { until: 1 }.runs());
+    for stopped in [
+        LicenseState::Missing,
+        LicenseState::Expired,
+        LicenseState::Revoked,
+        LicenseState::WrongDevice,
+        LicenseState::OutOfRange,
+        LicenseState::Invalid(LicenseError::BadSignature),
+    ] {
+        assert!(!stopped.runs(), "{stopped:?}");
+    }
+}
+
+#[test]
+fn each_stopped_state_says_why() {
+    let why = |state: LicenseState| {
+        state
+            .refusal()
+            .map(|m| notcho_core::l10n::english(&m).replace(['\u{2068}', '\u{2069}'], ""))
+    };
+    assert_eq!(why(LicenseState::Trial { until: 1 }), None);
+    assert_eq!(why(LicenseState::Licensed { until: None }), None);
+    assert_eq!(why(LicenseState::Grace { until: 1 }), None);
+    assert_eq!(
+        why(LicenseState::Missing).unwrap(),
+        "there is no license for it on this device"
+    );
+    assert_eq!(why(LicenseState::Expired).unwrap(), "its license expired");
+    assert_eq!(
+        why(LicenseState::Revoked).unwrap(),
+        "its license was revoked"
+    );
+    assert_eq!(
+        why(LicenseState::WrongDevice).unwrap(),
+        "its license is for another device"
+    );
+    assert_eq!(
+        why(LicenseState::OutOfRange).unwrap(),
+        "its license doesn't cover this version"
+    );
+    assert_eq!(
+        why(LicenseState::Invalid(LicenseError::BadSignature)).unwrap(),
+        "its license isn't valid: the marketplace's signature doesn't match the license"
+    );
+    let text = |e: LicenseError| e.to_string().replace(['\u{2068}', '\u{2069}'], "");
+    assert_eq!(
+        text(LicenseError::UnknownKey("ed25519:x".into())),
+        "the license is signed by ed25519:x, which isn't a license key this notcho knows"
+    );
+    assert_eq!(
+        text(LicenseError::OtherPlugin("com.example.x".into())),
+        "the license is for com.example.x"
+    );
+    assert_eq!(
+        text(LicenseError::Unread(Unread::TooLarge)),
+        "the document is too large"
+    );
+}
+
+#[test]
+fn the_time_checked_never_goes_back() {
+    let at = |seconds| SystemTime::UNIX_EPOCH + Duration::from_secs(seconds);
+    assert_eq!(latest(100, at(200)), 200);
+    assert_eq!(latest(300, at(200)), 300, "a clock wound back");
+    assert_eq!(
+        latest(5, SystemTime::UNIX_EPOCH - Duration::from_secs(1)),
+        5
+    );
+    // A trial checked against the latest time seen stays expired with the clock wound back.
+    let expires = ISSUED + DAY;
+    let trial = license(Kind::Trial, Some(expires));
+    let now = latest(expires, at(ISSUED));
+    assert_eq!(state(&trial, now), LicenseState::Expired);
+}
+
+#[test]
+fn a_license_revocation_verifies_only_with_the_license_key_that_signed_it() {
+    let revocation = revoke_license(&key(7), "lic_1", "refunded");
+    assert!(revocation.verify_by(&public(7)));
+    assert!(!revocation.verify_by(&public(6)));
+    let mut changed = revocation.clone();
+    changed.license = "lic_2".to_owned();
+    assert!(!changed.verify_by(&public(7)));
+    let mut reason = revocation.clone();
+    reason.reason = "other".to_owned();
+    assert!(!reason.verify_by(&public(7)), "the reason is signed");
+    // It travels in the revocation list.
+    let list = RevocationList {
+        v: 1,
+        licenses: vec![revocation],
+        ..RevocationList::default()
+    };
+    let json = serde_json::to_string(&list).unwrap();
+    assert_eq!(RevocationList::parse(json.as_bytes()), Ok(list));
+}
+
+#[test]
+fn a_refresh_request_is_signed_by_the_device_key() {
+    let device: &dyn DeviceKey = &key(5);
+    assert_eq!(device.public(), public(5));
+    let licenses = vec!["lic_1".to_owned(), "lic_2".to_owned()];
+    let request = refresh_request(device, &licenses, "n0nce", ISSUED);
+    let json: Value = serde_json::to_value(&request).unwrap();
+    assert_eq!(json["v"], 1);
+    assert_eq!(json["request"]["device"], public(5).to_string());
+    assert_eq!(json["request"]["licenses"], json!(licenses));
+    let refresh = request.verify().unwrap();
+    assert_eq!(refresh.device, public(5));
+    assert_eq!(refresh.licenses, licenses);
+    assert_eq!(refresh.nonce, "n0nce");
+    assert_eq!(refresh.time, ISSUED);
+
+    let mut replayed = request.clone();
+    replayed.request["time"] = json!(ISSUED + DAY);
+    assert_eq!(replayed.verify(), Err(LicenseError::BadSignature));
+    let mut other = request.clone();
+    other.request["device"] = json!(public(4).to_string());
+    assert_eq!(other.verify(), Err(LicenseError::BadSignature));
+    let mut unreadable = request;
+    unreadable.request["device"] = json!("nope");
+    assert!(matches!(
+        unreadable.verify(),
+        Err(LicenseError::Unread(Unread::Malformed(_)))
+    ));
+}

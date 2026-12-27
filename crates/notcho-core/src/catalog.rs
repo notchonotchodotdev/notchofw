@@ -16,6 +16,7 @@ use serde_json::{Value, json};
 
 use crate::feed::{Release, check_release};
 use crate::l10n::{self, Message};
+use crate::license::LicenseRevocation;
 use crate::signature::{DeveloperKey, PublicKey, Revocation, canonical};
 
 /// The largest catalog, in bytes.
@@ -211,8 +212,8 @@ pub fn block(key: &DeveloperKey, plugin: &str, versions: &str, reason: &str) -> 
     block
 }
 
-/// The marketplace's revocation list. Each entry carries its own signature, which the registry
-/// checks as it keeps it.
+/// The marketplace's revocation list: revoked keys, version blocks and revoked licenses. Each
+/// entry carries its own signature, which the registry checks as it keeps it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RevocationList {
     pub v: u64,
@@ -220,6 +221,8 @@ pub struct RevocationList {
     pub revocations: Vec<Revocation>,
     #[serde(default)]
     pub blocks: Vec<Block>,
+    #[serde(default)]
+    pub licenses: Vec<LicenseRevocation>,
 }
 
 impl RevocationList {

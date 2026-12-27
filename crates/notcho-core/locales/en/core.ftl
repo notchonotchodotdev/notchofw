@@ -68,6 +68,7 @@ registry-store = the plugin registry: { $error }
 registry-files = the plugin folders: { $error }
 registry-revocation = the revocation of { $key } isn't signed by that key or a marketplace
 registry-block = the block of { $plugin } isn't signed by a marketplace
+registry-license-revocation = the revocation of license { $license } isn't signed by a license key
 
 ## Installing, side-loading and uninstalling.
 
@@ -144,6 +145,15 @@ document-newer = the document is version { $version }: a newer notcho is needed 
 catalog-unknown-key = the catalog is signed by { $key }, which isn't a marketplace key this notcho knows
 catalog-bad-signature = the marketplace's signature doesn't match the catalog
 catalog-expired = the catalog expired at { $expires } (seconds since 1970, UTC): it may be an old copy
+license-missing = there is no license for it on this device
+license-expired = its license expired
+license-revoked = its license was revoked
+license-wrong-device = its license is for another device
+license-out-of-range = its license doesn't cover this version
+license-invalid = its license isn't valid: { $error }
+license-unknown-key = the license is signed by { $key }, which isn't a license key this notcho knows
+license-bad-signature = the marketplace's signature doesn't match the license
+license-other-plugin = the license is for { $plugin }
 feed-too-large = the update feed is over 256 KB
 feed-malformed = the update feed is not valid: { $error }
 feed-newer = the update feed is version { $version }: a newer notcho is needed to read it
