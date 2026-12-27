@@ -37,7 +37,7 @@ use notcho_hostkit::displays::{DisplaysWatch, FullScreenWatch, Monitor, Window, 
 use notcho_hostkit::geometry::{PixelPoint, PixelRect, Point, Rect};
 use notcho_hostkit::host_text::{HostText, Message};
 use notcho_hostkit::images::{ImageStore, premultiplied_bgra};
-use notcho_hostkit::interact::{Controls, InputAction, Path};
+use notcho_hostkit::interact::{Controls, InputAction, Path, caret_blink};
 use notcho_hostkit::keyboard::{KeyAction, Keyboard};
 use notcho_hostkit::look::{NotchColor, NotchLook};
 use notcho_hostkit::mouse::MouseAction;
@@ -62,7 +62,7 @@ use notcho_protocol::wire;
 use notcho_windows::access::{self, Island};
 use notcho_windows::direct2d::{self, Canvas, Measurer};
 use notcho_windows::format::Icu;
-use notcho_windows::keys::{Typed, edit_key, give_back, key_down, took_from};
+use notcho_windows::keys::{Clip, Typed, clipboard_key, edit_key, give_back, key_down, took_from};
 use notcho_windows::{
     Change, Hotkey, appearance, change, dark, hotkey_problem, multi_string, opened_files,
     raises_over_full_screen,
@@ -131,19 +131,20 @@ use windows_sys::Win32::UI::Input::{
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
     DispatchMessageW, EVENT_OBJECT_LOCATIONCHANGE, EVENT_SYSTEM_FOREGROUND, EnumWindows,
-    GWL_EXSTYLE, GetClassNameW, GetCursorPos, GetForegroundWindow, GetWindowLongPtrW,
-    GetWindowThreadProcessId, HWND_TOPMOST, IDCANCEL, IDOK, IsDialogMessageW, IsIconic, IsWindow,
-    IsWindowVisible, KillTimer, MF_GRAYED, MF_STRING, MONITORINFOF_PRIMARY, MSG, OBJID_WINDOW,
-    PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage, RI_MOUSE_LEFT_BUTTON_DOWN,
-    RegisterClassW, RegisterWindowMessageW, SPI_GETCLIENTAREAANIMATION, SPI_GETHIGHCONTRAST,
-    SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetForegroundWindow, SetTimer, SetWindowLongPtrW,
-    SetWindowPos, ShowWindow, SystemParametersInfoW, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenuEx,
-    TranslateMessage, WA_INACTIVE, WINEVENT_OUTOFCONTEXT, WM_ACTIVATE, WM_CHAR, WM_CONTEXTMENU,
-    WM_COPYDATA, WM_GETOBJECT, WM_HOTKEY, WM_IME_COMPOSITION, WM_IME_ENDCOMPOSITION,
-    WM_IME_STARTCOMPOSITION, WM_INPUT, WM_KEYDOWN, WM_KILLFOCUS, WM_LBUTTONDOWN, WM_LBUTTONUP,
-    WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT, WM_SETFOCUS, WM_SETTINGCHANGE, WM_TIMER,
-    WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW,
-    WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP, WaitMessage,
+    GWL_EXSTYLE, GetCaretBlinkTime, GetClassNameW, GetCursorPos, GetForegroundWindow,
+    GetWindowLongPtrW, GetWindowThreadProcessId, HWND_TOPMOST, IDCANCEL, IDOK, IsDialogMessageW,
+    IsIconic, IsWindow, IsWindowVisible, KillTimer, MF_GRAYED, MF_STRING, MONITORINFOF_PRIMARY,
+    MSG, OBJID_WINDOW, PM_REMOVE, PeekMessageW, PostMessageW, PostQuitMessage,
+    RI_MOUSE_LEFT_BUTTON_DOWN, RegisterClassW, RegisterWindowMessageW, SPI_GETCLIENTAREAANIMATION,
+    SPI_GETHIGHCONTRAST, SW_SHOWNOACTIVATE, SWP_NOACTIVATE, SetForegroundWindow, SetTimer,
+    SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, TPM_NONOTIFY,
+    TPM_RETURNCMD, TrackPopupMenuEx, TranslateMessage, WA_INACTIVE, WINEVENT_OUTOFCONTEXT,
+    WM_ACTIVATE, WM_CHAR, WM_CONTEXTMENU, WM_COPYDATA, WM_GETOBJECT, WM_HOTKEY, WM_IME_COMPOSITION,
+    WM_IME_ENDCOMPOSITION, WM_IME_STARTCOMPOSITION, WM_INPUT, WM_KEYDOWN, WM_KILLFOCUS,
+    WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_NULL, WM_QUIT, WM_SETFOCUS,
+    WM_SETTINGCHANGE, WM_TIMER, WNDCLASSW, WS_EX_LAYERED, WS_EX_NOACTIVATE,
+    WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
+    WaitMessage,
 };
 
 use windows_sys::Win32::UI::Shell::NIN_SELECT;
@@ -195,6 +196,10 @@ const _: () = {
     assert!(vk::VK_END == kb::VK_END as u32);
     assert!(vk::VK_DELETE == kb::VK_DELETE as u32);
     assert!(vk::VK_A == kb::VK_A as u32);
+    assert!(vk::VK_C == kb::VK_C as u32);
+    assert!(vk::VK_V == kb::VK_V as u32);
+    assert!(vk::VK_X == kb::VK_X as u32);
+    assert!(vk::VK_INSERT == kb::VK_INSERT as u32);
 };
 
 /// Narrator's action requests, posted from UI Automation's threads to the window they are for.
@@ -317,6 +322,7 @@ pub fn run() {
         prompt: None,
         keyboard: Keyboard::default(),
         typed: Typed::default(),
+        caret_moved: Instant::now(),
         took_from: None,
         controls: HashMap::new(),
         expanded: HashMap::new(),
@@ -485,6 +491,8 @@ struct App {
     /// Which panel holds the keyboard (notcho-hostkit's `Keyboard`).
     keyboard: Keyboard,
     typed: Typed,
+    /// When the focused text field's caret last moved: it shows then, and blinks from there.
+    caret_moved: Instant,
     /// The window the keyboard was taken from, which gets it back on collapse.
     took_from: Option<usize>,
     /// Each display's expanded slot's controls (notcho-hostkit's `Controls`), and its tree as last
@@ -1049,6 +1057,7 @@ impl App {
             (self.controls.get_mut(&display), self.expanded.get(&display))
             && let Some(actions) = controls.key(tree, key)
         {
+            self.caret_moved = Instant::now();
             self.input(&display, actions);
             return true;
         }
@@ -1068,8 +1077,35 @@ impl App {
         };
         let actions = self.controls.get_mut(&display).and_then(|c| c.edit(edit));
         let took = actions.is_some();
+        self.caret_moved = Instant::now();
         self.input(&display, actions.unwrap_or_default());
         took
+    }
+
+    /// A clipboard key in island `window`: the focused text field's selection copied or cut, or
+    /// the clipboard's text pasted; whether a text field has the keyboard.
+    fn clip(&mut self, window: HWND, clip: Clip) -> bool {
+        let Some(display) = self.display_of(window) else {
+            return false;
+        };
+        let Some(controls) = self.controls.get_mut(&display).filter(|c| c.editing()) else {
+            return false;
+        };
+        let owner = self.windows[0];
+        if clip != Clip::Paste
+            && let Some(text) = controls.copied()
+        {
+            ports::write_clipboard(owner, &text);
+        }
+        let edit = match clip {
+            Clip::Copy => return true,
+            Clip::Cut => Edit::Cut,
+            Clip::Paste => match ports::read_clipboard(owner) {
+                Some(text) => Edit::Paste(text),
+                None => return true,
+            },
+        };
+        self.edit(window, edit)
     }
 
     /// The IME composes `preedit` in island `window`'s focused text field, or ended (empty);
@@ -1083,6 +1119,7 @@ impl App {
             .get_mut(&display)
             .is_some_and(|c| c.compose(preedit));
         self.dirty |= composed;
+        self.caret_moved = Instant::now();
         composed
     }
 
@@ -1150,11 +1187,21 @@ impl App {
                 };
                 let shift = modifiers().shift;
                 controls.place(tree, arranged, point, &measure, right_to_left, shift);
+                self.caret_moved = Instant::now();
                 actions
             }
             WM_LBUTTONUP => controls.up(tree, arranged, point),
             WM_MOUSELEAVE => controls.moved(tree, arranged, None, right_to_left),
-            _ => controls.moved(tree, arranged, Some(point), right_to_left),
+            _ => {
+                let measure = Measurer {
+                    canvas: &self.scene.canvas,
+                    images: &|_| None,
+                };
+                if controls.drag(tree, arranged, point, &measure, right_to_left) {
+                    self.caret_moved = Instant::now();
+                }
+                controls.moved(tree, arranged, Some(point), right_to_left)
+            }
         };
         self.input(&display, actions);
         self.dirty = true;
@@ -1331,6 +1378,9 @@ impl App {
             .appearance
             .as_ref()
             .map_or((false, false), |a| (a.reduce_motion, a.right_to_left));
+        // SAFETY: no arguments. Milliseconds on and off; `INFINITE` when the caret doesn't blink.
+        let blink_ms = unsafe { GetCaretBlinkTime() };
+        let blink = (blink_ms != u32::MAX && !reduce_motion).then(|| f64::from(blink_ms) / 1000.0);
         let mut tick: Option<f64> = None;
         let mut events = mem::take(&mut self.raise);
         let mut input = Vec::new();
@@ -1362,11 +1412,12 @@ impl App {
                 }
             };
             let dots = PageDots::new(&visible);
+            // Owned: the controls are lent mutably below, to scroll the focused field.
             let focus = self
                 .controls
                 .get(monitor.id())
                 .and_then(Controls::focused)
-                .map(Vec::as_slice);
+                .cloned();
             let since = match self.shown.get(monitor.id()) {
                 Some((shown, since)) if *shown == visible => *since,
                 _ => {
@@ -1385,12 +1436,14 @@ impl App {
                 reduce_motion,
                 right_to_left,
                 scale: monitor.display_info().scale(),
+                blink,
+                caret_age: (now - self.caret_moved).as_secs_f64(),
             };
             let mut drawn = Drawn::default();
             let expanded = Expanded {
                 shown: shown.as_ref(),
-                focus,
-                controls: self.controls.get(monitor.id()),
+                focus: focus.as_deref(),
+                controls: self.controls.get_mut(monitor.id()),
                 scrolls: self.scrolls.get_mut(monitor.id()).map(|(_, s)| s),
                 dots: dots.as_ref(),
                 announcement: self
@@ -1902,6 +1955,12 @@ unsafe extern "system" fn procedure(
         WM_KEYDOWN | WM_CHAR => {
             let sent = with_app(|app| {
                 if message == WM_KEYDOWN
+                    && let Some(clip) = clipboard_key(wparam as u32, modifiers())
+                    && app.clip(window, clip)
+                {
+                    return true;
+                }
+                if message == WM_KEYDOWN
                     && let Some(edit) = edit_key(wparam as u32, modifiers())
                     && app.edit(window, edit)
                 {
@@ -2295,6 +2354,10 @@ struct Frame<'a> {
     reduce_motion: bool,
     right_to_left: bool,
     scale: f64,
+    /// How long the caret shows, then hides; none when it holds still.
+    blink: Option<f64>,
+    /// Since the caret last moved.
+    caret_age: f64,
 }
 
 /// What drawing a display's trees left to do.
@@ -2316,7 +2379,7 @@ struct Drawn {
 struct Expanded<'a> {
     shown: Option<&'a RenderNode>,
     focus: Option<&'a [Identity]>,
-    controls: Option<&'a Controls>,
+    controls: Option<&'a mut Controls>,
     scrolls: Option<&'a mut Scrolls>,
     dots: Option<&'a PageDots>,
     announcement: Option<(&'a str, u64)>,
@@ -2394,10 +2457,22 @@ impl Frame<'_> {
             let mut ops = painting.ops;
             let caret = extra
                 .controls
+                .as_deref_mut()
                 .filter(|_| !compact)
                 .and_then(|c| c.caret(shown.tree, &arranged, &measure, self.right_to_left));
             if let Some(caret) = caret {
-                ops.extend(caret.ops());
+                caret.scroll(&mut ops);
+                let (on, next) = caret_blink(self.caret_age, self.blink);
+                let mut caret_ops = caret.ops();
+                if !on {
+                    // The caret is the last; the selection stays.
+                    caret_ops.pop();
+                }
+                ops.extend(caret_ops);
+                drawn.tick = match (drawn.tick, next) {
+                    (Some(a), Some(b)) => Some(a.min(b)),
+                    (a, b) => a.or(b),
+                };
                 drawn.caret = Some(caret.rect);
             }
             direct2d::push_clip(dc, if compact { area } else { look.shape.frame() });

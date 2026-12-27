@@ -13,7 +13,7 @@ use crate::arrange::{Arranged, Font, Measure, metrics};
 use crate::controls::{ControlAction, ControlInput};
 use crate::geometry::{Point, Rect};
 use crate::look::{Border, NotchColor};
-use crate::paint::{Op, field_text};
+use crate::paint::{Op, Scroll, field_text};
 use crate::palette;
 use crate::render::{Identity, RenderNode};
 use crate::text_edit::{Edit, TextEdit};
@@ -153,14 +153,31 @@ pub enum Request {
     Step(bool),
 }
 
-/// Where the focused text field's caret and selection go, in points.
+/// Where the focused text field's caret and selection go, in points, and how its text moves to
+/// keep the caret in view.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Caret {
     pub rect: Rect,
+    /// Cut to the field's text box.
     pub selection: Option<Rect>,
+    /// The field's text box.
+    pub text: Rect,
+    /// Its text, wider than the box, drawn unwrapped and moved; none while it fits.
+    pub marquee: Option<Scroll>,
 }
 
 impl Caret {
+    /// The field's text among the painted `ops` moved as `marquee` says.
+    pub fn scroll(&self, ops: &mut [Op]) {
+        for op in ops {
+            if let Op::Text { rect, marquee, .. } = op
+                && *rect == self.text
+            {
+                *marquee = self.marquee;
+            }
+        }
+    }
+
     /// The selection, in the accent colour, then the caret, in the primary.
     pub fn ops(&self) -> Vec<Op> {
         let [r, g, b, a] = palette::named("accent").expect("a palette colour");
@@ -175,6 +192,21 @@ impl Caret {
             color: palette::named("primary").expect("a palette colour"),
         };
         selection.into_iter().chain([caret]).collect()
+    }
+}
+
+/// Whether the caret shows `age` seconds after it last moved, blinking on and off for `half`
+/// seconds each (the system's blink time), and the seconds until that changes; steady with no
+/// blink (`None`: the system's is off, or Reduce Motion is on).
+pub fn caret_blink(age: f64, half: Option<f64>) -> (bool, Option<f64>) {
+    let Some(half) = half.filter(|h| *h > 0.0) else {
+        return (true, None);
+    };
+    let phase = age.max(0.0) % (2.0 * half);
+    if phase < half {
+        (true, Some(half - phase))
+    } else {
+        (false, Some(2.0 * half - phase))
     }
 }
 
@@ -395,6 +427,12 @@ impl Controls {
         let select = key.modifiers.shift;
         match (self.held.get_mut(&path), key.key) {
             (Some(Held::Field(..)), Key::Character(c)) => self.edit(Edit::Insert(c.into())),
+            (Some(Held::Field(..)), Key::Left) if key.modifiers.control => {
+                self.edit(Edit::WordLeft { select })
+            }
+            (Some(Held::Field(..)), Key::Right) if key.modifiers.control => {
+                self.edit(Edit::WordRight { select })
+            }
             (Some(Held::Field(..)), Key::Left) => self.edit(Edit::Left { select }),
             (Some(Held::Field(..)), Key::Right) => self.edit(Edit::Right { select }),
             (Some(Held::Field(input, _)), Key::Return) => Some(scheduled(input.submit(), &path)),
@@ -416,6 +454,15 @@ impl Controls {
         // A composition the edit ended shows the text again.
         input.uncompose(field.text().to_owned());
         Some(Vec::new())
+    }
+
+    /// The focused text field's selected text, for Ctrl+C and Ctrl+X; none when nothing is.
+    pub fn copied(&self) -> Option<String> {
+        let Some(Held::Field(_, field)) = self.focused.as_ref().and_then(|p| self.held.get(p))
+        else {
+            return None;
+        };
+        Some(field.selected().to_owned()).filter(|s| !s.is_empty())
     }
 
     /// The IME composes `preedit` in the focused text field, shown and held there, not sent;
@@ -450,23 +497,54 @@ impl Controls {
         let Some(path) = self.focused.clone() else {
             return false;
         };
-        let Some(content) = located(tree, arranged, &path)
-            .filter(|(_, a)| contains(a.frame, at))
-            .map(|(_, a)| a.content)
+        let inside = located(tree, arranged, &path).is_some_and(|(_, a)| contains(a.frame, at));
+        inside && self.put(tree, arranged, &path, at, measure, right_to_left, select)
+    }
+
+    /// The pointer, pressed in the focused text field, moved to `at`: it selects from where the
+    /// press put the caret to there, past the field's ends to them; whether it did.
+    pub fn drag(
+        &mut self,
+        tree: &RenderNode,
+        arranged: &Arranged,
+        at: Point,
+        measure: &dyn Measure,
+        right_to_left: bool,
+    ) -> bool {
+        match self.pressed.clone() {
+            Some(path) if self.focused.as_ref() == Some(&path) => {
+                self.put(tree, arranged, &path, at, measure, right_to_left, true)
+            }
+            _ => false,
+        }
+    }
+
+    /// The caret of the text field at `path` goes to `at`, selecting with `select`, and a
+    /// composition ends; whether it is a text field.
+    #[allow(clippy::too_many_arguments)]
+    fn put(
+        &mut self,
+        tree: &RenderNode,
+        arranged: &Arranged,
+        path: &[Identity],
+        at: Point,
+        measure: &dyn Measure,
+        right_to_left: bool,
+        select: bool,
+    ) -> bool {
+        let (Some((_, a)), Some(Held::Field(input, field))) =
+            (located(tree, arranged, path), self.held.get_mut(path))
         else {
             return false;
         };
-        let Some(Held::Field(input, field)) = self.held.get_mut(&path) else {
-            return false;
-        };
         let width = |text: &str| measure.text(text, &Font::CONTROL, None, Some(1)).width;
-        let text = field_text(content, line(measure, &field.shown().0));
-        let x = if right_to_left {
+        let text = field_text(a.content, line(measure, &field.shown().0));
+        let along = if right_to_left {
             text.max_x() - at.x
         } else {
             at.x - text.x
         };
-        let index = field.index_at(x, &width);
+        let index = field.index_at(along + field.scrolled(), &width);
         field.apply(Edit::Place { index, select });
         input.uncompose(field.text().to_owned());
         true
@@ -475,17 +553,17 @@ impl Controls {
     /// Where the focused text field's caret and selection are drawn, given how `measure`
     /// measures its text; none while no text field has the focus.
     pub fn caret(
-        &self,
+        &mut self,
         tree: &RenderNode,
         arranged: &Arranged,
         measure: &dyn Measure,
         right_to_left: bool,
     ) -> Option<Caret> {
         let path = self.focused.as_ref()?;
-        let Some(Held::Field(_, field)) = self.held.get(path) else {
+        let (_, a) = located(tree, arranged, path)?;
+        let Some(Held::Field(_, field)) = self.held.get_mut(path) else {
             return None;
         };
-        let (_, a) = located(tree, arranged, path)?;
         let (shown, caret, selection) = field.shown();
         let line = line(measure, &shown);
         let text = field_text(a.content, line);
@@ -494,20 +572,36 @@ impl Controls {
                 .text(&shown[..end], &Font::CONTROL, None, Some(1))
                 .width
         };
+        let full = width(shown.len());
+        // The caret takes the last points after the text.
+        let room = text.width - CARET_WIDTH;
+        let scroll = field.scroll(width(caret), full, room);
         // The caret's edge, and the side of it the caret is drawn on.
         let x = |end: usize| {
+            let along = width(end) - scroll;
             if right_to_left {
-                text.max_x() - width(end)
+                text.max_x() - along
             } else {
-                text.x + width(end)
+                text.x + along
             }
         };
         let left = if right_to_left { CARET_WIDTH } else { 0.0 };
+        let (toward, start) = if right_to_left {
+            (-1.0, text.width - full)
+        } else {
+            (1.0, 0.0)
+        };
         Some(Caret {
             rect: Rect::new(x(caret) - left, text.y, CARET_WIDTH, line),
             selection: (!selection.is_empty()).then(|| {
-                let (start, end) = (x(selection.start), x(selection.end));
-                Rect::new(start.min(end), text.y, (end - start).abs(), line)
+                let (a, b) = (x(selection.start), x(selection.end));
+                let (from, to) = (a.min(b).max(text.x), a.max(b).min(text.max_x()));
+                Rect::new(from, text.y, (to - from).max(0.0), line)
+            }),
+            text,
+            marquee: (full > room).then_some(Scroll {
+                shift: start - toward * scroll,
+                copy: toward * (full + text.width),
             }),
         })
     }

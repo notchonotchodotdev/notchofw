@@ -3,7 +3,7 @@
 
 use notcho_hostkit::text_edit::Edit;
 use notcho_protocol::event::{Key, KeyEvent, Modifiers};
-use notcho_windows::keys::{Typed, edit_key, give_back, key_down, took_from};
+use notcho_windows::keys::{Clip, Typed, clipboard_key, edit_key, give_back, key_down, took_from};
 
 const SHIFT: Modifiers = Modifiers {
     control: false,
@@ -138,4 +138,55 @@ fn other_keys_dont_edit() {
     assert_eq!(edit_key(0x25, none), None);
     assert_eq!(edit_key(0x0D, none), None);
     assert_eq!(edit_key(0x2D, none), None, "Insert");
+}
+
+const ALT_GR: Modifiers = Modifiers {
+    control: true,
+    option: true,
+    shift: false,
+    command: false,
+};
+
+/// Ctrl+Backspace and Ctrl+Delete delete a word; AltGr (Ctrl+Alt) types instead, as AltGr+A
+/// types ą on a Polish keyboard.
+#[test]
+fn ctrl_deletes_a_word_and_alt_gr_types() {
+    assert_eq!(edit_key(0x08, CONTROL), Some(Edit::WordBackspace));
+    assert_eq!(edit_key(0x2E, CONTROL), Some(Edit::WordDelete));
+    assert_eq!(edit_key(0x41, ALT_GR), None);
+}
+
+/// Ctrl+C, Ctrl+X and Ctrl+V, and the older Ctrl+Insert, Shift+Delete and Shift+Insert.
+#[test]
+fn the_clipboard_keys() {
+    assert_eq!(clipboard_key(0x43, CONTROL), Some(Clip::Copy));
+    assert_eq!(clipboard_key(0x58, CONTROL), Some(Clip::Cut));
+    assert_eq!(clipboard_key(0x56, CONTROL), Some(Clip::Paste));
+    assert_eq!(clipboard_key(0x2D, CONTROL), Some(Clip::Copy));
+    assert_eq!(clipboard_key(0x2E, SHIFT), Some(Clip::Cut));
+    assert_eq!(clipboard_key(0x2D, SHIFT), Some(Clip::Paste));
+}
+
+/// A plain or shifted letter types, AltGr+C types (ć on a Polish keyboard), and Delete deletes.
+#[test]
+fn other_keys_dont_use_the_clipboard() {
+    let none = Modifiers::default();
+    assert_eq!(clipboard_key(0x43, none), None);
+    assert_eq!(clipboard_key(0x56, SHIFT), None);
+    assert_eq!(clipboard_key(0x43, ALT_GR), None);
+    assert_eq!(clipboard_key(0x2D, ALT_GR), None);
+    assert_eq!(clipboard_key(0x2E, none), None);
+    assert_eq!(clipboard_key(0x2D, none), None, "Insert alone");
+    assert_eq!(clipboard_key(0x41, CONTROL), None);
+    assert_eq!(clipboard_key(0x58, ALT_GR), None);
+    assert_eq!(clipboard_key(0x56, ALT_GR), None);
+    let control_shift = Modifiers {
+        shift: true,
+        ..CONTROL
+    };
+    assert_eq!(
+        clipboard_key(0x2E, control_shift),
+        None,
+        "Ctrl+Shift+Delete deletes a word"
+    );
 }

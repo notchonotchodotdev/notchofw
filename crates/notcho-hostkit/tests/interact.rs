@@ -9,10 +9,10 @@ use notcho_hostkit::arrange::Arranged;
 use notcho_hostkit::geometry::{Point, Rect};
 use notcho_hostkit::interact::{
     CARET_WIDTH, Caret, Controls, FOCUS_RING, HOVERED, Highlight, InputAction, PRESSED, Path,
-    Request, control_at, located, slider_value,
+    Request, caret_blink, control_at, located, slider_value,
 };
 use notcho_hostkit::look::NotchColor;
-use notcho_hostkit::paint::Op;
+use notcho_hostkit::paint::{Op, Scroll};
 use notcho_hostkit::palette;
 use notcho_hostkit::render::{Identity, RenderNode};
 use notcho_hostkit::text_edit::Edit;
@@ -757,6 +757,8 @@ fn the_caret_and_selection_are_drawn_where_the_text_puts_them() {
         Caret {
             rect: Rect::new(origin.x + 16.0, origin.y, CARET_WIDTH, 20.0),
             selection: None,
+            text: Rect::new(origin.x, origin.y, field_width(&s, &[key("a")]), 20.0),
+            marquee: None,
         }
     );
     s.controls.key(&s.tree, pressed(Key::Left, true));
@@ -1156,4 +1158,339 @@ fn a_highlight_dims_a_hovered_or_pressed_pressable_and_rings_the_focused_control
     let ring = focused.style.border.unwrap();
     assert_eq!(ring.width, FOCUS_RING);
     assert_eq!(ring.color, NotchColor::Named("accent".into()));
+}
+
+/// How wide the field at `path` shows its text: its content less 6 pt each side.
+fn field_width(s: &Slot, path: &[Identity]) -> f64 {
+    located(&s.tree, &s.arranged, path).unwrap().1.content.width - 12.0
+}
+
+fn control(k: Key, shift: bool) -> KeyEvent {
+    KeyEvent {
+        key: k,
+        modifiers: Modifiers {
+            control: true,
+            shift,
+            ..Modifiers::default()
+        },
+    }
+}
+
+#[test]
+fn ctrl_arrows_move_the_caret_a_word() {
+    let mut s = Slot::new(&FIELDS.replace(r#""value":"Ad""#, r#""value":"Ad hoc""#));
+    s.click(&[key("a")]);
+    assert_eq!(
+        s.controls.key(&s.tree, control(Key::Left, false)),
+        Some(vec![])
+    );
+    assert_eq!(
+        s.key(Key::Character('x')),
+        Some(vec![ui(4, "c", UiValue::Text("Ad xhoc".into()))])
+    );
+    s.controls.key(&s.tree, control(Key::Left, false));
+    s.controls.key(&s.tree, control(Key::Right, true));
+    assert_eq!(s.controls.copied(), Some("xhoc".into()));
+}
+
+#[test]
+fn copy_takes_the_focused_fields_selection() {
+    let mut s = Slot::new(FIELDS);
+    assert_eq!(s.controls.copied(), None, "no focus");
+    s.click(&[key("a")]);
+    assert_eq!(s.controls.copied(), None, "nothing selected");
+    s.controls.key(&s.tree, pressed(Key::Left, true));
+    assert_eq!(s.controls.copied(), Some("d".into()));
+    s.click(&[key("go")]);
+    assert_eq!(s.controls.copied(), None, "a button has the focus");
+}
+
+#[test]
+fn cut_and_paste_change_the_field() {
+    let mut s = Slot::new(FIELDS);
+    s.click(&[key("a")]);
+    s.controls.key(&s.tree, pressed(Key::Left, true));
+    assert_eq!(
+        s.controls.edit(Edit::Cut),
+        Some(vec![ui(4, "c", UiValue::Text("A".into()))])
+    );
+    assert_eq!(
+        s.controls.edit(Edit::Paste("b\nc".into())),
+        Some(vec![ui(4, "c", UiValue::Text("Abc".into()))])
+    );
+}
+
+/// Pressed at the field's text start, then dragged to `to`.
+fn pressed_in_field(s: &mut Slot) -> Point {
+    s.click(&[key("a")]);
+    let origin = text_origin(s, &[key("a")]);
+    s.controls.down(&s.tree, &s.arranged, origin, false);
+    s.controls
+        .place(&s.tree, &s.arranged, origin, &Fake, false, false);
+    origin
+}
+
+#[test]
+fn a_drag_from_the_focused_field_selects_to_the_pointer() {
+    let mut s = Slot::new(FIELDS);
+    let origin = pressed_in_field(&mut s);
+    let to = Point::new(origin.x + 9.0, origin.y);
+    assert!(s.controls.drag(&s.tree, &s.arranged, to, &Fake, false));
+    assert_eq!(s.controls.copied(), Some("A".into()));
+    let past = Point::new(999.0, 999.0);
+    assert!(s.controls.drag(&s.tree, &s.arranged, past, &Fake, false));
+    assert_eq!(
+        s.controls.copied(),
+        Some("Ad".into()),
+        "past its end: to the end"
+    );
+    s.controls.up(&s.tree, &s.arranged, past);
+    assert!(
+        !s.controls.drag(&s.tree, &s.arranged, origin, &Fake, false),
+        "the button went up"
+    );
+    assert_eq!(s.controls.copied(), Some("Ad".into()));
+}
+
+#[test]
+fn a_drag_selects_from_the_right_in_a_right_to_left_layout() {
+    let mut s = Slot::new(FIELDS);
+    s.click(&[key("a")]);
+    let content = located(&s.tree, &s.arranged, &[key("a")])
+        .unwrap()
+        .1
+        .content;
+    let start = Point::new(content.max_x() - 6.0, content.y + 10.0);
+    s.controls.down(&s.tree, &s.arranged, start, true);
+    s.controls
+        .place(&s.tree, &s.arranged, start, &Fake, true, false);
+    let to = Point::new(start.x - 9.0, start.y);
+    assert!(s.controls.drag(&s.tree, &s.arranged, to, &Fake, true));
+    assert_eq!(s.controls.copied(), Some("A".into()));
+}
+
+#[test]
+fn no_drag_selects_once_tab_moved_the_focus_from_the_pressed_field() {
+    let mut s = Slot::new(FIELDS);
+    let origin = pressed_in_field(&mut s);
+    s.key(Key::Tab);
+    assert_eq!(s.controls.focused(), Some(&vec![key("b")]));
+    assert!(!s.controls.drag(&s.tree, &s.arranged, origin, &Fake, false));
+}
+
+#[test]
+fn no_drag_selects_without_a_press_in_the_focused_field() {
+    let mut s = Slot::new(FIELDS);
+    let origin = text_origin(&s, &[key("a")]);
+    assert!(
+        !s.controls.drag(&s.tree, &s.arranged, origin, &Fake, false),
+        "no press"
+    );
+    s.click(&[key("a")]);
+    let go = s.point(&[key("go")]);
+    s.controls.down(&s.tree, &s.arranged, go, false);
+    assert!(
+        !s.controls.drag(&s.tree, &s.arranged, origin, &Fake, false),
+        "the press is a button's"
+    );
+}
+
+const LONG: &str = r#"{"type":"TextField","key":"a","props":{"value":"abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz"},"handlers":{"onChange":"c"}}"#;
+
+/// The long field focused (its caret at its end), its text box, and its text's width.
+fn long(right_to_left: bool) -> (Slot, Rect, f64) {
+    let mut s = Slot::new(LONG);
+    let p = s.point(&[]);
+    s.controls.down(&s.tree, &s.arranged, p, right_to_left);
+    s.controls.up(&s.tree, &s.arranged, p);
+    let caret = s
+        .controls
+        .caret(&s.tree, &s.arranged, &Fake, right_to_left)
+        .unwrap();
+    assert!(
+        caret.text.width < 52.0 * 8.0,
+        "the text is wider than the field"
+    );
+    (s, caret.text, 52.0 * 8.0)
+}
+
+#[test]
+fn text_wider_than_the_field_moves_to_keep_the_caret_in_it() {
+    let (mut s, text, line) = long(false);
+    let caret = s
+        .controls
+        .caret(&s.tree, &s.arranged, &Fake, false)
+        .unwrap();
+    let scroll = line - (text.width - CARET_WIDTH);
+    assert_eq!(
+        caret.rect.max_x(),
+        text.max_x(),
+        "at its end, at the right edge"
+    );
+    assert_eq!(
+        caret.marquee,
+        Some(Scroll {
+            shift: -scroll,
+            copy: line + text.width,
+        })
+    );
+    s.controls.edit(Edit::Home { select: false });
+    let caret = s
+        .controls
+        .caret(&s.tree, &s.arranged, &Fake, false)
+        .unwrap();
+    assert_eq!(caret.rect.x, text.x);
+    assert_eq!(
+        caret.marquee,
+        Some(Scroll {
+            shift: 0.0,
+            copy: line + text.width,
+        }),
+        "unscrolled, but not cut with an ellipsis"
+    );
+}
+
+#[test]
+fn text_as_wide_as_the_field_moves_for_the_caret_after_it() {
+    let (_, text, _) = long(false);
+    let chars = (text.width / 8.0) as usize;
+    assert_eq!(
+        chars as f64 * 8.0,
+        text.width,
+        "the fake's text fits exactly"
+    );
+    let field = |n: usize| {
+        let mut s = Slot::new(&LONG.replace(
+            "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyz",
+            &"a".repeat(n),
+        ));
+        s.click(&[]);
+        s.controls
+            .caret(&s.tree, &s.arranged, &Fake, false)
+            .unwrap()
+            .marquee
+    };
+    assert_eq!(
+        field(chars),
+        Some(Scroll {
+            shift: -CARET_WIDTH,
+            copy: 2.0 * text.width,
+        })
+    );
+    assert_eq!(field(chars - 1), None, "room for the caret");
+}
+
+#[test]
+fn a_click_in_scrolled_text_counts_from_where_it_moved() {
+    let (mut s, text, line) = long(false);
+    let scroll = line - (text.width - CARET_WIDTH);
+    // The text's first character starting in view, plus a few points.
+    let first = (scroll / 8.0).ceil();
+    let at = Point::new(text.x + first * 8.0 - scroll + 3.0, text.y + 5.0);
+    assert!(
+        s.controls
+            .place(&s.tree, &s.arranged, at, &Fake, false, false)
+    );
+    s.controls.edit(Edit::End { select: true });
+    assert_eq!(
+        s.controls.copied().map(|c| c.len()),
+        Some(52 - first as usize)
+    );
+}
+
+#[test]
+fn the_selection_is_cut_to_the_field() {
+    let (mut s, text, _) = long(false);
+    s.controls.edit(Edit::SelectAll);
+    let caret = s
+        .controls
+        .caret(&s.tree, &s.arranged, &Fake, false)
+        .unwrap();
+    let to_caret = Rect::new(text.x, text.y, text.width - CARET_WIDTH, text.height);
+    assert_eq!(
+        caret.selection,
+        Some(to_caret),
+        "its start moved out of view"
+    );
+    s.controls.edit(Edit::End { select: false });
+    s.controls.edit(Edit::Home { select: true });
+    let caret = s
+        .controls
+        .caret(&s.tree, &s.arranged, &Fake, false)
+        .unwrap();
+    assert_eq!(caret.selection, Some(text), "its end out of view");
+}
+
+#[test]
+fn right_to_left_text_moves_the_other_way() {
+    let (mut s, text, line) = long(true);
+    let caret = s.controls.caret(&s.tree, &s.arranged, &Fake, true).unwrap();
+    let scroll = line - (text.width - CARET_WIDTH);
+    assert_eq!(caret.rect.x, text.x, "at its end, at the left edge");
+    assert_eq!(
+        caret.marquee,
+        Some(Scroll {
+            shift: text.width - line + scroll,
+            copy: -(line + text.width),
+        })
+    );
+}
+
+#[test]
+fn the_marquee_goes_on_the_fields_text_alone() {
+    let (mut s, text, _) = long(false);
+    let caret = s
+        .controls
+        .caret(&s.tree, &s.arranged, &Fake, false)
+        .unwrap();
+    let op = |rect| Op::Text {
+        rect,
+        text: "t".into(),
+        font: notcho_hostkit::arrange::Font::CONTROL,
+        color: [1.0; 4],
+        lines: Some(1),
+        right_to_left: false,
+        marquee: None,
+    };
+    let other = Rect::new(0.0, 0.0, 5.0, 5.0);
+    let fill = Op::Fill {
+        rect: text,
+        radius: 0.0,
+        color: [1.0; 4],
+    };
+    let mut ops = vec![fill.clone(), op(other), op(text)];
+    caret.scroll(&mut ops);
+    let Op::Text { marquee, .. } = &ops[2] else {
+        panic!("not text")
+    };
+    assert_eq!(*marquee, caret.marquee);
+    assert_eq!(ops[..2], [fill, op(other)]);
+}
+
+#[test]
+fn the_caret_shows_then_hides_each_half_period_from_its_last_move() {
+    assert_eq!(caret_blink(0.0, Some(0.5)), (true, Some(0.5)));
+    assert_eq!(caret_blink(0.2, Some(0.5)), (true, Some(0.3)));
+    assert_eq!(caret_blink(0.75, Some(0.5)), (false, Some(0.25)));
+    assert_eq!(
+        caret_blink(0.5, Some(0.5)),
+        (false, Some(0.5)),
+        "off at half"
+    );
+    assert_eq!(caret_blink(1.0, Some(0.5)), (true, Some(0.5)));
+}
+
+#[test]
+fn the_caret_holds_still_when_the_system_doesnt_blink_it() {
+    assert_eq!(
+        caret_blink(0.75, None),
+        (true, None),
+        "blink off or Reduce Motion"
+    );
+    assert_eq!(caret_blink(0.75, Some(0.0)), (true, None));
+    assert_eq!(
+        caret_blink(-1.0, Some(0.5)),
+        (true, Some(0.5)),
+        "a clock behind"
+    );
 }

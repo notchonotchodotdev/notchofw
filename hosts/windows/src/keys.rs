@@ -17,9 +17,13 @@ pub mod vk {
     pub const VK_HOME: u32 = 0x24;
     pub const VK_LEFT: u32 = 0x25;
     pub const VK_RIGHT: u32 = 0x27;
+    pub const VK_INSERT: u32 = 0x2D;
     pub const VK_DELETE: u32 = 0x2E;
-    /// The A key, whose virtual key is its letter's.
+    /// The letter keys, whose virtual keys are their letters'.
     pub const VK_A: u32 = 0x41;
+    pub const VK_C: u32 = 0x43;
+    pub const VK_V: u32 = 0x56;
+    pub const VK_X: u32 = 0x58;
     pub const VK_F1: u32 = 0x70;
     pub const VK_F24: u32 = 0x87;
 }
@@ -42,16 +46,46 @@ pub fn key_down(vk: u32, modifiers: Modifiers) -> Option<KeyEvent> {
     Some(KeyEvent { key, modifiers })
 }
 
+/// Ctrl without Alt: Ctrl+Alt is AltGr, which types.
+fn ctrl(modifiers: Modifiers) -> bool {
+    modifiers.control && !modifiers.option
+}
+
 /// A `WM_KEYDOWN` that edits the focused text field and that the core has no name for:
-/// Backspace, Delete, Home and End (selecting with Shift), and Ctrl+A.
+/// Backspace, Delete, Home and End (selecting with Shift), Ctrl+Backspace and Ctrl+Delete (a
+/// word), and Ctrl+A.
 pub fn edit_key(vk: u32, modifiers: Modifiers) -> Option<Edit> {
     let select = modifiers.shift;
     Some(match vk {
+        VK_BACK if ctrl(modifiers) => Edit::WordBackspace,
+        VK_DELETE if ctrl(modifiers) => Edit::WordDelete,
         VK_BACK => Edit::Backspace,
         VK_DELETE => Edit::Delete,
         VK_HOME => Edit::Home { select },
         VK_END => Edit::End { select },
-        VK_A if modifiers.control => Edit::SelectAll,
+        VK_A if ctrl(modifiers) => Edit::SelectAll,
+        _ => return None,
+    })
+}
+
+/// What a clipboard key does to the focused text field.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Clip {
+    Copy,
+    Cut,
+    Paste,
+}
+
+/// A `WM_KEYDOWN` that copies, cuts or pastes: Ctrl+C, Ctrl+X and Ctrl+V, or Ctrl+Insert,
+/// Shift+Delete and Shift+Insert.
+pub fn clipboard_key(vk: u32, modifiers: Modifiers) -> Option<Clip> {
+    let shift = modifiers.shift && !modifiers.control;
+    Some(match vk {
+        VK_C | VK_INSERT if ctrl(modifiers) => Clip::Copy,
+        VK_X if ctrl(modifiers) => Clip::Cut,
+        VK_V if ctrl(modifiers) => Clip::Paste,
+        VK_DELETE if shift => Clip::Cut,
+        VK_INSERT if shift => Clip::Paste,
         _ => return None,
     })
 }

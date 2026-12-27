@@ -1,12 +1,14 @@
 //! A text field's editing (spec §10.5) for the hosts that draw their own fields (Windows; the Mac
 //! and Linux use the system's): its text, the caret and the selection, the IME's composition, and
 //! where the caret goes for a click. It moves and deletes a grapheme cluster at a time (UAX #29),
-//! so an emoji, a flag or a letter with its accents is one step. Indices are byte offsets.
+//! so an emoji, a flag or a letter with its accents is one step; Ctrl+arrows go a word at a time
+//! (`word_starts`). It keeps how far the text moved to keep the caret in view (`scroll`). Indices
+//! are byte offsets.
 
 use std::ops::Range;
 
 use icu_properties::props::{
-    ExtendedPictographic, GraphemeClusterBreak as Gcb, IndicConjunctBreak as Incb,
+    ExtendedPictographic, GraphemeClusterBreak as Gcb, Ideographic, IndicConjunctBreak as Incb,
 };
 use icu_properties::{CodePointMapData, CodePointSetData};
 
@@ -19,6 +21,15 @@ pub enum Edit {
     Backspace,
     /// Delete: the selection, else the cluster after the caret.
     Delete,
+    /// Ctrl+Backspace and Ctrl+Delete: the selection, else to the word start before or after the
+    /// caret.
+    WordBackspace,
+    WordDelete,
+    /// Ctrl+X: the selection, once copied; nothing without one.
+    Cut,
+    /// Ctrl+V: the clipboard's text in place of the selection, on one line: its line breaks and
+    /// other control characters dropped.
+    Paste(String),
     /// The arrows, Home and End move the caret, or extend the selection with Shift (`select`).
     Left {
         select: bool,
@@ -30,6 +41,13 @@ pub enum Edit {
         select: bool,
     },
     End {
+        select: bool,
+    },
+    /// Ctrl+Left and Ctrl+Right: to the word start before or after the caret.
+    WordLeft {
+        select: bool,
+    },
+    WordRight {
         select: bool,
     },
     SelectAll,
@@ -49,6 +67,8 @@ pub struct TextEdit {
     anchor: usize,
     /// The IME's composition, shown in place of the selection until it ends.
     preedit: String,
+    /// How far the text moved along the field to keep the caret in view, in points.
+    scroll: f64,
 }
 
 impl TextEdit {
@@ -60,6 +80,7 @@ impl TextEdit {
             caret: end,
             anchor: end,
             preedit: String::new(),
+            scroll: 0.0,
         }
     }
 
@@ -74,6 +95,28 @@ impl TextEdit {
     /// The selected text's range; empty at the caret when nothing is.
     pub fn selection(&self) -> Range<usize> {
         self.caret.min(self.anchor)..self.caret.max(self.anchor)
+    }
+
+    /// The selected text, what Ctrl+C copies.
+    pub fn selected(&self) -> &str {
+        &self.text[self.selection()]
+    }
+
+    /// How far the text moves along a field `field` points wide to show the caret, `caret` points
+    /// into a line `line` wide: no further than it must since last time, and never so far that
+    /// space is left after the text.
+    pub fn scroll(&mut self, caret: f64, line: f64, field: f64) -> f64 {
+        let field = field.max(0.0);
+        self.scroll = self
+            .scroll
+            .clamp(caret - field, caret)
+            .clamp(0.0, (line - field).max(0.0));
+        self.scroll
+    }
+
+    /// How far the text moved, as `scroll` last said.
+    pub fn scrolled(&self) -> f64 {
+        self.scroll
     }
 
     /// The plugin drew the field with `text`: the same text keeps the caret, another puts it at
@@ -91,9 +134,25 @@ impl TextEdit {
         let selected = !selection.is_empty();
         match edit {
             Edit::Insert(text) => self.replace(selection, &text),
-            Edit::Backspace | Edit::Delete if selected => self.replace(selection, ""),
+            Edit::Paste(text) => {
+                let line: String = text
+                    .chars()
+                    .filter(|c| !c.is_control() && !matches!(c, '\u{2028}' | '\u{2029}'))
+                    .collect();
+                self.replace(selection, &line)
+            }
+            Edit::Backspace | Edit::Delete | Edit::WordBackspace | Edit::WordDelete | Edit::Cut
+                if selected =>
+            {
+                self.replace(selection, "")
+            }
+            Edit::Cut => false,
             Edit::Backspace => self.replace(self.before(self.caret)..self.caret, ""),
             Edit::Delete => self.replace(self.caret..self.after(self.caret), ""),
+            Edit::WordBackspace => self.replace(self.word_before()..self.caret, ""),
+            Edit::WordDelete => self.replace(self.caret..self.word_after(), ""),
+            Edit::WordLeft { select } => self.go(self.word_before(), select),
+            Edit::WordRight { select } => self.go(self.word_after(), select),
             // Without Shift an arrow ends the selection at its side.
             Edit::Left { select: false } if selected => self.go(selection.start, false),
             Edit::Right { select: false } if selected => self.go(selection.end, false),
@@ -176,6 +235,23 @@ impl TextEdit {
             .unwrap_or(self.text.len())
     }
 
+    /// The word start before the caret, else 0.
+    fn word_before(&self) -> usize {
+        word_starts(&self.text)
+            .into_iter()
+            .rev()
+            .find(|&start| start < self.caret)
+            .unwrap_or(0)
+    }
+
+    /// The word start after the caret, else the end.
+    fn word_after(&self) -> usize {
+        word_starts(&self.text)
+            .into_iter()
+            .find(|&start| start > self.caret)
+            .unwrap_or(self.text.len())
+    }
+
     /// `index`, or the cluster edge before it when it falls inside one or past the end.
     fn cluster_edge(&self, index: usize) -> usize {
         let edges = boundaries(&self.text);
@@ -240,6 +316,62 @@ pub fn boundaries(text: &str) -> Vec<usize> {
         edges.push(text.len());
     }
     edges
+}
+
+/// What a cluster is to Ctrl+arrows.
+#[derive(Clone, Copy, PartialEq)]
+enum Kind {
+    Space,
+    /// Letters, digits and `_`, one mark between two of them (`don't`, `3.14`) included.
+    Word,
+    /// A word of its own: an emoji, or an ideograph (no dictionary splits CJK into words).
+    Alone,
+    /// Punctuation and symbols: a run is a word.
+    Other,
+}
+
+/// Where Ctrl+arrows stop in `text`: each word's start, a word being a run of letters and digits,
+/// a run of punctuation, an emoji or an ideograph; spaces start none. A simple form of UAX #29's
+/// word breaks, on grapheme clusters.
+pub fn word_starts(text: &str) -> Vec<usize> {
+    let ideographic = CodePointSetData::new::<Ideographic>();
+    let pictographic = CodePointSetData::new::<ExtendedPictographic>();
+    let edges = boundaries(text);
+    let kinds: Vec<(usize, char, Kind)> = edges
+        .iter()
+        .filter_map(|&at| text[at..].chars().next().map(|c| (at, c)))
+        .map(|(at, c)| {
+            let kind = if c.is_whitespace() {
+                Kind::Space
+            } else if ideographic.contains(c) || pictographic.contains(c) {
+                Kind::Alone
+            } else if c.is_alphanumeric() || c == '_' {
+                Kind::Word
+            } else {
+                Kind::Other
+            };
+            (at, c, kind)
+        })
+        .collect();
+    // A mark between two word clusters is in the word.
+    let kind = |i: usize| -> Kind {
+        let (_, c, kind) = kinds[i];
+        let between = i > 0
+            && kinds.get(i + 1).is_some_and(|k| k.2 == Kind::Word)
+            && kinds[i - 1].2 == Kind::Word;
+        if kind == Kind::Other && between && matches!(c, '\'' | '\u{2019}' | '.') {
+            Kind::Word
+        } else {
+            kind
+        }
+    };
+    (0..kinds.len())
+        .filter(|&i| {
+            let this = kind(i);
+            this != Kind::Space && (i == 0 || this == Kind::Alone || kind(i - 1) != this)
+        })
+        .map(|i| kinds[i].0)
+        .collect()
 }
 
 /// Whether the pair-wise rules GB3 to GB9b and GB999 break between `before` and `this`.
