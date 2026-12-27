@@ -43,11 +43,12 @@ pub fn absolute(files: impl IntoIterator<Item = PathBuf>, cwd: &Path) -> Vec<Pat
 }
 
 /// The files a later launch handed over `Open`, which any client of the session bus may call:
-/// only the absolute paths of packages, as a launch hands them.
+/// only the absolute paths of packages, as a launch hands them. Absolute as Linux has it (from
+/// `/`), whatever OS runs the tests.
 pub fn handed(files: Vec<PathBuf>) -> Vec<PathBuf> {
     files
         .into_iter()
-        .filter(|file| file.is_absolute() && is_package(file))
+        .filter(|file| file.has_root() && is_package(file))
         .collect()
 }
 
