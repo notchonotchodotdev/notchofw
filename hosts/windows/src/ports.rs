@@ -5,7 +5,7 @@
 //! notification-area icon is here too: the notices' toasts come from it, and its menu is the app's
 //! (`shell`).
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::{io, mem, ptr};
 
@@ -22,7 +22,7 @@ use notcho_hostkit::urls::openable_url;
 use notcho_protocol::permission::{Replaces, Signer};
 use notcho_protocol::wire;
 use notcho_windows::resources::ICON_ID;
-use notcho_windows::{Hotkey, RUN_KEY, run_command, typed};
+use notcho_windows::{Hotkey, RUN_KEY, run_command, starts_exe, typed};
 use windows_sys::Win32::Foundation::{
     ERROR_FILE_NOT_FOUND, ERROR_SUCCESS, GetLastError, GlobalFree, HANDLE, HWND, LPARAM, LRESULT,
     RECT, WPARAM,
@@ -257,6 +257,7 @@ impl LogPort for Ports {
 /// (`notcho_windows::RUN_KEY`), starting its executable.
 pub struct RunKey {
     name: Vec<u16>,
+    exe: PathBuf,
     command: Vec<u16>,
 }
 
@@ -264,27 +265,51 @@ impl RunKey {
     pub fn new(id: &str, exe: &Path) -> Self {
         Self {
             name: wide(id),
+            exe: exe.to_owned(),
             command: wide(&run_command(exe)),
         }
+    }
+
+    /// The value's text; none when it is missing or not a string.
+    fn value(&self) -> Option<String> {
+        let key = wide(RUN_KEY);
+        let read = |buffer: *mut u16, bytes: &mut u32| {
+            // SAFETY: NUL-terminated strings that outlive the call; `buffer` is null or holds
+            // `bytes` bytes.
+            unsafe {
+                RegGetValueW(
+                    HKEY_CURRENT_USER,
+                    key.as_ptr(),
+                    self.name.as_ptr(),
+                    RRF_RT_REG_SZ,
+                    ptr::null_mut(),
+                    buffer.cast(),
+                    bytes,
+                )
+            }
+        };
+        let mut bytes = 0;
+        if read(ptr::null_mut(), &mut bytes) != ERROR_SUCCESS {
+            return None;
+        }
+        let mut buffer = vec![0u16; (bytes as usize).div_ceil(2)];
+        if read(buffer.as_mut_ptr(), &mut bytes) != ERROR_SUCCESS {
+            return None;
+        }
+        buffer.truncate(bytes as usize / 2);
+        Some(
+            String::from_utf16_lossy(&buffer)
+                .trim_end_matches('\0')
+                .to_owned(),
+        )
     }
 }
 
 impl LoginItem for RunKey {
+    /// On only while the value starts this executable (`notcho_windows::starts_exe`).
     fn is_on(&self) -> bool {
-        let key = wide(RUN_KEY);
-        // SAFETY: NUL-terminated strings that outlive the call; no data is read back.
-        let read = unsafe {
-            RegGetValueW(
-                HKEY_CURRENT_USER,
-                key.as_ptr(),
-                self.name.as_ptr(),
-                RRF_RT_REG_SZ,
-                ptr::null_mut(),
-                ptr::null_mut(),
-                ptr::null_mut(),
-            )
-        };
-        read == ERROR_SUCCESS
+        self.value()
+            .is_some_and(|value| starts_exe(&value, &self.exe))
     }
 
     /// Writes the value, making the key if it is missing, or deletes it (already gone is off).

@@ -60,6 +60,12 @@ pub fn run_command(exe: &Path) -> String {
     format!("\"{}\"", exe.display())
 }
 
+/// Whether the Run value `value` starts `exe` (as `run_command` writes it, ignoring case as
+/// Windows paths do): a value left by another copy or a moved install is off.
+pub fn starts_exe(value: &str, exe: &Path) -> bool {
+    value.to_lowercase() == run_command(exe).to_lowercase()
+}
+
 /// The app's data folder, `id` (`notcho`, or a standalone app's bundle id, spec §15.8) under
 /// `%LOCALAPPDATA%` (`local_app_data`); none when that isn't set. The core refuses a relative one.
 pub fn data_dir(local_app_data: Option<OsString>, id: &str) -> Option<PathBuf> {
