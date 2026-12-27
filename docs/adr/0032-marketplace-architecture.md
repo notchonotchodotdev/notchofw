@@ -6,7 +6,7 @@
 
 ## Context
 
-notcho ships two ways: shared plugins that notcho.app runs, and standalone apps that `notcho build --app` makes around one plugin ([ADR 0030](0030-standalone-apps-share-one-notch-through-a-hosting-handoff.md)). The marketplace (M25, paid listings in M26) lists both in one catalog. It has to fit what is already built:
+notcho ships two ways: shared plugins that notcho.app runs, and standalone apps that `notcho build --app` makes around one plugin ([ADR 0030](0030-standalone-apps-share-one-notch-through-a-hosting-handoff.md)). The marketplace (M25, paid listings in M26, proposed in [ADR 0033](0033-payments-and-licensing.md)) lists both in one catalog. It has to fit what is already built:
 
 - **Signed packages** ([ADR 0031](0031-signed-plugin-packages.md), spec §13.6). Developers sign `notcho.sig` with an Ed25519 key in their OS keychain. A marketplace adds a `countersignature` over `notcho-marketplace-v1\n` and the statement. The host ships with the marketplace public keys, pins the developer key on first install and refuses updates from any other key. Revocations are `{ revoked, signature }` entries, signed by the revoked key or a marketplace key. A marketplace revocation also disables the plugins pinned to that key.
 - **Update feeds** (ADR 0031's amendment). A feed is signed with the developer key and expires after at most 365 days (30 by default). ADR 0031 says a marketplace serves the developer's own feed as it is, because only the developer key can sign it, and adds its own revocations to the feed's `revocations` and to its own list.
