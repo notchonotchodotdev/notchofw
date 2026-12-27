@@ -90,8 +90,8 @@ pub struct Layer {
     pub shimmer: Option<(Rect, f64)>,
 }
 
-/// A scrolling text's place (`Text.marquee`): moved `shift` points (negative toward the left), its
-/// copy `copy` points after it in the direction it reads.
+/// A scrolling text's place (`Text.marquee`): its left edge `shift` points right of the box's
+/// (negative to the left), its copy `copy` points after it in the direction it reads.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Scroll {
     pub shift: f64,
@@ -216,9 +216,14 @@ impl Painter<'_> {
                     out.moving = true;
                     let moved =
                         ((self.elapsed - m.delay).max(0.0) * m.speed) % (width + MARQUEE_GAP);
-                    let toward = if self.right_to_left { 1.0 } else { -1.0 };
+                    // Right to left it starts at the right, its end at the box's right edge.
+                    let (toward, start) = if self.right_to_left {
+                        (1.0, r.width - width)
+                    } else {
+                        (-1.0, 0.0)
+                    };
                     Some(Scroll {
-                        shift: toward * moved,
+                        shift: start + toward * moved,
                         copy: -toward * (width + MARQUEE_GAP),
                     })
                 });

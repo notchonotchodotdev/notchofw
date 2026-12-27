@@ -396,9 +396,14 @@ fn a_marquee_that_overflows_waits_then_moves_toward_its_start_and_loops() {
     );
     assert_eq!(scroll(1.0 + 17.4 + 2.0, false).shift, -20.0, "looped");
     assert_eq!(
+        scroll(0.5, true).shift,
+        -50.0,
+        "right to left, it starts at the right: its end at the box's right edge"
+    );
+    assert_eq!(
         scroll(3.0, true),
         Scroll {
-            shift: 20.0,
+            shift: -30.0,
             copy: -174.0
         },
         "toward the right"
