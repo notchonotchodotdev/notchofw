@@ -8,28 +8,38 @@ use std::{mem, ptr};
 
 use notcho_hostkit::app_menu::MenuItem;
 use notcho_hostkit::plugin_settings::{Row, RowKind};
+use notcho_hostkit::scroll::reveal;
 use notcho_windows::chosen_files;
 use windows_sys::Win32::Foundation::{HANDLE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
-use windows_sys::Win32::Graphics::Gdi::{COLOR_BTNFACE, DeleteObject, HBRUSH, HFONT};
+use windows_sys::Win32::Graphics::Gdi::{
+    COLOR_BTNFACE, DeleteObject, GetSysColorBrush, HBRUSH, HDC, HFONT, MapWindowPoints, SetBkMode,
+    SetTextColor, TRANSPARENT,
+};
 use windows_sys::Win32::System::DataExchange::COPYDATASTRUCT;
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
-use windows_sys::Win32::UI::Controls::BST_CHECKED;
 use windows_sys::Win32::UI::Controls::Dialogs::{
     GetOpenFileNameW, OFN_ALLOWMULTISELECT, OFN_EXPLORER, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR,
     OPENFILENAMEW,
 };
-use windows_sys::Win32::UI::HiDpi::AdjustWindowRectExForDpi;
+use windows_sys::Win32::UI::Controls::{BST_CHECKED, SetScrollInfo};
+use windows_sys::Win32::UI::HiDpi::{
+    AdjustWindowRectExForDpi, GetDpiForWindow, GetSystemMetricsForDpi,
+};
 use windows_sys::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    AppendMenuW, BN_CLICKED, BS_CHECKBOX, BS_PUSHBUTTON, CreatePopupMenu, CreateWindowExW,
-    DefWindowProcW, DestroyMenu, DestroyWindow, FindWindowW, GWLP_USERDATA, GetPropW,
-    GetWindowLongPtrW, IDOK, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_OKCANCEL, MF_CHECKED,
-    MF_GRAYED, MF_SEPARATOR, MF_STRING, MessageBoxW, PostMessageW, RegisterClassW, RemovePropW,
-    SPI_GETWORKAREA, SW_SHOW, SWP_NOMOVE, SWP_NOZORDER, SendMessageW, SetForegroundWindow,
-    SetPropW, SetWindowLongPtrW, SetWindowPos, ShowWindow, SystemParametersInfoW, TPM_NONOTIFY,
-    TPM_RETURNCMD, TrackPopupMenuEx, WM_CLOSE, WM_COMMAND, WM_COPYDATA, WM_DROPFILES, WM_NULL,
-    WM_SETFONT, WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_ACCEPTFILES, WS_EX_CONTROLPARENT,
-    WS_MINIMIZEBOX, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE,
+    AppendMenuW, BN_CLICKED, BN_SETFOCUS, BS_CHECKBOX, BS_NOTIFY, BS_PUSHBUTTON, CreatePopupMenu,
+    CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow, FindWindowW, GWLP_USERDATA,
+    GetClientRect, GetPropW, GetScrollInfo, GetWindowLongPtrW, GetWindowRect, IDOK,
+    MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_OKCANCEL, MF_CHECKED, MF_GRAYED, MF_SEPARATOR,
+    MF_STRING, MessageBoxW, PostMessageW, RegisterClassW, RemovePropW, SB_BOTTOM, SB_LINEDOWN,
+    SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBTRACK, SB_TOP, SB_VERT, SCROLLINFO, SIF_ALL,
+    SIF_PAGE, SIF_POS, SIF_RANGE, SM_CXVSCROLL, SPI_GETWORKAREA, SW_ERASE, SW_INVALIDATE,
+    SW_SCROLLCHILDREN, SW_SHOW, SWP_NOMOVE, SWP_NOZORDER, ScrollWindowEx, SendMessageW,
+    SetForegroundWindow, SetPropW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
+    SystemParametersInfoW, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenuEx, WM_CLOSE, WM_COMMAND,
+    WM_COPYDATA, WM_CTLCOLORSTATIC, WM_DROPFILES, WM_MOUSEWHEEL, WM_NULL, WM_SETFONT, WM_VSCROLL,
+    WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_ACCEPTFILES, WS_EX_CONTROLPARENT, WS_MINIMIZEBOX,
+    WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
 use crate::ports::{Call, message_font, post, wide};
@@ -183,7 +193,8 @@ const GENERATION: &str = "notcho settings generation";
 
 /// The Settings window: a column of notcho-hostkit's `SettingsPane` rows, a native control each,
 /// made again whenever the rows change. A checkbox shows what the core reports, not the click, so
-/// it changes only when the core says the setting did. Files dropped on it are installed.
+/// it changes only when the core says the setting did. Rows taller than the work area scroll, and
+/// a plugin's error is red. Files dropped on it are installed.
 pub struct SettingsWindow {
     pub window: HWND,
     controls: Vec<HWND>,
@@ -216,7 +227,7 @@ impl SettingsWindow {
                 ..Default::default()
             });
             let window = CreateWindowExW(
-                WS_EX_CONTROLPARENT | WS_EX_ACCEPTFILES,
+                EX_STYLE,
                 class.as_ptr(),
                 title.as_ptr(),
                 STYLE,
@@ -260,14 +271,40 @@ impl SettingsWindow {
         }
     }
 
-    /// Makes the controls of `rows` again, the window as tall as they are.
-    // shortcut: no scrolling; a list taller than the work area is cut off, until plugin lists
-    // grow that long.
+    /// Makes the controls of `rows` again, the window as tall as they are, or as the work area with
+    /// them scrolling, where they were scrolled to.
     pub fn show(&mut self, rows: &[Row], generation: u64) {
         let px = |dips: i32| (f64::from(dips) * self.scale).round() as i32;
         let (margin, row, width, indent) = (px(16), px(26), px(460), px(20));
+        let content = 2 * margin + rows.len() as i32 * row;
         // SAFETY: the window and controls this one made; each new control is its child.
         unsafe {
+            let mut frame = RECT {
+                right: width,
+                bottom: content,
+                ..Default::default()
+            };
+            AdjustWindowRectExForDpi(&mut frame, STYLE, 0, EX_STYLE, dpi(self.scale));
+            let chrome = frame.bottom - frame.top - content;
+            let mut work = RECT::default();
+            SystemParametersInfoW(SPI_GETWORKAREA, 0, (&raw mut work).cast(), 0);
+            let view = content.min(work.bottom - work.top - chrome).max(row);
+            let mut scroll = SCROLLINFO {
+                cbSize: mem::size_of::<SCROLLINFO>() as u32,
+                fMask: SIF_RANGE | SIF_PAGE,
+                nMax: content - 1,
+                nPage: view as u32,
+                ..Default::default()
+            };
+            // The system holds the position within the new range.
+            SetScrollInfo(self.window, SB_VERT, &scroll, 1);
+            scroll.fMask = SIF_POS;
+            GetScrollInfo(self.window, SB_VERT, &mut scroll);
+            let bar = if view < content {
+                GetSystemMetricsForDpi(SM_CXVSCROLL, dpi(self.scale))
+            } else {
+                0
+            };
             for control in self.controls.drain(..) {
                 DestroyWindow(control);
             }
@@ -280,8 +317,13 @@ impl SettingsWindow {
             for (i, r) in rows.iter().enumerate() {
                 let (class, style) = match r.kind {
                     RowKind::Heading | RowKind::Text | RowKind::Error => ("STATIC", 0),
-                    RowKind::Check { .. } => ("BUTTON", BS_CHECKBOX as u32 | WS_TABSTOP),
-                    RowKind::Button(_) => ("BUTTON", BS_PUSHBUTTON as u32 | WS_TABSTOP),
+                    // `BS_NOTIFY`: its focus is told, to scroll it into sight.
+                    RowKind::Check { .. } => {
+                        ("BUTTON", (BS_CHECKBOX | BS_NOTIFY) as u32 | WS_TABSTOP)
+                    }
+                    RowKind::Button(_) => {
+                        ("BUTTON", (BS_PUSHBUTTON | BS_NOTIFY) as u32 | WS_TABSTOP)
+                    }
                 };
                 let x = margin + if r.indent { indent } else { 0 };
                 let button = matches!(r.kind, RowKind::Button(_));
@@ -293,7 +335,7 @@ impl SettingsWindow {
                     label.as_ptr(),
                     WS_CHILD | WS_VISIBLE | style,
                     x,
-                    margin + i as i32 * row,
+                    margin + i as i32 * row - scroll.nPos,
                     w,
                     row - px(2),
                     self.window,
@@ -302,6 +344,10 @@ impl SettingsWindow {
                     ptr::null(),
                 );
                 SendMessageW(control, WM_SETFONT, self.font as WPARAM, 0);
+                if matches!(r.kind, RowKind::Error) {
+                    // What `WM_CTLCOLORSTATIC` reads to draw it red.
+                    SetWindowLongPtrW(control, GWLP_USERDATA, 1);
+                }
                 if let RowKind::Check { on: true, .. } = r.kind {
                     SendMessageW(
                         control,
@@ -312,25 +358,13 @@ impl SettingsWindow {
                 }
                 self.controls.push(control);
             }
-            let mut frame = RECT {
-                right: width,
-                bottom: 2 * margin + rows.len() as i32 * row,
-                ..Default::default()
-            };
-            AdjustWindowRectExForDpi(
-                &mut frame,
-                STYLE,
-                0,
-                WS_EX_CONTROLPARENT | WS_EX_ACCEPTFILES,
-                dpi(self.scale),
-            );
             SetWindowPos(
                 self.window,
                 ptr::null_mut(),
                 0,
                 0,
-                frame.right - frame.left,
-                frame.bottom - frame.top,
+                frame.right - frame.left + bar,
+                chrome + view,
                 SWP_NOMOVE | SWP_NOZORDER,
             );
         }
@@ -346,7 +380,55 @@ impl SettingsWindow {
     }
 }
 
-const STYLE: u32 = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
+const STYLE: u32 = WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX | WS_VSCROLL;
+const EX_STYLE: u32 = WS_EX_CONTROLPARENT | WS_EX_ACCEPTFILES;
+/// A plugin's error: the system's error red, which reads on the window's face.
+const ERROR_RED: u32 = 0x001c_2bc4; // COLORREF 0x00BBGGRR: #c42b1c
+
+/// Scrolls Settings' rows to `position`, held within them, moving the controls with them.
+///
+/// # Safety
+/// `window` is the Settings window.
+unsafe fn scroll_to(window: HWND, position: i32) {
+    let mut scroll = SCROLLINFO {
+        cbSize: mem::size_of::<SCROLLINFO>() as u32,
+        fMask: SIF_POS,
+        ..Default::default()
+    };
+    // SAFETY: the caller's; `scroll` outlives the calls.
+    unsafe {
+        GetScrollInfo(window, SB_VERT, &mut scroll);
+        let was = scroll.nPos;
+        scroll.nPos = position;
+        SetScrollInfo(window, SB_VERT, &scroll, 1);
+        GetScrollInfo(window, SB_VERT, &mut scroll);
+        ScrollWindowEx(
+            window,
+            0,
+            was - scroll.nPos,
+            ptr::null(),
+            ptr::null(),
+            ptr::null_mut(),
+            ptr::null_mut(),
+            SW_SCROLLCHILDREN | SW_INVALIDATE | SW_ERASE,
+        );
+    }
+}
+
+/// Where a scroll bar's `request` (`WM_VSCROLL`'s low word) takes Settings' rows from `scroll`,
+/// a row being `line` tall.
+fn scrolled(scroll: &SCROLLINFO, request: i32, line: i32) -> i32 {
+    match request {
+        SB_LINEUP => scroll.nPos - line,
+        SB_LINEDOWN => scroll.nPos + line,
+        SB_PAGEUP => scroll.nPos - scroll.nPage as i32,
+        SB_PAGEDOWN => scroll.nPos + scroll.nPage as i32,
+        SB_THUMBTRACK => scroll.nTrackPos,
+        SB_TOP => scroll.nMin,
+        SB_BOTTOM => scroll.nMax,
+        _ => scroll.nPos,
+    }
+}
 
 fn dpi(scale: f64) -> u32 {
     (scale * 96.0).round() as u32
@@ -384,7 +466,62 @@ unsafe extern "system" fn procedure(
     // SAFETY: `open` stored the owner window here.
     let owner = || unsafe { GetWindowLongPtrW(window, GWLP_USERDATA) as HWND };
     let (control, notification) = ((wparam & 0xffff) as u16, (wparam >> 16) as u32);
+    // SAFETY: the window's own.
+    let line = || unsafe { (26 * GetDpiForWindow(window) / 96) as i32 };
+    let scroll = || {
+        let mut scroll = SCROLLINFO {
+            cbSize: mem::size_of::<SCROLLINFO>() as u32,
+            fMask: SIF_ALL,
+            ..Default::default()
+        };
+        // SAFETY: `scroll` outlives the call.
+        unsafe { GetScrollInfo(window, SB_VERT, &mut scroll) };
+        scroll
+    };
     match message {
+        WM_VSCROLL => {
+            let to = scrolled(&scroll(), (wparam & 0xffff) as i32, line());
+            // SAFETY: this is the Settings window.
+            unsafe { scroll_to(window, to) };
+            0
+        }
+        WM_MOUSEWHEEL => {
+            // Three rows a notch, as a list box scrolls.
+            let notches = f64::from((wparam >> 16) as u16 as i16) / 120.0;
+            let to = scroll().nPos - (notches * f64::from(3 * line())).round() as i32;
+            // SAFETY: this is the Settings window.
+            unsafe { scroll_to(window, to) };
+            0
+        }
+        WM_COMMAND if notification == BN_SETFOCUS => {
+            // The keyboard reached a control: scrolled into sight.
+            let (mut frame, mut client) = (RECT::default(), RECT::default());
+            // SAFETY: `lparam` is the control, a child of this window; the rects outlive the calls.
+            unsafe {
+                GetWindowRect(lparam as HWND, &mut frame);
+                MapWindowPoints(ptr::null_mut(), window, (&raw mut frame).cast(), 2);
+                GetClientRect(window, &mut client);
+            }
+            let by = reveal(
+                f64::from(frame.top),
+                f64::from(frame.bottom),
+                f64::from(client.bottom),
+            );
+            // SAFETY: this is the Settings window.
+            unsafe { scroll_to(window, scroll().nPos + by as i32) };
+            0
+        }
+        WM_CTLCOLORSTATIC
+            // SAFETY: `lparam` is the static control, a child of this window.
+            if unsafe { GetWindowLongPtrW(lparam as HWND, GWLP_USERDATA) } == 1 =>
+        {
+            // SAFETY: `wparam` is the control's device context while it draws.
+            unsafe {
+                SetTextColor(wparam as HDC, ERROR_RED);
+                SetBkMode(wparam as HDC, TRANSPARENT as i32);
+                GetSysColorBrush(COLOR_BTNFACE) as LRESULT
+            }
+        }
         WM_COMMAND if notification == BN_CLICKED && control >= FIRST_ROW => {
             // SAFETY: `show` stored the generation here.
             let generation = unsafe { GetPropW(window, wide(GENERATION).as_ptr()) } as usize;

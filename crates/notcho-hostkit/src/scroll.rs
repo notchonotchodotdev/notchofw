@@ -15,6 +15,12 @@ use crate::render::RenderNode;
 /// The points one notch of a wheel without fine steps scrolls.
 pub const WHEEL_STEP: f64 = 40.0;
 
+/// How far to scroll a view `view` tall so a control from `top` to `bottom` in it shows: its top
+/// above the view or when it is taller than the view, its bottom below it, else not at all.
+pub fn reveal(top: f64, bottom: f64, view: f64) -> f64 {
+    (bottom - view).max(0.0).min(top)
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct Scrolls {
     /// How far each list's rows moved up.

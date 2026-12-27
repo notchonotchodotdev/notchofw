@@ -8,7 +8,7 @@ use notcho_hostkit::arrange::Arranged;
 use notcho_hostkit::geometry::Point;
 use notcho_hostkit::paint::{Op, Painter};
 use notcho_hostkit::render::RenderNode;
-use notcho_hostkit::scroll::Scrolls;
+use notcho_hostkit::scroll::{Scrolls, reveal};
 
 /// A list of `n` rows, 20 pt each, in the 300 × 100 box, and an inner list `inner` rows tall in
 /// its first row when given.
@@ -190,4 +190,17 @@ fn only_a_list_scrolls_or_folds_rows_away() {
     let mut a = s.plain.clone();
     s.scrolls.apply(&s.tree, &mut a);
     assert_eq!(a, s.plain, "nor folds what overflows it");
+}
+
+/// Settings scrolls the control the keyboard reaches into sight (Windows): by nothing while it
+/// shows, up to its top above the view, down to its bottom below it, and to its top when it is
+/// taller than the view.
+#[test]
+fn reveal_scrolls_a_control_into_sight() {
+    assert_eq!(reveal(10.0, 30.0, 100.0), 0.0, "in sight");
+    assert_eq!(reveal(0.0, 100.0, 100.0), 0.0, "filling it");
+    assert_eq!(reveal(-20.0, 5.0, 100.0), -20.0, "above");
+    assert_eq!(reveal(90.0, 120.0, 100.0), 20.0, "below");
+    assert_eq!(reveal(-50.0, 150.0, 100.0), -50.0, "taller, its top");
+    assert_eq!(reveal(50.0, 250.0, 100.0), 50.0, "taller, below: its top");
 }
