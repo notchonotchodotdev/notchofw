@@ -28,6 +28,45 @@ pub struct MemoryStore {
     /// Another request wrote first, unseen: `listing` and `versions` find nothing.
     pub hide_listings: std::sync::atomic::AtomicBool,
     pub hide_versions: std::sync::atomic::AtomicBool,
+    /// Another request changed the row first: each conditional change finds its condition gone.
+    pub lose_races: std::sync::atomic::AtomicBool,
+    /// The database fails on each conditional change.
+    pub fail_changes: std::sync::atomic::AtomicBool,
+}
+
+impl MemoryStore {
+    fn lost(&self) -> bool {
+        self.lose_races.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn failing(&self) -> bool {
+        self.fail_changes.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Changes account `id` with `change` if `when` holds for it; whether it did. A change that
+    /// would take another account's unique value is a conflict.
+    fn change_account(
+        &self,
+        id: &str,
+        when: impl Fn(&Account) -> bool,
+        change: impl FnOnce(&mut Account),
+    ) -> StoreResult<bool> {
+        let mut data = self.data.lock().unwrap();
+        let Some(index) = data.accounts.iter().position(|a| a.id == id && when(a)) else {
+            return Ok(false);
+        };
+        let mut changed = data.accounts[index].clone();
+        change(&mut changed);
+        if data
+            .accounts
+            .iter()
+            .any(|a| a.id != id && clashes(a, &changed))
+        {
+            return Err(StoreError::Conflict);
+        }
+        data.accounts[index] = changed;
+        Ok(true)
+    }
 }
 
 fn hidden(flag: &std::sync::atomic::AtomicBool) -> bool {
@@ -38,10 +77,11 @@ fn ready<'a, T: Send + 'a>(value: T) -> BoxFuture<'a, T> {
     Box::pin(std::future::ready(value))
 }
 
-/// Whether `a` and `b` would share a unique column.
+/// Whether `a` and `b` would share a unique column; a verified domain is unique too.
 fn clashes(a: &Account, b: &Account) -> bool {
     (a.email.is_some() && a.email == b.email)
         || (a.github_id.is_some() && a.github_id == b.github_id)
+        || (a.domain_verified && b.domain_verified && a.domain == b.domain)
 }
 
 impl Store for MemoryStore {
@@ -58,19 +98,128 @@ impl Store for MemoryStore {
         ready(Ok(()))
     }
 
-    fn update_account<'a>(&'a self, account: &'a Account) -> BoxFuture<'a, StoreResult<()>> {
-        let mut data = self.data.lock().unwrap();
-        if data
-            .accounts
-            .iter()
-            .any(|a| a.id != account.id && clashes(a, account))
-        {
-            return ready(Err(StoreError::Conflict));
+    fn set_profile<'a>(
+        &'a self,
+        id: &'a str,
+        display_name: Option<Option<&'a str>>,
+        website: Option<Option<&'a str>>,
+    ) -> BoxFuture<'a, StoreResult<()>> {
+        let result = self.change_account(
+            id,
+            |_| true,
+            |a| {
+                if let Some(name) = display_name {
+                    a.display_name = name.map(str::to_owned);
+                }
+                if let Some(url) = website {
+                    a.website = url.map(str::to_owned);
+                }
+            },
+        );
+        ready(result.map(drop))
+    }
+
+    fn set_domain<'a>(
+        &'a self,
+        id: &'a str,
+        domain: &'a str,
+        token: &'a str,
+    ) -> BoxFuture<'a, StoreResult<()>> {
+        let result = self.change_account(
+            id,
+            |_| true,
+            |a| {
+                a.domain = Some(domain.to_owned());
+                a.domain_token = Some(token.to_owned());
+                a.domain_verified = false;
+            },
+        );
+        ready(result.map(drop))
+    }
+
+    fn verify_domain<'a>(
+        &'a self,
+        id: &'a str,
+        domain: &'a str,
+        token: &'a str,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        if self.failing() {
+            return broken();
         }
-        if let Some(slot) = data.accounts.iter_mut().find(|a| a.id == account.id) {
-            *slot = account.clone();
+        if self.lost() {
+            return ready(Ok(false));
         }
-        ready(Ok(()))
+        ready(self.change_account(
+            id,
+            |a| a.domain.as_deref() == Some(domain) && a.domain_token.as_deref() == Some(token),
+            |a| a.domain_verified = true,
+        ))
+    }
+
+    fn set_github<'a>(
+        &'a self,
+        id: &'a str,
+        github_id: i64,
+        login: &'a str,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        if self.failing() {
+            return broken();
+        }
+        if self.lost() {
+            return ready(Ok(false));
+        }
+        ready(self.change_account(
+            id,
+            |a| a.github_id.is_none_or(|linked| linked == github_id),
+            |a| {
+                a.github_id = Some(github_id);
+                a.github_login = Some(login.to_owned());
+            },
+        ))
+    }
+
+    fn set_totp_secret<'a>(
+        &'a self,
+        id: &'a str,
+        secret: &'a [u8],
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        if self.failing() {
+            return broken();
+        }
+        if self.lost() {
+            return ready(Ok(false));
+        }
+        ready(self.change_account(
+            id,
+            |a| !a.totp_enabled,
+            |a| {
+                a.totp_secret = Some(secret.to_vec());
+                a.totp_last_step = 0;
+            },
+        ))
+    }
+
+    fn use_totp_step<'a>(
+        &'a self,
+        id: &'a str,
+        secret: &'a [u8],
+        step: i64,
+        enable: bool,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        if self.failing() {
+            return broken();
+        }
+        if self.lost() {
+            return ready(Ok(false));
+        }
+        ready(self.change_account(
+            id,
+            |a| a.totp_secret.as_deref() == Some(secret) && a.totp_last_step < step,
+            |a| {
+                a.totp_last_step = step;
+                a.totp_enabled |= enable;
+            },
+        ))
     }
 
     fn account<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<Option<Account>>> {
@@ -201,16 +350,38 @@ impl Store for MemoryStore {
             .cloned()))
     }
 
-    fn update_device<'a>(&'a self, grant: &'a DeviceGrant) -> BoxFuture<'a, StoreResult<()>> {
+    fn record_poll<'a>(
+        &'a self,
+        code_hash: &'a str,
+        last_poll: i64,
+        poll_every: i64,
+    ) -> BoxFuture<'a, StoreResult<()>> {
         let mut data = self.data.lock().unwrap();
-        if let Some(slot) = data
-            .devices
-            .iter_mut()
-            .find(|d| d.code_hash == grant.code_hash)
-        {
-            *slot = grant.clone();
+        if let Some(slot) = data.devices.iter_mut().find(|d| d.code_hash == code_hash) {
+            slot.last_poll = last_poll;
+            slot.poll_every = poll_every;
         }
         ready(Ok(()))
+    }
+
+    fn decide_device<'a>(
+        &'a self,
+        code_hash: &'a str,
+        account_id: Option<&'a str>,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        if self.lost() {
+            return ready(Ok(false));
+        }
+        let mut data = self.data.lock().unwrap();
+        let undecided = data
+            .devices
+            .iter_mut()
+            .find(|d| d.code_hash == code_hash && d.account_id.is_none() && !d.denied);
+        ready(Ok(undecided.is_some_and(|grant| {
+            grant.account_id = account_id.map(str::to_owned);
+            grant.denied = account_id.is_none();
+            true
+        })))
     }
 
     fn delete_device<'a>(&'a self, code_hash: &'a str) -> BoxFuture<'a, StoreResult<bool>> {
@@ -245,6 +416,17 @@ impl Store for MemoryStore {
             .collect();
         keys.sort_by(|a, b| (a.linked_at, &a.key).cmp(&(b.linked_at, &b.key)));
         ready(Ok(keys))
+    }
+
+    fn delete_expired(&self, now: i64) -> BoxFuture<'_, StoreResult<u64>> {
+        let mut data = self.data.lock().unwrap();
+        let before = data.secrets.len() + data.devices.len() + data.tokens.len();
+        data.secrets.retain(|s| s.expires_at > now);
+        data.devices.retain(|d| d.expires_at > now);
+        data.tokens
+            .retain(|t| t.expires_at.is_none_or(|at| at > now));
+        let after = data.secrets.len() + data.devices.len() + data.tokens.len();
+        ready(Ok((before - after) as u64))
     }
 }
 
@@ -386,7 +568,48 @@ impl Store for BrokenStore {
     fn insert_account<'a>(&'a self, _: &'a Account) -> BoxFuture<'a, StoreResult<()>> {
         broken()
     }
-    fn update_account<'a>(&'a self, _: &'a Account) -> BoxFuture<'a, StoreResult<()>> {
+    fn set_profile<'a>(
+        &'a self,
+        _: &'a str,
+        _: Option<Option<&'a str>>,
+        _: Option<Option<&'a str>>,
+    ) -> BoxFuture<'a, StoreResult<()>> {
+        broken()
+    }
+    fn set_domain<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+        _: &'a str,
+    ) -> BoxFuture<'a, StoreResult<()>> {
+        broken()
+    }
+    fn verify_domain<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+        _: &'a str,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        broken()
+    }
+    fn set_github<'a>(
+        &'a self,
+        _: &'a str,
+        _: i64,
+        _: &'a str,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        broken()
+    }
+    fn set_totp_secret<'a>(&'a self, _: &'a str, _: &'a [u8]) -> BoxFuture<'a, StoreResult<bool>> {
+        broken()
+    }
+    fn use_totp_step<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a [u8],
+        _: i64,
+        _: bool,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
         broken()
     }
     fn account<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Option<Account>>> {
@@ -432,7 +655,14 @@ impl Store for BrokenStore {
     fn device<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Option<DeviceGrant>>> {
         broken()
     }
-    fn update_device<'a>(&'a self, _: &'a DeviceGrant) -> BoxFuture<'a, StoreResult<()>> {
+    fn record_poll<'a>(&'a self, _: &'a str, _: i64, _: i64) -> BoxFuture<'a, StoreResult<()>> {
+        broken()
+    }
+    fn decide_device<'a>(
+        &'a self,
+        _: &'a str,
+        _: Option<&'a str>,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
         broken()
     }
     fn delete_device<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<bool>> {
@@ -442,6 +672,9 @@ impl Store for BrokenStore {
         broken()
     }
     fn keys<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Vec<LinkedKey>>> {
+        broken()
+    }
+    fn delete_expired(&self, _: i64) -> BoxFuture<'_, StoreResult<u64>> {
         broken()
     }
 }

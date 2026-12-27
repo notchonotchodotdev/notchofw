@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use notcho_core::signature::{DeveloperKey, sign_account_link};
 use notcho_marketplace::accounts::{Marketplace, Ports, Principal};
+use notcho_marketplace::adapters::MemoryLimiter;
 use notcho_marketplace::listings::{ListingPorts, ListingStore, Listings};
 use notcho_marketplace::ports::{
     Blobs, BoxFuture, Clock, Dns, GitHub, GitHubUser, Mailer, PortError, Random,
@@ -22,6 +23,8 @@ use notcho_marketplace::store::Store;
 pub use memory::{BrokenStore, MemoryStore};
 
 pub const SITE: &str = "https://market.example";
+/// The address requests come from, unless a test says otherwise.
+pub const IP: &str = "192.0.2.1";
 /// Where the fake clock starts: 2026-12-27T00:00:00Z.
 pub const START: i64 = 1_798_329_600;
 
@@ -183,6 +186,7 @@ pub struct World {
     pub mailer: Arc<FakeMailer>,
     pub github: Arc<FakeGitHub>,
     pub dns: Arc<FakeDns>,
+    pub limiter: Arc<MemoryLimiter>,
 }
 
 impl World {
@@ -196,6 +200,7 @@ impl World {
         let github = Arc::new(FakeGitHub::default());
         let dns = Arc::new(FakeDns::default());
         let blobs = Arc::new(MemoryBlobs::default());
+        let limiter = Arc::new(MemoryLimiter::new(clock.clone()));
         let ports = Ports {
             store: store.clone(),
             clock: clock.clone(),
@@ -203,6 +208,7 @@ impl World {
             mailer: mailer.clone(),
             github: github.clone(),
             dns: dns.clone(),
+            limiter: limiter.clone(),
         };
         let market = Arc::new(Marketplace::new(ports, SITE));
         let listings = ListingPorts {
@@ -219,12 +225,13 @@ impl World {
             mailer,
             github,
             dns,
+            limiter,
         }
     }
 
     /// Signs in `email` through a mailed link; returns the session token.
     pub async fn session(&self, email: &str) -> String {
-        self.market.request_sign_in(email).await.unwrap();
+        self.market.request_sign_in(email, IP).await.unwrap();
         self.market
             .sign_in_with_link(&self.mailer.last_token())
             .await
@@ -306,10 +313,13 @@ impl World {
 
     /// Marks `account` as having verified `domain`.
     pub async fn verify_domain(&self, account: &str, domain: &str) {
-        let mut account = self.store.account(account).await.unwrap().unwrap();
-        account.domain = Some(domain.to_owned());
-        account.domain_verified = true;
-        self.store.update_account(&account).await.unwrap();
+        self.store.set_domain(account, domain, "t").await.unwrap();
+        assert!(
+            self.store
+                .verify_domain(account, domain, "t")
+                .await
+                .unwrap()
+        );
     }
 
     /// The TOTP code for `secret` now.

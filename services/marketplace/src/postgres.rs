@@ -1,8 +1,12 @@
 //! The real `Store`: Postgres through sqlx, with the migrations in `migrations/`. Only SQL and
 //! row mapping; the rules are in [`crate::accounts`].
 
-use sqlx::postgres::{PgPool, PgRow};
-use sqlx::{Row, migrate::Migrator};
+use std::borrow::Cow;
+
+use sqlx::migrate::{Migration, MigrationType, Migrator};
+use sqlx::postgres::{PgArguments, PgPool, PgRow};
+use sqlx::query::Query;
+use sqlx::{Postgres, Row, SqlStr};
 
 use crate::listings::{AppBuild, Kind, Listing, ListingQuery, ListingStore, ListingVersion, State};
 use crate::ports::BoxFuture;
@@ -10,7 +14,44 @@ use crate::store::{
     Account, DeviceGrant, LinkedKey, Secret, SecretKind, Store, StoreError, StoreResult, Token,
 };
 
-static MIGRATOR: Migrator = sqlx::migrate!("./migrations");
+/// The files in `migrations/`, by version and description. They are embedded here rather than by
+/// sqlx's `migrate!`, whose `macros` feature brings in the MySQL and SQLite drivers.
+pub const MIGRATIONS: &[(i64, &str, &str)] = &[
+    (
+        1,
+        "accounts",
+        include_str!("../migrations/0001_accounts.sql"),
+    ),
+    (
+        2,
+        "listings",
+        include_str!("../migrations/0002_listings.sql"),
+    ),
+    (
+        3,
+        "hardening",
+        include_str!("../migrations/0003_hardening.sql"),
+    ),
+];
+
+fn migrator() -> Migrator {
+    let migrations = MIGRATIONS
+        .iter()
+        .map(|&(version, description, sql)| {
+            Migration::new(
+                version,
+                Cow::Borrowed(description),
+                MigrationType::Simple,
+                SqlStr::from_static(sql),
+                false,
+            )
+        })
+        .collect();
+    Migrator {
+        migrations: Cow::Owned(migrations),
+        ..Migrator::DEFAULT
+    }
+}
 
 pub struct PgStore(PgPool);
 
@@ -18,8 +59,14 @@ impl PgStore {
     /// Connects to `url` and brings the schema up to date.
     pub async fn connect(url: &str) -> Result<Self, sqlx::Error> {
         let pool = PgPool::connect(url).await?;
-        MIGRATOR.run(&pool).await?;
+        migrator().run(&pool).await?;
         Ok(Self(pool))
+    }
+
+    /// Runs a change; whether it changed a row.
+    async fn changed(&self, query: Query<'_, Postgres, PgArguments>) -> StoreResult<bool> {
+        let done = query.execute(&self.0).await.map_err(store_error)?;
+        Ok(done.rows_affected() > 0)
     }
 }
 
@@ -136,15 +183,6 @@ impl Store for PgStore {
         ))
     }
 
-    fn update_account<'a>(&'a self, account: &'a Account) -> BoxFuture<'a, StoreResult<()>> {
-        Box::pin(self.write_account(
-            "UPDATE accounts SET email = $2, display_name = $3, website = $4, github_id = $5, github_login = $6, \
-             domain = $7, domain_token = $8, domain_verified = $9, totp_secret = $10, totp_enabled = $11, \
-             totp_last_step = $12, created_at = $13 WHERE id = $1",
-            account,
-        ))
-    }
-
     fn account<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<Option<Account>>> {
         Box::pin(self.account_where(
             concat!(
@@ -179,6 +217,127 @@ impl Store for PgStore {
             ),
             id,
         ))
+    }
+
+    fn set_profile<'a>(
+        &'a self,
+        id: &'a str,
+        display_name: Option<Option<&'a str>>,
+        website: Option<Option<&'a str>>,
+    ) -> BoxFuture<'a, StoreResult<()>> {
+        Box::pin(async move {
+            self.changed(
+                sqlx::query(
+                    "UPDATE accounts SET display_name = CASE WHEN $2 THEN $3 ELSE display_name END, \
+                     website = CASE WHEN $4 THEN $5 ELSE website END WHERE id = $1",
+                )
+                .bind(id)
+                .bind(display_name.is_some())
+                .bind(display_name.flatten())
+                .bind(website.is_some())
+                .bind(website.flatten()),
+            )
+            .await?;
+            Ok(())
+        })
+    }
+
+    fn set_domain<'a>(
+        &'a self,
+        id: &'a str,
+        domain: &'a str,
+        token: &'a str,
+    ) -> BoxFuture<'a, StoreResult<()>> {
+        Box::pin(async move {
+            self.changed(
+                sqlx::query(
+                    "UPDATE accounts SET domain = $2, domain_token = $3, domain_verified = FALSE \
+                     WHERE id = $1",
+                )
+                .bind(id)
+                .bind(domain)
+                .bind(token),
+            )
+            .await?;
+            Ok(())
+        })
+    }
+
+    fn verify_domain<'a>(
+        &'a self,
+        id: &'a str,
+        domain: &'a str,
+        token: &'a str,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        Box::pin(
+            self.changed(
+                sqlx::query(
+                    "UPDATE accounts SET domain_verified = TRUE \
+                 WHERE id = $1 AND domain = $2 AND domain_token = $3",
+                )
+                .bind(id)
+                .bind(domain)
+                .bind(token),
+            ),
+        )
+    }
+
+    fn set_github<'a>(
+        &'a self,
+        id: &'a str,
+        github_id: i64,
+        login: &'a str,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        Box::pin(
+            self.changed(
+                sqlx::query(
+                    "UPDATE accounts SET github_id = $2, github_login = $3 \
+                 WHERE id = $1 AND (github_id IS NULL OR github_id = $2)",
+                )
+                .bind(id)
+                .bind(github_id)
+                .bind(login),
+            ),
+        )
+    }
+
+    fn set_totp_secret<'a>(
+        &'a self,
+        id: &'a str,
+        secret: &'a [u8],
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        Box::pin(
+            self.changed(
+                sqlx::query(
+                    "UPDATE accounts SET totp_secret = $2, totp_last_step = 0 \
+                 WHERE id = $1 AND NOT totp_enabled",
+                )
+                .bind(id)
+                .bind(secret),
+            ),
+        )
+    }
+
+    fn use_totp_step<'a>(
+        &'a self,
+        id: &'a str,
+        secret: &'a [u8],
+        step: i64,
+        enable: bool,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        // A second request waits for the first's row lock, then finds the step used.
+        Box::pin(
+            self.changed(
+                sqlx::query(
+                    "UPDATE accounts SET totp_last_step = $3, totp_enabled = totp_enabled OR $4 \
+                 WHERE id = $1 AND totp_secret = $2 AND totp_last_step < $3",
+                )
+                .bind(id)
+                .bind(secret)
+                .bind(step)
+                .bind(enable),
+            ),
+        )
     }
 
     fn put_secret<'a>(&'a self, secret: &'a Secret) -> BoxFuture<'a, StoreResult<()>> {
@@ -332,25 +491,41 @@ impl Store for PgStore {
         })
     }
 
-    fn update_device<'a>(&'a self, g: &'a DeviceGrant) -> BoxFuture<'a, StoreResult<()>> {
+    fn record_poll<'a>(
+        &'a self,
+        code_hash: &'a str,
+        last_poll: i64,
+        poll_every: i64,
+    ) -> BoxFuture<'a, StoreResult<()>> {
         Box::pin(async move {
-            sqlx::query(
-                "UPDATE device_grants SET user_code = $2, scopes = $3, expires_at = $4, poll_every = $5, last_poll = $6, \
-                 account_id = $7, denied = $8 WHERE code_hash = $1",
+            self.changed(
+                sqlx::query(
+                    "UPDATE device_grants SET last_poll = $2, poll_every = $3 WHERE code_hash = $1",
+                )
+                .bind(code_hash)
+                .bind(last_poll)
+                .bind(poll_every),
             )
-            .bind(&g.code_hash)
-            .bind(&g.user_code)
-            .bind(&g.scopes)
-            .bind(g.expires_at)
-            .bind(g.poll_every)
-            .bind(g.last_poll)
-            .bind(&g.account_id)
-            .bind(g.denied)
-            .execute(&self.0)
-            .await
-            .map_err(store_error)?;
+            .await?;
             Ok(())
         })
+    }
+
+    fn decide_device<'a>(
+        &'a self,
+        code_hash: &'a str,
+        account_id: Option<&'a str>,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        Box::pin(
+            self.changed(
+                sqlx::query(
+                    "UPDATE device_grants SET account_id = $2, denied = ($2::text IS NULL) \
+                 WHERE code_hash = $1 AND account_id IS NULL AND NOT denied",
+                )
+                .bind(code_hash)
+                .bind(account_id),
+            ),
+        )
     }
 
     fn delete_device<'a>(&'a self, code_hash: &'a str) -> BoxFuture<'a, StoreResult<bool>> {
@@ -390,6 +565,23 @@ impl Store for PgStore {
                 .map(key)
                 .collect::<Result<_, _>>()
                 .map_err(store_error)
+        })
+    }
+
+    fn delete_expired(&self, now: i64) -> BoxFuture<'_, StoreResult<u64>> {
+        Box::pin(async move {
+            let row = sqlx::query(
+                "WITH s AS (DELETE FROM secrets WHERE expires_at <= $1 RETURNING 1), \
+                 d AS (DELETE FROM device_grants WHERE expires_at <= $1 RETURNING 1), \
+                 t AS (DELETE FROM tokens WHERE expires_at <= $1 RETURNING 1) \
+                 SELECT (SELECT count(*) FROM s) + (SELECT count(*) FROM d) + (SELECT count(*) FROM t) AS n",
+            )
+            .bind(now)
+            .fetch_one(&self.0)
+            .await
+            .map_err(store_error)?;
+            let n: i64 = row.try_get("n").map_err(store_error)?;
+            Ok(n.unsigned_abs())
         })
     }
 }

@@ -3,9 +3,11 @@
 use super::*;
 
 impl Marketplace {
-    /// Mails `email` a single-use sign-in link. It says nothing about whether an account exists.
-    pub async fn request_sign_in(&self, email: &str) -> Result<()> {
+    /// Mails `email` a single-use sign-in link, asked for from `ip`. It says nothing about whether
+    /// an account exists.
+    pub async fn request_sign_in(&self, email: &str, ip: &str) -> Result<()> {
         let email = normalize_email(email).ok_or(Error::InvalidEmail)?;
+        self.limit_link(&email, ip)?;
         let token = self
             .put_secret(SecretKind::SignInLink, &email, SIGN_IN_LINK_SECONDS)
             .await?;
@@ -39,18 +41,15 @@ impl Marketplace {
         self.take_secret(SecretKind::OAuthState, state).await?;
         let user = self.ports.github.user(code).await?;
         let email = user.email.as_deref().and_then(normalize_email);
-        let account = if let Some(mut account) = self.ports.store.account_by_github(user.id).await?
-        {
-            account.github_login = Some(user.login);
-            self.ports.store.update_account(&account).await?;
+        let store = &self.ports.store;
+        let account = if let Some(account) = store.account_by_github(user.id).await? {
+            // Its own GitHub user: only the login can have changed.
+            store.set_github(&account.id, user.id, &user.login).await?;
             account
-        } else if let Some(mut account) = self.find_by_email(email.as_deref()).await? {
-            if account.github_id.is_some() {
+        } else if let Some(account) = self.find_by_email(email.as_deref()).await? {
+            if !store.set_github(&account.id, user.id, &user.login).await? {
                 return Err(Error::AccountConflict);
             }
-            account.github_id = Some(user.id);
-            account.github_login = Some(user.login);
-            self.ports.store.update_account(&account).await?;
             account
         } else {
             self.create_account(email, Some((user.id, user.login)))

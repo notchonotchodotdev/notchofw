@@ -1,5 +1,5 @@
-//! The ports the account logic depends on (spec §3.2): the clock, randomness, mail, GitHub and
-//! DNS. Real adapters are in [`crate::adapters`]; the tests use fakes.
+//! The ports the account logic depends on (spec §3.2): the clock, randomness, mail, GitHub, DNS
+//! and rate limits. Real adapters are in [`crate::adapters`]; the tests use fakes.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -62,4 +62,13 @@ pub trait Blobs: Send + Sync {
     fn put<'a>(&'a self, path: &'a str, bytes: &'a [u8]) -> BoxFuture<'a, Result<(), PortError>>;
     /// The bytes at `path`, if any.
     fn get<'a>(&'a self, path: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, PortError>>;
+}
+
+/// Counts events for rate limits (ADR 0032 §7).
+pub trait Limiter: Send + Sync {
+    /// Counts one more event under `key`; false once that makes more than `limit` in the current
+    /// window of `window` seconds.
+    fn hit(&self, key: &str, limit: u32, window: i64) -> bool;
+    /// Forgets the counts whose window has ended.
+    fn prune(&self);
 }

@@ -174,3 +174,29 @@ async fn the_postgres_store_passes_the_contract() {
             .is_ok()
     );
 }
+
+/// Every file in `migrations/` is embedded, by its version and description, as sqlx's `migrate!`
+/// would read it.
+#[test]
+fn every_migration_file_is_embedded() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("migrations");
+    let mut files: Vec<(i64, String, String)> = std::fs::read_dir(&dir)
+        .unwrap()
+        .map(|entry| {
+            let path = entry.unwrap().path();
+            let name = path.file_stem().unwrap().to_str().unwrap().to_owned();
+            let (version, description) = name.split_once('_').unwrap();
+            (
+                version.parse().unwrap(),
+                description.replace('_', " "),
+                std::fs::read_to_string(&path).unwrap(),
+            )
+        })
+        .collect();
+    files.sort();
+    let embedded: Vec<(i64, String, String)> = notcho_marketplace::postgres::MIGRATIONS
+        .iter()
+        .map(|&(version, description, sql)| (version, description.to_owned(), sql.to_owned()))
+        .collect();
+    assert_eq!(embedded, files);
+}

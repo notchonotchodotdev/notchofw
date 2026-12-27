@@ -72,7 +72,8 @@ pub async fn contract(store: &dyn ListingStore) {
     for (id, domain, verified) in [
         ("l1", Some("example.com"), true),
         ("l2", Some("example.com"), false),
-        ("l3", Some("example.com"), true),
+        // A domain is verified by one account at most (0003_hardening.sql).
+        ("l3", Some("example.org"), true),
         ("l4", None, false),
     ] {
         let account = Account {
@@ -86,7 +87,11 @@ pub async fn contract(store: &dyn ListingStore) {
     }
     assert_eq!(
         store.verified_domain_owners("example.com").await.unwrap(),
-        ["l1", "l3"]
+        ["l1"]
+    );
+    assert_eq!(
+        store.verified_domain_owners("example.org").await.unwrap(),
+        ["l3"]
     );
     assert!(
         store

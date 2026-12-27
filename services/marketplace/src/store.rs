@@ -100,16 +100,63 @@ pub enum StoreError {
 
 pub type StoreResult<T> = Result<T, StoreError>;
 
-/// The account data.
+/// The account data. Each change writes only its own columns, and those that depend on what the
+/// request read say so in a condition (returning whether it held), so two simultaneous requests
+/// never undo each other's changes.
 pub trait Store: Send + Sync {
+    /// A verified domain is unique too.
     fn insert_account<'a>(&'a self, account: &'a Account) -> BoxFuture<'a, StoreResult<()>>;
-    fn update_account<'a>(&'a self, account: &'a Account) -> BoxFuture<'a, StoreResult<()>>;
     fn account<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<Option<Account>>>;
     fn account_by_email<'a>(
         &'a self,
         email: &'a str,
     ) -> BoxFuture<'a, StoreResult<Option<Account>>>;
     fn account_by_github(&self, id: i64) -> BoxFuture<'_, StoreResult<Option<Account>>>;
+    /// Sets the display name and website; a field that is `None` stays as it is.
+    fn set_profile<'a>(
+        &'a self,
+        id: &'a str,
+        display_name: Option<Option<&'a str>>,
+        website: Option<Option<&'a str>>,
+    ) -> BoxFuture<'a, StoreResult<()>>;
+    /// Sets the domain, unverified, with the value its TXT record must hold.
+    fn set_domain<'a>(
+        &'a self,
+        id: &'a str,
+        domain: &'a str,
+        token: &'a str,
+    ) -> BoxFuture<'a, StoreResult<()>>;
+    /// Marks the domain verified if the account still has `domain` with `token`. `Conflict` when
+    /// another account verified the domain first.
+    fn verify_domain<'a>(
+        &'a self,
+        id: &'a str,
+        domain: &'a str,
+        token: &'a str,
+    ) -> BoxFuture<'a, StoreResult<bool>>;
+    /// Links GitHub user `github_id`, with its login, unless the account has another one.
+    /// `Conflict` when another account has that GitHub user.
+    fn set_github<'a>(
+        &'a self,
+        id: &'a str,
+        github_id: i64,
+        login: &'a str,
+    ) -> BoxFuture<'a, StoreResult<bool>>;
+    /// Starts TOTP setup with `secret` (no step used yet), unless TOTP is on.
+    fn set_totp_secret<'a>(
+        &'a self,
+        id: &'a str,
+        secret: &'a [u8],
+    ) -> BoxFuture<'a, StoreResult<bool>>;
+    /// Records `step` as the last TOTP step used (and turns TOTP on if `enable`) if the secret is
+    /// still `secret` and no step as late was used: of two requests with one code, one wins.
+    fn use_totp_step<'a>(
+        &'a self,
+        id: &'a str,
+        secret: &'a [u8],
+        step: i64,
+        enable: bool,
+    ) -> BoxFuture<'a, StoreResult<bool>>;
 
     fn put_secret<'a>(&'a self, secret: &'a Secret) -> BoxFuture<'a, StoreResult<()>>;
     /// Removes and returns the secret, so only one caller ever gets it.
@@ -136,11 +183,26 @@ pub trait Store: Send + Sync {
         user_code: &'a str,
     ) -> BoxFuture<'a, StoreResult<Option<DeviceGrant>>>;
     fn device<'a>(&'a self, code_hash: &'a str) -> BoxFuture<'a, StoreResult<Option<DeviceGrant>>>;
-    fn update_device<'a>(&'a self, grant: &'a DeviceGrant) -> BoxFuture<'a, StoreResult<()>>;
+    /// Records a poll: its time and the interval from now on.
+    fn record_poll<'a>(
+        &'a self,
+        code_hash: &'a str,
+        last_poll: i64,
+        poll_every: i64,
+    ) -> BoxFuture<'a, StoreResult<()>>;
+    /// Approves the grant for `account_id`, or denies it (`None`), unless it was decided first.
+    fn decide_device<'a>(
+        &'a self,
+        code_hash: &'a str,
+        account_id: Option<&'a str>,
+    ) -> BoxFuture<'a, StoreResult<bool>>;
     /// Whether the grant was there, so only one poll ever redeems it.
     fn delete_device<'a>(&'a self, code_hash: &'a str) -> BoxFuture<'a, StoreResult<bool>>;
 
     fn insert_key<'a>(&'a self, key: &'a LinkedKey) -> BoxFuture<'a, StoreResult<()>>;
     /// The account's keys, oldest first.
     fn keys<'a>(&'a self, account_id: &'a str) -> BoxFuture<'a, StoreResult<Vec<LinkedKey>>>;
+
+    /// Deletes the secrets, device grants and tokens expired at `now`; how many.
+    fn delete_expired(&self, now: i64) -> BoxFuture<'_, StoreResult<u64>>;
 }

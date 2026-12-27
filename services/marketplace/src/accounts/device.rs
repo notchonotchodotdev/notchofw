@@ -73,7 +73,7 @@ impl Marketplace {
             typed.get(..4).unwrap_or_default(),
             typed.get(4..).unwrap_or_default()
         );
-        let mut grant = match self.ports.store.device_by_user_code(&user_code).await? {
+        let grant = match self.ports.store.device_by_user_code(&user_code).await? {
             Some(grant)
                 if grant.expires_at > self.now() && grant.account_id.is_none() && !grant.denied =>
             {
@@ -81,14 +81,23 @@ impl Marketplace {
             }
             _ => return Err(Error::InvalidToken),
         };
-        if approve {
+        let approver = if approve {
             self.second_factor(principal, code).await?;
-            grant.account_id = Some(account.id.clone());
+            Some(account.id.as_str())
         } else {
-            grant.denied = true;
+            None
+        };
+        // Another request may have decided it meanwhile.
+        if self
+            .ports
+            .store
+            .decide_device(&grant.code_hash, approver)
+            .await?
+        {
+            Ok(())
+        } else {
+            Err(Error::InvalidToken)
         }
-        self.ports.store.update_device(&grant).await?;
-        Ok(())
     }
 
     /// RFC 8628 §3.4–3.5: the CLI's poll. An approved grant is redeemed once for an API token.
@@ -119,8 +128,7 @@ impl Marketplace {
         if too_soon {
             grant.poll_every += SLOW_DOWN_SECONDS;
         }
-        grant.last_poll = now;
-        store.update_device(&grant).await?;
+        store.record_poll(&code_hash, now, grant.poll_every).await?;
         if too_soon {
             return Err(OAuthError::SlowDown);
         }

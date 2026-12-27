@@ -9,7 +9,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     use notcho_marketplace::accounts::{Marketplace, Ports};
     use notcho_marketplace::adapters::{
-        DohDns, FsBlobs, GitHubOAuth, OsRandom, StderrMailer, SystemClock, http_client,
+        DohDns, FsBlobs, GitHubOAuth, MemoryLimiter, OsRandom, StderrMailer, SystemClock,
+        http_client,
     };
     use notcho_marketplace::listings::{ListingPorts, Listings};
     use notcho_marketplace::postgres::PgStore;
@@ -34,11 +35,22 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             client,
             endpoint: "https://cloudflare-dns.com/dns-query".to_owned(),
         }),
+        limiter: Arc::new(MemoryLimiter::new(clock.clone())),
     };
     let site = std::env::var("MARKET_SITE")
         .unwrap_or_else(|_| "https://market.notchonotcho.dev".to_owned());
     let address = std::env::var("MARKET_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
     let market = Arc::new(Marketplace::new(ports, site));
+    let cleaner = market.clone();
+    tokio::spawn(async move {
+        let mut hourly = tokio::time::interval(std::time::Duration::from_secs(3600));
+        loop {
+            hourly.tick().await;
+            if let Err(error) = cleaner.clean_up().await {
+                eprintln!("clean-up failed: {error:?}");
+            }
+        }
+    });
     let listings = ListingPorts {
         store,
         blobs: Arc::new(FsBlobs::new(var("MARKET_BLOBS")?)),
@@ -47,6 +59,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let app = notcho_marketplace::http::api(Arc::new(Listings::new(listings, market)));
     let listener = tokio::net::TcpListener::bind(&address).await?;
     eprintln!("notcho-marketplace listening on {address}");
+    // The connection's address is what sign-in links are limited by.
+    let app = app.into_make_service_with_connect_info::<std::net::SocketAddr>();
     axum::serve(listener, app).await?;
     Ok(())
 }

@@ -3,13 +3,16 @@
 //! endpoint, which answers in OAuth's form (RFC 6749 §5.2). [`api`] adds the listing routes to
 //! [`router`]'s.
 
+use std::net::SocketAddr;
 use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, FormRejection, JsonRejection, QueryRejection};
-use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts, Path, Query, Request, State};
+use axum::extract::{
+    ConnectInfo, DefaultBodyLimit, FromRequest, FromRequestParts, Path, Query, Request, State,
+};
 use axum::http::request::Parts;
-use axum::http::{StatusCode, header};
+use axum::http::{Method, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::{delete, get, post, put};
 use axum::{Form, Json, Router};
@@ -57,9 +60,12 @@ impl IntoResponse for Error {
             Self::Unauthorized => StatusCode::UNAUTHORIZED,
             Self::Forbidden | Self::SecondFactorRequired => StatusCode::FORBIDDEN,
             Self::NotFound => StatusCode::NOT_FOUND,
-            Self::SecondFactorEnabled | Self::KeyTaken | Self::AccountConflict | Self::Conflict => {
-                StatusCode::CONFLICT
-            }
+            Self::SecondFactorEnabled
+            | Self::KeyTaken
+            | Self::AccountConflict
+            | Self::Conflict
+            | Self::DomainTaken => StatusCode::CONFLICT,
+            Self::RateLimited => StatusCode::TOO_MANY_REQUESTS,
             Self::Upstream(_) => StatusCode::BAD_GATEWAY,
             Self::Internal(_) => StatusCode::INTERNAL_SERVER_ERROR,
         };
@@ -109,7 +115,8 @@ impl<T: DeserializeOwned, S: Send + Sync> FromRequest<S> for Body<T> {
     }
 }
 
-/// The request's account, from `Authorization: Bearer <token>`.
+/// The request's account, from `Authorization: Bearer <token>`. A write (anything but `GET`)
+/// counts against the token's rate limit.
 struct Auth(Principal);
 
 impl FromRequestParts<Arc<Marketplace>> for Auth {
@@ -125,7 +132,27 @@ impl FromRequestParts<Arc<Marketplace>> for Auth {
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.strip_prefix("Bearer "))
             .ok_or(Error::Unauthorized)?;
-        Ok(Self(market.authenticate(bearer.trim()).await?))
+        let principal = market.authenticate(bearer.trim()).await?;
+        if parts.method != Method::GET {
+            market.count_write(&principal)?;
+        }
+        Ok(Self(principal))
+    }
+}
+
+/// The connecting IP, as the server's connection info gives it.
+/// shortcut: behind a proxy this is the proxy's address; read its forwarded-for header then.
+struct ClientIp(String);
+
+impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
+    type Rejection = Error;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Self, Self::Rejection> {
+        let ip = parts
+            .extensions
+            .get::<ConnectInfo<SocketAddr>>()
+            .map_or_else(String::new, |ConnectInfo(address)| address.ip().to_string());
+        Ok(Self(ip))
     }
 }
 
@@ -140,9 +167,10 @@ struct EmailInput {
 
 async fn request_sign_in(
     State(market): Market,
+    ClientIp(ip): ClientIp,
     Body(input): Body<EmailInput>,
 ) -> Result<StatusCode, Error> {
-    market.request_sign_in(&input.email).await?;
+    market.request_sign_in(&input.email, &ip).await?;
     Ok(StatusCode::ACCEPTED)
 }
 

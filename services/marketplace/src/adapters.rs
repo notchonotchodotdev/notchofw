@@ -1,8 +1,9 @@
 //! The real adapters behind [`crate::ports`]: the system clock, the OS's randomness, GitHub's OAuth
-//! API, DNS over HTTPS and the blob store's folder. The HTTP ones take their base URLs, so the tests point them at a local
+//! API, DNS over HTTPS, the blob store's folder and rate limits in memory. The HTTP ones take their base URLs, so the tests point them at a local
 //! server.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use reqwest::Client;
@@ -10,7 +11,9 @@ use rustls_platform_verifier::BuilderVerifierExt;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use crate::ports::{Blobs, BoxFuture, Clock, Dns, GitHub, GitHubUser, Mailer, PortError, Random};
+use crate::ports::{
+    Blobs, BoxFuture, Clock, Dns, GitHub, GitHubUser, Limiter, Mailer, PortError, Random,
+};
 
 /// Sent with every request (ADR 0032 §7 names clients `notcho/<version>`).
 pub const USER_AGENT: &str = concat!("notcho-marketplace/", env!("CARGO_PKG_VERSION"));
@@ -265,5 +268,60 @@ impl Blobs for FsBlobs {
             other => other.map(Some).map_err(io_error),
         };
         Box::pin(std::future::ready(read))
+    }
+}
+
+/// Rate limits counted in fixed windows, in this process's memory.
+/// shortcut: counts are per process and lost on restart; move them to Postgres when the service
+/// runs on more than one machine.
+pub struct MemoryLimiter {
+    clock: Arc<dyn Clock>,
+    /// Each key's count and when its window ends.
+    counts: Mutex<HashMap<String, (u32, i64)>>,
+}
+
+impl MemoryLimiter {
+    #[must_use]
+    pub fn new(clock: Arc<dyn Clock>) -> Self {
+        Self {
+            clock,
+            counts: Mutex::default(),
+        }
+    }
+
+    /// How many keys it counts.
+    #[must_use]
+    pub fn len(&self) -> usize {
+        self.counts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len()
+    }
+
+    #[must_use]
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+impl Limiter for MemoryLimiter {
+    fn hit(&self, key: &str, limit: u32, window: i64) -> bool {
+        let now = self.clock.now();
+        let mut counts = self.counts.lock().unwrap_or_else(PoisonError::into_inner);
+        let (count, ends) = counts.entry(key.to_owned()).or_insert((0, 0));
+        if *ends <= now {
+            *count = 0;
+            *ends = now - now.rem_euclid(window) + window;
+        }
+        *count = count.saturating_add(1);
+        *count <= limit
+    }
+
+    fn prune(&self) {
+        let now = self.clock.now();
+        self.counts
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .retain(|_, (_, ends)| *ends > now);
     }
 }

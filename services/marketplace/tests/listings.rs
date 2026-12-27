@@ -282,20 +282,12 @@ async fn only_verified_parent_domains_reserve_an_id() {
         .verify_domain(&bob.account.id, "focus.example.com")
         .await;
     // A domain set but not verified reserves nothing.
-    let mut carol = world
+    let carol = world.publisher("carol@example.com", &key(3)).await;
+    world
         .store
-        .account(
-            &world
-                .publisher("carol@example.com", &key(3))
-                .await
-                .account
-                .id,
-        )
+        .set_domain(&carol.account.id, "example.com", "t")
         .await
-        .unwrap()
         .unwrap();
-    carol.domain = Some("example.com".to_owned());
-    world.store.update_account(&carol).await.unwrap();
     assert!(
         world
             .listings
@@ -818,9 +810,11 @@ async fn a_build_the_blob_store_refuses_records_nothing() {
 /// `ID` with versions 1.2.0 and 1.10.0 published and 2.0.0 pending, builds of each.
 async fn catalog() -> World {
     let (world, ada) = listed(Kind::Both).await;
-    let mut profile = world.store.account(&ada.account.id).await.unwrap().unwrap();
-    profile.display_name = Some("Ada".to_owned());
-    world.store.update_account(&profile).await.unwrap();
+    world
+        .store
+        .set_profile(&ada.account.id, Some(Some("Ada")), None)
+        .await
+        .unwrap();
     for (version, state, at) in [
         ("1.2.0", State::Published, 1),
         ("1.10.0", State::Published, 2),
@@ -871,9 +865,11 @@ async fn a_listing_shows_its_published_versions_newest_first() {
 async fn a_listing_shows_its_verified_domain() {
     let world = catalog().await;
     let owner = world.store.listing(ID).await.unwrap().unwrap().account_id;
-    let mut account = world.store.account(&owner).await.unwrap().unwrap();
-    account.domain = Some("example.com".to_owned());
-    world.store.update_account(&account).await.unwrap();
+    world
+        .store
+        .set_domain(&owner, "example.com", "t")
+        .await
+        .unwrap();
     let view = world.listings.listing(ID).await.unwrap();
     assert_eq!(view.developer.verified_domain, None, "set but not verified");
     world.verify_domain(&owner, "example.com").await;

@@ -11,12 +11,13 @@ use notcho_core::signature::PublicKey;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use crate::ports::{Clock, Dns, GitHub, Mailer, PortError, Random};
+use crate::ports::{Clock, Dns, GitHub, Limiter, Mailer, PortError, Random};
 use crate::store::{Account, DeviceGrant, LinkedKey, Secret, SecretKind, Store, StoreError, Token};
 use crate::totp;
 
 mod device;
 mod keys;
+mod limits;
 mod profile;
 mod second_factor;
 mod sign_in;
@@ -66,6 +67,10 @@ pub enum Error {
     AccountConflict,
     /// Another request changed the same thing; trying again works.
     Conflict,
+    /// Another account verified the domain first.
+    DomainTaken,
+    /// Too many requests of this kind for now.
+    RateLimited,
     NotFound,
     /// Mail, GitHub or DNS failed.
     Upstream(String),
@@ -90,6 +95,8 @@ impl Error {
             Self::KeyTaken => "key_taken",
             Self::AccountConflict => "account_conflict",
             Self::Conflict => "conflict",
+            Self::DomainTaken => "domain_taken",
+            Self::RateLimited => "rate_limited",
             Self::NotFound => "not_found",
             Self::Upstream(_) => "upstream",
             Self::Internal(_) => "internal",
@@ -115,6 +122,8 @@ impl Error {
                 "that email belongs to an account linked to another GitHub user".to_owned()
             }
             Self::Conflict => "something else changed it at the same time; try again".to_owned(),
+            Self::DomainTaken => "another account verified that domain first".to_owned(),
+            Self::RateLimited => "too many requests; wait and try again".to_owned(),
             Self::NotFound => "not found".to_owned(),
             Self::Upstream(_) => {
                 "a service the marketplace depends on failed; try again".to_owned()
@@ -278,6 +287,7 @@ pub struct Ports {
     pub mailer: Arc<dyn Mailer>,
     pub github: Arc<dyn GitHub>,
     pub dns: Arc<dyn Dns>,
+    pub limiter: Arc<dyn Limiter>,
 }
 
 /// The account rules.

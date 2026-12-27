@@ -192,6 +192,8 @@ async fn every_error_maps_to_its_status() {
         (Error::KeyTaken, 409),
         (Error::AccountConflict, 409),
         (Error::Conflict, 409),
+        (Error::DomainTaken, 409),
+        (Error::RateLimited, 429),
         (Error::Upstream("u".to_owned()), 502),
         (Error::Internal("i".to_owned()), 500),
     ];
@@ -246,6 +248,11 @@ fn error_messages_name_the_problem_without_internal_details() {
         ),
         (Error::NotFound, "not found"),
         (
+            Error::DomainTaken,
+            "another account verified that domain first",
+        ),
+        (Error::RateLimited, "too many requests; wait and try again"),
+        (
             Error::Upstream("smtp 550".to_owned()),
             "a service the marketplace depends on failed; try again",
         ),
@@ -269,6 +276,8 @@ fn error_messages_name_the_problem_without_internal_details() {
         (Error::AccountConflict, "account_conflict"),
         (Error::Conflict, "conflict"),
         (Error::NotFound, "not_found"),
+        (Error::DomainTaken, "domain_taken"),
+        (Error::RateLimited, "rate_limited"),
         (Error::Upstream(String::new()), "upstream"),
         (Error::Internal(String::new()), "internal"),
     ];
@@ -600,4 +609,65 @@ async fn the_key_routes_link_a_signed_challenge() {
     );
     let profile = api.call(Method::GET, "/v1/account", s, None).await;
     assert_eq!(profile.body["keys"], json!([key.public().to_string()]));
+}
+
+/// A sign-in request from `ip`, as the server's connection info gives it.
+fn sign_in_from(ip: &str, email: &str) -> Request<Body> {
+    let mut request = Request::post("/v1/auth/email")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(json!({ "email": email }).to_string()))
+        .unwrap();
+    let address: std::net::SocketAddr = format!("{ip}:4000").parse().unwrap();
+    request
+        .extensions_mut()
+        .insert(axum::extract::ConnectInfo(address));
+    request
+}
+
+#[tokio::test]
+async fn sign_in_links_are_limited_per_connecting_ip() {
+    let api = Api::new();
+    for n in 0..20 {
+        let sent = api
+            .send(sign_in_from("192.0.2.1", &format!("u{n}@example.com")))
+            .await;
+        assert_eq!(sent.status, StatusCode::ACCEPTED);
+    }
+    let refused = api.send(sign_in_from("192.0.2.1", "ada@example.com")).await;
+    assert_eq!(
+        (refused.status, error(&refused)),
+        (StatusCode::TOO_MANY_REQUESTS, "rate_limited")
+    );
+    let elsewhere = api.send(sign_in_from("192.0.2.2", "ada@example.com")).await;
+    assert_eq!(elsewhere.status, StatusCode::ACCEPTED);
+}
+
+#[tokio::test]
+async fn a_token_makes_60_writes_a_minute_and_reads_dont_count() {
+    let api = Api::new();
+    let session = api.session("ada@example.com").await;
+    for _ in 0..70 {
+        let read = api
+            .call(Method::GET, "/v1/account", Some(&session), None)
+            .await;
+        assert_eq!(read.status, StatusCode::OK);
+    }
+    for _ in 0..60 {
+        let wrote = api
+            .call(Method::POST, "/v1/keys/challenge", Some(&session), None)
+            .await;
+        assert_eq!(wrote.status, StatusCode::OK);
+    }
+    let refused = api
+        .call(Method::POST, "/v1/keys/challenge", Some(&session), None)
+        .await;
+    assert_eq!(
+        (refused.status, error(&refused)),
+        (StatusCode::TOO_MANY_REQUESTS, "rate_limited")
+    );
+    api.world.clock.advance(60);
+    let again = api
+        .call(Method::POST, "/v1/keys/challenge", Some(&session), None)
+        .await;
+    assert_eq!(again.status, StatusCode::OK);
 }

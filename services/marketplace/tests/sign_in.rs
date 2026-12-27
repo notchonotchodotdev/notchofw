@@ -8,14 +8,14 @@ use std::sync::atomic::Ordering;
 
 use notcho_marketplace::accounts::Error;
 use notcho_marketplace::store::SecretKind;
-use support::{BrokenStore, SITE, START, World};
+use support::{BrokenStore, IP, SITE, START, World};
 
 #[tokio::test]
 async fn a_mailed_link_signs_in_a_new_account_with_its_email_verified() {
     let world = World::new();
     world
         .market
-        .request_sign_in("  Ada@Example.COM ")
+        .request_sign_in("  Ada@Example.COM ", IP)
         .await
         .unwrap();
     let (to, link) = world.mailer.sent.lock().unwrap()[0].clone();
@@ -42,7 +42,7 @@ async fn the_link_is_stored_only_as_its_hash() {
     let world = World::new();
     world
         .market
-        .request_sign_in("ada@example.com")
+        .request_sign_in("ada@example.com", IP)
         .await
         .unwrap();
     let token = world.mailer.last_token();
@@ -83,7 +83,7 @@ async fn a_link_works_once() {
     let world = World::new();
     world
         .market
-        .request_sign_in("ada@example.com")
+        .request_sign_in("ada@example.com", IP)
         .await
         .unwrap();
     let token = world.mailer.last_token();
@@ -99,7 +99,7 @@ async fn a_link_expires_after_15_minutes() {
     let world = World::new();
     world
         .market
-        .request_sign_in("ada@example.com")
+        .request_sign_in("ada@example.com", IP)
         .await
         .unwrap();
     let token = world.mailer.last_token();
@@ -111,7 +111,7 @@ async fn a_link_expires_after_15_minutes() {
 
     world
         .market
-        .request_sign_in("ada@example.com")
+        .request_sign_in("ada@example.com", IP)
         .await
         .unwrap();
     let token = world.mailer.last_token();
@@ -143,7 +143,7 @@ async fn a_malformed_email_gets_no_link() {
         &format!("{}@example.com", "a".repeat(250)),
     ] {
         assert_eq!(
-            world.market.request_sign_in(email).await,
+            world.market.request_sign_in(email, IP).await,
             Err(Error::InvalidEmail),
             "{email:?}"
         );
@@ -156,7 +156,7 @@ async fn a_mail_failure_is_reported() {
     let world = World::new();
     world.mailer.down.store(true, Ordering::SeqCst);
     assert!(matches!(
-        world.market.request_sign_in("ada@example.com").await,
+        world.market.request_sign_in("ada@example.com", IP).await,
         Err(Error::Upstream(_))
     ));
 }
@@ -166,7 +166,7 @@ async fn a_database_failure_is_internal() {
     let world = World::with_store(Arc::new(BrokenStore));
     let error = world
         .market
-        .request_sign_in("ada@example.com")
+        .request_sign_in("ada@example.com", IP)
         .await
         .unwrap_err();
     assert_eq!(error, Error::Internal("database down".to_owned()));

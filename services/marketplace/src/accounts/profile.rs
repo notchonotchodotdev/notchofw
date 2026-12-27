@@ -24,36 +24,44 @@ impl Marketplace {
         principal: &Principal,
         change: &ProfileChange,
     ) -> Result<Profile> {
-        let mut account = self.current(principal).await?;
-        if let Some(name) = &change.display_name {
-            account.display_name = display_name(name)?;
-        }
-        if let Some(url) = &change.website {
-            account.website = website(url)?;
-        }
-        self.ports.store.update_account(&account).await?;
+        let account = self.current(principal).await?;
+        let name = change
+            .display_name
+            .as_deref()
+            .map(display_name)
+            .transpose()?;
+        let url = change.website.as_deref().map(website).transpose()?;
+        self.ports
+            .store
+            .set_profile(
+                &account.id,
+                name.as_ref().map(Option::as_deref),
+                url.as_ref().map(Option::as_deref),
+            )
+            .await?;
         self.profile(principal).await
     }
 
     /// Sets the account's domain, unverified until its TXT record holds the returned value.
     pub async fn set_domain(&self, principal: &Principal, domain: &str) -> Result<DomainChallenge> {
-        let mut account = self.current(principal).await?;
+        let account = self.current(principal).await?;
         let domain = normalize_domain(domain).ok_or(Error::InvalidInput(
             "domain",
             "use a domain name such as example.com",
         ))?;
         let value = format!("{TXT_PREFIX}{}", self.secret(24));
         let name = format!("{TXT_NAME}.{domain}");
-        account.domain = Some(domain);
-        account.domain_token = Some(value.clone());
-        account.domain_verified = false;
-        self.ports.store.update_account(&account).await?;
+        self.ports
+            .store
+            .set_domain(&account.id, &domain, &value)
+            .await?;
         Ok(DomainChallenge { name, value })
     }
 
-    /// Verifies the domain if its TXT record holds the value [`Self::set_domain`] gave.
+    /// Verifies the domain if its TXT record holds the value [`Self::set_domain`] gave, and no
+    /// other account verified it first.
     pub async fn verify_domain(&self, principal: &Principal) -> Result<()> {
-        let mut account = self.current(principal).await?;
+        let account = self.current(principal).await?;
         let (Some(domain), Some(value)) = (&account.domain, &account.domain_token) else {
             return Err(Error::InvalidInput("domain", "set a domain first"));
         };
@@ -61,8 +69,17 @@ impl Marketplace {
         if !records.iter().any(|r| r == value) {
             return Err(Error::DomainNotVerified);
         }
-        account.domain_verified = true;
-        self.ports.store.update_account(&account).await?;
-        Ok(())
+        match self
+            .ports
+            .store
+            .verify_domain(&account.id, domain, value)
+            .await
+        {
+            Ok(true) => Ok(()),
+            // The domain changed while its record was read.
+            Ok(false) => Err(Error::Conflict),
+            Err(StoreError::Conflict) => Err(Error::DomainTaken),
+            Err(error) => Err(error.into()),
+        }
     }
 }

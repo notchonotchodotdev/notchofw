@@ -49,6 +49,7 @@ pub async fn contract(store: &dyn Store) {
     tokens(store).await;
     devices(store).await;
     keys(store).await;
+    expiry(store).await;
 }
 
 async fn accounts(store: &dyn Store) {
@@ -108,25 +109,156 @@ async fn accounts(store: &dyn Store) {
         .await
         .unwrap();
 
-    // An update replaces every field, and can't take another account's email or GitHub id.
-    let bare = account("a1", None, None);
-    store.update_account(&bare).await.unwrap();
-    assert_eq!(store.account("a1").await.unwrap(), Some(bare));
-    store.update_account(&full).await.unwrap();
-    assert_eq!(
-        store
-            .update_account(&account("a2", Some("ada@example.com"), None))
-            .await,
-        Err(StoreError::Conflict)
-    );
-    assert_eq!(
-        store.update_account(&account("a2", None, Some(7))).await,
-        Err(StoreError::Conflict)
-    );
+    profile(store).await;
+    domains(store).await;
+    github(store).await;
+    totp(store).await;
+}
+
+/// Each change writes only its own columns, so two requests changing different things both land.
+async fn profile(store: &dyn Store) {
+    store
+        .set_profile("a2", Some(Some("Bea")), Some(Some("https://bea.example")))
+        .await
+        .unwrap();
+    // A field left out stays; `Some(None)` clears it.
+    store.set_profile("a2", None, Some(None)).await.unwrap();
+    let a2 = store.account("a2").await.unwrap().unwrap();
+    assert_eq!(a2.display_name.as_deref(), Some("Bea"));
+    assert_eq!(a2.website, None);
+    store.set_profile("a2", Some(None), None).await.unwrap();
     assert_eq!(
         store.account("a2").await.unwrap(),
         Some(account("a2", None, None))
     );
+}
+
+async fn domains(store: &dyn Store) {
+    store.set_domain("a2", "bea.example", "v1").await.unwrap();
+    let a2 = store.account("a2").await.unwrap().unwrap();
+    assert_eq!(
+        (
+            a2.domain.as_deref(),
+            a2.domain_token.as_deref(),
+            a2.domain_verified
+        ),
+        (Some("bea.example"), Some("v1"), false)
+    );
+    // Verifying needs the domain and value the check read: a domain changed meanwhile isn't verified.
+    assert!(
+        !store
+            .verify_domain("a2", "bea.example", "v0")
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .verify_domain("a2", "other.example", "v1")
+            .await
+            .unwrap()
+    );
+    assert!(
+        store
+            .verify_domain("a2", "bea.example", "v1")
+            .await
+            .unwrap()
+    );
+    assert!(store.account("a2").await.unwrap().unwrap().domain_verified);
+    // A new domain starts unverified.
+    store.set_domain("a2", "bea.example", "v2").await.unwrap();
+    assert!(!store.account("a2").await.unwrap().unwrap().domain_verified);
+
+    // a1 verified example.com first: another account can set it but not verify it.
+    store.set_domain("a3", "example.com", "v3").await.unwrap();
+    assert_eq!(
+        store.verify_domain("a3", "example.com", "v3").await,
+        Err(StoreError::Conflict)
+    );
+    assert!(!store.account("a3").await.unwrap().unwrap().domain_verified);
+    assert_eq!(
+        store
+            .insert_account(&Account {
+                domain: Some("example.com".to_owned()),
+                domain_verified: true,
+                ..account("a9", None, None)
+            })
+            .await,
+        Err(StoreError::Conflict)
+    );
+    // Once a1 moves to another domain, example.com is free.
+    store.set_domain("a1", "ada.example", "v4").await.unwrap();
+    assert!(
+        store
+            .verify_domain("a3", "example.com", "v3")
+            .await
+            .unwrap()
+    );
+}
+
+async fn github(store: &dyn Store) {
+    // a1 has GitHub user 7: its login follows a rename; another GitHub user can't replace it.
+    assert!(store.set_github("a1", 7, "ada-renamed").await.unwrap());
+    assert!(!store.set_github("a1", 8, "eve").await.unwrap());
+    let a1 = store.account("a1").await.unwrap().unwrap();
+    assert_eq!(
+        (a1.github_id, a1.github_login.as_deref()),
+        (Some(7), Some("ada-renamed"))
+    );
+    // A GitHub user links to one account only.
+    assert_eq!(
+        store.set_github("a2", 7, "ada").await,
+        Err(StoreError::Conflict)
+    );
+    assert!(store.set_github("a2", 8, "bea").await.unwrap());
+    assert_eq!(store.account_by_github(8).await.unwrap().unwrap().id, "a2");
+}
+
+async fn totp(store: &dyn Store) {
+    // a2 has no TOTP: setting a secret starts over at step 0.
+    assert!(store.set_totp_secret("a2", &[9, 9]).await.unwrap());
+    let a2 = store.account("a2").await.unwrap().unwrap();
+    assert_eq!(
+        (a2.totp_secret, a2.totp_enabled, a2.totp_last_step),
+        (Some(vec![9, 9]), false, 0)
+    );
+    // A step is used only with the secret it was checked against, and only once.
+    assert!(!store.use_totp_step("a2", &[1], 5, true).await.unwrap());
+    assert!(store.use_totp_step("a2", &[9, 9], 5, true).await.unwrap());
+    assert!(!store.use_totp_step("a2", &[9, 9], 5, false).await.unwrap());
+    assert!(!store.use_totp_step("a2", &[9, 9], 4, false).await.unwrap());
+    let a2 = store.account("a2").await.unwrap().unwrap();
+    assert_eq!((a2.totp_enabled, a2.totp_last_step), (true, 5));
+    // Using a later step for a step-up check leaves TOTP on.
+    assert!(store.use_totp_step("a2", &[9, 9], 6, false).await.unwrap());
+    let a2 = store.account("a2").await.unwrap().unwrap();
+    assert_eq!((a2.totp_enabled, a2.totp_last_step), (true, 6));
+    // TOTP on: its secret can't be replaced.
+    assert!(!store.set_totp_secret("a2", &[1]).await.unwrap());
+
+    // Two requests with the same code at the same time: exactly one uses the step.
+    let (first, second) = futures_join(
+        store.use_totp_step("a2", &[9, 9], 7, false),
+        store.use_totp_step("a2", &[9, 9], 7, false),
+    )
+    .await;
+    assert_eq!(
+        [first.unwrap(), second.unwrap()]
+            .iter()
+            .filter(|won| **won)
+            .count(),
+        1
+    );
+}
+
+/// Runs both at once (on a multi-threaded runtime, truly in parallel against Postgres).
+async fn futures_join<A, B>(a: A, b: B) -> (A::Output, B::Output)
+where
+    A: std::future::Future + Send,
+    B: std::future::Future + Send,
+    A::Output: Send,
+    B::Output: Send,
+{
+    tokio::join!(a, b)
 }
 
 async fn secrets(store: &dyn Store) {
@@ -251,20 +383,26 @@ async fn devices(store: &dyn Store) {
     assert_eq!(store.device("d9").await.unwrap(), None);
     assert_eq!(store.device_by_user_code("XXXX-XXXX").await.unwrap(), None);
 
+    // A poll writes only its own columns: it never undoes a decision made meanwhile.
+    assert!(store.decide_device("d1", Some("a1")).await.unwrap());
+    store.record_poll("d1", 7, 10).await.unwrap();
     let approved = DeviceGrant {
         poll_every: 10,
         last_poll: 7,
         account_id: Some("a1".to_owned()),
         ..pending.clone()
     };
-    store.update_device(&approved).await.unwrap();
     assert_eq!(store.device("d1").await.unwrap(), Some(approved));
+    // A grant is decided once.
+    assert!(!store.decide_device("d1", None).await.unwrap());
+    assert!(store.decide_device("d2", None).await.unwrap());
+    assert!(!store.decide_device("d2", Some("a1")).await.unwrap());
     let denied = DeviceGrant {
         denied: true,
         ..grant("d2", "LMNP-QRST")
     };
-    store.update_device(&denied).await.unwrap();
     assert_eq!(store.device("d2").await.unwrap(), Some(denied));
+    assert!(!store.decide_device("d9", None).await.unwrap());
 
     assert!(store.delete_device("d1").await.unwrap());
     assert!(!store.delete_device("d1").await.unwrap());
@@ -295,4 +433,51 @@ async fn keys(store: &dyn Store) {
     );
     assert_eq!(store.keys("a1").await.unwrap(), vec![older, newer]);
     assert_eq!(store.keys("a2").await.unwrap(), vec![]);
+}
+
+/// Clean-up deletes what expired at `now` (a secret, grant or token expiring at `now` included)
+/// and keeps the rest and tokens that never expire.
+async fn expiry(store: &dyn Store) {
+    let secret = |hash: &str, expires_at| Secret {
+        kind: SecretKind::SignInLink,
+        hash: hash.to_owned(),
+        subject: String::new(),
+        expires_at,
+    };
+    store.put_secret(&secret("old", 100)).await.unwrap();
+    store.put_secret(&secret("new", 101)).await.unwrap();
+    let mut old = grant("e1", "WXZB-CDFG");
+    old.expires_at = 100;
+    store.insert_device(&old).await.unwrap();
+    let mut new = grant("e2", "WXZB-CDFH");
+    new.expires_at = 101;
+    store.insert_device(&new).await.unwrap();
+    let mut session = token("e3", "a2", "eh3", 1);
+    session.expires_at = Some(100);
+    store.insert_token(&session).await.unwrap();
+    let mut forever = token("e4", "a2", "eh4", 1);
+    forever.expires_at = None;
+    store.insert_token(&forever).await.unwrap();
+    // `tokens`' t2 expired at 99 and goes too; `devices`' d2 (600) stays.
+    assert_eq!(store.delete_expired(100).await.unwrap(), 4);
+    assert_eq!(store.token("th2").await.unwrap(), None);
+    assert_eq!(store.delete_expired(100).await.unwrap(), 0);
+    assert_eq!(
+        store
+            .take_secret(SecretKind::SignInLink, "old")
+            .await
+            .unwrap(),
+        None
+    );
+    assert!(
+        store
+            .take_secret(SecretKind::SignInLink, "new")
+            .await
+            .unwrap()
+            .is_some()
+    );
+    assert_eq!(store.device("e1").await.unwrap(), None);
+    assert_eq!(store.device("e2").await.unwrap(), Some(new));
+    assert_eq!(store.token("eh3").await.unwrap(), None);
+    assert_eq!(store.token("eh4").await.unwrap(), Some(forever));
 }
