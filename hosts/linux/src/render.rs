@@ -783,8 +783,10 @@ impl Control {
                 state.drawn(field.value.clone(), revision, handlers);
                 let entry = self.widget.downcast_ref::<gtk::Entry>().expect("an entry");
                 entry.set_placeholder_text(field.placeholder.as_deref());
+                // The plugin's new value puts the caret at its end; its same value keeps it.
                 if entry.text() != *state.value() {
                     entry.set_text(state.value());
+                    entry.set_position(-1);
                 }
             }
             _ => {}

@@ -867,6 +867,125 @@ describe("Renderer: controlled inputs (§10.5)", () => {
     draw(field("AB"), 3);
     expect(input.value).toBe("AB");
   });
+
+  it("TextField keeps the text typed since against the plugin's answer to an earlier keystroke", () => {
+    const { one, draw, fire } = setup();
+    draw(field(""), 2);
+    const input = one<HTMLInputElement>('input[type="text"]');
+    for (const typed of ["h", "he", "hel"]) {
+      input.value = typed;
+      fire(input, "input");
+    }
+    draw(field("h"), 3);
+    expect(input.value).toBe("hel");
+    draw(field("he"), 4);
+    expect(input.value).toBe("hel");
+    draw(field("hel"), 5);
+    draw(field("x"), 6);
+    expect(input.value).toBe("x");
+    // The plugin's new value puts the caret at its end.
+    expect(input.selectionStart).toBe(1);
+  });
+
+  it("TextField takes a value the plugin changed, and its clearing on submit", () => {
+    const { one, draw, fire } = setup();
+    draw(field(""), 2);
+    const input = one<HTMLInputElement>('input[type="text"]');
+    for (const typed of ["h", "hi"]) {
+      input.value = typed;
+      fire(input, "input");
+    }
+    draw(field("H"), 3);
+    expect(input.value).toBe("H");
+    input.value = "Hi";
+    fire(input, "input");
+    fire(input, "keydown", { key: "Enter" });
+    draw(field("Hi"), 4);
+    draw(field(""), 5);
+    expect(input.value).toBe("");
+  });
+
+  it("TextField waits for the answer to a value typed twice, and after a composition", () => {
+    const { one, draw, fire } = setup();
+    draw(field(""), 2);
+    const input = one<HTMLInputElement>('input[type="text"]');
+    for (const typed of ["a", "ab", "a"]) {
+      input.value = typed;
+      fire(input, "input");
+    }
+    draw(field("a"), 3);
+    draw(field("ab"), 4);
+    expect(input.value).toBe("a");
+    // The second a is still unanswered when a composition follows it.
+    fire(input, "compositionstart");
+    input.value = "aに";
+    draw(field("a"), 6);
+    expect(input.value).toBe("aに");
+    input.value = "a日";
+    fire(input, "compositionend");
+    draw(field("a"), 7);
+    expect(input.value).toBe("a日");
+    draw(field("b"), 8);
+    expect(input.value).toBe("b");
+  });
+
+  it("TextField forgets an answer once drawn, and takes the answer to the latest value over a change never sent", () => {
+    const { one, draw, fire } = setup();
+    draw(field(""), 2);
+    const input = one<HTMLInputElement>('input[type="text"]');
+    for (const typed of ["h", "he", "hel"]) {
+      input.value = typed;
+      fire(input, "input");
+    }
+    draw(field("h"), 3);
+    draw(field("h"), 4);
+    expect(input.value).toBe("h");
+    const submitOnly = (value: string) => ({ type: "TextField", props: { value }, handlers: { onSubmit: "1.5" } }) as Node;
+    draw(submitOnly(""), 5);
+    input.value = "x";
+    fire(input, "keydown", { key: "Enter" });
+    input.value = "xy";
+    fire(input, "input");
+    draw(submitOnly("x"), 6);
+    expect(input.value).toBe("x");
+  });
+
+  it("a drag's change and commit of one value wait for one answer", () => {
+    const { one, draw, fire } = setup();
+    draw(slider(2), 2);
+    const range = one<HTMLInputElement>('input[type="range"]');
+    fire(range, "pointerdown");
+    range.value = "6";
+    fire(range, "input");
+    fire(range, "change");
+    draw(slider(6), 3);
+    range.value = "7";
+    fire(range, "change");
+    draw(slider(6), 4);
+    expect(range.value).toBe("6");
+  });
+
+  it("Toggle and Slider keep their last value over the answer to an earlier one", () => {
+    const { one, draw, fire } = setup();
+    draw(stack([toggle(false), slider(2)]), 2);
+    const box = one<HTMLInputElement>('input[type="checkbox"]');
+    const range = one<HTMLInputElement>('input[type="range"]');
+    for (const checked of [true, false]) {
+      box.checked = checked;
+      fire(box, "change");
+    }
+    for (const value of ["3", "4"]) {
+      range.value = value;
+      fire(range, "change");
+    }
+    draw(stack([toggle(true), slider(3)]), 3);
+    expect([box.checked, range.value]).toEqual([false, "4"]);
+    draw(stack([toggle(false), slider(4)]), 4);
+    range.value = "5";
+    fire(range, "change");
+    draw(stack([toggle(true), slider(4)]), 5);
+    expect([box.checked, range.value]).toEqual([true, "4"]);
+  });
 });
 
 describe("Renderer: DateText", () => {

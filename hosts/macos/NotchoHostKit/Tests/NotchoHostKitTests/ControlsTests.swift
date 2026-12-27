@@ -204,3 +204,100 @@ private let fieldHandlers = ["onChange": "1.4", "onSubmit": "1.5"]
     slider.slide(0.5, outlet.events)
     #expect(outlet.sent.count == 4, "a key press after the drag is not held")
 }
+
+@MainActor @Test func aLateEchoOfAnEarlierKeystrokeKeepsTheTextTypedSince() {
+    let outlet = Outlet()
+    let field = ControlInput("", revision: 1, handlers: fieldHandlers)
+    for text in ["h", "he", "hel"] { field.change(text, outlet.events) }
+    field.drawn("h", revision: 2, handlers: fieldHandlers)
+    #expect(field.value == "hel", "the answer to h is older than he and hel")
+    field.drawn("he", revision: 3, handlers: fieldHandlers)
+    #expect(field.value == "hel")
+    field.drawn("hel", revision: 4, handlers: fieldHandlers)
+    #expect(field.value == "hel", "caught up")
+    field.drawn("x", revision: 5, handlers: fieldHandlers)
+    #expect(field.value == "x", "nothing unanswered: the plugin's value")
+}
+
+@MainActor @Test func aValueThePluginChangedIsTaken() {
+    let outlet = Outlet()
+    let field = ControlInput("", revision: 1, handlers: fieldHandlers)
+    field.change("h", outlet.events)
+    field.change("hi", outlet.events)
+    field.drawn("H", revision: 2, handlers: fieldHandlers)
+    #expect(field.value == "H", "uppercased: not an echo")
+    field.drawn("HI", revision: 3, handlers: fieldHandlers)
+    #expect(field.value == "HI")
+}
+
+@MainActor @Test func submitClearingTheFieldIsTaken() {
+    let outlet = Outlet()
+    let field = ControlInput("", revision: 1, handlers: fieldHandlers)
+    field.change("h", outlet.events)
+    field.change("hi", outlet.events)
+    field.submit(outlet.events)
+    field.drawn("h", revision: 2, handlers: fieldHandlers)
+    #expect(field.value == "hi", "the submit's own value adds no older one")
+    field.drawn("", revision: 3, handlers: fieldHandlers)
+    #expect(field.value == "", "cleared on submit")
+}
+
+@MainActor @Test func theSameValueTypedTwiceWaitsForItsOwnAnswer() {
+    let outlet = Outlet()
+    let field = ControlInput("", revision: 1, handlers: fieldHandlers)
+    for text in ["a", "ab", "a"] { field.change(text, outlet.events) }
+    field.drawn("a", revision: 2, handlers: fieldHandlers)
+    #expect(field.value == "a")
+    field.drawn("ab", revision: 3, handlers: fieldHandlers)
+    #expect(field.value == "a", "the answer to ab is older than the second a")
+    field.drawn("a", revision: 4, handlers: fieldHandlers)
+    field.drawn("b", revision: 5, handlers: fieldHandlers)
+    #expect(field.value == "b", "all answered")
+}
+
+@MainActor @Test func aLateEchoAfterACompositionKeepsItsResult() {
+    let outlet = Outlet()
+    let field = ControlInput("", revision: 1, handlers: fieldHandlers)
+    field.change("a", outlet.events)
+    field.compose("aに")
+    field.drawn("a", revision: 2, handlers: fieldHandlers)
+    #expect(field.value == "aに", "held while composing")
+    field.change("a日", outlet.events)
+    field.drawn("a", revision: 3, handlers: fieldHandlers)
+    #expect(field.value == "a日", "the answer to a is older than the result")
+}
+
+@MainActor @Test func aQuickSecondFlipOutlivesTheAnswerToTheFirst() {
+    let outlet = Outlet()
+    let toggle = ControlInput(false, revision: 1, handlers: toggleHandlers)
+    toggle.change(true, outlet.events)
+    toggle.change(false, outlet.events)
+    toggle.drawn(true, revision: 2, handlers: toggleHandlers)
+    #expect(!toggle.value)
+    toggle.drawn(false, revision: 3, handlers: toggleHandlers)
+    toggle.drawn(true, revision: 4, handlers: toggleHandlers)
+    #expect(toggle.value, "answered: the plugin's flip is drawn")
+}
+
+@MainActor @Test func aSliderKeepsItsLastValueOverAnEarlierAnswer() {
+    let outlet = Outlet()
+    let slider = ControlInput(0.0, revision: 1, handlers: sliderHandlers)
+    slider.slide(0.3, outlet.events)
+    slider.slide(0.4, outlet.events)
+    slider.drawn(0.3, revision: 2, handlers: sliderHandlers)
+    #expect(slider.value == 0.4, "the answer to 0.3 is older")
+    slider.drawn(0.4, revision: 3, handlers: sliderHandlers)
+    slider.slide(0.5, outlet.events)
+    slider.drawn(0.4, revision: 4, handlers: sliderHandlers)
+    #expect(slider.value == 0.4, "0.4 was answered (its commit adds no second one): the plugin refused 0.5")
+}
+
+@MainActor @Test func theAnswerToTheLatestValueSentIsDrawnOverAChangeNeverSent() {
+    let outlet = Outlet()
+    let field = ControlInput("", revision: 1, handlers: ["onSubmit": "1.5"])
+    field.change("x", outlet.events)
+    field.submit(outlet.events)
+    field.change("xy", outlet.events)
+    field.drawn("x", revision: 2, handlers: ["onSubmit": "1.5"])
+    #expect(field.value == "x", "no onChange: the plugin's value stays the truth")
+}

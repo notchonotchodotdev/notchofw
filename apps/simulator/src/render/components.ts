@@ -74,18 +74,35 @@ const WEIGHT = { regular: "400", medium: "500", semibold: "600", bold: "700" };
 
 /** The revision of the tree each control's last local event came from (§10.5). */
 const lastEvent = new WeakMap<HTMLElement, number>();
-/** Sliders being dragged: the user owns their value meanwhile. */
-const dragging = new WeakSet<HTMLElement>();
+/** Sliders being dragged and text fields composing: the user owns their value meanwhile. */
+const held = new WeakSet<HTMLElement>();
 
-/** Applies the plugin's `value` to a control unless the user's own newer value must stay (§10.5). */
-function control(el: HTMLElement, ctx: Context, apply: () => void) {
+/** The values each control sent and the plugin hasn't drawn back yet, oldest first, none twice in a row. */
+const unanswered = new WeakMap<HTMLElement, UiValue[]>();
+
+/**
+ * Applies the plugin's `value` to a control unless the user's own newer value must stay (§10.5): the tree
+ * isn't newer than the last event, or `value` is the plugin's late answer to an earlier value than the last
+ * one sent (the first match, so a value sent twice waits for its later answer).
+ */
+function control(el: HTMLElement, ctx: Context, value: UiValue, apply: () => void) {
   const last = lastEvent.get(el);
-  if (dragging.has(el) || (last !== undefined && ctx.revision <= last)) return;
+  if (held.has(el) || (last !== undefined && ctx.revision <= last)) return;
+  const values = unanswered.get(el) ?? [];
+  const at = values.indexOf(value);
+  if (at !== -1 && at < values.length - 1) {
+    values.splice(0, at + 1);
+    return;
+  }
+  unanswered.delete(el);
   apply();
 }
 
 function sent(el: HTMLElement, ctx: Context, name: string, value: UiValue) {
-  if (ctx.emit(el, name, value)) lastEvent.set(el, ctx.revision);
+  if (!ctx.emit(el, name, value)) return;
+  lastEvent.set(el, ctx.revision);
+  const values = unanswered.get(el) ?? [];
+  if (values.at(-1) !== value) unanswered.set(el, [...values, value]);
 }
 
 /** The text props `Text` and `DateText` share (§10.5). */
@@ -307,7 +324,7 @@ export const components: Record<ComponentType, Entry> = {
       const [box, text] = Array.from(el.children) as [HTMLInputElement, HTMLElement];
       text.textContent = label;
       box.disabled = !node.handlers?.onChange;
-      control(el, ctx, () => {
+      control(el, ctx, value, () => {
         box.checked = value;
       });
     },
@@ -321,12 +338,12 @@ export const components: Record<ComponentType, Entry> = {
         cancel = undefined;
         sent(range, ctx, "onChange", Number(range.value));
       };
-      range.addEventListener("pointerdown", () => dragging.add(range));
+      range.addEventListener("pointerdown", () => held.add(range));
       range.addEventListener("input", () => {
         cancel ??= ctx.timers.after(THROTTLE_MS, flush);
       });
       range.addEventListener("change", () => {
-        dragging.delete(range);
+        held.delete(range);
         if (cancel) {
           cancel();
           flush();
@@ -343,7 +360,7 @@ export const components: Record<ComponentType, Entry> = {
       range.step = step === undefined ? "any" : String(step);
       range.disabled = !node.handlers?.onChange && !node.handlers?.onCommit;
       range.style.accentColor = color(props<"Slider">(node).color);
-      control(el, ctx, () => {
+      control(el, ctx, value, () => {
         range.value = String(value);
       });
     },
@@ -483,17 +500,14 @@ export const components: Record<ComponentType, Entry> = {
     create(ctx) {
       const input = ctx.document.createElement("input");
       input.type = "text";
-      let composing = false;
-      input.addEventListener("compositionstart", () => {
-        composing = true;
-      });
+      input.addEventListener("compositionstart", () => held.add(input));
       input.addEventListener("compositionend", () => {
-        composing = false;
+        held.delete(input);
         sent(input, ctx, "onChange", input.value);
       });
-      input.addEventListener("input", () => composing || sent(input, ctx, "onChange", input.value));
+      input.addEventListener("input", () => held.has(input) || sent(input, ctx, "onChange", input.value));
       input.addEventListener("keydown", (event) => {
-        if (event.key === "Enter" && !event.isComposing && !composing) sent(input, ctx, "onSubmit", input.value);
+        if (event.key === "Enter" && !event.isComposing && !held.has(input)) sent(input, ctx, "onSubmit", input.value);
       });
       return input;
     },
@@ -502,7 +516,8 @@ export const components: Record<ComponentType, Entry> = {
       const input = el as HTMLInputElement;
       input.placeholder = placeholder ?? "";
       input.disabled = !node.handlers?.onChange && !node.handlers?.onSubmit;
-      control(el, ctx, () => {
+      // The browser puts the caret at the end of a new value and keeps it for the same one.
+      control(el, ctx, value, () => {
         input.value = value;
       });
     },

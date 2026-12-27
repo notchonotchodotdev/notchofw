@@ -656,7 +656,11 @@ private struct EditableText: NSViewRepresentable {
         view.isEnabled = context.environment.isEnabled
         // Never under a composition: replacing the text would cancel it.
         let composing = (view.currentEditor() as? NSTextView)?.hasMarkedText() ?? false
-        if view.stringValue != text, !composing { view.stringValue = text }
+        // The plugin's new value puts the caret at its end; its same value keeps it.
+        if view.stringValue != text, !composing {
+            view.stringValue = text
+            view.currentEditor()?.selectedRange = NSRange(location: (text as NSString).length, length: 0)
+        }
     }
 
     func makeCoordinator() -> Coordinator { Coordinator(input: input, controls: controls) }

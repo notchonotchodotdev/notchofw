@@ -12,7 +12,7 @@ use crate::render::RenderNode;
 pub const THROTTLE: f64 = 1.0 / 30.0;
 
 /// A controlled input's value type, and the `UiValue` it is sent as.
-pub trait ControlValue: Clone {
+pub trait ControlValue: Clone + PartialEq {
     fn ui_value(&self) -> UiValue;
 }
 
@@ -47,8 +47,9 @@ pub enum ControlAction {
 
 /// One `Toggle`, `Slider` or `TextField` under the controlled-input rules. While the user
 /// interacts the host owns the value: a drag or an IME composition holds it, and the plugin's
-/// value is drawn only from a tree newer than the one the control's last event came from. Events
-/// carry the revision of the tree they came from; a control without the handler sends nothing.
+/// value is drawn only from a tree newer than the one the control's last event came from, and not
+/// when it is the plugin's late answer to an earlier value than the last one sent. Events carry
+/// the revision of the tree they came from; a control without the handler sends nothing.
 #[derive(Debug, Clone)]
 pub struct ControlInput<V> {
     value: V,
@@ -56,6 +57,8 @@ pub struct ControlInput<V> {
     handlers: BTreeMap<String, HandlerId>,
     held: bool,
     last_event: Option<u64>,
+    /// The values sent and not yet drawn back, oldest first, none twice in a row.
+    unanswered: Vec<V>,
     /// The drag's `onChange` waiting for its flush; a flush scheduled by an earlier one is stale.
     pending: bool,
     drags: u64,
@@ -70,6 +73,7 @@ impl<V: ControlValue> ControlInput<V> {
             handlers,
             held: false,
             last_event: None,
+            unanswered: Vec::new(),
             pending: false,
             drags: 0,
             dragging: false,
@@ -84,8 +88,20 @@ impl<V: ControlValue> ControlInput<V> {
     /// The plugin drew the control with `value` in the tree at `revision`.
     pub fn drawn(&mut self, value: V, revision: u64, handlers: BTreeMap<String, HandlerId>) {
         (self.revision, self.handlers) = (revision, handlers);
-        if !self.held && self.last_event.is_none_or(|last| revision > last) {
-            self.value = value;
+        if self.held || self.last_event.is_some_and(|last| revision <= last) {
+            return;
+        }
+        // The first match: a value sent twice waits for the answer to its later sending.
+        // shortcut: a plugin whose frames fold an echo away leaves older values here until it
+        // draws the latest; upgrade to per-event acknowledgements if that misleads in practice.
+        match self.unanswered.iter().position(|sent| *sent == value) {
+            Some(at) if at + 1 < self.unanswered.len() => {
+                self.unanswered.drain(..=at);
+            }
+            _ => {
+                self.unanswered.clear();
+                self.value = value;
+            }
         }
     }
 
@@ -178,6 +194,9 @@ impl<V: ControlValue> ControlInput<V> {
     fn emit(&mut self, name: &str) -> Option<ControlAction> {
         let handler = self.handlers.get(name)?.clone();
         self.last_event = Some(self.revision);
+        if self.unanswered.last() != Some(&self.value) {
+            self.unanswered.push(self.value.clone());
+        }
         Some(ControlAction::Send(HostEvent::UiEvent(UiEvent {
             revision: self.revision,
             handler,

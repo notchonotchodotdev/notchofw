@@ -342,3 +342,136 @@ fn a_press_sends_its_handler_with_no_value_while_it_is_enabled() {
         [Some(ui(6, "1.3", UiValue::None)), None]
     );
 }
+
+#[test]
+fn a_late_echo_of_an_earlier_keystroke_keeps_the_text_typed_since() {
+    let mut out = Outlet::default();
+    let mut field = ControlInput::new(String::new(), 1, field_handlers());
+    for text in ["h", "he", "hel"] {
+        out.take(field.change(text.into()));
+    }
+    field.drawn("h".into(), 2, field_handlers());
+    assert_eq!(
+        field.value(),
+        "hel",
+        "the answer to h is older than he and hel"
+    );
+    field.drawn("he".into(), 3, field_handlers());
+    assert_eq!(field.value(), "hel");
+    field.drawn("hel".into(), 4, field_handlers());
+    assert_eq!(field.value(), "hel", "caught up");
+    field.drawn("x".into(), 5, field_handlers());
+    assert_eq!(field.value(), "x", "nothing unanswered: the plugin's value");
+}
+
+#[test]
+fn a_value_the_plugin_changed_is_taken() {
+    let mut out = Outlet::default();
+    let mut field = ControlInput::new(String::new(), 1, field_handlers());
+    out.take(field.change("h".into()));
+    out.take(field.change("hi".into()));
+    field.drawn("H".into(), 2, field_handlers());
+    assert_eq!(field.value(), "H", "uppercased: not an echo");
+    field.drawn("HI".into(), 3, field_handlers());
+    assert_eq!(field.value(), "HI");
+}
+
+#[test]
+fn submit_clearing_the_field_is_taken() {
+    let mut out = Outlet::default();
+    let mut field = ControlInput::new(String::new(), 1, field_handlers());
+    out.take(field.change("h".into()));
+    out.take(field.change("hi".into()));
+    out.take(field.submit());
+    field.drawn("h".into(), 2, field_handlers());
+    assert_eq!(
+        field.value(),
+        "hi",
+        "the submit's own value adds no older one"
+    );
+    field.drawn(String::new(), 3, field_handlers());
+    assert_eq!(field.value(), "", "cleared on submit");
+}
+
+#[test]
+fn the_same_value_typed_twice_waits_for_its_own_answer() {
+    let mut out = Outlet::default();
+    let mut field = ControlInput::new(String::new(), 1, field_handlers());
+    for text in ["a", "ab", "a"] {
+        out.take(field.change(text.into()));
+    }
+    field.drawn("a".into(), 2, field_handlers());
+    assert_eq!(field.value(), "a");
+    field.drawn("ab".into(), 3, field_handlers());
+    assert_eq!(
+        field.value(),
+        "a",
+        "the answer to ab is older than the second a"
+    );
+    field.drawn("a".into(), 4, field_handlers());
+    field.drawn("b".into(), 5, field_handlers());
+    assert_eq!(field.value(), "b", "all answered");
+}
+
+#[test]
+fn a_late_echo_after_a_composition_keeps_its_result() {
+    let mut out = Outlet::default();
+    let mut field = ControlInput::new(String::new(), 1, field_handlers());
+    out.take(field.change("a".into()));
+    field.compose("aに".into());
+    field.drawn("a".into(), 2, field_handlers());
+    assert_eq!(field.value(), "aに", "held while composing");
+    out.take(field.change("a日".into()));
+    field.drawn("a".into(), 3, field_handlers());
+    assert_eq!(
+        field.value(),
+        "a日",
+        "the answer to a is older than the result"
+    );
+}
+
+#[test]
+fn a_quick_second_flip_outlives_the_answer_to_the_first() {
+    let mut out = Outlet::default();
+    let mut toggle = ControlInput::new(false, 1, toggle_handlers());
+    out.take(toggle.change(true));
+    out.take(toggle.change(false));
+    toggle.drawn(true, 2, toggle_handlers());
+    assert!(!*toggle.value());
+    toggle.drawn(false, 3, toggle_handlers());
+    toggle.drawn(true, 4, toggle_handlers());
+    assert!(*toggle.value(), "answered: the plugin's flip is drawn");
+}
+
+#[test]
+fn a_slider_keeps_its_last_value_over_an_earlier_answer() {
+    let mut out = Outlet::default();
+    let mut slider = ControlInput::new(0.0, 1, slider_handlers());
+    out.take(slider.slide(0.3));
+    out.take(slider.slide(0.4));
+    slider.drawn(0.3, 2, slider_handlers());
+    assert_eq!(*slider.value(), 0.4, "the answer to 0.3 is older");
+    slider.drawn(0.4, 3, slider_handlers());
+    out.take(slider.slide(0.5));
+    slider.drawn(0.4, 4, slider_handlers());
+    assert_eq!(
+        *slider.value(),
+        0.4,
+        "0.4 was answered (its commit adds no second one): the plugin refused 0.5"
+    );
+}
+
+#[test]
+fn the_answer_to_the_latest_value_sent_is_drawn_over_a_change_never_sent() {
+    let mut out = Outlet::default();
+    let mut field = ControlInput::new(String::new(), 1, handlers(&[("onSubmit", "1.5")]));
+    out.take(field.change("x".into()));
+    out.take(field.submit());
+    out.take(field.change("xy".into()));
+    field.drawn("x".into(), 2, handlers(&[("onSubmit", "1.5")]));
+    assert_eq!(
+        field.value(),
+        "x",
+        "no onChange: the plugin's value stays the truth"
+    );
+}

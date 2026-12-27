@@ -56,9 +56,9 @@ public struct ControlEvents: Sendable {
 
 /// One `Toggle`, `Slider` or `TextField` under the controlled-input rules (spec §10.5). While the
 /// user interacts the host owns the value: a drag or an IME composition holds it, and the plugin's
-/// value is drawn only from a tree newer than the one the control's last event came from. Events
-/// carry the revision of the tree they came from (§10.3); a control without the handler sends
-/// nothing.
+/// value is drawn only from a tree newer than the one the control's last event came from, and not
+/// when it is the plugin's late answer to an earlier value than the last one sent. Events carry the
+/// revision of the tree they came from (§10.3); a control without the handler sends nothing.
 @MainActor @Observable
 public final class ControlInput<Value: UiValueConvertible> {
     /// `Slider.onChange` goes out at most this often, in seconds.
@@ -70,6 +70,8 @@ public final class ControlInput<Value: UiValueConvertible> {
     @ObservationIgnored private var handlers: [String: String]
     @ObservationIgnored private var held = false
     @ObservationIgnored private var lastEvent: UInt64?
+    /// The values sent and not yet drawn back, oldest first, none twice in a row.
+    @ObservationIgnored private var unanswered: [Value] = []
     /// The drag's `onChange` waiting for its flush; a flush scheduled by an earlier one is stale.
     @ObservationIgnored private var pending = false
     @ObservationIgnored private var drags = 0
@@ -83,6 +85,14 @@ public final class ControlInput<Value: UiValueConvertible> {
     public func drawn(_ value: Value, revision: UInt64, handlers: [String: String]) {
         (self.revision, self.handlers) = (revision, handlers)
         guard !held, lastEvent.map({ revision > $0 }) ?? true else { return }
+        // The first match: a value sent twice waits for the answer to its later sending.
+        // shortcut: a plugin whose frames fold an echo away leaves older values here until it draws
+        // the latest; upgrade to per-event acknowledgements if that misleads in practice.
+        if let at = unanswered.firstIndex(of: value), at + 1 < unanswered.count {
+            unanswered.removeFirst(at + 1)
+            return
+        }
+        unanswered.removeAll()
         self.value = value
     }
 
@@ -150,6 +160,7 @@ public final class ControlInput<Value: UiValueConvertible> {
         guard let handler = handlers[name] else { return }
         events.send(HostEvents.uiEvent(revision: revision, handler: handler, value: value))
         lastEvent = revision
+        if unanswered.last != self.value { unanswered.append(self.value) }
     }
 }
 
