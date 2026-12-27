@@ -28,6 +28,7 @@ mod linux {
     use gtk::{gdk, glib, graphene};
     use notcho_hostkit::arrange::SlotBoxes;
     use notcho_hostkit::geometry::Rect;
+    use notcho_hostkit::host_text::HostText;
     use notcho_hostkit::images::ImageStore;
     use notcho_hostkit::layout::{Cross, Placement};
     use notcho_hostkit::render::{RenderNode, right_to_left};
@@ -143,7 +144,9 @@ mod linux {
         window.set_child(Some(&view.fixed));
         window.present();
         let images = ImageStore::default();
+        let text = HostText::new(&[]);
         let formatter = Formatter {
+            text: HostText::new(&[]),
             decimal: ".".into(),
             group: ",".into(),
             twelve_hour: true,
@@ -161,6 +164,7 @@ mod linux {
             elapsed: 0.0,
             reduce_motion: false,
             right_to_left: rtl,
+            text: &text,
         };
         let area = Rect::new(0.0, 0.0, width, height);
         let placement = if slot == Slot::Expanded {
