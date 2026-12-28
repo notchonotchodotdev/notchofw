@@ -503,8 +503,8 @@ async fn the_developer_pulls_a_version_and_the_catalog_falls_back() {
             format!(
                 "{what} was pulled from the notcho marketplace: the catalog falls back to the \
                  version before it and its files aren't served. Its update feed isn't served \
-                 while it lists this version: sign one without it and upload it.\n\nWhy: broke \
-                 settings"
+                 while it lists this version: sign one for a published version with notcho \
+                 publish --feed <version>.\n\nWhy: broke settings"
             ),
         )]
     );
@@ -667,12 +667,58 @@ async fn the_revocation_list_is_kept_until_the_store_changes() {
 }
 
 #[tokio::test]
-async fn a_revocation_list_with_a_lifted_block_takes_the_signer() {
+async fn an_unblock_is_signed_once_when_its_block_is_lifted() {
     let d = desk(&["1.0.0"]).await;
     let block = d.block("1.0.0").await;
-    d.act(&d.rex, block.id, BlockAction::Lift).await.unwrap();
+    // A lift the signer can't sign isn't taken: the block stays served.
     d.world.signer.down.store(true, Ordering::SeqCst);
-    assert!(d.world.listings.revocations().await.is_err());
+    assert!(d.act(&d.rex, block.id, BlockAction::Lift).await.is_err());
+    assert_eq!(d.served().await, ["1.0.0"]);
+    d.world.signer.down.store(false, Ordering::SeqCst);
+    let lifted = d.act(&d.rex, block.id, BlockAction::Lift).await.unwrap();
+    // The developer sees the lift, not its unblock.
+    let json = serde_json::to_value(&lifted).unwrap();
+    assert_eq!(json["events"][0].as_object().unwrap().len(), 3);
+    // The list is built from the stored unblock, without the signer.
+    d.world.signer.down.store(true, Ordering::SeqCst);
+    let [unblock] = d.unblocks().await.try_into().unwrap();
+    assert!(unblock.names(&block.block));
+    assert_eq!(unblock.plugin, ID);
+    assert!(unblock.verify_by(&d.world.signer.public()));
+}
+
+#[tokio::test]
+async fn reviewers_are_reminded_once_of_each_overdue_block() {
+    let d = desk(&["1.0.0", "1.1.0", "1.2.0"]).await;
+    let confirmed = d.block("1.0.0").await;
+    d.block("1.1.0").await;
+    let lifted = d.block("1.2.0").await;
+    d.act(&d.sam, confirmed.id, BlockAction::Confirm)
+        .await
+        .unwrap();
+    d.act(&d.rex, lifted.id, BlockAction::Lift).await.unwrap();
+    d.world.clock.advance(86_400 - 1);
+    let from = d.mail_count();
+    d.unblocks().await;
+    assert!(d.mailed(from).is_empty(), "not overdue yet");
+    d.world.clock.advance(1);
+    // Building the revocation list, which hosts fetch, reminds them: no scheduler needed.
+    d.unblocks().await;
+    let what = format!("{ID} 1.1.0");
+    assert_eq!(
+        d.mailed(from),
+        [(
+            REVIEWERS.to_owned(),
+            format!("The block of {what} is overdue"),
+            format!(
+                "A reviewer blocked {what} a day ago, and no second reviewer has confirmed or \
+                 lifted it yet.\n\nWhy: malware"
+            ),
+        )]
+    );
+    // Once per block, from any instance.
+    d.unblocks().await;
+    assert_eq!(d.mailed(from).len(), 1);
 }
 
 #[tokio::test]

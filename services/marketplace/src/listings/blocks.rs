@@ -111,15 +111,35 @@ impl Listings {
             .collect())
     }
 
-    /// An unblock of every lifted block, oldest first, signed as the list is built.
-    pub(super) async fn unblocks(&self) -> Result<Vec<Unblock>> {
-        let mut unblocks = Vec::new();
-        for lifted in self.blocks_of(None).await? {
-            if lifted.has(BlockAction::Lift) {
-                unblocks.push(self.ports.signer.unblock(&lifted.block).await?);
+    /// The revocation list's blocks and unblocks, oldest first: every block not lifted, and the
+    /// unblock its lift stored of each lifted one. Reminds the reviewers, once, of each overdue
+    /// block: hosts fetch the list, which is built again once it changed or is an hour old, so the
+    /// reminder needs no scheduler.
+    pub(super) async fn block_entries(&self) -> Result<(Vec<Block>, Vec<Unblock>)> {
+        let (mut blocks, mut unblocks) = (Vec::new(), Vec::new());
+        for view in self.blocks_of(None).await? {
+            if view.overdue && self.ports.store.remind(view.id).await? {
+                let what = view.what();
+                let body = format!(
+                    "A reviewer blocked {what} a day ago, and no second reviewer has confirmed or \
+                     lifted it yet.\n\nWhy: {}",
+                    view.block.reason
+                );
+                let subject = format!("The block of {what} is overdue");
+                let reviewers = self.ports.reviewers.as_deref();
+                self.market.notify(reviewers, &subject, &body).await;
+            }
+            match view.events.iter().find(|e| e.action == BlockAction::Lift) {
+                None => blocks.push(view.block),
+                // A lift stored before its unblock was (migration 0018) has none to serve.
+                Some(lift) => unblocks.extend(lift.unblock.clone().map(|signature| Unblock {
+                    plugin: view.block.plugin.clone(),
+                    block: view.block.signature.clone(),
+                    signature,
+                })),
             }
         }
-        Ok(unblocks)
+        Ok((blocks, unblocks))
     }
 
     /// What waits for a reviewer, oldest first: the blocks not lifted that no second reviewer
@@ -172,6 +192,11 @@ impl Listings {
             actor: principal.account.id.clone(),
             reason: reason(why)?,
             at: self.ports.clock.now(),
+            // Signed once, as the block is lifted: the revocation list serves it as kept.
+            unblock: match action {
+                BlockAction::Lift => Some(self.ports.signer.unblock(&view.block).await?.signature),
+                _ => None,
+            },
         };
         // Read before the step, so a failure here doesn't hide one already taken.
         let owner = self.owner_email(id).await?;
@@ -260,7 +285,8 @@ impl Listings {
         let body = format!(
             "{what} was pulled from the notcho marketplace: the catalog falls back to the version \
              before it and its files aren't served. Its update feed isn't served while it lists \
-             this version: sign one without it and upload it.\n\nWhy: {why}"
+             this version: sign one for a published version with notcho publish --feed \
+             <version>.\n\nWhy: {why}"
         );
         let to = owner.and_then(|a| a.email);
         let subject = format!("{what} was pulled");

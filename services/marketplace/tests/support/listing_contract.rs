@@ -222,9 +222,12 @@ async fn generations(store: &dyn ListingStore) {
         actor: "r2".to_owned(),
         reason: "a mistake".to_owned(),
         at: 2,
+        unblock: Some("unsig".to_owned()),
     };
     assert!(store.block_event(&lift).await.unwrap());
     moved(true, "a lift").await;
+    assert!(store.remind(block).await.unwrap());
+    moved(false, "a reminder").await;
 }
 
 async fn listings(store: &dyn ListingStore) {
@@ -666,6 +669,7 @@ async fn publishing(store: &dyn ListingStore) {
         actor: "r2".to_owned(),
         reason: "checked".to_owned(),
         at,
+        unblock: None,
     };
     let confirmed = event(first.id, BlockAction::Confirm, 6);
     assert!(store.block_event(&confirmed).await.unwrap());
@@ -679,10 +683,18 @@ async fn publishing(store: &dyn ListingStore) {
     let other = event(second.id, BlockAction::Confirm, 4);
     assert!(store.block_event(&appealed).await.unwrap());
     assert!(store.block_event(&other).await.unwrap());
+    // A lift keeps its signed unblock.
+    let mut lifted = event(second.id, BlockAction::Lift, 9);
+    lifted.unblock = Some("unsig".to_owned());
+    assert!(store.block_event(&lifted).await.unwrap());
     assert_eq!(
         store.block_events().await.unwrap(),
-        [confirmed, appealed, other]
+        [confirmed, appealed, other, lifted]
     );
+    // The reviewers are reminded of each block once.
+    assert!(store.remind(first.id).await.unwrap());
+    assert!(!store.remind(first.id).await.unwrap());
+    assert!(store.remind(second.id).await.unwrap());
 
     // One feed per listing, replaced.
     assert_eq!(store.feed(id).await.unwrap(), None);

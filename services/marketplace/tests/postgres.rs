@@ -145,8 +145,8 @@ async fn the_postgres_store_passes_the_contract() {
         "TRUNCATE review_log",
         "UPDATE version_blocks SET actor = 'someone'",
         "DELETE FROM version_blocks",
-        // A block's history refers to it, so the two are truncated together.
-        "TRUNCATE version_blocks, block_events",
+        // A block's history and reminder refer to it, so they are truncated together.
+        "TRUNCATE version_blocks, block_events, block_reminders",
         "UPDATE block_events SET actor = 'someone'",
         "DELETE FROM block_events",
         "TRUNCATE block_events",

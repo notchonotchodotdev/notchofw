@@ -349,7 +349,8 @@ impl Registry {
 
     /// Keeps `unblock` if one of `marketplaces` signed it and drops the block it names: from then
     /// on that block is never kept again, so a replayed older list can't bring it back. Whether
-    /// it is new: the same unblock again changes nothing.
+    /// it is new: the same unblock again changes nothing. Kept for good (NOT-542): a block doesn't
+    /// expire, so no time comes after which a replay can't bring it back.
     pub fn unblock(
         &mut self,
         unblock: Unblock,

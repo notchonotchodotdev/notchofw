@@ -828,7 +828,9 @@ async fn a_feed_listing_a_pulled_version_isn_t_served_nor_taken() {
     assert_eq!(
         world.listings.put_feed(&ada, ID, both.as_bytes()).await,
         Err(Error::InvalidFeed(
-            "it lists 1.1.0, which was pulled: sign a feed without it".to_owned()
+            "it lists 1.1.0, which was pulled: sign one for a published version, e.g. with \
+             notcho publish --feed <version>"
+                .to_owned()
         ))
     );
     let older = feed_by(&world, ID, 1).to_json();

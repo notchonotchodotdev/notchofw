@@ -104,6 +104,9 @@ pub struct BlockEvent {
     pub actor: String,
     pub reason: String,
     pub at: i64,
+    /// A lift's unblock signature (`notcho_core::catalog::Unblock`), signed once as it is taken.
+    #[serde(skip)]
+    pub unblock: Option<String>,
 }
 
 /// Listings, their versions and app builds.
@@ -174,6 +177,9 @@ pub trait ListingStore: Store {
     fn block_event<'a>(&'a self, event: &'a BlockEvent) -> BoxFuture<'a, StoreResult<bool>>;
     /// Every block's history, oldest first.
     fn block_events(&self) -> BoxFuture<'_, StoreResult<Vec<BlockEvent>>>;
+    /// Records that the reviewers were reminded of overdue block `block`; whether this call did,
+    /// so they are reminded once, by one instance.
+    fn remind(&self, block: i64) -> BoxFuture<'_, StoreResult<bool>>;
     /// A number that changes whenever what the catalog or the revocation list is built from
     /// changes: a listing, a version's state or file, a block or its history, a takedown, a
     /// license's revocation. Every instance reads the same one, so each can keep what it built.

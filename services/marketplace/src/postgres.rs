@@ -96,6 +96,11 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
         "order devices",
         include_str!("../migrations/0017_order_devices.sql"),
     ),
+    (
+        18,
+        "stored unblocks",
+        include_str!("../migrations/0018_stored_unblocks.sql"),
+    ),
 ];
 
 fn migrator() -> Migrator {
@@ -790,6 +795,7 @@ fn block_event(row: &PgRow) -> Result<BlockEvent, sqlx::Error> {
         actor: row.try_get("actor")?,
         reason: row.try_get("reason")?,
         at: row.try_get("at")?,
+        unblock: row.try_get("unblock")?,
     })
 }
 
@@ -1171,14 +1177,15 @@ impl ListingStore for PgStore {
         Box::pin(
             self.changed(
                 sqlx::query(
-                    "INSERT INTO block_events (block_id, action, actor, reason, at) \
-                     VALUES ($1, $2, $3, $4, $5) ON CONFLICT (block_id, action) DO NOTHING",
+                    "INSERT INTO block_events (block_id, action, actor, reason, at, unblock) \
+                     VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT (block_id, action) DO NOTHING",
                 )
                 .bind(e.block)
                 .bind(e.action.as_str())
                 .bind(&e.actor)
                 .bind(&e.reason)
-                .bind(e.at),
+                .bind(e.at)
+                .bind(&e.unblock),
             ),
         )
     }
@@ -1188,6 +1195,17 @@ impl ListingStore for PgStore {
             sqlx::query("SELECT * FROM block_events ORDER BY id"),
             block_event,
         ))
+    }
+
+    fn remind(&self, block: i64) -> BoxFuture<'_, StoreResult<bool>> {
+        Box::pin(
+            self.changed(
+                sqlx::query(
+                    "INSERT INTO block_reminders (block_id) VALUES ($1) ON CONFLICT DO NOTHING",
+                )
+                .bind(block),
+            ),
+        )
     }
 
     fn generation(&self) -> BoxFuture<'_, StoreResult<i64>> {

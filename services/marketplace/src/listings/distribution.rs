@@ -157,10 +157,11 @@ impl Listings {
     /// the feature that makes them, license revocations from the payments
     /// (`Payments::revocations`, which keeps the list it built).
     pub async fn revocations(&self) -> Result<RevocationList> {
+        let (blocks, unblocks) = self.block_entries().await?;
         Ok(RevocationList {
             v: 1,
-            blocks: self.served_blocks().await?,
-            unblocks: self.unblocks().await?,
+            blocks,
+            unblocks,
             ..RevocationList::default()
         })
     }
@@ -229,7 +230,10 @@ impl Listings {
             return Err(Error::KeyNotLinked);
         }
         if let Some(pulled) = self.pulled_in(id, &feed.feed).await? {
-            let why = format!("it lists {pulled}, which was pulled: sign a feed without it");
+            let why = format!(
+                "it lists {pulled}, which was pulled: sign one for a published version, e.g. with \
+                 notcho publish --feed <version>"
+            );
             return Err(Error::InvalidFeed(why));
         }
         let text = String::from_utf8_lossy(bytes);

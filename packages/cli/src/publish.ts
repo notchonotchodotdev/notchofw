@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { basename, isAbsolute, join } from "node:path";
+import semver from "semver";
 import type { Command } from "./cli.ts";
 import { EXIT } from "./cli.ts";
 import { type Answer, call, nativeError, refusal, storedToken, waits } from "./market.ts";
@@ -98,7 +99,7 @@ export function publishCommand(ports: Ports): Command {
       [WAIT]:
         "wait until review is over and show the version's final state; once it is published, re-sign your update feed for the countersigned package and upload it",
       [FEED]:
-        "upload nothing: re-sign the update feed for this version's countersigned package and upload it (a feed expires after 30 days)",
+        "upload nothing: re-sign the update feed for this version's countersigned package, or for the published version given after it (e.g. --feed 1.2.0, to drop a pulled version), and upload it (a feed expires after 30 days)",
     },
     operands: { usage: "[<os>=<file>...]", summary: "app builds of this version to upload too, os being macos, windows or linux" },
     async run({ project, flags, operands }) {
@@ -117,11 +118,16 @@ export function publishCommand(ports: Ports): Command {
         return EXIT.usage;
       };
       const feedOnly = flags.has(FEED);
-      if (feedOnly && (operands.length > 0 || flags.has(LISTING) || flags.has(WAIT))) {
-        return usage("--feed only re-signs the feed: it takes no builds, --listing or --wait");
+      // `--feed <version>`: an exact version, so it is one path segment of the marketplace's URL.
+      const [feedVersion, ...more] = feedOnly ? operands : [];
+      const notVersion = feedVersion !== undefined && semver.valid(feedVersion) !== feedVersion;
+      if (feedOnly && (notVersion || more.length > 0 || flags.has(LISTING) || flags.has(WAIT))) {
+        return usage(
+          "--feed only re-signs the feed, of this version or the one given after it (e.g. 1.2.0): it takes no builds, --listing or --wait",
+        );
       }
       const builds: { os: string; path: string }[] = [];
-      for (const operand of operands) {
+      for (const operand of feedOnly ? [] : operands) {
         // Without `=`, `os` loses its last letter and isn't one.
         const at = operand.indexOf("=");
         const [os, file] = [operand.slice(0, at), operand.slice(at + 1)];
@@ -131,7 +137,8 @@ export function publishCommand(ports: Ports): Command {
       const native = nativeNotcho(ports);
       if ("error" in native) return fail(native.error);
       const manifest = parseObject(ports.readText(join(project, MANIFEST))) ?? {};
-      const { id, version } = manifest;
+      const { id } = manifest;
+      const version = feedVersion ?? manifest.version;
       if (typeof id !== "string" || typeof version !== "string") return fail(`${MANIFEST} needs an id and a version: run notcho validate`);
       const path = `/v1/listings/${id}`;
       const label = `${id} ${version}`;
@@ -142,6 +149,11 @@ export function publishCommand(ports: Ports): Command {
         if ("error" in stored) return fail(stored.error);
         const found = stateOf(await call(ports, "GET", `${path}/versions/${version}`, undefined, stored.token));
         if ("error" in found) return fail(found.error);
+        if (found.state === "pulled") {
+          return fail(
+            `${label} was pulled: hosts get no update feed while yours lists it; sign one for a published version with notcho publish --feed <version>`,
+          );
+        }
         if (found.state !== "published") {
           return fail(`${label} is ${found.state}, not published: there is no countersigned package to list`);
         }

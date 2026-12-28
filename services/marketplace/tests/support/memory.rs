@@ -30,6 +30,7 @@ struct Data {
     log: Vec<Move>,
     blocks: Vec<VersionBlock>,
     block_events: Vec<BlockEvent>,
+    reminded: Vec<i64>,
     feeds: Vec<(String, String)>,
     /// Each pending file's check claim, by listing, version and OS, until when.
     claims: HashMap<(String, String, Option<String>), i64>,
@@ -786,6 +787,15 @@ impl ListingStore for MemoryStore {
         ready(Ok(self.data.lock().unwrap().block_events.clone()))
     }
 
+    fn remind(&self, block: i64) -> BoxFuture<'_, StoreResult<bool>> {
+        let mut data = self.data.lock().unwrap();
+        let first = !data.reminded.contains(&block);
+        if first {
+            data.reminded.push(block);
+        }
+        ready(Ok(first))
+    }
+
     fn generation(&self) -> BoxFuture<'_, StoreResult<i64>> {
         // Moves whenever what it covers changes, as the database's triggers move it.
         use std::hash::{Hash, Hasher};
@@ -1064,6 +1074,9 @@ impl ListingStore for BrokenStore {
         broken()
     }
     fn block_events(&self) -> BoxFuture<'_, StoreResult<Vec<BlockEvent>>> {
+        broken()
+    }
+    fn remind(&self, _: i64) -> BoxFuture<'_, StoreResult<bool>> {
         broken()
     }
     fn generation(&self) -> BoxFuture<'_, StoreResult<i64>> {

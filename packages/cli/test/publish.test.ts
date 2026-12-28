@@ -112,7 +112,7 @@ describe("notcho publish", () => {
       "--wait":
         "wait until review is over and show the version's final state; once it is published, re-sign your update feed for the countersigned package and upload it",
       "--feed":
-        "upload nothing: re-sign the update feed for this version's countersigned package and upload it (a feed expires after 30 days)",
+        "upload nothing: re-sign the update feed for this version's countersigned package, or for the published version given after it (e.g. --feed 1.2.0, to drop a pulled version), and upload it (a feed expires after 30 days)",
     });
     expect(command.operands).toEqual({
       usage: "[<os>=<file>...]",
@@ -433,6 +433,27 @@ describe("notcho publish", () => {
       for (const fake of [waiting, unknown, offline]) expect(fake.downloads).toEqual([]);
     });
 
+    it("re-signs the feed for the published version given after it, e.g. to drop a pulled one", async () => {
+      const older = `https://cdn.example/p/${ID}/0.9.0/${HEX}.notchoplugin`;
+      const fake = published({ answers: [json(200, { state: "published", url: older, sha256: SHA }), NO_CONTENT] });
+      expect((await publish(fake, ["--feed"], ["0.9.0"])).code).toBe(EXIT.ok);
+      expect(fake.requests.map((call) => [call.method, call.url])).toEqual([
+        ["GET", `${API}/v1/listings/${ID}/versions/0.9.0`],
+        ["PUT", feedPath],
+      ]);
+      expect(fake.runs.at(-1)?.args).toEqual(["feed", FEED, `https://cdn.example/p/${ID}/0.9.0/`, join(DIR, `${HEX}.notchoplugin`)]);
+      expect(fake.out).toEqual([`uploaded the update feed of ${ID} 0.9.0, re-signed for the countersigned package`]);
+    });
+
+    it("says how to drop a pulled version from the feed", async () => {
+      const fake = published({ answers: [json(200, { state: "pulled" })] });
+      expect((await publish(fake, ["--feed"])).code).toBe(EXIT.failure);
+      expect(fake.err).toEqual([
+        `notcho publish: ${ID} 1.0.0 was pulled: hosts get no update feed while yours lists it; sign one for a published version with notcho publish --feed <version>`,
+      ]);
+      expect(fake.downloads).toEqual([]);
+    });
+
     it("fails like --wait's feed when re-signing fails", async () => {
       const fake = published({ answers: [PUBLISHED], status: 404 });
       expect((await publish(fake, ["--feed"])).code).toBe(EXIT.failure);
@@ -449,13 +470,16 @@ describe("notcho publish", () => {
     it("takes no builds, --listing or --wait", async () => {
       for (const [flags, operands] of [
         [["--feed"], ["macos=dist/Focus.dmg"]],
+        [["--feed"], ["1.0.0", "0.9.0"]],
+        [["--feed"], [".."]],
+        [["--feed"], ["v1.0.0"]],
         [["--feed", "--listing"], []],
         [["--feed", "--wait"], []],
       ] as [string[], string[]][]) {
         const fake = world();
         expect((await publish(fake, flags, operands)).code).toBe(EXIT.usage);
         expect(fake.err).toEqual([
-          "notcho publish: --feed only re-signs the feed: it takes no builds, --listing or --wait",
+          "notcho publish: --feed only re-signs the feed, of this version or the one given after it (e.g. 1.2.0): it takes no builds, --listing or --wait",
           "Run notcho publish --help for its usage.",
         ]);
         expect(fake.requests).toEqual([]);
