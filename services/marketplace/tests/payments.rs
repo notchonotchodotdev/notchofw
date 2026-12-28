@@ -22,7 +22,7 @@ use support::listing_contract::version as record;
 use support::payments::{
     ID, SECRET, Shop, device, event, event_net, one_time, signed, subscription,
 };
-use support::{BrokenStore, MemoryStore, START};
+use support::{BrokenStore, MemoryStore, REVIEWERS, START};
 
 const DAY: i64 = 86_400;
 const IP: &str = "192.0.2.1";
@@ -1740,6 +1740,13 @@ async fn a_revoked_subscriptions_renewal_is_flagged_not_booked() {
     );
     assert_eq!(cancels(&shop), [order.clone(), order.clone()]);
     assert_eq!(memory.event_kind("e2").as_deref(), Some("renewed_revoked"));
+    // The operator (the reviewers) is mailed of it, to refund it.
+    let notices = shop.world.mailer.notices.lock().unwrap().clone();
+    assert_eq!(notices.len(), 1, "{notices:?}");
+    let (to, subject, body) = &notices[0];
+    assert_eq!(to, REVIEWERS);
+    assert_eq!(subject, &format!("A revoked subscription renewed: {order}"));
+    assert!(body.contains(&order) && body.contains("e2"), "{body}");
     let kept = shop.store.license(&license).await.unwrap().unwrap();
     assert!(kept.revoked_at.is_some());
     // A cancel that fails leaves the event for the vendor's retry.
@@ -1750,6 +1757,91 @@ async fn a_revoked_subscriptions_renewal_is_flagged_not_booked() {
         Err(Error::Vendor("vendor down".to_owned()))
     );
     assert!(!shop.store.seen_event("e3").await.unwrap());
+    assert_eq!(shop.world.mailer.notices.lock().unwrap().len(), 1);
+}
+
+/// The nets the ledger booked as `kind`.
+async fn booked(shop: &Shop, kind: Entry) -> Vec<i64> {
+    let ledger = shop.store.ledger(ID).await.unwrap();
+    (ledger.into_iter())
+        .filter(|e| e.kind == kind)
+        .map(|e| e.net)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_chargeback_is_booked_once_per_dispute() {
+    let shop = Shop::new();
+    shop.priced(&one_time(499)).await;
+    let (_, order, _) = bought(&shop, None).await;
+    let back = |id: &str, net: i64| {
+        let body = event_net("chargeback", id, &order, None, net);
+        let payments = shop.payments.clone();
+        async move { payments.webhook(&signed(SECRET), &body).await.unwrap() }
+    };
+    back("c1", 424).await;
+    // Another event of the open dispute books nothing more.
+    back("c2", 424).await;
+    assert_eq!(booked(&shop, Entry::Chargeback).await, [-424]);
+    // Won, its money comes back once, however often it closes.
+    closed(&shop, "d1", &order, true, 424).await.unwrap();
+    closed(&shop, "d2", &order, true, 424).await.unwrap();
+    assert_eq!(booked(&shop, Entry::Adjustment).await, [424]);
+    // A new dispute after a won one books again, once.
+    back("c3", 300).await;
+    back("c4", 300).await;
+    assert_eq!(booked(&shop, Entry::Chargeback).await, [-424, -300]);
+    // Lost, it stays booked, and a later chargeback event books nothing more.
+    closed(&shop, "d3", &order, false, 0).await.unwrap();
+    back("c5", 300).await;
+    assert_eq!(booked(&shop, Entry::Chargeback).await, [-424, -300]);
+    assert_eq!(booked(&shop, Entry::Adjustment).await, [424]);
+    // A won close without a booked chargeback gives nothing back and makes no license.
+    let cy = shop.buyer("cy@example.com").await;
+    let other = shop.bought(&cy, None).await;
+    let other = shop.store.license(&other).await.unwrap().unwrap();
+    closed(&shop, "d4", other.order_id.as_deref().unwrap(), true, 50)
+        .await
+        .unwrap();
+    assert_eq!(booked(&shop, Entry::Adjustment).await, [424]);
+    let held = shop.store.licenses_of(&cy.account.id).await.unwrap();
+    assert_eq!(held.len(), 1);
+    // Refunds still book per event: partial ones add up.
+    hook(&shop, "refunded", "r1", other.order_id.as_deref().unwrap())
+        .await
+        .unwrap();
+    hook(&shop, "refunded", "r2", other.order_id.as_deref().unwrap())
+        .await
+        .unwrap();
+    assert_eq!(booked(&shop, Entry::Refund).await.len(), 2);
+}
+
+#[tokio::test]
+async fn a_won_disputes_new_license_gets_its_devices_on_the_retry() {
+    let memory = Arc::new(MemoryStore::default());
+    let shop = Shop::with_store(memory.clone());
+    shop.priced(&one_time(499)).await;
+    let (bob, order, license) = bought(&shop, None).await;
+    (shop.payments.activate(&bob, &activation(&license, 2)))
+        .await
+        .unwrap();
+    hook(&shop, "chargeback", "c1", &order).await.unwrap();
+    // The new license is made, but copying its devices fails: the event isn't recorded.
+    memory.fail_activations.store(true, Ordering::SeqCst);
+    assert!(closed(&shop, "d1", &order, true, 424).await.is_err());
+    assert!(!shop.store.seen_event("d1").await.unwrap());
+    memory.fail_activations.store(false, Ordering::SeqCst);
+    // The vendor's retry copies them onto that license, and books once.
+    closed(&shop, "d1", &order, true, 424).await.unwrap();
+    let held = shop.store.licenses_of(&bob.account.id).await.unwrap();
+    assert_eq!(held.len(), 2);
+    let devices = shop.store.devices(&held[1].id).await.unwrap();
+    let mut keys = devices.into_iter().map(|d| d.key).collect::<Vec<_>>();
+    keys.sort();
+    let mut both = vec![device(1), device(2)];
+    both.sort();
+    assert_eq!(keys, both);
+    assert_eq!(booked(&shop, Entry::Adjustment).await, [424]);
 }
 
 #[tokio::test]
@@ -1763,7 +1855,8 @@ async fn a_won_dispute_books_the_money_back_and_gives_a_new_license() {
     closed(&shop, "d1", &order, true, 424).await.unwrap();
     // The ledger stays append-only: the money back is an adjustment, not a sale or a refund.
     let ledger = shop.store.ledger(ID).await.unwrap();
-    let won = ledger.iter().find(|e| e.id == "dispute_closed:d1").unwrap();
+    let won = format!("dispute_closed:{order}:0");
+    let won = ledger.iter().find(|e| e.id == won).unwrap();
     assert_eq!((won.kind, won.net), (Entry::Adjustment, 424));
     let sales = &shop.payments.sales(&ada).await.unwrap().listings[0];
     assert_eq!((sales.sales, sales.refunds), (1, 1));

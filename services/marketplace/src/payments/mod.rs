@@ -551,6 +551,17 @@ impl Payments {
                     // Revoked, yet renewed: the cancel didn't take. Cancelled again, not booked,
                     // and kept under its own kind for the operator to refund.
                     self.cancel(order).await?;
+                    let subject = format!("A revoked subscription renewed: {order}");
+                    let body = format!(
+                        "The vendor renewed order {order}'s revoked subscription (event {}) and \
+                         it was cancelled again. Refund the renewal at the vendor.",
+                        event.id()
+                    );
+                    let reviewers = self.listings.reviewers();
+                    self.listings
+                        .market()
+                        .notify(reviewers, &subject, &body)
+                        .await;
                     (store.record_event(event.id(), "renewed_revoked", self.now())).await?;
                     return Ok(());
                 }
@@ -561,14 +572,18 @@ impl Payments {
             | VendorEvent::Chargeback { id, order, net } => {
                 let license = self.license_of(order).await?;
                 self.revoke(&license.id, event.kind()).await?;
-                let kind = if matches!(event, VendorEvent::Chargeback { .. }) {
+                let (kind, id) = if matches!(event, VendorEvent::Chargeback { .. }) {
                     store.dispute(order, true).await?;
-                    Entry::Chargeback
+                    // Once per dispute: another event of it, or one after it was lost, books none.
+                    let (charged, won) = self.disputes(&license.listing_id, order).await?;
+                    let id = format!("{}:{order}:{charged}", event.kind());
+                    (Entry::Chargeback, (charged == won).then_some(id))
                 } else {
-                    Entry::Refund
+                    (Entry::Refund, Some(format!("{}:{id}", event.kind())))
                 };
-                let id = format!("{}:{id}", event.kind());
-                (self.book(id, &license.listing_id, order, kind, -net)).await?;
+                if let Some(id) = id {
+                    (self.book(id, &license.listing_id, order, kind, -net)).await?;
+                }
                 // Last, so a failing cancel leaves the revocation and fails the event for the
                 // vendor's retry.
                 if license.kind == Kind::Subscription {
@@ -576,20 +591,21 @@ impl Payments {
                 }
             }
             VendorEvent::DisputeClosed {
-                id,
-                order,
-                won,
-                net,
+                order, won, net, ..
             } => {
                 if !store.dispute(order, false).await? {
                     return Err(Error::UnknownOrder);
                 }
                 if *won {
-                    let license = self.license_of(order).await?;
-                    let listing = license.listing_id.clone();
-                    self.reissue(license).await?;
-                    let id = format!("{}:{id}", event.kind());
-                    (self.book(id, &listing, order, Entry::Adjustment, *net)).await?;
+                    let listing = self.license_of(order).await?.listing_id;
+                    let (charged, returned) = self.disputes(&listing, order).await?;
+                    // Only a booked chargeback is won, once; booked last, so a retry reissues
+                    // again.
+                    if returned < charged {
+                        self.reissue(order).await?;
+                        let id = format!("{}:{order}:{returned}", event.kind());
+                        (self.book(id, &listing, order, Entry::Adjustment, *net)).await?;
+                    }
                 }
             }
             VendorEvent::Other { .. } => {}
@@ -632,31 +648,53 @@ impl Payments {
 
     /// `order`'s license, its live one first (a won dispute's); none before its payment.
     async fn license_for(&self, order: &str) -> Result<Option<Entitlement>> {
+        let held = self.order_licenses(order).await?;
+        Ok(held.into_iter().min_by_key(|l| l.revoked_at.is_some()))
+    }
+
+    /// `order`'s licenses, oldest first.
+    async fn order_licenses(&self, order: &str) -> Result<Vec<Entitlement>> {
         let order = self.ports.store.order(order).await?;
         let order = order.ok_or(Error::UnknownOrder)?;
         let held = self.ports.store.licenses_of(&order.account_id).await?;
         Ok((held.into_iter())
             .filter(|l| l.order_id.as_deref() == Some(order.id.as_str()))
-            .min_by_key(|l| l.revoked_at.is_some()))
+            .collect())
     }
 
-    /// A new license for `license`'s order, on its devices, unless the order has a live one: hosts
-    /// keep a revoked id for good. The store keeps one live license per order.
-    async fn reissue(&self, license: Entitlement) -> Result<()> {
+    /// How many chargebacks of `order` (of `listing`) were booked, and how many disputes won.
+    async fn disputes(&self, listing: &str, order: &str) -> Result<(usize, usize)> {
+        let ledger = self.ports.store.ledger(listing).await?;
+        let count = |kind| {
+            (ledger.iter())
+                .filter(|e| e.order_id == order && e.kind == kind)
+                .count()
+        };
+        Ok((count(Entry::Chargeback), count(Entry::Adjustment)))
+    }
+
+    /// Gives `order` a new license, unless it has a live one, and the devices of its latest
+    /// revoked one: hosts keep a revoked id for good, and the store keeps one live license per
+    /// order. Again, it finishes a copy that failed midway.
+    async fn reissue(&self, order: &str) -> Result<()> {
         let store = &self.ports.store;
         let now = self.now();
+        let held = self.order_licenses(order).await?;
+        let old = held.into_iter().max_by_key(|l| l.revoked_at);
+        let old = old.ok_or(Error::UnknownOrder)?;
         let fresh = Entitlement {
             id: self.id("lic_"),
             revoked_at: None,
             revoke_reason: None,
             revoke_signature: None,
             created_at: now,
-            ..license.clone()
+            ..old.clone()
         };
-        if store.insert_license(&fresh).await? {
-            for device in store.devices(&license.id).await? {
-                (store.activate(&fresh.id, &device.key, now, MAX_DEVICES)).await?;
-            }
+        // Refused if the order has a live license already (a retry's): the copy goes there.
+        store.insert_license(&fresh).await?;
+        let live = self.license_of(order).await?;
+        for device in store.devices(&old.id).await? {
+            (store.activate(&live.id, &device.key, now, MAX_DEVICES)).await?;
         }
         Ok(())
     }

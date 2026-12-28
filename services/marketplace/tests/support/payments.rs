@@ -240,6 +240,9 @@ impl PaymentStore for MemoryStore {
         at: i64,
         limit: i64,
     ) -> BoxFuture<'a, StoreResult<bool>> {
+        if self.fail_activations.load(Ordering::SeqCst) {
+            return ready(Err(StoreError::Backend("database down".to_owned())));
+        }
         // One lock over the count and the insert: concurrent activations can't both pass.
         let mut data = self.pay();
         let on = |(l, _): &&(String, Device)| l == license;

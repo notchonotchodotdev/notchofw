@@ -53,6 +53,8 @@ pub struct MemoryStore {
     pub fail_changes: std::sync::atomic::AtomicBool,
     /// The database fails on each ledger read.
     pub fail_ledger: std::sync::atomic::AtomicBool,
+    /// The database fails on each activation.
+    pub fail_activations: std::sync::atomic::AtomicBool,
     /// What the `PaymentStore` half keeps (`payments.rs`).
     pub payments: Mutex<super::payments::PaymentData>,
 }

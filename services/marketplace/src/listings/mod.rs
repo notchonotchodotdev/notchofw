@@ -443,8 +443,8 @@ pub struct ListingPorts {
     pub signing: Arc<dyn CodeSigning>,
     /// The files the checks reject on sight, by `sha256:<hex>` ([`known_bad`]).
     pub known_bad: Vec<String>,
-    /// Where reviewers are mailed of the blocks and appeals waiting for them
-    /// (`MARKET_REVIEWERS`); none mails no one.
+    /// Where reviewers are mailed of the blocks and appeals waiting for them, and the operator of
+    /// a revoked subscription's renewal (`MARKET_REVIEWERS`); none mails no one.
     pub reviewers: Option<String>,
     pub clock: Arc<dyn Clock>,
     pub signer: Arc<dyn Signer>,
@@ -473,6 +473,11 @@ impl Listings {
     #[must_use]
     pub fn market(&self) -> &Arc<Marketplace> {
         &self.market
+    }
+
+    /// Where the reviewers (the operator) are mailed (`MARKET_REVIEWERS`).
+    pub(crate) fn reviewers(&self) -> Option<&str> {
+        self.ports.reviewers.as_deref()
     }
 
     async fn find(&self, id: &str) -> Result<Listing> {
