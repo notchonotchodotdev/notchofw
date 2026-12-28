@@ -29,6 +29,7 @@ pub use image::{
 };
 pub use memory::{MemoryHttpClient, MemoryResolver};
 pub use policy::Scope;
+pub use policy::allows;
 
 /// The most body bytes a plugin's fetch may read, counted while it streams and after
 /// decompression.

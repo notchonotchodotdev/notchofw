@@ -15,7 +15,7 @@ use serde_json::Value;
 
 use crate::accounts::{self, Marketplace, Principal};
 use crate::community::CommunityStore;
-use crate::ports::{Blobs, Clock, PortError, Scanner, Signer};
+use crate::ports::{Blobs, Clock, CodeSigning, PortError, Scanner, Signer};
 use crate::store::StoreError;
 
 mod checks;
@@ -23,14 +23,16 @@ mod distribution;
 mod publish;
 mod read;
 mod review;
+mod source;
 pub mod store;
 mod upload;
 mod write;
 
-pub use checks::{CHECKS_ACTOR, RULES, scan_code};
+pub use checks::{CHECKS_ACTOR, CLAIM_SECONDS, RULES, known_bad, scan_code};
 pub use distribution::{BlockInput, CATALOG_DAYS};
 pub use publish::SIGNER_ACTOR;
 pub use review::{Decision, QueueItem, ReviewView};
+pub use source::{code_diff, pretty_code};
 pub use store::{ListingQuery, ListingStore, Move, Published, VersionBlock};
 
 /// The largest plugin package (spec §12.1).
@@ -224,7 +226,8 @@ pub struct Review {
     pub reason: Option<String>,
     /// The automated checks' report: `rules` (their version), `checks` (each `name`, `outcome`
     /// `pass`, `warn` or `fail`, and `detail`) and, for a package that reads, `diff` (its
-    /// permissions and hosts against the last approved version).
+    /// permissions and hosts against the last approved version) and `code_diff` (its `index.js`
+    /// against that version's, pretty-printed).
     pub report: Option<Value>,
 }
 
@@ -412,6 +415,10 @@ pub struct ListingPorts {
     pub store: Arc<dyn CommunityStore>,
     pub blobs: Arc<dyn Blobs>,
     pub scanner: Arc<dyn Scanner>,
+    /// App builds' code signatures.
+    pub signing: Arc<dyn CodeSigning>,
+    /// The files the checks reject on sight, by `sha256:<hex>` ([`known_bad`]).
+    pub known_bad: Vec<String>,
     pub clock: Arc<dyn Clock>,
     pub signer: Arc<dyn Signer>,
 }

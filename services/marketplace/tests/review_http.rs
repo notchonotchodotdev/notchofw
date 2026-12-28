@@ -67,7 +67,7 @@ async fn a_reviewer_reads_a_version_and_decides_it() {
     assert_eq!(body["listing"], ID);
     assert_eq!(body["version"]["state"], "in_review");
     assert_eq!(body["version"]["review"]["reason"], Value::Null);
-    assert_eq!(body["version"]["review"]["report"]["rules"], 2);
+    assert_eq!(body["version"]["review"]["report"]["rules"], 3);
     assert_eq!(body["log"][0]["to"], "in_review");
     assert_eq!(body["log"][0]["actor"], "checks");
     let (status, body) = api
@@ -139,5 +139,5 @@ async fn a_build_is_decided_on_its_own_path() {
     let (status, body) = api.json(Method::POST, &path, &rex, &approve).await;
     assert_eq!(status, StatusCode::OK, "{body}");
     assert_eq!(body["builds"][0]["state"], "approved");
-    assert_eq!(body["builds"][0]["review"]["report"]["rules"], 2);
+    assert_eq!(body["builds"][0]["review"]["report"]["rules"], 3);
 }

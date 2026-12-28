@@ -3,7 +3,8 @@
 //! what waits for them, oldest first, reads a version's report, builds and log, and approves or
 //! rejects it, or one of its builds, with a reason the developer sees. Each decision is a row in
 //! the append-only review log. Approved versions wait to be countersigned and published (NOT-480).
-//! The developer sees each of their versions' states, reasons and reports.
+//! The developer sees each of their versions' states, reasons and reports, and is mailed each
+//! decision, a reviewer's or the checks' rejection (NOT-532).
 
 use serde::Deserialize;
 
@@ -93,7 +94,7 @@ impl Listings {
         os: Option<&str>,
         decision: &Decision,
     ) -> Result<VersionView> {
-        self.reviewable(principal, id).await?;
+        let listing = self.reviewable(principal, id).await?;
         let found = self
             .ports
             .store
@@ -132,10 +133,49 @@ impl Listings {
             reason: reason(decision)?,
             at: self.ports.clock.now(),
         };
+        // Read before the change, so a failure here doesn't hide one already made.
+        let owner = self.ports.store.account(&listing.account_id).await?;
         if !self.ports.store.transition(&change, None).await? {
             return Err(accounts::Error::Conflict.into());
         }
+        self.notify(owner.and_then(|a| a.email).as_deref(), &change)
+            .await;
         self.version_of(id, version, true).await
+    }
+
+    /// The email of listing `id`'s owner, if their account has one.
+    pub(super) async fn owner_email(&self, id: &str) -> Result<Option<String>> {
+        let listing = self.find(id).await?;
+        let owner = self.ports.store.account(&listing.account_id).await?;
+        Ok(owner.and_then(|a| a.email))
+    }
+
+    /// Mails the listing's owner, at `to`, the decision `change` made.
+    pub(super) async fn notify(&self, to: Option<&str>, change: &Move) {
+        let (id, version) = (&change.listing_id, &change.version);
+        let what = match &change.os {
+            None => format!("{id} {version}"),
+            Some(os) => format!("the {os} build of {id} {version}"),
+        };
+        let approved = change.to == State::Approved;
+        let who = if change.actor == CHECKS_ACTOR {
+            "The automated checks"
+        } else {
+            "A reviewer"
+        };
+        let decided = if approved { "approved" } else { "rejected" };
+        let then = if approved {
+            "; it will be published shortly."
+        } else {
+            "."
+        };
+        let mut body = format!("{who} {decided} {what} on the notcho marketplace{then}");
+        if let Some(reason) = &change.reason {
+            let label = if approved { "Their note" } else { "Why" };
+            body.push_str(&format!("\n\n{label}: {reason}"));
+        }
+        let subject = format!("{what} was {decided}");
+        self.market.notify(to, &subject, &body).await;
     }
 
     /// Every version of listing `id` the request's account uploaded, newest first, with its

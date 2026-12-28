@@ -94,7 +94,9 @@ pub(super) fn route(scope: &Scope, url: &Url) -> Result<Route, HostError> {
 
 /// Whether `host` (lowercase and in punycode, as [`Url`] gives it) is one of `hosts`, where
 /// `*.name` matches any subdomain of `name` but not `name` itself. One trailing dot is ignored.
-fn allows(hosts: &[String], host: &str) -> bool {
+/// The marketplace's static scan reads hosts the same way (NOT-532).
+#[must_use]
+pub fn allows(hosts: &[String], host: &str) -> bool {
     let host = host.strip_suffix('.').unwrap_or(host);
     hosts.iter().any(|entry| match entry.strip_prefix("*.") {
         Some(parent) => host

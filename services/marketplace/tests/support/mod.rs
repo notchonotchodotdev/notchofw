@@ -22,8 +22,8 @@ use notcho_marketplace::adapters::{KeySigner, MemoryLimiter};
 use notcho_marketplace::community::{Community, CommunityPorts, CommunityStore};
 use notcho_marketplace::listings::{ListingPorts, ListingStore, Listings};
 use notcho_marketplace::ports::{
-    Blobs, BoxFuture, Clock, Dns, GitHub, GitHubUser, Limiter, Mailer, PortError, Random, Scanner,
-    Signer, Verdict,
+    Blobs, BoxFuture, Clock, CodeSigning, Dns, GitHub, GitHubUser, Limiter, Mailer, PortError,
+    Random, Scanner, Signer, Signing, Verdict,
 };
 use notcho_marketplace::store::{Account, Store};
 
@@ -253,10 +253,13 @@ impl Blobs for MemoryBlobs {
 pub struct FakeScanner {
     pub down: std::sync::atomic::AtomicBool,
     pub infected: Mutex<Vec<String>>,
+    /// How many files it scanned.
+    pub scans: std::sync::atomic::AtomicUsize,
 }
 
 impl Scanner for FakeScanner {
     fn scan<'a>(&'a self, bytes: &'a [u8]) -> BoxFuture<'a, Result<Verdict, PortError>> {
+        self.scans.fetch_add(1, Ordering::SeqCst);
         let result = if self.down.load(Ordering::SeqCst) {
             Err(PortError("scanner down".to_owned()))
         } else if bytes.windows(5).any(|w| w == b"EICAR")
@@ -271,6 +274,34 @@ impl Scanner for FakeScanner {
             Ok(Verdict::Clean)
         };
         Box::pin(std::future::ready(result))
+    }
+}
+
+/// Answers each signature check with `answer` (signed, unless a test sets another), counting them.
+pub struct FakeSigning {
+    answer: Mutex<Result<Signing, PortError>>,
+    pub calls: std::sync::atomic::AtomicUsize,
+}
+
+impl Default for FakeSigning {
+    fn default() -> Self {
+        Self {
+            answer: Mutex::new(Ok(Signing::Signed("signed".to_owned()))),
+            calls: std::sync::atomic::AtomicUsize::default(),
+        }
+    }
+}
+
+impl FakeSigning {
+    pub fn answer(&self, answer: Result<Signing, PortError>) {
+        *self.answer.lock().unwrap() = answer;
+    }
+}
+
+impl CodeSigning for FakeSigning {
+    fn check<'a>(&'a self, _: &'a str, _: &'a [u8]) -> BoxFuture<'a, Result<Signing, PortError>> {
+        self.calls.fetch_add(1, Ordering::SeqCst);
+        Box::pin(std::future::ready(self.answer.lock().unwrap().clone()))
     }
 }
 
@@ -375,6 +406,7 @@ pub struct World {
     pub community: Arc<Community>,
     pub blobs: Arc<MemoryBlobs>,
     pub scanner: Arc<FakeScanner>,
+    pub signing: Arc<FakeSigning>,
     pub signer: Arc<FakeSigner>,
     pub store: Arc<dyn CommunityStore>,
     pub clock: Arc<FakeClock>,
@@ -390,12 +422,22 @@ impl World {
     }
 
     pub fn with_store(store: Arc<dyn CommunityStore>) -> Self {
+        Self::build(store, vec![])
+    }
+
+    /// A world whose checks reject the files with these hashes (`sha256:<hex>`).
+    pub fn with_known_bad(known_bad: Vec<String>) -> Self {
+        Self::build(Arc::new(MemoryStore::default()), known_bad)
+    }
+
+    fn build(store: Arc<dyn CommunityStore>, known_bad: Vec<String>) -> Self {
         let clock = Arc::new(FakeClock::default());
         let mailer = Arc::new(FakeMailer::default());
         let github = Arc::new(FakeGitHub::default());
         let dns = Arc::new(FakeDns::default());
         let blobs = Arc::new(MemoryBlobs::default());
         let scanner = Arc::new(FakeScanner::default());
+        let signing = Arc::new(FakeSigning::default());
         let signer = Arc::new(FakeSigner::default());
         let limiter = Arc::new(FakeLimiter {
             memory: MemoryLimiter::new(clock.clone()),
@@ -416,6 +458,8 @@ impl World {
             store: store.clone(),
             blobs: blobs.clone(),
             scanner: scanner.clone(),
+            signing: signing.clone(),
+            known_bad,
             clock: clock.clone(),
             signer: signer.clone(),
         };
@@ -431,6 +475,7 @@ impl World {
             market,
             blobs,
             scanner,
+            signing,
             signer,
             store,
             clock,

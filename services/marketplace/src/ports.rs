@@ -1,5 +1,5 @@
 //! The ports the account logic depends on (spec §3.2): the clock, randomness, mail, GitHub, DNS,
-//! rate limits, the malware scanner and the marketplace's signing key. Real adapters are in [`crate::adapters`]; the tests use fakes.
+//! rate limits, the malware scanner, app builds' code signatures and the marketplace's signing key. Real adapters are in [`crate::adapters`]; the tests use fakes.
 
 use std::future::Future;
 use std::pin::Pin;
@@ -102,6 +102,27 @@ pub enum Verdict {
 /// Scans a file for malware: ClamAV (ADR 0032, Decisions 11).
 pub trait Scanner: Send + Sync {
     fn scan<'a>(&'a self, bytes: &'a [u8]) -> BoxFuture<'a, Result<Verdict, PortError>>;
+}
+
+/// What can be told of an app build's code signature.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Signing {
+    /// Signed, as far as the check goes, and how.
+    Signed(String),
+    /// Unsigned, or the check can't tell: why, for the reviewer.
+    Unverified(String),
+}
+
+/// Checks an app build's code signature: macOS's (and its notarization) or Windows' Authenticode
+/// (NOT-532). [`crate::signing::SignatureShape`] only looks for one in pure Rust; a verifier
+/// that validates the chains can take its place.
+pub trait CodeSigning: Send + Sync {
+    /// The build for `os` (`macos` or `windows`), its file's `bytes`.
+    fn check<'a>(
+        &'a self,
+        os: &'a str,
+        bytes: &'a [u8],
+    ) -> BoxFuture<'a, Result<Signing, PortError>>;
 }
 
 /// A catalog listing with what the in-app store shows of it (`notcho_core::store::StoreListing`),

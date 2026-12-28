@@ -28,6 +28,27 @@ use support::{BrokenStore, MemoryStore, SITE, World};
 const ID: &str = "com.example.focus";
 const BUNDLED: &str = "Focus.app/Contents/Resources/Plugins/com.example.focus-1.0.0.notchoplugin";
 
+/// A macOS build of 1.0.0 bundling `package`, with the config and Info.plist that name it.
+fn app_zip(package: &[u8]) -> Vec<u8> {
+    let config = serde_json::json!({
+        "plugin": "Plugins/com.example.focus-1.0.0.notchoplugin",
+        "app": { "bundleId": ID, "version": "1.0.0" },
+    })
+    .to_string();
+    let plist = format!(
+        "<plist><dict><key>CFBundleIdentifier</key><string>{ID}</string>\
+         <key>CFBundleShortVersionString</key><string>1.0.0</string></dict></plist>"
+    );
+    zip_bytes(&[
+        (BUNDLED, package),
+        (
+            "Focus.app/Contents/Resources/notcho-app.json",
+            config.as_bytes(),
+        ),
+        ("Focus.app/Contents/Info.plist", plist.as_bytes()),
+    ])
+}
+
 fn input(kind: Kind) -> ListingInput {
     ListingInput {
         kind,
@@ -330,7 +351,7 @@ async fn a_build_bundling_the_countersigned_package_is_published() {
     approved(&world, &ada, &rex, &signed(ID, "1.0.0", &key(1))).await;
     world.listings.run_publish().await.unwrap();
     let package = published_package(&world).await;
-    let build = zip_bytes(&[(BUNDLED, &package)]);
+    let build = app_zip(&package);
     approved_build(&world, &ada, &rex, "Focus.zip", &build).await;
     let at = world.clock.now();
     assert_eq!(world.listings.run_publish().await.unwrap(), 1);
@@ -362,14 +383,7 @@ async fn a_build_bundling_the_uploaded_package_is_rejected_once_countersigned() 
     let uploaded = signed(ID, "1.0.0", &key(1));
     approved(&world, &ada, &rex, &uploaded).await;
     // Built before the version was published, so with the package as uploaded.
-    approved_build(
-        &world,
-        &ada,
-        &rex,
-        "Focus.zip",
-        &zip_bytes(&[(BUNDLED, &uploaded)]),
-    )
-    .await;
+    approved_build(&world, &ada, &rex, "Focus.zip", &app_zip(&uploaded)).await;
     // The version is published first, then its build is checked against the countersigned package.
     assert_eq!(world.listings.run_publish().await.unwrap(), 2);
     let view = mine(&world, &ada, "1.0.0").await;

@@ -76,6 +76,11 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
         include_str!("../migrations/0012_rate_limits.sql"),
     ),
     (13, "ledger", include_str!("../migrations/0013_ledger.sql")),
+    (
+        14,
+        "check claims",
+        include_str!("../migrations/0014_check_claims.sql"),
+    ),
 ];
 
 fn migrator() -> Migrator {
@@ -1147,5 +1152,35 @@ impl ListingStore for PgStore {
             sqlx::query("SELECT feed FROM listing_feeds WHERE listing_id = $1").bind(listing),
             feed_text,
         ))
+    }
+
+    fn claim_check<'a>(
+        &'a self,
+        listing: &'a str,
+        version: &'a str,
+        os: Option<&'a str>,
+        now: i64,
+        until: i64,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        // One conditional update: of two instances, the first to claim it wins.
+        let sql = if os.is_some() {
+            "UPDATE app_builds SET check_claim = $5 \
+             WHERE listing_id = $1 AND version = $2 AND os = $3 AND state = 'pending' \
+             AND check_claim <= $4"
+        } else {
+            "UPDATE listing_versions SET check_claim = $5 \
+             WHERE listing_id = $1 AND version = $2 AND $3::TEXT IS NULL AND state = 'pending' \
+             AND check_claim <= $4"
+        };
+        Box::pin(
+            self.changed(
+                sqlx::query(sql)
+                    .bind(listing)
+                    .bind(version)
+                    .bind(os)
+                    .bind(now)
+                    .bind(until),
+            ),
+        )
     }
 }

@@ -6,20 +6,33 @@
 //!
 //! A package: its size; that it still reads under spec §12.1 and §12.2 and its signature verifies
 //! (the upload checked the rest: id, version, linked key); its permissions and network hosts
-//! against the last approved version below it (anything new warns); a static scan of `index.js`
-//! ([`scan_code`], which only warns, the sandbox being the boundary); and a malware scan. An app
-//! build: its size, that it bundles its version's package (when it is a zip; by hash, the package
-//! uploaded or, once the version is published, the countersigned one), and a malware scan.
+//! against the last approved version below it (anything new warns), with its `index.js` as a
+//! pretty-printed diff against that version's for the reviewer; a static scan of `index.js`
+//! ([`scan_code`], which only warns, the sandbox being the boundary); a malware scan; and the
+//! known-bad list, by the file's hash and its `index.js`'s. An app build: its size, that it bundles
+//! its version's package (when it is a zip; by hash, the package uploaded or, once the version is
+//! published, the countersigned one), a malware scan, that its bundle id and version are its
+//! manifest's app section's (NOT-532), its code signature through the [`CodeSigning`] port, and
+//! the known-bad list.
+//!
+//! Each instance of the service runs the checks; a file is claimed in the store before it is
+//! scanned, for [`CLAIM_SECONDS`], so only one instance scans it (NOT-532).
 
 use notcho_core::package::{PackageArchive, ZipArchive, read_package_and_signature};
 use notcho_core::signature;
 use notcho_protocol::manifest::Manifest;
 
 use super::*;
-use crate::ports::Verdict;
+use crate::ports::{Signing, Verdict};
 
 /// The version of the rules below: raise it when one changes, so a report says which it ran.
-pub const RULES: u32 = 2;
+pub const RULES: u32 = 3;
+/// How long an instance's claim on a file it checks lasts; past it, another may check it.
+pub const CLAIM_SECONDS: i64 = 15 * 60;
+/// The single-app config `notcho build --app` puts beside `Plugins/` (spec §15.8).
+const APP_CONFIG: &str = "notcho-app.json";
+/// The most of a config or Info.plist that is read.
+const MAX_APP_FILE: u64 = 1024 * 1024;
 /// Who the automated checks are in the review log.
 pub const CHECKS_ACTOR: &str = "checks";
 /// More escaped characters (`\x..`, `\u....`) than this reads as obfuscation.
@@ -73,6 +86,9 @@ struct Report {
     checks: Vec<Check>,
     #[serde(skip_serializing_if = "Option::is_none")]
     diff: Option<Diff>,
+    /// `index.js` against the last approved version's ([`code_diff`]).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code_diff: Option<String>,
 }
 
 impl Listings {
@@ -91,10 +107,28 @@ impl Listings {
         failure.map_or(Ok(moved), Err)
     }
 
+    /// Claims the version (or its build for `os`) for this instance's checks; whether it did.
+    async fn claim(&self, listing: &str, version: &str, os: Option<&str>) -> Result<bool> {
+        let now = self.ports.clock.now();
+        Ok(self
+            .ports
+            .store
+            .claim_check(listing, version, os, now, now + CLAIM_SECONDS)
+            .await?)
+    }
+
     async fn check_version(&self, version: &ListingVersion) -> Result<bool> {
         let bytes = self.quarantined(&version.blob).await?;
+        if !self
+            .claim(&version.listing_id, &version.version, None)
+            .await?
+        {
+            return Ok(false);
+        }
         let mut checks = vec![size(bytes.len(), MAX_PACKAGE)];
         let mut diff = None;
+        let mut code_changes = None;
+        let mut hashes = vec![("the file", signature::hash(&bytes))];
         match read(&bytes) {
             Ok((manifest, code)) => {
                 checks.push(result(
@@ -105,9 +139,16 @@ impl Listings {
                 if manifest.license().is_some() {
                     checks.push(license(&manifest));
                 }
-                let (check, found) = self.permissions(version, &manifest).await?;
+                let previous = self.previous(version, &manifest).await?;
+                let earlier = match &previous {
+                    Some((_, v)) => self.code_of(v).await?,
+                    None => String::new(),
+                };
+                code_changes = Some(code_diff(&earlier, &code));
+                let (check, found) = permissions(&manifest, previous);
                 checks.push(check);
                 diff = Some(found);
+                hashes.push(("index.js", signature::hash(code.as_bytes())));
                 let findings = scan_code(&code, manifest.network_hosts());
                 checks.push(if findings.is_empty() {
                     result("scan", Outcome::Pass, "no risky patterns")
@@ -118,10 +159,12 @@ impl Listings {
             Err(why) => checks.push(result("package", Outcome::Fail, why)),
         }
         checks.push(self.malware(&bytes).await);
+        checks.push(self.known_bad(&hashes));
         let report = Report {
             rules: RULES,
             checks,
             diff,
+            code_diff: code_changes,
         };
         self.conclude(&version.listing_id, &version.version, None, &report)
             .await
@@ -129,6 +172,10 @@ impl Listings {
 
     async fn check_build(&self, build: &AppBuild) -> Result<bool> {
         let bytes = self.quarantined(&build.blob).await?;
+        let os = Some(build.os.as_str());
+        if !self.claim(&build.listing_id, &build.version, os).await? {
+            return Ok(false);
+        }
         let version = self
             .ports
             .store
@@ -139,11 +186,15 @@ impl Listings {
             size(bytes.len(), MAX_BUILD),
             bundle(&bytes, &version),
             self.malware(&bytes).await,
+            app(&bytes, &version),
+            self.signature(&build.os, &bytes).await,
+            self.known_bad(&[("the file", signature::hash(&bytes))]),
         ];
         let report = Report {
             rules: RULES,
             checks,
             diff: None,
+            code_diff: None,
         };
         self.conclude(&build.listing_id, &build.version, Some(&build.os), &report)
             .await
@@ -155,52 +206,60 @@ impl Listings {
         Ok(found.ok_or_else(|| accounts::Error::Internal(format!("{blob} is missing")))?)
     }
 
-    /// `manifest`'s permissions and hosts against those of the latest version below it that a
-    /// reviewer approved; anything new warns.
-    async fn permissions(
+    /// The latest version below `manifest`'s that a reviewer approved, with its manifest.
+    async fn previous(
         &self,
         version: &ListingVersion,
         manifest: &Manifest,
-    ) -> Result<(Check, Diff)> {
+    ) -> Result<Option<(Manifest, ListingVersion)>> {
         let earlier = self.ports.store.versions(&version.listing_id).await?;
-        let previous = earlier
-            .iter()
+        Ok(earlier
+            .into_iter()
             .filter(|v| matches!(v.state, State::Approved | State::Published))
             .filter_map(|v| Some((Manifest::parse(&v.manifest).ok()?.0, v)))
             .filter(|(m, _)| m.version() < manifest.version())
-            .max_by(|(a, _), (b, _)| a.version().cmp(b.version()));
-        let names = |m: &Manifest| -> (Vec<String>, Vec<String>) {
-            let permissions = m.permissions().iter().map(|p| p.as_str().to_owned());
-            (permissions.collect(), m.network_hosts().to_vec())
-        };
-        let (old_permissions, old_hosts) = previous
-            .as_ref()
-            .map_or_else(Default::default, |(m, _)| names(m));
-        let (permissions, hosts) = names(manifest);
-        let diff = Diff {
-            previous: previous.map(|(_, v)| v.version.clone()),
-            added_permissions: minus(&permissions, &old_permissions),
-            removed_permissions: minus(&old_permissions, &permissions),
-            added_hosts: minus(&hosts, &old_hosts),
-            removed_hosts: minus(&old_hosts, &hosts),
-        };
-        let added: Vec<&str> = diff
-            .added_permissions
+            .max_by(|(a, _), (b, _)| a.version().cmp(b.version())))
+    }
+
+    /// The `index.js` of an approved version, from its file.
+    async fn code_of(&self, version: &ListingVersion) -> Result<String> {
+        let bytes = self.quarantined(&version.blob).await?;
+        let read = read_package_and_signature(&mut ZipArchive::new(&bytes));
+        Ok(read.map(|(package, _)| package.code).unwrap_or_default())
+    }
+
+    /// Whether any of `hashes` (what was hashed, and its hash) is on the known-bad list.
+    fn known_bad(&self, hashes: &[(&str, String)]) -> Check {
+        match hashes
             .iter()
-            .chain(&diff.added_hosts)
-            .map(String::as_str)
-            .collect();
-        let check = if added.is_empty() {
-            result("permissions", Outcome::Pass, "no new permissions or hosts")
-        } else {
-            let since = diff.previous.as_ref().map_or_else(
-                || "in the first version".to_owned(),
-                |p| format!("since {p}"),
+            .find(|(_, h)| self.ports.known_bad.contains(h))
+        {
+            Some((what, h)) => {
+                let detail = format!("{what} is on the known-bad list ({h})");
+                result("known-bad", Outcome::Fail, detail)
+            }
+            None => result("known-bad", Outcome::Pass, "not on the known-bad list"),
+        }
+    }
+
+    /// The build's code signature, through the port; Linux has none.
+    async fn signature(&self, os: &str, bytes: &[u8]) -> Check {
+        if os == "linux" {
+            return result(
+                "signature",
+                Outcome::Pass,
+                "Linux apps carry no code signature",
             );
-            let detail = format!("new {since}: {}", added.join(", "));
-            result("permissions", Outcome::Warn, detail)
-        };
-        Ok((check, diff))
+        }
+        match self.ports.signing.check(os, bytes).await {
+            Ok(Signing::Signed(detail)) => result("signature", Outcome::Pass, detail),
+            Ok(Signing::Unverified(detail)) => result("signature", Outcome::Warn, detail),
+            Err(PortError(why)) => result(
+                "signature",
+                Outcome::Warn,
+                format!("the signature check didn't run ({why}): check it by hand"),
+            ),
+        }
     }
 
     async fn malware(&self, bytes: &[u8]) -> Check {
@@ -232,11 +291,11 @@ impl Listings {
             .filter(|c| c.outcome == Outcome::Fail)
             .map(|c| format!("{}: {}", c.name, c.detail))
             .collect();
-        let (to, reason) = if failed.is_empty() {
-            (State::InReview, None)
+        let (to, reason, owner) = if failed.is_empty() {
+            (State::InReview, None, None)
         } else {
             let why = format!("automated checks failed: {}", failed.join("; "));
-            (State::Rejected, Some(why))
+            (State::Rejected, Some(why), self.owner_email(listing).await?)
         };
         let change = Move {
             listing_id: listing.to_owned(),
@@ -249,7 +308,11 @@ impl Listings {
             at: self.ports.clock.now(),
         };
         let report = serde_json::to_string(report).expect("a report serializes");
-        Ok(self.ports.store.transition(&change, Some(&report)).await?)
+        let moved = self.ports.store.transition(&change, Some(&report)).await?;
+        if moved && to == State::Rejected {
+            self.notify(owner.as_deref(), &change).await;
+        }
+        Ok(moved)
     }
 }
 
@@ -269,6 +332,62 @@ fn size(len: usize, most: usize) -> Check {
     } else {
         result("size", Outcome::Pass, format!("{len} bytes"))
     }
+}
+
+/// `manifest`'s permissions and hosts against those of `previous`, the latest version below it
+/// that a reviewer approved; anything new warns.
+fn permissions(manifest: &Manifest, previous: Option<(Manifest, ListingVersion)>) -> (Check, Diff) {
+    let names = |m: &Manifest| -> (Vec<String>, Vec<String>) {
+        let permissions = m.permissions().iter().map(|p| p.as_str().to_owned());
+        (permissions.collect(), m.network_hosts().to_vec())
+    };
+    let (old_permissions, old_hosts) = previous
+        .as_ref()
+        .map_or_else(Default::default, |(m, _)| names(m));
+    let (permissions, hosts) = names(manifest);
+    let diff = Diff {
+        previous: previous.map(|(_, v)| v.version),
+        added_permissions: minus(&permissions, &old_permissions),
+        removed_permissions: minus(&old_permissions, &permissions),
+        added_hosts: minus(&hosts, &old_hosts),
+        removed_hosts: minus(&old_hosts, &hosts),
+    };
+    let added: Vec<&str> = diff
+        .added_permissions
+        .iter()
+        .chain(&diff.added_hosts)
+        .map(String::as_str)
+        .collect();
+    let check = if added.is_empty() {
+        result("permissions", Outcome::Pass, "no new permissions or hosts")
+    } else {
+        let since = diff.previous.as_ref().map_or_else(
+            || "in the first version".to_owned(),
+            |p| format!("since {p}"),
+        );
+        let detail = format!("new {since}: {}", added.join(", "));
+        result("permissions", Outcome::Warn, detail)
+    };
+    (check, diff)
+}
+
+/// The known-bad list `MARKET_KNOWN_BAD` names: a SHA-256 in hex a line, with or without
+/// `sha256:`, and anything after it on the line a note; blank lines and `#` comments are skipped.
+/// As `sha256:<hex>`, lowercase; the error names the first line that isn't one.
+pub fn known_bad(text: &str) -> std::result::Result<Vec<String>, String> {
+    text.lines()
+        .enumerate()
+        .map(|(n, line)| (n + 1, line.split_whitespace().next().unwrap_or_default()))
+        .filter(|(_, word)| !word.is_empty() && !word.starts_with('#'))
+        .map(|(n, word)| {
+            let hex = word.strip_prefix("sha256:").unwrap_or(word);
+            if hex.len() == 64 && hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+                Ok(format!("sha256:{}", hex.to_ascii_lowercase()))
+            } else {
+                Err(format!("MARKET_KNOWN_BAD line {n}: not a SHA-256 in hex"))
+            }
+        })
+        .collect()
 }
 
 /// Whether a paid package requires a notcho that checks its license (ADR 0033 §4), as
@@ -346,6 +465,93 @@ fn bundle(bytes: &[u8], version: &ListingVersion) -> Check {
     }
 }
 
+/// Whether an app build is its version's app: the single-app config beside `Plugins/` names the
+/// package and the manifest app section's bundle id and version (its defaults applied,
+/// `Manifest::app`), and so does a macOS app's XML Info.plist (`CFBundleIdentifier`,
+/// `CFBundleShortVersionString`). A disk image, a binary Info.plist or a manifest that doesn't
+/// read is left to the reviewer.
+fn app(bytes: &[u8], version: &ListingVersion) -> Check {
+    let warn = |detail: String| result("app", Outcome::Warn, detail);
+    let Ok((manifest, _)) = Manifest::parse(&version.manifest) else {
+        return warn(
+            "the version's manifest doesn't read: check its bundle id and version by hand".into(),
+        );
+    };
+    let want = manifest.app();
+    let mut zip = ZipArchive::new(bytes);
+    let Ok(entries) = zip.entries() else {
+        let (id, v) = (&want.bundle_id, &want.version);
+        return warn(format!("not a zip: check by hand that it is {id} {v}"));
+    };
+    let Some((index, folder)) = entries.iter().enumerate().find_map(|(index, e)| {
+        let folder = e.name.strip_suffix(APP_CONFIG)?;
+        (folder.is_empty() || folder.ends_with('/')).then(|| (index, folder.to_owned()))
+    }) else {
+        return result("app", Outcome::Fail, format!("has no {APP_CONFIG}"));
+    };
+    let plugin = format!(
+        "Plugins/{}-{}.notchoplugin",
+        version.listing_id, version.version
+    );
+    let config = zip
+        .read(index, MAX_APP_FILE)
+        .ok()
+        .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+    let Some(config) = config else {
+        return result("app", Outcome::Fail, format!("{APP_CONFIG} doesn't read"));
+    };
+    let text = |value: &Value| value.as_str().unwrap_or("none").to_owned();
+    let mut wrong: Vec<String> = [
+        ("plugin", text(&config["plugin"]), plugin.as_str()),
+        (
+            "bundle id",
+            text(&config["app"]["bundleId"]),
+            &want.bundle_id,
+        ),
+        ("version", text(&config["app"]["version"]), &want.version),
+    ]
+    .into_iter()
+    .filter(|(_, is, should)| is != should)
+    .map(|(what, is, should)| format!("{APP_CONFIG}'s {what} is {is}, not {should}"))
+    .collect();
+    let mut binary = false;
+    if let Some(contents) = folder.strip_suffix("Resources/") {
+        let path = format!("{contents}Info.plist");
+        let found = entries.iter().position(|e| e.name == path);
+        match found.and_then(|i| zip.read(i, MAX_APP_FILE).ok()) {
+            None => wrong.push(format!("has no {path}")),
+            Some(plist) if plist.starts_with(b"bplist") => binary = true,
+            Some(plist) => {
+                let plist = String::from_utf8_lossy(&plist);
+                for (key, should) in [
+                    ("CFBundleIdentifier", &want.bundle_id),
+                    ("CFBundleShortVersionString", &want.version),
+                ] {
+                    let is = plist_string(&plist, key).unwrap_or("none");
+                    if is != should {
+                        wrong.push(format!("Info.plist's {key} is {is}, not {should}"));
+                    }
+                }
+            }
+        }
+    }
+    if !wrong.is_empty() {
+        result("app", Outcome::Fail, wrong.join("; "))
+    } else if binary {
+        warn("Info.plist is binary: check its bundle id and version by hand".into())
+    } else {
+        let detail = format!("bundle id {}, version {}", want.bundle_id, want.version);
+        result("app", Outcome::Pass, detail)
+    }
+}
+
+/// The `<string>` after `<key>{key}</key>` in an XML property list.
+fn plist_string<'a>(plist: &'a str, key: &str) -> Option<&'a str> {
+    let after = plist.split_once(&format!("<key>{key}</key>"))?.1;
+    let value = after.trim_start().strip_prefix("<string>")?;
+    Some(value.split_once("</string>")?.0)
+}
+
 /// What in `a` isn't in `b`, in `a`'s order.
 fn minus(a: &[String], b: &[String]) -> Vec<String> {
     a.iter().filter(|x| !b.contains(x)).cloned().collect()
@@ -371,7 +577,7 @@ pub fn scan_code(code: &str, hosts: &[String]) -> Vec<String> {
     }
     for host in addressed_hosts(code) {
         let finding = format!("contacts undeclared host {host}");
-        if !declared(hosts, &host) && !found.contains(&finding) {
+        if !notcho_core::network::allows(hosts, &host) && !found.contains(&finding) {
             found.push(finding);
         }
     }
@@ -424,16 +630,4 @@ fn addressed_hosts(code: &str) -> Vec<String> {
             (SCHEMES.contains(&scheme.as_str()) && !host.is_empty()).then(|| host.to_owned())
         })
         .collect()
-}
-
-/// Whether `host` is one of `hosts`, where `*.name` matches any subdomain of `name`, as the
-/// network policy does (`notcho_core::network`).
-fn declared(hosts: &[String], host: &str) -> bool {
-    hosts.iter().any(|entry| match entry.strip_prefix("*.") {
-        Some(parent) => host
-            .strip_suffix(parent)
-            .and_then(|sub| sub.strip_suffix('.'))
-            .is_some_and(|label| !label.is_empty()),
-        None => host == entry,
-    })
 }

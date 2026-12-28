@@ -54,10 +54,17 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let signer = Arc::new(
         KeySigner::load(var("MARKET_SIGNING_KEY")?, var("MARKET_LICENSE_KEY")?).map_err(|e| e.0)?,
     );
+    // The files the checks reject on sight: none unless MARKET_KNOWN_BAD names a list.
+    let known_bad = match std::env::var("MARKET_KNOWN_BAD") {
+        Ok(path) => notcho_marketplace::listings::known_bad(&std::fs::read_to_string(path)?)?,
+        Err(_) => vec![],
+    };
     let listings = ListingPorts {
         store: store.clone(),
         blobs: Arc::new(FsBlobs::new(var("MARKET_BLOBS")?)),
         scanner: Arc::new(scanner),
+        signing: Arc::new(notcho_marketplace::signing::SignatureShape),
+        known_bad,
         clock: clock.clone(),
         signer: signer.clone(),
     };

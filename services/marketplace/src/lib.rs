@@ -16,6 +16,7 @@ pub mod listings;
 pub mod payments;
 pub mod ports;
 pub mod postgres;
+pub mod signing;
 pub mod store;
 pub mod totp;
 pub mod web;

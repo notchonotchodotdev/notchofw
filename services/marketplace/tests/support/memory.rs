@@ -1,5 +1,6 @@
 //! The in-memory `Store` fake. It passes the same contract as the Postgres store (`contract.rs`).
 
+use std::collections::HashMap;
 use std::sync::Mutex;
 
 use notcho_marketplace::community::{
@@ -29,6 +30,8 @@ struct Data {
     log: Vec<Move>,
     blocks: Vec<VersionBlock>,
     feeds: Vec<(String, String)>,
+    /// Each pending file's check claim, by listing, version and OS, until when.
+    claims: HashMap<(String, String, Option<String>), i64>,
     ratings: Vec<Rating>,
     reports: Vec<Report>,
     moderation: Vec<Moderation>,
@@ -780,6 +783,37 @@ impl ListingStore for MemoryStore {
         let found = data.feeds.iter().find(|(id, _)| id == listing);
         ready(Ok(found.map(|(_, feed)| feed.clone())))
     }
+    fn claim_check<'a>(
+        &'a self,
+        listing: &'a str,
+        version: &'a str,
+        os: Option<&'a str>,
+        now: i64,
+        until: i64,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        let mut data = self.data.lock().unwrap();
+        let pending = match os {
+            None => data.versions.iter().any(|v| {
+                v.listing_id == listing && v.version == version && v.state == State::Pending
+            }),
+            Some(os) => data.builds.iter().any(|b| {
+                b.listing_id == listing
+                    && b.version == version
+                    && b.os == os
+                    && b.state == State::Pending
+            }),
+        };
+        let key = (
+            listing.to_owned(),
+            version.to_owned(),
+            os.map(str::to_owned),
+        );
+        let free = data.claims.get(&key).is_none_or(|&ends| ends <= now);
+        if pending && free {
+            data.claims.insert(key, until);
+        }
+        ready(Ok(pending && free))
+    }
 }
 
 /// A store whose database is down: every call fails.
@@ -986,6 +1020,16 @@ impl ListingStore for BrokenStore {
         broken()
     }
     fn feed<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Option<String>>> {
+        broken()
+    }
+    fn claim_check<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+        _: Option<&'a str>,
+        _: i64,
+        _: i64,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
         broken()
     }
 }

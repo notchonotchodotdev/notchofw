@@ -128,4 +128,15 @@ pub trait ListingStore: Store {
         at: i64,
     ) -> BoxFuture<'a, StoreResult<()>>;
     fn feed<'a>(&'a self, listing: &'a str) -> BoxFuture<'a, StoreResult<Option<String>>>;
+    /// Claims the pending version (or, with `os`, its build) for the automated checks until
+    /// `until`, unless another worker's claim lasts past `now`; whether it did, so of several
+    /// instances only one scans a file (NOT-532).
+    fn claim_check<'a>(
+        &'a self,
+        listing: &'a str,
+        version: &'a str,
+        os: Option<&'a str>,
+        now: i64,
+        until: i64,
+    ) -> BoxFuture<'a, StoreResult<bool>>;
 }

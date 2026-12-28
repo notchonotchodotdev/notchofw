@@ -429,6 +429,15 @@ impl Marketplace {
         }
     }
 
+    /// Mails `to` a notice, when there is an address. A notice is never what a request is for, so
+    /// one that can't be sent is logged rather than failing what already happened.
+    pub(crate) async fn notify(&self, to: Option<&str>, subject: &str, body: &str) {
+        let Some(to) = to else { return };
+        if let Err(PortError(why)) = self.ports.mailer.send_notice(to, subject, body).await {
+            eprintln!("the notice \"{subject}\" failed: {why}");
+        }
+    }
+
     /// The session's account as stored now, to change it.
     async fn current(&self, principal: &Principal) -> Result<Account> {
         let id = &Self::session_of(principal)?.id;

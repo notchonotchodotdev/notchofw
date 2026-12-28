@@ -91,17 +91,8 @@ impl Marketplace {
         {
             return Err(Error::InvalidCode);
         }
-        if let Some(email) = &account.email {
-            // The reset holds either way: failing it now would only hide that it happened.
-            if let Err(PortError(why)) = self
-                .ports
-                .mailer
-                .send_notice(email, RESET_SUBJECT, RESET_NOTICE)
-                .await
-            {
-                eprintln!("TOTP reset notice to account {} failed: {why}", account.id);
-            }
-        }
+        self.notify(account.email.as_deref(), RESET_SUBJECT, RESET_NOTICE)
+            .await;
         Ok(())
     }
 

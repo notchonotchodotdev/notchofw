@@ -113,6 +113,56 @@ pub async fn contract(store: &dyn ListingStore) {
     search(store).await;
     review(store).await;
     publishing(store).await;
+    claims(store).await;
+}
+
+/// Only one worker checks a pending file at a time: a claim lasts until it ends.
+async fn claims(store: &dyn ListingStore) {
+    let id = "com.example.claims";
+    store
+        .insert_listing(&listing(id, "l1", Kind::Both, "Claims"))
+        .await
+        .unwrap();
+    store
+        .insert_version(&version(id, "1.0.0", State::Pending, 1))
+        .await
+        .unwrap();
+    store
+        .insert_version(&version(id, "0.9.0", State::Approved, 1))
+        .await
+        .unwrap();
+    for os in ["macos", "windows"] {
+        store.insert_build(&build(id, "1.0.0", os)).await.unwrap();
+    }
+    let claim = async |v: &str, os: Option<&str>, now: i64| {
+        store.claim_check(id, v, os, now, now + 100).await.unwrap()
+    };
+    assert!(claim("1.0.0", None, 100).await);
+    // Another worker's claim lasts to 200.
+    assert!(!claim("1.0.0", None, 150).await);
+    assert!(!claim("1.0.0", None, 199).await);
+    assert!(claim("1.0.0", None, 200).await);
+    // Only what is pending, and is there, is claimed.
+    assert!(!claim("0.9.0", None, 100).await);
+    assert!(!claim("2.0.0", None, 100).await);
+    assert!(!claim("1.0.0", Some("linux"), 100).await);
+    // Each build has its own claim, apart from its version's.
+    assert!(claim("1.0.0", Some("macos"), 100).await);
+    assert!(!claim("1.0.0", Some("macos"), 150).await);
+    assert!(claim("1.0.0", Some("windows"), 150).await);
+    // A build that isn't pending any more isn't claimed.
+    let reviewed = Move {
+        listing_id: id.to_owned(),
+        version: "1.0.0".to_owned(),
+        os: Some("windows".to_owned()),
+        from: State::Pending,
+        to: State::InReview,
+        actor: "checks".to_owned(),
+        reason: None,
+        at: 1,
+    };
+    assert!(store.transition(&reviewed, None).await.unwrap());
+    assert!(!claim("1.0.0", Some("windows"), 1000).await);
 }
 
 async fn listings(store: &dyn ListingStore) {
