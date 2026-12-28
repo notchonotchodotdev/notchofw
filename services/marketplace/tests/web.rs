@@ -971,3 +971,26 @@ async fn a_broken_store_shows_an_error_page() {
     let page = web.get("/account", "__Host-session=nmk_x").await;
     assert_eq!(page.status, StatusCode::INTERNAL_SERVER_ERROR);
 }
+
+#[tokio::test]
+async fn a_signed_in_form_from_another_site_is_refused() {
+    let web = Web::new();
+    let (session, secret) = web.world.developer("ada@example.com").await;
+    let cookie = format!("{COOKIE}={session}");
+    let code = web.world.code(&secret);
+    for origin in [None, Some("https://evil.example"), Some("null")] {
+        let reply = web
+            .post_from(
+                origin,
+                "/account/tokens",
+                &cookie,
+                &[("label", "CI"), ("scopes", "publish:*"), ("code", &code)],
+            )
+            .await;
+        assert_eq!(reply.status, StatusCode::FORBIDDEN, "{origin:?}");
+        assert!(reply.has("This form came from another site."));
+    }
+    // Nothing was made: the account page lists no token.
+    let page = web.get("/account", &cookie).await;
+    assert!(!page.has("CI"));
+}
