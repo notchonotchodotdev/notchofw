@@ -174,7 +174,8 @@ ADR 0032 (the marketplace) and ADR 0033 (payments and licensing) add documents a
 | Prefix                       | Signed by                        | Over                                |
 | ---------------------------- | -------------------------------- | ----------------------------------- |
 | `notcho-catalog-v1\n`        | a marketplace key                | the `catalog` object                |
-| `notcho-block-v1\n`          | a marketplace key                | `{ plugin, versions, reason }`      |
+| `notcho-block-v1\n`          | a marketplace key                | `{ plugin, versions, reason, at }`  |
+| `notcho-unblock-v1\n`        | a marketplace key                | `{ plugin, block }`                 |
 | `notcho-license-v1\n`        | a marketplace's license key      | the `license` object                |
 | `notcho-license-revoke-v1\n` | a marketplace's license key      | `{ license, reason }`               |
 | `notcho-device-v1\n`         | the device key of the app asking | `{ device, licenses, nonce, time }` |
@@ -211,19 +212,23 @@ The marketplace keys are the countersigning keys a host ships (above). The licen
 
 ### The revocation list and version blocks
 
-The marketplace serves one revocation list, fetched daily with the catalog from a URL shipped beside its keys. The list itself isn't signed: each entry is, so a mirror can serve it and nobody can forge an entry. As built (NOT-533), every host fetches `https://market.notchonotcho.dev/v1/revocations` anonymously with its daily update checks (`NOTCHO_MARKET_URL` names another marketplace, for development); the catalog is left to the in-app store. Kept entries are never dropped, so the list needs no time of its own: an older copy changes nothing, and the catalog's `expires` is what bounds a freeze.
+The marketplace serves one revocation list, fetched daily with the catalog from a URL shipped beside its keys. The list itself isn't signed: each entry is, so a mirror can serve it and nobody can forge an entry. As built (NOT-533), every host fetches `https://market.notchonotcho.dev/v1/revocations` anonymously with its daily update checks (`NOTCHO_MARKET_URL` names another marketplace, for development); the catalog is left to the in-app store. Kept entries are never dropped but by an unblock, which is kept itself, so the list needs no time of its own: an older copy changes nothing, and the catalog's `expires` is what bounds a freeze.
 
 ```json
 {
   "v": 1,
   "revocations": [{ "revoked": "ed25519:…", "signature": "<base64url>" }],
-  "blocks": [{ "plugin": "com.example.focus", "versions": "1.3.0 || 1.3.1", "reason": "malware", "signature": "<base64url>" }],
+  "blocks": [
+    { "plugin": "com.example.focus", "versions": "1.3.0 || 1.3.1", "reason": "malware", "at": 1798329600, "signature": "<base64url>" }
+  ],
+  "unblocks": [{ "plugin": "com.example.focus", "block": "<the lifted block's signature>", "signature": "<base64url>" }],
   "licenses": [{ "license": "lic_6f1c…", "reason": "refunded", "signature": "<base64url>" }]
 }
 ```
 
 - `revocations` are this ADR's key revocations, kept and acted on as before.
-- **A block** withdraws the versions of one plugin that `versions` (an npm range) takes, without revoking the developer's key: ADR 0032 §9's third takedown level. It is kept only when a marketplace key signed it, in the registry beside the revoked keys. A blocked version is refused at install and as an update. An installed plugin whose version a newly kept block takes is disabled once, with a notice giving the reason, as a marketplace's key revocation disables its plugins; the user may enable it again. A version outside the range installs and runs as usual, so the developer's fixed release reaches users.
+- **A block** withdraws the versions of one plugin that `versions` (an npm range) takes, without revoking the developer's key: ADR 0032 §9's third takedown level. It is kept only when a marketplace key signed it, in the registry beside the revoked keys. A blocked version is refused at install and as an update. An installed plugin whose version a newly kept block takes is disabled once, with a notice giving the reason, as a marketplace's key revocation disables its plugins; the user may enable it again. A version outside the range installs and runs as usual, so the developer's fixed release reaches users. `at` is when the block was made, so a block made again after a lift is a new block.
+- **An unblock** (NOT-541) lifts one block, named by its signature. It is kept when a marketplace key signed it, and the host drops that block: its versions install again and stop being flagged, and a plugin the block disabled stays disabled until the user enables it. The kept unblock refuses that block from then on, so an older list replaying it changes nothing; a list's unblocks apply before its blocks.
 - **A license revocation** names a license token's `id` (a refund or a chargeback, ADR 0033 §5). It is kept when a license key signed it. A plugin running with that token stops, with a notice.
 
 ### License tokens

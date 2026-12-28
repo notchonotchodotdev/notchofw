@@ -13,7 +13,7 @@ use rustls_platform_verifier::BuilderVerifierExt;
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use notcho_core::catalog::{self, Block, CatalogFile};
+use notcho_core::catalog::{self, Block, CatalogFile, Unblock};
 use notcho_core::license::{self, License, LicenseFile, LicenseRevocation};
 use notcho_core::signature::{self, Countersignature, DeveloperKey, SignatureFile};
 
@@ -418,9 +418,14 @@ impl Signer for KeySigner {
         plugin: &'a str,
         versions: &'a str,
         reason: &'a str,
+        at: u64,
     ) -> BoxFuture<'a, Result<Block, PortError>> {
-        let block = catalog::block(&self.0, plugin, versions, reason);
+        let block = catalog::block(&self.0, plugin, versions, reason, at);
         Box::pin(std::future::ready(Ok(block)))
+    }
+
+    fn unblock<'a>(&'a self, block: &'a Block) -> BoxFuture<'a, Result<Unblock, PortError>> {
+        Box::pin(std::future::ready(Ok(catalog::unblock(&self.0, block))))
     }
 
     fn license<'a>(

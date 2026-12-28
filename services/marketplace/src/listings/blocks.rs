@@ -3,17 +3,21 @@
 //! second reviewer confirms it, and reviewers see the blocks waiting for one
 //! ([`Listings::open_blocks`]). The developer appeals a block once; a reviewer other than the
 //! one who blocked answers the appeal, upholding or lifting it. Any reviewer may lift a block that
-//! no appeal waits on. Each step is a row of the block's append-only history, taken once. A lifted
-//! block leaves the revocation list and the catalog. A pulled version (its developer's or a
-//! reviewer's choice) leaves the catalog, which falls back to the version before it, and its
-//! files aren't served.
+//! no appeal waits on. Each step is a row of the block's append-only history, taken once, and
+//! mailed: the developer of each reviewer's step, the reviewers of a new block and an appeal. A
+//! block no second reviewer confirmed within a day is overdue. A lifted block leaves the
+//! revocation list and the catalog, and an unblock tells hosts that kept it. A pulled version
+//! (its developer's or a reviewer's choice) leaves the catalog, which falls back to the version
+//! before it, and its files aren't served.
 
-use notcho_core::catalog::Block;
+use notcho_core::catalog::{Block, Unblock};
 
 use super::store::{BlockAction, BlockEvent, VersionBlock};
 use super::*;
 
 const MAX_REASON_CHARS: usize = 1000;
+/// How long a block made by one reviewer waits for a second (ADR 0032 §9), in seconds.
+const CONFIRM_WITHIN: i64 = 86_400;
 
 /// A block with its history, as its developer and reviewers see it: without who acted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -25,16 +29,28 @@ pub struct BlockView {
     pub at: i64,
     /// Oldest first.
     pub events: Vec<BlockEvent>,
+    /// Neither confirmed nor lifted a day after it was made, by `now`.
+    pub overdue: bool,
 }
 
 impl BlockView {
-    pub(super) fn of(kept: VersionBlock, events: Vec<BlockEvent>) -> Self {
-        Self {
+    pub(super) fn of(kept: VersionBlock, events: Vec<BlockEvent>, now: i64) -> Self {
+        let mut view = Self {
             id: kept.id,
             block: kept.block,
             at: kept.at,
             events,
-        }
+            overdue: false,
+        };
+        view.overdue = now - view.at >= CONFIRM_WITHIN
+            && !view.has(BlockAction::Confirm)
+            && !view.has(BlockAction::Lift);
+        view
+    }
+
+    /// The block's plugin and versions, for mail.
+    fn what(&self) -> String {
+        format!("{} {}", self.block.plugin, self.block.versions)
     }
 
     fn has(&self, action: BlockAction) -> bool {
@@ -68,12 +84,13 @@ impl Listings {
     async fn histories(&self, listing: Option<&str>) -> Result<Vec<(String, BlockView)>> {
         let blocks = self.ports.store.blocks().await?;
         let events = self.ports.store.block_events().await?;
+        let now = self.ports.clock.now();
         Ok(blocks
             .into_iter()
             .filter(|b| listing.is_none_or(|id| b.block.plugin == id))
             .map(|b| {
                 let mine = events.iter().filter(|e| e.block == b.id).cloned().collect();
-                (b.actor.clone(), BlockView::of(b, mine))
+                (b.actor.clone(), BlockView::of(b, mine, now))
             })
             .collect())
     }
@@ -92,6 +109,17 @@ impl Listings {
             .filter(|b| !b.has(BlockAction::Lift))
             .map(|b| b.block)
             .collect())
+    }
+
+    /// An unblock of every lifted block, oldest first, signed as the list is built.
+    pub(super) async fn unblocks(&self) -> Result<Vec<Unblock>> {
+        let mut unblocks = Vec::new();
+        for lifted in self.blocks_of(None).await? {
+            if lifted.has(BlockAction::Lift) {
+                unblocks.push(self.ports.signer.unblock(&lifted.block).await?);
+            }
+        }
+        Ok(unblocks)
     }
 
     /// What waits for a reviewer, oldest first: the blocks not lifted that no second reviewer
@@ -145,11 +173,54 @@ impl Listings {
             reason: reason(why)?,
             at: self.ports.clock.now(),
         };
+        // Read before the step, so a failure here doesn't hide one already taken.
+        let owner = self.owner_email(id).await?;
         if view.has(BlockAction::Lift) || !self.ports.store.block_event(&event).await? {
             return Err(Error::AlreadyDecided);
         }
+        let what = view.what();
+        let why = &event.reason;
+        if action == BlockAction::Appeal {
+            let subject = format!("An appeal of the block of {what} waits");
+            let body = format!(
+                "The developer appealed the block of {what}: a reviewer other than the one who \
+                 blocked it upholds or lifts it.\n\nWhy: {why}"
+            );
+            let reviewers = self.ports.reviewers.as_deref();
+            self.market.notify(reviewers, &subject, &body).await;
+        } else {
+            let done = match action {
+                BlockAction::Confirm => "confirmed",
+                BlockAction::Uphold => "upheld",
+                _ => "lifted",
+            };
+            let subject = format!("The block of {what} was {done}");
+            let body = format!(
+                "A reviewer {done} the block of {what} on the notcho marketplace.\n\nWhy: {why}"
+            );
+            self.market.notify(owner.as_deref(), &subject, &body).await;
+        }
         view.events.push(event);
         Ok(view)
+    }
+
+    /// Mails the listing's developer, at `owner`, and the reviewers that block `view` was made.
+    pub(super) async fn mail_block(&self, owner: Option<&str>, view: &BlockView) {
+        let (what, why) = (view.what(), &view.block.reason);
+        let body = format!(
+            "A reviewer blocked {what} on the notcho marketplace: hosts disable it and don't \
+             install it. A second reviewer confirms the block, and you may appeal it once.\n\n\
+             Why: {why}"
+        );
+        let subject = format!("{what} was blocked");
+        self.market.notify(owner, &subject, &body).await;
+        let body = format!(
+            "A reviewer blocked {what}: a second reviewer confirms or lifts it within 24 hours.\n\n\
+             Why: {why}"
+        );
+        let subject = format!("The block of {what} waits for a second reviewer");
+        let reviewers = self.ports.reviewers.as_deref();
+        self.market.notify(reviewers, &subject, &body).await;
     }
 
     /// Pulls published version `version` of listing `id` for `why` (ADR 0032 §9's second level):
@@ -170,6 +241,7 @@ impl Listings {
         }
         let found = self.ports.store.version(id, version).await?;
         let found = found.ok_or(accounts::Error::NotFound)?;
+        let owner = self.ports.store.account(&listing.account_id).await?;
         let change = Move {
             listing_id: id.to_owned(),
             version: version.to_owned(),
@@ -183,6 +255,16 @@ impl Listings {
         if found.state != State::Published || !self.ports.store.transition(&change, None).await? {
             return Err(Error::NotPublished);
         }
+        let what = format!("{id} {version}");
+        let why = change.reason.as_deref().unwrap_or_default();
+        let body = format!(
+            "{what} was pulled from the notcho marketplace: the catalog falls back to the version \
+             before it and its files aren't served. Its update feed isn't served while it lists \
+             this version: sign one without it and upload it.\n\nWhy: {why}"
+        );
+        let to = owner.and_then(|a| a.email);
+        let subject = format!("{what} was pulled");
+        self.market.notify(to.as_deref(), &subject, &body).await;
         self.version_of(id, version, true).await
     }
 }

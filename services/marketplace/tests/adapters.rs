@@ -306,10 +306,15 @@ async fn the_key_signer_reads_a_seed_file_and_signs_through_the_core() {
     let marketplaces = [("m".to_owned(), key.public())];
     assert!(CatalogFile::verify(&catalog, &marketplaces, now).is_ok());
     let made = signer
-        .block("com.example.focus", "1.0.0", "malware")
+        .block("com.example.focus", "1.0.0", "malware", 7)
         .await
         .unwrap();
-    assert_eq!(made, block(&key, "com.example.focus", "1.0.0", "malware"));
+    assert_eq!(
+        made,
+        block(&key, "com.example.focus", "1.0.0", "malware", 7)
+    );
+    let lifted = signer.unblock(&made).await.unwrap();
+    assert_eq!(lifted, notcho_core::catalog::unblock(&key, &made));
     // Licenses are signed by the license key, not the marketplace key.
     let license = notcho_core::license::License {
         id: "lic_1".to_owned(),

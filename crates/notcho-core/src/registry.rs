@@ -3,7 +3,7 @@
 //! restarts. At most [`MAX_ENABLED`] plugins are enabled. The code on disk is the truth for what
 //! is installed: [`Registry::load`] drops entries whose code is gone and ignores code without one.
 //! It also pins each signed plugin's developer key and keeps the revoked keys and the
-//! marketplaces' version blocks (ADR 0031), and for paid plugins their license tokens, the
+//! marketplaces' version blocks and their lifts (ADR 0031), and for paid plugins their license tokens, the
 //! revoked licenses and the latest wall-clock time seen (ADR 0033).
 
 use std::collections::BTreeMap;
@@ -16,7 +16,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use crate::catalog::Block;
+use crate::catalog::{Block, Unblock};
 use crate::installer::PluginFiles;
 use crate::kv::{Entries, KvError, KvStore};
 use crate::l10n::{self, Message};
@@ -31,6 +31,7 @@ pub const MAX_ENABLED: usize = 32;
 /// The store's keys for what isn't a plugin's entry: no plugin id starts with `#`.
 const REVOCATIONS: &str = "#revocations";
 const BLOCKS: &str = "#blocks";
+const UNBLOCKS: &str = "#unblocks";
 const LICENSE_REVOCATIONS: &str = "#license-revocations";
 const SEEN: &str = "#seen";
 
@@ -39,6 +40,7 @@ const SEEN: &str = "#seen";
 struct Kept {
     revocations: Vec<Revocation>,
     blocks: Vec<Block>,
+    unblocks: Vec<Unblock>,
     license_revocations: Vec<LicenseRevocation>,
     /// The latest wall-clock time seen, in seconds since 1970 (UTC).
     seen: u64,
@@ -77,6 +79,8 @@ pub enum RegistryError {
     Revocation(String),
     /// A block of this plugin's versions that no marketplace signed.
     Block(String),
+    /// A lift of a block of this plugin that no marketplace signed.
+    Unblock(String),
     /// A revocation of this license that no license key signed.
     LicenseRevocation(String),
 }
@@ -96,6 +100,9 @@ impl RegistryError {
             Self::Files(e) => Message::new("registry-files").arg("error", e.to_string()),
             Self::Revocation(key) => Message::new("registry-revocation").arg("key", key.as_str()),
             Self::Block(plugin) => Message::new("registry-block").arg("plugin", plugin.as_str()),
+            Self::Unblock(plugin) => {
+                Message::new("registry-unblock").arg("plugin", plugin.as_str())
+            }
             Self::LicenseRevocation(id) => {
                 Message::new("registry-license-revocation").arg("license", id.as_str())
             }
@@ -146,6 +153,10 @@ impl Registry {
                 }
                 BLOCKS => {
                     kept.blocks = read_kept(value, "blocks", logger, &mut changed);
+                    continue;
+                }
+                UNBLOCKS => {
+                    kept.unblocks = read_kept(value, "unblocks", logger, &mut changed);
                     continue;
                 }
                 LICENSE_REVOCATIONS => {
@@ -311,7 +322,8 @@ impl Registry {
     }
 
     /// Keeps `block` if one of `marketplaces` signed it; from then on the versions it names don't
-    /// install. Whether it is new: the same block again changes nothing.
+    /// install. Whether it is new: the same block again, or one a kept unblock lifted, changes
+    /// nothing.
     pub fn block(
         &mut self,
         block: Block,
@@ -320,11 +332,38 @@ impl Registry {
         if !marketplaces.iter().any(|key| block.verify_by(key)) {
             return Err(RegistryError::Block(block.plugin));
         }
-        if self.kept.blocks.contains(&block) {
+        if self.kept.blocks.contains(&block) || self.kept.unblocks.iter().any(|u| u.names(&block)) {
             return Ok(false);
         }
         let mut kept = self.kept.clone();
         kept.blocks.push(block);
+        self.save_with(self.entries.clone(), kept)?;
+        Ok(true)
+    }
+
+    /// The marketplaces' lifts of blocks kept so far.
+    #[must_use]
+    pub fn unblocks(&self) -> &[Unblock] {
+        &self.kept.unblocks
+    }
+
+    /// Keeps `unblock` if one of `marketplaces` signed it and drops the block it names: from then
+    /// on that block is never kept again, so a replayed older list can't bring it back. Whether
+    /// it is new: the same unblock again changes nothing.
+    pub fn unblock(
+        &mut self,
+        unblock: Unblock,
+        marketplaces: &[PublicKey],
+    ) -> Result<bool, RegistryError> {
+        if !marketplaces.iter().any(|key| unblock.verify_by(key)) {
+            return Err(RegistryError::Unblock(unblock.plugin));
+        }
+        if self.kept.unblocks.contains(&unblock) {
+            return Ok(false);
+        }
+        let mut kept = self.kept.clone();
+        kept.blocks.retain(|block| !unblock.names(block));
+        kept.unblocks.push(unblock);
         self.save_with(self.entries.clone(), kept)?;
         Ok(true)
     }
@@ -471,6 +510,7 @@ impl Registry {
         let lists = [
             (REVOCATIONS, serde_json::to_value(&kept.revocations)),
             (BLOCKS, serde_json::to_value(&kept.blocks)),
+            (UNBLOCKS, serde_json::to_value(&kept.unblocks)),
             (
                 LICENSE_REVOCATIONS,
                 serde_json::to_value(&kept.license_revocations),

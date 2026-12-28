@@ -708,7 +708,7 @@ mod blocks {
     //! keys when a marketplace signed them, and handed to the installer with the pins.
 
     use super::*;
-    use notcho_core::catalog::block;
+    use notcho_core::catalog::{block, unblock};
     use notcho_core::signature::DeveloperKey;
 
     fn key(n: u8) -> DeveloperKey {
@@ -720,7 +720,7 @@ mod blocks {
         let mut s = setup();
         let mut registry = s.with_one();
         let market = [key(8).public(), key(9).public()];
-        let kept = block(&key(9), ID, "1.3.0", "malware");
+        let kept = block(&key(9), ID, "1.3.0", "malware", 0);
         assert!(registry.block(kept.clone(), &market).unwrap(), "a new one");
         assert_eq!(registry.blocks(), std::slice::from_ref(&kept));
         assert_eq!(registry.pins().blocks, std::slice::from_ref(&kept));
@@ -734,7 +734,7 @@ mod blocks {
         let revision = registry.revision();
         assert!(!registry.block(kept.clone(), &market).unwrap());
         assert_eq!(registry.revision(), revision);
-        let other = block(&key(9), ID, "1.4.0", "malware");
+        let other = block(&key(9), ID, "1.4.0", "malware", 0);
         assert!(registry.block(other.clone(), &market).unwrap());
         assert_eq!(s.load().blocks(), [kept, other]);
     }
@@ -744,7 +744,7 @@ mod blocks {
         let mut s = setup();
         let mut registry = s.with_one();
         let error = registry
-            .block(block(&key(3), ID, "*", "malware"), &[key(9).public()])
+            .block(block(&key(3), ID, "*", "malware", 0), &[key(9).public()])
             .unwrap_err();
         assert!(matches!(&error, RegistryError::Block(plugin) if plugin == ID));
         assert_eq!(
@@ -753,6 +753,87 @@ mod blocks {
         );
         assert!(registry.blocks().is_empty());
         assert_eq!(s.stored().get("#blocks"), None);
+    }
+
+    #[test]
+    fn a_marketplace_s_unblock_drops_its_block_and_keeps_a_replay_of_it_out() {
+        let mut s = setup();
+        let mut registry = s.with_one();
+        let market = [key(8).public(), key(9).public()];
+        let lifted = block(&key(9), ID, "1.3.0", "malware", 1);
+        let other = block(&key(9), ID, "1.4.0", "malware", 2);
+        registry.block(lifted.clone(), &market).unwrap();
+        registry.block(other.clone(), &market).unwrap();
+        let unblocked = unblock(&key(8), &lifted);
+        assert!(
+            registry.unblock(unblocked.clone(), &market).unwrap(),
+            "a new one"
+        );
+        assert_eq!(registry.blocks(), std::slice::from_ref(&other));
+        assert_eq!(registry.pins().blocks, std::slice::from_ref(&other));
+        assert_eq!(s.load().blocks(), std::slice::from_ref(&other));
+        assert_eq!(s.load().unblocks(), std::slice::from_ref(&unblocked));
+
+        // The same unblock again changes nothing; an older list replaying the block doesn't keep it.
+        let revision = registry.revision();
+        assert!(!registry.unblock(unblocked.clone(), &market).unwrap());
+        assert!(!registry.block(lifted.clone(), &market).unwrap());
+        assert!(
+            !s.load().block(lifted, &market).unwrap(),
+            "after a restart too"
+        );
+        assert_eq!(registry.revision(), revision);
+        // A block of the same versions made again later is another block.
+        let again = block(&key(9), ID, "1.3.0", "malware", 3);
+        assert!(registry.block(again.clone(), &market).unwrap());
+        assert_eq!(registry.blocks(), [other, again]);
+    }
+
+    #[test]
+    fn an_unblock_that_arrives_before_its_block_keeps_the_block_out() {
+        let mut s = setup();
+        let mut registry = s.with_one();
+        let market = [key(9).public()];
+        let lifted = block(&key(9), ID, "1.3.0", "malware", 1);
+        assert!(
+            registry
+                .unblock(unblock(&key(9), &lifted), &market)
+                .unwrap()
+        );
+        assert!(!registry.block(lifted, &market).unwrap());
+        assert!(registry.blocks().is_empty());
+    }
+
+    #[test]
+    fn an_unblock_no_marketplace_signed_is_refused() {
+        let mut s = setup();
+        let mut registry = s.with_one();
+        let market = [key(9).public()];
+        let kept = block(&key(9), ID, "*", "malware", 1);
+        registry.block(kept.clone(), &market).unwrap();
+        let error = registry
+            .unblock(unblock(&key(3), &kept), &market)
+            .unwrap_err();
+        assert!(matches!(&error, RegistryError::Unblock(plugin) if plugin == ID));
+        assert_eq!(
+            error.to_string().replace(['\u{2068}', '\u{2069}'], ""),
+            format!("the unblock of {ID} isn't signed by a marketplace")
+        );
+        assert_eq!(registry.blocks(), [kept]);
+        assert!(registry.unblocks().is_empty());
+        assert_eq!(s.stored().get("#unblocks"), None);
+    }
+
+    #[test]
+    fn unreadable_unblocks_are_dropped_and_logged() {
+        let mut s = setup();
+        s.store
+            .flush(&Entries::from([("#unblocks".into(), json!("nope"))]))
+            .unwrap();
+        let registry = s.load();
+        assert!(registry.unblocks().is_empty());
+        assert!(s.stored().is_empty());
+        assert!(s.logs()[0].2.starts_with("unreadable unblocks removed: "));
     }
 
     #[test]

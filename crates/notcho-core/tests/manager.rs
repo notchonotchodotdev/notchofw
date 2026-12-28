@@ -2549,7 +2549,7 @@ mod blocked {
 
     use super::signed::{installed_signed, key, with_market};
     use super::*;
-    use notcho_core::catalog::{Block, block};
+    use notcho_core::catalog::{Block, block, unblock};
 
     impl Rig {
         fn block(&mut self, block: Block) -> Result<Vec<Effect>, ManagerError> {
@@ -2576,7 +2576,9 @@ mod blocked {
         let mut rig = rig(&[], []);
         with_market(&mut rig);
         installed_signed(&mut rig, 2);
-        let effects = rig.block(block(&key(9), ID, "1.0.0", "malware")).unwrap();
+        let effects = rig
+            .block(block(&key(9), ID, "1.0.0", "malware", 0))
+            .unwrap();
         let [plugin] = rig.manager.plugins(&[]).try_into().unwrap();
         assert!(!plugin.enabled, "disabled");
         assert!(!plugin.revoked, "its key isn't revoked");
@@ -2599,11 +2601,43 @@ mod blocked {
             .enable(ID, &mut rig.permissions, &*rig.timers)
             .unwrap();
         assert!(
-            rig.block(block(&key(9), ID, "1.0.0", "malware"))
+            rig.block(block(&key(9), ID, "1.0.0", "malware", 0))
                 .unwrap()
                 .is_empty()
         );
         assert!(rig.manager.plugins(&[])[0].enabled);
+    }
+
+    #[test]
+    fn an_unblock_lifts_the_flag_and_the_install_refusal_but_enables_nothing() {
+        let mut rig = rig(&[], []);
+        with_market(&mut rig);
+        installed_signed(&mut rig, 2);
+        let blocked = block(&key(9), ID, "1.0.0", "malware", 0);
+        rig.block(blocked.clone()).unwrap();
+        assert!(matches!(
+            rig.ask_signed("1.0.0", 2),
+            Err(InstallError::Blocked { .. })
+        ));
+        assert!(rig.manager.unblock(unblock(&key(9), &blocked)).unwrap());
+        let [plugin] = rig.manager.plugins(&[]).try_into().unwrap();
+        assert!(!plugin.blocked, "no longer flagged");
+        assert!(!plugin.enabled, "the user enables it again");
+        assert!(rig.ask_signed("1.0.0", 2).is_ok(), "it installs again");
+        // A replay of the lifted block changes nothing.
+        assert!(rig.block(blocked).unwrap().is_empty());
+        assert!(!rig.manager.plugins(&[])[0].blocked);
+    }
+
+    #[test]
+    fn an_unblock_no_known_marketplace_signed_is_refused() {
+        let mut rig = rig(&[], []);
+        with_market(&mut rig);
+        installed_signed(&mut rig, 2);
+        let blocked = block(&key(9), ID, "1.0.0", "malware", 0);
+        rig.block(blocked.clone()).unwrap();
+        assert!(rig.manager.unblock(unblock(&key(3), &blocked)).is_err());
+        assert!(rig.manager.plugins(&[])[0].blocked);
     }
 
     #[test]
@@ -2612,7 +2646,7 @@ mod blocked {
         with_market(&mut rig);
         installed_signed(&mut rig, 2);
         assert!(
-            rig.block(block(&key(9), ID, "2.0.0", "malware"))
+            rig.block(block(&key(9), ID, "2.0.0", "malware", 0))
                 .unwrap()
                 .is_empty()
         );
@@ -2620,7 +2654,7 @@ mod blocked {
             .disable(OTHER, &mut rig.permissions, &*rig.timers)
             .unwrap();
         assert!(
-            rig.block(block(&key(9), OTHER, "*", "malware"))
+            rig.block(block(&key(9), OTHER, "*", "malware", 0))
                 .unwrap()
                 .is_empty()
         );
@@ -2641,7 +2675,7 @@ mod blocked {
     fn a_block_no_known_marketplace_signed_is_refused() {
         let mut rig = rig(&[(ID, &[], true)], []);
         rig.launch();
-        assert!(rig.block(block(&key(9), ID, "*", "malware")).is_err());
+        assert!(rig.block(block(&key(9), ID, "*", "malware", 0)).is_err());
         assert!(rig.manager.plugins(&[])[0].enabled);
     }
 
@@ -2651,7 +2685,7 @@ mod blocked {
         with_market(&mut rig);
         let store = Arc::new(MemoryKvStore::default());
         rig.host_guest(guest("1.0.0", &store)).unwrap();
-        rig.block(block(&key(9), GUEST, "1.0.0", "malware"))
+        rig.block(block(&key(9), GUEST, "1.0.0", "malware", 0))
             .unwrap();
         let listed = rig.manager.plugins(&[]);
         assert!(listed[0].blocked, "{listed:?}");
@@ -2665,7 +2699,7 @@ mod blocked {
         rig.host_guest(guest("1.0.0", &store)).unwrap();
         assert!(rig.running(GUEST));
         let mut effects = rig
-            .block(block(&key(9), GUEST, "1.0.0", "malware"))
+            .block(block(&key(9), GUEST, "1.0.0", "malware", 0))
             .unwrap();
         effects.extend(rig.pump());
         assert!(!rig.running(GUEST), "{effects:?}");
@@ -2704,7 +2738,9 @@ mod blocked {
         rig.manager.updates_with_app(ID);
         rig.launch();
         assert!(rig.running(ID));
-        let mut effects = rig.block(block(&key(9), ID, "1.0.0", "malware")).unwrap();
+        let mut effects = rig
+            .block(block(&key(9), ID, "1.0.0", "malware", 0))
+            .unwrap();
         effects.extend(rig.pump());
         assert!(!rig.running(ID), "{effects:?}");
         assert_eq!(notices(&effects).len(), 1, "{effects:?}");
@@ -2717,7 +2753,8 @@ mod blocked {
         installed_signed(&mut rig, 2);
         rig.manager.updates_with_app(ID);
         rig.launch();
-        rig.block(block(&key(9), ID, "1.0.0", "malware")).unwrap();
+        rig.block(block(&key(9), ID, "1.0.0", "malware", 0))
+            .unwrap();
         rig.pump();
         assert!(!rig.running(ID));
         rig
@@ -2740,7 +2777,8 @@ mod blocked {
         let mut rig = rig(&[], []);
         with_market(&mut rig);
         installed_signed(&mut rig, 2);
-        rig.block(block(&key(9), ID, "1.0.0", "malware")).unwrap();
+        rig.block(block(&key(9), ID, "1.0.0", "malware", 0))
+            .unwrap();
         let request = rig.ask_signed("1.0.1", 2).unwrap();
         rig.decide(request, &[]).unwrap();
         assert!(!rig.manager.plugins(&[])[0].enabled);
@@ -2792,7 +2830,7 @@ mod blocked {
             .disable(GUEST, &mut rig.permissions, &*rig.timers)
             .unwrap();
         rig.pump();
-        let effects = rig.block(block(&key(9), GUEST, "*", "malware")).unwrap();
+        let effects = rig.block(block(&key(9), GUEST, "*", "malware", 0)).unwrap();
         assert!(notices(&effects).is_empty(), "{effects:?}");
     }
 
@@ -2800,7 +2838,8 @@ mod blocked {
     fn a_blocked_version_does_not_install() {
         let mut rig = rig(&[], []);
         with_market(&mut rig);
-        rig.block(block(&key(9), ID, "1.0.0", "malware")).unwrap();
+        rig.block(block(&key(9), ID, "1.0.0", "malware", 0))
+            .unwrap();
         assert_eq!(
             rig.ask_signed("1.0.0", 2),
             Err(InstallError::Blocked {

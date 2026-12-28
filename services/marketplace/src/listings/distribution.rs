@@ -74,14 +74,15 @@ impl Listings {
     /// the in-app store shows of the listing ([`CatalogListing`]), signed by the marketplace key and
     /// expiring [`CATALOG_DAYS`] days from when it was built. Listings of standalone apps only, and
     /// delisted ones, aren't in it: the in-app store installs plugins. It is built and signed again
-    /// only once the store's generation moves or it is [`REBUILD_SECONDS`] old.
-    pub async fn catalog(&self) -> Result<CatalogFile> {
+    /// only once the store's generation moves or it is [`REBUILD_SECONDS`] old. Answers its JSON,
+    /// kept as served.
+    pub async fn catalog(&self) -> Result<axum::body::Bytes> {
         let generation = self.generation().await?;
         let now = self.ports.clock.now();
         if let Some(kept) = self.catalog.get(generation, now) {
             return Ok(kept);
         }
-        let built = self.build_catalog().await?;
+        let built = axum::body::Bytes::from(self.build_catalog().await?.to_json());
         self.catalog.put(generation, now, built.clone());
         Ok(built)
     }
@@ -151,13 +152,15 @@ impl Listings {
         Some((manifest.version().clone(), entry, permissions))
     }
 
-    /// The revocation list: the version blocks not lifted, oldest first. Key revocations come with
+    /// The revocation list: the version blocks not lifted and an unblock of each lifted one (so
+    /// hosts that kept it drop it), oldest first. Key revocations come with
     /// the feature that makes them, license revocations from the payments
     /// (`Payments::revocations`, which keeps the list it built).
     pub async fn revocations(&self) -> Result<RevocationList> {
         Ok(RevocationList {
             v: 1,
             blocks: self.served_blocks().await?,
+            unblocks: self.unblocks().await?,
             ..RevocationList::default()
         })
     }
@@ -185,25 +188,32 @@ impl Listings {
         if reason.is_empty() || reason.chars().count() > MAX_REASON_CHARS {
             return Err(invalid("reason", "give a reason of up to 1000 characters"));
         }
-        let block = self.ports.signer.block(id, versions, reason).await?;
+        // Read before the block, so a failure here doesn't hide one already made.
+        let owner = self.owner_email(id).await?;
+        let at = self.ports.clock.now();
+        let signed_at = u64::try_from(at).unwrap_or_default();
+        let block = self
+            .ports
+            .signer
+            .block(id, versions, reason, signed_at)
+            .await?;
         let mut kept = VersionBlock {
             id: 0,
             block,
             actor: principal.account.id.clone(),
-            at: self.ports.clock.now(),
+            at,
         };
         kept.id = self.ports.store.insert_block(&kept).await?;
-        Ok(BlockView::of(kept, Vec::new()))
+        let view = BlockView::of(kept, Vec::new(), at);
+        self.mail_block(owner.as_deref(), &view).await;
+        Ok(view)
     }
 
     /// Takes listing `id`'s update feed (ADR 0031's feed), as `notcho feed` signed it: it must
     /// read, name this plugin, be signed by a key linked to the account (or one its rotations
     /// reach) and not have expired. It is served as it was sent. A delisted listing takes none.
     pub async fn put_feed(&self, principal: &Principal, id: &str, bytes: &[u8]) -> Result<()> {
-        self.owned(principal, id).await?;
-        if community::delisted(self.ports.store.as_ref(), id).await? {
-            return Err(Error::Delisted);
-        }
+        self.owned_listed(principal, id).await?;
         let refused = |e: FeedError| Error::InvalidFeed(e.to_string());
         let feed = FeedFile::parse(bytes).map_err(refused)?;
         let seconds = u64::try_from(self.ports.clock.now()).unwrap_or_default();
@@ -218,6 +228,10 @@ impl Listings {
         if !trusted {
             return Err(Error::KeyNotLinked);
         }
+        if let Some(pulled) = self.pulled_in(id, &feed.feed).await? {
+            let why = format!("it lists {pulled}, which was pulled: sign a feed without it");
+            return Err(Error::InvalidFeed(why));
+        }
         let text = String::from_utf8_lossy(bytes);
         self.ports
             .store
@@ -226,13 +240,31 @@ impl Listings {
         Ok(())
     }
 
-    /// Listing `id`'s update feed, as its developer sent it; none once delisted.
+    /// Listing `id`'s update feed, as its developer sent it; none once delisted, nor while it
+    /// lists a pulled version. The developer signed it, so the marketplace can't leave that version
+    /// out: hosts get no feed until the developer signs one without it.
     pub async fn feed(&self, id: &str) -> Result<String> {
         if community::delisted(self.ports.store.as_ref(), id).await? {
             return Err(accounts::Error::NotFound.into());
         }
         let feed = self.ports.store.feed(id).await?;
-        Ok(feed.ok_or(accounts::Error::NotFound)?)
+        let feed = feed.ok_or(accounts::Error::NotFound)?;
+        let read: Value = serde_json::from_str(&feed).unwrap_or_default();
+        if self.pulled_in(id, &read["feed"]).await?.is_some() {
+            return Err(accounts::Error::NotFound.into());
+        }
+        Ok(feed)
+    }
+
+    /// The first version the signed `feed` object of listing `id` lists that was pulled.
+    async fn pulled_in(&self, id: &str, feed: &Value) -> Result<Option<String>> {
+        let versions = self.ports.store.versions(id).await?;
+        let pulled = |listed: &&str| {
+            (versions.iter()).any(|v| v.state == State::Pulled && v.version == *listed)
+        };
+        let releases = feed["versions"].as_array().into_iter().flatten();
+        let mut listed = releases.filter_map(|release| release["version"].as_str());
+        Ok(listed.find(pulled).map(str::to_owned))
     }
 
     /// A published file, by its path (`p/<id>/<version>/…` or `a/<id>/<version>/…`, ADR 0032 §3);

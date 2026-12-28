@@ -30,6 +30,8 @@ use notcho_marketplace::store::{Account, Store};
 pub use memory::{BrokenStore, MemoryStore};
 
 pub const SITE: &str = "https://market.example";
+/// Where reviewers are mailed of what waits for them.
+pub const REVIEWERS: &str = "reviewers@example.com";
 /// The address requests come from, unless a test says otherwise.
 pub const IP: &str = "192.0.2.1";
 /// Where the fake clock starts: 2026-12-27T00:00:00Z.
@@ -371,10 +373,21 @@ impl Signer for FakeSigner {
         plugin: &'a str,
         versions: &'a str,
         reason: &'a str,
+        at: u64,
     ) -> BoxFuture<'a, Result<notcho_core::catalog::Block, PortError>> {
         Box::pin(async move {
             self.check()?;
-            self.key.block(plugin, versions, reason).await
+            self.key.block(plugin, versions, reason, at).await
+        })
+    }
+
+    fn unblock<'a>(
+        &'a self,
+        block: &'a notcho_core::catalog::Block,
+    ) -> BoxFuture<'a, Result<notcho_core::catalog::Unblock, PortError>> {
+        Box::pin(async move {
+            self.check()?;
+            self.key.unblock(block).await
         })
     }
 
@@ -460,6 +473,7 @@ impl World {
             scanner: scanner.clone(),
             signing: signing.clone(),
             known_bad,
+            reviewers: Some(REVIEWERS.to_owned()),
             clock: clock.clone(),
             signer: signer.clone(),
         };
@@ -484,6 +498,12 @@ impl World {
             dns,
             limiter,
         }
+    }
+
+    /// The signed catalog as served, read.
+    pub async fn catalog_file(&self) -> notcho_core::catalog::CatalogFile {
+        let text = self.listings.catalog().await.unwrap();
+        notcho_core::catalog::CatalogFile::parse(&text).unwrap()
     }
 
     /// Signs in `email` through a mailed link; returns the session token.

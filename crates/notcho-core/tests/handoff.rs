@@ -646,6 +646,7 @@ mod signed_packages {
             "com.example.weather",
             "1.0.0",
             "malware",
+            0,
         );
         let trust = SignedPackages {
             blocks: vec![blocked],

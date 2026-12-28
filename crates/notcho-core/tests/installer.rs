@@ -1143,7 +1143,7 @@ mod blocked {
     fn setup_blocking(range: &str) -> Setup {
         let mut s = setup();
         let market = DeveloperKey::from_seed([9; 32]);
-        s.pins.blocks.push(block(&market, ID, range, "malware"));
+        s.pins.blocks.push(block(&market, ID, range, "malware", 0));
         s
     }
 
@@ -1160,7 +1160,7 @@ mod blocked {
         let market = DeveloperKey::from_seed([9; 32]);
         s.pins
             .blocks
-            .push(block(&market, "com.example.other", "*", "malware"));
+            .push(block(&market, "com.example.other", "*", "malware", 0));
         s.install(&with(json!({ "version": "1.3.0" })), min(0))
             .unwrap();
     }
@@ -1171,7 +1171,9 @@ mod blocked {
         s.install(&with(json!({ "version": "1.3.0" })), min(0))
             .unwrap();
         let market = DeveloperKey::from_seed([9; 32]);
-        s.pins.blocks.push(block(&market, ID, "^1.3.0", "malware"));
+        s.pins
+            .blocks
+            .push(block(&market, ID, "^1.3.0", "malware", 0));
         assert_eq!(
             s.decide(s.last_prompt(), &[], min(0)),
             Err(blocked("1.3.0"))

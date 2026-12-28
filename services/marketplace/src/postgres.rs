@@ -775,6 +775,7 @@ fn version_block(row: &PgRow) -> Result<VersionBlock, sqlx::Error> {
             plugin: row.try_get("listing_id")?,
             versions: row.try_get("versions")?,
             reason: row.try_get("reason")?,
+            at: u64::try_from(row.try_get::<i64, _>("blocked_at")?).unwrap_or_default(),
             signature: row.try_get("signature")?,
         },
         actor: row.try_get("actor")?,

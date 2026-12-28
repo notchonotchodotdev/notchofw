@@ -724,7 +724,7 @@ fn cached(body: impl Into<axum::body::Body>, kind: &'static str) -> Response {
 }
 
 async fn catalog(State(shop): Shop) -> Result<Response, listings::Error> {
-    Ok(cached(shop.catalog().await?.to_json(), "application/json"))
+    Ok(cached(shop.catalog().await?, "application/json"))
 }
 
 async fn block(

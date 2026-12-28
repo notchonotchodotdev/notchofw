@@ -94,7 +94,7 @@ describe("notcho keys (ADR 0031)", () => {
 
 describe("notcho keys link (ADR 0032 §2)", () => {
   const API = "https://market.example";
-  const UA = "notcho/1.2.3 (darwin)";
+  const UA = "notcho/1.2.3 (macos)";
   const answer = (status: number, body?: unknown) => ({ status, body: body === undefined ? "" : JSON.stringify(body) });
   const SIGNED = { key: "ed25519:abc", signature: "sig" };
 

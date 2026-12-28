@@ -22,7 +22,7 @@ use notcho_protocol::permission::{Permission, PermissionDecision};
 use notcho_protocol::state::PublicState;
 use notcho_protocol::tree::Mode;
 
-use crate::catalog::{Block, RevocationList};
+use crate::catalog::{Block, RevocationList, Unblock};
 use crate::feed::{FeedFile, Release, Source, check_download, newest};
 use crate::host::{HostCall, HostNotice, Severity};
 use crate::installer::{
@@ -779,6 +779,14 @@ impl Manager {
         Ok(self.withdraw(withdrawn, &messages, permissions, timers))
     }
 
+    /// Keeps `unblock` if a marketplace the installer knows signed it, dropping the block it lifts:
+    /// the versions that block named install again and Settings no longer flags them. A plugin
+    /// the block disabled stays disabled until the user enables it. Whether it is new.
+    pub fn unblock(&mut self, unblock: Unblock) -> Result<bool, ManagerError> {
+        let marketplaces: Vec<_> = self.marketplaces().iter().map(|(_, key)| *key).collect();
+        Ok(self.registry.unblock(unblock, &marketplaces)?)
+    }
+
     /// Disables each of `plugins`, which a marketplace withdrew, with a warning: the first of
     /// `messages` once disabled, the second with the error when it couldn't be. What withdrew them
     /// is saved already and never tried again, so one failure stops none of the rest.
@@ -1149,8 +1157,9 @@ impl Manager {
     }
 
     /// Applies the marketplace's revocation list that `arrived` (ADR 0032 §5): its key revocations,
-    /// version blocks and license revocations, each kept only when a key it may come from signed
-    /// it. Kept entries are never dropped, so an older list changes nothing. A list that didn't
+    /// the lifts of blocks, version blocks and license revocations, each kept only when a key it
+    /// may come from signed it. Kept entries are dropped only by an unblock, which is kept itself,
+    /// so an older list changes nothing. A list that didn't
     /// arrive or doesn't read is logged, and the next day's check tries again.
     fn listed(
         &mut self,
@@ -1177,6 +1186,10 @@ impl Manager {
                 self.revoke(revocation, permissions, timers)
                     .unwrap_or_default(),
             );
+        }
+        // Unblocks first, so a block lifted in the same list disables nothing.
+        for unblock in list.unblocks {
+            _ = self.unblock(unblock);
         }
         for block in list.blocks {
             effects.extend(self.block(block, permissions, timers).unwrap_or_default());

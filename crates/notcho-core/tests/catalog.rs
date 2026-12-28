@@ -5,7 +5,7 @@ use std::time::{Duration, SystemTime};
 
 use notcho_core::catalog::{
     Block, CATALOG_LIMIT, Catalog, CatalogError, CatalogFile, Listing, REVOCATIONS_LIMIT,
-    RevocationList, Unread, block, sign_catalog,
+    RevocationList, Unblock, Unread, block, sign_catalog, unblock,
 };
 use notcho_core::feed::Release;
 use notcho_core::signature::{DeveloperKey, PublicKey, canonical, revoke};
@@ -242,7 +242,8 @@ fn the_revocation_list_reads_each_kind_of_entry() {
     let list = RevocationList {
         v: 1,
         revocations: vec![revoke(&key(9), &public(2))],
-        blocks: vec![block(&key(9), FOCUS, "1.3.0", "malware")],
+        blocks: vec![block(&key(9), FOCUS, "1.3.0", "malware", 0)],
+        unblocks: vec![unblock(&key(9), &block(&key(9), FOCUS, "1.2.0", "spam", 0))],
         ..RevocationList::default()
     };
     let json = serde_json::to_string(&list).unwrap();
@@ -264,7 +265,7 @@ fn the_revocation_list_reads_each_kind_of_entry() {
 
 #[test]
 fn a_block_verifies_only_with_the_marketplace_key_that_signed_it() {
-    let blocked = block(&key(9), FOCUS, ">=1.3.0 <1.3.2", "malware");
+    let blocked = block(&key(9), FOCUS, ">=1.3.0 <1.3.2", "malware", 0);
     assert!(blocked.verify_by(&public(9)));
     assert!(!blocked.verify_by(&public(8)));
     let mut changed = blocked.clone();
@@ -273,23 +274,61 @@ fn a_block_verifies_only_with_the_marketplace_key_that_signed_it() {
     let mut reason = blocked;
     reason.reason = "spam".to_owned();
     assert!(!reason.verify_by(&public(9)), "the reason is signed");
+    let mut later = block(&key(9), FOCUS, ">=1.3.0 <1.3.2", "malware", 0);
+    later.at = 5;
+    assert!(!later.verify_by(&public(9)), "the time is signed");
+    let again = block(&key(9), FOCUS, ">=1.3.0 <1.3.2", "malware", 5);
+    assert_ne!(
+        again.signature,
+        block(&key(9), FOCUS, ">=1.3.0 <1.3.2", "malware", 0).signature,
+        "the same block made again later is another block"
+    );
 
     // A key revocation's signature can't be replayed as a block.
     let revocation = revoke(&key(9), &public(2));
     let replayed = Block {
         signature: revocation.signature,
-        ..block(&key(9), FOCUS, "*", "")
+        ..block(&key(9), FOCUS, "*", "", 0)
+    };
+    assert!(!replayed.verify_by(&public(9)));
+}
+
+#[test]
+fn an_unblock_names_its_block_and_verifies_only_with_the_marketplace_key_that_signed_it() {
+    let blocked = block(&key(9), FOCUS, "1.3.0", "malware", 7);
+    let lifted = unblock(&key(9), &blocked);
+    assert_eq!(lifted.plugin, FOCUS);
+    assert_eq!(lifted.block, blocked.signature);
+    assert!(lifted.names(&blocked));
+    assert!(!lifted.names(&block(&key(9), FOCUS, "1.3.0", "malware", 8)));
+    assert!(lifted.verify_by(&public(9)));
+    assert!(!lifted.verify_by(&public(8)));
+    let other = Unblock {
+        block: block(&key(9), FOCUS, "*", "malware", 7).signature,
+        ..lifted.clone()
+    };
+    assert!(!other.verify_by(&public(9)), "the block it names is signed");
+    let plugin = Unblock {
+        plugin: "com.example.other".to_owned(),
+        ..lifted.clone()
+    };
+    assert!(!plugin.verify_by(&public(9)), "the plugin is signed");
+
+    // A block's signature can't be replayed as an unblock.
+    let replayed = Unblock {
+        signature: blocked.signature.clone(),
+        ..lifted
     };
     assert!(!replayed.verify_by(&public(9)));
 }
 
 #[test]
 fn a_block_covers_its_plugin_s_versions_in_its_range_only() {
-    let blocked = block(&key(9), FOCUS, ">=1.3.0 <1.3.2", "malware");
+    let blocked = block(&key(9), FOCUS, ">=1.3.0 <1.3.2", "malware", 0);
     assert!(blocked.covers(FOCUS, "1.3.0"));
     assert!(blocked.covers(FOCUS, "1.3.1"));
     assert!(!blocked.covers(FOCUS, "1.3.2"));
     assert!(!blocked.covers(FOCUS, "1.2.9"));
     assert!(!blocked.covers("com.example.other", "1.3.0"));
-    assert!(!block(&key(9), FOCUS, "not a range", "").covers(FOCUS, "1.3.0"));
+    assert!(!block(&key(9), FOCUS, "not a range", "", 0).covers(FOCUS, "1.3.0"));
 }

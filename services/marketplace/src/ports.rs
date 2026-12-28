@@ -4,7 +4,7 @@
 use std::future::Future;
 use std::pin::Pin;
 
-use notcho_core::catalog::{Block, CatalogFile, Listing};
+use notcho_core::catalog::{Block, CatalogFile, Listing, Unblock};
 use notcho_core::license::{License, LicenseFile, LicenseRevocation};
 use notcho_core::signature::{Countersignature, SignatureFile};
 use serde::Serialize;
@@ -167,7 +167,10 @@ pub trait Signer: Send + Sync {
         plugin: &'a str,
         versions: &'a str,
         reason: &'a str,
+        at: u64,
     ) -> BoxFuture<'a, Result<Block, PortError>>;
+    /// The lift of `block` (`notcho_core::catalog::unblock`).
+    fn unblock<'a>(&'a self, block: &'a Block) -> BoxFuture<'a, Result<Unblock, PortError>>;
     /// `license` as a token, signed by the license key (`notcho_core::license::issue`).
     fn license<'a>(&'a self, license: &'a License)
     -> BoxFuture<'a, Result<LicenseFile, PortError>>;

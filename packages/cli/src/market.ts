@@ -29,6 +29,10 @@ export function opener(platform: NodeJS.Platform, url: string): [string, string[
   return ["xdg-open", [url]];
 }
 
+/** The OS as the app's network client names it in its User-Agent (ADR 0032 §7): macos, windows or linux. */
+const OS_NAMES: Partial<Record<NodeJS.Platform, string>> = { darwin: "macos", win32: "windows" };
+export const osName = (platform: NodeJS.Platform): string => OS_NAMES[platform] ?? platform;
+
 export type Answer = { status: number; json: Record<string, unknown> };
 /** A request's body: a form, JSON, or bytes of a content type. */
 type Body = { form: Record<string, string> } | { json: unknown } | { bytes: Uint8Array; type: string };
@@ -36,7 +40,10 @@ type Body = { form: Record<string, string> } | { json: unknown } | { bytes: Uint
 /** Sends `method` to the API path `path` with `body` and the token if given; the answer, its body parsed ({} when not JSON). */
 export async function call(ports: Ports, method: string, path: string, body?: Body, token?: string): Promise<Answer | { error: string }> {
   const url = `${marketUrl(ports)}${path}`;
-  const headers: Record<string, string> = { "user-agent": `notcho/${ports.version} (${ports.platform})`, accept: "application/json" };
+  const headers: Record<string, string> = {
+    "user-agent": `notcho/${ports.version} (${osName(ports.platform)})`,
+    accept: "application/json",
+  };
   if (token !== undefined) headers.authorization = `Bearer ${token}`;
   let sent: string | Uint8Array | undefined;
   if (body !== undefined && "form" in body) {

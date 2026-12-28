@@ -69,6 +69,7 @@ registry-store = the plugin registry: { $error }
 registry-files = the plugin folders: { $error }
 registry-revocation = the revocation of { $key } isn't signed by that key or a marketplace
 registry-block = the block of { $plugin } isn't signed by a marketplace
+registry-unblock = the unblock of { $plugin } isn't signed by a marketplace
 registry-license-revocation = the revocation of license { $license } isn't signed by a license key
 
 ## Installing, side-loading and uninstalling.

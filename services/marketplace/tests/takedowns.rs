@@ -17,7 +17,7 @@ use notcho_marketplace::listings::{
 use notcho_marketplace::ports::{Blobs, Clock};
 use notcho_marketplace::store::{Account, Token};
 use support::packages::{key, signed};
-use support::{BrokenStore, World};
+use support::{BrokenStore, REVIEWERS, World};
 
 const ID: &str = "com.example.focus";
 
@@ -108,10 +108,14 @@ impl Desk {
     }
 
     async fn catalog(&self) -> Catalog {
-        let file = self.world.listings.catalog().await.unwrap();
+        let file = self.world.catalog_file().await;
         let keys = [("notcho".to_owned(), self.world.signer.public())];
         let now = UNIX_EPOCH + Duration::from_secs(self.world.clock.now() as u64);
         file.verify(&keys, now).unwrap()
+    }
+
+    async fn unblocks(&self) -> Vec<notcho_core::catalog::Unblock> {
+        self.world.listings.revocations().await.unwrap().unblocks
     }
 
     async fn served(&self) -> Vec<String> {
@@ -125,6 +129,19 @@ impl Desk {
         }
     }
 }
+
+impl Desk {
+    /// The notices mailed since `from` of them, as (to, subject, body).
+    fn mailed(&self, from: usize) -> Vec<(String, String, String)> {
+        self.world.mailer.notices.lock().unwrap()[from..].to_vec()
+    }
+
+    fn mail_count(&self) -> usize {
+        self.world.mailer.notices.lock().unwrap().len()
+    }
+}
+
+const ADA: &str = "ada@example.com";
 
 fn forbidden() -> Error {
     Error::Account(accounts::Error::Forbidden)
@@ -193,14 +210,130 @@ async fn a_block_is_served_at_once_and_waits_for_a_second_reviewer() {
 }
 
 #[tokio::test]
+async fn each_step_of_a_block_is_mailed_to_whom_it_concerns() {
+    let d = desk(&["1.0.0"]).await;
+    let mut from = d.mail_count();
+    let block = d.block("1.0.0").await;
+    let what = format!("{ID} 1.0.0");
+    assert_eq!(
+        d.mailed(from),
+        [
+            (
+                ADA.to_owned(),
+                format!("{what} was blocked"),
+                format!(
+                    "A reviewer blocked {what} on the notcho marketplace: hosts disable it and \
+                     don't install it. A second reviewer confirms the block, and you may appeal \
+                     it once.\n\nWhy: malware"
+                ),
+            ),
+            (
+                REVIEWERS.to_owned(),
+                format!("The block of {what} waits for a second reviewer"),
+                format!(
+                    "A reviewer blocked {what}: a second reviewer confirms or lifts it within 24 \
+                     hours.\n\nWhy: malware"
+                ),
+            ),
+        ]
+    );
+    // The developer hears of each reviewer's step; the reviewers of an appeal.
+    for (who, action, to, subject, body) in [
+        (
+            &d.sam,
+            BlockAction::Confirm,
+            ADA,
+            format!("The block of {what} was confirmed"),
+            format!(
+                "A reviewer confirmed the block of {what} on the notcho marketplace.\n\nWhy: why"
+            ),
+        ),
+        (
+            &d.ada,
+            BlockAction::Appeal,
+            REVIEWERS,
+            format!("An appeal of the block of {what} waits"),
+            format!(
+                "The developer appealed the block of {what}: a reviewer other than the one who \
+                 blocked it upholds or lifts it.\n\nWhy: why"
+            ),
+        ),
+        (
+            &d.sam,
+            BlockAction::Uphold,
+            ADA,
+            format!("The block of {what} was upheld"),
+            format!("A reviewer upheld the block of {what} on the notcho marketplace.\n\nWhy: why"),
+        ),
+        (
+            &d.rex,
+            BlockAction::Lift,
+            ADA,
+            format!("The block of {what} was lifted"),
+            format!("A reviewer lifted the block of {what} on the notcho marketplace.\n\nWhy: why"),
+        ),
+    ] {
+        from = d.mail_count();
+        d.act(who, block.id, action).await.unwrap();
+        assert_eq!(d.mailed(from), [(to.to_owned(), subject, body)]);
+    }
+    // A step refused mails no one.
+    from = d.mail_count();
+    assert!(d.act(&d.sam, block.id, BlockAction::Lift).await.is_err());
+    assert!(d.mailed(from).is_empty());
+}
+
+#[tokio::test]
+async fn an_unconfirmed_block_is_overdue_a_day_after_it_was_made() {
+    let d = desk(&["1.0.0", "1.1.0"]).await;
+    let confirmed = d.block("1.0.0").await;
+    let waiting = d.block("1.1.0").await;
+    assert!(!waiting.overdue);
+    d.act(&d.sam, confirmed.id, BlockAction::Confirm)
+        .await
+        .unwrap();
+    d.act(&d.ada, confirmed.id, BlockAction::Appeal)
+        .await
+        .unwrap();
+    d.world.clock.advance(86_400 - 1);
+    let open = d.world.listings.open_blocks(&d.sam).await.unwrap();
+    assert_eq!(
+        open.iter().map(|b| b.overdue).collect::<Vec<_>>(),
+        [false, false]
+    );
+    d.world.clock.advance(1);
+    let open = d.world.listings.open_blocks(&d.sam).await.unwrap();
+    // A confirmed block isn't, though its appeal waits.
+    assert_eq!(
+        open.iter().map(|b| b.overdue).collect::<Vec<_>>(),
+        [false, true]
+    );
+    assert_eq!(serde_json::to_value(&open[1]).unwrap()["overdue"], true);
+    // Nor is a lifted one.
+    d.act(&d.rex, waiting.id, BlockAction::Lift).await.unwrap();
+    let all = d.world.listings.blocks_of(Some(ID)).await.unwrap();
+    assert!(all.iter().all(|b| !b.overdue), "{all:?}");
+}
+
+#[tokio::test]
 async fn a_lifted_block_leaves_the_list_and_the_catalog() {
     let d = desk(&["1.0.0", "1.1.0"]).await;
     let block = d.block("1.1.0").await;
+    assert_eq!(
+        block.block.at,
+        d.world.clock.now() as u64,
+        "signed with its time"
+    );
     assert_eq!(d.catalog().await.listings[0].release.version, "1.0.0");
+    assert!(d.unblocks().await.is_empty());
     // The reviewer who blocked may lift their own block while no appeal waits.
     let lifted = d.act(&d.rex, block.id, BlockAction::Lift).await.unwrap();
     assert_eq!(lifted.events[0].action, BlockAction::Lift);
     assert!(d.served().await.is_empty());
+    // Hosts that kept it are told by a signed unblock naming it.
+    let [unblock] = d.unblocks().await.try_into().unwrap();
+    assert!(unblock.names(&block.block));
+    assert!(unblock.verify_by(&d.world.signer.public()));
     assert_eq!(d.catalog().await.listings[0].release.version, "1.1.0");
     // Nothing follows a lift, and it no longer waits for anyone.
     for (who, action) in [
@@ -361,6 +494,20 @@ async fn the_developer_pulls_a_version_and_the_catalog_falls_back() {
         .unwrap();
     assert_eq!(pulled.state, State::Pulled);
     assert_eq!(pulled.url, None);
+    let what = format!("{ID} 1.1.0");
+    assert_eq!(
+        d.mailed(d.mail_count() - 1),
+        [(
+            ADA.to_owned(),
+            format!("{what} was pulled"),
+            format!(
+                "{what} was pulled from the notcho marketplace: the catalog falls back to the \
+                 version before it and its files aren't served. Its update feed isn't served \
+                 while it lists this version: sign one without it and upload it.\n\nWhy: broke \
+                 settings"
+            ),
+        )]
+    );
     let review = pulled.review.unwrap();
     assert_eq!(review.reason.as_deref(), Some("broke settings"));
     let log = d.world.store.log(ID, "1.1.0").await.unwrap();
@@ -478,20 +625,20 @@ async fn a_pull_that_loses_a_race_pulls_nothing() {
 #[tokio::test]
 async fn the_catalog_is_kept_until_the_store_changes_or_an_hour_passes() {
     let d = desk(&["1.0.0"]).await;
-    let first = d.world.listings.catalog().await.unwrap();
+    let first = d.world.catalog_file().await;
     // Kept: the signer isn't asked again.
     d.world.signer.down.store(true, Ordering::SeqCst);
     d.world.clock.advance(REBUILD_SECONDS - 1);
-    assert_eq!(d.world.listings.catalog().await.unwrap(), first);
+    assert_eq!(d.world.catalog_file().await, first);
     // An hour on, it is built and signed again.
     d.world.clock.advance(1);
     assert!(d.world.listings.catalog().await.is_err());
     d.world.signer.down.store(false, Ordering::SeqCst);
-    let second = d.world.listings.catalog().await.unwrap();
+    let second = d.world.catalog_file().await;
     assert_ne!(second, first);
     // A change made in the store, by this instance or another, builds it again.
     d.world.signer.down.store(true, Ordering::SeqCst);
-    assert_eq!(d.world.listings.catalog().await.unwrap(), second);
+    assert_eq!(d.world.catalog_file().await, second);
     d.world
         .store
         .update_listing(&{
@@ -511,12 +658,21 @@ async fn the_revocation_list_is_kept_until_the_store_changes() {
     // A block another instance kept is seen at once.
     let kept = VersionBlock {
         id: 0,
-        block: notcho_core::catalog::block(&key(9), ID, "1.0.0", "malware"),
+        block: notcho_core::catalog::block(&key(9), ID, "1.0.0", "malware", 0),
         actor: d.rex.account.id.clone(),
         at: 1,
     };
     d.world.store.insert_block(&kept).await.unwrap();
     assert_eq!(d.served().await, ["1.0.0"]);
+}
+
+#[tokio::test]
+async fn a_revocation_list_with_a_lifted_block_takes_the_signer() {
+    let d = desk(&["1.0.0"]).await;
+    let block = d.block("1.0.0").await;
+    d.act(&d.rex, block.id, BlockAction::Lift).await.unwrap();
+    d.world.signer.down.store(true, Ordering::SeqCst);
+    assert!(d.world.listings.revocations().await.is_err());
 }
 
 #[tokio::test]

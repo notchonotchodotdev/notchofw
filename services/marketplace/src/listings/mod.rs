@@ -443,6 +443,9 @@ pub struct ListingPorts {
     pub signing: Arc<dyn CodeSigning>,
     /// The files the checks reject on sight, by `sha256:<hex>` ([`known_bad`]).
     pub known_bad: Vec<String>,
+    /// Where reviewers are mailed of the blocks and appeals waiting for them
+    /// (`MARKET_REVIEWERS`); none mails no one.
+    pub reviewers: Option<String>,
     pub clock: Arc<dyn Clock>,
     pub signer: Arc<dyn Signer>,
 }
@@ -451,8 +454,9 @@ pub struct ListingPorts {
 pub struct Listings {
     ports: ListingPorts,
     market: Arc<Marketplace>,
-    /// The signed catalog, as last built.
-    catalog: Cache<notcho_core::catalog::CatalogFile>,
+    /// The signed catalog's JSON, as last built: served as it is, without cloning or
+    /// serialising it per request.
+    catalog: Cache<axum::body::Bytes>,
 }
 
 impl Listings {

@@ -65,6 +65,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         scanner: Arc::new(scanner),
         signing: Arc::new(notcho_marketplace::signing::SignatureShape),
         known_bad,
+        reviewers: std::env::var("MARKET_REVIEWERS").ok(),
         clock: clock.clone(),
         signer: signer.clone(),
     };

@@ -493,7 +493,7 @@ async fn the_catalog_lists_each_plugins_newest_published_version_signed() {
         .unwrap();
     published(&world, &ada, &rex, alarm, &["2.0.0"]).await;
 
-    let file = world.listings.catalog().await.unwrap();
+    let file = world.catalog_file().await;
     let parsed = CatalogFile::parse(file.to_json().as_bytes()).unwrap();
     let catalog = parsed.verify(&marketplaces(&world), now(&world)).unwrap();
     assert_eq!(catalog.marketplace, "notcho");
@@ -535,7 +535,7 @@ async fn a_delisted_listing_leaves_the_catalog() {
         reason: "malware".to_owned(),
     };
     world.community.take_down(&rex, &delist).await.unwrap();
-    let file = world.listings.catalog().await.unwrap();
+    let file = world.catalog_file().await;
     let catalog = file.verify(&marketplaces(&world), now(&world)).unwrap();
     assert!(catalog.listings.is_empty());
 }
@@ -580,7 +580,7 @@ async fn the_catalog_carries_what_the_in_app_store_shows() {
             .unwrap();
     }
 
-    let file = world.listings.catalog().await.unwrap();
+    let file = world.catalog_file().await;
     // As the in-app store reads it.
     let shelf = Shelf::read(
         file.to_json().as_bytes(),
@@ -622,7 +622,7 @@ async fn the_catalog_leaves_out_store_fields_a_listing_lacks() {
         .await
         .unwrap();
     published(&world, &ada, &rex, ID, &["1.0.0"]).await;
-    let file = world.listings.catalog().await.unwrap();
+    let file = world.catalog_file().await;
     let entry = &file.catalog["listings"][0];
     for absent in ["category", "domain", "rating"] {
         assert!(entry.get(absent).is_none(), "{absent}: {entry}");
@@ -649,7 +649,7 @@ async fn the_catalog_skips_versions_it_cant_list() {
     let mut odd = record(ID, "1.0.0", State::Published, 1);
     odd.account_id = world.store.listing(ID).await.unwrap().unwrap().account_id;
     world.store.insert_version(&odd).await.unwrap();
-    let file = world.listings.catalog().await.unwrap();
+    let file = world.catalog_file().await;
     let catalog = file.verify(&marketplaces(&world), now(&world)).unwrap();
     assert!(catalog.listings.is_empty());
 }
@@ -718,7 +718,7 @@ async fn a_reviewer_blocks_versions_and_the_list_and_catalog_follow() {
     assert_eq!(read.blocks, [block]);
     // The catalog falls back to the newest version not blocked; with every version blocked the
     // plugin leaves it.
-    let catalog = world.listings.catalog().await.unwrap();
+    let catalog = world.catalog_file().await;
     let catalog = catalog.verify(&marketplaces(&world), now(&world)).unwrap();
     assert_eq!(catalog.listings[0].release.version, "1.0.0");
     world
@@ -726,7 +726,7 @@ async fn a_reviewer_blocks_versions_and_the_list_and_catalog_follow() {
         .block(&rex, ID, &blocking("*", "stolen key"))
         .await
         .unwrap();
-    let catalog = world.listings.catalog().await.unwrap();
+    let catalog = world.catalog_file().await;
     let catalog = catalog.verify(&marketplaces(&world), now(&world)).unwrap();
     assert!(catalog.listings.is_empty());
     assert_eq!(world.listings.revocations().await.unwrap().blocks.len(), 2);
@@ -804,6 +804,40 @@ fn release(version: &str) -> Release {
 fn feed_by(world: &World, plugin: &str, signer: u8) -> notcho_core::feed::FeedFile {
     let expires = world.clock.now() as u64 + 86_400;
     sign_feed(plugin, &[release("1.0.0")], expires, &key(signer))
+}
+
+#[tokio::test]
+async fn a_feed_listing_a_pulled_version_isn_t_served_nor_taken() {
+    // Its developer signed it, so the marketplace can't leave the version out: hosts get no feed
+    // until the developer signs one without it, rather than a version whose files are gone.
+    let (world, ada, rex) = listed().await;
+    published(&world, &ada, &rex, ID, &["1.0.0", "1.1.0"]).await;
+    let expires = world.clock.now() as u64 + 86_400;
+    let both = sign_feed(ID, &[release("1.0.0"), release("1.1.0")], expires, &key(1)).to_json();
+    world
+        .listings
+        .put_feed(&ada, ID, both.as_bytes())
+        .await
+        .unwrap();
+    let why = notcho_marketplace::listings::PullInput {
+        reason: "broke settings".to_owned(),
+    };
+    world.listings.pull(&ada, ID, "1.1.0", &why).await.unwrap();
+    let gone = Err(Error::Account(accounts::Error::NotFound));
+    assert_eq!(world.listings.feed(ID).await, gone);
+    assert_eq!(
+        world.listings.put_feed(&ada, ID, both.as_bytes()).await,
+        Err(Error::InvalidFeed(
+            "it lists 1.1.0, which was pulled: sign a feed without it".to_owned()
+        ))
+    );
+    let older = feed_by(&world, ID, 1).to_json();
+    world
+        .listings
+        .put_feed(&ada, ID, older.as_bytes())
+        .await
+        .unwrap();
+    assert_eq!(world.listings.feed(ID).await.unwrap(), older);
 }
 
 #[tokio::test]
@@ -1015,9 +1049,20 @@ async fn a_delisted_listings_feed_and_files_are_gone() {
         world.listings.put_feed(&ada, ID, text.as_bytes()).await,
         Err(Error::Delisted)
     );
+    // Nor upload a new version or build.
+    let newer = signed(ID, "1.1.0", &key(1));
+    assert_eq!(
+        world.listings.upload(&ada, ID, &newer).await,
+        Err(Error::Delisted)
+    );
+    let build = world
+        .listings
+        .upload_build(&ada, ID, "1.0.0", "windows", "Focus.zip", b"app")
+        .await;
+    assert_eq!(build, Err(Error::Delisted));
     // Other listings' files still download, and the catalog leaves it out.
     assert!(world.listings.download(&other_package).await.is_ok());
-    let catalog = world.listings.catalog().await.unwrap();
+    let catalog = world.catalog_file().await;
     let catalog = catalog.verify(&marketplaces(&world), now(&world)).unwrap();
     let ids: Vec<_> = catalog.listings.iter().map(|l| l.id.as_str()).collect();
     assert_eq!(ids, [other]);

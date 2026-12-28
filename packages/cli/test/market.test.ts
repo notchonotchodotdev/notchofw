@@ -1,7 +1,7 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { EXIT } from "../src/cli.ts";
-import { loginCommand, logoutCommand, MARKET_URL, marketUrl, opener } from "../src/market.ts";
+import { loginCommand, logoutCommand, MARKET_URL, marketUrl, opener, osName } from "../src/market.ts";
 import type { HttpResponse } from "../src/ports.ts";
 import { fakePorts, type HttpCall, type Run } from "./fakes.ts";
 
@@ -9,7 +9,7 @@ const cwd = join("/", "Users", "me", "my plugin");
 const NATIVE = join("/", "nm", "cli-darwin-arm64");
 const NOTCHO = join(NATIVE, "bin", "notcho");
 const API = "https://market.example";
-const UA = "notcho/1.2.3 (darwin)";
+const UA = "notcho/1.2.3 (macos)";
 
 const json = (status: number, body: unknown): HttpResponse => ({ status, body: JSON.stringify(body) });
 
@@ -82,6 +82,14 @@ describe("the marketplace's address", () => {
     ["linux", "xdg-open", ["u"]],
   ] as const)("is opened on %s with %s", (platform, command, args) => {
     expect(opener(platform, "u")).toEqual([command, args]);
+  });
+
+  it.each([
+    ["darwin", "macos"],
+    ["win32", "windows"],
+    ["linux", "linux"],
+  ] as const)("names %s %s in the User-Agent, as the app's client does", (platform, name) => {
+    expect(osName(platform)).toBe(name);
   });
 });
 

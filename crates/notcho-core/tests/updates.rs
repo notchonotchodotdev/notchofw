@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use notcho_core::actor::{Input, Logic};
 use notcho_core::catalog::{
-    Block, CATALOG_LIMIT, Listing, REVOCATIONS_LIMIT, RevocationList, block, sign_catalog,
+    Block, CATALOG_LIMIT, Listing, REVOCATIONS_LIMIT, RevocationList, block, sign_catalog, unblock,
 };
 use notcho_core::clock::VirtualClock;
 use notcho_core::driver::Driver;
@@ -721,7 +721,7 @@ fn a_blocked_version_is_skipped_for_the_newest_one_not_blocked() {
         (manifest(A, "1.0.0", Some(FEED)), Some(1)),
         (manifest(B, "1.0.0", None), Some(1)),
     ];
-    let blocked = [block(&key(9), A, ">=1.2.0", "malware")];
+    let blocked = [block(&key(9), A, ">=1.2.0", "malware", 0)];
     let mut rig = rig_blocking(&installed, false, true, &blocked);
     let package = zip(&manifest(A, "1.1.0", Some(FEED)), Some(1));
     let allowed = release("1.1.0", &package);
@@ -1145,8 +1145,9 @@ fn full_list() -> RevocationList {
     RevocationList {
         v: 1,
         revocations: vec![revoke(&key(9), &key(3).public())],
-        blocks: vec![block(&key(9), A, "1.0.0", "malware")],
+        blocks: vec![block(&key(9), A, "1.0.0", "malware", 0)],
         licenses: vec![revoke_license(&key(8), "lic_1", "refunded")],
+        ..RevocationList::default()
     }
 }
 
@@ -1249,6 +1250,28 @@ fn the_list_s_entries_are_applied_key_revocations_blocks_and_licenses() {
 }
 
 #[test]
+fn a_list_s_unblocks_apply_before_its_blocks() {
+    // A list that still carries a block beside its unblock (one replayed with a newer list's
+    // unblocks) disables nothing.
+    let mut rig = marketed("https://market.example.com");
+    rig.advance(FIRST_CHECK);
+    let lifted = block(&key(9), A, "1.0.0", "malware", 0);
+    let mut listed = full_list();
+    listed.blocks = vec![lifted.clone()];
+    listed.unblocks = vec![unblock(&key(9), &lifted), unblock(&key(4), &lifted)];
+    rig.respond(0, ok(list(&listed)));
+    let registry = rig.driver.manager().registry();
+    assert!(registry.blocks().is_empty());
+    assert_eq!(
+        registry.unblocks(),
+        &listed.unblocks[..1],
+        "a forged one is dropped"
+    );
+    assert!(warned(&rig).is_empty(), "{:?}", rig.notices());
+    assert!(rig.driver.manager().plugins(&[])[0].enabled);
+}
+
+#[test]
 fn entries_no_known_key_signed_are_dropped_and_the_rest_applied() {
     let mut rig = marketed("https://market.example.com");
     rig.advance(FIRST_CHECK);
@@ -1256,7 +1279,7 @@ fn entries_no_known_key_signed_are_dropped_and_the_rest_applied() {
     forged
         .revocations
         .insert(0, revoke(&key(4), &key(3).public()));
-    forged.blocks.insert(0, block(&key(4), A, "*", "forged"));
+    forged.blocks.insert(0, block(&key(4), A, "*", "forged", 0));
     forged
         .licenses
         .insert(0, revoke_license(&key(4), "lic_0", "forged"));

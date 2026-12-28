@@ -89,7 +89,7 @@ async fn the_catalog_and_revocations_are_public_and_cached_briefly() {
     assert_eq!(status, StatusCode::OK);
     assert_eq!(
         body,
-        json!({ "v": 1, "revocations": [], "blocks": [], "licenses": [] })
+        json!({ "v": 1, "revocations": [], "blocks": [], "unblocks": [], "licenses": [] })
     );
 
     api.world

@@ -6,10 +6,21 @@ use notcho_core::signature;
 use notcho_protocol::manifest::{Manifest, Version};
 
 use super::*;
+use crate::community;
 
 const MAX_FILE_BYTES: usize = 128;
 
 impl Listings {
+    /// Listing `id` of the request's account, unless it is delisted: it then takes no upload nor
+    /// feed (403 `delisted`).
+    pub(super) async fn owned_listed(&self, principal: &Principal, id: &str) -> Result<Listing> {
+        let listing = self.owned(principal, id).await?;
+        if community::delisted(self.ports.store.as_ref(), id).await? {
+            return Err(Error::Delisted);
+        }
+        Ok(listing)
+    }
+
     /// Checks a `.notchoplugin` for listing `id`, keeps it in quarantine and records its version
     /// as `pending`. The package must follow spec §12.1 and §12.2, be this listing's plugin, be
     /// signed by a key linked to the account (or one its rotations reach), and be newer than every
@@ -20,7 +31,7 @@ impl Listings {
         id: &str,
         bytes: &[u8],
     ) -> Result<VersionView> {
-        self.owned(principal, id).await?;
+        self.owned_listed(principal, id).await?;
         if bytes.len() > MAX_PACKAGE {
             return Err(Error::TooLarge(MAX_PACKAGE));
         }
@@ -80,7 +91,7 @@ impl Listings {
         file: &str,
         bytes: &[u8],
     ) -> Result<BuildView> {
-        let listing = self.owned(principal, id).await?;
+        let listing = self.owned_listed(principal, id).await?;
         if listing.kind == Kind::Plugin {
             return Err(invalid(
                 "kind",

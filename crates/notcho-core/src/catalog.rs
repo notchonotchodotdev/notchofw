@@ -3,8 +3,9 @@
 //! key the host ships over `notcho-catalog-v1\n` and the `catalog` object in RFC 8785 canonical
 //! JSON, and expires a week after it is signed. The revocation list isn't signed itself: each
 //! entry is. A [`Block`] withdraws some versions of one plugin without revoking its developer's
-//! key. [`sign_catalog`] and [`block`] are what the marketplace writes; [`CatalogFile::verify`],
-//! [`RevocationList::parse`] and [`Block::verify_by`] are what the core checks.
+//! key, and an [`Unblock`] lifts one block. [`sign_catalog`], [`block`] and [`unblock`] are what
+//! the marketplace writes; [`CatalogFile::verify`], [`RevocationList::parse`],
+//! [`Block::verify_by`] and [`Unblock::verify_by`] are what the core checks.
 
 use std::fmt;
 use std::time::SystemTime;
@@ -26,6 +27,7 @@ pub const REVOCATIONS_LIMIT: usize = 4 * 1024 * 1024;
 const VERSION: u64 = 1;
 const CATALOG: &str = "notcho-catalog-v1\n";
 const BLOCK: &str = "notcho-block-v1\n";
+const UNBLOCK: &str = "notcho-unblock-v1\n";
 
 /// Why a versioned document (a catalog, a revocation list, a license token) wasn't read.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -179,6 +181,9 @@ pub struct Block {
     pub versions: String,
     /// Why, for the user.
     pub reason: String,
+    /// When it was made (seconds since 1970, UTC), so the same block made again after an
+    /// [`Unblock`] lifted it is another block.
+    pub at: u64,
     pub signature: String,
 }
 
@@ -196,25 +201,73 @@ impl Block {
     }
 
     fn signed(&self) -> Value {
-        json!({ "plugin": self.plugin, "versions": self.versions, "reason": self.reason })
+        json!({
+            "plugin": self.plugin,
+            "versions": self.versions,
+            "reason": self.reason,
+            "at": self.at,
+        })
     }
 }
 
-/// Blocks the `versions` (an npm range) of `plugin` for `reason`, signed by the marketplace's `key`.
+/// Blocks the `versions` (an npm range) of `plugin` for `reason` at time `at`, signed by the
+/// marketplace's `key`.
 #[must_use]
-pub fn block(key: &DeveloperKey, plugin: &str, versions: &str, reason: &str) -> Block {
+pub fn block(key: &DeveloperKey, plugin: &str, versions: &str, reason: &str, at: u64) -> Block {
     let mut block = Block {
         plugin: plugin.to_owned(),
         versions: versions.to_owned(),
         reason: reason.to_owned(),
+        at,
         signature: String::new(),
     };
     block.signature = key.sign_as(BLOCK, &block.signed());
     block
 }
 
-/// The marketplace's revocation list: revoked keys, version blocks and revoked licenses. Each
-/// entry carries its own signature, which the registry checks as it keeps it.
+/// A marketplace's lift of one [`Block`] of `plugin`, named by the block's signature: hosts drop
+/// that block and never keep it again.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Unblock {
+    pub plugin: String,
+    /// The signature of the block it lifts.
+    pub block: String,
+    pub signature: String,
+}
+
+impl Unblock {
+    /// Whether `key` signed this unblock.
+    #[must_use]
+    pub fn verify_by(&self, key: &PublicKey) -> bool {
+        key.verifies(UNBLOCK, &canonical(&self.signed()), &self.signature)
+    }
+
+    /// Whether it lifts `block`.
+    #[must_use]
+    pub fn names(&self, block: &Block) -> bool {
+        self.block == block.signature
+    }
+
+    fn signed(&self) -> Value {
+        json!({ "plugin": self.plugin, "block": self.block })
+    }
+}
+
+/// Lifts `block`, signed by the marketplace's `key`.
+#[must_use]
+pub fn unblock(key: &DeveloperKey, block: &Block) -> Unblock {
+    let mut unblock = Unblock {
+        plugin: block.plugin.clone(),
+        block: block.signature.clone(),
+        signature: String::new(),
+    };
+    unblock.signature = key.sign_as(UNBLOCK, &unblock.signed());
+    unblock
+}
+
+/// The marketplace's revocation list: revoked keys, version blocks, the lifts of blocks and
+/// revoked licenses. Each entry carries its own signature, which the registry checks as it keeps
+/// it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RevocationList {
     pub v: u64,
@@ -222,6 +275,8 @@ pub struct RevocationList {
     pub revocations: Vec<Revocation>,
     #[serde(default)]
     pub blocks: Vec<Block>,
+    #[serde(default)]
+    pub unblocks: Vec<Unblock>,
     #[serde(default)]
     pub licenses: Vec<LicenseRevocation>,
 }
