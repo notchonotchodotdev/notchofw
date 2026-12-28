@@ -235,6 +235,7 @@ Every host composes its core in the FFI's root, so macOS, Windows and Linux shar
 - **Mid-session expiry:** the daily check also checks each running paid plugin's license again, so a trial or subscription that ends while it runs stops within a day.
 - **Buy and restore:** Settings shows a trial's days left, and for the buy state **Buy…** (`<market>/listings/<id>`) and **Restore Purchase…** (`<market>/restore/<id>?device=<device key>`), opened in the browser. The restore page and handing its token back to the host are the website's (not built yet).
 - **License keys:** `license::LICENSE_KEYS`, empty until the marketplace's license key exists, as `MARKETPLACE_KEYS` is.
+
 ## Refunds and chargebacks (NOT-490)
 
 - **A refund revokes at once,** full or partial (Decisions 8 makes no exception; the operator decides a partial refund with the vendor, knowing it ends the license). A chargeback revokes the same way and marks its order disputed; the account's checkouts are refused (409 `disputed`) until the vendor reports the dispute closed. Trials stay open to it.
