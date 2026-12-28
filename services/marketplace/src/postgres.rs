@@ -800,6 +800,18 @@ impl ListingStore for PgStore {
         })
     }
 
+    fn listings_of<'a>(&'a self, account: &'a str) -> BoxFuture<'a, StoreResult<Vec<Listing>>> {
+        Box::pin(
+            self.rows(
+                sqlx::query(
+                    "SELECT * FROM listings WHERE account_id = $1 ORDER BY name COLLATE \"C\", id",
+                )
+                .bind(account),
+                listing,
+            ),
+        )
+    }
+
     fn verified_domain_owners<'a>(
         &'a self,
         domain: &'a str,

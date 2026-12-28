@@ -291,6 +291,15 @@ pub struct ListingSummary {
     pub icon: Option<String>,
 }
 
+/// A listing on its developer's dashboard, with every version they uploaded.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct OwnListing {
+    pub id: String,
+    pub name: String,
+    pub kind: Kind,
+    pub versions: Vec<VersionView>,
+}
+
 /// Why a listing request failed; [`Error::code`] is the API's stable `code`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {

@@ -1102,3 +1102,74 @@ async fn developers_see_their_versions_states_and_reasons_newest_first() {
         Error::Account(accounts::Error::NotFound)
     );
 }
+
+#[tokio::test]
+async fn a_developers_session_lists_their_listings_with_every_version() {
+    let (world, ada, rex) = listed().await;
+    let mut draft = input();
+    draft.name = "Alarm".to_owned();
+    world
+        .listings
+        .put_listing(&ada, "com.example.alarm", &draft)
+        .await
+        .unwrap();
+    upload(&world, &ada, &signed(ID, "1.0.0", &key(1))).await;
+    world.listings.run_checks().await.unwrap();
+    world
+        .listings
+        .decide(&rex, ID, "1.0.0", None, &decision(false, Some("Crashes")))
+        .await
+        .unwrap();
+
+    let session = world.session("ada@example.com").await;
+    let own = world
+        .listings
+        .mine(&world.principal(&session).await)
+        .await
+        .unwrap();
+    let names: Vec<(&str, &str, Kind)> = own
+        .iter()
+        .map(|l| (l.id.as_str(), l.name.as_str(), l.kind))
+        .collect();
+    assert_eq!(
+        names,
+        [
+            ("com.example.alarm", "Alarm", Kind::Both),
+            (ID, "Focus", Kind::Both)
+        ]
+    );
+    assert!(own[0].versions.is_empty());
+    assert_eq!(own[1].versions.len(), 1);
+    assert_eq!(reason(&own[1].versions[0]), Some("Crashes".to_owned()));
+
+    // Only a session: an API token manages no account.
+    assert_eq!(
+        world.listings.mine(&ada).await.unwrap_err(),
+        Error::Account(accounts::Error::Forbidden)
+    );
+    // Someone without listings has none.
+    let bob = world.session("bob@example.com").await;
+    let none = world.listings.mine(&world.principal(&bob).await).await;
+    assert_eq!(none.unwrap(), []);
+}
+
+#[tokio::test]
+async fn listing_a_developers_listings_fails_with_the_store() {
+    let world = World::with_store(Arc::new(BrokenStore));
+    let principal = Principal {
+        account: notcho_marketplace::store::Account::default(),
+        token: notcho_marketplace::store::Token {
+            id: "t".to_owned(),
+            account_id: String::new(),
+            hash: String::new(),
+            scopes: vec!["session".to_owned()],
+            label: "session".to_owned(),
+            created_at: 0,
+            expires_at: None,
+        },
+    };
+    assert!(matches!(
+        world.listings.mine(&principal).await.unwrap_err(),
+        Error::Account(accounts::Error::Internal(_))
+    ));
+}

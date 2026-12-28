@@ -146,7 +146,7 @@ impl FromRequestParts<Arc<Marketplace>> for Auth {
 
 /// The connecting IP, as the server's connection info gives it.
 /// shortcut: behind a proxy this is the proxy's address; read its forwarded-for header then.
-struct ClientIp(String);
+pub(crate) struct ClientIp(pub(crate) String);
 
 impl<S: Send + Sync> FromRequestParts<S> for ClientIp {
     type Rejection = Error;
@@ -399,7 +399,8 @@ async fn link_key(
 
 type Shop = State<Arc<Listings>>;
 
-/// The whole API: [`router`]'s routes, the listing routes and the community routes.
+/// The whole service: [`router`]'s routes, the listing routes, the community routes and the
+/// website ([`crate::web`]).
 pub fn api(community: Arc<Community>) -> Router {
     let listings = community.listings().clone();
     let routes = Router::new()
@@ -431,7 +432,8 @@ pub fn api(community: Arc<Community>) -> Router {
         .with_state(listings.clone());
     router(listings.market().clone())
         .merge(routes)
-        .merge(community_routes(community))
+        .merge(community_routes(community.clone()))
+        .merge(crate::web::router(community))
 }
 
 impl IntoResponse for listings::Error {

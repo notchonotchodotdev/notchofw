@@ -67,6 +67,8 @@ pub trait ListingStore: Store {
     /// The listings with a published version that `query` matches and that weren't delisted
     /// (`crate::community`), by name (byte order), then id.
     fn listings<'a>(&'a self, query: &'a ListingQuery) -> BoxFuture<'a, StoreResult<Vec<Listing>>>;
+    /// Every listing of `account`, published or not, by name (byte order), then id.
+    fn listings_of<'a>(&'a self, account: &'a str) -> BoxFuture<'a, StoreResult<Vec<Listing>>>;
     /// The accounts that verified `domain`, by id.
     fn verified_domain_owners<'a>(
         &'a self,

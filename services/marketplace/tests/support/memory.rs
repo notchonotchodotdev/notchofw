@@ -498,6 +498,18 @@ impl ListingStore for MemoryStore {
         ready(Ok(found.into_iter().skip(skip).take(take).collect()))
     }
 
+    fn listings_of<'a>(&'a self, account: &'a str) -> BoxFuture<'a, StoreResult<Vec<Listing>>> {
+        let data = self.data.lock().unwrap();
+        let mut found: Vec<Listing> = data
+            .listings
+            .iter()
+            .filter(|l| l.account_id == account)
+            .cloned()
+            .collect();
+        found.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
+        ready(Ok(found))
+    }
+
     fn verified_domain_owners<'a>(
         &'a self,
         domain: &'a str,
@@ -863,6 +875,9 @@ impl ListingStore for BrokenStore {
         broken()
     }
     fn listings<'a>(&'a self, _: &'a ListingQuery) -> BoxFuture<'a, StoreResult<Vec<Listing>>> {
+        broken()
+    }
+    fn listings_of<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Vec<Listing>>> {
         broken()
     }
     fn verified_domain_owners<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Vec<String>>> {

@@ -29,7 +29,8 @@ use validate::{display_name, normalize_domain, normalize_email, publish_scopes, 
 const SIGN_IN_LINK_SECONDS: i64 = 15 * 60;
 const OAUTH_STATE_SECONDS: i64 = 10 * 60;
 const KEY_CHALLENGE_SECONDS: i64 = 10 * 60;
-const SESSION_SECONDS: i64 = 30 * 86_400;
+/// How long a session lasts.
+pub const SESSION_SECONDS: i64 = 30 * 86_400;
 const DEVICE_SECONDS: i64 = 10 * 60;
 const DEVICE_POLL_SECONDS: i64 = 5;
 /// RFC 8628 §3.5: each `slow_down` adds 5 seconds to the interval.
@@ -195,7 +196,9 @@ pub struct Principal {
 }
 
 impl Principal {
-    fn is_session(&self) -> bool {
+    /// Whether it came with a session (a browser's sign-in), not an API token.
+    #[must_use]
+    pub fn is_session(&self) -> bool {
         self.token.scopes.iter().any(|s| s == SESSION_SCOPE)
     }
 }

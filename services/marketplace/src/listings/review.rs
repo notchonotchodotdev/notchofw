@@ -147,6 +147,26 @@ impl Listings {
         Ok(self.newest_first(versions, &builds, |_| true, true))
     }
 
+    /// The listings of a session's account, by name, each with every version as [`Self::uploads`]
+    /// shows it: the website's dashboard.
+    pub async fn mine(&self, principal: &Principal) -> Result<Vec<OwnListing>> {
+        if !principal.is_session() {
+            return Err(accounts::Error::Forbidden.into());
+        }
+        let mut own = Vec::new();
+        for listing in self.ports.store.listings_of(&principal.account.id).await? {
+            let versions = self.ports.store.versions(&listing.id).await?;
+            let builds = self.ports.store.builds(&listing.id).await?;
+            own.push(OwnListing {
+                versions: self.newest_first(versions, &builds, |_| true, true),
+                id: listing.id,
+                name: listing.name,
+                kind: listing.kind,
+            });
+        }
+        Ok(own)
+    }
+
     /// Listing `id`, if the request may review it: a reviewer's, not of their own account.
     pub(super) async fn reviewable(&self, principal: &Principal, id: &str) -> Result<Listing> {
         self.market.may_review(principal)?;

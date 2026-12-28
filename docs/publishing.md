@@ -114,7 +114,7 @@ Tell your users what the plugin does and why it needs each permission. The app s
 
 ### Sign in to the marketplace
 
-`notcho publish` uploads to the marketplace, which is being built. Set up a second factor (an authenticator app) on your account on the website first, then sign in and link your signing key once:
+`notcho publish` uploads to the marketplace, which is being built. Set up a second factor (an authenticator app) on your account page on the marketplace website (`/account`, after signing in with an emailed link or GitHub) first, then sign in and link your signing key once:
 
 ```sh
 bunx notcho login
@@ -161,7 +161,7 @@ The listing's name and summary come from `name` and `description` in `notcho.jso
 bunx notcho publish macos=dist/Focus.dmg windows=dist/Focus-windows.zip
 ```
 
-Publish prints each build's size before uploading it; a large build can take a while on a slow connection. Each version goes to review first, so it shows as `pending`. Automated checks run first: they reject a package that no longer reads, isn't signed or carries malware, and a paid plugin (one with `license`) whose `engines.notcho` allows a notcho older than 1.0.0, which would run it free. A reviewer then approves or rejects it. `--wait` waits for review to end, asking every 30 seconds, and shows the final state; it exits 0 only when the version is published. Ctrl-C stops waiting; the version stays in review.
+Publish prints each build's size before uploading it; a large build can take a while on a slow connection. Each version goes to review first, so it shows as `pending`. Automated checks run first: they reject a package that no longer reads, isn't signed or carries malware, and a paid plugin (one with `license`) whose `engines.notcho` allows a notcho older than 1.0.0, which would run it free. A reviewer then approves or rejects it. `--wait` waits for review to end, asking every 30 seconds, and shows the final state; it exits 0 only when the version is published. Ctrl-C stops waiting; the version stays in review. Your account page on the website also lists each listing's uploads with their state and the reviewer's reason, and makes API tokens (for CI, say) with a code from your authenticator app.
 
 When the marketplace refuses an upload, publish shows why, with its code: for example `the listing has this version or a later one; raise the version (version_not_newer)`. Other codes are `id_taken` and `id_reserved` (the id belongs to another account), `invalid_package`, `unsigned`, `key_not_linked` (run `notcho keys link`), `too_large` and `rate_limited` (wait and try again).
 

@@ -262,6 +262,24 @@ async fn search(store: &dyn ListingStore) {
     assert_eq!(ids(&page), ["com.example.focus", "com.example.aaa"]);
     let past = store.listings(&query(&all, None, 10, 2)).await.unwrap();
     assert!(past.is_empty());
+
+    // An account's own listings: drafts too, by name, then id; nobody else's.
+    store
+        .insert_listing(&listing("com.example.other", "l2", Kind::Plugin, "Other"))
+        .await
+        .unwrap();
+    assert_eq!(
+        ids(&store.listings_of("l1").await.unwrap()),
+        [
+            "com.example.alarm",
+            "com.example.draft",
+            "com.example.focus",
+            "com.example.aaa",
+            "com.example.zen"
+        ]
+    );
+    assert_eq!(store.listings_of("l1").await.unwrap()[0], alarm);
+    assert!(store.listings_of("l4").await.unwrap().is_empty());
 }
 
 /// A review move of `version` of `listing` (its build for `os`, if given).

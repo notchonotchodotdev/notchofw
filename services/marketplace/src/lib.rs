@@ -2,7 +2,8 @@
 //! profiles, listings, uploads and versions, their automated and human review, and ratings,
 //! reports and takedowns so far. The rules are in [`accounts`], [`listings`] and [`community`],
 //! behind the ports in [`ports`], [`store`], [`listings::store`] and [`community::store`]; [`http`]
-//! maps them to the API, and [`postgres`] and [`adapters`] are the real adapters.
+//! maps them to the API and [`web`] to the website, and [`postgres`] and [`adapters`] are the real
+//! adapters.
 #![cfg(not(loom))]
 
 pub mod accounts;
@@ -15,3 +16,4 @@ pub mod ports;
 pub mod postgres;
 pub mod store;
 pub mod totp;
+pub mod web;
