@@ -1,0 +1,595 @@
+//! Prices, checkout, purchases and licenses (ADR 0033 §2 to §5; NOT-487). A listing's developer
+//! prices it (free, one-time or a subscription, with an optional trial) and changes the model only
+//! forward. A signed-in buyer checks out through the merchant of record ([`PaymentVendor`]); its
+//! signed webhook turns the order into a license (an entitlement), idempotent by the vendor's event
+//! id. A license is activated on up to [`MAX_DEVICES`] device keys, each getting a token signed by
+//! the marketplace's license key (`notcho_core::license::issue`, through the [`Signer`]), and a
+//! device refreshes its tokens with a request its key signed, no account needed. Refunds,
+//! chargebacks and the license revocation list are NOT-490; [`Payments::revoke`] is their seam.
+
+use std::sync::Arc;
+
+use data_encoding::HEXLOWER;
+use notcho_core::license::{GRACE, Kind, License, LicenseFile, RefreshRequest};
+use notcho_core::signature::PublicKey;
+use notcho_protocol::manifest::{Version, is_semver_range};
+use serde::{Deserialize, Serialize};
+
+use crate::accounts::{self, Principal};
+use crate::listings::{self, Listings, State};
+use crate::ports::{Clock, PortError, Random, Signer};
+use crate::store::StoreError;
+
+pub mod store;
+pub mod vendor;
+
+pub use store::{
+    Cutover, Entitlement, Model, Order, PaymentStore, Period, Price, Pricing, kind_str, parse_kind,
+};
+pub use vendor::{PaymentVendor, VendorEvent};
+
+/// Devices a license is activated on at most (ADR 0033, Decisions 6).
+pub const MAX_DEVICES: i64 = 5;
+/// The trials a developer may offer, in days.
+pub const TRIAL_DAYS: [i32; 2] = [7, 14];
+/// When a purchase's token asks to be refreshed: 30 days after it was issued.
+pub const PURCHASE_REFRESH: i64 = 30 * 86_400;
+/// When a subscription's token asks to be refreshed: 3 days before the period paid ends.
+pub const SUBSCRIPTION_REFRESH: i64 = 3 * 86_400;
+/// How far a refresh request's `time` may be from the server's clock, either way.
+pub const REFRESH_WINDOW: i64 = 5 * 60;
+/// The license ids one refresh request asks for at most.
+pub const MAX_REFRESH: usize = 100;
+
+/// Why a payments request failed; [`Error::code`] is the API's stable `code`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Error {
+    /// Sign-in, input, not found, the database, the signer, or a listing read.
+    Listing(listings::Error),
+    /// The listing is free: nothing to buy or try.
+    NotForSale,
+    /// The account holds a live license for what the listing sells now.
+    AlreadyOwned,
+    /// Paid to free, or subscription to one-time.
+    PriceChangeRefused,
+    /// The listing offers no trial.
+    NoTrial,
+    /// The account tried the listing before.
+    TrialUsed,
+    /// The license is activated on [`MAX_DEVICES`] other devices.
+    DeviceLimit,
+    /// The license expired or was revoked.
+    Ended,
+    /// The vendor's event names an order without what it needs.
+    UnknownOrder,
+    /// The vendor's webhook didn't verify or read, and why.
+    BadWebhook(String),
+    /// The vendor failed, and why.
+    Vendor(String),
+    /// A refresh request too far from the server's clock, or with a nonce used before.
+    Replayed,
+}
+
+impl Error {
+    #[must_use]
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::Listing(error) => error.code(),
+            Self::NotForSale => "not_for_sale",
+            Self::AlreadyOwned => "already_owned",
+            Self::PriceChangeRefused => "price_change_refused",
+            Self::NoTrial => "no_trial",
+            Self::TrialUsed => "trial_used",
+            Self::DeviceLimit => "device_limit",
+            Self::Ended => "license_ended",
+            Self::UnknownOrder => "unknown_order",
+            Self::BadWebhook(_) => "bad_webhook",
+            Self::Vendor(_) => "vendor_unavailable",
+            Self::Replayed => "replayed",
+        }
+    }
+
+    #[must_use]
+    pub fn message(&self) -> String {
+        match self {
+            Self::Listing(error) => error.message(),
+            Self::NotForSale => "the listing is free".to_owned(),
+            Self::AlreadyOwned => "this account has a license for the listing".to_owned(),
+            Self::PriceChangeRefused => {
+                "a price changes only forward: free to paid, one-time to subscription".to_owned()
+            }
+            Self::NoTrial => "the listing offers no trial".to_owned(),
+            Self::TrialUsed => "this account tried the listing before".to_owned(),
+            Self::DeviceLimit => {
+                format!("the license is active on {MAX_DEVICES} devices; deactivate one first")
+            }
+            Self::Ended => "the license expired or was revoked".to_owned(),
+            Self::UnknownOrder => "no such order, or nothing to renew".to_owned(),
+            Self::BadWebhook(why) => format!("the webhook was refused: {why}"),
+            Self::Vendor(why) => format!("the payment vendor failed: {why}"),
+            Self::Replayed => {
+                "send a refresh once, with the time within 5 minutes of the server's".to_owned()
+            }
+        }
+    }
+}
+
+impl From<accounts::Error> for Error {
+    fn from(error: accounts::Error) -> Self {
+        Self::Listing(error.into())
+    }
+}
+
+impl From<StoreError> for Error {
+    fn from(error: StoreError) -> Self {
+        Self::Listing(error.into())
+    }
+}
+
+impl From<PortError> for Error {
+    fn from(error: PortError) -> Self {
+        Self::Listing(error.into())
+    }
+}
+
+type Result<T, E = Error> = std::result::Result<T, E>;
+
+fn invalid(field: &'static str, why: &'static str) -> Error {
+    accounts::Error::InvalidInput(field, why).into()
+}
+
+/// Whether `cents` is a price point (ADR 0033, Decisions 5): $1.99 to $49.99 every dollar, then
+/// $54.99 to $999.99 every $5.
+#[must_use]
+pub fn is_price(cents: i64) -> bool {
+    ((199..=4999).contains(&cents) && cents % 100 == 99)
+        || ((5499..=99_999).contains(&cents) && (cents + 1) % 500 == 0)
+}
+
+/// `price`, if it is one a developer may set.
+fn check(price: &Price) -> Result<()> {
+    let paid = price.model != Model::Free;
+    if paid != is_price(price.cents) {
+        return Err(invalid(
+            "cents",
+            "free costs 0; a paid price is $1.99 to $49.99 ending in .99, then every $5 to $999.99",
+        ));
+    }
+    if price.versions.is_some() && price.model != Model::OneTime {
+        return Err(invalid("versions", "only a one-time price covers versions"));
+    }
+    if price
+        .versions
+        .as_deref()
+        .is_some_and(|v| !is_semver_range(v))
+    {
+        return Err(invalid("versions", "give an npm range, such as 1.x"));
+    }
+    if price.period.is_some() != (price.model == Model::Subscription) {
+        return Err(invalid(
+            "period",
+            "a subscription, and only it, is monthly or yearly",
+        ));
+    }
+    if price
+        .trial_days
+        .is_some_and(|d| !paid || !TRIAL_DAYS.contains(&d))
+    {
+        return Err(invalid(
+            "trial_days",
+            "a paid listing's trial is 7 or 14 days",
+        ));
+    }
+    Ok(())
+}
+
+/// When `license`'s tokens stop; never for a purchase.
+fn expires(license: &Entitlement) -> Option<i64> {
+    let end = license.period_end?;
+    Some(match license.kind {
+        Kind::Subscription => end + GRACE.cast_signed(),
+        _ => end,
+    })
+}
+
+/// Why a license gives no token now, if it doesn't.
+fn ended(license: &Entitlement, now: i64) -> Option<&'static str> {
+    if license.revoked_at.is_some() {
+        return Some("revoked");
+    }
+    expires(license).filter(|&e| now >= e).map(|_| "expired")
+}
+
+fn seconds(time: i64) -> u64 {
+    time.unsigned_abs()
+}
+
+/// A checkout's answer: our order and where the vendor takes the buyer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Checkout {
+    pub order: String,
+    pub url: String,
+}
+
+/// A license as its account sees it (restoring purchases).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LicenseView {
+    pub id: String,
+    pub listing: String,
+    pub plugin: String,
+    pub kind: Kind,
+    pub versions: Option<String>,
+    /// When its tokens stop; never for a purchase.
+    pub expires: Option<i64>,
+    /// How many devices it is activated on.
+    pub devices: usize,
+}
+
+/// A license a refresh gives no token for, and why: `revoked`, `expired` or `not_activated`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Ended {
+    pub license: String,
+    pub reason: &'static str,
+}
+
+/// A refresh's answer.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Refreshed {
+    pub tokens: Vec<LicenseFile>,
+    pub ended: Vec<Ended>,
+}
+
+/// A license to activate on a device key (`ed25519:…`).
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Activation {
+    pub license: String,
+    pub device: String,
+}
+
+/// The ports the payment rules use.
+pub struct PaymentPorts {
+    pub store: Arc<dyn PaymentStore>,
+    pub vendor: Arc<dyn PaymentVendor>,
+    pub signer: Arc<dyn Signer>,
+    pub clock: Arc<dyn Clock>,
+    pub random: Arc<dyn Random>,
+}
+
+/// The payment rules. Sign-in and publishing rights come from the account rules.
+pub struct Payments {
+    ports: PaymentPorts,
+    listings: Arc<Listings>,
+}
+
+impl Payments {
+    #[must_use]
+    pub fn new(ports: PaymentPorts, listings: Arc<Listings>) -> Self {
+        Self { ports, listings }
+    }
+
+    /// The listing rules, to sign requests in.
+    #[must_use]
+    pub fn listings(&self) -> &Arc<Listings> {
+        &self.listings
+    }
+
+    fn now(&self) -> i64 {
+        self.ports.clock.now()
+    }
+
+    fn id(&self, prefix: &str) -> String {
+        format!("{prefix}{}", HEXLOWER.encode(&self.ports.random.bytes(16)))
+    }
+
+    async fn find(&self, id: &str) -> Result<listings::Listing> {
+        Ok(self
+            .ports
+            .store
+            .listing(id)
+            .await?
+            .ok_or(accounts::Error::NotFound)?)
+    }
+
+    /// Listing `id`'s price; free until its developer sets one.
+    pub async fn price(&self, id: &str) -> Result<Pricing> {
+        self.find(id).await?;
+        let kept = self.ports.store.price(id).await?;
+        Ok(kept.unwrap_or_else(|| Pricing {
+            listing_id: id.to_owned(),
+            price: Price::FREE,
+            cutover: None,
+            updated_at: 0,
+        }))
+    }
+
+    /// Prices listing `id`, for its owner with a publish token. Going from free to paid records
+    /// the cutover: now, and the latest version published.
+    pub async fn set_price(
+        &self,
+        principal: &Principal,
+        id: &str,
+        price: &Price,
+    ) -> Result<Pricing> {
+        self.listings.market().may_publish(principal, id)?;
+        if self.find(id).await?.account_id != principal.account.id {
+            return Err(accounts::Error::Forbidden.into());
+        }
+        check(price)?;
+        let kept = self.ports.store.price(id).await?;
+        let from = kept.as_ref().map(|p| p.price.model);
+        if price.model < from.unwrap_or(Model::Free) {
+            return Err(Error::PriceChangeRefused);
+        }
+        let now = self.now();
+        let mut cutover = kept.and_then(|p| p.cutover);
+        if cutover.is_none() && price.model != Model::Free {
+            let versions = self.ports.store.versions(id).await?;
+            let version = versions
+                .into_iter()
+                .filter(|v| v.state == State::Published)
+                .filter_map(|v| Version::parse(&v.version).ok())
+                .max()
+                .map(|v| v.to_string());
+            cutover = Some(Cutover { at: now, version });
+        }
+        let pricing = Pricing {
+            listing_id: id.to_owned(),
+            price: price.clone(),
+            cutover,
+            updated_at: now,
+        };
+        if !self.ports.store.set_price(&pricing, from).await? {
+            return Err(accounts::Error::Conflict.into());
+        }
+        Ok(pricing)
+    }
+
+    /// The listing's price, unless it is free.
+    async fn paid(&self, id: &str) -> Result<Price> {
+        let price = self.price(id).await?.price;
+        if price.model == Model::Free {
+            return Err(Error::NotForSale);
+        }
+        Ok(price)
+    }
+
+    /// Starts buying listing `id`: an order, and the vendor's checkout for it.
+    pub async fn checkout(&self, principal: &Principal, id: &str) -> Result<Checkout> {
+        let price = self.paid(id).await?;
+        let account = &principal.account.id;
+        let now = self.now();
+        let held = self.ports.store.licenses_of(account).await?;
+        if held.iter().any(|l| {
+            l.listing_id == id
+                && l.kind != Kind::Trial
+                && l.versions == price.versions
+                && ended(l, now).is_none()
+        }) {
+            return Err(Error::AlreadyOwned);
+        }
+        let order = Order {
+            id: self.id("ord_"),
+            account_id: account.clone(),
+            listing_id: id.to_owned(),
+            price,
+            created_at: now,
+        };
+        self.ports.store.insert_order(&order).await?;
+        let url = (self.ports.vendor.checkout(&order).await).map_err(|e| Error::Vendor(e.0))?;
+        Ok(Checkout {
+            order: order.id,
+            url,
+        })
+    }
+
+    /// Handles the vendor's webhook: a payment makes the order's license, a renewal moves its
+    /// period end, anything else is recorded. An event id handled before is a no-op.
+    pub async fn webhook(&self, headers: &axum::http::HeaderMap, body: &[u8]) -> Result<()> {
+        let event = (self.ports.vendor.event(headers, body)).map_err(|e| Error::BadWebhook(e.0))?;
+        let store = &self.ports.store;
+        if store.seen_event(event.id()).await? {
+            return Ok(());
+        }
+        match &event {
+            VendorEvent::Paid {
+                order, period_end, ..
+            } => {
+                let order = store.order(order).await?.ok_or(Error::UnknownOrder)?;
+                let kind = match order.price.model {
+                    Model::Subscription => Kind::Subscription,
+                    _ => Kind::Purchase,
+                };
+                if kind == Kind::Subscription && period_end.is_none() {
+                    return Err(invalid(
+                        "period_end",
+                        "a subscription's payment has its end",
+                    ));
+                }
+                let license = Entitlement {
+                    id: self.id("lic_"),
+                    account_id: order.account_id,
+                    listing_id: order.listing_id,
+                    order_id: Some(order.id),
+                    kind,
+                    versions: order.price.versions,
+                    period_end: period_end.filter(|_| kind == Kind::Subscription),
+                    revoked_at: None,
+                    revoke_reason: None,
+                    created_at: self.now(),
+                };
+                // A second payment event for the order (another event id) keeps its license.
+                store.insert_license(&license).await?;
+            }
+            VendorEvent::Renewed {
+                order, period_end, ..
+            } => {
+                if !store.renew(order, *period_end).await? {
+                    return Err(Error::UnknownOrder);
+                }
+            }
+            VendorEvent::Other { .. } => {}
+        }
+        store
+            .record_event(event.id(), event.kind(), self.now())
+            .await?;
+        Ok(())
+    }
+
+    /// Starts the trial of listing `id` for the request's account, once.
+    pub async fn trial(&self, principal: &Principal, id: &str) -> Result<LicenseView> {
+        let price = self.paid(id).await?;
+        let days = price.trial_days.ok_or(Error::NoTrial)?;
+        let now = self.now();
+        let license = Entitlement {
+            id: self.id("lic_"),
+            account_id: principal.account.id.clone(),
+            listing_id: id.to_owned(),
+            order_id: None,
+            kind: Kind::Trial,
+            versions: price.versions,
+            period_end: Some(now + i64::from(days) * 86_400),
+            revoked_at: None,
+            revoke_reason: None,
+            created_at: now,
+        };
+        if !self.ports.store.insert_license(&license).await? {
+            return Err(Error::TrialUsed);
+        }
+        Ok(self.view(license, 0))
+    }
+
+    fn view(&self, license: Entitlement, devices: usize) -> LicenseView {
+        LicenseView {
+            expires: expires(&license),
+            id: license.id,
+            plugin: license.listing_id.clone(),
+            listing: license.listing_id,
+            kind: license.kind,
+            versions: license.versions,
+            devices,
+        }
+    }
+
+    /// The request's account's licenses that aren't revoked, oldest first: restoring purchases.
+    pub async fn licenses(&self, principal: &Principal) -> Result<Vec<LicenseView>> {
+        let held = self.ports.store.licenses_of(&principal.account.id).await?;
+        let mut views = Vec::with_capacity(held.len());
+        for license in held.into_iter().filter(|l| l.revoked_at.is_none()) {
+            let devices = self.ports.store.devices(&license.id).await?.len();
+            views.push(self.view(license, devices));
+        }
+        Ok(views)
+    }
+
+    /// `license`'s token for `device`, signed by the license key.
+    async fn token(&self, license: &Entitlement, device: &str, now: i64) -> Result<LicenseFile> {
+        let refresh = match (license.kind, license.period_end) {
+            (Kind::Purchase, _) => Some(now + PURCHASE_REFRESH),
+            (Kind::Subscription, Some(end)) => Some(now.max(end - SUBSCRIPTION_REFRESH)),
+            _ => None,
+        };
+        let token = License {
+            id: license.id.clone(),
+            plugin: license.listing_id.clone(),
+            kind: license.kind,
+            versions: license.versions.clone(),
+            device: device.to_owned(),
+            issued: seconds(now),
+            expires: expires(license).map(seconds),
+            refresh: refresh.map(seconds),
+        };
+        Ok(self.ports.signer.license(&token).await?)
+    }
+
+    /// Activates the request's account's license on a device key and signs its token. The same
+    /// device again gets a fresh token; a license takes [`MAX_DEVICES`].
+    pub async fn activate(&self, principal: &Principal, input: &Activation) -> Result<LicenseFile> {
+        let device: PublicKey = (input.device.parse())
+            .map_err(|_| invalid("device", "send the device key as ed25519:<base64url>"))?;
+        let device = device.to_string();
+        let license = (self.ports.store.license(&input.license).await?)
+            .filter(|l| l.account_id == principal.account.id)
+            .ok_or(accounts::Error::NotFound)?;
+        let now = self.now();
+        if ended(&license, now).is_some() {
+            return Err(Error::Ended);
+        }
+        let store = &self.ports.store;
+        if !store
+            .activate(&license.id, &device, now, MAX_DEVICES)
+            .await?
+        {
+            return Err(Error::DeviceLimit);
+        }
+        self.token(&license, &device, now).await
+    }
+
+    /// Fresh tokens for a device's licenses, from a request its key signed: within
+    /// [`REFRESH_WINDOW`] of the server's clock, each nonce once. A license gives a token only
+    /// when the device is activated on it and it is live.
+    pub async fn refresh(&self, request: &RefreshRequest) -> Result<Refreshed> {
+        let refresh = request
+            .verify()
+            .map_err(|_| accounts::Error::BadSignature)?;
+        if refresh.licenses.len() > MAX_REFRESH {
+            return Err(invalid("licenses", "refresh at most 100 licenses at once"));
+        }
+        let now = self.now();
+        let device = refresh.device.to_string();
+        let store = &self.ports.store;
+        if seconds(now).abs_diff(refresh.time) > seconds(REFRESH_WINDOW)
+            || !store.use_nonce(&device, &refresh.nonce, now).await?
+        {
+            return Err(Error::Replayed);
+        }
+        let mut answer = Refreshed {
+            tokens: vec![],
+            ended: vec![],
+        };
+        for id in refresh.licenses {
+            let license = store.license(&id).await?;
+            let activated = match &license {
+                Some(l) => store.devices(&l.id).await?.contains(&device),
+                None => false,
+            };
+            let reason = match license.filter(|_| activated) {
+                None => Some("not_activated"),
+                Some(license) => match ended(&license, now) {
+                    None => {
+                        answer
+                            .tokens
+                            .push(self.token(&license, &device, now).await?);
+                        None
+                    }
+                    reason => reason,
+                },
+            };
+            if let Some(reason) = reason {
+                answer.ended.push(Ended {
+                    license: id,
+                    reason,
+                });
+            }
+        }
+        Ok(answer)
+    }
+
+    /// Revokes license `id` for `reason` (a refund or a chargeback, NOT-490): it is activated and
+    /// refreshed no more. Revoking it again keeps the first reason.
+    pub async fn revoke(&self, id: &str, reason: &str) -> Result<()> {
+        self.ports
+            .store
+            .license(id)
+            .await?
+            .ok_or(accounts::Error::NotFound)?;
+        self.ports.store.revoke(id, reason, self.now()).await?;
+        Ok(())
+    }
+
+    /// Deletes the refresh nonces old enough that their requests' time is refused anyway; how
+    /// many. The service runs it hourly.
+    pub async fn clean_up(&self) -> Result<u64> {
+        let before = self.now() - 2 * REFRESH_WINDOW;
+        Ok(self.ports.store.delete_nonces(before).await?)
+    }
+}

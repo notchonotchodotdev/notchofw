@@ -5,6 +5,7 @@ use std::future::Future;
 use std::pin::Pin;
 
 use notcho_core::catalog::{Block, CatalogFile, Listing};
+use notcho_core::license::{License, LicenseFile};
 use notcho_core::signature::{Countersignature, SignatureFile};
 use serde::Serialize;
 
@@ -111,8 +112,9 @@ pub struct CatalogListing {
     pub permissions: Vec<String>,
 }
 
-/// The marketplace's signing key (ADR 0032 §4 step 4, §5, §9): a KMS in production, so the
-/// private key never leaves it. Each method signs through `notcho_core`, with its own prefix.
+/// The marketplace's signing key (ADR 0032 §4 step 4, §5, §9), and its separate license key
+/// (ADR 0033 §3): a KMS in production, so the private keys never leave it. Each method signs
+/// through `notcho_core`, with its own prefix.
 pub trait Signer: Send + Sync {
     /// The countersignature over `file`'s statement.
     fn countersign<'a>(
@@ -132,4 +134,7 @@ pub trait Signer: Send + Sync {
         versions: &'a str,
         reason: &'a str,
     ) -> BoxFuture<'a, Result<Block, PortError>>;
+    /// `license` as a token, signed by the license key (`notcho_core::license::issue`).
+    fn license<'a>(&'a self, license: &'a License)
+    -> BoxFuture<'a, Result<LicenseFile, PortError>>;
 }

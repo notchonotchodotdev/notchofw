@@ -27,6 +27,8 @@ use crate::listings::{
     self, BlockInput, Decision, ListingInput, Listings, MAX_BUILD, MAX_PACKAGE, Search,
 };
 
+pub mod payments;
+
 type Market = State<Arc<Marketplace>>;
 
 /// The API's routes, under `/v1`.

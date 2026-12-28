@@ -203,3 +203,17 @@ The owner chose the recommendations. Business items stay open and don't block th
 11. **Standalone apps sold elsewhere:** their licensing is the developer's.
 12. **Buyer sign-in:** the marketplace's own accounts.
 13. **Record retention:** open (the operator's tax law).
+
+## Implementation (NOT-487)
+
+The marketplace service's `payments` module (spec §5.5) builds checkout, purchases and licenses on these decisions:
+
+- **Price points:** US cents, $1.99 to $49.99 every dollar ending in .99 (`199`, `299`, … `4999`), then every $5 from $54.99 to $999.99 (`5499`, `5999`, … `99999`). Free is 0.
+- **Trials:** 7 or 14 days, on paid listings only, once per account and listing even after the trial ended (a unique index).
+- **Model changes:** free to paid and one-time to subscription; going paid records the cutover (time and latest published version) once.
+- **Already owned:** checkout refuses a live non-trial license whose `versions` equal what the listing sells now, so a new range is a paid upgrade.
+- **Tokens:** ids are `lic_` and 32 random hex digits, orders `ord_` likewise. Purchases refresh 30 days after issue; subscriptions expire at the period end plus `GRACE` and refresh 3 days before the period end (or now); trials expire at their end and never refresh.
+- **Refresh requests:** within 5 minutes of the server's clock either way, a nonce once per device key, nonces kept 10 minutes, at most 100 ids. The answer is `{ tokens, ended: [{ license, reason }] }`, reasons `not_activated` (also an unknown id, so ids aren't probed), `revoked` and `expired`.
+- **Webhook idempotency:** by the vendor's event id, recorded only after the event is handled, so a failed one is retried; a second payment of an order keeps its license (one license per order) and a renewal never moves the period end back.
+- **No vendor yet:** `adapters::NoVendor` refuses checkout and webhooks until the owner picks the merchant of record; its adapter then implements the `PaymentVendor` port.
+- **License key:** `MARKET_LICENSE_KEY`, a 32-byte seed file like `MARKET_SIGNING_KEY`, until the KMS adapter.

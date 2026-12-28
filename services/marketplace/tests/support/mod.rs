@@ -8,6 +8,8 @@ pub mod contract;
 pub mod listing_contract;
 pub mod memory;
 pub mod packages;
+pub mod payment_contract;
+pub mod payments;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, AtomicU8, Ordering};
@@ -208,7 +210,8 @@ impl Scanner for FakeScanner {
     }
 }
 
-/// The marketplace key: seed 77, in memory; every call fails when `down`.
+/// The marketplace key (seed 77) and license key (seed 78), in memory; every call fails when
+/// `down`.
 pub struct FakeSigner {
     pub key: KeySigner,
     pub down: std::sync::atomic::AtomicBool,
@@ -217,7 +220,10 @@ pub struct FakeSigner {
 impl Default for FakeSigner {
     fn default() -> Self {
         Self {
-            key: KeySigner(DeveloperKey::from_seed([77; 32])),
+            key: KeySigner(
+                DeveloperKey::from_seed([77; 32]),
+                DeveloperKey::from_seed([78; 32]),
+            ),
             down: std::sync::atomic::AtomicBool::default(),
         }
     }
@@ -227,6 +233,11 @@ impl FakeSigner {
     /// The marketplace key's public half, as a host ships it.
     pub fn public(&self) -> notcho_core::signature::PublicKey {
         self.key.0.public()
+    }
+
+    /// The license key's public half, as a host ships it.
+    pub fn license_key(&self) -> notcho_core::signature::PublicKey {
+        self.key.1.public()
     }
 
     fn check(&self) -> Result<(), PortError> {
@@ -269,6 +280,16 @@ impl Signer for FakeSigner {
         Box::pin(async move {
             self.check()?;
             self.key.block(plugin, versions, reason).await
+        })
+    }
+
+    fn license<'a>(
+        &'a self,
+        license: &'a notcho_core::license::License,
+    ) -> BoxFuture<'a, Result<notcho_core::license::LicenseFile, PortError>> {
+        Box::pin(async move {
+            self.check()?;
+            self.key.license(license).await
         })
     }
 }

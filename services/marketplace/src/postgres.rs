@@ -20,6 +20,7 @@ use crate::store::{
 };
 
 mod community;
+mod payments;
 
 /// The files in `migrations/`, by version and description. They are embedded here rather than by
 /// sqlx's `migrate!`, whose `macros` feature brings in the MySQL and SQLite drivers.
@@ -45,6 +46,11 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
         6,
         "community",
         include_str!("../migrations/0006_community.sql"),
+    ),
+    (
+        8,
+        "payments",
+        include_str!("../migrations/0008_payments.sql"),
     ),
 ];
 

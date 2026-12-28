@@ -1,6 +1,7 @@
 //! The real adapters behind [`crate::ports`]: the system clock, the OS's randomness, GitHub's OAuth
 //! API, DNS over HTTPS, the blob store's folder, rate limits in memory and what `clamscan` answers
-//! (the process itself is run by [`crate::clamav`]), and the marketplace key from a file. The HTTP ones take their base URLs, so the tests point them at a local
+//! (the process itself is run by [`crate::clamav`]), the marketplace and license keys from files,
+//! and no payment vendor yet. The HTTP ones take their base URLs, so the tests point them at a local
 //! server.
 
 use std::collections::HashMap;
@@ -13,8 +14,10 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
 use notcho_core::catalog::{self, Block, CatalogFile};
+use notcho_core::license::{self, License, LicenseFile};
 use notcho_core::signature::{self, Countersignature, DeveloperKey, SignatureFile};
 
+use crate::payments::{Order, PaymentVendor, VendorEvent};
 use crate::ports::{
     Blobs, BoxFuture, CatalogListing, Clock, Dns, GitHub, GitHubUser, Limiter, Mailer, PortError,
     Random, Signer, Verdict,
@@ -349,18 +352,30 @@ pub fn clamscan_verdict(code: Option<i32>, stdout: &str) -> Result<Verdict, Port
     }
 }
 
-/// The marketplace key held in this process, read from a file of its 32-byte seed.
-// shortcut: the private key sits on the service's disk and in its memory; replace it with a KMS
+/// The marketplace key and its separate license key (ADR 0033 §3) held in this process, each read
+/// from a file of its 32-byte seed.
+// shortcut: the private keys sit on the service's disk and in its memory; replace them with a KMS
 // adapter (ADR 0032, Decisions 4) before the marketplace opens.
-pub struct KeySigner(pub DeveloperKey);
+pub struct KeySigner(pub DeveloperKey, pub DeveloperKey);
+
+/// The key whose seed is the file at `path`; `name` says which, in errors.
+fn seed(path: &std::path::Path, name: &str) -> Result<DeveloperKey, PortError> {
+    let bytes = std::fs::read(path).map_err(|e| PortError(format!("{name}: {e}")))?;
+    let seed = <[u8; 32]>::try_from(bytes.as_slice())
+        .map_err(|_| PortError(format!("{name}: the file isn't a 32-byte seed")))?;
+    Ok(DeveloperKey::from_seed(seed))
+}
 
 impl KeySigner {
-    /// The key whose seed is the file at `path`.
-    pub fn load(path: impl AsRef<std::path::Path>) -> Result<Self, PortError> {
-        let bytes = std::fs::read(path).map_err(|e| PortError(format!("signing key: {e}")))?;
-        let seed = <[u8; 32]>::try_from(bytes.as_slice())
-            .map_err(|_| PortError("signing key: the file isn't a 32-byte seed".to_owned()))?;
-        Ok(Self(DeveloperKey::from_seed(seed)))
+    /// The marketplace key whose seed is the file at `signing`, and the license key at `license`.
+    pub fn load(
+        signing: impl AsRef<std::path::Path>,
+        license: impl AsRef<std::path::Path>,
+    ) -> Result<Self, PortError> {
+        Ok(Self(
+            seed(signing.as_ref(), "signing key")?,
+            seed(license.as_ref(), "license key")?,
+        ))
     }
 }
 
@@ -401,5 +416,28 @@ impl Signer for KeySigner {
     ) -> BoxFuture<'a, Result<Block, PortError>> {
         let block = catalog::block(&self.0, plugin, versions, reason);
         Box::pin(std::future::ready(Ok(block)))
+    }
+
+    fn license<'a>(
+        &'a self,
+        license: &'a License,
+    ) -> BoxFuture<'a, Result<LicenseFile, PortError>> {
+        Box::pin(std::future::ready(Ok(license::issue(license, &self.1))))
+    }
+}
+
+/// No merchant of record yet: the owner picks one (ADR 0033, Decisions 1; NOT-486), and its
+/// adapter replaces this. Until then checkout and the webhook refuse.
+pub struct NoVendor;
+
+const NO_VENDOR: &str = "no payment vendor configured";
+
+impl PaymentVendor for NoVendor {
+    fn checkout<'a>(&'a self, _: &'a Order) -> BoxFuture<'a, Result<String, PortError>> {
+        Box::pin(std::future::ready(Err(PortError(NO_VENDOR.to_owned()))))
+    }
+
+    fn event(&self, _: &axum::http::HeaderMap, _: &[u8]) -> Result<VendorEvent, PortError> {
+        Err(PortError(NO_VENDOR.to_owned()))
     }
 }

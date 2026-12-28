@@ -1,0 +1,902 @@
+//! Prices, checkout, purchases and licenses (ADR 0033; NOT-487) on the fakes.
+#![cfg(not(loom))]
+
+mod support;
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+
+use notcho_core::license::{GRACE, Kind, LicenseFile, refresh_request};
+use notcho_core::signature::DeveloperKey;
+use notcho_marketplace::accounts::Error as AccountError;
+use notcho_marketplace::listings::{self, State};
+use notcho_marketplace::payments::{Activation, Cutover, Error, Model, Period, Price, is_price};
+use notcho_marketplace::ports::Clock;
+use support::listing_contract::version as record;
+use support::payments::{ID, SECRET, Shop, device, event, one_time, signed, subscription};
+use support::{MemoryStore, START};
+
+const DAY: i64 = 86_400;
+
+fn account(error: AccountError) -> Error {
+    Error::Listing(listings::Error::Account(error))
+}
+
+fn activation(license: &str, n: u8) -> Activation {
+    Activation {
+        license: license.to_owned(),
+        device: device(n),
+    }
+}
+
+#[test]
+fn prices_are_the_listed_steps() {
+    for cents in [199, 999, 1099, 4999, 5499, 5999, 99_999] {
+        assert!(is_price(cents), "{cents}");
+    }
+    for cents in [0, 99, 200, 1000, 5099, 5199, 5799, 100_499, 104_999] {
+        assert!(!is_price(cents), "{cents}");
+    }
+}
+
+#[tokio::test]
+async fn the_owner_prices_a_listing_and_anyone_reads_it() {
+    let shop = Shop::new();
+    let ada = shop.listed().await;
+    let free = shop.payments.price(ID).await.unwrap();
+    assert_eq!((free.price, free.cutover), (Price::FREE, None));
+    let price = Price {
+        versions: Some("1.x".to_owned()),
+        trial_days: Some(7),
+        ..one_time(499)
+    };
+    let set = shop.payments.set_price(&ada, ID, &price).await.unwrap();
+    assert_eq!(set.price, price);
+    assert_eq!(shop.payments.price(ID).await.unwrap(), set);
+    assert_eq!(
+        shop.payments.price("com.example.none").await,
+        Err(account(AccountError::NotFound))
+    );
+}
+
+#[tokio::test]
+async fn only_the_owner_with_a_publish_token_prices_a_listing() {
+    let shop = Shop::new();
+    shop.listed().await;
+    let bob = shop.buyer("bob@example.com").await;
+    let price = one_time(499);
+    assert_eq!(
+        shop.payments.set_price(&bob, ID, &price).await,
+        Err(account(AccountError::Forbidden))
+    );
+    let eve = shop
+        .world
+        .publisher("eve@example.com", &support::packages::key(2))
+        .await;
+    assert_eq!(
+        shop.payments.set_price(&eve, ID, &price).await,
+        Err(account(AccountError::Forbidden))
+    );
+    assert_eq!(
+        shop.payments
+            .set_price(&eve, "com.example.none", &price)
+            .await,
+        Err(account(AccountError::NotFound))
+    );
+}
+
+#[tokio::test]
+async fn a_price_is_checked() {
+    let shop = Shop::new();
+    let ada = shop.listed().await;
+    let refused = [
+        (one_time(500), "cents"),
+        (
+            Price {
+                cents: 199,
+                ..Price::FREE
+            },
+            "cents",
+        ),
+        (
+            Price {
+                versions: Some("nope!".to_owned()),
+                ..one_time(199)
+            },
+            "versions",
+        ),
+        (
+            Price {
+                versions: Some("1.x".to_owned()),
+                ..subscription(199)
+            },
+            "versions",
+        ),
+        (
+            Price {
+                period: None,
+                ..subscription(199)
+            },
+            "period",
+        ),
+        (
+            Price {
+                period: Some(Period::Yearly),
+                ..one_time(199)
+            },
+            "period",
+        ),
+        (
+            Price {
+                trial_days: Some(10),
+                ..one_time(199)
+            },
+            "trial_days",
+        ),
+        (
+            Price {
+                trial_days: Some(7),
+                ..Price::FREE
+            },
+            "trial_days",
+        ),
+    ];
+    for (price, field) in refused {
+        let Err(Error::Listing(listings::Error::Account(AccountError::InvalidInput(f, _)))) =
+            shop.payments.set_price(&ada, ID, &price).await
+        else {
+            panic!("{price:?} passed");
+        };
+        assert_eq!(f, field, "{price:?}");
+    }
+}
+
+#[tokio::test]
+async fn going_paid_records_the_cutover_once() {
+    let shop = Shop::new();
+    let ada = shop.listed().await;
+    for (version, state) in [("1.1.0", State::Published), ("2.0.0", State::InReview)] {
+        let mut row = record(ID, version, state, START);
+        row.account_id = ada.account.id.clone();
+        shop.world.store.insert_version(&row).await.unwrap();
+    }
+    // Free to free records none.
+    let free = shop
+        .payments
+        .set_price(&ada, ID, &Price::FREE)
+        .await
+        .unwrap();
+    assert_eq!(free.cutover, None);
+    shop.world.clock.advance(10);
+    let paid = shop
+        .payments
+        .set_price(&ada, ID, &one_time(299))
+        .await
+        .unwrap();
+    let cutover = Cutover {
+        at: START + 10 + 60,
+        version: Some("1.1.0".to_owned()),
+    };
+    assert_eq!(
+        paid.cutover.as_ref().map(|c| &c.version),
+        Some(&cutover.version)
+    );
+    let at = paid.cutover.as_ref().unwrap().at;
+    shop.world.clock.advance(10);
+    let again = shop
+        .payments
+        .set_price(&ada, ID, &subscription(299))
+        .await
+        .unwrap();
+    assert_eq!(again.cutover.unwrap().at, at);
+
+    // A listing priced before anything was published grandfathers nothing.
+    let shop = Shop::new();
+    let ada = shop
+        .world
+        .publisher("ada@example.com", &support::packages::key(1))
+        .await;
+    let input = notcho_marketplace::listings::ListingInput {
+        kind: notcho_marketplace::listings::Kind::Plugin,
+        name: "Focus".to_owned(),
+        summary: "Keeps you on task".to_owned(),
+        description: String::new(),
+        categories: vec![],
+        homepage: None,
+        source: None,
+        support: None,
+        icon: None,
+        screenshots: vec![],
+    };
+    shop.world
+        .listings
+        .put_listing(&ada, ID, &input)
+        .await
+        .unwrap();
+    let paid = shop
+        .payments
+        .set_price(&ada, ID, &one_time(299))
+        .await
+        .unwrap();
+    assert_eq!(paid.cutover.unwrap().version, None);
+}
+
+#[tokio::test]
+async fn the_model_only_changes_forward() {
+    let shop = Shop::new();
+    let ada = shop.priced(&one_time(299)).await;
+    // A new one-time price, then a subscription.
+    shop.payments
+        .set_price(&ada, ID, &one_time(999))
+        .await
+        .unwrap();
+    shop.payments
+        .set_price(&ada, ID, &subscription(299))
+        .await
+        .unwrap();
+    for back in [one_time(299), Price::FREE] {
+        assert_eq!(
+            shop.payments.set_price(&ada, ID, &back).await,
+            Err(Error::PriceChangeRefused)
+        );
+    }
+    let shop = Shop::new();
+    let ada = shop.priced(&one_time(299)).await;
+    assert_eq!(
+        shop.payments.set_price(&ada, ID, &Price::FREE).await,
+        Err(Error::PriceChangeRefused)
+    );
+}
+
+#[tokio::test]
+async fn a_price_change_racing_another_is_a_conflict() {
+    let store = Arc::new(MemoryStore::default());
+    let shop = Shop::with_store(store.clone());
+    let ada = shop.listed().await;
+    store.lose_races.store(true, Ordering::SeqCst);
+    assert_eq!(
+        shop.payments.set_price(&ada, ID, &one_time(299)).await,
+        Err(account(AccountError::Conflict))
+    );
+    // The database down.
+    store.fail_changes.store(true, Ordering::SeqCst);
+    let Err(Error::Listing(listings::Error::Account(AccountError::Internal(_)))) =
+        shop.payments.set_price(&ada, ID, &one_time(299)).await
+    else {
+        panic!("priced without a database");
+    };
+}
+
+#[tokio::test]
+async fn a_buyer_checks_out_a_paid_listing() {
+    let shop = Shop::new();
+    shop.priced(&Price {
+        versions: Some("1.x".to_owned()),
+        ..one_time(499)
+    })
+    .await;
+    let bob = shop.buyer("bob@example.com").await;
+    let made = shop.payments.checkout(&bob, ID).await.unwrap();
+    assert!(made.order.starts_with("ord_"), "{}", made.order);
+    assert_eq!(
+        made.url,
+        format!("https://pay.test/checkout/{}", made.order)
+    );
+    let sent = shop.vendor.checkouts.lock().unwrap()[0].clone();
+    assert_eq!(sent.id, made.order);
+    assert_eq!(sent.account_id, bob.account.id);
+    assert_eq!(sent.price.cents, 499);
+    assert_eq!(sent.price.versions.as_deref(), Some("1.x"));
+    assert_eq!(shop.store.order(&made.order).await.unwrap(), Some(sent));
+}
+
+#[tokio::test]
+async fn checkout_refuses_free_and_unknown_listings_and_a_failing_vendor() {
+    let shop = Shop::new();
+    let ada = shop.listed().await;
+    let bob = shop.buyer("bob@example.com").await;
+    assert_eq!(
+        shop.payments.checkout(&bob, ID).await,
+        Err(Error::NotForSale)
+    );
+    assert_eq!(
+        shop.payments.checkout(&bob, "com.example.none").await,
+        Err(account(AccountError::NotFound))
+    );
+    shop.payments
+        .set_price(&ada, ID, &one_time(199))
+        .await
+        .unwrap();
+    shop.vendor.down.store(true, Ordering::SeqCst);
+    assert_eq!(
+        shop.payments.checkout(&bob, ID).await,
+        Err(Error::Vendor("vendor down".to_owned()))
+    );
+}
+
+#[tokio::test]
+async fn checkout_refuses_an_account_holding_a_live_license() {
+    let shop = Shop::new();
+    let ada = shop
+        .priced(&Price {
+            trial_days: Some(7),
+            ..one_time(199)
+        })
+        .await;
+    let bob = shop.buyer("bob@example.com").await;
+    // A trial doesn't count, nor a license of another listing.
+    shop.payments.trial(&bob, ID).await.unwrap();
+    let mut elsewhere =
+        support::payment_contract::license("lic_x", &bob.account.id, None, Kind::Purchase);
+    elsewhere.listing_id = "com.example.other".to_owned();
+    assert!(shop.store.insert_license(&elsewhere).await.unwrap());
+    let license = shop.bought(&bob, None).await;
+    assert_eq!(
+        shop.payments.checkout(&bob, ID).await,
+        Err(Error::AlreadyOwned)
+    );
+    // A paid upgrade: a new range sells again.
+    let upgrade = Price {
+        versions: Some("2.x".to_owned()),
+        ..one_time(199)
+    };
+    shop.payments.set_price(&ada, ID, &upgrade).await.unwrap();
+    assert!(shop.payments.checkout(&bob, ID).await.is_ok());
+    // A revoked license doesn't count.
+    shop.payments
+        .set_price(&ada, ID, &one_time(199))
+        .await
+        .unwrap();
+    shop.payments.revoke(&license, "refund").await.unwrap();
+    assert!(shop.payments.checkout(&bob, ID).await.is_ok());
+
+    // A subscription counts until its grace ends.
+    let shop = Shop::new();
+    shop.priced(&subscription(299)).await;
+    let bob = shop.buyer("bob@example.com").await;
+    let end = shop.world.clock.now() + 30 * DAY;
+    shop.bought(&bob, Some(end)).await;
+    shop.world.clock.advance(30 * DAY + GRACE as i64 - 1);
+    assert_eq!(
+        shop.payments.checkout(&bob, ID).await,
+        Err(Error::AlreadyOwned)
+    );
+    shop.world.clock.advance(1);
+    assert!(shop.payments.checkout(&bob, ID).await.is_ok());
+}
+
+#[tokio::test]
+async fn a_payment_makes_the_license_once() {
+    let shop = Shop::new();
+    shop.priced(&Price {
+        versions: Some("1.x".to_owned()),
+        ..one_time(199)
+    })
+    .await;
+    let bob = shop.buyer("bob@example.com").await;
+    let order = shop.payments.checkout(&bob, ID).await.unwrap().order;
+    // A period end on a one-time payment is ignored.
+    let paid = event("paid", "e1", &order, Some(5));
+    shop.payments.webhook(&signed(SECRET), &paid).await.unwrap();
+    let held = shop.store.licenses_of(&bob.account.id).await.unwrap();
+    assert_eq!(held.len(), 1);
+    let license = &held[0];
+    assert!(license.id.starts_with("lic_"), "{}", license.id);
+    assert_eq!(
+        (
+            license.kind,
+            license.versions.as_deref(),
+            license.period_end
+        ),
+        (Kind::Purchase, Some("1.x"), None)
+    );
+    assert_eq!(license.order_id.as_deref(), Some(order.as_str()));
+    // The same event again, and another event paying the same order, make no second license.
+    shop.payments.webhook(&signed(SECRET), &paid).await.unwrap();
+    let other = event("paid", "e2", &order, None);
+    shop.payments
+        .webhook(&signed(SECRET), &other)
+        .await
+        .unwrap();
+    assert_eq!(
+        shop.store.licenses_of(&bob.account.id).await.unwrap().len(),
+        1
+    );
+    // An event id handled before is a no-op, whatever it says now.
+    let order2 = shop
+        .payments
+        .checkout(&shop.buyer("cy@example.com").await, ID)
+        .await
+        .unwrap();
+    let replay = event("paid", "e1", &order2.order, None);
+    shop.payments
+        .webhook(&signed(SECRET), &replay)
+        .await
+        .unwrap();
+    assert!(shop.store.licenses_of("nobody").await.unwrap().is_empty());
+    let cy = shop
+        .store
+        .order(&order2.order)
+        .await
+        .unwrap()
+        .unwrap()
+        .account_id;
+    assert!(shop.store.licenses_of(&cy).await.unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_subscription_payment_needs_its_period_end_and_renewals_move_it() {
+    let shop = Shop::new();
+    shop.priced(&subscription(299)).await;
+    let bob = shop.buyer("bob@example.com").await;
+    let order = shop.payments.checkout(&bob, ID).await.unwrap().order;
+    let Err(Error::Listing(listings::Error::Account(AccountError::InvalidInput(field, _)))) = shop
+        .payments
+        .webhook(&signed(SECRET), &event("paid", "e1", &order, None))
+        .await
+    else {
+        panic!("a subscription paid without its end");
+    };
+    assert_eq!(field, "period_end");
+    // Not recorded, so the vendor's retry with the end works.
+    let paid = event("paid", "e1", &order, Some(START + 30 * DAY));
+    shop.payments.webhook(&signed(SECRET), &paid).await.unwrap();
+    let license = &shop.store.licenses_of(&bob.account.id).await.unwrap()[0];
+    assert_eq!(
+        (license.kind, license.period_end),
+        (Kind::Subscription, Some(START + 30 * DAY))
+    );
+    let renewed = event("renewed", "e2", &order, Some(START + 60 * DAY));
+    shop.payments
+        .webhook(&signed(SECRET), &renewed)
+        .await
+        .unwrap();
+    let older = event("renewed", "e3", &order, Some(START + 45 * DAY));
+    shop.payments
+        .webhook(&signed(SECRET), &older)
+        .await
+        .unwrap();
+    let license = shop.store.license(&license.id).await.unwrap().unwrap();
+    assert_eq!(license.period_end, Some(START + 60 * DAY));
+}
+
+#[tokio::test]
+async fn the_webhook_refuses_bad_signatures_and_unknown_orders_and_records_the_rest() {
+    let shop = Shop::new();
+    shop.priced(&subscription(299)).await;
+    let body = event("paid", "e1", "ord_none", None);
+    assert_eq!(
+        shop.payments.webhook(&signed("forged"), &body).await,
+        Err(Error::BadWebhook("bad signature".to_owned()))
+    );
+    assert_eq!(
+        shop.payments.webhook(&signed(SECRET), &body).await,
+        Err(Error::UnknownOrder)
+    );
+    assert!(!shop.store.seen_event("e1").await.unwrap());
+    // A renewal before its payment has nothing to renew.
+    let bob = shop.buyer("bob@example.com").await;
+    let order = shop.payments.checkout(&bob, ID).await.unwrap().order;
+    let renewed = event("renewed", "e2", &order, Some(START));
+    assert_eq!(
+        shop.payments.webhook(&signed(SECRET), &renewed).await,
+        Err(Error::UnknownOrder)
+    );
+    // Anything else is recorded and ignored.
+    let refund = event("refunded", "e3", &order, None);
+    shop.payments
+        .webhook(&signed(SECRET), &refund)
+        .await
+        .unwrap();
+    assert!(shop.store.seen_event("e3").await.unwrap());
+    assert!(
+        shop.store
+            .licenses_of(&bob.account.id)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_trial_starts_once_per_account_and_listing() {
+    let shop = Shop::new();
+    let ada = shop.listed().await;
+    let bob = shop.buyer("bob@example.com").await;
+    assert_eq!(shop.payments.trial(&bob, ID).await, Err(Error::NotForSale));
+    shop.payments
+        .set_price(&ada, ID, &one_time(199))
+        .await
+        .unwrap();
+    assert_eq!(shop.payments.trial(&bob, ID).await, Err(Error::NoTrial));
+    let trial = Price {
+        trial_days: Some(14),
+        versions: Some("1.x".to_owned()),
+        ..one_time(199)
+    };
+    shop.payments.set_price(&ada, ID, &trial).await.unwrap();
+    let now = shop.world.clock.now();
+    let view = shop.payments.trial(&bob, ID).await.unwrap();
+    assert!(view.id.starts_with("lic_"));
+    assert_eq!(
+        (
+            view.kind,
+            view.expires,
+            view.versions.as_deref(),
+            view.devices
+        ),
+        (Kind::Trial, Some(now + 14 * DAY), Some("1.x"), 0)
+    );
+    assert_eq!((view.listing.as_str(), view.plugin.as_str()), (ID, ID));
+    assert_eq!(shop.payments.trial(&bob, ID).await, Err(Error::TrialUsed));
+    // Even once it ended.
+    shop.world.clock.advance(15 * DAY);
+    assert_eq!(shop.payments.trial(&bob, ID).await, Err(Error::TrialUsed));
+    let cy = shop.buyer("cy@example.com").await;
+    assert!(shop.payments.trial(&cy, ID).await.is_ok());
+}
+
+/// `file` read with the license key, checked against `shop`'s signer.
+fn read(shop: &Shop, file: &LicenseFile) -> notcho_core::license::License {
+    file.verify(&[shop.world.signer.license_key()]).unwrap()
+}
+
+#[tokio::test]
+async fn activating_signs_a_purchase_token_for_the_device() {
+    let shop = Shop::new();
+    shop.priced(&Price {
+        versions: Some("1.x".to_owned()),
+        ..one_time(199)
+    })
+    .await;
+    let bob = shop.buyer("bob@example.com").await;
+    let id = shop.bought(&bob, None).await;
+    let now = shop.world.clock.now();
+    let token = shop
+        .payments
+        .activate(&bob, &activation(&id, 1))
+        .await
+        .unwrap();
+    let license = read(&shop, &token);
+    assert_eq!(license.id, id);
+    assert_eq!(
+        (license.plugin.as_str(), license.kind),
+        (ID, Kind::Purchase)
+    );
+    assert_eq!(license.versions.as_deref(), Some("1.x"));
+    assert_eq!(license.device, device(1));
+    assert_eq!(license.issued, now as u64);
+    assert_eq!(license.expires, None);
+    assert_eq!(license.refresh, Some((now + 30 * DAY) as u64));
+}
+
+#[tokio::test]
+async fn subscription_and_trial_tokens_expire() {
+    let shop = Shop::new();
+    shop.priced(&Price {
+        trial_days: Some(7),
+        ..subscription(299)
+    })
+    .await;
+    let bob = shop.buyer("bob@example.com").await;
+    let now = shop.world.clock.now();
+    let end = now + 30 * DAY;
+    let id = shop.bought(&bob, Some(end)).await;
+    let license = read(
+        &shop,
+        &shop
+            .payments
+            .activate(&bob, &activation(&id, 1))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(license.kind, Kind::Subscription);
+    assert_eq!(license.expires, Some((end as u64) + GRACE));
+    assert_eq!(license.refresh, Some((end - 3 * DAY) as u64));
+    // Within 3 days of the end, refresh now.
+    shop.world.clock.advance(29 * DAY);
+    let later = shop.world.clock.now();
+    let license = read(
+        &shop,
+        &shop
+            .payments
+            .activate(&bob, &activation(&id, 1))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(license.refresh, Some(later as u64));
+
+    let cy = shop.buyer("cy@example.com").await;
+    let trial = shop.payments.trial(&cy, ID).await.unwrap();
+    let license = read(
+        &shop,
+        &shop
+            .payments
+            .activate(&cy, &activation(&trial.id, 2))
+            .await
+            .unwrap(),
+    );
+    assert_eq!(license.kind, Kind::Trial);
+    assert_eq!(license.expires, Some(trial.expires.unwrap() as u64));
+    assert_eq!(license.refresh, None);
+}
+
+#[tokio::test]
+async fn a_license_takes_five_devices_and_the_same_one_again() {
+    let shop = Shop::new();
+    shop.priced(&one_time(199)).await;
+    let bob = shop.buyer("bob@example.com").await;
+    let id = shop.bought(&bob, None).await;
+    for n in 1..=5 {
+        shop.payments
+            .activate(&bob, &activation(&id, n))
+            .await
+            .unwrap();
+    }
+    assert!(
+        shop.payments
+            .activate(&bob, &activation(&id, 3))
+            .await
+            .is_ok()
+    );
+    assert_eq!(
+        shop.payments.activate(&bob, &activation(&id, 6)).await,
+        Err(Error::DeviceLimit)
+    );
+    assert_eq!(Error::DeviceLimit.code(), "device_limit");
+    let views = shop.payments.licenses(&bob).await.unwrap();
+    assert_eq!(views[0].devices, 5);
+}
+
+#[tokio::test]
+async fn only_the_owner_activates_a_live_license_on_a_device_key() {
+    let shop = Shop::new();
+    shop.priced(&Price {
+        trial_days: Some(7),
+        ..subscription(299)
+    })
+    .await;
+    let bob = shop.buyer("bob@example.com").await;
+    let end = shop.world.clock.now() + 30 * DAY;
+    let id = shop.bought(&bob, Some(end)).await;
+    let cy = shop.buyer("cy@example.com").await;
+    let not_found = Err(account(AccountError::NotFound));
+    assert_eq!(
+        shop.payments.activate(&cy, &activation(&id, 1)).await,
+        not_found
+    );
+    assert_eq!(
+        shop.payments
+            .activate(&bob, &activation("lic_none", 1))
+            .await,
+        not_found
+    );
+    let bad = Activation {
+        license: id.clone(),
+        device: "rsa:abc".to_owned(),
+    };
+    let Err(Error::Listing(listings::Error::Account(AccountError::InvalidInput(field, _)))) =
+        shop.payments.activate(&bob, &bad).await
+    else {
+        panic!("a bad device key passed");
+    };
+    assert_eq!(field, "device");
+    // The license key's signer down.
+    shop.world.signer.down.store(true, Ordering::SeqCst);
+    let Err(Error::Listing(listings::Error::Account(AccountError::Upstream(_)))) =
+        shop.payments.activate(&bob, &activation(&id, 1)).await
+    else {
+        panic!("signed without the signer");
+    };
+    shop.world.signer.down.store(false, Ordering::SeqCst);
+    // A trial past its end, a subscription past its grace, and a revoked license have ended.
+    let trial = shop.payments.trial(&cy, ID).await.unwrap();
+    shop.world.clock.advance(7 * DAY);
+    let ended = Err(Error::Ended);
+    assert_eq!(
+        shop.payments.activate(&cy, &activation(&trial.id, 1)).await,
+        ended
+    );
+    assert!(
+        shop.payments
+            .activate(&bob, &activation(&id, 1))
+            .await
+            .is_ok()
+    );
+    shop.world.clock.advance(23 * DAY + GRACE as i64);
+    assert_eq!(
+        shop.payments.activate(&bob, &activation(&id, 1)).await,
+        ended
+    );
+    let dee = shop.buyer("dee@example.com").await;
+    let end = shop.world.clock.now() + 30 * DAY;
+    let id = shop.bought(&dee, Some(end)).await;
+    shop.payments.revoke(&id, "refund").await.unwrap();
+    assert_eq!(
+        shop.payments.activate(&dee, &activation(&id, 1)).await,
+        ended
+    );
+}
+
+#[tokio::test]
+async fn a_device_refreshes_its_tokens_without_an_account() {
+    let shop = Shop::new();
+    shop.priced(&Price {
+        trial_days: Some(7),
+        ..one_time(199)
+    })
+    .await;
+    let bob = shop.buyer("bob@example.com").await;
+    let bought = shop.bought(&bob, None).await;
+    let trial = shop.payments.trial(&bob, ID).await.unwrap().id;
+    let revoked = {
+        let cy = shop.buyer("cy@example.com").await;
+        let id = shop.bought(&cy, None).await;
+        shop.payments
+            .activate(&cy, &activation(&id, 1))
+            .await
+            .unwrap();
+        shop.payments.revoke(&id, "refund").await.unwrap();
+        // Revoking again keeps the first reason.
+        shop.payments.revoke(&id, "chargeback").await.unwrap();
+        let kept = shop.store.license(&id).await.unwrap().unwrap();
+        assert_eq!(kept.revoke_reason.as_deref(), Some("refund"));
+        id
+    };
+    let key = DeveloperKey::from_seed([1; 32]);
+    shop.payments
+        .activate(&bob, &activation(&bought, 1))
+        .await
+        .unwrap();
+    shop.payments
+        .activate(&bob, &activation(&trial, 1))
+        .await
+        .unwrap();
+    // Another device's license, and an unknown one, aren't activated on this device.
+    let other = shop
+        .bought(&shop.buyer("dee@example.com").await, None)
+        .await;
+    shop.world.clock.advance(8 * DAY);
+    let now = shop.world.clock.now() as u64;
+    let ids = [&bought, &trial, &revoked, &other, "lic_none"].map(|s| s.to_string());
+    let request = refresh_request(&key, &ids, "n1", now);
+    let answer = shop.payments.refresh(&request).await.unwrap();
+    assert_eq!(answer.tokens.len(), 1);
+    let fresh = read(&shop, &answer.tokens[0]);
+    assert_eq!((fresh.id.as_str(), fresh.issued), (bought.as_str(), now));
+    let reasons: Vec<(&str, &str)> = answer
+        .ended
+        .iter()
+        .map(|e| (e.license.as_str(), e.reason))
+        .collect();
+    assert_eq!(
+        reasons,
+        [
+            (trial.as_str(), "expired"),
+            (revoked.as_str(), "revoked"),
+            (other.as_str(), "not_activated"),
+            ("lic_none", "not_activated"),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn a_refresh_is_signed_recent_and_used_once() {
+    let shop = Shop::new();
+    shop.listed().await;
+    let key = DeveloperKey::from_seed([1; 32]);
+    let now = shop.world.clock.now() as u64;
+    let window = 300;
+    for time in [now - window - 1, now + window + 1] {
+        let request = refresh_request(&key, &[], &format!("t{time}"), time);
+        assert_eq!(shop.payments.refresh(&request).await, Err(Error::Replayed));
+    }
+    for (nonce, time) in [("a", now - window), ("b", now + window)] {
+        let request = refresh_request(&key, &[], nonce, time);
+        assert!(shop.payments.refresh(&request).await.is_ok());
+    }
+    let request = refresh_request(&key, &[], "a", now);
+    assert_eq!(shop.payments.refresh(&request).await, Err(Error::Replayed));
+    // Another device may use the same nonce.
+    let other = DeveloperKey::from_seed([2; 32]);
+    assert!(
+        shop.payments
+            .refresh(&refresh_request(&other, &[], "a", now))
+            .await
+            .is_ok()
+    );
+    // Signed by another key.
+    let mut forged = refresh_request(&key, &[], "c", now);
+    forged.signature = refresh_request(&other, &[], "c", now).signature;
+    assert_eq!(
+        shop.payments.refresh(&forged).await,
+        Err(account(AccountError::BadSignature))
+    );
+    let hundred: Vec<String> = (0..100).map(|n| format!("lic_{n}")).collect();
+    let answer = shop
+        .payments
+        .refresh(&refresh_request(&key, &hundred, "e", now))
+        .await;
+    assert_eq!(answer.unwrap().ended.len(), 100);
+    let many: Vec<String> = (0..101).map(|n| format!("lic_{n}")).collect();
+    let Err(Error::Listing(listings::Error::Account(AccountError::InvalidInput(field, _)))) = shop
+        .payments
+        .refresh(&refresh_request(&key, &many, "d", now))
+        .await
+    else {
+        panic!("101 licenses refreshed");
+    };
+    assert_eq!(field, "licenses");
+    // The nonces are deleted once their time is refused anyway: 10 minutes on.
+    assert_eq!(shop.payments.clean_up().await.unwrap(), 0);
+    shop.world.clock.advance(600);
+    assert_eq!(shop.payments.clean_up().await.unwrap(), 4);
+}
+
+#[tokio::test]
+async fn restoring_lists_the_accounts_licenses_that_arent_revoked() {
+    let shop = Shop::new();
+    shop.priced(&Price {
+        trial_days: Some(7),
+        ..subscription(299)
+    })
+    .await;
+    let bob = shop.buyer("bob@example.com").await;
+    let now = shop.world.clock.now();
+    let trial = shop.payments.trial(&bob, ID).await.unwrap();
+    shop.world.clock.advance(1);
+    let paid = shop.bought(&bob, Some(now + 30 * DAY)).await;
+    shop.payments
+        .activate(&bob, &activation(&paid, 1))
+        .await
+        .unwrap();
+    shop.payments
+        .activate(&bob, &activation(&paid, 2))
+        .await
+        .unwrap();
+    let cy = shop.buyer("cy@example.com").await;
+    let gone = shop.bought(&cy, Some(now + 30 * DAY)).await;
+    shop.payments.revoke(&gone, "refund").await.unwrap();
+    let views = shop.payments.licenses(&bob).await.unwrap();
+    assert_eq!(views.len(), 2);
+    assert_eq!(views[0], trial);
+    assert_eq!(
+        (views[1].id.as_str(), views[1].kind),
+        (paid.as_str(), Kind::Subscription)
+    );
+    assert_eq!(views[1].expires, Some(now + 30 * DAY + GRACE as i64));
+    assert_eq!(views[1].devices, 2);
+    assert!(shop.payments.licenses(&cy).await.unwrap().is_empty());
+    assert_eq!(
+        shop.payments.revoke("lic_none", "refund").await,
+        Err(account(AccountError::NotFound))
+    );
+}
+
+#[test]
+fn each_error_has_a_stable_code_and_message() {
+    let all = [
+        (Error::NotForSale, "not_for_sale"),
+        (Error::AlreadyOwned, "already_owned"),
+        (Error::PriceChangeRefused, "price_change_refused"),
+        (Error::NoTrial, "no_trial"),
+        (Error::TrialUsed, "trial_used"),
+        (Error::DeviceLimit, "device_limit"),
+        (Error::Ended, "license_ended"),
+        (Error::UnknownOrder, "unknown_order"),
+        (Error::BadWebhook("x".to_owned()), "bad_webhook"),
+        (Error::Vendor("x".to_owned()), "vendor_unavailable"),
+        (Error::Replayed, "replayed"),
+        (account(AccountError::NotFound), "not_found"),
+    ];
+    for (error, code) in all {
+        assert_eq!(error.code(), code);
+        assert!(!error.message().is_empty(), "{code}");
+    }
+    assert_eq!(Model::OneTime.as_str(), "one-time");
+    assert_eq!(Error::NoTrial.message(), "the listing offers no trial");
+    assert_eq!(
+        Error::DeviceLimit.message(),
+        "the license is active on 5 devices; deactivate one first"
+    );
+}

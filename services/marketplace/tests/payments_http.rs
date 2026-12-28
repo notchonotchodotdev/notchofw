@@ -1,0 +1,209 @@
+//! The payment routes of the HTTP API (ADR 0033; NOT-487) on the fakes.
+#![cfg(not(loom))]
+
+mod support;
+
+use std::sync::atomic::Ordering;
+
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Method, Request, StatusCode, header};
+use notcho_core::license::refresh_request;
+use notcho_core::signature::DeveloperKey;
+use serde_json::{Value, json};
+use support::api::Api;
+use support::packages::key;
+use support::payments::{ID, SECRET, Shop, device, event};
+
+/// The API with the payment routes, as the service merges them; ada's publish token for `ID`
+/// and bob's session.
+async fn till() -> (Api, Shop, String, String) {
+    let shop = Shop::new();
+    let ada = shop.world.publisher_token("ada@example.com", &key(1)).await;
+    let bob = shop.world.session("bob@example.com").await;
+    let mut api = Api::of(support::World::new());
+    api.app = notcho_marketplace::http::api(shop.world.community.clone()).merge(
+        notcho_marketplace::http::payments::router(shop.payments.clone()),
+    );
+    let body = json!({ "kind": "plugin", "name": "Focus", "summary": "Keeps you on task" });
+    let (status, _) = api
+        .json(Method::PUT, &format!("/v1/listings/{ID}"), &ada, &body)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    (api, shop, ada, bob)
+}
+
+fn code(body: &Value) -> &str {
+    body["error"]["code"].as_str().unwrap()
+}
+
+async fn webhook(app: &Router, secret: &str, body: Vec<u8>) -> (StatusCode, Value) {
+    use http_body_util::BodyExt;
+    use tower::ServiceExt;
+    let request = Request::builder()
+        .method(Method::POST)
+        .uri("/v1/vendor/webhook")
+        .header("x-fake-signature", secret)
+        .body(Body::from(body))
+        .unwrap();
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    (
+        status,
+        serde_json::from_slice(&bytes).unwrap_or(Value::Null),
+    )
+}
+
+#[tokio::test]
+async fn a_purchase_from_price_to_refreshed_token() {
+    let (api, shop, ada, bob) = till().await;
+    let price = format!("/v1/listings/{ID}/price");
+    let (status, body) = api.get(&price).await;
+    assert_eq!(
+        (status, body),
+        (StatusCode::OK, json!({ "model": "free", "cents": 0 }))
+    );
+    let paid =
+        json!({ "model": "subscription", "cents": 299, "period": "monthly", "trial_days": 7 });
+    let (status, body) = api.json(Method::PUT, &price, &ada, &paid).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["cutover"]["version"], Value::Null);
+    let (_, read) = api.get(&price).await;
+    assert_eq!(read, body);
+    assert_eq!(read["period"], "monthly");
+    let (status, body) = api
+        .json(Method::PUT, &price, &ada, &json!({ "model": "free" }))
+        .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::CONFLICT, "price_change_refused")
+    );
+    let (status, body) = api
+        .json(Method::PUT, &price, &bob, &json!({ "model": "x" }))
+        .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::BAD_REQUEST, "invalid_input")
+    );
+
+    let listing = json!({ "listing": ID });
+    let (status, made) = api
+        .json(Method::POST, "/v1/purchases", &bob, &listing)
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let order = made["order"].as_str().unwrap().to_owned();
+    assert_eq!(made["url"], format!("https://pay.test/checkout/{order}"));
+
+    let end = support::START + 40 * 86_400;
+    let (status, _) = webhook(&api.app, SECRET, event("paid", "e1", &order, Some(end))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, _) = webhook(&api.app, SECRET, event("paid", "e1", &order, Some(end))).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = webhook(&api.app, "forged", event("paid", "e2", &order, None)).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::BAD_REQUEST, "bad_webhook")
+    );
+    let (status, body) = webhook(&api.app, SECRET, event("paid", "e3", "ord_none", None)).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::NOT_FOUND, "unknown_order")
+    );
+    let (status, body) = webhook(&api.app, SECRET, vec![b' '; 3 * 1024 * 1024]).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::BAD_REQUEST, "invalid_input")
+    );
+    let (status, body) = api
+        .json(Method::POST, "/v1/purchases", &bob, &listing)
+        .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::CONFLICT, "already_owned")
+    );
+
+    let (status, body) = api
+        .call(Method::GET, "/v1/licenses", Some(&bob), Body::empty())
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    let id = body["licenses"][0]["id"].as_str().unwrap().to_owned();
+    assert_eq!(body["licenses"][0]["kind"], "subscription");
+    assert_eq!(body["licenses"][0]["plugin"], ID);
+
+    let activate = json!({ "license": id, "device": device(1) });
+    let (status, token) = api
+        .json(Method::POST, "/v1/licenses/activate", &bob, &activate)
+        .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(token["license"]["id"], id.as_str());
+    assert_eq!(token["key"], shop.world.signer.license_key().to_string());
+
+    let key = DeveloperKey::from_seed([1; 32]);
+    let now = notcho_marketplace::ports::Clock::now(shop.world.clock.as_ref()) as u64;
+    let request = refresh_request(&key, std::slice::from_ref(&id), "n1", now);
+    let refresh = |request: &notcho_core::license::RefreshRequest| {
+        Request::builder()
+            .method(Method::POST)
+            .uri("/v1/licenses/refresh")
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(serde_json::to_string(request).unwrap()))
+            .unwrap()
+    };
+    let (status, body) = api.send(refresh(&request)).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["tokens"][0]["license"]["id"], id.as_str());
+    assert_eq!(body["ended"], json!([]));
+    let (status, body) = api.send(refresh(&request)).await;
+    assert_eq!((status, code(&body)), (StatusCode::BAD_REQUEST, "replayed"));
+}
+
+#[tokio::test]
+async fn trials_devices_and_a_failing_vendor_answer_their_codes() {
+    let (api, shop, ada, bob) = till().await;
+    let listing = json!({ "listing": ID });
+    let (status, body) = api.json(Method::POST, "/v1/trials", &bob, &listing).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::CONFLICT, "not_for_sale")
+    );
+    let price = format!("/v1/listings/{ID}/price");
+    let paid = json!({ "model": "one-time", "cents": 199, "trial_days": 14 });
+    api.json(Method::PUT, &price, &ada, &paid).await;
+    let (status, trial) = api.json(Method::POST, "/v1/trials", &bob, &listing).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(trial["kind"], "trial");
+    let id = trial["id"].as_str().unwrap();
+    for n in 1..=5 {
+        let body = json!({ "license": id, "device": device(n) });
+        let (status, _) = api
+            .json(Method::POST, "/v1/licenses/activate", &bob, &body)
+            .await;
+        assert_eq!(status, StatusCode::OK);
+    }
+    let body = json!({ "license": id, "device": device(6) });
+    let (status, body) = api
+        .json(Method::POST, "/v1/licenses/activate", &bob, &body)
+        .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::CONFLICT, "device_limit")
+    );
+    shop.vendor.down.store(true, Ordering::SeqCst);
+    let (status, body) = api
+        .json(Method::POST, "/v1/purchases", &bob, &listing)
+        .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::BAD_GATEWAY, "vendor_unavailable")
+    );
+    let (status, body) = api
+        .call(Method::GET, "/v1/licenses", None, Body::empty())
+        .await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::UNAUTHORIZED, "unauthorized")
+    );
+    let (status, body) = api.get("/v1/listings/com.example.none/price").await;
+    assert_eq!((status, code(&body)), (StatusCode::NOT_FOUND, "not_found"));
+}

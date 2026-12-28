@@ -1,0 +1,221 @@
+//! The `PaymentStore` port: listing prices, orders, licenses (the entitlements), their device
+//! activations, the vendor's events and refresh nonces, beside the listing data. The Postgres store
+//! and the tests' in-memory fake pass the same contract (`tests/support/payment_contract.rs`).
+
+use notcho_core::license::Kind;
+use serde::{Deserialize, Serialize};
+
+use crate::listings::ListingStore;
+use crate::ports::BoxFuture;
+use crate::store::StoreResult;
+
+/// How a listing sells (ADR 0033 §2), in the order it may change: only forward.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Model {
+    Free,
+    OneTime,
+    Subscription,
+}
+
+impl Model {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Free => "free",
+            Self::OneTime => "one-time",
+            Self::Subscription => "subscription",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        [Self::Free, Self::OneTime, Self::Subscription]
+            .into_iter()
+            .find(|m| m.as_str() == text)
+    }
+}
+
+/// A subscription's billing period.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Period {
+    Monthly,
+    Yearly,
+}
+
+impl Period {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Monthly => "monthly",
+            Self::Yearly => "yearly",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        [Self::Monthly, Self::Yearly]
+            .into_iter()
+            .find(|p| p.as_str() == text)
+    }
+}
+
+/// A listing's price, as its developer sends it and the buyer reads it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Price {
+    pub model: Model,
+    /// US cents; 0 when free.
+    #[serde(default)]
+    pub cents: i64,
+    /// One-time only: the npm range of versions a purchase covers; every version when unset.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub versions: Option<String>,
+    /// Subscriptions only.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub period: Option<Period>,
+    /// Paid only: 7 or 14 days, once per account.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub trial_days: Option<i32>,
+}
+
+impl Price {
+    pub const FREE: Self = Self {
+        model: Model::Free,
+        cents: 0,
+        versions: None,
+        period: None,
+        trial_days: None,
+    };
+}
+
+/// When a listing went from free to paid, and its latest published version then: hosts keep
+/// running installs made while it was free, up to that version (ADR 0033 §4, NOT-488).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Cutover {
+    pub at: i64,
+    pub version: Option<String>,
+}
+
+/// A listing's price as kept.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct Pricing {
+    #[serde(skip)]
+    pub listing_id: String,
+    #[serde(flatten)]
+    pub price: Price,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cutover: Option<Cutover>,
+    #[serde(skip)]
+    pub updated_at: i64,
+}
+
+/// A checkout: the account, the listing and its price when it began.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Order {
+    /// Our reference, which the vendor sends back.
+    pub id: String,
+    pub account_id: String,
+    pub listing_id: String,
+    pub price: Price,
+    pub created_at: i64,
+}
+
+/// What an account holds: a license, whose tokens are signed per device.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Entitlement {
+    /// `lic_` and random hex: the tokens' `id`.
+    pub id: String,
+    pub account_id: String,
+    /// Also the plugin id.
+    pub listing_id: String,
+    /// The order paid; none for a trial.
+    pub order_id: Option<String>,
+    pub kind: Kind,
+    pub versions: Option<String>,
+    /// The end of the period paid (a subscription) or of the trial; none for a purchase.
+    pub period_end: Option<i64>,
+    pub revoked_at: Option<i64>,
+    pub revoke_reason: Option<String>,
+    pub created_at: i64,
+}
+
+#[must_use]
+pub fn kind_str(kind: Kind) -> &'static str {
+    match kind {
+        Kind::Purchase => "purchase",
+        Kind::Subscription => "subscription",
+        Kind::Trial => "trial",
+    }
+}
+
+#[must_use]
+pub fn parse_kind(text: &str) -> Option<Kind> {
+    [Kind::Purchase, Kind::Subscription, Kind::Trial]
+        .into_iter()
+        .find(|k| kind_str(*k) == text)
+}
+
+/// Prices, orders, licenses and what keeps the webhook and refreshes from being replayed.
+pub trait PaymentStore: ListingStore {
+    fn price<'a>(&'a self, listing: &'a str) -> BoxFuture<'a, StoreResult<Option<Pricing>>>;
+    /// Writes `pricing` if the listing's model is still `from` (none: no price kept yet);
+    /// whether it did.
+    fn set_price<'a>(
+        &'a self,
+        pricing: &'a Pricing,
+        from: Option<Model>,
+    ) -> BoxFuture<'a, StoreResult<bool>>;
+
+    fn insert_order<'a>(&'a self, order: &'a Order) -> BoxFuture<'a, StoreResult<()>>;
+    fn order<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<Option<Order>>>;
+
+    /// Inserts `license` unless its order has one, or it is a second trial of its account for
+    /// its listing; whether it did.
+    fn insert_license<'a>(&'a self, license: &'a Entitlement) -> BoxFuture<'a, StoreResult<bool>>;
+    fn license<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<Option<Entitlement>>>;
+    /// The account's licenses, revoked too, oldest first (then by id).
+    fn licenses_of<'a>(&'a self, account: &'a str) -> BoxFuture<'a, StoreResult<Vec<Entitlement>>>;
+    /// Moves the period end of `order`'s license to `period_end`, never back; whether the order
+    /// has a license.
+    fn renew<'a>(&'a self, order: &'a str, period_end: i64) -> BoxFuture<'a, StoreResult<bool>>;
+    /// Revokes license `id` for `reason` unless it is revoked; whether it did.
+    fn revoke<'a>(
+        &'a self,
+        id: &'a str,
+        reason: &'a str,
+        at: i64,
+    ) -> BoxFuture<'a, StoreResult<bool>>;
+
+    /// Activates `device` on `license` unless it has `limit` other devices; whether the device is
+    /// activated on it.
+    fn activate<'a>(
+        &'a self,
+        license: &'a str,
+        device: &'a str,
+        at: i64,
+        limit: i64,
+    ) -> BoxFuture<'a, StoreResult<bool>>;
+    /// The devices activated on `license`, by key.
+    fn devices<'a>(&'a self, license: &'a str) -> BoxFuture<'a, StoreResult<Vec<String>>>;
+
+    /// Whether the vendor's event `id` was handled.
+    fn seen_event<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<bool>>;
+    /// Records the vendor's event `id` of `kind` as handled; once.
+    fn record_event<'a>(
+        &'a self,
+        id: &'a str,
+        kind: &'a str,
+        at: i64,
+    ) -> BoxFuture<'a, StoreResult<()>>;
+
+    /// Records `device`'s refresh `nonce`; false when it was used.
+    fn use_nonce<'a>(
+        &'a self,
+        device: &'a str,
+        nonce: &'a str,
+        at: i64,
+    ) -> BoxFuture<'a, StoreResult<bool>>;
+    /// Deletes the nonces recorded at or before `before`; how many.
+    fn delete_nonces(&self, before: i64) -> BoxFuture<'_, StoreResult<u64>>;
+}

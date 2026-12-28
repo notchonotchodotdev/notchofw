@@ -1,0 +1,235 @@
+//! The `PaymentStore` contract (spec §3.2, Liskov): the in-memory fake and the Postgres store
+//! both pass it.
+
+use notcho_core::license::Kind;
+use notcho_marketplace::listings::Kind as ListingKind;
+use notcho_marketplace::payments::{
+    Cutover, Entitlement, Model, Order, PaymentStore, Period, Price, Pricing, kind_str, parse_kind,
+};
+use notcho_marketplace::store::Account;
+
+use super::listing_contract::listing;
+
+pub fn license(id: &str, account: &str, order: Option<&str>, kind: Kind) -> Entitlement {
+    Entitlement {
+        id: id.to_owned(),
+        account_id: account.to_owned(),
+        listing_id: "x.one".to_owned(),
+        order_id: order.map(str::to_owned),
+        kind,
+        versions: None,
+        period_end: None,
+        revoked_at: None,
+        revoke_reason: None,
+        created_at: 10,
+    }
+}
+
+fn order(id: &str, price: Price) -> Order {
+    Order {
+        id: id.to_owned(),
+        account_id: "p2".to_owned(),
+        listing_id: "x.one".to_owned(),
+        price,
+        created_at: 5,
+    }
+}
+
+/// Runs every rule against a fresh `store`.
+pub async fn contract(store: &dyn PaymentStore) {
+    for id in ["p1", "p2", "p3"] {
+        let account = Account {
+            id: id.to_owned(),
+            created_at: 1,
+            ..Account::default()
+        };
+        store.insert_account(&account).await.unwrap();
+    }
+    for id in ["x.one", "x.two"] {
+        store
+            .insert_listing(&listing(id, "p1", ListingKind::Plugin, id))
+            .await
+            .unwrap();
+    }
+    prices(store).await;
+    orders_and_licenses(store).await;
+    activations(store).await;
+    events_and_nonces(store).await;
+}
+
+async fn prices(store: &dyn PaymentStore) {
+    assert_eq!(store.price("x.one").await.unwrap(), None);
+    let mut pricing = Pricing {
+        listing_id: "x.one".to_owned(),
+        price: Price {
+            model: Model::OneTime,
+            cents: 499,
+            versions: Some("1.x".to_owned()),
+            period: None,
+            trial_days: Some(7),
+        },
+        cutover: Some(Cutover {
+            at: 3,
+            version: Some("1.2.0".to_owned()),
+        }),
+        updated_at: 3,
+    };
+    // Only when the model is still the one read: none kept yet, then one-time.
+    assert!(store.set_price(&pricing, None).await.unwrap());
+    let stored = store.price("x.one").await.unwrap();
+    assert_eq!(stored, Some(pricing.clone()));
+    assert!(!store.set_price(&pricing, None).await.unwrap());
+    pricing.price = Price {
+        model: Model::Subscription,
+        cents: 999,
+        versions: None,
+        period: Some(Period::Yearly),
+        trial_days: None,
+    };
+    pricing.updated_at = 4;
+    assert!(
+        !store
+            .set_price(&pricing, Some(Model::Subscription))
+            .await
+            .unwrap()
+    );
+    assert!(
+        store
+            .set_price(&pricing, Some(Model::OneTime))
+            .await
+            .unwrap()
+    );
+    assert_eq!(store.price("x.one").await.unwrap(), Some(pricing));
+    // A price set from free, without a cutover.
+    let free = Pricing {
+        listing_id: "x.two".to_owned(),
+        price: Price::FREE,
+        cutover: None,
+        updated_at: 5,
+    };
+    assert!(store.set_price(&free, None).await.unwrap());
+    assert_eq!(store.price("x.two").await.unwrap(), Some(free));
+}
+
+async fn orders_and_licenses(store: &dyn PaymentStore) {
+    let monthly = Price {
+        model: Model::Subscription,
+        cents: 299,
+        versions: None,
+        period: Some(Period::Monthly),
+        trial_days: None,
+    };
+    let once = Price {
+        model: Model::OneTime,
+        cents: 199,
+        versions: Some("2.x".to_owned()),
+        period: None,
+        trial_days: None,
+    };
+    store
+        .insert_order(&order("o1", monthly.clone()))
+        .await
+        .unwrap();
+    store
+        .insert_order(&order("o2", once.clone()))
+        .await
+        .unwrap();
+    assert_eq!(store.order("o1").await.unwrap(), Some(order("o1", monthly)));
+    assert_eq!(store.order("o2").await.unwrap(), Some(order("o2", once)));
+    assert_eq!(store.order("o9").await.unwrap(), None);
+
+    // One license per order, and one trial per account and listing.
+    let mut paid = license("l1", "p2", Some("o1"), Kind::Subscription);
+    paid.period_end = Some(100);
+    assert!(store.insert_license(&paid).await.unwrap());
+    let again = license("l2", "p2", Some("o1"), Kind::Subscription);
+    assert!(!store.insert_license(&again).await.unwrap());
+    let mut bought = license("l3", "p2", Some("o2"), Kind::Purchase);
+    bought.versions = Some("2.x".to_owned());
+    bought.created_at = 10;
+    assert!(store.insert_license(&bought).await.unwrap());
+    let mut trial = license("l0", "p2", None, Kind::Trial);
+    trial.period_end = Some(50);
+    trial.created_at = 20;
+    assert!(store.insert_license(&trial).await.unwrap());
+    assert!(
+        !store
+            .insert_license(&license("l4", "p2", None, Kind::Trial))
+            .await
+            .unwrap()
+    );
+    // Another account's trial of the same listing.
+    assert!(
+        store
+            .insert_license(&license("l5", "p3", None, Kind::Trial))
+            .await
+            .unwrap()
+    );
+    assert_eq!(store.license("l1").await.unwrap(), Some(paid.clone()));
+    assert_eq!(store.license("l9").await.unwrap(), None);
+    // Oldest first, then by id.
+    let held = store.licenses_of("p2").await.unwrap();
+    let ids: Vec<&str> = held.iter().map(|l| l.id.as_str()).collect();
+    assert_eq!(ids, ["l1", "l3", "l0"]);
+    assert_eq!(held[2], trial);
+
+    // Renewing moves the period end, never back.
+    assert!(store.renew("o1", 200).await.unwrap());
+    assert!(store.renew("o1", 150).await.unwrap());
+    let renewed = store.license("l1").await.unwrap().unwrap();
+    assert_eq!(renewed.period_end, Some(200));
+    assert!(!store.renew("o9", 300).await.unwrap());
+
+    // Revoking once keeps the first reason and time.
+    assert!(store.revoke("l3", "refund", 30).await.unwrap());
+    assert!(!store.revoke("l3", "chargeback", 40).await.unwrap());
+    assert!(!store.revoke("l9", "refund", 40).await.unwrap());
+    let revoked = store.license("l3").await.unwrap().unwrap();
+    assert_eq!(
+        (revoked.revoked_at, revoked.revoke_reason.as_deref()),
+        (Some(30), Some("refund"))
+    );
+
+    for kind in [Kind::Purchase, Kind::Subscription, Kind::Trial] {
+        assert_eq!(parse_kind(kind_str(kind)), Some(kind));
+    }
+    assert_eq!(parse_kind("gift"), None);
+    for model in [Model::Free, Model::OneTime, Model::Subscription] {
+        assert_eq!(Model::parse(model.as_str()), Some(model));
+    }
+    assert_eq!(Model::parse("pwyw"), None);
+    for period in [Period::Monthly, Period::Yearly] {
+        assert_eq!(Period::parse(period.as_str()), Some(period));
+    }
+    assert_eq!(Period::parse("weekly"), None);
+}
+
+async fn activations(store: &dyn PaymentStore) {
+    assert!(store.devices("l1").await.unwrap().is_empty());
+    assert!(store.activate("l1", "d2", 1, 2).await.unwrap());
+    assert!(store.activate("l1", "d1", 1, 2).await.unwrap());
+    // At the limit: a new device is refused, one activated again isn't.
+    assert!(!store.activate("l1", "d3", 1, 2).await.unwrap());
+    assert!(store.activate("l1", "d2", 2, 2).await.unwrap());
+    assert_eq!(store.devices("l1").await.unwrap(), ["d1", "d2"]);
+    // Per license.
+    assert!(store.activate("l0", "d3", 1, 2).await.unwrap());
+    assert_eq!(store.devices("l0").await.unwrap(), ["d3"]);
+}
+
+async fn events_and_nonces(store: &dyn PaymentStore) {
+    assert!(!store.seen_event("e1").await.unwrap());
+    store.record_event("e1", "paid", 1).await.unwrap();
+    store.record_event("e1", "paid", 2).await.unwrap();
+    assert!(store.seen_event("e1").await.unwrap());
+    assert!(!store.seen_event("e2").await.unwrap());
+
+    assert!(store.use_nonce("d1", "n1", 10).await.unwrap());
+    assert!(!store.use_nonce("d1", "n1", 11).await.unwrap());
+    // A nonce is per device.
+    assert!(store.use_nonce("d2", "n1", 20).await.unwrap());
+    assert_eq!(store.delete_nonces(10).await.unwrap(), 1);
+    assert_eq!(store.delete_nonces(10).await.unwrap(), 0);
+    assert!(store.use_nonce("d1", "n1", 30).await.unwrap());
+    assert!(!store.use_nonce("d2", "n1", 30).await.unwrap());
+}

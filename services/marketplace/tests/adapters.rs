@@ -272,9 +272,13 @@ async fn the_key_signer_reads_a_seed_file_and_signs_through_the_core() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("market key");
     std::fs::write(&path, [9; 32]).unwrap();
-    let signer = KeySigner::load(&path).unwrap();
+    let license_path = dir.path().join("license key");
+    std::fs::write(&license_path, [8; 32]).unwrap();
+    let signer = KeySigner::load(&path, &license_path).unwrap();
     let key = DeveloperKey::from_seed([9; 32]);
     assert_eq!(signer.0.public(), key.public());
+    let license_key = DeveloperKey::from_seed([8; 32]);
+    assert_eq!(signer.1.public(), license_key.public());
 
     let package = notcho_core::package::Package {
         manifest: r#"{"id":"com.example.focus","version":"1.0.0"}"#.to_owned(),
@@ -300,10 +304,46 @@ async fn the_key_signer_reads_a_seed_file_and_signs_through_the_core() {
         .await
         .unwrap();
     assert_eq!(made, block(&key, "com.example.focus", "1.0.0", "malware"));
+    // Licenses are signed by the license key, not the marketplace key.
+    let license = notcho_core::license::License {
+        id: "lic_1".to_owned(),
+        plugin: "com.example.focus".to_owned(),
+        kind: notcho_core::license::Kind::Purchase,
+        versions: None,
+        device: key.public().to_string(),
+        issued: 1,
+        expires: None,
+        refresh: Some(2),
+    };
+    let token = signer.license(&license).await.unwrap();
+    assert_eq!(token, notcho_core::license::issue(&license, &license_key));
+    assert_eq!(token.verify(&[license_key.public()]), Ok(license));
 
     std::fs::write(&path, [9; 31]).unwrap();
-    let PortError(why) = KeySigner::load(&path).err().unwrap();
+    let PortError(why) = KeySigner::load(&path, &license_path).err().unwrap();
     assert_eq!(why, "signing key: the file isn't a 32-byte seed");
-    let PortError(why) = KeySigner::load(dir.path().join("none")).err().unwrap();
+    let none = dir.path().join("none");
+    let PortError(why) = KeySigner::load(&none, &license_path).err().unwrap();
     assert!(why.starts_with("signing key: "), "{why}");
+    std::fs::write(&path, [9; 32]).unwrap();
+    let PortError(why) = KeySigner::load(&path, &none).err().unwrap();
+    assert!(why.starts_with("license key: "), "{why}");
+}
+
+#[tokio::test]
+async fn without_a_payment_vendor_checkout_and_the_webhook_refuse() {
+    use notcho_marketplace::adapters::NoVendor;
+    use notcho_marketplace::payments::{Order, PaymentVendor, Price};
+
+    let order = Order {
+        id: "ord_1".to_owned(),
+        account_id: "a1".to_owned(),
+        listing_id: "com.example.focus".to_owned(),
+        price: Price::FREE,
+        created_at: 1,
+    };
+    let why = PortError("no payment vendor configured".to_owned());
+    assert_eq!(NoVendor.checkout(&order).await, Err(why.clone()));
+    let headers = axum::http::HeaderMap::new();
+    assert_eq!(NoVendor.event(&headers, b"{}"), Err(why));
 }

@@ -25,3 +25,8 @@ async fn the_memory_store_passes_the_listing_contract() {
 async fn the_memory_store_passes_the_community_contract() {
     support::community_contract::contract(&support::MemoryStore::default()).await;
 }
+
+#[tokio::test]
+async fn the_memory_store_passes_the_payment_contract() {
+    support::payment_contract::contract(&support::MemoryStore::default()).await;
+}

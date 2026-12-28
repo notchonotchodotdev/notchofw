@@ -1,0 +1,409 @@
+//! The payments fakes: the in-memory `PaymentStore` half of `MemoryStore`, a vendor whose
+//! webhooks carry a shared secret, and a `Shop` that wires them into `Payments` beside a `World`.
+
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
+
+use axum::http::HeaderMap;
+use notcho_core::signature::DeveloperKey;
+use notcho_marketplace::accounts::Principal;
+use notcho_marketplace::community::CommunityStore;
+use notcho_marketplace::listings::{Kind, ListingInput, State};
+use notcho_marketplace::payments::{
+    Entitlement, Model, Order, PaymentPorts, PaymentStore, PaymentVendor, Payments, Price, Pricing,
+    VendorEvent,
+};
+use notcho_marketplace::ports::{BoxFuture, PortError};
+use notcho_marketplace::store::{StoreError, StoreResult};
+use serde::Deserialize;
+use serde_json::json;
+
+use super::listing_contract::version as record;
+use super::packages::key;
+use super::{FakeRandom, MemoryStore, START, World};
+
+#[derive(Default)]
+pub struct PaymentData {
+    prices: Vec<Pricing>,
+    orders: Vec<Order>,
+    licenses: Vec<Entitlement>,
+    activations: Vec<(String, String)>,
+    events: Vec<String>,
+    nonces: Vec<(String, String, i64)>,
+}
+
+fn ready<'a, T: Send + 'a>(value: T) -> BoxFuture<'a, T> {
+    Box::pin(std::future::ready(value))
+}
+
+impl MemoryStore {
+    fn pay(&self) -> std::sync::MutexGuard<'_, PaymentData> {
+        self.payments.lock().unwrap()
+    }
+}
+
+impl PaymentStore for MemoryStore {
+    fn price<'a>(&'a self, listing: &'a str) -> BoxFuture<'a, StoreResult<Option<Pricing>>> {
+        let data = self.pay();
+        ready(Ok(data
+            .prices
+            .iter()
+            .find(|p| p.listing_id == listing)
+            .cloned()))
+    }
+
+    fn set_price<'a>(
+        &'a self,
+        pricing: &'a Pricing,
+        from: Option<Model>,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        if self.fail_changes.load(Ordering::SeqCst) {
+            return ready(Err(StoreError::Backend("database down".to_owned())));
+        }
+        if self.lose_races.load(Ordering::SeqCst) {
+            return ready(Ok(false));
+        }
+        let mut data = self.pay();
+        let index = data
+            .prices
+            .iter()
+            .position(|p| p.listing_id == pricing.listing_id);
+        let done = match (index, from) {
+            (None, _) => {
+                data.prices.push(pricing.clone());
+                true
+            }
+            (Some(i), Some(model)) if data.prices[i].price.model == model => {
+                data.prices[i] = pricing.clone();
+                true
+            }
+            _ => false,
+        };
+        ready(Ok(done))
+    }
+
+    fn insert_order<'a>(&'a self, order: &'a Order) -> BoxFuture<'a, StoreResult<()>> {
+        self.pay().orders.push(order.clone());
+        ready(Ok(()))
+    }
+
+    fn order<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<Option<Order>>> {
+        let data = self.pay();
+        ready(Ok(data.orders.iter().find(|o| o.id == id).cloned()))
+    }
+
+    fn insert_license<'a>(&'a self, license: &'a Entitlement) -> BoxFuture<'a, StoreResult<bool>> {
+        let mut data = self.pay();
+        let taken = data.licenses.iter().any(|l| {
+            l.id == license.id
+                || (l.order_id.is_some() && l.order_id == license.order_id)
+                || (l.kind == license.kind
+                    && license.kind == notcho_core::license::Kind::Trial
+                    && l.account_id == license.account_id
+                    && l.listing_id == license.listing_id)
+        });
+        if !taken {
+            data.licenses.push(license.clone());
+        }
+        ready(Ok(!taken))
+    }
+
+    fn license<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<Option<Entitlement>>> {
+        let data = self.pay();
+        ready(Ok(data.licenses.iter().find(|l| l.id == id).cloned()))
+    }
+
+    fn licenses_of<'a>(&'a self, account: &'a str) -> BoxFuture<'a, StoreResult<Vec<Entitlement>>> {
+        let data = self.pay();
+        let mut held: Vec<Entitlement> = data
+            .licenses
+            .iter()
+            .filter(|l| l.account_id == account)
+            .cloned()
+            .collect();
+        held.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
+        ready(Ok(held))
+    }
+
+    fn renew<'a>(&'a self, order: &'a str, period_end: i64) -> BoxFuture<'a, StoreResult<bool>> {
+        let mut data = self.pay();
+        let found = data
+            .licenses
+            .iter_mut()
+            .find(|l| l.order_id.as_deref() == Some(order));
+        let done = found.is_some();
+        if let Some(license) = found {
+            license.period_end = license.period_end.max(Some(period_end));
+        }
+        ready(Ok(done))
+    }
+
+    fn revoke<'a>(
+        &'a self,
+        id: &'a str,
+        reason: &'a str,
+        at: i64,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        let mut data = self.pay();
+        let found = data
+            .licenses
+            .iter_mut()
+            .find(|l| l.id == id && l.revoked_at.is_none());
+        let done = found.is_some();
+        if let Some(license) = found {
+            license.revoked_at = Some(at);
+            license.revoke_reason = Some(reason.to_owned());
+        }
+        ready(Ok(done))
+    }
+
+    fn activate<'a>(
+        &'a self,
+        license: &'a str,
+        device: &'a str,
+        _: i64,
+        limit: i64,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        let mut data = self.pay();
+        let on = |(l, _): &&(String, String)| l == license;
+        let mine = data.activations.iter().filter(on).any(|(_, d)| d == device);
+        let count = data.activations.iter().filter(on).count();
+        let done = mine || i64::try_from(count).unwrap() < limit;
+        if done && !mine {
+            data.activations
+                .push((license.to_owned(), device.to_owned()));
+        }
+        ready(Ok(done))
+    }
+
+    fn devices<'a>(&'a self, license: &'a str) -> BoxFuture<'a, StoreResult<Vec<String>>> {
+        let data = self.pay();
+        let mut devices: Vec<String> = data
+            .activations
+            .iter()
+            .filter(|(l, _)| l == license)
+            .map(|(_, d)| d.clone())
+            .collect();
+        devices.sort();
+        ready(Ok(devices))
+    }
+
+    fn seen_event<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<bool>> {
+        ready(Ok(self.pay().events.iter().any(|e| e == id)))
+    }
+
+    fn record_event<'a>(
+        &'a self,
+        id: &'a str,
+        _: &'a str,
+        _: i64,
+    ) -> BoxFuture<'a, StoreResult<()>> {
+        let mut data = self.pay();
+        if !data.events.iter().any(|e| e == id) {
+            data.events.push(id.to_owned());
+        }
+        ready(Ok(()))
+    }
+
+    fn use_nonce<'a>(
+        &'a self,
+        device: &'a str,
+        nonce: &'a str,
+        at: i64,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        let mut data = self.pay();
+        let used = data
+            .nonces
+            .iter()
+            .any(|(d, n, _)| d == device && n == nonce);
+        if !used {
+            data.nonces.push((device.to_owned(), nonce.to_owned(), at));
+        }
+        ready(Ok(!used))
+    }
+
+    fn delete_nonces(&self, before: i64) -> BoxFuture<'_, StoreResult<u64>> {
+        let mut data = self.pay();
+        let count = data.nonces.len();
+        data.nonces.retain(|(_, _, at)| *at > before);
+        ready(Ok((count - data.nonces.len()) as u64))
+    }
+}
+
+/// The shared secret the fake vendor's webhooks carry in `x-fake-signature`.
+pub const SECRET: &str = "whsec_test";
+
+/// Checkouts at `https://pay.test/checkout/<order>`, recorded; fails when `down`. Its webhooks
+/// are JSON `{ type, id, order, period_end }`.
+#[derive(Default)]
+pub struct FakeVendor {
+    pub checkouts: Mutex<Vec<Order>>,
+    pub down: AtomicBool,
+}
+
+#[derive(Deserialize)]
+struct Raw {
+    r#type: String,
+    id: String,
+    #[serde(default)]
+    order: String,
+    period_end: Option<i64>,
+}
+
+impl PaymentVendor for FakeVendor {
+    fn checkout<'a>(&'a self, order: &'a Order) -> BoxFuture<'a, Result<String, PortError>> {
+        if self.down.load(Ordering::SeqCst) {
+            return ready(Err(PortError("vendor down".to_owned())));
+        }
+        self.checkouts.lock().unwrap().push(order.clone());
+        ready(Ok(format!("https://pay.test/checkout/{}", order.id)))
+    }
+
+    fn event(&self, headers: &HeaderMap, body: &[u8]) -> Result<VendorEvent, PortError> {
+        let signed = headers
+            .get("x-fake-signature")
+            .and_then(|v| v.to_str().ok());
+        if signed != Some(SECRET) {
+            return Err(PortError("bad signature".to_owned()));
+        }
+        let raw: Raw = serde_json::from_slice(body).map_err(|e| PortError(e.to_string()))?;
+        Ok(match (raw.r#type.as_str(), raw.period_end) {
+            ("paid", period_end) => VendorEvent::Paid {
+                id: raw.id,
+                order: raw.order,
+                period_end,
+            },
+            ("renewed", Some(period_end)) => VendorEvent::Renewed {
+                id: raw.id,
+                order: raw.order,
+                period_end,
+            },
+            (kind, _) => VendorEvent::Other {
+                id: raw.id,
+                kind: kind.to_owned(),
+            },
+        })
+    }
+}
+
+/// A webhook's headers, signed with `secret`.
+pub fn signed(secret: &str) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert("x-fake-signature", secret.parse().unwrap());
+    headers
+}
+
+/// A webhook's body.
+pub fn event(kind: &str, id: &str, order: &str, period_end: Option<i64>) -> Vec<u8> {
+    json!({ "type": kind, "id": id, "order": order, "period_end": period_end })
+        .to_string()
+        .into_bytes()
+}
+
+pub const ID: &str = "com.example.focus";
+
+pub fn one_time(cents: i64) -> Price {
+    Price {
+        model: Model::OneTime,
+        cents,
+        ..Price::FREE
+    }
+}
+
+pub fn subscription(cents: i64) -> Price {
+    Price {
+        model: Model::Subscription,
+        cents,
+        period: Some(notcho_marketplace::payments::Period::Monthly),
+        ..Price::FREE
+    }
+}
+
+/// A `World` with `Payments` on the fake vendor.
+pub struct Shop {
+    pub world: World,
+    pub payments: Arc<Payments>,
+    pub vendor: Arc<FakeVendor>,
+    pub store: Arc<dyn PaymentStore>,
+}
+
+impl Shop {
+    pub fn new() -> Self {
+        Self::with_store(Arc::new(MemoryStore::default()))
+    }
+
+    pub fn with_store<S: CommunityStore + PaymentStore + 'static>(store: Arc<S>) -> Self {
+        let world = World::with_store(store.clone());
+        let vendor = Arc::new(FakeVendor::default());
+        let ports = PaymentPorts {
+            store: store.clone(),
+            vendor: vendor.clone(),
+            signer: world.signer.clone(),
+            clock: world.clock.clone(),
+            random: Arc::new(FakeRandom::default()),
+        };
+        Self {
+            payments: Arc::new(Payments::new(ports, world.listings.clone())),
+            world,
+            vendor,
+            store,
+        }
+    }
+
+    /// ada's listing `ID`, with 1.0.0 published; her publish token's principal.
+    pub async fn listed(&self) -> Principal {
+        let ada = self.world.publisher("ada@example.com", &key(1)).await;
+        let input = ListingInput {
+            kind: Kind::Plugin,
+            name: "Focus".to_owned(),
+            summary: "Keeps you on task".to_owned(),
+            description: String::new(),
+            categories: vec![],
+            homepage: None,
+            source: None,
+            support: None,
+            icon: None,
+            screenshots: vec![],
+        };
+        self.world
+            .listings
+            .put_listing(&ada, ID, &input)
+            .await
+            .unwrap();
+        let mut published = record(ID, "1.0.0", State::Published, START);
+        published.account_id = ada.account.id.clone();
+        self.world.store.insert_version(&published).await.unwrap();
+        ada
+    }
+
+    /// `ID` listed and priced at `price`; ada's principal.
+    pub async fn priced(&self, price: &Price) -> Principal {
+        let ada = self.listed().await;
+        self.payments.set_price(&ada, ID, price).await.unwrap();
+        ada
+    }
+
+    /// A buyer signed in with `email`.
+    pub async fn buyer(&self, email: &str) -> Principal {
+        let session = self.world.session(email).await;
+        self.world.principal(&session).await
+    }
+
+    /// `buyer` bought `ID` (the vendor's `paid` event, with `period_end` for a subscription); the
+    /// license's id.
+    pub async fn bought(&self, buyer: &Principal, period_end: Option<i64>) -> String {
+        let order = self.payments.checkout(buyer, ID).await.unwrap().order;
+        let body = event("paid", &format!("ev-{order}"), &order, period_end);
+        self.payments.webhook(&signed(SECRET), &body).await.unwrap();
+        let held = self.store.licenses_of(&buyer.account.id).await.unwrap();
+        held.into_iter()
+            .find(|l| l.order_id.as_deref() == Some(order.as_str()))
+            .unwrap()
+            .id
+    }
+}
+
+/// Device key `n`'s public key, as sent.
+pub fn device(n: u8) -> String {
+    DeveloperKey::from_seed([n; 32]).public().to_string()
+}

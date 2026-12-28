@@ -175,6 +175,14 @@ async fn the_postgres_store_passes_the_contract() {
         );
     }
 
+    // The payment contract, on a database of its own.
+    sqlx::query("CREATE DATABASE payments")
+        .execute(&admin)
+        .await
+        .unwrap();
+    let payments_url = format!("postgres://postgres@127.0.0.1:{}/payments", server.port);
+    support::payment_contract::contract(&PgStore::connect(&payments_url).await.unwrap()).await;
+
     // A second connect finds the schema up to date.
     let store = PgStore::connect(&server.url()).await.unwrap();
     // A database failure that isn't a unique value taken: a token for no account.

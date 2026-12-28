@@ -1,0 +1,288 @@
+//! The `PaymentStore` half of [`PgStore`]: prices, orders, licenses, activations, the vendor's
+//! events and refresh nonces (NOT-487). Only SQL and row mapping; the rules are in
+//! [`crate::payments`].
+
+use sqlx::Row;
+use sqlx::postgres::PgRow;
+
+use super::{PgStore, parsed, store_error};
+use crate::payments::{
+    Cutover, Entitlement, Model, Order, PaymentStore, Period, Price, Pricing, kind_str, parse_kind,
+};
+use crate::ports::BoxFuture;
+use crate::store::StoreResult;
+
+/// A price's columns: `model`, `cents`, `versions`, `period` and, when `trial`, `trial_days`.
+fn price(row: &PgRow, trial: bool) -> Result<Price, sqlx::Error> {
+    let period: Option<String> = row.try_get("period")?;
+    Ok(Price {
+        model: parsed(row, "model", Model::parse)?,
+        cents: row.try_get("cents")?,
+        versions: row.try_get("versions")?,
+        period: period.as_deref().and_then(Period::parse),
+        trial_days: if trial {
+            row.try_get("trial_days")?
+        } else {
+            None
+        },
+    })
+}
+
+fn pricing(row: &PgRow) -> Result<Pricing, sqlx::Error> {
+    let at: Option<i64> = row.try_get("cutover_at")?;
+    let version: Option<String> = row.try_get("cutover_version")?;
+    Ok(Pricing {
+        listing_id: row.try_get("listing_id")?,
+        price: price(row, true)?,
+        cutover: at.map(|at| Cutover { at, version }),
+        updated_at: row.try_get("updated_at")?,
+    })
+}
+
+fn order(row: &PgRow) -> Result<Order, sqlx::Error> {
+    Ok(Order {
+        id: row.try_get("id")?,
+        account_id: row.try_get("account_id")?,
+        listing_id: row.try_get("listing_id")?,
+        price: price(row, false)?,
+        created_at: row.try_get("created_at")?,
+    })
+}
+
+fn license(row: &PgRow) -> Result<Entitlement, sqlx::Error> {
+    Ok(Entitlement {
+        id: row.try_get("id")?,
+        account_id: row.try_get("account_id")?,
+        listing_id: row.try_get("listing_id")?,
+        order_id: row.try_get("order_id")?,
+        kind: parsed(row, "kind", parse_kind)?,
+        versions: row.try_get("versions")?,
+        period_end: row.try_get("period_end")?,
+        revoked_at: row.try_get("revoked_at")?,
+        revoke_reason: row.try_get("revoke_reason")?,
+        created_at: row.try_get("created_at")?,
+    })
+}
+
+fn device(row: &PgRow) -> Result<String, sqlx::Error> {
+    row.try_get("device")
+}
+
+/// Activates a device unless the license has the limit of others; a row changes when the device is
+/// (or already was) activated.
+const ACTIVATE: &str = "INSERT INTO activations (license_id, device, activated_at) SELECT $1, $2, $3 \
+     WHERE EXISTS (SELECT 1 FROM activations WHERE license_id = $1 AND device = $2) \
+     OR (SELECT count(*) FROM activations WHERE license_id = $1) < $4 \
+     ON CONFLICT (license_id, device) DO UPDATE SET activated_at = activations.activated_at";
+
+impl PaymentStore for PgStore {
+    fn price<'a>(&'a self, listing: &'a str) -> BoxFuture<'a, StoreResult<Option<Pricing>>> {
+        Box::pin(self.row(
+            sqlx::query("SELECT * FROM listing_prices WHERE listing_id = $1").bind(listing),
+            pricing,
+        ))
+    }
+
+    fn set_price<'a>(
+        &'a self,
+        p: &'a Pricing,
+        from: Option<Model>,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        let cutover = p.cutover.as_ref();
+        Box::pin(
+            self.changed(
+                sqlx::query(
+                    "INSERT INTO listing_prices (listing_id, model, cents, versions, period, trial_days, \
+                 cutover_at, cutover_version, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) ON CONFLICT (listing_id) DO UPDATE SET model = EXCLUDED.model, cents = EXCLUDED.cents, \
+                 versions = EXCLUDED.versions, period = EXCLUDED.period, trial_days = EXCLUDED.trial_days, \
+                 cutover_at = EXCLUDED.cutover_at, cutover_version = EXCLUDED.cutover_version, \
+                 updated_at = EXCLUDED.updated_at WHERE listing_prices.model = $10",
+                )
+                .bind(&p.listing_id)
+                .bind(p.price.model.as_str())
+                .bind(p.price.cents)
+                .bind(&p.price.versions)
+                .bind(p.price.period.map(Period::as_str))
+                .bind(p.price.trial_days)
+                .bind(cutover.map(|c| c.at))
+                .bind(cutover.and_then(|c| c.version.as_deref()))
+                .bind(p.updated_at)
+                .bind(from.map(Model::as_str)),
+            ),
+        )
+    }
+
+    fn insert_order<'a>(&'a self, o: &'a Order) -> BoxFuture<'a, StoreResult<()>> {
+        Box::pin(self.execute(
+            sqlx::query(
+                "INSERT INTO orders (id, account_id, listing_id, model, cents, versions, period, created_at) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+            )
+            .bind(&o.id)
+            .bind(&o.account_id)
+            .bind(&o.listing_id)
+            .bind(o.price.model.as_str())
+            .bind(o.price.cents)
+            .bind(&o.price.versions)
+            .bind(o.price.period.map(Period::as_str))
+            .bind(o.created_at),
+        ))
+    }
+
+    fn order<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<Option<Order>>> {
+        Box::pin(self.row(
+            sqlx::query("SELECT * FROM orders WHERE id = $1").bind(id),
+            order,
+        ))
+    }
+
+    fn insert_license<'a>(&'a self, l: &'a Entitlement) -> BoxFuture<'a, StoreResult<bool>> {
+        Box::pin(self.changed(
+            sqlx::query(
+                "INSERT INTO licenses (id, account_id, listing_id, order_id, kind, versions, period_end, \
+                 revoked_at, revoke_reason, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) \
+                 ON CONFLICT DO NOTHING",
+            )
+            .bind(&l.id)
+            .bind(&l.account_id)
+            .bind(&l.listing_id)
+            .bind(&l.order_id)
+            .bind(kind_str(l.kind))
+            .bind(&l.versions)
+            .bind(l.period_end)
+            .bind(l.revoked_at)
+            .bind(&l.revoke_reason)
+            .bind(l.created_at),
+        ))
+    }
+
+    fn license<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<Option<Entitlement>>> {
+        Box::pin(self.row(
+            sqlx::query("SELECT * FROM licenses WHERE id = $1").bind(id),
+            license,
+        ))
+    }
+
+    fn licenses_of<'a>(&'a self, account: &'a str) -> BoxFuture<'a, StoreResult<Vec<Entitlement>>> {
+        Box::pin(self.rows(
+            sqlx::query(
+                "SELECT * FROM licenses WHERE account_id = $1 ORDER BY created_at, id COLLATE \"C\"",
+            )
+            .bind(account),
+            license,
+        ))
+    }
+
+    fn renew<'a>(&'a self, order: &'a str, period_end: i64) -> BoxFuture<'a, StoreResult<bool>> {
+        Box::pin(
+            self.changed(
+                sqlx::query(
+                    "UPDATE licenses SET period_end = GREATEST(period_end, $2) WHERE order_id = $1",
+                )
+                .bind(order)
+                .bind(period_end),
+            ),
+        )
+    }
+
+    fn revoke<'a>(
+        &'a self,
+        id: &'a str,
+        reason: &'a str,
+        at: i64,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        Box::pin(self.changed(
+            sqlx::query(
+                "UPDATE licenses SET revoked_at = $3, revoke_reason = $2 WHERE id = $1 AND revoked_at IS NULL",
+            )
+            .bind(id)
+            .bind(reason)
+            .bind(at),
+        ))
+    }
+
+    fn activate<'a>(
+        &'a self,
+        license: &'a str,
+        device: &'a str,
+        at: i64,
+        limit: i64,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        Box::pin(
+            self.changed(
+                sqlx::query(ACTIVATE)
+                    .bind(license)
+                    .bind(device)
+                    .bind(at)
+                    .bind(limit),
+            ),
+        )
+    }
+
+    fn devices<'a>(&'a self, license: &'a str) -> BoxFuture<'a, StoreResult<Vec<String>>> {
+        Box::pin(self.rows(
+            sqlx::query(
+                "SELECT device FROM activations WHERE license_id = $1 ORDER BY device COLLATE \"C\"",
+            )
+            .bind(license),
+            device,
+        ))
+    }
+
+    fn seen_event<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<bool>> {
+        Box::pin(async move {
+            let found = self
+                .row(
+                    sqlx::query("SELECT 1 AS one FROM vendor_events WHERE id = $1").bind(id),
+                    |row| row.try_get::<i32, _>("one"),
+                )
+                .await?;
+            Ok(found.is_some())
+        })
+    }
+
+    fn record_event<'a>(
+        &'a self,
+        id: &'a str,
+        kind: &'a str,
+        at: i64,
+    ) -> BoxFuture<'a, StoreResult<()>> {
+        Box::pin(
+            self.execute(
+                sqlx::query(
+                    "INSERT INTO vendor_events (id, kind, at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+                )
+                .bind(id)
+                .bind(kind)
+                .bind(at),
+            ),
+        )
+    }
+
+    fn use_nonce<'a>(
+        &'a self,
+        device: &'a str,
+        nonce: &'a str,
+        at: i64,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        Box::pin(self.changed(
+            sqlx::query(
+                "INSERT INTO refresh_nonces (device, nonce, at) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+            )
+            .bind(device)
+            .bind(nonce)
+            .bind(at),
+        ))
+    }
+
+    fn delete_nonces(&self, before: i64) -> BoxFuture<'_, StoreResult<u64>> {
+        Box::pin(async move {
+            let done = sqlx::query("DELETE FROM refresh_nonces WHERE at <= $1")
+                .bind(before)
+                .execute(&self.0)
+                .await
+                .map_err(store_error)?;
+            Ok(done.rows_affected())
+        })
+    }
+}

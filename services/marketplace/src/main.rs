@@ -9,12 +9,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     use notcho_marketplace::accounts::{Marketplace, Ports};
     use notcho_marketplace::adapters::{
-        DohDns, FsBlobs, GitHubOAuth, KeySigner, MemoryLimiter, OsRandom, StderrMailer,
+        DohDns, FsBlobs, GitHubOAuth, KeySigner, MemoryLimiter, NoVendor, OsRandom, StderrMailer,
         SystemClock, http_client,
     };
     use notcho_marketplace::clamav::ClamScan;
     use notcho_marketplace::community::{Community, CommunityPorts};
     use notcho_marketplace::listings::{ListingPorts, Listings};
+    use notcho_marketplace::payments::{PaymentPorts, Payments};
     use notcho_marketplace::postgres::PgStore;
 
     let var = |name: &str| std::env::var(name).map_err(|_| format!("set {name}"));
@@ -49,14 +50,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             .unwrap_or_else(|_| "clamscan".to_owned())
             .into(),
     };
+    let signer = Arc::new(
+        KeySigner::load(var("MARKET_SIGNING_KEY")?, var("MARKET_LICENSE_KEY")?).map_err(|e| e.0)?,
+    );
     let listings = ListingPorts {
         store: store.clone(),
         blobs: Arc::new(FsBlobs::new(var("MARKET_BLOBS")?)),
         scanner: Arc::new(scanner),
         clock: clock.clone(),
-        signer: Arc::new(KeySigner::load(var("MARKET_SIGNING_KEY")?).map_err(|e| e.0)?),
+        signer: signer.clone(),
     };
     let listings = Arc::new(Listings::new(listings, market.clone()));
+    // No merchant of record is picked yet (ADR 0033, Decisions 1): checkout and the webhook refuse.
+    let payments = Arc::new(Payments::new(
+        PaymentPorts {
+            store: store.clone(),
+            vendor: Arc::new(NoVendor),
+            signer,
+            clock: clock.clone(),
+            random: random.clone(),
+        },
+        listings.clone(),
+    ));
     let community = Arc::new(Community::new(
         CommunityPorts {
             store,
@@ -67,6 +82,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     ));
     let cleaner = market.clone();
     let closer = community.clone();
+    let till = payments.clone();
     tokio::spawn(async move {
         let mut hourly = tokio::time::interval(std::time::Duration::from_secs(3600));
         loop {
@@ -76,6 +92,9 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
             if let Err(error) = closer.clean_up().await {
                 eprintln!("community clean-up failed: {error:?}");
+            }
+            if let Err(error) = till.clean_up().await {
+                eprintln!("payments clean-up failed: {error:?}");
             }
         }
     });
@@ -94,7 +113,8 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
         }
     });
-    let app = notcho_marketplace::http::api(community);
+    let app = notcho_marketplace::http::api(community)
+        .merge(notcho_marketplace::http::payments::router(payments));
     let listener = tokio::net::TcpListener::bind(&address).await?;
     eprintln!("notcho-marketplace listening on {address}");
     // The connection's address is what sign-in links are limited by.
