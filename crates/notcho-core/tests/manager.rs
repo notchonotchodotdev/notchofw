@@ -3705,8 +3705,11 @@ mod licensed {
             (rig.manager.open_license(plugin, restore, &*timers)).map(|u| u.as_str().to_owned())
         };
         assert_eq!(
-            page(ID, false).as_deref(),
-            Some("https://market.example.com/listings/com.example.focus")
+            page(ID, false),
+            Some(format!(
+                "https://market.example.com/buy/com.example.focus?device={}",
+                key(5).public()
+            ))
         );
         assert_eq!(
             page(ID, true),
@@ -3724,6 +3727,30 @@ mod licensed {
         let timers = rig.timers.clone();
         let opened = rig.manager.open_license(ID, false, &*timers);
         assert_eq!(opened, None, "https: only");
+    }
+
+    #[test]
+    fn buy_or_restore_for_a_guest_s_paid_plugin_has_its_app_open_the_page() {
+        // Its token is bound to the guest app's device key (NOT-540): the app opens the page with
+        // its key and claims the token, so the host neither opens one nor polls.
+        let (mut rig, market) = marketed(None, MARKET_URL);
+        rig.advance(FIRST_CHECK);
+        let first = refreshes(&market)[0];
+        rig.answer(&market, first, tokens(&[]));
+        let store = Arc::new(MemoryKvStore::default());
+        let mut guest = guest("1.0.0", &store);
+        let mut manifest = manifest(GUEST, "1.0.0", &["storage", "notch.alert"]);
+        manifest["license"] = json!({ "marketplace": MARKET });
+        guest.package = zip(&manifest);
+        let opened = Arc::new(Mutex::new(Vec::new()));
+        let asked = opened.clone();
+        guest.open_license = Arc::new(move |restore| lock(&asked).push(restore));
+        rig.host_guest(guest).unwrap();
+        assert_eq!(rig.manager.open_license(GUEST, false, &*rig.timers), None);
+        assert_eq!(rig.manager.open_license(GUEST, true, &*rig.timers), None);
+        assert_eq!(*lock(&opened), [false, true]);
+        rig.advance(CLAIM_EVERY * 2);
+        assert_eq!(refreshes(&market).len(), 1, "no poll");
     }
 
     #[test]
@@ -3773,6 +3800,7 @@ fn guest(version: &str, store: &Arc<MemoryKvStore>) -> Guest {
         store: store.clone(),
         app: "Pomodoro".to_owned(),
         license: None,
+        open_license: Arc::new(|_| {}),
     }
 }
 

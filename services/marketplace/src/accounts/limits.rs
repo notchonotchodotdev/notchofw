@@ -28,6 +28,10 @@ const CHECKOUT_WINDOW: i64 = 3600;
 /// Device deactivations per license in 30 days: each frees a slot for a new token.
 const DEACTIVATIONS: u32 = 5;
 const DEACTIVATION_WINDOW: i64 = 30 * 86_400;
+/// License refreshes per device key an hour (NOT-540): a day's check and the claims after two
+/// Buy… or Restore Purchase… (20 each) fit.
+const REFRESHES: u32 = 60;
+const REFRESH_WINDOW: i64 = 3600;
 
 impl Marketplace {
     /// Counts one `key` event; `RateLimited` past `limit` in the window.
@@ -103,6 +107,12 @@ impl Marketplace {
             DEACTIVATION_WINDOW,
         )
         .await
+    }
+
+    /// Counts a license refresh signed by `device`'s key.
+    pub async fn count_refresh(&self, device: &str) -> Result<()> {
+        self.limit(&format!("refresh:{device}"), REFRESHES, REFRESH_WINDOW)
+            .await
     }
 
     /// Deletes the sign-in links, states, challenges, device grants and sessions that expired, and

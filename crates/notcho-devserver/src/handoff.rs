@@ -2,7 +2,7 @@
 //! `127.0.0.1` at [`HANDOFF_PATH`], lets in a guest app only once its `hello` proves it knows the
 //! token `host.json` names, proves it knows it in return, and hands what it sends (`handoff.register`, `handoff.unregister`,
 //! `handoff.grants`, `handoff.join`) to the [`Host`]; it sends back `handoff.storage`, `handoff.notice`,
-//! `handoff.outdated` and `handoff.yield`. A guest's [`Client`] elects through the shared
+//! `handoff.outdated`, `handoff.license` and `handoff.yield`. A guest's [`Client`] elects through the shared
 //! [`HandoffFolder`]: it hosts once it wins `host.lock`, and otherwise registers its plugin (or
 //! joins, as notcho.app) with the host `host.json` names, again after each dropped connection,
 //! until it stops.
@@ -20,8 +20,8 @@ use hmac::{Hmac, KeyInit, Mac};
 use notcho_core::handoff::{App, HandoffFolder, HostLock, Step, elect, token};
 use notcho_core::l10n;
 use notcho_protocol::handoff::{
-    Grants, HandoffHello, HostRecord, Join, MAX_REGISTER_BYTES, Register, StorageWrite, Unregister,
-    Yield,
+    Grants, HandoffHello, HostRecord, Join, LicensePage, MAX_REGISTER_BYTES, Register,
+    StorageWrite, Unregister, Yield,
 };
 use notcho_protocol::wire::{
     Envelope, HostNotice, Incoming, MAX_MESSAGE_BYTES, MessageType, PROTOCOL_VERSIONS, Severity,
@@ -108,6 +108,8 @@ pub enum ToGuest {
     Notice(HostNotice),
     /// The guest's app is the older one: it is to update before its plugin is shown.
     Outdated(HostNotice),
+    /// The guest is to open its paid plugin's buy or restore page (NOT-540).
+    License(LicensePage),
     Yield,
 }
 
@@ -119,6 +121,7 @@ impl ToGuest {
             Self::Storage(write) => envelope("handoff.storage", None, write),
             Self::Notice(notice) => envelope("handoff.notice", None, notice),
             Self::Outdated(notice) => envelope("handoff.outdated", None, notice),
+            Self::License(page) => envelope("handoff.license", None, page),
             Self::Yield => envelope("handoff.yield", None, Yield {}),
         }
     }
@@ -139,6 +142,9 @@ impl ToGuest {
             MessageType::HandoffOutdated => serde_json::from_value(envelope.payload)
                 .ok()
                 .map(Self::Outdated),
+            MessageType::HandoffLicense => serde_json::from_value(envelope.payload)
+                .ok()
+                .map(Self::License),
             MessageType::HandoffYield => Some(Self::Yield),
             _ => None,
         }
@@ -399,6 +405,9 @@ pub trait Guest: Send + Sync {
     /// prove the token), and `true` when that streak ends with a host that proves it, or with a
     /// newer major version's record, before `outdated`. The client keeps electing either way.
     fn reachable(&self, reachable: bool);
+    /// The user chose Buy… or Restore Purchase… for the guest's paid plugin on the host
+    /// (NOT-540): the app opens the page with its own device key.
+    fn license(&self, page: LicensePage);
 }
 
 /// What the client registers, and a message for the connection it is on.
@@ -679,6 +688,7 @@ fn serve_connected(
             }
             Some(ToGuest::Notice(notice)) => guest.notice(notice),
             Some(ToGuest::Outdated(notice)) => guest.outdated(notice),
+            Some(ToGuest::License(page)) => guest.license(page),
             // The host released the lock for this guest: the election runs again.
             Some(ToGuest::Yield) => return Ok(()),
             None => {}

@@ -646,7 +646,7 @@ impl Shop {
     pub async fn bought(&self, buyer: &Principal, period_end: Option<i64>) -> String {
         let order = self
             .payments
-            .checkout(buyer, ID, "192.0.2.1")
+            .checkout(buyer, ID, "192.0.2.1", None)
             .await
             .unwrap()
             .order;

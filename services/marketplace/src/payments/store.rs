@@ -118,6 +118,9 @@ pub struct Order {
     pub account_id: String,
     pub listing_id: String,
     pub price: Price,
+    /// The device key notcho's Buy… opened the page with (`ed25519:…`, NOT-540): the payment
+    /// activates it.
+    pub device: Option<String>,
     pub created_at: i64,
 }
 

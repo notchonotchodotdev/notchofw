@@ -352,6 +352,7 @@ async fn without_a_payment_vendor_checkout_the_webhook_and_payouts_refuse() {
         account_id: "a1".to_owned(),
         listing_id: "com.example.focus".to_owned(),
         price: Price::FREE,
+        device: None,
         created_at: 1,
     };
     let why = PortError("no payment vendor configured".to_owned());

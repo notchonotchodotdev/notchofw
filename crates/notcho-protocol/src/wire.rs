@@ -157,7 +157,8 @@ pub enum MessageType {
     /// The hosting handoff between notcho apps (ADR 0030): a guest hands its plugin to the host,
     /// takes it back or changes its grants, and notcho.app, which has no plugin to hand over, joins;
     /// the host yields, sends each committed storage write back, its refusals and errors as
-    /// notices, and tells an older guest to update. Payloads in [`crate::handoff`].
+    /// notices, tells an older guest to update, and has it open a paid plugin's buy or restore
+    /// page. Payloads in [`crate::handoff`].
     HandoffRegister,
     HandoffUnregister,
     HandoffStorage,
@@ -166,6 +167,7 @@ pub enum MessageType {
     HandoffNotice,
     HandoffJoin,
     HandoffOutdated,
+    HandoffLicense,
     /// `test.<command>`: test harness control.
     Test(String),
     Error,
@@ -208,6 +210,7 @@ impl MessageType {
             "handoff.notice" => Self::HandoffNotice,
             "handoff.join" => Self::HandoffJoin,
             "handoff.outdated" => Self::HandoffOutdated,
+            "handoff.license" => Self::HandoffLicense,
             "error" => Self::Error,
             "cancel" => Self::Cancel,
             _ => Self::Test(name.strip_prefix("test.")?.into()),
@@ -249,6 +252,7 @@ impl MessageType {
             Self::HandoffNotice => "handoff.notice".into(),
             Self::HandoffJoin => "handoff.join".into(),
             Self::HandoffOutdated => "handoff.outdated".into(),
+            Self::HandoffLicense => "handoff.license".into(),
             Self::Test(command) => format!("test.{command}"),
             Self::Error => "error".into(),
             Self::Cancel => "cancel".into(),

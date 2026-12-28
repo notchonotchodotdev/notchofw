@@ -401,10 +401,25 @@ impl Payments {
         Ok(price)
     }
 
+    /// Listing `id`'s name and price, for `principal` to buy (the buy page, NOT-540).
+    pub async fn offer(&self, principal: &Principal, id: &str) -> Result<(String, Price)> {
+        let price = self.paid(principal, id).await?;
+        Ok((self.find(id).await?.name, price))
+    }
+
     /// Starts buying listing `id` from address `ip`: an order, and the vendor's checkout for it.
-    /// Rate-limited per address and account.
-    pub async fn checkout(&self, principal: &Principal, id: &str, ip: &str) -> Result<Checkout> {
+    /// The order's payment activates `device`, when given (notcho's Buy…, NOT-540). Rate-limited
+    /// per address and account.
+    pub async fn checkout(
+        &self,
+        principal: &Principal,
+        id: &str,
+        ip: &str,
+        device: Option<&str>,
+    ) -> Result<Checkout> {
         self.listings.market().count_checkout(principal, ip).await?;
+        let device = (device.map(str::parse::<PublicKey>).transpose())
+            .map_err(|_| invalid("device", "open this page from notcho's Buy…"))?;
         let price = self.paid(principal, id).await?;
         let account = &principal.account.id;
         let now = self.now();
@@ -425,6 +440,7 @@ impl Payments {
             account_id: account.clone(),
             listing_id: id.to_owned(),
             price,
+            device: device.map(|d| d.to_string()),
             created_at: now,
         };
         self.ports.store.insert_order(&order).await?;
@@ -478,6 +494,11 @@ impl Payments {
                 // A second payment event for the order (another event id) keeps its license, and
                 // the order's payment is booked once.
                 store.insert_license(&license).await?;
+                if let Some(device) = &order.device {
+                    // A license at its limit stays so: the buyer restores on another device.
+                    let license = self.license_of(&order.id).await?;
+                    (store.activate(&license.id, device, self.now(), MAX_DEVICES)).await?;
+                }
                 let id = format!("paid:{}", order.id);
                 (self.book(id, &order.listing_id, &order.id, Entry::Sale, *net)).await?;
             }
@@ -653,8 +674,8 @@ impl Payments {
     }
 
     /// Fresh tokens for a device's licenses, from a request its key signed: within
-    /// [`REFRESH_WINDOW`] of the server's clock, each nonce once. A license gives a token only
-    /// when the device is activated on it and it is live. For each plugin it asks about, a live
+    /// [`REFRESH_WINDOW`] of the server's clock, each nonce once, 60 an hour per key (NOT-540). A
+    /// license gives a token only when the device is activated on it and it is live. For each plugin it asks about, a live
     /// license activated on the device that it didn't name gives a token too, a purchase or a
     /// subscription before a trial (claiming, NOT-537): the restore page activated the device,
     /// and only its key learns of it.
@@ -676,6 +697,7 @@ impl Payments {
         {
             return Err(Error::Replayed);
         }
+        self.listings.market().count_refresh(&device).await?;
         let mut answer = Refreshed {
             tokens: vec![],
             ended: vec![],

@@ -23,7 +23,7 @@ use notcho_core::manager::{Guest as GuestPlugin, InstalledPlugin};
 use notcho_core::package::read_package_file as read_package;
 use notcho_devserver::handoff::{Client, Guest, Host, Server, ToGuest, new_token};
 use notcho_protocol::handoff::{
-    Grants, GuestApp, HostRecord, Join, Register, Runtime, StorageWrite,
+    Grants, GuestApp, HostRecord, Join, LicensePage, Register, Runtime, StorageWrite,
 };
 use notcho_protocol::manifest::Manifest;
 use notcho_protocol::wire::{self, HostNotice};
@@ -436,6 +436,11 @@ impl Guest for GuestSide {
         self.0.outdated(&update.arg("reason", notice.message));
     }
 
+    fn license(&self, page: LicensePage) {
+        // Its core opens only an installed paid plugin's page: the app's own.
+        _ = self.0.core.open_license(page.plugin, page.restore);
+    }
+
     fn notice(&self, notice: HostNotice) {
         // The same three, in the same order.
         let severity =
@@ -565,12 +570,22 @@ impl Shared {
                 .map(|shared| shared.send(to, &ToGuest::Storage(write)));
         };
         let store = Arc::new(GuestStore::new(entries, Box::new(sink)));
+        let (shared, plugin) = (Arc::downgrade(self), plugin.clone());
+        // Buy… and Restore Purchase… for it: the guest opens the page with its own device key.
+        let open_license = move |restore| {
+            let page = LicensePage {
+                plugin: plugin.clone(),
+                restore,
+            };
+            _ = (shared.upgrade()).map(|shared| shared.send(to, &ToGuest::License(page)));
+        };
         let guest = GuestPlugin {
             package,
             granted: register.grants,
             store,
             app: register.app.name,
             license: register.license,
+            open_license: Arc::new(open_license),
         };
         let calls = driver.host_guest(guest, timers);
         (calls.unwrap_or_default(), Admission::Host(manifest))

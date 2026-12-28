@@ -35,6 +35,12 @@ type Town = State<Arc<Community>>;
 const SESSION: &str = "__Host-session";
 /// The GitHub sign-in's OAuth state, so only the browser that started it can finish it.
 const GITHUB_STATE: &str = "__Host-github";
+/// Where signing in returns to: the page that sent the browser to sign in (NOT-540). A cookie
+/// rather than a parameter, so it survives an emailed link opened in this browser and the GitHub
+/// round trip beside its state, and no link can name it.
+const BACK: &str = "__Host-back";
+/// As long as a sign-in link works.
+const BACK_SECONDS: i64 = 15 * 60;
 const STYLESHEET: &str = include_str!("../../web/style.css");
 /// Pages load nothing but the stylesheet and `https:` images (icons and screenshots), and post
 /// forms only to the site.
@@ -73,7 +79,8 @@ pub fn router(community: Arc<Community>) -> Router {
         .with_state(community)
 }
 
-/// The pages of payments: the developer's sales and payouts, and restoring a purchase.
+/// The pages of payments: the developer's sales and payouts, buying and restoring a purchase,
+/// and the account's licenses and their devices.
 pub fn payments_router(payments: Arc<Payments>) -> Router {
     let site = payments.listings().market().site().to_owned();
     Router::new()
@@ -81,6 +88,12 @@ pub fn payments_router(payments: Arc<Payments>) -> Router {
         .route(
             "/restore/{id}",
             get(restore::restore_page).post(restore::activate),
+        )
+        .route("/buy/{id}", get(restore::buy_page).post(restore::buy))
+        .route("/account/licenses", get(restore::licenses))
+        .route(
+            "/account/licenses/{id}/deactivate",
+            post(restore::deactivate),
         )
         .layer(middleware::from_fn_with_state(site, same_origin))
         .with_state(payments)
@@ -234,6 +247,18 @@ fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
         })
 }
 
+/// `path` when signing in may return to it: a path on this site (`/`, not `//`) of only the
+/// characters an address needs no escaping for, at most 512 bytes. So no absolute URL, `//host`,
+/// backslash or percent-encoding passes, nor anything a cookie can't hold.
+fn back_to(path: &str) -> Option<&str> {
+    let plain = |b: u8| b.is_ascii_alphanumeric() || b"/-._~:=&?+".contains(&b);
+    let safe = path.len() <= 512
+        && path.starts_with('/')
+        && !path.starts_with("//")
+        && path.bytes().all(plain);
+    safe.then_some(path)
+}
+
 /// A `Set-Cookie` value for a cookie scripts can't read, sent only over HTTPS and on top-level
 /// navigations from other sites; `seconds` 0 removes it.
 fn set_cookie(name: &str, value: &str, seconds: i64) -> String {
@@ -269,7 +294,13 @@ impl Session {
         let principal = match market.authenticate(&token).await {
             Ok(principal) => principal,
             Err(accounts::Error::Unauthorized) => {
-                return Err(Redirect::to("/sign-in").into_response());
+                let back = (parts.method.is_safe().then(|| parts.uri.path_and_query()))
+                    .flatten()
+                    .and_then(|path| back_to(path.as_str()));
+                let cookies =
+                    back.map(|path| (header::SET_COOKIE, set_cookie(BACK, path, BACK_SECONDS)));
+                let headers = axum::response::AppendHeaders(cookies);
+                return Err((headers, Redirect::to("/sign-in")).into_response());
             }
             Err(error) => return Err(Failure::from(error).into_response()),
         };

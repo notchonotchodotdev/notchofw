@@ -100,6 +100,7 @@ fn every_known_type_parses() {
         ("handoff.notice", MessageType::HandoffNotice),
         ("handoff.join", MessageType::HandoffJoin),
         ("handoff.outdated", MessageType::HandoffOutdated),
+        ("handoff.license", MessageType::HandoffLicense),
     ];
     for (name, kind) in cases {
         let e = message(json!({ "v": 1, "type": name, "payload": null }));

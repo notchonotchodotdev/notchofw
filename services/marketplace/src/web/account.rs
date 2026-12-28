@@ -19,18 +19,21 @@ const GITHUB_STATE_SECONDS: i64 = 10 * 60;
 const CODE_FIELD: &str = "<label for=\"code\">Code from your authenticator app</label>\n\
      <input id=\"code\" name=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\"";
 
-/// Signed in with `session`: keep it in the cookie and go to the dashboard.
-fn signed_in(session: &str, extra: Option<String>) -> Response {
-    let cookies = [Some(set_cookie(SESSION, session, SESSION_SECONDS)), extra];
+/// Signed in with `session`: keep it in the cookie and go back to the page that sent the browser
+/// to sign in (NOT-540), else to the dashboard.
+fn signed_in(session: &str, headers: &HeaderMap, extra: Option<String>) -> Response {
+    let back = cookie(headers, BACK);
+    let to = back.as_deref().and_then(back_to).unwrap_or("/account");
+    let cookies = [
+        Some(set_cookie(SESSION, session, SESSION_SECONDS)),
+        back.is_some().then(|| set_cookie(BACK, "", 0)),
+        extra,
+    ];
     let headers = cookies
         .into_iter()
         .flatten()
         .map(|c| (header::SET_COOKIE, c));
-    (
-        AppendHeaders(headers.collect::<Vec<_>>()),
-        Redirect::to("/account"),
-    )
-        .into_response()
+    (AppendHeaders(headers.collect::<Vec<_>>()), Redirect::to(to)).into_response()
 }
 
 fn done(title: &str, text: &str) -> Response {
@@ -72,13 +75,17 @@ pub(super) struct TokenForm {
     token: String,
 }
 
-pub(super) async fn sign_in(State(town): Town, F(form): F<TokenForm>) -> Result<Response, Failure> {
+pub(super) async fn sign_in(
+    State(town): Town,
+    headers: HeaderMap,
+    F(form): F<TokenForm>,
+) -> Result<Response, Failure> {
     let session = town
         .listings()
         .market()
         .sign_in_with_link(&form.token)
         .await?;
-    Ok(signed_in(&session, None))
+    Ok(signed_in(&session, &headers, None))
 }
 
 #[derive(Deserialize)]
@@ -136,7 +143,8 @@ pub(super) async fn github_callback(
         .market()
         .sign_in_with_github(&callback.code, &callback.state)
         .await?;
-    Ok(signed_in(&session, Some(set_cookie(GITHUB_STATE, "", 0))))
+    let cleared = set_cookie(GITHUB_STATE, "", 0);
+    Ok(signed_in(&session, &headers, Some(cleared)))
 }
 
 pub(super) async fn sign_out(

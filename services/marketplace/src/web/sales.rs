@@ -8,7 +8,7 @@ use super::*;
 use crate::payments::{Payout, Sales, date, payouts};
 
 /// `cents` as dollars, `$1.99`, with a minus sign when negative.
-fn dollars(cents: i64) -> String {
+pub(super) fn dollars(cents: i64) -> String {
     let sign = if cents < 0 { "−" } else { "" };
     let cents = cents.unsigned_abs();
     format!("{sign}${}.{:02}", cents / 100, cents % 100)

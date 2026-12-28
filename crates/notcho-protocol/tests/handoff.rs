@@ -1,8 +1,8 @@
 //! The hosting handoff's records and payloads (ADR 0030, spec §15.8).
 
 use notcho_protocol::handoff::{
-    Grants, GuestApp, HandoffHello, HostRecord, Join, NOTCHO_APP, Register, Runtime, StorageWrite,
-    Unregister, Yield, is_token,
+    Grants, GuestApp, HandoffHello, HostRecord, Join, LicensePage, NOTCHO_APP, Register, Runtime,
+    StorageWrite, Unregister, Yield, is_token,
 };
 use notcho_protocol::permission::Permission;
 use serde_json::{Value, json};
@@ -225,6 +225,10 @@ fn the_other_handoff_payloads_round_trip() {
     assert_eq!(serde_json::to_value(read).unwrap(), licensed);
     let yielded: Yield = serde_json::from_value(json!({})).unwrap();
     assert_eq!(serde_json::to_value(yielded).unwrap(), json!({}));
+    let page = json!({ "plugin": "com.example.weather", "restore": true });
+    let read: LicensePage = serde_json::from_value(page.clone()).unwrap();
+    assert!(read.restore);
+    assert_eq!(serde_json::to_value(read).unwrap(), page);
 }
 
 #[test]

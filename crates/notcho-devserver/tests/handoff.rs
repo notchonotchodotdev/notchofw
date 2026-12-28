@@ -13,7 +13,8 @@ use notcho_devserver::handoff::{
     Client, FRAME_LIMIT, Guest, Host, PATIENCE, RETRY, Server, Side, ToGuest, new_token, proof,
 };
 use notcho_protocol::handoff::{
-    Grants, GuestApp, HostRecord, Join, MAX_REGISTER_BYTES, Register, Runtime, StorageWrite,
+    Grants, GuestApp, HostRecord, Join, LicensePage, MAX_REGISTER_BYTES, Register, Runtime,
+    StorageWrite,
 };
 use notcho_protocol::permission::Permission;
 use notcho_protocol::wire::{HostNotice, Severity};
@@ -99,6 +100,9 @@ impl Guest for Calls {
     }
     fn reachable(&self, reachable: bool) {
         self.record(format!("reachable {reachable}"));
+    }
+    fn license(&self, page: LicensePage) {
+        self.record(format!("license {} {}", page.plugin, page.restore));
     }
 }
 
@@ -326,8 +330,13 @@ fn what_the_host_sends_reads_back_and_anything_else_is_nothing() {
         plugin: "p".into(),
         entries: Map::new(),
     };
+    let page = LicensePage {
+        plugin: "p".into(),
+        restore: true,
+    };
     for message in [
         ToGuest::Yield,
+        ToGuest::License(page),
         ToGuest::Outdated(notice.clone()),
         ToGuest::Notice(notice),
         ToGuest::Storage(write),
@@ -340,6 +349,7 @@ fn what_the_host_sends_reads_back_and_anything_else_is_nothing() {
         r#"{"v":1,"type":"handoff.storage","payload":{}}"#,
         r#"{"v":1,"type":"handoff.notice","payload":{}}"#,
         r#"{"v":1,"type":"handoff.outdated","payload":{}}"#,
+        r#"{"v":1,"type":"handoff.license","payload":{}}"#,
     ] {
         assert_eq!(ToGuest::parse(text), None, "{text}");
     }
@@ -521,6 +531,13 @@ fn a_guest_registers_hears_storage_and_notices_changes_grants_and_unregisters_on
     };
     server.send(connection, &ToGuest::Notice(notice));
     assert_eq!(next(&calls), "notice refused");
+    // The user chose Buy… for the guest's plugin on the host (NOT-540).
+    let page = LicensePage {
+        plugin: "dev.example.p".into(),
+        restore: false,
+    };
+    server.send(connection, &ToGuest::License(page));
+    assert_eq!(next(&calls), "license dev.example.p false");
     // Another plugin's grants aren't this client's to send.
     client.grants(Grants {
         plugin: "dev.example.other".into(),

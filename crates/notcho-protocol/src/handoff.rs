@@ -178,6 +178,16 @@ pub struct Grants {
     pub license: Option<String>,
 }
 
+/// `handoff.license` (host → guest; NOT-540): the user chose **Buy…** (`restore` false) or
+/// **Restore Purchase…** for the guest's paid plugin on the host. Its token is bound to the guest's
+/// device key, so the guest opens the page with its key and claims the token, as its own Settings
+/// would.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LicensePage {
+    pub plugin: String,
+    pub restore: bool,
+}
+
 /// `handoff.yield` (host → guest): the guest outranks the host (ADR 0030, "Who hosts"), so the
 /// host has stopped hosting and released `host.lock` for the guest to take over (its own plugin
 /// then registers with the new host).

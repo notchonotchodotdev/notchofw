@@ -2672,6 +2672,7 @@ fn guest(id: &str) -> notcho_core::manager::Guest {
         store: Arc::new(MemoryKvStore::default()),
         app: "Pomodoro".to_owned(),
         license: None,
+        open_license: Arc::new(|_| {}),
     }
 }
 

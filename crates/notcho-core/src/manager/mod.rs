@@ -195,6 +195,9 @@ pub struct Guest {
     pub app: String,
     /// A paid plugin's license token, which its app holds (ADR 0033 §4, NOT-537).
     pub license: Option<String>,
+    /// Has its app open the plugin's buy page, or (`true`) its restore page (`handoff.license`,
+    /// NOT-540): the token is bound to the app's device key, so the app opens it and claims.
+    pub open_license: Arc<dyn Fn(bool) + Send + Sync>,
 }
 
 /// A guest plugin the manager runs: how it starts, its manifest, its app's name, and whether the
@@ -208,6 +211,7 @@ struct Hosted {
     enabled: bool,
     /// The license token its app sent.
     license: Option<String>,
+    open_license: Arc<dyn Fn(bool) + Send + Sync>,
 }
 
 pub struct Manager {
@@ -463,12 +467,12 @@ impl Manager {
         });
     }
 
-    /// The page of `plugin`'s listing on the marketplace, to buy it, or (`restore`) the page that
+    /// The marketplace's page that buys `plugin` for this device, or (`restore`) the page that
     /// activates this device for a license bought before (ADR 0033 §4), for the host to open;
     /// `None` for a plugin that isn't paid, or without an `https:` marketplace or licenses. Once
     /// opened, the tokens of paid plugins that lack one are asked for every [`CLAIM_EVERY`],
     /// [`CLAIM_TRIES`] times or until none lacks one, so the token arrives once the page
-    /// activated this device (NOT-537).
+    /// activated this device (NOT-537). A guest app's plugin is its app's to open (NOT-540).
     pub fn open_license(
         &mut self,
         plugin: &str,
@@ -476,12 +480,13 @@ impl Manager {
         timers: &dyn Scheduler,
     ) -> Option<crate::host::Url> {
         self.license(plugin)?;
+        if let Some(hosted) = self.guests.get(plugin) {
+            (hosted.open_license)(restore);
+            return None;
+        }
         let device = self.licenses.as_ref()?.device.public();
-        let path = if restore {
-            format!("restore/{plugin}?device={device}")
-        } else {
-            format!("listings/{plugin}")
-        };
+        let page = if restore { "restore" } else { "buy" };
+        let path = format!("{page}/{plugin}?device={device}");
         let page = self.updates.as_ref()?.market_page(&path)?;
         let page = crate::host::Url::parse(&page).ok()?;
         if let Some((armed, _)) = self.claim.take() {
@@ -1602,6 +1607,7 @@ impl Manager {
             granted,
             enabled,
             license: guest.license,
+            open_license: guest.open_license,
         };
         self.guests.insert(id.clone(), hosted);
         let effects = self.restart(&id, timers);

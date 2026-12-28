@@ -1343,10 +1343,13 @@ fn buy_and_restore_open_a_paid_plugin_s_pages() {
         &[],
         Some("https://market.example.com"),
     );
-    let buy = Url::parse("https://market.example.com/listings/com.example.a").unwrap();
+    let buy = format!(
+        "https://market.example.com/buy/com.example.a?device={}",
+        key(5).public()
+    );
     assert_eq!(
         rig.driver.open_license(A, false, &*rig.timers),
-        [HostCall::Open(buy)]
+        [HostCall::Open(Url::parse(&buy).unwrap())]
     );
     let restore = format!(
         "https://market.example.com/restore/com.example.a?device={}",

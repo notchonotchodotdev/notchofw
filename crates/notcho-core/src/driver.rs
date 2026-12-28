@@ -462,9 +462,9 @@ impl Driver {
         self.manager.install_from_store(plugin)
     }
 
-    /// Opens `plugin`'s listing on the marketplace to buy it, or (`restore`) the page that
-    /// activates this device for a license bought before (ADR 0033 §4); nothing for a plugin
-    /// that isn't paid.
+    /// Opens the marketplace's page that buys `plugin` for this device, or (`restore`) the page
+    /// that activates this device for a license bought before (ADR 0033 §4); nothing for a plugin
+    /// that isn't paid, nor for a guest app's, which its app opens (NOT-540).
     pub fn open_license(
         &mut self,
         plugin: &str,

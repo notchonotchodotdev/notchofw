@@ -37,6 +37,8 @@ fn order(id: &str, price: Price) -> Order {
         account_id: "p2".to_owned(),
         listing_id: "x.one".to_owned(),
         price,
+        // The device notcho's Buy… opened the page with (NOT-540), on one order of two.
+        device: (id == "o2").then(|| "ed25519:device".to_owned()),
         created_at: 5,
     }
 }

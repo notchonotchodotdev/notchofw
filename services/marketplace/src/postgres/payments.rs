@@ -47,6 +47,7 @@ fn order(row: &PgRow) -> Result<Order, sqlx::Error> {
         account_id: row.try_get("account_id")?,
         listing_id: row.try_get("listing_id")?,
         price: price(row, false)?,
+        device: row.try_get("device")?,
         created_at: row.try_get("created_at")?,
     })
 }
@@ -138,8 +139,8 @@ impl PaymentStore for PgStore {
     fn insert_order<'a>(&'a self, o: &'a Order) -> BoxFuture<'a, StoreResult<()>> {
         Box::pin(self.execute(
             sqlx::query(
-                "INSERT INTO orders (id, account_id, listing_id, model, cents, versions, period, created_at) \
-                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+                "INSERT INTO orders (id, account_id, listing_id, model, cents, versions, period, created_at, device) \
+                 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
             )
             .bind(&o.id)
             .bind(&o.account_id)
@@ -148,7 +149,8 @@ impl PaymentStore for PgStore {
             .bind(o.price.cents)
             .bind(&o.price.versions)
             .bind(o.price.period.map(Period::as_str))
-            .bind(o.created_at),
+            .bind(o.created_at)
+            .bind(&o.device),
         ))
     }
 

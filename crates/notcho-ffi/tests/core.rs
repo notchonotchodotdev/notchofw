@@ -2060,7 +2060,7 @@ fn a_guest_hands_its_paid_plugin_over_with_its_license_token() {
     // NOT-537: the host checks the token the guest holds (no license key ships yet, so it reads as
     // invalid rather than missing).
     let dir = TempDir::new().unwrap();
-    let (_host_core, host, _host_handoff) = host_app(dir.path(), dir.path(), true);
+    let (host_core, host, _host_handoff) = host_app(dir.path(), dir.path(), true);
     let data = dir.path().join("guest");
     let mut manifest = guest_manifest("^1.0.0");
     manifest["license"] = json!({ "marketplace": "market.notchonotcho.dev" });
@@ -2088,6 +2088,15 @@ fn a_guest_hands_its_paid_plugin_over_with_its_license_token() {
     host.wait_for("its token reached the host", |_| {
         guest_listed(&host).is_some_and(|p| p["license"] == "invalid")
     });
+    // Restore Purchase… for it on the host: the guest opens the page with its own device key
+    // (NOT-540), and the host opens none.
+    host_core.open_license(GUEST.to_owned(), true).unwrap();
+    let opened = guest.wait_for("the guest opens its page", |c| c.starts_with("open "));
+    assert!(
+        opened.contains(&format!("/restore/{GUEST}?device=ed25519:")),
+        "{opened}"
+    );
+    assert!(!host.calls().iter().any(|c| c.starts_with("open ")));
 }
 
 #[test]

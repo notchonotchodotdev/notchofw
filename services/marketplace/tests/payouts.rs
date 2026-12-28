@@ -38,7 +38,12 @@ async fn hook(shop: &Shop, kind: &str, id: &str, order: &str, end: Option<i64>, 
 /// `email` buys `ID` for `net` cents (after tax and the vendor's fee); the order.
 async fn sale(shop: &Shop, email: &str, end: Option<i64>, net: i64) -> String {
     let buyer = shop.buyer(email).await;
-    let order = shop.payments.checkout(&buyer, ID, IP).await.unwrap().order;
+    let order = shop
+        .payments
+        .checkout(&buyer, ID, IP, None)
+        .await
+        .unwrap()
+        .order;
     hook(shop, "paid", &format!("p-{order}"), &order, end, net).await;
     order
 }

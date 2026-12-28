@@ -1063,3 +1063,92 @@ async fn a_signed_in_form_from_another_site_is_refused() {
     let page = web.get("/account", &cookie).await;
     assert!(!page.has("CI"));
 }
+
+#[tokio::test]
+async fn signing_in_returns_to_the_page_that_asked_for_it() {
+    // NOT-540: a page behind sign-in (the restore and buy pages too) keeps where the browser was
+    // in a cookie, and signing in by a link or GitHub goes back there.
+    let web = Web::new();
+    let asked = web.get("/device?code=ABCD-EFGH", "").await;
+    assert_eq!(asked.location(), "/sign-in");
+    let back = asked.cookie("__Host-back").unwrap();
+    assert_eq!(back, "/device?code=ABCD-EFGH");
+    let set = asked.cookies()[0];
+    for attribute in [
+        "Path=/",
+        "Secure",
+        "HttpOnly",
+        "SameSite=Lax",
+        "Max-Age=900",
+    ] {
+        assert!(set.contains(&format!("; {attribute}")), "{attribute}");
+    }
+    let cleared = |reply: &Reply| {
+        (reply.cookies().iter()).any(|c| c.starts_with("__Host-back=;") && c.contains("Max-Age=0"))
+    };
+    web.post("/sign-in/email", "", &[("email", "ada@example.com")])
+        .await;
+    let token = web.world.mailer.last_token();
+    let cookies = format!("__Host-back={back}");
+    let signed = web.post("/sign-in", &cookies, &[("token", &token)]).await;
+    assert_eq!(signed.location(), back);
+    assert!(cleared(&signed));
+    // GitHub: the cookie rides beside the OAuth state's.
+    web.world
+        .github
+        .add("code-1", 7, "ada", Some("ada@example.com"));
+    let start = web.get("/sign-in/github", "").await;
+    let state = start.location().split_once("state=").unwrap().1.to_owned();
+    let callback = format!("/sign-in/github/callback?code=code-1&state={state}");
+    let done = web
+        .get(&callback, &format!("__Host-github={state}; {cookies}"))
+        .await;
+    assert_eq!(done.location(), back);
+    assert!(cleared(&done));
+}
+
+#[tokio::test]
+async fn signing_in_never_returns_off_the_site() {
+    let web = Web::new();
+    let long = format!("/{}", "a".repeat(512));
+    let odd = [
+        "https://evil.example/",
+        "//evil.example",
+        "/\\evil.example",
+        "/%2F%2Fevil.example",
+        "/%5Cevil.example",
+        "evil.example",
+        "/a b",
+        "/a\"b",
+        "",
+        long.as_str(),
+    ];
+    for (n, back) in odd.into_iter().enumerate() {
+        let email = format!("user{n}@example.com");
+        let ip = format!("198.51.100.{n}");
+        web.world.market.request_sign_in(&email, &ip).await.unwrap();
+        let token = web.world.mailer.last_token();
+        let cookies = format!("__Host-back={back}");
+        let signed = web.post("/sign-in", &cookies, &[("token", &token)]).await;
+        assert_eq!(signed.location(), "/account", "{back:?}");
+    }
+    // 512 bytes is the most it returns to.
+    let longest = format!("/{}", "a".repeat(511));
+    let ip = "203.0.113.9";
+    web.world
+        .market
+        .request_sign_in("max@example.com", ip)
+        .await
+        .unwrap();
+    let token = web.world.mailer.last_token();
+    let cookies = format!("__Host-back={longest}");
+    let signed = web.post("/sign-in", &cookies, &[("token", &token)]).await;
+    assert_eq!(signed.location(), longest);
+    // An address that can't be returned to keeps nothing; neither does a form.
+    let asked = web.get("/device?code=%2F%2Fevil", "").await;
+    assert_eq!(asked.location(), "/sign-in");
+    assert_eq!(asked.cookie("__Host-back"), None);
+    let posted = web.post("/account/tokens", "", &[("name", "ci")]).await;
+    assert_eq!(posted.status, StatusCode::SEE_OTHER);
+    assert_eq!(posted.cookie("__Host-back"), None);
+}

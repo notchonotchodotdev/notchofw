@@ -94,7 +94,7 @@ async fn checkout(
     ClientIp(ip): ClientIp,
     Body(input): Body<ListingRef>,
 ) -> Result<Response, payments::Error> {
-    let made = till.checkout(&principal, &input.listing, &ip).await?;
+    let made = till.checkout(&principal, &input.listing, &ip, None).await?;
     Ok((StatusCode::CREATED, Json(made)).into_response())
 }
 
