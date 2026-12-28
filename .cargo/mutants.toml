@@ -12,7 +12,7 @@
 # or system calls with their decisions in notcho-hostkit or the crate's library; the Windows ones
 # aren't compiled on Linux, and the Linux ones need a desktop session the nightly run doesn't have.
 # The marketplace service's entry point (`main.rs`) only wires adapters; its Postgres store
-# (`postgres.rs`) is SQL only, and its contract test needs a PostgreSQL server the nightly shards
+# (`postgres.rs`, `postgres/*.rs`) is SQL only, and its contract test needs a PostgreSQL server the nightly shards
 # don't start (coverage-allowlist.md).
 exclude_globs = [
   "crates/*/src/**/windows.rs",
@@ -31,6 +31,7 @@ exclude_globs = [
   "hosts/windows/src/ports.rs",
   "services/marketplace/src/main.rs",
   "services/marketplace/src/postgres.rs",
+  "services/marketplace/src/postgres/*.rs",
 ]
 
 # `timeBeginPeriod` and `timeEndPeriod`, called only on Windows: elsewhere both bodies are empty, so
