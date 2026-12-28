@@ -45,8 +45,11 @@ fn replacing(version: &str, downgrade: bool) -> Option<Replaces> {
     Some(Replaces {
         version: version.to_owned(),
         downgrade,
+        paid: false,
     })
 }
+
+const PAID: &str = "This version needs a license to run. Cancel to keep the free version. ";
 
 fn signer(marketplace: Option<&str>, newly_signed: bool) -> Option<Signer> {
     Some(Signer {
@@ -108,6 +111,32 @@ fn an_update_warns_and_preselects_the_previous_grants() {
     assert_eq!(sheet.confirm, "Update");
     let checked: Vec<_> = sheet.choices.iter().map(|c| c.checked).collect();
     assert_eq!(checked, [false, true]);
+}
+
+#[test]
+fn an_update_that_makes_the_plugin_paid_says_so_and_that_cancelling_keeps_it_free() {
+    for (downgrade, detail) in [
+        (
+            false,
+            "This replaces the installed plugin and keeps its data. ",
+        ),
+        (
+            true,
+            "This version is older than the installed one, which it replaces. ",
+        ),
+    ] {
+        let sheet = sheet(PromptRequest {
+            replaces: Some(Replaces {
+                paid: true,
+                ..replacing("1.0.0", downgrade).unwrap()
+            }),
+            ..request(1)
+        });
+        assert_eq!(
+            sheet.message,
+            format!("{}{UNSIGNED}{detail}{PAID}It asks to:", by_ada())
+        );
+    }
 }
 
 #[test]

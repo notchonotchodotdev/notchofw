@@ -7,12 +7,12 @@ private let unsigned = "notcho can't tell who made this plugin or whether it was
 private func request(
     id: UInt64 = 1, permissions: [String] = ["storage", "network"], replacing: String? = nil, downgrade: Bool = false,
     preselected: [String] = [], author: String? = "Ada", fingerprint: String? = nil, marketplace: String? = nil,
-    newlySigned: Bool = false
+    newlySigned: Bool = false, paid: Bool = false
 ) -> PermissionRequest {
     PermissionRequest(
         id: id, name: "Weather", author: author, version: "2.0.0", permissions: permissions, replacing: replacing,
         downgrade: downgrade, preselected: preselected, fingerprint: fingerprint, marketplace: marketplace,
-        newlySigned: newlySigned)
+        newlySigned: newlySigned, paid: paid)
 }
 
 @Test func anInstallAsksForEachPermissionUnticked() {
@@ -43,6 +43,17 @@ private func request(
     #expect(sheet.acknowledgement == "Install the older version anyway")
     #expect(!sheet.mayConfirm(acknowledged: false), "the user must tick the acknowledgement first")
     #expect(sheet.mayConfirm(acknowledged: true))
+}
+
+@Test(arguments: [
+    (false, "This replaces the installed plugin and keeps its data. "),
+    (true, "This version is older than the installed one, which it replaces. "),
+])
+func anUpdateThatMakesThePluginPaidSaysSoAndThatCancellingKeepsItFree(downgrade: Bool, detail: String) {
+    let sheet = PermissionSheet(request(replacing: "1.0.0", downgrade: downgrade, paid: true))
+    #expect(
+        sheet.message
+            == "By Ada. \(unsigned)\(detail)This version needs a license to run. Cancel to keep the free version. It asks to:")
 }
 
 @Test(arguments: [nil, "1.0.0"])

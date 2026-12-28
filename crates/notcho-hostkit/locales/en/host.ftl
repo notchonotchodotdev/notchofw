@@ -145,6 +145,8 @@ prompt-countersigned = Checked by { $marketplace } and signed by its developer (
 prompt-newly-signed = The installed version isn't signed; from now on, only updates signed with this key can replace it.{ " " }
 prompt-update-detail = This replaces the installed plugin and keeps its data.{ " " }
 prompt-downgrade-detail = This version is older than the installed one, which it replaces.{ " " }
+# An update to a version that needs a license, of a plugin installed free (NOT-547).
+prompt-paid-detail = This version needs a license to run. Cancel to keep the free version.{ " " }
 prompt-no-permissions = It asks for no permissions.
 prompt-permissions = It asks to:
 

@@ -63,6 +63,7 @@ impl PermissionSheet {
             Some(Replaces {
                 version: installed,
                 downgrade: true,
+                ..
             }) => {
                 message += &text.say("prompt-downgrade-detail");
                 (
@@ -91,6 +92,9 @@ impl PermissionSheet {
                 None,
             ),
         };
+        if request.replaces.as_ref().is_some_and(|r| r.paid) {
+            message += &text.say("prompt-paid-detail");
+        }
         message += &if request.permissions.is_empty() {
             text.say("prompt-no-permissions")
         } else {

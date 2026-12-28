@@ -107,6 +107,8 @@ pub struct Replaces {
     pub version: String,
     /// The new version is lower, so the user must confirm it explicitly.
     pub downgrade: bool,
+    /// The new version needs a license and the installed one doesn't (NOT-547).
+    pub paid: bool,
 }
 
 /// What the permission prompt shows (spec §12.3); permissions by their manifest names.

@@ -703,6 +703,7 @@ fn a_permission_prompt_carries_what_the_prompt_shows() {
         replaces: Some(Replaces {
             version: "3.0.0".into(),
             downgrade: true,
+            paid: true,
         }),
         preselected: vec![Permission::Network],
         signer: None,
@@ -712,7 +713,7 @@ fn a_permission_prompt_carries_what_the_prompt_shows() {
         json!({
             "id": 9, "plugin": "com.example.a", "name": "A", "version": "2.0.0",
             "permissions": ["network", "notch.alert"],
-            "replaces": { "version": "3.0.0", "downgrade": true },
+            "replaces": { "version": "3.0.0", "downgrade": true, "paid": true },
             "preselected": ["network"],
         })
     );

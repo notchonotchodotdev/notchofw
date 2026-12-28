@@ -272,7 +272,7 @@ private final class Heard {
 
 private let update = PermissionPrompt(
     id: 9, plugin: "com.example.weather", name: "Weather", author: "Ada", version: "2.0.0", permissions: ["storage", "network"],
-    replaces: Replaces(version: "3.0.0", downgrade: true), preselected: ["network"],
+    replaces: Replaces(version: "3.0.0", downgrade: true, paid: true), preselected: ["network"],
     signer: Signer(fingerprint: "3475 0f98 bd59 fcfc", marketplace: "M", newlySigned: true))
 
 @MainActor
@@ -286,7 +286,8 @@ private let update = PermissionPrompt(
     try await eventually { system.answer != nil }
     let request = PermissionRequest(
         id: 9, name: "Weather", author: "Ada", version: "2.0.0", permissions: ["storage", "network"], replacing: "3.0.0",
-        downgrade: true, preselected: ["network"], fingerprint: "3475 0f98 bd59 fcfc", marketplace: "M", newlySigned: true)
+        downgrade: true, preselected: ["network"], fingerprint: "3475 0f98 bd59 fcfc", marketplace: "M", newlySigned: true,
+        paid: true)
     #expect(system.shown == [PermissionSheet(request)])
     system.answer?(["network"])
     #expect(core.events == [HostEvents.permissionDecision(requestId: 9, granted: ["network"])])

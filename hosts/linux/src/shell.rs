@@ -2051,6 +2051,7 @@ impl PermissionPrompter for Ports {
             replaces: r.replaces.map(|x| Replaces {
                 version: x.version,
                 downgrade: x.downgrade,
+                paid: x.paid,
             }),
             preselected: r.preselected,
             signer: r.signer.map(|s| Signer {

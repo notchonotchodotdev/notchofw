@@ -354,6 +354,7 @@ impl Installer {
             let now_installed = Previous {
                 version: manifest.version().clone(),
                 granted: answer.granted.clone(),
+                licensed: manifest.license().is_some(),
             };
             self.waiting
                 .iter_mut()
@@ -437,14 +438,15 @@ impl Installer {
         check_abi(&manifest)?;
         let plugin = manifest.id().to_owned();
         let previous = self
-            .installed_version(&plugin)
+            .installed(&plugin)
             .map_err(|reason| InstallError::Installed {
                 plugin: plugin.clone(),
                 reason,
             })?
-            .map(|version| Previous {
+            .map(|(version, licensed)| Previous {
                 version,
                 granted: permissions.granted(&plugin).to_vec(),
+                licensed,
             });
         let mut checked = Checked {
             manifest,
@@ -458,12 +460,13 @@ impl Installer {
         Ok(checked)
     }
 
-    /// Only the version is read: the installed manifest passed an earlier build's checks, which
-    /// this build's may not repeat.
-    fn installed_version(&self, plugin: &str) -> Result<Option<Version>, String> {
+    /// The installed version, and whether it needs a license. Only these are read: the installed
+    /// manifest passed an earlier build's checks, which this build's may not repeat.
+    fn installed(&self, plugin: &str) -> Result<Option<(Version, bool)>, String> {
         #[derive(Deserialize)]
         struct Versioned {
             version: String,
+            license: Option<serde::de::IgnoredAny>,
         }
         let Some(code) = self.files.code(plugin).map_err(|e| e.to_string())? else {
             return Ok(None);
@@ -471,7 +474,7 @@ impl Installer {
         let versioned: Versioned =
             serde_json::from_str(&code.manifest).map_err(|e| e.to_string())?;
         let version = Version::parse(&versioned.version).map_err(|e| e.to_string())?;
-        Ok(Some(version))
+        Ok(Some((version, versioned.license.is_some())))
     }
 
     /// Whether a prompt to install `plugin` is up (others wait behind it).

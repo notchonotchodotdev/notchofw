@@ -18,11 +18,13 @@ public struct PermissionRequest: Sendable, Equatable {
     public let marketplace: String?
     /// An update that signs a plugin installed unsigned.
     public let newlySigned: Bool
+    /// An update to a version that needs a license, of a plugin installed free (NOT-547).
+    public let paid: Bool
 
     public init(
         id: UInt64, name: String, author: String?, version: String, permissions: [String], replacing: String?,
         downgrade: Bool, preselected: [String], fingerprint: String? = nil, marketplace: String? = nil,
-        newlySigned: Bool = false
+        newlySigned: Bool = false, paid: Bool = false
     ) {
         self.id = id
         self.name = name
@@ -35,6 +37,7 @@ public struct PermissionRequest: Sendable, Equatable {
         self.fingerprint = fingerprint
         self.marketplace = marketplace
         self.newlySigned = newlySigned
+        self.paid = paid
     }
 }
 
@@ -73,6 +76,9 @@ public struct PermissionSheet: Sendable, Equatable {
             confirm = String(localized: "Install", bundle: .module)
             acknowledgement = nil
             title = String(localized: "Install “\(name)” \(version)?", bundle: .module)
+        }
+        if request.paid {
+            message += String(localized: "This version needs a license to run. Cancel to keep the free version. ", bundle: .module)
         }
         message +=
             request.permissions.isEmpty

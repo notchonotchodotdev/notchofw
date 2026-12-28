@@ -611,6 +611,16 @@
         }
       }
     },
+    "This version needs a license to run. Cancel to keep the free version. " : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "This version needs a license to run. Cancel to keep the free version. "
+          }
+        }
+      }
+    },
     "Trial" : {
       "localizations" : {
         "en" : {

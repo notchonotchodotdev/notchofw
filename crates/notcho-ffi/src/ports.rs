@@ -76,9 +76,17 @@ impl host::PermissionPrompter for Host {
             id: request.id.0,
             permissions: names(&request.permissions),
             preselected: names(&request.preselected),
-            replaces: request
-                .replaces
-                .map(|permission::Replaces { version, downgrade }| Replaces { version, downgrade }),
+            replaces: request.replaces.map(
+                |permission::Replaces {
+                     version,
+                     downgrade,
+                     paid,
+                 }| Replaces {
+                    version,
+                    downgrade,
+                    paid,
+                },
+            ),
             signer: request.signer.map(
                 |permission::Signer {
                      fingerprint,
@@ -313,6 +321,7 @@ mod tests {
         host.prompt(request(Some(permission::Replaces {
             version: "1.0.0".to_owned(),
             downgrade: false,
+            paid: true,
         })));
         host.prompt(request(None));
         let expected = |replaces: Option<Replaces>| {
@@ -338,6 +347,7 @@ mod tests {
         let replaces = Replaces {
             version: "1.0.0".to_owned(),
             downgrade: false,
+            paid: true,
         };
         assert_eq!(r.take(), [expected(Some(replaces)), expected(None)]);
     }

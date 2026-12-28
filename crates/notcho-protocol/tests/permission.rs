@@ -14,8 +14,14 @@ use Permission::*;
 
 /// A valid manifest for `id` at `version` that declares `permissions`.
 fn manifest(id: &str, version: &str, permissions: &[Permission]) -> Manifest {
+    Manifest::parse(&manifest_json(id, version, permissions).to_string())
+        .unwrap()
+        .0
+}
+
+fn manifest_json(id: &str, version: &str, permissions: &[Permission]) -> serde_json::Value {
     let permissions: Vec<&str> = permissions.iter().map(|p| p.as_str()).collect();
-    let json = json!({
+    json!({
         "schemaVersion": 1,
         "id": id,
         "name": "Focus",
@@ -26,7 +32,13 @@ fn manifest(id: &str, version: &str, permissions: &[Permission]) -> Manifest {
         "engines": { "notcho": "^1.0.0" },
         "permissions": permissions,
         "network": { "hosts": ["api.example.com"] },
-    });
+    })
+}
+
+/// `manifest`, needing a license from a marketplace.
+fn paid(version: &str) -> Manifest {
+    let mut json = manifest_json("com.example.focus", version, &[]);
+    json["license"] = json!({ "marketplace": "market.notchonotcho.dev" });
     Manifest::parse(&json.to_string()).unwrap().0
 }
 
@@ -45,6 +57,7 @@ fn previous(version: &str, granted: &[Permission]) -> Previous {
     Previous {
         version: Version::parse(version).unwrap(),
         granted: granted.to_vec(),
+        licensed: false,
     }
 }
 
@@ -196,7 +209,8 @@ fn an_update_warns_it_replaces_and_preselects_the_previous_grants_still_asked() 
         req.replaces,
         Some(Replaces {
             version: "1.0.0".into(),
-            downgrade: false
+            downgrade: false,
+            paid: false
         })
     );
     assert_eq!(
@@ -215,7 +229,8 @@ fn a_lower_version_is_a_downgrade() {
         req.replaces,
         Some(Replaces {
             version: "1.0.0".into(),
-            downgrade: true
+            downgrade: true,
+            paid: false
         })
     );
 }
@@ -226,6 +241,41 @@ fn a_reinstall_of_the_same_version_replaces_without_a_downgrade() {
     let m = manifest("com.example.focus", "1.0.0", &[]);
     let req = pending.ask(&m, Some(&previous("1.0.0", &[])));
     assert_eq!(req.replaces.map(|r| r.downgrade), Some(false));
+}
+
+#[test]
+fn an_update_that_needs_a_license_the_installed_version_did_not_is_paid() {
+    let mut pending = PendingRequests::default();
+    let free = previous("1.0.0", &[]);
+    let licensed = Previous {
+        licensed: true,
+        ..free.clone()
+    };
+    let paid_of = |pending: &mut PendingRequests, m: &Manifest, p: &Previous| {
+        pending.ask(m, Some(p)).replaces.map(|r| r.paid)
+    };
+    let (free_update, paid_update) = (manifest("com.example.focus", "2.0.0", &[]), paid("2.0.0"));
+    assert_eq!(
+        paid_of(&mut pending, &paid_update, &free),
+        Some(true),
+        "free to paid"
+    );
+    assert_eq!(
+        paid_of(&mut pending, &paid("0.9.0"), &free),
+        Some(true),
+        "a paid downgrade too"
+    );
+    assert_eq!(
+        paid_of(&mut pending, &paid_update, &licensed),
+        Some(false),
+        "paid already"
+    );
+    assert_eq!(paid_of(&mut pending, &free_update, &free), Some(false));
+    assert_eq!(
+        paid_of(&mut pending, &free_update, &licensed),
+        Some(false),
+        "paid to free"
+    );
 }
 
 // ---- cancelling (the core's 10-minute timeout) ---------------------------------------------------

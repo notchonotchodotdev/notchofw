@@ -599,6 +599,7 @@ fn an_update_warns_it_replaces_the_installed_version_and_preselects_its_grants()
         Some(Replaces {
             version: "1.0.0".into(),
             downgrade: false,
+            paid: false,
         })
     );
     assert_eq!(
@@ -619,6 +620,7 @@ fn the_same_version_reinstalled_is_an_update_but_not_a_downgrade() {
         Some(Replaces {
             version: "1.0.0".into(),
             downgrade: false,
+            paid: false,
         })
     );
 }
@@ -634,8 +636,70 @@ fn a_lower_version_is_a_downgrade_to_confirm() {
         Some(Replaces {
             version: "2.0.0".into(),
             downgrade: true,
+            paid: false,
         })
     );
+}
+
+/// `manifest` at `version`, needing a license (ADR 0033 §4).
+fn licensed(version: &str) -> Value {
+    with(json!({ "version": version, "license": { "marketplace": "market.notchonotcho.dev" } }))
+}
+
+#[test]
+fn an_update_that_needs_a_license_the_installed_version_did_not_is_paid() {
+    let mut s = setup();
+    s.installed(&manifest(), &[]);
+    s.install(&licensed("2.0.0"), min(1)).unwrap();
+    assert_eq!(
+        s.prompts()
+            .last()
+            .unwrap()
+            .replaces
+            .as_ref()
+            .map(|r| r.paid),
+        Some(true)
+    );
+    s.decide(s.last_prompt(), &[], min(1)).unwrap();
+    s.install(&licensed("3.0.0"), min(2)).unwrap();
+    assert_eq!(
+        s.prompts()
+            .last()
+            .unwrap()
+            .replaces
+            .as_ref()
+            .map(|r| r.paid),
+        Some(false),
+        "the installed version needs one already"
+    );
+}
+
+#[test]
+fn an_installed_manifest_with_a_null_license_is_free() {
+    let mut s = setup();
+    s.installed(&with(json!({ "license": null })), &[]);
+    s.install(&licensed("2.0.0"), min(1)).unwrap();
+    assert_eq!(
+        s.prompts()
+            .last()
+            .unwrap()
+            .replaces
+            .as_ref()
+            .map(|r| r.paid),
+        Some(true)
+    );
+}
+
+#[test]
+fn a_waiting_update_is_paid_against_what_the_install_before_it_installed() {
+    let mut s = setup();
+    s.installed(&manifest(), &[]);
+    s.install(&licensed("2.0.0"), min(1)).unwrap();
+    s.install(&licensed("3.0.0"), min(1)).unwrap();
+    s.decide(s.last_prompt(), &[], min(1)).unwrap();
+    let second = s.prompts().last().unwrap().clone();
+    assert_eq!(second.version, "3.0.0");
+    assert_eq!(second.replaces.map(|r| r.paid), Some(false));
 }
 
 #[test]
@@ -695,6 +759,7 @@ fn a_waiting_update_replaces_what_the_install_before_it_installed() {
         Some(Replaces {
             version: "1.0.0".into(),
             downgrade: false,
+            paid: false,
         })
     );
     assert_eq!(second.preselected, [Network]);
@@ -1023,7 +1088,8 @@ mod signed {
             prompt.replaces,
             Some(Replaces {
                 version: "2.0.0".into(),
-                downgrade: true
+                downgrade: true,
+                paid: false
             })
         );
         assert_eq!(prompt.signer, signer(1, false));

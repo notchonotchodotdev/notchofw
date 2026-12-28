@@ -119,7 +119,8 @@ public final class PrompterPort: PermissionPrompter, Sendable {
             id: request.id, name: request.name, author: request.author, version: request.version,
             permissions: request.permissions, replacing: request.replaces?.version, downgrade: request.replaces?.downgrade ?? false,
             preselected: request.preselected, fingerprint: request.signer?.fingerprint,
-            marketplace: request.signer?.marketplace, newlySigned: request.signer?.newlySigned ?? false)
+            marketplace: request.signer?.marketplace, newlySigned: request.signer?.newlySigned ?? false,
+            paid: request.replaces?.paid ?? false)
         onMain { [prompts] in prompts.ask(asked) }
     }
 

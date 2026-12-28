@@ -88,6 +88,9 @@ pub struct Replaces {
     pub version: String,
     /// The new version is lower, so the user must confirm it explicitly.
     pub downgrade: bool,
+    /// The new version needs a license and the installed one doesn't, so the prompt says so and
+    /// that declining keeps the free version (NOT-547).
+    pub paid: bool,
 }
 
 /// What is installed under the id being installed again.
@@ -95,6 +98,8 @@ pub struct Replaces {
 pub struct Previous {
     pub version: Version,
     pub granted: Vec<Permission>,
+    /// Its manifest names a marketplace whose license it needs.
+    pub licensed: bool,
 }
 
 /// The host's answer (`HostEvent::PermissionDecision`): what the user granted. Anything asked for
@@ -167,6 +172,7 @@ impl PendingRequests {
             replaces: previous.map(|p| Replaces {
                 version: p.version.to_string(),
                 downgrade: manifest.version() < &p.version,
+                paid: manifest.license().is_some() && !p.licensed,
             }),
             preselected,
             signer: None,

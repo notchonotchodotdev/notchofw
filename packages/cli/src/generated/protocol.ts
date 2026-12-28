@@ -743,7 +743,12 @@ export type Replaces = { version: string,
 /**
  * The new version is lower, so the user must confirm it explicitly.
  */
-downgrade: boolean, };
+downgrade: boolean, 
+/**
+ * The new version needs a license and the installed one doesn't, so the prompt says so and
+ * that declining keeps the free version (NOT-547).
+ */
+paid: boolean, };
 
 export type Signer = { 
 /**
