@@ -195,7 +195,10 @@ async fn orders_and_licenses(store: &dyn PaymentStore) {
         reason: reason.to_owned(),
         signature: format!("sig-{reason}"),
     };
+    // Revoking moves the generation (the revocation list carries it).
+    let before = store.generation().await.unwrap();
     assert!(store.revoke(&revocation("l3", "refund"), 30).await.unwrap());
+    assert_ne!(store.generation().await.unwrap(), before);
     assert!(
         !store
             .revoke(&revocation("l3", "chargeback"), 40)

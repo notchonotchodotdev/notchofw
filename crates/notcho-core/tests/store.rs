@@ -46,7 +46,7 @@ fn listing(id: &str, version: &str) -> Listing {
 
 /// A catalog of `listings` (JSON objects), signed by key `n`.
 fn catalog(listings: &Value, n: u8) -> Vec<u8> {
-    let mut file = sign_catalog(&[], EXPIRES, &key(n));
+    let mut file = sign_catalog::<Listing>(&[], EXPIRES, &key(n));
     file.catalog["listings"] = listings.clone();
     let message = format!("notcho-catalog-v1\n{}", canonical(&file.catalog));
     file.signature = key(n).sign_raw(message.as_bytes());

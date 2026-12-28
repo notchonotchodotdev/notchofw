@@ -87,6 +87,25 @@ fn a_catalog_signed_by_a_shipped_marketplace_key_verifies() {
 }
 
 #[test]
+fn any_listing_type_is_signed_with_its_extra_fields_and_still_verifies() {
+    // What a marketplace lists beside the release (the in-app store's fields), signed with it.
+    #[derive(serde::Serialize)]
+    struct Shown {
+        #[serde(flatten)]
+        listing: Listing,
+        name: &'static str,
+    }
+    let shown = [Shown {
+        listing: listing(FOCUS, "1.0.0"),
+        name: "Focus",
+    }];
+    let file = sign_catalog(&shown, EXPIRES, &key(9));
+    assert_eq!(file.catalog["listings"][0]["name"], "Focus");
+    let catalog = verify(&file, EXPIRES - 1).unwrap();
+    assert_eq!(catalog.listings, [listing(FOCUS, "1.0.0")]);
+}
+
+#[test]
 fn a_catalog_over_the_limit_or_of_another_version_is_refused_unread() {
     assert_eq!(CATALOG_LIMIT, 16_777_216, "16 MB");
     assert_eq!(REVOCATIONS_LIMIT, 4_194_304, "4 MB");
@@ -95,7 +114,7 @@ fn a_catalog_over_the_limit_or_of_another_version_is_refused_unread() {
         CatalogFile::parse(&big),
         Err(CatalogError::Unread(Unread::TooLarge))
     );
-    let mut at_limit = sign_catalog(&[], EXPIRES, &key(9)).to_json();
+    let mut at_limit = sign_catalog::<Listing>(&[], EXPIRES, &key(9)).to_json();
     at_limit.push_str(&" ".repeat(CATALOG_LIMIT - at_limit.len()));
     assert!(CatalogFile::parse(at_limit.as_bytes()).is_ok(), "exactly");
     assert_eq!(
@@ -118,7 +137,7 @@ fn a_catalog_over_the_limit_or_of_another_version_is_refused_unread() {
 
 #[test]
 fn a_catalog_signed_by_a_key_the_host_does_not_ship_is_refused() {
-    let file = sign_catalog(&[], EXPIRES, &key(3));
+    let file = sign_catalog::<Listing>(&[], EXPIRES, &key(3));
     assert_eq!(
         verify(&file, 0),
         Err(CatalogError::UnknownKey(public(3).to_string()))
@@ -132,19 +151,19 @@ fn a_changed_or_forged_catalog_is_refused() {
     assert_eq!(verify(&file, 0), Err(CatalogError::BadSignature));
 
     // Signed by another key but naming a shipped one.
-    let mut forged = sign_catalog(&[], EXPIRES, &key(3));
+    let mut forged = sign_catalog::<Listing>(&[], EXPIRES, &key(3));
     forged.key = public(9).to_string();
     assert_eq!(verify(&forged, 0), Err(CatalogError::BadSignature));
 
     // A signature over the same object for another purpose doesn't count.
-    let mut replayed = sign_catalog(&[], EXPIRES, &key(9));
+    let mut replayed = sign_catalog::<Listing>(&[], EXPIRES, &key(9));
     replayed.signature = key(9).sign_raw(canonical(&replayed.catalog).as_bytes());
     assert_eq!(verify(&replayed, 0), Err(CatalogError::BadSignature));
 }
 
 #[test]
 fn a_catalog_is_refused_once_its_expiry_is_reached() {
-    let file = sign_catalog(&[], EXPIRES, &key(9));
+    let file = sign_catalog::<Listing>(&[], EXPIRES, &key(9));
     assert!(verify(&file, EXPIRES - 1).is_ok());
     assert_eq!(verify(&file, EXPIRES), Err(CatalogError::Expired(EXPIRES)));
     assert_eq!(

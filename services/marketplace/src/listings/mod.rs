@@ -18,6 +18,7 @@ use crate::community::CommunityStore;
 use crate::ports::{Blobs, Clock, CodeSigning, PortError, Scanner, Signer};
 use crate::store::StoreError;
 
+mod blocks;
 mod checks;
 mod distribution;
 mod publish;
@@ -28,12 +29,16 @@ pub mod store;
 mod upload;
 mod write;
 
+pub use blocks::{BlockView, PullInput};
 pub use checks::{CHECKS_ACTOR, CLAIM_SECONDS, RULES, known_bad, scan_code};
-pub use distribution::{BlockInput, CATALOG_DAYS};
+pub(crate) use distribution::Cache;
+pub use distribution::{BlockInput, CATALOG_DAYS, REBUILD_SECONDS};
 pub use publish::SIGNER_ACTOR;
 pub use review::{Decision, QueueItem, ReviewView};
 pub use source::{code_diff, pretty_code};
-pub use store::{ListingQuery, ListingStore, Move, Published, VersionBlock};
+pub use store::{
+    BlockAction, BlockEvent, ListingQuery, ListingStore, Move, Published, VersionBlock,
+};
 
 /// The largest plugin package (spec §12.1).
 pub const MAX_PACKAGE: usize = notcho_core::package::MAX_COMPRESSED as usize;
@@ -83,7 +88,7 @@ impl Kind {
 
 /// Where a version or a build is in review (ADR 0032 §4): `pending` → `in_review` (or
 /// `rejected` by the automated checks) → `approved` or `rejected` by a reviewer → `published`
-/// (NOT-480).
+/// (NOT-480) → `pulled` (ADR 0032 §9's second level).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum State {
@@ -95,6 +100,9 @@ pub enum State {
     /// A reviewer approved it; it waits to be countersigned and published.
     Approved,
     Published,
+    /// Its developer or a reviewer took it down: its files aren't served and the catalog falls
+    /// back to the version before it.
+    Pulled,
 }
 
 impl State {
@@ -106,6 +114,7 @@ impl State {
             Self::Rejected => "rejected",
             Self::Approved => "approved",
             Self::Published => "published",
+            Self::Pulled => "pulled",
         }
     }
 
@@ -117,6 +126,7 @@ impl State {
             Self::Rejected,
             Self::Approved,
             Self::Published,
+            Self::Pulled,
         ]
         .into_iter()
         .find(|state| state.as_str() == text)
@@ -332,6 +342,12 @@ pub enum Error {
     VersionNotApproved,
     /// The update feed was refused, and why.
     InvalidFeed(String),
+    /// A moderator delisted the listing.
+    Delisted,
+    /// That was done to the block already, or it was lifted.
+    AlreadyDecided,
+    /// Only a published version can be pulled.
+    NotPublished,
 }
 
 impl Error {
@@ -351,6 +367,9 @@ impl Error {
             Self::NotInReview => "not_in_review",
             Self::VersionNotApproved => "version_not_approved",
             Self::InvalidFeed(_) => "invalid_feed",
+            Self::Delisted => "delisted",
+            Self::AlreadyDecided => "already_decided",
+            Self::NotPublished => "not_published",
         }
     }
 
@@ -381,6 +400,11 @@ impl Error {
                 "approve the version's package before its builds".to_owned()
             }
             Self::InvalidFeed(why) => format!("the feed was refused: {why}"),
+            Self::Delisted => "the listing was taken down; its takedowns say why".to_owned(),
+            Self::AlreadyDecided => {
+                "that was done to this block already, or it was lifted".to_owned()
+            }
+            Self::NotPublished => "only a published version can be pulled".to_owned(),
         }
     }
 }
@@ -427,12 +451,18 @@ pub struct ListingPorts {
 pub struct Listings {
     ports: ListingPorts,
     market: Arc<Marketplace>,
+    /// The signed catalog, as last built.
+    catalog: Cache<notcho_core::catalog::CatalogFile>,
 }
 
 impl Listings {
     #[must_use]
     pub fn new(ports: ListingPorts, market: Arc<Marketplace>) -> Self {
-        Self { ports, market }
+        Self {
+            ports,
+            market,
+            catalog: Cache::default(),
+        }
     }
 
     /// The account rules, to sign requests in.

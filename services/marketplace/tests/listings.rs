@@ -1114,6 +1114,21 @@ fn errors_have_stable_codes_and_messages() {
             "approve the version's package before its builds",
         ),
         (
+            Error::Delisted,
+            "delisted",
+            "the listing was taken down; its takedowns say why",
+        ),
+        (
+            Error::AlreadyDecided,
+            "already_decided",
+            "that was done to this block already, or it was lifted",
+        ),
+        (
+            Error::NotPublished,
+            "not_published",
+            "only a published version can be pulled",
+        ),
+        (
             Error::Account(accounts::Error::NotFound),
             "not_found",
             "not found",

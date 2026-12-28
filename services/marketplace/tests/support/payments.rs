@@ -45,6 +45,17 @@ impl MemoryStore {
     fn pay(&self) -> std::sync::MutexGuard<'_, PaymentData> {
         self.payments.lock().unwrap()
     }
+
+    /// The licenses' revocations, for the store's generation.
+    pub(super) fn license_state(&self) -> String {
+        let revoked = self
+            .pay()
+            .licenses
+            .iter()
+            .map(|l| (l.id.clone(), l.revoked_at))
+            .collect::<Vec<_>>();
+        format!("{revoked:?}")
+    }
 }
 
 impl PaymentStore for MemoryStore {

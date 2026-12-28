@@ -111,6 +111,8 @@ describe("notcho publish", () => {
       "--listing": "first create the listing, or replace its metadata, from notcho.json and package.json's marketplace section",
       "--wait":
         "wait until review is over and show the version's final state; once it is published, re-sign your update feed for the countersigned package and upload it",
+      "--feed":
+        "upload nothing: re-sign the update feed for this version's countersigned package and upload it (a feed expires after 30 days)",
     });
     expect(command.operands).toEqual({
       usage: "[<os>=<file>...]",
@@ -335,6 +337,29 @@ describe("notcho publish", () => {
       ]);
     });
 
+    it("keeps waiting through human review, printing each state it reaches", async () => {
+      const answers = [PENDING, json(200, { state: "in_review" }), json(200, { state: "in_review" }), json(200, { state: "approved" })];
+      const fake = published({ answers: [...answers, PUBLISHED, NO_CONTENT] });
+      const { code, waits } = await publish(fake, ["--wait"]);
+      expect(code).toBe(EXIT.ok);
+      expect(waits).toEqual([30_000, 30_000, 30_000, 30_000]);
+      expect(fake.out.slice(0, 5)).toEqual([
+        `uploaded ${ID} 1.0.0: pending`,
+        "Waiting for review (Ctrl-C to stop)…",
+        `${ID} 1.0.0: in_review`,
+        `${ID} 1.0.0: approved`,
+        `${ID} 1.0.0: published`,
+      ]);
+    });
+
+    it("waits for a version the upload left in review", async () => {
+      const fake = published({ answers: [json(201, { state: "in_review" }), PUBLISHED, NO_CONTENT] });
+      const { code, waits } = await publish(fake, ["--wait"]);
+      expect(code).toBe(EXIT.ok);
+      expect(waits).toEqual([30_000]);
+      expect(fake.out[1]).toBe("Waiting for review (Ctrl-C to stop)…");
+    });
+
     it("fails when review ends in another state", async () => {
       const fake = world({ answers: [PENDING, json(200, { state: "rejected" })] });
       expect((await publish(fake, ["--wait"])).code).toBe(EXIT.failure);
@@ -348,6 +373,7 @@ describe("notcho publish", () => {
       expect(waits).toEqual([]);
       expect(fake.requests.map((call) => call.method)).toEqual(["POST", "PUT"]);
       expect(fake.out[0]).toBe(`uploaded ${ID} 1.0.0: published`);
+      expect(fake.out).not.toContain("Waiting for review (Ctrl-C to stop)…");
     });
 
     it("waits after the builds are uploaded", async () => {
@@ -370,10 +396,70 @@ describe("notcho publish", () => {
       const running = publishCommand(fake.ports).run({ project: cwd, projects: [cwd], flags: new Set(["--wait"]), operands: [] });
       while (fake.timers.size === 0) await new Promise((resolve) => setImmediate(resolve));
       fake.interrupt();
-      expect(await running).toBe(EXIT.failure);
+      expect(await running).toBe(3);
       expect(fake.timers.size).toBe(0);
       expect(fake.requests).toHaveLength(1);
       expect(fake.err).toEqual([`notcho publish: stopped waiting; ${ID} 1.0.0 is still in review`]);
+    });
+  });
+
+  describe("--feed", () => {
+    const version = `${API}/v1/listings/${ID}/versions/1.0.0`;
+
+    it("re-signs and uploads the feed of the published version, uploading nothing else", async () => {
+      const fake = published({ answers: [PUBLISHED, NO_CONTENT] });
+      fake.files.delete(PACKAGE);
+      expect((await publish(fake, ["--feed"])).code).toBe(EXIT.ok);
+      expect(fake.requests.map((call) => [call.method, call.url])).toEqual([
+        ["GET", version],
+        ["PUT", feedPath],
+      ]);
+      expect(fake.requests[0]?.headers).toEqual(auth);
+      expect(fake.downloads).toEqual([URL]);
+      expect(fake.out).toEqual([`uploaded the update feed of ${ID} 1.0.0, re-signed for the countersigned package`]);
+      expect(fake.err).toEqual([]);
+    });
+
+    it("fails when the version isn't published, or the marketplace refuses", async () => {
+      const waiting = published({ answers: [json(200, { state: "in_review" })] });
+      expect((await publish(waiting, ["--feed"])).code).toBe(EXIT.failure);
+      expect(waiting.err).toEqual([`notcho publish: ${ID} 1.0.0 is in_review, not published: there is no countersigned package to list`]);
+      const unknown = published({ answers: [json(404, { error: { code: "not_found", message: "no such listing" } })] });
+      expect((await publish(unknown, ["--feed"])).code).toBe(EXIT.failure);
+      expect(unknown.err).toEqual(["notcho publish: no such listing (not_found): create the listing with notcho publish --listing"]);
+      const offline = published({ answers: [] });
+      expect((await publish(offline, ["--feed"])).code).toBe(EXIT.failure);
+      expect(offline.err).toEqual([`notcho publish: couldn't reach ${API}`]);
+      for (const fake of [waiting, unknown, offline]) expect(fake.downloads).toEqual([]);
+    });
+
+    it("fails like --wait's feed when re-signing fails", async () => {
+      const fake = published({ answers: [PUBLISHED], status: 404 });
+      expect((await publish(fake, ["--feed"])).code).toBe(EXIT.failure);
+      expect(fake.err).toEqual([`notcho publish: ${URL} answered HTTP 404`]);
+    });
+
+    it("needs a stored token", async () => {
+      const fake = world({ run: () => ({ code: 3 }) });
+      expect((await publish(fake, ["--feed"])).code).toBe(EXIT.failure);
+      expect(fake.err).toEqual(["notcho publish: not signed in to the marketplace: run notcho login first"]);
+      expect(fake.requests).toEqual([]);
+    });
+
+    it("takes no builds, --listing or --wait", async () => {
+      for (const [flags, operands] of [
+        [["--feed"], ["macos=dist/Focus.dmg"]],
+        [["--feed", "--listing"], []],
+        [["--feed", "--wait"], []],
+      ] as [string[], string[]][]) {
+        const fake = world();
+        expect((await publish(fake, flags, operands)).code).toBe(EXIT.usage);
+        expect(fake.err).toEqual([
+          "notcho publish: --feed only re-signs the feed: it takes no builds, --listing or --wait",
+          "Run notcho publish --help for its usage.",
+        ]);
+        expect(fake.requests).toEqual([]);
+      }
     });
   });
 

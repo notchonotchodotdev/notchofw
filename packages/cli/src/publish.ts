@@ -11,11 +11,16 @@ import { MANIFEST, parseObject } from "./project.ts";
 
 const LISTING = "--listing";
 const WAIT = "--wait";
+const FEED = "--feed";
 const OSES = ["macos", "windows", "linux"];
 /** How often `--wait` asks whether review is over. */
 const POLL_MS = 30_000;
 const MB = 1024 * 1024;
 const PENDING = "pending";
+/** What a version is in while review isn't over: `--wait` keeps asking. */
+const IN_REVIEW = new Set([PENDING, "in_review", "approved"]);
+/** `--wait`'s exit code when Ctrl-C stops it before review is over. */
+const STILL_IN_REVIEW = 3;
 /** What to do about a refusal, after the marketplace's own message. */
 const HINTS: Readonly<Record<string, string>> = {
   unauthorized: ": run notcho login",
@@ -92,6 +97,8 @@ export function publishCommand(ports: Ports): Command {
       [LISTING]: "first create the listing, or replace its metadata, from notcho.json and package.json's marketplace section",
       [WAIT]:
         "wait until review is over and show the version's final state; once it is published, re-sign your update feed for the countersigned package and upload it",
+      [FEED]:
+        "upload nothing: re-sign the update feed for this version's countersigned package and upload it (a feed expires after 30 days)",
     },
     operands: { usage: "[<os>=<file>...]", summary: "app builds of this version to upload too, os being macos, windows or linux" },
     async run({ project, flags, operands }) {
@@ -99,16 +106,26 @@ export function publishCommand(ports: Ports): Command {
         ports.err(`notcho publish: ${reason}`);
         return EXIT.failure;
       };
+      const feedDone = (failed: string | undefined) => {
+        if (failed !== undefined) return fail(failed);
+        ports.out(`uploaded the update feed of ${label}, re-signed for the countersigned package`);
+        return EXIT.ok;
+      };
+      const usage = (reason: string) => {
+        ports.err(`notcho publish: ${reason}`);
+        ports.err("Run notcho publish --help for its usage.");
+        return EXIT.usage;
+      };
+      const feedOnly = flags.has(FEED);
+      if (feedOnly && (operands.length > 0 || flags.has(LISTING) || flags.has(WAIT))) {
+        return usage("--feed only re-signs the feed: it takes no builds, --listing or --wait");
+      }
       const builds: { os: string; path: string }[] = [];
       for (const operand of operands) {
         // Without `=`, `os` loses its last letter and isn't one.
         const at = operand.indexOf("=");
         const [os, file] = [operand.slice(0, at), operand.slice(at + 1)];
-        if (!OSES.includes(os) || file === "") {
-          ports.err(`notcho publish: expected <os>=<file> with os macos, windows or linux, not "${operand}"`);
-          ports.err("Run notcho publish --help for its usage.");
-          return EXIT.usage;
-        }
+        if (!OSES.includes(os) || file === "") return usage(`expected <os>=<file> with os macos, windows or linux, not "${operand}"`);
         builds.push({ os, path: isAbsolute(file) ? file : join(ports.cwd, file) });
       }
       const native = nativeNotcho(ports);
@@ -116,6 +133,20 @@ export function publishCommand(ports: Ports): Command {
       const manifest = parseObject(ports.readText(join(project, MANIFEST))) ?? {};
       const { id, version } = manifest;
       if (typeof id !== "string" || typeof version !== "string") return fail(`${MANIFEST} needs an id and a version: run notcho validate`);
+      const path = `/v1/listings/${id}`;
+      const label = `${id} ${version}`;
+      const signIn = async () =>
+        (await storedToken(ports, native.path)) ?? { error: "not signed in to the marketplace: run notcho login first" };
+      if (feedOnly) {
+        const stored = await signIn();
+        if ("error" in stored) return fail(stored.error);
+        const found = stateOf(await call(ports, "GET", `${path}/versions/${version}`, undefined, stored.token));
+        if ("error" in found) return fail(found.error);
+        if (found.state !== "published") {
+          return fail(`${label} is ${found.state}, not published: there is no countersigned package to list`);
+        }
+        return feedDone(await resignFeed(ports, { native: native.path, project, path, label, token: stored.token }, found.json));
+      }
       const packagePath = join(project, `${id}-${version}.notchoplugin`);
       const packageBytes = ports.readBytes(packagePath);
       if (packageBytes === undefined) return fail(`${packagePath} doesn't exist: run notcho pack --sign first`);
@@ -124,11 +155,9 @@ export function publishCommand(ports: Ports): Command {
       const listing = flags.has(LISTING) ? listingInput(project, ports, manifest) : undefined;
       if (listing !== undefined && "error" in listing) return fail(listing.error as string);
 
-      const stored = await storedToken(ports, native.path);
-      if (stored === undefined) return fail("not signed in to the marketplace: run notcho login first");
+      const stored = await signIn();
       if ("error" in stored) return fail(stored.error);
       const { token } = stored;
-      const path = `/v1/listings/${id}`;
 
       if (listing !== undefined) {
         const saved = await call(ports, "PUT", path, { json: listing }, token);
@@ -151,21 +180,20 @@ export function publishCommand(ports: Ports): Command {
       if (!flags.has(WAIT)) return EXIT.ok;
 
       let { state, json } = uploaded;
-      if (state === PENDING) ports.out("Waiting for review (Ctrl-C to stop)…");
+      if (IN_REVIEW.has(state)) ports.out("Waiting for review (Ctrl-C to stop)…");
       const wait = waits(ports);
-      while (state === PENDING) {
-        if (!(await wait(POLL_MS))) return fail(`stopped waiting; ${id} ${version} is still in review`);
+      while (IN_REVIEW.has(state)) {
+        if (!(await wait(POLL_MS))) {
+          ports.err(`notcho publish: stopped waiting; ${label} is still in review`);
+          return STILL_IN_REVIEW;
+        }
         const polled = stateOf(await call(ports, "GET", `${path}/versions/${version}`, undefined, token));
         if ("error" in polled) return fail(polled.error);
+        if (polled.state !== state) ports.out(`${label}: ${polled.state}`);
         ({ state, json } = polled);
-        if (state !== PENDING) ports.out(`${id} ${version}: ${state}`);
       }
       if (state !== "published") return EXIT.failure;
-      const label = `${id} ${version}`;
-      const failed = await resignFeed(ports, { native: native.path, project, path, label, token }, json);
-      if (failed !== undefined) return fail(failed);
-      ports.out(`uploaded the update feed of ${label}, re-signed for the countersigned package`);
-      return EXIT.ok;
+      return feedDone(await resignFeed(ports, { native: native.path, project, path, label, token }, json));
     },
   };
 }

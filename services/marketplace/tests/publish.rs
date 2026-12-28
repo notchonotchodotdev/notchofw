@@ -688,11 +688,13 @@ async fn a_reviewer_blocks_versions_and_the_list_and_catalog_follow() {
     );
 
     let at = world.clock.now();
-    let block = world
+    let made = world
         .listings
         .block(&rex, ID, &blocking(" 1.1.0 ", " malware "))
         .await
         .unwrap();
+    assert_eq!((made.id, made.at, made.events.len()), (1, at, 0));
+    let block = made.block;
     assert_eq!(
         (
             block.plugin.as_str(),
@@ -767,7 +769,7 @@ async fn a_block_needs_a_range_and_a_reason() {
         .block(&rex, ID, &blocking("^1.0.0", &longest))
         .await
         .unwrap();
-    assert_eq!(block.reason, longest);
+    assert_eq!(block.block.reason, longest);
 }
 
 #[tokio::test]
@@ -914,20 +916,11 @@ async fn published_files_download_and_nothing_else_does() {
     let found = world.store.version(ID, "1.0.0").await.unwrap().unwrap();
     let bytes = world.listings.download(&found.blob).await.unwrap();
     assert_eq!(hash(&bytes), found.sha256);
-    world
-        .blobs
-        .put("a/x/1.0.0+b.1/macos/F_o-o.zip", b"app")
-        .await
-        .unwrap();
-    assert_eq!(
-        world
-            .listings
-            .download("a/x/1.0.0+b.1/macos/F_o-o.zip")
-            .await
-            .unwrap(),
-        b"app"
-    );
-    world.blobs.put("p/x", b"x").await.unwrap();
+    // A published version's paths: its listing, its version, then anything.
+    let build = format!("a/{ID}/1.0.0/macos/F_o-o+b.1.zip");
+    world.blobs.put(&build, b"app").await.unwrap();
+    assert_eq!(world.listings.download(&build).await.unwrap(), b"app");
+    let other = format!("p/{ID}/1.0.0/x");
     for path in [
         "quarantine/abc",
         "p",
@@ -939,6 +932,16 @@ async fn published_files_download_and_nothing_else_does() {
         "p/x%2e",
         "p/x\\y",
         "x/p/x",
+        // A published version's path that steps out of it, or has an empty segment.
+        &format!("p/{ID}/1.0.0/../../../quarantine/abc"),
+        &format!("p/{ID}/1.0.0/./x"),
+        &format!("p/{ID}/1.0.0//x"),
+        &format!("a/{ID}/1.0.0/macos/%2e%2e"),
+        // No version, or one that isn't published.
+        "p/x",
+        &format!("p/{ID}"),
+        &format!("p/{ID}/2.0.0/x"),
+        "p/com.example.none/1.0.0/x",
     ] {
         // Even a file the blob store holds there.
         world.blobs.put(path, b"x").await.unwrap();
@@ -948,14 +951,16 @@ async fn published_files_download_and_nothing_else_does() {
             "{path}"
         );
     }
-    assert_eq!(world.listings.download("p/x").await.unwrap(), b"x");
     assert_eq!(
-        world.listings.download("p/none").await,
-        Err(Error::Account(accounts::Error::NotFound))
+        world.listings.download(&other).await,
+        Err(Error::Account(accounts::Error::NotFound)),
+        "not stored"
     );
+    world.blobs.put(&other, b"x").await.unwrap();
+    assert_eq!(world.listings.download(&other).await.unwrap(), b"x");
     world.blobs.down.store(true, Ordering::SeqCst);
     assert!(matches!(
-        world.listings.download("p/x").await,
+        world.listings.download(&other).await,
         Err(Error::Account(accounts::Error::Upstream(_)))
     ));
 }
@@ -979,11 +984,20 @@ async fn a_delisted_listings_feed_and_files_are_gone() {
         .blob;
     let build = format!("a/{ID}/1.0.0/macos/Focus.zip");
     world.blobs.put(&build, b"app").await.unwrap();
+    let other = "com.example.other";
     world
-        .blobs
-        .put("p/com.example.other/x", b"x")
+        .listings
+        .put_listing(&ada, other, &input(Kind::Plugin))
         .await
         .unwrap();
+    published(&world, &ada, &rex, other, &["1.0.0"]).await;
+    let other_package = world
+        .store
+        .version(other, "1.0.0")
+        .await
+        .unwrap()
+        .unwrap()
+        .blob;
     assert!(world.listings.download(&package).await.is_ok());
     let delist = TakedownInput {
         action: Action::Delist,
@@ -996,18 +1010,17 @@ async fn a_delisted_listings_feed_and_files_are_gone() {
     assert_eq!(world.listings.feed(ID).await, Err(gone.clone()));
     assert_eq!(world.listings.download(&package).await, Err(gone.clone()));
     assert_eq!(world.listings.download(&build).await, Err(gone));
-    // Other listings' files still download, and the catalog leaves it out.
+    // Its developer can't put a feed back.
     assert_eq!(
-        world
-            .listings
-            .download("p/com.example.other/x")
-            .await
-            .unwrap(),
-        b"x"
+        world.listings.put_feed(&ada, ID, text.as_bytes()).await,
+        Err(Error::Delisted)
     );
+    // Other listings' files still download, and the catalog leaves it out.
+    assert!(world.listings.download(&other_package).await.is_ok());
     let catalog = world.listings.catalog().await.unwrap();
     let catalog = catalog.verify(&marketplaces(&world), now(&world)).unwrap();
-    assert!(catalog.listings.is_empty());
+    let ids: Vec<_> = catalog.listings.iter().map(|l| l.id.as_str()).collect();
+    assert_eq!(ids, [other]);
 }
 
 #[tokio::test]

@@ -13,7 +13,7 @@ use data_encoding::HEXLOWER;
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::{self, Principal};
-use crate::listings::{self, ListingView, Listings, VersionView};
+use crate::listings::{self, BlockView, ListingView, Listings, VersionView};
 use crate::ports::{Clock, Random};
 use crate::store::{StoreError, StoreResult};
 
@@ -219,21 +219,12 @@ pub struct ReportView {
     pub created_at: i64,
 }
 
-/// A version block, as the listing's developer sees it: without the reviewer.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-pub struct BlockView {
-    /// An npm range.
-    pub versions: String,
-    pub reason: String,
-    pub at: i64,
-}
-
 /// What moderators took down of a listing, for its developer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Takedowns {
     /// Oldest first.
     pub takedowns: Vec<Moderation>,
-    /// Oldest first.
+    /// Oldest first, each with its history (confirmed, appealed, upheld, lifted).
     pub blocks: Vec<BlockView>,
 }
 
@@ -483,16 +474,7 @@ impl Community {
             return Err(accounts::Error::Forbidden.into());
         }
         let takedowns = self.ports.store.takedowns(Some(id)).await?;
-        let blocks = self.ports.store.blocks().await?;
-        let blocks = blocks
-            .into_iter()
-            .filter(|b| b.block.plugin == id)
-            .map(|b| BlockView {
-                versions: b.block.versions,
-                reason: b.block.reason,
-                at: b.at,
-            })
-            .collect();
+        let blocks = self.listings.blocks_of(Some(id)).await?;
         Ok(Takedowns { takedowns, blocks })
     }
 

@@ -3,8 +3,8 @@
 
 use notcho_core::catalog::Block;
 use notcho_marketplace::listings::{
-    AppBuild, Kind, Listing, ListingQuery, ListingStore, ListingVersion, Move, Published, State,
-    VersionBlock,
+    AppBuild, BlockAction, BlockEvent, Kind, Listing, ListingQuery, ListingStore, ListingVersion,
+    Move, Published, State, VersionBlock,
 };
 use notcho_marketplace::store::{Account, StoreError};
 
@@ -114,6 +114,7 @@ pub async fn contract(store: &dyn ListingStore) {
     review(store).await;
     publishing(store).await;
     claims(store).await;
+    generations(store).await;
 }
 
 /// Only one worker checks a pending file at a time: a claim lasts until it ends.
@@ -163,6 +164,66 @@ async fn claims(store: &dyn ListingStore) {
     };
     assert!(store.transition(&reviewed, None).await.unwrap());
     assert!(!claim("1.0.0", Some("windows"), 1000).await);
+}
+
+/// The generation moves with each change the catalog and the revocation list are built from, and
+/// not with a check's claim or a feed.
+async fn generations(store: &dyn ListingStore) {
+    let id = "com.example.generation";
+    let mut last = store.generation().await.unwrap();
+    assert_eq!(store.generation().await.unwrap(), last, "reading keeps it");
+    let mut moved = async |moves: bool, what: &str| {
+        let now = store.generation().await.unwrap();
+        assert_eq!(now != last, moves, "{what}");
+        last = now;
+    };
+    let mut row = listing(id, "l1", Kind::Plugin, "Generation");
+    store.insert_listing(&row).await.unwrap();
+    moved(true, "a listing").await;
+    row.name = "Generation 2".to_owned();
+    store.update_listing(&row).await.unwrap();
+    moved(true, "a listing's change").await;
+    store
+        .insert_version(&version(id, "1.0.0", State::Pending, 1))
+        .await
+        .unwrap();
+    moved(true, "a version").await;
+    assert!(store.claim_check(id, "1.0.0", None, 1, 2).await.unwrap());
+    store.set_feed(id, "{}", 1).await.unwrap();
+    moved(false, "a claim or a feed").await;
+    let step = |from, to| self::moved(id, "1.0.0", None, (from, to), "r1", None);
+    assert!(
+        store
+            .transition(&step(State::Pending, State::Approved), None)
+            .await
+            .unwrap()
+    );
+    moved(true, "a review").await;
+    let published = step(State::Approved, State::Published);
+    assert!(store.publish(&published, &file("g")).await.unwrap());
+    moved(true, "publishing").await;
+    let block = VersionBlock {
+        id: 0,
+        block: Block {
+            plugin: id.to_owned(),
+            versions: "1.0.0".to_owned(),
+            reason: "malware".to_owned(),
+            signature: "sig".to_owned(),
+        },
+        actor: "r1".to_owned(),
+        at: 1,
+    };
+    let block = store.insert_block(&block).await.unwrap();
+    moved(true, "a block").await;
+    let lift = BlockEvent {
+        block,
+        action: BlockAction::Lift,
+        actor: "r2".to_owned(),
+        reason: "a mistake".to_owned(),
+        at: 2,
+    };
+    assert!(store.block_event(&lift).await.unwrap());
+    moved(true, "a lift").await;
 }
 
 async fn listings(store: &dyn ListingStore) {
@@ -576,6 +637,7 @@ async fn publishing(store: &dyn ListingStore) {
     // Blocks, oldest first.
     assert!(store.blocks().await.unwrap().is_empty());
     let block = |versions: &str, at: i64| VersionBlock {
+        id: 0,
         block: Block {
             plugin: id.to_owned(),
             versions: versions.to_owned(),
@@ -585,10 +647,40 @@ async fn publishing(store: &dyn ListingStore) {
         actor: "r1".to_owned(),
         at,
     };
-    let (first, second) = (block("1.0.0", 5), block("*", 3));
-    store.insert_block(&first).await.unwrap();
-    store.insert_block(&second).await.unwrap();
-    assert_eq!(store.blocks().await.unwrap(), [first, second]);
+    let (mut first, mut second) = (block("1.0.0", 5), block("*", 3));
+    first.id = store.insert_block(&first).await.unwrap();
+    second.id = store.insert_block(&second).await.unwrap();
+    assert!(first.id > 0 && second.id > first.id, "ids, in order");
+    assert_eq!(
+        store.blocks().await.unwrap(),
+        [first.clone(), second.clone()]
+    );
+
+    // A block's history, oldest first: each action once per block.
+    assert!(store.block_events().await.unwrap().is_empty());
+    let event = |block: i64, action: BlockAction, at: i64| BlockEvent {
+        block,
+        action,
+        actor: "r2".to_owned(),
+        reason: "checked".to_owned(),
+        at,
+    };
+    let confirmed = event(first.id, BlockAction::Confirm, 6);
+    assert!(store.block_event(&confirmed).await.unwrap());
+    assert!(
+        !store
+            .block_event(&event(first.id, BlockAction::Confirm, 7))
+            .await
+            .unwrap()
+    );
+    let appealed = event(first.id, BlockAction::Appeal, 8);
+    let other = event(second.id, BlockAction::Confirm, 4);
+    assert!(store.block_event(&appealed).await.unwrap());
+    assert!(store.block_event(&other).await.unwrap());
+    assert_eq!(
+        store.block_events().await.unwrap(),
+        [confirmed, appealed, other]
+    );
 
     // One feed per listing, replaced.
     assert_eq!(store.feed(id).await.unwrap(), None);

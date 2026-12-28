@@ -157,9 +157,10 @@ impl CatalogFile {
 }
 
 /// A catalog of `listings` that `expires` (seconds since 1970, UTC), signed by the marketplace's
-/// `key`.
+/// `key`. Each listing is a [`Listing`] or any type that serialises as one with more fields (what
+/// a store shows of it): the extra fields are signed but not read.
 #[must_use]
-pub fn sign_catalog(listings: &[Listing], expires: u64, key: &DeveloperKey) -> CatalogFile {
+pub fn sign_catalog<L: Serialize>(listings: &[L], expires: u64, key: &DeveloperKey) -> CatalogFile {
     let catalog = json!({ "expires": expires, "listings": listings });
     CatalogFile {
         v: VERSION,

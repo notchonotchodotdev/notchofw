@@ -51,10 +51,58 @@ pub struct Published {
 /// A marketplace-signed block of some versions of a listing (ADR 0032 §9's third level), as kept.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VersionBlock {
+    /// The store's, from 1; ignored on insert.
+    pub id: i64,
     /// `plugin` is the listing's id.
     pub block: Block,
     /// The reviewer who blocked them.
     pub actor: String,
+    pub at: i64,
+}
+
+/// What happened to a block after it was made (ADR 0032 §9's process), each at most once.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum BlockAction {
+    /// A second reviewer confirmed it.
+    Confirm,
+    /// The developer appealed it.
+    Appeal,
+    /// A reviewer other than the one who blocked kept it, answering the appeal.
+    Uphold,
+    /// A reviewer lifted it: it leaves the revocation list and the catalog.
+    Lift,
+}
+
+impl BlockAction {
+    #[must_use]
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Confirm => "confirm",
+            Self::Appeal => "appeal",
+            Self::Uphold => "uphold",
+            Self::Lift => "lift",
+        }
+    }
+
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        [Self::Confirm, Self::Appeal, Self::Uphold, Self::Lift]
+            .into_iter()
+            .find(|a| a.as_str() == text)
+    }
+}
+
+/// A row of a block's append-only history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct BlockEvent {
+    #[serde(skip)]
+    pub block: i64,
+    pub action: BlockAction,
+    /// The reviewer's or developer's account id; staff stay unnamed to the developer.
+    #[serde(skip)]
+    pub actor: String,
+    pub reason: String,
     pub at: i64,
 }
 
@@ -117,9 +165,19 @@ pub trait ListingStore: Store {
         change: &'a Move,
         file: &'a Published,
     ) -> BoxFuture<'a, StoreResult<bool>>;
-    fn insert_block<'a>(&'a self, block: &'a VersionBlock) -> BoxFuture<'a, StoreResult<()>>;
+    /// Keeps `block`; its id.
+    fn insert_block<'a>(&'a self, block: &'a VersionBlock) -> BoxFuture<'a, StoreResult<i64>>;
     /// Every block, oldest first.
     fn blocks(&self) -> BoxFuture<'_, StoreResult<Vec<VersionBlock>>>;
+    /// Appends `event` unless its block has that action already; whether it did, so of two
+    /// reviewers, one wins.
+    fn block_event<'a>(&'a self, event: &'a BlockEvent) -> BoxFuture<'a, StoreResult<bool>>;
+    /// Every block's history, oldest first.
+    fn block_events(&self) -> BoxFuture<'_, StoreResult<Vec<BlockEvent>>>;
+    /// A number that changes whenever what the catalog or the revocation list is built from
+    /// changes: a listing, a version's state or file, a block or its history, a takedown, a
+    /// license's revocation. Every instance reads the same one, so each can keep what it built.
+    fn generation(&self) -> BoxFuture<'_, StoreResult<i64>>;
     /// Replaces the developer-signed update feed of `listing`.
     fn set_feed<'a>(
         &'a self,

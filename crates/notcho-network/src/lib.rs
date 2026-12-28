@@ -19,8 +19,20 @@ use rustls_platform_verifier::BuilderVerifierExt;
 use tokio::runtime::Runtime;
 use tokio::task::AbortHandle;
 
-/// Sent with every request; plugins can't change it (spec §13.3).
-pub const USER_AGENT: &str = concat!("notcho/", env!("CARGO_PKG_VERSION"));
+/// `notcho/<version> (<os>)`, ADR 0032 §7's form, which the marketplace reads.
+macro_rules! user_agent {
+    ($os:literal) => {
+        concat!("notcho/", env!("CARGO_PKG_VERSION"), " (", $os, ")")
+    };
+}
+
+/// Sent with every request, the marketplace's included; plugins can't change it (spec §13.3).
+#[cfg(target_os = "macos")]
+pub const USER_AGENT: &str = user_agent!("macos");
+#[cfg(windows)]
+pub const USER_AGENT: &str = user_agent!("windows");
+#[cfg(not(any(target_os = "macos", windows)))]
+pub const USER_AGENT: &str = user_agent!("linux");
 
 /// How long a connection, TLS handshake included, may take (spec §13.3).
 pub const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);

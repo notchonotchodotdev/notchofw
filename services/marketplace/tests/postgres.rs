@@ -136,7 +136,8 @@ async fn the_postgres_store_passes_the_contract() {
         .unwrap();
     let listings_url = format!("postgres://postgres@127.0.0.1:{}/listings", server.port);
     support::listing_contract::contract(&PgStore::connect(&listings_url).await.unwrap()).await;
-    // The review log and the blocks are append-only, even to the database's owner.
+    // The review log, the blocks and their histories are append-only, even to the database's
+    // owner.
     let listings_db = sqlx::PgPool::connect(&listings_url).await.unwrap();
     for change in [
         "UPDATE review_log SET actor = 'someone'",
@@ -144,7 +145,11 @@ async fn the_postgres_store_passes_the_contract() {
         "TRUNCATE review_log",
         "UPDATE version_blocks SET actor = 'someone'",
         "DELETE FROM version_blocks",
-        "TRUNCATE version_blocks",
+        // A block's history refers to it, so the two are truncated together.
+        "TRUNCATE version_blocks, block_events",
+        "UPDATE block_events SET actor = 'someone'",
+        "DELETE FROM block_events",
+        "TRUNCATE block_events",
     ] {
         let error = sqlx::query(change).execute(&listings_db).await.unwrap_err();
         assert!(

@@ -21,7 +21,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::accounts::{self, Principal};
 use crate::community;
-use crate::listings::{self, Listings, State};
+use crate::listings::{self, Cache, Listings, State};
 use crate::ports::{Clock, PortError, Random, Signer};
 use crate::store::StoreError;
 
@@ -295,12 +295,18 @@ pub struct PaymentPorts {
 pub struct Payments {
     ports: PaymentPorts,
     listings: Arc<Listings>,
+    /// The revocation list, as last built.
+    revocations: Cache<RevocationList>,
 }
 
 impl Payments {
     #[must_use]
     pub fn new(ports: PaymentPorts, listings: Arc<Listings>) -> Self {
-        Self { ports, listings }
+        Self {
+            ports,
+            listings,
+            revocations: Cache::default(),
+        }
     }
 
     /// The listing rules, to sign requests in.
@@ -736,9 +742,21 @@ impl Payments {
 
     /// The revocation list (ADR 0032 §5, ADR 0033 §5): the version blocks and the revoked
     /// licenses, by when they were revoked, leaving out those whose tokens have expired anyway.
+    /// It is built again only once the store's generation moves or it is an hour old
+    /// (`listings::REBUILD_SECONDS`).
     pub async fn revocations(&self) -> Result<RevocationList> {
-        let mut list = self.listings.revocations().await?;
+        let generation = self.listings.generation().await?;
         let now = self.now();
+        if let Some(kept) = self.revocations.get(generation, now) {
+            return Ok(kept);
+        }
+        let built = self.build_revocations(now).await?;
+        self.revocations.put(generation, now, built.clone());
+        Ok(built)
+    }
+
+    async fn build_revocations(&self, now: i64) -> Result<RevocationList> {
+        let mut list = self.listings.revocations().await?;
         let revoked = self.ports.store.revoked().await?;
         list.licenses = (revoked.into_iter())
             .filter(|l| expires(l).is_none_or(|end| now < end))

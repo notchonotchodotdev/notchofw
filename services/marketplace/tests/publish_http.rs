@@ -96,6 +96,13 @@ async fn the_catalog_and_revocations_are_public_and_cached_briefly() {
         .signer
         .down
         .store(true, std::sync::atomic::Ordering::SeqCst);
+    // The catalog built is kept; an hour on it is signed again, which needs the signer.
+    let (status, again, _) = raw(&api, "/v1/catalog").await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(again.contains_key(header::CACHE_CONTROL));
+    api.world
+        .clock
+        .advance(notcho_marketplace::listings::REBUILD_SECONDS);
     let (status, body) = api.get("/v1/catalog").await;
     assert_eq!((status, code(&body)), (StatusCode::BAD_GATEWAY, "upstream"));
 }
@@ -109,8 +116,14 @@ async fn a_reviewer_blocks_a_version_through_the_api() {
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(body["plugin"], ID);
     assert_eq!(body["versions"], "1.0.0");
+    assert_eq!(
+        (body["id"].as_i64(), &body["events"]),
+        (Some(1), &json!([]))
+    );
     let (_, list) = api.get("/v1/revocations").await;
-    assert_eq!(list["blocks"][0], body);
+    for field in ["plugin", "versions", "reason", "signature"] {
+        assert_eq!(list["blocks"][0][field], body[field], "{field}");
+    }
 
     let (status, body) = api.json(Method::POST, &path, &ada, &input).await;
     assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "forbidden"));
@@ -124,6 +137,117 @@ async fn a_reviewer_blocks_a_version_through_the_api() {
         .call(Method::POST, &path, None, Body::from(input.to_string()))
         .await;
     assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn a_block_is_confirmed_appealed_and_lifted_through_the_api() {
+    let (api, ada, rex) = published().await;
+    let blocks = format!("/v1/listings/{ID}/blocks");
+    let input = json!({ "versions": "1.0.0", "reason": "malware" });
+    let (_, made) = api.json(Method::POST, &blocks, &rex, &input).await;
+    api.world.reviewer("sam@example.com").await;
+    let sam = api.world.session("sam@example.com").await;
+    let (status, open) = api
+        .call(
+            Method::GET,
+            "/v1/moderation/blocks",
+            Some(&sam),
+            Body::empty(),
+        )
+        .await;
+    assert_eq!(
+        (status, &open["blocks"][0]["id"]),
+        (StatusCode::OK, &made["id"])
+    );
+    let (status, body) = api
+        .call(
+            Method::GET,
+            "/v1/moderation/blocks",
+            Some(&ada),
+            Body::empty(),
+        )
+        .await;
+    assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "forbidden"));
+
+    let why = json!({ "reason": "checked" });
+    let act = |action: &str| format!("{blocks}/1/{action}");
+    let (status, body) = api.json(Method::POST, &act("confirm"), &sam, &why).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["events"][0]["action"], "confirm");
+    let (status, body) = api.json(Method::POST, &act("confirm"), &sam, &why).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::CONFLICT, "already_decided")
+    );
+    let (status, _) = api.json(Method::POST, &act("appeal"), &ada, &why).await;
+    assert_eq!(status, StatusCode::OK);
+    let (status, body) = api.json(Method::POST, &act("lift"), &sam, &why).await;
+    assert_eq!(
+        (status, body["events"][2]["action"].as_str()),
+        (StatusCode::OK, Some("lift"))
+    );
+    let (_, list) = api.get("/v1/revocations").await;
+    assert_eq!(list["blocks"], json!([]));
+    // The developer reads the block and its history among the takedowns.
+    let (_, seen) = api
+        .call(
+            Method::GET,
+            &format!("/v1/listings/{ID}/takedowns"),
+            Some(&ada),
+            Body::empty(),
+        )
+        .await;
+    assert_eq!(seen["blocks"][0]["events"][1]["action"], "appeal");
+
+    // An unknown block or action is 404; a missing reason, 400.
+    for path in [
+        format!("{blocks}/2/lift"),
+        format!("{blocks}/x/lift"),
+        act("delete"),
+    ] {
+        let (status, body) = api.json(Method::POST, &path, &sam, &why).await;
+        assert_eq!(
+            (status, code(&body)),
+            (StatusCode::NOT_FOUND, "not_found"),
+            "{path}"
+        );
+    }
+    let (status, _) = api.json(Method::POST, &act("lift"), &sam, &json!({})).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn a_version_is_pulled_through_the_api() {
+    let (api, ada, rex) = published().await;
+    let path = format!("/v1/listings/{ID}/versions/1.0.0/pull");
+    let why = json!({ "reason": "broken" });
+    let (status, body) = api.json(Method::POST, &path, &ada, &why).await;
+    assert_eq!(
+        (status, body["state"].as_str()),
+        (StatusCode::OK, Some("pulled"))
+    );
+    let (status, body) = api.json(Method::POST, &path, &rex, &why).await;
+    assert_eq!(
+        (status, code(&body)),
+        (StatusCode::CONFLICT, "not_published")
+    );
+    let (_, catalog) = api.get("/v1/catalog").await;
+    assert_eq!(catalog["catalog"]["listings"], json!([]));
+}
+
+#[tokio::test]
+async fn a_delisted_listing_takes_no_feed() {
+    let (api, ada, rex) = published().await;
+    let delist = json!({ "action": "delist", "listing": ID, "reason": "malware" });
+    let (status, _) = api
+        .json(Method::POST, "/v1/moderation/takedowns", &rex, &delist)
+        .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let path = format!("/v1/listings/{ID}/feed");
+    let (status, body) = api
+        .call(Method::PUT, &path, Some(&ada), Body::from(feed(&api, 1)))
+        .await;
+    assert_eq!((status, code(&body)), (StatusCode::FORBIDDEN, "delisted"));
 }
 
 fn feed(api: &Api, signer: u8) -> String {

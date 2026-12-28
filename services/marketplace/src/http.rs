@@ -24,7 +24,8 @@ use serde_json::{Value, json};
 use crate::accounts::{Error, Marketplace, OAuthError, Principal, ProfileChange};
 use crate::community::{self, Community, RatingInput, ReportDecision, ReportInput, TakedownInput};
 use crate::listings::{
-    self, BlockInput, Decision, ListingInput, Listings, MAX_BUILD, MAX_PACKAGE, Search,
+    self, BlockAction, BlockInput, Decision, ListingInput, Listings, MAX_BUILD, MAX_PACKAGE,
+    PullInput, Search,
 };
 
 pub mod payments;
@@ -545,6 +546,12 @@ pub fn api(community: Arc<Community>) -> Router {
         .route("/v1/catalog", get(catalog))
         .route("/v1/listings/{id}/blocks", post(block))
         .route(
+            "/v1/listings/{id}/blocks/{block}/{action}",
+            post(act_on_block),
+        )
+        .route("/v1/moderation/blocks", get(open_blocks))
+        .route("/v1/listings/{id}/versions/{version}/pull", post(pull))
+        .route(
             "/v1/listings/{id}/feed",
             get(feed)
                 .put(put_feed)
@@ -567,12 +574,14 @@ impl IntoResponse for listings::Error {
             | Self::WrongPlugin(_)
             | Self::Unsigned
             | Self::InvalidFeed(_) => StatusCode::BAD_REQUEST,
-            Self::IdReserved(_) | Self::KeyNotLinked => StatusCode::FORBIDDEN,
+            Self::IdReserved(_) | Self::KeyNotLinked | Self::Delisted => StatusCode::FORBIDDEN,
             Self::IdTaken
             | Self::VersionNotNewer
             | Self::BuildExists
             | Self::NotInReview
-            | Self::VersionNotApproved => StatusCode::CONFLICT,
+            | Self::VersionNotApproved
+            | Self::AlreadyDecided
+            | Self::NotPublished => StatusCode::CONFLICT,
             Self::TooLarge(_) => StatusCode::PAYLOAD_TOO_LARGE,
         };
         failure(status, self.code(), &self.message())
@@ -726,6 +735,43 @@ async fn block(
 ) -> Result<Response, listings::Error> {
     let made = shop.block(&principal, &id, &input).await?;
     Ok((StatusCode::CREATED, Json(made)).into_response())
+}
+
+#[derive(Deserialize)]
+struct Why {
+    reason: String,
+}
+
+async fn act_on_block(
+    State(shop): Shop,
+    Auth(principal): Auth,
+    Path((id, block, action)): Path<(String, String, String)>,
+    Body(why): Body<Why>,
+) -> Result<Response, listings::Error> {
+    let (Ok(block), Some(action)) = (block.parse(), BlockAction::parse(&action)) else {
+        return Err(Error::NotFound.into());
+    };
+    let view = shop
+        .act_on_block(&principal, &id, block, action, &why.reason)
+        .await?;
+    Ok(Json(view).into_response())
+}
+
+async fn open_blocks(
+    State(shop): Shop,
+    Auth(principal): Auth,
+) -> Result<Response, listings::Error> {
+    let blocks = shop.open_blocks(&principal).await?;
+    Ok(Json(json!({ "blocks": blocks })).into_response())
+}
+
+async fn pull(
+    State(shop): Shop,
+    Auth(principal): Auth,
+    Path((id, version)): Path<(String, String)>,
+    Body(input): Body<PullInput>,
+) -> Result<Response, listings::Error> {
+    Ok(Json(shop.pull(&principal, &id, &version, &input).await?).into_response())
 }
 
 async fn put_feed(

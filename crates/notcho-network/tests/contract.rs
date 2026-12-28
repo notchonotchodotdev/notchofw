@@ -156,8 +156,17 @@ fn a_cookie_a_response_sets_is_never_sent_back() {
 }
 
 #[test]
-fn the_user_agent_is_notcho_and_its_version() {
-    assert_eq!(USER_AGENT, concat!("notcho/", env!("CARGO_PKG_VERSION")));
+fn the_user_agent_is_notcho_its_version_and_the_os() {
+    // ADR 0032 §7: what the marketplace reads for compatibility and limits; no user or device id.
+    let os = if cfg!(target_os = "macos") {
+        "macos"
+    } else if cfg!(windows) {
+        "windows"
+    } else {
+        "linux"
+    };
+    let expected = format!("notcho/{} ({os})", env!("CARGO_PKG_VERSION"));
+    assert_eq!(USER_AGENT, expected);
 }
 
 #[test]

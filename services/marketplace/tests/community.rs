@@ -7,10 +7,10 @@ use std::sync::Arc;
 
 use notcho_marketplace::accounts::Principal;
 use notcho_marketplace::community::{
-    Action, BlockView, Category, Error, MIN_ACCOUNT_AGE, RETENTION, RatingInput, ReportDecision,
-    ReportInput, ReportState, TakedownInput,
+    Action, Category, Error, MIN_ACCOUNT_AGE, RETENTION, RatingInput, ReportDecision, ReportInput,
+    ReportState, TakedownInput,
 };
-use notcho_marketplace::listings::{BlockInput, Kind, ListingInput, Search, State};
+use notcho_marketplace::listings::{BlockInput, BlockView, Kind, ListingInput, Search, State};
 use notcho_marketplace::ports::Clock;
 use notcho_marketplace::store::{Account, Token};
 use support::listing_contract::version as record;
@@ -661,25 +661,23 @@ async fn the_developer_sees_their_listings_blocks_and_why() {
             .blocks
             .is_empty()
     );
-    let at = t.world.clock.now();
+    let mut made = Vec::new();
     for (id, reason) in [(ID, "steals keys"), (OTHER, "spam")] {
         let block = BlockInput {
             versions: "1.0.0".to_owned(),
             reason: reason.to_owned(),
         };
-        t.world.listings.block(&t.rex, id, &block).await.unwrap();
+        made.push(t.world.listings.block(&t.rex, id, &block).await.unwrap());
     }
-    // Only this listing's, without the reviewer; blocks aren't takedowns.
+    // Only this listing's, with its history and without the reviewer; blocks aren't takedowns.
     let seen = community.takedowns(&t.ada, ID).await.unwrap();
     assert!(seen.takedowns.is_empty());
-    assert_eq!(
-        seen.blocks,
-        [BlockView {
-            versions: "1.0.0".to_owned(),
-            reason: "steals keys".to_owned(),
-            at,
-        }]
-    );
+    assert_eq!(seen.blocks, [made[0].clone()]);
+    let BlockView { block, events, .. } = &seen.blocks[0];
+    assert_eq!((block.reason.as_str(), events.len()), ("steals keys", 0));
+    let json = serde_json::to_value(&seen.blocks[0]).unwrap();
+    assert_eq!(json["versions"], "1.0.0");
+    assert!(json.get("actor").is_none());
     assert_eq!(code(community.takedowns(&t.bob, ID).await), "forbidden");
 }
 

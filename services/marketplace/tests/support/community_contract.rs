@@ -170,13 +170,15 @@ async fn reports(store: &dyn CommunityStore) {
 }
 
 async fn moderation(store: &dyn CommunityStore) {
-    // A listing is delisted once.
+    // A listing is delisted once; delisting moves the generation (the catalog leaves it out).
+    let before = store.generation().await.unwrap();
     assert!(
         store
             .moderate(&action(Action::Delist, "x.two", 100))
             .await
             .unwrap()
     );
+    assert_ne!(store.generation().await.unwrap(), before);
     assert!(
         !store
             .moderate(&action(Action::Delist, "x.two", 101))

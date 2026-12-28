@@ -3,14 +3,16 @@
 //! developers' update feeds and the published files. All of it is public; a block is a
 //! reviewer's.
 
+use std::sync::Mutex;
 use std::time::{Duration, UNIX_EPOCH};
 
-use notcho_core::catalog::{self, Block, CatalogFile, RevocationList};
+use notcho_core::catalog::{self, CatalogFile, RevocationList};
 use notcho_core::feed::{FeedError, FeedFile, Release};
 use notcho_core::signature::PublicKey;
 use notcho_core::trust::Pin;
 use notcho_protocol::manifest::{Manifest, Version, is_semver_range};
 
+use super::blocks::BlockView;
 use super::store::VersionBlock;
 use super::*;
 use crate::community;
@@ -18,8 +20,45 @@ use crate::ports::CatalogListing;
 
 /// How long a signed catalog is trusted (ADR 0031's amendment: a week, re-signed daily).
 pub const CATALOG_DAYS: u64 = 7;
+/// How long a built catalog or revocation list is served while nothing it is built from changes:
+/// ratings and verified domains, which don't change the store's generation, show within the
+/// hour, and the catalog is re-signed long before it expires.
+pub const REBUILD_SECONDS: i64 = 3600;
 const DAY: u64 = 86_400;
 const MAX_REASON_CHARS: usize = 1000;
+
+/// What an instance built from the store, kept with the store's generation then and when it was
+/// built (ADR 0032 §5): every instance reads the same generation, so a change made through any of
+/// them is seen by all.
+pub(crate) struct Cache<T>(Mutex<Option<(i64, i64, T)>>);
+
+impl<T> Default for Cache<T> {
+    fn default() -> Self {
+        Self(Mutex::new(None))
+    }
+}
+
+impl<T: Clone> Cache<T> {
+    /// What was built at `generation`, unless it is [`REBUILD_SECONDS`] old by `now`.
+    pub(crate) fn get(&self, generation: i64, now: i64) -> Option<T> {
+        let kept = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let (at_generation, built, value) = kept.as_ref()?;
+        (*at_generation == generation && now - built < REBUILD_SECONDS).then(|| value.clone())
+    }
+
+    /// Keeps `value`, built after reading `generation`: a change made while it was built moves
+    /// the generation on, so the next request builds again.
+    pub(crate) fn put(&self, generation: i64, now: i64, value: T) {
+        let mut kept = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        *kept = Some((generation, now, value));
+    }
+}
 
 /// A reviewer's block of some versions of a listing.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -33,29 +72,40 @@ pub struct BlockInput {
 impl Listings {
     /// The catalog: each plugin listing's newest published version that no block takes, with what
     /// the in-app store shows of the listing ([`CatalogListing`]), signed by the marketplace key and
-    /// expiring [`CATALOG_DAYS`] days from now. Listings of standalone apps only, and delisted ones,
-    /// aren't in it: the in-app store installs plugins.
-    // shortcut: signed on each request, with one query per listing; the CDN caches it, but build it
-    // in the worker once there are many listings.
+    /// expiring [`CATALOG_DAYS`] days from when it was built. Listings of standalone apps only, and
+    /// delisted ones, aren't in it: the in-app store installs plugins. It is built and signed again
+    /// only once the store's generation moves or it is [`REBUILD_SECONDS`] old.
     pub async fn catalog(&self) -> Result<CatalogFile> {
+        let generation = self.generation().await?;
+        let now = self.ports.clock.now();
+        if let Some(kept) = self.catalog.get(generation, now) {
+            return Ok(kept);
+        }
+        let built = self.build_catalog().await?;
+        self.catalog.put(generation, now, built.clone());
+        Ok(built)
+    }
+
+    /// The store's generation ([`ListingStore::generation`]), which every instance's caches go by.
+    pub(crate) async fn generation(&self) -> Result<i64> {
+        Ok(self.ports.store.generation().await?)
+    }
+
+    async fn build_catalog(&self) -> Result<CatalogFile> {
         let query = ListingQuery {
             kinds: Kind::Plugin.matching(),
             category: None,
             offset: 0,
             limit: i64::MAX,
         };
-        let blocks = self.ports.store.blocks().await?;
+        let blocks = self.served_blocks().await?;
         let mut entries = Vec::new();
         for listing in self.ports.store.listings(&query).await? {
             let versions = self.ports.store.versions(&listing.id).await?;
             let newest = versions
                 .iter()
                 .filter(|v| v.state == State::Published)
-                .filter(|v| {
-                    !blocks
-                        .iter()
-                        .any(|b| b.block.covers(&v.listing_id, &v.version))
-                })
+                .filter(|v| !blocks.iter().any(|b| b.covers(&v.listing_id, &v.version)))
                 .filter_map(|v| self.entry(v))
                 .max_by(|(a, ..), (b, ..)| a.cmp(b));
             let Some((_, entry, permissions)) = newest else {
@@ -101,26 +151,27 @@ impl Listings {
         Some((manifest.version().clone(), entry, permissions))
     }
 
-    /// The revocation list: the version blocks, oldest first. Key and license revocations come
-    /// with the features that make them.
+    /// The revocation list: the version blocks not lifted, oldest first. Key revocations come with
+    /// the feature that makes them, license revocations from the payments
+    /// (`Payments::revocations`, which keeps the list it built).
     pub async fn revocations(&self) -> Result<RevocationList> {
-        let blocks = self.ports.store.blocks().await?;
         Ok(RevocationList {
             v: 1,
-            blocks: blocks.into_iter().map(|b| b.block).collect(),
+            blocks: self.served_blocks().await?,
             ..RevocationList::default()
         })
     }
 
     /// Blocks the `versions` of listing `id` for `reason` (ADR 0032 §9's third level): signed by
-    /// the marketplace key, kept with who blocked them, and served in the revocation list; the
-    /// catalog leaves them out. A reviewer's, not of their own listing.
+    /// the marketplace key, kept with who blocked them, and served in the revocation list at once;
+    /// the catalog leaves them out. A reviewer's, not of their own listing; a second reviewer
+    /// confirms it ([`Listings::act_on_block`]).
     pub async fn block(
         &self,
         principal: &Principal,
         id: &str,
         input: &BlockInput,
-    ) -> Result<Block> {
+    ) -> Result<BlockView> {
         self.reviewable(principal, id).await?;
         let versions = input.versions.trim();
         // An empty range would read as every version: "*" says so on purpose.
@@ -135,20 +186,24 @@ impl Listings {
             return Err(invalid("reason", "give a reason of up to 1000 characters"));
         }
         let block = self.ports.signer.block(id, versions, reason).await?;
-        let kept = VersionBlock {
+        let mut kept = VersionBlock {
+            id: 0,
             block,
             actor: principal.account.id.clone(),
             at: self.ports.clock.now(),
         };
-        self.ports.store.insert_block(&kept).await?;
-        Ok(kept.block)
+        kept.id = self.ports.store.insert_block(&kept).await?;
+        Ok(BlockView::of(kept, Vec::new()))
     }
 
     /// Takes listing `id`'s update feed (ADR 0031's feed), as `notcho feed` signed it: it must
     /// read, name this plugin, be signed by a key linked to the account (or one its rotations
-    /// reach) and not have expired. It is served as it was sent.
+    /// reach) and not have expired. It is served as it was sent. A delisted listing takes none.
     pub async fn put_feed(&self, principal: &Principal, id: &str, bytes: &[u8]) -> Result<()> {
         self.owned(principal, id).await?;
+        if community::delisted(self.ports.store.as_ref(), id).await? {
+            return Err(Error::Delisted);
+        }
         let refused = |e: FeedError| Error::InvalidFeed(e.to_string());
         let feed = FeedFile::parse(bytes).map_err(refused)?;
         let seconds = u64::try_from(self.ports.clock.now()).unwrap_or_default();
@@ -180,8 +235,8 @@ impl Listings {
         Ok(feed.ok_or(accounts::Error::NotFound)?)
     }
 
-    /// A published file, by its path (`p/<id>/…` or `a/<id>/…`, ADR 0032 §3); none once its
-    /// listing is delisted.
+    /// A published file, by its path (`p/<id>/<version>/…` or `a/<id>/<version>/…`, ADR 0032 §3);
+    /// none once its listing is delisted or its version isn't published (pulled).
     // shortcut: the service serves these from the blob store until R2's CDN serves the paths.
     pub async fn download(&self, path: &str) -> Result<Vec<u8>> {
         let segment = |s: &str| {
@@ -191,14 +246,18 @@ impl Listings {
                 && s.bytes()
                     .all(|b| b.is_ascii_alphanumeric() || b"._-+".contains(&b))
         };
-        let listing = match path.split_once('/') {
-            Some(("p" | "a", rest)) if rest.split('/').all(segment) => rest.split('/').next(),
+        let named = match path.split_once('/') {
+            Some(("p" | "a", rest)) if rest.split('/').all(segment) => rest.split_once('/'),
             _ => None,
         };
-        let Some(listing) = listing else {
+        let Some((listing, rest)) = named else {
             return Err(accounts::Error::NotFound.into());
         };
-        if community::delisted(self.ports.store.as_ref(), listing).await? {
+        let version = rest.split('/').next().unwrap_or_default();
+        let published = self.ports.store.version(listing, version).await?;
+        if published.is_none_or(|v| v.state != State::Published)
+            || community::delisted(self.ports.store.as_ref(), listing).await?
+        {
             return Err(accounts::Error::NotFound.into());
         }
         let found = self.ports.blobs.get(path).await?;

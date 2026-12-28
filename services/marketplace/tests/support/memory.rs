@@ -7,8 +7,8 @@ use notcho_marketplace::community::{
     Action, CommunityStore, Moderation, Rating, Report, ReportState,
 };
 use notcho_marketplace::listings::{
-    AppBuild, Listing, ListingQuery, ListingStore, ListingVersion, Move, Published, State,
-    VersionBlock,
+    AppBuild, BlockEvent, Listing, ListingQuery, ListingStore, ListingVersion, Move, Published,
+    State, VersionBlock,
 };
 use notcho_marketplace::ports::BoxFuture;
 use notcho_marketplace::store::{
@@ -29,6 +29,7 @@ struct Data {
     builds: Vec<AppBuild>,
     log: Vec<Move>,
     blocks: Vec<VersionBlock>,
+    block_events: Vec<BlockEvent>,
     feeds: Vec<(String, String)>,
     /// Each pending file's check claim, by listing, version and OS, until when.
     claims: HashMap<(String, String, Option<String>), i64>,
@@ -757,13 +758,56 @@ impl ListingStore for MemoryStore {
         ready(Ok(true))
     }
 
-    fn insert_block<'a>(&'a self, block: &'a VersionBlock) -> BoxFuture<'a, StoreResult<()>> {
-        self.data.lock().unwrap().blocks.push(block.clone());
-        ready(Ok(()))
+    fn insert_block<'a>(&'a self, block: &'a VersionBlock) -> BoxFuture<'a, StoreResult<i64>> {
+        let mut data = self.data.lock().unwrap();
+        let id = data.blocks.len() as i64 + 1;
+        data.blocks.push(VersionBlock {
+            id,
+            ..block.clone()
+        });
+        ready(Ok(id))
     }
 
     fn blocks(&self) -> BoxFuture<'_, StoreResult<Vec<VersionBlock>>> {
         ready(Ok(self.data.lock().unwrap().blocks.clone()))
+    }
+
+    fn block_event<'a>(&'a self, event: &'a BlockEvent) -> BoxFuture<'a, StoreResult<bool>> {
+        let mut data = self.data.lock().unwrap();
+        let taken =
+            (data.block_events.iter()).any(|e| e.block == event.block && e.action == event.action);
+        if !taken {
+            data.block_events.push(event.clone());
+        }
+        ready(Ok(!taken))
+    }
+
+    fn block_events(&self) -> BoxFuture<'_, StoreResult<Vec<BlockEvent>>> {
+        ready(Ok(self.data.lock().unwrap().block_events.clone()))
+    }
+
+    fn generation(&self) -> BoxFuture<'_, StoreResult<i64>> {
+        // Moves whenever what it covers changes, as the database's triggers move it.
+        use std::hash::{Hash, Hasher};
+        let licenses = self.license_state();
+        let data = self.data.lock().unwrap();
+        let versions: Vec<_> = (data.versions.iter())
+            .map(|v| (&v.listing_id, &v.version, v.state, &v.sha256, &v.blob))
+            .collect();
+        let seen = format!(
+            "{:?}",
+            (
+                &data.listings,
+                versions,
+                &data.blocks,
+                &data.block_events,
+                &data.moderation,
+                licenses,
+            )
+        );
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        seen.hash(&mut hasher);
+        ready(Ok(hasher.finish() as i64))
     }
 
     fn set_feed<'a>(
@@ -1010,10 +1054,19 @@ impl ListingStore for BrokenStore {
     fn publish<'a>(&'a self, _: &'a Move, _: &'a Published) -> BoxFuture<'a, StoreResult<bool>> {
         broken()
     }
-    fn insert_block<'a>(&'a self, _: &'a VersionBlock) -> BoxFuture<'a, StoreResult<()>> {
+    fn insert_block<'a>(&'a self, _: &'a VersionBlock) -> BoxFuture<'a, StoreResult<i64>> {
         broken()
     }
     fn blocks(&self) -> BoxFuture<'_, StoreResult<Vec<VersionBlock>>> {
+        broken()
+    }
+    fn block_event<'a>(&'a self, _: &'a BlockEvent) -> BoxFuture<'a, StoreResult<bool>> {
+        broken()
+    }
+    fn block_events(&self) -> BoxFuture<'_, StoreResult<Vec<BlockEvent>>> {
+        broken()
+    }
+    fn generation(&self) -> BoxFuture<'_, StoreResult<i64>> {
         broken()
     }
     fn set_feed<'a>(&'a self, _: &'a str, _: &'a str, _: i64) -> BoxFuture<'a, StoreResult<()>> {

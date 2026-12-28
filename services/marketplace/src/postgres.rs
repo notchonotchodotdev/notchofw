@@ -11,8 +11,8 @@ use sqlx::{Postgres, Row, SqlStr};
 use notcho_core::catalog::Block;
 
 use crate::listings::{
-    AppBuild, Kind, Listing, ListingQuery, ListingStore, ListingVersion, Move, Published, State,
-    VersionBlock,
+    AppBuild, BlockAction, BlockEvent, Kind, Listing, ListingQuery, ListingStore, ListingVersion,
+    Move, Published, State, VersionBlock,
 };
 use crate::ports::BoxFuture;
 use crate::store::{
@@ -80,6 +80,11 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
         14,
         "check claims",
         include_str!("../migrations/0014_check_claims.sql"),
+    ),
+    (
+        15,
+        "block process",
+        include_str!("../migrations/0015_block_process.sql"),
     ),
     (
         16,
@@ -760,6 +765,7 @@ fn app_build(row: &PgRow) -> Result<AppBuild, sqlx::Error> {
 
 fn version_block(row: &PgRow) -> Result<VersionBlock, sqlx::Error> {
     Ok(VersionBlock {
+        id: row.try_get("id")?,
         block: Block {
             plugin: row.try_get("listing_id")?,
             versions: row.try_get("versions")?,
@@ -769,6 +775,24 @@ fn version_block(row: &PgRow) -> Result<VersionBlock, sqlx::Error> {
         actor: row.try_get("actor")?,
         at: row.try_get("blocked_at")?,
     })
+}
+
+fn block_event(row: &PgRow) -> Result<BlockEvent, sqlx::Error> {
+    Ok(BlockEvent {
+        block: row.try_get("block_id")?,
+        action: parsed(row, "action", BlockAction::parse)?,
+        actor: row.try_get("actor")?,
+        reason: row.try_get("reason")?,
+        at: row.try_get("at")?,
+    })
+}
+
+fn generation(row: &PgRow) -> Result<i64, sqlx::Error> {
+    row.try_get("generation")
+}
+
+fn id(row: &PgRow) -> Result<i64, sqlx::Error> {
+    row.try_get("id")
 }
 
 fn feed_text(row: &PgRow) -> Result<String, sqlx::Error> {
@@ -1109,21 +1133,25 @@ impl ListingStore for PgStore {
         )
     }
 
-    fn insert_block<'a>(&'a self, b: &'a VersionBlock) -> BoxFuture<'a, StoreResult<()>> {
-        Box::pin(
-            self.execute(
-                sqlx::query(
-                    "INSERT INTO version_blocks (listing_id, versions, reason, signature, actor, \
-                     blocked_at) VALUES ($1, $2, $3, $4, $5, $6)",
+    fn insert_block<'a>(&'a self, b: &'a VersionBlock) -> BoxFuture<'a, StoreResult<i64>> {
+        Box::pin(async move {
+            let made = self
+                .row(
+                    sqlx::query(
+                        "INSERT INTO version_blocks (listing_id, versions, reason, signature, \
+                         actor, blocked_at) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+                    )
+                    .bind(&b.block.plugin)
+                    .bind(&b.block.versions)
+                    .bind(&b.block.reason)
+                    .bind(&b.block.signature)
+                    .bind(&b.actor)
+                    .bind(b.at),
+                    id,
                 )
-                .bind(&b.block.plugin)
-                .bind(&b.block.versions)
-                .bind(&b.block.reason)
-                .bind(&b.block.signature)
-                .bind(&b.actor)
-                .bind(b.at),
-            ),
-        )
+                .await?;
+            Ok(made.unwrap_or_default())
+        })
     }
 
     fn blocks(&self) -> BoxFuture<'_, StoreResult<Vec<VersionBlock>>> {
@@ -1131,6 +1159,41 @@ impl ListingStore for PgStore {
             sqlx::query("SELECT * FROM version_blocks ORDER BY id"),
             version_block,
         ))
+    }
+
+    fn block_event<'a>(&'a self, e: &'a BlockEvent) -> BoxFuture<'a, StoreResult<bool>> {
+        Box::pin(
+            self.changed(
+                sqlx::query(
+                    "INSERT INTO block_events (block_id, action, actor, reason, at) \
+                     VALUES ($1, $2, $3, $4, $5) ON CONFLICT (block_id, action) DO NOTHING",
+                )
+                .bind(e.block)
+                .bind(e.action.as_str())
+                .bind(&e.actor)
+                .bind(&e.reason)
+                .bind(e.at),
+            ),
+        )
+    }
+
+    fn block_events(&self) -> BoxFuture<'_, StoreResult<Vec<BlockEvent>>> {
+        Box::pin(self.rows(
+            sqlx::query("SELECT * FROM block_events ORDER BY id"),
+            block_event,
+        ))
+    }
+
+    fn generation(&self) -> BoxFuture<'_, StoreResult<i64>> {
+        Box::pin(async move {
+            let found = self
+                .row(
+                    sqlx::query("SELECT generation FROM distribution"),
+                    generation,
+                )
+                .await?;
+            Ok(found.unwrap_or_default())
+        })
     }
 
     fn set_feed<'a>(

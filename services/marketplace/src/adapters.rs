@@ -409,17 +409,7 @@ impl Signer for KeySigner {
         listings: &'a [CatalogListing],
         expires: u64,
     ) -> BoxFuture<'a, Result<CatalogFile, PortError>> {
-        // shortcut: `catalog::sign_catalog` signs only `catalog::Listing`s, so its prefix and
-        // envelope are repeated here (hosts' `CatalogFile::verify` checks them in the tests); let
-        // it sign any listing JSON when notcho-core next changes.
-        let catalog = serde_json::json!({ "expires": expires, "listings": listings });
-        let statement = format!("notcho-catalog-v1\n{}", signature::canonical(&catalog));
-        let signed = CatalogFile {
-            v: 1,
-            signature: self.0.sign_raw(statement.as_bytes()),
-            catalog,
-            key: self.0.public().to_string(),
-        };
+        let signed = catalog::sign_catalog(listings, expires, &self.0);
         Box::pin(std::future::ready(Ok(signed)))
     }
 

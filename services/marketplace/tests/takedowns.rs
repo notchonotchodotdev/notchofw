@@ -1,0 +1,553 @@
+//! What follows a block, pulled versions and the cached catalog (ADR 0032 §5, §9; NOT-534) on
+//! the fakes.
+#![cfg(not(loom))]
+
+mod support;
+
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
+use std::time::{Duration, UNIX_EPOCH};
+
+use notcho_core::catalog::Catalog;
+use notcho_marketplace::accounts::{self, Principal};
+use notcho_marketplace::listings::{
+    BlockAction, BlockInput, BlockView, Decision, Error, Kind, ListingInput, PullInput,
+    REBUILD_SECONDS, State, VersionBlock,
+};
+use notcho_marketplace::ports::{Blobs, Clock};
+use notcho_marketplace::store::{Account, Token};
+use support::packages::{key, signed};
+use support::{BrokenStore, World};
+
+const ID: &str = "com.example.focus";
+
+fn input() -> ListingInput {
+    ListingInput {
+        kind: Kind::Plugin,
+        name: "Focus".to_owned(),
+        summary: "Keeps you on task".to_owned(),
+        description: String::new(),
+        categories: vec![],
+        homepage: None,
+        source: None,
+        support: None,
+        icon: None,
+        screenshots: vec![],
+    }
+}
+
+/// ada's listing `ID` with `versions` published; rex and sam review.
+struct Desk {
+    world: World,
+    ada: Principal,
+    rex: Principal,
+    sam: Principal,
+}
+
+async fn desk(versions: &[&str]) -> Desk {
+    desk_in(World::new(), versions).await
+}
+
+async fn desk_in(world: World, versions: &[&str]) -> Desk {
+    let ada = world.publisher("ada@example.com", &key(1)).await;
+    world
+        .listings
+        .put_listing(&ada, ID, &input())
+        .await
+        .unwrap();
+    let rex = world.reviewer("rex@example.com").await;
+    let sam = world.reviewer("sam@example.com").await;
+    for version in versions {
+        let made = world
+            .listings
+            .upload(&ada, ID, &signed(ID, version, &key(1)))
+            .await
+            .unwrap();
+        world.clock.advance(1);
+        world.listings.run_checks().await.unwrap();
+        let yes = Decision {
+            approve: true,
+            reason: None,
+        };
+        world
+            .listings
+            .decide(&rex, ID, &made.version, None, &yes)
+            .await
+            .unwrap();
+    }
+    world.listings.run_publish().await.unwrap();
+    Desk {
+        world,
+        ada,
+        rex,
+        sam,
+    }
+}
+
+impl Desk {
+    async fn block(&self, versions: &str) -> BlockView {
+        let input = BlockInput {
+            versions: versions.to_owned(),
+            reason: "malware".to_owned(),
+        };
+        self.world
+            .listings
+            .block(&self.rex, ID, &input)
+            .await
+            .unwrap()
+    }
+
+    async fn act(
+        &self,
+        who: &Principal,
+        block: i64,
+        action: BlockAction,
+    ) -> Result<BlockView, Error> {
+        let listings = &self.world.listings;
+        listings.act_on_block(who, ID, block, action, " why ").await
+    }
+
+    async fn catalog(&self) -> Catalog {
+        let file = self.world.listings.catalog().await.unwrap();
+        let keys = [("notcho".to_owned(), self.world.signer.public())];
+        let now = UNIX_EPOCH + Duration::from_secs(self.world.clock.now() as u64);
+        file.verify(&keys, now).unwrap()
+    }
+
+    async fn served(&self) -> Vec<String> {
+        let list = self.world.listings.revocations().await.unwrap();
+        list.blocks.into_iter().map(|b| b.versions).collect()
+    }
+
+    fn pull(&self, why: &str) -> PullInput {
+        PullInput {
+            reason: why.to_owned(),
+        }
+    }
+}
+
+fn forbidden() -> Error {
+    Error::Account(accounts::Error::Forbidden)
+}
+
+fn not_found() -> Error {
+    Error::Account(accounts::Error::NotFound)
+}
+
+fn invalid(field: &'static str) -> impl Fn(&Error) -> bool {
+    move |error| matches!(error, Error::Account(accounts::Error::InvalidInput(f, _)) if *f == field)
+}
+
+// Confirming, appealing, upholding and lifting a block.
+
+#[tokio::test]
+async fn a_block_is_served_at_once_and_waits_for_a_second_reviewer() {
+    let d = desk(&["1.0.0", "1.1.0"]).await;
+    let block = d.block("1.1.0").await;
+    assert_eq!(d.served().await, ["1.1.0"]);
+    assert_eq!(
+        d.world.listings.open_blocks(&d.sam).await.unwrap(),
+        std::slice::from_ref(&block)
+    );
+
+    // Not by the reviewer who blocked, nor the developer.
+    for who in [&d.rex, &d.ada] {
+        assert_eq!(
+            d.act(who, block.id, BlockAction::Confirm).await,
+            Err(forbidden())
+        );
+    }
+    let at = d.world.clock.now();
+    let confirmed = d.act(&d.sam, block.id, BlockAction::Confirm).await.unwrap();
+    assert_eq!(confirmed.events.len(), 1);
+    let event = &confirmed.events[0];
+    assert_eq!(
+        (
+            event.action,
+            event.reason.as_str(),
+            event.actor.as_str(),
+            event.at
+        ),
+        (BlockAction::Confirm, "why", d.sam.account.id.as_str(), at)
+    );
+    // The developer sees what happened, without who did it.
+    let json = serde_json::to_value(&confirmed).unwrap();
+    assert_eq!(
+        json["events"],
+        serde_json::json!([{ "action": "confirm", "reason": "why", "at": at }])
+    );
+    assert_eq!(
+        d.act(&d.sam, block.id, BlockAction::Confirm).await,
+        Err(Error::AlreadyDecided)
+    );
+    // Confirmed and not appealed: nothing waits for a reviewer, and it is still served.
+    assert!(
+        d.world
+            .listings
+            .open_blocks(&d.sam)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(d.served().await, ["1.1.0"]);
+}
+
+#[tokio::test]
+async fn a_lifted_block_leaves_the_list_and_the_catalog() {
+    let d = desk(&["1.0.0", "1.1.0"]).await;
+    let block = d.block("1.1.0").await;
+    assert_eq!(d.catalog().await.listings[0].release.version, "1.0.0");
+    // The reviewer who blocked may lift their own block while no appeal waits.
+    let lifted = d.act(&d.rex, block.id, BlockAction::Lift).await.unwrap();
+    assert_eq!(lifted.events[0].action, BlockAction::Lift);
+    assert!(d.served().await.is_empty());
+    assert_eq!(d.catalog().await.listings[0].release.version, "1.1.0");
+    // Nothing follows a lift, and it no longer waits for anyone.
+    for (who, action) in [
+        (&d.sam, BlockAction::Confirm),
+        (&d.sam, BlockAction::Lift),
+        (&d.ada, BlockAction::Appeal),
+    ] {
+        assert_eq!(
+            d.act(who, block.id, action).await,
+            Err(Error::AlreadyDecided)
+        );
+    }
+    assert!(
+        d.world
+            .listings
+            .open_blocks(&d.sam)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    // The developer still reads it, with its history.
+    let seen = d.world.community.takedowns(&d.ada, ID).await.unwrap();
+    assert_eq!(seen.blocks, [lifted]);
+}
+
+#[tokio::test]
+async fn the_developer_appeals_once_and_another_reviewer_answers() {
+    let d = desk(&["1.0.0"]).await;
+    let block = d.block("1.0.0").await;
+    d.act(&d.sam, block.id, BlockAction::Confirm).await.unwrap();
+    // Only the listing's developer appeals, once.
+    for who in [&d.rex, &d.sam] {
+        assert_eq!(
+            d.act(who, block.id, BlockAction::Appeal).await,
+            Err(forbidden())
+        );
+    }
+    // Upholding answers an appeal: there is none yet.
+    let error = d
+        .act(&d.sam, block.id, BlockAction::Uphold)
+        .await
+        .unwrap_err();
+    assert!(invalid("action")(&error), "{error:?}");
+    d.act(&d.ada, block.id, BlockAction::Appeal).await.unwrap();
+    assert_eq!(
+        d.act(&d.ada, block.id, BlockAction::Appeal).await,
+        Err(Error::AlreadyDecided)
+    );
+    // The appeal waits for a reviewer, though the block was confirmed.
+    assert_eq!(d.world.listings.open_blocks(&d.sam).await.unwrap().len(), 1);
+    // A different reviewer from the one who blocked answers it, upholding or lifting.
+    for action in [BlockAction::Uphold, BlockAction::Lift] {
+        assert_eq!(d.act(&d.rex, block.id, action).await, Err(forbidden()));
+    }
+    let upheld = d.act(&d.sam, block.id, BlockAction::Uphold).await.unwrap();
+    let actions: Vec<_> = upheld.events.iter().map(|e| e.action).collect();
+    assert_eq!(
+        actions,
+        [
+            BlockAction::Confirm,
+            BlockAction::Appeal,
+            BlockAction::Uphold
+        ]
+    );
+    assert_eq!(
+        d.act(&d.sam, block.id, BlockAction::Uphold).await,
+        Err(Error::AlreadyDecided)
+    );
+    assert!(
+        d.world
+            .listings
+            .open_blocks(&d.sam)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(d.served().await, ["1.0.0"]);
+    // Once answered, any reviewer may still lift it.
+    d.act(&d.rex, block.id, BlockAction::Lift).await.unwrap();
+    assert!(d.served().await.is_empty());
+}
+
+#[tokio::test]
+async fn an_appeal_is_answered_by_lifting() {
+    let d = desk(&["1.0.0"]).await;
+    let block = d.block("1.0.0").await;
+    d.act(&d.ada, block.id, BlockAction::Appeal).await.unwrap();
+    // Unconfirmed and appealed: one entry waits for a reviewer.
+    assert_eq!(d.world.listings.open_blocks(&d.sam).await.unwrap().len(), 1);
+    d.act(&d.sam, block.id, BlockAction::Lift).await.unwrap();
+    assert!(d.served().await.is_empty());
+    assert!(
+        d.world
+            .listings
+            .open_blocks(&d.sam)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}
+
+#[tokio::test]
+async fn a_block_action_needs_a_known_block_of_the_listing_and_a_reason() {
+    let d = desk(&["1.0.0"]).await;
+    let block = d.block("1.0.0").await;
+    let listings = &d.world.listings;
+    let act = |id: &'static str, block: i64, why: &'static str| {
+        listings.act_on_block(&d.sam, id, block, BlockAction::Confirm, why)
+    };
+    assert_eq!(act(ID, block.id + 1, "why").await, Err(not_found()));
+    assert_eq!(
+        act("com.example.none", block.id, "why").await,
+        Err(not_found())
+    );
+    for why in ["  ", &"x".repeat(1001)] {
+        let error = listings
+            .act_on_block(&d.sam, ID, block.id, BlockAction::Confirm, why)
+            .await
+            .unwrap_err();
+        assert!(invalid("reason")(&error), "{error:?}");
+    }
+    let longest = "é".repeat(1000);
+    let done = listings
+        .act_on_block(&d.sam, ID, block.id, BlockAction::Confirm, &longest)
+        .await
+        .unwrap();
+    assert_eq!(done.events[0].reason, longest);
+}
+
+#[tokio::test]
+async fn only_reviewers_see_and_act_on_open_blocks() {
+    let d = desk(&["1.0.0"]).await;
+    let block = d.block("1.0.0").await;
+    let bob = d.world.publisher("bob@example.com", &key(2)).await;
+    assert_eq!(d.world.listings.open_blocks(&bob).await, Err(forbidden()));
+    for action in [BlockAction::Confirm, BlockAction::Lift] {
+        assert_eq!(d.act(&bob, block.id, action).await, Err(forbidden()));
+    }
+}
+
+// Pulling a version (level 2).
+
+#[tokio::test]
+async fn the_developer_pulls_a_version_and_the_catalog_falls_back() {
+    let d = desk(&["1.0.0", "1.1.0"]).await;
+    let newest = d.world.store.version(ID, "1.1.0").await.unwrap().unwrap();
+    assert!(d.world.listings.download(&newest.blob).await.is_ok());
+    let build = format!("a/{ID}/1.1.0/macos/Focus.zip");
+    d.world.blobs.put(&build, b"app").await.unwrap();
+    assert!(d.world.listings.download(&build).await.is_ok());
+
+    let at = d.world.clock.now();
+    let pulled = d
+        .world
+        .listings
+        .pull(&d.ada, ID, "1.1.0", &d.pull(" broke settings "))
+        .await
+        .unwrap();
+    assert_eq!(pulled.state, State::Pulled);
+    assert_eq!(pulled.url, None);
+    let review = pulled.review.unwrap();
+    assert_eq!(review.reason.as_deref(), Some("broke settings"));
+    let log = d.world.store.log(ID, "1.1.0").await.unwrap();
+    let last = log.last().unwrap();
+    assert_eq!(
+        (last.from, last.to, last.actor.as_str(), last.at),
+        (
+            State::Published,
+            State::Pulled,
+            d.ada.account.id.as_str(),
+            at
+        )
+    );
+    // Its files aren't served; the catalog falls back to the version before it.
+    let gone = Err(not_found());
+    assert_eq!(d.world.listings.download(&newest.blob).await, gone);
+    assert_eq!(d.world.listings.download(&build).await, gone);
+    assert_eq!(d.catalog().await.listings[0].release.version, "1.0.0");
+    // Once.
+    assert_eq!(
+        d.world
+            .listings
+            .pull(&d.ada, ID, "1.1.0", &d.pull("again"))
+            .await,
+        Err(Error::NotPublished)
+    );
+}
+
+#[tokio::test]
+async fn a_reviewer_pulls_another_accounts_version() {
+    let d = desk(&["1.0.0"]).await;
+    d.world
+        .listings
+        .pull(&d.sam, ID, "1.0.0", &d.pull("malware"))
+        .await
+        .unwrap();
+    assert!(d.catalog().await.listings.is_empty());
+    let log = d.world.store.log(ID, "1.0.0").await.unwrap();
+    assert_eq!(log.last().unwrap().actor, d.sam.account.id);
+}
+
+#[tokio::test]
+async fn only_the_developer_or_a_reviewer_pulls_a_published_version() {
+    let d = desk(&["1.0.0"]).await;
+    let world = &d.world;
+    let bob = world.publisher("bob@example.com", &key(2)).await;
+    let why = d.pull("why");
+    assert_eq!(
+        world.listings.pull(&bob, ID, "1.0.0", &why).await,
+        Err(forbidden())
+    );
+    // A developer's own listing, without the version.
+    world
+        .listings
+        .put_listing(&bob, "com.example.bob", &input())
+        .await
+        .unwrap();
+    assert_eq!(
+        world
+            .listings
+            .pull(&bob, "com.example.bob", "1.0.0", &why)
+            .await,
+        Err(not_found())
+    );
+    assert_eq!(
+        world
+            .listings
+            .pull(&d.ada, "com.example.none", "1.0.0", &why)
+            .await,
+        Err(not_found())
+    );
+    for why in ["", &"x".repeat(1001)] {
+        let error = world
+            .listings
+            .pull(&d.ada, ID, "1.0.0", &d.pull(why))
+            .await
+            .unwrap_err();
+        assert!(invalid("reason")(&error), "{error:?}");
+    }
+    // Only a published version.
+    world
+        .listings
+        .upload(&d.ada, ID, &signed(ID, "2.0.0", &key(1)))
+        .await
+        .unwrap();
+    assert_eq!(
+        world.listings.pull(&d.ada, ID, "2.0.0", &why).await,
+        Err(Error::NotPublished)
+    );
+    assert_eq!(
+        world
+            .store
+            .version(ID, "1.0.0")
+            .await
+            .unwrap()
+            .unwrap()
+            .state,
+        State::Published
+    );
+}
+
+#[tokio::test]
+async fn a_pull_that_loses_a_race_pulls_nothing() {
+    // Another request pulled it first, unseen: the store refuses the second.
+    let store = Arc::new(support::MemoryStore::default());
+    let d = desk_in(World::with_store(store.clone()), &["1.0.0"]).await;
+    store.lose_races.store(true, Ordering::SeqCst);
+    let why = d.pull("why");
+    let pull = d.world.listings.pull(&d.ada, ID, "1.0.0", &why);
+    assert_eq!(pull.await, Err(Error::NotPublished));
+}
+
+// The catalog and the revocation list are kept while nothing changes.
+
+#[tokio::test]
+async fn the_catalog_is_kept_until_the_store_changes_or_an_hour_passes() {
+    let d = desk(&["1.0.0"]).await;
+    let first = d.world.listings.catalog().await.unwrap();
+    // Kept: the signer isn't asked again.
+    d.world.signer.down.store(true, Ordering::SeqCst);
+    d.world.clock.advance(REBUILD_SECONDS - 1);
+    assert_eq!(d.world.listings.catalog().await.unwrap(), first);
+    // An hour on, it is built and signed again.
+    d.world.clock.advance(1);
+    assert!(d.world.listings.catalog().await.is_err());
+    d.world.signer.down.store(false, Ordering::SeqCst);
+    let second = d.world.listings.catalog().await.unwrap();
+    assert_ne!(second, first);
+    // A change made in the store, by this instance or another, builds it again.
+    d.world.signer.down.store(true, Ordering::SeqCst);
+    assert_eq!(d.world.listings.catalog().await.unwrap(), second);
+    d.world
+        .store
+        .update_listing(&{
+            let mut listing = d.world.store.listing(ID).await.unwrap().unwrap();
+            listing.name = "Focus 2".to_owned();
+            listing
+        })
+        .await
+        .unwrap();
+    assert!(d.world.listings.catalog().await.is_err());
+}
+
+#[tokio::test]
+async fn the_revocation_list_is_kept_until_the_store_changes() {
+    let d = desk(&["1.0.0"]).await;
+    assert!(d.served().await.is_empty());
+    // A block another instance kept is seen at once.
+    let kept = VersionBlock {
+        id: 0,
+        block: notcho_core::catalog::block(&key(9), ID, "1.0.0", "malware"),
+        actor: d.rex.account.id.clone(),
+        at: 1,
+    };
+    d.world.store.insert_block(&kept).await.unwrap();
+    assert_eq!(d.served().await, ["1.0.0"]);
+}
+
+#[tokio::test]
+async fn a_failing_database_fails_the_block_process() {
+    let world = World::with_store(Arc::new(BrokenStore));
+    let principal = Principal {
+        account: Account {
+            id: "a".to_owned(),
+            reviewer: true,
+            totp_enabled: true,
+            ..Account::default()
+        },
+        token: Token {
+            id: "t".to_owned(),
+            account_id: "a".to_owned(),
+            hash: String::new(),
+            scopes: vec!["session".to_owned()],
+            label: String::new(),
+            created_at: 0,
+            expires_at: None,
+        },
+    };
+    let listings = &world.listings;
+    assert!(listings.catalog().await.is_err());
+    assert!(listings.revocations().await.is_err());
+    assert!(listings.open_blocks(&principal).await.is_err());
+    assert!(listings.blocks_of(None).await.is_err());
+    let act = listings.act_on_block(&principal, ID, 1, BlockAction::Lift, "why");
+    assert!(act.await.is_err());
+    let pull = PullInput {
+        reason: "why".to_owned(),
+    };
+    assert!(listings.pull(&principal, ID, "1.0.0", &pull).await.is_err());
+}

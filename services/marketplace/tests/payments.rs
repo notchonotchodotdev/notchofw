@@ -10,7 +10,7 @@ use notcho_core::license::{GRACE, Kind, LicenseFile, refresh_request};
 use notcho_core::signature::DeveloperKey;
 use notcho_marketplace::accounts::{Error as AccountError, Principal};
 use notcho_marketplace::community::{Action, Moderation};
-use notcho_marketplace::listings::{self, State};
+use notcho_marketplace::listings::{self, REBUILD_SECONDS, State};
 use notcho_marketplace::payments::{
     Activation, Cutover, Error, Model, Period, Price, Revoked, is_price,
 };
@@ -1468,15 +1468,20 @@ async fn the_list_drops_revocations_once_their_licenses_would_have_expired() {
     };
     let all = [purchase.clone(), subscribed.clone(), trial.clone()];
     assert_eq!(ids().await, all);
-    // The trial ends 7 days after it began: its entry goes then.
-    shop.world.clock.advance(7 * DAY - 3);
+    let to = |at: i64| shop.world.clock.advance(at - shop.world.clock.now());
+    // The trial ends 7 days after it began: its entry goes then. A list is kept for an hour, so
+    // the one built an hour before is served until then.
+    let end = start + 7 * DAY;
+    to(end - REBUILD_SECONDS);
     assert_eq!(ids().await, all);
-    shop.world.clock.advance(1);
+    to(end - 1);
+    assert_eq!(ids().await, all);
+    to(end);
     assert_eq!(ids().await, [purchase.clone(), subscribed.clone()]);
     // The subscription's tokens end with its grace; a purchase's never do.
     let end = start + 30 * DAY + GRACE as i64;
-    shop.world.clock.advance(end - 1 - shop.world.clock.now());
+    to(end - REBUILD_SECONDS);
     assert_eq!(ids().await.len(), 2);
-    shop.world.clock.advance(1);
+    to(end);
     assert_eq!(ids().await, [purchase]);
 }
