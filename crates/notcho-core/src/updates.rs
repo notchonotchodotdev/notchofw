@@ -16,6 +16,7 @@ use url::{Host, Url};
 use crate::catalog::{CATALOG_LIMIT, REVOCATIONS_LIMIT};
 use crate::feed::{FEED_LIMIT, FeedError, Release};
 use crate::l10n::Message;
+use crate::license::REFRESH_LIMIT;
 use crate::network::{HttpClient, HttpError, HttpRequest, HttpResponse};
 use crate::scheduler::{Scheduler, TimerId};
 
@@ -38,6 +39,8 @@ pub const MARKET_VAR: &str = "NOTCHO_MARKET_URL";
 pub(crate) const REVOCATIONS: &str = "";
 /// What answers for the marketplace's catalog carry in place of a plugin id, which never has `/`.
 pub(crate) const CATALOG: &str = "/catalog";
+/// What answers for license refreshes carry in place of a plugin id.
+pub(crate) const LICENSES: &str = "/licenses";
 
 /// An exchange's outcome, posted back to the actor for [`Updates::answered`].
 #[derive(Debug)]
@@ -151,17 +154,35 @@ impl Updates {
     /// Fetches the marketplace's revocation list, unless there is none or it is in flight. It is
     /// anonymous: no header, no body.
     pub(crate) fn fetch_revocations(&mut self) -> Result<(), UpdateError> {
-        self.fetch_market(REVOCATIONS, "revocations", REVOCATIONS_LIMIT)
+        self.fetch_market(REVOCATIONS, "revocations", REVOCATIONS_LIMIT, None)
+    }
+
+    /// Posts a refresh request's JSON `body` to `<market>/v1/licenses/refresh` (ADR 0033 §4),
+    /// unless there is no marketplace or one is in flight.
+    pub(crate) fn refresh_licenses(&mut self, body: Vec<u8>) -> Result<(), UpdateError> {
+        self.fetch_market(LICENSES, "licenses/refresh", REFRESH_LIMIT, Some(body))
+    }
+
+    /// `<market>/<path>`, when there is a marketplace.
+    pub(crate) fn market_page(&self, path: &str) -> Option<String> {
+        Some(format!("{}/{path}", self.market.as_ref()?))
     }
 
     /// Fetches the marketplace's catalog, anonymously, unless there is no marketplace or it is in
     /// flight.
     pub(crate) fn fetch_catalog(&mut self) -> Result<(), UpdateError> {
-        self.fetch_market(CATALOG, "catalog", CATALOG_LIMIT)
+        self.fetch_market(CATALOG, "catalog", CATALOG_LIMIT, None)
     }
 
-    /// Fetches `<market>/v1/<path>` as `key`, unless there is no marketplace or it is in flight.
-    fn fetch_market(&mut self, key: &str, path: &str, limit: usize) -> Result<(), UpdateError> {
+    /// Fetches `<market>/v1/<path>` as `key`, unless there is no marketplace or it is in flight:
+    /// a `GET`, or a JSON `POST` of `body`.
+    fn fetch_market(
+        &mut self,
+        key: &str,
+        path: &str,
+        limit: usize,
+        body: Option<Vec<u8>>,
+    ) -> Result<(), UpdateError> {
         let Some(market) = &self.market else {
             return Ok(());
         };
@@ -173,7 +194,24 @@ impl Updates {
             .ok()
             .filter(reachable)
             .ok_or(UpdateError::Address { url: list })?;
-        self.get(key, url, None, FEED_TIMEOUT, limit);
+        let Some(body) = body else {
+            self.get(key, url, None, FEED_TIMEOUT, limit);
+            return Ok(());
+        };
+        let request = HttpRequest {
+            method: "POST".to_owned(),
+            url,
+            headers: vec![("Content-Type".to_owned(), "application/json".to_owned())],
+            body,
+            timeout: FEED_TIMEOUT,
+            max_body: limit,
+        };
+        self.send(Pending {
+            plugin: key.to_owned(),
+            request,
+            redirects: 0,
+            release: None,
+        });
         Ok(())
     }
 

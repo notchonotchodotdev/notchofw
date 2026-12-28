@@ -13,6 +13,7 @@ public protocol CoreCommands {
     func openStore() throws
     func searchStore(text: String, category: String?) throws
     func installFromStore(plugin: String) throws
+    func openLicense(plugin: String, restore: Bool) throws
 }
 
 extension Core: CoreCommands {}
@@ -30,6 +31,7 @@ extension CoreCommands {
         case .openStore: try openStore()
         case .searchStore(let text, let category): try searchStore(text: text, category: category)
         case .installFromStore(let plugin): try installFromStore(plugin: plugin)
+        case .openLicense(let plugin, let restore): try openLicense(plugin: plugin, restore: restore)
         }
     }
 }

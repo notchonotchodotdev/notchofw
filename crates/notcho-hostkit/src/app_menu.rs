@@ -33,6 +33,11 @@ pub enum CoreCommand {
     },
     /// `Core::install_from_store`: installs or updates the plugin from the store.
     InstallFromStore(String),
+    /// `Core::open_license`: the paid plugin's page to buy it, or to restore a purchase.
+    OpenLicense {
+        plugin: String,
+        restore: bool,
+    },
 }
 
 impl CoreCommand {

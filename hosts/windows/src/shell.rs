@@ -824,6 +824,7 @@ impl App {
             CoreCommand::OpenStore => core.open_store(),
             CoreCommand::SearchStore { text, category } => core.search_store(text, category),
             CoreCommand::InstallFromStore(plugin) => core.install_from_store(plugin),
+            CoreCommand::OpenLicense { plugin, restore } => core.open_license(plugin, restore),
         };
         if let Err(e) = result {
             let text = NoticeText::new(wire::Severity::Error, None, &describe(&e), &self.text);

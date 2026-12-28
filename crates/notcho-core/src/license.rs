@@ -4,19 +4,23 @@
 //! expired or revoked. The check is offline and pure ([`LicenseState::of`]); the time it checks
 //! against never goes back ([`latest`]). A license revocation is signed by a license key over
 //! `notcho-license-revoke-v1\n`; a refresh request by the app's [`DeviceKey`] over
-//! `notcho-device-v1\n`. [`issue`] and [`revoke_license`] are the marketplace's side.
+//! `notcho-device-v1\n`. [`issue`] and [`revoke_license`] are the marketplace's side. Hosts
+//! refresh due tokens ([`due`], [`RefreshAnswer`]) with a [`device_key`] kept in their data.
 
 use std::collections::BTreeMap;
 use std::fmt;
 use std::sync::Arc;
 use std::time::SystemTime;
 
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use notcho_protocol::manifest::{engines_include, is_semver_range};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::catalog::{Unread, read_versioned, seconds};
 use crate::clock::Clock;
+use crate::kv::{KvError, KvStore};
 use crate::l10n::{self, Message};
 use crate::signature::{DeveloperKey, PublicKey, canonical};
 
@@ -25,7 +29,14 @@ pub const LICENSE_LIMIT: usize = 4 * 1024;
 /// A subscription's grace past the end of the period paid for, which the server adds to its
 /// `expires`, so a user offline at renewal keeps working while the host retries (ADR 0033 §4).
 pub const GRACE: u64 = 14 * 24 * 60 * 60;
+/// The largest refresh answer, in bytes: a token for each of the 100 licenses one asks for.
+pub const REFRESH_LIMIT: usize = 100 * LICENSE_LIMIT + 64 * 1024;
+/// Each marketplace's license keys this notcho ships, by the name manifests give it and key
+/// (`ed25519:` and base64url). Added with the marketplace key ([`crate::store::MARKETPLACE_KEYS`])
+/// once its KMS key exists; until then no paid plugin runs.
+pub const LICENSE_KEYS: &[(&str, &str)] = &[];
 const VERSION: u64 = 1;
+const DAY: u64 = 24 * 60 * 60;
 const LICENSE: &str = "notcho-license-v1\n";
 const LICENSE_REVOKE: &str = "notcho-license-revoke-v1\n";
 const DEVICE: &str = "notcho-device-v1\n";
@@ -36,6 +47,40 @@ pub trait DeviceKey: Send + Sync {
     fn public(&self) -> PublicKey;
     /// Signs `bytes` as they are, in base64url.
     fn sign_raw(&self, bytes: &[u8]) -> String;
+}
+
+/// `keys` by marketplace, as [`Licenses::keys`] takes them.
+///
+/// # Panics
+///
+/// If one of `keys` isn't a key: a mistake in [`LICENSE_KEYS`] a test catches.
+#[must_use]
+pub fn license_keys(keys: &[(&str, &str)]) -> BTreeMap<String, Vec<PublicKey>> {
+    let mut by_market = BTreeMap::<String, Vec<PublicKey>>::new();
+    for (market, key) in crate::store::marketplaces(keys) {
+        by_market.entry(market).or_default().push(key);
+    }
+    by_market
+}
+
+/// This app's device key, from `store`: made from `seed` the first time, or when the one kept
+/// doesn't read, and saved before it is used. A token bound to a lost key is restored on the new
+/// one (ADR 0033 §4).
+pub fn device_key(
+    store: &dyn KvStore,
+    seed: impl FnOnce() -> [u8; 32],
+) -> Result<DeveloperKey, KvError> {
+    let mut entries = store.load()?;
+    let kept = (entries.get("seed").and_then(Value::as_str))
+        .and_then(|seed| URL_SAFE_NO_PAD.decode(seed).ok())
+        .and_then(|seed| <[u8; 32]>::try_from(seed).ok());
+    if let Some(seed) = kept {
+        return Ok(DeveloperKey::from_seed(seed));
+    }
+    let seed = seed();
+    entries.insert("seed".to_owned(), json!(URL_SAFE_NO_PAD.encode(seed)));
+    store.flush(&entries)?;
+    Ok(DeveloperKey::from_seed(seed))
 }
 
 /// What the manager checks paid plugins' licenses with (`Manager::with_licenses`).
@@ -260,6 +305,15 @@ impl LicenseState {
         }
     }
 
+    /// The days a trial has left at `now`, a part day counting as one; `None` for other states.
+    #[must_use]
+    pub fn days_left(&self, now: u64) -> Option<u64> {
+        match self {
+            Self::Trial { until } => Some(until.saturating_sub(now).div_ceil(DAY)),
+            _ => None,
+        }
+    }
+
     /// Whether the plugin may run.
     #[must_use]
     pub fn runs(&self) -> bool {
@@ -381,6 +435,52 @@ pub fn refresh_request(
         v: VERSION,
         signature: device.sign_raw(format!("{DEVICE}{}", canonical(&request)).as_bytes()),
         request,
+    }
+}
+
+/// The id of `token` (a license token's JSON) once its `refresh` time has come at `now`; `None`
+/// for one not due, a trial (which never refreshes) and one that doesn't read. The server checks
+/// the rest, so a token is read here without its signature being checked.
+#[must_use]
+pub fn due(token: &str, now: u64) -> Option<String> {
+    let file = LicenseFile::parse(token.as_bytes()).ok()?;
+    let license: License = serde_json::from_value(file.license).ok()?;
+    license.refresh.filter(|&at| at <= now).map(|_| license.id)
+}
+
+/// A license a refresh gives no token for, and why: `not_activated` (deactivated, or unknown),
+/// `revoked` or `expired`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+pub struct Ended {
+    pub license: String,
+    pub reason: String,
+}
+
+/// The marketplace's answer to a [`RefreshRequest`]: fresh tokens, and the licenses that ended.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+pub struct RefreshAnswer {
+    pub tokens: Vec<LicenseFile>,
+    pub ended: Vec<Ended>,
+}
+
+impl RefreshAnswer {
+    /// Reads an answer of at most [`REFRESH_LIMIT`] bytes.
+    pub fn parse(bytes: &[u8]) -> Result<Self, Unread> {
+        if bytes.len() > REFRESH_LIMIT {
+            return Err(Unread::TooLarge);
+        }
+        serde_json::from_slice(bytes).map_err(|e| Unread::Malformed(e.to_string()))
+    }
+}
+
+/// Why a license ended, by the refresh's `reason`, for the user (ADR 0021). A reason this notcho
+/// doesn't know reads as the device no longer being activated.
+#[must_use]
+pub fn ended(reason: &str) -> Message {
+    match reason {
+        "revoked" => Message::new("license-revoked"),
+        "expired" => Message::new("license-expired"),
+        _ => Message::new("license-not-activated"),
     }
 }
 

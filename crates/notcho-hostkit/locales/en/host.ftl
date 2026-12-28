@@ -58,6 +58,12 @@ settings-re-enable = Re-enable
 settings-revoked = The key that signed it was revoked, so it may not be what its developer made. Uninstall it unless you trust this copy.
 settings-blocked = The marketplace blocked this version. Update it, or uninstall it.
 settings-license-trial = Trial
+settings-license-trial-days = Trial: { $days ->
+    [one] { $days } day left
+   *[other] { $days } days left
+}
+settings-license-buy = Buy…
+settings-license-restore = Restore Purchase…
 settings-license-licensed = Licensed
 settings-license-grace = Licensed; the subscription's renewal is pending
 settings-license-missing = Needs a license: there is none on this device

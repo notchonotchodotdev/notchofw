@@ -15,7 +15,7 @@ use notcho_core::catalog::{
 use notcho_core::clock::VirtualClock;
 use notcho_core::driver::Driver;
 use notcho_core::feed::{FEED_LIMIT, FeedFile, Release, sign_feed};
-use notcho_core::host::{HostCall, RecordingHost, Severity};
+use notcho_core::host::{HostCall, RecordingHost, Severity, Url};
 use notcho_core::installer::{Installer, MemoryPluginFiles, PROMPT_TIMEOUT, PluginFiles};
 use notcho_core::kv::{Entries, KvError, KvStore, MemoryKvStore};
 use notcho_core::license::{Licenses, revoke_license};
@@ -1330,6 +1330,30 @@ fn a_marketplace_url_that_isn_t_https_with_a_host_name_is_logged_and_not_fetched
         );
         assert!(rig.warnings().contains(&wanted), "{:?}", rig.warnings());
     }
+}
+
+#[test]
+fn buy_and_restore_open_a_paid_plugin_s_pages() {
+    let mut paid = manifest(A, "1.0.0", None);
+    paid["license"] = json!({ "marketplace": MARKET });
+    let rig = rig_full(
+        &[(paid, Some(2)), (manifest(B, "1.0.0", None), Some(2))],
+        false,
+        true,
+        &[],
+        Some("https://market.example.com"),
+    );
+    let buy = Url::parse("https://market.example.com/listings/com.example.a").unwrap();
+    assert_eq!(rig.driver.open_license(A, false), [HostCall::Open(buy)]);
+    let restore = format!(
+        "https://market.example.com/restore/com.example.a?device={}",
+        key(5).public()
+    );
+    assert_eq!(
+        rig.driver.open_license(A, true),
+        [HostCall::Open(Url::parse(&restore).unwrap())]
+    );
+    assert!(rig.driver.open_license(B, false).is_empty(), "free");
 }
 
 #[test]

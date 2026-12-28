@@ -20,6 +20,7 @@ fn plugin(id: &str, from: Option<&str>) -> InstalledPlugin {
         revoked: false,
         blocked: false,
         license: None,
+        trial_days: None,
     }
 }
 

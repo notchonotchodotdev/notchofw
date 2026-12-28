@@ -25,6 +25,7 @@ fn plugin(id: &str, enabled: bool, requested: &[&str], granted: &[&str]) -> Inst
         revoked: false,
         blocked: false,
         license: None,
+        trial_days: None,
     }
 }
 
@@ -57,10 +58,12 @@ fn the_core_s_list_parses_highest_priority_first() {
         !list[1].blocked && list[1].license.is_none(),
         "an older core's list leaves them out"
     );
-    let flagged = r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[],"granted":[],"blocked":true,"license":"trial"}]"#;
+    let flagged = r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[],"granted":[],"blocked":true,"license":"trial","trialDays":3}]"#;
     let [flagged] = InstalledPlugin::list(flagged).unwrap().try_into().unwrap();
     assert!(flagged.blocked);
     assert_eq!(flagged.license.as_deref(), Some("trial"));
+    assert_eq!(flagged.trial_days, Some(3));
+    assert_eq!(list[1].trial_days, None);
     assert_eq!(InstalledPlugin::list("[]"), Some(Vec::new()));
 }
 
@@ -76,6 +79,8 @@ fn a_list_that_doesn_t_parse_is_none() {
         r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[],"granted":[],"revoked":"yes"}]"#,
         r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[],"granted":[],"blocked":"yes"}]"#,
         r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[],"granted":[],"license":1}]"#,
+        r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[],"granted":[],"trialDays":"3"}]"#,
+        r#"[{"id":"a","name":"A","version":"1","enabled":true,"requested":[],"granted":[],"trialDays":65536}]"#,
     ] {
         assert_eq!(InstalledPlugin::list(json), None, "{json}");
     }
@@ -286,6 +291,36 @@ fn a_paid_plugin_shows_its_license_a_note_while_it_runs_else_an_error() {
             [(&kind, label, true)],
             "{state}"
         );
+        // The buy state offers Buy… and Restore Purchase…; a license that runs, neither.
+        let id = "com.example.a".to_owned();
+        let buttons = [
+            RowKind::Button(PaneAction::BuyLicense(id.clone())),
+            RowKind::Button(PaneAction::RestoreLicense(id)),
+        ];
+        let next = &plugin_part(&rows)[3..];
+        if kind == RowKind::Error {
+            assert_eq!(
+                kinds(&next[..2]),
+                [
+                    (&buttons[0], "Buy…", true),
+                    (&buttons[1], "Restore Purchase…", true)
+                ],
+                "{state}"
+            );
+        } else {
+            assert_eq!(next.len(), 1, "{state}: Uninstall… only");
+        }
+    }
+    // A trial says how many days it has left.
+    let mut a = plugin("com.example.a", true, &[], &[]);
+    a.license = Some("trial".to_owned());
+    for (days, label) in [(1, "Trial: 1 day left"), (6, "Trial: 6 days left")] {
+        a.trial_days = Some(days);
+        let rows = pane(vec![a.clone()]).rows(&text);
+        let shown = plugin_part(&rows)[2]
+            .label
+            .replace(['\u{2068}', '\u{2069}'], "");
+        assert_eq!(shown, label);
     }
     // A state a newer core names shows nothing.
     let mut a = plugin("com.example.a", true, &[], &[]);
@@ -347,6 +382,20 @@ fn each_action_asks_the_core_for_its_change() {
         Some(CoreCommand::Grant {
             plugin: id("com.example.a"),
             permissions: Vec::new(),
+        })
+    );
+    assert_eq!(
+        pane.act(&PaneAction::BuyLicense(id("com.example.a"))),
+        Some(CoreCommand::OpenLicense {
+            plugin: id("com.example.a"),
+            restore: false,
+        })
+    );
+    assert_eq!(
+        pane.act(&PaneAction::RestoreLicense(id("com.example.a"))),
+        Some(CoreCommand::OpenLicense {
+            plugin: id("com.example.a"),
+            restore: true,
         })
     );
 }

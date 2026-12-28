@@ -20,6 +20,8 @@ bindgen = ["uniffi/cli", "uniffi/cargo-metadata"]
 
 # The network crate doesn't build under `--cfg loom` (the core's loom models), so neither does this.
 [target.'cfg(not(loom))'.dependencies]
+# ADR 0033: the device key licenses are bound to is made from the OS's random bytes.
+getrandom = "=0.4.4"
 notcho-core = { path = "../notcho-core" }
 notcho-devserver = { path = "../notcho-devserver" }
 notcho-network = { path = "../notcho-network" }

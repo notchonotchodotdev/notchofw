@@ -4,9 +4,12 @@
 use std::time::{Duration, SystemTime};
 
 use notcho_core::catalog::{RevocationList, Unread};
+use notcho_core::kv::{Entries, KvError, KvStore, MemoryKvStore};
+use notcho_core::l10n;
 use notcho_core::license::{
-    Check, DeviceKey, GRACE, Kind, LICENSE_LIMIT, License, LicenseError, LicenseFile, LicenseState,
-    issue, latest, refresh_request, revoke_license,
+    Check, DeviceKey, GRACE, Kind, LICENSE_KEYS, LICENSE_LIMIT, License, LicenseError, LicenseFile,
+    LicenseState, REFRESH_LIMIT, RefreshAnswer, device_key, due, ended, issue, latest,
+    license_keys, refresh_request, revoke_license,
 };
 use notcho_core::signature::{DeveloperKey, PublicKey, canonical};
 use serde_json::{Value, json};
@@ -399,4 +402,153 @@ fn each_state_has_the_name_hosts_show_it_by() {
     for (state, name) in names {
         assert_eq!(state.name(), name, "{state:?}");
     }
+}
+
+// ---- Refreshing tokens (ADR 0033 §4, NOT-488): which are due, the answer and the device key ----
+
+#[test]
+fn a_token_is_due_for_refresh_once_its_refresh_time_has_come() {
+    let purchase = token(&license(Kind::Purchase, None));
+    let at = ISSUED + 30 * DAY;
+    assert_eq!(due(&purchase, at - 1), None, "not yet");
+    assert_eq!(due(&purchase, at), Some("lic_1".to_owned()));
+    assert_eq!(due(&purchase, at + DAY), Some("lic_1".to_owned()));
+    let mut trial = license(Kind::Trial, Some(ISSUED + 7 * DAY));
+    trial.refresh = None;
+    assert_eq!(
+        due(&token(&trial), u64::MAX),
+        None,
+        "a trial never refreshes"
+    );
+    assert_eq!(due("{", u64::MAX), None, "a token that doesn't read");
+    let no_license = r#"{"v":1,"license":{"id":"lic_1"},"key":"k","signature":"s"}"#;
+    assert_eq!(
+        due(no_license, u64::MAX),
+        None,
+        "nor one whose license doesn't"
+    );
+}
+
+#[test]
+fn a_refresh_answer_reads_its_tokens_and_the_licenses_that_ended() {
+    let fresh = issue(&license(Kind::Purchase, None), &key(7));
+    let body = json!({
+        "tokens": [fresh],
+        "ended": [{ "license": "lic_2", "reason": "revoked" }],
+    });
+    let answer = RefreshAnswer::parse(body.to_string().as_bytes()).unwrap();
+    assert_eq!(answer.tokens, [fresh]);
+    assert_eq!(answer.ended.len(), 1);
+    assert_eq!(answer.ended[0].license, "lic_2");
+    assert_eq!(answer.ended[0].reason, "revoked");
+
+    assert_eq!(
+        RefreshAnswer::parse(&vec![b' '; REFRESH_LIMIT + 1]),
+        Err(Unread::TooLarge)
+    );
+    assert!(
+        matches!(
+            RefreshAnswer::parse(&vec![b' '; REFRESH_LIMIT]),
+            Err(Unread::Malformed(_))
+        ),
+        "the limit itself is read"
+    );
+    assert!(matches!(
+        RefreshAnswer::parse(b"{\"tokens\":[]}"),
+        Err(Unread::Malformed(_))
+    ));
+}
+
+#[test]
+fn each_reason_a_license_ended_says_so() {
+    let said = |reason: &str| l10n::english(&ended(reason));
+    assert_eq!(said("revoked"), "its license was revoked");
+    assert_eq!(said("expired"), "its license expired");
+    assert_eq!(
+        said("not_activated"),
+        "this device is no longer activated for its license"
+    );
+    assert_eq!(said("something new"), said("not_activated"));
+}
+
+#[test]
+fn the_license_keys_this_notcho_ships_parse() {
+    let keys = license_keys(LICENSE_KEYS);
+    assert_eq!(keys.values().flatten().count(), LICENSE_KEYS.len());
+    let named = public(7).to_string();
+    let two = license_keys(&[
+        ("market", &named),
+        (
+            "market",
+            "ed25519:AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",
+        ),
+    ]);
+    assert_eq!(two["market"].len(), 2, "a marketplace may have several");
+    assert_eq!(two["market"][0], public(7));
+}
+
+/// A store that fails to load or to save.
+struct Broken(bool);
+
+impl KvStore for Broken {
+    fn load(&self) -> Result<Entries, KvError> {
+        if self.0 {
+            return Err(KvError::Io(std::io::ErrorKind::PermissionDenied.into()));
+        }
+        Ok(Entries::new())
+    }
+
+    fn flush(&self, _: &Entries) -> Result<(), KvError> {
+        Err(KvError::Io(std::io::ErrorKind::PermissionDenied.into()))
+    }
+}
+
+#[test]
+fn the_device_key_is_made_once_and_kept() {
+    let store = MemoryKvStore::default();
+    let made = device_key(&store, || [3; 32]).unwrap();
+    assert_eq!(made.public(), public(3));
+    let kept = device_key(&store, || unreachable!("kept, not made again")).unwrap();
+    assert_eq!(kept.public(), public(3));
+
+    // One that doesn't read is made again: tokens bound to it are restored on the new one.
+    let mut entries = Entries::new();
+    entries.insert("seed".to_owned(), json!("not base64!"));
+    store.flush(&entries).unwrap();
+    assert_eq!(device_key(&store, || [4; 32]).unwrap().public(), public(4));
+    entries.insert("seed".to_owned(), json!("AAAA"));
+    store.flush(&entries).unwrap();
+    assert_eq!(
+        device_key(&store, || [4; 32]).unwrap().public(),
+        public(4),
+        "too short"
+    );
+
+    assert!(device_key(&Broken(true), || [3; 32]).is_err(), "unreadable");
+    assert!(
+        device_key(&Broken(false), || [3; 32]).is_err(),
+        "unsaved: never used"
+    );
+}
+
+#[test]
+fn a_trial_says_how_many_days_are_left() {
+    let trial = LicenseState::Trial {
+        until: ISSUED + 7 * DAY,
+    };
+    assert_eq!(trial.days_left(ISSUED), Some(7));
+    assert_eq!(trial.days_left(ISSUED + 1), Some(7), "a part day counts");
+    assert_eq!(trial.days_left(ISSUED + 7 * DAY - 1), Some(1));
+    assert_eq!(trial.days_left(ISSUED + 7 * DAY), Some(0));
+    assert_eq!(
+        LicenseState::Licensed { until: None }.days_left(ISSUED),
+        None
+    );
+    assert_eq!(
+        LicenseState::Grace {
+            until: ISSUED + DAY
+        }
+        .days_left(ISSUED),
+        None
+    );
 }

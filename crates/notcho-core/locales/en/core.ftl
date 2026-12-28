@@ -150,6 +150,7 @@ catalog-expired = the catalog expired at { $expires } (seconds since 1970, UTC):
 license-missing = there is no license for it on this device
 license-expired = its license expired
 license-revoked = its license was revoked
+license-not-activated = this device is no longer activated for its license
 license-wrong-device = its license is for another device
 license-out-of-range = its license doesn't cover this version
 license-invalid = its license isn't valid: { $error }
@@ -179,6 +180,7 @@ feed-other-package = { $source ->
 }
 update-failed = not updated from its feed: { $error }
 revocations-failed = the marketplace's revocation list wasn't read: { $error }
+licenses-refresh-failed = the licenses weren't refreshed: { $error }
 store-not-listed = the store's catalog doesn't list { $plugin }
 store-not-installed = not installed from the store: { $error }
 updates-none = No plugin updates: every plugin with an update feed is up to date

@@ -15,6 +15,8 @@ public enum CoreCommand: Sendable, Equatable {
     case searchStore(text: String, category: String?)
     /// `Core.installFromStore`: installs or updates `plugin` from the store.
     case installFromStore(plugin: String)
+    /// `Core.openLicense`: the paid plugin's page to buy it, or (`restore`) to restore a purchase on this device.
+    case openLicense(plugin: String, restore: Bool)
 
     /// Enables or disables `plugin`.
     public static func setEnabled(_ on: Bool, plugin: String) -> CoreCommand {

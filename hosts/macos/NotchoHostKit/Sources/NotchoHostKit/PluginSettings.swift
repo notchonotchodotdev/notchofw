@@ -20,18 +20,20 @@ public struct InstalledPlugin: Sendable, Equatable, Identifiable, Decodable {
     public let blocked: Bool
     /// A paid plugin's license state as the core names it (ADR 0033); `nil` for a free plugin.
     public let license: String?
+    /// The days a paid plugin's trial has left; `nil` otherwise, or from an older core.
+    public let trialDays: Int?
 
     public init(
         id: String, name: String, version: String, enabled: Bool, requested: [String], granted: [String], error: String?,
-        from: String? = nil, revoked: Bool = false, blocked: Bool = false, license: String? = nil
+        from: String? = nil, revoked: Bool = false, blocked: Bool = false, license: String? = nil, trialDays: Int? = nil
     ) {
         (self.id, self.name, self.version, self.enabled) = (id, name, version, enabled)
         (self.requested, self.granted, self.error, self.from, self.revoked) = (requested, granted, error, from, revoked)
-        (self.blocked, self.license) = (blocked, license)
+        (self.blocked, self.license, self.trialDays) = (blocked, license, trialDays)
     }
 
     private enum CodingKeys: String, CodingKey {
-        case id, name, version, enabled, requested, granted, error, from, revoked, blocked, license
+        case id, name, version, enabled, requested, granted, error, from, revoked, blocked, license, trialDays
     }
 
     public init(from decoder: any Decoder) throws {
@@ -43,7 +45,8 @@ public struct InstalledPlugin: Sendable, Equatable, Identifiable, Decodable {
             error: keys.decodeIfPresent(String.self, forKey: .error), from: keys.decodeIfPresent(String.self, forKey: .from),
             revoked: keys.decodeIfPresent(Bool.self, forKey: .revoked) ?? false,
             blocked: keys.decodeIfPresent(Bool.self, forKey: .blocked) ?? false,
-            license: keys.decodeIfPresent(String.self, forKey: .license))
+            license: keys.decodeIfPresent(String.self, forKey: .license),
+            trialDays: keys.decodeIfPresent(Int.self, forKey: .trialDays))
     }
 
     /// Shown under a guest app's plugin in Settings: where it comes from.
@@ -66,7 +69,12 @@ public struct InstalledPlugin: Sendable, Equatable, Identifiable, Decodable {
     /// state this host doesn't know.
     public var licenseStatus: (text: String, runs: Bool)? {
         switch license {
-        case "trial": (String(localized: "Trial", bundle: .module), true)
+        case "trial":
+            switch trialDays {
+            case 1: (String(localized: "Trial: 1 day left", bundle: .module), true)
+            case let days?: (String(localized: "Trial: \(days) days left", bundle: .module), true)
+            case nil: (String(localized: "Trial", bundle: .module), true)
+            }
         case "licensed": (String(localized: "Licensed", bundle: .module), true)
         case "grace": (String(localized: "Licensed; the subscription's renewal is pending", bundle: .module), true)
         case "missing": (String(localized: "Needs a license: there is none on this device", bundle: .module), false)
@@ -142,4 +150,10 @@ public final class PluginsSettingsModel {
     }
 
     public func cancelUninstall() { uninstalling = nil }
+
+    /// Buy…: the plugin's listing on the marketplace, in the browser (ADR 0033 §4).
+    public func buyLicense(plugin: String) { run(.openLicense(plugin: plugin, restore: false)) }
+
+    /// Restore Purchase…: the marketplace's page that activates this device for a license bought before.
+    public func restoreLicense(plugin: String) { run(.openLicense(plugin: plugin, restore: true)) }
 }

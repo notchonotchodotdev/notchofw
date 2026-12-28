@@ -225,3 +225,13 @@ The marketplace service's `payments` module (spec §5.5) builds checkout, purcha
 - **Who may buy:** checkout and trials refuse the listing's own account (409 `own_listing`) and a delisted listing (404, as its other public reads).
 - **Deactivation:** `DELETE /v1/licenses/{id}/devices/{device}` by the license's account frees a slot. 5 deactivations per license in 30 days, since each freed slot takes a new token and a purchase's token never expires; the deactivated device's refresh answers `not_activated`. Activations record `refreshed_at`, the last refresh, shown with the devices when restoring purchases.
 - **Not built here:** the website's buy, trial and restore pages; the real `PaymentVendor` adapter (NOT-486); `MARKET_LICENSE_KEY` moving to a KMS.
+
+## Hosts (NOT-488, NOT-490's host side, 2026-12-28)
+
+Every host composes its core in the FFI's root, so macOS, Windows and Linux share this:
+
+- **Device key:** made once from the OS's random bytes and kept in the data directory (`device.json`, `license::device_key`), not the OS keychain §9 names: the hosts have no keychain port yet, and a file keeps tests off the user's keychain. A key that doesn't read is made again; tokens bound to the lost one show the buy state until restored. A key that can't be saved is logged and no paid plugin runs. Moving it to the keychain is a later change.
+- **Refresh:** with each daily update check (a minute after launch, then every 24 hours, not while the app is a guest), one `POST <market>/v1/licenses/refresh` carries every stored token whose `refresh` time has come; trials never refresh. The daily check is the retry: no separate backoff. A fresh token replaces the stored one unless it doesn't verify for that plugin; a license in `ended` loses its token whatever the reason, so a deactivated device's never-expiring purchase stops (`not_activated`), and a running plugin stops with a notice saying why (revoked, expired, or this device no longer activated). An answer that doesn't arrive or read is logged and the tokens kept: a purchase never stops for being offline, and a subscription's `expires` already holds its grace.
+- **Mid-session expiry:** the daily check also checks each running paid plugin's license again, so a trial or subscription that ends while it runs stops within a day.
+- **Buy and restore:** Settings shows a trial's days left, and for the buy state **Buy…** (`<market>/listings/<id>`) and **Restore Purchase…** (`<market>/restore/<id>?device=<device key>`), opened in the browser. The restore page and handing its token back to the host are the website's (not built yet).
+- **License keys:** `license::LICENSE_KEYS`, empty until the marketplace's license key exists, as `MARKETPLACE_KEYS` is.

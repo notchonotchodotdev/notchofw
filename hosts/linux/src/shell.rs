@@ -1501,6 +1501,7 @@ impl App {
             CoreCommand::OpenStore => self.core.open_store(),
             CoreCommand::SearchStore { text, category } => self.core.search_store(text, category),
             CoreCommand::InstallFromStore(plugin) => self.core.install_from_store(plugin),
+            CoreCommand::OpenLicense { plugin, restore } => self.core.open_license(plugin, restore),
         };
         if let Err(e) = done {
             eprintln!("notcho: the core refused a change: {e}");

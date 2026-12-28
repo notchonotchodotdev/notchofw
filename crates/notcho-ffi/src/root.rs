@@ -13,8 +13,9 @@ use notcho_core::host::{HostCall, HostNotice, Notifier as _, PermissionPrompter 
 use notcho_core::installer::{DirPluginFiles, Installer, MemoryPluginFiles};
 use notcho_core::kv::{FileKvStore, MemoryKvStore};
 use notcho_core::l10n::{self, Message};
+use notcho_core::license::{LICENSE_KEYS, Licenses, device_key, license_keys};
 use notcho_core::lifecycle::Lifecycle;
-use notcho_core::log::Logger;
+use notcho_core::log::{Level, Logger, Record};
 use notcho_core::manager::{HostContext, InstalledPlugin, Manager};
 use notcho_core::network::HttpClient;
 use notcho_core::permissions::Permissions;
@@ -146,6 +147,24 @@ fn driver(
     let exchanges = Arc::new(AtomicU64::default());
     let market =
         std::env::var(updates::MARKET_VAR).unwrap_or_else(|_| updates::MARKET_URL.to_owned());
+    // shortcut: the device key lives in the data directory, not the OS keychain ADR 0033 names;
+    // move it there once a keychain port exists for the hosts (the CLI's `keyring` stores).
+    let device = device_key(&FileKvStore::new(setup.data.join("device.json")), || {
+        let mut seed = [0; 32];
+        getrandom::fill(&mut seed).expect("the OS gives random bytes");
+        seed
+    })
+    .map(Arc::new)
+    .inspect_err(|e| {
+        let message = format!("paid plugins won't run: the device key couldn't be kept: {e}");
+        logger.log(&Record {
+            level: Level::Error,
+            plugin: None,
+            message: &message,
+            fields: &[],
+        });
+    })
+    .ok();
     let mut prompts = Prompts {
         host: host.clone(),
         ids: request_ids.clone(),
@@ -209,6 +228,14 @@ fn driver(
             logger.clone(),
         )
         .with_updates(Updates::new(public.clone(), post, exchanges.clone()).with_market(&market));
+        let manager = match &device {
+            Some(device) => manager.with_licenses(Licenses {
+                device: device.clone(),
+                clock: clock.clone(),
+                keys: license_keys(LICENSE_KEYS),
+            }),
+            None => manager,
+        };
         let settings = SettingsService::load(settings.clone(), host.clone());
         // At every build, so a rebuilt core tells the host again what it loaded.
         observer.settings_changed(settings.current().to_json().to_string());

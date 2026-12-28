@@ -19,6 +19,7 @@ fn plugin(id: &str, enabled: bool) -> InstalledPlugin {
         revoked: false,
         blocked: false,
         license: None,
+        trial_days: None,
     }
 }
 

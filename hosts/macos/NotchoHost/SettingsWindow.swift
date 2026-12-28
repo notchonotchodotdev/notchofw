@@ -219,7 +219,13 @@ struct PluginRow: View {
                 }
             }
             if let license = plugin.licenseStatus {
-                Text(verbatim: license.text).font(.caption).foregroundStyle(license.runs ? Color.secondary : Color.red)
+                HStack {
+                    Text(verbatim: license.text).font(.caption).foregroundStyle(license.runs ? Color.secondary : Color.red)
+                    if !license.runs {
+                        Button("Buy…") { model.buyLicense(plugin: plugin.id) }
+                        Button("Restore Purchase…") { model.restoreLicense(plugin: plugin.id) }
+                    }
+                }
             }
         }
         .padding(.vertical, 4)

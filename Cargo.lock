@@ -2318,6 +2318,7 @@ dependencies = [
 name = "notcho-ffi"
 version = "1.0.0"
 dependencies = [
+ "getrandom 0.4.4",
  "notcho-core",
  "notcho-devserver",
  "notcho-network",

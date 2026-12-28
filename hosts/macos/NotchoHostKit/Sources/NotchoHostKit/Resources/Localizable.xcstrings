@@ -141,6 +141,26 @@
         }
       }
     },
+    "Trial: 1 day left" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trial: 1 day left"
+          }
+        }
+      }
+    },
+    "Trial: %lld days left" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Trial: %lld days left"
+          }
+        }
+      }
+    },
     "Verified by %@" : {
       "localizations" : {
         "en" : {

@@ -462,6 +462,14 @@ impl Driver {
         self.manager.install_from_store(plugin)
     }
 
+    /// Opens `plugin`'s listing on the marketplace to buy it, or (`restore`) the page that
+    /// activates this device for a license bought before (ADR 0033 §4); nothing for a plugin
+    /// that isn't paid.
+    pub fn open_license(&self, plugin: &str, restore: bool) -> Vec<HostCall> {
+        let page = self.manager.license_page(plugin, restore);
+        page.map(HostCall::Open).into_iter().collect()
+    }
+
     /// Carries on with an update check's `answer`, which the core's `post` handed back.
     pub fn updated(&mut self, answer: Answer, timers: &dyn Scheduler) -> Vec<HostCall> {
         let now = self.clock.monotonic();

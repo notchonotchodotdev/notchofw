@@ -84,6 +84,23 @@ func aPaidPluginShowsItsLicense(state: String, text: String, runs: Bool) {
     #expect(plugin.licenseStatus?.text == text && plugin.licenseStatus?.runs == runs)
 }
 
+@Test func aTrialSaysHowManyDaysItHasLeft() {
+    let json =
+        #"[{"id":"dev.p","name":"P","version":"1","enabled":true,"requested":[],"granted":[],"error":null,"license":"trial","trialDays":1},{"id":"dev.q","name":"Q","version":"1","enabled":true,"requested":[],"granted":[],"error":null,"license":"trial","trialDays":6}]"#
+    let plugins = InstalledPlugin.list(json: json)!
+    #expect(plugins[0].trialDays == 1 && plugins[0].licenseStatus?.text == "Trial: 1 day left")
+    #expect(plugins[1].licenseStatus?.text == "Trial: 6 days left")
+}
+
+/// The buy state offers Buy… and Restore Purchase…, which open the plugin's pages on the marketplace (ADR 0033 §4).
+@MainActor
+@Test func buyAndRestoreOpenTheLicensePages() {
+    let (model, sent) = model()
+    model.buyLicense(plugin: "dev.p")
+    model.restoreLicense(plugin: "dev.p")
+    #expect(sent() == [.openLicense(plugin: "dev.p", restore: false), .openLicense(plugin: "dev.p", restore: true)])
+}
+
 @Test func aFreePluginOrAStateThisHostDoesNotKnowShowsNoLicense() {
     #expect(InstalledPlugin.list(json: "[\(weatherJSON)]")![0].licenseStatus == nil)
     let plugin = InstalledPlugin(
@@ -96,6 +113,7 @@ func aPaidPluginShowsItsLicense(state: String, text: String, runs: Bool) {
     #"[{"id":"x","name":"X","version":"1","enabled":true,"requested":[],"granted":[],"error":null,"revoked":"yes"}]"#,
     #"[{"id":"x","name":"X","version":"1","enabled":true,"requested":[],"granted":[],"error":null,"blocked":"yes"}]"#,
     #"[{"id":"x","name":"X","version":"1","enabled":true,"requested":[],"granted":[],"error":null,"license":1}]"#,
+    #"[{"id":"x","name":"X","version":"1","enabled":true,"requested":[],"granted":[],"error":null,"trialDays":"1"}]"#,
 ])
 func aMalformedListDoesNotParse(json: String) {
     #expect(InstalledPlugin.list(json: json) == nil)

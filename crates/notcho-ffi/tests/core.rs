@@ -397,6 +397,31 @@ fn an_unreadable_registry_is_reported_and_the_core_runs_without_plugins() {
     host.wait_for("a state frame", |c| c.starts_with("state "));
 }
 
+#[test]
+fn the_device_key_is_made_once_and_kept_in_the_data_directory() {
+    let dir = TempDir::new().unwrap();
+    let kept = dir.path().join("device.json");
+    let (core, _host) = started(dir.path());
+    let made = std::fs::read_to_string(&kept).unwrap();
+    assert!(made.contains("\"seed\""), "{made}");
+    // Buy and restore open nothing for a plugin that isn't installed.
+    core.open_license(PLUGIN.to_owned(), false).unwrap();
+    core.shutdown();
+    let (_core, _host) = started(dir.path());
+    assert_eq!(std::fs::read_to_string(&kept).unwrap(), made);
+}
+
+#[test]
+fn a_device_key_that_cant_be_kept_is_logged_and_no_paid_plugin_runs() {
+    let dir = TempDir::new().unwrap();
+    std::fs::create_dir(dir.path().join("device.json")).unwrap();
+    let (core, host) = started(dir.path());
+    core.send(displays_changed()).unwrap();
+    host.wait_for("the device key's error", |c| {
+        c.starts_with("log Error None paid plugins won't run: the device key couldn't be kept: ")
+    });
+}
+
 const PLUGIN: &str = "com.example.hello";
 
 /// Installs and enables a plugin whose `onLoad` logs what it was loaded with.

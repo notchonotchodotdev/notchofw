@@ -39,6 +39,9 @@ pub struct InstalledPlugin {
     pub blocked: bool,
     /// A paid plugin's license state as the core names it (ADR 0033); `None` for a free plugin.
     pub license: Option<String>,
+    /// The days a paid plugin's trial has left; `None` otherwise, or from an older core. A
+    /// `u16` keeps the menu's items small, and a trial lasts days, not years.
+    pub trial_days: Option<u16>,
 }
 
 impl InstalledPlugin {
@@ -74,6 +77,10 @@ impl InstalledPlugin {
             revoked: flag("revoked")?,
             blocked: flag("blocked")?,
             license: optional("license")?,
+            trial_days: match plugin.get("trialDays") {
+                None | Some(Value::Null) => None,
+                Some(days) => Some(days.as_u64().and_then(|d| u16::try_from(d).ok())?),
+            },
         })
     }
 
@@ -125,6 +132,10 @@ pub enum PaneAction {
     StoreCategory(String),
     /// Installs or updates the plugin from the store.
     StoreInstall(String),
+    /// Opens the paid plugin's listing to buy it, or the page that restores a purchase on this
+    /// device (ADR 0033 §4).
+    BuyLicense(String),
+    RestoreLicense(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -510,6 +521,14 @@ impl SettingsPane {
                 self.store.as_ref().map(|store| store.category(category))
             }
             PaneAction::StoreInstall(plugin) => Some(CoreCommand::InstallFromStore(plugin.clone())),
+            PaneAction::BuyLicense(plugin) => Some(CoreCommand::OpenLicense {
+                plugin: plugin.clone(),
+                restore: false,
+            }),
+            PaneAction::RestoreLicense(plugin) => Some(CoreCommand::OpenLicense {
+                plugin: plugin.clone(),
+                restore: true,
+            }),
             PaneAction::DeveloperConnection => Some(CoreCommand::developer_connection(
                 !self.developer.as_ref().is_some_and(|d| d.on()),
             )),
@@ -563,28 +582,50 @@ impl SettingsPane {
     }
 }
 
-/// A paid plugin's license `state` (ADR 0033): a note while it lets the plugin run, else an error;
-/// `None` for a state this host doesn't know.
-fn license_row(state: &str, text: &HostText) -> Option<Row> {
-    let (kind, message) = match state {
-        "trial" => (RowKind::Text, Message::new("settings-license-trial")),
-        "licensed" => (RowKind::Text, Message::new("settings-license-licensed")),
-        "grace" => (RowKind::Text, Message::new("settings-license-grace")),
-        "missing" => (RowKind::Error, Message::new("settings-license-missing")),
-        "expired" => (RowKind::Error, Message::new("settings-license-expired")),
-        "revoked" => (RowKind::Error, Message::new("settings-license-revoked")),
-        "wrong-device" => (
+/// A paid plugin's license state (ADR 0033): a note while it lets the plugin run (a trial's with
+/// its days left), else an error with Buy… and Restore Purchase…; nothing for a state this host
+/// doesn't know.
+fn license_rows(plugin: &InstalledPlugin, text: &HostText, rows: &mut Vec<Row>) {
+    let Some(state) = plugin.license.as_deref() else {
+        return;
+    };
+    let (kind, message) = match (state, plugin.trial_days) {
+        ("trial", Some(days)) => (
+            RowKind::Text,
+            Message::new("settings-license-trial-days").arg("days", u64::from(days)),
+        ),
+        ("trial", None) => (RowKind::Text, Message::new("settings-license-trial")),
+        ("licensed", _) => (RowKind::Text, Message::new("settings-license-licensed")),
+        ("grace", _) => (RowKind::Text, Message::new("settings-license-grace")),
+        ("missing", _) => (RowKind::Error, Message::new("settings-license-missing")),
+        ("expired", _) => (RowKind::Error, Message::new("settings-license-expired")),
+        ("revoked", _) => (RowKind::Error, Message::new("settings-license-revoked")),
+        ("wrong-device", _) => (
             RowKind::Error,
             Message::new("settings-license-wrong-device"),
         ),
-        "out-of-range" => (
+        ("out-of-range", _) => (
             RowKind::Error,
             Message::new("settings-license-out-of-range"),
         ),
-        "invalid" => (RowKind::Error, Message::new("settings-license-invalid")),
-        _ => return None,
+        ("invalid", _) => (RowKind::Error, Message::new("settings-license-invalid")),
+        _ => return,
     };
-    Some(Row::new(kind, text.render(&message), true))
+    let buys = kind == RowKind::Error;
+    rows.push(Row::new(kind, text.render(&message), true));
+    if buys {
+        let id = || plugin.id.clone();
+        rows.push(Row::new(
+            RowKind::Button(PaneAction::BuyLicense(id())),
+            text.say("settings-license-buy"),
+            true,
+        ));
+        rows.push(Row::new(
+            RowKind::Button(PaneAction::RestoreLicense(id())),
+            text.say("settings-license-restore"),
+            true,
+        ));
+    }
 }
 
 /// A plugin's toggle, its id and version, a checkbox per permission it asks for, ticked when
@@ -642,13 +683,7 @@ fn plugin_rows(
     if plugin.blocked {
         rows.push(Row::new(RowKind::Error, text.say("settings-blocked"), true));
     }
-    if let Some(row) = plugin
-        .license
-        .as_deref()
-        .and_then(|state| license_row(state, text))
-    {
-        rows.push(row);
-    }
+    license_rows(plugin, text, rows);
     let name = || plugin.name.clone();
     let moves = moves.into_iter().zip([
         (
