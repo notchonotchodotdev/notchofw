@@ -2,6 +2,9 @@
 
 use std::sync::Mutex;
 
+use notcho_marketplace::community::{
+    Action, CommunityStore, Moderation, Rating, Report, ReportState,
+};
 use notcho_marketplace::listings::{
     AppBuild, Listing, ListingQuery, ListingStore, ListingVersion, Move, State,
 };
@@ -21,6 +24,9 @@ struct Data {
     versions: Vec<ListingVersion>,
     builds: Vec<AppBuild>,
     log: Vec<Move>,
+    ratings: Vec<Rating>,
+    reports: Vec<Report>,
+    moderation: Vec<Moderation>,
 }
 
 #[derive(Default)]
@@ -475,6 +481,12 @@ impl ListingStore for MemoryStore {
                     .is_none_or(|c| l.categories.contains(c))
             })
             .filter(|l| published(&l.id))
+            .filter(|l| {
+                !data
+                    .moderation
+                    .iter()
+                    .any(|m| m.action == Action::Delist && m.listing_id == l.id)
+            })
             .cloned()
             .collect();
         found.sort_by(|a, b| (&a.name, &a.id).cmp(&(&b.name, &b.id)));
@@ -821,6 +833,216 @@ impl ListingStore for BrokenStore {
         broken()
     }
     fn log<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, StoreResult<Vec<Move>>> {
+        broken()
+    }
+}
+
+impl CommunityStore for MemoryStore {
+    fn put_rating<'a>(&'a self, rating: &'a Rating) -> BoxFuture<'a, StoreResult<Rating>> {
+        let mut data = self.data.lock().unwrap();
+        let mine = |r: &&mut Rating| {
+            r.listing_id == rating.listing_id && r.account_id == rating.account_id
+        };
+        let stored = if let Some(old) = data.ratings.iter_mut().find(mine) {
+            old.stars = rating.stars;
+            old.text.clone_from(&rating.text);
+            old.updated_at = rating.updated_at;
+            old.clone()
+        } else {
+            data.ratings.push(rating.clone());
+            rating.clone()
+        };
+        ready(Ok(stored))
+    }
+
+    fn rating<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<Option<Rating>>> {
+        let data = self.data.lock().unwrap();
+        ready(Ok(data.ratings.iter().find(|r| r.id == id).cloned()))
+    }
+
+    fn ratings<'a>(
+        &'a self,
+        listing: &'a str,
+        offset: i64,
+        limit: i64,
+    ) -> BoxFuture<'a, StoreResult<Vec<Rating>>> {
+        let data = self.data.lock().unwrap();
+        let mut found: Vec<Rating> = data
+            .ratings
+            .iter()
+            .filter(|r| r.listing_id == listing && r.hidden_at.is_none())
+            .cloned()
+            .collect();
+        found.sort_by(|a, b| (b.created_at, &a.id).cmp(&(a.created_at, &b.id)));
+        let skip = usize::try_from(offset).unwrap_or(usize::MAX);
+        let take = usize::try_from(limit).unwrap_or(0);
+        ready(Ok(found.into_iter().skip(skip).take(take).collect()))
+    }
+
+    fn rating_totals<'a>(&'a self, listing: &'a str) -> BoxFuture<'a, StoreResult<(i64, i64)>> {
+        let data = self.data.lock().unwrap();
+        let shown = data
+            .ratings
+            .iter()
+            .filter(|r| r.listing_id == listing && r.hidden_at.is_none());
+        let (count, sum) = shown.fold((0, 0), |(n, s), r| (n + 1, s + i64::from(r.stars)));
+        ready(Ok((count, sum)))
+    }
+
+    fn delete_rating<'a>(
+        &'a self,
+        id: &'a str,
+        account: &'a str,
+    ) -> BoxFuture<'a, StoreResult<()>> {
+        let mut data = self.data.lock().unwrap();
+        data.ratings
+            .retain(|r| !(r.id == id && r.account_id == account));
+        ready(Ok(()))
+    }
+
+    fn reply<'a>(
+        &'a self,
+        id: &'a str,
+        text: &'a str,
+        at: i64,
+    ) -> BoxFuture<'a, StoreResult<bool>> {
+        let mut data = self.data.lock().unwrap();
+        let Some(rating) = data
+            .ratings
+            .iter_mut()
+            .find(|r| r.id == id && r.reply.is_none())
+        else {
+            return ready(Ok(false));
+        };
+        rating.reply = Some(text.to_owned());
+        rating.replied_at = Some(at);
+        ready(Ok(true))
+    }
+
+    fn insert_report<'a>(&'a self, report: &'a Report) -> BoxFuture<'a, StoreResult<()>> {
+        self.data.lock().unwrap().reports.push(report.clone());
+        ready(Ok(()))
+    }
+
+    fn report<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<Option<Report>>> {
+        let data = self.data.lock().unwrap();
+        ready(Ok(data.reports.iter().find(|r| r.id == id).cloned()))
+    }
+
+    fn open_reports(&self) -> BoxFuture<'_, StoreResult<Vec<Report>>> {
+        let data = self.data.lock().unwrap();
+        let mut found: Vec<Report> = data
+            .reports
+            .iter()
+            .filter(|r| r.state == ReportState::Open)
+            .cloned()
+            .collect();
+        found.sort_by(|a, b| (a.created_at, &a.id).cmp(&(b.created_at, &b.id)));
+        ready(Ok(found))
+    }
+
+    fn moderate<'a>(&'a self, m: &'a Moderation) -> BoxFuture<'a, StoreResult<bool>> {
+        let mut data = self.data.lock().unwrap();
+        let done = match m.action {
+            Action::Delist | Action::Block => !data.moderation.iter().any(|o| {
+                o.action == m.action && o.listing_id == m.listing_id && o.version == m.version
+            }),
+            Action::Hide => data
+                .ratings
+                .iter_mut()
+                .find(|r| {
+                    Some(&r.id) == m.review_id.as_ref()
+                        && r.listing_id == m.listing_id
+                        && r.hidden_at.is_none()
+                })
+                .map(|r| r.hidden_at = Some(m.at))
+                .is_some(),
+            Action::Resolve | Action::Dismiss => data
+                .reports
+                .iter_mut()
+                .find(|r| Some(&r.id) == m.report_id.as_ref() && r.state == ReportState::Open)
+                .map(|r| {
+                    r.state = if m.action == Action::Resolve {
+                        ReportState::Resolved
+                    } else {
+                        ReportState::Dismissed
+                    };
+                    r.decided_at = Some(m.at);
+                })
+                .is_some(),
+        };
+        if done {
+            data.moderation.push(m.clone());
+        }
+        ready(Ok(done))
+    }
+
+    fn takedowns<'a>(
+        &'a self,
+        listing: Option<&'a str>,
+    ) -> BoxFuture<'a, StoreResult<Vec<Moderation>>> {
+        let data = self.data.lock().unwrap();
+        ready(Ok(data
+            .moderation
+            .iter()
+            .filter(|m| m.action.is_takedown())
+            .filter(|m| listing.is_none_or(|l| m.listing_id == l))
+            .cloned()
+            .collect()))
+    }
+
+    fn delete_closed(&self, before: i64) -> BoxFuture<'_, StoreResult<u64>> {
+        let mut data = self.data.lock().unwrap();
+        let count = data.reports.len() + data.ratings.len();
+        data.reports
+            .retain(|r| r.state == ReportState::Open || r.decided_at.is_none_or(|at| at > before));
+        data.ratings
+            .retain(|r| r.hidden_at.is_none_or(|at| at > before));
+        let left = data.reports.len() + data.ratings.len();
+        ready(Ok((count - left) as u64))
+    }
+}
+
+impl CommunityStore for BrokenStore {
+    fn put_rating<'a>(&'a self, _: &'a Rating) -> BoxFuture<'a, StoreResult<Rating>> {
+        broken()
+    }
+    fn rating<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Option<Rating>>> {
+        broken()
+    }
+    fn ratings<'a>(
+        &'a self,
+        _: &'a str,
+        _: i64,
+        _: i64,
+    ) -> BoxFuture<'a, StoreResult<Vec<Rating>>> {
+        broken()
+    }
+    fn rating_totals<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<(i64, i64)>> {
+        broken()
+    }
+    fn delete_rating<'a>(&'a self, _: &'a str, _: &'a str) -> BoxFuture<'a, StoreResult<()>> {
+        broken()
+    }
+    fn reply<'a>(&'a self, _: &'a str, _: &'a str, _: i64) -> BoxFuture<'a, StoreResult<bool>> {
+        broken()
+    }
+    fn insert_report<'a>(&'a self, _: &'a Report) -> BoxFuture<'a, StoreResult<()>> {
+        broken()
+    }
+    fn report<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Option<Report>>> {
+        broken()
+    }
+    fn open_reports(&self) -> BoxFuture<'_, StoreResult<Vec<Report>>> {
+        broken()
+    }
+    fn moderate<'a>(&'a self, _: &'a Moderation) -> BoxFuture<'a, StoreResult<bool>> {
+        broken()
+    }
+    fn takedowns<'a>(&'a self, _: Option<&'a str>) -> BoxFuture<'a, StoreResult<Vec<Moderation>>> {
+        broken()
+    }
+    fn delete_closed(&self, _: i64) -> BoxFuture<'_, StoreResult<u64>> {
         broken()
     }
 }

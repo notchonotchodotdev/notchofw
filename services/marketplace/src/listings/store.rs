@@ -44,7 +44,8 @@ pub trait ListingStore: Store {
     fn insert_listing<'a>(&'a self, listing: &'a Listing) -> BoxFuture<'a, StoreResult<()>>;
     fn update_listing<'a>(&'a self, listing: &'a Listing) -> BoxFuture<'a, StoreResult<()>>;
     fn listing<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<Option<Listing>>>;
-    /// The listings with a published version that `query` matches, by name (byte order), then id.
+    /// The listings with a published version that `query` matches and that weren't delisted
+    /// (`crate::community`), by name (byte order), then id.
     fn listings<'a>(&'a self, query: &'a ListingQuery) -> BoxFuture<'a, StoreResult<Vec<Listing>>>;
     /// The accounts that verified `domain`, by id.
     fn verified_domain_owners<'a>(

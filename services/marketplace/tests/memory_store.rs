@@ -20,3 +20,8 @@ fn each_secret_kind_is_stored_under_its_own_name() {
 async fn the_memory_store_passes_the_listing_contract() {
     support::listing_contract::contract(&support::MemoryStore::default()).await;
 }
+
+#[tokio::test]
+async fn the_memory_store_passes_the_community_contract() {
+    support::community_contract::contract(&support::MemoryStore::default()).await;
+}

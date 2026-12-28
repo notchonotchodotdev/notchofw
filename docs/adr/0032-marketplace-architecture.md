@@ -144,17 +144,23 @@ POST /v1/listings/{id}/versions/{v}/pull           developer or staff: pull a ve
   4. **Revoke the key** (ADR 0031). For malware or a stolen key: nothing it signed installs, and its installed plugins are disabled once.
 - **Process.** Each takedown records a reason, which the developer sees (a statement of reasons, as the EU's Digital Services Act expects), and the developer can appeal once to a different reviewer. Levels 3 and 4 need a second staff member to confirm, or a single person can act in an emergency and a second one review it within 24 hours.
 
+**Built (NOT-484, 2026-12-28)** in `services/marketplace` (`community`, spec §5.5), with these deviations:
+
+- Ratings and reviews are one record: stars with an optional text of up to 2000 characters. A verified email is any account's email (only verified ones are stored). Burst detection isn't built; reviews can be reported and hidden.
+- Reports take a signed-in account, not an email alone, and are limited to ten an hour per account. The reporter's contact is their account's email.
+- Moderators are the reviewers of §4. Delisting (level 1), hiding a review and recording a version block (level 3) are one endpoint, each with a reason in an append-only moderation log, beside the report decisions. A block is only recorded: the signed revocation list reads it (NOT-480), and the second-person confirmation isn't built. Appeals, lifting a takedown and pulling a version (level 2) aren't built.
+
 ### 10. Data retention and privacy
 
-| Data                                              | Why                           | Kept                                                                             |
-| ------------------------------------------------- | ----------------------------- | -------------------------------------------------------------------------------- |
-| Account: email, name, OAuth subject, 2FA          | Contract                      | Until deletion, then 30 days in backups                                          |
-| Developer: profile, linked keys, verified domains | Contract, public listing      | While listings exist. Keys and claimed ids are kept, to stop reuse               |
-| Listings, versions, review results, audit log     | Contract, security            | Listings until removed. Audit log 3 years                                        |
-| Pulled or rejected uploads                        | Security investigations       | 1 year, private                                                                  |
-| Ratings, reviews, reports                         | Contract, legitimate interest | Until deleted. Deleting the account makes its reviews anonymous ("deleted user") |
-| Request logs with IP addresses                    | Security, abuse               | 30 days                                                                          |
-| Download counts                                   | Rankings, developer stats     | Aggregated per day per version and country, with no IP or device id              |
+| Data                                              | Why                           | Kept                                                                                                                                                                                                                    |
+| ------------------------------------------------- | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Account: email, name, OAuth subject, 2FA          | Contract                      | Until deletion, then 30 days in backups                                                                                                                                                                                 |
+| Developer: profile, linked keys, verified domains | Contract, public listing      | While listings exist. Keys and claimed ids are kept, to stop reuse                                                                                                                                                      |
+| Listings, versions, review results, audit log     | Contract, security            | Listings until removed. Audit log 3 years                                                                                                                                                                               |
+| Pulled or rejected uploads                        | Security investigations       | 1 year, private                                                                                                                                                                                                         |
+| Ratings, reviews, reports                         | Contract, legitimate interest | Until deleted. Deleting the account makes its reviews anonymous ("deleted user"). Decided reports and hidden reviews: 1 year after the decision, private; the moderation log, part of the audit log, keeps the decision |
+| Request logs with IP addresses                    | Security, abuse               | 30 days                                                                                                                                                                                                                 |
+| Download counts                                   | Rankings, developer stats     | Aggregated per day per version and country, with no IP or device id                                                                                                                                                     |
 
 - **No tracking.** The app and the site set only essential cookies (the session), so no consent banner is needed, and no third-party analytics run.
 - **GDPR basics.** A lawful basis for each row above. Users can export their data and delete their account from settings. Hosting vendors sign data processing agreements. EU data is stored in the EU, or transferred under the standard contractual clauses. A privacy policy and the records of processing go with NOT-476.

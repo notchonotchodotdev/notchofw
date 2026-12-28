@@ -13,6 +13,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         http_client,
     };
     use notcho_marketplace::clamav::ClamScan;
+    use notcho_marketplace::community::{Community, CommunityPorts};
     use notcho_marketplace::listings::{ListingPorts, Listings};
     use notcho_marketplace::postgres::PgStore;
 
@@ -20,10 +21,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let client = http_client()?;
     let store = Arc::new(PgStore::connect(&var("DATABASE_URL")?).await?);
     let clock = Arc::new(SystemClock);
+    let random = Arc::new(OsRandom);
     let ports = Ports {
         store: store.clone(),
         clock: clock.clone(),
-        random: Arc::new(OsRandom),
+        random: random.clone(),
         mailer: Arc::new(StderrMailer),
         github: Arc::new(GitHubOAuth {
             client: client.clone(),
@@ -42,7 +44,28 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         .unwrap_or_else(|_| "https://market.notchonotcho.dev".to_owned());
     let address = std::env::var("MARKET_LISTEN").unwrap_or_else(|_| "127.0.0.1:8080".to_owned());
     let market = Arc::new(Marketplace::new(ports, site));
+    let scanner = ClamScan {
+        program: std::env::var("MARKET_CLAMSCAN")
+            .unwrap_or_else(|_| "clamscan".to_owned())
+            .into(),
+    };
+    let listings = ListingPorts {
+        store: store.clone(),
+        blobs: Arc::new(FsBlobs::new(var("MARKET_BLOBS")?)),
+        scanner: Arc::new(scanner),
+        clock: clock.clone(),
+    };
+    let listings = Arc::new(Listings::new(listings, market.clone()));
+    let community = Arc::new(Community::new(
+        CommunityPorts {
+            store,
+            clock,
+            random,
+        },
+        listings.clone(),
+    ));
     let cleaner = market.clone();
+    let closer = community.clone();
     tokio::spawn(async move {
         let mut hourly = tokio::time::interval(std::time::Duration::from_secs(3600));
         loop {
@@ -50,20 +73,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             if let Err(error) = cleaner.clean_up().await {
                 eprintln!("clean-up failed: {error:?}");
             }
+            if let Err(error) = closer.clean_up().await {
+                eprintln!("community clean-up failed: {error:?}");
+            }
         }
     });
-    let scanner = ClamScan {
-        program: std::env::var("MARKET_CLAMSCAN")
-            .unwrap_or_else(|_| "clamscan".to_owned())
-            .into(),
-    };
-    let listings = ListingPorts {
-        store,
-        blobs: Arc::new(FsBlobs::new(var("MARKET_BLOBS")?)),
-        scanner: Arc::new(scanner),
-        clock,
-    };
-    let listings = Arc::new(Listings::new(listings, market));
     // The automated checks, on what was uploaded since the last run (NOT-479).
     let checker = listings.clone();
     tokio::spawn(async move {
@@ -75,7 +89,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
             }
         }
     });
-    let app = notcho_marketplace::http::api(listings);
+    let app = notcho_marketplace::http::api(community);
     let listener = tokio::net::TcpListener::bind(&address).await?;
     eprintln!("notcho-marketplace listening on {address}");
     // The connection's address is what sign-in links are limited by.

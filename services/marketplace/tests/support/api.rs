@@ -17,7 +17,7 @@ pub struct Api {
 
 impl Api {
     pub fn of(world: World) -> Self {
-        let app = api(world.listings.clone());
+        let app = api(world.community.clone());
         Self { world, app }
     }
 

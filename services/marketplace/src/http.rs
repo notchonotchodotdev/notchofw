@@ -1,7 +1,7 @@
 //! The HTTP API (ADR 0032 §7): each route reads its input, calls [`Marketplace`] and writes its
 //! answer. Errors are `{ "error": { "code", "message" } }`, except the device grant's token
-//! endpoint, which answers in OAuth's form (RFC 6749 §5.2). [`api`] adds the listing routes to
-//! [`router`]'s.
+//! endpoint, which answers in OAuth's form (RFC 6749 §5.2). [`api`] adds the listing and community
+//! routes to [`router`]'s.
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -21,6 +21,7 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::accounts::{Error, Marketplace, OAuthError, Principal, ProfileChange};
+use crate::community::{self, Community, RatingInput, ReportDecision, ReportInput, TakedownInput};
 use crate::listings::{self, Decision, ListingInput, Listings, MAX_BUILD, MAX_PACKAGE, Search};
 
 type Market = State<Arc<Marketplace>>;
@@ -395,16 +396,16 @@ async fn link_key(
 
 type Shop = State<Arc<Listings>>;
 
-/// The whole API: [`router`]'s routes and the listing routes.
-pub fn api(listings: Arc<Listings>) -> Router {
+/// The whole API: [`router`]'s routes, the listing routes and the community routes.
+pub fn api(community: Arc<Community>) -> Router {
+    let listings = community.listings().clone();
     let routes = Router::new()
         .route("/v1/listings", get(search))
-        .route("/v1/listings/{id}", get(listing).put(put_listing))
+        .route("/v1/listings/{id}", put(put_listing))
         .route(
             "/v1/listings/{id}/versions",
             post(upload).layer(DefaultBodyLimit::max(MAX_PACKAGE)),
         )
-        .route("/v1/listings/{id}/versions/{version}", get(version))
         .route(
             "/v1/listings/{id}/versions/{version}/builds/{os}",
             put(upload_build).layer(DefaultBodyLimit::max(MAX_BUILD)),
@@ -414,7 +415,9 @@ pub fn api(listings: Arc<Listings>) -> Router {
         .route("/v1/review/{id}/{version}", get(review).post(decide))
         .route("/v1/review/{id}/{version}/{os}", post(decide_build))
         .with_state(listings.clone());
-    router(listings.market().clone()).merge(routes)
+    router(listings.market().clone())
+        .merge(routes)
+        .merge(community_routes(community))
 }
 
 impl IntoResponse for listings::Error {
@@ -468,10 +471,6 @@ async fn search(
     Ok(Json(json!({ "listings": found })).into_response())
 }
 
-async fn listing(State(shop): Shop, Path(id): Path<String>) -> Result<Response, listings::Error> {
-    Ok(Json(shop.listing(&id).await?).into_response())
-}
-
 async fn put_listing(
     State(shop): Shop,
     Auth(principal): Auth,
@@ -490,13 +489,6 @@ async fn upload(
     let bytes = upload_body(body, MAX_PACKAGE)?;
     let made = shop.upload(&principal, &id, &bytes).await?;
     Ok((StatusCode::CREATED, Json(made)).into_response())
-}
-
-async fn version(
-    State(shop): Shop,
-    Path((id, version)): Path<(String, String)>,
-) -> Result<Response, listings::Error> {
-    Ok(Json(shop.version(&id, &version).await?).into_response())
 }
 
 #[derive(Deserialize)]
@@ -566,4 +558,150 @@ async fn decide_build(
         .decide(&principal, &id, &version, Some(&os), &decision)
         .await?;
     Ok(Json(view).into_response())
+}
+
+// Ratings, reviews, reports and takedowns (NOT-484). The listing's page and a version's are read
+// here, so a delisted listing's are hidden.
+
+type Town = State<Arc<Community>>;
+
+fn community_routes(community: Arc<Community>) -> Router {
+    Router::new()
+        .route("/v1/listings/{id}", get(listing))
+        .route("/v1/listings/{id}/versions/{version}", get(version))
+        .route("/v1/listings/{id}/reviews", get(reviews).post(rate))
+        .route("/v1/listings/{id}/reviews/{review}", delete(delete_review))
+        .route("/v1/listings/{id}/reviews/{review}/reply", post(reply))
+        .route("/v1/listings/{id}/takedowns", get(takedowns))
+        .route("/v1/reports", post(report))
+        .route("/v1/moderation/reports", get(open_reports))
+        .route("/v1/moderation/reports/{id}", post(decide_report))
+        .route("/v1/moderation/takedowns", post(take_down))
+        .with_state(community)
+}
+
+impl IntoResponse for community::Error {
+    fn into_response(self) -> Response {
+        let status = match &self {
+            Self::Listing(error) => return error.clone().into_response(),
+            Self::NotEligible => StatusCode::FORBIDDEN,
+            Self::AlreadyReplied | Self::AlreadyDecided => StatusCode::CONFLICT,
+        };
+        failure(status, self.code(), &self.message())
+    }
+}
+
+impl FromRequestParts<Arc<Community>> for Auth {
+    type Rejection = Error;
+
+    async fn from_request_parts(
+        parts: &mut Parts,
+        community: &Arc<Community>,
+    ) -> Result<Self, Self::Rejection> {
+        Self::from_request_parts(parts, community.listings().market()).await
+    }
+}
+
+async fn listing(State(town): Town, Path(id): Path<String>) -> Result<Response, community::Error> {
+    Ok(Json(town.listing(&id).await?).into_response())
+}
+
+async fn version(
+    State(town): Town,
+    Path((id, version)): Path<(String, String)>,
+) -> Result<Response, community::Error> {
+    Ok(Json(town.version(&id, &version).await?).into_response())
+}
+
+#[derive(Deserialize)]
+struct Page {
+    page: Option<i64>,
+}
+
+async fn reviews(
+    State(town): Town,
+    Path(id): Path<String>,
+    query: Result<Query<Page>, QueryRejection>,
+) -> Result<Response, community::Error> {
+    let Query(Page { page }) =
+        query.map_err(|_| Error::InvalidInput("page", "pages are numbers"))?;
+    let reviews = town.reviews(&id, page).await?;
+    Ok(Json(json!({ "reviews": reviews })).into_response())
+}
+
+async fn rate(
+    State(town): Town,
+    Auth(principal): Auth,
+    Path(id): Path<String>,
+    Body(input): Body<RatingInput>,
+) -> Result<Response, community::Error> {
+    Ok(Json(town.rate(&principal, &id, &input).await?).into_response())
+}
+
+async fn delete_review(
+    State(town): Town,
+    Auth(principal): Auth,
+    Path((id, review)): Path<(String, String)>,
+) -> Result<StatusCode, community::Error> {
+    town.delete_review(&principal, &id, &review).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Deserialize)]
+struct ReplyInput {
+    text: String,
+}
+
+async fn reply(
+    State(town): Town,
+    Auth(principal): Auth,
+    Path((id, review)): Path<(String, String)>,
+    Body(input): Body<ReplyInput>,
+) -> Result<Response, community::Error> {
+    Ok(Json(town.reply(&principal, &id, &review, &input.text).await?).into_response())
+}
+
+async fn takedowns(
+    State(town): Town,
+    Auth(principal): Auth,
+    Path(id): Path<String>,
+) -> Result<Response, community::Error> {
+    let takedowns = town.takedowns(&principal, &id).await?;
+    Ok(Json(json!({ "takedowns": takedowns })).into_response())
+}
+
+async fn report(
+    State(town): Town,
+    Auth(principal): Auth,
+    Body(input): Body<ReportInput>,
+) -> Result<Response, community::Error> {
+    let id = town.report(&principal, &input).await?;
+    Ok((StatusCode::CREATED, Json(json!({ "id": id }))).into_response())
+}
+
+async fn open_reports(
+    State(town): Town,
+    Auth(principal): Auth,
+) -> Result<Response, community::Error> {
+    let reports = town.reports(&principal).await?;
+    Ok(Json(json!({ "reports": reports })).into_response())
+}
+
+async fn decide_report(
+    State(town): Town,
+    Auth(principal): Auth,
+    Path(id): Path<String>,
+    Body(decision): Body<ReportDecision>,
+) -> Result<StatusCode, community::Error> {
+    town.decide_report(&principal, &id, &decision).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn take_down(
+    State(town): Town,
+    Auth(principal): Auth,
+    Body(input): Body<TakedownInput>,
+) -> Result<Response, community::Error> {
+    let done = town.take_down(&principal, &input).await?;
+    Ok((StatusCode::CREATED, Json(done)).into_response())
 }

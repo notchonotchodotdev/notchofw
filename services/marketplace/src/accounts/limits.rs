@@ -14,6 +14,9 @@ const TOTP_WINDOW: i64 = 15 * 60;
 /// Writes per token a minute.
 const WRITES: u32 = 60;
 const WRITE_WINDOW: i64 = 60;
+/// Reports per account an hour (NOT-484).
+const REPORTS: u32 = 10;
+const REPORT_WINDOW: i64 = 3600;
 
 impl Marketplace {
     /// Counts one `key` event; `RateLimited` past `limit` in the window.
@@ -42,6 +45,15 @@ impl Marketplace {
             &format!("write:{}", principal.token.id),
             WRITES,
             WRITE_WINDOW,
+        )
+    }
+
+    /// Counts a report by the request's account.
+    pub fn count_report(&self, principal: &Principal) -> Result<()> {
+        self.limit(
+            &format!("report:{}", principal.account.id),
+            REPORTS,
+            REPORT_WINDOW,
         )
     }
 

@@ -3,6 +3,7 @@
 #![allow(dead_code, unused_imports)] // Each test binary uses part of the support.
 
 pub mod api;
+pub mod community_contract;
 pub mod contract;
 pub mod listing_contract;
 pub mod memory;
@@ -15,6 +16,7 @@ use std::sync::{Arc, Mutex};
 use notcho_core::signature::{DeveloperKey, sign_account_link};
 use notcho_marketplace::accounts::{Marketplace, Ports, Principal};
 use notcho_marketplace::adapters::MemoryLimiter;
+use notcho_marketplace::community::{Community, CommunityPorts, CommunityStore};
 use notcho_marketplace::listings::{ListingPorts, ListingStore, Listings};
 use notcho_marketplace::ports::{
     Blobs, BoxFuture, Clock, Dns, GitHub, GitHubUser, Mailer, PortError, Random, Scanner, Verdict,
@@ -208,9 +210,10 @@ impl Scanner for FakeScanner {
 pub struct World {
     pub market: Arc<Marketplace>,
     pub listings: Arc<Listings>,
+    pub community: Arc<Community>,
     pub blobs: Arc<MemoryBlobs>,
     pub scanner: Arc<FakeScanner>,
-    pub store: Arc<dyn ListingStore>,
+    pub store: Arc<dyn CommunityStore>,
     pub clock: Arc<FakeClock>,
     pub mailer: Arc<FakeMailer>,
     pub github: Arc<FakeGitHub>,
@@ -223,7 +226,7 @@ impl World {
         Self::with_store(Arc::new(MemoryStore::default()))
     }
 
-    pub fn with_store(store: Arc<dyn ListingStore>) -> Self {
+    pub fn with_store(store: Arc<dyn CommunityStore>) -> Self {
         let clock = Arc::new(FakeClock::default());
         let mailer = Arc::new(FakeMailer::default());
         let github = Arc::new(FakeGitHub::default());
@@ -231,10 +234,11 @@ impl World {
         let blobs = Arc::new(MemoryBlobs::default());
         let scanner = Arc::new(FakeScanner::default());
         let limiter = Arc::new(MemoryLimiter::new(clock.clone()));
+        let random = Arc::new(FakeRandom::default());
         let ports = Ports {
             store: store.clone(),
             clock: clock.clone(),
-            random: Arc::new(FakeRandom::default()),
+            random: random.clone(),
             mailer: mailer.clone(),
             github: github.clone(),
             dns: dns.clone(),
@@ -247,8 +251,15 @@ impl World {
             scanner: scanner.clone(),
             clock: clock.clone(),
         };
+        let listings = Arc::new(Listings::new(listings, market.clone()));
+        let community = CommunityPorts {
+            store: store.clone(),
+            clock: clock.clone(),
+            random,
+        };
         Self {
-            listings: Arc::new(Listings::new(listings, market.clone())),
+            community: Arc::new(Community::new(community, listings.clone())),
+            listings,
             market,
             blobs,
             scanner,

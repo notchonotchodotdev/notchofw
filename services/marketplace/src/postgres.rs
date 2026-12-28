@@ -16,6 +16,8 @@ use crate::store::{
     Account, DeviceGrant, LinkedKey, Secret, SecretKind, Store, StoreError, StoreResult, Token,
 };
 
+mod community;
+
 /// The files in `migrations/`, by version and description. They are embedded here rather than by
 /// sqlx's `migrate!`, whose `macros` feature brings in the MySQL and SQLite drivers.
 pub const MIGRATIONS: &[(i64, &str, &str)] = &[
@@ -35,6 +37,11 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
         include_str!("../migrations/0003_hardening.sql"),
     ),
     (4, "review", include_str!("../migrations/0004_review.sql")),
+    (
+        6,
+        "community",
+        include_str!("../migrations/0006_community.sql"),
+    ),
 ];
 
 fn migrator() -> Migrator {
@@ -758,6 +765,7 @@ impl ListingStore for PgStore {
                 sqlx::query(
                     "SELECT * FROM listings l WHERE kind = ANY($1) AND ($2::TEXT IS NULL OR $2 = ANY(categories)) \
                      AND EXISTS (SELECT 1 FROM listing_versions v WHERE v.listing_id = l.id AND v.state = $3) \
+                     AND NOT EXISTS (SELECT 1 FROM moderation_log m WHERE m.listing_id = l.id AND m.action = 'delist') \
                      ORDER BY name COLLATE \"C\", id OFFSET $4 LIMIT $5",
                 )
                 .bind(kinds)
