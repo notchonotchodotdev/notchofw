@@ -263,6 +263,14 @@ What NOT-537 left open:
 - **Activations stay** with a revoked license, so its devices' refreshes answer `revoked` rather than `not_activated`, and restoring purchases lists it with `revoked: { at, reason }`.
 - **Out of order:** a refund or chargeback for an order without a license yet is 404 and not recorded; the vendor retries it after the payment event.
 
+## Subscriptions after refunds and disputes (NOT-544)
+
+- **Revoking a subscription cancels it** through `PaymentVendor::cancel`, so it doesn't renew on a revoked license or bill a buyer who subscribes again. The cancel runs after the revocation and the ledger entry: one that fails leaves both and fails the webhook, which isn't recorded, so the vendor's retry cancels again (the adapter treats a cancelled subscription as cancelled). A `renewed` event of a revoked subscription anyway is no sale: it cancels again and is recorded as `renewed_revoked`, for the operator to refund.
+- **A dispute's closing says who won.** Lost, the license stays revoked. Won, the vendor's money back is booked as an `adjustment` (the ledger stays append-only) and the order gets a new license rather than its revocation lifted, since hosts keep a revoked id for good. It keeps the order, kind, versions and period end and is activated on the old one's devices, so their claim picks it up. An order has one live license, so a second closing or payment event makes none.
+- **A closed dispute stays closed:** a later chargeback event of the order revokes as any chargeback does but doesn't hold the account's checkouts again.
+- **A double submit pays once:** checkout reuses the account's unpaid order of the listing from the last day (a vendor checkout's life) at the same price and for the same device, and the vendor opens the same checkout for the same order. A subscription in its grace no longer counts as owned: it renews no more, so it sells again.
+- **Only a subscription renews:** a `renewed` event of a one-time purchase is 404 and changes nothing.
+
 ## Ledger, sales and payouts (NOT-489)
 
 - **The ledger** books the vendor's own amounts: each webhook carries `net`, the cents after tax and the vendor's fee, so the marketplace never computes tax. The fee (Decisions 3) is 15% of it, rounded half away from zero, refunds negative with their fee given back. One row per order payment (`paid:<order>`) and per other event (`<kind>:<event id>`), so retries and a second payment event book once and partial refunds add up. Append-only in Postgres.

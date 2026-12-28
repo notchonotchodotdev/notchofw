@@ -161,6 +161,25 @@ impl PaymentStore for PgStore {
         ))
     }
 
+    fn unpaid_orders<'a>(
+        &'a self,
+        account: &'a str,
+        listing: &'a str,
+        since: i64,
+    ) -> BoxFuture<'a, StoreResult<Vec<Order>>> {
+        Box::pin(self.rows(
+            sqlx::query(
+                "SELECT * FROM orders o WHERE account_id = $1 AND listing_id = $2 AND created_at >= $3 \
+                 AND NOT EXISTS (SELECT 1 FROM licenses l WHERE l.order_id = o.id) \
+                 ORDER BY created_at DESC, id COLLATE \"C\" DESC",
+            )
+            .bind(account)
+            .bind(listing)
+            .bind(since),
+            order,
+        ))
+    }
+
     fn insert_license<'a>(&'a self, l: &'a Entitlement) -> BoxFuture<'a, StoreResult<bool>> {
         Box::pin(self.changed(
             sqlx::query(
@@ -204,7 +223,8 @@ impl PaymentStore for PgStore {
         Box::pin(
             self.changed(
                 sqlx::query(
-                    "UPDATE licenses SET period_end = GREATEST(period_end, $2) WHERE order_id = $1",
+                    "UPDATE licenses SET period_end = GREATEST(period_end, $2) \
+                     WHERE order_id = $1 AND kind = 'subscription'",
                 )
                 .bind(order)
                 .bind(period_end),
@@ -238,9 +258,13 @@ impl PaymentStore for PgStore {
     fn dispute<'a>(&'a self, order: &'a str, open: bool) -> BoxFuture<'a, StoreResult<bool>> {
         Box::pin(
             self.changed(
-                sqlx::query("UPDATE orders SET disputed = $2 WHERE id = $1")
-                    .bind(order)
-                    .bind(open),
+                // A closed dispute stays closed.
+                sqlx::query(
+                    "UPDATE orders SET disputed = $2 AND NOT dispute_closed, \
+                     dispute_closed = dispute_closed OR NOT $2 WHERE id = $1",
+                )
+                .bind(order)
+                .bind(open),
             ),
         )
     }

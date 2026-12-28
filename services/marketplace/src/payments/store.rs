@@ -162,6 +162,8 @@ pub enum Entry {
     Sale,
     Refund,
     Chargeback,
+    /// A won dispute: the chargeback's money back.
+    Adjustment,
 }
 
 impl Entry {
@@ -171,12 +173,13 @@ impl Entry {
             Self::Sale => "sale",
             Self::Refund => "refund",
             Self::Chargeback => "chargeback",
+            Self::Adjustment => "adjustment",
         }
     }
 
     #[must_use]
     pub fn parse(text: &str) -> Option<Self> {
-        [Self::Sale, Self::Refund, Self::Chargeback]
+        [Self::Sale, Self::Refund, Self::Chargeback, Self::Adjustment]
             .into_iter()
             .find(|e| e.as_str() == text)
     }
@@ -229,6 +232,14 @@ pub trait PaymentStore: CommunityStore {
 
     fn insert_order<'a>(&'a self, order: &'a Order) -> BoxFuture<'a, StoreResult<()>>;
     fn order<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<Option<Order>>>;
+    /// `account`'s orders of `listing` made at or after `since` that have no license, newest
+    /// first (then by id, last first).
+    fn unpaid_orders<'a>(
+        &'a self,
+        account: &'a str,
+        listing: &'a str,
+        since: i64,
+    ) -> BoxFuture<'a, StoreResult<Vec<Order>>>;
 
     /// Inserts `license` unless its order has one, or it is a second trial of its account for
     /// its listing; whether it did.

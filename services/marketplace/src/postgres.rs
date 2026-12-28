@@ -101,6 +101,11 @@ pub const MIGRATIONS: &[(i64, &str, &str)] = &[
         "stored unblocks",
         include_str!("../migrations/0018_stored_unblocks.sql"),
     ),
+    (
+        20,
+        "dispute outcomes",
+        include_str!("../migrations/0020_dispute_outcomes.sql"),
+    ),
 ];
 
 fn migrator() -> Migrator {

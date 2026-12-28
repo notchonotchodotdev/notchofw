@@ -1,8 +1,8 @@
 //! The `PaymentVendor` port: the merchant of record (ADR 0033 §1, Decisions 1). It opens a
-//! checkout for our order, turns its signed webhooks into [`VendorEvent`]s and gives its payout
-//! schedule ([`VendorPayout`]). No real adapter
+//! checkout for our order, turns its signed webhooks into [`VendorEvent`]s, cancels a revoked
+//! subscription and gives its payout schedule ([`VendorPayout`]). No real adapter
 //! exists yet: the owner hasn't picked the vendor, so the service runs
-//! [`crate::adapters::NoVendor`], which refuses both, and the tests run a fake.
+//! [`crate::adapters::NoVendor`], which refuses all of it, and the tests run a fake.
 
 use axum::http::HeaderMap;
 
@@ -34,8 +34,14 @@ pub enum VendorEvent {
     /// `order`'s payment was charged back, `net` cents: its license is revoked, and its account
     /// can't buy until the dispute closes (ADR 0033 §5).
     Chargeback { id: String, order: String, net: i64 },
-    /// The dispute of `order`'s chargeback closed, whichever way.
-    DisputeClosed { id: String, order: String },
+    /// The dispute of `order`'s chargeback closed: `won`, the vendor giving back `net` cents, or
+    /// lost.
+    DisputeClosed {
+        id: String,
+        order: String,
+        won: bool,
+        net: i64,
+    },
     /// Anything else, by its vendor's name, recorded and ignored (a cancelled subscription lapses
     /// at its period end).
     Other { id: String, kind: String },
@@ -78,10 +84,13 @@ pub struct VendorPayout {
 /// The merchant of record.
 pub trait PaymentVendor: Send + Sync {
     /// Opens a checkout for `order` (our reference, the price, the model and period, the buyer's
-    /// account id); where to send the buyer.
+    /// account id); where to send the buyer. The same order again opens the same checkout while it
+    /// lasts (the order is its idempotency key), so the buyer pays it once.
     fn checkout<'a>(&'a self, order: &'a Order) -> BoxFuture<'a, Result<String, PortError>>;
     /// The webhook request's event, once its signature verifies; an error otherwise.
     fn event(&self, headers: &HeaderMap, body: &[u8]) -> Result<VendorEvent, PortError>;
+    /// Cancels `order`'s subscription, so it renews no more; one cancelled already is no error.
+    fn cancel<'a>(&'a self, order: &'a str) -> BoxFuture<'a, Result<(), PortError>>;
     /// Its payouts to the marketplace, scheduled and made.
     fn payouts(&self) -> BoxFuture<'_, Result<Vec<VendorPayout>, PortError>>;
 }

@@ -12,12 +12,14 @@ use notcho_marketplace::accounts::{Error as AccountError, Principal};
 use notcho_marketplace::community::{Action, Moderation};
 use notcho_marketplace::listings::{self, REBUILD_SECONDS, State};
 use notcho_marketplace::payments::{
-    Activation, Cutover, Error, Model, Period, Price, Revoked, is_price,
+    Activation, CHECKOUT_REUSE, Cutover, Entry, Error, Model, Period, Price, Revoked, is_price,
 };
 use notcho_marketplace::ports::Clock;
 use notcho_marketplace::store::{Account, Token};
 use support::listing_contract::version as record;
-use support::payments::{ID, SECRET, Shop, device, event, one_time, signed, subscription};
+use support::payments::{
+    ID, SECRET, Shop, device, event, event_net, one_time, signed, subscription,
+};
 use support::{BrokenStore, MemoryStore, START};
 
 const DAY: i64 = 86_400;
@@ -357,13 +359,13 @@ async fn checkout_refuses_an_account_holding_a_live_license() {
     shop.payments.revoke(&license, "refund").await.unwrap();
     assert!(shop.payments.checkout(&bob, ID, IP, None).await.is_ok());
 
-    // A subscription counts until its grace ends.
+    // A subscription counts until its period ends: in its grace it sells again (NOT-544).
     let shop = Shop::new();
     shop.priced(&subscription(299)).await;
     let bob = shop.buyer("bob@example.com").await;
     let end = shop.world.clock.now() + 30 * DAY;
     shop.bought(&bob, Some(end)).await;
-    shop.world.clock.advance(30 * DAY + GRACE as i64 - 1);
+    shop.world.clock.advance(30 * DAY - 1);
     assert_eq!(
         shop.payments.checkout(&bob, ID, IP, None).await,
         Err(Error::AlreadyOwned)
@@ -1612,4 +1614,227 @@ async fn refreshes_are_limited_per_device_key() {
     let limited = Err(account(AccountError::RateLimited));
     assert_eq!(refresh(&key, "n60".to_owned()).await, limited);
     assert_eq!(refresh(&other, "n60".to_owned()).await, Ok(()));
+}
+
+// Subscriptions after refunds and disputes, and double checkouts (NOT-544).
+
+/// The vendor's `dispute_closed` event `id` for `order`, `won` or lost, giving back `net`.
+async fn closed(shop: &Shop, id: &str, order: &str, won: bool, net: i64) -> Result<(), Error> {
+    let body = serde_json::json!({
+        "type": "dispute_closed", "id": id, "order": order, "won": won, "net": net
+    });
+    shop.payments
+        .webhook(&signed(SECRET), body.to_string().as_bytes())
+        .await
+}
+
+fn cancels(shop: &Shop) -> Vec<String> {
+    shop.vendor.cancels.lock().unwrap().clone()
+}
+
+#[tokio::test]
+async fn revoking_a_subscription_cancels_it_at_the_vendor() {
+    let shop = Shop::new();
+    shop.priced(&subscription(299)).await;
+    let end = shop.world.clock.now() + 30 * DAY;
+    let (_, order, license) = bought(&shop, Some(end)).await;
+    // A cancel that fails keeps the revocation and the refund, and fails the event, so the
+    // vendor's retry cancels.
+    shop.vendor.down.store(true, Ordering::SeqCst);
+    assert_eq!(
+        hook(&shop, "refunded", "r1", &order).await,
+        Err(Error::Vendor("vendor down".to_owned()))
+    );
+    let kept = shop.store.license(&license).await.unwrap().unwrap();
+    assert_eq!(kept.revoke_reason.as_deref(), Some("refunded"));
+    assert!(!shop.store.seen_event("r1").await.unwrap());
+    shop.vendor.down.store(false, Ordering::SeqCst);
+    hook(&shop, "refunded", "r1", &order).await.unwrap();
+    assert_eq!(cancels(&shop), std::slice::from_ref(&order));
+    assert!(shop.store.seen_event("r1").await.unwrap());
+    let ledger = shop.store.ledger(ID).await.unwrap();
+    assert_eq!(ledger.iter().filter(|e| e.kind == Entry::Refund).count(), 1);
+    // A chargeback cancels too.
+    let cy = shop.buyer("cy@example.com").await;
+    let other = shop.bought(&cy, Some(end)).await;
+    let other = shop.store.license(&other).await.unwrap().unwrap();
+    let other = other.order_id.unwrap();
+    hook(&shop, "chargeback", "c1", &other).await.unwrap();
+    assert_eq!(cancels(&shop), [order, other]);
+    // A purchase has nothing to cancel.
+    let shop = Shop::new();
+    shop.priced(&one_time(499)).await;
+    let (_, order, _) = bought(&shop, None).await;
+    hook(&shop, "refunded", "r1", &order).await.unwrap();
+    hook(&shop, "chargeback", "c1", &order).await.unwrap();
+    assert!(cancels(&shop).is_empty());
+}
+
+#[tokio::test]
+async fn a_revoked_subscriptions_renewal_is_flagged_not_booked() {
+    let memory = Arc::new(MemoryStore::default());
+    let shop = Shop::with_store(memory.clone());
+    shop.priced(&subscription(299)).await;
+    let end = shop.world.clock.now() + 30 * DAY;
+    let (_, order, license) = bought(&shop, Some(end)).await;
+    hook(&shop, "refunded", "r1", &order).await.unwrap();
+    let renewed = event_net("renewed", "e2", &order, Some(end + 30 * DAY), 254);
+    shop.payments
+        .webhook(&signed(SECRET), &renewed)
+        .await
+        .unwrap();
+    // Not a sale; the cancel goes again, and the event is kept under its own kind for the operator.
+    let ledger = shop.store.ledger(ID).await.unwrap();
+    assert!(
+        ledger
+            .iter()
+            .all(|e| e.kind != Entry::Sale || e.id.starts_with("paid:"))
+    );
+    assert_eq!(cancels(&shop), [order.clone(), order.clone()]);
+    assert_eq!(memory.event_kind("e2").as_deref(), Some("renewed_revoked"));
+    let kept = shop.store.license(&license).await.unwrap().unwrap();
+    assert!(kept.revoked_at.is_some());
+    // A cancel that fails leaves the event for the vendor's retry.
+    shop.vendor.down.store(true, Ordering::SeqCst);
+    let again = event_net("renewed", "e3", &order, Some(end + 60 * DAY), 254);
+    assert_eq!(
+        shop.payments.webhook(&signed(SECRET), &again).await,
+        Err(Error::Vendor("vendor down".to_owned()))
+    );
+    assert!(!shop.store.seen_event("e3").await.unwrap());
+}
+
+#[tokio::test]
+async fn a_won_dispute_books_the_money_back_and_gives_a_new_license() {
+    let shop = Shop::new();
+    let ada = shop.priced(&one_time(499)).await;
+    let (bob, order, license) = bought(&shop, None).await;
+    let back = event_net("chargeback", "c1", &order, None, 424);
+    shop.payments.webhook(&signed(SECRET), &back).await.unwrap();
+    shop.world.clock.advance(1);
+    closed(&shop, "d1", &order, true, 424).await.unwrap();
+    // The ledger stays append-only: the money back is an adjustment, not a sale or a refund.
+    let ledger = shop.store.ledger(ID).await.unwrap();
+    let won = ledger.iter().find(|e| e.id == "dispute_closed:d1").unwrap();
+    assert_eq!((won.kind, won.net), (Entry::Adjustment, 424));
+    let sales = &shop.payments.sales(&ada).await.unwrap().listings[0];
+    assert_eq!((sales.sales, sales.refunds), (1, 1));
+    // Hosts keep a revoked id for good, so the order gets a new license, on the same devices.
+    let held = shop.store.licenses_of(&bob.account.id).await.unwrap();
+    assert_eq!(held.len(), 2);
+    assert_eq!(
+        (held[0].id.as_str(), held[0].revoke_reason.as_deref()),
+        (license.as_str(), Some("chargeback"))
+    );
+    let fresh = &held[1];
+    assert_eq!(
+        (fresh.order_id.as_deref(), fresh.kind, fresh.revoked_at),
+        (Some(order.as_str()), Kind::Purchase, None)
+    );
+    assert_eq!(
+        (
+            fresh.revoke_reason.as_deref(),
+            fresh.revoke_signature.as_deref(),
+            fresh.created_at
+        ),
+        (None, None, shop.world.clock.now())
+    );
+    let devices = shop.store.devices(&fresh.id).await.unwrap();
+    assert_eq!(
+        devices.into_iter().map(|d| d.key).collect::<Vec<_>>(),
+        [device(1)]
+    );
+    assert_eq!(
+        shop.payments.checkout(&bob, ID, IP, None).await,
+        Err(Error::AlreadyOwned)
+    );
+    // Closing again gives no third license; a second payment event doesn't either.
+    closed(&shop, "d2", &order, true, 0).await.unwrap();
+    hook(&shop, "paid", "p2", &order).await.unwrap();
+    assert_eq!(
+        shop.store.licenses_of(&bob.account.id).await.unwrap().len(),
+        2
+    );
+    // The close is for good: a chargeback after it revokes the new license, but doesn't hold the
+    // account again.
+    hook(&shop, "chargeback", "c2", &order).await.unwrap();
+    assert!(!shop.store.disputed(&bob.account.id).await.unwrap());
+    let held = shop.store.licenses_of(&bob.account.id).await.unwrap();
+    assert!(held.iter().all(|l| l.revoked_at.is_some()), "{held:?}");
+    // A lost dispute books nothing and the license stays revoked.
+    let cy = shop.buyer("cy@example.com").await;
+    let lost = shop.bought(&cy, None).await;
+    let lost = shop.store.license(&lost).await.unwrap().unwrap();
+    let lost_order = lost.order_id.clone().unwrap();
+    hook(&shop, "chargeback", "c3", &lost_order).await.unwrap();
+    closed(&shop, "d3", &lost_order, false, 424).await.unwrap();
+    let ledger = shop.store.ledger(ID).await.unwrap();
+    assert!(ledger.iter().all(|e| e.id != "dispute_closed:d3"));
+    // A second payment event of a revoked order makes no new license either.
+    hook(&shop, "paid", "p4", &lost_order).await.unwrap();
+    let held = shop.store.licenses_of(&cy.account.id).await.unwrap();
+    assert_eq!(held.len(), 1);
+    assert!(held[0].revoked_at.is_some());
+    assert!(!shop.store.disputed(&cy.account.id).await.unwrap());
+}
+
+#[tokio::test]
+async fn a_double_submit_reuses_the_recent_unpaid_order() {
+    let shop = Shop::new();
+    let ada = shop.priced(&subscription(299)).await;
+    let bob = shop.buyer("bob@example.com").await;
+    let checkout = |who: &Principal, device: Option<String>| {
+        let payments = shop.payments.clone();
+        let who = who.clone();
+        async move {
+            (payments.checkout(&who, ID, IP, device.as_deref()).await)
+                .unwrap()
+                .order
+        }
+    };
+    let first = shop.payments.checkout(&bob, ID, IP, None).await.unwrap();
+    let again = shop.payments.checkout(&bob, ID, IP, None).await.unwrap();
+    assert_eq!(again, first);
+    // Another account, another device or another price has its own order.
+    let cy = shop.buyer("cy@example.com").await;
+    assert_ne!(checkout(&cy, None).await, first.order);
+    let for_device = checkout(&bob, Some(device(1))).await;
+    assert_ne!(for_device, first.order);
+    assert_eq!(checkout(&bob, Some(device(1))).await, for_device);
+    assert_eq!(checkout(&bob, None).await, first.order);
+    let yearly = Price {
+        period: Some(Period::Yearly),
+        ..subscription(2999)
+    };
+    shop.payments.set_price(&ada, ID, &yearly).await.unwrap();
+    let dearer = checkout(&bob, None).await;
+    assert_ne!(dearer, first.order);
+    // Reused while the vendor's checkout lasts, then not.
+    shop.world.clock.advance(CHECKOUT_REUSE);
+    assert_eq!(checkout(&bob, None).await, dearer);
+    shop.world.clock.advance(1);
+    let late = checkout(&bob, None).await;
+    assert_ne!(late, dearer);
+    // A paid order isn't reused, even once its license is revoked.
+    let end = shop.world.clock.now() + 30 * DAY;
+    let paid = event("paid", "p1", &late, Some(end));
+    shop.payments.webhook(&signed(SECRET), &paid).await.unwrap();
+    hook(&shop, "refunded", "r1", &late).await.unwrap();
+    assert_ne!(checkout(&bob, None).await, late);
+}
+
+#[tokio::test]
+async fn a_renewal_of_a_one_time_purchase_is_an_unknown_order() {
+    let shop = Shop::new();
+    shop.priced(&one_time(499)).await;
+    let (_, order, license) = bought(&shop, None).await;
+    let renewed = event_net("renewed", "e2", &order, Some(START + DAY), 424);
+    assert_eq!(
+        shop.payments.webhook(&signed(SECRET), &renewed).await,
+        Err(Error::UnknownOrder)
+    );
+    let kept = shop.store.license(&license).await.unwrap().unwrap();
+    assert_eq!(kept.period_end, None);
+    assert!(!shop.store.seen_event("e2").await.unwrap());
+    assert_eq!(shop.store.ledger(ID).await.unwrap().len(), 1);
 }

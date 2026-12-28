@@ -364,5 +364,6 @@ async fn without_a_payment_vendor_checkout_the_webhook_and_payouts_refuse() {
     assert_eq!(NoVendor.checkout(&order).await, Err(why.clone()));
     let headers = axum::http::HeaderMap::new();
     assert_eq!(NoVendor.event(&headers, b"{}"), Err(why.clone()));
+    assert_eq!(NoVendor.cancel("ord_1").await, Err(why.clone()));
     assert_eq!(NoVendor.payouts().await, Err(why));
 }

@@ -145,8 +145,49 @@ async fn orders_and_licenses(store: &dyn PaymentStore) {
         .await
         .unwrap();
     assert_eq!(store.order("o1").await.unwrap(), Some(order("o1", monthly)));
-    assert_eq!(store.order("o2").await.unwrap(), Some(order("o2", once)));
+    assert_eq!(
+        store.order("o2").await.unwrap(),
+        Some(order("o2", once.clone()))
+    );
     assert_eq!(store.order("o9").await.unwrap(), None);
+    // An account's unpaid orders of a listing made since a time, newest first, then by id.
+    let ids = |orders: Vec<Order>| orders.into_iter().map(|o| o.id).collect::<Vec<_>>();
+    assert_eq!(
+        ids(store.unpaid_orders("p2", "x.one", 5).await.unwrap()),
+        ["o2", "o1"]
+    );
+    let mut newer = order("o3", once);
+    newer.created_at = 6;
+    store.insert_order(&newer).await.unwrap();
+    assert_eq!(
+        ids(store.unpaid_orders("p2", "x.one", 5).await.unwrap()),
+        ["o3", "o2", "o1"]
+    );
+    assert_eq!(
+        ids(store.unpaid_orders("p2", "x.one", 6).await.unwrap()),
+        ["o3"]
+    );
+    assert!(
+        store
+            .unpaid_orders("p2", "x.one", 7)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .unpaid_orders("p3", "x.one", 0)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        store
+            .unpaid_orders("p2", "x.two", 0)
+            .await
+            .unwrap()
+            .is_empty()
+    );
 
     // One license per order, and one trial per account and listing.
     let mut paid = license("l1", "p2", Some("o1"), Kind::Subscription);
@@ -182,6 +223,9 @@ async fn orders_and_licenses(store: &dyn PaymentStore) {
     let ids: Vec<&str> = held.iter().map(|l| l.id.as_str()).collect();
     assert_eq!(ids, ["l1", "l3", "l0"]);
     assert_eq!(held[2], trial);
+    // A paid order is unpaid no more.
+    let orders = store.unpaid_orders("p2", "x.one", 0).await.unwrap();
+    assert_eq!(orders.into_iter().map(|o| o.id).collect::<Vec<_>>(), ["o3"]);
 
     // Renewing moves the period end, never back.
     assert!(store.renew("o1", 200).await.unwrap());
@@ -189,6 +233,9 @@ async fn orders_and_licenses(store: &dyn PaymentStore) {
     let renewed = store.license("l1").await.unwrap().unwrap();
     assert_eq!(renewed.period_end, Some(200));
     assert!(!store.renew("o9", 300).await.unwrap());
+    // Only a subscription renews: a purchase keeps no period end.
+    assert!(!store.renew("o2", 300).await.unwrap());
+    assert_eq!(store.license("l3").await.unwrap().unwrap().period_end, None);
 
     // Revoking once keeps the first reason, signature and time.
     assert!(store.revoked().await.unwrap().is_empty());
@@ -246,6 +293,23 @@ async fn orders_and_licenses(store: &dyn PaymentStore) {
     assert!(store.disputed("p2").await.unwrap());
     assert!(store.dispute("o2", false).await.unwrap());
     assert!(!store.disputed("p2").await.unwrap());
+    // A closed dispute stays closed.
+    assert!(store.dispute("o1", true).await.unwrap());
+    assert!(!store.disputed("p2").await.unwrap());
+
+    // An order has one live license: a revoked one makes room for another (a won dispute's).
+    assert!(
+        store
+            .insert_license(&license("l6", "p2", Some("o1"), Kind::Subscription))
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .insert_license(&license("l7", "p2", Some("o1"), Kind::Subscription))
+            .await
+            .unwrap()
+    );
 
     for kind in [Kind::Purchase, Kind::Subscription, Kind::Trial] {
         assert_eq!(parse_kind(kind_str(kind)), Some(kind));
@@ -391,7 +455,12 @@ async fn ledger(store: &dyn PaymentStore) {
     // A listing's, by time, then by id.
     assert_eq!(store.ledger("x.one").await.unwrap(), [refund, back, sale]);
     assert_eq!(store.ledger("x.two").await.unwrap(), [other]);
-    for kind in [Entry::Sale, Entry::Refund, Entry::Chargeback] {
+    for kind in [
+        Entry::Sale,
+        Entry::Refund,
+        Entry::Chargeback,
+        Entry::Adjustment,
+    ] {
         assert_eq!(Entry::parse(kind.as_str()), Some(kind));
     }
     assert_eq!(Entry::parse("gift"), None);
@@ -406,7 +475,7 @@ async fn ledger(store: &dyn PaymentStore) {
     assert_eq!(
         ids(store.licenses_for("x.one").await.unwrap()),
         [
-            "l1", "l3", "l5", "race0", "race1", "race2", "race3", "race4", "l0"
+            "l1", "l3", "l5", "l6", "race0", "race1", "race2", "race3", "race4", "l0"
         ]
     );
     assert!(store.licenses_for("x.none").await.unwrap().is_empty());

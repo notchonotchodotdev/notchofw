@@ -214,7 +214,11 @@ impl Payments {
             let (net, fees) = (sum(|e| e.net), sum(|e| e.fee));
             listings.push(ListingSales {
                 sales: count(ledger.iter().filter(|e| e.kind == Entry::Sale).count()),
-                refunds: count(ledger.iter().filter(|e| e.kind != Entry::Sale).count()),
+                refunds: count(
+                    (ledger.iter())
+                        .filter(|e| matches!(e.kind, Entry::Refund | Entry::Chargeback))
+                        .count(),
+                ),
                 net,
                 fees,
                 earned: net - fees,

@@ -460,6 +460,10 @@ impl PaymentVendor for NoVendor {
         Err(PortError(NO_VENDOR.to_owned()))
     }
 
+    fn cancel<'a>(&'a self, _: &'a str) -> BoxFuture<'a, Result<(), PortError>> {
+        Box::pin(std::future::ready(Err(PortError(NO_VENDOR.to_owned()))))
+    }
+
     fn payouts(&self) -> BoxFuture<'_, Result<Vec<VendorPayout>, PortError>> {
         Box::pin(std::future::ready(Err(PortError(NO_VENDOR.to_owned()))))
     }

@@ -30,9 +30,12 @@ pub struct PaymentData {
     licenses: Vec<Entitlement>,
     /// License id and device, in activation order.
     activations: Vec<(String, Device)>,
-    events: Vec<String>,
+    /// Event id and kind.
+    events: Vec<(String, String)>,
     /// Orders with an open dispute.
     disputed: Vec<String>,
+    /// Orders whose dispute closed: for good.
+    closed: Vec<String>,
     ledger: Vec<LedgerEntry>,
     nonces: Vec<(String, String, i64)>,
 }
@@ -44,6 +47,13 @@ fn ready<'a, T: Send + 'a>(value: T) -> BoxFuture<'a, T> {
 impl MemoryStore {
     fn pay(&self) -> std::sync::MutexGuard<'_, PaymentData> {
         self.payments.lock().unwrap()
+    }
+
+    /// The kind the vendor's event `id` was recorded as.
+    pub fn event_kind(&self, id: &str) -> Option<String> {
+        let data = self.pay();
+        let found = data.events.iter().find(|(e, _)| e == id);
+        found.map(|(_, kind)| kind.clone())
     }
 
     /// The licenses' revocations, for the store's generation.
@@ -108,11 +118,30 @@ impl PaymentStore for MemoryStore {
         ready(Ok(data.orders.iter().find(|o| o.id == id).cloned()))
     }
 
+    fn unpaid_orders<'a>(
+        &'a self,
+        account: &'a str,
+        listing: &'a str,
+        since: i64,
+    ) -> BoxFuture<'a, StoreResult<Vec<Order>>> {
+        let data = self.pay();
+        let paid = |o: &Order| (data.licenses.iter()).any(|l| l.order_id.as_ref() == Some(&o.id));
+        let mut orders: Vec<Order> = (data.orders.iter())
+            .filter(|o| o.account_id == account && o.listing_id == listing)
+            .filter(|o| o.created_at >= since && !paid(o))
+            .cloned()
+            .collect();
+        orders.sort_by(|a, b| (b.created_at, &b.id).cmp(&(a.created_at, &a.id)));
+        ready(Ok(orders))
+    }
+
     fn insert_license<'a>(&'a self, license: &'a Entitlement) -> BoxFuture<'a, StoreResult<bool>> {
         let mut data = self.pay();
         let taken = data.licenses.iter().any(|l| {
             l.id == license.id
-                || (l.order_id.is_some() && l.order_id == license.order_id)
+                || (l.order_id.is_some()
+                    && l.order_id == license.order_id
+                    && l.revoked_at.is_none())
                 || (l.kind == license.kind
                     && license.kind == notcho_core::license::Kind::Trial
                     && l.account_id == license.account_id
@@ -143,13 +172,13 @@ impl PaymentStore for MemoryStore {
 
     fn renew<'a>(&'a self, order: &'a str, period_end: i64) -> BoxFuture<'a, StoreResult<bool>> {
         let mut data = self.pay();
-        let found = data
-            .licenses
-            .iter_mut()
-            .find(|l| l.order_id.as_deref() == Some(order));
-        let done = found.is_some();
-        if let Some(license) = found {
+        let mut done = false;
+        for license in data.licenses.iter_mut().filter(|l| {
+            l.order_id.as_deref() == Some(order)
+                && l.kind == notcho_core::license::Kind::Subscription
+        }) {
             license.period_end = license.period_end.max(Some(period_end));
+            done = true;
         }
         ready(Ok(done))
     }
@@ -186,9 +215,13 @@ impl PaymentStore for MemoryStore {
     fn dispute<'a>(&'a self, order: &'a str, open: bool) -> BoxFuture<'a, StoreResult<bool>> {
         let mut data = self.pay();
         let found = data.orders.iter().any(|o| o.id == order);
+        let closed = data.closed.iter().any(|o| o == order);
         data.disputed.retain(|o| o != order);
-        if found && open {
+        if found && open && !closed {
             data.disputed.push(order.to_owned());
+        }
+        if found && !open {
+            data.closed.push(order.to_owned());
         }
         ready(Ok(found))
     }
@@ -280,18 +313,18 @@ impl PaymentStore for MemoryStore {
     }
 
     fn seen_event<'a>(&'a self, id: &'a str) -> BoxFuture<'a, StoreResult<bool>> {
-        ready(Ok(self.pay().events.iter().any(|e| e == id)))
+        ready(Ok(self.pay().events.iter().any(|(e, _)| e == id)))
     }
 
     fn record_event<'a>(
         &'a self,
         id: &'a str,
-        _: &'a str,
+        kind: &'a str,
         _: i64,
     ) -> BoxFuture<'a, StoreResult<()>> {
         let mut data = self.pay();
-        if !data.events.iter().any(|e| e == id) {
-            data.events.push(id.to_owned());
+        if !data.events.iter().any(|(e, _)| e == id) {
+            data.events.push((id.to_owned(), kind.to_owned()));
         }
         ready(Ok(()))
     }
@@ -378,6 +411,14 @@ impl PaymentStore for BrokenStore {
     fn order<'a>(&'a self, _: &'a str) -> BoxFuture<'a, StoreResult<Option<Order>>> {
         down()
     }
+    fn unpaid_orders<'a>(
+        &'a self,
+        _: &'a str,
+        _: &'a str,
+        _: i64,
+    ) -> BoxFuture<'a, StoreResult<Vec<Order>>> {
+        down()
+    }
     fn insert_license<'a>(&'a self, _: &'a Entitlement) -> BoxFuture<'a, StoreResult<bool>> {
         down()
     }
@@ -460,6 +501,8 @@ pub const SECRET: &str = "whsec_test";
 pub struct FakeVendor {
     pub checkouts: Mutex<Vec<Order>>,
     pub payouts: Mutex<Vec<VendorPayout>>,
+    /// The orders whose subscriptions it was asked to cancel, in order.
+    pub cancels: Mutex<Vec<String>>,
     pub down: AtomicBool,
 }
 
@@ -472,6 +515,8 @@ struct Raw {
     period_end: Option<i64>,
     #[serde(default)]
     net: i64,
+    #[serde(default)]
+    won: bool,
 }
 
 impl PaymentVendor for FakeVendor {
@@ -481,6 +526,14 @@ impl PaymentVendor for FakeVendor {
         }
         self.checkouts.lock().unwrap().push(order.clone());
         ready(Ok(format!("https://pay.test/checkout/{}", order.id)))
+    }
+
+    fn cancel<'a>(&'a self, order: &'a str) -> BoxFuture<'a, Result<(), PortError>> {
+        if self.down.load(Ordering::SeqCst) {
+            return ready(Err(PortError("vendor down".to_owned())));
+        }
+        self.cancels.lock().unwrap().push(order.to_owned());
+        ready(Ok(()))
     }
 
     fn payouts(&self) -> BoxFuture<'_, Result<Vec<VendorPayout>, PortError>> {
@@ -524,6 +577,8 @@ impl PaymentVendor for FakeVendor {
             ("dispute_closed", _) => VendorEvent::DisputeClosed {
                 id: raw.id,
                 order: raw.order,
+                won: raw.won,
+                net: raw.net,
             },
             (kind, _) => VendorEvent::Other {
                 id: raw.id,
