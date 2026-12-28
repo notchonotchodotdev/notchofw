@@ -149,14 +149,26 @@ public final class SettingsPort: SettingsObserver, Sendable {
 }
 
 /// The installed plugins, for the menu bar's toggles and Settings → Plugins, shown on the main
-/// actor by `PluginsSettingsModel`. A list that doesn't parse is logged and dropped.
+/// actor by `PluginsSettingsModel`, and the in-app store, by `StoreSettingsModel` when the app has
+/// one (notcho, not a standalone app). A list or store that doesn't parse is logged and dropped.
 public final class PluginsPort: PluginsObserver, Sendable {
     private let model: PluginsSettingsModel
+    private let store: StoreSettingsModel?
     private let log: any LogPort
 
-    public init(log: any LogPort, model: PluginsSettingsModel) {
+    public init(log: any LogPort, model: PluginsSettingsModel, store: StoreSettingsModel? = nil) {
         self.model = model
+        self.store = store
         self.log = log
+    }
+
+    public func storeChanged(store json: String) {
+        guard let store else { return }
+        guard let parsed = StoreReport.parse(json: json) else {
+            // not localized: a log line
+            return log.log(level: .error, plugin: nil, message: "store that doesn't parse dropped: \(json)")
+        }
+        onMain { [store] in store.store = parsed }
     }
 
     public func pluginsChanged(plugins: String) {

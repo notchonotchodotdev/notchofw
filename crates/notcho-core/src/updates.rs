@@ -3,7 +3,8 @@
 //! redirects to `https://` URLs, and hands back what arrived; the [`crate::manager::Manager`]
 //! verifies it and installs the package through the usual update prompt. With a marketplace, its
 //! revocation list is fetched alongside, anonymously (ADR 0032 §5). Answers come back on the
-//! network's threads and reach the actor through the `post` it was given.
+//! network's threads and reach the actor through the `post` it was given. The in-app store's
+//! catalog and downloads go the same way (ADR 0032 §8, [`crate::store`]).
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -12,7 +13,7 @@ use std::time::Duration;
 
 use url::{Host, Url};
 
-use crate::catalog::REVOCATIONS_LIMIT;
+use crate::catalog::{CATALOG_LIMIT, REVOCATIONS_LIMIT};
 use crate::feed::{FEED_LIMIT, FeedError, Release};
 use crate::l10n::Message;
 use crate::network::{HttpClient, HttpError, HttpRequest, HttpResponse};
@@ -35,6 +36,8 @@ pub const MARKET_VAR: &str = "NOTCHO_MARKET_URL";
 /// What answers for the marketplace's revocation list carry in place of a plugin id, which is
 /// never empty.
 pub(crate) const REVOCATIONS: &str = "";
+/// What answers for the marketplace's catalog carry in place of a plugin id, which never has `/`.
+pub(crate) const CATALOG: &str = "/catalog";
 
 /// An exchange's outcome, posted back to the actor for [`Updates::answered`].
 #[derive(Debug)]
@@ -71,8 +74,8 @@ pub struct Updates {
     ids: Arc<AtomicU64>,
     pending: BTreeMap<u64, Pending>,
     timer: Option<TimerId>,
-    /// The marketplace's revocation list; `None` fetches none.
-    revocations: Option<String>,
+    /// The marketplace's origin; `None` fetches no revocation list or catalog.
+    market: Option<String>,
 }
 
 impl Updates {
@@ -84,17 +87,22 @@ impl Updates {
             ids,
             pending: BTreeMap::new(),
             timer: None,
-            revocations: None,
+            market: None,
         }
     }
 
     /// Fetches the revocation list of the marketplace at `market` (its `https://` origin) with
-    /// each daily check: `<market>/v1/revocations`.
+    /// each daily check, `<market>/v1/revocations`, and its catalog for the store,
+    /// `<market>/v1/catalog`.
     #[must_use]
     pub fn with_market(mut self, market: &str) -> Self {
-        let market = market.trim_end_matches('/');
-        self.revocations = Some(format!("{market}/v1/revocations"));
+        self.market = Some(market.trim_end_matches('/').to_owned());
         self
+    }
+
+    /// Whether it knows a marketplace.
+    pub(crate) fn has_market(&self) -> bool {
+        self.market.is_some()
     }
 
     /// Arms the next check `after` from now.
@@ -143,17 +151,29 @@ impl Updates {
     /// Fetches the marketplace's revocation list, unless there is none or it is in flight. It is
     /// anonymous: no header, no body.
     pub(crate) fn fetch_revocations(&mut self) -> Result<(), UpdateError> {
-        let Some(list) = self.revocations.clone() else {
+        self.fetch_market(REVOCATIONS, "revocations", REVOCATIONS_LIMIT)
+    }
+
+    /// Fetches the marketplace's catalog, anonymously, unless there is no marketplace or it is in
+    /// flight.
+    pub(crate) fn fetch_catalog(&mut self) -> Result<(), UpdateError> {
+        self.fetch_market(CATALOG, "catalog", CATALOG_LIMIT)
+    }
+
+    /// Fetches `<market>/v1/<path>` as `key`, unless there is no marketplace or it is in flight.
+    fn fetch_market(&mut self, key: &str, path: &str, limit: usize) -> Result<(), UpdateError> {
+        let Some(market) = &self.market else {
             return Ok(());
         };
-        if self.is_checking(REVOCATIONS) {
+        if self.is_checking(key) {
             return Ok(());
         }
+        let list = format!("{market}/v1/{path}");
         let url = Url::parse(&list)
             .ok()
             .filter(reachable)
             .ok_or(UpdateError::Address { url: list })?;
-        self.get(REVOCATIONS, url, None, FEED_TIMEOUT, REVOCATIONS_LIMIT);
+        self.get(key, url, None, FEED_TIMEOUT, limit);
         Ok(())
     }
 

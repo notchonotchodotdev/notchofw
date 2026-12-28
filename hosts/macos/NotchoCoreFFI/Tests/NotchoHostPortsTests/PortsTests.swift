@@ -364,6 +364,29 @@ private let update = PermissionPrompt(
     #expect(log.lines == ["error plugin list that doesn't parse dropped: {"])
 }
 
+@MainActor
+@Test func thePluginsPortShowsTheStoreOnTheMainActorAndLogsMalformedOnes() async throws {
+    let log = FakeLog()
+    let store = StoreSettingsModel { _ in }
+    let port = PluginsPort(log: log, model: PluginsSettingsModel { _ in }, store: store)
+    let report = #"{"state":"loading","error":null,"marketplace":null,"query":"","category":null,"categories":[],"listings":[]}"#
+    await fromTheCore {
+        port.storeChanged(store: "{")
+        port.storeChanged(store: report)
+    }
+    try await eventually { store.store != nil }
+    #expect(store.store?.state == .loading)
+    #expect(log.lines == ["error store that doesn't parse dropped: {"])
+}
+
+/// A standalone app has no store: the core's reports of it are dropped.
+@Test func aPluginsPortWithoutAStoreDropsItsReports() async {
+    let log = FakeLog()
+    let port = PluginsPort(log: log, model: await PluginsSettingsModel { _ in })
+    await fromTheCore { port.storeChanged(store: "{") }
+    #expect(log.lines.isEmpty)
+}
+
 @Test(arguments: [
     (LogLevel.debug, OSLogType.debug), (.info, .info), (.warn, .default), (.error, .error),
 ])

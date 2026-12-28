@@ -36,6 +36,7 @@ use crate::scheduler::{Scheduler, TimerId};
 use crate::services::settings::{Setting, SettingsService, UserSettings};
 use crate::services::storage::Storage;
 use crate::state::{Context, Event, Notch, Notches, notch_displays};
+use crate::store::StoreError;
 use crate::updates::Answer;
 
 pub struct Driver {
@@ -442,6 +443,23 @@ impl Driver {
     pub fn check_updates(&mut self, timers: &dyn Scheduler) -> Vec<HostCall> {
         let effects = self.manager.check_updates(true);
         self.carry_out(effects, timers)
+    }
+
+    /// Opens the in-app store (ADR 0032 §8): its catalog is fetched unless one still fresh is
+    /// shown.
+    pub fn open_store(&mut self) {
+        self.manager.open_store(self.clock.wall());
+    }
+
+    /// Shows the store's listings with `text`, in `category` when given.
+    pub fn search_store(&mut self, text: String, category: Option<String>) {
+        self.manager.search_store(text, category);
+    }
+
+    /// Starts installing `plugin` from the store: its package is downloaded, then the user is
+    /// asked for its permissions as for [`Self::install`].
+    pub fn install_from_store(&mut self, plugin: &str) -> Result<(), StoreError> {
+        self.manager.install_from_store(plugin)
     }
 
     /// Carries on with an update check's `answer`, which the core's `post` handed back.

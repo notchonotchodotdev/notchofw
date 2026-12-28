@@ -37,6 +37,7 @@ private final class FakeHost: Presenter, Clipboard, UrlOpener, PermissionPrompte
     func log(level: LogLevel, plugin: String?, message: String) { record("log \(message)") }
     func settingsChanged(settings: String) { record("settings \(settings)") }
     func pluginsChanged(plugins: String) { record("plugins \(plugins)") }
+    func storeChanged(store: String) { record("store \(store)") }
 
     /// Waits up to 30 s (CI under coverage is slow) for a call starting with `prefix`.
     func waitFor(_ prefix: String) async throws -> String {

@@ -10,6 +10,9 @@ public protocol CoreCommands {
     func grant(plugin: String, permissions: [String]) throws
     func setSetting(key: String, value: String) throws
     func checkForUpdates() throws
+    func openStore() throws
+    func searchStore(text: String, category: String?) throws
+    func installFromStore(plugin: String) throws
 }
 
 extension Core: CoreCommands {}
@@ -24,6 +27,9 @@ extension CoreCommands {
         case .grant(let plugin, let permissions): try grant(plugin: plugin, permissions: permissions)
         case .setSetting(let key, let value): try setSetting(key: key, value: value)
         case .checkForUpdates: try checkForUpdates()
+        case .openStore: try openStore()
+        case .searchStore(let text, let category): try searchStore(text: text, category: category)
+        case .installFromStore(let plugin): try installFromStore(plugin: plugin)
         }
     }
 }

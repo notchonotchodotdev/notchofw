@@ -24,6 +24,15 @@ pub enum CoreCommand {
     },
     /// `Core::check_for_updates`: the installed plugins' update feeds, now (spec §13.6).
     CheckForUpdates,
+    /// `Core::open_store`: the in-app store's catalog, unless one still fresh is shown.
+    OpenStore,
+    /// `Core::search_store`.
+    SearchStore {
+        text: String,
+        category: Option<String>,
+    },
+    /// `Core::install_from_store`: installs or updates the plugin from the store.
+    InstallFromStore(String),
 }
 
 impl CoreCommand {

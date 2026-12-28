@@ -9,6 +9,12 @@ public enum CoreCommand: Sendable, Equatable {
     case setSetting(key: String, value: String)
     /// `Core.checkForUpdates`: the installed plugins' update feeds, now; a notice says what came of it.
     case checkForUpdates
+    /// `Core.openStore`: the in-app store's catalog, unless one still fresh is shown (spec §13.6).
+    case openStore
+    /// `Core.searchStore`: the store's listings with `text`, in `category` when given.
+    case searchStore(text: String, category: String?)
+    /// `Core.installFromStore`: installs or updates `plugin` from the store.
+    case installFromStore(plugin: String)
 
     /// Enables or disables `plugin`.
     public static func setEnabled(_ on: Bool, plugin: String) -> CoreCommand {

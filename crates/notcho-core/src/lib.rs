@@ -31,5 +31,6 @@ pub mod services;
 pub mod settings;
 pub mod signature;
 pub mod state;
+pub mod store;
 pub mod trust;
 pub mod updates;

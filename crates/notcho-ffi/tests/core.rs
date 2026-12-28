@@ -157,6 +157,10 @@ impl PluginsObserver for Fake {
     fn plugins_changed(&self, plugins: String) {
         self.record(format!("plugins {plugins}"));
     }
+
+    fn store_changed(&self, store: String) {
+        self.record(format!("store {store}"));
+    }
 }
 
 impl LogPort for Fake {
@@ -1349,6 +1353,56 @@ fn reported_plugins(host: &Fake) -> Vec<Json> {
         .filter_map(|c| c.strip_prefix("plugins "))
         .map(|s| serde_json::from_str(s).unwrap())
         .collect()
+}
+
+fn reported_stores(host: &Fake) -> Vec<Json> {
+    let calls = host.calls();
+    calls
+        .iter()
+        .filter_map(|c| c.strip_prefix("store "))
+        .map(|s| serde_json::from_str(s).unwrap())
+        .collect()
+}
+
+#[test]
+fn the_host_hears_the_store_at_start_and_each_change() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    core.send(displays_changed()).unwrap();
+    host.wait_for("the closed store", |c| c.starts_with("store "));
+    assert_eq!(reported_stores(&host)[0]["state"], json!("closed"));
+    // This notcho ships no marketplace key yet: the store shows no unverified listing.
+    core.open_store().unwrap();
+    host.wait_for("the unavailable store", |_| {
+        reported_stores(&host)
+            .last()
+            .is_some_and(|s| s["state"] == json!("unavailable"))
+    });
+    core.search_store("focus".to_owned(), Some("widgets".to_owned()))
+        .unwrap();
+    host.wait_for("the search", |_| {
+        reported_stores(&host)
+            .last()
+            .is_some_and(|s| s["query"] == json!("focus") && s["category"] == json!("widgets"))
+    });
+    synced(&core, &host, 40);
+    let stores = reported_stores(&host);
+    assert_eq!(stores.len(), 3, "only changes are told: {stores:?}");
+}
+
+#[test]
+fn installing_a_plugin_the_store_doesn_t_list_is_an_error_notice() {
+    let dir = TempDir::new().unwrap();
+    let (core, host) = started(dir.path());
+    core.install_from_store("com.example.missing".to_owned())
+        .unwrap();
+    let notice = host.wait_for("the notice", |c| c.starts_with("notice "));
+    assert!(
+        notice.contains("Error")
+            && notice.contains("doesn't list")
+            && notice.contains("com.example.missing"),
+        "{notice}"
+    );
 }
 
 #[test]

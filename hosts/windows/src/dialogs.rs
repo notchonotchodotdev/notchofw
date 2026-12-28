@@ -1,5 +1,5 @@
 //! The app shell's own windows (spec §15.6, ADR 0025): the notification-area icon's menu, the
-//! Settings window, Install Plugin…'s Open dialog, About, the uninstall question, and handing the
+//! Settings window (its search field kept while the user types in it), Install Plugin…'s Open dialog, About, the uninstall question, and handing the
 //! files a second launch opens to the app already running. Raw system calls only (spec §3.3):
 //! notcho-hostkit's `MenuItem` and `SettingsPane` decide what they show and do, its `HostText`
 //! what they say, and the crate's library reads the Open dialog's choice (`chosen_files`).
@@ -33,8 +33,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{GetFocus, SetFocus};
 use windows_sys::Win32::UI::Shell::{DragFinish, DragQueryFileW, HDROP};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, BN_CLICKED, BN_SETFOCUS, BS_CHECKBOX, BS_NOTIFY, BS_PUSHBUTTON, CreatePopupMenu,
-    CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow, FindWindowW, GWLP_USERDATA,
-    GetClientRect, GetPropW, GetScrollInfo, GetWindowLongPtrW, GetWindowRect, IDOK,
+    CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow, EN_CHANGE, EN_SETFOCUS,
+    ES_AUTOHSCROLL, FindWindowW, GWLP_ID, GWLP_USERDATA, GetClientRect, GetPropW, GetScrollInfo,
+    GetWindowLongPtrW, GetWindowRect, GetWindowTextLengthW, GetWindowTextW, IDOK,
     MB_ICONINFORMATION, MB_ICONWARNING, MB_OK, MB_OKCANCEL, MF_CHECKED, MF_GRAYED, MF_SEPARATOR,
     MF_STRING, MessageBoxW, PostMessageW, RegisterClassW, RemovePropW, SB_BOTTOM, SB_LINEDOWN,
     SB_LINEUP, SB_PAGEDOWN, SB_PAGEUP, SB_THUMBTRACK, SB_TOP, SB_VERT, SCROLLINFO, SIF_ALL,
@@ -43,8 +44,8 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SetForegroundWindow, SetPropW, SetWindowLongPtrW, SetWindowPos, ShowWindow,
     SystemParametersInfoW, TPM_NONOTIFY, TPM_RETURNCMD, TrackPopupMenuEx, WM_CLOSE, WM_COMMAND,
     WM_COPYDATA, WM_CTLCOLORSTATIC, WM_DROPFILES, WM_MOUSEWHEEL, WM_NULL, WM_SETFONT, WM_VSCROLL,
-    WNDCLASSW, WS_CAPTION, WS_CHILD, WS_EX_ACCEPTFILES, WS_EX_CONTROLPARENT, WS_MINIMIZEBOX,
-    WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
+    WNDCLASSW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_EX_ACCEPTFILES, WS_EX_CONTROLPARENT,
+    WS_MINIMIZEBOX, WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
 use crate::ports::{Call, message_font, post, wide};
@@ -336,9 +337,17 @@ impl SettingsWindow {
                 .controls
                 .iter()
                 .position(|&control| control == focus)
-                .map(|i| self.rows[i].clone());
+                .map(|i| (self.rows[i].clone(), self.controls[i]));
+            // The field typed in stays, with what was typed, so no key pressed meanwhile is lost.
+            let mut typing = focused
+                .as_ref()
+                .filter(|(row, _)| matches!(row.kind, RowKind::Field(_)))
+                .map(|&(_, control)| control);
+            let focused = focused.map(|(row, _)| row);
             for control in self.controls.drain(..) {
-                DestroyWindow(control);
+                if Some(control) != typing {
+                    DestroyWindow(control);
+                }
             }
             SetPropW(
                 self.window,
@@ -347,8 +356,29 @@ impl SettingsWindow {
             );
             let instance = GetModuleHandleW(ptr::null());
             for (i, r) in rows.iter().enumerate() {
+                let (x, y) = (
+                    margin + if r.indent { indent } else { 0 },
+                    margin + i as i32 * row - scroll.nPos,
+                );
+                let kept = typing.filter(|_| matches!(r.kind, RowKind::Field(_)));
+                if let Some(control) = kept {
+                    typing = None;
+                    SetWindowLongPtrW(control, GWLP_ID, (FIRST_ROW + i as u16) as isize);
+                    SetWindowPos(
+                        control,
+                        ptr::null_mut(),
+                        x,
+                        y,
+                        width - margin - x,
+                        row - px(2),
+                        SWP_NOZORDER,
+                    );
+                    self.controls.push(control);
+                    continue;
+                }
                 let (class, style) = match r.kind {
                     RowKind::Heading | RowKind::Text | RowKind::Error => ("STATIC", 0),
+                    RowKind::Field(_) => ("EDIT", WS_BORDER | ES_AUTOHSCROLL as u32 | WS_TABSTOP),
                     // `BS_NOTIFY`: its focus is told, to scroll it into sight.
                     RowKind::Check { .. } => {
                         ("BUTTON", (BS_CHECKBOX | BS_NOTIFY) as u32 | WS_TABSTOP)
@@ -357,7 +387,6 @@ impl SettingsWindow {
                         ("BUTTON", (BS_PUSHBUTTON | BS_NOTIFY) as u32 | WS_TABSTOP)
                     }
                 };
-                let x = margin + if r.indent { indent } else { 0 };
                 let button = matches!(r.kind, RowKind::Button(_));
                 let w = if button { px(120) } else { width - margin - x };
                 let (class, label) = (wide(class), wide(&r.label));
@@ -367,7 +396,7 @@ impl SettingsWindow {
                     label.as_ptr(),
                     WS_CHILD | WS_VISIBLE | style,
                     x,
-                    margin + i as i32 * row - scroll.nPos,
+                    y,
                     w,
                     row - px(2),
                     self.window,
@@ -392,6 +421,9 @@ impl SettingsWindow {
                     );
                 }
                 self.controls.push(control);
+            }
+            if let Some(gone) = typing {
+                DestroyWindow(gone);
             }
             let kept = focused.and_then(|was| rows.iter().position(|r| r.same_control(&was)));
             if let Some(i) = kept {
@@ -557,7 +589,17 @@ unsafe extern "system" fn procedure(
             unsafe { scroll_to(window, to) };
             0
         }
-        WM_COMMAND if notification == BN_SETFOCUS => {
+        WM_COMMAND if notification == EN_CHANGE && control >= FIRST_ROW => {
+            // SAFETY: `lparam` is the edit control, a child of this window; `text` outlives the call.
+            let typed = unsafe {
+                let mut text = vec![0u16; GetWindowTextLengthW(lparam as HWND) as usize + 1];
+                let length = GetWindowTextW(lparam as HWND, text.as_mut_ptr(), text.len() as i32);
+                String::from_utf16_lossy(&text[..length.max(0) as usize])
+            };
+            post(owner(), Call::SettingsTyped(typed));
+            0
+        }
+        WM_COMMAND if notification == BN_SETFOCUS || notification == EN_SETFOCUS => {
             // The keyboard reached a control: scrolled into sight.
             let (mut frame, mut client) = (RECT::default(), RECT::default());
             // SAFETY: `lparam` is the control, a child of this window; the rects outlive the calls.

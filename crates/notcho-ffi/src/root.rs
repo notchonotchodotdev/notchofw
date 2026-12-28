@@ -23,6 +23,7 @@ use notcho_core::registry::Registry;
 use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::services::settings::SettingsService;
 use notcho_core::settings::FileSettingsRepo;
+use notcho_core::store::{self, StoreView};
 use notcho_core::updates::{self, Updates};
 use notcho_protocol::bridge::{Environment, FEATURES, Platform, Preferences};
 use notcho_protocol::event::RequestId;
@@ -190,10 +191,13 @@ fn driver(
             display: setup.display.clone(),
         };
         let installer = Installer::new(setup.host_version.clone(), host.clone(), files.clone())
-            .with_request_ids(request_ids.clone());
+            .with_request_ids(request_ids.clone())
+            .with_marketplaces(store::marketplaces(store::MARKETPLACE_KEYS));
         let post: updates::Post = Arc::new(move |answer| {
             answers.run(move |observed: &mut Observed, timers| {
-                observed.driver.updated(answer, timers)
+                let calls = observed.driver.updated(answer, timers);
+                observed.observe(&calls);
+                calls
             });
         });
         let manager = Manager::new(
@@ -238,6 +242,8 @@ pub(crate) struct Observed {
     reported: Option<Vec<InstalledPlugin>>,
     /// The registry's revision when the plugins were last listed.
     listed: u64,
+    /// The store last reported, and the registry's and the store's revisions then.
+    store: Option<(StoreView, u64, u64)>,
     reports: Arc<DevReports>,
     /// The plugins on the stage the developer sessions were last told of.
     announced: Copies,
@@ -256,6 +262,7 @@ impl Observed {
             observer,
             reported: None,
             listed: 0,
+            store: None,
             reports,
             announced: Copies::new(),
             watch,
@@ -270,7 +277,26 @@ impl Observed {
         if self.revision() != self.listed {
             self.report();
         }
+        self.report_store();
         tell_sessions(&self.reports, &mut self.announced, &self.driver, calls);
+    }
+
+    /// Tells the observer the store if it changed since it was last told. It is made again only
+    /// when the registry or the store moved, not for every frame.
+    fn report_store(&mut self) {
+        let manager = self.driver.manager();
+        let revisions = (self.revision(), manager.store_revision());
+        if let Some((_, registry, store)) = &self.store
+            && (*registry, *store) == revisions
+        {
+            return;
+        }
+        let view = manager.store_view();
+        if self.store.as_ref().is_none_or(|(told, _, _)| *told != view) {
+            let json = serde_json::to_string(&view).expect("a store view serializes");
+            self.observer.store_changed(json);
+        }
+        self.store = Some((view, revisions.0, revisions.1));
     }
 
     /// Tells the observer the installed plugins if they changed since it was last told.
@@ -283,6 +309,7 @@ impl Observed {
             self.watch.listed(&plugins);
             self.reported = Some(plugins);
         }
+        self.report_store();
     }
 }
 

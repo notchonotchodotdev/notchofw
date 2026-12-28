@@ -21,6 +21,9 @@ private final class FakeCommands: CoreCommands {
     func grant(plugin: String, permissions: [String]) throws { try call("grant \(plugin) \(permissions)") }
     func setSetting(key: String, value: String) throws { try call("setSetting \(key) \(value)") }
     func checkForUpdates() throws { try call("checkForUpdates") }
+    func openStore() throws { try call("openStore") }
+    func searchStore(text: String, category: String?) throws { try call("searchStore \(text) \(category ?? "all")") }
+    func installFromStore(plugin: String) throws { try call("installFromStore \(plugin)") }
 }
 
 @Test func eachCommandIsTheCoreCallOfItsName() throws {
@@ -28,11 +31,13 @@ private final class FakeCommands: CoreCommands {
     for command: CoreCommand in [
         .enable(plugin: "dev.a"), .disable(plugin: "dev.a"), .uninstall(plugin: "dev.a"),
         .grant(plugin: "dev.a", permissions: ["network", "storage"]), .setSetting(key: "hotkey", value: "null"), .checkForUpdates,
+        .openStore, .searchStore(text: "fo", category: nil), .searchStore(text: "", category: "games"),
+        .installFromStore(plugin: "dev.a"),
     ] { try core.run(command) }
     #expect(
         core.calls == [
             "enable dev.a", "disable dev.a", "uninstall dev.a", #"grant dev.a ["network", "storage"]"#, "setSetting hotkey null",
-            "checkForUpdates",
+            "checkForUpdates", "openStore", "searchStore fo all", "searchStore  games", "installFromStore dev.a",
         ])
 }
 

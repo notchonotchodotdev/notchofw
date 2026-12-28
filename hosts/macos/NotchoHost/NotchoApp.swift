@@ -109,6 +109,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 textFieldFocused: { keyboard.textField(focused: $0, display: display) })
         }
         let plugins = PluginsSettingsModel { [weak self] in self?.runCommand?($0) }
+        let store = mode.managesPlugins ? StoreSettingsModel { [weak self] in self?.runCommand?($0) } : nil
         let data = try dataDir()
         let core = try Core(
             config: CoreConfig(
@@ -125,12 +126,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             notifier: NotifierPort(center: notices),
             logger: log,
             settings: SettingsPort(log: log, applier: settings),
-            plugins: PluginsPort(log: log, model: plugins))
+            plugins: PluginsPort(log: log, model: plugins, store: store))
         link.connect(core)
         startHandoff(core: core, panels: panels, log: log)
         // notcho.app offers its bundled plugins once the user is onboarded: their prompt follows the
         // onboarding. A standalone app offers its plugin at once.
-        makeShell(core: core, data: data, settings: settings, plugins: plugins, hotkeys: hotkeys) { [weak self] in
+        makeShell(core: core, data: data, settings: settings, plugins: plugins, store: store, hotkeys: hotkeys) { [weak self] in
             self?.installBundled(core, log: log)
         }
         if !mode.onboards { installBundled(core, log: log) }
@@ -167,7 +168,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// goes in `data`, the Application Support folder (spec §13.4); a command the core refuses is
     /// told to the user. `offer` offers the bundled plugin: once onboarded, or from a standalone app's menu.
     private func makeShell(
-        core: Core, data: String, settings: HostSettingsApplier, plugins: PluginsSettingsModel, hotkeys: Hotkeys,
+        core: Core, data: String, settings: HostSettingsApplier, plugins: PluginsSettingsModel, store: StoreSettingsModel?,
+        hotkeys: Hotkeys,
         offer: @escaping @MainActor () -> Void
     ) {
         let failed: @MainActor (any Error) -> Void = { [notices] error in
@@ -182,7 +184,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             later: { send in DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { send() } })
         runCommand = run
         let developer = makeDeveloper(core: core, data: data, run: run, failed: failed)
-        let window = SettingsWindow(mode: mode, general: general, plugins: plugins, developer: developer)
+        let window = SettingsWindow(mode: mode, general: general, plugins: plugins, store: store, developer: developer)
         developer?.presented = { window.show(.developer) }
         let updater = Updater(mode: mode, info: Bundle.main.infoDictionary) { SparkleUpdates() }
         self.updater = updater

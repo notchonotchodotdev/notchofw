@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use notcho_core::actor::{Input, Logic};
-use notcho_core::catalog::{Block, REVOCATIONS_LIMIT, RevocationList, block};
+use notcho_core::catalog::{
+    Block, CATALOG_LIMIT, Listing, REVOCATIONS_LIMIT, RevocationList, block, sign_catalog,
+};
 use notcho_core::clock::VirtualClock;
 use notcho_core::driver::Driver;
 use notcho_core::feed::{FEED_LIMIT, FeedFile, Release, sign_feed};
@@ -30,6 +32,7 @@ use notcho_core::scheduler::{ClockScheduler, Scheduler};
 use notcho_core::services::settings::SettingsService;
 use notcho_core::settings::MemorySettingsRepo;
 use notcho_core::signature::{DeveloperKey, hash, revoke, sign};
+use notcho_core::store::{StoreAction, StoreError, StoreState};
 use notcho_core::updates::{
     Answer, CHECK_EVERY, DOWNLOAD_TIMEOUT, FEED_TIMEOUT, FIRST_CHECK, MARKET_URL, MARKET_VAR,
     MAX_REDIRECTS, Updates,
@@ -198,6 +201,18 @@ fn rig_full(
     blocks: &[Block],
     market: Option<&str>,
 ) -> Rig {
+    rig_keyed(installed, held, wired, blocks, market, market.is_some())
+}
+
+/// `rig_full` whose installer knows the marketplace's keys only when `keyed`.
+fn rig_keyed(
+    installed: Installed,
+    held: bool,
+    wired: bool,
+    blocks: &[Block],
+    market: Option<&str>,
+    keyed: bool,
+) -> Rig {
     let files = Arc::new(MemoryPluginFiles::default());
     let mut stored = Entries::new();
     if !blocks.is_empty() {
@@ -250,6 +265,8 @@ fn rig_full(
     let mut installer = Installer::new("1.0.0", host.clone(), files.clone());
     if let Some(market) = market {
         updates = updates.with_market(market);
+    }
+    if keyed {
         installer = installer.with_marketplaces(vec![(MARKET.to_owned(), key(9).public())]);
     }
     let mut manager = Manager::new(
@@ -1330,4 +1347,295 @@ fn a_list_answering_after_the_app_becomes_a_guest_is_dropped() {
     rig.calls.extend(calls);
     rig.respond(0, ok(list(&full_list())));
     assert!(rig.driver.manager().registry().blocks().is_empty());
+}
+
+// ---- The in-app store (ADR 0032 §8): the catalog fetched when it opens, installs through it ----
+
+const CATALOG: &str = "https://market.example.com/v1/catalog";
+
+/// `A` 1.0.0 pinned to key 1, on a core that knows the marketplace and its keys.
+fn shop() -> Rig {
+    rig_full(
+        &[(manifest(A, "1.0.0", None), Some(1))],
+        false,
+        true,
+        &[],
+        Some("https://market.example.com"),
+    )
+}
+
+/// A catalog listing `A` 1.1.0 and `B` 1.0.0 as `packages` are, signed by key `n`.
+fn catalog_of(a: &[u8], b: &[u8], n: u8) -> Vec<u8> {
+    let listing = |id: &str, version: &str, package: &[u8]| Listing {
+        id: id.to_owned(),
+        developer: key(1).public().fingerprint(),
+        release: Release {
+            url: format!("https://market.example.com/p/{id}-{version}.notchoplugin"),
+            ..release(version, package)
+        },
+    };
+    let listings = [listing(A, "1.1.0", a), listing(B, "1.0.0", b)];
+    sign_catalog(&listings, EXPIRES, &key(n))
+        .to_json()
+        .into_bytes()
+}
+
+fn a_package() -> Vec<u8> {
+    zip(&manifest(A, "1.1.0", None), Some(1))
+}
+
+fn b_package() -> Vec<u8> {
+    zip(&manifest(B, "1.0.0", None), Some(1))
+}
+
+/// `shop` with the store open and its catalog arrived.
+fn opened() -> Rig {
+    let mut rig = shop();
+    rig.driver.open_store();
+    rig.respond(0, ok(catalog_of(&a_package(), &b_package(), 9)));
+    rig
+}
+
+fn state(rig: &Rig) -> StoreState {
+    rig.driver.manager().store_view().state
+}
+
+fn errors(rig: &Rig) -> Vec<String> {
+    (rig.notices().into_iter())
+        .filter(|(severity, _)| *severity == Severity::Error)
+        .map(|(_, text)| text)
+        .collect()
+}
+
+#[test]
+fn opening_the_store_fetches_the_catalog_anonymously_once() {
+    let mut rig = shop();
+    assert_eq!(state(&rig), StoreState::Closed);
+    let before = rig.driver.manager().store_revision();
+    rig.driver.open_store();
+    assert_eq!(rig.urls(), [CATALOG]);
+    let request = &rig.requests()[0];
+    assert_eq!(request.method, "GET");
+    assert_eq!(request.timeout, FEED_TIMEOUT);
+    assert_eq!(request.max_body, CATALOG_LIMIT);
+    assert!(request.headers.is_empty() && request.body.is_empty());
+    assert_eq!(state(&rig), StoreState::Loading);
+    assert!(rig.driver.manager().store_revision() > before);
+    rig.driver.open_store();
+    assert_eq!(rig.requests().len(), 1, "not again while it loads");
+}
+
+#[test]
+fn a_verified_catalog_is_shown_and_kept_until_it_expires() {
+    let mut rig = opened();
+    let view = rig.driver.manager().store_view();
+    assert_eq!(view.state, StoreState::Ready);
+    assert_eq!(view.marketplace.as_deref(), Some(MARKET));
+    let actions: Vec<_> = view
+        .listings
+        .iter()
+        .map(|l| (l.id.as_str(), l.action))
+        .collect();
+    assert_eq!(
+        actions,
+        [(A, StoreAction::Update), (B, StoreAction::Install)]
+    );
+    assert_eq!(view.listings[0].installed.as_deref(), Some("1.0.0"));
+    rig.driver.open_store();
+    assert_eq!(rig.requests().len(), 1, "a fresh catalog is kept");
+    rig.clock.advance(Duration::from_secs(EXPIRES));
+    rig.driver.open_store();
+    assert_eq!(
+        rig.urls(),
+        [CATALOG, CATALOG],
+        "an expired one is fetched again"
+    );
+}
+
+#[test]
+fn a_search_narrows_the_listings() {
+    let mut rig = opened();
+    rig.driver.search_store("B".to_owned(), None);
+    let view = rig.driver.manager().store_view();
+    assert_eq!(view.query, "B");
+    let ids: Vec<_> = view.listings.iter().map(|l| l.id.as_str()).collect();
+    assert_eq!(ids, [B]);
+}
+
+#[test]
+fn the_store_is_unavailable_without_marketplace_keys_a_marketplace_or_the_network() {
+    let market = Some("https://market.example.com");
+    let rigs = [
+        rig_keyed(&[], false, true, &[], market, false),
+        rig_keyed(&[], false, true, &[], None, true),
+        rig_keyed(&[], false, false, &[], market, true),
+        rig_keyed(&[], true, true, &[], market, true),
+    ];
+    for mut rig in rigs {
+        rig.driver.open_store();
+        assert!(rig.requests().is_empty());
+        assert_eq!(state(&rig), StoreState::Unavailable);
+    }
+}
+
+#[test]
+fn a_catalog_that_doesn_t_arrive_or_isn_t_trusted_fails_until_opened_again() {
+    let mut rig = shop();
+    rig.driver.open_store();
+    rig.respond(0, Err(HttpError::TimedOut));
+    let view = rig.driver.manager().store_view();
+    assert_eq!(view.state, StoreState::Failed);
+    assert!(view.error.unwrap().contains(CATALOG));
+    rig.driver.open_store();
+    rig.respond(1, ok(catalog_of(&a_package(), &b_package(), 7)));
+    let view = rig.driver.manager().store_view();
+    assert_eq!(view.state, StoreState::Failed);
+    assert!(view.error.unwrap().contains("isn't a marketplace key"));
+    assert!(view.listings.is_empty(), "no unverified listing is shown");
+    rig.driver.open_store();
+    rig.respond(2, ok(catalog_of(&a_package(), &b_package(), 9)));
+    assert_eq!(state(&rig), StoreState::Ready);
+}
+
+#[test]
+fn a_marketplace_url_that_isn_t_https_fails_the_store() {
+    let mut rig = rig_full(&[], false, true, &[], Some("http://localhost:8080"));
+    rig.driver.open_store();
+    assert!(rig.requests().is_empty());
+    let view = rig.driver.manager().store_view();
+    assert_eq!(view.state, StoreState::Failed);
+    assert_eq!(
+        view.error.unwrap().replace(['\u{2068}', '\u{2069}'], ""),
+        "http://localhost:8080/v1/catalog is not an https URL with a host name"
+    );
+}
+
+#[test]
+fn installing_from_the_store_downloads_the_listing_then_asks_as_any_install() {
+    let mut rig = opened();
+    let package = b_package();
+    rig.driver.install_from_store(B).unwrap();
+    let download = &rig.requests()[1];
+    assert_eq!(
+        download.url.as_str(),
+        "https://market.example.com/p/com.example.b-1.0.0.notchoplugin"
+    );
+    assert_eq!(download.max_body, package.len());
+    assert_eq!(download.timeout, DOWNLOAD_TIMEOUT);
+    rig.driver.install_from_store(B).unwrap();
+    assert_eq!(rig.requests().len(), 2, "not again while it downloads");
+    assert!(
+        rig.prompts().is_empty(),
+        "nothing asked before the download"
+    );
+
+    rig.respond(1, ok(package));
+    let prompts = rig.prompts();
+    assert_eq!(prompts.len(), 1, "{:?}", rig.notices());
+    assert_eq!(prompts[0].plugin, B);
+    assert!(prompts[0].replaces.is_none());
+    rig.driver.install_from_store(B).unwrap();
+    assert_eq!(rig.requests().len(), 2, "not again while it asks");
+
+    let decision = PermissionDecision {
+        request_id: prompts[0].id,
+        granted: Vec::new(),
+    };
+    rig.driver.handle(
+        Input::Host(HostEvent::PermissionDecision(decision)),
+        &*rig.timers,
+    );
+    assert_eq!(rig.installed(B).as_deref(), Some("1.0.0"));
+    let view = rig.driver.manager().store_view();
+    assert_eq!(view.listings[1].action, StoreAction::Installed);
+}
+
+#[test]
+fn updating_from_the_store_asks_as_an_update() {
+    let mut rig = opened();
+    rig.driver.install_from_store(A).unwrap();
+    rig.respond(1, ok(a_package()));
+    let prompts = rig.prompts();
+    assert_eq!(prompts[0].version, "1.1.0");
+    assert_eq!(prompts[0].replaces.as_ref().unwrap().version, "1.0.0");
+}
+
+#[test]
+fn a_plugin_the_catalog_doesn_t_list_isn_t_installed() {
+    let mut rig = shop();
+    assert_eq!(
+        rig.driver.install_from_store(B),
+        Err(StoreError::NotListed(B.to_owned())),
+        "no catalog yet"
+    );
+    let mut rig = opened();
+    let missing = "com.example.missing";
+    assert_eq!(
+        rig.driver.install_from_store(missing),
+        Err(StoreError::NotListed(missing.to_owned()))
+    );
+    assert_eq!(rig.requests().len(), 1);
+}
+
+#[test]
+fn a_download_that_fails_or_doesn_t_match_its_listing_is_an_error_notice() {
+    let mut rig = opened();
+    rig.driver.install_from_store(B).unwrap();
+    rig.respond(1, Err(HttpError::TimedOut));
+    rig.driver.install_from_store(B).unwrap();
+    let mut other = b_package();
+    other[0] ^= 1;
+    rig.respond(2, ok(other));
+    assert!(rig.prompts().is_empty());
+    let errors = errors(&rig);
+    assert_eq!(errors.len(), 2, "{errors:?}");
+    assert!(
+        errors[0].starts_with("not installed from the store: "),
+        "{errors:?}"
+    );
+    assert!(
+        errors[0].contains("com.example.b-1.0.0.notchoplugin"),
+        "{errors:?}"
+    );
+    assert_eq!(
+        errors[1],
+        "not installed from the store: the update's SHA-256 isn't the one its feed gives"
+    );
+}
+
+#[test]
+fn a_package_the_installer_refuses_is_an_error_notice() {
+    let mut rig = shop();
+    // Signed by key 2, while `A` is pinned to key 1.
+    let package = zip(&manifest(A, "1.1.0", None), Some(2));
+    rig.driver.open_store();
+    rig.respond(0, ok(catalog_of(&package, &b_package(), 9)));
+    rig.driver.install_from_store(A).unwrap();
+    rig.respond(1, ok(package));
+    assert!(rig.prompts().is_empty());
+    let errors = errors(&rig);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(
+        errors[0].starts_with("not installed from the store: "),
+        "{errors:?}"
+    );
+}
+
+#[test]
+fn becoming_a_guest_forgets_the_store_s_fetches() {
+    let mut rig = shop();
+    rig.driver.open_store();
+    let calls = rig.driver.hold(true, &*rig.timers);
+    rig.calls.extend(calls);
+    assert_eq!(state(&rig), StoreState::Closed);
+    rig.respond(0, ok(catalog_of(&a_package(), &b_package(), 9)));
+    assert_eq!(state(&rig), StoreState::Closed, "its answer is dropped");
+
+    let mut rig = opened();
+    rig.driver.install_from_store(B).unwrap();
+    let calls = rig.driver.hold(true, &*rig.timers);
+    rig.calls.extend(calls);
+    rig.respond(1, ok(b_package()));
+    assert!(rig.prompts().is_empty());
+    assert!(errors(&rig).is_empty());
 }

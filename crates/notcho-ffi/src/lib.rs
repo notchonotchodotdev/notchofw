@@ -335,6 +335,40 @@ impl Core {
         self.command(|driver, timers| driver.check_updates(timers))
     }
 
+    /// Opens the in-app store (spec §13.6): its catalog is fetched unless one still fresh is shown;
+    /// the plugins observer hears the store as it changes.
+    pub fn open_store(&self) -> Result<(), CoreError> {
+        self.command(|driver, _| {
+            driver.open_store();
+            Vec::new()
+        })
+    }
+
+    /// Shows the store's listings whose id, name or summary has `text`, in `category` if given.
+    pub fn search_store(&self, text: String, category: Option<String>) -> Result<(), CoreError> {
+        self.command(move |driver, _| {
+            driver.search_store(text, category);
+            Vec::new()
+        })
+    }
+
+    /// Installs or updates `plugin` from the store: its package is downloaded and checked
+    /// against the catalog, then the prompter asks for its permissions as for `install`.
+    pub fn install_from_store(&self, plugin: String) -> Result<(), CoreError> {
+        self.command(move |driver, _| {
+            driver
+                .install_from_store(&plugin)
+                .err()
+                .map_or_else(Vec::new, |e| {
+                    failed(
+                        Some(plugin.clone()),
+                        Message::new("command-not-installed"),
+                        e.message(),
+                    )
+                })
+        })
+    }
+
     /// Uninstalls `plugin`: it stops, then its folder is deleted (spec §12.4).
     pub fn uninstall(&self, plugin: String) -> Result<(), CoreError> {
         self.command(move |driver, timers| {

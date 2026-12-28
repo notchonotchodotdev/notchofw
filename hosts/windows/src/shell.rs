@@ -57,6 +57,7 @@ use notcho_hostkit::render::RenderNode;
 use notcho_hostkit::scroll::{Scrolls, WHEEL_STEP};
 use notcho_hostkit::settings::{HostSettings, SettingChange, SettingsApplier};
 use notcho_hostkit::shape::Segment;
+use notcho_hostkit::store_settings::Store;
 use notcho_hostkit::text_edit::Edit;
 use notcho_hostkit::trees::Trees;
 use notcho_protocol::event::{Appearance, HostEvent, KeyEvent, Modifiers, RequestId};
@@ -680,6 +681,19 @@ impl App {
                 // not localized: stderr
                 None => eprintln!("notcho: the plugin list didn't parse"),
             },
+            Call::Store(json) => match Store::parse(&json) {
+                Some(store) => {
+                    self.pane.set_store(store);
+                    self.show_settings();
+                }
+                // not localized: stderr
+                None => eprintln!("notcho: the store didn't parse"),
+            },
+            Call::SettingsTyped(typed) => {
+                if let Some(command) = self.pane.typed(&typed) {
+                    self.run(command);
+                }
+            }
             Call::SettingsRow(generation, row) => self.settings_row(generation, row),
             Call::SettingsClosed => {
                 if let Some(window) = self.settings_window.take() {
@@ -807,6 +821,9 @@ impl App {
             } => core.grant(plugin, permissions),
             CoreCommand::SetSetting { key, value } => core.set_setting(key, value),
             CoreCommand::CheckForUpdates => core.check_for_updates(),
+            CoreCommand::OpenStore => core.open_store(),
+            CoreCommand::SearchStore { text, category } => core.search_store(text, category),
+            CoreCommand::InstallFromStore(plugin) => core.install_from_store(plugin),
         };
         if let Err(e) = result {
             let text = NoticeText::new(wire::Severity::Error, None, &describe(&e), &self.text);
@@ -876,6 +893,9 @@ impl App {
         let title = self.mode.settings_title(&self.text);
         self.settings_window =
             SettingsWindow::open(&title, &self.rows, self.generation, self.windows[0], scale);
+        if let Some(command) = self.pane.opening(&self.mode) {
+            self.run(command);
+        }
     }
 
     /// Shows the settings and plugins as last reported, while Settings is open.

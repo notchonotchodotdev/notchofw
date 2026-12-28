@@ -9,7 +9,7 @@ public enum AppModeError: Error, Sendable, Equatable {
 
 /// A pane of the Settings window (spec §15.6).
 public enum SettingsPane: Sendable, Hashable {
-    case general, plugins, developer
+    case general, plugins, store, developer
 }
 
 /// How the app runs (spec §15.8): notcho.app, which hosts the plugins the user installs, or a
@@ -95,7 +95,10 @@ public enum AppMode: Sendable, Equatable {
     /// and takes no part in the hosting handoff (spec §15.8).
     public var isDevelopmentBuild: Bool { !managesPlugins && hasDeveloperConnection }
 
-    public var settingsPanes: [SettingsPane] { [.general, .plugins] + (hasDeveloperConnection ? [.developer] : []) }
+    /// notcho has the in-app store (spec §13.6); a standalone app doesn't.
+    public var settingsPanes: [SettingsPane] {
+        [.general, .plugins] + (managesPlugins ? [.store] : []) + (hasDeveloperConnection ? [.developer] : [])
+    }
 
     /// A standalone app's pane shows its one plugin: its permissions and whether it runs.
     public var pluginsPaneTitle: String {

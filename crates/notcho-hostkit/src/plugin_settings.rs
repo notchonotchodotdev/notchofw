@@ -1,6 +1,6 @@
 //! Settings as the Windows and Linux hosts lay it out (spec §15.6): General's display, compact
-//! width and hide in full screen (`NotchoHostKit`'s `GeneralSettingsModel`), then Settings → Plugins, `NotchoHostKit`'s `PluginsSettingsModel`, then Settings → Developer
-//! (`developer_settings`), as a column of rows a host makes a native control of each. Each change goes to the core, which reports the settings or the
+//! width and hide in full screen (`NotchoHostKit`'s `GeneralSettingsModel`), then Settings → Plugins, `NotchoHostKit`'s `PluginsSettingsModel`, then notcho's Settings → Store
+//! (`store_settings`), then Settings → Developer (`developer_settings`), as a column of rows a host makes a native control of each. Each change goes to the core, which reports the settings or the
 //! list again; the rows are made again from them.
 
 use notcho_core::services::settings::{COMPACT_WIDTH_RANGE, Hotkey, Modifier, Setting};
@@ -14,6 +14,7 @@ use crate::developer_settings::{DevSession, DeveloperConnection, DeveloperSettin
 use crate::host_text::{HostText, Message};
 use crate::prompts::label;
 use crate::settings::{DisplayChoice, HostSettings};
+use crate::store_settings::Store;
 
 /// How much Narrower and Wider change the compact width, in points.
 const WIDTH_STEP: f64 = 8.0;
@@ -116,6 +117,14 @@ pub enum PaneAction {
     /// Closes the session with this id.
     Disconnect(String),
     RevealLogs,
+    /// Opens the store again after it failed.
+    OpenStore,
+    /// The store's search field: what is typed goes to `SettingsPane::typed`.
+    StoreSearch,
+    /// Shows only the store's listings of this category, or all of them again.
+    StoreCategory(String),
+    /// Installs or updates the plugin from the store.
+    StoreInstall(String),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -129,6 +138,9 @@ pub enum RowKind {
         action: PaneAction,
     },
     Button(PaneAction),
+    /// A text field showing `label`, whose edits go to `SettingsPane::typed`. A host keeps the
+    /// field the user types in when the rows are made again, with what they typed.
+    Field(PaneAction),
 }
 
 /// One control of the column; an indented one belongs to the plugin above it.
@@ -195,6 +207,8 @@ pub struct SettingsPane {
     launch_at_login: Option<bool>,
     /// Settings → Developer, once the host gives it its connection.
     developer: Option<DeveloperSettings>,
+    /// The store the core reported last.
+    store: Option<Store>,
 }
 
 impl SettingsPane {
@@ -210,6 +224,21 @@ impl SettingsPane {
             self.uninstalling = None;
         }
         self.plugins = Some(plugins);
+    }
+
+    /// The store as the core reported it.
+    pub fn set_store(&mut self, store: Store) {
+        self.store = Some(store);
+    }
+
+    /// What opening Settings asks the core: the store's catalog, in notcho (spec §15.8).
+    pub fn opening(&self, mode: &AppMode) -> Option<CoreCommand> {
+        mode.manages_plugins().then_some(CoreCommand::OpenStore)
+    }
+
+    /// The store's search field now has `typed`.
+    pub fn typed(&mut self, typed: &str) -> Option<CoreCommand> {
+        self.store.as_mut()?.typed(typed)
     }
 
     /// The core's settings; the developer connection starts or stops as its setting says.
@@ -335,6 +364,9 @@ impl SettingsPane {
                     plugin_rows(plugin, text, manages, moves, &mut rows);
                 }
             }
+        }
+        if let Some(store) = self.store.as_ref().filter(|_| mode.manages_plugins()) {
+            store.rows(text, &mut rows);
         }
         if let Some(developer) = &self.developer {
             developer.rows(text, &mut rows);
@@ -472,6 +504,12 @@ impl SettingsPane {
             }
             PaneAction::MoveUp(id) => self.swap(id, |i| i.checked_sub(1)),
             PaneAction::MoveDown(id) => self.swap(id, |i| Some(i + 1)),
+            PaneAction::OpenStore => Some(CoreCommand::OpenStore),
+            PaneAction::StoreSearch => None,
+            PaneAction::StoreCategory(category) => {
+                self.store.as_ref().map(|store| store.category(category))
+            }
+            PaneAction::StoreInstall(plugin) => Some(CoreCommand::InstallFromStore(plugin.clone())),
             PaneAction::DeveloperConnection => Some(CoreCommand::developer_connection(
                 !self.developer.as_ref().is_some_and(|d| d.on()),
             )),

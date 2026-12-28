@@ -22,7 +22,7 @@ use notcho_protocol::state::PublicState;
 use notcho_protocol::tree::Mode;
 
 use crate::catalog::{Block, RevocationList};
-use crate::feed::{FeedFile, check_download, newest};
+use crate::feed::{FeedFile, Release, check_download, newest};
 use crate::host::{HostCall, HostNotice, Severity};
 use crate::installer::{
     Code, InstallError, Installed, Installer, MemoryPluginFiles, PluginFiles, Uninstall,
@@ -43,8 +43,9 @@ use crate::registry::{Registry, RegistryError};
 use crate::sandbox::Load;
 use crate::scheduler::{Scheduler, TimerId};
 use crate::signature::{PublicKey, Revocation};
+use crate::store::{Shelf, Store, StoreError, StoreView};
 use crate::updates::{
-    Answer, Arrived, CHECK_EVERY, FIRST_CHECK, REVOCATIONS, UpdateError, Updates,
+    Answer, Arrived, CATALOG, CHECK_EVERY, FIRST_CHECK, REVOCATIONS, UpdateError, Updates,
 };
 use serde::Serialize;
 use serde_json::{Map, Value as Json};
@@ -228,6 +229,8 @@ pub struct Manager {
     with_app: Option<String>,
     /// How paid plugins' licenses are checked; `None` runs no paid plugin.
     licenses: Option<Licenses>,
+    /// The in-app store (ADR 0032 §8).
+    store: Store,
 }
 
 /// A check the user asked for (Check for Plugin Updates…): what it waits for and what it found.
@@ -278,6 +281,7 @@ impl Manager {
             round: None,
             with_app: None,
             licenses: None,
+            store: Store::default(),
         }
     }
 
@@ -430,6 +434,7 @@ impl Manager {
             if let Some(updates) = &mut self.updates {
                 updates.forget();
             }
+            self.store.forget();
             plugins.extend(self.registry.entries().keys().cloned());
             let effects = plugins
                 .iter()
@@ -770,6 +775,17 @@ impl Manager {
         if plugin == REVOCATIONS {
             return self.listed(arrived, permissions, timers);
         }
+        if plugin == CATALOG {
+            let shelf = arrived.map_err(|e| e.message()).and_then(|arrived| {
+                let (Arrived::Feed(bytes) | Arrived::Package(_, bytes)) = arrived;
+                Shelf::read(&bytes, self.installer.marketplaces(), wall).map_err(|e| e.message())
+            });
+            self.store.arrived(shelf);
+            return Vec::new();
+        }
+        if let Some(release) = self.store.downloaded(&plugin) {
+            return self.store_downloaded(&plugin, &release, arrived, permissions, now, timers);
+        }
         let mut effects = Vec::new();
         let arrived = arrived.and_then(|arrived| {
             self.arrived(&plugin, arrived, wall, permissions, timers, &mut effects)
@@ -802,6 +818,103 @@ impl Manager {
         }
         effects.extend(self.round_over());
         effects
+    }
+
+    /// Opens the in-app store at `wall` (ADR 0032 §8): the marketplace's catalog is fetched
+    /// unless one still fresh is shown or one is on its way. Without a marketplace key or the
+    /// network, or while the app is a guest, the store is unavailable.
+    pub fn open_store(&mut self, wall: SystemTime) {
+        if !self.store.wants_catalog(wall) {
+            return;
+        }
+        let updates = self
+            .updates
+            .as_mut()
+            .filter(|u| u.has_market() && !self.held);
+        match updates {
+            Some(updates) if !self.installer.marketplaces().is_empty() => {
+                match updates.fetch_catalog() {
+                    Ok(()) => self.store.loading(),
+                    Err(e) => self.store.failed(e.message()),
+                }
+            }
+            _ => self.store.unavailable(),
+        }
+    }
+
+    /// Shows the store's listings with `text`, in `category` when given.
+    pub fn search_store(&mut self, text: String, category: Option<String>) {
+        self.store.search(text, category);
+    }
+
+    /// Downloads the package of `plugin`'s listing in the store, to install it through the
+    /// permission prompt once it arrives and matches the listing. A download or prompt of it
+    /// already under way is left to finish.
+    pub fn install_from_store(&mut self, plugin: &str) -> Result<(), StoreError> {
+        let release = self
+            .store
+            .listing(plugin)
+            .ok_or_else(|| StoreError::NotListed(plugin.to_owned()))?
+            .listing
+            .release
+            .clone();
+        let updates = self
+            .updates
+            .as_mut()
+            .expect("a catalog came through updates");
+        if updates.is_checking(plugin) || self.installer.is_asking(plugin) {
+            return Ok(());
+        }
+        let url = Url::parse(&release.url).expect("a verified catalog's URLs parse");
+        updates
+            .fetch(plugin, url, Some(release.clone()))
+            .expect("a verified catalog's URLs are reachable");
+        self.store.downloading(plugin, release);
+        Ok(())
+    }
+
+    /// The store as the hosts show it.
+    pub fn store_view(&self) -> StoreView {
+        let installed = |plugin: &str| self.installed_version(plugin).cloned();
+        self.store.view(self.installer.host_version(), &installed)
+    }
+
+    /// Moves whenever the store changes; the installed versions it shows move the registry's.
+    pub fn store_revision(&self) -> u64 {
+        self.store.revision()
+    }
+
+    /// Installs the package of `plugin` the store downloaded, once it is `release`'s, through the
+    /// permission prompt; one that didn't arrive or isn't is a notice.
+    fn store_downloaded(
+        &mut self,
+        plugin: &str,
+        release: &Release,
+        arrived: Result<Arrived, UpdateError>,
+        permissions: &Permissions,
+        now: Duration,
+        timers: &dyn Scheduler,
+    ) -> Vec<Effect> {
+        let installed = arrived
+            .and_then(|arrived| {
+                let (Arrived::Feed(bytes) | Arrived::Package(_, bytes)) = arrived;
+                check_download(release, plugin, &bytes)?;
+                Ok(bytes)
+            })
+            .map_err(|e| e.message())
+            .and_then(|bytes| {
+                self.install(&mut &*bytes, permissions, now, timers)
+                    .map_err(|e| e.message())
+            });
+        let Err(error) = installed else {
+            return Vec::new();
+        };
+        let message = Message::new("store-not-installed").arg("error", error);
+        vec![Effect::Port(HostCall::Notify(HostNotice {
+            severity: Severity::Error,
+            plugin: Some(plugin.to_owned()),
+            message: l10n::render(&message),
+        }))]
     }
 
     /// Applies the marketplace's revocation list that `arrived` (ADR 0032 §5): its key revocations,

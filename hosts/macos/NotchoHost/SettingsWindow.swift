@@ -30,11 +30,12 @@ final class SettingsWindow {
     private let mode: AppMode
     private let general: GeneralSettingsModel
     private let plugins: PluginsSettingsModel
+    private let store: StoreSettingsModel?
     private let developer: DeveloperSettingsModel?
     private let selection = SettingsSelection()
     private lazy var window: NSWindow = {
         let tabs = SettingsTabs(
-            mode: mode, selection: selection, general: general, plugins: plugins, developer: developer)
+            mode: mode, selection: selection, general: general, plugins: plugins, store: store, developer: developer)
         let window = NSWindow(contentViewController: NSHostingController(rootView: tabs))
         window.title = String(localized: "\(mode.name) Settings")
         window.styleMask = [.titled, .closable]
@@ -42,8 +43,11 @@ final class SettingsWindow {
         return window
     }()
 
-    init(mode: AppMode, general: GeneralSettingsModel, plugins: PluginsSettingsModel, developer: DeveloperSettingsModel?) {
-        (self.mode, self.general, self.plugins, self.developer) = (mode, general, plugins, developer)
+    init(
+        mode: AppMode, general: GeneralSettingsModel, plugins: PluginsSettingsModel, store: StoreSettingsModel?,
+        developer: DeveloperSettingsModel?
+    ) {
+        (self.mode, self.general, self.plugins, self.store, self.developer) = (mode, general, plugins, store, developer)
     }
 
     /// Shows the window, on `tab` when given, else on the pane shown last.
@@ -62,6 +66,7 @@ struct SettingsTabs: View {
     @Bindable var selection: SettingsSelection
     let general: GeneralSettingsModel
     let plugins: PluginsSettingsModel
+    let store: StoreSettingsModel?
     let developer: DeveloperSettingsModel?
 
     var body: some View {
@@ -70,6 +75,9 @@ struct SettingsTabs: View {
             PluginsSettingsView(model: plugins, manages: mode.managesPlugins)
                 .tabItem { Label(mode.pluginsPaneTitle, systemImage: "puzzlepiece.extension") }
                 .tag(SettingsPane.plugins)
+            if let store {
+                StoreSettingsView(model: store).tabItem { Label("Store", systemImage: "bag") }.tag(SettingsPane.store)
+            }
             if let developer {
                 DeveloperSettingsView(model: developer).tabItem { Label("Developer", systemImage: "hammer") }
                     .tag(SettingsPane.developer)
@@ -212,6 +220,82 @@ struct PluginRow: View {
             }
             if let license = plugin.licenseStatus {
                 Text(verbatim: license.text).font(.caption).foregroundStyle(license.runs ? Color.secondary : Color.red)
+            }
+        }
+        .padding(.vertical, 4)
+    }
+}
+
+/// Settings → Store (spec §13.6): raw SwiftUI, every decision in the core and `StoreSettingsModel`.
+/// Opening the pane fetches the catalog unless a fresh one is shown.
+struct StoreSettingsView: View {
+    let model: StoreSettingsModel
+    @State private var text = ""
+
+    var body: some View {
+        Group {
+            switch model.store?.state {
+            case .ready?: ready
+            case .unavailable?:
+                Text("The store isn't available in this version of notcho: it needs the marketplace's key, which a later version ships.")
+                    .foregroundStyle(.secondary).padding()
+            case .failed?:
+                VStack {
+                    Text(verbatim: model.store?.failure ?? "").foregroundStyle(.red)
+                    Button("Try Again", action: model.open)
+                }
+                .padding()
+            default: Text("Loading the store…").foregroundStyle(.secondary)
+            }
+        }
+        .frame(width: 460, height: 420)
+        .onAppear(perform: model.open)
+    }
+
+    private var ready: some View {
+        VStack(alignment: .leading) {
+            HStack {
+                TextField(String(localized: "Search the store"), text: $text)
+                    .onChange(of: text) { _, typed in model.search(typed) }
+                if let categories = model.store?.categories, !categories.isEmpty {
+                    Picker("Category", selection: Binding(get: { model.store?.category }, set: model.choose)) {
+                        Text("All").tag(String?.none)
+                        ForEach(categories, id: \.self) { Text(verbatim: $0).tag(String?.some($0)) }
+                    }
+                    .fixedSize()
+                }
+            }
+            .padding([.horizontal, .top])
+            if let listings = model.store?.listings, !listings.isEmpty {
+                List(listings) { StoreRow(listing: $0, badge: model.store?.badge, install: model.install) }
+            } else {
+                Text("No plugins found").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
+            }
+        }
+    }
+}
+
+/// One listing: its name, version, summary, badges, rating, permissions and button.
+struct StoreRow: View {
+    let listing: StoreListing
+    let badge: String?
+    let install: (StoreListing) -> Void
+
+    var body: some View {
+        HStack(alignment: .top) {
+            VStack(alignment: .leading, spacing: 2) {
+                Text(verbatim: listing.name).font(.headline)
+                Text(verbatim: "\(listing.id) \(listing.version)").font(.caption).foregroundStyle(.secondary)
+                if let summary = listing.summary { Text(verbatim: summary).font(.caption) }
+                ForEach([badge, listing.domain, listing.ratingText, listing.asks].compactMap { $0 }, id: \.self) {
+                    Text(verbatim: $0).font(.caption).foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            switch listing.action {
+            case .install: Button("Install") { install(listing) }.accessibilityLabel(Text("Install \(listing.name)"))
+            case .update: Button("Update") { install(listing) }.accessibilityLabel(Text("Update \(listing.name)"))
+            case .installed: Text("Installed").foregroundStyle(.secondary)
             }
         }
         .padding(.vertical, 4)

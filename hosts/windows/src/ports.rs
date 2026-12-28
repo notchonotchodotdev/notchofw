@@ -89,6 +89,10 @@ pub enum Call {
     Settings(String),
     /// The installed plugins the core reports, as JSON.
     Plugins(String),
+    /// The in-app store the core reports, as JSON.
+    Store(String),
+    /// The text of Settings' search field, which the user changed.
+    SettingsTyped(String),
     /// A control of the Settings window was pressed: its rows' generation and its row.
     SettingsRow(u64, usize),
     SettingsClosed,
@@ -230,6 +234,10 @@ impl SettingsObserver for Ports {
 impl PluginsObserver for Ports {
     fn plugins_changed(&self, plugins: String) {
         self.post(Call::Plugins(plugins));
+    }
+
+    fn store_changed(&self, store: String) {
+        self.post(Call::Store(store));
     }
 }
 

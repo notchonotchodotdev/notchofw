@@ -44,7 +44,7 @@ func aConfigThatIsntValidIsRefused(_ json: String) {
     #expect(mode.onboards)
     #expect(mode.bundledPlugin == "Plugins/focus.notchoplugin")
     #expect(mode.hasDeveloperConnection)
-    #expect(mode.settingsPanes == [.general, .plugins, .developer])
+    #expect(mode.settingsPanes == [.general, .plugins, .store, .developer])
     #expect(mode.pluginsPaneTitle == "Plugins")
     #expect(!mode.isDevelopmentBuild)
 }

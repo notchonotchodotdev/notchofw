@@ -54,7 +54,8 @@ pub trait SettingsObserver: Send + Sync {
     fn settings_changed(&self, settings: String);
 }
 
-/// Hears the installed plugins, for the menu bar's toggles and Settings → Plugins (spec §15.6).
+/// Hears the installed plugins, for the menu bar's toggles and Settings → Plugins, and the in-app
+/// store, for Settings → Store (spec §15.6).
 #[uniffi::export(with_foreign)]
 pub trait PluginsObserver: Send + Sync {
     /// Every installed plugin, highest priority first, as a JSON array of `{ id, name, version,
@@ -62,6 +63,12 @@ pub trait PluginsObserver: Send + Sync {
     /// why it was disabled, or `null`): when the core is built, and after each input or command
     /// that changed any of it.
     fn plugins_changed(&self, plugins: String);
+
+    /// The in-app store as JSON, `{ state, error, marketplace, query, category, categories,
+    /// listings: [{ id, name, summary, category, domain, rating, version, permissions, installed,
+    /// action }] }` (`notcho_core::store::StoreView`, spec §13.6): when the core is built, and
+    /// after each input or command that changed it.
+    fn store_changed(&self, store: String);
 }
 
 /// Where the core's and plugins' logs go: the host writes them to the system log.

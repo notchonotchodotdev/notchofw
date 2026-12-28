@@ -88,6 +88,7 @@ mod bench {
     }
     impl PluginsObserver for Host {
         fn plugins_changed(&self, _: String) {}
+        fn store_changed(&self, _: String) {}
     }
     impl LogPort for Host {
         fn log(&self, _: LogLevel, _: Option<String>, _: String) {}

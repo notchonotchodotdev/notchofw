@@ -64,6 +64,7 @@ use notcho_hostkit::prompts::{PermissionPrompts, PermissionSheet, PromptAction, 
 use notcho_hostkit::render::right_to_left;
 use notcho_hostkit::scroll::WHEEL_STEP;
 use notcho_hostkit::settings::{HostSettings, Hotkey, SettingChange, SettingsApplier};
+use notcho_hostkit::store_settings::Store;
 use notcho_hostkit::trees::Trees;
 use notcho_hostkit::urls::openable_url;
 use notcho_linux::appearance::{PortalAppearance, appearance, languages};
@@ -1285,6 +1286,15 @@ impl App {
         self.shell_changed();
     }
 
+    /// The core's store; one that doesn't parse is logged and dropped.
+    fn store_changed(&mut self, json: &str) {
+        let Some(store) = Store::parse(json) else {
+            return eprintln!("notcho: the store didn't parse");
+        };
+        self.pane.set_store(store);
+        self.shell_changed();
+    }
+
     /// The tray menu's items and their dbusmenu entries.
     fn menu(&self) -> (Vec<MenuItem>, Vec<MenuEntry>) {
         let developer = self.pane.developer_connection();
@@ -1368,6 +1378,9 @@ impl App {
             self.pane.recording(),
         );
         window.present();
+        if let Some(command) = self.pane.opening(&self.mode) {
+            self.run(command);
+        }
     }
 
     fn asked(&mut self, ask: Ask) {
@@ -1393,6 +1406,11 @@ impl App {
                     self.run(command);
                 }
                 self.shell_changed();
+            }
+            Ask::Typed(typed) => {
+                if let Some(command) = self.pane.typed(&typed) {
+                    self.run(command);
+                }
             }
             Ask::LaunchAtLogin => {
                 if let Some(problem) = switch(&self.autostart(), &self.text) {
@@ -1480,6 +1498,9 @@ impl App {
             } => self.core.grant(plugin, permissions),
             CoreCommand::SetSetting { key, value } => self.core.set_setting(key, value),
             CoreCommand::CheckForUpdates => self.core.check_for_updates(),
+            CoreCommand::OpenStore => self.core.open_store(),
+            CoreCommand::SearchStore { text, category } => self.core.search_store(text, category),
+            CoreCommand::InstallFromStore(plugin) => self.core.install_from_store(plugin),
         };
         if let Err(e) = done {
             eprintln!("notcho: the core refused a change: {e}");
@@ -2162,6 +2183,10 @@ impl SettingsObserver for Ports {
 impl PluginsObserver for Ports {
     fn plugins_changed(&self, plugins: String) {
         on_main(move |app| app.plugins_changed(&plugins));
+    }
+
+    fn store_changed(&self, store: String) {
+        on_main(move |app| app.store_changed(&store));
     }
 }
 

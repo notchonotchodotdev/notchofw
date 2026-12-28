@@ -25,6 +25,7 @@ private final class Quiet: Presenter, Clipboard, UrlOpener, PermissionPrompter, 
     func log(level: LogLevel, plugin: String?, message: String) {}
     func settingsChanged(settings: String) {}
     func pluginsChanged(plugins: String) {}
+    func storeChanged(store: String) {}
 }
 
 private func folder() -> URL {

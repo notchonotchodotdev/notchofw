@@ -1,6 +1,7 @@
 //! Settings (spec §15.6, ADR 0026): one GTK window drawing notcho-hostkit's `SettingsPane` rows as
 //! native controls (headings, texts, a plugin's last error, check buttons, the display choices as
-//! one group of radio buttons, and buttons), then the
+//! one group of radio buttons, buttons, and the store's search field, which is kept while the rows
+//! are made again so what the user types isn't lost), then the
 //! Linux host's own launch at login. The rows follow the core's reports: when only
 //! the ticks changed, in place, so the keyboard focus stays where it was. Raw toolkit calls only
 //! (spec §3.3): what a control asks is the row's `PaneAction`, sent through `Run`.
@@ -20,6 +21,8 @@ pub enum Ask {
     Pane(PaneAction),
     /// A key pressed while the hotkey is recorded: its GDK name and the modifiers held.
     Key(String, Modifiers),
+    /// The search field's text, which the user changed.
+    Typed(String),
     /// Start at login, or no longer (XDG autostart).
     LaunchAtLogin,
 }
@@ -124,8 +127,13 @@ impl SettingsWindow {
             // still there.
             let focused = shown
                 .iter()
-                .find(|(_, widget, _)| widget.has_focus())
+                // A field's focus is on its text inside it.
+                .find(|(_, widget, _)| widget.has_focus() || widget.focus_child().is_some())
                 .map(|(row, ..)| row.clone());
+            let mut field = shown
+                .iter()
+                .find(|(row, ..)| matches!(row.kind, RowKind::Field(_)))
+                .map(|(_, widget, _)| widget.clone());
             while let Some(child) = self.rows.first_child() {
                 self.rows.remove(&child);
             }
@@ -133,7 +141,8 @@ impl SettingsWindow {
             *shown = rows
                 .iter()
                 .map(|row| {
-                    let (widget, check) = self.control(row);
+                    let kept = field.take_if(|_| matches!(row.kind, RowKind::Field(_)));
+                    let (widget, check) = kept.map_or_else(|| self.control(row), |w| (w, None));
                     let display = |kind: &RowKind| {
                         matches!(
                             kind,
@@ -160,7 +169,11 @@ impl SettingsWindow {
                 .iter()
                 .find(|(row, ..)| focused.as_ref().is_some_and(|f| row.same_control(f)))
             {
-                widget.grab_focus();
+                // A field keeps its caret rather than selecting what was typed.
+                match widget.downcast_ref::<gtk::Entry>() {
+                    Some(entry) => entry.grab_focus_without_selecting(),
+                    None => widget.grab_focus(),
+                };
             }
         }
         for ((shown, ..), row) in shown.iter_mut().zip(rows) {
@@ -207,6 +220,21 @@ impl SettingsWindow {
                     }
                 });
                 (check.clone().upcast(), Some(check))
+            }
+            RowKind::Field(_) => {
+                let entry = gtk::Entry::new();
+                entry.set_text(&row.label);
+                if let Some(name) = &row.accessible_label {
+                    entry.set_placeholder_text(Some(name));
+                    entry.update_property(&[gtk::accessible::Property::Label(name)]);
+                }
+                let (run, updating) = (self.run.clone(), self.updating.clone());
+                entry.connect_changed(move |entry| {
+                    if !updating.get() {
+                        run(Ask::Typed(entry.text().to_string()));
+                    }
+                });
+                (entry.upcast(), None)
             }
             RowKind::Button(action) => {
                 let button = gtk::Button::with_label(&row.label);
